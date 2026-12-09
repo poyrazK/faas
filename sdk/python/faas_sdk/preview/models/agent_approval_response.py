@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -14,6 +14,10 @@ from ..models.agent_approval_response_category import (
 )
 from ..models.agent_approval_response_status import AgentApprovalResponseStatus, check_agent_approval_response_status
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.comparison_approval_execution import ComparisonApprovalExecution
+
 
 T = TypeVar("T", bound="AgentApprovalResponse")
 
@@ -40,7 +44,7 @@ class AgentApprovalResponse:
     expires_at: datetime.datetime
     """After this time the request can no longer be approved or used."""
     review_url: str | Unset = UNSET
-    """The review page, while the request is pending."""
+    """The signed-in review page, while a decision is pending or a comparison advance can be followed there."""
     agent: str | Unset = UNSET
     """The connection's client name or key label."""
     connection_id: str | Unset = UNSET
@@ -52,6 +56,8 @@ class AgentApprovalResponse:
     reason: str | Unset = UNSET
     """What the agent said the request is for (Gregale-Agent-Reason on the request that opened it), if it said.
     Untrusted agent text: it never changes what is approved."""
+    comparison_execution: ComparisonApprovalExecution | Unset = UNSET
+    """The outcome of a reviewed comparison canary advance approved in the browser."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -85,6 +91,10 @@ class AgentApprovalResponse:
 
         reason = self.reason
 
+        comparison_execution: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.comparison_execution, Unset):
+            comparison_execution = self.comparison_execution.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -111,11 +121,15 @@ class AgentApprovalResponse:
             field_dict["note"] = note
         if reason is not UNSET:
             field_dict["reason"] = reason
+        if comparison_execution is not UNSET:
+            field_dict["comparison_execution"] = comparison_execution
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.comparison_approval_execution import ComparisonApprovalExecution
+
         d = dict(src_dict)
         id = UUID(d.pop("id"))
 
@@ -150,6 +164,13 @@ class AgentApprovalResponse:
 
         reason = d.pop("reason", UNSET)
 
+        _comparison_execution = d.pop("comparison_execution", UNSET)
+        comparison_execution: ComparisonApprovalExecution | Unset
+        if isinstance(_comparison_execution, Unset):
+            comparison_execution = UNSET
+        else:
+            comparison_execution = ComparisonApprovalExecution.from_dict(_comparison_execution)
+
         agent_approval_response = cls(
             id=id,
             category=category,
@@ -165,6 +186,7 @@ class AgentApprovalResponse:
             decided_at=decided_at,
             note=note,
             reason=reason,
+            comparison_execution=comparison_execution,
         )
 
         agent_approval_response.additional_properties = d

@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { PostgresPromotionCaptureHistoryItem } from './PostgresPromotionCaptureHistoryItem.js';
 /**
  * Compact non-secret summary of one project environment promotion.
  */
@@ -25,5 +26,6 @@ export type ProjectEnvironmentPromotionSummaryResponse = {
   verification_status?: 'pending' | 'verifying' | 'verified' | 'failed';
   verification_error?: string;
   verification_completed_at?: string;
+  postgres_capture?: PostgresPromotionCaptureHistoryItem;
 };
 

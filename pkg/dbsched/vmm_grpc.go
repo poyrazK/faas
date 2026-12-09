@@ -308,7 +308,7 @@ func (g *GRPCVMM) Control(ctx context.Context, node Node, id string, req dbguest
 		return dbguest.Response{}, err
 	}
 	in := &vmmdpb.DatabaseControlRequest{DatabaseId: id, Op: string(req.Op), Sql: req.SQL, Drill: req.Drill, DiagnosticDatabase: req.DiagnosticDatabase, EnableExtension: req.EnableExtension, TableHealthOptions: diagnosticspb.EncodeTableHealthOptions(req.TableHealthOptions),
-		AutovacuumProfile: string(req.AutovacuumProfile), AutovacuumRevision: req.AutovacuumRevision}
+		AutovacuumProfile: string(req.AutovacuumProfile), AutovacuumRevision: req.AutovacuumRevision, SessionPid: req.SessionPID}
 	if !req.After.IsZero() {
 		in.After = timestamppb.New(req.After)
 	}

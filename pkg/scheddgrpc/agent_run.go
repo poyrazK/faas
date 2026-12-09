@@ -149,7 +149,7 @@ func agentRunStatus(err error) error {
 		// A sandbox session whose persisted workspace could not be unpacked
 		// (ADR-20261027090013 step 7): retrying cannot help it.
 		return status.Error(codes.DataLoss, problem.Detail)
-	case errors.As(err, &problem) && problem.Code == api.CodeSandboxEgressProxyUnavailable:
+	case errors.As(err, &problem) && (problem.Code == api.CodeSandboxEgressProxyUnavailable || problem.Code == api.CodeSandboxDockerUnavailable):
 		// The node cannot use the session's customer egress proxy
 		// (ADR-20261202083459 §3). The Problem travels so agentd ends the
 		// session with that outcome; an older agentd reads

@@ -3,9 +3,46 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 )
+
+func TestLoadPRPreviewSetCheck_ReviewLinkMatchesDeployment(t *testing.T) {
+	const deployment = "11111111-1111-4111-8111-111111111111"
+	const replacement = "22222222-2222-4222-8222-222222222222"
+	head := strings.Repeat("a", 40)
+	initial := previewSetCheck{Phase: githubdgrpc.CheckPhaseLive, RootSlug: "pr-42-api"}
+	proof := api.PreviewVerificationResponse{RootSlug: initial.RootSlug, CommitSHA: head,
+		DeploymentID: deployment, Verified: true, HTTPStatus: 200, CheckedAt: time.Now()}
+	root := []previewMemberStatus{{AppID: "root", DeploymentID: deployment}}
+	got := withPreviewVerification(initial, "root", head, root, proof)
+	if !got.Verified || !strings.Contains(got.Summary, "[Open verified deployment](") ||
+		!strings.Contains(got.Summary, "/deployments/"+deployment+"#preview-response)") {
+		t.Fatalf("verified root link = %q", got.Summary)
+	}
+	failed := initial
+	failed.Phase = githubdgrpc.CheckPhaseFailed
+	failureProof := proof
+	failureProof.Verified, failureProof.HTTPStatus = false, 500
+	requestID := "0123456789ab70008000000000000001"
+	failureProof.Diagnostics = &api.PreviewVerificationDiagnostics{
+		Lookup: api.PreviewRequestLookup{App: "api", WorkloadApp: "api", DeploymentID: deployment, RequestID: requestID},
+	}
+	got = withPreviewVerification(failed, "root", head, root, failureProof)
+	if got.Phase != githubdgrpc.CheckPhaseFailed || got.Verified || !strings.Contains(got.Summary, "HTTP 500") ||
+		!strings.Contains(got.Summary, "[Diagnose failed request](") ||
+		!strings.Contains(got.Summary, "/deployments/"+deployment+"?diagnose_preview=1#preview-diagnostics)") ||
+		strings.Contains(got.Summary, requestID) || strings.Contains(got.Summary, "Open verified deployment") {
+		t.Fatalf("failed response check = %+v", got)
+	}
+	root[0].DeploymentID = replacement
+	got = withPreviewVerification(initial, "root", head, root, proof)
+	if got.Verified || strings.Contains(got.Summary, "Open verified deployment") {
+		t.Fatalf("replaced deployment link = %q", got.Summary)
+	}
+}
 
 func TestAggregatePRPreviewMembers(t *testing.T) {
 	root := previewMemberStatus{AppID: "root", Slug: "pr-42-api", PreviewOfSlug: "api", WorkloadName: "api", AppStatus: "active", PreviewState: "open", DeploymentStatus: "live"}
@@ -42,17 +79,25 @@ func TestAggregatePRPreviewMembers(t *testing.T) {
 
 func TestCombinePreviewSetChecks_SharedSHA(t *testing.T) {
 	live42 := previewPRResult{PRNumber: 42, Check: previewSetCheck{
-		Phase: githubdgrpc.CheckPhaseLive, Summary: "PR #42 live", RootSlug: "pr-42-api", RootParentSlug: "api"}}
+		Phase: githubdgrpc.CheckPhaseLive, Summary: "PR #42 live", RootSlug: "pr-42-api", RootParentSlug: "api",
+		FeedbackDeploymentID: "first-deployment"}}
 	building43 := previewPRResult{PRNumber: 43, Check: previewSetCheck{
-		Phase: githubdgrpc.CheckPhaseBuilding, Summary: "PR #43 building", RootSlug: "pr-43-api"}}
+		Phase: githubdgrpc.CheckPhaseBuilding, Summary: "PR #43 building", RootSlug: "pr-43-api",
+		FeedbackDeploymentID: "second-deployment"}}
 	got := combinePreviewSetChecks(42, []previewPRResult{live42, building43})
 	if !got.CurrentHead || got.Phase != githubdgrpc.CheckPhaseBuilding ||
-		!strings.Contains(got.Summary, "1/2 PR environments") || got.CommentSummary != "PR #42 live" || got.RootSlug != "pr-42-api" {
+		!strings.Contains(got.Summary, "1/2 PR environments") || got.CommentSummary != "PR #42 live" ||
+		got.RootSlug != "pr-42-api" || got.FeedbackDeploymentID != "first-deployment" {
 		t.Fatalf("shared SHA partial result = %+v", got)
 	}
 	building43.Check.Phase, building43.Check.Summary = githubdgrpc.CheckPhaseFailed, "PR #43 failed"
+	live42.Check.WorkloadSummary = "\n\n`web` · Application response verification verified (HTTP 200)."
+	building43.Check.WorkloadSummary = "\n\n`api` · Application response verification failed (HTTP 503)."
 	got = combinePreviewSetChecks(42, []previewPRResult{live42, building43})
-	if got.Phase != githubdgrpc.CheckPhaseFailed || !strings.Contains(got.Summary, "PR #43 failed") {
+	if got.Phase != githubdgrpc.CheckPhaseFailed || !strings.Contains(got.Summary, "PR #43 failed") ||
+		!strings.Contains(got.Summary, "PR #42"+live42.Check.WorkloadSummary) ||
+		!strings.Contains(got.Summary, "PR #43"+building43.Check.WorkloadSummary) ||
+		got.CommentSummary != live42.Check.Summary+live42.Check.WorkloadSummary {
 		t.Fatalf("shared SHA failure result = %+v", got)
 	}
 	building43.Check.Phase = githubdgrpc.CheckPhaseLive

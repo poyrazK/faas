@@ -5,10 +5,13 @@
 import type { ProjectEnvironmentBranchResponse } from './ProjectEnvironmentBranchResponse.js';
 import type { ProjectEnvironmentCloneOperationResponse } from './ProjectEnvironmentCloneOperationResponse.js';
 import type { ProjectEnvironmentCloneResponse } from './ProjectEnvironmentCloneResponse.js';
+import type { ProjectPromotionBackupPolicy } from './ProjectPromotionBackupPolicy.js';
 /**
  * Durable named environment target for a project.
  */
 export type ProjectEnvironmentResponse = {
+  promotion_backup_warn_before_seconds?: number;
+  promotion_backup_policy?: ProjectPromotionBackupPolicy;
   id: string;
   project_id: string;
   /**

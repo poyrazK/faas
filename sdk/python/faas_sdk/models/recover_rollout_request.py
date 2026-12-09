@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.app_release_review import AppReleaseReview
+    from ..models.comparison_canary_abort_guard import ComparisonCanaryAbortGuard
 
 
 T = TypeVar("T", bound="RecoverRolloutRequest")
@@ -43,6 +44,8 @@ class RecoverRolloutRequest:
     """For advance and promote: the canary step the caller observed. The recovery is refused with
     canary_step_conflict when the running canary is at another step, and with 404 when no canary is running. Not
     allowed with abort or deployment_id."""
+    comparison_abort: ComparisonCanaryAbortGuard | Unset = UNSET
+    """Reviewed stage and positive candidate traffic on an exact balanced comparison canary."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -64,6 +67,10 @@ class RecoverRolloutRequest:
 
         expected_step = self.expected_step
 
+        comparison_abort: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.comparison_abort, Unset):
+            comparison_abort = self.comparison_abort.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -81,12 +88,15 @@ class RecoverRolloutRequest:
             field_dict["expected_predecessor_deployment_id"] = expected_predecessor_deployment_id
         if expected_step is not UNSET:
             field_dict["expected_step"] = expected_step
+        if comparison_abort is not UNSET:
+            field_dict["comparison_abort"] = comparison_abort
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.app_release_review import AppReleaseReview
+        from ..models.comparison_canary_abort_guard import ComparisonCanaryAbortGuard
 
         d = dict(src_dict)
         action = check_recover_rollout_request_action(d.pop("action"))
@@ -116,6 +126,13 @@ class RecoverRolloutRequest:
 
         expected_step = d.pop("expected_step", UNSET)
 
+        _comparison_abort = d.pop("comparison_abort", UNSET)
+        comparison_abort: ComparisonCanaryAbortGuard | Unset
+        if isinstance(_comparison_abort, Unset):
+            comparison_abort = UNSET
+        else:
+            comparison_abort = ComparisonCanaryAbortGuard.from_dict(_comparison_abort)
+
         recover_rollout_request = cls(
             action=action,
             expected_review=expected_review,
@@ -123,6 +140,7 @@ class RecoverRolloutRequest:
             deployment_id=deployment_id,
             expected_predecessor_deployment_id=expected_predecessor_deployment_id,
             expected_step=expected_step,
+            comparison_abort=comparison_abort,
         )
 
         recover_rollout_request.additional_properties = d

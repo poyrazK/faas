@@ -16,7 +16,7 @@ import (
 type listEnvironmentActionsArgs struct {
 	Project     string `json:"project" jsonschema:"Existing Gregale project slug"`
 	Environment string `json:"environment" jsonschema:"Exact target named environment"`
-	Limit       int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 50; default 20"`
+	Limit       int    `json:"limit,omitempty" jsonschema:"1 to 50 (default 20)"`
 	Before      string `json:"before,omitempty" jsonschema:"Opaque next_before cursor for this connection and target"`
 }
 

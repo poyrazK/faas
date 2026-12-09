@@ -1,11 +1,27 @@
 ---
 name: diagnose
-description: Find out why a Gregale app is down, failing, slow or returning errors, from its deployments, health, error groups, metrics and logs. Use when the user reports a broken, erroring or slow Gregale app or a failed Gregale deployment.
+description: Diagnose a failed Gregale PR preview or an app that is down, slow, or returning errors. Use for failed preview links, deployment failures, and runtime errors.
 ---
 
 # Diagnose a Gregale app
 
 Investigate before changing anything.
+
+## Fix a failed private PR preview
+
+- Read the preview slug and deployment ID from the failure link. Use
+  `gregale_get_preview` with the parent app and preview slug. Pass a matching
+  failure lookup as `fix_handoff` to get the source and recorded HTTP check.
+  For an earlier failure, use `regression.failed_deployment_id` from the link.
+- Pass the handoff's local reproduction and fix-check commands to the coding
+  workspace. Run the fix check there before pushing the change to the PR.
+- After the push, call `gregale_get_preview` with
+  `fix_verification.review_url` set to the signed-in failed deployment link and
+  `fix_verification.fix_commit_sha` set to the full fix SHA.
+- While `awaiting_fix` is true, use **Follow fix deployment** on the preview
+  card or recheck with the returned selectors. Once the fix is pinned, share
+  `preview_fix_comparison_url`. Use it alone as `fix_verification.review_url`
+  to verify the same pair after the PR advances.
 
 ## 1. Find the app
 

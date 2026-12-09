@@ -1,6 +1,7 @@
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 
@@ -20,6 +21,11 @@ def _get_kwargs(
     verify: bool | Unset = False,
     migrate: bool | Unset = False,
     workers: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
+    postgres_schema_baselines: str | Unset = UNSET,
+    postgres_writer_evidence: str | Unset = UNSET,
+    postgres_writer_selection: str | Unset = UNSET,
+    postgres_writer_qualification: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -33,6 +39,19 @@ def _get_kwargs(
     params["migrate"] = migrate
 
     params["workers"] = workers
+
+    params["backup_max_age"] = backup_max_age
+
+    params["postgres_schema_baselines"] = postgres_schema_baselines
+
+    params["postgres_writer_evidence"] = postgres_writer_evidence
+
+    params["postgres_writer_selection"] = postgres_writer_selection
+
+    json_postgres_writer_qualification: str | Unset = UNSET
+    if not isinstance(postgres_writer_qualification, Unset):
+        json_postgres_writer_qualification = str(postgres_writer_qualification)
+    params["postgres_writer_qualification"] = json_postgres_writer_qualification
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -103,6 +122,11 @@ def sync_detailed(
     verify: bool | Unset = False,
     migrate: bool | Unset = False,
     workers: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
+    postgres_schema_baselines: str | Unset = UNSET,
+    postgres_writer_evidence: str | Unset = UNSET,
+    postgres_writer_selection: str | Unset = UNSET,
+    postgres_writer_qualification: UUID | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentPromotionPreviewResponse]:
     """Preview promotion of live workloads between project environments.
 
@@ -133,6 +157,11 @@ def sync_detailed(
         verify (bool | Unset):  Default: False.
         migrate (bool | Unset):  Default: False.
         workers (bool | Unset):  Default: False.
+        backup_max_age (str | Unset):
+        postgres_schema_baselines (str | Unset):
+        postgres_writer_evidence (str | Unset):
+        postgres_writer_selection (str | Unset):
+        postgres_writer_qualification (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -150,6 +179,11 @@ def sync_detailed(
         verify=verify,
         migrate=migrate,
         workers=workers,
+        backup_max_age=backup_max_age,
+        postgres_schema_baselines=postgres_schema_baselines,
+        postgres_writer_evidence=postgres_writer_evidence,
+        postgres_writer_selection=postgres_writer_selection,
+        postgres_writer_qualification=postgres_writer_qualification,
     )
 
     response = client.get_httpx_client().request(
@@ -169,6 +203,11 @@ def sync(
     verify: bool | Unset = False,
     migrate: bool | Unset = False,
     workers: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
+    postgres_schema_baselines: str | Unset = UNSET,
+    postgres_writer_evidence: str | Unset = UNSET,
+    postgres_writer_selection: str | Unset = UNSET,
+    postgres_writer_qualification: UUID | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentPromotionPreviewResponse | None:
     """Preview promotion of live workloads between project environments.
 
@@ -199,6 +238,11 @@ def sync(
         verify (bool | Unset):  Default: False.
         migrate (bool | Unset):  Default: False.
         workers (bool | Unset):  Default: False.
+        backup_max_age (str | Unset):
+        postgres_schema_baselines (str | Unset):
+        postgres_writer_evidence (str | Unset):
+        postgres_writer_selection (str | Unset):
+        postgres_writer_qualification (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -217,6 +261,11 @@ def sync(
         verify=verify,
         migrate=migrate,
         workers=workers,
+        backup_max_age=backup_max_age,
+        postgres_schema_baselines=postgres_schema_baselines,
+        postgres_writer_evidence=postgres_writer_evidence,
+        postgres_writer_selection=postgres_writer_selection,
+        postgres_writer_qualification=postgres_writer_qualification,
     ).parsed
 
 
@@ -230,6 +279,11 @@ async def asyncio_detailed(
     verify: bool | Unset = False,
     migrate: bool | Unset = False,
     workers: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
+    postgres_schema_baselines: str | Unset = UNSET,
+    postgres_writer_evidence: str | Unset = UNSET,
+    postgres_writer_selection: str | Unset = UNSET,
+    postgres_writer_qualification: UUID | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentPromotionPreviewResponse]:
     """Preview promotion of live workloads between project environments.
 
@@ -260,6 +314,11 @@ async def asyncio_detailed(
         verify (bool | Unset):  Default: False.
         migrate (bool | Unset):  Default: False.
         workers (bool | Unset):  Default: False.
+        backup_max_age (str | Unset):
+        postgres_schema_baselines (str | Unset):
+        postgres_writer_evidence (str | Unset):
+        postgres_writer_selection (str | Unset):
+        postgres_writer_qualification (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -277,6 +336,11 @@ async def asyncio_detailed(
         verify=verify,
         migrate=migrate,
         workers=workers,
+        backup_max_age=backup_max_age,
+        postgres_schema_baselines=postgres_schema_baselines,
+        postgres_writer_evidence=postgres_writer_evidence,
+        postgres_writer_selection=postgres_writer_selection,
+        postgres_writer_qualification=postgres_writer_qualification,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -294,6 +358,11 @@ async def asyncio(
     verify: bool | Unset = False,
     migrate: bool | Unset = False,
     workers: bool | Unset = False,
+    backup_max_age: str | Unset = UNSET,
+    postgres_schema_baselines: str | Unset = UNSET,
+    postgres_writer_evidence: str | Unset = UNSET,
+    postgres_writer_selection: str | Unset = UNSET,
+    postgres_writer_qualification: UUID | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentPromotionPreviewResponse | None:
     """Preview promotion of live workloads between project environments.
 
@@ -324,6 +393,11 @@ async def asyncio(
         verify (bool | Unset):  Default: False.
         migrate (bool | Unset):  Default: False.
         workers (bool | Unset):  Default: False.
+        backup_max_age (str | Unset):
+        postgres_schema_baselines (str | Unset):
+        postgres_writer_evidence (str | Unset):
+        postgres_writer_selection (str | Unset):
+        postgres_writer_qualification (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -343,5 +417,10 @@ async def asyncio(
             verify=verify,
             migrate=migrate,
             workers=workers,
+            backup_max_age=backup_max_age,
+            postgres_schema_baselines=postgres_schema_baselines,
+            postgres_writer_evidence=postgres_writer_evidence,
+            postgres_writer_selection=postgres_writer_selection,
+            postgres_writer_qualification=postgres_writer_qualification,
         )
     ).parsed

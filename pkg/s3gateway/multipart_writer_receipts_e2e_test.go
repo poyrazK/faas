@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -17,6 +18,8 @@ import (
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
+	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -58,6 +61,66 @@ func (s *observingPartPutJournal) DispatchObjectMultipartPartPutMutation(ctx con
 
 func TestMultipartIndependentWriterReceiptsMem(t *testing.T) {
 	multipartIndependentWriterReceipts(t, func(t *testing.T) multipartCopyIntegrationStore { return state.NewMemStore() })
+}
+
+func TestOwnedMultipartPartClosureSettlesExactWriter(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		confirmed bool
+	}{{name: "confirmed attempt", confirmed: true}, {name: "different attempt"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := state.NewMemStore()
+			origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Query().Has("uploads") {
+					_, _ = io.WriteString(w, `<InitiateMultipartUploadResult><UploadId>native-part</UploadId></InitiateMultipartUploadResult>`)
+					return
+				}
+				attempt := r.Header.Get(objectrecovery.MultipartPartAttemptHeader)
+				if r.Method != http.MethodPut || !objectrecovery.ValidPartAttempt(attempt) {
+					t.Error("invalid part request", r.Method, attempt)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				_, _ = io.Copy(io.Discard, r.Body)
+				if !tc.confirmed {
+					attempt = uuid.NewString()
+				}
+				w.Header().Set(objectrecovery.RejectedMultipartPartAttemptHeader, attempt)
+				writeS3Error(w, http.StatusConflict, objectrecovery.MultipartPartWritesClosedCode, objectrecovery.MultipartPartWritesClosedMessage, r.URL.Path, "node")
+			})
+			f := newMultipartCopyIntegrationWithProvider(t, st, origin)
+			id := f.initiate(t, "destination")
+			upload, err := st.GetObjectMultipartUpload(t.Context(), f.bucket.AccountID, f.bucket.AppID, f.bucket.ID, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider, err := objectstorage.NewS3(objectstorage.BackendConfig{
+				Endpoint: f.nativeEndpoint, S3Region: "us-east-1", PathStyle: true, OwnedNodeReceipts: true, AccessKeyEnv: "KEY", SecretKeyEnv: "SECRET",
+			}, func(string) string { return "local-provider-test-credential" })
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(http.MethodPut, "/assets/destination", strings.NewReader("abc")).WithContext(t.Context())
+			integrity, err := newRequestIntegrityReader(r.Body, r.ContentLength, "UNSIGNED-PAYLOAD", r.Header)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			f.handler.forwardMultipartPart(w, r, requestContext{bucket: f.bucket, provider: provider}, upload, 1, integrity, st)
+			code := "ConditionalRequestConflict"
+			if tc.confirmed {
+				code = objectrecovery.MultipartPartWritesClosedCode
+			}
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "<Code>"+code+"</Code>") ||
+				w.Header().Get(objectrecovery.RejectedMultipartPartAttemptHeader) != "" {
+				t.Fatalf("unexpected public rejection: %d %s", w.Code, w.Body.String())
+			}
+			pending, err := st.ListObjectMultipartPartRecovery(t.Context(), "", 10)
+			if err != nil || (len(pending) == 0) != tc.confirmed {
+				t.Fatalf("writer settlement did not match the provider proof: %d pending, %v", len(pending), err)
+			}
+		})
+	}
 }
 
 func TestMultipartIndependentWriterReceiptsPG(t *testing.T) {

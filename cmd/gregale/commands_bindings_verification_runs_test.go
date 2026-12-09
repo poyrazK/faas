@@ -67,7 +67,7 @@ func TestDurableVerificationCrashChild(t *testing.T) {
 			t.Fatalf("resume exit=%d", code)
 		}
 	} else {
-		if code := main.RunDurableBindingVerification(context.Background(), client, "receipt", os.Getenv("GREGALE_VERIFICATION_TEST_DEPLOYMENT"), id, false, false, os.Getenv("GREGALE_VERIFICATION_TEST_QUEUE") == "1", time.Millisecond, 10*time.Second); code != 0 {
+		if code := main.RunDurableBindingVerification(context.Background(), client, "receipt", os.Getenv("GREGALE_VERIFICATION_TEST_DEPLOYMENT"), id, false, false, os.Getenv("GREGALE_VERIFICATION_TEST_QUEUE") == "1", time.Millisecond, 10*time.Second, nil); code != 0 {
 			t.Fatalf("create exit=%d", code)
 		}
 	}

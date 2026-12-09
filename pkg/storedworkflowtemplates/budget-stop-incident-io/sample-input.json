@@ -1,0 +1,12 @@
+{
+  "id": "evt-sample",
+  "source": "gregale.budgets",
+  "type": "budget.stopped",
+  "data": {
+    "policy_id": "policy-42",
+    "revision": 3,
+    "period_start": "2026-12-01T00:00:00Z",
+    "period_end": "2027-01-01T00:00:00Z",
+    "resume_rule": "next_period"
+  }
+}

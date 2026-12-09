@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} — Gregale</title>
+  <style nonce="{{.Nonce}}">
+    :root { color-scheme: light dark; }
+    body { font: 1rem/1.5 system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 54rem; }
+    .releases { display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+    dd { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+    button { padding: .45rem .8rem; font: inherit; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main>
+    {{with .Data}}
+    <h1>{{if .Tracking}}Track preview fix{{else}}Preview fix comparison{{end}}</h1>
+    <p>{{.Preview}} · PR #{{.PRNumber}}</p>
+    <p>{{.Detail}}</p>
+    <div class="releases">
+      <section><h2>Before</h2>
+        <dl>
+          {{if .Before.CommitSHA}}<dt>Commit</dt><dd><code>{{.Before.CommitSHA}}</code></dd>{{end}}
+          <dt>Deployment</dt><dd><a href="{{.BeforeURL}}"><code>{{.Before.DeploymentID}}</code></a></dd>
+          {{if .Before.Build}}<dt>Build</dt><dd><code>{{.Before.Build.BuildID}}</code> · {{.Before.Build.Step}} exited {{.Before.Build.ExitCode}}</dd>
+          {{else if not .Tracking}}<dt>Recorded check</dt><dd>{{with .Before.Check}}{{if .Path}}GET <code>{{.Path}}</code> · {{end}}HTTP {{.HTTPStatus}}{{else}}Unavailable{{end}}</dd>{{end}}
+        </dl>
+      </section>
+      <section><h2>After</h2>
+        <dl>
+          <dt>Commit</dt><dd><code>{{.After.CommitSHA}}</code></dd>
+          {{if .After.DeploymentID}}<dt>Deployment</dt><dd><a href="{{.AfterURL}}"><code>{{.After.DeploymentID}}</code></a></dd>{{end}}
+          {{if .Before.Build}}<dt>Build</dt><dd>{{with .After.Build}}<code>{{.BuildID}}</code> · {{.Status}}{{if .Step}} · {{.Step}} exited {{.ExitCode}}{{end}}{{else}}Unavailable{{end}}</dd>
+          {{else if not .Tracking}}<dt>Recorded check</dt><dd>{{with .After.Check}}{{if .Path}}GET <code>{{.Path}}</code> · {{end}}HTTP {{.HTTPStatus}}{{else}}Unavailable{{end}}</dd>{{end}}
+        </dl>
+      </section>
+    </div>
+    {{if .Tracking}}<p><a href="">Refresh tracking status</a></p>{{end}}
+    {{with .Publication}}
+    <p role="status">GitHub publication · <strong>{{.Label}}</strong></p>
+    {{if .GitHubCheckURL}}<p><a href="{{.GitHubCheckURL}}">Open GitHub check</a></p>{{end}}
+    {{if or (eq .Status "queued") (and (not $.Data.Tracking) (eq .Status "waiting_for_verification"))}}<p><a href="">Refresh publication status</a></p>{{end}}
+    {{end}}
+    {{if .CSRF}}
+    <p>Publish the verdict and this signed-in link on the commit’s GitHub preview check.</p>
+    <form method="post" action="{{.Action}}">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit">{{if .Retry}}Retry publication{{else}}Publish comparison to PR{{end}}</button>
+    </form>
+    {{end}}
+    {{end}}
+  </main>
+</body>
+</html>

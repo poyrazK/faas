@@ -1,8 +1,9 @@
 from typing import Literal
 
-DeploymentResponseBuildCacheStatus = Literal["hit", "invalidated", "miss"]
+DeploymentResponseBuildCacheStatus = Literal["bypassed", "hit", "invalidated", "miss"]
 
 DEPLOYMENT_RESPONSE_BUILD_CACHE_STATUS_VALUES: set[DeploymentResponseBuildCacheStatus] = {
+    "bypassed",
     "hit",
     "invalidated",
     "miss",

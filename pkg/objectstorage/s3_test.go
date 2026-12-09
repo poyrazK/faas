@@ -424,6 +424,25 @@ func TestS3CopyObjectAndDelimitedListing(t *testing.T) {
 	}
 }
 
+func TestRegistrySignedPartDownloadsOptIn(t *testing.T) {
+	backend := testBackend()
+	config := Config{DefaultRegion: backend.Region, Defaults: map[string]string{backend.Region: backend.ID}, Backends: []BackendConfig{backend}}
+	for _, flag := range []string{"", "0", "1"} {
+		registry, err := NewRegistry(config, func(name string) string {
+			if name == SignedPartDownloadsEnabledEnv {
+				return flag
+			}
+			return testCredentials(name)
+		}, map[string]Factory{"s3": NewS3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if registry.SignedPartDownloadsEnabled != (flag == "1") {
+			t.Fatalf("unexpected part download availability for %q", flag)
+		}
+	}
+}
+
 func TestRegistryProviderSwitch(t *testing.T) {
 	a := testBackend()
 	b := a

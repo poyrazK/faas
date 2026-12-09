@@ -85,5 +85,8 @@ func (m *MemStore) FailBuild(_ context.Context, claim Build, fc FailureClass, me
 	m.putBuildLocked(b.ID, b)
 	m.failDeploymentLocked(d, message)
 	m.markDeploymentSnapshotsStaleLocked(d.ID)
+	if claim.Kind == DeploymentKindPreview {
+		m.appendDeploymentLogLocked(d.ID, "build", "FAILED: "+message+"\n")
+	}
 	return nil
 }

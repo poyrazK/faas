@@ -57,9 +57,10 @@ var ErrInvalid = errors.New("invalid verification contract")
 
 // Contract is one gregale.verify.yaml document.
 type Contract struct {
-	Version        int     `yaml:"version" json:"version"`
-	TimeoutSeconds int     `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
-	Checks         []Check `yaml:"checks" json:"checks"`
+	Version              int     `yaml:"version" json:"version"`
+	TimeoutSeconds       int     `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
+	PreviewResponseCheck string  `yaml:"preview_response_check,omitempty" json:"preview_response_check,omitempty"`
+	Checks               []Check `yaml:"checks" json:"checks"`
 }
 
 // Check is one named check. Exactly one of HTTP, MCP or SQL is set.
@@ -318,8 +319,23 @@ func (c Contract) Validate() error {
 		if misplacedSecretRef(check) {
 			return invalidf("check %q: ${secret:NAME} is substituted only in http header values", check.Name)
 		}
+		if check.Name == c.PreviewResponseCheck && !check.isPreviewResponseCheck() {
+			return invalidf("preview_response_check must name a required GET without a request body and with the default 2xx assertion")
+		}
+	}
+	if c.PreviewResponseCheck != "" && !seen[c.PreviewResponseCheck] {
+		return invalidf("preview_response_check must name a check in this contract")
 	}
 	return c.validateSecretRefs()
+}
+
+func (c Check) isPreviewResponseCheck() bool {
+	h := c.HTTP
+	if h == nil || c.Advisory || h.EffectiveMethod() != http.MethodGet || h.Body != "" || h.JSON != nil {
+		return false
+	}
+	e := h.Expect
+	return len(e.Status) == 0 && e.MaxLatencyMS == 0 && len(e.Headers) == 0 && len(e.BodyContains) == 0 && len(e.JSON) == 0
 }
 
 func validatePath(path string) error {

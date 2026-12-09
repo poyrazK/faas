@@ -194,9 +194,11 @@ func (r *Reconciler) Run(ctx context.Context) error {
 	}
 }
 
-// SweepRestoreDrills advances the private copy lifecycle independently of Sweep.
+// SweepRestoreDrills enqueues due drills and advances the private copy lifecycle independently of Sweep.
 func (r *Reconciler) SweepRestoreDrills(ctx context.Context) error {
-	return r.service.sweepRestoreDrills(ctx, min(r.batchSize, 4))
+	limit := min(r.batchSize, 4)
+	scheduleErr := r.service.sweepRestoreDrillSchedules(ctx, limit)
+	return errors.Join(scheduleErr, r.service.sweepRestoreDrills(ctx, limit))
 }
 
 func (r *Reconciler) runRestoreDrills(ctx context.Context) {

@@ -3,17 +3,14 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Protection update for a project environment: whether it is protected, how long its held changes wait for a decision, and which channels hear about them. Omitted fields stay as they are; at least one is required.
+ * Protection policy update for a project environment.
  */
 export type UpdateProjectEnvironmentRequest = {
+  promotion_backup_warn_before_seconds?: number;
   protected?: boolean;
   /**
-   * How long a held change waits for a decision, 60 to 20160 minutes; 0 restores the default 72 hours.
+   * Maximum original capture age for the latest verified portable backup at promotion admission. Zero disables the policy. A positive limit requires a protected environment and an administrator.
    */
-  change_expiry_minutes?: number;
-  /**
-   * Names of Slack or email notification channels told when a change is held, approved, rejected or expires; empty tells none.
-   */
-  notify_channels?: Array<string>;
+  promotion_backup_max_age_seconds?: number;
 };
 

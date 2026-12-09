@@ -39,7 +39,7 @@ func RunReadOnlyStatement(ctx context.Context, conn *pgx.Conn, req ReadOnlyQuery
 	// The platform catalog query must not resolve operators or aggregates
 	// from a customer-controlled search_path. Keep arbitrary user queries'
 	// existing search_path behavior unchanged.
-	if req.SQL == api.DataAPICatalogPreviewSQL {
+	if req.SQL == api.DataAPICatalogPreviewSQL || req.SQL == api.ManagedPostgresSchemaSQL {
 		if _, err := tx.Exec(ctx, "SET LOCAL search_path = pg_catalog"); err != nil {
 			return ReadOnlyQueryResult{}, ErrUnavailable
 		}

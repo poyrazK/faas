@@ -18,6 +18,10 @@ func (s *Service) PlanRestoreDrill(ctx context.Context, accountID, sourceID stri
 	if err != nil {
 		return api.ManagedPostgresRestoreDrillPlan{}, err
 	}
+	return s.planRestoreDrill(ctx, source, req, withinPlan)
+}
+
+func (s *Service) planRestoreDrill(ctx context.Context, source Database, req api.ManagedPostgresRestoreDrillPlanRequest, withinPlan func(Database) bool) (api.ManagedPostgresRestoreDrillPlan, error) {
 	plan := api.ManagedPostgresRestoreDrillPlan{
 		SourceDatabaseID: source.ID,
 		EvaluatedAt:      s.now().UTC(),

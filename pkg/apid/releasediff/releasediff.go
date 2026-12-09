@@ -174,15 +174,28 @@ var commitSHA = func(s string) bool {
 // CompareURL links GitHub's compare page when both releases came from the
 // same GitHub repository; otherwise it is empty.
 func CompareURL(fromSource, toSource, fromCommit, toCommit string) string {
-	repo := githubRepo(toSource)
-	if repo == "" || repo != githubRepo(fromSource) || !commitSHA(fromCommit) || !commitSHA(toCommit) {
+	repo := githubRepo(toSource, toCommit)
+	if repo == "" || !strings.EqualFold(repo, githubRepo(fromSource, fromCommit)) || !commitSHA(fromCommit) || !commitSHA(toCommit) {
 		return ""
 	}
 	return "https://github.com/" + repo + "/compare/" + fromCommit + "..." + toCommit
 }
 
-// githubRepo is "owner/name" for an https GitHub URL, or empty.
-func githubRepo(raw string) string {
+// githubRepo accepts GitHub provenance and the pinned archive locators used
+// by source deployments. Archive locators must name the deployment's commit.
+func githubRepo(raw, commit string) string {
+	if archive, ok := strings.CutPrefix(raw, "https://codeload.github.com/"); ok {
+		if repo, pinned := strings.CutSuffix(archive, "/tar.gz/"+commit); pinned && api.ValidAgentRepository(repo) {
+			return repo
+		}
+		return ""
+	}
+	if source, ok := strings.CutPrefix(raw, "github://"); ok {
+		if repo, pinned := strings.CutSuffix(source, "@"+commit); pinned && api.ValidAgentRepository(repo) {
+			return repo
+		}
+		return ""
+	}
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "github.com") || u.User != nil {
 		return ""

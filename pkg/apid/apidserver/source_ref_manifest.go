@@ -317,6 +317,10 @@ func readSourceRefManifestBytes(sourcePath, sourceRoot string) ([]byte, string, 
 }
 
 func readSourceRefArchiveFileBytes(sourcePath, sourceRoot string, names []string, maxBytes int64, label string) ([]byte, string, bool, error) {
+	return readSourceRefArchiveFile(sourcePath, sourceRoot, names, maxBytes, label, false)
+}
+
+func readSourceRefArchiveFile(sourcePath, sourceRoot string, names []string, maxBytes int64, label string, strict bool) ([]byte, string, bool, error) {
 	candidates, err := sourceRefManifestCandidates(sourcePath, sourceRoot)
 	if err != nil {
 		return nil, "", false, err
@@ -345,6 +349,7 @@ func readSourceRefArchiveFileBytes(sourcePath, sourceRoot string, names []string
 	var best []byte
 	var bestName string
 	bestRank := 0
+	seen := make(map[string]bool)
 	for {
 		hdr, nextErr := tr.Next()
 		if errors.Is(nextErr, io.EOF) {
@@ -355,8 +360,17 @@ func readSourceRefArchiveFileBytes(sourcePath, sourceRoot string, names []string
 		}
 		name := strings.TrimSuffix(tarball.TrimLeadingDotSlash(hdr.Name), "/")
 		rank, ok := wanted[name]
-		if !ok || hdr.Typeflag != tar.TypeReg {
+		if !ok {
 			continue
+		}
+		if strict && (seen[name] || hdr.Typeflag != tar.TypeReg) {
+			return nil, "", false, fmt.Errorf("%s must be a single regular file", label)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		if strict {
+			seen[name] = true
 		}
 		if hdr.Size > maxBytes {
 			return nil, "", false, fmt.Errorf("%s %q exceeds %d bytes", label, name, maxBytes)
