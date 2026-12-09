@@ -243,13 +243,12 @@ func cloneBindingCatalogueCapturesObjectComputeBinding(t *testing.T, s cloneBind
 // defaults, so the clone's copy is keyless and sets the same variables.
 func TestMemCloneBindingCatalogueCapturesKeylessBinding(t *testing.T) {
 	for _, defaults := range []bool{false, true} {
-		cloneBindingCatalogueCapturesKeylessBinding(t, defaults)
+		cloneBindingCatalogueCapturesKeylessBinding(t, state.NewMemStore(), defaults)
 	}
 }
 
-func cloneBindingCatalogueCapturesKeylessBinding(t *testing.T, defaults bool) {
+func cloneBindingCatalogueCapturesKeylessBinding(t *testing.T, s cloneBindingTestStore, defaults bool) {
 	t.Helper()
-	s := state.NewMemStore()
 	ctx := context.Background()
 	a, p, app, op := cloneBindingFixture(t, s)
 	bucket := cloneBindingBucket(t, s, a, app, "compute", "production", true)

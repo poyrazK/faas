@@ -164,3 +164,11 @@ when the binding owns the unprefixed AWS SDK variables. The checkpoint
 expects that variable set, and the copy is created keyless with a fresh,
 undelivered key and the same variables. The `keyless_bucket_binding_unsupported`
 blocker is gone.
+
+The copy is made without the preview capability and same-name checks that
+`add bucket --keyless` runs. The source already holds a keyless binding the
+clone must reproduce. Refusing at copy time would stall a clone that capture
+accepted, and falling back to a keyed copy would hand a key to the guest. The
+copy's bucket is the clone's own fresh bucket, so the name check has nothing
+to compare against. Checkpoint clones carry the same flags on their credential
+slots and validate them, along with the key prefix, against the prepared copy.
