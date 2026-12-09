@@ -13,6 +13,7 @@ import type { SecretFile } from './SecretFile.js';
 import type { ServiceBindingTransport } from './ServiceBindingTransport.js';
 import type { ServiceReplicas } from './ServiceReplicas.js';
 import type { TracingConfig } from './TracingConfig.js';
+import type { Ulimit } from './Ulimit.js';
 import type { WarmupHook } from './WarmupHook.js';
 import type { WorkerScaling } from './WorkerScaling.js';
 import type { WorkloadPort } from './WorkloadPort.js';
@@ -73,6 +74,10 @@ export type AppManifest = {
    * Lines added to the guest's /etc/hosts, from the app's Compose service extra_hosts.
    */
   extra_hosts?: Array<HostEntry>;
+  /**
+   * Resource limits guest-init sets on the app process before it runs, from the app's Compose service ulimits, sorted by name.
+   */
+  ulimits?: Array<Ulimit>;
   /**
    * OCI StopGracePeriod as a Go duration string (e.g. "30s"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate.
    */

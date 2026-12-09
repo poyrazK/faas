@@ -518,6 +518,8 @@ func applyProjectImage(manifest *state.AppManifest, w reposcan.Workload) {
 	// (ADR-20261208090000).
 	manifest.ProjectHostname = w.Hostname
 	manifest.ProjectExtraHosts = api.CloneHostEntries(w.ExtraHosts)
+	// And sets the Compose ulimits on the app process (ADR-20261208170000).
+	manifest.ProjectUlimits = api.CloneUlimits(w.Ulimits)
 	// A Compose service run to completion is this app's release command
 	// (ADR-20261102192943); every deploy path reads it from here.
 	manifest.ProjectReleaseCommand, manifest.ProjectReleaseCommandShell = composeReleaseCommand(w)

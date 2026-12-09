@@ -2050,6 +2050,7 @@ export type { TrafficRuntimeFeatureStatus } from './TrafficRuntimeFeatureStatus.
 export type { TrafficRuntimeStatus } from './TrafficRuntimeStatus.js';
 export type { TransferOwnershipRequest } from './TransferOwnershipRequest.js';
 export type { TriggerKind } from './TriggerKind.js';
+export type { Ulimit } from './Ulimit.js';
 export type { UpdateAccountBillingInfoRequest } from './UpdateAccountBillingInfoRequest.js';
 export type { UpdateAccountReleaseWebhookRequest } from './UpdateAccountReleaseWebhookRequest.js';
 export type { UpdateAlertRuleRequest } from './UpdateAlertRuleRequest.js';

@@ -252,6 +252,9 @@ type AppManifest struct {
 	// adds the entries to /etc/hosts before the app starts.
 	Hostname   string      `json:"hostname,omitempty"`
 	ExtraHosts []HostEntry `json:"extra_hosts,omitempty"`
+	// Ulimits are a Compose service's ulimits (ADR-20261208170000), sorted
+	// by name; guest-init sets them on the app process before it runs.
+	Ulimits []Ulimit `json:"ulimits,omitempty"`
 	// StopGracePeriod mirrors OCI StopGracePeriod (the OCI image
 	// spec doesn't carry it; M-2 will populate from operator
 	// override or per-plan cap). Currently always zero.
@@ -971,6 +974,9 @@ func (m AppManifest) ValidatePlan(plan Plan) error {
 		return fmt.Errorf("app manifest: %w", err)
 	}
 	if err := ValidateHostEntries(m.ExtraHosts); err != nil {
+		return fmt.Errorf("app manifest: %w", err)
+	}
+	if err := ValidateUlimits("ulimits", m.Ulimits); err != nil {
 		return fmt.Errorf("app manifest: %w", err)
 	}
 	limits, ok := LimitsFor(plan)
