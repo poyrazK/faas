@@ -21,8 +21,8 @@ const maxDatabasePages = 5
 
 type postgresQueryArgs struct {
 	App         string `json:"app" jsonschema:"App slug the database is bound to"`
-	Project     string `json:"project,omitempty" jsonschema:"Project slug for a named environment"`
-	Environment string `json:"environment,omitempty" jsonschema:"Named environment; omit for default"`
+	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
 	Database    string `json:"database" jsonschema:"Database ID or name from gregale_list_databases"`
 	SQL         string `json:"sql" jsonschema:"One read-only statement (SELECT, WITH, EXPLAIN, ...); at most 64 KiB"`
 	MaxRows     int    `json:"max_rows,omitempty" jsonschema:"1 to 1000; default 100"`
@@ -30,8 +30,8 @@ type postgresQueryArgs struct {
 
 type postgresSchemaArgs struct {
 	App         string   `json:"app" jsonschema:"App slug the database is bound to"`
-	Project     string   `json:"project,omitempty" jsonschema:"Project slug for a named environment"`
-	Environment string   `json:"environment,omitempty" jsonschema:"Named environment; omit for default"`
+	Project     string   `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string   `json:"environment,omitempty" jsonschema:"Omit for default"`
 	Database    string   `json:"database" jsonschema:"Database ID or name from gregale_list_databases"`
 	Schema      string   `json:"schema,omitempty" jsonschema:"Schema name; default public"`
 	Tables      []string `json:"tables,omitempty" jsonschema:"Up to 20 table or view names to describe in full; omit for every table, which a large schema lists by name only"`
@@ -62,6 +62,10 @@ func registerPostgresQueries(s *mcp.Server, m *management) {
 // boundDatabase resolves a database ID or name among the databases bound to
 // the app in the selected scope.
 func (m *management) boundDatabase(ctx context.Context, app, project, environment, database string) (string, error) {
+	return m.findBoundDatabase(ctx, app, project, environment, database, false)
+}
+
+func (m *management) findBoundDatabase(ctx context.Context, app, project, environment, database string, exactID bool) (string, error) {
 	if database == "" || len(database) > 128 {
 		return "", invalid("invalid_argument", "database must name a database bound to the app")
 	}
@@ -77,7 +81,7 @@ func (m *management) boundDatabase(ctx context.Context, app, project, environmen
 			if item.Binding != nil && item.Binding.DatabaseID != "" {
 				id = item.Binding.DatabaseID
 			}
-			if id == database || item.Name == database {
+			if id == database || (!exactID && item.Name == database) {
 				return id, nil
 			}
 		}

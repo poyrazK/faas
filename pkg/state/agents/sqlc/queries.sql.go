@@ -2410,7 +2410,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
-  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs,
+  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -2474,6 +2474,7 @@ type GetSandboxSessionRow struct {
 	UserAgent            string
 	BrowserCaptureBodies bool
 	BrowserDialogs       string
+	Docker               bool
 	RequiresAppRead      bool
 	Credentials          []byte
 	StoredBytes          int64
@@ -2530,6 +2531,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.UserAgent,
 		&i.BrowserCaptureBodies,
 		&i.BrowserDialogs,
+		&i.Docker,
 		&i.RequiresAppRead,
 		&i.Credentials,
 		&i.StoredBytes,
@@ -2577,7 +2579,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m,
   coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
   coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies,
-  coalesce(sb.browser_dialogs, '')::text AS browser_dialogs
+  coalesce(sb.browser_dialogs, '')::text AS browser_dialogs, sb.docker
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_egress_proxies ep ON ep.id=sb.egress_proxy_id AND ep.account_id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
@@ -2659,6 +2661,7 @@ type GetSandboxSessionClaimRow struct {
 	UserAgent                string
 	BrowserCaptureBodies     bool
 	BrowserDialogs           string
+	Docker                   bool
 }
 
 // A session that starts from a persisted workspace carries its archive's
@@ -2729,6 +2732,7 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.UserAgent,
 		&i.BrowserCaptureBodies,
 		&i.BrowserDialogs,
+		&i.Docker,
 	)
 	return i, err
 }
@@ -3540,14 +3544,14 @@ const insertSandboxFork = `-- name: InsertSandboxFork :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_dialogs,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
   src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
-  src.browser_capture_bodies,src.browser_dialogs,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
+  src.browser_capture_bodies,src.browser_dialogs,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
   -- ADR-20261208174206 §6: the fork restores its source's memory, so it
   -- trusts the same CA and holds the same placeholders.
@@ -3631,7 +3635,7 @@ const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_dialogs,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
   credentials_sealed,credentials_set,credentials)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
@@ -3643,12 +3647,12 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $24::integer,$25::text,$26::text,$27::double precision,
   $28::double precision,$29::integer,$30::text,
   $31::integer,$32::integer,$33::double precision,
-  $34::boolean,$35::text,$36::boolean,$37::text,$38::boolean,
-  $39::text,$40::text,
-  $41::text,$42::integer,$43::text,
-  $44::text::uuid,$45::text,
-  $46::text,$47::integer,
-  $48::bytea,$49::text::uuid,$50::jsonb)
+  $34::boolean,$35::text,$36::boolean,$37::text,$38::boolean,$39::boolean,
+  $40::text,$41::text,
+  $42::text,$43::integer,$44::text,
+  $45::text::uuid,$46::text,
+  $47::text,$48::integer,
+  $49::bytea,$50::text::uuid,$51::jsonb)
 RETURNING id::text AS id
 `
 
@@ -3690,6 +3694,7 @@ type InsertSandboxSessionParams struct {
 	UserAgent                   pgtype.Text
 	BrowserCaptureBodies        bool
 	BrowserDialogs              pgtype.Text
+	Docker                      bool
 	RequiresAppRead             bool
 	PinnedTemplateRootfsKey     pgtype.Text
 	PinnedTemplateStartCmd      pgtype.Text
@@ -3744,6 +3749,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.UserAgent,
 		arg.BrowserCaptureBodies,
 		arg.BrowserDialogs,
+		arg.Docker,
 		arg.RequiresAppRead,
 		arg.PinnedTemplateRootfsKey,
 		arg.PinnedTemplateStartCmd,
@@ -4971,7 +4977,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
-  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs,
+  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -5042,6 +5048,7 @@ type ListSandboxSessionsRow struct {
 	UserAgent            string
 	BrowserCaptureBodies bool
 	BrowserDialogs       string
+	Docker               bool
 	RequiresAppRead      bool
 	Credentials          []byte
 	StoredBytes          int64
@@ -5111,6 +5118,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.UserAgent,
 			&i.BrowserCaptureBodies,
 			&i.BrowserDialogs,
+			&i.Docker,
 			&i.RequiresAppRead,
 			&i.Credentials,
 			&i.StoredBytes,
@@ -6442,6 +6450,7 @@ WITH session AS (
 )
 UPDATE sandbox_sessions sb SET state='ready', node_id=$1::text, instance_id=$2::text,
   last_activity_at=now(), paused_at=NULL, durability=NULL, resumed_cold=$3::boolean,
+  outcome_code=NULL, outcome_message=NULL,
   expires_at=now()+make_interval(secs=>$4::double precision), updated_at=now()
  WHERE sb.id IN (SELECT id FROM session)
 `
@@ -7970,24 +7979,31 @@ const returnSandboxSessionResume = `-- name: ReturnSandboxSessionResume :execrow
 UPDATE sandbox_sessions SET state='paused',
   resume_requested_at=CASE WHEN $1::boolean THEN coalesce(resume_requested_at, now()) ELSE NULL END,
   resume_not_before=CASE WHEN $1::boolean THEN now()+make_interval(secs=>$2::double precision) END,
+  outcome_code=$3::text, outcome_message=$4::text,
   lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL, updated_at=now()
- WHERE id=$3::text::uuid AND lease_token=$4::text AND state='resuming'
+ WHERE id=$5::text::uuid AND lease_token=$6::text AND state='resuming'
 `
 
 type ReturnSandboxSessionResumeParams struct {
-	Retry        bool
-	RetrySeconds float64
-	SessionID    string
-	LeaseToken   string
+	Retry          bool
+	RetrySeconds   float64
+	OutcomeCode    pgtype.Text
+	OutcomeMessage pgtype.Text
+	SessionID      string
+	LeaseToken     string
 }
 
 // A resume that never booted goes back to paused with its capture. retry
 // keeps the request, so a claim tries again after retry_seconds; a refused
-// resume drops it until apid asks again.
+// resume drops it until apid asks again. outcome_code and outcome_message
+// say why a refused resume did not start (ADR-20261207161113 §1: Docker did
+// not start), or are cleared; the session stays paused with its workspace.
 func (q *Queries) ReturnSandboxSessionResume(ctx context.Context, db DBTX, arg ReturnSandboxSessionResumeParams) (int64, error) {
 	result, err := db.Exec(ctx, returnSandboxSessionResume,
 		arg.Retry,
 		arg.RetrySeconds,
+		arg.OutcomeCode,
+		arg.OutcomeMessage,
 		arg.SessionID,
 		arg.LeaseToken,
 	)

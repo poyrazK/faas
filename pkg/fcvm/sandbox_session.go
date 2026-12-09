@@ -164,6 +164,9 @@ type SandboxWakeRequest struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
 	Dialogs string
+	// Docker starts the session's Docker Engine (docker_start) after the
+	// boot or restore, before it is ready (ADR-20261207161113 §3).
+	Docker bool
 }
 
 // WakeSandbox cold-boots one sandbox session VM on the execution-only path
@@ -205,7 +208,11 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	// The desktop base's commands have no manifest: the platform sandbox
 	// layer is its drive1 (ADR-20261124075005 amendment 2).
 	desktopBase := req.ImageKey == "" && storagekey.IsSandboxDesktopBase(req.BaseKey)
-	var manifest string
+	var manifest, dockerBoot string
+	// A session in network mode none is offline: vmmd offers it no Docker
+	// Hub cache, whose fetches leave from the host (ADR-20261207161113 §1,
+	// §6). It runs images it loads or its template already holds.
+	mirror := m.sandboxDockerMirror && req.Network != api.SandboxNetworkNone
 	if req.ImageKey != "" {
 		layer = req.ImageKey
 		encoded, err := sandboxManifest(req.StartCmd, req.ReadyCmd, req.ReadyTimeout)
@@ -213,6 +220,10 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 			return nil, fmt.Errorf("fcvm: sandbox manifest: %w", err)
 		}
 		manifest = string(encoded)
+		dockerBoot, err = sandboxDockerBoot(req.Docker, req.StartCmd != "" || req.ReadyCmd != "", mirror)
+		if err != nil {
+			return nil, fmt.Errorf("fcvm: sandbox docker boot: %w", err)
+		}
 	} else if (req.StartCmd != "" || req.ReadyCmd != "") && !desktopBase {
 		return nil, errors.New("fcvm: sandbox commands need an image drive or the desktop base")
 	}
@@ -245,11 +256,12 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxWarmCapture: req.warmCapture,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
-		sandboxManifest: manifest, AccountID: req.AccountID, Plan: req.Plan,
+		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxLayerBytes: layerBytes,
 		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream, sandboxBroker: broker,
+		sandboxDocker: req.Docker && req.Network != api.SandboxNetworkNone,
 	})
 	if err != nil {
 		return nil, err
@@ -264,7 +276,12 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		inst.Net.SandboxWeb != (network == api.SandboxNetworkWeb) {
 		return destroy(fmt.Errorf("fcvm: sandbox wake did not produce a %s sandbox VM", req.Network))
 	}
-	if err := awaitSandboxListener(ctx, dialer, req.Instance, agentRunDialWindow+req.ReadyTimeout); err != nil {
+	listenWait := agentRunDialWindow + req.ReadyTimeout
+	if dockerBoot != "" {
+		// A cold boot starts Docker before the commands.
+		listenWait += sandboxDockerStartBudget()
+	}
+	if err := awaitSandboxListener(ctx, dialer, req.Instance, listenWait); err != nil {
 		return destroy(err)
 	}
 	if layerBytes > 0 {
@@ -277,6 +294,18 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		if err := installSandboxEgressTrust(ctx, dialer, req.Instance, creds); err != nil {
 			return destroy(err)
 		}
+	}
+	// Docker starts on the grown drive and before a template's commands,
+	// which may use it (ADR-20261207161113 §3). A restored pause capture
+	// already runs it. A cold boot with commands started it from
+	// sandbox-docker.json before them; docker_start then reads that start's
+	// outcome.
+	if req.Docker && (!req.SessionCapture || inst.Method != WakeRestore) {
+		version, err := startSandboxDocker(ctx, dialer, req.Instance, mirror)
+		if err != nil {
+			return destroy(err)
+		}
+		m.log.Info("fcvm: sandbox docker started", "instance", req.Instance, "version", version)
 	}
 	// A cold boot ran the commands from its manifest; a warm snapshot was
 	// captured before them. The browser's and the desktop base's commands

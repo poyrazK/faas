@@ -32,12 +32,15 @@ type AgentApproval struct {
 	Path      string
 	// BodySHA256 binds the request body; nil when the body is not bound.
 	BodySHA256 []byte
-	Status     string
-	DecidedBy  string
-	CreatedAt  time.Time
-	DecidedAt  time.Time
-	ConsumedAt time.Time
-	ExpiresAt  time.Time
+	// ComparisonAdvance is the validated projection of the hashed request body.
+	ComparisonAdvance   *api.ComparisonCanaryAdvanceGuard
+	ComparisonExecution api.ComparisonApprovalExecution
+	Status              string
+	DecidedBy           string
+	CreatedAt           time.Time
+	DecidedAt           time.Time
+	ConsumedAt          time.Time
+	ExpiresAt           time.Time
 	// Note is the person's reason for a denial; empty otherwise.
 	Note string
 	// Reason is what the agent said the request is for
@@ -56,10 +59,11 @@ type AgentApproval struct {
 // AgentApprovalBinding is what an approval allows: one request of the key
 // with this method, path and body.
 type AgentApprovalBinding struct {
-	KeyID      string
-	Method     string
-	Path       string
-	BodySHA256 []byte
+	ComparisonAdvance *api.ComparisonCanaryAdvanceGuard
+	KeyID             string
+	Method            string
+	Path              string
+	BodySHA256        []byte
 }
 
 // EffectiveStatus is the request's status, with an undecided or unused
@@ -153,6 +157,17 @@ func (s *PgStore) ConsumeAgentApproval(ctx context.Context, binding AgentApprova
 }
 
 func (s *PgStore) RequestAgentApproval(ctx context.Context, request AgentApproval) (AgentApproval, error) {
+	var comparisonAdvance []byte
+	if request.ComparisonAdvance != nil {
+		if request.ComparisonAdvanceDeploymentID() == "" {
+			return AgentApproval{}, ErrInvalidArgument
+		}
+		var err error
+		comparisonAdvance, err = json.Marshal(request.ComparisonAdvance)
+		if err != nil {
+			return AgentApproval{}, err
+		}
+	}
 	q := sqlc.New()
 	key := mustPgUUID(request.KeyID)
 	if err := q.PruneAgentApprovals(ctx, s.pool, key); err != nil {
@@ -162,6 +177,13 @@ func (s *PgStore) RequestAgentApproval(ctx context.Context, request AgentApprova
 		KeyID: key, Method: request.Method, Path: request.Path, BodySha256: request.BodySHA256,
 	})
 	if err == nil {
+		if comparisonAdvance != nil {
+			if err := q.SetPendingAgentApprovalComparisonAdvance(ctx, s.pool, sqlc.SetPendingAgentApprovalComparisonAdvanceParams{
+				ID: existing.ID, BodySha256: request.BodySHA256, ComparisonAdvance: comparisonAdvance,
+			}); err != nil {
+				return AgentApproval{}, mapErr(err)
+			}
+		}
 		return s.AgentApproval(ctx, pgUUIDString(existing.ID))
 	}
 	if err = mapErr(err); !errors.Is(err, ErrNotFound) {
@@ -186,7 +208,7 @@ func (s *PgStore) RequestAgentApproval(ctx context.Context, request AgentApprova
 		ID: mustPgUUID(request.ID), KeyID: key, AccountID: mustPgUUID(request.AccountID), OrgID: mustPgUUID(request.OrgID),
 		Category: request.Category, Method: request.Method, Path: request.Path, BodySha256: request.BodySHA256,
 		ExpiresAt: pgTime(request.ExpiresAt), Reason: pgText(request.Reason),
-		BudgetCostMillicents: budgetCostParam(request),
+		BudgetCostMillicents: budgetCostParam(request), ComparisonAdvance: comparisonAdvance,
 	}); err != nil {
 		return AgentApproval{}, mapErr(err)
 	}
@@ -239,6 +261,14 @@ func (s *PgStore) AgentApproval(ctx context.Context, id string) (AgentApproval, 
 }
 
 func (s *PgStore) DecideAgentApproval(ctx context.Context, id string, approve bool, deciderID, note string) error {
+	return s.decideAgentApproval(ctx, id, approve, deciderID, note, false)
+}
+
+func (s *PgStore) QueueApprovedComparisonAdvance(ctx context.Context, id, deciderID string) error {
+	return s.decideAgentApproval(ctx, id, true, deciderID, "", true)
+}
+
+func (s *PgStore) decideAgentApproval(ctx context.Context, id string, approve bool, deciderID, note string, queueAdvance bool) error {
 	if _, err := uuid.Parse(id); err != nil {
 		return ErrNotFound
 	}
@@ -249,9 +279,27 @@ func (s *PgStore) DecideAgentApproval(ctx context.Context, id string, approve bo
 		return mapErr(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	row, err := q.DecideAgentApproval(ctx, tx, sqlc.DecideAgentApprovalParams{
-		Status: status, DecidedBy: mustPgUUID(deciderID), DecisionNote: pgText(decisionNote), ID: mustPgUUID(id),
-	})
+	if approve {
+		pending, err := q.LockPendingAgentApprovalForDecision(ctx, tx, mustPgUUID(id))
+		if err != nil {
+			return mapErr(err)
+		}
+		if queueAdvance || len(pending.ComparisonAdvance) > 0 {
+			if err := checkComparisonCanaryApproval(ctx, tx, agentApprovalFromRow(pending)); err != nil {
+				return err
+			}
+		}
+	}
+	var row sqlc.AgentApprovalRequest
+	if queueAdvance {
+		row, err = q.QueueApprovedComparisonAdvance(ctx, tx, sqlc.QueueApprovedComparisonAdvanceParams{
+			ID: mustPgUUID(id), DecidedBy: mustPgUUID(deciderID),
+		})
+	} else {
+		row, err = q.DecideAgentApproval(ctx, tx, sqlc.DecideAgentApprovalParams{
+			Status: status, DecidedBy: mustPgUUID(deciderID), DecisionNote: pgText(decisionNote), ID: mustPgUUID(id),
+		})
+	}
 	if err != nil {
 		return mapErr(err) // no row: ErrNotFound
 	}
@@ -260,7 +308,9 @@ func (s *PgStore) DecideAgentApproval(ctx context.Context, id string, approve bo
 		event = api.AgentApprovalApprovedWebhookEvent
 	}
 	// A request is decided once, so a fresh id keys its decision's deliveries.
-	if err := enqueueAgentApprovalEvent(ctx, q, tx, event, uuid.NewString(), agentApprovalFromRow(row)); err != nil {
+	decided := agentApprovalFromRow(row)
+	decided.Status = status // the approved webhook reports the person's decision
+	if err := enqueueAgentApprovalEvent(ctx, q, tx, event, uuid.NewString(), decided); err != nil {
 		return err
 	}
 	return mapErr(tx.Commit(ctx))
@@ -334,7 +384,16 @@ func agentApprovalsFromRows(rows []sqlc.AgentApprovalRequest) []AgentApproval {
 }
 
 func agentApprovalFromRow(row sqlc.AgentApprovalRequest) AgentApproval {
+	var advance *api.ComparisonCanaryAdvanceGuard
+	if len(row.ComparisonAdvance) > 0 {
+		_ = json.Unmarshal(row.ComparisonAdvance, &advance)
+	}
 	return AgentApproval{
+		ComparisonAdvance: advance,
+		ComparisonExecution: api.ComparisonApprovalExecution{
+			Status: row.ComparisonExecutionStatus.String, Code: row.ComparisonExecutionCode.String,
+			AuditID: comparisonApprovalAuditID(row.ComparisonExecutionAuditID.Int64),
+		},
 		ID: pgUUIDString(row.ID), KeyID: pgUUIDString(row.KeyID), AccountID: pgUUIDString(row.AccountID), OrgID: pgUUIDString(row.OrgID),
 		Category: row.Category, Method: row.Method, Path: row.Path, BodySHA256: row.BodySha256, Status: row.Status,
 		DecidedBy: pgUUIDString(row.DecidedBy), CreatedAt: row.CreatedAt.Time, DecidedAt: row.DecidedAt.Time,
@@ -463,6 +522,11 @@ func (m *MemStore) RequestAgentApproval(_ context.Context, request AgentApproval
 		}
 	}
 	if reuse != nil {
+		if reuse.ComparisonAdvance == nil && request.ComparisonAdvanceDeploymentID() != "" {
+			advance := *request.ComparisonAdvance
+			reuse.ComparisonAdvance = &advance
+			m.agentApprovals[reuse.ID] = *reuse
+		}
 		return cloneAgentApproval(*reuse), nil
 	}
 	if pending >= api.MaxPendingAgentApprovals {
@@ -474,7 +538,7 @@ func (m *MemStore) RequestAgentApproval(_ context.Context, request AgentApproval
 	reviewURL, agentName := request.ReviewURL, request.AgentName
 	request.Status, request.CreatedAt, request.ReviewURL, request.AgentName = api.AgentApprovalPending, now, "", ""
 	request.DecidedBy, request.DecidedAt, request.ConsumedAt = "", time.Time{}, time.Time{}
-	request.BodySHA256 = bytes.Clone(request.BodySHA256)
+	request = cloneAgentApproval(request)
 	if m.agentApprovals == nil {
 		m.agentApprovals = map[string]AgentApproval{}
 	}
@@ -519,6 +583,10 @@ func (m *MemStore) enqueueAgentApprovalEventLocked(event, sourceID string, a Age
 
 func cloneAgentApproval(a AgentApproval) AgentApproval {
 	a.BodySHA256 = bytes.Clone(a.BodySHA256)
+	if a.ComparisonAdvance != nil {
+		advance := *a.ComparisonAdvance
+		a.ComparisonAdvance = &advance
+	}
 	return a
 }
 
@@ -539,6 +607,9 @@ func (m *MemStore) DecideAgentApproval(_ context.Context, id string, approve boo
 	now := time.Now()
 	if !ok || approval.Status != api.AgentApprovalPending || !now.Before(approval.ExpiresAt) || !m.hasKeyLocked(approval.KeyID) {
 		return ErrNotFound
+	}
+	if approve && approval.ComparisonAdvance != nil {
+		return ErrComparisonCanaryStageChanged
 	}
 	approval.Status, approval.Note = decisionStatusNote(approve, note)
 	approval.DecidedBy, approval.DecidedAt = deciderID, now

@@ -52,6 +52,18 @@ func listBoundary(bucket, generation string, r ListRequest) (string, error) {
 // (plus one boundary record). Each page is coherent under mu; tokens resume by
 // key across concurrent changes, rather than pinning a catalog snapshot.
 func (s *Store) List(ctx context.Context, bucket string, r ListRequest) (Page, error) {
+	return s.list(ctx, bucket, r, nil)
+}
+
+// ListWithReplicaSnapshot returns a page and the applied journal position of
+// the catalog used to build it.
+func (s *Store) ListWithReplicaSnapshot(ctx context.Context, bucket string, r ListRequest) (Page, ReplicaCommit, error) {
+	var snapshot ReplicaCommit
+	page, err := s.list(ctx, bucket, r, &snapshot)
+	return page, snapshot, err
+}
+
+func (s *Store) list(ctx context.Context, bucket string, r ListRequest, snapshot *ReplicaCommit) (Page, error) {
 	s.life.RLock()
 	defer s.life.RUnlock()
 	s.mu.RLock()
@@ -67,8 +79,12 @@ func (s *Store) List(ctx context.Context, bucket string, r ListRequest) (Page, e
 		return Page{}, err
 	}
 	after, err := listBoundary(bucket, bucketInfo.Generation, r)
-	if err != nil || r.Limit == 0 {
+	if err != nil {
 		return Page{}, err
+	}
+	if r.Limit == 0 {
+		s.captureReplicaSnapshotLocked(snapshot)
+		return Page{}, nil
 	}
 	if err = s.requireCatalogIndex(); err != nil {
 		return Page{}, err
@@ -90,6 +106,7 @@ func (s *Store) List(ctx context.Context, bucket string, r ListRequest) (Page, e
 		b, _ := json.Marshal(listCursor{Bucket: bucket, Prefix: r.Prefix, Delimiter: r.Delimiter, After: page.Entries[len(page.Entries)-1].Key, Generation: bucketInfo.Generation})
 		page.NextCursor = base64.RawURLEncoding.EncodeToString(b)
 	}
+	s.captureReplicaSnapshotLocked(snapshot)
 	return page, nil
 }
 

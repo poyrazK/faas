@@ -2,7 +2,7 @@ asyncapi: 3.0.0
 id: urn:gregale:events
 info:
   title: Gregale event contracts
-  version: 1.12.0
+  version: 1.13.0
   description: |
     Gregale delivers selected app lifecycle and billing events to app-owned
     subscriptions, including terminal durable workflow outcomes, and cross-app statement, hostname-verification,
@@ -82,6 +82,14 @@ channels:
     messages:
       rolloutAborted:
         $ref: '#/components/messages/RolloutAborted'
+  rolloutOutcomeRecorded:
+    address: rollout.outcome.recorded
+    description: Emitted once per comparison rollout attempt after an exact final GET settles or an abort commits.
+    servers:
+      - $ref: '#/servers/appWebhook'
+    messages:
+      rolloutOutcomeRecorded:
+        $ref: '#/components/messages/RolloutOutcomeRecorded'
   workflowFinished:
     address: workflow.finished
     description: Emitted after a workflow run reaches succeeded, failed, or dead; resumed runs can emit again after a later terminal transition.
@@ -317,6 +325,17 @@ operations:
     summary: Deliver a rollout.aborted event to a subscribed webhook.
     messages:
       - $ref: '#/channels/rolloutAborted/messages/rolloutAborted'
+    bindings:
+      http:
+        method: POST
+        bindingVersion: '0.3.0'
+  deliverRolloutOutcomeRecorded:
+    action: send
+    channel:
+      $ref: '#/channels/rolloutOutcomeRecorded'
+    summary: Deliver a rollout.outcome.recorded event to a subscribed app webhook.
+    messages:
+      - $ref: '#/channels/rolloutOutcomeRecorded/messages/rolloutOutcomeRecorded'
     bindings:
       http:
         method: POST
@@ -592,6 +611,17 @@ components:
       contentType: application/cloudevents+json
       payload:
         $ref: '#/components/schemas/RolloutAbortedEvent'
+      bindings:
+        http:
+          headers:
+            $ref: '#/components/schemas/WebhookHeaders'
+          bindingVersion: '0.3.0'
+    RolloutOutcomeRecorded:
+      name: rollout.outcome.recorded
+      title: Comparison rollout outcome recorded
+      contentType: application/cloudevents+json
+      payload:
+        $ref: '#/components/schemas/RolloutOutcomeRecordedEvent'
       bindings:
         http:
           headers:
@@ -1053,6 +1083,15 @@ components:
               enum: ['rollout.aborted']
             data:
               $ref: '#/components/schemas/RolloutAbortedData'
+    RolloutOutcomeRecordedEvent:
+      allOf:
+        - $ref: '#/components/schemas/CloudEventBase'
+        - type: object
+          properties:
+            type:
+              enum: ['rollout.outcome.recorded']
+            data:
+              $ref: '#/components/schemas/RolloutOutcomeRecordedData'
     WorkflowFinishedEvent:
       allOf:
         - $ref: '#/components/schemas/CloudEventBase'
@@ -1327,6 +1366,29 @@ components:
         reason: { type: string }
         aborted_at: { type: string, format: date-time }
       additionalProperties: false
+    RolloutOutcomeRecordedData:
+      type: object
+      description: Recorded comparison rollout outcome with the exact production GET when available.
+      required: [event_id, app_id, app, status, promotion_attempt_id, deployment_id, predecessor_deployment_id, comparison_id, finished_at, path, history_path]
+      properties:
+        event_id: { type: string, format: uuid, description: Stable outcome ID shared by retries and recipients. }
+        app_id: { type: string, format: uuid }
+        app: { type: string }
+        status: { type: string, enum: [verified, failed, aborted] }
+        promotion_attempt_id: { type: string, pattern: '^[0-9a-f]{32}$' }
+        deployment_id: { type: string, format: uuid }
+        predecessor_deployment_id: { type: string, format: uuid }
+        comparison_id: { type: string, format: uuid }
+        finished_at: { type: string, format: date-time }
+        path: { type: string }
+        history_path: { type: string, description: Signed-in rollout history path for this attempt. }
+        verification:
+          type: object
+          required: [observed_deployment_id, http_status, checked_at]
+          properties:
+            observed_deployment_id: { type: string, format: uuid }
+            http_status: { type: integer, minimum: 200, maximum: 599 }
+            checked_at: { type: string, format: date-time }
     WorkflowFinishedData:
       type: object
       description: Safe run metadata only. Inputs, outputs, and error text are omitted; use run_id with the authorized workflow-run API to fetch details.

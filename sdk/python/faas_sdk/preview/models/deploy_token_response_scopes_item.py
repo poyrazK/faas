@@ -1,9 +1,25 @@
 from typing import Literal
 
-DeployTokenResponseScopesItem = Literal["deploy:write"]
+DeployTokenResponseScopesItem = Literal[
+    "agent",
+    "apps:read",
+    "deploy:write",
+    "env:write",
+    "previews:request",
+    "secrets:request",
+    "storage:manage",
+    "usage:read",
+]
 
 DEPLOY_TOKEN_RESPONSE_SCOPES_ITEM_VALUES: set[DeployTokenResponseScopesItem] = {
+    "agent",
+    "apps:read",
     "deploy:write",
+    "env:write",
+    "previews:request",
+    "secrets:request",
+    "storage:manage",
+    "usage:read",
 }
 
 

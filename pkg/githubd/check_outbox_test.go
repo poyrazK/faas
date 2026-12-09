@@ -52,7 +52,8 @@ func TestRunCheckUpdateWorkerCompletesSuccessfulProjection(t *testing.T) {
 		update: CheckUpdate{DeploymentID: "dep-1", Generation: 4, Attempts: 1},
 		cancel: cancel,
 	}
-	RunCheckUpdateWorker(ctx, store, func(_ context.Context, id string) error {
+	RunCheckUpdateWorker(ctx, store, func(_ context.Context, update CheckUpdate) error {
+		id := update.DeploymentID
 		if id != "dep-1" {
 			t.Fatalf("deployment id = %q", id)
 		}
@@ -69,7 +70,7 @@ func TestRunCheckUpdateWorkerDeadLettersExhaustedProjection(t *testing.T) {
 		update: CheckUpdate{DeploymentID: "dep-2", Generation: 7, Attempts: checkUpdateMaxAttempts},
 		cancel: cancel,
 	}
-	RunCheckUpdateWorker(ctx, store, func(context.Context, string) error {
+	RunCheckUpdateWorker(ctx, store, func(context.Context, CheckUpdate) error {
 		return errors.New("github unavailable")
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if !store.failed || !store.dead || store.complete {

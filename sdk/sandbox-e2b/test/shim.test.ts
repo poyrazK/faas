@@ -266,6 +266,13 @@ test('Sandbox.create maps E2B options and waits for the VM', async () => {
   assert.deepEqual(fake.created, { template: 'my-template' });
 });
 
+test('Sandbox.create asks for Docker', async () => {
+  // adr: 20261207161113 §1
+  const { fake, opts } = setup();
+  await Sandbox.create('base', { ...opts, docker: true });
+  assert.deepEqual(fake.created, { preset: 'codex', docker: true });
+});
+
 test('Sandbox.create names an egress proxy on a web session', async () => {
   // adr: 20261202083459 §1
   const { fake, opts } = setup();

@@ -61,7 +61,7 @@ type SandboxStore interface {
 	// Persistent sessions (ADR-20261122132055).
 	BeginSandboxPause(ctx context.Context, id, token string) error
 	CancelSandboxPause(ctx context.Context, id, token string, frozen bool) error
-	ReturnSandboxResume(ctx context.Context, id, token string, retry bool, after time.Duration) error
+	ReturnSandboxResume(ctx context.Context, id, token string, retry bool, after time.Duration, refused *agentstore.SandboxRefusal) error
 	TouchSandboxCaptures(ctx context.Context, ids []string) error
 	RecordAbandonedSandboxCapture(ctx context.Context, sessionID string, c agentstore.SandboxCapture) error
 	MarkSandboxPaused(ctx context.Context, id, token string, c agentstore.SandboxCapture, retention time.Duration, resume bool) error
@@ -175,6 +175,10 @@ const (
 	// broker its credentials (ADR-20261208174206 §6); it never runs with a
 	// value inside.
 	sandboxOutcomeCredentialBroker = api.CodeSandboxCredentialBrokerUnsupported
+	// sandboxOutcomeDocker: the session asked for Docker and its daemon did
+	// not start (ADR-20261207161113 §1), for example in an image without a
+	// Docker Engine.
+	sandboxOutcomeDocker = "docker_unavailable"
 	// sandboxOutcomeTaskDone and sandboxOutcomeTaskFailed end a sandbox
 	// task (ADR-20261116182615 §3): its command ran, or could not, or never
 	// reported within its timeout.
@@ -414,7 +418,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		// with its capture and volume: failing it would let the sweeps delete
 		// both. apid refuses such a resume; this covers one asked before.
 		if claim.Resuming {
-			s.returnResume(ctx, claim, false, errSandboxPlanNoPersistent)
+			s.returnResume(ctx, claim, false, errSandboxPlanNoPersistent, nil)
 			return
 		}
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeUnplanned, "the account's plan has no sandbox sessions"})
@@ -477,6 +481,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		Locale: sandboxLocaleToProto(claim), Device: sandboxDeviceToProto(claim),
 		BrowserCaptureBodies: claim.Browser && claim.CaptureBodies,
 		BrowserDialogs:       sandboxDialogs(claim),
+		Docker:               claim.Docker,
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
 	if errors.Is(err, agentstore.ErrSandboxAppReadRequired) {
@@ -605,10 +610,16 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		// The VM may run on without a stream: the lease lapses and a claim
 		// reattaches to it within the grace (ADR-20261122132055 §7).
 		s.log.Info("agentd: sandbox stream lost; left for a reattach", "sandbox_id", claim.ID, "cause", code.String())
+	case claim.Resuming && !ready && dockerRefused(recvErr) != nil:
+		// Docker did not start on the resumed VM: the session stays paused
+		// with its workspace and shows why, rather than booting again on
+		// every request (ADR-20261207161113 §1).
+		s.returnResume(ctx, claim, false, recvErr, &agentstore.SandboxRefusal{Code: sandboxOutcomeDocker,
+			Message: "Docker did not start: " + dockerRefused(recvErr).Detail})
 	case claim.Resuming && !ready:
 		// A resume that never booted goes back to paused with its capture; a
 		// refused one waits for the next request.
-		s.returnResume(ctx, claim, code != codes.FailedPrecondition && code != codes.InvalidArgument && code != codes.DataLoss, recvErr)
+		s.returnResume(ctx, claim, code != codes.FailedPrecondition && code != codes.InvalidArgument && code != codes.DataLoss, recvErr, nil)
 	case localFork(claim) && !ready:
 		// The capture's node refused the fork (no room, gone, or a schedd
 		// that does not pin forks): it waits for the upload and starts on
@@ -623,6 +634,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeCredentialBroker, "the node could not broker the session's credentials"})
 	case egressProxyRefused(recvErr):
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy"})
+	case dockerRefused(recvErr) != nil:
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeDocker, "Docker did not start: " + dockerRefused(recvErr).Detail})
 	case code == codes.DataLoss:
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeWorkspace, "the session's persisted workspace could not be unpacked"})
 	case code == codes.FailedPrecondition || code == codes.InvalidArgument:
@@ -645,6 +658,16 @@ func credentialBrokerRefused(err error) bool {
 func egressProxyRefused(err error) bool {
 	p, ok := grpcerr.FromStatus(err)
 	return ok && p != nil && p.Code == api.CodeSandboxEgressProxyUnavailable
+}
+
+// dockerRefused is the problem of a boot whose Docker Engine did not start
+// (ADR-20261207161113 §1), or nil.
+func dockerRefused(err error) *api.Problem {
+	p, ok := grpcerr.FromStatus(err)
+	if !ok || p == nil || p.Code != api.CodeSandboxDockerUnavailable {
+		return nil
+	}
+	return p
 }
 
 // receive handles schedd's events until the stream ends.
@@ -1368,7 +1391,7 @@ func (s *Sandboxes) requeue(ctx context.Context, claim agentstore.SandboxClaim, 
 		return
 	}
 	if claim.Resuming {
-		s.returnResume(ctx, claim, true, cause)
+		s.returnResume(ctx, claim, true, cause, nil)
 		return
 	}
 	if localFork(claim) {
@@ -1414,8 +1437,8 @@ func (s *Sandboxes) requeueForkElsewhere(ctx context.Context, claim agentstore.S
 }
 
 // returnResume puts a resume that never booted back to paused.
-func (s *Sandboxes) returnResume(ctx context.Context, claim agentstore.SandboxClaim, retry bool, cause error) {
-	if err := s.store.ReturnSandboxResume(context.WithoutCancel(ctx), claim.ID, claim.LeaseToken, retry, time.Duration(api.SandboxResumeRetrySec)*time.Second); err != nil {
+func (s *Sandboxes) returnResume(ctx context.Context, claim agentstore.SandboxClaim, retry bool, cause error, refused *agentstore.SandboxRefusal) {
+	if err := s.store.ReturnSandboxResume(context.WithoutCancel(ctx), claim.ID, claim.LeaseToken, retry, time.Duration(api.SandboxResumeRetrySec)*time.Second, refused); err != nil {
 		s.log.Warn("agentd: return sandbox resume failed", "sandbox_id", claim.ID, "err", err)
 		return
 	}

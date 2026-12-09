@@ -121,6 +121,8 @@ type Sandbox struct {
 	// Credentials are the session's brokered credentials as GET shows
 	// them, never a value (ADR-20261208174206 §1).
 	Credentials []api.SandboxCredentialView
+	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
+	Docker bool
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
@@ -159,16 +161,18 @@ type SandboxAdmission struct {
 	CredentialsSealed []byte
 	CredentialsSet    string
 	Credentials       []api.SandboxCredentialView
-	AccountID         string
-	TenantID          string
-	Kind              string
-	Preset            string
-	RAMMB             int
-	NetworkMode       string
-	IdleTimeoutSec    int
-	ExpiresAt         time.Time
-	Labels            map[string]string
-	QueuedMax         int
+	// Docker starts a Docker Engine in the session (ADR-20261207161113 §1).
+	Docker         bool
+	AccountID      string
+	TenantID       string
+	Kind           string
+	Preset         string
+	RAMMB          int
+	NetworkMode    string
+	IdleTimeoutSec int
+	ExpiresAt      time.Time
+	Labels         map[string]string
+	QueuedMax      int
 	// WorkspaceSnapshotID starts the session from a persisted workspace,
 	// which must be the account's and ready.
 	WorkspaceSnapshotID string
@@ -356,7 +360,8 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
 		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
-		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs)}
+		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
+		Docker: a.Docker}
 	if len(a.CredentialsSealed) > 0 {
 		views, err := json.Marshal(a.Credentials)
 		if err != nil {
@@ -655,7 +660,7 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs}
+		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

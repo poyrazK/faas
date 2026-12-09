@@ -123,13 +123,37 @@ func TestManagedPostgresMigrationCommands(t *testing.T) {
 
 func TestPostgresMigrationPullRequestStatus(t *testing.T) {
 	base, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	risk := api.PostgresMigrationLockRisk{
+		Code: api.PostgresMigrationIndexBuildBlocksWrites, Path: "apps/orders/migrations/002.sql", Line: 2, Table: "orders",
+		NextAction: api.PostgresMigrationLockRiskAction(api.PostgresMigrationIndexBuildBlocksWrites),
+	}
+	probe := api.PostgresMigrationLockProbe{Outcome: api.PostgresMigrationContentionObserved,
+		Path: risk.Path, Line: risk.Line, Schema: "public", Table: "orders",
+		LockBudgetMS: api.PostgresMigrationLockBudgetMS, NextAction: risk.NextAction}
+	traffic := api.PostgresMigrationTraffic{Outcome: api.PostgresMigrationTrafficMeasured, Path: risk.Path,
+		LockBudgetMS: api.PostgresMigrationTrafficLockBudgetMS,
+		Baseline:     &api.PostgresMigrationTrafficPhase{Write: &api.PostgresMigrationTrafficSample{Status: "completed", DurationMS: 2}},
+		During: &api.PostgresMigrationTrafficPhase{Write: &api.PostgresMigrationTrafficSample{
+			Status: "lock_timeout", DurationMS: 502, LockWaitObserved: true, BlockedByMigration: true,
+		}},
+	}
+	setup := &api.PostgresMigrationTrafficSetup{Status: api.PostgresMigrationTrafficSetupEnabled, Code: "traffic_workload_enabled",
+		Path: "apps/orders/.gregale/postgres-migration-traffic.json", Revision: "base",
+		NextAction: api.PostgresMigrationTrafficSetupAction(api.PostgresMigrationTrafficSetupEnabled, "traffic_workload_enabled"),
+		Measurement: &api.PostgresMigrationTrafficMeasurement{Status: api.PostgresMigrationTrafficMeasured, Code: "traffic_measurement_recorded",
+			NextAction: api.PostgresMigrationTrafficMeasurementAction(api.PostgresMigrationTrafficMeasured, "traffic_measurement_recorded")},
+	}
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v1/apps/orders/postgres/rehearsals/pull-requests/42" {
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(api.PostgresMigrationPullRequest{App: "orders", PR: 42, BaseSHA: base, HeadSHA: head, Status: "stale", Code: "commit_pair_changed"})
+		_ = json.NewEncoder(w).Encode(api.PostgresMigrationPullRequest{
+			App: "orders", PR: 42, BaseSHA: base, HeadSHA: head, Status: "passed",
+			LockRisks: &[]api.PostgresMigrationLockRisk{risk}, LockRisksTruncated: true, LockProbe: &probe, Traffic: &traffic,
+			TrafficSetup: setup,
+		})
 	}))
 	defer backend.Close()
 	t.Setenv("FAAS_API", backend.URL)
@@ -143,11 +167,30 @@ func TestPostgresMigrationPullRequestStatus(t *testing.T) {
 		t.Fatalf("PR status exit %d: %s", exit, &out)
 	}
 	var got api.PostgresMigrationPullRequest
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Status != "stale" || got.Run != nil || got.BaseSHA != base {
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Status != "passed" || got.Run != nil || got.BaseSHA != base ||
+		got.LockRisks == nil || len(*got.LockRisks) != 1 || (*got.LockRisks)[0] != risk || !got.LockRisksTruncated ||
+		got.LockProbe == nil || *got.LockProbe != probe {
 		t.Fatalf("unexpected PR status %s: %v", &out, err)
+	}
+	if got.Traffic == nil || got.Traffic.Path != traffic.Path || got.Traffic.During == nil ||
+		got.Traffic.During.Write == nil || *got.Traffic.During.Write != *traffic.During.Write {
+		t.Fatalf("unexpected traffic result: %+v", got.Traffic)
+	}
+	if got.TrafficSetup == nil || got.TrafficSetup.Status != setup.Status || got.TrafficSetup.Path != setup.Path ||
+		got.TrafficSetup.Measurement == nil || *got.TrafficSetup.Measurement != *setup.Measurement {
+		t.Fatalf("unexpected traffic setup: %+v", got.TrafficSetup)
 	}
 	if exit := run(append(args, "--base-sha", strings.Repeat("d", 40), "--head-sha", head)); exit == 0 {
 		t.Fatal("mismatched commit pair succeeded")
+	}
+	out.Reset()
+	if exit := run(args[1:]); exit != 0 || !strings.Contains(out.String(), `"apps/orders/migrations/002.sql" line 2`) ||
+		!strings.Contains(out.String(), risk.NextAction) || !strings.Contains(out.String(), "Additional advisory findings were omitted") ||
+		!strings.Contains(out.String(), "Synthetic writer lock probe: contention_observed") ||
+		!strings.Contains(out.String(), `"public"."orders" · 1000 ms lock budget`) ||
+		!strings.Contains(out.String(), "Traffic setup: enabled") || !strings.Contains(out.String(), "Traffic measurement: measured") ||
+		!strings.Contains(out.String(), "During write: lock_timeout (502 ms), blocked by migration") {
+		t.Fatalf("unexpected terminal status (exit %d): %s", exit, &out)
 	}
 }
 
@@ -227,6 +270,52 @@ func TestPostgresMigrationRequirePassRejectsInvalidInputs(t *testing.T) {
 		if exit := run(append([]string{"postgres", "migration", "status", "--require-pass"}, args...)); exit != 1 {
 			t.Errorf("exit=%d with %v", exit, args)
 		}
+	}
+}
+
+func TestPostgresMigrationPullRequestRequireTrafficPass(t *testing.T) {
+	base, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	smoke := &api.PostgresMigrationSmoke{Status: "passed"}
+	view := api.PostgresMigrationPullRequest{
+		App: "orders", PR: 42, BaseSHA: base, HeadSHA: head, Status: "passed",
+		Run: &api.PostgresMigrationRehearsal{RunID: "3226f622-5923-4b47-b5f6-b1a645274070", BaseSHA: base, HeadSHA: head,
+			Status: "passed", Step: "complete", BaseSmoke: smoke, HeadSmoke: smoke},
+	}
+	for _, tc := range []struct {
+		name, flag, expectedBase, evidence, wantCode string
+		exit                                         int
+	}{
+		{"pass", "--require-traffic-pass", base, api.PostgresMigrationTrafficBudgetPassed, api.PostgresMigrationTrafficBudgetPassed, 0},
+		{"lock violation", "--require-traffic-pass", base, api.PostgresMigrationTrafficLockTimeout, api.PostgresMigrationTrafficLockTimeout, 1},
+		{"partial samples", "--require-traffic-pass", base, api.PostgresMigrationTrafficSamplesIncomplete, api.PostgresMigrationTrafficSamplesIncomplete, 1},
+		{"old server", "--require-traffic-pass", base, "", api.PostgresMigrationTrafficBudgetUnavailable, 1},
+		{"old base", "--require-traffic-pass", strings.Repeat("c", 40), api.PostgresMigrationTrafficBudgetPassed, "commit_pair_changed", 1},
+		{"smoke only", "--require-pass", base, api.PostgresMigrationTrafficLockTimeout, "rehearsal_passed", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := view
+			if tc.evidence != "" {
+				budget := api.DescribePostgresMigrationTrafficBudget(tc.evidence)
+				result.TrafficBudget = &budget
+			}
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(result)
+			}))
+			defer backend.Close()
+			t.Setenv("FAAS_API", backend.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_test")
+			var out bytes.Buffer
+			oldOut := osStdout
+			osStdout = &out
+			t.Cleanup(func() { osStdout = oldOut })
+			exit := run([]string{"--json", "postgres", "migration", "status", "--app", "orders", "--pr", "42",
+				tc.flag, "--base-sha", tc.expectedBase, "--head-sha", head, "--wait", "--timeout", "1s"})
+			var got postgresrehearsal.PullRequestReadinessResult
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Status != "passed" ||
+				exit != tc.exit || got.Readiness.Passed != (tc.exit == 0) || got.Readiness.Code != tc.wantCode {
+				t.Fatalf("exit=%d JSON=%s error=%v", exit, &out, err)
+			}
+		})
 	}
 }
 

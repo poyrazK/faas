@@ -40,7 +40,7 @@ func runRecovery(ctx context.Context, args []string, output io.Writer) error {
 	if info, err := os.Lstat(*data); err != nil || !info.IsDir() {
 		return errors.New("object-storagectl: recovery maintenance requires an existing node directory")
 	}
-	s, err := objectnode.Open(*data)
+	s, err := objectnode.Open(*data) //nolint:contextcheck // Opening completes on-disk recovery before maintenance can run.
 	if err != nil {
 		return err
 	}

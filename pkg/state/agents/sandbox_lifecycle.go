@@ -78,6 +78,9 @@ type SandboxClaim struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2), "" for auto; its start command carries it.
 	Dialogs string
+	// Docker starts a Docker Engine in the session before it is ready
+	// (ADR-20261207161113 §3).
+	Docker bool
 	// Task is the session's sandbox task, if it is one
 	// (ADR-20261116182615 §3).
 	Task *SandboxTask
@@ -258,7 +261,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs,
+		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
 			ExpiresAt: row.ExpiresAt.Time.UTC()}}, nil
 }
@@ -318,11 +321,19 @@ func (s *Store) CancelSandboxPause(ctx context.Context, id, token string, frozen
 
 // ReturnSandboxResume puts a resume that never booted back to paused, its
 // capture kept. retry leaves the resume asked for.
-func (s *Store) ReturnSandboxResume(ctx context.Context, id, token string, retry bool, after time.Duration) error {
-	n, err := s.q.ReturnSandboxSessionResume(ctx, s.pool, sqlc.ReturnSandboxSessionResumeParams{Retry: retry,
-		RetrySeconds: after.Seconds(), SessionID: id, LeaseToken: token})
+func (s *Store) ReturnSandboxResume(ctx context.Context, id, token string, retry bool, after time.Duration, refused *SandboxRefusal) error {
+	p := sqlc.ReturnSandboxSessionResumeParams{Retry: retry, RetrySeconds: after.Seconds(), SessionID: id, LeaseToken: token}
+	if refused != nil {
+		p.OutcomeCode = pgtype.Text{String: refused.Code, Valid: true}
+		p.OutcomeMessage = pgtype.Text{String: refused.Message, Valid: true}
+	}
+	n, err := s.q.ReturnSandboxSessionResume(ctx, s.pool, p)
 	return fenced(n, err, "return session resume")
 }
+
+// SandboxRefusal says why a resume did not start; the paused session shows
+// it as its outcome until it resumes (ADR-20261207161113 §1).
+type SandboxRefusal struct{ Code, Message string }
 
 // TouchSandboxCaptures records that a sweep found these captures not yet
 // uploaded, so the next sweeps look at others first.

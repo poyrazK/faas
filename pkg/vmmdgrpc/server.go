@@ -2679,6 +2679,9 @@ func toProblem(err error) *api.Problem {
 		return api.NewProblem(409, api.CodeSandboxCredentialBrokerUnsupported,
 			"Credential broker unavailable", "the node could not broker the session's credentials")
 	}
+	if de := (*fcvm.SandboxDockerError)(nil); errors.As(err, &de) {
+		return api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", de.Detail)
+	}
 	if errors.Is(err, fcvm.ErrEgressProxyUnavailable) {
 		return api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable,
 			"Egress proxy unavailable", "the node could not send the session through its egress proxy")

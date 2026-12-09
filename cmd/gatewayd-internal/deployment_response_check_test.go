@@ -16,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/wire"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type responseCheckPicker struct {
@@ -28,13 +29,17 @@ func (p *responseCheckPicker) PickForDeployment(app, deployment string) gateway.
 }
 
 func TestDeploymentResponseCheckGatewayContract(t *testing.T) {
-	for _, outcome := range []string{"warm", "cold stage", "redirect", "large body", "wrong picker deployment", "retired during check", "caller headers", "extra JSON"} {
+	for _, outcome := range []string{"warm", "traced 503", "HEAD", "cold stage", "redirect", "large body", "wrong picker deployment", "retired during check", "caller headers", "extra JSON"} {
 		t.Run(outcome, func(t *testing.T) {
 			ctx, cancel, _ := reqbudget.WithRemaining(t.Context(), time.Minute, time.Minute, "forward", "private")
 			defer cancel()
 			store := state.NewMemStore()
 			app := seedApp(t, store, "response-check", api.PlanPro)
 			request := api.DeploymentResponseCheckRequest{AppID: app.ID, Scope: "default", Path: "/ready?temporary=1"}
+			request.Trace = outcome == "traced 503"
+			if outcome == "HEAD" {
+				request.Method = http.MethodHead
+			}
 			if outcome == "cold stage" {
 				project, err := store.CreateProject(ctx, state.Project{AccountID: app.AccountID, Slug: "probe-project"})
 				if err != nil {
@@ -71,6 +76,7 @@ func TestDeploymentResponseCheckGatewayContract(t *testing.T) {
 				picker.target.DeploymentID = uuid.NewString()
 			}
 			ensures, forwards := 0, 0
+			var forwardedRequestID, forwardedTraceID string
 			checker := deploymentResponseChecker{store: store, picker: picker, appsDomain: "apps.example.test", ensure: func(_ context.Context, selected gateway.App, id string) error {
 				ensures++
 				if id != dep.ID || selected.ID != app.ID || selected.Scope != request.Scope {
@@ -88,8 +94,12 @@ func TestDeploymentResponseCheckGatewayContract(t *testing.T) {
 					if request.EnvironmentID != "" {
 						host = gateway.BuildEnvironmentHost(wire.DeployWildcardSuffix, request.EnvironmentID, request.AppID)
 					}
-					if r.Method != http.MethodGet || r.URL.Path != "/ready" || r.URL.RawQuery != "temporary=1" || r.Host != host || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get(api.RevisionHeader) != "" {
-						t.Error("forwarded credentials or changed the GET")
+					method := http.MethodGet
+					if request.Method != "" {
+						method = request.Method
+					}
+					if r.Method != method || r.URL.Path != "/ready" || r.URL.RawQuery != "temporary=1" || r.Host != host || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get(api.RevisionHeader) != "" {
+						t.Error("forwarded credentials or changed the request method or target")
 					}
 					if r.Header.Get("x-faas-instance") != instance.ID || r.Header.Get("x-faas-app") != app.ID || r.Header.Get("x-faas-wake-id") != instance.WakeID {
 						t.Error("forwarding bridge lost the selected replica identity")
@@ -106,6 +116,16 @@ func TestDeploymentResponseCheckGatewayContract(t *testing.T) {
 						t.Error("forwarding used current app protocol instead of selected environment settings")
 					}
 					switch outcome {
+					case "traced 503":
+						forwardedRequestID = r.Header.Get(api.RequestIDHeader)
+						sc := trace.SpanContextFromContext(r.Context())
+						forwardedTraceID = sc.TraceID().String()
+						if !sc.IsValid() || !sc.IsSampled() || !strings.HasPrefix(r.Header.Get("Traceparent"), "00-"+forwardedTraceID+"-") ||
+							forwardedRequestID == "" || forwardedRequestID == "caller-supplied" {
+							t.Error("guest did not receive fresh trusted correlation")
+						}
+						w.Header().Set(api.RequestIDHeader, "app-supplied")
+						w.WriteHeader(http.StatusServiceUnavailable)
 					case "redirect":
 						http.Redirect(w, r, "http://must-not-contact.example.test/", http.StatusFound)
 					case "large body":
@@ -127,6 +147,8 @@ func TestDeploymentResponseCheckGatewayContract(t *testing.T) {
 			r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/internal/apps/"+app.Slug+"/response-check?deployment_id="+dep.ID, bytes.NewReader(body))
 			r.Header.Set("Authorization", "Bearer account-secret")
 			r.Header.Set("Cookie", "session=private")
+			r.Header.Set(api.RequestIDHeader, "caller-supplied")
+			r.Header.Set("Traceparent", "00-ffffffffffffffffffffffffffffffff-ffffffffffffffff-01")
 			r.Header.Set(api.RevisionHeader, "another-deployment")
 			w := httptest.NewRecorder()
 			checker.ServeHTTP(w, r)
@@ -138,6 +160,10 @@ func TestDeploymentResponseCheckGatewayContract(t *testing.T) {
 				var result api.DeploymentResponseCheckResult
 				if json.Unmarshal(w.Body.Bytes(), &result) != nil || !result.Matches(request, dep.ID) || result.BodyTruncated != (outcome == "large body") {
 					t.Fatalf("invalid result: %s", w.Body)
+				}
+				if request.Trace && (result.Trace.RequestID != forwardedRequestID || result.Trace.TraceID != forwardedTraceID ||
+					forwardedTraceID == strings.Repeat("f", 32) || result.HTTPStatus != http.StatusServiceUnavailable) {
+					t.Fatalf("gateway reported correlation unrelated to the 503: %+v", result)
 				}
 				if outcome == "redirect" && result.HTTPStatus != http.StatusFound {
 					t.Fatal("redirect was followed or disguised")

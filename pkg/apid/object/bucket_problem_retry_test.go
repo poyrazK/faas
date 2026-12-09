@@ -28,6 +28,8 @@ func TestBucketProblemAnswersTransientRefusalsAsRetryable(t *testing.T) {
 		{"inventory transition", errors.Join(state.ErrConflict, state.ErrObjectBucketTransition), 503, "object_storage_bucket_transition", strconv.Itoa(api.ObjectBucketTransitionRetryAfterSeconds)},
 		{"unsettled work", errors.Join(state.ErrConflict, state.ErrObjectBucketBusy), 503, "object_storage_busy", "1"},
 		{"plain conflict", state.ErrConflict, 409, "object_storage_conflict", ""},
+		{"full URL quota", &state.ObjectStorageLimitError{Kind: "active_url_capabilities", Limit: api.MaxObjectURLCapabilitiesPerBucket, Cause: state.ErrConflict}, 409, "object_storage_conflict", "1"},
+		{"monthly authorization quota", &state.ObjectStorageLimitError{Kind: "authorizations", Limit: 1000, Cause: state.ErrObjectBudget}, 402, "object_storage_budget_reached", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

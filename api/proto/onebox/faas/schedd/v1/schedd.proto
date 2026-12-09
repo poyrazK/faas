@@ -1535,6 +1535,9 @@ message SandboxRunStart {
   // credentials (ADR-20261208174206 §6), relayed to vmmd as they are.
   bytes credentials_sealed = 45;
   string credentials_set = 46;
+  // ADR-20261207161113 §3: start a Docker Engine in the session before it
+  // is ready.
+  bool docker = 37;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -2104,6 +2107,7 @@ message ReportSlowRequestAck {
 message ListDatabaseSessionsRequest {
   string database_id = 1;
   string database_name = 2;
+  int32 session_pid = 3;
 }
 
 message ListDatabaseSessionsResponse {

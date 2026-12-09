@@ -12,6 +12,7 @@ package object
 import (
 	"context"
 	"log/slog"
+	"net/netip"
 	"sync/atomic"
 
 	"filippo.io/age"
@@ -68,6 +69,8 @@ type Host interface {
 // Service is the object storage surface.
 type Service struct {
 	Host Host
+	// backupGateway is the local S3 data listener used by managed backups.
+	backupGateway netip.AddrPort
 	// InventoryWake, when set, lets bucket creation run the inventory sweep
 	// now instead of at its next tick (H10-129). Buffered with capacity one.
 	InventoryWake chan struct{}

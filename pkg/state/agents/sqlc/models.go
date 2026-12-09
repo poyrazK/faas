@@ -586,6 +586,7 @@ type SandboxSession struct {
 	CredentialsSealed           []byte
 	CredentialsSet              pgtype.UUID
 	Credentials                 []byte
+	Docker                      bool
 }
 
 type SandboxSessionCapture struct {

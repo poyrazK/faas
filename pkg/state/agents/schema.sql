@@ -328,7 +328,8 @@ CREATE TABLE sandbox_sessions (
  browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave')),
  credentials_sealed bytea CHECK (credentials_sealed IS NULL OR octet_length(credentials_sealed) BETWEEN 1 AND 262144),
  credentials_set uuid,
- credentials jsonb CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array')
+ credentials jsonb CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array'),
+ docker boolean NOT NULL DEFAULT false
 );
 
 CREATE TABLE sandbox_session_captures (

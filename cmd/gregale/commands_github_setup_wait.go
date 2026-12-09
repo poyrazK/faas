@@ -12,19 +12,20 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// githubSetupCheckWaitFor confirms that a workflow of the repository at root
+// resolveGithubSetupCIWorkflow confirms that a workflow of the repository at root
 // is named waitFor and runs on pushes to every deploy branch
 // (ADR-20261101160300, amendment 2). GitHub never starts a workflow_run for a
 // workflow that does not exist or does not run, so a typo or a CI that runs
 // only on pull requests would stop production deploys without an error.
 // generated, the workflow setup writes, is not a candidate.
-func githubSetupCheckWaitFor(root, generated, waitFor string, branches []string) error {
+func resolveGithubSetupCIWorkflow(root, generated, waitFor string, branches []string) (string, error) {
 	dir := filepath.Join(root, ".github", "workflows")
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", dir, err)
+		return "", fmt.Errorf("read %s: %w", dir, err)
 	}
 	var names []string
+	var selected string
 	for _, entry := range entries {
 		ext := filepath.Ext(entry.Name())
 		rel := filepath.ToSlash(filepath.Join(".github", "workflows", entry.Name()))
@@ -33,7 +34,7 @@ func githubSetupCheckWaitFor(root, generated, waitFor string, branches []string)
 		}
 		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		if err != nil {
-			return fmt.Errorf("read %s: %w", rel, err)
+			return "", fmt.Errorf("read %s: %w", rel, err)
 		}
 		var workflow struct {
 			Name string    `yaml:"name"`
@@ -53,17 +54,23 @@ func githubSetupCheckWaitFor(root, generated, waitFor string, branches []string)
 		}
 		for _, branch := range branches {
 			if !githubWorkflowRunsOnPush(&workflow.On, branch) {
-				return fmt.Errorf("workflow %q (%s) does not run on pushes to %s, so GitHub would never report a run to deploy; add the branch to its on.push trigger", waitFor, rel, branch)
+				return "", fmt.Errorf("workflow %q (%s) does not run on pushes to %s, so GitHub would never report a run to deploy; add the branch to its on.push trigger", waitFor, rel, branch)
 			}
 		}
-		return nil
+		if selected != "" {
+			return "", fmt.Errorf("workflow name %q matches both %s and %s", waitFor, selected, rel)
+		}
+		selected = rel
+	}
+	if selected != "" {
+		return selected, nil
 	}
 	sort.Strings(names)
 	found := "none"
 	if len(names) > 0 {
 		found = strings.Join(names, ", ")
 	}
-	return fmt.Errorf("no workflow in .github/workflows is named %q (found: %s); pass the name: field of your CI workflow", waitFor, found)
+	return "", fmt.Errorf("no workflow in .github/workflows is named %q (found: %s); pass the name: field of your CI workflow", waitFor, found)
 }
 
 // githubWorkflowRunsOnPush reports whether a workflow's on: trigger starts it

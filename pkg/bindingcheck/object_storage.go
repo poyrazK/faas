@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -82,5 +83,18 @@ func (r *Report) checkObjectStorageOperations(item api.AppBindingInventoryItem, 
 	}
 	if len(incomplete) > 0 {
 		r.bindingBlock(item, "object_storage_operations_incomplete", "Required storage stages are missing or unsuccessful: "+strings.Join(incomplete, ", ")+". Verify this exact deployment again; writes require explicit --object-storage-write.")
+	}
+}
+
+func (r *Report) checkRestoredObject(item api.AppBindingInventoryItem, fingerprint string, deadline time.Time) {
+	if item.Access != api.ObjectBucketPermissionRead && item.Access != api.ObjectBucketPermissionReadWrite {
+		r.bindingBlock(item, "object_storage_permission_insufficient", "The restored-object requirement needs a readable binding.")
+	}
+	if !r.CheckedAt.Before(deadline) {
+		r.bindingBlock(item, "restored_object_policy_expired", "The approved restore probe file has expired. Set the policy from a fresh probe file.")
+	}
+	if item.Verification == nil || item.Verification.ObjectStorageMode != api.ObjectStorageRestoredMode ||
+		item.Verification.RestoredObjectFingerprint != fingerprint {
+		r.bindingBlock(item, "restored_object_evidence_missing", "Run bindings verify with the approved --probe-file for this binding and deployment.")
 	}
 }

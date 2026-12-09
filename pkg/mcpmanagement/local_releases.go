@@ -66,11 +66,12 @@ type envChangePlan struct {
 }
 
 type planLocalDeployArgs struct {
-	uploaded   bool
-	Path       string `json:"path" jsonschema:"Absolute project directory"`
-	App        string `json:"app" jsonschema:"App slug; created on apply if missing"`
-	Reason     string `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
-	CreateOnly bool   `json:"create_only,omitempty" jsonschema:"Create the app without deploying"`
+	uploaded    bool
+	firstDeploy bool
+	Path        string `json:"path" jsonschema:"Absolute project directory"`
+	App         string `json:"app" jsonschema:"App slug; created on apply if missing"`
+	Reason      string `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
+	CreateOnly  bool   `json:"create_only,omitempty" jsonschema:"Create the app without deploying"`
 }
 
 type planEnvChangeArgs struct {
@@ -88,11 +89,11 @@ func registerLocalReleases(s *mcp.Server, m *management) {
 	if m.opts.LocalCLI == nil || m.opts.AllowedApps != nil || m.remote() {
 		return
 	}
-	register(s, m, "gregale_plan_local_deploy", "Review deploying a local directory as one app through this machine's gregale CLI, without uploading; pins the files and the app's release state for 15 minutes. Apply makes a new or non-serving app live; a serving app is staged at 0% for gregale_promote_deployment. Functions, multi-service projects and linked project directories stay in the CLI.", m.planLocalDeploy)
+	register(s, m, "gregale_plan_local_deploy", "Review a local single-app directory. Pins source and release state for 15 minutes. Apply stages a serving app at 0% for promotion.", m.planLocalDeploy)
 	if !m.opts.AllowWrites {
 		return
 	}
-	registerTool(s, m, "gregale_apply_local_deploy", "Apply a reviewed local deploy plan: upload the unchanged directory with a stable idempotency key, creating the app if planned. This can incur build/runtime costs. Retry with the same plan ID after ambiguous errors; follow with gregale_wait_deployment.", false, m.applyLocalDeploy)
+	registerTool(s, m, "gregale_apply_local_deploy", "Upload the reviewed directory and create the app if planned. May incur costs. Retry the same plan ID and follow gregale_wait_deployment.", false, m.applyLocalDeploy)
 }
 
 func (m *management) planLocalDeploy(ctx context.Context, args planLocalDeployArgs) (any, error) {
@@ -167,7 +168,7 @@ func (m *management) planDirDeployWithTarget(ctx context.Context, dir string, ar
 		if args.CreateOnly {
 			effect = "Create app " + args.App + " without deploying."
 		}
-		p := &releasePlan{Action: "local_deploy", AccountID: account.ID, APIBase: m.opts.APIBase, Profile: m.opts.Profile, App: args.App, Scope: api.DefaultEnvScope, Reason: args.Reason, TrafficEffect: effect, ExpiresAt: time.Now().Add(releasePlanTTL), LocalSource: source}
+		p := &releasePlan{Action: "local_deploy", AccountID: account.ID, APIBase: m.opts.APIBase, Profile: m.opts.Profile, App: args.App, Scope: api.DefaultEnvScope, Reason: args.Reason, TrafficEffect: effect, ExpiresAt: time.Now().Add(releasePlanTTL), LocalSource: source, HostedFirstDeploy: args.firstDeploy}
 		if m.budgeted(account) && !args.CreateOnly {
 			p.AgentBudget = m.previewDeploySettings(ctx, dir, args.App, true)
 		}
@@ -182,12 +183,15 @@ func (m *management) planDirDeployWithTarget(ctx context.Context, dir string, ar
 	if health.AppID != app.ID {
 		return nil, invalid("invalid_response", "API returned inconsistent app or health identity")
 	}
+	if args.firstDeploy && (health.LatestDeploymentID != "" || len(health.ServingDeploymentIDs) != 0) {
+		return nil, invalid("app_already_deployed", "this app already has a release; use the regular upload deploy workflow")
+	}
 	var budget *api.AgentBudgetPreview
 	if m.budgeted(account) {
 		budget = m.previewDeploySettings(ctx, dir, args.App, false)
 	}
 	if len(health.ServingDeploymentIDs) == 0 {
-		return m.savePlan(&releasePlan{Action: "local_deploy", AccountID: account.ID, APIBase: m.opts.APIBase, Profile: m.opts.Profile, AppID: app.ID, App: args.App, Scope: api.DefaultEnvScope, Reason: args.Reason, TrafficEffect: "Deploy the first serving release of " + args.App + ".", ExpiresAt: time.Now().Add(releasePlanTTL), LocalSource: source, latestID: health.LatestDeploymentID, AgentBudget: budget})
+		return m.savePlan(&releasePlan{Action: "local_deploy", AccountID: account.ID, APIBase: m.opts.APIBase, Profile: m.opts.Profile, AppID: app.ID, App: args.App, Scope: api.DefaultEnvScope, Reason: args.Reason, TrafficEffect: "Deploy the first serving release of " + args.App + ".", ExpiresAt: time.Now().Add(releasePlanTTL), LocalSource: source, latestID: health.LatestDeploymentID, AgentBudget: budget, HostedFirstDeploy: args.firstDeploy})
 	}
 	// A serving app gets the image releases' plan, so wait and atomic
 	// promotion work unchanged; staging never moves traffic.
@@ -235,7 +239,8 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 		receipt, err := m.checkUploadApproval(ctx, p)
 		if receipt != nil || err != nil {
 			if err == nil {
-				receipt, err = m.saveLocalDeployReceipt(p, receipt)
+				p.firstDeploySettingsPending = p.HostedFirstDeploy
+				receipt, err = m.saveLocalDeployReceipt(p, receipt, time.Now())
 			}
 			m.mu.Unlock()
 			return receipt, err
@@ -265,21 +270,44 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 	}
 	// Ambiguous retries must reuse the same key and the same files.
 	p.attempted, p.localInFlight = true, true
+	if p.HostedFirstDeploy {
+		if err := m.opts.uploads.retainFirstDeploy(p, m.opts.planNamespace); err != nil {
+			p.localInFlight = false
+			m.mu.Unlock()
+			return nil, err
+		}
+		// Store the recovery window before submission. It outlives the
+		// write deadline and contains no staged source or approval metadata.
+		p.firstDeployRecoveryUntil = p.ExpiresAt.Add(firstDeployReceiptTTL)
+		p.firstDeploySettingsPending = true
+		if err := m.persistPlans(); err != nil {
+			p.localInFlight = false
+			m.mu.Unlock()
+			return nil, err
+		}
+	}
+	attempt := *p
 	m.mu.Unlock()
 
-	receipt, err := m.runLocalDeploy(ctx, p)
+	receipt, err := m.runLocalDeploy(ctx, &attempt)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p.localInFlight = false
+	p.AppID, p.appHash, p.result = attempt.AppID, attempt.appHash, attempt.result
+	p.firstDeploySettingsPending = attempt.firstDeploySettingsPending
 	if err != nil {
 		return nil, m.retainUploadApproval(ctx, p, err)
 	}
-	return m.saveLocalDeployReceipt(p, receipt)
+	return m.saveLocalDeployReceipt(p, receipt, time.Now())
 }
 
-func (m *management) saveLocalDeployReceipt(p *releasePlan, receipt any) (any, error) {
+func (m *management) saveLocalDeployReceipt(p *releasePlan, receipt any, acceptedAt time.Time) (any, error) {
 	p.localReceipt = receipt
+	if p.HostedFirstDeploy {
+		p.ExpiresAt = acceptedAt.Add(firstDeployReceiptTTL)
+		p.firstDeployRecoveryUntil = time.Time{}
+	}
 	if err := m.persistPlans(); err != nil {
 		return nil, err
 	}
@@ -299,17 +327,23 @@ func (m *management) checkedLocalDeploy(ctx context.Context, id string) (*releas
 	if !m.opts.AllowWrites {
 		return nil, invalid("writes_disabled", "restart the connection with --allow-writes to enable reviewed release actions")
 	}
-	if p == nil || p.Action != "local_deploy" || p.LocalSource == nil {
+	if p == nil || p.Action != "local_deploy" {
 		return nil, invalid("invalid_plan", "plan ID is unknown or belongs to a different action or connection")
 	}
-	if !time.Now().Before(p.ExpiresAt) {
-		delete(m.plans, id)
+	now := time.Now()
+	if !now.Before(p.ExpiresAt) {
+		if !p.firstDeployRecoveryActive(now) {
+			delete(m.plans, id)
+		}
 		if p.uploadApproval != nil {
 			return nil, p.uploadApproval.problem(http.StatusGone, api.CodeApprovalExpired, "Approval expired",
 				"the original upload approval expired; inspect the app's deployments before creating a new plan",
 				api.AgentApprovalResponse{Status: api.AgentApprovalExpired})
 		}
 		return nil, invalid("plan_expired", "plan expired; inspect the app's deployments before creating a new plan")
+	}
+	if p.LocalSource == nil {
+		return nil, invalid("invalid_plan", "the reviewed source is no longer staged; inspect the app's deployments")
 	}
 	account, err := m.client.Whoami(ctx)
 	if err != nil {
@@ -364,7 +398,14 @@ func (m *management) runLocalDeploy(ctx context.Context, p *releasePlan) (any, e
 		return m.createdApp(p, app)
 	}
 	// The reviewed plan is the confirmation; --create-only refuses --yes.
-	args = append(args, "--yes", "--no-wait", "--idempotency-key", "mcp-local-"+p.ID)
+	args = append(args, "--yes", "--no-wait", "--idempotency-key", localDeployIdempotencyKey(p.ID))
+	if p.HostedFirstDeploy {
+		target := p.AppID
+		if target == "" {
+			target = "new"
+		}
+		args = append(args, "--first-deploy-target", target, "--environment=")
+	}
 	if p.Action == "deploy" {
 		args = append(args, "--no-traffic")
 	}
@@ -372,7 +413,15 @@ func (m *management) runLocalDeploy(ctx context.Context, p *releasePlan) (any, e
 		// Resumable upload approvals bind to the original commit URL. Keep
 		// the CLI checkpoint with this plan so the same CLI invocation can
 		// recover that upload on retry, including after approval.
-		ctx = context.WithValue(ctx, hostedCLIStateKey{}, uploadPlanCLIStateDir(source.Path))
+		checkpoint := uploadPlanCLIStateDir(source.Path)
+		if p.HostedFirstDeploy {
+			var err error
+			checkpoint, err = m.opts.uploads.keepFirstDeployCheckpoint(p.ID, checkpoint)
+			if err != nil {
+				return nil, err
+			}
+		}
+		ctx = context.WithValue(ctx, hostedCLIStateKey{}, checkpoint)
 	}
 	if p.uploadApproval != nil {
 		args = append(args, "--resume-upload-id", p.uploadApproval.uploadID)
@@ -385,7 +434,11 @@ func (m *management) runLocalDeploy(ctx context.Context, p *releasePlan) (any, e
 	if err := json.Unmarshal(out, &receipt); err != nil || validateSegment(receipt.ID, "deployment_id") != nil {
 		return nil, invalid("invalid_response", "the CLI returned no deployment receipt; inspect the app's deployments before retrying this plan")
 	}
-	return m.localDeployResult(ctx, p, receipt)
+	value, err := m.localDeployResult(ctx, p, receipt)
+	if err == nil {
+		p.firstDeploySettingsPending = false
+	}
+	return value, err
 }
 
 type localDeployReceipt struct {
@@ -407,7 +460,8 @@ func (m *management) localDeployResult(ctx context.Context, p *releasePlan, rece
 	if err != nil {
 		return nil, err
 	}
-	if app.ID != p.AppID || d.AppID != p.AppID || normalizedScope(d.Scope) != api.DefaultEnvScope || (p.Action == "deploy" && d.TrafficPercent != 0) {
+	if app.ID != p.AppID || d.AppID != p.AppID || !promotionServingMatches(d.ID, receipt.ID) ||
+		normalizedScope(d.Scope) != api.DefaultEnvScope || (p.Action == "deploy" && d.TrafficPercent != 0) {
 		return nil, invalid("invalid_response", "the deployment belongs to another app or scope, or carries traffic; inspect deployments before retrying")
 	}
 	result := map[string]any{"plan_id": p.ID, "account_id": p.AccountID, "app": p.App, "deployment": projectDeployment(d)}

@@ -959,6 +959,13 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		}
 		wake.Dialogs = d
 	}
+	if start.GetDocker() {
+		// ADR-20261207161113 §2: the desktop base ships no Docker Engine.
+		if storagekey.IsSandboxDesktopBase(wake.BaseKey) {
+			return fcvm.SandboxWakeRequest{}, invalid("docker goes with the agent or Ubuntu base, an image or a template")
+		}
+		wake.Docker = true
+	}
 	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
 		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}

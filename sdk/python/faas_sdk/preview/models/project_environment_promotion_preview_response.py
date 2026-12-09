@@ -12,7 +12,12 @@ if TYPE_CHECKING:
     from ..models.project_environment_config_diff_response import ProjectEnvironmentConfigDiffResponse
     from ..models.project_environment_promotion_change import ProjectEnvironmentPromotionChange
     from ..models.project_environment_qualification_response import ProjectEnvironmentQualificationResponse
+    from ..models.project_promotion_backup_policy import ProjectPromotionBackupPolicy
     from ..models.project_promotion_health_policy import ProjectPromotionHealthPolicy
+    from ..models.project_promotion_postgres_recovery import ProjectPromotionPostgresRecovery
+    from ..models.project_promotion_postgres_schema_gate import ProjectPromotionPostgresSchemaGate
+    from ..models.project_promotion_postgres_writer_gate import ProjectPromotionPostgresWriterGate
+    from ..models.project_promotion_postgres_writer_preflight import ProjectPromotionPostgresWriterPreflight
     from ..models.project_release_secret_configuration import ProjectReleaseSecretConfiguration
     from ..models.project_release_set_response import ProjectReleaseSetResponse
 
@@ -37,6 +42,19 @@ class ProjectEnvironmentPromotionPreviewResponse:
     """True when promotion stages deployments dark and atomically activates a project release graph."""
     promotion_hash: str
     promotion_token: str
+    """Preview identity. Empty for a verdict-only writer preflight and when a requested PostgreSQL schema or
+    detailed writer check blocks promotion."""
+    promotion_backup_policy: ProjectPromotionBackupPolicy | Unset = UNSET
+    """An environment's revisioned portable backup requirement for new promotion admissions."""
+    postgres_recovery: ProjectPromotionPostgresRecovery | Unset = UNSET
+    """Advisory recovery evidence for destination PostgreSQL bindings. The promotion identity and admission use
+    their own checks."""
+    postgres_schema: ProjectPromotionPostgresSchemaGate | Unset = UNSET
+    """Verdict for the requested schema check, without catalog definitions."""
+    postgres_writer: ProjectPromotionPostgresWriterGate | Unset = UNSET
+    """Read-only writer compatibility verdict for the selected source and destination releases."""
+    postgres_writer_preflight: ProjectPromotionPostgresWriterPreflight | Unset = UNSET
+    """Staged writer compatibility verdict scoped to a current source qualification and the selected releases."""
     secrets: ProjectReleaseSecretConfiguration | Unset = UNSET
     """Candidate and baseline immutable secret version references bound to an atomic release."""
     destination_config_hash: str | Unset = UNSET
@@ -87,6 +105,26 @@ class ProjectEnvironmentPromotionPreviewResponse:
 
         promotion_token = self.promotion_token
 
+        promotion_backup_policy: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.promotion_backup_policy, Unset):
+            promotion_backup_policy = self.promotion_backup_policy.to_dict()
+
+        postgres_recovery: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.postgres_recovery, Unset):
+            postgres_recovery = self.postgres_recovery.to_dict()
+
+        postgres_schema: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.postgres_schema, Unset):
+            postgres_schema = self.postgres_schema.to_dict()
+
+        postgres_writer: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.postgres_writer, Unset):
+            postgres_writer = self.postgres_writer.to_dict()
+
+        postgres_writer_preflight: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.postgres_writer_preflight, Unset):
+            postgres_writer_preflight = self.postgres_writer_preflight.to_dict()
+
         secrets: dict[str, Any] | Unset = UNSET
         if not isinstance(self.secrets, Unset):
             secrets = self.secrets.to_dict()
@@ -136,6 +174,16 @@ class ProjectEnvironmentPromotionPreviewResponse:
                 "promotion_token": promotion_token,
             }
         )
+        if promotion_backup_policy is not UNSET:
+            field_dict["promotion_backup_policy"] = promotion_backup_policy
+        if postgres_recovery is not UNSET:
+            field_dict["postgres_recovery"] = postgres_recovery
+        if postgres_schema is not UNSET:
+            field_dict["postgres_schema"] = postgres_schema
+        if postgres_writer is not UNSET:
+            field_dict["postgres_writer"] = postgres_writer
+        if postgres_writer_preflight is not UNSET:
+            field_dict["postgres_writer_preflight"] = postgres_writer_preflight
         if secrets is not UNSET:
             field_dict["secrets"] = secrets
         if destination_config_hash is not UNSET:
@@ -164,7 +212,12 @@ class ProjectEnvironmentPromotionPreviewResponse:
         from ..models.project_environment_config_diff_response import ProjectEnvironmentConfigDiffResponse
         from ..models.project_environment_promotion_change import ProjectEnvironmentPromotionChange
         from ..models.project_environment_qualification_response import ProjectEnvironmentQualificationResponse
+        from ..models.project_promotion_backup_policy import ProjectPromotionBackupPolicy
         from ..models.project_promotion_health_policy import ProjectPromotionHealthPolicy
+        from ..models.project_promotion_postgres_recovery import ProjectPromotionPostgresRecovery
+        from ..models.project_promotion_postgres_schema_gate import ProjectPromotionPostgresSchemaGate
+        from ..models.project_promotion_postgres_writer_gate import ProjectPromotionPostgresWriterGate
+        from ..models.project_promotion_postgres_writer_preflight import ProjectPromotionPostgresWriterPreflight
         from ..models.project_release_secret_configuration import ProjectReleaseSecretConfiguration
         from ..models.project_release_set_response import ProjectReleaseSetResponse
 
@@ -195,6 +248,41 @@ class ProjectEnvironmentPromotionPreviewResponse:
         promotion_hash = d.pop("promotion_hash")
 
         promotion_token = d.pop("promotion_token")
+
+        _promotion_backup_policy = d.pop("promotion_backup_policy", UNSET)
+        promotion_backup_policy: ProjectPromotionBackupPolicy | Unset
+        if isinstance(_promotion_backup_policy, Unset):
+            promotion_backup_policy = UNSET
+        else:
+            promotion_backup_policy = ProjectPromotionBackupPolicy.from_dict(_promotion_backup_policy)
+
+        _postgres_recovery = d.pop("postgres_recovery", UNSET)
+        postgres_recovery: ProjectPromotionPostgresRecovery | Unset
+        if isinstance(_postgres_recovery, Unset):
+            postgres_recovery = UNSET
+        else:
+            postgres_recovery = ProjectPromotionPostgresRecovery.from_dict(_postgres_recovery)
+
+        _postgres_schema = d.pop("postgres_schema", UNSET)
+        postgres_schema: ProjectPromotionPostgresSchemaGate | Unset
+        if isinstance(_postgres_schema, Unset):
+            postgres_schema = UNSET
+        else:
+            postgres_schema = ProjectPromotionPostgresSchemaGate.from_dict(_postgres_schema)
+
+        _postgres_writer = d.pop("postgres_writer", UNSET)
+        postgres_writer: ProjectPromotionPostgresWriterGate | Unset
+        if isinstance(_postgres_writer, Unset):
+            postgres_writer = UNSET
+        else:
+            postgres_writer = ProjectPromotionPostgresWriterGate.from_dict(_postgres_writer)
+
+        _postgres_writer_preflight = d.pop("postgres_writer_preflight", UNSET)
+        postgres_writer_preflight: ProjectPromotionPostgresWriterPreflight | Unset
+        if isinstance(_postgres_writer_preflight, Unset):
+            postgres_writer_preflight = UNSET
+        else:
+            postgres_writer_preflight = ProjectPromotionPostgresWriterPreflight.from_dict(_postgres_writer_preflight)
 
         _secrets = d.pop("secrets", UNSET)
         secrets: ProjectReleaseSecretConfiguration | Unset
@@ -253,6 +341,11 @@ class ProjectEnvironmentPromotionPreviewResponse:
             release_graph_mode=release_graph_mode,
             promotion_hash=promotion_hash,
             promotion_token=promotion_token,
+            promotion_backup_policy=promotion_backup_policy,
+            postgres_recovery=postgres_recovery,
+            postgres_schema=postgres_schema,
+            postgres_writer=postgres_writer,
+            postgres_writer_preflight=postgres_writer_preflight,
             secrets=secrets,
             destination_config_hash=destination_config_hash,
             health=health,

@@ -345,6 +345,21 @@ The page and the command show:
   holds for the same reason show as one line with a count.
 - **What changed:** the same comparison as `gregale release diff`.
 
+For a public HTTP app's default production scope, the release page and
+`gregale release timeline <id>` also show the staged HTTP and browser checks,
+the required GitHub Actions job when configured, approval state, and current
+production traffic assignments. When automatic promotion is configured, the
+same view shows its policy and the current release's blocker or verification
+status. For a balanced canary, it shows the step and any hold or abort reason.
+The latest accepted
+guarded promotion for that deployment includes its attempt ID and timestamped
+gateway observations. After rollback, the candidate's failed observation stays
+on its release while the traffic snapshot shows the restored release.
+
+Use the deployment ID in the GitHub check to recover a promotion after a
+disconnected terminal. The `release_evidence.next_action` field in `--json`
+includes the next review or verification for the exact release, when available.
+
 While a canary rolls out, the page can advance it one step or abort it and
 return traffic to the stable release. It uses the same API routes as the CLI,
 so the same roles, MFA, approval, freeze and gate checks apply. A release

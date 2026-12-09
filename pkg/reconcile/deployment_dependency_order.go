@@ -71,3 +71,20 @@ func ProjectDependencyAdmissionBlocker(app state.App, selected, accepted map[str
 	}
 	return fmt.Sprintf("dependency %q was selected but its deployment was not accepted; dependent release was not admitted", names[0])
 }
+
+// ProjectDependencyBlockedOnlyByRefused reports whether every dependency
+// holding app back is in refused: apps whose own files were refused, which a
+// retry of the same commit refuses again. A dependent of such an app is
+// reported, not retried; one blocked by any other failure still retries.
+func ProjectDependencyBlockedOnlyByRefused(app state.App, selected, accepted, refused map[string]bool) bool {
+	blocked := false
+	for name, condition := range app.Manifest.ProjectDependencyConditions {
+		if condition == api.ComposeDependencyHealthy && selected[name] && !accepted[name] {
+			if !refused[name] {
+				return false
+			}
+			blocked = true
+		}
+	}
+	return blocked
+}
