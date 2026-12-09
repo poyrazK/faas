@@ -175,8 +175,8 @@ the hold after 10 wrong passwords, and a `users:read` admin key that reads
 users but cannot sign one out. Parking and wake, row-level security through
 the Data API, bans and import stay with `make auth-staging-canary`.
 
-Managed Redis (ADR-20261116192126, row 174) is a preview behind the
-`managed-redis` capability, so it is not a GA row either. `TestManagedRedis`
+Redis-compatible caches (ADR-20261116192126, row 174) are a beta behind the
+`managed-redis` capability (ADR-20261208222405), so they are not a GA row either. `TestManagedRedis`
 runs when the account's capabilities do not report `managed-redis` hidden, and
 skips otherwise. It creates a 64 MB cache, binds it to a probe app
 (`testdata/redis-probe`, which speaks RESP to `REDIS_URL`), writes through the
@@ -185,8 +185,9 @@ answers `NOPERM`), and checks the data is kept across the cache parking and
 waking, `redis restart`, and `redis resize` to 96 MB (the replication handoff).
 Last, `redis export` writes an RDB file, and `redis import --replace` brings
 back exactly that data. The cache counts in its own pool, not the plan's app
-slots, so the journey takes one app slot (for the probe app). The beta flip
-(ADR-20261208222405) waits for this journey to pass on production.
+slots, so the journey takes one app slot (for the probe app). It passed 8/8 on
+production on v0.1.18-rc.401 (2026-12-09), the evidence for the beta flip
+(ADR-20261208222405).
 Many back-to-back handoffs under write load stay with the metal soak
 `TestManagedRedisHandoffSoakMetal` (`FAAS_E2E_REDIS_SOAK=1`).
 

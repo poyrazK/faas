@@ -555,10 +555,10 @@
       ]
     },
     {
-      "id": "managed-redis-preview",
-      "name": "Managed Redis preview qualification",
+      "id": "managed-redis-beta",
+      "name": "Redis-compatible cache beta qualification",
       "category": "reliability",
-      "description": "A Hobby-and-up account creates a Valkey cache, binds it to an app, and keeps its data across scale to zero, restart, resize and upgrade; RESP replies stay in pipeline order through the gateway, and the managed-redis flag (default off) is the rollback (ADR-20261116192126).",
+      "description": "A Hobby-and-up account creates a Valkey cache, binds it to an app, and keeps its data across scale to zero, restart and resize, reads through read-only `redis connect` sessions, and round-trips it through `redis export` and `redis import`; RESP replies stay in pipeline order through the gateway, and the managed_redis flag is the kill switch (ADR-20261116192126, ADR-20261208222405).",
       "capabilities": ["managed-redis"],
       "targets": [{"metric": "ratio", "operator": "gte", "value": 100, "unit": "percent"}],
       "evidence": [
