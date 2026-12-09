@@ -3,6 +3,8 @@ package journeys
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -111,4 +113,30 @@ func (j *sandboxJourney) dockerView(t *testing.T, id string) bool {
 	}
 	_ = json.Unmarshal(res.body, &v)
 	return v.Docker
+}
+
+// dockerJob: a sandbox job with docker: true (§8) runs a container as its
+// command and records docker on its receipt. It skips where Docker or
+// sandbox jobs are not offered.
+func (j *sandboxJourney) dockerJob(t *testing.T) {
+	j.skipDockerOff(t)
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "README.md"), []byte("docker job\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := j.tg.run(t, 12*time.Minute, "sandbox", "job", "run", "--json", "--source", src, "--docker",
+		"--", "docker", "run", "--rm", dockerHelloImage)
+	if code := res.problemCode(); code == "sandbox_unsupported" || code == "capacity" && strings.Contains(res.problem(), "jobs") {
+		t.Skipf("sandbox jobs with Docker are not offered here: %s", res.problem())
+	}
+	if res.exit != 0 {
+		t.Fatalf("docker job exited %d: %s\n%s", res.exit, res.problem(), tail(string(res.stdout), 500))
+	}
+	var job struct {
+		State  string `json:"state"`
+		Docker bool   `json:"docker"`
+	}
+	if err := json.Unmarshal(res.stdout, &job); err != nil || job.State != "succeeded" || !job.Docker {
+		t.Errorf("docker job receipt %q (%v)", tail(string(res.stdout), 500), err)
+	}
 }
