@@ -1763,6 +1763,24 @@ The supported hashers are:
 - `sha256_salted` and `sha512_salted` (`salt$hex`);
 - `scrypt` (`$scrypt$n=…,r=…,p=…$salt$hash`).
 
+### From Supabase
+
+`gregale data-api move supabase` writes the project's Auth users to a JSON
+Lines file (see [Move from Supabase](data-api.md#move-from-supabase-or-another-postgres)).
+Import it with `--from supabase`:
+
+```sh
+gregale auth import shop-auth --from supabase --file gregale-move-shop-data-default-users.jsonl --dry-run
+```
+
+Users keep their Supabase IDs and bcrypt hashes, so rows keyed by
+`auth.uid()` still match and passwords keep working. Deleted, anonymous and
+currently banned users are left out. Without the move, export the same shape
+yourself: one JSON object per user with `id`, `email`, `encrypted_password`,
+`email_confirmed_at`, `phone`, `phone_confirmed_at`, `raw_user_meta_data`,
+`raw_app_meta_data`, `is_anonymous`, `deleted_at`, `banned_until` and
+`identities` (`provider`, `provider_id`, `email`).
+
 ### Old passwords for Cognito and Auth0 users
 
 Cognito never exports password hashes, and Auth0 needs a support request.

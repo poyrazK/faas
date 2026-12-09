@@ -93,12 +93,12 @@ func topLevelDispatcher(leaf string) string {
 		return "cmdMcp" // gregale mcp connections list|revoke
 	}
 	switch leaf {
-	case "cmdBrowserRepairCheckout":
-		return topLevelDispatcher("cmdPreviewCheckout") // preview checkout --browser-check
-	case "cmdHostedProductionFix":
-		return topLevelDispatcher("cmdPromotionSubmitFix") // promotion submit-fix
 	case "cmdFirstDeploy":
-		return topLevelDispatcher("cmdStart") // start's first deploy
+		return topLevelDispatcher("cmdStart") // gregale start (first deploy)
+	case "cmdBrowserRepairCheckout":
+		return topLevelDispatcher("cmdPreview") // gregale preview checkout --browser-check
+	case "cmdHostedProductionFix":
+		return topLevelDispatcher("cmdDeployment") // gregale deployment submit-fix
 	}
 	if strings.HasPrefix(leaf, "cmdReleaseEvent") {
 		// gregale deployment recovery|handler-check (cmdDeployment leaves)
@@ -339,44 +339,32 @@ func isStringSlice(expr ast.Expr) bool {
 }
 
 func markJSONCommandVector(tested map[string]bool, args []ast.Expr) {
-	var words []string
-	for _, arg := range args {
+	for index, arg := range args {
 		literal, ok := arg.(*ast.BasicLit)
 		if !ok || literal.Kind != token.STRING {
-			break
-		}
-		value, _ := strconv.Unquote(literal.Value)
-		if len(words) == 0 && (value == "--json" || value == "-j" || value == "--json=true") {
-			continue
-		}
-		words = append(words, value)
-	}
-	if len(words) == 0 {
-		return
-	}
-	// A tree path names its command through the tree: `sandbox job run`
-	// is sandbox-jobs, not sandbox.
-	if rewritten, err := main.RewriteCliTree(words); err == nil && len(rewritten) > 0 {
-		if _, known := main.LookupCliCommand(rewritten[0]); known {
-			tested[topLevelDispatcher(cliDispatcherName(rewritten[0]))] = true
 			return
 		}
-	}
-	if _, known := main.LookupCliCommand(words[0]); known {
-		tested[topLevelDispatcher("cmd"+words[0])] = true
-	}
-}
-
-// cliDispatcherName is a command's handler name: sandbox-jobs is
-// cmdSandboxJobs.
-func cliDispatcherName(command string) string {
-	name := "cmd"
-	for _, part := range strings.Split(command, "-") {
-		if part != "" {
-			name += strings.ToUpper(part[:1]) + part[1:]
+		value, _ := strconv.Unquote(literal.Value)
+		if value == "--json" || value == "-j" || value == "--json=true" {
+			continue
 		}
+		if _, known := main.LookupCliCommand(value); known {
+			tested[topLevelDispatcher("cmd"+value)] = true
+		}
+		// A two-word command (`release automation` is release-automation)
+		// has its own dispatcher.
+		if index+1 < len(args) {
+			if next, ok := args[index+1].(*ast.BasicLit); ok && next.Kind == token.STRING {
+				word, _ := strconv.Unquote(next.Value)
+				for _, name := range []string{value + "-" + word, value + "-" + word + "s"} {
+					if _, known := main.LookupCliCommand(name); known {
+						tested[topLevelDispatcher("cmd"+name)] = true
+					}
+				}
+			}
+		}
+		return
 	}
-	return name
 }
 
 func TestJSONAuditDispatcherMapping(t *testing.T) {

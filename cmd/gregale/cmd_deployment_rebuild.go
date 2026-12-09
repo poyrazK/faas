@@ -22,6 +22,10 @@ func cmdDeploymentRebuild(args []string) int {
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
+	if fs.NArg() != 1 {
+		PrintUsage(os.Stderr, "usage: gregale release rebuild DEPLOYMENT [--cache reuse|bypass | --rebuild ID [--apply] [--watch [--timeout DURATION]]]", "release-rebuild")
+		return 1
+	}
 	deployment := fs.Arg(0)
 	if *watch && (*id == "" || *timeout <= 0) {
 		return printErr("Invalid rebuild watch", errors.New("--watch requires --rebuild ID and a positive timeout"))

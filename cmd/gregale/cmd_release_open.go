@@ -20,6 +20,10 @@ func cmdReleaseOpen(args []string) int {
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
+	if fs.NArg() != 1 {
+		PrintUsage(os.Stderr, "usage: gregale release open URL [--rebuild ID] [--watch [--timeout DURATION]]", "release-open")
+		return 1
+	}
 	if fs.NArg() != 1 || (*rebuild != "" && !api.ValidDeploymentResponseCheckID(*rebuild)) || (*watch && *timeout <= 0) {
 		PrintUsage(os.Stderr, "usage: gregale release open URL [--rebuild ID] [--watch [--timeout DURATION]]", "release-open")
 		return printErr("Invalid release link", errors.New("supply a GitHub pull request or Gregale release URL and, when prompted, --rebuild ID"))
