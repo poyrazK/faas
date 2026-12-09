@@ -85,7 +85,8 @@ func TestMetalAgentDesktopProfile(t *testing.T) {
 	// Chromium writes cookies to disk in the background; stopping it
 	// writes them now, so the save at close has them.
 	stopChromium(t, ctx, d, first)
-	if got := d.mustExec(t, ctx, first, []string{"sh", "-c", "grep -c gregale_login /home/app/.config/chromium/Default/Cookies || true"}); strings.TrimSpace(got) == "0" {
+	// Chromium 96 and later keep cookies in Default/Network/Cookies.
+	if got := d.mustExec(t, ctx, first, []string{"sh", "-c", "cat /home/app/.config/chromium/Default/Network/Cookies* /home/app/.config/chromium/Default/Cookies* 2>/dev/null | grep -a -c gregale_login || true"}); strings.TrimSpace(got) == "0" {
 		t.Fatalf("Chromium kept no login cookie in the first session")
 	}
 	closed := time.Now()
