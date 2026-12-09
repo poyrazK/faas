@@ -853,6 +853,20 @@ type AlertWebhookStandDown struct {
 	PendingFireDeliveryIds []pgtype.UUID
 }
 
+type AnalyticsArchiveDay struct {
+	AccountID     pgtype.UUID
+	EnvironmentID pgtype.UUID
+	Day           pgtype.Date
+	ObjectKey     string
+	Parts         int32
+	Events        int64
+	Bytes         int64
+	ArchivedAt    pgtype.Timestamptz
+	State         string
+	ClaimID       pgtype.UUID
+	ClaimedAt     pgtype.Timestamptz
+}
+
 type AnalyticsCohort struct {
 	ID                 pgtype.UUID
 	AccountID          pgtype.UUID
@@ -871,6 +885,19 @@ type AnalyticsCohort struct {
 type AnalyticsCohortMember struct {
 	CohortID   pgtype.UUID
 	CustomerID pgtype.UUID
+}
+
+type AnalyticsDaily struct {
+	EnvironmentID   pgtype.UUID
+	AccountID       pgtype.UUID
+	Name            string
+	Day             pgtype.Date
+	Events          int64
+	Customers       int64
+	Subjects        int64
+	ValueSum        int64
+	SubjectEvents   int64
+	SubjectValueSum int64
 }
 
 type AnalyticsEnvironmentSetting struct {
