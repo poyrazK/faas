@@ -287,6 +287,65 @@ func TestAuthConfigEventsMintsThePublishOnlyKeyOnce(t *testing.T) {
 	}
 }
 
+// adr: 20261209093623 — linking organizations turns on organization and
+// lifecycle events and links the app before it restarts; off unlinks.
+func TestAuthConfigLinkCustomers(t *testing.T) {
+	resetJSONEnv(t)
+	sealed, calls := map[string]string{}, []string{}
+	authIssuerServer(t, func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/apps/shop-auth/secrets":
+			main.WriteJSONTest(w, api.AppSecretListResponse{Secrets: []api.AppSecretResponse{{Key: main.AuthEventsKeyName, Scope: api.DefaultEnvScope}}})
+		case r.URL.Path == "/v1/apps/shop-auth/auth-customers":
+			calls = append(calls, r.Method)
+			main.WriteJSONTest(w, api.AuthCustomersResponse{App: "shop-auth", Linked: r.Method == "PUT"})
+		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/"):
+			var body api.PutAppSecretRequest
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			sealed[strings.TrimPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/")] = body.Value
+			main.WriteJSONTest(w, map[string]any{})
+		case r.Method == "POST" && r.URL.Path == "/v1/apps/shop-auth/restart":
+			calls = append(calls, "restart")
+			main.WriteJSONTest(w, map[string]any{"app_id": "auth-app", "wake_id": "w1"})
+		default:
+			return false
+		}
+		return true
+	})
+	captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--link-customers", "on"}); code != 0 {
+		t.Fatalf("link on = %d", code)
+	}
+	if sealed["AUTH_ORG_EVENTS"] != "1" || sealed["AUTH_LIFECYCLE_EVENTS"] != "1" || !reflect.DeepEqual(calls, []string{"PUT", "restart"}) {
+		t.Fatalf("on: sealed %v calls %v", sealed, calls)
+	}
+	calls = nil
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--link-customers", "off"}); code != 0 || sealed["AUTH_ORG_EVENTS"] != "0" || sealed["AUTH_LIFECYCLE_EVENTS"] != "1" || !reflect.DeepEqual(calls, []string{"DELETE", "restart"}) {
+		t.Fatalf("off = %d: sealed %v calls %v", code, sealed, calls)
+	}
+	// Lifecycle events off takes organization events with them.
+	sealed["AUTH_ORG_EVENTS"] = "1"
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--events", "off"}); code != 0 || sealed["AUTH_ORG_EVENTS"] != "0" {
+		t.Fatalf("events off = %d: sealed %v", code, sealed)
+	}
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--link-customers", "on", "--events", "off"}); code == 0 {
+		t.Fatal("linked with lifecycle events off")
+	}
+}
+
+func TestAuthCustomersSummary(t *testing.T) {
+	line, warnings := main.AuthCustomersSummary(api.AuthCustomersResponse{App: "shop-auth"})
+	if !strings.Contains(line, "--link-customers on") || warnings != nil {
+		t.Fatalf("unlinked = %q %v", line, warnings)
+	}
+	line, warnings = main.AuthCustomersSummary(api.AuthCustomersResponse{App: "shop-auth", Linked: true,
+		Counts: map[string]int64{"linked": 3, "over_limit": 1},
+		Orgs:   []api.AuthCustomerOrgResponse{{Slug: "gamma", Status: "over_limit"}, {Slug: "acme", Status: "linked"}}})
+	if line != "linked; 3 linked, 1 over limit" || len(warnings) != 1 || !strings.Contains(warnings[0], "gamma") {
+		t.Fatalf("linked = %q %v", line, warnings)
+	}
+}
+
 func TestAuthConfigPasskeys(t *testing.T) {
 	resetJSONEnv(t)
 	sealed, removed, restarts := authSettingsWorld(t, nil, nil)

@@ -360,6 +360,21 @@ type Querier interface {
 	// jsonb's canonical text, so the digest does not depend on how a row was
 	// written.
 	AuditLogWindowPage(ctx context.Context, db DBTX, arg AuditLogWindowPageParams) ([]AuditLogWindowPageRow, error)
+	AuthCustomerLinkDelete(ctx context.Context, db DBTX, arg AuthCustomerLinkDeleteParams) (int64, error)
+	AuthCustomerLinkGet(ctx context.Context, db DBTX, arg AuthCustomerLinkGetParams) (AuthCustomerLink, error)
+	// Auth organizations as platform tenants (ADR-20261209093623 slice 2).
+	// apid is the only writer of both tables.
+	// Links an app the account owns; linking again changes nothing.
+	AuthCustomerLinkInsert(ctx context.Context, db DBTX, arg AuthCustomerLinkInsertParams) (int64, error)
+	// Taken inside the transaction that applies an organization change, so an
+	// unlink waits for it and the change never lands on a removed link.
+	AuthCustomerLinkLock(ctx context.Context, db DBTX, arg AuthCustomerLinkLockParams) (pgtype.UUID, error)
+	AuthCustomerOrgCounts(ctx context.Context, db DBTX, arg AuthCustomerOrgCountsParams) ([]AuthCustomerOrgCountsRow, error)
+	AuthCustomerOrgDelete(ctx context.Context, db DBTX, arg AuthCustomerOrgDeleteParams) error
+	AuthCustomerOrgGet(ctx context.Context, db DBTX, arg AuthCustomerOrgGetParams) (AuthCustomerOrg, error)
+	// The organizations that could not link come first: they need the owner.
+	AuthCustomerOrgList(ctx context.Context, db DBTX, arg AuthCustomerOrgListParams) ([]AuthCustomerOrg, error)
+	AuthCustomerOrgUpsert(ctx context.Context, db DBTX, arg AuthCustomerOrgUpsertParams) (AuthCustomerOrg, error)
 	AuthorizeBaseImageProducerInsert(ctx context.Context, db DBTX, id string) error
 	AuthorizeBaseImageScanInsert(ctx context.Context, db DBTX, id pgtype.UUID) error
 	AuthorizeBindingReleaseDeactivation(ctx context.Context, db DBTX, arg AuthorizeBindingReleaseDeactivationParams) (bool, error)

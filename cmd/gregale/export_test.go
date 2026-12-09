@@ -390,6 +390,8 @@ type ZeroConfigStubServer = zeroConfigStubServer
 // Package-level consts
 const AuthBanForever = authBanForever
 const AuthEventsKeyName = authEventsKeyName
+
+var AuthCustomersSummary = authCustomersSummary
 const AuthJWTSecretName = authJWTSecretName
 const AuthSignerPrefix = authSignerPrefix
 const AuthSigningKeyPrefix = authSigningKeyPrefix

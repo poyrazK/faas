@@ -10,7 +10,7 @@ import { filterLogs } from './logs.mjs'
 import { callbackTokens, createRealtimeAuthorizer } from './realtime.mjs'
 import { storageBindings } from './storage.mjs'
 import { createWorkflowStarter, workflowsConfig } from './workflows.mjs'
-import { createEventPublisher, lifecycleConfig, publishesAfter, setLifecycleEvents } from './events.mjs'
+import { createEventPublisher, lifecycleConfig, orgEventsEnabled, publishesAfter, setLifecycleEvents } from './events.mjs'
 import { createAnonymousPruner, createAttemptPruner, createAuditPruner, createOrgAuditPruner, createSecurityEventPruner, createSignInSeenPruner, createUnusedClientPruner } from './retention.mjs'
 import { addressBucket, budgetKey, budgets, createAttempts, goQueryValue, guardedPath, outcome, passwordEntries, secondStepEntries, signInSubject } from './attempts.mjs'
 import { createSignInSecurity, deviceLabel, serverAgent, sessionFromAnswer, sessionFromLocation } from './security.mjs'
@@ -821,7 +821,7 @@ export function start(env = process.env) {
   const lifecycle = lifecycleConfig(env)
   const events = lifecycle && createEventPublisher({ pool, config: lifecycle })
   lifecyclePublisher = events || null
-  setLifecycleEvents(pool, Boolean(lifecycle)).then(() => events?.poke(), err => {
+  setLifecycleEvents(pool, Boolean(lifecycle), orgEventsEnabled(env)).then(() => events?.poke(), err => {
     console.error(JSON.stringify({ level: 'error', event: 'lifecycle_events_setup_failed', sqlstate: err?.code ?? null }))
   })
   // Joining by email domain happens in triggers on GoTrue's tables, so

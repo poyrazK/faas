@@ -22810,3 +22810,8 @@ const (
 	Customer360ListDefault              = 50
 	Customer360ListMax                  = 200
 )
+
+// AuthCustomerOrgsListed bounds the organizations GET
+// /v1/apps/{slug}/auth-customers returns; its counts cover every
+// organization (ADR-20261209093623 slice 2).
+const AuthCustomerOrgsListed = 100

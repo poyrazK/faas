@@ -291,6 +291,41 @@ account has more.
 A part that could not be read is named in `unavailable` instead of being
 shown as empty.
 
+## Make Auth organizations your customers
+
+If your users sign in with [Gregale Auth](application-auth.md), each of its
+organizations can be a platform tenant, so usage, issues and the overview
+follow your customers without a separate sign-up step. This is internal
+while it is being built (ADR-20261209093623):
+
+```sh
+gregale auth config shop-auth --link-customers on
+gregale auth status shop-auth
+```
+
+```http
+PUT    /v1/apps/shop-auth/auth-customers
+GET    /v1/apps/shop-auth/auth-customers
+DELETE /v1/apps/shop-auth/auth-customers
+```
+
+- Linking turns on the app's lifecycle and organization events and restarts
+  it. Every existing organization, then each new one, becomes a tenant whose
+  external reference is the organization's ID and whose name is its slug.
+- A deleted organization suspends its tenant; the tenant and its history
+  stay. Deletion is final.
+- A tenant the link did not make is never adopted. If a tenant already uses
+  the organization's ID as its external reference, the organization is
+  reported as `conflict`. At the plan's tenant limit it is `over_limit`; free
+  room, then run `--link-customers off` and `on` again to retry it.
+- `gregale auth status` prints the counts and names the organizations that
+  could not become tenants. The API lists at most 100 organizations, those
+  that need you first, and counts all of them.
+- `--link-customers off` stops further changes. Tenants stay, and linking
+  again resumes with them.
+- A change that cannot be applied makes the event's publish fail with 503,
+  so the Auth app retries it with the same key; nothing is half-applied.
+
 ## Consolidate usage across apps
 
 Set an optional customer-specific request price that applies across every app attributed to one platform tenant:

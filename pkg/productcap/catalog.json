@@ -1325,10 +1325,12 @@
       "acceptance_test": "pkg/apid/customers/report_test.go::TestBuildCostMarginAndTimeline",
       "parent": "platform-tenants",
       "routes": [
-        "/v1/account/customers"
+        "/v1/account/customers",
+        "/v1/apps/{}/auth-customers"
       ],
       "cli": [
-        "customers"
+        "platform-tenants overview",
+        "platform-tenants ranking"
       ]
     },
     {

@@ -2961,6 +2961,24 @@ type AuditLogAnchor struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+// Gregale Auth apps whose organizations become platform tenants (ADR-20261209093623).
+type AuthCustomerLink struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+// Each linked Auth organization and the platform tenant it became (ADR-20261209093623).
+type AuthCustomerOrg struct {
+	AppID            pgtype.UUID
+	OrgID            pgtype.UUID
+	AccountID        pgtype.UUID
+	PlatformTenantID pgtype.UUID
+	Slug             string
+	Status           string
+	UpdatedAt        pgtype.Timestamptz
+}
+
 type AutomaticRouteCheck struct {
 	DeploymentID       pgtype.UUID
 	AppID              pgtype.UUID

@@ -391,6 +391,7 @@ gregale auth config shop-auth --email-provider resend --email-from 'Shop <auth@s
 | `--email-provider`, `--email-from`, `--email-api-key-stdin` | HTTPS email delivery (see Email); `--email-provider none` removes it. |
 | `--authz FILE` | Replace custom roles and policies (see Organizations and roles). |
 | `--events on\|off` | Publish user lifecycle events to your event bus (see Lifecycle events). |
+| `--link-customers on\|off` | Make each organization a platform tenant of your account (see [Platform tenants](platform-tenants.md#make-auth-organizations-your-customers)). Turns `--events` on; `off` keeps the tenants. |
 | `--passkeys on\|off`, `--passkey-rp-id DOMAIN` | Passkey sign-in (see Passkeys). |
 | `--brand-name`, `--brand-color`, `--brand-logo-url` | The hosted pages' name, accent colour and logo (see Hosted pages); `none` removes one. |
 | `--captcha turnstile\|hcaptcha\|off`, `--captcha-site-key`, `--captcha-secret-stdin` | A CAPTCHA on sign-up, sign-in and password reset (see CAPTCHA). |
@@ -1580,6 +1581,11 @@ backoff for up to three days. Events count towards your plan's event limits
 like any other. `--events on` mints the same `events:publish`-only key that
 `--workflows` uses, if the app has none. `--events off` stops recording and
 drops undelivered events.
+
+With `--link-customers on` the app also publishes `auth.organization.created`
+and `auth.organization.deleted`, whose `data` is the organization's `org_id`
+and `slug` only (no `user_id`). Turning them on queues a created event for
+every existing organization once.
 
 ## Manage users and import them
 

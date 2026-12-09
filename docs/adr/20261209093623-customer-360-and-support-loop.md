@@ -56,18 +56,29 @@ Owner decisions (2026-12-09):
 ### 1. Auth organizations become tenants
 
 - `gregale auth config <auth-app> --link-customers on` turns on organization
-  lifecycle events in the Auth app template. These are `auth.organization.created`,
-  `auth.organization.renamed` and `auth.organization.deleted`, carrying the
-  organization ID and slug only. They come from `record_org_event`, through
-  the same outbox and producer path as `auth.user.*` (ADR-1190). It also stores
-  the link on the account: this Auth app's organizations are customers.
-- apid owns the link and is the only writer of tenants. A linker consumes those
-  events and creates, renames or offboards a tenant whose `external_ref` is
-  the organization ID and whose name is the slug. An `external_ref` that
-  already belongs to another tenant is never adopted. The link is reported
-  as `conflict`.
-- `gregale customers link-auth <auth-app>` backfills existing organizations
-  through the Auth app's admin API, and is idempotent.
+  lifecycle events in the Auth app template (`AUTH_ORG_EVENTS=1`, which needs
+  `AUTH_LIFECYCLE_EVENTS=1`). These are `auth.organization.created` and
+  `auth.organization.deleted`, carrying the organization ID and slug only.
+  Slugs never change, so there is no rename event. They come from a trigger
+  on `gregale_auth.organizations` (template `sql/0032`), through the same
+  outbox and producer path as `auth.user.*` (ADR-1190). It also stores the
+  link (`PUT /v1/apps/{slug}/auth-customers`, table `auth_customer_links`)
+  before the app restarts: this Auth app's organizations are customers.
+- apid owns the link and is the only writer of tenants. The linker runs
+  inside the app's `events:publish`, before the event is accepted, in one
+  transaction under the account's tenant lock. A created organization gets a
+  new tenant whose `external_ref` is the organization ID and whose name is
+  the slug. A deleted one suspends its tenant (reversible, history kept),
+  rather than offboarding it. An `external_ref` that already belongs to a
+  tenant the link did not make is never adopted; the organization is
+  reported as `conflict`. At the plan's tenant limit it is `over_limit`. A
+  failure answers 503, so the outbox retries with the same key; applying
+  again is idempotent. Each organization's outcome is kept in
+  `auth_customer_orgs`, which outlives an unlink, so linking again resumes.
+- Backfill needs no separate command: turning organization events on queues
+  a created event for every existing organization once
+  (`gregale_auth.set_organization_events`). Turning them off and on again
+  retries organizations that waited.
 - `gregale edge-rules create … --jwt-auth <auth-app> --customers auth-orgs`
   is shorthand for a JWT rule with `platform_tenant_external_ref_claim:
   org_id`, so requests carry the active organization's tenant.
@@ -164,8 +175,9 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    `gregale api tenant ranking list`; margin ranks lowest first). 1c: SLO burn,
    Product Control and `platform_tenant.*` events on the timeline, and the
    console page.
-2. **Auth organization linking:** outbox events, the apid linker,
-   `link-auth` backfill, the `--customers auth-orgs` edge rule mode and
+2. **Auth organization linking.** 2a (built): outbox events, the apid
+   linker, backfill on enable, `--link-customers` and the status line on
+   `gregale auth status`. 2b: the `--customers auth-orgs` edge rule mode and
    pass-unattributed.
 3. **User digests:** gateway telemetry column (expand), Issues `users`
    impact, user counts in health and 360.

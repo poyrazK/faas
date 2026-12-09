@@ -4569,12 +4569,12 @@ var cliCommands = []cliCommand{
 				{Name: "since", Short: "usage window start (RFC3339)", Value: "RFC3339"},
 				{Name: "until", Short: "usage window end (RFC3339)", Value: "RFC3339"},
 			}},
-			{Name: "overview", Short: "Show one customer's identity, billing, usage, estimated cost and margin, issues and timeline", Notes: []string{"Cost is an estimate: each app's Gregale cost shared by the customer's compute time."}, Flags: []cliFlag{
+			{Name: "overview", Short: "Show one customer's billing, usage, cost, margin and issues", Notes: []string{"Covers identity, billing, usage, estimated cost and margin, issues and a timeline.", "Cost is an estimate: each app's Gregale cost shared by the customer's compute time."}, Flags: []cliFlag{
 				{Name: "id", Short: "platform tenant UUID", Value: "UUID"},
 				{Name: "external-ref", Short: "the customer's external reference, instead of --id", Value: "REF"},
 				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
 			}},
-			{Name: "ranking", Short: "Rank customers by issues, cost, margin, revenue or requests for one month", Notes: []string{"Margin ranks the lowest first; customers with no statement come last."}, Flags: []cliFlag{
+			{Name: "ranking", Short: "Rank customers by issues, cost, margin, revenue or requests", Notes: []string{"Margin ranks the lowest first; customers with no statement come last."}, Flags: []cliFlag{
 				{Name: "sort", Short: "what to rank by", Value: "ORDER", ClosedSet: []string{"impact", "cost", "margin", "revenue", "requests"}},
 				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
 				{Name: "limit", Short: "customers to show (1..200)", Value: "N"},

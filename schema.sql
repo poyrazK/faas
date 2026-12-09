@@ -42245,6 +42245,49 @@ CREATE TABLE public.audit_log_anchors (
 
 
 --
+-- Name: auth_customer_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.auth_customer_links (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE auth_customer_links; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.auth_customer_links IS 'Gregale Auth apps whose organizations become platform tenants (ADR-20261209093623).';
+
+
+--
+-- Name: auth_customer_orgs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.auth_customer_orgs (
+    app_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid,
+    slug text NOT NULL,
+    status text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT auth_customer_orgs_slug_chk CHECK ((slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'::text)),
+    CONSTRAINT auth_customer_orgs_status_chk CHECK ((status = ANY (ARRAY['linked'::text, 'conflict'::text, 'over_limit'::text, 'deleted'::text]))),
+    CONSTRAINT auth_customer_orgs_tenant_chk CHECK (((status = ANY (ARRAY['linked'::text, 'deleted'::text])) = (platform_tenant_id IS NOT NULL)))
+);
+
+
+--
+-- Name: TABLE auth_customer_orgs; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.auth_customer_orgs IS 'Each linked Auth organization and the platform tenant it became (ADR-20261209093623).';
+
+
+--
 -- Name: automatic_route_checks; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -78213,6 +78256,22 @@ ALTER TABLE ONLY public.audit_log
 
 
 --
+-- Name: auth_customer_links auth_customer_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_customer_links
+    ADD CONSTRAINT auth_customer_links_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: auth_customer_orgs auth_customer_orgs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_customer_orgs
+    ADD CONSTRAINT auth_customer_orgs_pkey PRIMARY KEY (app_id, org_id);
+
+
+--
 -- Name: automatic_route_checks automatic_route_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -95267,6 +95326,13 @@ END) DESC, id DESC) WHERE (kind = 'operator.action.alert_triage'::text);
 --
 
 CREATE INDEX audit_log_received_at_idx ON public.audit_log USING btree (received_at DESC);
+
+
+--
+-- Name: auth_customer_orgs_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX auth_customer_orgs_tenant_idx ON public.auth_customer_orgs USING btree (platform_tenant_id) WHERE (platform_tenant_id IS NOT NULL);
 
 
 --
@@ -119612,6 +119678,38 @@ ALTER TABLE ONLY public.apps
 
 ALTER TABLE ONLY public.apps
     ADD CONSTRAINT apps_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE SET NULL;
+
+
+--
+-- Name: auth_customer_links auth_customer_links_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_customer_links
+    ADD CONSTRAINT auth_customer_links_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: auth_customer_links auth_customer_links_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_customer_links
+    ADD CONSTRAINT auth_customer_links_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: auth_customer_orgs auth_customer_orgs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_customer_orgs
+    ADD CONSTRAINT auth_customer_orgs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: auth_customer_orgs auth_customer_orgs_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_customer_orgs
+    ADD CONSTRAINT auth_customer_orgs_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
