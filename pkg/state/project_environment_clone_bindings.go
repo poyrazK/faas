@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
 )
 
@@ -17,10 +19,7 @@ var (
 	ErrProjectEnvironmentCloneBindingCapture = fmt.Errorf("clone binding catalogue is incomplete or not ready: %w", ErrConflict)
 	// A bound managed database without a restore window cannot be copied at
 	// a clone's point in time (ADR-20261024224230).
-	ErrProjectEnvironmentCloneRestoreWindowUnavailable = fmt.Errorf("a bound managed database has no point-in-time restore window: %w", ErrProjectEnvironmentCloneBindingCapture)
-	// A keyless bucket binding (ADR-20261208152756) is not copied by a
-	// clone during its preview.
-	ErrProjectEnvironmentCloneKeylessBinding            = fmt.Errorf("an app holds a keyless bucket binding, which environment clones do not copy during the preview: %w", ErrProjectEnvironmentCloneBindingCapture)
+	ErrProjectEnvironmentCloneRestoreWindowUnavailable  = fmt.Errorf("a bound managed database has no point-in-time restore window: %w", ErrProjectEnvironmentCloneBindingCapture)
 	ErrProjectEnvironmentCloneBindingCaptureUnavailable = fmt.Errorf("clone binding catalogue capture is unavailable: %w", ErrConflict)
 	ErrProjectEnvironmentCloneResourcePublicationProof  = fmt.Errorf("isolated resource publication proof is unavailable: %w", ErrConflict)
 )
@@ -97,6 +96,29 @@ type ProjectEnvironmentCloneObjectCredential struct {
 	// KeyPrefix is the binding's object key scope (ADR-20261106114500); a
 	// clone's copy keeps it, so a clone never widens a scoped key.
 	KeyPrefix string `json:"key_prefix,omitempty"`
+	// Keyless marks a binding without a stored key (ADR-20261208152756); a
+	// clone's copy is keyless too. AWSSDKDefaults records that the binding
+	// owns the unprefixed AWS SDK variables, which the copy then sets.
+	Keyless        bool `json:"keyless,omitempty"`
+	AWSSDKDefaults bool `json:"aws_sdk_defaults,omitempty"`
+}
+
+// cloneCredentialSecretKeys are the variables a captured managed binding
+// owns: the six keyed ones, or a keyless binding's five and, when it set
+// them, the AWS SDK defaults.
+func cloneCredentialSecretKeys(c ProjectEnvironmentCloneObjectCredential) []string {
+	suffixes := []string{"_ENDPOINT", "_REGION", "_BUCKET", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_ADDRESSING_STYLE"}
+	if c.Keyless {
+		suffixes = api.ObjectStorageKeylessBindingSuffixes
+	}
+	keys := make([]string, 0, len(suffixes)+len(api.ObjectStorageKeylessAWSDefaults))
+	for _, suffix := range suffixes {
+		keys = append(keys, c.ManagedPrefix+suffix)
+	}
+	if c.Keyless && c.AWSSDKDefaults {
+		keys = append(keys, api.ObjectStorageKeylessAWSDefaults...)
+	}
+	return keys
 }
 
 type ProjectEnvironmentCloneObjectAccessGrant struct {
@@ -150,7 +172,8 @@ func normalizeCloneBindingDefinitions(appID, scope string, values projectCloneWo
 		bucket.AccessGrants = append([]ProjectEnvironmentCloneObjectAccessGrant{}, bucket.AccessGrants...)
 		sort.Slice(bucket.Credentials, func(i, j int) bool { return bucket.Credentials[i].ID < bucket.Credentials[j].ID })
 		sort.Slice(bucket.AccessGrants, func(i, j int) bool { return bucket.AccessGrants[i].APIKeyID < bucket.AccessGrants[j].APIKeyID })
-		for _, credential := range bucket.Credentials {
+		for ci := range bucket.Credentials {
+			credential := &bucket.Credentials[ci]
 			if credential.ID == "" || credentials[credential.ID] || len(credential.Label) < 1 || len(credential.Label) > 64 || !validObjectBucketPermission(credential.Permission) {
 				return definitions, ErrProjectEnvironmentCloneBindingCapture
 			}
@@ -164,16 +187,18 @@ func normalizeCloneBindingDefinitions(appID, scope string, values projectCloneWo
 			if credential.ManagedAppID != appID || credential.ManagedScope != scope || !cloneBindingPrefixRE.MatchString(credential.ManagedPrefix) {
 				return definitions, ErrProjectEnvironmentCloneBindingCapture
 			}
+			// A keyless binding owns the AWS SDK defaults only when it set
+			// them; the capture records which, so the copy matches.
+			credential.AWSSDKDefaults = credential.Keyless && slices.ContainsFunc(values.Secrets, func(secret projectCloneSecret) bool {
+				return secret.ManagedObjectStorageCredentialID == credential.ID && secret.Key == api.WorkloadCredentialsEnv
+			})
 			want := map[string]bool{}
-			for _, suffix := range []string{"_ENDPOINT", "_REGION", "_BUCKET", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_ADDRESSING_STYLE"} {
-				want[credential.ManagedPrefix+suffix] = true
+			for _, key := range cloneCredentialSecretKeys(*credential) {
+				want[key] = true
 			}
 			for _, secret := range values.Secrets {
 				if secret.ManagedObjectStorageCredentialID != credential.ID {
 					continue
-				}
-				if secret.Key == credential.ManagedPrefix+"_CREDENTIALS_URI" {
-					return definitions, ErrProjectEnvironmentCloneKeylessBinding
 				}
 				if !want[secret.Key] || covered[secret.Key] != "" {
 					return definitions, ErrProjectEnvironmentCloneBindingCapture
