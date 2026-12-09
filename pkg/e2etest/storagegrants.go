@@ -260,8 +260,9 @@ func (h *Harness) startGrantedComputeSchedd(t *testing.T, bin, tmp, dbURL, signP
 	if _, err := h.Pool.Exec(context.Background(), `INSERT INTO compute_nodes
 		(name, target_url, schedd_target_url, gateway_target_url, lifecycle,
 		 mem_mb, max_concurrency, admission_ceiling_mb, vpcpus, vcpu_budget)
-		VALUES ($1, $2, $3, '', 'draining'::compute_node_lifecycle, 8192, 16, 256, 4, 160)
+		VALUES ($1, $2, $3, NULL, 'draining'::compute_node_lifecycle, 8192, 16, 256, 4, 160)
 		ON CONFLICT (name) DO NOTHING`,
+		// NULL gateway_target_url: the node takes no public ingress.
 		grantedComputeScheddNode, "unix://"+vmmdSock, "unix://"+sock); err != nil {
 		t.Fatalf("e2etest: insert %s: %v", grantedComputeScheddNode, err)
 	}
