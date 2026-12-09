@@ -13,8 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// ScrubTarget is an exact immutable identity. It never means the current value
-// of a key without the captured bucket incarnation, blob ID and expected digest.
+// ScrubTarget identifies an exact blob by its captured object or stream identity.
 type ScrubTarget struct {
 	Kind       string `json:"kind"`
 	Bucket     string `json:"bucket"`
@@ -25,26 +24,31 @@ type ScrubTarget struct {
 	SHA256     string `json:"sha256"`
 	UploadID   string `json:"upload_id,omitempty"`
 	PartNumber int32  `json:"part_number,omitempty"`
+	StreamID   string `json:"stream_id,omitempty"`
 }
 
 type ScrubStatus struct {
-	Version         int       `json:"version"`
-	State           string    `json:"state"`
-	RunID           string    `json:"run_id"`
-	Snapshot        string    `json:"snapshot"`
-	StartedAt       time.Time `json:"started_at"`
-	CompletedAt     time.Time `json:"completed_at"`
-	LastCompletedAt time.Time `json:"last_completed_at"`
-	LastVerifiedAt  time.Time `json:"last_verified_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
-	Targets         int64     `json:"targets"`
-	Processed       int64     `json:"processed"`
-	Verified        int64     `json:"verified"`
-	Failures        int64     `json:"failures"`
-	Stale           int64     `json:"stale"`
-	BytesRead       int64     `json:"bytes_read"`
-	CurrentBlobID   string    `json:"current_blob_id"`
-	CurrentOffset   int64     `json:"current_offset"`
+	Version              int                       `json:"version"`
+	State                string                    `json:"state"`
+	RunID                string                    `json:"run_id"`
+	Snapshot             string                    `json:"snapshot"`
+	StartedAt            time.Time                 `json:"started_at"`
+	CompletedAt          time.Time                 `json:"completed_at"`
+	LastCompletedAt      time.Time                 `json:"last_completed_at"`
+	LastVerifiedAt       time.Time                 `json:"last_verified_at"`
+	UpdatedAt            time.Time                 `json:"updated_at"`
+	Targets              int64                     `json:"targets"`
+	Processed            int64                     `json:"processed"`
+	Verified             int64                     `json:"verified"`
+	Failures             int64                     `json:"failures"`
+	Stale                int64                     `json:"stale"`
+	BytesRead            int64                     `json:"bytes_read"`
+	CurrentBlobID        string                    `json:"current_blob_id"`
+	CurrentOffset        int64                     `json:"current_offset"`
+	Replica              *ScrubRepairReplicaSource `json:"replica,omitempty"`
+	LastVerifiedPosition *ScrubRepairReplicaSource `json:"last_verified_position,omitempty"`
+	IncludesParts        bool                      `json:"includes_parts,omitempty"`
+	Targeted             bool                      `json:"targeted,omitempty"`
 }
 
 type scrubFingerprint struct {
@@ -69,7 +73,12 @@ type scrubState struct {
 	Seal           string
 }
 
-func (s *Store) scrubPath(name string) string { return filepath.Join(s.root, "scrub", name) }
+func (s *Store) scrubPath(name string) string {
+	if s.scrubRoot != "" {
+		return filepath.Join(s.scrubRoot, name)
+	}
+	return filepath.Join(s.root, "scrub", name)
+}
 
 func scrubSeal(value any) string {
 	body, _ := json.Marshal(value)
@@ -78,8 +87,16 @@ func scrubSeal(value any) string {
 }
 
 func validScrubTarget(t ScrubTarget) bool {
+	if t.Size < 0 || t.Size > api.MaxObjectUploadBytes {
+		return false
+	}
+	if t.Kind == scrubJournalBlob {
+		return validReceiptID(t.StreamID) && validScrubFindingID(t.SHA256) && t.BlobID == t.SHA256 &&
+			t.Bucket == "" && t.Generation == "" && t.Key == "" && t.UploadID == "" && t.PartNumber == 0
+	}
 	sha, err := hex.DecodeString(t.SHA256)
-	if !ValidBucket(t.Bucket) || !validReceiptID(t.Generation) || !validKey(t.Key) || !validReceiptID(t.BlobID) || t.Size < 0 || t.Size > api.MaxObjectUploadBytes || err != nil || len(sha) != sha256.Size {
+	if t.StreamID != "" || !ValidBucket(t.Bucket) || !validReceiptID(t.Generation) || !validKey(t.Key) ||
+		!validReceiptID(t.BlobID) || err != nil || len(sha) != sha256.Size {
 		return false
 	}
 	return t.Kind == "object" && t.UploadID == "" && t.PartNumber == 0 || t.Kind == "part" && validReceiptID(t.UploadID) && t.PartNumber >= 1 && t.PartNumber <= api.MaxMultipartParts && t.Size <= api.MaxObjectSinglePutBytes
@@ -100,10 +117,13 @@ func (s *Store) readScrubState() (scrubState, error) {
 	}
 	seal := p.Seal
 	p.Seal = ""
-	if seal != scrubSeal(p) || p.Version != 1 || !validReceiptID(p.RunID) || p.StartedAt.IsZero() || p.UpdatedAt.Before(p.StartedAt) || p.Targets < 0 || p.Processed < 0 || p.Processed > p.Targets || p.Verified < 0 || p.Failures < 0 || p.Stale < 0 || p.Processed != p.Verified+p.Failures+p.Stale || p.BytesRead < 0 || p.NextOffset < 0 || p.NextOffset > p.ManifestBytes || p.ManifestBytes < 0 || p.ManifestBytes > api.ObjectNodeScrubManifestMaxBytes || len(p.ManifestSHA256) != 64 || p.State != "running" && p.State != "complete" {
+	if seal != scrubSeal(p) || p.Version != 1 || !s.scrubPositionMatches(p.Replica) || !validReceiptID(p.RunID) || p.StartedAt.IsZero() || p.UpdatedAt.Before(p.StartedAt) || p.Targets < 0 || p.Processed < 0 || p.Processed > p.Targets || p.Verified < 0 || p.Failures < 0 || p.Stale < 0 || p.Processed != p.Verified+p.Failures+p.Stale || p.BytesRead < 0 || p.NextOffset < 0 || p.NextOffset > p.ManifestBytes || p.ManifestBytes < 0 || p.ManifestBytes > api.ObjectNodeScrubManifestMaxBytes || len(p.ManifestSHA256) != 64 || p.State != "running" && p.State != "complete" {
 		return p, ErrCorrupt
 	}
 	if p.State == "complete" && (p.Current != nil || p.Processed != p.Targets || p.NextOffset != p.ManifestBytes || p.CompletedAt.IsZero()) {
+		return p, ErrCorrupt
+	}
+	if p.LastVerifiedPosition != nil && (p.LastVerifiedAt.IsZero() || !s.scrubPositionMatches(p.LastVerifiedPosition)) {
 		return p, ErrCorrupt
 	}
 	if c := p.Current; c != nil {
@@ -121,6 +141,11 @@ func (s *Store) readScrubState() (scrubState, error) {
 		if sha256.New().(encoding.BinaryUnmarshaler).UnmarshalBinary(p.ManifestHash) != nil {
 			return p, ErrCorrupt
 		}
+	}
+	// A completed, clean follower checkpoint records the verified position
+	// even if it predates the dedicated field.
+	if p.LastVerifiedPosition == nil && !p.Targeted && p.State == "complete" && p.LastVerifiedAt.Equal(p.CompletedAt) && p.Failures == 0 && p.Stale == 0 {
+		p.LastVerifiedPosition = p.Replica
 	}
 	return p, nil
 }

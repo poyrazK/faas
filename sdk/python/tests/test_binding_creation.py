@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import copy
 import json
 from datetime import UTC, datetime, timedelta
@@ -11,6 +12,7 @@ import faas_sdk.preview as sdk
 from faas_sdk.client import Client
 from faas_sdk.preview.models.binding_verification_review import BindingVerificationReview
 from faas_sdk.preview.models.project_binding_verification_review import ProjectBindingVerificationReview
+from faas_sdk.preview.models.restored_object_probe import RestoredObjectProbe
 
 TEMPLATE = json.loads((Path(__file__).resolve().parents[2] / "binding-runner-tests/creation.json").read_text())
 
@@ -41,6 +43,51 @@ def operations(client, f, graph, asynchronous, options):
     )
     args = (client, "project", "production", review) if graph else (client, "api", review)
     return [lambda name=name: getattr(sdk, ("a" if asynchronous else "") + name)(*args, **options) for name in names]
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_reviewed_creation_with_restored_object(asynchronous):
+    f, run, options = fixture(False)
+    deadline = (datetime.fromisoformat(run["created_at"]) + timedelta(seconds=30)).replace(microsecond=0)
+    run["expires_at"] = deadline.isoformat()
+    f["app_review"]["policy"]["object_storage_requirements"] = {
+        "RESULTS": f"restored:{'a' * 64}:{int(deadline.timestamp())}"
+    }
+    probe = RestoredObjectProbe(
+        endpoint="https://storage.invalid", region="test-region", bucket="results", key="report.json",
+        sha256=base64.b64encode(bytes(32)).decode(), expires_at=deadline,
+    )
+    options["object_storage_probes"] = {"RESULTS": probe}
+    calls = []
+
+    def handler(request):
+        calls.append(request.method)
+        if request.method == "POST":
+            assert json.loads(request.content)["object_storage_probes"] == {"RESULTS": probe.to_dict()}
+        return httpx.Response(200, json=run)
+
+    client = Client(base_url="https://api.invalid")
+    create, reconcile = operations(client, f, False, asynchronous, options)
+    if asynchronous:
+        async def execute():
+            async with httpx.AsyncClient(base_url="https://api.invalid", transport=httpx.MockTransport(handler)) as http:
+                client.set_async_httpx_client(http)
+                assert (await create()).expires_at == deadline
+                assert (await reconcile()).expires_at == deadline
+                run["expires_at"] = (deadline + timedelta(seconds=1)).isoformat()
+                with pytest.raises(sdk.BindingVerificationCreationError):
+                    await reconcile()
+
+        asyncio.run(execute())
+    else:
+        with httpx.Client(base_url="https://api.invalid", transport=httpx.MockTransport(handler)) as http:
+            client.set_httpx_client(http)
+            assert create().expires_at == deadline
+            assert reconcile().expires_at == deadline
+            run["expires_at"] = (deadline + timedelta(seconds=1)).isoformat()
+            with pytest.raises(sdk.BindingVerificationCreationError):
+                reconcile()
+    assert calls == ["POST", "GET", "GET"]
 
 
 @pytest.mark.parametrize("graph", [False, True])

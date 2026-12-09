@@ -22,6 +22,10 @@ func (s *Store) Usage(ctx context.Context) (objectinventory.Usage, error) {
 }
 
 func (s *Store) usage(ctx context.Context, counters bool) (objectinventory.Usage, error) {
+	return s.inspectUsage(ctx, counters, visitDirectory, nil)
+}
+
+func (s *Store) inspectUsage(ctx context.Context, counters bool, visit directoryVisitor, checkPayload catalogPayloadCheck) (objectinventory.Usage, error) {
 	s.life.RLock()
 	defer s.life.RUnlock()
 	s.mu.RLock()
@@ -41,13 +45,13 @@ func (s *Store) usage(ctx context.Context, counters bool) (objectinventory.Usage
 		addInventoryIssue(&u, "pending_receipt", "receipts", true)
 	}
 	checkCounters := counters && s.catalogIndex != nil
-	if err := s.auditBuckets(ctx, &u, checkCounters); err != nil {
+	if err := s.auditBuckets(ctx, &u, checkCounters, visit, checkPayload); err != nil {
 		return objectinventory.Usage{}, err
 	}
-	if err := s.auditUploads(ctx, &u, checkCounters); err != nil {
+	if err := s.auditUploads(ctx, &u, checkCounters, visit, checkPayload); err != nil {
 		return objectinventory.Usage{}, err
 	}
-	if err := s.auditFiles(ctx, &u, "", 0); err != nil {
+	if err := s.auditFiles(ctx, &u, "", 0, visit); err != nil {
 		return objectinventory.Usage{}, err
 	}
 	var stat unix.Statfs_t
@@ -92,8 +96,8 @@ func addInventoryBytes(total *int64, size int64) error {
 	return nil
 }
 
-func (s *Store) auditBuckets(ctx context.Context, u *objectinventory.Usage, counters bool) error {
-	return visitDirectory(filepath.Join(s.root, "buckets"), func(e os.DirEntry) error {
+func (s *Store) auditBuckets(ctx context.Context, u *objectinventory.Usage, counters bool, visit directoryVisitor, checkPayload catalogPayloadCheck) error {
+	return visit(filepath.Join(s.root, "buckets"), func(e os.DirEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -110,7 +114,7 @@ func (s *Store) auditBuckets(ctx context.Context, u *objectinventory.Usage, coun
 		u.Buckets++
 		beforeObjects, beforeBytes := u.Objects, u.CommittedBytes
 		scope := catalogScope(nameHash(b.Name), b.Generation)
-		err := visitDirectory(filepath.Join(s.root, dir, "objects"), func(entry os.DirEntry) error {
+		err := visit(filepath.Join(s.root, dir, "objects"), func(entry os.DirEntry) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -131,7 +135,18 @@ func (s *Store) auditBuckets(ctx context.Context, u *objectinventory.Usage, coun
 			if err = addInventoryBytes(&u.CommittedBytes, o.Size); err != nil {
 				return err
 			}
-			if inventoryBlob(filepath.Join(s.root, path, o.ID+".data"), o) != nil {
+			blobPath := filepath.Join(path, o.ID+".data")
+			if checkPayload != nil {
+				if !validReplicationObject(o) {
+					return &os.PathError{Op: "validate object catalog", Path: filepath.Join(path, "current.json"), Err: ErrCorrupt}
+				}
+				if err := s.validateBackupObjectReceipt(e.Name(), o); err != nil {
+					return &os.PathError{Op: "validate object receipt", Path: filepath.Join(path, "current.json"), Err: err}
+				}
+				if err := checkPayload(filepath.ToSlash(blobPath), o.Size); err != nil {
+					return err
+				}
+			} else if inventoryBlob(filepath.Join(s.root, blobPath), o) != nil {
 				addInventoryIssue(u, "missing_or_invalid_object_blob", path, true)
 			}
 			if counters && s.auditUsageObject(scope, entry.Name(), o) != nil {
@@ -151,8 +166,8 @@ func (s *Store) auditBuckets(ctx context.Context, u *objectinventory.Usage, coun
 	})
 }
 
-func (s *Store) auditUploads(ctx context.Context, usage *objectinventory.Usage, counters bool) error {
-	return visitDirectory(filepath.Join(s.root, "multipart"), func(e os.DirEntry) error {
+func (s *Store) auditUploads(ctx context.Context, usage *objectinventory.Usage, counters bool, visit directoryVisitor, checkPayload catalogPayloadCheck) error {
+	return visit(filepath.Join(s.root, "multipart"), func(e os.DirEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -190,7 +205,7 @@ func (s *Store) auditUploads(ctx context.Context, usage *objectinventory.Usage, 
 		}
 		usage.MultipartUploads++
 		beforeParts, beforeBytes := usage.MultipartParts, usage.MultipartBytes
-		err = s.auditUploadParts(ctx, usage, u, counters)
+		err = s.auditUploadParts(ctx, usage, u, counters, visit, checkPayload)
 		if err == nil && counters {
 			if counterErr := s.auditUsageUpload(ctx, u, usage.MultipartParts-beforeParts, usage.MultipartBytes-beforeBytes); counterErr != nil {
 				if ctx.Err() != nil {
@@ -203,10 +218,10 @@ func (s *Store) auditUploads(ctx context.Context, usage *objectinventory.Usage, 
 	})
 }
 
-func (s *Store) auditUploadParts(ctx context.Context, usage *objectinventory.Usage, u MultipartUpload, counters bool) error {
+func (s *Store) auditUploadParts(ctx context.Context, usage *objectinventory.Usage, u MultipartUpload, counters bool, visit directoryVisitor, checkPayload catalogPayloadCheck) error {
 	path := filepath.Join("multipart", u.ID, "parts")
 	var selected int64
-	err := visitDirectory(filepath.Join(s.root, path), func(e os.DirEntry) error {
+	err := visit(filepath.Join(s.root, path), func(e os.DirEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -231,7 +246,15 @@ func (s *Store) auditUploadParts(ctx context.Context, usage *objectinventory.Usa
 		if err = addInventoryBytes(&usage.MultipartBytes, part.Object.Size); err != nil {
 			return err
 		}
-		if inventoryBlob(filepath.Join(s.root, path, e.Name(), part.Object.ID+".data"), part.Object) != nil {
+		blobPath := filepath.Join(path, e.Name(), part.Object.ID+".data")
+		if checkPayload != nil && u.Status == multipartActive {
+			if !validReplicationObject(part.Object) {
+				return &os.PathError{Op: "validate part catalog", Path: filepath.Join(path, e.Name(), "current.json"), Err: ErrCorrupt}
+			}
+			if err := checkPayload(filepath.ToSlash(blobPath), part.Object.Size); err != nil {
+				return err
+			}
+		} else if inventoryBlob(filepath.Join(s.root, blobPath), part.Object) != nil {
 			addInventoryIssue(usage, "missing_or_invalid_part_blob", filepath.Join(path, e.Name()), true)
 		}
 		if counters && s.auditUsagePart(u, part) != nil {
@@ -239,7 +262,7 @@ func (s *Store) auditUploadParts(ctx context.Context, usage *objectinventory.Usa
 		}
 		return nil
 	})
-	if err != nil && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil && checkPayload == nil {
 		addInventoryIssue(usage, "invalid_upload_parts", path, true)
 		return nil //nolint:nilerr // Preserve the finding and continue the read-only audit.
 	}
@@ -248,12 +271,12 @@ func (s *Store) auditUploadParts(ctx context.Context, usage *objectinventory.Usa
 
 // Enumerate fixed-layout directories in streaming batches. Symlinks and special
 // files are diagnosed, never followed. Staging may change outside the catalog lock.
-func (s *Store) auditFiles(ctx context.Context, u *objectinventory.Usage, relative string, depth int) error {
+func (s *Store) auditFiles(ctx context.Context, u *objectinventory.Usage, relative string, depth int, visit directoryVisitor) error {
 	if depth > api.ObjectNodeInventoryMaxDepth {
 		addInventoryIssue(u, "unexpected_directory_depth", relative, true)
 		return nil
 	}
-	return visitDirectory(filepath.Join(s.root, relative), func(e os.DirEntry) error {
+	return visit(filepath.Join(s.root, relative), func(e os.DirEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -266,7 +289,7 @@ func (s *Store) auditFiles(ctx context.Context, u *objectinventory.Usage, relati
 			return err
 		}
 		if info.IsDir() {
-			return s.auditFiles(ctx, u, path, depth+1)
+			return s.auditFiles(ctx, u, path, depth+1, visit)
 		}
 		if !info.Mode().IsRegular() {
 			addInventoryIssue(u, "unexpected_file_type", path, true)

@@ -181,7 +181,7 @@ func validateSmokeTask(task api.AppTaskResponse, id, appID, callerID, scope stri
 	return nil
 }
 
-func cancelSmokeTask(ctx context.Context, client *api.Client, slug string, task api.AppTaskResponse) {
+func cancelSmokeTask(ctx context.Context, client serviceBindingProbeClient, slug string, task api.AppTaskResponse) {
 	if task.ID == "" || task.Status.Terminal() {
 		return
 	}

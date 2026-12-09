@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -21,12 +22,24 @@ import (
 // The credential secret remains sealed. Ordinary PUT authority names one
 // durable receipt; multipart PUT authority names one fixed session and part.
 type ObjectURLCapability struct {
-	Request     api.ObjectSignRequest
-	APIKeyID    string
-	ReceiptID   string
-	ExpiresAt   time.Time
-	Multipart   *ObjectURLMultipartPart
-	JobArtifact *ObjectURLJobArtifact
+	Request      api.ObjectSignRequest
+	APIKeyID     string
+	ReceiptID    string
+	ExpiresAt    time.Time
+	Multipart    *ObjectURLMultipartPart
+	DownloadPart *ObjectURLDownloadPart
+	JobArtifact  *ObjectURLJobArtifact
+	// SingleUseDownload is part of the signed authority. The claim deadline
+	// belongs to the consuming gateway and is tracked separately.
+	SingleUseDownload  bool
+	downloadClaimUntil time.Time
+}
+
+func (u *ObjectURLCapability) slotUntil() time.Time {
+	if !u.downloadClaimUntil.IsZero() {
+		return u.downloadClaimUntil
+	}
+	return u.ExpiresAt
 }
 
 // ObjectURLMultipartPart identifies an owned fixed-size session, never a
@@ -35,6 +48,37 @@ type ObjectURLMultipartPart struct {
 	UploadID       string `json:"upload_id"`
 	PartNumber     int32  `json:"part_number"`
 	ChecksumSHA256 string `json:"checksum_sha256,omitempty"`
+}
+
+// ObjectURLDownloadPart records the part boundaries observed at URL issuance.
+type ObjectURLDownloadPart struct {
+	Offset          int64 `json:"offset"`
+	SizeBytes       int64 `json:"size_bytes"`
+	ObjectSizeBytes int64 `json:"object_size_bytes"`
+	PartsCount      int32 `json:"parts_count"`
+}
+
+func (p ObjectURLDownloadPart) Valid() bool {
+	if p.PartsCount < 1 || p.PartsCount > api.MaxMultipartParts || p.SizeBytes < 0 || p.SizeBytes > api.MaxObjectSinglePutBytes {
+		return false
+	}
+	if p.SizeBytes == 0 {
+		// An empty part has no satisfiable byte range.
+		return p.Offset == 0 && p.ObjectSizeBytes == 0
+	}
+	return p.Offset >= 0 && p.ObjectSizeBytes <= api.MaxObjectUploadBytes && p.ObjectSizeBytes >= p.SizeBytes &&
+		p.Offset <= p.ObjectSizeBytes-p.SizeBytes
+}
+
+func (p ObjectURLDownloadPart) ContentRangeHeader() string {
+	if p.SizeBytes == 0 {
+		return ""
+	}
+	return fmt.Sprintf("bytes %d-%d/%d", p.Offset, p.Offset+p.SizeBytes-1, p.ObjectSizeBytes)
+}
+
+func (p ObjectURLDownloadPart) AllowsResumeRange(r api.ObjectDownloadPartResumeRange) bool {
+	return p.Valid() && r.Valid() && r.Start > p.Offset && r.End == p.Offset+p.SizeBytes-1
 }
 
 // ObjectURLJobArtifact pins a managed output by its exact bytes. Only apid's
@@ -51,8 +95,10 @@ func (a ObjectURLJobArtifact) valid() bool {
 
 type objectURLRequestEnvelope struct {
 	api.ObjectSignRequest
-	Multipart   *ObjectURLMultipartPart `json:"multipart,omitempty"`
-	JobArtifact *ObjectURLJobArtifact   `json:"job_artifact,omitempty"`
+	Multipart         *ObjectURLMultipartPart `json:"multipart,omitempty"`
+	DownloadPart      *ObjectURLDownloadPart  `json:"download_part,omitempty"`
+	SingleUseDownload bool                    `json:"single_use_download,omitempty"`
+	JobArtifact       *ObjectURLJobArtifact   `json:"job_artifact,omitempty"`
 }
 
 type ObjectMultipartURLCapabilityStore interface {
@@ -65,6 +111,13 @@ type ObjectURLCapabilityStore interface {
 	// DispatchObjectURLUpload meters the winning attempt at the same commit
 	// boundary as its single-dispatch fence. Losing retries spend no request.
 	DispatchObjectURLUpload(context.Context, string, string, string) (ObjectUploadCompletion, error)
+}
+
+// ObjectURLDownloadClaimStore owns the single-dispatch fence and life of a
+// one-use URL's quota slot. Only a successful claimant releases the URL.
+type ObjectURLDownloadClaimStore interface {
+	ClaimObjectURLDownload(context.Context, string, time.Duration) error
+	FinishObjectURLDownload(context.Context, string) error
 }
 
 func objectURLCapabilityLimitError(n int64) error {
@@ -84,11 +137,23 @@ func (u *ObjectURLCapability) Clone() *ObjectURLCapability {
 		part := *u.Multipart
 		out.Multipart = &part
 	}
+	if u.DownloadPart != nil {
+		part := *u.DownloadPart
+		out.DownloadPart = &part
+	}
+	if u.Request.PartNumber != nil {
+		number := *u.Request.PartNumber
+		out.Request.PartNumber = &number
+	}
 	out.Request.Metadata = maps.Clone(u.Request.Metadata)
 	out.Request.Tags = maps.Clone(u.Request.Tags)
 	if u.Request.ResumeRange != nil {
 		resume := *u.Request.ResumeRange
 		out.Request.ResumeRange = &resume
+	}
+	if u.Request.PartResumeRange != nil {
+		resume := *u.Request.PartResumeRange
+		out.Request.PartResumeRange = &resume
 	}
 	if u.Request.SizeBytes != nil {
 		size := *u.Request.SizeBytes
@@ -107,7 +172,11 @@ func (u *ObjectURLCapability) Clone() *ObjectURLCapability {
 
 func validObjectURLRequest(r api.ObjectSignRequest) bool {
 	conditions := api.ObjectWriteConditions{IfMatch: r.IfMatch, IfNoneMatch: r.IfNoneMatch}
-	if r.ChecksumMode != "" || r.VerifyMultipart || r.ResumeRange != nil {
+	if r.PartNumber != nil || r.PartResumeRange != nil {
+		if !r.ValidSignedPartRead() {
+			return false
+		}
+	} else if r.ChecksumMode != "" || r.VerifyMultipart || r.ResumeRange != nil {
 		if !r.ValidSignedChecksumRead() {
 			return false
 		}
@@ -156,10 +225,21 @@ func objectURLRequestJSON(u *ObjectURLCapability) ([]byte, error) {
 	if u.Multipart != nil && !validObjectURLMultipartRequest(u) {
 		return nil, ErrInvalidArgument
 	}
-	if u.JobArtifact != nil && (!u.JobArtifact.valid() || u.Request.Method != http.MethodGet || u.Multipart != nil || u.Request.ChecksumMode != "") {
+	if (u.Request.PartNumber != nil) != (u.DownloadPart != nil) ||
+		u.DownloadPart != nil && (u.Multipart != nil || !u.DownloadPart.Valid()) ||
+		u.SingleUseDownload && (u.DownloadPart == nil || u.DownloadPart.SizeBytes == 0 || u.ReceiptID != "") ||
+		u.Request.PartResumeRange != nil && (!u.SingleUseDownload || *u.Request.PartNumber > u.DownloadPart.PartsCount ||
+			!u.DownloadPart.AllowsResumeRange(*u.Request.PartResumeRange)) {
 		return nil, ErrInvalidArgument
 	}
-	b, err := json.Marshal(objectURLRequestEnvelope{ObjectSignRequest: u.Request, Multipart: u.Multipart, JobArtifact: u.JobArtifact})
+	if u.JobArtifact != nil && (!u.JobArtifact.valid() || u.Request.Method != http.MethodGet ||
+		u.Multipart != nil || u.DownloadPart != nil || u.Request.ChecksumMode != "") {
+		return nil, ErrInvalidArgument
+	}
+	b, err := json.Marshal(objectURLRequestEnvelope{
+		ObjectSignRequest: u.Request, Multipart: u.Multipart, DownloadPart: u.DownloadPart,
+		SingleUseDownload: u.SingleUseDownload, JobArtifact: u.JobArtifact,
+	})
 	// PostgreSQL's jsonb text includes field separators. Reserve their
 	// worst-case whitespace too, so a memory-admitted descriptor also fits
 	// the bounded SQL decoder after its canonical serialization.
@@ -186,7 +266,9 @@ func objectURLCapabilityFromJSON(b []byte, key, receipt string, expiry time.Time
 	if err := d.Decode(&envelope); err != nil || !validObjectURLRequest(envelope.ObjectSignRequest) || expiry.IsZero() {
 		return nil, ErrConflict
 	}
-	u.Request, u.Multipart, u.JobArtifact = envelope.ObjectSignRequest, envelope.Multipart, envelope.JobArtifact
+	u.Request, u.Multipart, u.DownloadPart = envelope.ObjectSignRequest, envelope.Multipart, envelope.DownloadPart
+	u.SingleUseDownload = envelope.SingleUseDownload
+	u.JobArtifact = envelope.JobArtifact
 	if err := d.Decode(new(any)); err != io.EOF {
 		return nil, ErrConflict
 	}

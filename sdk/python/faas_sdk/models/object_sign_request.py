@@ -18,6 +18,7 @@ from ..models.object_sign_request_method import ObjectSignRequestMethod, check_o
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.object_download_part_resume_range import ObjectDownloadPartResumeRange
     from ..models.object_download_resume_range import ObjectDownloadResumeRange
     from ..models.object_encryption import ObjectEncryption
     from ..models.object_sign_request_metadata import ObjectSignRequestMetadata
@@ -40,11 +41,15 @@ class ObjectSignRequest:
     version_id: UUID | Unset = UNSET
     """GET/HEAD only. Exact owned immutable public version UUID. Mutable null and native provider selectors are
     rejected. Omit for the current object."""
+    part_number: int | Unset = UNSET
+    """GET only. One completed part of a multipart object. Use a strong quoted if_match ETag on owned storage or an
+    immutable version_id on an enrolled versioned S3 backend. The whole-object resume_range field cannot be combined
+    with part_number."""
     if_match: str | Unset = UNSET
-    """For GET with checksum_mode, one strong quoted ETag pins the current object. For PUT, mutually exclusive with
-    if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content generation; a
-    concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the signed capability.
-   """
+    """For GET with checksum_mode or part_number, one strong quoted ETag pins the current object. For PUT, mutually
+    exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content
+    generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the
+    signed capability."""
     if_none_match: ObjectSignRequestIfNoneMatch | Unset = UNSET
     """PUT only. Create only if no live object exists. Mutually exclusive with if_match."""
     expires_in: int | Unset = 300
@@ -61,6 +66,10 @@ class ObjectSignRequest:
     resume_range: ObjectDownloadResumeRange | Unset = UNSET
     """Retry the remaining bytes of a verified multipart GET. Requires checksum_mode ENABLED and verify_multipart
     true. Use the same exact ETag or immutable version as the original request."""
+    part_resume_range: ObjectDownloadPartResumeRange | Unset = UNSET
+    """Inclusive byte range for the unread suffix of one verified multipart part. Offsets are relative to the
+    object. Requires part_number, the plan's part proof header, and the original ETag or immutable version. Omit
+    checksum_mode."""
     content_type: str | Unset = UNSET
     """PUT only."""
     cache_control: str | Unset = UNSET
@@ -94,6 +103,8 @@ class ObjectSignRequest:
         if not isinstance(self.version_id, Unset):
             version_id = str(self.version_id)
 
+        part_number = self.part_number
+
         if_match = self.if_match
 
         if_none_match: str | Unset = UNSET
@@ -115,6 +126,10 @@ class ObjectSignRequest:
         resume_range: dict[str, Any] | Unset = UNSET
         if not isinstance(self.resume_range, Unset):
             resume_range = self.resume_range.to_dict()
+
+        part_resume_range: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.part_resume_range, Unset):
+            part_resume_range = self.part_resume_range.to_dict()
 
         content_type = self.content_type
 
@@ -152,6 +167,8 @@ class ObjectSignRequest:
         )
         if version_id is not UNSET:
             field_dict["version_id"] = version_id
+        if part_number is not UNSET:
+            field_dict["part_number"] = part_number
         if if_match is not UNSET:
             field_dict["if_match"] = if_match
         if if_none_match is not UNSET:
@@ -168,6 +185,8 @@ class ObjectSignRequest:
             field_dict["verify_multipart"] = verify_multipart
         if resume_range is not UNSET:
             field_dict["resume_range"] = resume_range
+        if part_resume_range is not UNSET:
+            field_dict["part_resume_range"] = part_resume_range
         if content_type is not UNSET:
             field_dict["content_type"] = content_type
         if cache_control is not UNSET:
@@ -191,6 +210,7 @@ class ObjectSignRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.object_download_part_resume_range import ObjectDownloadPartResumeRange
         from ..models.object_download_resume_range import ObjectDownloadResumeRange
         from ..models.object_encryption import ObjectEncryption
         from ..models.object_sign_request_metadata import ObjectSignRequestMetadata
@@ -208,6 +228,8 @@ class ObjectSignRequest:
             version_id = UNSET
         else:
             version_id = UUID(_version_id)
+
+        part_number = d.pop("part_number", UNSET)
 
         if_match = d.pop("if_match", UNSET)
 
@@ -239,6 +261,13 @@ class ObjectSignRequest:
             resume_range = UNSET
         else:
             resume_range = ObjectDownloadResumeRange.from_dict(_resume_range)
+
+        _part_resume_range = d.pop("part_resume_range", UNSET)
+        part_resume_range: ObjectDownloadPartResumeRange | Unset
+        if isinstance(_part_resume_range, Unset):
+            part_resume_range = UNSET
+        else:
+            part_resume_range = ObjectDownloadPartResumeRange.from_dict(_part_resume_range)
 
         content_type = d.pop("content_type", UNSET)
 
@@ -282,6 +311,7 @@ class ObjectSignRequest:
             method=method,
             key=key,
             version_id=version_id,
+            part_number=part_number,
             if_match=if_match,
             if_none_match=if_none_match,
             expires_in=expires_in,
@@ -290,6 +320,7 @@ class ObjectSignRequest:
             checksum_mode=checksum_mode,
             verify_multipart=verify_multipart,
             resume_range=resume_range,
+            part_resume_range=part_resume_range,
             content_type=content_type,
             cache_control=cache_control,
             content_disposition=content_disposition,

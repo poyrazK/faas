@@ -38,6 +38,12 @@ type objectWriteAdmission struct {
 	Settled, Route                 bool
 	NativeVersion                  bool
 	NativeBytes                    int64
+	MultipartHold                  multipartCompletionHold
+}
+
+type multipartCompletionHold struct {
+	Lease       string
+	Bytes, Keys int64
 }
 
 func objectCapacityActive(s string) bool { return s == "waiting" || s == "scanning" }

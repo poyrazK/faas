@@ -23,6 +23,11 @@ func (h *DiskHandler) replicationEndpoint(w http.ResponseWriter, r *http.Request
 		h.replicationConfirm(w, r, payload, id)
 		return
 	}
+	operation := q.Get(objectnode.ReplicationQuery)
+	if r.Method == http.MethodPost && (operation == objectnode.ReplicationRepairObjects || operation == objectnode.ReplicationRepairAvailability) {
+		h.replicationRepair(w, r, operation, payload, id)
+		return
+	}
 	if r.ContentLength != 0 {
 		h.failure(w, r, id, objectnode.ErrInvalid)
 		return
@@ -175,14 +180,69 @@ func (h *DiskHandler) replicationBlob(w http.ResponseWriter, r *http.Request, id
 		h.failure(w, r, id, objectnode.ErrInvalid)
 		return
 	}
-	if _, err = f.Seek(offset, io.SeekStart); err != nil {
+	writeReplicationRange(w, f, q.Get("sha256"), offset, length)
+}
+
+func (h *DiskHandler) replicationRepair(w http.ResponseWriter, r *http.Request, operation, payload, id string) {
+	const maxBytes = api.ObjectNodeReplicationRecordMaxBytes
+	if payload == "UNSIGNED-PAYLOAD" || r.Header.Get("Content-Type") != "application/json" ||
+		r.ContentLength < 1 || r.ContentLength > maxBytes || !diskMultipartQuery(operationQuery(r.URL.Query()), objectnode.ReplicationQuery) {
+		h.failure(w, r, id, objectnode.ErrInvalid)
+		return
+	}
+	release := h.replicationTransfer(w, r, id)
+	if release == nil {
+		return
+	}
+	defer release()
+	body, err := readVerifiedRequestBody(w, r, payload, maxBytes)
+	if err != nil {
+		h.failure(w, r, id, objectnode.ErrInvalid)
+		return
+	}
+	if operation == objectnode.ReplicationRepairAvailability {
+		var request objectnode.ReplicationRepairAvailabilityRequest
+		if !decodeRepairRequest(body, &request) {
+			h.failure(w, r, id, objectnode.ErrInvalid)
+			return
+		}
+		result, err := h.config.Store.ReplicationRepairAvailability(r.Context(), request)
+		h.inventoryResult(w, r, id, result, err)
+		return
+	}
+	var request objectnode.ReplicationRepairRequest
+	if !decodeRepairRequest(body, &request) {
+		h.failure(w, r, id, objectnode.ErrInvalid)
+		return
+	}
+	file, err := h.config.Store.OpenReplicationRepair(r.Context(), request)
+	if err != nil {
 		h.failure(w, r, id, err)
 		return
 	}
+	if request.Length == 0 {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", "0")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	writeReplicationRange(w, file, request.Targets[0].SHA256, request.Offset, request.Length)
+}
+
+func decodeRepairRequest(body []byte, request any) bool {
+	if json.Unmarshal(body, request) != nil {
+		return false
+	}
+	canonical, err := json.Marshal(request)
+	return err == nil && bytes.Equal(body, canonical)
+}
+
+func writeReplicationRange(w http.ResponseWriter, file io.ReaderAt, digest string, offset, length int64) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
-	w.Header().Set("X-Gregale-Replication-Sha256", q.Get("sha256"))
-	w.Header().Set("X-Gregale-Replication-Offset", q.Get("offset"))
+	w.Header().Set("X-Gregale-Replication-Sha256", digest)
+	w.Header().Set("X-Gregale-Replication-Offset", strconv.FormatInt(offset, 10))
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, io.LimitReader(f, length))
+	_, _ = io.Copy(w, io.NewSectionReader(file, offset, length))
 }

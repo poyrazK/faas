@@ -63,6 +63,14 @@ func (m *MemStore) multipartTransfersPendingLocked(id string) bool {
 }
 
 func (m *MemStore) PrepareObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload, token string, size int64, parts []api.ObjectMultipartCompletedPart, p api.ObjectStoragePolicy) (ObjectMultipartUpload, error) {
+	return m.prepareObjectMultipartCompletion(ctx, u, token, size, parts, p, false)
+}
+
+func (m *MemStore) PrepareOwnedObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload, token string, size int64, parts []api.ObjectMultipartCompletedPart, p api.ObjectStoragePolicy) (ObjectMultipartUpload, error) {
+	return m.prepareObjectMultipartCompletion(ctx, u, token, size, parts, p, true)
+}
+
+func (m *MemStore) prepareObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload, token string, size int64, parts []api.ObjectMultipartCompletedPart, p api.ObjectStoragePolicy, provisional bool) (ObjectMultipartUpload, error) {
 	if !validMultipartChecksumCompletion(u, parts, size) || !u.CompletionConditions.Valid() || token == "" || len(token) > 128 || size < 1 || size > api.MaxObjectUploadBytes || len(parts) < 1 || len(parts) > api.MaxMultipartParts {
 		return ObjectMultipartUpload{}, ErrConflict
 	}
@@ -74,6 +82,9 @@ func (m *MemStore) PrepareObjectMultipartCompletion(ctx context.Context, u Objec
 	}
 
 	current, ok := m.objectMultipartUploads[u.ID]
+	if provisional && !canPrepareOwnedMultipartCompletion(current) {
+		return ObjectMultipartUpload{}, ErrConflict
+	}
 	if !ok || current.Checksum.Policy != u.Checksum.Policy || ObjectMultipartIsCompleting(current.State) && !current.Checksum.Equal(u.Checksum) || !current.Protection.Equal(u.Protection) || current.EncryptionDefaultRevision != u.EncryptionDefaultRevision || !current.Encryption.Equal(u.Encryption) || current.PartRevision != u.PartRevision || m.multipartTransfersPendingLocked(u.ID) || ObjectMultipartIsCompleting(current.State) && (current.CompletionConditions != u.CompletionConditions || current.SizeBytes != size) {
 		return ObjectMultipartUpload{}, ErrConflict
 	}
@@ -82,7 +93,11 @@ func (m *MemStore) PrepareObjectMultipartCompletion(ctx context.Context, u Objec
 	if err != nil {
 		return ObjectMultipartUpload{}, err
 	}
-	if err = m.admitMultipartCompletionLocked(u.AccountID, u.BucketID, u.ID, u.Key, size, p, uuid.NewString()); err != nil {
+	var holdLease string
+	if provisional {
+		holdLease = token
+	}
+	if err = m.admitMultipartCompletionLocked(u.AccountID, u.BucketID, u.ID, u.Key, size, p, uuid.NewString(), holdLease); err != nil {
 		m.objectMultipartUploads[u.ID] = current
 		return ObjectMultipartUpload{}, err
 	}
@@ -120,6 +135,7 @@ func (m *MemStore) FinishVerifiedObjectMultipartAbort(ctx context.Context, id, t
 	}
 	u.State, u.LeaseToken, u.LeaseUntil = ObjectMultipartAborted, "", time.Time{}
 	u.AttemptCount, u.LastErrorCode = 0, ""
+	u.recoveryFirstFailedAt = time.Time{}
 	u.UpdatedAt, u.RetryAt = m.clock().UTC(), m.clock().UTC()
 	commitSettlement, err := m.prepareMultipartNodeSettlementLocked(u)
 	if err != nil {
@@ -159,6 +175,7 @@ func (m *MemStore) RejectObjectMultipartCompletion(ctx context.Context, id, toke
 	u.State, u.CompletionErrorCode = ObjectMultipartAborting, code
 	u.LeaseToken, u.LeaseUntil = "", time.Time{}
 	u.AttemptCount, u.LastErrorCode = 0, code
+	u.recoveryFirstFailedAt = time.Time{}
 	u.UpdatedAt, u.RetryAt = m.clock().UTC(), m.clock().UTC()
 	m.objectMultipartUploads[id] = u
 	return nil

@@ -61,6 +61,9 @@ var memDispatched = map[string]bool{
 	"AppTaskByID":                            true,
 	"LiveDeployment":                         true,
 	"GetObjectBucketVersioning":              true,
+	"DispatchTrackedObjectUpload":            true,
+	"FinishObjectURLDownload":                true,
+	"ListObjectMultipartPartRecovery":        true,
 	"RuntimeConfigReceiptRequired":           true,
 	"ResolveEnvironmentGitOpsServiceBinding": true,
 
@@ -525,6 +528,33 @@ func (s *Mem) GetObjectBucketVersioning(ctx context.Context, account, app, bucke
 		return o.GetObjectBucketVersioning(ctx, account, app, bucket)
 	}
 	return s.MemStore.GetObjectBucketVersioning(ctx, account, app, bucket)
+}
+
+func (s *Mem) DispatchTrackedObjectUpload(ctx context.Context, account, bucket, id string) (state.ObjectUploadCompletion, error) {
+	if o, ok := s.over.(interface {
+		DispatchTrackedObjectUpload(context.Context, string, string, string) (state.ObjectUploadCompletion, error)
+	}); ok {
+		return o.DispatchTrackedObjectUpload(ctx, account, bucket, id)
+	}
+	return s.MemStore.DispatchTrackedObjectUpload(ctx, account, bucket, id)
+}
+
+func (s *Mem) FinishObjectURLDownload(ctx context.Context, id string) error {
+	if o, ok := s.over.(interface {
+		FinishObjectURLDownload(context.Context, string) error
+	}); ok {
+		return o.FinishObjectURLDownload(ctx, id)
+	}
+	return s.MemStore.FinishObjectURLDownload(ctx, id)
+}
+
+func (s *Mem) ListObjectMultipartPartRecovery(ctx context.Context, after string, limit int32) ([]state.ObjectMultipartPartRecoveryCandidate, error) {
+	if o, ok := s.over.(interface {
+		ListObjectMultipartPartRecovery(context.Context, string, int32) ([]state.ObjectMultipartPartRecoveryCandidate, error)
+	}); ok {
+		return o.ListObjectMultipartPartRecovery(ctx, after, limit)
+	}
+	return s.MemStore.ListObjectMultipartPartRecovery(ctx, after, limit)
 }
 
 func (s *Mem) LiveDeployment(ctx context.Context, appID string) (state.Deployment, error) {
