@@ -936,7 +936,7 @@ gregale add postgres --database orders --app checkout --scope staging --with-mig
 
 Provision or attach object storage and inject sealed S3 settings
 
-`gregale add bucket [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--region <REGION>] [--object-lock] [--public] [--serve-at <PATH>] [--permission <MODE>] [--label <LABEL>] [--prefix <PREFIX>] [--key-prefix <KEYS/>] [--wait-timeout <DURATION>] <name>`
+`gregale add bucket [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--region <REGION>] [--object-lock] [--public] [--serve-at <PATH>] [--permission <MODE>] [--label <LABEL>] [--prefix <PREFIX>] [--key-prefix <KEYS/>] [--keyless] [--wait-timeout <DURATION>] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -951,6 +951,7 @@ Provision or attach object storage and inject sealed S3 settings
 | `--label <LABEL>` | bucket-scoped compute credential label |  |
 | `--prefix <PREFIX>` | injected storage secret prefix |  |
 | `--key-prefix <KEYS/>` | limit the binding to object keys under this prefix |  |
+| `--keyless` | bind without a stored key; 30-minute workload credentials (preview) |  |
 | `--wait-timeout <DURATION>` | readiness timeout |  |
 
 ### add redis

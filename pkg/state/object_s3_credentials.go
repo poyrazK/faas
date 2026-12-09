@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
@@ -42,6 +44,10 @@ type ObjectS3Credential struct {
 	// keeps its previous key, to object keys under it (ADR-20261106114500).
 	// Empty allows the whole bucket. The S3 gateway enforces it.
 	KeyPrefix string
+	// Keyless marks a compute binding whose key is never delivered and never
+	// resolves (ADR-20261208152756): its app receives short-lived workload
+	// credentials issued from the binding instead.
+	Keyless bool
 	// A rotation stage temporarily keeps the previous key valid while the
 	// binding's current key is delivered to replacement workloads. Stages are
 	// hidden from customer credential inventories.
@@ -92,7 +98,7 @@ type ObjectS3HeldBindingStore interface {
 
 func validObjectS3ComputeBindingCreateRequest(req ObjectS3ComputeBindingCreateRequest) bool {
 	c := req.Credential
-	if !validObjectS3Credential(c) || c.ManagedAppID == "" || c.IssuerAccountID != "" || c.IssuerAccessRevision != 0 || req.MaxCredentialsPerBucket < 1 || req.MaxSecretsPerApp < 1 || len(req.Secrets) != 6 {
+	if !validObjectS3Credential(c) || c.ManagedAppID == "" || c.IssuerAccountID != "" || c.IssuerAccessRevision != 0 || req.MaxCredentialsPerBucket < 1 || req.MaxSecretsPerApp < 1 {
 		return false
 	}
 	for _, id := range []string{c.ID, c.AccountID, c.BucketID, c.ManagedAppID} {
@@ -100,19 +106,92 @@ func validObjectS3ComputeBindingCreateRequest(req ObjectS3ComputeBindingCreateRe
 			return false
 		}
 	}
-	want := map[string]bool{}
-	for _, suffix := range []string{"_ENDPOINT", "_REGION", "_BUCKET", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_ADDRESSING_STYLE"} {
-		want[c.ManagedPrefix+suffix] = true
+	suffixes := []string{"_ENDPOINT", "_REGION", "_BUCKET", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_ADDRESSING_STYLE"}
+	var optional []string
+	if c.Keyless {
+		suffixes, optional = api.ObjectStorageKeylessBindingSuffixes, api.ObjectStorageKeylessAWSDefaults
 	}
-	for _, secret := range req.Secrets {
-		if !want[secret.Key] || secret.AccountID != c.AccountID || secret.AppID != c.ManagedAppID ||
-			secret.Scope != c.ManagedScope || secret.ManagedObjectStorageCredentialID != c.ID ||
+	required := make([]string, 0, len(suffixes))
+	for _, suffix := range suffixes {
+		required = append(required, c.ManagedPrefix+suffix)
+	}
+	return validObjectS3BindingSecrets(c, c.ID, req.Secrets, required, optional)
+}
+
+// validObjectS3BindingSecrets checks that secrets are exactly the binding's
+// required keys plus, all or none, its optional ones, each sealed and scoped
+// to the binding.
+func validObjectS3BindingSecrets(c ObjectS3Credential, bindingID string, secrets []AppSecret, required, optional []string) bool {
+	want, maybe := map[string]bool{}, map[string]bool{}
+	for _, key := range required {
+		want[key] = true
+	}
+	for _, key := range optional {
+		maybe[key] = true
+	}
+	optionals := 0
+	for _, secret := range secrets {
+		if secret.AccountID != c.AccountID || secret.AppID != c.ManagedAppID ||
+			secret.Scope != c.ManagedScope || secret.ManagedObjectStorageCredentialID != bindingID ||
 			len(secret.Ciphertext) == 0 || strings.TrimSpace(secret.Kid) == "" || secret.ValueHash == "" {
 			return false
 		}
-		delete(want, secret.Key)
+		switch {
+		case want[secret.Key]:
+			delete(want, secret.Key)
+		case maybe[secret.Key]:
+			delete(maybe, secret.Key)
+			optionals++
+		default:
+			return false
+		}
 	}
-	return len(want) == 0
+	return len(want) == 0 && (optionals == 0 || optionals == len(optional))
+}
+
+// ObjectS3KeylessConversionRequest converts a keyed compute binding to
+// keyless in place (ADR-20261208152756 §1). Like a rotation it stages the
+// current key as the hidden previous credential until the rolling refresh
+// finishes; the binding gets a fresh key that is never delivered, and its two
+// key secrets are replaced by Secrets: the credentials URL and, all or none,
+// the AWS SDK defaults.
+type ObjectS3KeylessConversionRequest struct {
+	AccountID, BucketID, BindingID, WakeID string
+	AccessKeyID, KID                       string
+	SecretSealed                           []byte
+	Secrets                                []AppSecret
+}
+
+// ObjectS3KeylessBindingStore converts compute bindings to keyless.
+type ObjectS3KeylessBindingStore interface {
+	ConvertObjectS3ComputeBindingToKeyless(context.Context, ObjectS3KeylessConversionRequest) (ObjectS3Credential, error)
+}
+
+func validObjectS3KeylessConversionRequest(req ObjectS3KeylessConversionRequest) bool {
+	for _, id := range []string{req.AccountID, req.BucketID, req.BindingID, req.WakeID} {
+		if _, err := uuid.Parse(id); err != nil {
+			return false
+		}
+	}
+	return req.AccessKeyID != "" && req.KID != "" && len(req.SecretSealed) > 0 && len(req.Secrets) >= 1
+}
+
+// validateObjectS3KeylessConversionSecrets checks req's secrets against the
+// binding it converts.
+func validateObjectS3KeylessConversionSecrets(req ObjectS3KeylessConversionRequest, parent ObjectS3Credential) error {
+	if parent.ManagedAppID == "" || parent.ManagedPrefix == "" || parent.ManagedScope == "" || parent.Keyless {
+		return ErrConflict
+	}
+	if !validObjectS3BindingSecrets(parent, req.BindingID, req.Secrets, []string{parent.ManagedPrefix + api.ObjectStorageKeylessCredentialsURISuffix}, api.ObjectStorageKeylessAWSDefaults) {
+		return ErrInvalidArgument
+	}
+	return nil
+}
+
+// objectS3KeyedSecretKeys are the binding variables a keyless conversion
+// removes.
+func objectS3KeyedSecretKeys(prefix string) []string {
+	return []string{prefix + "_ACCESS_KEY_ID", prefix + "_SECRET_ACCESS_KEY"}
 }
 
 func validObjectS3CredentialRotationRequest(req ObjectS3CredentialRotationRequest) bool {
