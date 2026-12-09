@@ -166,7 +166,7 @@ var toolsetOf = map[string]string{
 	"gregale_retry_preview_configuration":       ToolsetRelease,
 	trackPreviewFixTool:                         ToolsetRelease,
 	preparePreviewFixSubmissionTool:             ToolsetRelease,
-	listProjectServicesTool:                     ToolsetCore,
+	listProjectServicesTool:                     ToolsetDiagnose,
 	"gregale_get_logs":                          ToolsetCore,
 	"gregale_get_metrics":                       ToolsetCore,
 	"gregale_get_health":                        ToolsetCore,
@@ -408,7 +408,7 @@ func toolsetIncludes(name, selected string) bool {
 		return selected == ToolsetCore || selected == ToolsetRelease || selected == ToolsetProvision
 	case "gregale_get_restart", previewReviewTool:
 		return selected == ToolsetCore
-	case "gregale_get_request_evidence", "gregale_get_health", "gregale_get_rollback":
+	case "gregale_get_request_evidence", "gregale_get_health", "gregale_get_rollback", "gregale_get_logs":
 		return selected == ToolsetDiagnose
 	case "gregale_apply_operation":
 		return selected == ToolsetProvision

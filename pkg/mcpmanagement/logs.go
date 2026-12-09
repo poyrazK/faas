@@ -18,7 +18,7 @@ import (
 type logsArgs struct {
 	App          string `json:"app,omitempty" jsonschema:"App slug; omit when using project and service"`
 	Project      string `json:"project,omitempty" jsonschema:"Project slug; pass with service instead of app"`
-	Service      string `json:"service,omitempty" jsonschema:"One Compose service name; discover with gregale_list_project_services"`
+	Service      string `json:"service,omitempty" jsonschema:"One Compose service name; discover with gregale_list_project_services in Diagnose"`
 	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Requires deployment log access"`
 	Limit        int    `json:"limit,omitempty" jsonschema:"1 to 100 (default 20)"`
 	Level        string `json:"level,omitempty" jsonschema:"info, warn, or error"`

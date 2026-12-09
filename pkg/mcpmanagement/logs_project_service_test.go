@@ -61,14 +61,14 @@ func projectServiceLogFixture(t *testing.T, stale bool) (*httptest.Server, *atom
 func TestComposeServiceLogsDiscoverAndSelect(t *testing.T) {
 	backend, reads, _ := projectServiceLogFixture(t, false)
 	cs, ctx := connectConfiguredTestServer(t, backend, Options{
-		APIBase: backend.URL, Token: testToken, Timeout: 4 * time.Second, MaxListedTools: 128, Toolsets: []string{ToolsetCore},
+		APIBase: backend.URL, Token: testToken, Timeout: 4 * time.Second, MaxListedTools: 128, Toolsets: []string{ToolsetDiagnose},
 	}, "")
 	catalog, err := cs.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(toolNamesOf(catalog.Tools), listProjectServicesTool) {
-		t.Fatal("service discovery is not listed in the default bounded Core catalog")
+		t.Fatal("service discovery is not listed in the Diagnose catalog")
 	}
 	discovery := callTool(t, ctx, cs, listProjectServicesTool, map[string]any{"project": "shop"}, false)
 	var services []projectLogService
@@ -105,7 +105,7 @@ func TestComposeServiceLogsDiscoverAndSelect(t *testing.T) {
 func TestComposeServiceLogsRespectExistingConsent(t *testing.T) {
 	backend, reads, deployments := projectServiceLogFixture(t, true)
 	cs, ctx := connectConfiguredTestServer(t, backend, Options{
-		APIBase: backend.URL, Token: testToken, Timeout: 4 * time.Second, Toolsets: []string{ToolsetCore},
+		APIBase: backend.URL, Token: testToken, Timeout: 4 * time.Second, Toolsets: []string{ToolsetDiagnose},
 		AllowedApps: map[string]string{"billing-app": "a2", "old-billing": "old-a2"}, Environments: &EnvironmentConsent{},
 	}, "")
 	out := callTool(t, ctx, cs, listProjectServicesTool, map[string]any{"project": "shop"}, false)
