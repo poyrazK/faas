@@ -213,7 +213,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "chmod %s: %v\n", bind, err)
 		os.Exit(3)
 	}
-	var data net.Listener = ln
+	data := ln
 	if admit != nil {
 		// The group admits forwardd; the peer check admits only vmmd and
 		// forwardd's uid, so no other member of the group gets in.
