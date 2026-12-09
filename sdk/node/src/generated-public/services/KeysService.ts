@@ -423,6 +423,51 @@ export class KeysService {
     });
   }
   /**
+   * Reduce access for a personal hosted agent connection.
+   * Requires a browser session and recent verification when the owner uses MFA. Only removes authority; does not change the connection ID or lifetime. Availability is indicated by access_reduction in the connection list.
+   * @returns any The retained access.
+   * @throws ApiError
+   */
+  public static reduceAgentConnectionAccess({
+    id,
+    requestBody,
+  }: {
+    id: string,
+    requestBody: {
+      inspect_only?: boolean;
+      keep_projects?: Array<string>;
+    },
+  }): CancelablePromise<{
+    changed: boolean;
+    scopes: Array<string>;
+    project_limited: boolean;
+    project_ids?: Array<string> | null;
+  }> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/agent-connections/{id}/access',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * Read a connected agent's budget.
    * The monthly budget for always-on capacity (warm instances, schedule
    * floors, prewarms) that applies to one of the account's agents, where

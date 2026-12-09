@@ -75,6 +75,8 @@ from .agent_budget_response import AgentBudgetResponse
 from .agent_budget_response_source import AgentBudgetResponseSource
 from .agent_client_request import AgentClientRequest
 from .agent_connection_response import AgentConnectionResponse
+from .agent_connection_response_access_reduction import AgentConnectionResponseAccessReduction
+from .agent_connection_response_access_reduction_projects_item import AgentConnectionResponseAccessReductionProjectsItem
 from .agent_connection_response_approvals_item import AgentConnectionResponseApprovalsItem
 from .agent_connection_response_kind import AgentConnectionResponseKind
 from .agent_connections_response import AgentConnectionsResponse
@@ -3032,6 +3034,8 @@ from .record_release_outcome_check_request import RecordReleaseOutcomeCheckReque
 from .recover_rollout_request import RecoverRolloutRequest
 from .recover_rollout_request_action import RecoverRolloutRequestAction
 from .recovery_codes_response import RecoveryCodesResponse
+from .reduce_agent_connection_access_body import ReduceAgentConnectionAccessBody
+from .reduce_agent_connection_access_response_200 import ReduceAgentConnectionAccessResponse200
 from .regression_impact_response import RegressionImpactResponse
 from .regression_impact_route import RegressionImpactRoute
 from .regression_impact_route_method import RegressionImpactRouteMethod
@@ -4308,6 +4312,8 @@ __all__ = (
     "AgentBudgetResponseSource",
     "AgentClientRequest",
     "AgentConnectionResponse",
+    "AgentConnectionResponseAccessReduction",
+    "AgentConnectionResponseAccessReductionProjectsItem",
     "AgentConnectionResponseApprovalsItem",
     "AgentConnectionResponseKind",
     "AgentConnectionsResponse",
@@ -7091,6 +7097,8 @@ __all__ = (
     "RecoverRolloutRequest",
     "RecoverRolloutRequestAction",
     "RecoveryCodesResponse",
+    "ReduceAgentConnectionAccessBody",
+    "ReduceAgentConnectionAccessResponse200",
     "RegressionImpactResponse",
     "RegressionImpactRoute",
     "RegressionImpactRouteMethod",

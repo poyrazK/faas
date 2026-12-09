@@ -90,7 +90,11 @@ type oauthGrant struct {
 	// approved is set once consent completes. server and management are
 	// built on first use and dropped when idle (grant_servers.go); inflight
 	// counts the requests using them.
-	approved          bool
+	approved bool
+	// Effective reduction of an existing writable connection is recomputed
+	// from native scopes per request; OAuth client consent is not rewritten.
+	inspectOnly       bool
+	serverInspectOnly bool
 	server            *mcp.Server
 	inflight          int
 	lastUsed          time.Time

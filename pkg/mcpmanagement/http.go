@@ -466,7 +466,12 @@ func (r *remoteServer) authenticate(next http.Handler) http.Handler {
 			r.challenge(w)
 			return
 		}
-		server, currentExpiry, release, err := r.holdServer(key, g)
+		server, currentExpiry, release, err := r.holdServer(key, g, account.KeyScopes)
+		if errors.Is(err, errGrantReadOnlyTransition) {
+			w.Header().Set("Retry-After", "1")
+			oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "Agent access was reduced; retry after earlier requests finish")
+			return
+		}
 		if errors.Is(err, errStaleAccess) {
 			r.challenge(w)
 			return
