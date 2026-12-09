@@ -291,6 +291,7 @@ export type { AppResourceInventoryBinding } from './AppResourceInventoryBinding.
 export type { AppResourceInventoryItem } from './AppResourceInventoryItem.js';
 export type { AppResourceInventoryResponse } from './AppResourceInventoryResponse.js';
 export type { AppResponse } from './AppResponse.js';
+export type { AppRestartNotRunningResponse } from './AppRestartNotRunningResponse.js';
 export type { AppRestartResponse } from './AppRestartResponse.js';
 export type { AppRoutesResponse } from './AppRoutesResponse.js';
 export type { AppSLOResponse } from './AppSLOResponse.js';
