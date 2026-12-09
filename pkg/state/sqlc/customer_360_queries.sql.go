@@ -11,9 +11,151 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const customer360AppRequestTime = `-- name: Customer360AppRequestTime :many
+const customer360AccountIssueCounts = `-- name: Customer360AccountIssueCounts :many
+SELECT e.verified_platform_tenant_id AS platform_tenant_id,
+       count(DISTINCT COALESCE(l.canonical_issue_id, e.issue_id))::bigint AS issues,
+       count(DISTINCT COALESCE(l.canonical_issue_id, e.issue_id)) FILTER (WHERE i.state = 'open')::bigint AS open_issues
+FROM issue_events e
+LEFT JOIN issue_group_links l ON l.issue_id = e.issue_id
+JOIN app_issues i ON i.id = COALESCE(l.canonical_issue_id, e.issue_id)
+WHERE e.app_id = ANY($1::uuid[]) AND e.received_at >= $2
+  AND e.verified_platform_tenant_id IS NOT NULL AND i.account_id = $3
+GROUP BY e.verified_platform_tenant_id
+`
 
-SELECT app_id, COALESCE(sum(request_time_ms), 0)::bigint AS request_time_ms
+type Customer360AccountIssueCountsParams struct {
+	AppIds    []pgtype.UUID
+	Since     pgtype.Timestamptz
+	AccountID pgtype.UUID
+}
+
+type Customer360AccountIssueCountsRow struct {
+	PlatformTenantID pgtype.UUID
+	Issues           int64
+	OpenIssues       int64
+}
+
+// How many distinct canonical issues reached each tenant since the given
+// time, and how many of them are still open.
+func (q *Queries) Customer360AccountIssueCounts(ctx context.Context, db DBTX, arg Customer360AccountIssueCountsParams) ([]Customer360AccountIssueCountsRow, error) {
+	rows, err := db.Query(ctx, customer360AccountIssueCounts, arg.AppIds, arg.Since, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Customer360AccountIssueCountsRow{}
+	for rows.Next() {
+		var i Customer360AccountIssueCountsRow
+		if err := rows.Scan(&i.PlatformTenantID, &i.Issues, &i.OpenIssues); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const customer360AccountRevenue = `-- name: Customer360AccountRevenue :many
+SELECT s.platform_tenant_id, s.currency, sum(s.amount_millicents)::bigint AS amount_millicents
+FROM platform_tenant_statements s
+WHERE s.account_id = $1 AND s.period_start = $2 AND s.period_end = $3
+  AND s.status <> 'superseded'
+  AND s.revision = (SELECT max(o.revision) FROM platform_tenant_statements o
+                    WHERE o.platform_tenant_id = s.platform_tenant_id AND o.period_start = s.period_start
+                      AND o.period_end = s.period_end AND o.status <> 'superseded')
+GROUP BY s.platform_tenant_id, s.currency
+`
+
+type Customer360AccountRevenueParams struct {
+	AccountID   pgtype.UUID
+	PeriodStart pgtype.Timestamptz
+	PeriodEnd   pgtype.Timestamptz
+}
+
+type Customer360AccountRevenueRow struct {
+	PlatformTenantID pgtype.UUID
+	Currency         string
+	AmountMillicents int64
+}
+
+// The current revision of each tenant's statement for exactly one period,
+// summed per tenant and currency.
+func (q *Queries) Customer360AccountRevenue(ctx context.Context, db DBTX, arg Customer360AccountRevenueParams) ([]Customer360AccountRevenueRow, error) {
+	rows, err := db.Query(ctx, customer360AccountRevenue, arg.AccountID, arg.PeriodStart, arg.PeriodEnd)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Customer360AccountRevenueRow{}
+	for rows.Next() {
+		var i Customer360AccountRevenueRow
+		if err := rows.Scan(&i.PlatformTenantID, &i.Currency, &i.AmountMillicents); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const customer360AccountUsage = `-- name: Customer360AccountUsage :many
+SELECT platform_tenant_id, app_id, sum(request_count)::bigint AS requests, sum(error_count)::bigint AS errors,
+       sum(compute_ms)::bigint AS compute_ms
+FROM platform_tenant_usage_minutes
+WHERE account_id = $1
+  AND window_start >= $2 AND window_start < $3
+GROUP BY platform_tenant_id, app_id
+`
+
+type Customer360AccountUsageParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+}
+
+type Customer360AccountUsageRow struct {
+	PlatformTenantID pgtype.UUID
+	AppID            pgtype.UUID
+	Requests         int64
+	Errors           int64
+	ComputeMs        int64
+}
+
+// Every tenant's usage per app over the window, for the ranked list.
+func (q *Queries) Customer360AccountUsage(ctx context.Context, db DBTX, arg Customer360AccountUsageParams) ([]Customer360AccountUsageRow, error) {
+	rows, err := db.Query(ctx, customer360AccountUsage, arg.AccountID, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Customer360AccountUsageRow{}
+	for rows.Next() {
+		var i Customer360AccountUsageRow
+		if err := rows.Scan(
+			&i.PlatformTenantID,
+			&i.AppID,
+			&i.Requests,
+			&i.Errors,
+			&i.ComputeMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const customer360AppTraffic = `-- name: Customer360AppTraffic :many
+
+SELECT app_id, COALESCE(sum(requests), 0)::bigint AS requests, COALESCE(sum(error_requests), 0)::bigint AS errors,
+       COALESCE(sum(request_time_ms), 0)::bigint AS request_time_ms
 FROM request_analytics_hours
 WHERE account_id = $1 AND app_id = ANY($2::uuid[])
   AND dimension_kind = 'route'
@@ -21,26 +163,29 @@ WHERE account_id = $1 AND app_id = ANY($2::uuid[])
 GROUP BY app_id
 `
 
-type Customer360AppRequestTimeParams struct {
+type Customer360AppTrafficParams struct {
 	AccountID pgtype.UUID
 	AppIds    []pgtype.UUID
 	Since     pgtype.Timestamptz
 	Until     pgtype.Timestamptz
 }
 
-type Customer360AppRequestTimeRow struct {
+type Customer360AppTrafficRow struct {
 	AppID         pgtype.UUID
+	Requests      int64
+	Errors        int64
 	RequestTimeMs int64
 }
 
 // Customer 360 reads (ADR-20261209093623). Read-only; every query is
 // scoped to one account and a bounded time window.
-// Each app's total request time over the window, the denominator that
-// shares the app's billed cost across its customers. Route rows cover
-// every request once. The hour tier is written with every flush (the
-// minute tier is kept only 48 hours), so it covers a whole month.
-func (q *Queries) Customer360AppRequestTime(ctx context.Context, db DBTX, arg Customer360AppRequestTimeParams) ([]Customer360AppRequestTimeRow, error) {
-	rows, err := db.Query(ctx, customer360AppRequestTime,
+// Each app's total requests, errors and request time over the window, from
+// every caller: the denominator that shares the app's cost across its
+// customers and the baseline a customer's health is compared with. Route
+// rows cover every request once. The hour tier is written with every flush
+// (the minute tier is kept only 48 hours), so it covers a whole month.
+func (q *Queries) Customer360AppTraffic(ctx context.Context, db DBTX, arg Customer360AppTrafficParams) ([]Customer360AppTrafficRow, error) {
+	rows, err := db.Query(ctx, customer360AppTraffic,
 		arg.AccountID,
 		arg.AppIds,
 		arg.Since,
@@ -50,10 +195,15 @@ func (q *Queries) Customer360AppRequestTime(ctx context.Context, db DBTX, arg Cu
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Customer360AppRequestTimeRow{}
+	items := []Customer360AppTrafficRow{}
 	for rows.Next() {
-		var i Customer360AppRequestTimeRow
-		if err := rows.Scan(&i.AppID, &i.RequestTimeMs); err != nil {
+		var i Customer360AppTrafficRow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.Requests,
+			&i.Errors,
+			&i.RequestTimeMs,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

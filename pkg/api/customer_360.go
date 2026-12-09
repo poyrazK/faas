@@ -15,6 +15,7 @@ type Customer360Response struct {
 	Usage       Customer360Usage           `json:"usage"`
 	Cost        Customer360Cost            `json:"cost"`
 	Issues      []Customer360Issue         `json:"issues"`
+	Flags       []Customer360Flag          `json:"flags"`
 	Timeline    []Customer360TimelineEntry `json:"timeline"`
 	// Unavailable names parts that could not be read, so a missing part is
 	// never shown as empty.
@@ -73,6 +74,85 @@ type Customer360AppUsage struct {
 	ResponseBytes int64  `json:"response_bytes"`
 	// CostMillicents is this customer's estimated share of the app's cost.
 	CostMillicents int64 `json:"cost_millicents"`
+	// Health compares this customer with the app's traffic from every
+	// caller over the same period.
+	Health Customer360AppHealth `json:"health"`
+}
+
+// Customer360 health verdicts.
+const (
+	// Customer360HealthOK: the customer's error rate is not markedly worse
+	// than the app's.
+	Customer360HealthOK = "ok"
+	// Customer360HealthWorse: the customer's error rate is at least
+	// Customer360WorseErrorRatio times the app's and at least
+	// Customer360WorseMinErrorBasisPoints.
+	Customer360HealthWorse = "worse"
+	// Customer360HealthUnknown: too few requests on either side to compare.
+	Customer360HealthUnknown = "unknown"
+)
+
+type Customer360AppHealth struct {
+	Verdict string `json:"verdict"`
+	// Error rates are in basis points (1/100 of a percent).
+	ErrorRateBasisPoints    int64 `json:"error_rate_basis_points"`
+	AppErrorRateBasisPoints int64 `json:"app_error_rate_basis_points"`
+	AppRequests             int64 `json:"app_requests"`
+	// AvgComputeMS is this customer's compute time per request;
+	// AppAvgRequestMS is the app's request time per request.
+	AvgComputeMS    int64 `json:"avg_compute_ms"`
+	AppAvgRequestMS int64 `json:"app_avg_request_ms"`
+}
+
+// Customer360Flag is how one flag evaluates for the customer, without a
+// subject or request attributes, as `flag inspect --customer-id` gives it.
+type Customer360Flag struct {
+	Project     string `json:"project"`
+	Environment string `json:"environment"`
+	Key         string `json:"key"`
+	Type        string `json:"type"`
+	Value       any    `json:"value"`
+	Reason      string `json:"reason"`
+	RuleID      string `json:"rule_id,omitempty"`
+	// Experiment marks a variant flag that splits traffic by weight.
+	Experiment bool `json:"experiment,omitempty"`
+}
+
+// Customer360 list sort orders, most first.
+const (
+	Customer360SortImpact   = "impact"
+	Customer360SortCost     = "cost"
+	Customer360SortMargin   = "margin"
+	Customer360SortRevenue  = "revenue"
+	Customer360SortRequests = "requests"
+)
+
+// Customer360ListResponse ranks the account's customers for one UTC month.
+type Customer360ListResponse struct {
+	PeriodStart time.Time              `json:"period_start"`
+	PeriodEnd   time.Time              `json:"period_end"`
+	AsOf        time.Time              `json:"as_of"`
+	Sort        string                 `json:"sort"`
+	CostMethod  string                 `json:"cost_method"`
+	Customers   []Customer360ListEntry `json:"customers"`
+	// Truncated says the account has more customers than one ranking
+	// reads (Customer360MaxListed); the ranking covers the first ones.
+	Truncated   bool     `json:"truncated,omitempty"`
+	Unavailable []string `json:"unavailable,omitempty"`
+}
+
+type Customer360ListEntry struct {
+	Customer          PlatformTenantResponse `json:"customer"`
+	Requests          int64                  `json:"requests"`
+	Errors            int64                  `json:"errors"`
+	ComputeMS         int64                  `json:"compute_ms"`
+	CostCurrency      string                 `json:"cost_currency,omitempty"`
+	CostMillicents    int64                  `json:"cost_millicents"`
+	RevenueCurrency   string                 `json:"revenue_currency,omitempty"`
+	RevenueMillicents int64                  `json:"revenue_millicents"`
+	MarginMillicents  *int64                 `json:"margin_millicents,omitempty"`
+	Issues            int64                  `json:"issues"`
+	OpenIssues        int64                  `json:"open_issues"`
 }
 
 // Customer360CostMethod names how cost is estimated: each app's Gregale cost

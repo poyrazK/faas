@@ -16,6 +16,9 @@ const platformTenantOverviewUsage = "usage: gregale api tenant overview (--id UU
 // cmdPlatformTenantOverview prints one customer's Customer 360 view
 // (ADR-20261209093623).
 func cmdPlatformTenantOverview(verb string, args []string) (handled bool, code int) {
+	if verb == "ranking" {
+		return true, cmdPlatformTenantRanking(args)
+	}
 	if verb != "overview" {
 		return false, 0
 	}
@@ -76,10 +79,24 @@ func printCustomer360(out api.Customer360Response) {
 	if len(out.Usage.Apps) > 0 {
 		_, _ = fmt.Fprintln(osStdout)
 		tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "APP\tREQUESTS\tERRORS\tCOMPUTE MS\tEST. COST")
+		_, _ = fmt.Fprintln(tw, "APP\tREQUESTS\tERRORS\tERROR RATE (APP)\tHEALTH\tEST. COST")
 		for _, a := range out.Usage.Apps {
-			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\n", firstNonEmpty(a.AppName, a.AppID), a.Requests, a.Errors, a.ComputeMS,
+			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%s (%s)\t%s\t%s\n", firstNonEmpty(a.AppName, a.AppID), a.Requests, a.Errors,
+				formatBasisPoints(a.Health.ErrorRateBasisPoints), formatBasisPoints(a.Health.AppErrorRateBasisPoints), a.Health.Verdict,
 				formatMillicents(out.Cost.Currency, a.CostMillicents))
+		}
+		_ = tw.Flush()
+	}
+	if len(out.Flags) > 0 {
+		_, _ = fmt.Fprintln(osStdout)
+		tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "FLAG\tPROJECT/ENV\tVALUE\tREASON")
+		for _, f := range out.Flags {
+			key := f.Key
+			if f.Experiment {
+				key += " (experiment)"
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s/%s\t%v\t%s\n", key, f.Project, f.Environment, f.Value, firstNonEmpty(f.RuleID, f.Reason))
 		}
 		_ = tw.Flush()
 	}

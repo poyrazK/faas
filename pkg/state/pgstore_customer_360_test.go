@@ -56,9 +56,46 @@ func TestPgCustomer360Reads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	times, err := s.Customer360AppRequestTime(ctx, account.ID, []string{app.ID}, start.Add(time.Minute), now)
-	if err != nil || times[app.ID] != 1500 {
-		t.Fatalf("request time = %v, %v", times, err)
+	traffic, err := s.Customer360AppTraffic(ctx, account.ID, []string{app.ID}, start.Add(time.Minute), now)
+	if err != nil || traffic[app.ID] != (state.Customer360AppTraffic{Requests: 2, RequestTimeMS: 1500}) {
+		t.Fatalf("traffic = %v, %v", traffic, err)
+	}
+	all, err := s.Customer360AccountUsage(ctx, account.ID, start, now)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("account usage = %+v, %v", all, err)
+	}
+	for _, u := range all {
+		if (u.TenantID == tenant && u.Requests != 5) || (u.TenantID == other && u.Requests != 7) {
+			t.Fatalf("account usage = %+v", all)
+		}
+	}
+
+	// Revenue: the latest non-superseded revision of the period counts.
+	month := start.Truncate(time.Minute)
+	for _, st := range []struct {
+		tenant, status string
+		revision       int
+		amount         int64
+	}{{tenant, "superseded", 1, 111}, {tenant, "finalized", 2, 5000}, {other, "draft", 1, 700}} {
+		finalized := any(nil)
+		if st.status == "finalized" {
+			finalized = now
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO platform_tenant_statements
+			(account_id,platform_tenant_id,period_start,period_end,revision,status,currency,billable_units,unpriced_units,amount_millicents,lines,coverage,as_of,finalized_at)
+			VALUES($1,$2,$3,$4,$5,$6,'USD',0,0,$7,'[]','[]',$8,$9)`, account.ID, st.tenant, month, month.Add(time.Hour), st.revision, st.status,
+			st.amount, now, finalized); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revenue, err := s.Customer360AccountRevenue(ctx, account.ID, month, month.Add(time.Hour))
+	if err != nil || len(revenue) != 2 {
+		t.Fatalf("revenue = %+v, %v", revenue, err)
+	}
+	for _, r := range revenue {
+		if (r.TenantID == tenant && r.AmountMillicents != 5000) || (r.TenantID == other && r.AmountMillicents != 700) || r.Currency != "USD" {
+			t.Fatalf("revenue = %+v", revenue)
+		}
 	}
 
 	// Issues: only events verified to the tenant.
@@ -82,6 +119,10 @@ func TestPgCustomer360Reads(t *testing.T) {
 	issues, err := s.Customer360Issues(ctx, account.ID, tenant, []string{app.ID}, start, api.Customer360MaxIssues)
 	if err != nil || len(issues) != 1 || issues[0].ID != mine || issues[0].Events != 2 || issues[0].Title != "Error a" {
 		t.Fatalf("issues = %+v, %v", issues, err)
+	}
+	counts, err := s.Customer360AccountIssueCounts(ctx, account.ID, []string{app.ID}, start)
+	if err != nil || counts[tenant] != (state.Customer360IssueCount{Issues: 1, OpenIssues: 1}) || counts[other].Issues != 1 {
+		t.Fatalf("issue counts = %+v, %v", counts, err)
 	}
 	// Another account cannot read the tenant's issues.
 	if issues, err := s.Customer360Issues(ctx, uuid.NewString(), tenant, []string{app.ID}, start, 10); err != nil || len(issues) != 0 {

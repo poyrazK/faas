@@ -22756,3 +22756,21 @@ const (
 	Customer360MaxDeployments = 20
 	Customer360MaxTimeline    = 100
 )
+
+// Customer 360 health and ranking (ADR-20261209093623 slice 1b). A customer
+// is "worse" on an app when both sides have at least
+// Customer360HealthMinRequests requests (route health's per-cohort error
+// minimum) and the customer's error rate is at least Customer360WorseErrorRatio
+// times the app's and at least Customer360WorseMinErrorBasisPoints (1%). The
+// overview reads at most Customer360MaxFlags flag decisions; a ranking reads
+// at most Customer360MaxListed customers and returns at most
+// Customer360ListMax rows (default Customer360ListDefault).
+const (
+	Customer360HealthMinRequests        = 20
+	Customer360WorseErrorRatio          = 2
+	Customer360WorseMinErrorBasisPoints = 100
+	Customer360MaxFlags                 = 200
+	Customer360MaxListed                = 1000
+	Customer360ListDefault              = 50
+	Customer360ListMax                  = 200
+)

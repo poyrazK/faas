@@ -20,8 +20,9 @@ type Inputs struct {
 	PlanHistory []state.PlatformTenantPlanAssignment
 	Statements  []state.PlatformTenantStatement
 	Usage       []state.Customer360AppUsage
-	// AppRequestTimeMS is each app's total request time in the period.
-	AppRequestTimeMS map[string]int64
+	// AppTraffic is each app's totals from every caller in the period.
+	AppTraffic map[string]state.Customer360AppTraffic
+	Flags      []api.Customer360Flag
 	// AppCostMillicents is each app's Gregale cost in the period, in
 	// CostCurrency.
 	AppCostMillicents map[string]int64
@@ -42,6 +43,7 @@ func Build(in Inputs) api.Customer360Response {
 		Identity: api.Customer360Identity{Consumers: nonNil(in.Consumers), Surfaces: nonNil(in.Surfaces), Plan: in.Plan},
 		Billing:  billing(in.Statements),
 		Issues:   []api.Customer360Issue{},
+		Flags:    nonNil(in.Flags),
 	}
 	out.Usage, out.Cost = usageAndCost(in)
 	if out.Billing.Currency != "" && out.Billing.Currency == out.Cost.Currency {
@@ -104,12 +106,14 @@ func usageAndCost(in Inputs) (api.Customer360Usage, api.Customer360Cost) {
 	usage := api.Customer360Usage{Apps: []api.Customer360AppUsage{}}
 	cost := api.Customer360Cost{Method: api.Customer360CostMethod, Currency: in.CostCurrency}
 	for _, u := range in.Usage {
-		share := CostShare(in.AppCostMillicents[u.AppID], u.ComputeMS, in.AppRequestTimeMS[u.AppID])
-		if u.ComputeMS > 0 && in.AppRequestTimeMS[u.AppID] <= 0 && in.AppCostMillicents[u.AppID] > 0 {
+		traffic := in.AppTraffic[u.AppID]
+		share := CostShare(in.AppCostMillicents[u.AppID], u.ComputeMS, traffic.RequestTimeMS)
+		if u.ComputeMS > 0 && traffic.RequestTimeMS <= 0 && in.AppCostMillicents[u.AppID] > 0 {
 			cost.UnsharedApps = append(cost.UnsharedApps, u.AppID)
 		}
 		usage.Apps = append(usage.Apps, api.Customer360AppUsage{AppID: u.AppID, AppName: in.AppNames[u.AppID], Requests: u.Requests,
-			Errors: u.Errors, ComputeMS: u.ComputeMS, ResponseBytes: u.ResponseBytes, CostMillicents: share})
+			Errors: u.Errors, ComputeMS: u.ComputeMS, ResponseBytes: u.ResponseBytes, CostMillicents: share,
+			Health: Health(u, traffic)})
 		usage.Requests += u.Requests
 		usage.Errors += u.Errors
 		usage.ComputeMS += u.ComputeMS
@@ -117,6 +121,40 @@ func usageAndCost(in Inputs) (api.Customer360Usage, api.Customer360Cost) {
 		cost.CostMillicents += share
 	}
 	return usage, cost
+}
+
+// Health compares a customer's use of an app with the app's traffic from
+// every caller. Rates are integer basis points; the verdict needs
+// api.Customer360HealthMinRequests requests on both sides.
+func Health(u state.Customer360AppUsage, app state.Customer360AppTraffic) api.Customer360AppHealth {
+	h := api.Customer360AppHealth{Verdict: api.Customer360HealthUnknown, AppRequests: app.Requests,
+		ErrorRateBasisPoints: basisPoints(u.Errors, u.Requests), AppErrorRateBasisPoints: basisPoints(app.Errors, app.Requests)}
+	if u.Requests > 0 {
+		h.AvgComputeMS = u.ComputeMS / u.Requests
+	}
+	if app.Requests > 0 {
+		h.AppAvgRequestMS = app.RequestTimeMS / app.Requests
+	}
+	if u.Requests < api.Customer360HealthMinRequests || app.Requests < api.Customer360HealthMinRequests {
+		return h
+	}
+	h.Verdict = api.Customer360HealthOK
+	if h.ErrorRateBasisPoints >= api.Customer360WorseMinErrorBasisPoints &&
+		h.ErrorRateBasisPoints >= api.Customer360WorseErrorRatio*h.AppErrorRateBasisPoints {
+		h.Verdict = api.Customer360HealthWorse
+	}
+	return h
+}
+
+func basisPoints(part, whole int64) int64 {
+	if whole <= 0 || part <= 0 {
+		return 0
+	}
+	if part >= whole {
+		return 10_000
+	}
+	v := new(big.Int).Mul(big.NewInt(part), big.NewInt(10_000))
+	return v.Quo(v, big.NewInt(whole)).Int64()
 }
 
 // CostShare is the customer's part of an app's cost: the app cost times the

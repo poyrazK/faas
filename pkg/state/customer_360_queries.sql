@@ -1,12 +1,14 @@
 -- Customer 360 reads (ADR-20261209093623). Read-only; every query is
 -- scoped to one account and a bounded time window.
 
--- name: Customer360AppRequestTime :many
--- Each app's total request time over the window, the denominator that
--- shares the app's billed cost across its customers. Route rows cover
--- every request once. The hour tier is written with every flush (the
--- minute tier is kept only 48 hours), so it covers a whole month.
-SELECT app_id, COALESCE(sum(request_time_ms), 0)::bigint AS request_time_ms
+-- name: Customer360AppTraffic :many
+-- Each app's total requests, errors and request time over the window, from
+-- every caller: the denominator that shares the app's cost across its
+-- customers and the baseline a customer's health is compared with. Route
+-- rows cover every request once. The hour tier is written with every flush
+-- (the minute tier is kept only 48 hours), so it covers a whole month.
+SELECT app_id, COALESCE(sum(requests), 0)::bigint AS requests, COALESCE(sum(error_requests), 0)::bigint AS errors,
+       COALESCE(sum(request_time_ms), 0)::bigint AS request_time_ms
 FROM request_analytics_hours
 WHERE account_id = sqlc.arg(account_id) AND app_id = ANY(sqlc.arg(app_ids)::uuid[])
   AND dimension_kind = 'route'
@@ -42,3 +44,37 @@ WHERE account_id = sqlc.arg(account_id) AND platform_tenant_id = sqlc.arg(tenant
   AND window_start >= sqlc.arg(since) AND window_start < sqlc.arg(until)
 GROUP BY app_id
 ORDER BY app_id;
+
+-- name: Customer360AccountUsage :many
+-- Every tenant's usage per app over the window, for the ranked list.
+SELECT platform_tenant_id, app_id, sum(request_count)::bigint AS requests, sum(error_count)::bigint AS errors,
+       sum(compute_ms)::bigint AS compute_ms
+FROM platform_tenant_usage_minutes
+WHERE account_id = sqlc.arg(account_id)
+  AND window_start >= sqlc.arg(since) AND window_start < sqlc.arg(until)
+GROUP BY platform_tenant_id, app_id;
+
+-- name: Customer360AccountRevenue :many
+-- The current revision of each tenant's statement for exactly one period,
+-- summed per tenant and currency.
+SELECT s.platform_tenant_id, s.currency, sum(s.amount_millicents)::bigint AS amount_millicents
+FROM platform_tenant_statements s
+WHERE s.account_id = sqlc.arg(account_id) AND s.period_start = sqlc.arg(period_start) AND s.period_end = sqlc.arg(period_end)
+  AND s.status <> 'superseded'
+  AND s.revision = (SELECT max(o.revision) FROM platform_tenant_statements o
+                    WHERE o.platform_tenant_id = s.platform_tenant_id AND o.period_start = s.period_start
+                      AND o.period_end = s.period_end AND o.status <> 'superseded')
+GROUP BY s.platform_tenant_id, s.currency;
+
+-- name: Customer360AccountIssueCounts :many
+-- How many distinct canonical issues reached each tenant since the given
+-- time, and how many of them are still open.
+SELECT e.verified_platform_tenant_id AS platform_tenant_id,
+       count(DISTINCT COALESCE(l.canonical_issue_id, e.issue_id))::bigint AS issues,
+       count(DISTINCT COALESCE(l.canonical_issue_id, e.issue_id)) FILTER (WHERE i.state = 'open')::bigint AS open_issues
+FROM issue_events e
+LEFT JOIN issue_group_links l ON l.issue_id = e.issue_id
+JOIN app_issues i ON i.id = COALESCE(l.canonical_issue_id, e.issue_id)
+WHERE e.app_id = ANY(sqlc.arg(app_ids)::uuid[]) AND e.received_at >= sqlc.arg(since)
+  AND e.verified_platform_tenant_id IS NOT NULL AND i.account_id = sqlc.arg(account_id)
+GROUP BY e.verified_platform_tenant_id;

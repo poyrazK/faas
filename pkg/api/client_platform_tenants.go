@@ -419,3 +419,24 @@ func (c *Client) GetCustomer360(ctx context.Context, id, month string) (Customer
 	}
 	return out, c.do(ctx, "GET", path, nil, &out)
 }
+
+// ListCustomer360 ranks the account's customers for one month
+// (ADR-20261209093623). Empty arguments take the server's defaults.
+func (c *Client) ListCustomer360(ctx context.Context, month, sort string, limit int) (Customer360ListResponse, error) {
+	var out Customer360ListResponse
+	q := url.Values{}
+	if month != "" {
+		q.Set("month", month)
+	}
+	if sort != "" {
+		q.Set("sort", sort)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/v1/account/customers"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}

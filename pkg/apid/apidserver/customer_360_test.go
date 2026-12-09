@@ -43,6 +43,27 @@ func TestCustomer360Overview(t *testing.T) {
 	tenantJSON[api.Problem](t, e, http.MethodGet, "/v1/account/customers/"+tenant.ID+"?month=2999-01", nil, http.StatusBadRequest)
 	tenantJSON[api.Problem](t, e, http.MethodGet, "/v1/account/customers/"+tenant.ID+"?since=24h", nil, http.StatusBadRequest)
 
+	if byID.Flags == nil {
+		t.Fatal("flags must encode as []")
+	}
+
+	second := tenantJSON[api.PlatformTenantResponse](t, e, http.MethodPost, "/v1/account/platform-tenants",
+		api.CreatePlatformTenantRequest{ExternalRef: "customer-361", Name: "Another"}, http.StatusCreated)
+	list := tenantJSON[api.Customer360ListResponse](t, e, http.MethodGet, "/v1/account/customers?sort=cost&limit=1", nil, http.StatusOK)
+	if list.Sort != api.Customer360SortCost || len(list.Customers) != 1 || list.CostMethod != api.Customer360CostMethod {
+		t.Fatalf("list = %+v", list)
+	}
+	all := tenantJSON[api.Customer360ListResponse](t, e, http.MethodGet, "/v1/account/customers", nil, http.StatusOK)
+	if all.Sort != api.Customer360SortImpact || len(all.Customers) != 2 || all.Truncated {
+		t.Fatalf("all = %+v", all)
+	}
+	// Equal rows fall back to name order: "Another" before "Customer 360".
+	if all.Customers[0].Customer.ID != second.ID {
+		t.Fatalf("order = %+v", all.Customers)
+	}
+	tenantJSON[api.Problem](t, e, http.MethodGet, "/v1/account/customers?sort=loudest", nil, http.StatusBadRequest)
+	tenantJSON[api.Problem](t, e, http.MethodGet, "/v1/account/customers?limit=0", nil, http.StatusBadRequest)
+
 	past := tenantJSON[api.Customer360Response](t, e, http.MethodGet, "/v1/account/customers/"+tenant.ID+"?month=2026-01", nil, http.StatusOK)
 	if past.PeriodStart.Format("2006-01") != "2026-01" || past.PeriodEnd.Format("2006-01") != "2026-02" {
 		t.Fatalf("past period = %s – %s", past.PeriodStart, past.PeriodEnd)

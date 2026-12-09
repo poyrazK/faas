@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +33,8 @@ type Host interface {
 	// AppCosts is each app's Gregale cost from start to end, in millicents of
 	// the returned currency.
 	AppCosts(ctx context.Context, acct state.Account, start, end time.Time) (map[string]int64, string, error)
+	// FlagsEnabled reports whether customer Flags are on for the account.
+	FlagsEnabled(r *http.Request, acct state.Account) bool
 	Log() *slog.Logger
 }
 
@@ -61,12 +64,13 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 		return
 	}
 	in := Inputs{Tenant: tenant, Start: start, End: end, Now: now, AppNames: map[string]string{}}
-	g := gather{s: s, ctx: r.Context(), acct: acct, in: &in}
+	g := gather{s: s, ctx: r.Context(), r: r, acct: acct, in: &in}
 	g.identity()
 	g.billing()
 	g.usage()
 	g.issues()
 	g.deployments()
+	g.flags()
 	w.Header().Set("Cache-Control", "private, no-store")
 	httpkit.WriteJSON(w, http.StatusOK, Build(in))
 }
@@ -101,15 +105,15 @@ func (s *Service) tenant(w http.ResponseWriter, r *http.Request, acct state.Acco
 }
 
 // period reads ?month=YYYY-MM (default: this month) as [start, end), with
-// end no later than now.
-func period(rawQuery string, now time.Time) (time.Time, time.Time, *api.Problem) {
+// end no later than now. Query keys other than month and extra are refused.
+func period(rawQuery string, now time.Time, extra ...string) (time.Time, time.Time, *api.Problem) {
 	q, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		return time.Time{}, time.Time{}, api.ErrValidation("invalid customer query")
 	}
 	for key, values := range q {
-		if key != "month" || len(values) != 1 {
-			return time.Time{}, time.Time{}, api.ErrValidation("the only query parameter is month=YYYY-MM")
+		if (key != "month" && !slices.Contains(extra, key)) || len(values) != 1 {
+			return time.Time{}, time.Time{}, api.ErrValidation("query parameters are " + strings.Join(append([]string{"month=YYYY-MM"}, extra...), ", "))
 		}
 	}
 	month := q.Get("month")

@@ -10,6 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/customers"
 	"github.com/onebox-faas/faas/pkg/billing"
 	"github.com/onebox-faas/faas/pkg/financial"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -34,6 +35,10 @@ func (h customersHost) TenantByPath(w http.ResponseWriter, r *http.Request, acct
 		return state.PlatformTenant{}, false
 	}
 	return h.s.platformTenantByPath(w, r, acct, tenants)
+}
+
+func (h customersHost) FlagsEnabled(r *http.Request, acct state.Account) bool {
+	return h.s.platformFlagFor(platformflags.CustomerFlags, flagSubject(r, acct))
 }
 
 func (h customersHost) ConsumerResponse(c state.APIConsumer) api.APIConsumerResponse {

@@ -4574,6 +4574,11 @@ var cliCommands = []cliCommand{
 				{Name: "external-ref", Short: "the customer's external reference, instead of --id", Value: "REF"},
 				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
 			}},
+			{Name: "ranking", Short: "Rank customers by issues, cost, margin, revenue or requests for one month", Notes: []string{"Margin ranks the lowest first; customers with no statement come last."}, Flags: []cliFlag{
+				{Name: "sort", Short: "what to rank by", Value: "ORDER", ClosedSet: []string{"impact", "cost", "margin", "revenue", "requests"}},
+				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
+				{Name: "limit", Short: "customers to show (1..200)", Value: "N"},
+			}},
 			{Name: "activity", Short: "Show recent request activity across linked apps", Flags: []cliFlag{
 				platformTenantIDFlag,
 				{Name: "since", Short: "lookback (e.g. 24h)", Value: "DURATION"},

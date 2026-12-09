@@ -2,9 +2,12 @@ package customers
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -18,13 +21,84 @@ const (
 	PartCost        = "cost"
 	PartIssues      = "issues"
 	PartDeployments = "deployments"
+	PartHealth      = "health"
+	PartFlags       = "flags"
+	// PartFlagsTruncated: the account has more flag decisions than one
+	// overview reads (api.Customer360MaxFlags).
+	PartFlagsTruncated = "flags_truncated"
 )
 
 type gather struct {
 	s    *Service
 	ctx  context.Context
+	r    *http.Request
 	acct state.Account
 	in   *Inputs
+}
+
+// flags evaluates every enabled flag of every project environment for the
+// customer alone: no subject and no request attributes.
+func (g *gather) flags() {
+	if !g.s.Host.FlagsEnabled(g.r, g.acct) {
+		return
+	}
+	store, ok := g.s.Host.Store().(state.FeatureFlagStore)
+	if !ok {
+		g.missing(PartFlags, nil)
+		return
+	}
+	projects, err := g.s.Host.Store().ListProjectsForAccount(g.ctx, g.acct.ID)
+	if err != nil {
+		g.missing(PartFlags, err)
+		return
+	}
+	for _, p := range projects {
+		envs, err := g.s.Host.Store().ListProjectEnvironments(g.ctx, g.acct.ID, p.ID)
+		if err != nil {
+			g.missing(PartFlags, err)
+			return
+		}
+		for _, env := range envs {
+			v, err := store.GetFeatureFlags(g.ctx, state.FeatureFlagScope{AccountID: g.acct.ID, ProjectID: p.ID, EnvironmentID: env.ID}, 0)
+			if errors.Is(err, state.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				g.missing(PartFlags, err)
+				return
+			}
+			if !g.addFlags(p.Slug, env.Slug, v.Bundle) {
+				g.in.Unavailable = append(g.in.Unavailable, PartFlagsTruncated)
+				return
+			}
+		}
+	}
+}
+
+// addFlags reports false once the overview holds api.Customer360MaxFlags.
+func (g *gather) addFlags(project, environment string, b flags.Bundle) bool {
+	c := flags.EvaluationContext{Customer: g.in.Tenant.ID}
+	for _, f := range b.Flags {
+		if !f.Enabled {
+			continue
+		}
+		if len(g.in.Flags) >= api.Customer360MaxFlags {
+			return false
+		}
+		var d flags.Decision
+		if f.Type == "variant" {
+			d = flags.EvaluateVariantWithContext(b, f.Key, c, "")
+		} else {
+			d = flags.EvaluateWithContext(b, f.Key, c, false)
+		}
+		typ := f.Type
+		if typ == "" {
+			typ = "boolean"
+		}
+		g.in.Flags = append(g.in.Flags, api.Customer360Flag{Project: project, Environment: environment, Key: f.Key, Type: typ,
+			Value: d.Value, Reason: d.Reason, RuleID: d.RuleID, Experiment: f.Type == "variant" && len(f.Variants) > 1})
+	}
+	return true
 }
 
 func (g *gather) missing(part string, err error) {
@@ -117,8 +191,9 @@ func (g *gather) usage() {
 		apps = append(apps, u.AppID)
 	}
 	g.names(apps)
-	if g.in.AppRequestTimeMS, err = store.Customer360AppRequestTime(g.ctx, g.acct.ID, apps, g.in.Start, g.in.End); err != nil {
+	if g.in.AppTraffic, err = store.Customer360AppTraffic(g.ctx, g.acct.ID, apps, g.in.Start, g.in.End); err != nil {
 		g.missing(PartCost, err)
+		g.missing(PartHealth, err)
 		return
 	}
 	if g.in.AppCostMillicents, g.in.CostCurrency, err = g.s.Host.AppCosts(g.ctx, g.acct, g.in.Start, g.in.End); err != nil {

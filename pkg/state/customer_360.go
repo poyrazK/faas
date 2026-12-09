@@ -15,12 +15,21 @@ import (
 type Customer360Store interface {
 	// Customer360TenantUsage sums the tenant's usage per app.
 	Customer360TenantUsage(ctx context.Context, accountID, tenantID string, since, until time.Time) ([]Customer360AppUsage, error)
-	// Customer360AppRequestTime is each app's total request time (all
-	// callers), the denominator of the tenant's cost share.
-	Customer360AppRequestTime(ctx context.Context, accountID string, appIDs []string, since, until time.Time) (map[string]int64, error)
+	// Customer360AppTraffic is each app's totals from every caller: the
+	// denominator of the tenant's cost share and its health baseline.
+	Customer360AppTraffic(ctx context.Context, accountID string, appIDs []string, since, until time.Time) (map[string]Customer360AppTraffic, error)
 	// Customer360Issues lists the canonical issues whose events were
 	// verified to the tenant since the given time, most recent first.
 	Customer360Issues(ctx context.Context, accountID, tenantID string, appIDs []string, since time.Time, limit int) ([]Customer360Issue, error)
+	// Customer360AccountUsage is every tenant's usage per app, for the
+	// ranked list.
+	Customer360AccountUsage(ctx context.Context, accountID string, since, until time.Time) ([]Customer360TenantAppUsage, error)
+	// Customer360AccountRevenue sums each tenant's current statement
+	// revisions for exactly one period, per currency.
+	Customer360AccountRevenue(ctx context.Context, accountID string, periodStart, periodEnd time.Time) ([]Customer360TenantRevenue, error)
+	// Customer360AccountIssueCounts counts the canonical issues that
+	// reached each tenant since the given time.
+	Customer360AccountIssueCounts(ctx context.Context, accountID string, appIDs []string, since time.Time) (map[string]Customer360IssueCount, error)
 }
 
 // Customer360AppUsage is one tenant's usage of one app.
@@ -30,6 +39,32 @@ type Customer360AppUsage struct {
 	Errors        int64
 	ComputeMS     int64
 	ResponseBytes int64
+}
+
+// Customer360AppTraffic is one app's totals from every caller.
+type Customer360AppTraffic struct {
+	Requests      int64
+	Errors        int64
+	RequestTimeMS int64
+}
+
+// Customer360TenantAppUsage is one tenant's usage of one app.
+type Customer360TenantAppUsage struct {
+	TenantID string
+	Customer360AppUsage
+}
+
+// Customer360TenantRevenue is one tenant's statement total in one currency.
+type Customer360TenantRevenue struct {
+	TenantID         string
+	Currency         string
+	AmountMillicents int64
+}
+
+// Customer360IssueCount counts the issues that reached one tenant.
+type Customer360IssueCount struct {
+	Issues     int64
+	OpenIssues int64
 }
 
 // Customer360Issue is an issue that reached the tenant.
@@ -66,21 +101,21 @@ func (s *PgStore) Customer360TenantUsage(ctx context.Context, accountID, tenantI
 	return out, nil
 }
 
-func (s *PgStore) Customer360AppRequestTime(ctx context.Context, accountID string, appIDs []string, since, until time.Time) (map[string]int64, error) {
-	out := map[string]int64{}
+func (s *PgStore) Customer360AppTraffic(ctx context.Context, accountID string, appIDs []string, since, until time.Time) (map[string]Customer360AppTraffic, error) {
+	out := map[string]Customer360AppTraffic{}
 	if len(appIDs) == 0 {
 		return out, nil
 	}
 	if !until.After(since) {
 		return nil, ErrInvalidArgument
 	}
-	rows, err := sqlc.New().Customer360AppRequestTime(ctx, s.pool, sqlc.Customer360AppRequestTimeParams{
+	rows, err := sqlc.New().Customer360AppTraffic(ctx, s.pool, sqlc.Customer360AppTrafficParams{
 		AccountID: issueUUID(accountID), AppIds: customer360UUIDs(appIDs), Since: issueTime(since.UTC()), Until: issueTime(until.UTC())})
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range rows {
-		out[issueID(r.AppID)] = r.RequestTimeMs
+		out[issueID(r.AppID)] = Customer360AppTraffic{Requests: r.Requests, Errors: r.Errors, RequestTimeMS: r.RequestTimeMs}
 	}
 	return out, nil
 }
@@ -100,6 +135,52 @@ func (s *PgStore) Customer360Issues(ctx context.Context, accountID, tenantID str
 		out = append(out, Customer360Issue{ID: issueID(r.ID), AppID: issueID(r.AppID), Environment: r.Environment,
 			Title: r.Title, State: r.State, FirstSeenAt: r.FirstSeenAt.Time.UTC(), LastSeenAt: r.LastSeenAt.Time.UTC(),
 			ResolvedAt: issueTimePtr(r.ResolvedAt), Events: r.Events, LastEventAt: r.LastEventAt.Time.UTC()})
+	}
+	return out, nil
+}
+
+func (s *PgStore) Customer360AccountUsage(ctx context.Context, accountID string, since, until time.Time) ([]Customer360TenantAppUsage, error) {
+	if !until.After(since) {
+		return nil, ErrInvalidArgument
+	}
+	rows, err := sqlc.New().Customer360AccountUsage(ctx, s.pool, sqlc.Customer360AccountUsageParams{
+		AccountID: issueUUID(accountID), Since: issueTime(since.UTC()), Until: issueTime(until.UTC())})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Customer360TenantAppUsage, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Customer360TenantAppUsage{TenantID: issueID(r.PlatformTenantID), Customer360AppUsage: Customer360AppUsage{
+			AppID: issueID(r.AppID), Requests: r.Requests, Errors: r.Errors, ComputeMS: r.ComputeMs}})
+	}
+	return out, nil
+}
+
+func (s *PgStore) Customer360AccountRevenue(ctx context.Context, accountID string, periodStart, periodEnd time.Time) ([]Customer360TenantRevenue, error) {
+	rows, err := sqlc.New().Customer360AccountRevenue(ctx, s.pool, sqlc.Customer360AccountRevenueParams{
+		AccountID: issueUUID(accountID), PeriodStart: issueTime(periodStart.UTC()), PeriodEnd: issueTime(periodEnd.UTC())})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Customer360TenantRevenue, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Customer360TenantRevenue{TenantID: issueID(r.PlatformTenantID), Currency: r.Currency, AmountMillicents: r.AmountMillicents})
+	}
+	return out, nil
+}
+
+func (s *PgStore) Customer360AccountIssueCounts(ctx context.Context, accountID string, appIDs []string, since time.Time) (map[string]Customer360IssueCount, error) {
+	out := map[string]Customer360IssueCount{}
+	if len(appIDs) == 0 {
+		return out, nil
+	}
+	rows, err := sqlc.New().Customer360AccountIssueCounts(ctx, s.pool, sqlc.Customer360AccountIssueCountsParams{
+		AccountID: issueUUID(accountID), AppIds: customer360UUIDs(appIDs), Since: issueTime(since.UTC())})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		out[issueID(r.PlatformTenantID)] = Customer360IssueCount{Issues: r.Issues, OpenIssues: r.OpenIssues}
 	}
 	return out, nil
 }
