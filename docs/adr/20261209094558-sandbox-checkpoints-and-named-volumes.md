@@ -244,6 +244,23 @@ The flags are `FAAS_SANDBOX_CHECKPOINTS` and `FAAS_SANDBOX_NAMED_VOLUMES`. Both 
 - `sandbox_named_volume_versions_total{reason}`.
 - The vmmd operations `SandboxVolumeMaterialise` and `SandboxVolumeVersion`.
 
+## As built (slice 1, `feat/sandbox-checkpoints`)
+
+Rollout steps 1 and 2 (§6) are built behind `FAAS_SANDBOX_CHECKPOINTS`. Where they differ from the text above:
+
+- **Volume restore:** a session from a checkpoint restores its workspace volume through the capture's `volume_backup_id`, the fork path's existing link, so `sandbox_sessions.volume_source_backup_id` is not added. `sandbox_checkpoints` keeps no `volume_backup_id` of its own either; the capture names it.
+- **Schema:** migration `…100` adds `sandbox_checkpoints`, the two session columns and two NOT VALID checks: capture purpose `checkpoint` and `sandbox_sessions_volume_gb_v3_check`, which lets a session started from a checkpoint (`checkpoint_id` set, `forked_from` NULL) carry a volume. `…200` validates them and drops the checks they replace.
+- **Fork requeue:** `RequeueSandboxForkElsewhere` keys on `fork_capture_id` instead of `forked_from`, so a checkpoint session whose claim node fails is requeued instead of left `starting`.
+- **Routes:** `POST /v1/sandboxes/{id}/checkpoints`, `GET /v1/sandbox-checkpoints`, `GET|DELETE /v1/sandbox-checkpoints/{id}` (id or name) and `POST /v1/sandbox-checkpoints/{id}/start {count}`; `POST /v1/sandboxes {checkpoint}` starts one session. They take the deploy write and read scopes until `sandboxes:read`/`sandboxes:write` (ADR-20261208082038, #8588) lands. Go client only.
+- **Metering:** checkpoint bytes are the capture plus its volume backup's chunks, added to `sandbox_storage`. Chunks shared with other checkpoints or paused sessions are not deduplicated yet, so a family of similar checkpoints is over-counted.
+- **Metrics:** `sandbox_checkpoints_total{outcome}` is `captured`, `refused`, `orphaned`; `sandbox_checkpoint_start_seconds` is not built.
+
+Not built yet:
+
+- **Cold fallback without a volume (§1.4):** a session without a workspace volume still boots the base image when its checkpoint capture cannot restore. Booting the capture's drive1 cold needs `fcvm` staging changes (`JailerVMM` stages the capture's drive only on the restore path; a cold boot resolves its `LayerKey` through the layer store, and an image drive takes drive1's place) and a metal run.
+- Named volumes (§2, rollout steps 3–5), clients other than Go (step 6), and the metal run and journey (step 7).
+- The source's node copy of its workspace volume is not released while a checkpoint names its backup; the backup is what a start restores.
+
 ## Consequences
 
 - An E2B- or Daytona-style "snapshot a prepared sandbox and start from it" works with memory, workspace and root filesystem kept, and fans out to N sessions per call.
