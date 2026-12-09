@@ -138,7 +138,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261207161113 §1: docker on sandbox sessions.
 		"20261208163339100_sandbox_docker.sql",
 		// ADR-20261208174206: brokered credentials on sandbox sessions.
-		"20261209132052100_sandbox_credentials.sql", "20261209132052200_sandbox_credentials_validate.sql"} {
+		"20261209174755100_sandbox_credentials.sql", "20261209174755200_sandbox_credentials_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
