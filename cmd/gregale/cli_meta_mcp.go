@@ -258,6 +258,15 @@ func mcpCLICommand() cliCommand {
 			{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
 			{Name: "months", Short: "calendar months to read, 1-12 (default 1: this month)", Value: "N"},
 		}, Examples: []string{"gregale mcp server stats --app my-mcp", "gregale mcp server stats --app my-mcp --months 6 --json"}},
+		{Name: "uptime", Short: "Show a sold server's availability, errors and latency", Notes: []string{
+			"Computed from your consumers' real calls; Gregale sends no probes, so an idle server shows no calls.",
+			"Refusals the gateway authored (auth, limits, spend caps) are not errors. Availability counts only failures before your server answered; errors also count the 5xx it returned.",
+			"Days are UTC; today is to date. A day with under 20 calls shows - instead of percentages.",
+			"Needs API monetization on the account.",
+		}, Flags: []cliFlag{
+			{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+			{Name: "days", Short: "UTC days to read, 1-90 (default 7)", Value: "N"},
+		}, Examples: []string{"gregale mcp server uptime --app my-mcp", "gregale mcp server uptime --app my-mcp --days 30 --json"}},
 		{Name: "keys", Short: "Issue, list and revoke consumer keys for an api-key MCP server", Subcommands: []cliSub{
 			{Name: "create", Short: "Create a consumer key with mcp: scopes", Notes: []string{"Scopes default to the endpoint scopes in gregale-mcp.json."}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},

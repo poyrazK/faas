@@ -3117,6 +3117,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/consumer-signups", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.consumerSignup.List))))
 	// ADR-20261126082046: a sold MCP server's seller stats.
 	mux.HandleFunc("GET /v1/apps/{slug}/mcp-stats", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getMCPSellerStats))))
+	// ADR-20261209184217: a sold MCP server's status from real calls.
+	mux.HandleFunc("GET /v1/apps/{slug}/mcp-status", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getMCPServerStatus))))
 	// MCP listing (ADR-20261126175800): the seller publishes a public page.
 	mcpListing := mcplisting.Owner{Host: consumerSignupHost{s: s}, Log: s.log} // ADR-20261126175800
 	mux.HandleFunc("GET /v1/apps/{slug}/mcp-listing", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(mcpListing.Get))))

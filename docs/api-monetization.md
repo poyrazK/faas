@@ -1051,6 +1051,28 @@ agents connected to Gregale's MCP server can call
   units this month, most used first: the customers an upgrade prompt is
   about to reach.
 
+### Server status
+
+See how reliable and fast a sold MCP server is, from your consumers' real
+calls (Gregale sends no probes, so an idle server shows no calls):
+
+```bash
+gregale mcp server uptime --app my-mcp             # the last 7 UTC days
+gregale mcp server uptime --app my-mcp --days 30   # up to 90
+```
+
+`GET /v1/apps/my-mcp/mcp-status?days=30` returns the same as JSON, and
+agents can call `gregale_get_mcp_server_status`. `gregale mcp server stats`
+prints the 7-day line under its tables.
+
+- **Availability** is 100 × (1 − platform errors / counted calls): only
+  calls that failed before your server began to answer count against it.
+- **Errors** also count the 5xx your server returned.
+- **Refusals** the gateway authored (auth, limits, spend caps) are the
+  platform working: they are left out of counted calls.
+- **Latency** (p50, p95) covers calls your server answered.
+- A day with fewer than 20 counted calls shows "not enough calls".
+
 ### MCP listing
 
 Give a sold MCP server a public page that people and agents can find and

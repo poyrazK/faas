@@ -137,6 +137,10 @@ const (
 	// MCPConsumerCredentials lets sellers declare per-consumer upstream
 	// credentials (ADR-20261206150000).
 	MCPConsumerCredentials = "mcp_consumer_credentials"
+	// MCPServerStatus releases a sold MCP server's status (availability,
+	// errors, latency from real calls) to its seller and, opted in, its
+	// listing, and consumer email (ADR-20261209184217).
+	MCPServerStatus = "mcp_server_status"
 	// PublicSourceDeploys lets source-ref deploys and scans read a public
 	// GitHub repository no installation of the account sees
 	// (ADR-20261126164847).
@@ -749,6 +753,16 @@ var catalog = []Spec{
 		Description: "Let a seller declare the upstream credentials each API consumer supplies (their own GitHub or provider key), " +
 			"sealed per consumer and delivered per call. Off, apid refuses new declarations; gateways keep enforcing stored ones.",
 		ADR:        "ADR-20261206150000",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   MCPServerStatus,
+		Label: "MCP server status",
+		Description: "Show a sold MCP server's availability, error rate and latency from its consumers' real calls to the seller, " +
+			"and on its listing once the seller opts in. Off, the status reads are refused; apid keeps recording calls.",
+		ADR:        "ADR-20261209184217",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

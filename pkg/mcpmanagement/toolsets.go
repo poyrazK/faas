@@ -346,6 +346,7 @@ var toolsetOf = map[string]string{
 	"gregale_plan_event_change":                ToolsetOperate,
 	"gregale_list_api_consumers":               ToolsetOperate,
 	"gregale_get_mcp_seller_stats":             ToolsetOperate,
+	"gregale_get_mcp_server_status":            ToolsetOperate,
 	"gregale_get_api_consumer":                 ToolsetOperate,
 	"gregale_plan_api_consumer_change":         ToolsetOperate,
 	"gregale_get_spend_forecast":               ToolsetOperate,

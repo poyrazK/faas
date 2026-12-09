@@ -91,6 +91,7 @@ func registerEventsConsumers(s *mcp.Server, m *management) {
 	register(s, m, "gregale_list_api_consumers", "List the app's API consumers (your customers calling the app): name, external ref and status. Read-only.", m.listAPIConsumers)
 	register(s, m, "gregale_get_api_consumer", "Read one API consumer with its usage, spend cap and plan assignments. Key values are never shown. Read-only.", m.getAPIConsumer)
 	register(s, m, "gregale_get_mcp_seller_stats", "Read a sold MCP server's seller stats over 1 to 12 UTC calendar months: sign-ups by source (oauth, signup, owner), active, paying and closed customers, units, billed revenue (finalized statements before credits) and this month's estimate, units and revenue per tool, and customers at 80% or more of their plan's monthly units. Needs API monetization. Read-only.", m.getMCPSellerStats)
+	register(s, m, "gregale_get_mcp_server_status", "Read a sold MCP server's status over 1 to 90 UTC days from its consumers' real calls: calls, availability (failures before the server answered), error rate (also its 5xx), refusals the gateway authored (not errors), and p50/p95 latency, in total and per day. enough_calls is false below 20 calls a day. Needs API monetization. Read-only.", m.getMCPServerStatus)
 	register(s, m, "gregale_plan_api_consumer_change", "Review creating, revoking, capping the monthly spend of, or assigning a plan to an API consumer. Changes nothing; apply with gregale_apply_operation. Revoking, plans and spend caps ask a person first.", m.planAPIConsumerChange)
 }
 
@@ -313,6 +314,22 @@ func (m *management) getMCPSellerStats(ctx context.Context, a mcpSellerStatsArgs
 		return nil, err
 	}
 	return m.client.GetMCPSellerStats(ctx, a.App, a.Months)
+}
+
+// mcpServerStatusArgs reads a sold server's status (ADR-20261209184217).
+type mcpServerStatusArgs struct {
+	appArgs
+	Days int `json:"days,omitempty" jsonschema:"UTC days to read, today included, 1 to 90 (default 7)"`
+}
+
+func (m *management) getMCPServerStatus(ctx context.Context, a mcpServerStatusArgs) (any, error) {
+	if a.Days < 0 || a.Days > api.APIStatusRetentionDays {
+		return nil, fmt.Errorf("days must be from 1 to %d", api.APIStatusRetentionDays)
+	}
+	if _, err := m.consentedApp(ctx, a.App, false); err != nil {
+		return nil, err
+	}
+	return m.client.GetMCPServerStatus(ctx, a.App, a.Days)
 }
 
 func (m *management) listAPIConsumers(ctx context.Context, a appArgs) (any, error) {

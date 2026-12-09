@@ -83,8 +83,10 @@ start time only, never the rule or values). The listing JSON gains the same
 
 ### 4. Seller view and alerts
 
-- Always on for the seller: `GET /v1/apps/{slug}/mcp-status?days=N`,
-  `gregale mcp server status --app X [--days N]`, a status section in
+- Always on for the seller once the flag releases it:
+  `GET /v1/apps/{slug}/mcp-status?days=N` (default 7, at most 90),
+  `gregale mcp server uptime --app X [--days N]` (`mcp server status`
+  already reports deployment status), an uptime line in
   `gregale mcp server stats`, and the management MCP tool
   `gregale_get_mcp_server_status`.
 - A new alert preset `mcp_error_spike` (the alert rules system meterd
@@ -135,8 +137,9 @@ plans. Status storage and consumer email are not billed.
 ## Compatibility
 
 Expand-only migrations. New usage event fields are optional: an older
-gateway's minutes count calls and errors but no latency, and its 5xx count
-as app errors (availability then reads conservatively). New pkg/api JSON
+gateway's events carry no outcome and are left out of status, so a call it
+served never reads as answered (status starts once the node runs the new
+gateway). New pkg/api JSON
 keys `omitempty`. Nothing is public until a seller opts in.
 
 ## Consequences

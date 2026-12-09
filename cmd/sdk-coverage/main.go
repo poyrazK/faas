@@ -2768,6 +2768,7 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/apps/{slug}/consumer-signup":                                              "DeleteConsumerSignup",
 	"GET /v1/apps/{slug}/consumer-signups":                                                "ListConsumerSignups",
 	"GET /v1/apps/{slug}/mcp-stats":                                                       "GetMCPSellerStats",
+	"GET /v1/apps/{slug}/mcp-status":                                                      "GetMCPServerStatus",
 	"GET /v1/apps/{slug}/mcp-listing":                                                     "GetMCPListing",
 	"PUT /v1/apps/{slug}/mcp-listing":                                                     "PutMCPListing",
 	"DELETE /v1/apps/{slug}/mcp-listing":                                                  "DeleteMCPListing",

@@ -2299,8 +2299,10 @@ const (
 	// in-memory sums every APIStatusFlushInterval and holding at most
 	// APIStatusMaxPendingRows app-hours between flushes. A day with fewer
 	// than APIStatusMinDailyCalls counted calls shows "not enough calls".
-	// A status read spans at most APIStatusRetentionDays.
+	// A status read spans at most APIStatusRetentionDays days, by default
+	// APIStatusDefaultDays.
 	APIStatusRetentionDays  = 90
+	APIStatusDefaultDays    = 7
 	APIStatusMinDailyCalls  = 20
 	APIStatusFlushInterval  = time.Minute
 	APIStatusMaxPendingRows = 50_000

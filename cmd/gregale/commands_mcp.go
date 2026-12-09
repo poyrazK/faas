@@ -76,7 +76,7 @@ func cmdMCP(args []string) int {
 		return cmdMCPAccess(args[1:])
 	case "policy":
 		return cmdMCPPolicy(args[1:])
-	case "stats", "listing", "contract":
+	case "stats", "uptime", "listing", "contract":
 		// API monetization surfaces: shown to the accounts it is released to.
 		if hiddenMonetizationVerb("mcp", args[0]) {
 			printCommandValidation(os.Stderr, "unknown mcp subcommand %q\n", args[0])
@@ -85,6 +85,8 @@ func cmdMCP(args []string) int {
 		switch args[0] {
 		case "stats":
 			return cmdMCPStats(args[1:])
+		case "uptime":
+			return cmdMCPUptime(args[1:])
 		case "contract":
 			return cmdMCPContract(args[1:])
 		}

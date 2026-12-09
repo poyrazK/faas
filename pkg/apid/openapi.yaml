@@ -27234,6 +27234,40 @@ paths:
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/apps/{slug}/mcp-status:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [consumers]
+      operationId: getMCPServerStatus
+      summary: Availability, error rate and latency of a sold MCP server from its consumers' real calls.
+      description: |
+        Sums the app's consumer calls over the last `days` UTC days, today to
+        date included, and per day. Refusals the gateway authored (auth,
+        limits, spend caps) are left out of `counted`. Availability is
+        100 × (1 − platform_errors / counted); error_percent also counts the
+        5xx the server returned. Latency covers calls the server answered.
+        enough_calls is false below 20 counted calls per day. No synthetic
+        probes: an idle server reports no calls. Needs the MCP server status
+        release.
+      parameters:
+        - name: days
+          in: query
+          required: false
+          description: UTC days to read, 1 to 90 (default 7).
+          schema: { type: integer, minimum: 1, maximum: 90, default: 7 }
+      responses:
+        '200':
+          description: The server's status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MCPServerStatusResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/apps/{slug}/mcp-listing:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -157329,6 +157363,36 @@ components:
       properties:
         open: { type: integer, format: int64 }
         closed: { type: integer, format: int64 }
+    MCPServerStatusResponse:
+      description: "A sold MCP server's status from its consumers' real calls over UTC days."
+      type: object
+      required: [app, generated_at, days, window, by_day]
+      properties:
+        app: { type: string }
+        generated_at: { type: string, format: date-time }
+        days: { type: integer }
+        window: { $ref: '#/components/schemas/MCPServerStatusWindow' }
+        by_day:
+          type: array
+          items: { $ref: '#/components/schemas/MCPServerStatusWindow' }
+    MCPServerStatusWindow:
+      description: "Calls, errors, availability and latency over one span of time."
+      type: object
+      required: [start, end, calls, counted, app_errors, platform_errors, refusals, enough_calls, availability_percent, error_percent, p50_ms, p95_ms, latency_max_ms]
+      properties:
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        calls: { type: integer, format: int64 }
+        counted: { type: integer, format: int64, description: "calls minus refusals" }
+        app_errors: { type: integer, format: int64, description: "5xx the server returned" }
+        platform_errors: { type: integer, format: int64, description: "calls that failed before the server began to answer" }
+        refusals: { type: integer, format: int64, description: "calls the gateway refused (auth, limits, spend caps)" }
+        enough_calls: { type: boolean }
+        availability_percent: { type: number, format: double }
+        error_percent: { type: number, format: double }
+        p50_ms: { type: integer }
+        p95_ms: { type: integer }
+        latency_max_ms: { type: integer }
     MCPToolInsightsResponse:
       description: "Per-tool MCP usage and estimated compute for one app over the trailing window."
       type: object

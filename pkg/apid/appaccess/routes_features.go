@@ -137,6 +137,14 @@ var featureRouteActions = map[string]authz.OrgAction{
 	// mcp-stats (ADR-20261126082046) names customers and revenue, like
 	// monetization-funnel.
 	"GET /v1/apps/{slug}/mcp-stats": authz.OrgActionManageAppSecurity,
+	// consumer-credential-fields (ADR-20261206150000) name the upstream
+	// credentials consumers supply; declaring them changes what the
+	// gateway refuses, like the sign-up settings.
+	"GET /v1/apps/{slug}/consumer-credential-fields":           authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/consumer-credential-fields/{name}":    authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/consumer-credential-fields/{name}": authz.OrgActionManageAppSecurity,
+	// mcp-status (ADR-20261209184217) holds call counts and latency only.
+	"GET /v1/apps/{slug}/mcp-status": authz.OrgActionReadApp,
 	// mcp-listing (ADR-20261126175800) publishes a public page for the app.
 	"GET /v1/apps/{slug}/mcp-listing":    authz.OrgActionReadApp,
 	"PUT /v1/apps/{slug}/mcp-listing":    authz.OrgActionManageAppSecurity,
