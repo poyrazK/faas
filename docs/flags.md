@@ -954,6 +954,13 @@ analytics retention:
 Analytics events share the monthly event quota with experiments; an event is
 counted once.
 
+The last 90 days answer every query. On Scale, older days move to Gregale's
+archive storage, sealed with your account's key
+([ADR-20261208165344](adr/20261208165344-analytics-cold-tier.md)). For those
+days you can still chart an event per day and download every event; funnels,
+retention, breakdowns, filters and hourly series cover the last 90 days only
+and answer older ranges with `analytics_range_archived`.
+
 ### Send properties and a subject
 
 An event may carry up to 10 string properties (keys
@@ -1082,8 +1089,11 @@ gregale insight request list --project shop --flag checkout
   splits by a property. At most 20 values are listed; the rest are `(other)`.
 - Funnels and retention read at most 200,000 units and say `truncated` when
   they stop; narrow the range or filter.
-- Ranges stop at the plan's retention and 90 days. `insight request list`
-  reads request telemetry and follows its shorter retention.
+- Ranges stop at the plan's retention and 90 days. A range that starts more
+  than 90 days ago (Scale) is a daily event series without `--by` or
+  `--where`; other queries refuse it with `analytics_range_archived`.
+  `insight request list` reads request telemetry and follows its shorter
+  retention.
 
 The API routes are under
 `/v1/projects/{slug}/environments/{environment}/insights` (`GET events`,
@@ -1177,7 +1187,9 @@ Each event is one JSON object per line: `id`, `name`, `at`, `customer_id`,
 `browser` or `request`).
 
 **Download.** `gregale insight export` fetches pages of 10,000 events until the
-range is done (default the last 7 days, never past the plan's retention):
+range is done (default the last 7 days, never past the plan's retention). On
+Scale it reads days older than 90 from the archive first, so the whole
+retention can be downloaded:
 
 ```
 gregale insight export --from 2026-12-01T00:00:00Z --output events.ndjson
