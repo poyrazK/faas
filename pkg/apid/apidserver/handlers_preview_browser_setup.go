@@ -85,7 +85,7 @@ func (s *server) requirePreviewEnvironmentBrowserCheck(w http.ResponseWriter, r 
 		api.WriteProblem(w, problem)
 		return
 	}
-	writeJSON(w, http.StatusOK, githubDeployPolicyDTO(stored, app))
+	writeJSON(w, http.StatusOK, githubDeployPolicyDTO(stored, parent))
 }
 
 func (s *server) previewBrowserSetup(r *http.Request, acct state.Account, root state.App,

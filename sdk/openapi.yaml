@@ -44610,6 +44610,9 @@ components:
       properties:
         ci_gate: {$ref: '#/components/schemas/GitHubCIGate'}
         project_id: {type: string, format: uuid}
+        workload_root_dir:
+          type: string
+          description: Repository-relative directory of this app's workload. An explicit workload directory takes precedence over the project root.
         root_dir:
           type: string
           maxLength: 255
