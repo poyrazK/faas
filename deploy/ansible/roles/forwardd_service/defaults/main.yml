@@ -17,8 +17,14 @@ forwardd_enabled: false
 forwardd_user: faas-forward
 forwardd_socket_path: /run/faas/forwardd.sock
 forwardd_registry_root: /run/faas-ibridge
-# Loopback until a scrape job reaches it.
-forwardd_metrics_addr: "127.0.0.1:9161"
+# Loopback, or with the overlay listener on, the overlay target's host: the
+# control plane's Prometheus then scrapes it there (apid's
+# forwardd-targets HTTP-SD lists nodes that publish forward_target_url, and
+# nftables admits the control plane to forwardd_metrics_port).
+forwardd_metrics_port: 9161
+forwardd_metrics_addr: >-
+  {{ ((forwardd_overlay_target_url | regex_replace('^tcp://(.+):[0-9]+$', '\1')) ~ ':' ~ (forwardd_metrics_port | string))
+     if (forwardd_overlay_enabled | bool) else ('127.0.0.1:' ~ (forwardd_metrics_port | string)) }}
 
 # Overlay listener (connection-survival ADR §1, §6; P2 slice 6). Off by
 # default. On, forwardd also listens on forwardd_overlay_listen_addr with

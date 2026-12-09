@@ -1046,7 +1046,8 @@ its own.
         `faas-forward`; the socket's group and mode bound who connects.
         Closed on 2026-12-09, see "Data peer check" below.
       - The session hello does not name the instance.
-      - Nothing scrapes forwardd's metrics yet.
+      - Nothing scrapes forwardd's metrics yet. Closed on 2026-12-09, see
+        "forwardd scrape" below.
   - Slice 6, overlay listener and registration (2026-12-08).
     - **Listener.** With `listen_addr` (`tcp://`) and its three TLS paths
       set, forwardd also serves `Forwarder` on the overlay, on a gRPC server
@@ -1150,6 +1151,21 @@ its own.
       the group flag without the uid, so its socket stays 0600. forwardd
       then cannot reach that bridge and the gateway falls back to vmmd
       until vmmd restarts on the new release.
+  - forwardd scrape (2026-12-09), closing slice 5c's third gap.
+    - **Where.** With its overlay listener on, forwardd serves `/metrics`
+      on the host of its overlay target, port 9161
+      (`daemonunitspec.ForwarddMetricsPort`). Without the overlay it stays
+      on loopback.
+    - **Discovery.** apid's loopback HTTP-SD
+      `/v1/internal/metrics/forwardd-targets` lists active nodes that
+      publish `forward_target_url`, at that host and port, with job
+      `forwardd`. The control plane's Prometheus has a `forwardd` job on it,
+      which is empty until a node publishes a target.
+    - **Firewall.** nftables admits the control plane to 9161 on nodes with
+      `forwardd_enabled` and `forwardd_overlay_enabled`. This is a separate
+      rule, not `faas_compute_peer_ports`, so it does not change vmmd's
+      egress drop-in. The ruleset reload on that converge is the usual
+      `flush ruleset` reload.
 
   After P2, a vmmd restart cuts nothing, given vmmd adoption.
 - **P3 Generations.**

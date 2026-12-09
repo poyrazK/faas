@@ -116,6 +116,15 @@ scrape_configs:
         refresh_interval: "{{ prom_compute_metrics_discovery_refresh_interval }}"
     target_limit: {{ prom_compute_metrics_target_limit }}
     metrics_path: "/metrics"
+  # Connection-survival ADR: forwardd where its overlay listener is on; apid
+  # lists only nodes that publish forward_target_url, so this stays empty
+  # until one does.
+  - job_name: "forwardd"
+    http_sd_configs:
+      - url: "{{ prom_compute_forwardd_discovery_url }}"
+        refresh_interval: "{{ prom_compute_metrics_discovery_refresh_interval }}"
+    target_limit: {{ prom_compute_metrics_target_limit }}
+    metrics_path: "/metrics"
 {% if faas_edge_on_compute_nodes | default(false) | bool %}
   # ADR-1343 §5: the app edge on every active compute node — gatewayd-public
   # in compute edge mode and its Cloudflare Tunnel connector.
