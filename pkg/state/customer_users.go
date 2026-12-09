@@ -129,14 +129,18 @@ func (s *PgStore) SubjectDigest(ctx context.Context, accountID, subjectHash stri
 	if !ok {
 		return nil, ErrInvalidArgument
 	}
-	if key, ok := s.subjectKeys.Load(accountID); ok {
-		return subjectDigest(key.([]byte), hash), nil
+	if s.subjectKeys != nil {
+		if key, ok := s.subjectKeys.Load(accountID); ok {
+			return subjectDigest(key.([]byte), hash), nil
+		}
 	}
 	key, _, err := accountSubjectKey(ctx, s.pool, accountID, true)
 	if err != nil {
 		return nil, err
 	}
-	s.subjectKeys.Store(accountID, key)
+	if s.subjectKeys != nil {
+		s.subjectKeys.Store(accountID, key)
+	}
 	return subjectDigest(key, hash), nil
 }
 
