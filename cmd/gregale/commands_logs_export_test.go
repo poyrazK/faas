@@ -28,7 +28,7 @@ func (f *runtimeExportFixture) GetProject(context.Context, string) (api.ProjectR
 		{Slug: "app-billing", WorkloadName: "billing", Status: "running"},
 		{Slug: "app-web", WorkloadName: "web", Status: "running"},
 	}
-	return api.ProjectResponse{Slug: "shop", Workloads: workloads}, nil
+	return api.ProjectResponse{Workloads: workloads}, nil
 }
 
 func (f *runtimeExportFixture) ListInstancesWithHistory(_ context.Context, slug string, history bool) ([]api.InstanceResponse, error) {
@@ -156,7 +156,7 @@ func TestRuntimeExportCLIUsesReadOnlySnapshots(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/projects/shop":
 			_ = json.NewEncoder(w).Encode(api.ProjectResponse{
-				Slug: "shop", Workloads: []api.ProjectWorkloadResponse{{Slug: "app-api", WorkloadName: "api", Status: "running"}},
+				Workloads: []api.ProjectWorkloadResponse{{Slug: "app-api", WorkloadName: "api", Status: "running"}},
 			})
 		case "/v1/apps/app-api/instances":
 			if r.URL.Query().Get("history") != "true" {
