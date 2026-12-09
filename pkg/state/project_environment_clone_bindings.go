@@ -17,7 +17,10 @@ var (
 	ErrProjectEnvironmentCloneBindingCapture = fmt.Errorf("clone binding catalogue is incomplete or not ready: %w", ErrConflict)
 	// A bound managed database without a restore window cannot be copied at
 	// a clone's point in time (ADR-20261024224230).
-	ErrProjectEnvironmentCloneRestoreWindowUnavailable  = fmt.Errorf("a bound managed database has no point-in-time restore window: %w", ErrProjectEnvironmentCloneBindingCapture)
+	ErrProjectEnvironmentCloneRestoreWindowUnavailable = fmt.Errorf("a bound managed database has no point-in-time restore window: %w", ErrProjectEnvironmentCloneBindingCapture)
+	// A keyless bucket binding (ADR-20261208152756) is not copied by a
+	// clone during its preview.
+	ErrProjectEnvironmentCloneKeylessBinding            = fmt.Errorf("an app holds a keyless bucket binding, which environment clones do not copy during the preview: %w", ErrProjectEnvironmentCloneBindingCapture)
 	ErrProjectEnvironmentCloneBindingCaptureUnavailable = fmt.Errorf("clone binding catalogue capture is unavailable: %w", ErrConflict)
 	ErrProjectEnvironmentCloneResourcePublicationProof  = fmt.Errorf("isolated resource publication proof is unavailable: %w", ErrConflict)
 )
@@ -168,6 +171,9 @@ func normalizeCloneBindingDefinitions(appID, scope string, values projectCloneWo
 			for _, secret := range values.Secrets {
 				if secret.ManagedObjectStorageCredentialID != credential.ID {
 					continue
+				}
+				if secret.Key == credential.ManagedPrefix+"_CREDENTIALS_URI" {
+					return definitions, ErrProjectEnvironmentCloneKeylessBinding
 				}
 				if !want[secret.Key] || covered[secret.Key] != "" {
 					return definitions, ErrProjectEnvironmentCloneBindingCapture
