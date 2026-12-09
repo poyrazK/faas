@@ -504,8 +504,14 @@ type ConsumerUsageEvent struct {
 	// (ADR-20261104120000). Empty from older gateways, which count as
 	// production.
 	DiscoveredDeploymentId string `protobuf:"bytes,19,opt,name=discovered_deployment_id,json=discoveredDeploymentId,proto3" json:"discovered_deployment_id,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Hex SHA-256 of the verified JWT's sub, set only when a JWT rule
+	// attributed the request to platform_tenant_id. The raw sub never leaves
+	// the gateway; apid stores an HMAC of this hash under a per-account key
+	// (ADR-20261209093623). An older apid ignores it, which loses only the
+	// user count, so no receipt field holds the event for it.
+	SubjectHash   string `protobuf:"bytes,20,opt,name=subject_hash,json=subjectHash,proto3" json:"subject_hash,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ConsumerUsageEvent) Reset() {
@@ -667,6 +673,13 @@ func (x *ConsumerUsageEvent) GetMeterUnits() map[string]int64 {
 func (x *ConsumerUsageEvent) GetDiscoveredDeploymentId() string {
 	if x != nil {
 		return x.DiscoveredDeploymentId
+	}
+	return ""
+}
+
+func (x *ConsumerUsageEvent) GetSubjectHash() string {
+	if x != nil {
+		return x.SubjectHash
 	}
 	return ""
 }
@@ -2379,7 +2392,7 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"#RecordRequestIDJournalBatchResponse\x12\x1a\n" +
 	"\brecorded\x18\x01 \x01(\x05R\brecorded\x12!\n" +
 	"\fnot_entitled\x18\x02 \x01(\x05R\vnotEntitled\x12\x1a\n" +
-	"\brejected\x18\x03 \x01(\x05R\brejected\"\xc5\a\n" +
+	"\brejected\x18\x03 \x01(\x05R\brejected\"\xe8\a\n" +
 	"\x12ConsumerUsageEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
 	"\n" +
@@ -2405,7 +2418,8 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\x0eresponse_bytes\x18\x11 \x01(\x03R\rresponseBytes\x12X\n" +
 	"\vmeter_units\x18\x12 \x03(\v27.onebox.faas.apid.v1.ConsumerUsageEvent.MeterUnitsEntryR\n" +
 	"meterUnits\x128\n" +
-	"\x18discovered_deployment_id\x18\x13 \x01(\tR\x16discoveredDeploymentId\x1a=\n" +
+	"\x18discovered_deployment_id\x18\x13 \x01(\tR\x16discoveredDeploymentId\x12!\n" +
+	"\fsubject_hash\x18\x14 \x01(\tR\vsubjectHash\x1a=\n" +
 	"\x0fMeterUnitsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"\xfd\x02\n" +

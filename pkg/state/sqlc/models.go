@@ -229,6 +229,13 @@ type AccountSpendSnapshot struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+// Per-account HMAC key for end-user subject digests (ADR-20261209093623).
+type AccountSubjectKey struct {
+	AccountID pgtype.UUID
+	Key       []byte
+	CreatedAt pgtype.Timestamptz
+}
+
 type ActiveEnvironmentGitSource struct {
 	ID                     pgtype.UUID
 	AccountID              pgtype.UUID
@@ -14591,6 +14598,18 @@ type PlatformTenantUsageMinute struct {
 	SourceKind       string
 	ComputeMs        int64
 	ResponseBytes    int64
+}
+
+// Requests per platform tenant end user (subject digest) per app per minute (ADR-20261209093623).
+type PlatformTenantUserMinute struct {
+	AccountID        pgtype.UUID
+	PlatformTenantID pgtype.UUID
+	AppID            pgtype.UUID
+	SubjectDigest    []byte
+	WindowStart      pgtype.Timestamptz
+	RequestCount     int64
+	ErrorCount       int64
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type PlatformTenantWorkflowScheduleCursor struct {

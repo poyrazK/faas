@@ -61,6 +61,9 @@ func (h *Handler) applyPlatformTenantJWTClaim(w http.ResponseWriter, r *http.Req
 	if authenticated.PlatformTenantID == "" {
 		authenticated.PlatformTenantID = identity.TenantID
 	}
+	if claims.Subject != "" && authenticated.SubjectHash == "" {
+		authenticated.SubjectHash = api.SubjectHash(claims.Subject)
+	}
 	if authenticated.ConsumerID == "" && authenticated.PlatformTenantSurfaceID == "" &&
 		authenticated.PlatformTenantJWTAuthorizationRuleID == "" {
 		authenticated.PlatformTenantJWTAuthorizationRuleID = rule.ID

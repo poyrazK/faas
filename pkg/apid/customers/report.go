@@ -20,6 +20,11 @@ type Inputs struct {
 	PlanHistory []state.PlatformTenantPlanAssignment
 	Statements  []state.PlatformTenantStatement
 	Usage       []state.Customer360AppUsage
+	// Users counts each app's end users; UserActivity is the selected
+	// user's (UserHash) use of each app.
+	Users        []state.Customer360AppUsers
+	UserHash     string
+	UserActivity []state.Customer360UserApp
 	// AppTraffic is each app's totals from every caller in the period.
 	AppTraffic map[string]state.Customer360AppTraffic
 	Flags      []api.Customer360Flag
@@ -56,6 +61,9 @@ func Build(in Inputs) api.Customer360Response {
 			ResolvedAt: issue.ResolvedAt, Events: issue.Events, LastEventAt: issue.LastEventAt})
 	}
 	out.Timeline = timeline(in)
+	if in.UserHash != "" && !slices.Contains(in.Unavailable, PartUsers) {
+		out.User = user(in)
+	}
 	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(in.Unavailable)))
 	return out
 }
@@ -102,9 +110,35 @@ func billing(statements []state.PlatformTenantStatement) api.Customer360Billing 
 	return out
 }
 
+// user is the selected end user's activity, most recent app first.
+func user(in Inputs) *api.Customer360User {
+	out := &api.Customer360User{Apps: []api.Customer360UserApp{}}
+	for _, a := range in.UserActivity {
+		out.Apps = append(out.Apps, api.Customer360UserApp{AppID: a.AppID, AppName: in.AppNames[a.AppID],
+			Requests: a.Requests, Errors: a.Errors, LastSeenAt: a.LastSeen})
+		out.Requests += a.Requests
+		out.Errors += a.Errors
+		if out.LastSeenAt == nil || a.LastSeen.After(*out.LastSeenAt) {
+			seen := a.LastSeen
+			out.LastSeenAt = &seen
+		}
+	}
+	slices.SortStableFunc(out.Apps, func(a, b api.Customer360UserApp) int {
+		if c := b.LastSeenAt.Compare(a.LastSeenAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.AppID, b.AppID)
+	})
+	return out
+}
+
 func usageAndCost(in Inputs) (api.Customer360Usage, api.Customer360Cost) {
 	usage := api.Customer360Usage{Apps: []api.Customer360AppUsage{}}
 	cost := api.Customer360Cost{Method: api.Customer360CostMethod, Currency: in.CostCurrency}
+	users := map[string]state.Customer360AppUsers{}
+	for _, u := range in.Users {
+		users[u.AppID] = u
+	}
 	for _, u := range in.Usage {
 		traffic := in.AppTraffic[u.AppID]
 		share := CostShare(in.AppCostMillicents[u.AppID], u.ComputeMS, traffic.RequestTimeMS)
@@ -113,7 +147,7 @@ func usageAndCost(in Inputs) (api.Customer360Usage, api.Customer360Cost) {
 		}
 		usage.Apps = append(usage.Apps, api.Customer360AppUsage{AppID: u.AppID, AppName: in.AppNames[u.AppID], Requests: u.Requests,
 			Errors: u.Errors, ComputeMS: u.ComputeMS, ResponseBytes: u.ResponseBytes, CostMillicents: share,
-			Health: Health(u, traffic)})
+			Users: users[u.AppID].Users, AffectedUsers: users[u.AppID].AffectedUsers, Health: Health(u, traffic)})
 		usage.Requests += u.Requests
 		usage.Errors += u.Errors
 		usage.ComputeMS += u.ComputeMS

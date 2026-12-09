@@ -96,6 +96,63 @@ func TestBuildCostMarginAndTimeline(t *testing.T) {
 	}
 }
 
+func TestBuildUsersAndSelectedUser(t *testing.T) {
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	seenA1, seenA2 := start.Add(time.Hour), start.Add(3*time.Hour)
+	base := customers.Inputs{
+		Tenant: state.PlatformTenant{ID: "t1"}, Start: start, End: start.Add(24 * time.Hour), Now: start.Add(24 * time.Hour),
+		AppNames: map[string]string{"a1": "api", "a2": "worker"},
+		Usage:    []state.Customer360AppUsage{{AppID: "a1", Requests: 10}, {AppID: "a2", Requests: 4}},
+		Users:    []state.Customer360AppUsers{{AppID: "a1", Users: 3, AffectedUsers: 1}},
+	}
+	for _, tc := range []struct {
+		name        string
+		hash        string
+		activity    []state.Customer360UserApp
+		unavailable []string
+		wantUser    bool
+	}{
+		{name: "no user selected"},
+		{name: "selected user", hash: api.SubjectHash("user-1"), wantUser: true, activity: []state.Customer360UserApp{
+			{AppID: "a1", Requests: 5, Errors: 1, LastSeen: seenA1}, {AppID: "a2", Requests: 2, LastSeen: seenA2}}},
+		{name: "selected user never seen", hash: api.SubjectHash("user-2"), wantUser: true},
+		{name: "users unavailable", hash: api.SubjectHash("user-1"), unavailable: []string{customers.PartUsers}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := base
+			in.UserHash, in.UserActivity, in.Unavailable = tc.hash, tc.activity, tc.unavailable
+			out := customers.Build(in)
+			if a := out.Usage.Apps[0]; a.Users != 3 || a.AffectedUsers != 1 {
+				t.Fatalf("a1 users = %+v", a)
+			}
+			if a := out.Usage.Apps[1]; a.Users != 0 || a.AffectedUsers != 0 {
+				t.Fatalf("a2 users = %+v", a)
+			}
+			if (out.User != nil) != tc.wantUser {
+				t.Fatalf("user = %+v, want present %v", out.User, tc.wantUser)
+			}
+			if out.User == nil {
+				return
+			}
+			if out.User.Apps == nil {
+				t.Fatal("user apps must encode as []")
+			}
+			if len(tc.activity) == 0 {
+				if out.User.Requests != 0 || out.User.LastSeenAt != nil || len(out.User.Apps) != 0 {
+					t.Fatalf("unseen user = %+v", out.User)
+				}
+				return
+			}
+			if out.User.Requests != 7 || out.User.Errors != 1 || out.User.LastSeenAt == nil || !out.User.LastSeenAt.Equal(seenA2) {
+				t.Fatalf("user totals = %+v", out.User)
+			}
+			if out.User.Apps[0].AppID != "a2" || out.User.Apps[0].AppName != "worker" || out.User.Apps[1].AppID != "a1" {
+				t.Fatalf("user apps = %+v, want most recent first", out.User.Apps)
+			}
+		})
+	}
+}
+
 func TestBuildNoMarginAcrossCurrencies(t *testing.T) {
 	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	out := customers.Build(customers.Inputs{

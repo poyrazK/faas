@@ -17,6 +17,9 @@ type Customer360Response struct {
 	Issues      []Customer360Issue         `json:"issues"`
 	Flags       []Customer360Flag          `json:"flags"`
 	Timeline    []Customer360TimelineEntry `json:"timeline"`
+	// User is present when the request selected one end user
+	// (Customer360UserHashQuery).
+	User *Customer360User `json:"user,omitempty"`
 	// Unavailable names parts that could not be read, so a missing part is
 	// never shown as empty.
 	Unavailable []string `json:"unavailable,omitempty"`
@@ -72,6 +75,11 @@ type Customer360AppUsage struct {
 	Errors        int64  `json:"errors"`
 	ComputeMS     int64  `json:"compute_ms"`
 	ResponseBytes int64  `json:"response_bytes"`
+	// Users counts the customer's distinct end users of the app, known by
+	// the sub of a JWT rule's verified token; AffectedUsers is those with a
+	// failed request. Both are absent for apps without such a rule.
+	Users         int64 `json:"users,omitempty"`
+	AffectedUsers int64 `json:"affected_users,omitempty"`
 	// CostMillicents is this customer's estimated share of the app's cost.
 	CostMillicents int64 `json:"cost_millicents"`
 	// Health compares this customer with the app's traffic from every

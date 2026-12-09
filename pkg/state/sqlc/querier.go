@@ -63,6 +63,10 @@ type Querier interface {
 	AccountIDByGitHubOIDCRepositoryIdentity(ctx context.Context, db DBTX, arg AccountIDByGitHubOIDCRepositoryIdentityParams) (pgtype.UUID, error)
 	AccountOAuthProviderUnlinked(ctx context.Context, db DBTX, arg AccountOAuthProviderUnlinkedParams) (bool, error)
 	AccountPendingDeletionEmail(ctx context.Context, db DBTX, accountID pgtype.UUID) (string, error)
+	// Platform tenant end users as digests (ADR-20261209093623 slice 3).
+	// Creates the account's digest key once; a concurrent insert keeps the first.
+	AccountSubjectKeyEnsure(ctx context.Context, db DBTX, arg AccountSubjectKeyEnsureParams) error
+	AccountSubjectKeyGet(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]byte, error)
 	AccountsByIDs(ctx context.Context, db DBTX, dollar_1 []pgtype.UUID) ([]AccountsByIDsRow, error)
 	AcknowledgeEnvironmentGitOpsEffect(ctx context.Context, db DBTX, arg AcknowledgeEnvironmentGitOpsEffectParams) (int64, error)
 	AcknowledgeEnvironmentWorkloadRetirementGateway(ctx context.Context, db DBTX, arg AcknowledgeEnvironmentWorkloadRetirementGatewayParams) (int64, error)
@@ -1380,6 +1384,11 @@ type Querier interface {
 	Customer360Issues(ctx context.Context, db DBTX, arg Customer360IssuesParams) ([]Customer360IssuesRow, error)
 	// The tenant's usage per app over the window.
 	Customer360TenantUsage(ctx context.Context, db DBTX, arg Customer360TenantUsageParams) ([]Customer360TenantUsageRow, error)
+	// Each app's distinct users of the tenant over the window, and how many of
+	// them had at least one failed request.
+	Customer360TenantUsers(ctx context.Context, db DBTX, arg Customer360TenantUsersParams) ([]Customer360TenantUsersRow, error)
+	// One user's requests per app for the tenant over the window.
+	Customer360UserActivity(ctx context.Context, db DBTX, arg Customer360UserActivityParams) ([]Customer360UserActivityRow, error)
 	CustomerOperationAccountPlan(ctx context.Context, db DBTX, accountID pgtype.UUID) (string, error)
 	// ADR-20261016123221: fleet-wide pending Operations by state and wait kind, read
 	// through the partial index of pending Operations.
@@ -7093,6 +7102,7 @@ type Querier interface {
 	PlainReplayParent(ctx context.Context, db DBTX, arg PlainReplayParentParams) (Invocation, error)
 	PlainReplayRecordChild(ctx context.Context, db DBTX, arg PlainReplayRecordChildParams) error
 	PlatformTenantIDsByExternalRef(ctx context.Context, db DBTX, arg PlatformTenantIDsByExternalRefParams) ([]PlatformTenantIDsByExternalRefRow, error)
+	PlatformTenantUserMinuteAdd(ctx context.Context, db DBTX, arg PlatformTenantUserMinuteAddParams) error
 	// Records an attempt that waited on a lock too long. The item keeps its state,
 	// wait reason and capacity wait, so a capacity wait stays on the slot-release
 	// wake path; only when it is next tried changes. A recorded event wake moves

@@ -157,6 +157,7 @@ func (r *requestTelemetryReceiver) RecordConsumerUsage(ctx context.Context, req 
 		ConsumerKey: consumerKey, PlatformTenantID: req.GetPlatformTenantId(),
 		PlatformTenantSurfaceID:              req.GetPlatformTenantSurfaceId(),
 		PlatformTenantJWTAuthorizationRuleID: req.GetPlatformTenantJwtAuthorizationRuleId(),
+		SubjectHash:                          req.GetSubjectHash(),
 		WindowStart:                          time.UnixMilli(req.GetWindowStartUnixMs()).UTC(),
 		RequestCount:                         req.GetRequestCount(), ErrorCount: req.GetErrorCount(), BillableUnits: req.GetBillableUnits(),
 		DiscoveredRoute:        req.GetDiscoveredRoute(),

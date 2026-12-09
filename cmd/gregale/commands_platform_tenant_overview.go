@@ -11,7 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const platformTenantOverviewUsage = "usage: gregale api tenant overview (--id UUID | --external-ref REF) [--month YYYY-MM]"
+const platformTenantOverviewUsage = "usage: gregale api tenant overview (--id UUID | --external-ref REF) [--month YYYY-MM] [--user SUB]"
 
 // cmdPlatformTenantOverview prints one customer's Customer 360 view
 // (ADR-20261209093623).
@@ -26,6 +26,7 @@ func cmdPlatformTenantOverview(verb string, args []string) (handled bool, code i
 	id := fs.String("id", "", "platform tenant UUID")
 	ref := fs.String("external-ref", "", "the customer's external reference, instead of --id")
 	month := fs.String("month", "", "UTC month (default: this month)")
+	user := fs.String("user", "", "one end user's activity: their token's sub claim (sent only as a SHA-256 hash)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return true, 0
@@ -50,7 +51,7 @@ func cmdPlatformTenantOverview(verb string, args []string) (handled bool, code i
 	if *ref != "" {
 		key = "ref:" + *ref
 	}
-	out, err := client.GetCustomer360(context.Background(), key, *month)
+	out, err := client.GetCustomer360User(context.Background(), key, *month, *user)
 	if err != nil {
 		return true, printErr("Customer overview failed", err)
 	}
@@ -79,14 +80,19 @@ func printCustomer360(out api.Customer360Response) {
 	if len(out.Usage.Apps) > 0 {
 		_, _ = fmt.Fprintln(osStdout)
 		tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "APP\tREQUESTS\tERRORS\tERROR RATE (APP)\tHEALTH\tEST. COST")
+		_, _ = fmt.Fprintln(tw, "APP\tREQUESTS\tERRORS\tUSERS (AFFECTED)\tERROR RATE (APP)\tHEALTH\tEST. COST")
 		for _, a := range out.Usage.Apps {
-			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%s (%s)\t%s\t%s\n", firstNonEmpty(a.AppName, a.AppID), a.Requests, a.Errors,
+			users := "-"
+			if a.Users > 0 {
+				users = fmt.Sprintf("%d (%d)", a.Users, a.AffectedUsers)
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s (%s)\t%s\t%s\n", firstNonEmpty(a.AppName, a.AppID), a.Requests, a.Errors, users,
 				formatBasisPoints(a.Health.ErrorRateBasisPoints), formatBasisPoints(a.Health.AppErrorRateBasisPoints), a.Health.Verdict,
 				formatMillicents(out.Cost.Currency, a.CostMillicents))
 		}
 		_ = tw.Flush()
 	}
+	printCustomer360User(out.User)
 	if len(out.Flags) > 0 {
 		_, _ = fmt.Fprintln(osStdout)
 		tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
@@ -119,4 +125,22 @@ func printCustomer360(out api.Customer360Response) {
 	if len(out.Unavailable) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "\nUnavailable: %v\n", out.Unavailable)
 	}
+}
+
+// printCustomer360User prints the --user section; the user is never named.
+func printCustomer360User(u *api.Customer360User) {
+	if u == nil {
+		return
+	}
+	if u.LastSeenAt == nil {
+		_, _ = fmt.Fprintln(osStdout, "\nUser: no requests from this user in the period")
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "\nUser: %d requests, %d errors, last seen %s\n", u.Requests, u.Errors, u.LastSeenAt.Format(time.RFC3339))
+	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "APP\tREQUESTS\tERRORS\tLAST SEEN")
+	for _, a := range u.Apps {
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%s\n", firstNonEmpty(a.AppName, a.AppID), a.Requests, a.Errors, a.LastSeenAt.Format(time.RFC3339))
+	}
+	_ = tw.Flush()
 }

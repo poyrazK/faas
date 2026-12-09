@@ -48,6 +48,23 @@ func TestCmdPlatformTenantOverview(t *testing.T) {
 			t.Fatalf("output lacks %q:\n%s", want, out)
 		}
 	}
+	// --user sends only the sub's SHA-256 and prints the user's apps.
+	seen := time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)
+	report.Usage.Apps[0].Users, report.Usage.Apps[0].AffectedUsers = 4, 1
+	report.User = &api.Customer360User{Requests: 6, Errors: 1, LastSeenAt: &seen,
+		Apps: []api.Customer360UserApp{{AppID: "a1", AppName: "api", Requests: 6, Errors: 1, LastSeenAt: seen}}}
+	stdout.Reset()
+	if code := main.CmdPlatformTenants([]string{"overview", "--id", "t1", "--user", "user_2b9f"}); code != 0 {
+		t.Fatalf("overview --user exit %d", code)
+	}
+	if want := "/v1/account/customers/t1?user_hash=" + api.SubjectHash("user_2b9f"); paths[2] != want || strings.Contains(paths[2], "user_2b9f") {
+		t.Fatalf("user path = %s, want %s", paths[2], want)
+	}
+	for _, want := range []string{"4 (1)", "User: 6 requests, 1 errors"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("output lacks %q:\n%s", want, stdout.String())
+		}
+	}
 	for _, bad := range [][]string{{"overview"}, {"overview", "--id", "t1", "--external-ref", "x"}, {"overview", "--id", "t1", "--month", "Nov"}} {
 		if code := main.CmdPlatformTenants(bad); code == 0 {
 			t.Fatalf("%v exit 0", bad)

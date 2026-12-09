@@ -54,20 +54,26 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 		return
 	}
 	now := s.now()
-	start, end, problem := period(r.URL.RawQuery, now)
+	start, end, problem := period(r.URL.RawQuery, now, api.Customer360UserHashQuery)
 	if problem != nil {
 		api.WriteProblem(w, problem)
+		return
+	}
+	userHash := r.URL.Query().Get(api.Customer360UserHashQuery)
+	if userHash != "" && !api.ValidSubjectHash(userHash) {
+		api.WriteProblem(w, api.ErrValidation(api.Customer360UserHashQuery+" must be the lowercase hex SHA-256 of the user's sub claim"))
 		return
 	}
 	tenant, ok := s.tenant(w, r, acct)
 	if !ok {
 		return
 	}
-	in := Inputs{Tenant: tenant, Start: start, End: end, Now: now, AppNames: map[string]string{}}
+	in := Inputs{Tenant: tenant, Start: start, End: end, Now: now, AppNames: map[string]string{}, UserHash: userHash}
 	g := gather{s: s, ctx: r.Context(), r: r, acct: acct, in: &in}
 	g.identity()
 	g.billing()
 	g.usage()
+	g.users()
 	g.issues()
 	g.deployments()
 	g.flags()

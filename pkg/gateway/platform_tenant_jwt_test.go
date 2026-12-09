@@ -41,7 +41,7 @@ func TestPlatformTenantJWTUnresolved(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rule := &EdgeRuleJWTResolved{ID: "rule-1", AccountID: "acct", PlatformTenantExternalRefClaim: "org_id", PlatformTenantUnresolved: tt.unresolved}
-			claims := &JWTClaims{Custom: map[string]string{}}
+			claims := &JWTClaims{Subject: "user-1", Custom: map[string]string{}}
 			if tt.claim != "" {
 				claims.Custom["org_id"] = tt.claim
 			}
@@ -49,6 +49,15 @@ func TestPlatformTenantJWTUnresolved(t *testing.T) {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodGet, "https://shop.example/", nil)
 			wrote := h.applyPlatformTenantJWTClaim(w, r, App{AccountID: "acct"}, rule, claims, &authed)
+			// Slice 3: the sub leaves only as its SHA-256, and only with a
+			// resolved tenant.
+			wantHash := ""
+			if tt.wantTenant != "" {
+				wantHash = api.SubjectHash("user-1")
+			}
+			if authed.SubjectHash != wantHash {
+				t.Fatalf("subject hash = %q, want %q", authed.SubjectHash, wantHash)
+			}
 			if tt.wantStatus == 0 {
 				if wrote || authed.PlatformTenantID != tt.wantTenant {
 					t.Fatalf("wrote=%v tenant=%q", wrote, authed.PlatformTenantID)

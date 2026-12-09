@@ -37433,6 +37433,25 @@ CREATE TABLE public.account_spend_snapshot (
 
 
 --
+-- Name: account_subject_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.account_subject_keys (
+    account_id uuid NOT NULL,
+    key bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT account_subject_keys_key_chk CHECK ((octet_length(key) = 32))
+);
+
+
+--
+-- Name: TABLE account_subject_keys; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.account_subject_keys IS 'Per-account HMAC key for end-user subject digests (ADR-20261209093623).';
+
+
+--
 -- Name: environment_git_sources; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -63544,6 +63563,31 @@ CREATE TABLE public.platform_tenant_usage_minutes (
 
 
 --
+-- Name: platform_tenant_user_minutes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_user_minutes (
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    subject_digest bytea NOT NULL,
+    window_start timestamp with time zone NOT NULL,
+    request_count bigint DEFAULT 0 NOT NULL,
+    error_count bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_tenant_user_minutes_counts_chk CHECK (((request_count >= 0) AND (error_count >= 0) AND (error_count <= request_count))),
+    CONSTRAINT platform_tenant_user_minutes_digest_chk CHECK ((octet_length(subject_digest) = 32))
+);
+
+
+--
+-- Name: TABLE platform_tenant_user_minutes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.platform_tenant_user_minutes IS 'Requests per platform tenant end user (subject digest) per app per minute (ADR-20261209093623).';
+
+
+--
 -- Name: platform_tenant_workflow_schedule_cursors; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -76052,6 +76096,14 @@ ALTER TABLE ONLY public.account_spend_snapshot
 
 
 --
+-- Name: account_subject_keys account_subject_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.account_subject_keys
+    ADD CONSTRAINT account_subject_keys_pkey PRIMARY KEY (account_id);
+
+
+--
 -- Name: accounts accounts_email_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -87677,6 +87729,14 @@ ALTER TABLE ONLY public.platform_tenant_trials
 
 ALTER TABLE ONLY public.platform_tenant_usage_minutes
     ADD CONSTRAINT platform_tenant_usage_minutes_pkey PRIMARY KEY (account_id, platform_tenant_id, app_id, source_kind, consumer_key, window_start);
+
+
+--
+-- Name: platform_tenant_user_minutes platform_tenant_user_minutes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_user_minutes
+    ADD CONSTRAINT platform_tenant_user_minutes_pkey PRIMARY KEY (account_id, platform_tenant_id, app_id, window_start, subject_digest);
 
 
 --
@@ -103162,6 +103222,20 @@ CREATE INDEX platform_tenant_usage_minutes_read_idx ON public.platform_tenant_us
 
 
 --
+-- Name: platform_tenant_user_minutes_subject_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_user_minutes_subject_idx ON public.platform_tenant_user_minutes USING btree (account_id, subject_digest, window_start);
+
+
+--
+-- Name: platform_tenant_user_minutes_window_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_user_minutes_window_idx ON public.platform_tenant_user_minutes USING btree (window_start);
+
+
+--
 -- Name: platform_tenant_workflow_schedule_tenant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -116673,6 +116747,14 @@ ALTER TABLE ONLY public.account_spend_snapshot
 
 
 --
+-- Name: account_subject_keys account_subject_keys_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.account_subject_keys
+    ADD CONSTRAINT account_subject_keys_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_approval_channel_bindings agent_approval_channel_bindings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -129942,6 +130024,14 @@ ALTER TABLE ONLY public.platform_tenant_usage_minutes
 
 ALTER TABLE ONLY public.platform_tenant_usage_minutes
     ADD CONSTRAINT platform_tenant_usage_minutes_tenant_fk FOREIGN KEY (account_id, platform_tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_user_minutes platform_tenant_user_minutes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_user_minutes
+    ADD CONSTRAINT platform_tenant_user_minutes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

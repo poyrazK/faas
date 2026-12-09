@@ -182,6 +182,12 @@ message ConsumerUsageEvent {
   // (ADR-20261104120000). Empty from older gateways, which count as
   // production.
   string discovered_deployment_id = 19;
+  // Hex SHA-256 of the verified JWT's sub, set only when a JWT rule
+  // attributed the request to platform_tenant_id. The raw sub never leaves
+  // the gateway; apid stores an HMAC of this hash under a per-account key
+  // (ADR-20261209093623). An older apid ignores it, which loses only the
+  // user count, so no receipt field holds the event for it.
+  string subject_hash = 20;
 }
 
 message ConsumerUsageReceipt {

@@ -22815,3 +22815,7 @@ const (
 // /v1/apps/{slug}/auth-customers returns; its counts cover every
 // organization (ADR-20261209093623 slice 2).
 const AuthCustomerOrgsListed = 100
+
+// PlatformTenantUserRetention is how long per-user request minutes (subject
+// digests) are kept before meterd deletes them (ADR-20261209093623 slice 3).
+const PlatformTenantUserRetention = 90 * 24 * time.Hour

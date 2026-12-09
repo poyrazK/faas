@@ -103,7 +103,7 @@ func TestConsumerUsageReceiptIndependentOfDebuggerAndIdempotent(t *testing.T) {
 		EventId: uuid.NewString(), AccountId: uuid.NewString(), AppId: uuid.NewString(),
 		ConsumerId: uuid.NewString(), PlatformTenantId: uuid.NewString(),
 		WindowStartUnixMs: time.Date(2026, 9, 24, 12, 34, 0, 0, time.UTC).UnixMilli(),
-		RequestCount:      1, BillableUnits: 1,
+		RequestCount:      1, BillableUnits: 1, SubjectHash: api.SubjectHash("user-1"),
 	}
 	first, err := receiver.RecordConsumerUsage(context.Background(), event)
 	if err != nil || !first.GetApplied() || !first.GetSurfaceAttributionSupported() {
@@ -113,7 +113,8 @@ func TestConsumerUsageReceiptIndependentOfDebuggerAndIdempotent(t *testing.T) {
 	if err != nil || second.GetApplied() || !second.GetSurfaceAttributionSupported() {
 		t.Fatalf("duplicate receipt=%v err=%v", second, err)
 	}
-	if len(store.usage) != 1 || store.usage[0].PlatformTenantID != event.GetPlatformTenantId() {
+	if len(store.usage) != 1 || store.usage[0].PlatformTenantID != event.GetPlatformTenantId() ||
+		store.usage[0].SubjectHash != event.GetSubjectHash() {
 		t.Fatalf("usage=%+v", store.usage)
 	}
 }

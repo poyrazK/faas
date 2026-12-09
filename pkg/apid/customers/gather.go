@@ -23,6 +23,8 @@ const (
 	PartDeployments = "deployments"
 	PartHealth      = "health"
 	PartFlags       = "flags"
+	// PartUsers: end-user counts and the selected user (slice 3).
+	PartUsers = "users"
 	// PartFlagsTruncated: the account has more flag decisions than one
 	// overview reads (api.Customer360MaxFlags).
 	PartFlagsTruncated = "flags_truncated"
@@ -199,6 +201,35 @@ func (g *gather) usage() {
 	if g.in.AppCostMillicents, g.in.CostCurrency, err = g.s.Host.AppCosts(g.ctx, g.acct, g.in.Start, g.in.End); err != nil {
 		g.missing(PartCost, err)
 	}
+}
+
+// users counts each app's end users and reads the selected user, if any.
+func (g *gather) users() {
+	store, ok := g.s.Host.Store().(state.Customer360UserStore)
+	if !ok {
+		g.missing(PartUsers, nil)
+		return
+	}
+	users, err := store.Customer360TenantUsers(g.ctx, g.acct.ID, g.in.Tenant.ID, g.in.Start, g.in.End)
+	if err != nil {
+		g.missing(PartUsers, err)
+		return
+	}
+	g.in.Users = users
+	if g.in.UserHash == "" {
+		return
+	}
+	activity, err := store.Customer360UserActivity(g.ctx, g.acct.ID, g.in.Tenant.ID, g.in.UserHash, g.in.Start, g.in.End)
+	if err != nil {
+		g.missing(PartUsers, err)
+		return
+	}
+	g.in.UserActivity = activity
+	apps := make([]string, 0, len(activity))
+	for _, a := range activity {
+		apps = append(apps, a.AppID)
+	}
+	g.names(apps)
 }
 
 // issues looks across every app of the account: an issue can reach the

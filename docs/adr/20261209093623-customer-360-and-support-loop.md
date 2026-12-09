@@ -183,8 +183,20 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    linker, backfill on enable, `--link-customers` and the status line on
    `gregale auth status`. 2b (built): the `--customers auth-orgs` edge rule
    mode and pass-unattributed.
-3. **User digests:** gateway telemetry column (expand), Issues `users`
-   impact, user counts in health and 360.
+3. **User digests.** 3a (built): the gateway hashes `sub` and apid keeps
+   per-user minutes, user and affected-user counts per app in the 360
+   view, and the user lookup. 3b: Issues `users` impact and route customer
+   health counts.
+
+   As built, 3a refines §2 in two places. The gateway does not hold the
+   account key: it sends SHA-256 of `sub` (`subject_hash` on the usage
+   event and outbox), and apid stores HMAC-SHA256 of that hash under the
+   account's random key (`account_subject_keys`, created on first use, apid
+   the only writer). The raw `sub` stays in gateway memory. The lookup
+   takes `user_hash`, the SHA-256 the CLI computes from `--user SUB`, so a
+   raw `sub` never travels in a URL that a proxy may log. Per-user minutes
+   live in their own table, independent of opt-in request audit, and
+   meterd deletes them after `api.PlatformTenantUserRetention` (90 days).
 4. **Issue links and notice:** `issue_customer_links`, `issue link|unlink`,
    `linked_customers` on `issue.resolved`, the Auth notify endpoint and
    email type, and the starter.

@@ -272,6 +272,22 @@ GET /v1/account/customers/ref:customer-42?month=2026-11
   traffic are marked as experiments.
 - **Timeline:** issues first seen and resolved, deployments of the apps the
   customer used, plan changes and finalized statements, newest first.
+- **Users:** for apps behind a JWT rule that resolves this customer, each
+  app's distinct end users (`users`) and those with a failed request
+  (`affected_users`), counted by the token's `sub`. Gregale never stores a
+  `sub`: the gateway sends only its SHA-256, and apid keeps an HMAC of that
+  under a key private to your account, for 90 days.
+
+To see one end user's requests per app, pass their `sub`. The CLI sends
+only its SHA-256 as `user_hash`; the API takes the same hash:
+
+```sh
+gregale api tenant overview --external-ref customer-42 --user user_2b9f
+```
+
+```http
+GET /v1/account/customers/ref:customer-42?user_hash=<hex sha256 of sub>
+```
 
 Rank every customer for a month by open issues (`impact`, the default),
 `cost`, `margin` (lowest first; customers with no statement last),

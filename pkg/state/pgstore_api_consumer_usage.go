@@ -97,6 +97,9 @@ func (s *PgStore) RecordAPIConsumerUsage(ctx context.Context, event APIConsumerU
 				return false, err
 			}
 		}
+		if err := recordTenantUserTx(ctx, tx, event); err != nil {
+			return false, err
+		}
 	}
 	_, err = tx.Exec(ctx, `
 		insert into api_consumer_usage_minutes

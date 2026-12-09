@@ -412,10 +412,24 @@ func (c *Client) ReplayPlatformTenantSelfInvocation(ctx context.Context, id stri
 // a tenant UUID or "ref:" followed by its external reference; month is
 // YYYY-MM or empty for this month.
 func (c *Client) GetCustomer360(ctx context.Context, id, month string) (Customer360Response, error) {
+	return c.GetCustomer360User(ctx, id, month, "")
+}
+
+// GetCustomer360User is GetCustomer360 with one end user's activity: subject
+// is their token's sub claim. It is hashed here (SubjectHash), so the sub
+// itself never leaves the caller.
+func (c *Client) GetCustomer360User(ctx context.Context, id, month, subject string) (Customer360Response, error) {
 	var out Customer360Response
 	path := "/v1/account/customers/" + url.PathEscape(id)
+	q := url.Values{}
 	if month != "" {
-		path += "?" + url.Values{"month": {month}}.Encode()
+		q.Set("month", month)
+	}
+	if subject != "" {
+		q.Set(Customer360UserHashQuery, SubjectHash(subject))
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
 	}
 	return out, c.do(ctx, "GET", path, nil, &out)
 }
