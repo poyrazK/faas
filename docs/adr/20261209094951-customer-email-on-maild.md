@@ -1,7 +1,7 @@
 # ADR-20261209094951: Customer email on maild
 
-- **Status:** proposed (owner decisions 2026-12-09). Allowance numbers and
-  the overage price are still open (see the end of this ADR).
+- **Status:** proposed (owner decisions 2026-12-09). The Hobby, Pro and
+  Scale allowance numbers are still open (see the end of this ADR).
 - **Date:** 2026-12-09
 - **Amends:** ADR-1737 (internal mail service). maild was built as an
   operator-only pilot for Gregale's own mail. Its purpose is now customer
@@ -161,14 +161,15 @@ maild changes from one configured namespace to a namespace per request:
 
 ### 7. Abuse controls
 
-- Sending requires a verified account email and a payment method on file,
-  except on the test domain.
+- Sending requires a paid plan (Hobby, Pro or Scale) and a verified account
+  email. Free accounts cannot send.
 - New accounts start with a low daily limit that rises with clean history.
   A hot setting holds the schedule.
-- Per customer, maild computes bounce and complaint rates over a rolling
-  window. Crossing the warning threshold mails the owner. Crossing the stop
-  threshold pauses the customer's namespace with the existing pause
-  control, and a person must review before it resumes.
+- Per customer, maild computes bounce and complaint rates over the last
+  1,000 sends or 7 days, whichever is fewer. At 4% bounces or 0.08%
+  complaints it mails the owner. At 8% bounces or 0.3% complaints it pauses
+  the customer's namespace with the existing pause control, and a person
+  must review before it resumes. The thresholds are hot settings.
 - Signup and fraud signals (the CPU-abuse strikes and signup facts) feed the
   trust decision in §4 and can hold a namespace.
 - Operators have a per-customer kill switch: suspend the producer, which
@@ -190,12 +191,42 @@ outbound webhooks, queues or functions like any other platform event.
 
 ### 9. Billing
 
-Each plan includes a monthly allowance of emails sent (one recipient is one
-email). Above the allowance, meterd bills overage per 1,000 emails. Free has
-a small allowance and no overage. Free accounts that reach it stop sending
-until the next month or an upgrade. Test-domain mail counts against a
-separate small daily limit and is not billed. The product joins
+Email is a paid-plan feature: Free accounts get no email, including the
+test domain. Hobby, Pro and Scale include a monthly allowance of emails sent
+(one recipient is one email). Above it, meterd bills overage at $0.40 per
+1,000 emails, subject to the account's budgets and spend caps. Test-domain
+mail counts against a separate small daily limit and is not billed. The product joins
 `pkg/productcap/catalog.json` as `email` at `preview` maturity.
+
+### 10. Capacity
+
+Three limits decide how much mail Gregale can send:
+
+- **maild code today.** One delivery loop per process hands over at most one
+  recipient per second (`Service.Run` ticks every
+  `api.InternalMailPollInterval` = 1 s and calls `DeliverOne`), so about
+  86,000 emails a day for all customers together, fewer when an SMTP
+  handoff takes longer than a second. Slice 1 adds a configurable worker
+  pool that claims in batches (`FOR UPDATE SKIP LOCKED` already allows it),
+  with a target of 50 handoffs a second (over 4 million a day) per process.
+- **Domain pacing.** The pilot default is one submission per 5 s per
+  recipient domain per namespace: at most 17,280 a day from one customer to
+  `gmail.com`. For customers the interval becomes a per-pool hot setting
+  with a short burst allowance, and Postfix's own per-destination
+  concurrency limits take over the protection role.
+- **IP reputation.** This is the real ceiling for the first months. A new
+  IP starts at a few hundred emails a day and roughly doubles each day with
+  clean results. It reaches tens of thousands to about 100,000 a day after
+  4 to 6 weeks. Gregale starts with 4 sending IPs (2 for the `new` pool,
+  2 for `established`). That gives a few thousand emails a day in week 1
+  and a few hundred thousand a day once warm. More IPs are added when the
+  warm pools run above 70% of their daily volume.
+
+The relay host has room: Postfix on bhs-1 can hand over far more than the
+IPs can warm into, and each email costs maild a handful of Postgres writes.
+bhs-1 already runs near its CPU count (load about 11 on 12 cores on
+2026-12-09), so the relay moves to its own node before sustained volume
+passes about 1 million emails a day.
 
 ## Consequences
 
@@ -218,8 +249,9 @@ separate small daily limit and is not billed. The product joins
 
 ## Delivery slices
 
-1. maild multi-namespace + `POST /v1/email/send` + allowance metering, all
-   behind a default-off `customer_email` flag.
+1. maild multi-namespace, a parallel delivery worker pool,
+   `POST /v1/email/send` and allowance metering, all behind a default-off
+   `customer_email` flag.
 2. Self-serve domains (records, verification, per-domain DKIM) and the
    `gregale.email` test domain.
 3. Relay on bhs-1 with dedicated IPs, the inbound bounce MX, trust pools and
@@ -253,9 +285,4 @@ separate small daily limit and is not billed. The product joins
 
 ## Open questions
 
-- Monthly allowance per plan (proposed: Free 1,000, Hobby 10,000, Pro
-  50,000, Scale 250,000) and the overage price per 1,000.
-- Free-plan sending: include it (with the payment-method rule waived only
-  for the test domain), or start email on Hobby and above.
-- Thresholds: proposed warning at 4% bounces or 0.08% complaints, pause at
-  8% bounces or 0.3% complaints over the last 1,000 sends or 7 days.
+- Monthly allowance for Hobby, Pro and Scale.
