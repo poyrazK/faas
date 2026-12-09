@@ -549,6 +549,16 @@ func (q *Queries) ClearSandboxBrowserChallengeChannels(ctx context.Context, db D
 	return err
 }
 
+const clearSandboxNamedVolumeNode = `-- name: ClearSandboxNamedVolumeNode :exec
+UPDATE sandbox_named_volumes SET node_id=NULL, updated_at=now()
+ WHERE id=$1::text::uuid AND deleted_at IS NOT NULL
+`
+
+func (q *Queries) ClearSandboxNamedVolumeNode(ctx context.Context, db DBTX, volumeID string) error {
+	_, err := db.Exec(ctx, clearSandboxNamedVolumeNode, volumeID)
+	return err
+}
+
 const clearSandboxScreenshot = `-- name: ClearSandboxScreenshot :exec
 UPDATE sandbox_actions SET screenshot_key = NULL WHERE id = $1::text::uuid
 `
@@ -1205,6 +1215,40 @@ func (q *Queries) DeleteSandboxVolume(ctx context.Context, db DBTX, sessionID st
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deletedSandboxNamedVolumeCopies = `-- name: DeletedSandboxNamedVolumeCopies :many
+SELECT v.id::text AS volume_id, v.account_id::text AS account_id, v.node_id::text AS node_id
+ FROM sandbox_named_volumes v
+ WHERE v.deleted_at IS NOT NULL AND v.node_id IS NOT NULL
+ ORDER BY v.deleted_at LIMIT $1::integer
+`
+
+type DeletedSandboxNamedVolumeCopiesRow struct {
+	VolumeID  string
+	AccountID string
+	NodeID    string
+}
+
+// Deleted named volumes whose node still holds the writer's copy.
+func (q *Queries) DeletedSandboxNamedVolumeCopies(ctx context.Context, db DBTX, maxRows int32) ([]DeletedSandboxNamedVolumeCopiesRow, error) {
+	rows, err := db.Query(ctx, deletedSandboxNamedVolumeCopies, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeletedSandboxNamedVolumeCopiesRow{}
+	for rows.Next() {
+		var i DeletedSandboxNamedVolumeCopiesRow
+		if err := rows.Scan(&i.VolumeID, &i.AccountID, &i.NodeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const endAgentDeliveryAttempt = `-- name: EndAgentDeliveryAttempt :one

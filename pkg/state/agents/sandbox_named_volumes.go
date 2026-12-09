@@ -458,3 +458,33 @@ func (s *Store) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, versio
 	}
 	return nil
 }
+
+// SandboxNamedVolumeCopy is a deleted volume's writer copy on a node.
+type SandboxNamedVolumeCopy struct {
+	AccountID string
+	VolumeID  string
+	NodeID    string
+}
+
+// DeletedSandboxNamedVolumeCopies lists deleted volumes whose node still
+// holds the writer's copy.
+func (s *Store) DeletedSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]SandboxNamedVolumeCopy, error) {
+	rows, err := s.q.DeletedSandboxNamedVolumeCopies(ctx, s.pool, int32(max(limit, 1))) //nolint:gosec // G115: a small constant.
+	if err != nil {
+		return nil, fmt.Errorf("list deleted sandbox volume copies: %w", err)
+	}
+	out := make([]SandboxNamedVolumeCopy, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SandboxNamedVolumeCopy{AccountID: r.AccountID, VolumeID: r.VolumeID, NodeID: r.NodeID})
+	}
+	return out, nil
+}
+
+// ClearSandboxNamedVolumeNode records that a deleted volume's node copy is
+// gone.
+func (s *Store) ClearSandboxNamedVolumeNode(ctx context.Context, volumeID string) error {
+	if err := s.q.ClearSandboxNamedVolumeNode(ctx, s.pool, volumeID); err != nil {
+		return fmt.Errorf("clear sandbox volume node: %w", err)
+	}
+	return nil
+}

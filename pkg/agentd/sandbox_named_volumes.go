@@ -60,7 +60,8 @@ func (s *Sandboxes) recordNamedVolumeVersion(ctx context.Context, ss *session, n
 }
 
 // sweepNamedVolumes releases the leases of writers that ended without a
-// final version and deletes the manifests of versions no longer kept.
+// final version, deletes the manifests of versions no longer kept, and
+// deletes a deleted volume's writer copy from its node.
 func (s *Sandboxes) sweepNamedVolumes(ctx context.Context) error {
 	var errs []error
 	if n, err := s.store.ReleaseEndedSandboxNamedVolumeWriters(ctx); err != nil {
@@ -79,6 +80,23 @@ func (s *Sandboxes) sweepNamedVolumes(ctx context.Context) error {
 			continue
 		}
 		if err := s.store.MarkSandboxNamedVolumeVersionDeleted(ctx, v.VersionID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	copies, err := s.store.DeletedSandboxNamedVolumeCopies(ctx, sandboxVolumeSweepBatch)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, c := range copies {
+		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		_, err := s.schedd.DeleteSandboxVolume(dctx, &scheddpb.DeleteSandboxVolumeRequest{NodeId: c.NodeID, AccountId: c.AccountID,
+			SandboxId: c.VolumeID})
+		cancel()
+		if err != nil && !nodeGone(err) {
+			errs = append(errs, fmt.Errorf("delete named volume %s on %s: %w", c.VolumeID, c.NodeID, err))
+			continue
+		}
+		if err := s.store.ClearSandboxNamedVolumeNode(ctx, c.VolumeID); err != nil {
 			errs = append(errs, err)
 		}
 	}

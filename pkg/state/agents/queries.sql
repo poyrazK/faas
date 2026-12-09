@@ -2684,3 +2684,14 @@ SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::t
 
 -- name: MarkSandboxNamedVolumeVersionDeleted :exec
 UPDATE sandbox_named_volume_versions SET state='deleted', deleted_at=now() WHERE id=sqlc.arg(version_id)::text::uuid;
+
+-- name: DeletedSandboxNamedVolumeCopies :many
+-- Deleted named volumes whose node still holds the writer's copy.
+SELECT v.id::text AS volume_id, v.account_id::text AS account_id, v.node_id::text AS node_id
+ FROM sandbox_named_volumes v
+ WHERE v.deleted_at IS NOT NULL AND v.node_id IS NOT NULL
+ ORDER BY v.deleted_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ClearSandboxNamedVolumeNode :exec
+UPDATE sandbox_named_volumes SET node_id=NULL, updated_at=now()
+ WHERE id=sqlc.arg(volume_id)::text::uuid AND deleted_at IS NOT NULL;

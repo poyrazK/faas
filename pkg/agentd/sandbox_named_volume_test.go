@@ -84,4 +84,19 @@ func TestSandboxNamedVolumes(t *testing.T) {
 		volumeBytes != 2*2*4194304 {
 		t.Fatalf("metered volume bytes %d: %v", volumeBytes, err)
 	}
+
+	// A deleted volume's versions and its node copy go in the sweep.
+	if _, err := store.DeleteSandboxNamedVolume(ctx, account, data.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sbx.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, deletes := fake.volumeState(); !slices.Contains(deletes, "agents-1/"+data.ID) {
+		t.Fatalf("node copy deletions = %v", deletes)
+	}
+	var stored int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sandbox_named_volume_versions WHERE volume_id=$1 AND state='stored'`, data.ID).Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("stored versions of a deleted volume = %d, %v", stored, err)
+	}
 }
