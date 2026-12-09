@@ -1862,7 +1862,7 @@ func (c *NodeClientCache) dialFor(ctx context.Context, nodeID, target string) (*
 
 // client is the VmmdClient a lease of entry hands out.
 func (c *NodeClientCache) client(nodeID string, entry *nodeConn) vmmdpb.VmmdClient {
-	var cli vmmdpb.VmmdClient = vmmdpb.NewVmmdClient(entry.conn)
+	cli := vmmdpb.VmmdClient(vmmdpb.NewVmmdClient(entry.conn))
 	if c.restartNotices != nil {
 		cli = restartHoldClient{VmmdClient: cli, conn: entry.conn, node: nodeID, notices: c.restartNotices, log: c.log}
 	}

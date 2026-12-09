@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -68,7 +69,7 @@ func TestOverlayServesGatewaysOnly(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if err := stream.Send(&vmmdpb.ForwardUDPRequest{Frame: &vmmdpb.ForwardUDPRequest_Init{Init: &vmmdpb.ForwardUDPRequestInit{Instance: "i1", WakeId: "w1", Port: 53}}}); err != nil && err != io.EOF {
+		if err := stream.Send(&vmmdpb.ForwardUDPRequest{Frame: &vmmdpb.ForwardUDPRequest_Init{Init: &vmmdpb.ForwardUDPRequestInit{Instance: "i1", WakeId: "w1", Port: 53}}}); err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
 		_, err = stream.Recv()

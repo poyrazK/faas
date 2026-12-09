@@ -196,11 +196,11 @@ func (p *forwarddProbe[Req, Resp]) Send(m *Req) error {
 // any reports nil metadata and no error; RecvMsg then returns its status
 // (grpc.ClientStream.Header).
 func (p *forwarddProbe[Req, Resp]) awaitHeaders() error {
-	md, err := p.BidiStreamingClient.Header()
+	md, err := p.Header()
 	if err != nil || md != nil {
 		return err
 	}
-	err = p.BidiStreamingClient.RecvMsg(new(Resp))
+	err = p.RecvMsg(new(Resp))
 	if err == nil || errors.Is(err, io.EOF) {
 		// No headers yet a message or a clean end: not a forwardd answer.
 		return status.Error(codes.Internal, "forwardd ended the stream without headers or a status")
