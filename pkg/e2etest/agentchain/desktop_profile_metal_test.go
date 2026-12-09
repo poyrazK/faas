@@ -137,8 +137,8 @@ func openProfileDesktop(t *testing.T, ctx context.Context, d *desktopTool) strin
 		if err == nil && got.State == agentstore.SandboxReady && got.InstanceID != "" {
 			break
 		}
-		if err == nil && got.State != agentstore.SandboxStarting {
-			t.Fatalf("desktop %s is %s, not ready", sb.ID, got.State)
+		if err == nil && (got.State == agentstore.SandboxClosed || got.State == agentstore.SandboxExpired || got.State == agentstore.SandboxFailed) {
+			t.Fatalf("desktop %s ended %s before it was ready", sb.ID, got.State)
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("desktop %s not ready within 6m: %v", sb.ID, err)
