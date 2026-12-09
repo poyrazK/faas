@@ -70,6 +70,17 @@ export type SandboxOpts = ConnectionOpts & {
   portVisibility?: 'private' | 'public';
   /** Start from a workspace snapshot. */
   snapshotId?: string;
+  /**
+   * Gregale only: start from a checkpoint's memory and disk
+   * (createCheckpoint). The checkpoint fixes the session's shape, so a
+   * template is not sent with it.
+   */
+  checkpoint?: string;
+  /**
+   * Gregale only: named volumes to attach (ADR-20261209094558 §2). One
+   * session writes a volume at a time; any number read a stored version.
+   */
+  volumes?: VolumeAttach[];
   /** How long create and connect wait for the VM; 120 s by default. */
   readyTimeoutMs?: number;
   /**
@@ -565,11 +576,45 @@ export class Sandbox {
     throw new UnsupportedError('getMcpUrl', 'sandbox MCP gateways are not available on Gregale');
   }
 
+  /**
+   * Gregale only: captures this session's memory and disk once as a named
+   * checkpoint and waits until it is ready. Start sessions from it with
+   * Sandbox.create({ checkpoint: name }); it lives until deleted.
+   */
+  async createCheckpoint(name: string, opts: { metadata?: Record<string, string>; signal?: AbortSignal; pollMs?: number } = {}): Promise<CheckpointInfo> {
+    await this.#conn.control<CheckpointInfo>('POST', '/checkpoints', { json: { name, labels: opts.metadata }, signal: opts.signal });
+    for (;;) {
+      const k = await this.#conn.api.control<CheckpointInfo>('GET', `/v1/sandbox-checkpoints/${encodeURIComponent(name)}`, { signal: opts.signal });
+      if (k.state === 'ready') return k;
+      if (k.state === 'failed') throw new SandboxError(`checkpoint ${name} failed: ${k.error ? `${k.error.code}: ${k.error.message}` : 'unknown'}`);
+      await new Promise((r) => setTimeout(r, opts.pollMs ?? 2000));
+    }
+  }
+
   async createSnapshot(): Promise<{ snapshotId: string }> {
     const res = await this.#conn.json<{ snapshot_id: string }>('POST', '/workspace:persist', { json: {} });
     return { snapshotId: res.snapshot_id };
   }
 }
+
+/** A named volume attached at create. */
+export type VolumeAttach = {
+  volume: string;
+  /** Absolute path in the guest, such as /data. */
+  mountPath: string;
+  /** 'rw' (default) takes the volume's one writer; 'ro' reads a stored version. */
+  mode?: 'rw' | 'ro';
+  /** For 'ro': the version to read; the newest by default. */
+  version?: string;
+};
+
+/** A checkpoint as GET /v1/sandbox-checkpoints/{name} answers it. */
+export type CheckpointInfo = {
+  id: string;
+  name: string;
+  state: 'saving' | 'ready' | 'failed';
+  error?: { code: string; message: string };
+};
 
 function sandboxOpts(a?: string | SandboxOpts, b?: SandboxOpts): SandboxOpts {
   return typeof a === 'string' ? { ...b, template: a } : (a ?? {});
@@ -579,7 +624,13 @@ function sandboxOpts(a?: string | SandboxOpts, b?: SandboxOpts): SandboxOpts {
 function createBody(opts: SandboxOpts): Record<string, unknown> {
   const template = opts.template ?? 'base';
   // A name that is not a preset is one of the account's templates.
-  const source = PRESETS.has(template) ? { preset: template } : DEFAULT_TEMPLATES.has(template) ? { preset: 'codex' } : { template };
+  const source = opts.checkpoint
+    ? { checkpoint: opts.checkpoint }
+    : PRESETS.has(template)
+      ? { preset: template }
+      : DEFAULT_TEMPLATES.has(template)
+        ? { preset: 'codex' }
+        : { template };
   let network = opts.network ?? (opts.allowInternetAccess === true ? 'web' : opts.allowInternetAccess === false ? 'none' : undefined);
   if (opts.egressProxy) {
     // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
@@ -607,5 +658,8 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     device: opts.device || undefined,
     viewport: opts.viewport,
     user_agent: opts.userAgent || undefined,
+    volumes: opts.volumes?.length
+      ? opts.volumes.map((v) => ({ volume: v.volume, mount_path: v.mountPath, mode: v.mode ?? 'rw', version: v.version || undefined }))
+      : undefined,
   };
 }

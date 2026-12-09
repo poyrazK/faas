@@ -199,6 +199,10 @@ var cliTreeAliases = []cliTreeAlias{
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session repo import", "sandbox-sessions checkout"},
 	{"sandbox session", "sandbox-sessions"},
+	// ADR-20261209094558: checkpoints and named volumes.
+	{"sandbox checkpoint", "sandbox-checkpoints"},
+	{"sandbox volume version list", "sandbox-volumes versions"},
+	{"sandbox volume", "sandbox-volumes"},
 	{"sandbox job artifact get", "sandbox-jobs artifact"},
 	{"sandbox job debug open", "sandbox-jobs debug"},
 	{"sandbox job patch export", "sandbox-jobs patch"},

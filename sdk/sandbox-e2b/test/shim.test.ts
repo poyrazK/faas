@@ -32,6 +32,8 @@ class FakeGregale {
   kind = 'ephemeral';
   controls: string[] = [];
   forkReq?: Record<string, unknown>;
+  checkpointReq?: Record<string, unknown>;
+  checkpointPolls = 0;
   created?: Record<string, unknown>;
   patched?: Record<string, unknown>;
   deleted = 0;
@@ -61,6 +63,14 @@ class FakeGregale {
         this.created = JSON.parse(text);
         if (this.created?.kind) this.kind = String(this.created.kind);
         return json(201, this.view());
+      }
+      if (method === 'POST' && path === `${base}/checkpoints`) {
+        this.checkpointReq = JSON.parse(text);
+        return json(202, { id: 'kp-1', name: 'warm', state: 'saving' });
+      }
+      if (method === 'GET' && path === '/v1/sandbox-checkpoints/warm') {
+        this.checkpointPolls++;
+        return json(200, { id: 'kp-1', name: 'warm', state: this.checkpointPolls >= 2 ? 'ready' : 'saving' });
       }
       if (method === 'GET' && path === `/v1/sandboxes/${FORK}`) return json(200, { ...this.view(), id: FORK, state: 'ready', kind: 'ephemeral', forked_from: ID });
       if (method === 'POST' && /^\/(pause|resume|fork)$/.test(path.slice(base.length))) {
@@ -264,6 +274,28 @@ test('Sandbox.create maps E2B options and waits for the VM', async () => {
   const custom = await Sandbox.create('my-template', opts);
   assert.equal(custom.sandboxId, ID);
   assert.deepEqual(fake.created, { template: 'my-template' });
+});
+
+// adr: 20261209094558 §1, §2
+test('createCheckpoint waits until ready; create starts from it and attaches volumes', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create('base', opts);
+  const k = await sbx.createCheckpoint('warm', { metadata: { team: 'a' }, pollMs: 1 });
+  assert.equal(k.state, 'ready');
+  assert.deepEqual(fake.checkpointReq, { name: 'warm', labels: { team: 'a' } });
+  assert.equal(fake.checkpointPolls, 2);
+  await Sandbox.create('base', {
+    ...opts,
+    checkpoint: 'warm',
+    volumes: [{ volume: 'data', mountPath: '/data' }, { volume: 'cache', mountPath: '/cache', mode: 'ro', version: 'v1' }],
+  });
+  assert.deepEqual(fake.created, {
+    checkpoint: 'warm',
+    volumes: [
+      { volume: 'data', mount_path: '/data', mode: 'rw' },
+      { volume: 'cache', mount_path: '/cache', mode: 'ro', version: 'v1' },
+    ],
+  });
 });
 
 test('Sandbox.create asks for Docker', async () => {

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from .api import Api, ApiError, Transport, to_sandbox_error
 from .code import CodeInterpreter, Context, Execution
@@ -193,6 +193,8 @@ class Sandbox:
         volume_gb: Optional[int] = None,
         vcpu: Optional[int] = None,
         resolution: Optional[Tuple[int, int]] = None,
+        checkpoint: Optional[str] = None,
+        volumes: Optional[List["VolumeAttach"]] = None,
         browser: bool = False,
         browser_profile: Optional[str] = None,
         browser_profile_mode: Optional[str] = None,
@@ -233,6 +235,8 @@ class Sandbox:
             volume_gb=volume_gb,
             vcpu=vcpu,
             resolution=resolution,
+            checkpoint=checkpoint,
+            volumes=volumes,
             locale=locale,
             timezone=timezone,
             geolocation=geolocation,
@@ -773,6 +777,23 @@ class Sandbox:
             raise SandboxException((res.get("output") or "").strip() or f"browser {body['kind']} failed")
         return dict(res.get("result") or {})
 
+    def create_checkpoint(self, name: str, metadata: Optional[Dict[str, str]] = None, poll: float = 2.0) -> "CheckpointInfo":
+        """Gregale only: captures this session's memory and disk once as a
+        named checkpoint and waits until it is ready. Start sessions from it
+        with Sandbox.create(checkpoint=name); it lives until deleted."""
+        self._conn.control("POST", "/checkpoints", json_body={"name": name, "labels": metadata})
+        while True:
+            try:
+                k = self._conn.api.control("GET", f"/v1/sandbox-checkpoints/{quote(name, safe='')}")
+            except ApiError as err:
+                raise to_sandbox_error(err, "Sandbox.create_checkpoint") from err
+            if k.get("state") == "ready":
+                return CheckpointInfo(id=k["id"], name=k["name"], state="ready")
+            if k.get("state") == "failed":
+                e = k.get("error") or {}
+                raise SandboxException(f"checkpoint {name} failed: {e.get('code', 'unknown')}: {e.get('message', '')}")
+            time.sleep(poll)
+
     def create_snapshot(self) -> "SnapshotInfo":
         res = self._conn.json("POST", "/workspace:persist", json_body={})
         return SnapshotInfo(snapshot_id=res["snapshot_id"])
@@ -806,6 +827,25 @@ class BrowserEndpoint:
 
 
 @dataclass
+class VolumeAttach:
+    """A named volume attached at create (ADR-20261209094558 §2). mode "rw"
+    takes the volume's one writer; "ro" reads a stored version, the newest
+    unless version names one."""
+
+    volume: str
+    mount_path: str
+    mode: str = "rw"
+    version: Optional[str] = None
+
+
+@dataclass
+class CheckpointInfo:
+    id: str
+    name: str
+    state: str
+
+
+@dataclass
 class SnapshotInfo:
     snapshot_id: str
     extra: Dict[str, Any] = field(default_factory=dict)
@@ -826,6 +866,8 @@ def _create_body(
     volume_gb: Optional[int] = None,
     vcpu: Optional[int] = None,
     resolution: Optional[Tuple[int, int]] = None,
+    checkpoint: Optional[str] = None,
+    volumes: Optional[List[VolumeAttach]] = None,
     locale: Optional[str] = None,
     timezone: Optional[str] = None,
     geolocation: Optional[Tuple[float, ...]] = None,
@@ -837,7 +879,12 @@ def _create_body(
     """The create request for these options, as POST /v1/sandboxes takes it."""
     name = template or "base"
     # A name that is not a preset is one of the account's templates.
-    source = {"preset": name} if name in PRESETS else {"preset": "codex"} if name in DEFAULT_TEMPLATES else {"template": name}
+    source: Dict[str, Any]
+    if checkpoint:
+        # A checkpoint fixes the session's shape, so no template goes with it.
+        source = {"checkpoint": checkpoint}
+    else:
+        source = {"preset": name} if name in PRESETS else {"preset": "codex"} if name in DEFAULT_TEMPLATES else {"template": name}
     if network is None and allow_internet_access is not None:
         network = "web" if allow_internet_access else "none"
     if egress_proxy:
@@ -866,6 +913,12 @@ def _create_body(
         "device": device or None,
         "viewport": _viewport(viewport, mobile),
         "user_agent": user_agent or None,
+        "volumes": [
+            {"volume": v.volume, "mount_path": v.mount_path, "mode": v.mode, **({"version": v.version} if v.version else {})}
+            for v in volumes
+        ]
+        if volumes
+        else None,
     }
 
 
