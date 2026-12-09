@@ -7413,6 +7413,59 @@ func (q *Queries) MarkSandboxVolumeBackupStored(ctx context.Context, db DBTX, ba
 	return result.RowsAffected(), nil
 }
 
+const meteredSandboxVolumeManifests = `-- name: MeteredSandboxVolumeManifests :many
+SELECT sb.account_id::text AS account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
+  FROM sandbox_sessions sb
+  JOIN sandbox_volumes v ON v.session_id=sb.id
+  JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id AND b.state <> 'deleted'
+ WHERE sb.state='paused'
+UNION ALL
+SELECT k.account_id::text, b.session_id::text, b.id::text, b.data_chunks
+  FROM sandbox_checkpoints k
+  JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
+  JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
+ WHERE k.deleted_at IS NULL
+UNION ALL
+SELECT x.account_id::text, x.volume_id::text, x.id::text, x.data_chunks
+  FROM sandbox_named_volume_versions x
+ WHERE x.state='stored'
+`
+
+type MeteredSandboxVolumeManifestsRow struct {
+	AccountID  string
+	OwnerID    string
+	ManifestID string
+	DataChunks int32
+}
+
+// The volume manifests RecordSandboxStorageHour meters: paused sessions'
+// newest backups, live checkpoints' backups and named volumes' stored
+// versions. owner_id is the manifest's volume in its key.
+func (q *Queries) MeteredSandboxVolumeManifests(ctx context.Context, db DBTX) ([]MeteredSandboxVolumeManifestsRow, error) {
+	rows, err := db.Query(ctx, meteredSandboxVolumeManifests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MeteredSandboxVolumeManifestsRow{}
+	for rows.Next() {
+		var i MeteredSandboxVolumeManifestsRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.OwnerID,
+			&i.ManifestID,
+			&i.DataChunks,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextSandboxActions = `-- name: NextSandboxActions :many
 SELECT DISTINCT ON (a.session_id) a.id::text AS id, a.session_id::text AS session_id, a.seq, a.kind, a.args
  FROM sandbox_actions a
@@ -8298,7 +8351,11 @@ func (q *Queries) RecordSandboxSessionUsage(ctx context.Context, db DBTX, arg Re
 }
 
 const recordSandboxStorageHour = `-- name: RecordSandboxStorageHour :execrows
-WITH paused AS (
+WITH dedup AS (
+  -- Two arrays of one length, zipped.
+  SELECT unnest($1::text[])::uuid AS account_id,
+    unnest($2::bigint[])::bigint AS volume_bytes
+), paused AS (
   SELECT sb.account_id, count(*)::integer AS sessions,
     coalesce(sum(cap.bytes), 0)::bigint AS capture_bytes, coalesce(sum(vol.bytes), 0)::bigint AS volume_bytes
     FROM sandbox_sessions sb
@@ -8339,7 +8396,7 @@ INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_by
   browser_recording_bytes)
 SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
   coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0) + coalesce(ck.capture_bytes, 0),
-  coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0) + coalesce(nv.volume_bytes, 0), coalesce(pr.bytes, 0),
+  coalesce(dd.volume_bytes, coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0) + coalesce(nv.volume_bytes, 0)), coalesce(pr.bytes, 0),
   coalesce(rc.bytes, 0)
   FROM accounts_metered m
   LEFT JOIN paused pa ON pa.account_id=m.account_id
@@ -8347,8 +8404,14 @@ SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE '
   LEFT JOIN recordings rc ON rc.account_id=m.account_id
   LEFT JOIN checkpoints ck ON ck.account_id=m.account_id
   LEFT JOIN named nv ON nv.account_id=m.account_id
+  LEFT JOIN dedup dd ON dd.account_id=m.account_id
 ON CONFLICT (account_id, hour) DO NOTHING
 `
+
+type RecordSandboxStorageHourParams struct {
+	DedupAccountIds  []string
+	DedupVolumeBytes []int64
+}
 
 // ADR-20261122132055 §8: each account's paused sessions and the bytes they
 // keep stored this UTC hour; the first sweep of the hour wins. A capture
@@ -8361,9 +8424,12 @@ ON CONFLICT (account_id, hour) DO NOTHING
 // checkpoint's capture adds to capture bytes and its volume backup's data
 // chunks to volume bytes, for as long as the checkpoint is not deleted;
 // §2.6: a named volume's stored versions add their data chunks to volume
-// bytes until the sweep deletes them.
-func (q *Queries) RecordSandboxStorageHour(ctx context.Context, db DBTX) (int64, error) {
-	result, err := db.Exec(ctx, recordSandboxStorageHour)
+// bytes until the sweep deletes them. §1.6/§2.6: agentd passes each
+// account's volume bytes with shared chunks counted once (dedup_*), read
+// from the manifests MeteredSandboxVolumeManifests lists; an account it
+// does not pass is summed per backup as before.
+func (q *Queries) RecordSandboxStorageHour(ctx context.Context, db DBTX, arg RecordSandboxStorageHourParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxStorageHour, arg.DedupAccountIds, arg.DedupVolumeBytes)
 	if err != nil {
 		return 0, err
 	}
@@ -9647,6 +9713,20 @@ SELECT coalesce(sum(coalesce(bytes, reserved_bytes)), 0)::bigint FROM sandbox_wo
 func (q *Queries) SandboxSnapshotBytesUsed(ctx context.Context, db DBTX, accountID string) (int64, error) {
 	row := db.QueryRow(ctx, sandboxSnapshotBytesUsed, accountID)
 	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const sandboxStorageHourRecorded = `-- name: SandboxStorageHourRecorded :one
+SELECT EXISTS (SELECT 1 FROM sandbox_storage_hours
+ WHERE hour = date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::boolean
+`
+
+// Whether a sweep recorded this UTC hour already: one statement records
+// every account's hour.
+func (q *Queries) SandboxStorageHourRecorded(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, sandboxStorageHourRecorded)
+	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
 }

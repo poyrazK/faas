@@ -1097,8 +1097,15 @@ DELETE FROM sandbox_volumes v USING sandbox_sessions sb
 -- checkpoint's capture adds to capture bytes and its volume backup's data
 -- chunks to volume bytes, for as long as the checkpoint is not deleted;
 -- §2.6: a named volume's stored versions add their data chunks to volume
--- bytes until the sweep deletes them.
-WITH paused AS (
+-- bytes until the sweep deletes them. §1.6/§2.6: agentd passes each
+-- account's volume bytes with shared chunks counted once (dedup_*), read
+-- from the manifests MeteredSandboxVolumeManifests lists; an account it
+-- does not pass is summed per backup as before.
+WITH dedup AS (
+  -- Two arrays of one length, zipped.
+  SELECT unnest(sqlc.arg(dedup_account_ids)::text[])::uuid AS account_id,
+    unnest(sqlc.arg(dedup_volume_bytes)::bigint[])::bigint AS volume_bytes
+), paused AS (
   SELECT sb.account_id, count(*)::integer AS sessions,
     coalesce(sum(cap.bytes), 0)::bigint AS capture_bytes, coalesce(sum(vol.bytes), 0)::bigint AS volume_bytes
     FROM sandbox_sessions sb
@@ -1139,7 +1146,7 @@ INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_by
   browser_recording_bytes)
 SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
   coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0) + coalesce(ck.capture_bytes, 0),
-  coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0) + coalesce(nv.volume_bytes, 0), coalesce(pr.bytes, 0),
+  coalesce(dd.volume_bytes, coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0) + coalesce(nv.volume_bytes, 0)), coalesce(pr.bytes, 0),
   coalesce(rc.bytes, 0)
   FROM accounts_metered m
   LEFT JOIN paused pa ON pa.account_id=m.account_id
@@ -1147,7 +1154,34 @@ SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE '
   LEFT JOIN recordings rc ON rc.account_id=m.account_id
   LEFT JOIN checkpoints ck ON ck.account_id=m.account_id
   LEFT JOIN named nv ON nv.account_id=m.account_id
+  LEFT JOIN dedup dd ON dd.account_id=m.account_id
 ON CONFLICT (account_id, hour) DO NOTHING;
+
+-- name: SandboxStorageHourRecorded :one
+-- Whether a sweep recorded this UTC hour already: one statement records
+-- every account's hour.
+SELECT EXISTS (SELECT 1 FROM sandbox_storage_hours
+ WHERE hour = date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::boolean;
+
+-- name: MeteredSandboxVolumeManifests :many
+-- The volume manifests RecordSandboxStorageHour meters: paused sessions'
+-- newest backups, live checkpoints' backups and named volumes' stored
+-- versions. owner_id is the manifest's volume in its key.
+SELECT sb.account_id::text AS account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
+  FROM sandbox_sessions sb
+  JOIN sandbox_volumes v ON v.session_id=sb.id
+  JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id AND b.state <> 'deleted'
+ WHERE sb.state='paused'
+UNION ALL
+SELECT k.account_id::text, b.session_id::text, b.id::text, b.data_chunks
+  FROM sandbox_checkpoints k
+  JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
+  JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
+ WHERE k.deleted_at IS NULL
+UNION ALL
+SELECT x.account_id::text, x.volume_id::text, x.id::text, x.data_chunks
+  FROM sandbox_named_volume_versions x
+ WHERE x.state='stored';
 
 -- name: ListSandboxStorageHours :many
 -- An account's metered hours from from_hour (inclusive) to to_hour

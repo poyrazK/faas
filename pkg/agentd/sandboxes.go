@@ -100,7 +100,9 @@ type SandboxStore interface {
 	MarkSandboxCheckpointsReady(ctx context.Context) (int, error)
 	SweepSandboxCheckpoints(ctx context.Context, captureWait, uploadWait time.Duration) (ready, failed, consumed int, err error)
 	// Storage metering (ADR-20261122132055 §8).
-	RecordSandboxStorageHour(ctx context.Context) (int, error)
+	RecordSandboxStorageHour(ctx context.Context, dedupVolumeBytes map[string]int64) (int, error)
+	SandboxStorageHourRecorded(ctx context.Context) (bool, error)
+	MeteredSandboxVolumeManifests(ctx context.Context) ([]agentstore.SandboxVolumeManifestRef, error)
 }
 
 // SandboxSchedd opens RunSandbox streams; scheddpb.ScheddClient implements
@@ -228,7 +230,9 @@ type Sandboxes struct {
 	scfg    SandboxConfig
 	log     *slog.Logger
 	metrics *Metrics
-	now     func() time.Time
+	// manifests caches the volume manifests the storage meter read.
+	manifests manifestChunkCache
+	now       func() time.Time
 	// actions are the held sessions that take browser actions
 	// (ADR-20261117065818 §2).
 	actions sandboxActions

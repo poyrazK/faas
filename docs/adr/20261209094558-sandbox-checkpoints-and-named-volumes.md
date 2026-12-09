@@ -252,7 +252,7 @@ Rollout steps 1 and 2 (§6) are built behind `FAAS_SANDBOX_CHECKPOINTS`. Where t
 - **Schema:** migration `…100` adds `sandbox_checkpoints`, the two session columns and two NOT VALID checks: capture purpose `checkpoint` and `sandbox_sessions_volume_gb_v3_check`, which lets a session started from a checkpoint (`checkpoint_id` set, `forked_from` NULL) carry a volume. `…200` validates them and drops the checks they replace.
 - **Fork requeue:** `RequeueSandboxForkElsewhere` keys on `fork_capture_id` instead of `forked_from`, so a checkpoint session whose claim node fails is requeued instead of left `starting`.
 - **Routes:** `POST /v1/sandboxes/{id}/checkpoints`, `GET /v1/sandbox-checkpoints`, `GET|DELETE /v1/sandbox-checkpoints/{id}` (id or name) and `POST /v1/sandbox-checkpoints/{id}/start {count}`; `POST /v1/sandboxes {checkpoint}` starts one session. They take the deploy write and read scopes until `sandboxes:read`/`sandboxes:write` (ADR-20261208082038, #8588) lands. Go client only.
-- **Metering:** checkpoint bytes are the capture plus its volume backup's chunks, added to `sandbox_storage`. Chunks shared with other checkpoints or paused sessions are not deduplicated yet, so a family of similar checkpoints is over-counted.
+- **Metering:** checkpoint bytes are the capture plus its volume backup's chunks, added to `sandbox_storage`. Volume bytes count each account's distinct chunks once, as §1.6 says; see "Chunk dedup" under Named volumes. A checkpoint's or volume's own `stored_bytes` in its view still counts its chunks alone.
 - **Metrics:** `sandbox_checkpoints_total{outcome}` is `captured`, `refused`, `orphaned`; `sandbox_checkpoint_start_seconds` is not built.
 
 Not built yet:
@@ -297,8 +297,11 @@ Rollout steps 3–5 (§6) are built behind `FAAS_SANDBOX_NAMED_VOLUMES` (with `F
 - **Session view:** `GET /v1/sandboxes/{id}` lists the session's attachments as `volumes` (volume ID, name, mount path, mode, pinned version) while the flag is on. The list and batch views leave them out.
 - **Versions:** the writer's vmmd backs up every `SandboxVolumeBackupSec` and once more on close (`final`), before the stream ends. agentd records each version under the writer's lease token, and the final one releases the lease. A writer that ends any other way gives the lease up in the sweep a minute later, losing at most one interval.
 - **Sweep:** deletes manifests of versions no longer kept (§2.6), every version of a deleted volume, and a deleted volume's node copy.
-- **Metering:** every stored version's data chunks are added to `sandbox_storage` volume bytes. Chunks shared between versions are not deduplicated.
-- **Not built:** nothing beyond deduplicating shared chunks in metering; the metal run and journey are pending. Booting a VM with the extra drives and guest mounts still needs a metal run.
+- **Metering, chunk dedup (§1.6, §2.6):** the hourly sweep counts each account's distinct chunks once in `sandbox_storage` volume bytes, across paused sessions' newest backups, live checkpoints' backups and named volume versions.
+  - Once per UTC hour, while the hour is not recorded yet, agentd lists those manifests (`MeteredSandboxVolumeManifests`), reads them and passes each account's distinct chunk count × 4 MiB to `RecordSandboxStorageHour`.
+  - Parsed chunk sets are cached in memory, since a manifest never changes. The cache keeps at most 2 Mi hashes (64 MiB) and forgets the oldest past that.
+  - A manifest it cannot read, such as one not uploaded yet, counts its `data_chunks`. If listing fails, every volume byte is summed per backup as before.
+- **Not built:** every slice is built; the metal run and journey are pending. Booting a VM with the extra drives and guest mounts still needs a metal run.
 
 ## Consequences
 

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -247,5 +248,45 @@ func TestSandboxNamedVolumePauseAndResume(t *testing.T) {
 	<-done
 	if v, _ := store.SandboxNamedVolume(ctx, account, vol.ID); v.WriterSessionID != "" {
 		t.Fatalf("the close's final version kept the lease: %+v", v)
+	}
+}
+
+// adr: 20261209094558 §1.6, §2.6 — the storage meter counts an account's
+// distinct chunks once: a volume copied from another's version shares its
+// chunks, and a manifest the meter cannot read counts its data chunks.
+func TestSandboxStorageMeterCountsSharedChunksOnce(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	blobs := &memStore{blob: map[string][]byte{}}
+	hash := func(i int) string { return strings.Repeat(strconv.Itoa(i), 64) }
+	version := func(name string, dataChunks int, chunks []string) {
+		t.Helper()
+		vol, err := store.CreateSandboxNamedVolume(ctx, agentstore.SandboxNamedVolumeCreate{AccountID: account, Name: name, SizeGB: 1, Max: 5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, node_id, reason, state,
+			data_chunks, stored_at) VALUES ($1, $2, $3, 'agents-1', 'end', 'stored', $4, now())`, id, vol.ID, account, dataChunks); err != nil {
+			t.Fatal(err)
+		}
+		if chunks == nil {
+			return
+		}
+		raw, _ := json.Marshal(volbackup.Manifest{Version: 1, ID: id, SizeBytes: int64(len(chunks)) * volbackup.ChunkBytes,
+			ChunkBytes: volbackup.ChunkBytes, Chunks: chunks})
+		blobs.blob[volbackup.ManifestKey(account, vol.ID, id)] = raw
+	}
+	version("data", 2, []string{hash(1), hash(2), ""})
+	version("copy", 3, []string{hash(1), hash(2), hash(3)})
+	version("pending", 1, nil)
+	sbx := newSandboxes(t, store, &fakeSandboxSchedd{scripts: map[string]string{}}, agentd.SandboxConfig{Workspaces: blobs})
+	if err := sbx.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var volumeBytes int64
+	if err := pool.QueryRow(ctx, `SELECT volume_bytes FROM sandbox_storage_hours WHERE account_id=$1`, account).Scan(&volumeBytes); err != nil ||
+		volumeBytes != (3+1)*volbackup.ChunkBytes {
+		t.Fatalf("metered volume bytes %d (want %d): %v", volumeBytes, (3+1)*volbackup.ChunkBytes, err)
 	}
 }
