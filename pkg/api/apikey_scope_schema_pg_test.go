@@ -78,7 +78,7 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 	}
 	// v8 (ADR-20261208082038) adds sandboxes:read and sandboxes:write.
 	constraintFailure(insert(ScopeSandboxesWrite))
-	upV8, downV8 := read("20261208222508100_api_key_sandboxes_scopes.sql")
+	upV8, downV8 := read("20261209111036100_api_key_sandboxes_scopes.sql")
 	for range 2 {
 		if _, err := pool.Exec(ctx, upV8); err != nil {
 			t.Fatal(err)
