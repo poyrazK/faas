@@ -18,7 +18,7 @@ func TestCandidateJudgesTheRunningVMMDsInventory(t *testing.T) {
 		t.Fatalf("inventory = %+v, %v", items, err)
 	}
 	sameJail := func(string) string { return f.jailRoot }
-	if v := CandidateAdoptionVerdicts(items, sameJail, false); len(v) != 1 || !v[0].Adoptable || v[0].AppID != "app-1" {
+	if v := CandidateAdoptionVerdicts(items, sameJail, false, false); len(v) != 1 || !v[0].Adoptable || v[0].AppID != "app-1" {
 		t.Fatalf("candidate verdicts = %+v", v)
 	}
 	// An app task needs no drain: the candidate would kill it, as a drain would.
@@ -29,7 +29,7 @@ func TestCandidateJudgesTheRunningVMMDsInventory(t *testing.T) {
 	if err != nil || len(taskItems) != 1 {
 		t.Fatalf("inventory = %+v, %v", taskItems, err)
 	}
-	if v := CandidateAdoptionVerdicts(taskItems, sameJail, false); len(v) != 1 || !v[0].Adoptable || v[0].Resolved != AdoptionResolvedKilled {
+	if v := CandidateAdoptionVerdicts(taskItems, sameJail, false, false); len(v) != 1 || !v[0].Adoptable || v[0].Resolved != AdoptionResolvedKilled {
 		t.Fatalf("app task verdicts = %+v", v)
 	}
 
@@ -61,7 +61,7 @@ func TestCandidateJudgesTheRunningVMMDsInventory(t *testing.T) {
 			if c.jail != nil {
 				jail = c.jail
 			}
-			v := CandidateAdoptionVerdicts([]AdoptionInventoryRecord{item}, jail, false)
+			v := CandidateAdoptionVerdicts([]AdoptionInventoryRecord{item}, jail, false, false)
 			if len(v) != 1 || v[0].Adoptable || v[0].Reason != c.reason || v[0].Instance != idLive {
 				t.Fatalf("verdict = %+v, want refused %q", v, c.reason)
 			}
@@ -81,7 +81,7 @@ func TestCandidateTreatsAGoneGuestAsNothingToAdopt(t *testing.T) {
 		if err != nil || len(items) != 1 {
 			t.Fatalf("inventory = %+v, %v", items, err)
 		}
-		v := CandidateAdoptionVerdicts(items, sameJail, false)
+		v := CandidateAdoptionVerdicts(items, sameJail, false, false)
 		records, err := f.journal.snapshot()
 		if err != nil || len(records) != 1 {
 			t.Fatalf("journal = %+v, %v", records, err)
@@ -122,7 +122,7 @@ func TestCandidateTreatsAGoneGuestAsNothingToAdopt(t *testing.T) {
 	if err != nil || len(items) != 1 || items[0].ProofOK || items[0].ProofReason != adoptionRefusedProcessAbsent {
 		t.Fatalf("exited guest with a block: inventory %+v, %v", items, err)
 	}
-	if v := CandidateAdoptionVerdicts(items, func(string) string { return g.jailRoot }, false); !v[0].Gone {
+	if v := CandidateAdoptionVerdicts(items, func(string) string { return g.jailRoot }, false, false); !v[0].Gone {
 		t.Fatalf("exited guest with a block: candidate %+v", v[0])
 	}
 	for _, reason := range []string{adoptionRefusedNoRecord, adoptionRefusedUnproven, adoptionRefusedArgv, adoptionRefusedAPIUnreachable, ""} {

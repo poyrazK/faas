@@ -1,0 +1,170 @@
+package fcvm
+
+import (
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/netns"
+)
+
+// ADR-20261122132055 amendment "adoption across a vmmd restart", step 2: a
+// vmmd that adopts sessions keeps a ready or frozen session and kills one
+// whose pause or fork capture was cut short; one that does not kills every
+// session, which is what a rollback to it does.
+func TestClassifySandboxRecord(t *testing.T) {
+	tests := []struct {
+		name         string
+		adopt        bool
+		op           string
+		wantResolved string
+	}{
+		{"switch off kills", false, "", AdoptionResolvedKilled},
+		{"switch off kills a frozen op too", false, adoptionOpFreeze, AdoptionResolvedKilled},
+		{"ready is adopted", true, "", ""},
+		{"interrupted freeze thaws", true, adoptionOpFreeze, AdoptionResolvedThawed},
+		{"interrupted thaw thaws", true, adoptionOpThaw, AdoptionResolvedThawed},
+		{"interrupted pause kills", true, adoptionOpPark, AdoptionResolvedKilled},
+		{"interrupted fork capture kills", true, adoptionOpSnapshot, AdoptionResolvedKilled},
+		{"interrupted stop kills", true, adoptionOpStop, AdoptionResolvedKilled},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAdoptionFixture(t)
+			block := f.block()
+			block.Kind = adoptionKindSandbox
+			block.Sandbox = json.RawMessage(`{"sandbox_id":"sbx-1"}`)
+			if tc.op != "" {
+				block.Lifecycle.Op = &resourceAdoptionOp{Kind: tc.op, Token: "op-1", Started: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)}
+			}
+			f.must(f.journal.recordAdoption(f.lease, f.process, block))
+			resolved, refused, ok := classifyRecord(f.record(), tc.adopt)
+			if !ok || resolved != tc.wantResolved {
+				t.Fatalf("classifyRecord = %q, %+v, %v; want %q", resolved, refused, ok, tc.wantResolved)
+			}
+		})
+	}
+}
+
+func sandboxAdoptionInstance() *Instance {
+	inst := &Instance{
+		Lease: journalTestLease(idLive, 3), Plan: api.PlanPro, AccountID: "acct-1",
+		ExecutionOnly: true, SandboxID: "sbx-1",
+		webAllow: []string{"example.com"}, webDeny: []string{"evil.example"},
+		webDomains:     map[string]struct{}{"b.example": {}, "a.example": {}},
+		sandboxSession: json.RawMessage(`{"profile":"default"}`),
+	}
+	applySandboxWebEgress(&inst.Net, inst.Plan)
+	return inst
+}
+
+func TestSandboxAdoptionBlockRoundTrip(t *testing.T) {
+	m := &Manager{adoptSandboxSessions: true, fcVersion: testFCVersion}
+	inst := sandboxAdoptionInstance()
+	block := m.adoptionBlockFor(inst, time.Now())
+	if block.Kind != adoptionKindSandbox || len(block.Sandbox) == 0 {
+		t.Fatalf("block kind %q sandbox %s; want kind sandbox", block.Kind, block.Sandbox)
+	}
+	got, err := decodeSandboxAdoption(&block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := resourceAdoptionSandbox{SandboxID: "sbx-1", Network: api.SandboxNetworkWeb, WebAllow: []string{"example.com"},
+		WebDeny: []string{"evil.example"}, WebDomains: []string{"a.example", "b.example"}, Session: json.RawMessage(`{"profile":"default"}`)}
+	gotJSON, _ := json.Marshal(got)
+	wantJSON, _ := json.Marshal(want)
+	if string(gotJSON) != string(wantJSON) {
+		t.Fatalf("decoded block = %s; want %s", gotJSON, wantJSON)
+	}
+
+	adopted := &Instance{Lease: inst.Lease, Plan: inst.Plan, Net: netns.Config{}}
+	adoptedSandboxInstance(adopted, got)
+	if !adopted.ExecutionOnly || adopted.SandboxID != "sbx-1" || !adopted.Net.SandboxWeb || !adopted.Net.DNSGated ||
+		!slices.Equal(adopted.Net.EgressPorts, sandboxWebEgressPorts) || adopted.Net.GuestMAC != netns.SandboxGuestMAC {
+		t.Fatalf("adopted sandbox instance = %+v", adopted)
+	}
+	if _, ok := adopted.webDomains["a.example"]; !ok || len(adopted.webDomains) != 2 ||
+		!slices.Equal(adopted.webAllow, inst.webAllow) || !slices.Equal(adopted.webDeny, inst.webDeny) ||
+		string(adopted.sandboxSession) != `{"profile":"default"}` {
+		t.Fatalf("adopted sandbox state = %+v", adopted)
+	}
+}
+
+func TestSandboxAdoptionBlockOnlyWhenAdoptable(t *testing.T) {
+	tests := []struct {
+		name   string
+		adopt  bool
+		mutate func(*Instance)
+	}{
+		{"switch off", false, func(*Instance) {}},
+		{"owner has not marked it", true, func(i *Instance) { i.sandboxSession = nil }},
+		{"agent tunnel", true, func(i *Instance) { i.agentEgressIP = netip.MustParseAddr("100.64.0.9") }},
+		{"not a session", true, func(i *Instance) { i.SandboxID = "" }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Manager{adoptSandboxSessions: tc.adopt, fcVersion: testFCVersion}
+			inst := sandboxAdoptionInstance()
+			tc.mutate(inst)
+			block := m.adoptionBlockFor(inst, time.Now())
+			if block.Kind != adoptionKindExecution || block.Sandbox != nil {
+				t.Fatalf("block kind %q sandbox %s; want an execution without a sandbox block", block.Kind, block.Sandbox)
+			}
+		})
+	}
+}
+
+func TestDecodeSandboxAdoptionIsStrict(t *testing.T) {
+	tests := []struct{ name, block, account string }{
+		{"unknown field", `{"sandbox_id":"s1","usage_baseline":{}}`, "acct-1"},
+		{"no session", `{"network":"web"}`, "acct-1"},
+		{"no account", `{"sandbox_id":"s1"}`, ""},
+		{"bad network", `{"sandbox_id":"s1","network":"open"}`, "acct-1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &resourceAdoption{Kind: adoptionKindSandbox, Sandbox: json.RawMessage(tc.block)}
+			a.Instance.AccountID = tc.account
+			if _, err := decodeSandboxAdoption(a); err == nil {
+				t.Fatal("decodeSandboxAdoption accepted the block")
+			}
+		})
+	}
+}
+
+func TestSetSandboxAdoptable(t *testing.T) {
+	m := &Manager{adoptSandboxSessions: true, live: map[string]*Instance{}}
+	inst := sandboxAdoptionInstance()
+	inst.sandboxSession = nil
+	m.live[idLive] = inst
+	if _, err := m.SetSandboxAdoptable(idLive, "other", json.RawMessage(`{}`)); !errors.Is(err, ErrSandboxNotFound) {
+		t.Fatalf("wrong session: err = %v; want ErrSandboxNotFound", err)
+	}
+	if _, err := m.SetSandboxAdoptable(idLive, "sbx-1", json.RawMessage(`{`)); err == nil {
+		t.Fatal("accepted state that is not JSON")
+	}
+	if _, err := m.SetSandboxAdoptable(idLive, "sbx-1", json.RawMessage(`{"v":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	got := m.AdoptedSandboxes()
+	if len(got) != 1 || got[0].Instance != idLive || got[0].SandboxID != "sbx-1" || got[0].AccountID != "acct-1" || string(got[0].Session) != `{"v":1}` {
+		t.Fatalf("AdoptedSandboxes = %+v", got)
+	}
+	if _, err := m.SetSandboxAdoptable(idLive, "sbx-1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.AdoptedSandboxes(); len(got) != 0 {
+		t.Fatalf("cleared session still listed: %+v", got)
+	}
+	m.adoptSandboxSessions = false
+	if _, err := m.SetSandboxAdoptable(idLive, "sbx-1", json.RawMessage(`{"v":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.AdoptedSandboxes(); len(got) != 0 {
+		t.Fatalf("switch off still records state: %+v", got)
+	}
+}

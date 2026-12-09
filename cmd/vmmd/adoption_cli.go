@@ -114,7 +114,7 @@ func adoptionCheckCommand(args []string, stdout, stderr io.Writer) int {
 			break
 		}
 		res.Records = len(items)
-		for _, v := range fcvm.CandidateAdoptionVerdicts(items, fcvm.JailerChrootRoot, cfg.AdoptAdmittedRuntimes) {
+		for _, v := range fcvm.CandidateAdoptionVerdicts(items, fcvm.JailerChrootRoot, cfg.AdoptAdmittedRuntimes, false) {
 			if v.Adoptable && v.Resolved == fcvm.AdoptionResolvedKilled {
 				res.Killed = append(res.Killed, v.Instance)
 				continue

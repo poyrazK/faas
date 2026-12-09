@@ -47,8 +47,16 @@ func (m *Manager) restoreAdoptedEgress(ctx context.Context, inst *Instance) erro
 		return errors.New("surviving egress policy is inconsistent or missing DNS gating")
 	}
 	// Reapply the current plan's connection limits. Preserve the exact live
-	// ports only if they still satisfy that plan's canonical policy.
-	applyTenantEgressPolicy(&inst.Net, inst.Plan, v4.ports)
+	// ports only if they still satisfy that plan's canonical policy. A
+	// sandbox session's mode set its fixed ports and DNS gating already
+	// (adoptedSandboxInstance).
+	if inst.Net.SandboxRegistries || inst.Net.SandboxWeb {
+		if !v4.gated {
+			return errors.New("surviving sandbox egress policy is not DNS-gated")
+		}
+	} else {
+		applyTenantEgressPolicy(&inst.Net, inst.Plan, v4.ports)
+	}
 	canonical := slices.Clone(inst.Net.EgressPorts)
 	slices.Sort(canonical)
 	if !slices.Equal(canonical, v4.ports) {

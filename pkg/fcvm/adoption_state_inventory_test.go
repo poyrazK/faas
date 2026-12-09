@@ -128,8 +128,9 @@ var adoptionInstanceInventory = map[string]string{
 	"admissionHeldFrom":               "rebuilt",
 	"executionTemplateOnly":           "refused", // template captures retain the disposable execution journal kind
 	"ExecutionOnly":                   "refused", // execution kind
-	"SandboxID":                       "refused", // sandbox sessions are execution-only
-	"agentEgressIP":                   "refused", // a sandbox session's agent tunnel address (ADR-20261117185346)
+	"SandboxID":                       "rebuilt", // a marked session's sandbox block (sandbox_adoption.go); any other session is killed
+	"sandboxSession":                  "rebuilt", // the owner's state in the sandbox block
+	"agentEgressIP":                   "refused", // a session on the agent tunnel is never marked adoptable (ADR-20261117185346)
 	"ExecutionID":                     "refused",
 	"ExecutionLeaseToken":             "refused",
 	"ExecutionOutboundIntegrationIDs": "refused",
@@ -207,11 +208,11 @@ var adoptionInstanceInventory = map[string]string{
 	"databaseEgress":           "rebuilt", // surviving egress_db pairs retain their remaining lifetimes
 	"environmentBranch":        "refused", // a contained branch guest is not adopted (ADR-20261031193635)
 	"branchDatabaseEgress":     "refused", // its branch_db pairs go with it
-	"webDomains":               "reset",   // a restart restarts the web session's distinct-domain count (ADR-20261112121456 §4)
-	"webAllow":                 "refused", // a sandbox session's domain policy; sessions are not adopted (ADR-20261117091026 §3)
-	"webDeny":                  "refused",
-	"webLog":                   "refused", // its domain log (ADR-20261117091026 §4)
-	"webRefusedLogged":         "refused",
+	"webDomains":               "rebuilt", // the sandbox block keeps the web session's granted domains (ADR-20261112121456 §4)
+	"webAllow":                 "rebuilt", // a sandbox session's domain policy, in its sandbox block (ADR-20261117091026 §3)
+	"webDeny":                  "rebuilt",
+	"webLog":                   "reset", // its domain log since the last drain (ADR-20261117091026 §4); entries not yet drained are lost
+	"webRefusedLogged":         "reset",
 	"TailCount":                "reset", // the host only ever sees decrements
 	"tailSecondsAccum":         "reset", // informational, not billed
 	"adoptionVCPUs":            "rebuilt",

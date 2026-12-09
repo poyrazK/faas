@@ -335,6 +335,15 @@ gateway holds no database credentials and signs nothing, so it asks apid.
 
 **Evidence before step 2 turns on:** a metal test that starts a session, restarts vmmd, reattaches and finds its workspace file and non-decreasing usage, then a leakcheck. After that, a production check that a session survives a release rollout.
 
+**Step 2, node side as built (`pkg/fcvm`, dark).**
+
+- **Switch.** `Manager.WithSandboxAdoption`. vmmd reads it from `FAAS_VMMD_ADOPT_SANDBOX_SESSIONS` (next PR, with the owner side); until then nothing turns it on.
+- **Marked by the owner.** A session is journaled as kind `sandbox` only while its owner has marked it adoptable (`SetSandboxAdoptable` with the owner's opaque state). Clearing the mark rewrites the record before the call returns, so a task never starts in a VM whose record still says adoptable. Every other session stays kind `execution` and is killed at a restart, as before.
+- **Block.** Sandbox id, network mode, web allow and deny lists, the granted domains, and the owner's state. Adoption decodes it strictly and kills a session whose block has a field it does not know.
+- **Not adoptable here.** A session on the agent tunnel (its registration is not journaled) is never marked. A session whose record carries an interrupted pause or fork capture (operation `park` or `snapshot`) or stop is killed. An interrupted freeze or thaw resumes, as for apps.
+- **Adopted.** The successor restores the session id, the mode's egress (fixed ports, DNS gating, guest MAC), the domain sets and the owner's state, and checks that the surviving namespace is DNS-gated. A quiet-paused session is resumed. No probe loops start: `Wake` starts none for a session. `AdoptedSandboxes` lists the adopted sessions for the owner.
+- **Metal.** `TestMetalAdoptionKinds/sandbox_session_adopted_running`: a session writes a file, its vmmd is SIGKILLed, the successor adopts it running, lists it with its state, and reads the file back; then a leakcheck.
+
 ## Open questions
 
 1. **Prices:** GB-month for stored bytes and the free allowance, alongside `k` and the 256 MB floor.
