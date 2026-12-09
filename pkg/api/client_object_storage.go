@@ -169,6 +169,31 @@ func (c *Client) ListBucketObjects(ctx context.Context, slug, bucket, prefix, cu
 	return out, err
 }
 
+func (c *Client) GetBucketObjectSyncChecksum(ctx context.Context, slug, bucket, key, etag string) (ObjectSyncChecksum, error) {
+	query := url.Values{"key": {key}}
+	headers := http.Header{"If-Match": {etag}}
+	return c.getBucketObjectSyncChecksum(ctx, slug, bucket, query, headers)
+}
+
+// GetBucketObjectVersionSyncChecksum reads checksum metadata for one owned immutable version.
+func (c *Client) GetBucketObjectVersionSyncChecksum(ctx context.Context, slug, bucket, key, versionID string) (ObjectSyncChecksum, error) {
+	query := url.Values{"key": {key}, "version_id": {versionID}}
+	return c.getBucketObjectSyncChecksum(ctx, slug, bucket, query, nil)
+}
+
+func (c *Client) getBucketObjectSyncChecksum(ctx context.Context, slug, bucket string, query url.Values, headers http.Header) (ObjectSyncChecksum, error) {
+	var out ObjectSyncChecksum
+	err := c.doWithHeaders(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(slug)+"/buckets/"+url.PathEscape(bucket)+"/objects/checksum?"+query.Encode(), nil, &out, headers)
+	return out, err
+}
+
+// BatchBucketObjectSyncHead reads metadata without issuing transfer capabilities.
+func (c *Client) BatchBucketObjectSyncHead(ctx context.Context, slug, bucket string, req ObjectSyncHeadBatchRequest) (ObjectSyncHeadBatch, error) {
+	var out ObjectSyncHeadBatch
+	err := c.doWithoutIdempotencyKey(ctx, http.MethodPost, "/v1/apps/"+url.PathEscape(slug)+"/buckets/"+url.PathEscape(bucket)+"/objects/sync-head", req, &out)
+	return out, err
+}
+
 func (c *Client) DeleteBucketObject(ctx context.Context, slug, bucket, key string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/apps/"+url.PathEscape(slug)+"/buckets/"+url.PathEscape(bucket)+"/objects?"+url.Values{"key": {key}}.Encode(), nil, nil)
 }
@@ -176,8 +201,37 @@ func (c *Client) DeleteBucketObject(ctx context.Context, slug, bucket, key strin
 // SignBucketObject only contacts Gregale. Execute the returned capability with
 // a separate HTTP client; never send the Gregale token to its provider URL.
 func (c *Client) SignBucketObject(ctx context.Context, slug, bucket string, req ObjectSignRequest) (ObjectSignedRequest, error) {
+	return c.signBucketObject(ctx, slug, bucket, req, nil)
+}
+
+func (c *Client) SignPlannedBucketObjectPart(ctx context.Context, slug, bucket string, req ObjectSignRequest, proof string) (ObjectSignedRequest, error) {
+	headers := http.Header{}
+	headers.Set(ObjectDownloadPartProofHeader, proof)
+	return c.signBucketObject(ctx, slug, bucket, req, headers)
+}
+
+func (c *Client) signBucketObject(ctx context.Context, slug, bucket string, req ObjectSignRequest, headers http.Header) (ObjectSignedRequest, error) {
 	var out ObjectSignedRequest
-	err := c.do(ctx, http.MethodPost, "/v1/apps/"+url.PathEscape(slug)+"/buckets/"+url.PathEscape(bucket)+"/signed-url", req, &out)
+	err := c.doWithHeaders(ctx, http.MethodPost, "/v1/apps/"+url.PathEscape(slug)+"/buckets/"+url.PathEscape(bucket)+"/signed-url", req, &out, headers)
+	return out, err
+}
+
+func (c *Client) PlanBucketObjectDownload(ctx context.Context, slug, bucket string, req ObjectDownloadPlanRequest) (ObjectDownloadPlan, error) {
+	var out ObjectDownloadPlan
+	err := c.do(ctx, http.MethodPost, "/v1/apps/"+url.PathEscape(slug)+"/buckets/"+url.PathEscape(bucket)+"/download-plan", req, &out)
+	return out, err
+}
+
+func (c *Client) SignPlannedBucketObjectParts(ctx context.Context, slug, bucket string, req ObjectDownloadPartBatchRequest) (ObjectDownloadPartBatch, error) {
+	var out ObjectDownloadPartBatch
+	err := c.do(ctx, http.MethodPost, "/v1/apps/"+url.PathEscape(slug)+"/buckets/"+url.PathEscape(bucket)+"/download-plan/parts", req, &out)
+	return out, err
+}
+
+// ReleasePlannedBucketObjectParts revokes the caller's unused download grants.
+func (c *Client) ReleasePlannedBucketObjectParts(ctx context.Context, slug, bucket string, req ObjectDownloadPartBatchReleaseRequest) (ObjectDownloadPartBatchRelease, error) {
+	var out ObjectDownloadPartBatchRelease
+	err := c.do(ctx, http.MethodPost, "/v1/apps/"+url.PathEscape(slug)+"/buckets/"+url.PathEscape(bucket)+"/download-plan/parts/release", req, &out)
 	return out, err
 }
 

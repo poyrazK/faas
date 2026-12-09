@@ -54,6 +54,7 @@ export type AppBindingInventoryItem = {
    */
   verification_status: string;
   verification?: BindingVerification;
+  restored_object_verification?: BindingVerification;
   refresh?: BindingRefresh;
   application_adoption?: BindingApplicationAdoption;
   /**

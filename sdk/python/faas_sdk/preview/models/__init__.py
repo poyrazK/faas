@@ -96,6 +96,8 @@ from .adopt_environment_git_ops_response import AdoptEnvironmentGitOpsResponse
 from .adopt_environment_git_ops_response_status import AdoptEnvironmentGitOpsResponseStatus
 from .advance_canary_request import AdvanceCanaryRequest
 from .advance_deployment_canary_response_202 import AdvanceDeploymentCanaryResponse202
+from .advance_operator_multipart_retry_confirm import AdvanceOperatorMultipartRetryConfirm
+from .advance_operator_multipart_retry_operation import AdvanceOperatorMultipartRetryOperation
 from .advance_stored_workflow_live_suite_request import AdvanceStoredWorkflowLiveSuiteRequest
 from .after_restore_hook import AfterRestoreHook
 from .after_restore_hook_identity import AfterRestoreHookIdentity
@@ -1129,6 +1131,9 @@ from .create_application_standard_publisher_request import CreateApplicationStan
 from .create_application_standard_version_request import CreateApplicationStandardVersionRequest
 from .create_billing_run_request import CreateBillingRunRequest
 from .create_binding_verification_run_request import CreateBindingVerificationRunRequest
+from .create_binding_verification_run_request_object_storage_probes import (
+    CreateBindingVerificationRunRequestObjectStorageProbes,
+)
 from .create_binding_verification_run_request_service_targets import CreateBindingVerificationRunRequestServiceTargets
 from .create_commit_source_body import CreateCommitSourceBody
 from .create_commit_source_request import CreateCommitSourceRequest
@@ -4019,7 +4024,16 @@ from .object_derive_rule_values import ObjectDeriveRuleValues
 from .object_derive_rules import ObjectDeriveRules
 from .object_derive_rules_request import ObjectDeriveRulesRequest
 from .object_derive_rules_request_managed_by import ObjectDeriveRulesRequestManagedBy
+from .object_download_part_batch import ObjectDownloadPartBatch
+from .object_download_part_batch_release import ObjectDownloadPartBatchRelease
+from .object_download_part_batch_release_request import ObjectDownloadPartBatchReleaseRequest
+from .object_download_part_batch_request import ObjectDownloadPartBatchRequest
+from .object_download_part_proof import ObjectDownloadPartProof
+from .object_download_part_resume_range import ObjectDownloadPartResumeRange
+from .object_download_plan import ObjectDownloadPlan
+from .object_download_plan_request import ObjectDownloadPlanRequest
 from .object_download_resume_range import ObjectDownloadResumeRange
+from .object_download_signed_part import ObjectDownloadSignedPart
 from .object_encryption import ObjectEncryption
 from .object_encryption_algorithm import ObjectEncryptionAlgorithm
 from .object_encryption_capabilities import ObjectEncryptionCapabilities
@@ -4105,6 +4119,12 @@ from .object_storage_usage_report import ObjectStorageUsageReport
 from .object_storage_usage_response import ObjectStorageUsageResponse
 from .object_storage_usage_response_billing_mode import ObjectStorageUsageResponseBillingMode
 from .object_storage_usage_unavailable_meters_item import ObjectStorageUsageUnavailableMetersItem
+from .object_sync_checksum import ObjectSyncChecksum
+from .object_sync_head_batch import ObjectSyncHeadBatch
+from .object_sync_head_batch_request import ObjectSyncHeadBatchRequest
+from .object_sync_head_result import ObjectSyncHeadResult
+from .object_sync_head_result_status import ObjectSyncHeadResultStatus
+from .object_sync_head_target import ObjectSyncHeadTarget
 from .object_tagging_request import ObjectTaggingRequest
 from .object_tagging_request_tags import ObjectTaggingRequestTags
 from .object_tagging_result import ObjectTaggingResult
@@ -5228,6 +5248,11 @@ from .operator_intent_response import OperatorIntentResponse
 from .operator_intent_response_kind import OperatorIntentResponseKind
 from .operator_intent_response_metadata import OperatorIntentResponseMetadata
 from .operator_intent_response_status import OperatorIntentResponseStatus
+from .operator_multipart_recovery_item import OperatorMultipartRecoveryItem
+from .operator_multipart_recovery_item_operation import OperatorMultipartRecoveryItemOperation
+from .operator_multipart_recovery_response import OperatorMultipartRecoveryResponse
+from .operator_multipart_recovery_response_cooldown_reason import OperatorMultipartRecoveryResponseCooldownReason
+from .operator_multipart_retry_response import OperatorMultipartRetryResponse
 from .operator_park_execution_response import OperatorParkExecutionResponse
 from .operator_park_execution_response_action import OperatorParkExecutionResponseAction
 from .operator_park_execution_response_phase import OperatorParkExecutionResponsePhase
@@ -6734,6 +6759,7 @@ from .restore_deleted_app_body import RestoreDeletedAppBody
 from .restore_managed_postgres_database_request import RestoreManagedPostgresDatabaseRequest
 from .restore_mcp_readiness_policy_request import RestoreMCPReadinessPolicyRequest
 from .restore_stored_workflow_revision_request import RestoreStoredWorkflowRevisionRequest
+from .restored_object_probe import RestoredObjectProbe
 from .resume_environment_automation_response import ResumeEnvironmentAutomationResponse
 from .resume_project_migration_request import ResumeProjectMigrationRequest
 from .resume_stored_workflow_failure_pause_request import ResumeStoredWorkflowFailurePauseRequest
@@ -6753,6 +6779,9 @@ from .reuse_workflow_operation_upload_x_gregale_operation_execution_kind import 
     ReuseWorkflowOperationUploadXGregaleOperationExecutionKind,
 )
 from .review_binding_verification_request import ReviewBindingVerificationRequest
+from .review_binding_verification_request_object_storage_probes import (
+    ReviewBindingVerificationRequestObjectStorageProbes,
+)
 from .review_binding_verification_request_service_targets import ReviewBindingVerificationRequestServiceTargets
 from .review_project_binding_verification_request import ReviewProjectBindingVerificationRequest
 from .revoke_application_standard_exception_request import RevokeApplicationStandardExceptionRequest
@@ -7441,6 +7470,9 @@ from .set_app_protection_request_state import SetAppProtectionRequestState
 from .set_app_static_egress_ip_request import SetAppStaticEgressIPRequest
 from .set_application_standard_local_intent_request import SetApplicationStandardLocalIntentRequest
 from .set_binding_release_policy_request import SetBindingReleasePolicyRequest
+from .set_binding_release_policy_request_environment_object_storage_probes import (
+    SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes,
+)
 from .set_binding_release_policy_request_mode import SetBindingReleasePolicyRequestMode
 from .set_canary_route_gate_request import SetCanaryRouteGateRequest
 from .set_canary_route_gate_request_mode import SetCanaryRouteGateRequestMode
@@ -8426,6 +8458,8 @@ __all__ = (
     "AdoptEnvironmentGitOpsResponseStatus",
     "AdvanceCanaryRequest",
     "AdvanceDeploymentCanaryResponse202",
+    "AdvanceOperatorMultipartRetryConfirm",
+    "AdvanceOperatorMultipartRetryOperation",
     "AdvanceStoredWorkflowLiveSuiteRequest",
     "AfterRestoreHook",
     "AfterRestoreHookIdentity",
@@ -9443,6 +9477,7 @@ __all__ = (
     "CreateAppWebhookRequestRetryPolicy",
     "CreateBillingRunRequest",
     "CreateBindingVerificationRunRequest",
+    "CreateBindingVerificationRunRequestObjectStorageProbes",
     "CreateBindingVerificationRunRequestServiceTargets",
     "CreateCommitSourceBody",
     "CreateCommitSourceRequest",
@@ -12201,7 +12236,16 @@ __all__ = (
     "ObjectDeriveRulesRequest",
     "ObjectDeriveRulesRequestManagedBy",
     "ObjectDeriveRuleValues",
+    "ObjectDownloadPartBatch",
+    "ObjectDownloadPartBatchRelease",
+    "ObjectDownloadPartBatchReleaseRequest",
+    "ObjectDownloadPartBatchRequest",
+    "ObjectDownloadPartProof",
+    "ObjectDownloadPartResumeRange",
+    "ObjectDownloadPlan",
+    "ObjectDownloadPlanRequest",
     "ObjectDownloadResumeRange",
+    "ObjectDownloadSignedPart",
     "ObjectEncryption",
     "ObjectEncryptionAlgorithm",
     "ObjectEncryptionCapabilities",
@@ -12287,6 +12331,12 @@ __all__ = (
     "ObjectStorageUsageResponse",
     "ObjectStorageUsageResponseBillingMode",
     "ObjectStorageUsageUnavailableMetersItem",
+    "ObjectSyncChecksum",
+    "ObjectSyncHeadBatch",
+    "ObjectSyncHeadBatchRequest",
+    "ObjectSyncHeadResult",
+    "ObjectSyncHeadResultStatus",
+    "ObjectSyncHeadTarget",
     "ObjectTaggingRequest",
     "ObjectTaggingRequestTags",
     "ObjectTaggingResult",
@@ -13302,6 +13352,11 @@ __all__ = (
     "OperatorIntentResponseKind",
     "OperatorIntentResponseMetadata",
     "OperatorIntentResponseStatus",
+    "OperatorMultipartRecoveryItem",
+    "OperatorMultipartRecoveryItemOperation",
+    "OperatorMultipartRecoveryResponse",
+    "OperatorMultipartRecoveryResponseCooldownReason",
+    "OperatorMultipartRetryResponse",
     "OperatorParkExecutionResponse",
     "OperatorParkExecutionResponseAction",
     "OperatorParkExecutionResponsePhase",
@@ -14713,6 +14768,7 @@ __all__ = (
     "ResourceStatusKind",
     "RestoreAppBody",
     "RestoreDeletedAppBody",
+    "RestoredObjectProbe",
     "RestoreManagedPostgresDatabaseRequest",
     "RestoreMCPReadinessPolicyRequest",
     "RestoreStoredWorkflowRevisionRequest",
@@ -14731,6 +14787,7 @@ __all__ = (
     "ReuseWorkflowOperationArtifactXGregaleOperationExecutionKind",
     "ReuseWorkflowOperationUploadXGregaleOperationExecutionKind",
     "ReviewBindingVerificationRequest",
+    "ReviewBindingVerificationRequestObjectStorageProbes",
     "ReviewBindingVerificationRequestServiceTargets",
     "ReviewProjectBindingVerificationRequest",
     "RevokeApplicationStandardExceptionRequest",
@@ -15413,6 +15470,7 @@ __all__ = (
     "SetAppProtectionRequestState",
     "SetAppStaticEgressIPRequest",
     "SetBindingReleasePolicyRequest",
+    "SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes",
     "SetBindingReleasePolicyRequestMode",
     "SetCanaryRouteGateRequest",
     "SetCanaryRouteGateRequestMode",

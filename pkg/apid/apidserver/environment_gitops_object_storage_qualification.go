@@ -6,11 +6,13 @@ import (
 	"crypto/subtle"
 	"errors"
 	"log/slog"
+	"time"
 
 	"filippo.io/age"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/bindingprobe"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -22,6 +24,7 @@ var (
 )
 
 type objectStorageCanary func(ctx context.Context, prefix, mode string, getenv func(string) string) api.ObjectStorageBindingProbeReport
+type restoredObjectCanary func(ctx context.Context, spec objectreadprobe.Spec, getenv func(string) string) api.ObjectStorageReadProbeReport
 
 // verifyCandidateCredentials records receipts for the graph's unverified
 // managed PostgreSQL and object storage deliveries before activation.
@@ -60,7 +63,7 @@ func (b *environmentGitOpsBackend) verifyCandidateObjectStorageCredentials(ctx c
 }
 
 func verifyCandidateObjectStorageCredential(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck) error {
-	return verifyCandidateObjectStorageCredentialWith(ctx, hostCredentialIdentities(), hostCredentialHMACKey(), candidateObjectStorageCanary, c)
+	return verifyCandidateObjectStorageCredentialWith(ctx, hostCredentialIdentities(), hostCredentialHMACKey(), candidateObjectStorageCanary, bindingprobe.ObjectStorageRead, c)
 }
 
 func candidateObjectStorageCanary(ctx context.Context, prefix, mode string, getenv func(string) string) api.ObjectStorageBindingProbeReport {
@@ -78,7 +81,7 @@ func candidateObjectStorageCanary(ctx context.Context, prefix, mode string, gete
 // URL must name the guest endpoint for its bucket; the runtime probe checks
 // the credentials themselves.
 func verifyCandidateObjectStorageCredentialWith(ctx context.Context, identities []*age.X25519Identity, hmacKey []byte,
-	canary objectStorageCanary, c state.EnvironmentQualificationObjectStorageCheck) error {
+	canary objectStorageCanary, read restoredObjectCanary, c state.EnvironmentQualificationObjectStorageCheck) error {
 	if len(identities) == 0 || len(hmacKey) == 0 {
 		return errCandidateObjectStorageUnavailable
 	}
@@ -95,7 +98,11 @@ func verifyCandidateObjectStorageCredentialWith(ctx context.Context, identities 
 	if len(values) != len(expected) {
 		return errCandidateObjectStorageChanged
 	}
-	report := canary(ctx, c.Prefix, c.Mode, func(key string) string { return values[key] })
+	getenv := func(key string) string { return values[key] }
+	if c.RestoredObjectRequirement != "" {
+		return verifyCandidateRestoredObject(ctx, read, c, getenv)
+	}
+	report := canary(ctx, c.Prefix, c.Mode, getenv)
 	wantMode := c.Mode
 	if wantMode == "read" {
 		wantMode = ""
@@ -167,4 +174,24 @@ func openCandidateObjectStorageDeliveries(identities []*age.X25519Identity, hmac
 		values[s.Key] = value
 	}
 	return values, nil
+}
+
+func verifyCandidateRestoredObject(ctx context.Context, read restoredObjectCanary, c state.EnvironmentQualificationObjectStorageCheck, getenv func(string) string) error {
+	if c.RestoredObjectProbe == nil || c.Mode != "read" ||
+		(c.Permission != api.ObjectBucketPermissionRead && c.Permission != api.ObjectBucketPermissionReadWrite) {
+		return errCandidateObjectStorageChanged
+	}
+	spec, ok := c.RestoredObjectProbe.Match(c.Prefix, c.RestoredObjectRequirement, time.Now())
+	if !ok || !spec.MatchesDestination(getenv(c.Prefix+"_ENDPOINT"), getenv(c.Prefix+"_REGION"), getenv(c.Prefix+"_BUCKET")) {
+		return errCandidateObjectStorageChanged
+	}
+	_, expires, _ := api.ParseRestoredObjectPolicy(c.RestoredObjectRequirement)
+	bounded, cancel := context.WithDeadline(ctx, expires)
+	defer cancel()
+	report := read(bounded, spec, getenv)
+	if bounded.Err() != nil || !time.Now().Before(expires) || !report.Passed || report.Code != "verified" ||
+		report.Prefix != spec.Prefix || report.SHA256 != spec.SHA256 || report.Bytes < 0 || report.Bytes > objectreadprobe.MaxBytes {
+		return errCandidateObjectStorageProbe
+	}
+	return nil
 }

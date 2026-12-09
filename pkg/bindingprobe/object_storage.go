@@ -115,15 +115,7 @@ func objectStorage(ctx context.Context, prefix string, getenv func(string) strin
 		}
 		provider = credentials.StaticCredentialsProvider{Value: creds}
 	}
-	client := s3.New(s3.Options{
-		Region: values[1], BaseEndpoint: aws.String(values[0]), UsePathStyle: true,
-		Credentials: provider,
-		HTTPClient: &http.Client{Transport: observation, Timeout: objectStorageAttemptTimeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		RetryMaxAttempts:           1,
-		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
-		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
-	})
+	client := objectStorageProbeClientWith(values[0], values[1], provider, observation)
 	if mode != "" {
 		return objectStorageWrite(probeContext, client, observation, values[2], report)
 	}
@@ -189,6 +181,22 @@ func keylessCredentials(ctx context.Context, rawURL string) (aws.Credentials, er
 	}
 	return aws.Credentials{AccessKeyID: body.AccessKeyID, SecretAccessKey: body.SecretAccessKey, SessionToken: body.Token,
 		CanExpire: !body.Expiration.IsZero(), Expires: body.Expiration}, nil
+}
+
+func objectStorageProbeClient(endpoint, region, accessKey, secretKey string, transport http.RoundTripper) *s3.Client {
+	return objectStorageProbeClientWith(endpoint, region, credentials.NewStaticCredentialsProvider(accessKey, secretKey, ""), transport)
+}
+
+func objectStorageProbeClientWith(endpoint, region string, provider aws.CredentialsProvider, transport http.RoundTripper) *s3.Client {
+	return s3.New(s3.Options{
+		Region: region, BaseEndpoint: aws.String(endpoint), UsePathStyle: true,
+		Credentials: provider,
+		HTTPClient: &http.Client{Transport: transport, Timeout: objectStorageAttemptTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		RetryMaxAttempts:           1,
+		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
+		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
+	})
 }
 
 type objectStorageTransport struct {

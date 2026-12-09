@@ -1,4 +1,4 @@
--- filename: 20261208152932446_keyless_bucket_bindings.sql
+-- filename: 20261209083934100_keyless_bucket_bindings.sql
 -- Keyless bucket bindings (ADR-20261208152756): a compute binding whose key is
 -- never delivered or resolved, and workload credentials issued from it.
 -- migration-compat: expand
