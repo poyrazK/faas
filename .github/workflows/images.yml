@@ -167,6 +167,7 @@ jobs:
           printf '%s\n' "$changed"
           builder=false
           bases=false
+          guestinit=false
 
           # builder-base embeds guest/init. Keep its imported local Go
           # packages in this list so a shared wire-contract change rebuilds
@@ -177,14 +178,14 @@ jobs:
           # Pull requests skip the shared pkg/* entries: pkg/api changes in
           # most PRs, which rebuilt builder-base (~8 runner minutes) on ~40%
           # of pushes, and nothing consumes a PR's builder image (release.yml
-          # and builder-native wait for main's publish). ci-light compiles
-          # guest/init whenever an exported name it uses changes
-          # (select_importers.py); pushes and merge groups still rebuild.
+          # and builder-native wait for main's publish). Such a PR instead
+          # cross-compiles guest/init exactly as builder-base.Dockerfile does
+          # (guestinit=true, below); pushes and merge groups still rebuild.
           builder_shared='^pkg/(api|executionprofiles|executionproto|profileproto|reqbudget|sourcecontext|statefuldenylist)/'
           if grep -Eq '^(images/(builder-base\.Dockerfile|buildkit-frontend-startup\.patch|buildkit-session-health\.patch|builder-resolv\.conf|Dockerfile\.lock)$|guest/(init|executor)/|go\.(mod|sum)$|pkg/fcvm/builder_acceptance_metal_test\.go$|scripts/ci/(install-grype|update-grype-db|scan-oci-image)\.sh$|\.github/workflows/images\.yml$)' <<<"$changed"; then
             builder=true
-          elif [[ "$EVENT_NAME" != pull_request ]] && grep -Eq "$builder_shared" <<<"$changed"; then
-            builder=true
+          elif grep -Eq "$builder_shared" <<<"$changed"; then
+            if [[ "$EVENT_NAME" == pull_request ]]; then guestinit=true; else builder=true; fi
           fi
 
           # Runtime bases contain these Dockerfiles, the shared skeleton,
@@ -212,9 +213,24 @@ jobs:
             templates=true
           fi
 
-          printf 'builder=%s\nbases=%s\nsource=%s\ntemplates=%s\n' \
-            "$builder" "$bases" "$source" "$templates" >> "$GITHUB_OUTPUT"
-          echo "Image build decision: builder=$builder bases=$bases source=$source templates=$templates"
+          printf 'builder=%s\nbases=%s\nsource=%s\ntemplates=%s\nguestinit=%s\n' \
+            "$builder" "$bases" "$source" "$templates" "$guestinit" >> "$GITHUB_OUTPUT"
+          echo "Image build decision: builder=$builder bases=$bases source=$source templates=$templates guestinit=$guestinit"
+
+      # A pull request that changes only the shared packages builder-base
+      # embeds still proves guest/init builds the way the image builds it.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        if: steps.changed.outputs.guestinit == 'true'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: guest/init builds as builder-base builds it
+        if: steps.changed.outputs.guestinit == 'true'
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -tags linux -o /dev/null ./guest/init
+          done
 
       # imaged stages runner-node24 and runner-python312 as deltas over the
       # Debian parent (ADR-053). Every image builds and scans cleanly on its

@@ -59,8 +59,19 @@ jobs:
         with:
           go-version-file: go.mod
           # Save only outside pull requests: per-PR copies (~0.9 GB) overflow the
-          # 10 GB repository cache and evict main's ci-light families.
+          # 10 GB repository cache and evict main's ci-light families. `false`
+          # also skips setup-go's restore, so pull requests restore below.
           cache: ${{ github.event_name != 'pull_request' }}
+      - name: restore Go cache (pull requests, read-only)
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: setup-go-${{ runner.os }}-x64-pr-restore-only
+          restore-keys: |
+            setup-go-${{ runner.os }}-x64-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22'

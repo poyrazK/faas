@@ -175,33 +175,25 @@ jobs:
           GOMEMLIMIT: 10GiB
           GOGC: 100
           GOMAXPROCS: 4
-        # One invocation analyses the selected packages concurrently on the
-        # runner's 4 cores and loads shared dependencies once. The former
-        # one-package-at-a-time loop summed the large packages (pkg/state
-        # ~8m, apidserver ~7m, cmd/gregale ~6m, pkg/api ~5m): broad PRs spent
-        # 25–43 minutes here. Generated packages (sqlc, protobuf) are skipped:
-        # nobody edits them by hand, and pkg/state/sqlc alone took ~4 minutes;
-        # the mega tier still lints them nightly. If the combined run errors
-        # (exit code other than 1 = findings, e.g. out of memory), fall back to
-        # the per-package loop so a resource limit never hides findings.
+        # Packages whose every .go file is generated (sqlc, protobuf) are
+        # skipped on pull requests: nobody edits them by hand and
+        # pkg/state/sqlc alone took ~4 minutes. The mega tier lints them
+        # nightly. One package per invocation: a combined run measured no
+        # faster (the large packages' dependency chain serialises analysis).
         run: |
           pkgs=()
           for pkg in $PKGS; do
-            case "$pkg" in
-              */sqlc|*/sqlc/*|./api/proto/*) echo "Skipping generated $pkg" ;;
-              *) pkgs+=("$pkg") ;;
-            esac
+            generated=true
+            for f in "$pkg"/*.go; do
+              [[ -f "$f" ]] || continue
+              head -n 5 "$f" | grep -q '^// Code generated' || { generated=false; break; }
+            done
+            if [[ "$GITHUB_EVENT_NAME" == pull_request && "$generated" == true ]]; then
+              echo "Skipping generated $pkg"
+            else
+              pkgs+=("$pkg")
+            fi
           done
-          (( ${#pkgs[@]} )) || exit 0
-          echo "Checking ${pkgs[*]}"
-          status=0
-          golangci-lint run --timeout=30m "${pkgs[@]}" || status=$?
-          if (( status == 0 )); then exit 0; fi
-          if (( status == 1 )); then
-            echo "::error::lint findings in the changed packages (see above)"
-            exit 1
-          fi
-          echo "::warning::combined golangci-lint run exited $status; retrying one package at a time"
           failed=()
           for pkg in "${pkgs[@]}"; do
             echo "Checking $pkg"
@@ -435,9 +427,13 @@ jobs:
       - name: daemon environment contract
         run: |
           set -euo pipefail
+          # Diffs go to files first: `git diff | grep -q` under pipefail
+          # turns an early match on a large diff into SIGPIPE (141) = false.
+          git diff --name-only "$LIGHT_DIFF_BASE" HEAD > "$RUNNER_TEMP/env-names.txt"
+          git diff -U0 "$LIGHT_DIFF_BASE" HEAD | grep -vE '^(\+\+\+|---) ' > "$RUNNER_TEMP/env-diff.txt" || true
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]] \
-            || git diff --name-only "$LIGHT_DIFF_BASE" HEAD | grep -qE '^(pkg/daemonunitspec/|deploy/|docs/ops/env-contract\.md$|scripts/ci/check_env_contract\.sh$|Makefile$|go\.(mod|sum)$)' \
-            || git diff -U0 "$LIGHT_DIFF_BASE" HEAD | grep -qE '^[-+][^-+].*FAAS_'; then
+            || grep -qE '^(pkg/daemonunitspec/|deploy/|docs/ops/env-contract\.md$|scripts/ci/check_env_contract\.sh$|Makefile$|go\.(mod|sum)$)' "$RUNNER_TEMP/env-names.txt" \
+            || grep -qE '^[-+].*FAAS_' "$RUNNER_TEMP/env-diff.txt"; then
             make env-contract-check
           else
             bash scripts/ci/check_env_contract.sh
@@ -529,7 +525,8 @@ jobs:
       - name: docs commands run as written
         run: |
           set -euo pipefail
-          if git diff --name-only "$LIGHT_DIFF_BASE" HEAD | grep -qE '^(docs/|cmd/gregale/|examples/|packaging/claude-plugin/)'; then
+          git diff --name-only "$LIGHT_DIFF_BASE" HEAD > "$RUNNER_TEMP/docs-names.txt"
+          if grep -qE '^(docs/|cmd/gregale/|examples/|packaging/claude-plugin/)' "$RUNNER_TEMP/docs-names.txt"; then
             make docs-commands-check
           else
             echo "no customer page or CLI change"
@@ -564,8 +561,9 @@ jobs:
       - name: migrations check (static)
         run: |
           set -euo pipefail
+          git diff --name-only "$LIGHT_DIFF_BASE" HEAD > "$RUNNER_TEMP/migration-names.txt"
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]] \
-            || git diff --name-only "$LIGHT_DIFF_BASE" HEAD | grep -qE '^(migrations/|Makefile$|go\.(mod|sum)$)'; then
+            || grep -qE '^(migrations/|Makefile$|go\.(mod|sum)$)' "$RUNNER_TEMP/migration-names.txt"; then
             make migrations-check
           else
             echo "no migrations change"
@@ -677,7 +675,8 @@ jobs:
           if (( $(df --output=avail -BG / | tail -1 | tr -dc 0-9) < 30 )); then sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; fi
           df -h / "$RUNNER_TEMP"
       # Main pushes save one family per shard; pull requests only restore.
-      # The race-built pg shard 1 family is the cold-start fallback.
+      # The pg shard 1 family is the cold-start fallback: it is race-built,
+      # so it now supplies the module cache (~/go/pkg/mod), not test builds.
       - name: restore Go build + test cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -857,8 +856,11 @@ jobs:
           status=0
           if [[ -n "$PKGS" ]]; then
             echo "::group::compile test binaries (bounded memory)"
+            # One package at a time: large test compiles (cmd/apid,
+            # apidserver) take several GB each beside two PostgreSQL services
+            # on a 16 GB runner.
             # shellcheck disable=SC2086 # space-separated package list
-            GOMEMLIMIT=5GiB GOGC=50 GOMAXPROCS=4 go test -p 2 -count=1 -run '^$' $PKGS
+            GOMEMLIMIT=5GiB GOGC=50 GOMAXPROCS=4 go test -p 1 -count=1 -run '^$' $PKGS
             echo "::endgroup::"
             echo "testing: $PKGS"
             # The complete GitOps PostgreSQL suite is the longest single
@@ -955,41 +957,9 @@ jobs:
       FAAS_SKIP_PG_TESTS: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # The merge commit's first parent is the diff base for the gate.
-          fetch-depth: 2
-      # Pull requests boot the daemons only when their startup surface
-      # changed: the apid/imaged entrypoints, apidserver's main/server/config
-      # files, the config renderer and deploy inputs it renders, the test
-      # itself or the module graph. In the week to 2026-12-08 this job failed on 3 PR commits, each
-      # alongside other light failures (0 unique catches), for ~8 runner
-      # minutes on every push. The check keeps its required name and passes
-      # when gated off; main pushes, merge groups and the nightly mega tier
-      # (with -race) always run it.
-      - name: select (startup surface changed?)
-        id: gate
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" != pull_request ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          base="$(scripts/ci/light_diff_base.sh)"
-          surface='^(cmd/(apid|imaged)/|cmd/e2e/boot_contract|pkg/apid/apidserver/(main|server|config)[^/]*\.go$|pkg/renderer/|deploy/(ansible|etc|manifest|statuspage|systemd)/|go\.(mod|sum)$|\.github/workflows/ci-light\.yml$)'
-          if git diff --name-only "$base" HEAD | grep -qE "$surface"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No daemon startup surface changed; boot contract runs on main and nightly."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
       - id: cache-date
-        if: steps.gate.outputs.run == 'true'
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - name: restore Go build + test cache
-        if: steps.gate.outputs.run == 'true'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -1001,12 +971,10 @@ jobs:
             go-light-boot-${{ runner.os }}-
             go-e2e-${{ runner.os }}-
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        if: steps.gate.outputs.run == 'true'
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
       - name: boot-contract tests
-        if: steps.gate.outputs.run == 'true'
         # GitHub-hosted runners retain CAP_SYS_ADMIN in CapBnd even though the
         # unprivileged runner user has no effective capabilities. Production
         # faas-imaged.service removes it from CapabilityBoundingSet and refuses
