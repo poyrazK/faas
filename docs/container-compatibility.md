@@ -827,6 +827,35 @@ services:
 `cache_to` is left out with a warning: Gregale keeps its own build cache, and
 builds do not push to your registry.
 
+### Named build contexts
+
+`build.additional_contexts` gives a Dockerfile build more named contexts,
+which `FROM <name>` and `COPY --from=<name>` read, as `docker compose build`
+does:
+
+```yaml
+services:
+  web:
+    build:
+      context: ./web
+      additional_contexts:
+        shared: ../libs/shared                          # a directory of the source
+        base: docker-image://ghcr.io/acme/base:1.4      # a registry image
+        docs: https://github.com/acme/docs.git#v2:site  # an HTTPS Git repository or tarball
+```
+
+The list form (`- shared=../libs/shared`) works too.
+
+| Source | Applied as | Notes |
+|---|---|---|
+| A directory | Staged with the service's build context | Relative to the build context. It must be inside the uploaded project or the connected repository; a path outside it is left out with a warning. Together with the build context it must fit the plan's source upload limit (100 MB, 250 MB on Pro and Scale). |
+| `docker-image://<image>` | BuildKit pulls the image | Pulled with the app's registry credential, like `FROM` images. |
+| `https://…` | BuildKit fetches the Git repository or tarball | Public sources only: a URL with credentials is left out with a warning, and `git@` (SSH) URLs are not supported. Pin a tag or commit (`#v2`), since an unchanged source does not refetch a moved branch. |
+
+`service:<name>` (another service's image) is left out with a warning for now.
+At most 8 contexts per build (`DockerfileBuildContextsMax`). Names are
+lowercase image names, such as `shared` or `alpine:3.20`.
+
 ### Hostname and extra hosts
 
 `hostname` names the service's guest, and each `extra_hosts` entry becomes a
@@ -1013,7 +1042,7 @@ The scan reports every other Compose key instead of dropping it silently:
 
 | Keys | Result |
 |---|---|
-| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`, `cache_from`, `network`, `extra_hosts`, `shm_size`, `ulimits`, `labels`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `ulimits`, `user`, `working_dir`, `x-gregale-*` | Applied. |
+| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`, `cache_from`, `network`, `extra_hosts`, `shm_size`, `ulimits`, `labels`, `additional_contexts`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `ulimits`, `user`, `working_dir`, `x-gregale-*` | Applied. |
 | `environment`, `env_file` | Names applied: the plan lists each one without a value under **Needs a value**. Plain `environment:` values are imported only with `x-gregale-env-import: true`, on a reviewed deploy; `env_file` values are never imported. See above. |
 | `container_name`, `init`, `stdin_open`, `tty`, `platform: linux/amd64`, `x-*` extensions | Ignored without a warning; they have no effect on a microVM service. |
 | `volumes`, `tmpfs` | Warning: no persistent volumes or bind mounts; each start gets a fresh filesystem. |
