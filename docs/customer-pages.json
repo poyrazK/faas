@@ -147,7 +147,7 @@
     {"path": "orgs", "source": "docs/account.md"},
     {"path": "plans", "source": "docs/plans.md"},
     {"path": "postgres", "source": "docs/postgres.md"},
-    {"path": "redis", "source": "docs/redis.md", "unpublished": "preview capability; published when it reaches beta"},
+    {"path": "redis", "source": "docs/redis.md"},
     {"path": "postgres-custom-roles", "source": "docs/postgres-custom-roles.md"},
     {"path": "postgres-changes", "source": "docs/postgres-changes.md", "unpublished": "preview capability; published when it reaches beta"},
     {"path": "verification-contracts", "source": "docs/verification-contracts.md", "unpublished": "preview capability; published when it reaches beta"},

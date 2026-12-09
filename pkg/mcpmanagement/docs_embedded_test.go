@@ -68,10 +68,12 @@ func TestPreviewPagesNeedAnAvailableCapability(t *testing.T) {
 
 func TestSearchHidesPreviewPagesTheAccountLacks(t *testing.T) {
 	corpus := buildDocsCorpus("https://gregale.dev", embeddedDocsPages(), time.Now())
-	hidden := previewVisibility(map[string]bool{"managed-redis": true}, true)
-	for _, hit := range corpus.search("managed redis valkey cache", 10, hidden) {
-		if hit.Page == "redis" {
-			t.Fatal("the redis preview page showed for an account without managed-redis")
+	// workers is a preview page behind worker-pools (redis was, until it
+	// reached beta, ADR-20261208222405).
+	hidden := previewVisibility(map[string]bool{"worker-pools": true}, true)
+	for _, hit := range corpus.search("background worker queue consumer no port", 10, hidden) {
+		if hit.Page == "workers" {
+			t.Fatal("the workers preview page showed for an account without worker-pools")
 		}
 	}
 }

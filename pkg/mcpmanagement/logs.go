@@ -16,13 +16,13 @@ import (
 )
 
 type logsArgs struct {
-	App          string `json:"app,omitempty" jsonschema:"App slug; omit when using project and service"`
-	Project      string `json:"project,omitempty" jsonschema:"Project slug; pass with service instead of app"`
-	Service      string `json:"service,omitempty" jsonschema:"One Compose service name; discover with gregale_list_project_services in Diagnose"`
-	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Requires deployment log access"`
-	Limit        int    `json:"limit,omitempty" jsonschema:"1 to 100 (default 20)"`
+	App          string `json:"app,omitempty" jsonschema:"App slug"`
+	Project      string `json:"project,omitempty" jsonschema:"Project slug"`
+	Service      string `json:"service,omitempty" jsonschema:"Compose service name"`
+	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Exact deployment; requires log access"`
+	Limit        int    `json:"limit,omitempty" jsonschema:"1–100 (default 20)"`
 	Level        string `json:"level,omitempty" jsonschema:"info, warn, or error"`
-	Grep         string `json:"grep,omitempty" jsonschema:"Literal substring up to 256 bytes"`
+	Grep         string `json:"grep,omitempty" jsonschema:"Literal substring, ≤256 bytes"`
 	Since        string `json:"since,omitempty" jsonschema:"RFC3339 lower bound"`
 }
 
