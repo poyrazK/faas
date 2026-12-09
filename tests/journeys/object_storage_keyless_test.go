@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -21,6 +22,9 @@ type keylessJourney struct {
 	base    string
 	src     string
 	binding string
+	// unavailable is set when the account has no keyless bindings; the
+	// journey then skips instead of failing its later steps.
+	unavailable string
 }
 
 // TestKeylessBucketBinding is a customer's keyless bucket journey: deploy an
@@ -35,19 +39,24 @@ func TestKeylessBucketBinding(t *testing.T) {
 	j := &keylessJourney{tg: tg, bucket: &journeyBucket{app: tg.app(t, "keyless")}}
 	j.base = tg.appURL(j.bucket.app)
 	j.key = tg.scopedKey(t, "keyless-storage")
+	// The source outlives every step: a subtest's TempDir is gone when it ends.
+	j.src = fixtureSource(t, "keyless-bucket")
 	// Gregale refuses to delete an app that still has buckets, so the
 	// bucket goes first (cleanups run last-registered first).
 	t.Cleanup(func() { tg.removeBucket(t, j.key, j.bucket) })
 	s := newStory(t)
 	s.step("deploy_app", j.deploy)
 	s.step("bind_keyless", j.bind)
+	if j.unavailable != "" {
+		t.Skipf("keyless bindings are not released to this account: %s", j.unavailable)
+	}
 	s.step("app_gets_no_stored_key", j.noStoredKey)
-	s.check("sdk_reads_and_writes_with_workload_credential", j.roundtrip)
+	// A step, not a check: revoking proves nothing unless access worked first.
+	s.step("sdk_reads_and_writes_with_workload_credential", j.roundtrip)
 	s.step("revoke_stops_access", j.revoke)
 }
 
 func (j *keylessJourney) deploy(t *testing.T) {
-	j.src = fixtureSource(t, "keyless-bucket")
 	j.tg.deploy(t, j.bucket.app, "--path", j.src)
 }
 
@@ -57,11 +66,10 @@ func (j *keylessJourney) deploy(t *testing.T) {
 func (j *keylessJourney) bind(t *testing.T) {
 	res := j.tg.run(t, 6*time.Minute, "add", "bucket", objectBucket, "--app", j.bucket.app, "--env", "default", "--keyless")
 	if res.exit != 0 {
-		code := res.problemCode()
-		if code == "object_storage_keyless_unavailable" {
+		if code := res.problemCode(); code == "object_storage_keyless_unavailable" || code == "capability_not_released" {
+			j.unavailable = res.problem()
 			t.Skipf("keyless bindings are not released to this account: %s", res.problem())
 		}
-		skipUnreleased(t, code, res.problem())
 		t.Fatalf("add bucket --keyless failed (exit %d): %s", res.exit, res.problem())
 	}
 	doc := object(t, res.stdout)
@@ -104,11 +112,24 @@ func (j *keylessJourney) roundtrip(t *testing.T) {
 }
 
 // revoke deletes the binding: its variables go, its workload credentials
-// stop resolving, and the app can no longer reach the bucket.
+// stop resolving, and the app can no longer reach the bucket. Only the app's
+// own answer counts: 409 once the variables are gone, or the S3 gateway's
+// 403 for the revoked credential; an edge 5xx during the refresh does not.
 func (j *keylessJourney) revoke(t *testing.T) {
 	j.tg.ok(t, 2*time.Minute, "app", "binding", "object-storage", "revoke", j.bucket.app, j.bucket.id, j.binding)
 	eventually(t, "the app loses the bucket", 5*time.Minute, 10*time.Second, func() (bool, string) {
 		r := get(j.base + "/roundtrip?" + url.Values{"key": {"e2e/after-revoke.txt"}, "body": {"denied"}}.Encode())
-		return r.status != http.StatusOK && r.status != 0, r.String()
+		switch r.status {
+		case http.StatusConflict:
+			return true, r.String()
+		case http.StatusBadGateway:
+			// The app's own 502 carries the gateway's status; an edge 502 has
+			// no JSON body and does not count.
+			var doc struct {
+				Status int `json:"status"`
+			}
+			return json.Unmarshal(r.body, &doc) == nil && doc.Status == http.StatusForbidden, r.String()
+		}
+		return false, r.String()
 	})
 }
