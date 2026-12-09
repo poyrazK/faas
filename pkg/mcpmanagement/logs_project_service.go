@@ -2,6 +2,8 @@ package mcpmanagement
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -61,6 +63,12 @@ func (m *management) projectLogApp(ctx context.Context, projectID, slug string) 
 	}
 	app, err := m.client.GetApp(ctx, slug)
 	if err != nil {
+		// Inventory and app records come from separate requests. A deleted
+		// service should not prevent discovery of the remaining services.
+		var problem *api.APIError
+		if errors.As(err, &problem) && problem.Problem.Status == http.StatusNotFound {
+			return app, false, nil
+		}
 		return app, false, err
 	}
 	return app, app.ID != "" && app.Slug == slug && app.ProjectID == projectID &&

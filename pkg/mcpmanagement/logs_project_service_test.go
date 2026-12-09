@@ -13,25 +13,30 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-func projectServiceLogFixture(t *testing.T) (*httptest.Server, *atomic.Int32) {
+func projectServiceLogFixture(t *testing.T, stale bool) (*httptest.Server, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
-	var logReads atomic.Int32
+	var logReads, deploymentReads atomic.Int32
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/projects/shop":
+			workloads := []api.ProjectWorkloadResponse{
+				{Slug: "web-store", WorkloadName: "web", Status: "active"},
+				{Slug: "billing-app", WorkloadName: "billing_api", Status: "active"},
+				{Slug: "deleted-app", WorkloadName: "deleted", Status: "deleted"},
+			}
+			if stale {
+				workloads = append([]api.ProjectWorkloadResponse{{Slug: "old-billing", WorkloadName: "billing-api", Status: "active"}}, workloads...)
+			}
 			_ = json.NewEncoder(w).Encode(api.ProjectResponse{
 				ProjectSummaryResponse: api.ProjectSummaryResponse{ID: "p1", Slug: "shop"},
-				Workloads: []api.ProjectWorkloadResponse{
-					{Slug: "web-store", WorkloadName: "web", Status: "active"},
-					{Slug: "billing-app", WorkloadName: "billing_api", Status: "active"},
-					{Slug: "deleted-app", WorkloadName: "deleted", Status: "deleted"},
-				},
+				Workloads:              workloads,
 			})
 		case "/v1/apps/web-store":
 			_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "a1", Slug: "web-store", ProjectID: "p1"})
 		case "/v1/apps/billing-app":
 			_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "a2", Slug: "billing-app", ProjectID: "p1"})
 		case "/v1/deployments/web-release", "/v1/deployments/billing-release":
+			deploymentReads.Add(1)
 			id, app := "web-release", "a1"
 			if r.URL.Path == "/v1/deployments/billing-release" {
 				id, app = "billing-release", "a2"
@@ -50,11 +55,11 @@ func projectServiceLogFixture(t *testing.T) (*httptest.Server, *atomic.Int32) {
 		}
 	}))
 	t.Cleanup(backend.Close)
-	return backend, &logReads
+	return backend, &logReads, &deploymentReads
 }
 
 func TestComposeServiceLogsDiscoverAndSelect(t *testing.T) {
-	backend, reads := projectServiceLogFixture(t)
+	backend, reads, _ := projectServiceLogFixture(t, false)
 	cs, ctx := connectConfiguredTestServer(t, backend, Options{
 		APIBase: backend.URL, Token: testToken, Timeout: 4 * time.Second, MaxListedTools: 128, Toolsets: []string{ToolsetCore},
 	}, "")
@@ -98,10 +103,10 @@ func TestComposeServiceLogsDiscoverAndSelect(t *testing.T) {
 }
 
 func TestComposeServiceLogsRespectExistingConsent(t *testing.T) {
-	backend, reads := projectServiceLogFixture(t)
+	backend, reads, deployments := projectServiceLogFixture(t, true)
 	cs, ctx := connectConfiguredTestServer(t, backend, Options{
 		APIBase: backend.URL, Token: testToken, Timeout: 4 * time.Second, Toolsets: []string{ToolsetCore},
-		AllowedApps: map[string]string{"billing-app": "a2"}, Environments: &EnvironmentConsent{},
+		AllowedApps: map[string]string{"billing-app": "a2", "old-billing": "old-a2"}, Environments: &EnvironmentConsent{},
 	}, "")
 	out := callTool(t, ctx, cs, listProjectServicesTool, map[string]any{"project": "shop"}, false)
 	var services []projectLogService
@@ -110,7 +115,11 @@ func TestComposeServiceLogsRespectExistingConsent(t *testing.T) {
 	}
 	callTool(t, ctx, cs, "gregale_get_logs", map[string]any{"project": "shop", "service": "web", "deployment_id": "billing-release"}, true)
 	callTool(t, ctx, cs, "gregale_get_logs", map[string]any{"project": "shop", "service": "billing_api"}, true)
+	before := deployments.Load()
 	callTool(t, ctx, cs, "gregale_get_logs", map[string]any{"project": "shop", "service": "billing_api", "deployment_id": "billing-release"}, false)
+	if got := deployments.Load() - before; got != 2 {
+		t.Fatalf("deployment looked up %d times; want preflight and final validation only", got)
+	}
 	if got := reads.Load(); got != 1 {
 		t.Fatalf("read %d streams, want only the consented exact deployment", got)
 	}
