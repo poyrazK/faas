@@ -39,6 +39,9 @@ type EmailDomain struct {
 	CreatedAt          time.Time        `json:"created_at"`
 	LastVerifiedAt     *time.Time       `json:"last_verified_at,omitempty"`
 	Records            []EmailDNSRecord `json:"records,omitempty"`
+	// Test marks the account's Gregale test domain. It needs no DNS records
+	// and sends only to the account's own verified address.
+	Test bool `json:"test,omitempty"`
 }
 
 // CreateEmailDomainRequest adds a sending domain.

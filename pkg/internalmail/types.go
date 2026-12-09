@@ -19,9 +19,14 @@ var (
 	ErrMonthlyLimit = errors.New("internal mail monthly limit reached")
 	// ErrKeyPublish means a tenant domain's DKIM key could not be published.
 	ErrKeyPublish = errors.New("internal mail DKIM key publish failed")
-	ErrUnverified = errors.New("internal mail sending domain is not verified")
-	ErrLeaseLost  = errors.New("internal mail lease lost")
-	ErrNotAllowed = errors.New("internal mail recipient is outside the pilot allowlist")
+	// ErrTestRecipient is a test-domain send to anyone but the account's
+	// own verified address.
+	ErrTestRecipient = errors.New("internal mail test domain sends only to the account's own address")
+	// ErrTestDomainLimit is a test-domain send past its daily cap.
+	ErrTestDomainLimit = errors.New("internal mail test domain daily limit reached")
+	ErrUnverified      = errors.New("internal mail sending domain is not verified")
+	ErrLeaseLost       = errors.New("internal mail lease lost")
+	ErrNotAllowed      = errors.New("internal mail recipient is outside the pilot allowlist")
 )
 
 type Domain struct {
@@ -55,6 +60,8 @@ type DNSRecord struct {
 type DomainResponse struct {
 	Domain
 	Records []DNSRecord `json:"records"`
+	// Test marks the tenant's Gregale test domain, which needs no records.
+	Test bool `json:"test,omitempty"`
 }
 
 type SendRequest struct {

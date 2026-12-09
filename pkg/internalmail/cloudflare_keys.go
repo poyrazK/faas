@@ -17,13 +17,14 @@ import (
 // Cloudflare's v4 API (ADR-20261209094951 §3). The token needs Zone > DNS:
 // Edit on the key zone only. Cloudflare cannot scope a token below a zone,
 // so the key zone should be a zone of its own; PublishTXT also refuses any
-// name outside Suffix, so a bug cannot write elsewhere in the zone.
+// name outside Suffixes, so a bug cannot write elsewhere in the zone.
 type CloudflareKeys struct {
 	BaseURL string
 	ZoneID  string
 	Token   string
-	Suffix  string
-	Client  *http.Client
+	// Suffixes are the only DNS names PublishTXT writes under.
+	Suffixes []string
+	Client   *http.Client
 }
 
 // CloudflareAPI is Cloudflare's v4 API root.
@@ -46,7 +47,7 @@ type cfKeyEnvelope struct {
 // differs. Repeating it with the same value changes nothing.
 func (c *CloudflareKeys) PublishTXT(ctx context.Context, name, value string) error {
 	name = strings.ToLower(strings.TrimSuffix(name, "."))
-	if c == nil || c.ZoneID == "" || c.Token == "" || c.Suffix == "" || !strings.HasSuffix(name, "."+strings.ToLower(c.Suffix)) {
+	if c == nil || c.ZoneID == "" || c.Token == "" || !c.allows(name) {
 		return ErrInvalid
 	}
 	var existing []cfKeyRecord
@@ -108,4 +109,14 @@ func (c *CloudflareKeys) do(ctx context.Context, method, path string, in, out an
 		return json.Unmarshal(env.Result, out)
 	}
 	return nil
+}
+
+// allows reports whether name lies strictly under one of the suffixes.
+func (c *CloudflareKeys) allows(name string) bool {
+	for _, suffix := range c.Suffixes {
+		if suffix != "" && strings.HasSuffix(name, "."+strings.ToLower(suffix)) {
+			return true
+		}
+	}
+	return false
 }

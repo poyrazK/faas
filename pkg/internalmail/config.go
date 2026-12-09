@@ -331,12 +331,14 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			return Config{}, err
 		}
 		zone := strings.ToLower(getenv("FAAS_INTERNAL_MAIL_TENANT_DKIM_ZONE"))
+		testZone := strings.ToLower(getenv("FAAS_INTERNAL_MAIL_TENANT_TEST_ZONE"))
 		c.TenantDomains = &TenantDomainPolicy{
 			KeyZone:    zone,
+			TestZone:   testZone,
 			BounceMX:   strings.ToLower(getenv("FAAS_INTERNAL_MAIL_TENANT_BOUNCE_MX")),
 			SPFInclude: strings.ToLower(getenv("FAAS_INTERNAL_MAIL_TENANT_SPF_INCLUDE")),
 			Keys: &CloudflareKeys{ZoneID: getenv("FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_ZONE_ID"),
-				Token: getenv("FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_TOKEN"), Suffix: zone},
+				Token: getenv("FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_TOKEN"), Suffixes: []string{zone, testZone}},
 		}
 		if err := c.TenantDomains.validate(); err != nil {
 			return Config{}, err

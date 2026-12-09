@@ -410,6 +410,10 @@ func respond(w http.ResponseWriter, value any, err error, status int) {
 		writeProblem(w, http.StatusConflict, "event_consumer_generation_changed")
 	case errors.Is(err, ErrKeyPublish):
 		writeProblem(w, http.StatusServiceUnavailable, "dkim_publish_unavailable")
+	case errors.Is(err, ErrTestRecipient):
+		writeProblem(w, http.StatusForbidden, "test_domain_recipient")
+	case errors.Is(err, ErrTestDomainLimit):
+		writeProblem(w, http.StatusTooManyRequests, "test_domain_limit")
 	case errors.Is(err, ErrMonthlyLimit):
 		writeProblem(w, http.StatusTooManyRequests, "monthly_limit")
 	case errors.Is(err, ErrQuota):

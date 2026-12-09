@@ -89,6 +89,8 @@ pacing, holds, encryption fences, recovery and retention.
 | `FAAS_INTERNAL_MAIL_TENANT_BOUNCE_MX` | none | Required with tenants on. The host customers point `bounces.<domain>` MX at. |
 | `FAAS_INTERNAL_MAIL_TENANT_SPF_INCLUDE` | none | Required with tenants on. Gregale's SPF record (for example `_spf.mail.gregale.dev`) listing every sending IP; customers include it from `bounces.<domain>`. |
 
+| `FAAS_INTERNAL_MAIL_TENANT_TEST_ZONE` | none | Optional. Gives each tenant a test domain `<namespace hex>.<zone>` (for example under `test.mail.gregale.dev`), created and verified by `POST …/tenants/{namespace}/test-domain`. Must be in the same Cloudflare zone as the key zone and apart from it. Publish `bounces.<zone>` MX and SPF once. |
+
 Tenant domains differ from platform domains. Registration publishes the
 domain's DKIM key in the key zone (an idempotent upsert, repeated on every
 verification so a failed publish heals). The customer publishes a
@@ -99,6 +101,15 @@ Cloudflare refuses a publish, registration answers
 `503 dkim_publish_unavailable` and the customer retries. Give the key zone
 its own Cloudflare zone: a token cannot be scoped below a zone, and the
 production zone also serves the API.
+
+A tenant's test domain needs no customer DNS. maild publishes its DKIM key
+at `<selector>._domainkey.<test domain>` and marks it verified; its
+envelope senders use `bounces.<test zone>`. A test-domain send must carry
+`X-Gregale-Test-Recipient` (apid sets the account's verified address) and
+may go only to that address (`403 test_domain_recipient`), at most
+`api.CustomerMailTestDomainDailyRecipients` (50) a UTC day
+(`429 test_domain_limit`). Customers cannot register names in the key or
+test zones.
 
 The tenant routes are `POST|GET …/tenants/{namespace}/domains[/{id}]`,
 `POST …/domains/{id}/verify|disable`, `POST …/tenants/{namespace}/sends`,

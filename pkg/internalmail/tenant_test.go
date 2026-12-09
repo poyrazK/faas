@@ -85,6 +85,19 @@ func TestTenantConfig(t *testing.T) {
 	if err != nil || !cfg.Tenants || cfg.TenantToken != tenantToken || cfg.TenantDailyLimit != 10_000 || cfg.DeliveryWorkers != 8 || cfg.TenantDomains == nil || cfg.TenantDomains.KeyZone != "dkim.mail.example" {
 		t.Fatal(cfg, err)
 	}
+	if cfg.TenantDomains.TestZone != "" {
+		t.Fatal("test zone set without configuration")
+	}
+	base["FAAS_INTERNAL_MAIL_TENANT_TEST_ZONE"] = "x.dkim.mail.example"
+	if _, err := LoadConfig(get); err == nil {
+		t.Fatal("accepted a test zone inside the key zone")
+	}
+	base["FAAS_INTERNAL_MAIL_TENANT_TEST_ZONE"] = "test.mail.example"
+	cfg, err = LoadConfig(get)
+	if err != nil || cfg.TenantDomains.TestZone != "test.mail.example" ||
+		!cfg.TenantDomains.Keys.(*CloudflareKeys).allows("s._domainkey.a.test.mail.example") {
+		t.Fatal("test zone", cfg.TenantDomains, err)
+	}
 	base[TenantsEnableEnv] = "0"
 	if _, err := LoadConfig(get); err == nil {
 		t.Fatal("platform-only delivery accepted an empty allowlist")

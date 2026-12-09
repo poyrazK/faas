@@ -11,11 +11,11 @@ import (
 // (ADR-20261209094951). It shares the pool and generated queries; every read,
 // write, lock and fence stays scoped by namespace exactly as for the platform
 // namespace.
-func (s *PGStore) forTenant(namespace string, dailyLimit int) (*PGStore, error) {
+func (s *PGStore) forTenant(namespace string, dailyLimit int, testZone string) (*PGStore, error) {
 	if s == nil || !validTenantNamespace(namespace) || dailyLimit < 1 || dailyLimit > api.CustomerMailMaxDailyRecipients {
 		return nil, ErrInvalid
 	}
-	return &PGStore{pool: s.pool, namespace: namespace, queries: s.queries, dailyLimit: dailyLimit, maxPending: api.CustomerMailMaxPending}, nil
+	return &PGStore{pool: s.pool, namespace: namespace, queries: s.queries, dailyLimit: dailyLimit, maxPending: api.CustomerMailMaxPending, testDomain: testDomainName(namespace, testZone)}, nil
 }
 
 // dueTenantNamespaces lists tenant namespaces that have a recipient ready to

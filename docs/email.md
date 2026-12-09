@@ -1,8 +1,8 @@
 # Email
 
 > Preview. Email is available on Hobby, Pro and Scale once it is enabled for
-> your account. The API below is the first release; the CLI, SDK methods,
-> delivery webhooks and a test domain follow.
+> your account. The API below is the first release; the CLI, SDK methods
+> and delivery webhooks follow.
 
 Gregale sends transactional email for your apps from your own domain:
 sign-in links, receipts, notifications and other mail a user's action
@@ -12,6 +12,20 @@ are not allowed.
 You don't need an email provider account, an API key from one, or an
 egress allowlist entry. Gregale signs each message with your domain's DKIM
 key and tracks delivery per recipient.
+
+## Try it with the test domain
+
+Every account has a test domain on `gregale.dev` that needs no DNS work:
+
+```bash
+curl -X POST https://api.gregale.dev/v1/email/test-domain \
+  -H "Authorization: Bearer $GREGALE_API_KEY"
+```
+
+The response has the domain's `name`, already verified. Send from any
+address on it, for example `hello@<name>`. Test mail goes only to your
+account's own verified email address, at most 50 emails a day, and counts
+toward your allowance. To email anyone else, add your own domain.
 
 ## Add and verify a domain
 

@@ -390,6 +390,24 @@ func (q *Queries) DomainByName(ctx context.Context, db DBTX, arg DomainByNamePar
 	return i, err
 }
 
+const domainDayRecipients = `-- name: DomainDayRecipients :one
+SELECT count(*)::bigint FROM internal_mail_recipients r
+JOIN internal_mail_messages m ON m.id=r.message_id AND m.namespace=r.namespace
+WHERE r.namespace=$1 AND m.domain_id=$2 AND m.created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+`
+
+type DomainDayRecipientsParams struct {
+	Namespace string
+	DomainID  pgtype.UUID
+}
+
+func (q *Queries) DomainDayRecipients(ctx context.Context, db DBTX, arg DomainDayRecipientsParams) (int64, error) {
+	row := db.QueryRow(ctx, domainDayRecipients, arg.Namespace, arg.DomainID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const dueTenantNamespaces = `-- name: DueTenantNamespaces :many
 SELECT DISTINCT r.namespace FROM internal_mail_recipients r
 WHERE r.namespace LIKE $1::text

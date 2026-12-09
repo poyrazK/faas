@@ -27,6 +27,7 @@ type fakeMaild struct {
 	keys     []string
 	refuse   string
 	tokenBad bool
+	owners   []string
 }
 
 // startFakeMaild serves maild's tenant routes on a Unix socket with a short
@@ -66,6 +67,12 @@ func startFakeMaild(t *testing.T) (*fakeMaild, string) {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sends"):
 			f.limits = append(f.limits, r.Header.Get(internalmail.TenantMonthlyLimitHeader))
 			f.keys = append(f.keys, r.Header.Get("Idempotency-Key"))
+			f.owners = append(f.owners, r.Header.Get(internalmail.TenantTestRecipientHeader))
+			if f.refuse == "test_domain_recipient" {
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": f.refuse})
+				return
+			}
 			if f.refuse != "" {
 				w.WriteHeader(http.StatusTooManyRequests)
 				_ = json.NewEncoder(w).Encode(map[string]any{"code": f.refuse})
@@ -74,6 +81,9 @@ func startFakeMaild(t *testing.T) (*fakeMaild, string) {
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(internalmail.MessageResponse{Message: internalmail.Message{ID: "m1", DomainID: "d1"},
 				Recipients: []internalmail.Recipient{{ID: "r1", Address: "buyer@example.org", Status: "queued"}}})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/test-domain"):
+			_ = json.NewEncoder(w).Encode(internalmail.DomainResponse{Domain: internalmail.Domain{ID: "d2", Name: "abc.test.mail.example", Status: "verified"},
+				Records: []internalmail.DNSRecord{}, Test: true})
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/usage"):
 			_ = json.NewEncoder(w).Encode(internalmail.TenantUsage{Month: 12, Today: 3, Pending: 1})
 		default:
@@ -119,6 +129,19 @@ func TestCustomerEmailSendAndAllowance(t *testing.T) {
 		t.Fatalf("message = %+v %v", msg, err)
 	}
 
+	rec = e.do(t, "POST", "/v1/email/test-domain", nil, nil)
+	var test api.EmailDomain
+	if err := json.Unmarshal(rec.Body.Bytes(), &test); err != nil || rec.Code != http.StatusOK || !test.Test || test.Status != "verified" {
+		t.Fatalf("test domain: %d %s", rec.Code, rec.Body.String())
+	}
+	f.mu.Lock()
+	f.refuse = "test_domain_recipient"
+	f.mu.Unlock()
+	rec = e.do(t, "POST", "/v1/email/messages", send, nil)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "email_test_recipient") {
+		t.Fatalf("test domain to a stranger: %d %s", rec.Code, rec.Body.String())
+	}
+
 	f.mu.Lock()
 	f.refuse = "monthly_limit"
 	f.mu.Unlock()
@@ -144,10 +167,15 @@ func TestCustomerEmailSendAndAllowance(t *testing.T) {
 			t.Fatal("apid called outside the account's tenant namespace:", p)
 		}
 	}
-	if len(f.limits) != 2 || f.limits[0] != "50000" {
+	for _, owner := range f.owners {
+		if owner != e.acct.Email || owner == "" {
+			t.Fatalf("sends carried test recipient %q, want the account's own address", owner)
+		}
+	}
+	if len(f.limits) != 3 || f.limits[0] != "50000" {
 		t.Fatalf("monthly limits sent = %v, want the Pro allowance", f.limits)
 	}
-	if f.keys[0] != "order-1" || f.keys[1] == "" || f.keys[1] == "order-1" {
+	if f.keys[0] != "order-1" || f.keys[2] == "" || f.keys[2] == "order-1" || f.keys[1] == f.keys[2] {
 		t.Fatalf("idempotency keys = %v", f.keys)
 	}
 }

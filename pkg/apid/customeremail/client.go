@@ -166,11 +166,24 @@ func (c *Client) DisableDomain(ctx context.Context, ns, id string) error {
 	return c.do(ctx, http.MethodPost, ns, "/domains/"+url.PathEscape(id)+"/disable", nil, nil, nil)
 }
 
-// Send admits a message under the account's monthly limit.
-func (c *Client) Send(ctx context.Context, ns, idempotencyKey string, monthlyLimit int64, req api.SendEmailRequest) (internalmail.MessageResponse, error) {
+// TestDomain creates the account's Gregale test domain if needed and
+// returns it, verified.
+func (c *Client) TestDomain(ctx context.Context, ns string) (internalmail.DomainResponse, error) {
+	var out internalmail.DomainResponse
+	err := c.do(ctx, http.MethodPost, ns, "/test-domain", nil, nil, &out)
+	return out, err
+}
+
+// Send admits a message under the account's monthly limit. ownAddress is
+// the account's verified address, the only recipient the test domain
+// accepts.
+func (c *Client) Send(ctx context.Context, ns, idempotencyKey string, monthlyLimit int64, ownAddress string, req api.SendEmailRequest) (internalmail.MessageResponse, error) {
 	header := http.Header{}
 	header.Set("Idempotency-Key", idempotencyKey)
 	header.Set(internalmail.TenantMonthlyLimitHeader, strconv.FormatInt(monthlyLimit, 10))
+	if ownAddress != "" {
+		header.Set(internalmail.TenantTestRecipientHeader, ownAddress)
+	}
 	send := internalmail.SendRequest{From: req.From, To: req.To, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Headers: req.Headers}
 	var out internalmail.MessageResponse
 	err := c.do(ctx, http.MethodPost, ns, "/sends", header, send, &out)

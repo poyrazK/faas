@@ -238,4 +238,8 @@ const (
 	// CustomerMailDueTenantBatch is how many tenant namespaces with due mail a
 	// worker pass visits.
 	CustomerMailDueTenantBatch = 256
+	// CustomerMailTestDomainDailyRecipients caps what one account sends from
+	// its Gregale test domain per UTC day. Test mail reaches only the
+	// account's own verified address.
+	CustomerMailTestDomainDailyRecipients = 50
 )

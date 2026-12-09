@@ -108,8 +108,8 @@ audiences, campaigns or unsubscribe management. Customers add their own
   fails a re-check stops new admission and keeps queued mail held.
 - **A shared test domain.** Each account can send from its own subdomain
   of a Gregale test zone under `gregale.dev` without DNS work, only to the account's own
-  verified email addresses (and its org members' addresses), at a low daily
-  limit. This lets a customer try the API before setting up DNS. It never
+  verified email address, at most 50 emails a day (org members'
+  addresses are a follow-up). This lets a customer try the API before setting up DNS. It never
   reaches third parties, so it cannot be used for spam.
 
 ### 4. Sending IPs and relay

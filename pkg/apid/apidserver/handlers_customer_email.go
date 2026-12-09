@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -33,6 +34,7 @@ func (s *server) registerCustomerEmailRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/email/domains/{id}", read(s.getEmailDomain))
 	mux.HandleFunc("POST /v1/email/domains/{id}/verify", write(s.verifyEmailDomain))
 	mux.HandleFunc("DELETE /v1/email/domains/{id}", write(s.disableEmailDomain))
+	mux.HandleFunc("POST /v1/email/test-domain", write(s.createEmailTestDomain))
 	mux.HandleFunc("POST /v1/email/messages", write(s.sendEmail))
 	mux.HandleFunc("GET /v1/email/messages/{id}", read(s.getEmailMessage))
 	mux.HandleFunc("GET /v1/email/messages/{id}/events", read(s.listEmailEvents))
@@ -61,6 +63,12 @@ func writeCustomerEmailProblem(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &refused) && refused.Status == http.StatusNotFound:
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "email_not_found", "Not found", "No such email domain or message in this account"))
+	case errors.As(err, &refused) && refused.Code == "test_domain_recipient":
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, "email_test_recipient", "Test domain recipient refused",
+			"The test domain sends only to your account's own verified email address. Add and verify your own domain to send to anyone else"))
+	case errors.As(err, &refused) && refused.Code == "test_domain_limit":
+		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "email_test_limit", "Test domain limit reached",
+			fmt.Sprintf("The test domain sends at most %d emails a day; retry tomorrow or send from your own domain", api.CustomerMailTestDomainDailyRecipients)))
 	case errors.As(err, &refused) && refused.Code == "monthly_limit":
 		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "email_allowance_reached", "Monthly email allowance reached",
 			"This send would pass the plan's monthly email allowance. Upgrade the plan or wait for the next month"))
@@ -86,6 +94,12 @@ func (s *server) emailNamespace(w http.ResponseWriter, acct state.Account) (stri
 		return "", false
 	}
 	return ns, true
+}
+
+func emailDomainResponse(d internalmail.DomainResponse) api.EmailDomain {
+	out := emailDomain(d.Domain, d.Records)
+	out.Test = d.Test
+	return out
 }
 
 func emailDomain(d internalmail.Domain, records []internalmail.DNSRecord) api.EmailDomain {
@@ -145,7 +159,7 @@ func (s *server) createEmailDomain(w http.ResponseWriter, r *http.Request, acct 
 		writeCustomerEmailProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, emailDomain(d.Domain, d.Records))
+	writeJSON(w, http.StatusCreated, emailDomainResponse(d))
 }
 
 func (s *server) getEmailDomain(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -158,7 +172,7 @@ func (s *server) getEmailDomain(w http.ResponseWriter, r *http.Request, acct sta
 		writeCustomerEmailProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, emailDomain(d.Domain, d.Records))
+	writeJSON(w, http.StatusOK, emailDomainResponse(d))
 }
 
 func (s *server) verifyEmailDomain(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -171,7 +185,23 @@ func (s *server) verifyEmailDomain(w http.ResponseWriter, r *http.Request, acct 
 		writeCustomerEmailProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, emailDomain(d.Domain, d.Records))
+	writeJSON(w, http.StatusOK, emailDomainResponse(d))
+}
+
+// createEmailTestDomain returns the account's Gregale test domain, creating
+// it on first use. It sends without DNS work, only to the account's own
+// verified address.
+func (s *server) createEmailTestDomain(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	ns, ok := s.emailNamespace(w, acct)
+	if !ok {
+		return
+	}
+	d, err := s.customerEmailClient.TestDomain(r.Context(), ns)
+	if err != nil {
+		writeCustomerEmailProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emailDomainResponse(d))
 }
 
 func (s *server) disableEmailDomain(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -202,7 +232,7 @@ func (s *server) sendEmail(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if key == "" {
 		key = uuid.NewString()
 	}
-	m, err := s.customerEmailClient.Send(r.Context(), ns, key, api.CustomerEmailMonthlyAllowance(acct.Plan), req)
+	m, err := s.customerEmailClient.Send(r.Context(), ns, key, api.CustomerEmailMonthlyAllowance(acct.Plan), acct.Email, req)
 	if err != nil {
 		writeCustomerEmailProblem(w, err)
 		return

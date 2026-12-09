@@ -112,7 +112,7 @@ func (s *Service) Tenant(ctx context.Context, namespace string) (*Service, error
 	if limit == 0 {
 		limit = api.CustomerMailDefaultDailyRecipients
 	}
-	store, err := base.forTenant(namespace, limit)
+	store, err := base.forTenant(namespace, limit, s.TenantDomains.TestZone)
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +130,7 @@ func (s *Service) Tenant(ctx context.Context, namespace string) (*Service, error
 	// platform pilot allowlist does not apply to tenant namespaces.
 	t.RecipientAllowed = tenantRecipientAllowed
 	t.tenantDomains = s.TenantDomains
+	t.tenantNamespace = namespace
 	if codec, ok := s.Codec.(*KeyringCodec); ok {
 		scoped, err := codec.forNamespace(namespace)
 		if err != nil {
@@ -179,6 +180,7 @@ func (s *Service) registerTenants(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+root+"/domains", scoped((*Service).getTenantDomains))
 	mux.HandleFunc("POST "+root+"/sends", scoped((*Service).postTenantSend))
 	mux.HandleFunc("GET "+root+"/usage", scoped((*Service).getTenantUsage))
+	mux.HandleFunc("POST "+root+"/test-domain", scoped((*Service).postTestDomain))
 }
 
 // TenantMonthlyLimitHeader carries the account's monthly recipient limit
@@ -219,7 +221,11 @@ func (s *Service) postTenantSend(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, ErrInvalid, 0)
 		return
 	}
-	s.postMessage(w, r.WithContext(withMonthlyLimit(r.Context(), limit)))
+	ctx := withMonthlyLimit(r.Context(), limit)
+	if values := r.Header.Values(TenantTestRecipientHeader); len(values) == 1 {
+		ctx = withTestRecipient(ctx, values[0])
+	}
+	s.postMessage(w, r.WithContext(ctx))
 }
 
 func (s *Service) getTenantUsage(w http.ResponseWriter, r *http.Request) {

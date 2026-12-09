@@ -162,7 +162,7 @@ func TestCloudflareKeysPublishTXT(t *testing.T) {
 	fake := &fakeCloudflare{records: map[string]cfKeyRecord{}}
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
-	keys := &CloudflareKeys{BaseURL: srv.URL, ZoneID: "zone1", Token: "cf-token", Suffix: "dkim.mail.example"}
+	keys := &CloudflareKeys{BaseURL: srv.URL, ZoneID: "zone1", Token: "cf-token", Suffixes: []string{"dkim.mail.example"}}
 	name := "sel.abc.dkim.mail.example"
 	steps := []struct {
 		value string

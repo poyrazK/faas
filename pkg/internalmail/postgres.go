@@ -24,6 +24,9 @@ type PGStore struct {
 	// maxPending is the namespace's ceiling on undelivered recipients. Zero
 	// means the platform pilot ceiling.
 	maxPending int
+	// testDomain is the tenant's Gregale test domain name, capped at
+	// api.CustomerMailTestDomainDailyRecipients a day; empty without one.
+	testDomain string
 }
 
 func (s *PGStore) Ready(ctx context.Context) error {
@@ -254,6 +257,15 @@ func (s *PGStore) checkAdmission(ctx context.Context, tx pgx.Tx, m Message, coun
 	}
 	if usage.Daily+int64(count) > int64(s.dailyLimit) || usage.Pending+int64(count) > maxPending {
 		return ErrQuota
+	}
+	if s.testDomain != "" && d.Name == s.testDomain {
+		today, err := s.queries.DomainDayRecipients(ctx, tx, q.DomainDayRecipientsParams{Namespace: s.namespace, DomainID: d.ID})
+		if err != nil {
+			return err
+		}
+		if today+int64(count) > api.CustomerMailTestDomainDailyRecipients {
+			return ErrTestDomainLimit
+		}
 	}
 	if limit := monthlyLimit(ctx); limit > 0 && validTenantNamespace(s.namespace) {
 		month, err := s.queries.TenantMonthRecipients(ctx, tx, s.namespace)

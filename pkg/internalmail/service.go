@@ -94,6 +94,8 @@ type Service struct {
 	// with tenants on. tenantDomains is set only on tenant-scoped copies.
 	TenantDomains *TenantDomainPolicy
 	tenantDomains *TenantDomainPolicy
+	// tenantNamespace is set only on tenant-scoped copies.
+	tenantNamespace string
 	// DeliveryWorkers is how many concurrent delivery loops RunWorkers
 	// starts; zero means one.
 	DeliveryWorkers int
@@ -122,7 +124,7 @@ func (s *Service) RegisterDomain(ctx context.Context, name string) (DomainRespon
 		return DomainResponse{}, ErrDisabled
 	}
 	name = strings.ToLower(strings.TrimSpace(name))
-	if !validDomain(name) {
+	if !validDomain(name) || s.tenantDomains != nil && s.tenantDomains.reserved(name) {
 		return DomainResponse{}, ErrInvalid
 	}
 	if d, err := s.Store.DomainByName(ctx, name); err == nil {
@@ -369,6 +371,9 @@ func (s *Service) submitMessage(ctx context.Context, key string, request SendReq
 	d, err := s.Store.DomainByName(ctx, domain)
 	if err != nil {
 		return MessageResponse{}, err
+	}
+	if s.isTestDomain(d) && !testRecipientsAllowed(ctx, request.To) {
+		return MessageResponse{}, ErrTestRecipient
 	}
 	id := uuid.NewString()
 	raw, err := json.Marshal(request)

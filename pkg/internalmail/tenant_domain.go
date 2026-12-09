@@ -33,7 +33,12 @@ type TenantDomainPolicy struct {
 	// SPFInclude is the Gregale SPF record listing every sending IP, which
 	// customers include from bounces.<domain>.
 	SPFInclude string
-	// Keys publishes DKIM public keys under KeyZone.
+	// TestZone, when set, gives each tenant a test domain
+	// <namespace hex>.<TestZone> that needs no DNS work (see
+	// tenant_testdomain.go). Its bounces go to bounces.<TestZone>, whose MX
+	// and SPF records the operator publishes once.
+	TestZone string
+	// Keys publishes DKIM public keys under KeyZone and TestZone.
 	Keys KeyPublisher
 }
 
@@ -56,7 +61,22 @@ func (p *TenantDomainPolicy) validate() error {
 	if p == nil || !validDomain(p.KeyZone) || !validDomain(p.BounceMX) || !validDomain(strings.TrimPrefix(p.SPFInclude, "_")) || p.Keys == nil {
 		return errors.New("internal mail: tenants require a DKIM key zone, bounce MX host, SPF include and key publisher")
 	}
+	if p.TestZone != "" && (!validDomain(p.TestZone) || within(p.TestZone, p.KeyZone) || within(p.KeyZone, p.TestZone)) {
+		return errors.New("internal mail: the tenant test zone must be a valid DNS name apart from the DKIM key zone")
+	}
 	return nil
+}
+
+// within reports whether name is zone or a name under it.
+func within(name, zone string) bool {
+	name, zone = strings.ToLower(name), strings.ToLower(zone)
+	return name == zone || strings.HasSuffix(name, "."+zone)
+}
+
+// reserved reports whether customers may not register name: Gregale's own
+// key and test zones.
+func (p *TenantDomainPolicy) reserved(name string) bool {
+	return within(name, p.KeyZone) || p.TestZone != "" && within(name, p.TestZone)
 }
 
 // keyName is where Gregale publishes a customer domain's DKIM key.
@@ -68,6 +88,9 @@ func dkimValue(d Domain) string { return "v=DKIM1; k=rsa; p=" + d.PublicKey }
 
 func (s *Service) tenantDomainResponse(d Domain) DomainResponse {
 	p := s.tenantDomains
+	if s.isTestDomain(d) {
+		return DomainResponse{Domain: d, Records: []DNSRecord{}, Test: true}
+	}
 	return DomainResponse{Domain: d, Records: []DNSRecord{
 		{Name: "_gregale-mail." + d.Name, Type: "TXT", Value: "gregale-mail-verification=" + d.VerificationToken},
 		{Name: d.Selector + "._domainkey." + d.Name, Type: "CNAME", Value: p.keyName(d)},
@@ -83,7 +106,11 @@ func (s *Service) tenantDomainResponse(d Domain) DomainResponse {
 func (s *Service) publishTenantKey(ctx context.Context, d Domain) error {
 	ctx, cancel := context.WithTimeout(ctx, api.InternalMailDNSVerifyTimeout)
 	defer cancel()
-	return s.tenantDomains.Keys.PublishTXT(ctx, s.tenantDomains.keyName(d), dkimValue(d))
+	name := s.tenantDomains.keyName(d)
+	if s.isTestDomain(d) {
+		name = d.Selector + "._domainkey." + d.Name
+	}
+	return s.tenantDomains.Keys.PublishTXT(ctx, name, dkimValue(d))
 }
 
 // verifyTenantDomain checks every required customer record, then that the
@@ -96,6 +123,10 @@ func (s *Service) verifyTenantDomain(ctx context.Context, d Domain) error {
 	}
 	if err := s.publishTenantKey(ctx, d); err != nil {
 		return ErrUnverified
+	}
+	if s.isTestDomain(d) {
+		// Gregale owns the test zone: publishing the key is the whole setup.
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, api.InternalMailDNSVerifyTimeout)
 	defer cancel()
@@ -170,6 +201,9 @@ func spfIncludes(values []string, include string) bool {
 // envelopeDomain is the domain of a recipient's envelope sender: the
 // customer's bounce subdomain for tenants, the domain itself otherwise.
 func (s *Service) envelopeDomain(d Domain) string {
+	if s.isTestDomain(d) {
+		return bounceLabel + "." + s.tenantDomains.TestZone
+	}
 	if s.tenantDomains != nil {
 		return bounceLabel + "." + d.Name
 	}
