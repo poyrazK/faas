@@ -70,6 +70,14 @@ func TestDesktopActionCommands(t *testing.T) {
 			SettleMs: 500}), []string{"element", "12", "expand or contract"}},
 		{"element set_text", desktopAction("desktop_element", "--help; rm -rf /", "", &vmmdpb.RunSandboxDesktopAction{Ref: 3,
 			ElementAction: "set_text", SettleMs: 500}), []string{"element", "3", "set_text", "--", "--help; rm -rf /"}},
+		{"find text", desktopAction("desktop_find_text", "--help Save", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
+			[]string{"find-text", "--", "--help Save"}},
+		{"click text", desktopAction("desktop_click", "Save", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
+			[]string{"click-text", "--button", "left", "--", "Save"}},
+		{"double right click text", desktopAction("desktop_click", "OK", "", &vmmdpb.RunSandboxDesktopAction{Button: "right", Double: true, SettleMs: 500}),
+			[]string{"click-text", "--button", "right", "--double", "--", "OK"}},
+		{"click a point, not text", desktopAction("desktop_click", "OK", "", &vmmdpb.RunSandboxDesktopAction{X: 1, Y: 2, HasPoint: true, SettleMs: 500}),
+			[]string{"click", "1", "2", "--button", "left"}},
 	} {
 		argv, problem := vmmdgrpc.SessionActionCommand(tc.a, desktopWake())
 		want := slices.Clone(head)
@@ -170,10 +178,40 @@ func TestDesktopActionRefusals(t *testing.T) {
 			desktopWake(), "element_action"},
 		{"text for click", desktopAction("desktop_element", "x", "", &vmmdpb.RunSandboxDesktopAction{Ref: 1, ElementAction: "click"}),
 			desktopWake(), "only set_text"},
+		{"find no text", desktopAction("desktop_find_text", "", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "text"},
+		{"find two lines", desktopAction("desktop_find_text", "a\nb", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "text"},
+		{"find long text", desktopAction("desktop_find_text", strings.Repeat("a", api.SandboxDesktopFindTextMaxChars+1), "",
+			&vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "text"},
+		{"click two lines", desktopAction("desktop_click", "a\nb", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "text"},
 		{"unknown", desktopAction("desktop_exec", "", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "no browser actions"},
 	} {
 		if argv, problem := vmmdgrpc.SessionActionCommand(tc.a, tc.wake); !strings.Contains(problem, tc.want) {
 			t.Errorf("%s: argv %q, problem %q; want %q", tc.name, argv, problem, tc.want)
+		}
+	}
+}
+
+// Reading the screen's text (amendment 25) runs within
+// SandboxDesktopTextTimeoutSec; a click at a point keeps the plan's time.
+func TestDesktopTextActionTimeout(t *testing.T) {
+	long := int64(api.SandboxDesktopTextTimeoutSec) * 1000
+	for _, tc := range []struct {
+		name string
+		a    *vmmdpb.RunSandboxAction
+		ok   bool
+	}{
+		{"find text", desktopAction("desktop_find_text", "Save", "", &vmmdpb.RunSandboxDesktopAction{}), true},
+		{"click text", desktopAction("desktop_click", "Save", "", &vmmdpb.RunSandboxDesktopAction{}), true},
+		{"click a point", desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 1, Y: 2, HasPoint: true}), false},
+	} {
+		tc.a.TimeoutMs = long
+		_, problem := vmmdgrpc.SessionActionCommand(tc.a, desktopWake())
+		if tc.ok != (problem == "") {
+			t.Errorf("%s with %d ms: problem %q", tc.name, long, problem)
+		}
+		tc.a.TimeoutMs = long + 1
+		if _, problem := vmmdgrpc.SessionActionCommand(tc.a, desktopWake()); !strings.Contains(problem, "timeout_ms") {
+			t.Errorf("%s past the text time: problem %q", tc.name, problem)
 		}
 	}
 }
