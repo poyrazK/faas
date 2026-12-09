@@ -58,7 +58,7 @@ The planning model counts each Data API runtime at the connections it reports
 (its [engine pool](#engine-pool-size), including the reserved reader when
 coordinated refresh splits the pool). Unreported and planned runtimes count at
 the largest pool validly reported for the same binding, and never below two.
-With no valid report they count at two, or at eight when the app sets
+With no valid report they count at four, or at eight when the app sets
 `DATA_API_POOL`, whose sealed value the platform cannot read. Auth runtimes
 count at four each. It retains nonterminal resident states and parked instances,
 deduplicates app/scope/access consumers, and plans for the greater of observed
@@ -80,8 +80,8 @@ other reports remain planning observations. Compute class,
 Reports expire within 30 seconds, cap database/binding inventory at 100/1,024,
 and omit credentials, provider identities, node addresses and consumer app names.
 
-Each Data API runtime admits requests up to its configured engine pool (two
-by default, configurable from one to eight) and queues at most eight more in
+Each Data API runtime admits requests up to its configured engine pool (four
+by default from 512 MB of RAM, two below, configurable from one to eight) and queues at most eight more in
 arrival order. Coordinated refresh reserves one connection of that pool for
 its control reader and requires at least two configured connections.
 These bounds cover JWT verification, REST/RPC and authenticated schema/OpenAPI
@@ -114,17 +114,17 @@ durable counters, SQL execution timing or measurements of SQL pool wait.
 
 ## Engine pool size
 
-Each Data API instance runs its requests on a pool of engine connections: two by
-default. A busy API that answers `503 data_api_overloaded` while the database
+Each Data API instance runs its requests on a pool of engine connections: four
+by default on an app with 512 MB of RAM or more, two on a smaller app. A busy API that answers `503 data_api_overloaded` while the database
 has room can use more:
 
 ```sh
 gregale data-api configure shop-data --pool 6
 ```
 
-The pool takes 1 to 8 connections, and `--pool default` returns to two. A
+The pool takes 1 to 8 connections, and `--pool default` returns to the default for the app's RAM. A
 pool above two needs an app with at least 512 MB of RAM: the runtime peaks
-near 150 MB with the default pool, which fits a 256 MB app, and near 200 MB
+near 150 MB with two connections, which fits a 256 MB app, and near 200 MB
 with eight connections, which does not. Requests in flight per instance follow it, and so do per-user concurrency
 limits and the pool metrics in `data-api health`. The queue stays at eight
 waiters. Data API bindings connect through the provider's connection pooler,
@@ -163,7 +163,7 @@ Set `DATA_API_USER_CONCURRENCY=1` in the deployment environment to limit each
 verified user to one concurrent authenticated request per runtime. The setting
 is optional and absent means disabled. It accepts decimal integers from one to
 eight. A value above the serving admission capacity, the
-[engine pool](#engine-pool-size) (two by default) less one with coordinated
+[engine pool](#engine-pool-size) (four by default from 512 MB of RAM, two below) less one with coordinated
 refresh, acts as that capacity. Invalid settings fail startup. Rebuild from the updated runtime template and
 fresh-restart after changing deployment settings.
 

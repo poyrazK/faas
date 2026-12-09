@@ -19068,6 +19068,13 @@ const (
 	// largest DATA_API_POOL an owner may set.
 	DataAPIDefaultPoolConnections = 2
 	DataAPIMaxPoolConnections     = 8
+	// The default on an app of DataAPILargePoolMinRAMMB or more (amendment 1,
+	// 2026-12-09): one 512 MB API with two connections refused half of 40
+	// requests a second on production. The runtime picks it when its VM has
+	// DataAPILargeDefaultPoolMinMemoryBytes (a 512 MB guest reports a little
+	// less than 512 MiB, a 256 MB one about half).
+	DataAPILargeDefaultPoolConnections    = 4
+	DataAPILargeDefaultPoolMinMemoryBytes = 384 << 20
 	// A pool above the default needs an app of at least this much RAM. The
 	// runtime (Node gateway + PostgREST 14.3) measured 96 MB idle and 151 MB
 	// at peak with the default pool, 197 MB at peak with 8 connections, before

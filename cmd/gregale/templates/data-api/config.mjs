@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { rootCertificates } from 'node:tls'
 
 // Mirrors pkg/api/limits.go; TestDataAPIRuntimeBounds checks this contract.
-export const limits = Object.freeze({ sharedBudgetMs: 1000, sharedBudgetMaxRequests: 1000000, sharedBudgetMaxWindowSeconds: 3600, storageChunkBytes: 5242880, storageSessionMaxActive: 16, storageSessionHours: 24, changeEventsOwnerRequests: 1, pool: 2, poolMax: 8, connectionReportMs: 5000, connectionReportIntervalMs: 15000, connectionReportBytes: 4096, rows: 1000, bodyBytes: 1048576, responseBytes: 16777216, outputBytes: 1048576, queryMs: 15000, lockMs: 5000, relations: 1000, columns: 10000, types: 20000, queuedRequests: 8, admissionWaitMs: 1000, overloadRetrySeconds: 1, healthProbeMs: 2000, healthBytes: 8192, rateLimitDefaultPerSecond: 10, rateLimitDefaultBurst: 20, rateLimitMaxPerSecond: 1000, rateLimitMaxBurst: 1000, rateLimitMaxSubjects: 4096, rateLimitSweepMs: 1000, anonymousCoarseSubjects: 3072, userConcurrencyMaxSubjects: 4096, userConcurrencyCooldownMs: 15000, publicReadMaxRelations: 64, serverKeySubjectMaxBytes: 255, publicReadMaxAgeSeconds: 3600, cacheTagMaxBytes: 128, cacheTagsMax: 32, serverKeyPermissionsBytes: 4096, serverKeyPermissionsEntries: 64, publicRpcMaxFunctions: 64, usageReportMs: 5000, usageReportIntervalMs: 15000, usageReportMaxHours: 48, usageMonthlyCapMax: 1000000000000, usageRestoreJumpMs: 5000, storageObjectDefaultBytes: 26214400, storageObjectMaxBytes: 104857600, storageTransfers: 4, storageTransferMs: 120000, storageSignSeconds: 60, storageSignMaxSeconds: 604800, storageSignBodyBytes: 4096, storageDownloadNameBytes: 255, changeEventsBatch: 100, changeEventsBatchBytes: 1048576, changeEventDataBytes: 65536, changeEventsLeaseMs: 60000, changeEventsPublishMs: 10000, changeEventsIdleMinMs: 1000, changeEventsIdleMaxMs: 30000, changeHookReportBytes: 4096, changeHookReportIntervalMs: 60000, changeHookReportHeartbeatMs: 600000, changeHooksDrainWaitMs: 25000, accessRecheckMs: 60000, embedBatch: 32, embedLeaseMs: 120000, embedRequestMs: 30000, embedIdleMinMs: 1000, embedIdleMaxMs: 30000, embedRowsPerMinute: 600, embedTextMaxChars: 24000, embedQueryMaxChars: 4000, embedResponseBytes: 8388608, embedTargetsRefreshMs: 60000, embedQueryCacheEntries: 256, embedQueryCacheMs: 600000, embedReportIntervalMs: 60000, embedReportHeartbeatMs: 600000, embedReportBytes: 16384, embedReportTables: 64, storageTransfersPerClient: 2, healthCacheMs: 5000, sqlDeadlineClockSkewMs: 2000, jobDefinitionBytes: 8192, jobArgsBytes: 4096, jobResultBytes: 1024, indexesMaxTables: 500, authProxyBodyBytes: 65536, authProxyMs: 30000, storageBatchNames: 1000, storageMultipartOverheadBytes: 65536 })
+export const limits = Object.freeze({ sharedBudgetMs: 1000, sharedBudgetMaxRequests: 1000000, sharedBudgetMaxWindowSeconds: 3600, storageChunkBytes: 5242880, storageSessionMaxActive: 16, storageSessionHours: 24, changeEventsOwnerRequests: 1, pool: 2, poolLarge: 4, poolLargeMinMemoryBytes: 402653184, poolMax: 8, connectionReportMs: 5000, connectionReportIntervalMs: 15000, connectionReportBytes: 4096, rows: 1000, bodyBytes: 1048576, responseBytes: 16777216, outputBytes: 1048576, queryMs: 15000, lockMs: 5000, relations: 1000, columns: 10000, types: 20000, queuedRequests: 8, admissionWaitMs: 1000, overloadRetrySeconds: 1, healthProbeMs: 2000, healthBytes: 8192, rateLimitDefaultPerSecond: 10, rateLimitDefaultBurst: 20, rateLimitMaxPerSecond: 1000, rateLimitMaxBurst: 1000, rateLimitMaxSubjects: 4096, rateLimitSweepMs: 1000, anonymousCoarseSubjects: 3072, userConcurrencyMaxSubjects: 4096, userConcurrencyCooldownMs: 15000, publicReadMaxRelations: 64, serverKeySubjectMaxBytes: 255, publicReadMaxAgeSeconds: 3600, cacheTagMaxBytes: 128, cacheTagsMax: 32, serverKeyPermissionsBytes: 4096, serverKeyPermissionsEntries: 64, publicRpcMaxFunctions: 64, usageReportMs: 5000, usageReportIntervalMs: 15000, usageReportMaxHours: 48, usageMonthlyCapMax: 1000000000000, usageRestoreJumpMs: 5000, storageObjectDefaultBytes: 26214400, storageObjectMaxBytes: 104857600, storageTransfers: 4, storageTransferMs: 120000, storageSignSeconds: 60, storageSignMaxSeconds: 604800, storageSignBodyBytes: 4096, storageDownloadNameBytes: 255, changeEventsBatch: 100, changeEventsBatchBytes: 1048576, changeEventDataBytes: 65536, changeEventsLeaseMs: 60000, changeEventsPublishMs: 10000, changeEventsIdleMinMs: 1000, changeEventsIdleMaxMs: 30000, changeHookReportBytes: 4096, changeHookReportIntervalMs: 60000, changeHookReportHeartbeatMs: 600000, changeHooksDrainWaitMs: 25000, accessRecheckMs: 60000, embedBatch: 32, embedLeaseMs: 120000, embedRequestMs: 30000, embedIdleMinMs: 1000, embedIdleMaxMs: 30000, embedRowsPerMinute: 600, embedTextMaxChars: 24000, embedQueryMaxChars: 4000, embedResponseBytes: 8388608, embedTargetsRefreshMs: 60000, embedQueryCacheEntries: 256, embedQueryCacheMs: 600000, embedReportIntervalMs: 60000, embedReportHeartbeatMs: 600000, embedReportBytes: 16384, embedReportTables: 64, storageTransfersPerClient: 2, healthCacheMs: 5000, sqlDeadlineClockSkewMs: 2000, jobDefinitionBytes: 8192, jobArgsBytes: 4096, jobResultBytes: 1024, indexesMaxTables: 500, authProxyBodyBytes: 65536, authProxyMs: 30000, storageBatchNames: 1000, storageMultipartOverheadBytes: 65536 })
 
 export const relationPart = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/
 
@@ -146,10 +146,13 @@ function rateLimitConfig(env, prefix = 'DATA_API_RATE_LIMIT') {
   return rateLimitPolicy({ perSecond: setting(perSecond, limits.rateLimitDefaultPerSecond), burst: setting(burst, limits.rateLimitDefaultBurst) })
 }
 
-// The engine pool (ADR-20261021180534): DATA_API_POOL from 1 to poolMax,
-// default 2. Coordinated refresh keeps one connection for its reader.
-export function poolConfig(value, coordinatedRefresh) {
-  if (value === undefined) return limits.pool
+// The engine pool (ADR-20261021180534): DATA_API_POOL from 1 to poolMax.
+// Unset, it is poolLarge on a VM with at least poolLargeMinMemoryBytes (a
+// 512 MB app) and pool below (amendment 1): one 512 MB API with two
+// connections refused half of 40 requests a second on production
+// (2026-12-09 load run). Coordinated refresh keeps one for its reader.
+export function poolConfig(value, coordinatedRefresh, memoryBytes = 0) {
+  if (value === undefined) return memoryBytes >= limits.poolLargeMinMemoryBytes ? limits.poolLarge : limits.pool
   const pool = Number(value)
   if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) || pool > limits.poolMax) throw new Error('Invalid DATA_API_POOL')
   if (coordinatedRefresh && pool < 2) throw new Error('Coordinated refresh needs DATA_API_POOL of at least 2')
@@ -441,7 +444,9 @@ export function authForwardSecretConfig(value) {
   return Buffer.from(value, 'hex')
 }
 
-export function runtimeConfig(env) {
+// memoryBytes is the VM's memory (os.totalmem() in production), which sizes
+// the default engine pool; left out, the small-app default applies.
+export function runtimeConfig(env, { memoryBytes = 0 } = {}) {
   const connection = databaseURL(env.DATABASE_URL)
   const role = decodeURIComponent(new URL(connection).username)
   const schemas = schemaNames(env.DATA_API_SCHEMAS)
@@ -462,7 +467,7 @@ export function runtimeConfig(env) {
   if (schemas.includes('gregale_data_api')) throw new Error('Refresh control schema cannot be exposed')
   const secret = randomBytes(32)
   const storage = storageConfig(env, schemas)
-  const pool = poolConfig(env.DATA_API_POOL, coordinatedRefresh)
+  const pool = poolConfig(env.DATA_API_POOL, coordinatedRefresh, memoryBytes)
   const engine = coordinatedRefresh ? pool - 1 : pool
   return { connection, role, schemas, auth, secret, storage, pool, engine, publishableKey: publishableKeyConfig(env.DATA_API_PUBLISHABLE_KEY), authProxy: authProxyConfig(env.DATA_API_AUTH_URL), authForwardSecret: authForwardSecretConfig(env.DATA_API_AUTH_FORWARD_SECRET), serverKeyConcurrency: serverKeyConcurrencyConfig(env.DATA_API_SERVER_KEY_CONCURRENCY, engine), serverKeyRateLimit: rateLimitConfig(env, 'DATA_API_SERVER_KEY_RATE_LIMIT'), coordinatedRefresh, sqlDeadline, queryShapes, slowQueryMs, readOnly, aggregates, publicRead: publicReadConfig(env.DATA_API_PUBLIC_READ, schemas), allowWithoutRLS: allowWithoutRLSConfig(env.DATA_API_ALLOW_WITHOUT_RLS, schemas), serverKeys: serverKeyConfig(env),
     publicRpc: publicRpcConfig(env.DATA_API_PUBLIC_RPC, schemas), usage: usageConfig(env), changeEvents: changeEventsConfig(env, schemas), embeddings: embeddingsConfig(env, schemas), jobs: jobsConfig(env, schemas), publicReadMaxAge: publicReadMaxAge(env.DATA_API_PUBLIC_READ_MAX_AGE, env.DATA_API_PUBLIC_READ !== undefined || env.DATA_API_PUBLIC_RPC !== undefined), connectionObservation: connectionObservationConfig(env), rateLimit: rateLimitConfig(env), userConcurrency: userConcurrencyConfig(env, engine), acceptedContracts: acceptedContracts(env.DATA_API_ACCEPTED_CONTRACTS), origins: (env.DATA_API_ALLOWED_ORIGINS ?? '').split(',').filter(Boolean),
