@@ -289,7 +289,7 @@ func TestKeylessBucketBindingSwitchRetriesAndConflicts(t *testing.T) {
 	}
 }
 
-func scopeSecretKeys(t *testing.T,store state.Store, accountID, appID string) []string {
+func scopeSecretKeys(t *testing.T, store state.Store, accountID, appID string) []string {
 	t.Helper()
 	rows, err := store.ListAppSecretsInScope(t.Context(), accountID, appID, state.DefaultEnvScope)
 	if err != nil {
