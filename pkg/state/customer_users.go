@@ -113,6 +113,33 @@ func eventSubjectDigest(ctx context.Context, tx pgx.Tx, event APIConsumerUsageEv
 	return subjectDigest(key, hash), nil
 }
 
+// SubjectDigester turns a gateway subject hash (api.SubjectHash) into the
+// digest apid stores, for writers outside the usage transaction such as
+// request telemetry (ADR-20261209093623 slice 3c).
+type SubjectDigester interface {
+	SubjectDigest(ctx context.Context, accountID, subjectHash string) ([]byte, error)
+}
+
+var _ SubjectDigester = (*PgStore)(nil)
+
+// SubjectDigest creates the account's key on first use. A key never
+// changes once stored, so it is cached for the life of the process.
+func (s *PgStore) SubjectDigest(ctx context.Context, accountID, subjectHash string) ([]byte, error) {
+	hash, ok := subjectHashBytes(subjectHash)
+	if !ok {
+		return nil, ErrInvalidArgument
+	}
+	if key, ok := s.subjectKeys.Load(accountID); ok {
+		return subjectDigest(key.([]byte), hash), nil
+	}
+	key, _, err := accountSubjectKey(ctx, s.pool, accountID, true)
+	if err != nil {
+		return nil, err
+	}
+	s.subjectKeys.Store(accountID, key)
+	return subjectDigest(key, hash), nil
+}
+
 // recordTenantUserTx adds the event's requests to its user's minute. An
 // event without a valid subject hash records nothing.
 func recordTenantUserTx(ctx context.Context, tx pgx.Tx, event APIConsumerUsageEvent) error {

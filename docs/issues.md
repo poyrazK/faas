@@ -293,8 +293,9 @@ code never reported, or that have expired, are not counted.
 When a JWT edge rule verifies a customer, impact also reports
 `identified_users`: the distinct end users (the token's `sub`) behind those
 occurrences. Gregale never stores a `sub`, only a digest private to your
-account. Users are counted only for requests kept by exact request
-collection, so the number is a lower bound.
+account. A user is counted when the occurrence's request was kept by exact
+request collection or as an exact debugger sample of its trace; requests
+folded into a telemetry summary name no user, so the number is a lower bound.
 
 ## Alerts
 

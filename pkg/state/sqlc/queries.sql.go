@@ -40983,7 +40983,8 @@ INSERT INTO request_telemetry (
     platform_tenant_id,
     guest_cpu_time_ms, guest_peak_rss_mb, guest_resource_usage_available, flag_evidence,
     content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived,
-    execution_path, execution_wake_id, wake_wait_ms, latency_sum_ms, admitted_minute
+    execution_path, execution_wake_id, wake_wait_ms, latency_sum_ms, admitted_minute,
+    subject_digest
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11,
@@ -41012,7 +41013,8 @@ INSERT INTO request_telemetry (
     $39::text,
     $40::int,
     $41::bigint,
-    $42::timestamptz
+    $42::timestamptz,
+    CASE WHEN $28::uuid IS NOT NULL THEN $43::bytea END
 )
 `
 
@@ -41059,6 +41061,7 @@ type InsertRequestTelemetryParams struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 // ---------------------------------------------------------------------------
@@ -41139,6 +41142,7 @@ func (q *Queries) InsertRequestTelemetry(ctx context.Context, db DBTX, arg Inser
 		arg.WakeWaitMs,
 		arg.LatencySumMs,
 		arg.AdmittedMinute,
+		arg.SubjectDigest,
 	)
 	return err
 }
@@ -45470,6 +45474,53 @@ func (q *Queries) IssueTokenStillValid(ctx context.Context, db DBTX, arg IssueTo
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const issueTraceSubjectDigest = `-- name: IssueTraceSubjectDigest :many
+SELECT subject_digest FROM request_telemetry
+WHERE account_id=$1 AND app_id=$2 AND deployment_id=$3
+AND trace_id=$4 AND count=1 AND received_at >= $5 AND received_at <= $6
+AND platform_tenant_id=$7 AND subject_digest IS NOT NULL LIMIT 2
+`
+
+type IssueTraceSubjectDigestParams struct {
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	TraceID      pgtype.Text
+	Since        pgtype.Timestamptz
+	Until        pgtype.Timestamptz
+	TenantID     pgtype.UUID
+}
+
+// The end user behind an issue's trace (ADR-20261209093623 slice 3c): only an
+// exact single-request telemetry row that names the same tenant.
+func (q *Queries) IssueTraceSubjectDigest(ctx context.Context, db DBTX, arg IssueTraceSubjectDigestParams) ([][]byte, error) {
+	rows, err := db.Query(ctx, issueTraceSubjectDigest,
+		arg.AccountID,
+		arg.AppID,
+		arg.DeploymentID,
+		arg.TraceID,
+		arg.Since,
+		arg.Until,
+		arg.TenantID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var subject_digest []byte
+		if err := rows.Scan(&subject_digest); err != nil {
+			return nil, err
+		}
+		items = append(items, subject_digest)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const issueUnattributedEvents = `-- name: IssueUnattributedEvents :many

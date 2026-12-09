@@ -17894,6 +17894,8 @@ type RequestTelemetry struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	// HMAC under account_subject_keys of SHA-256 of the verified JWT sub, exact rows with a tenant only (ADR-20261209093623).
+	SubjectDigest []byte
 }
 
 type RequestTelemetry202612 struct {
@@ -17941,6 +17943,7 @@ type RequestTelemetry202612 struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 type RequestTelemetry202701 struct {
@@ -17988,6 +17991,7 @@ type RequestTelemetry202701 struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 type RequestTelemetry202702 struct {
@@ -18035,6 +18039,7 @@ type RequestTelemetry202702 struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 type RequestTelemetryAppGap struct {
@@ -18109,6 +18114,7 @@ type RequestTelemetryDefault struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 type ReservedIpInventory struct {

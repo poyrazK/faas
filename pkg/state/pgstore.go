@@ -77,6 +77,9 @@ type PgStore struct {
 	// executionAnswerGrace overrides api.ReleaseEventExecutionAnswerGrace
 	// (WithReleaseEventExecutionAnswerGrace); nil uses the limit.
 	executionAnswerGrace *time.Duration
+	// subjectKeys caches account_subject_keys by account ID (SubjectDigest);
+	// a stored key never changes.
+	subjectKeys sync.Map
 }
 
 // NewPgStore wraps a pool. The pool is owned by the caller; PgStore does not

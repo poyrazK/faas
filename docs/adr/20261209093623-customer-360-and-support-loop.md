@@ -186,8 +186,8 @@ shown and no exchange rate is applied. A part that cannot be read is named in
 3. **User digests.** 3a (built): the gateway hashes `sub` and apid keeps
    per-user minutes, user and affected-user counts per app in the 360
    view, and the user lookup. 3b (built): `identified_users` in issue
-   impact. 3c: the same digest on sampled request telemetry, so trace
-   evidence also counts users, and route customer health counts.
+   impact. 3c (built): the same digest on exact request telemetry rows,
+   so trace evidence also counts users. 3d: route customer health counts.
 
    As built, 3a refines §2 in two places. The gateway does not hold the
    account key: it sends SHA-256 of `sub` (`subject_hash` on the usage
@@ -203,8 +203,16 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    issue event copies it (`verified_subject_digest`) only from the one audit
    row of its request that names the event's verified tenant; it is cleared
    whenever the tenant is. Issue impact counts distinct digests as
-   `identified_users`. Until 3c only audited requests carry a user, so the
-   count is a lower bound.
+   `identified_users`.
+
+   In 3c the gateway keeps the hash only on exact telemetry rows (a
+   collapsed bucket row is not one request, so collapse clears it, as it
+   clears the public request ID), and apid stores the digest
+   (`request_telemetry.subject_digest`) only on single-request rows with a
+   tenant, caching each account's key in memory. An issue event whose request
+   ID has no audited user takes the digest from the one exact telemetry row
+   of its trace that names its tenant. Requests that are neither audited nor
+   kept as exact telemetry carry no user, so the count stays a lower bound.
 4. **Issue links and notice:** `issue_customer_links`, `issue link|unlink`,
    `linked_customers` on `issue.resolved`, the Auth notify endpoint and
    email type, and the starter.

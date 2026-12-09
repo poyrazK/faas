@@ -619,18 +619,32 @@ func issueMakeGroupRoom(ctx context.Context, q *sqlc.Queries, tx sqlc.DBTX, app 
 	return nil
 }
 
-// issueSubjectDigest is the end user behind the event's request
-// (ADR-20261209093623 slice 3b): the digest on its request audit row, only
-// when that row names tenant and is the only match. Otherwise it is nil and
-// the event counts no user.
+// issueSubjectDigest is the end user behind the event (ADR-20261209093623
+// slices 3b, 3c): the digest on the request audit row of its request ID, or
+// else on the exact telemetry row of its trace ID, only when that row names
+// tenant and is the only match. Otherwise it is nil and the event counts no
+// user.
 func issueSubjectDigest(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, in RecordIssueParams, tenant pgtype.UUID) ([]byte, error) {
-	if !tenant.Valid || in.Event.RequestID == "" {
+	if !tenant.Valid {
 		return nil, nil
 	}
 	c := in.Credential
-	rows, err := q.IssueRequestSubjectDigest(ctx, db, sqlc.IssueRequestSubjectDigestParams{AccountID: issueUUID(c.AccountID), AppID: issueUUID(c.AppID),
-		DeploymentID: issueUUID(c.DeploymentID), RequestID: in.Event.RequestID, TenantID: tenant,
-		Since: issueTime(in.Event.OccurredAt.Add(-api.IssueMaxClockSkew)), Until: issueTime(in.Event.OccurredAt.Add(api.IssueMaxClockSkew))})
+	since, until := issueTime(in.Event.OccurredAt.Add(-api.IssueMaxClockSkew)), issueTime(in.Event.OccurredAt.Add(api.IssueMaxClockSkew))
+	if in.Event.RequestID != "" {
+		rows, err := q.IssueRequestSubjectDigest(ctx, db, sqlc.IssueRequestSubjectDigestParams{AccountID: issueUUID(c.AccountID), AppID: issueUUID(c.AppID),
+			DeploymentID: issueUUID(c.DeploymentID), RequestID: in.Event.RequestID, TenantID: tenant, Since: since, Until: until})
+		if err != nil || len(rows) > 1 {
+			return nil, err
+		}
+		if len(rows) == 1 {
+			return rows[0], nil
+		}
+	}
+	if in.Event.TraceID == "" {
+		return nil, nil
+	}
+	rows, err := q.IssueTraceSubjectDigest(ctx, db, sqlc.IssueTraceSubjectDigestParams{AccountID: issueUUID(c.AccountID), AppID: issueUUID(c.AppID),
+		DeploymentID: issueUUID(c.DeploymentID), TraceID: pgtype.Text{String: in.Event.TraceID, Valid: true}, TenantID: tenant, Since: since, Until: until})
 	if err != nil || len(rows) != 1 {
 		return nil, err
 	}

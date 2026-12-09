@@ -10,7 +10,7 @@ export type IssueImpact = {
   window_end: string;
   identified_customers: number;
   /**
-   * Distinct end users of verified customers, by JWT sub digest; only audited requests count (ADR-20261209093623).
+   * Distinct end users of verified customers, by JWT sub digest, from audited requests and exact trace samples; a lower bound (ADR-20261209093623).
    */
   identified_users?: number;
   observed_events: number;

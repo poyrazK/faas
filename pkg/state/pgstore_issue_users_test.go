@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -87,6 +88,61 @@ func TestPgIssueIdentifiedUsers(t *testing.T) {
 	}
 	detail, err := s.GetIssueDetail(ctx, app.ID, id, now.Add(-time.Minute), now.Add(time.Minute), state.IssueDetailCursors{})
 	if err != nil || detail.Impact.IdentifiedUsers != 2 {
+		t.Fatalf("detail impact: %+v, %v", detail.Impact, err)
+	}
+}
+
+// adr: 20261209093623 — slice 3c: an issue matched by trace ID counts the user
+// on the exact telemetry row of that trace; a collapsed row names no one.
+func TestPgIssueIdentifiedUsersFromTrace(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	account, app := seedPgAccountAndApp(t, s, ctx)
+	deployment := seedPgDeployment(t, s, ctx, app)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenant := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO platform_tenants(id,account_id,external_ref,name) VALUES($1,$2,$3,$3)`, tenant, account.ID, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := s.SubjectDigest(ctx, account.ID, api.SubjectHash("carol"))
+	if err != nil || len(digest) != 32 {
+		t.Fatalf("digest = %x, %v", digest, err)
+	}
+	if again, err := s.SubjectDigest(ctx, account.ID, api.SubjectHash("carol")); err != nil || !bytes.Equal(again, digest) {
+		t.Fatalf("cached digest = %x, %v", again, err)
+	}
+	uuidOf := func(id string) pgtype.UUID { return pgtype.UUID{Bytes: uuid.MustParse(id), Valid: true} }
+	exact, collapsed := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	for _, row := range []struct {
+		trace string
+		count int32
+	}{{exact, 1}, {collapsed, 2}} {
+		if err := s.InsertRequestTelemetry(ctx, sqlc.InsertRequestTelemetryParams{AccountID: uuidOf(account.ID), AppID: uuidOf(app.ID),
+			DeploymentID: uuidOf(deployment.ID), ReceivedAt: pgtype.Timestamptz{Time: now, Valid: true}, Route: "GET /", Method: "GET",
+			Status: 500, Count: row.count, UaFamily: "__unknown__", ReferrerHost: "__none__", Country: "__unknown__",
+			TraceID: pgtype.Text{String: row.trace, Valid: true}, PlatformTenantID: uuidOf(tenant), SubjectDigest: digest}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var id string
+	for _, trace := range []string{exact, collapsed} {
+		event := api.IssueEvent{EventID: uuid.NewString(), OccurredAt: now, ExceptionType: "Error", SourceKind: "exception", TraceID: trace}
+		out, err := s.RecordIssue(ctx, state.RecordIssueParams{Credential: state.IssueCredential{AccountID: account.ID, AppID: app.ID,
+			DeploymentID: deployment.ID, Environment: "application"}, Event: event, Fingerprint: strings.Repeat("c", 64), Title: "Error",
+			PayloadHash: strings.Repeat("d", 64), GroupingVersion: 1, Limits: api.PlanPro.IssueLimits(), Now: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id = out.IssueID
+	}
+	var withUser int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM issue_events WHERE app_id=$1 AND verified_subject_digest=$2`, app.ID, digest).Scan(&withUser); err != nil {
+		t.Fatal(err)
+	}
+	if withUser != 1 {
+		t.Fatalf("events with the user = %d, want 1: only the exact row names the user", withUser)
+	}
+	detail, err := s.GetIssueDetail(ctx, app.ID, id, now.Add(-time.Minute), now.Add(time.Minute), state.IssueDetailCursors{})
+	if err != nil || detail.Impact.IdentifiedUsers != 1 {
 		t.Fatalf("detail impact: %+v, %v", detail.Impact, err)
 	}
 }

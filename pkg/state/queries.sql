@@ -3980,7 +3980,8 @@ INSERT INTO request_telemetry (
     platform_tenant_id,
     guest_cpu_time_ms, guest_peak_rss_mb, guest_resource_usage_available, flag_evidence,
     content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived,
-    execution_path, execution_wake_id, wake_wait_ms, latency_sum_ms, admitted_minute
+    execution_path, execution_wake_id, wake_wait_ms, latency_sum_ms, admitted_minute,
+    subject_digest
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11,
@@ -4009,7 +4010,8 @@ INSERT INTO request_telemetry (
     sqlc.arg('execution_wake_id')::text,
     sqlc.arg('wake_wait_ms')::int,
     sqlc.narg('latency_sum_ms')::bigint,
-    sqlc.narg('admitted_minute')::timestamptz
+    sqlc.narg('admitted_minute')::timestamptz,
+    CASE WHEN sqlc.arg('platform_tenant_id')::uuid IS NOT NULL THEN sqlc.narg('subject_digest')::bytea END
 );
 
 -- name: RequestTelemetryExecutionPaths :many
@@ -13066,6 +13068,14 @@ AND request_id=sqlc.arg(request_id) AND occurred_at >= sqlc.arg(since) AND occur
 SELECT subject_digest FROM request_audit_events
 WHERE account_id=sqlc.arg(account_id) AND app_id=sqlc.arg(app_id) AND deployment_id=sqlc.arg(deployment_id)
 AND request_id=sqlc.arg(request_id) AND occurred_at >= sqlc.arg(since) AND occurred_at <= sqlc.arg(until)
+AND platform_tenant_id=sqlc.arg(tenant_id) AND subject_digest IS NOT NULL LIMIT 2;
+
+-- name: IssueTraceSubjectDigest :many
+-- The end user behind an issue's trace (ADR-20261209093623 slice 3c): only an
+-- exact single-request telemetry row that names the same tenant.
+SELECT subject_digest FROM request_telemetry
+WHERE account_id=sqlc.arg(account_id) AND app_id=sqlc.arg(app_id) AND deployment_id=sqlc.arg(deployment_id)
+AND trace_id=sqlc.arg(trace_id) AND count=1 AND received_at >= sqlc.arg(since) AND received_at <= sqlc.arg(until)
 AND platform_tenant_id=sqlc.arg(tenant_id) AND subject_digest IS NOT NULL LIMIT 2;
 
 -- name: IssueRequestTraceJournal :many
