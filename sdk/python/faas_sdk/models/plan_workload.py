@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from ..models.secret_file import SecretFile
     from ..models.service_caller_scopes import ServiceCallerScopes
     from ..models.service_reliability_policies import ServiceReliabilityPolicies
+    from ..models.ulimit import Ulimit
     from ..models.workload_uses import WorkloadUses
 
 
@@ -95,6 +96,8 @@ class PlanWorkload:
     """The service's Compose hostname, which its guest uses. Omitted when it declares none."""
     extra_hosts: list[HostEntry] | Unset = UNSET
     """The service's Compose extra_hosts, added to its guest's /etc/hosts."""
+    ulimits: list[Ulimit] | Unset = UNSET
+    """The service's Compose ulimits, set on its app process."""
     resources: ComposeResources | Unset = UNSET
     """A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields
     are undeclared and keep the app's own settings."""
@@ -243,6 +246,13 @@ class PlanWorkload:
                 extra_hosts_item = extra_hosts_item_data.to_dict()
                 extra_hosts.append(extra_hosts_item)
 
+        ulimits: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.ulimits, Unset):
+            ulimits = []
+            for ulimits_item_data in self.ulimits:
+                ulimits_item = ulimits_item_data.to_dict()
+                ulimits.append(ulimits_item)
+
         resources: dict[str, Any] | Unset = UNSET
         if not isinstance(self.resources, Unset):
             resources = self.resources.to_dict()
@@ -388,6 +398,8 @@ class PlanWorkload:
             field_dict["hostname"] = hostname
         if extra_hosts is not UNSET:
             field_dict["extra_hosts"] = extra_hosts
+        if ulimits is not UNSET:
+            field_dict["ulimits"] = ulimits
         if resources is not UNSET:
             field_dict["resources"] = resources
         if depends_on is not UNSET:
@@ -460,6 +472,7 @@ class PlanWorkload:
         from ..models.secret_file import SecretFile
         from ..models.service_caller_scopes import ServiceCallerScopes
         from ..models.service_reliability_policies import ServiceReliabilityPolicies
+        from ..models.ulimit import Ulimit
         from ..models.workload_uses import WorkloadUses
 
         d = dict(src_dict)
@@ -545,6 +558,15 @@ class PlanWorkload:
                 extra_hosts_item = HostEntry.from_dict(extra_hosts_item_data)
 
                 extra_hosts.append(extra_hosts_item)
+
+        _ulimits = d.pop("ulimits", UNSET)
+        ulimits: list[Ulimit] | Unset = UNSET
+        if _ulimits is not UNSET:
+            ulimits = []
+            for ulimits_item_data in _ulimits:
+                ulimits_item = Ulimit.from_dict(ulimits_item_data)
+
+                ulimits.append(ulimits_item)
 
         _resources = d.pop("resources", UNSET)
         resources: ComposeResources | Unset
@@ -697,6 +719,7 @@ class PlanWorkload:
             config_files_sha256=config_files_sha256,
             hostname=hostname,
             extra_hosts=extra_hosts,
+            ulimits=ulimits,
             resources=resources,
             depends_on=depends_on,
             depends_on_conditions=depends_on_conditions,
