@@ -13012,6 +13012,22 @@ var (
 	SandboxDesktopStepPauseMS         = 300
 	SandboxDesktopStepOutputMaxBytes  = 2048
 	SandboxDesktopStepsShotTimeoutSec = 10
+	// Text on the screen (amendment 25): a find_text action, or a click by
+	// text, looks for one line of at most SandboxDesktopFindTextMaxChars
+	// characters, and find_text answers at most
+	// SandboxDesktopFindTextMaxMatches places (gregale-desktop's
+	// FIND_TEXT_MAX_CHARS and FIND_TEXT_MAX_MATCHES).
+	SandboxDesktopFindTextMaxChars   = 200
+	SandboxDesktopFindTextMaxMatches = 20
+	// Reading the screen's text takes the screen (at most 10 s) and OCR (at
+	// most 20 s, gregale-desktop's OCR_TIMEOUT_S), so a find_text or a click
+	// by text runs as an action of at most SandboxDesktopTextTimeoutSec, with
+	// the settle wait and the screenshot after it, rather than the plan's
+	// SandboxBrowserActionTimeoutSec. A steps action, and an MCP act call's
+	// steps, click by text at most SandboxDesktopStepsTextClicksMax times, so
+	// their reads fit SandboxDesktopStepsTimeoutSec with the other steps.
+	SandboxDesktopTextTimeoutSec     = 60
+	SandboxDesktopStepsTextClicksMax = 2
 	// A desktop's accessibility tree (amendment 9) lists at most
 	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
 	// rest and says so. A tree's refs number its elements from 1, so an
