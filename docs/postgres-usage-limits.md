@@ -58,10 +58,12 @@ your databases write, not with their size: rewriting 1 GiB a day keeps about
 7 GiB with the 7-day window.
 
 - History and snapshots use the included amount first. It equals your
-  storage pool.
+  storage pool. `usage` reports them as `history_byte_seconds`,
+  `snapshot_byte_seconds` and `included_history_bytes`.
 - With overage on, what passes it, averaged over the month, is billed at
   $0.21 per GB-month for restore history and $0.0945 per GB-month for
-  snapshots.
+  snapshots. A month that billed it keeps the charge if you turn overage off
+  later.
 - With overage off, history is bounded instead of billed. Once this month's
   history and snapshots pass twice the included amount, `usage` shows
   `history_state: limited`, and your databases keep only the last 24 hours
@@ -74,7 +76,8 @@ your databases write, not with their size: rewriting 1 GiB a day keeps about
 
 - Each database has its own 500 GB monthly egress allowance, separate from
   your apps' allowance. Data a database sends your app counts as database
-  egress.
+  egress. `usage` shows the allowance as `egress_allowance_bytes` and what
+  all your databases sent as `egress_bytes`.
 - `egress_state` follows the database that sent the most: `warning` at 80%
   and `held` at 100%. That database then refuses connections until the 1st
   of next month. Your other databases and apps keep running, and you get one

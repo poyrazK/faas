@@ -11,15 +11,17 @@ gregale postgres attach orders my-api --env DATABASE_URL
 gregale postgres bindings list orders
 ```
 
-- `--env` is the environment variable the app reads. It defaults to
+- `--env` names the variable your code reads; leave it out for
   `DATABASE_URL`.
-- `--scope` picks the environment, for example `staging`. It defaults to the
-  linked project's environment.
-- The app receives the secret once the binding is `ready`.
-- Each binding has its own login. Detaching one app never affects another.
+- `--scope` chooses which environment of the app gets it, such as `staging`.
+  Without it, Gregale uses the environment your checkout is linked to.
+- `bindings list` shows the binding as `ready` once the URL is delivered.
+- Two apps on one database get two different logins, so you can cut one off
+  without touching the other.
 
-Or declare it in `gregale.yaml`, and `gregale deploy` binds it before the new
-version starts:
+To keep this in your repository instead, list the database in
+`gregale.yaml`; every `gregale deploy` makes sure the binding exists before
+the new version takes traffic:
 
 ```yaml
 databases:
@@ -28,7 +30,8 @@ databases:
     access: read_write
 ```
 
-In a project with several apps, give each entry an `app`.
+When one `gregale.yaml` deploys several apps, say which app each entry is for
+with `app`.
 
 ## Read it from your code
 
@@ -64,10 +67,10 @@ credentials, each under its own key:
 
 | Access | What it can do |
 |---|---|
-| `read_write` (default) | `SELECT`, `INSERT`, `UPDATE` and `DELETE` in the `public` schema, with row-level security enforced. No `CREATE`, `ALTER` or `DROP`. |
+| `read_write` (default) | Reads and writes rows in `public`; row-level security applies. It cannot change the schema. |
 | `read_only` | Reads only. |
-| `migration` | Schema changes. Only the release task receives it, never the serving instances. |
-| `session` | The privileges of `read_write` over a direct connection, where `gregale postgres capabilities` lists it. |
+| `migration` | Creates and alters tables. Gregale gives it to the release task alone; running instances never see it. |
+| `session` | Same rights as `read_write`, without the pooler in between. Only where `gregale postgres capabilities` lists it. |
 
 ```sh
 gregale postgres attach orders my-api --access read_only --env READ_DATABASE_URL
@@ -80,12 +83,12 @@ release task instead; see [Run database migrations on deploy](postgres-migration
 
 ## Limits
 
-- An app holds at most 25 managed PostgreSQL bindings on Hobby, 50 on Pro
-  and 100 on Scale.
+- Bindings per app: up to 25 on Hobby, 50 on Pro, 100 on Scale.
 - A binding's key must start with a letter. It may not be `PORT` or use a
   prefix the platform reserves, such as `GREGALE_`.
-- A bound app can always reach its database. Other destinations on port 5432
-  stay closed unless the app declares that egress port (Pro and Scale).
+- Your app's traffic to its own database is always allowed. To reach some
+  other PostgreSQL server on port 5432, the app must declare that egress
+  port, which Pro and Scale allow.
 
 ## Detach
 
@@ -94,8 +97,8 @@ gregale postgres bindings list orders
 gregale postgres bindings delete BINDING_ID
 ```
 
-The app stops receiving the secret. A database with attached apps cannot be
-deleted, so detach them first.
+The app stops receiving the secret. You also have to do this before you can
+delete the database.
 
 ## Check the connection
 

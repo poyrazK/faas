@@ -1,9 +1,9 @@
 # Create a managed PostgreSQL database
 
-Gregale creates a PostgreSQL database for your app, hands it the connection
-URL as a secret, keeps seven days of point-in-time restore, and stops the
-compute while the database is idle. Managed PostgreSQL is included on the
-Hobby, Pro and Scale plans.
+You get a PostgreSQL database in a minute or two. Your app receives its
+connection string as a secret, you can restore any moment from the last
+seven days, and you pay for compute only while it is awake. Hobby, Pro and
+Scale include it; Free does not.
 
 ## The quickest way: with your app
 
@@ -11,10 +11,10 @@ Hobby, Pro and Scale plans.
 gregale add postgres --app my-api
 ```
 
-`add postgres` creates a database named `<app>-postgres`, waits until it is
-ready, and binds it to the app as `DATABASE_URL`. If a matching database
-already exists, it reuses it. To attach an existing database instead, name
-it with `--database orders`.
+This one command makes `my-api-postgres` (the app's name plus `-postgres`),
+waits for it, and hands `my-api` its URL in `DATABASE_URL`. Run it again and
+it finds that database instead of making a second one. To attach a database
+you already have, name it with `--database orders`.
 
 Add `--with-migrations` to also give the app's release task a
 `MIGRATION_DATABASE_URL` for schema changes, and `--dry-run --json` to see
@@ -67,31 +67,29 @@ databases:
     access: migration
 ```
 
-- `create` applies only when no database has that name. An existing
-  database keeps its settings; a deploy never changes or deletes one.
-- Declare `create` on one entry per database. Other entries for the same
-  name only bind it.
-- Creating a database needs a credential with `postgres:manage`. Deploy
-  tokens and `deploy:write` keys can bind existing databases but not create
-  them.
+- The settings under `create` are used once, the first time the name is
+  missing. Later deploys leave the database alone: changing `postgres_major`
+  there does not upgrade it, and removing the entry does not delete it.
+- Put `create` on only one of the entries that name a database; the rest
+  just add bindings.
+- The deploy has to run with `postgres:manage` to make a database. A deploy
+  token or a `deploy:write` key can attach a database that already exists,
+  so create it once with your own login, then let CI deploy.
 
-## Plans
+## How many you can create
 
-| Plan | Databases | Pooled storage | Compute per month | Restore window | Classes |
-|---|---:|---:|---:|---:|---|
-| Free | — | — | — | — | — |
-| Hobby | 1 | 1 GiB | 25 CU-hours | 7 days | development |
-| Pro | 3 | 5 GiB | 75 CU-hours | 7 days | development, burstable |
-| Scale | 10 | 20 GiB | 200 CU-hours | 7 days | development, burstable, production |
+Hobby allows one database, Pro three and Scale ten, and all of them share
+one storage pool (1, 5 or 20 GiB). Every plan keeps seven days of restore
+history. The full table, with compute hours, is in the
+[overview](postgres.md#plans). Compute is billed only while a database is
+awake; see [Scale-to-zero settings](postgres-scale-to-zero.md) and
+[Usage, limits and overage](postgres-usage-limits.md). On Free the request
+fails with `403 managed_postgres_not_in_plan`.
 
-Storage is pooled across your databases. Compute is billed only while a
-database is awake; see
-[Scale-to-zero settings](postgres-scale-to-zero.md) and
-[Usage, limits and overage](postgres-usage-limits.md). On Free, creating a
-database answers `403 managed_postgres_not_in_plan`.
-
-A database runs in a single zone, without a high-availability promise.
-Point-in-time restore and the 7-day undo of a delete are the recovery paths.
+Each database lives in one zone, and Gregale does not promise high
+availability for it. If something goes wrong, you recover with a
+[point-in-time restore](postgres-point-in-time-restore.md) or, after a
+delete, with [`recover`](postgres-delete-recover.md) within 7 days.
 
 ## Next
 
