@@ -212,10 +212,12 @@ Resume names the revision from `tenants standing`, so a tenant re-paused
 since the review stays paused. Queued mail past its expiry still expires.
 
 apid holds a tenant (`POST /tenants/{ns}/hold`, state `held`, reason
-`account_abuse`) when a send comes from an account with an abuse hold or an
-abuse strike inside the strike window, and refuses the send with
-`email_held`. A hold never replaces an operator suspension. A held account
-whose owner stops sending is not held until its next send attempt.
+`account_abuse`) when a send comes from an account with an abuse strike
+inside the strike window, and refuses the send with `email_held`. A hold
+never replaces an operator suspension. An account under a full abuse hold is
+refused earlier as suspended, so its tenant is not held in maild: its queued
+mail still drains. Suspend such a tenant with `mailctl tenants suspend` if
+its queued mail must stop too.
 
 Every apid replica runs the standing notifier: every 5 minutes it reads
 `GET /tenants/standings` (warned or paused tenants whose `notified_revision`

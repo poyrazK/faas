@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/customeremail"
 	"github.com/onebox-faas/faas/pkg/internalmail"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // adr: 20261209094951
@@ -171,8 +172,10 @@ func TestCustomerEmailSendAndAllowance(t *testing.T) {
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "email_paused") {
 		t.Fatalf("send while paused: %d %s", rec.Code, rec.Body.String())
 	}
-	// An account abuse hold holds the tenant in maild and refuses the send.
-	if _, err := e.store.SetAccountAbuseHold(t.Context(), e.acct.ID, "test", time.Now()); err != nil {
+	// An abuse strike in the strike window holds the tenant in maild and
+	// refuses the send. (A full abuse hold is refused earlier, as a
+	// suspended account.)
+	if _, err := e.store.RecordAccountAbuseStrike(t.Context(), e.acct.ID, state.AccountAbuseHoldCPUSustained, "", time.Now(), time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	rec = e.do(t, "POST", "/v1/email/messages", send, nil)
