@@ -258,8 +258,32 @@ Rollout steps 1 and 2 (§6) are built behind `FAAS_SANDBOX_CHECKPOINTS`. Where t
 Not built yet:
 
 - **Cold fallback without a volume (§1.4):** a session without a workspace volume still boots the base image when its checkpoint capture cannot restore. Booting the capture's drive1 cold needs `fcvm` staging changes (`JailerVMM` stages the capture's drive only on the restore path; a cold boot resolves its `LayerKey` through the layer store, and an image drive takes drive1's place) and a metal run.
-- Named volumes (§2, rollout steps 3–5), clients other than Go (step 6), and the metal run and journey (step 7).
+- Clients other than Go (step 6), and the metal run and journey (step 7).
 - The source's node copy of its workspace volume is not released while a checkpoint names its backup; the backup is what a start restores.
+
+### Named volumes (slice 2)
+
+Rollout steps 3–5 (§6) are built behind `FAAS_SANDBOX_NAMED_VOLUMES` (with `FAAS_SANDBOX_PERSISTENT`). Where they differ from §2:
+
+- **Schema:** migration `20261209104852100` adds `sandbox_named_volumes` (the writer lease is `writer_session_id`, unique), `sandbox_named_volume_versions` and `sandbox_session_volume_attachments` (with each attachment's drive `position`). New tables only. `sandbox_checkpoint_volumes` is not built.
+- **Routes:**
+  - `POST|GET /v1/sandbox-volumes`;
+  - `GET|PATCH|DELETE /v1/sandbox-volumes/{id}` (id or name);
+  - `GET /v1/sandbox-volumes/{id}/versions`;
+  - `volumes` on `POST /v1/sandboxes` and batch create, where a batch attaches read-only only.
+
+  `POST …/versions` (a version on request) and `{from_version}` are not built.
+- **Ephemeral sessions only:** a persistent session pauses, and a session with named volumes never restores a capture or warm snapshot (its drives are not in them), so apid refuses `volumes` with `kind: persistent`. vmmd refuses named volumes with a capture restore, a reattach or a task.
+- **Fork and checkpoint:** a session holding any named volume is refused (`sandbox_volume_rw_attached`), read-only ones included; carrying them over by version (§2.5) is not built.
+- **Mount paths:** at most 96 bytes (`api.SandboxVolumeMountPathMax`), with no spaces, commas, colons, quotes or backslashes, because they ride the kernel command line: `gregale.volumes=<drive>:<path>:<rw|ro>,…`. guest-init mounts only the drives listed there, and never treats a listed drive 2 as the workspace volume.
+- **Data path:**
+  - A writer's file and a reader's materialised version both live in the workspace volume store under their IDs: the volume's ID, or the version's (`empty-<volume>` for a volume without versions).
+  - A writer is prepared as a workspace volume is: from the node copy when that is newest, otherwise from the newest version.
+  - A version is materialised once per node, its journal replayed with `e2fsck -p -f`, and removed when its last reading VM on the node ends. It is not left to cache eviction.
+- **Versions:** the writer's vmmd backs up every `SandboxVolumeBackupSec` and once more on close (`final`), before the stream ends. agentd records each version under the writer's lease token, and the final one releases the lease. A writer that ends any other way gives the lease up in the sweep a minute later, losing at most one interval.
+- **Sweep:** deletes manifests of versions no longer kept (§2.6), every version of a deleted volume, and a deleted volume's node copy.
+- **Metering:** every stored version's data chunks are added to `sandbox_storage` volume bytes. Chunks shared between versions are not deduplicated.
+- **Not built:** pause and resume with named volumes, the version-on-request route, `from_version`, fork and checkpoint carry-over, cleanup of materialised files a vmmd restart leaves, and the session view listing its attachments. Booting a VM with the extra drives and guest mounts still needs a metal run.
 
 ## Consequences
 
