@@ -697,7 +697,7 @@ func TestCmdSecretsRestartOnParkedAppSucceeds(t *testing.T) {
 			if code := main.CmdSecrets(tc.args); code != tc.wantCode {
 				t.Fatalf("cmdSecrets %v = %d, want %d (stdout %q)", tc.args, code, tc.wantCode, stdout.String())
 			}
-			if tc.wantCode == 0 && !strings.Contains(stdout.String(), "App is parked") {
+			if tc.wantCode == 0 && !strings.Contains(stdout.String(), "Nothing is running to restart") {
 				t.Fatalf("output = %q, want the parked note", stdout.String())
 			}
 		})

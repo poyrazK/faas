@@ -155,6 +155,7 @@ export type { AppResourceInventoryBinding } from './models/AppResourceInventoryB
 export type { AppResourceInventoryItem } from './models/AppResourceInventoryItem.js';
 export type { AppResourceInventoryResponse } from './models/AppResourceInventoryResponse.js';
 export type { AppResponse } from './models/AppResponse.js';
+export type { AppRestartNotRunningResponse } from './models/AppRestartNotRunningResponse.js';
 export type { AppRestartResponse } from './models/AppRestartResponse.js';
 export type { AppScalingReceipt } from './models/AppScalingReceipt.js';
 export type { AppScalingSettings } from './models/AppScalingSettings.js';
