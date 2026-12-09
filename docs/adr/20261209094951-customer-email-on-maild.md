@@ -1,0 +1,261 @@
+# ADR-20261209094951: Customer email on maild
+
+- **Status:** proposed (owner decisions 2026-12-09). Allowance numbers and
+  the overage price are still open (see the end of this ADR).
+- **Date:** 2026-12-09
+- **Amends:** ADR-1737 (internal mail service). maild was built as an
+  operator-only pilot for Gregale's own mail. Its purpose is now customer
+  email: one service that sends transactional email for every customer.
+- **Builds on:** ADR-115 and ADR-136 (mail transport and suppression), the
+  ADR-1737 family (producers, scheduling, pacing, relay backpressure, DKIM
+  rotation, suppression controls, encryption rotation, restore recovery),
+  ADR-20261207230000 (platform events on the event bus), ADR-1141 (workload
+  identity)
+
+## Context
+
+Apps on Gregale cannot send email on their own today:
+
+- Port 25 is closed on every plan. Ports 465 and 587 reach allowlisted
+  destinations only (`docs/networking.md`).
+- Gregale Auth sends through the customer's own Resend or Postmark key
+  (`pkg/authsettings/email.go`). An Auth app without one sends no mail.
+
+So every customer who wants a sign-in link, receipt or notification must
+sign up with a third-party provider, store its key as a secret and allowlist
+its host.
+
+maild (`cmd/maild`, `pkg/internalmail`, merged dark in #4868) already has
+most of the hard parts of a sending service:
+
+| maild today | Customer feature |
+|---|---|
+| Namespaces that scope every row, lock and suppression | One namespace per customer |
+| Producers with their own credentials, daily and pending caps, fair turns, rotation and suspension | Per-customer send limits and a kill switch |
+| Domain authorization, staged DKIM rotation, recurring re-checks | Customer sending domains |
+| Bounce and complaint suppression with reviewed release | Per-customer suppression lists |
+| Durable event feed | Delivery events and webhooks |
+| `send_at`/`expires_at`, idempotency keys, text and HTML | Send API |
+| Encrypted bodies, bounded retention | Message log |
+| Per-domain pacing, relay backpressure, pause/drain/cancel | Protecting shared IP reputation |
+
+maild has never sent a real message. Production has no `faas-maild` unit, no
+relay and no secrets. It is single-namespace: the operator sets the namespace
+(`platform`) and a request never chooses it. It accepts at most 25
+allowlisted recipients and 100 sends a day. Bounce reports come only from
+the local Postfix.
+
+## Decision
+
+### 1. One sending service for every customer
+
+A single maild deployment on the control plane sends for all customers.
+There is no per-customer mail server or per-app sending stack.
+
+```
+app (compute node)
+  │ HTTPS /v1/email/*  (API key, or workload identity through a binding)
+  │ or SMTP submission to outboundd on the node (private, app VMs only)
+  ▼
+apid: auth, plan allowance, abuse limits, verified domain, metering
+  │ Unix socket; namespace = the customer's account or org
+  ▼
+maild: durable queue, encryption, suppression, pacing,
+       DKIM signature with the customer's domain key
+  ▼
+Postfix relay (bhs-1, sending only from dedicated IPs)
+  │ SMTP :25 to recipient MX
+  ▼
+bounces/complaints ─► inbound bounce MX ─► maild feedback
+events ─► platform event bus ─► webhooks, queues, functions
+       └► meterd (billing)
+```
+
+apid is the only caller that may name a customer namespace. It derives the
+namespace from the authenticated account or org, never from the request
+body. Customers never reach the maild socket.
+
+### 2. Scope: transactional email only
+
+Customers may send transactional email: mail triggered by a user action or
+an account event, such as sign-in links, verification, receipts and
+notifications. Marketing and bulk mail (newsletters, broadcasts, purchased
+or imported lists) are not allowed. The acceptable use policy says so, and
+the abuse controls in §7 enforce it. The first release has no lists,
+audiences, campaigns or unsubscribe management. Customers add their own
+`List-Unsubscribe` header when they need one.
+
+### 3. Sending domains
+
+- **Production mail requires a verified customer domain.** The customer
+  adds the domain and publishes the records Gregale shows:
+  - DKIM: a CNAME per selector to a Gregale-managed key, so rotation needs
+    no customer change.
+  - Bounce subdomain: an MX and SPF record for `bounces.<domain>` (the
+    return path), pointing at Gregale's inbound bounce MX.
+  - DMARC: recommended, not required.
+  Verification uses the existing domain authorization and re-check code,
+  made self-serve. A domain is owned by one account or org. A domain that
+  fails a re-check stops new admission and keeps queued mail held.
+- **A shared test domain.** Each app can send from
+  `<app>.gregale.email` without DNS work, only to the account's own
+  verified email addresses (and its org members' addresses), at a low daily
+  limit. This lets a customer try the API before setting up DNS. It never
+  reaches third parties, so it cannot be used for spam.
+
+### 4. Sending IPs and relay
+
+- Postfix runs on bhs-1. It sends only from additional OVH IPs bound to the
+  relay, each with its own PTR record. The control plane's own address
+  never sends customer mail, so a blocklisted sending IP cannot affect the
+  API or dashboard. The relay can move to dedicated relay nodes later
+  without changing maild.
+- Shared pools only at launch, chosen by trust:
+  - `new`: accounts in their first weeks, accounts with low sending
+    history, and the test domain.
+  - `established`: accounts with a clean sending record.
+  Dedicated IPs are not offered yet.
+- Each new IP warms up on a hot-configured daily volume schedule.
+  Admission beyond the pool's current warm-up volume is queued, not
+  refused, and expires with the message's `expires_at`.
+- **Gregale's own platform mail stays on Resend.** maild does not carry
+  verification, password reset, billing or security mail for Gregale
+  accounts, so customer abuse can never block those. The per-message outbox
+  ADRs under ADR-1737 stay dark and are not on this product's path.
+
+### 5. Many namespaces in one process
+
+maild changes from one configured namespace to a namespace per request:
+
+- apid enrolls one producer per customer namespace on first use, and
+  passes the namespace with every call over its service credential.
+- Every per-namespace control that exists today applies to each customer:
+  suppressions, daily and pending budgets, pacing, holds and retention.
+- Workers claim fairly across namespaces, using the existing producer
+  scheduling, so one customer's backlog cannot starve others.
+- The `platform` namespace keeps its current meaning, with no customer
+  traffic.
+
+### 6. Interfaces (all in the first release)
+
+- **HTTP API, SDK and CLI.** `POST /v1/email/send` (one message, with
+  idempotency key, up to 50 recipients), `POST /v1/email/batch`,
+  domain routes (`/v1/email/domains`: add, show records, verify, remove),
+  suppression routes, and a message log (`/v1/email/messages`, status per
+  recipient). `gregale email send|domains|suppressions|messages`. Go,
+  TypeScript and Python SDKs.
+- **Gregale Auth provider.** `gregale` joins `resend` and `postmark` in
+  `authsettings.EmailProviders`. With it, an Auth app sends through
+  customer email with no API key. It uses the customer's verified domain,
+  or the test domain while none is verified.
+- **App binding (keyless).** An app binds email the way it binds other
+  resources. The app gets `GREGALE_EMAIL_URL` and authenticates with a
+  workload identity token for the `gregale:email` audience. No API key is
+  stored in the app's environment.
+- **Private SMTP submission.** outboundd on each compute node accepts SMTP
+  submission from that node's app VMs only (STARTTLS on 587 at the address
+  apps already use for `GREGALE_OUTBOUND_URL`). It identifies the app from
+  its VM, as outboundd already does, and hands the message to apid's send
+  path. It is never reachable from the internet. Port 25 stays closed to
+  apps.
+
+### 7. Abuse controls
+
+- Sending requires a verified account email and a payment method on file,
+  except on the test domain.
+- New accounts start with a low daily limit that rises with clean history.
+  A hot setting holds the schedule.
+- Per customer, maild computes bounce and complaint rates over a rolling
+  window. Crossing the warning threshold mails the owner. Crossing the stop
+  threshold pauses the customer's namespace with the existing pause
+  control, and a person must review before it resumes.
+- Signup and fraud signals (the CPU-abuse strikes and signup facts) feed the
+  trust decision in §4 and can hold a namespace.
+- Operators have a per-customer kill switch: suspend the producer, which
+  holds queued mail and refuses new admission.
+- Messages are checked for size, header injection and attachments of
+  executable types. Content scanning beyond that is out of scope for the
+  first release.
+
+### 8. Delivery events
+
+maild's event feed publishes customer-facing events on the platform event
+bus (ADR-20261207230000): `gregale.email.delivered`,
+`gregale.email.bounced`, `gregale.email.complained`,
+`gregale.email.deferred`, `gregale.email.expired` and
+`gregale.email.suppressed`. They follow that ADR's rules: IDs and small
+facts only (message ID, recipient ID, domain, status code), never addresses
+or content, kept only when received. Customers consume them through
+outbound webhooks, queues or functions like any other platform event.
+
+### 9. Billing
+
+Each plan includes a monthly allowance of emails sent (one recipient is one
+email). Above the allowance, meterd bills overage per 1,000 emails. Free has
+a small allowance and no overage. Free accounts that reach it stop sending
+until the next month or an upgrade. Test-domain mail counts against a
+separate small daily limit and is not billed. The product joins
+`pkg/productcap/catalog.json` as `email` at `preview` maturity.
+
+## Consequences
+
+- maild leaves "internal experiment" status. `docs/ops/internal-mail.md`
+  becomes the operator guide for customer email, and a customer guide
+  `docs/email.md` is added.
+- New public surface: `/v1/email/*`, `gregale email`, SDK methods, the
+  `gregale:email` audience, the `gregale` Auth provider and the
+  `gregale.email.*` events.
+- New infrastructure: extra OVH IPs with PTR records, the relay on bhs-1,
+  the inbound bounce MX, `gregale.email` DNS, and the warm-up schedule.
+- The single-namespace pilot allowlist (`FAAS_INTERNAL_MAIL_ALLOWED_RECIPIENTS`)
+  and the 100-per-day ceiling are replaced by per-customer plan and trust
+  limits.
+- Compliance: the acceptable use policy gains a transactional-only email
+  section. The DPA and subprocessor list are updated if a provider is added
+  for the inbound MX or IPs.
+- The relay is a single point of failure until it moves to dedicated relay
+  nodes. maild's Postgres leases already allow a second maild instance.
+
+## Delivery slices
+
+1. maild multi-namespace + `POST /v1/email/send` + allowance metering, all
+   behind a default-off `customer_email` flag.
+2. Self-serve domains (records, verification, per-domain DKIM) and the
+   `gregale.email` test domain.
+3. Relay on bhs-1 with dedicated IPs, the inbound bounce MX, trust pools and
+   warm-up.
+4. Abuse controls: trust limits, rate thresholds, automatic pause, kill
+   switch.
+5. Events on the bus, the message log, SDKs and CLI.
+6. The Gregale Auth `gregale` provider and the keyless app binding.
+7. Private SMTP submission in outboundd.
+8. Preview on production for the owner account only, then a beta ADR.
+
+## Rejected alternatives
+
+- **A mail server per customer or per app.** Every customer would need
+  their own IPs, PTR records, warm-up and reputation, and Gregale would
+  still have to open port 25. One shared service is how SES, Resend and
+  Postmark work and how maild is already built.
+- **Sending from the control plane's own IP.** One blocklisting would
+  affect the API and dashboard.
+- **Moving Gregale's own mail to maild now.** It ties password resets to
+  the reputation of customer traffic. It can be revisited on a separate,
+  Gregale-only pool once customer email is proven.
+- **Marketing email in the first release.** It needs list management,
+  unsubscribe handling and separate pools, and is the main source of spam
+  complaints.
+- **Reselling a provider (SES or Resend) behind a Gregale API.** Faster to
+  launch, but it repeats the per-message cost and gives up control of
+  reputation, suppression and events that maild already has.
+- **Dedicated IPs at launch.** Needs per-IP warm-up tooling and enough
+  volume per customer to keep the IP warm. Deferred.
+
+## Open questions
+
+- Monthly allowance per plan (proposed: Free 1,000, Hobby 10,000, Pro
+  50,000, Scale 250,000) and the overage price per 1,000.
+- Free-plan sending: include it (with the payment-method rule waived only
+  for the test domain), or start email on Hobby and above.
+- Thresholds: proposed warning at 4% bounces or 0.08% complaints, pause at
+  8% bounces or 0.3% complaints over the last 1,000 sends or 7 days.
