@@ -18,7 +18,7 @@ func cmdProjectsEnvironmentBackupPolicy(args []string) int {
 	warnBefore := fs.String("warn-before", "", "email the current verified owner before backup evidence expires, or off")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 2 ||
 		!api.ValidProjectSlug(fs.Arg(0)) || !api.ValidProjectEnvironmentSlug(fs.Arg(1)) {
-		PrintUsage(os.Stderr, usage, "projects environments backup-policy")
+		PrintUsage(os.Stderr, usage, "projects environments")
 		return 1
 	}
 	var request api.UpdateProjectEnvironmentRequest
