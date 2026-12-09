@@ -39,6 +39,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/consumerbilling"
 	"github.com/onebox-faas/faas/pkg/apid/consumercontrols"
 	"github.com/onebox-faas/faas/pkg/apid/consumercredits"
+	"github.com/onebox-faas/faas/pkg/apid/consumercreds"
 	"github.com/onebox-faas/faas/pkg/apid/consumersignup"
 	"github.com/onebox-faas/faas/pkg/apid/creditdiscount"
 	"github.com/onebox-faas/faas/pkg/apid/customererrors"
@@ -269,6 +270,7 @@ type server struct {
 	consumerCredits      consumercredits.Service   // ADR-1306; Host wired in newServer
 	consumerControls     consumercontrols.Service  // ADR-1314, ADR-1315; Host wired in newServer
 	consumerSignup       consumersignup.Service    // ADR-20261021143000; Host wired in newServer
+	consumerCreds        consumercreds.Service     // ADR-20261206150000; Host wired in newServer
 	tenantPlans          tenantplans.Service       // ADR-1307; Host wired in newServer
 	// platformFlagBootstrap holds the boot-time fallbacks for platform flags
 	// (ADR-1700): customer Flags and the AI gateway gate and rollout.
@@ -1956,6 +1958,14 @@ func newServerWithDeps(
 			s.consumerSignup.UpgradeKey = key
 		}
 	}
+	s.consumerCreds.Host = consumerCredsHost{s}
+	s.consumerCreds.Recipient = consumerRecipient
+	// Credentials page links use their own key from the same secret.
+	if s.sessions != nil {
+		if key, err := consumercreds.LinkKey(s.sessions.BindingKey()); err == nil {
+			s.consumerCreds.LinkKey = key
+		}
+	}
 	s.claim.Host = claimHost{s}
 	s.tenantPlans.Host = tenantPlansHost{s}
 	s.serviceMap.Host = serviceMapHost{s}
@@ -3092,6 +3102,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/consumer-billing-policy", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.consumerControls.GetBillingPolicy)))
 	mux.HandleFunc("PUT /v1/apps/{slug}/consumer-billing-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.consumerControls.PutBillingPolicy))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/consumer-billing-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.consumerControls.DeleteBillingPolicy))))
+	// ADR-20261206150000: per-consumer upstream credentials.
+	mux.HandleFunc("GET /v1/apps/{slug}/consumer-credential-fields", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.consumerCreds.ListFields)))
+	mux.HandleFunc("PUT /v1/apps/{slug}/consumer-credential-fields/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.consumerCreds.PutField))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/consumer-credential-fields/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.consumerCreds.DeleteField))))
 	mux.HandleFunc("GET /v1/apps/{slug}/consumer-signup", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.consumerSignup.GetSettings)))
 	mux.HandleFunc("PUT /v1/apps/{slug}/consumer-signup", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.consumerSignup.PutSettings))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/consumer-signup", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.consumerSignup.DeleteSettings))))
@@ -6874,6 +6888,16 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/consumer-signup/{slug}/page", s.consumerSignup.Page)
 	mux.HandleFunc("GET /v1/consumer-signup/{slug}/signup.js", s.consumerSignup.Script)
 	mux.HandleFunc("GET /v1/consumer-signup/{slug}/signup.css", s.consumerSignup.Style)
+	// ADR-20261206150000: a consumer's own upstream credentials, with its
+	// consumer key or the hosted page's signed link.
+	mux.Handle("GET /v1/consumer-credentials/{slug}", selfVerified(s.consumerCreds.List))
+	mux.Handle("PUT /v1/consumer-credentials/{slug}/{name}", selfVerified(s.consumerCreds.Put))
+	mux.Handle("DELETE /v1/consumer-credentials/{slug}/{name}", selfVerified(s.consumerCreds.Delete))
+	mux.HandleFunc("GET /v1/consumer-signup/{slug}/credentials", s.consumerCreds.Page)
+	mux.HandleFunc("GET /v1/consumer-signup/{slug}/credentials.js", s.consumerCreds.Script)
+	mux.HandleFunc("GET /v1/consumer-signup/{slug}/credentials/state", s.consumerCreds.PageState)
+	mux.HandleFunc("PUT /v1/consumer-signup/{slug}/credentials/{name}", s.consumerCreds.PagePut)
+	mux.HandleFunc("DELETE /v1/consumer-signup/{slug}/credentials/{name}", s.consumerCreds.PageDelete)
 	// A published MCP listing (ADR-20261126175800): no credential.
 	mux.HandleFunc("GET /v1/consumer-signup/{slug}/listing", s.consumerSignup.Listing)
 	mux.HandleFunc("GET /v1/consumer-signup/{slug}/listing/page", s.consumerSignup.ListingPage)
