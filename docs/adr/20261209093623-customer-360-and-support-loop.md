@@ -102,7 +102,7 @@ private no-store. It is assembled from existing stores, with no new copy:
 | --- | --- |
 | Identity | tenant (name, status, external ref), linked consumers, surfaces, Auth organization, Product Control plan and revision |
 | Billing | open period usage priced by the tenant or app rate card, finalized statements and revisions |
-| Health | per-app route customer health for this tenant, SLO burn on its routes |
+| Health | per app, the tenant's error rate and compute time per request against the app's from every caller (hourly request analytics); `worse` at ≥ 1% and ≥ 2× the app's, `unknown` under 20 requests a side. Route customer health compares a canary deployment pair and stays on its own report |
 | Issues | open issues whose verified customers include this tenant, newest first, with linked issues marked |
 | Usage | requests, errors, `compute_ms`, response bytes, active users (digests) for the period |
 | Cost and margin | see below |
@@ -159,9 +159,11 @@ shown and no exchange rate is applied. A part that cannot be read is named in
 
 1. **360 read model.** 1a (built first): the endpoint and CLI with
    identity, plan, billing, usage, cost and margin, issues and a timeline of
-   issues, deployments, plan changes and statements. 1b: route health and
-   SLO burn, flags and experiments, Product Control and `platform_tenant.*`
-   events on the timeline, the ranked list and the console page.
+   issues, deployments, plan changes and statements. 1b: health, flags and
+   experiments, and the ranked list (`GET /v1/account/customers`,
+   `gregale api tenant ranking`; margin ranks lowest first). 1c: SLO burn,
+   Product Control and `platform_tenant.*` events on the timeline, and the
+   console page.
 2. **Auth organization linking:** outbox events, the apid linker,
    `link-auth` backfill, the `--customers auth-orgs` edge rule mode and
    pass-unattributed.

@@ -261,8 +261,32 @@ GET /v1/account/customers/ref:customer-42?month=2026-11
   currency.
 - **Issues:** issues whose events were verified to this customer this month,
   with this customer's event count.
+- **Health:** per app, the customer's error rate next to the app's from
+  every caller, and its compute time per request next to the app's request
+  time per request. The verdict is `worse` when the customer's error rate is
+  at least 1% and at least twice the app's, `ok` otherwise, and `unknown`
+  with fewer than 20 requests on either side.
+- **Flags:** every enabled flag in every project environment, evaluated for
+  the customer alone (no subject or request attributes), as
+  `gregale flag inspect --customer-id` gives it. Variant flags that split
+  traffic are marked as experiments.
 - **Timeline:** issues first seen and resolved, deployments of the apps the
   customer used, plan changes and finalized statements, newest first.
+
+Rank every customer for a month by open issues (`impact`, the default),
+`cost`, `margin` (lowest first; customers with no statement last),
+`revenue` or `requests`:
+
+```sh
+gregale api tenant ranking --sort margin --limit 20
+```
+
+```http
+GET /v1/account/customers?sort=margin&month=2026-11&limit=20
+```
+
+A ranking reads at most 1,000 customers and says `truncated` when the
+account has more.
 
 A part that could not be read is named in `unavailable` instead of being
 shown as empty.
