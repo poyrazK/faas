@@ -275,7 +275,8 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	env := append(ageKeyEnv(t), "FAAS_STORAGE_BACKEND=local", "FAAS_STORAGE_ROOT="+root, "FAAS_SESSION_KEY="+hex.EncodeToString(key),
 		"FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local", "FAAS_VMMD_AGENT_RUNS=1",
 		"FAAS_SCHEDD_SANDBOXES=1", "FAAS_SCHEDD_SANDBOX_BASES=desktop", "FAAS_SCHEDD_SANDBOX_BASE_NODES=default-local",
-		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1")
+		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1",
+		"FAAS_AGENT_DESKTOP_TEXT=1")
 	// FAAS_E2E_DESKTOP_WARM=1 measures the warm path: the first desktop
 	// cold-boots, schedd captures its shape once it closes, and the second
 	// open restores that capture.
@@ -306,7 +307,9 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	d := newDesktopTool(t, ctx, h)
 
 	// The scripted session: open, an editor, typing, the tree, an element
-	// action, triple click, and the VM side channel the bridge's checks use.
+	// action, triple click, finding and clicking text (amendment 25: the
+	// read's time in a VM shows in the action phases logged below), and the
+	// VM side channel the bridge's checks use.
 	opened := time.Now()
 	text, image, err := d.call(ctx, map[string]any{"action": "open", "resolution": "1280x800"}, 6*time.Minute)
 	if err != nil || len(image) == 0 {
@@ -332,6 +335,8 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		{"action": "type", "text": "REPLACED"},
 		{"action": "tree"},
 		{"action": "screenshot"},
+		{"action": "find_text", "text": "second line"},
+		{"action": "click", "text": "second line"},
 	}
 	var tree string
 	for _, step := range steps {
@@ -348,8 +353,17 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		if res.Error != "" {
 			t.Fatalf("%v: %s", step["action"], res.Error)
 		}
-		if step["action"] == "tree" {
+		switch step["action"] {
+		case "tree":
 			tree = res.Output
+		case "find_text":
+			if !strings.Contains(res.Output, `"matches"`) || !strings.Contains(strings.ToLower(res.Output), "second line") {
+				t.Fatalf("find_text did not find the typed text: %s", text)
+			}
+		case "click":
+			if !strings.Contains(res.Output, `"clicked"`) {
+				t.Fatalf("click by text clicked nothing: %s", text)
+			}
 		}
 		t.Logf("%-12v %6s screenshot %d bytes", step["action"], time.Since(began).Round(time.Millisecond), len(image))
 	}
