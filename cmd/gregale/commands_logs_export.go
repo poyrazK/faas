@@ -84,6 +84,34 @@ func parseRuntimeExportWindow(since, until string, now time.Time) (runtimeExport
 	return runtimeExportWindow{since: first.UTC(), until: last.UTC()}, nil
 }
 
+// The legacy positional app slug "export" is valid. Only flags unique to a
+// range export opt into the new verb (plain help still discovers that verb).
+func isRuntimeExportCommand(args []string) bool {
+	if len(args) == 0 || args[0] != "export" {
+		return false
+	}
+	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+		return true
+	}
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" || !strings.HasPrefix(arg, "-") {
+			break
+		}
+		name, _, assigned := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if name == "until" {
+			return true
+		}
+		if !assigned {
+			switch name {
+			case "view", "deployment", "release", "source", "grep", "since", "level", "status", "route", "request", "trace", "limit", "instance", "date", "app", "project", "service":
+				i++ // A value can itself be the literal string "--until".
+			}
+		}
+	}
+	return false
+}
+
 func cmdLogsExport(args []string) int {
 	fs := newFlagSet("logs export", flag.ContinueOnError)
 	project := fs.String("project", "", "project slug")
@@ -215,7 +243,7 @@ func (e *runtimeExport) service(ctx context.Context, client runtimeExportClient,
 		return
 	}
 	limitCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	body, liveErr := client.StreamAppLogs(limitCtx, res.App, "", false, api.LogFilter{Since: e.window.since.Format(time.RFC3339Nano)})
+	body, liveErr := client.StreamAppLogs(limitCtx, res.App, "", false, api.LogFilter{Since: e.window.since.Format(time.RFC3339Nano), Until: e.window.until.Format(time.RFC3339Nano)})
 	if liveErr == nil {
 		live = e.read(limitCtx, res, live, body)
 	} else {
@@ -274,9 +302,14 @@ func (e *runtimeExport) service(ctx context.Context, client runtimeExportClient,
 		parked, _ := time.Parse(time.RFC3339Nano, instance.ParkedAt)
 		isLive := liveLogStates[instance.State] || instance.Resident
 		forceArchive := afterErr != nil
+		// An asynchronously retired replica may still be uploading its
+		// final object. EOF on a previously shipped object doesn't confirm it.
+		parkedUpper := runtimeExportParkedUpper(parked)
+		retiring := !isLive && !parkedUpper.IsZero() && parkedUpper.After(now)
 		if before, wasListed := beforeByID[instance.ID]; afterErr == nil {
 			_, stillListed := afterByID[instance.ID]
 			wasLive := wasListed && (liveLogStates[before.State] || before.Resident)
+			retiring = retiring || (wasLive && stillListed && !isLive)
 			uncertain := !stillListed || (isLive && !wasLive)
 			if uncertain && runtimeExportOverlaps(start, parked, isLive, e.window.since, e.window.until) {
 				res.Gaps = append(res.Gaps, runtimeExportGap{Source: "history", Reason: "instance_changed_during_snapshot", Instance: instance.ID})
@@ -305,7 +338,10 @@ func (e *runtimeExport) service(ctx context.Context, client runtimeExportClient,
 			}
 			e.archives++
 			archiveCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-			archive, err := client.StreamAppArchivedLogs(archiveCtx, res.App, api.ArchiveLogSelector{InstanceID: instance.ID, Date: source.Day})
+			archive, err := client.StreamAppArchivedLogs(archiveCtx, res.App, api.ArchiveLogSelector{
+				InstanceID: instance.ID, Date: source.Day,
+				Since: from.Format(time.RFC3339Nano), Until: to.Format(time.RFC3339Nano),
+			})
 			if err == nil {
 				source = e.read(archiveCtx, res, source, archive)
 			} else {
@@ -313,6 +349,9 @@ func (e *runtimeExport) service(ctx context.Context, client runtimeExportClient,
 			}
 			cancel()
 			if source.Reason != "" {
+				res.Gaps = append(res.Gaps, source)
+			} else if retiring && (parked.IsZero() || parked.Before(day.Add(24*time.Hour))) {
+				source.Reason = "archive_flush_unverified"
 				res.Gaps = append(res.Gaps, source)
 			}
 		}
@@ -325,8 +364,20 @@ func (e *runtimeExport) service(ctx context.Context, client runtimeExportClient,
 func runtimeExportOverlaps(start, parked time.Time, isLive bool, from, to time.Time) bool {
 	// Unknown endpoints are not a reason to skip a potential source.
 	return (start.IsZero() || start.Before(to)) &&
-		(isLive || parked.IsZero() || !parked.Before(from))
+		(isLive || parked.IsZero() || runtimeExportParkedUpper(parked).After(from))
+}
 
+func runtimeExportParkedUpper(parked time.Time) time.Time {
+	if parked.IsZero() {
+		return parked
+	}
+	if parked.Nanosecond() == 0 {
+		// Older history APIs serialize RFC3339 seconds, truncating the
+		// fractional part. This second might still contain runtime rows.
+		return parked.Add(time.Second)
+	}
+	// A record exactly at retirement is possible at full precision.
+	return parked.Add(time.Nanosecond)
 }
 
 func (e *runtimeExport) canRead() bool {
@@ -353,7 +404,11 @@ func (e *runtimeExport) read(ctx context.Context, res *runtimeExportService, sou
 	e.bytes += int64(len(raw))
 	if int64(len(raw)) > maxRead {
 		raw = raw[:maxRead]
-		source.Reason = "stream_byte_limit"
+		if source.Source == "archive" {
+			source.Reason = "archive_stream_byte_limit"
+		} else {
+			source.Reason = "stream_byte_limit"
+		}
 	} else if err != nil || ctx.Err() != nil {
 		source.Reason = "interrupted_stream"
 	}

@@ -162,7 +162,8 @@ gregale logs export --project shop --service api,billing \
 
 Both times must be RFC3339 timestamps with a timezone. The start is included;
 the end is excluded. Select up to 20 services and a window of at most 24
-hours. Each line records the service and app as well as the log timestamp and
+hours. The `--until` flag distinguishes this command from reading an app
+named `export`. Each line records the service and app as well as the log timestamp and
 instance. The export uses the existing app log permissions, reads retained
 runtime logs only, and does not wake services. It does not export HTTP request
 metadata or build logs.
@@ -174,12 +175,18 @@ day). Check it before sharing or automating on the result. The command exits
 queried retained sources reported no gaps; it does not prove that every line
 ever emitted was retained or that an empty service emitted no logs. The CLI
 rechecks instance history after each live snapshot to look for replicas that
-parked during the read. It reports uncertainty if it cannot reconcile the
-instance history. A missing final summary is not a complete export.
+parked during the read. A newly parked replica may still be uploading its
+last batch, so the export reports `archive_flush_unverified` even if the
+archive already returned some rows. A missing final summary is not a
+complete export.
 
 The command caps the work at 64 archive reads, approximately 32 MiB of stream
-input, and 10,000 output rows. If it hits a limit, use a smaller time range or
-fewer services. Treat the file as sensitive: it contains application output.
+input, and 10,000 output rows. Updated gateways filter both runtime and
+archive responses before sending rows. Archive storage still scans the
+selected UTC day. Older gateways may send the entire day, so a short window
+can still hit `archive_stream_byte_limit`; narrowing the window alone won't
+fix that on those gateways. Try fewer services for export-wide limits.
+Treat the file as sensitive: it contains application output.
 
 ## Reading one archived day
 

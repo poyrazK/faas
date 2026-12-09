@@ -175,9 +175,15 @@ func TestRuntimeExportCLIUsesReadOnlySnapshots(t *testing.T) {
 		case "/v1/apps/app-api/logs":
 			w.Header().Set("Content-Type", "text/event-stream")
 			if r.URL.Query().Get("archive") == "1" {
+				q := r.URL.Query()
+				from, fromErr := time.Parse(time.RFC3339Nano, q.Get("since"))
+				to, toErr := time.Parse(time.RFC3339Nano, q.Get("until"))
+				if fromErr != nil || toErr != nil || !from.Before(to) || q.Get("date") != from.Format("2006-01-02") {
+					t.Errorf("unexpected bounded archive query: %v", q)
+				}
 				_, _ = io.WriteString(w, logs+"event: end\ndata: {\"reason\":\"archive_complete\"}\n\n")
 			} else {
-				if q := r.URL.Query(); q.Get("since") != since || q.Get("follow") != "0" {
+				if q := r.URL.Query(); q.Get("since") != since || q.Get("until") != until || q.Get("follow") != "0" {
 					t.Errorf("unexpected snapshot query: %v", q)
 				}
 				_, _ = io.WriteString(w, logs+"event: end\ndata: {}\n\n")
@@ -220,7 +226,7 @@ func TestRuntimeExportRechecksReplicaThatParksDuringSnapshot(t *testing.T) {
 		wantGap  string
 		wantLine bool
 	}{
-		{"retained", []api.InstanceResponse{parked, sibling}, runtimeExportTestFrame(old.ID, start, "archived-replica-marker", 2) + "event: end\ndata: {\"reason\":\"archive_complete\"}\n\n", "", true},
+		{"retained", []api.InstanceResponse{parked, sibling}, runtimeExportTestFrame(old.ID, start, "archived-replica-marker", 2) + "event: end\ndata: {\"reason\":\"archive_complete\"}\n\n", "archive_flush_unverified", true},
 		{"archive unavailable", []api.InstanceResponse{parked, sibling}, "event: end\ndata: {\"reason\":\"archive_missing\"}\n\n", "archive_missing", false},
 		{"history lost replica", []api.InstanceResponse{sibling}, runtimeExportTestFrame(old.ID, start, "archived-replica-marker", 2) + "event: end\ndata: {\"reason\":\"archive_complete\"}\n\n", "instance_changed_during_snapshot", true},
 	} {
@@ -285,5 +291,52 @@ func TestRuntimeExportParkedSignalStillNeedsMatchingTerminal(t *testing.T) {
 		if gap.Reason != tc.reason {
 			t.Errorf("trailer %q: gap reason %q, want %q", tc.trailer, gap.Reason, tc.reason)
 		}
+	}
+}
+
+func TestRuntimeExportPreservesLegacyExportApp(t *testing.T) {
+	var out bytes.Buffer
+	old := osStdout
+	osStdout = &out
+	t.Cleanup(func() { osStdout = old })
+	if code := run([]string{"logs", "export", "--dry-run", "--since", "15m"}); code != 0 || !strings.Contains(out.String(), "export") {
+		t.Fatalf("legacy log query for app named export: code=%d output=%q", code, &out)
+	}
+
+	for _, args := range [][]string{
+		{"export"}, {"export", "--since", "15m"}, {"export", "--grep", "--until"},
+		{"export", "--archive", "--instance", "id", "--date", "today"},
+	} {
+		if isRuntimeExportCommand(args) {
+			t.Errorf("legacy args routed to range exporter: %v", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"export", "--until", "x"}, {"export", "--service", "api", "--until=x"}, {"export", "--help"},
+	} {
+		if !isRuntimeExportCommand(args) {
+			t.Errorf("export args routed to legacy logger: %v", args)
+		}
+	}
+}
+
+func TestRuntimeExportIncludesLastFractionalSecondOfParkedReplica(t *testing.T) {
+	const day = "2026-12-08"
+	now, _ := time.Parse(time.RFC3339, day+"T13:00:00Z")
+	win, err := parseRuntimeExportWindow(day+"T12:00:00.100Z", day+"T12:00:00.800Z", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := runtimeExportFixture{
+		live:    map[string]string{"app-api": "event: end\ndata: {}\n\n"},
+		archive: map[string]string{"app-api/parked/" + day: runtimeExportTestFrame("parked", day+"T12:00:00.300Z", "fractional-marker", 1) + "event: end\ndata: {\"reason\":\"archive_complete\"}\n\n"},
+		instances: map[string][]api.InstanceResponse{"app-api": {
+			{ID: "parked", State: "parked", StartedAt: day + "T11:00:00Z", ParkedAt: day + "T12:00:00Z"},
+		}},
+	}
+	var artifact bytes.Buffer
+	partial, err := runRuntimeExport(t.Context(), &f, "shop", []string{"api"}, win, now, &artifact)
+	if err != nil || partial || !strings.Contains(artifact.String(), "fractional-marker") {
+		t.Fatalf("partial=%t err=%v artifact=%s", partial, err, &artifact)
 	}
 }

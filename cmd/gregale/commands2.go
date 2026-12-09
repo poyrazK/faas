@@ -7978,7 +7978,7 @@ func cmdLogs(args []string) int {
 }
 
 func cmdLogsWithPreviewContext(args []string, viewPreview *logQueryPreviewView) int {
-	if len(args) > 0 && args[0] == "export" {
+	if isRuntimeExportCommand(args) {
 		return cmdLogsExport(args[1:])
 	}
 	if len(args) > 0 && args[0] == "defaults" {
