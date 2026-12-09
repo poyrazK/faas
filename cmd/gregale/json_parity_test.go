@@ -331,7 +331,7 @@ func isStringSlice(expr ast.Expr) bool {
 }
 
 func markJSONCommandVector(tested map[string]bool, args []ast.Expr) {
-	for _, arg := range args {
+	for index, arg := range args {
 		literal, ok := arg.(*ast.BasicLit)
 		if !ok || literal.Kind != token.STRING {
 			return
@@ -342,6 +342,18 @@ func markJSONCommandVector(tested map[string]bool, args []ast.Expr) {
 		}
 		if _, known := main.LookupCliCommand(value); known {
 			tested[topLevelDispatcher("cmd"+value)] = true
+		}
+		// A two-word command (`sandbox job` is sandbox-jobs) has its own
+		// dispatcher.
+		if index+1 < len(args) {
+			if next, ok := args[index+1].(*ast.BasicLit); ok && next.Kind == token.STRING {
+				word, _ := strconv.Unquote(next.Value)
+				for _, name := range []string{value + "-" + word, value + "-" + word + "s"} {
+					if _, known := main.LookupCliCommand(name); known {
+						tested[topLevelDispatcher("cmd"+name)] = true
+					}
+				}
+			}
 		}
 		return
 	}
