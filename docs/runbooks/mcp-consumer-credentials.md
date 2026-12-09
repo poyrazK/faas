@@ -36,15 +36,18 @@ The consumer domain lives on the control plane only: secretd holds
 `/etc/faas/secrets/domains/consumer.age` (0400, systemd credential), apid
 holds `consumer.age.pub`. No compute node gets it.
 
-Create and stage once per environment:
+Create and stage once per environment. With the key escrow
+(`SEAL_DOMAIN_KEY_SOURCE=escrow`): Actions → Seal-domain key escrow, mode
+`init`, domain `consumer`, then set `SEAL_DOMAIN_CONSUMER_AGE_RECIPIENT` to
+the printed recipient (see [seal-domain-key-escrow](seal-domain-key-escrow.md),
+step 4). An environment that still uses GitHub secrets generates the pair
+locally and stores both `SEAL_DOMAIN_CONSUMER_AGE_KEY` and the recipient:
 
 ```
 gregalectl seal-domain init --domain consumer --dir ~/gregale-seal/<environment>   # consumer.age + consumer.age.pub
 ```
 
-Store `SEAL_DOMAIN_CONSUMER_AGE_RECIPIENT` (and the identity in the key escrow,
-or `SEAL_DOMAIN_CONSUMER_AGE_KEY` while the environment still uses GitHub
-secrets; see [seal-domain-key-escrow](seal-domain-key-escrow.md)). CD's
+Then roll out the control plane. CD's
 `scripts/ci/seal_domain_vars.sh` stages both on control-plane hosts; the
 `seal_domains` role installs them and apid's drop-in
 (`FAAS_SEAL_DOMAIN_CONSUMER_RECIPIENT_PATH`), and `secretd_service` adds
