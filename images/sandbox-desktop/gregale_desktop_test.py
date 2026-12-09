@@ -1517,6 +1517,12 @@ class FindText(unittest.TestCase):
         self.assertEqual([" ".join(w["text"] for w in p) for p in gd.text_phrases(row)], ["Save draft", "Cancel", "Submit order"])
         self.assertTrue(gd.find_text("Cancel", row)[0]["exact"])
         self.assertTrue(gd.find_text("submit order", row)[0]["exact"])
+        # The same row read live, a border as "|}" (2026-12-09 on the test host).
+        live = gd.ocr_words(ocr=tsv(("|", 124, 580, 2, 36, 96), ("Save", 142, 584, 70, 24, 96), ("draft", 223, 584, 63, 24, 96),
+                                    ("|}", 300, 580, 12, 36, 71), ("Cancel", 328, 584, 97, 24, 96), ("||", 440, 580, 14, 36, 78),
+                                    ("Submit", 469, 584, 98, 24, 96), ("order", 577, 584, 73, 24, 96), ("|", 664, 580, 2, 36, 96)))
+        for q in ("Save draft", "Cancel", "Submit order"):
+            self.assertTrue(gd.find_text(q, live)[0]["exact"], q)
 
     def test_confusable_letters_match(self):
         # Thunar's "invoice-2026-11.xlsx" as Tesseract read it, at confidence 0.

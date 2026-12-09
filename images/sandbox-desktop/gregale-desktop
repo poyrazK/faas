@@ -2680,7 +2680,7 @@ OCR_CONFUSABLE = str.maketrans({"i": "l", "1": "l", "|": "l", "0": "o"})
 
 # What OCR reads a button's or a panel's border as: a "word" of only these
 # ends a phrase, and these at a word's ends ("|Save") are not part of it.
-OCR_BORDER = "|[]=_¦‖"
+OCR_BORDER = "|[](){}=_¦‖"
 
 
 def screen_word(s):
