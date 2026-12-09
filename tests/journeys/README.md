@@ -457,3 +457,23 @@ message must arrive, and the delivery p99 must stay within 2 seconds. Set
 GREGALE_E2E_REALTIME_LOAD=1 GREGALE_E2E_REALTIME_LOAD_OUT=/tmp/realtime-load.json \
   scripts/e2e-journeys.sh --tier full --run '^TestRealtimeLoad$'
 ```
+
+## Data API load
+
+The opt-in `TestDataAPILoad` (ADR-20261209125254) loads a new Data API with
+a rate limit of 10 requests a second and a burst of 20. Four signed-in users
+at 8 requests a second and anonymous readers at 8 a second run for two
+minutes with no failures, and every accepted write must be stored. One user
+at 30 a second for 30 seconds must get `429` with `Retry-After` and no more
+than the bucket allows. 24 users calling a three-second function for 60
+seconds must get `503 data_api_overloaded` with `Retry-After`, and reads must
+be served again within 30 seconds. Then it imports 1,000,000 CSV rows and
+checks the count and sum, and checks that `data-api usage` reports exactly
+the requests sent. The probe app is the users' OIDC issuer. Run it on
+production only with the owner's approval. Set `GREGALE_E2E_DATA_API_LOAD_OUT`
+to a path to write the measurements as JSON:
+
+```sh
+GREGALE_E2E_DATA_API_LOAD=1 GREGALE_E2E_DATA_API_LOAD_OUT=/tmp/data-api-load.json \
+  scripts/e2e-journeys.sh --tier full --run '^TestDataAPILoad$'
+```
