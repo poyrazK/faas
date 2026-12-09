@@ -238,6 +238,7 @@ func (h *Handler) prepareJobSource(ctx context.Context, acct state.Account, req 
 func (h *Handler) jobAdmission(ctx context.Context, acct state.Account, lifetime int, req *agentstore.SandboxJobInput) (agentstore.SandboxAdmission, *api.Problem) {
 	body := createBody{CreateSandboxRequest: api.CreateSandboxRequest{
 		Kind: api.SandboxKindEphemeral, LifetimeS: lifetime, SnapshotID: req.SnapshotID, Template: req.Template, Network: req.Network,
+		Docker: req.Docker,
 	}}
 	if req.Template == "" {
 		body.Preset = "codex"
