@@ -410,6 +410,8 @@ func TestBucketSyncPullResumesWithinPart(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				encoder := json.NewEncoder(w)
 				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/demo/buckets":
+					writeBucketSyncVerifiedCatalog(w, bucket)
 				case r.Method == http.MethodPost && r.URL.Path == bucketPath+"/objects/sync-head":
 					target := api.ObjectSyncHeadTarget{Key: key}
 					_ = encoder.Encode(api.ObjectSyncHeadBatch{Entries: []api.ObjectSyncHeadResult{{
@@ -669,6 +671,8 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 					_ = encoder.Encode(api.ObjectVersionList{Items: []api.ObjectVersion{
 						{Key: key, ETag: tag, SizeBytes: size, VersionID: versionID, LastModified: cutoff},
 					}})
+				case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/demo/buckets":
+					writeBucketSyncVerifiedCatalog(w, bucket)
 				case r.Method == http.MethodPost && r.URL.Path == bucketPath+"/objects/sync-head":
 					target := api.ObjectSyncHeadTarget{Key: key, VersionID: versionID}
 					var request api.ObjectSyncHeadBatchRequest
