@@ -193,7 +193,7 @@ func TestDataAPILoad(t *testing.T) {
 	s.step("create_database", j.api.createDatabase)
 	s.step("create_api", j.createAPI)
 	s.step("set_rate_limit", j.setRateLimit)
-	s.step("health_before", func(t *testing.T) { j.result.HealthBefore = j.healthy(t) })
+	s.check("health_before", func(t *testing.T) { j.result.HealthBefore = j.healthy(t) })
 	s.step("sustained_mix_under_limit", j.sustained)
 	s.step("writes_reconcile", j.writesReconcile)
 	s.step("over_rate_limit", j.overRateLimit)
@@ -236,7 +236,7 @@ func (j *dataAPILoadJourney) healthy(t *testing.T) string {
 	eventually(t, "Data API "+j.api.app+" healthy", 5*time.Minute, 10*time.Second, func() (bool, string) {
 		res := j.api.tg.run(t, time.Minute, "data-api", "health", j.api.app, "--since", "1m")
 		doc = object(t, res.stdout)
-		return res.exit == 0 && str(doc, "status") == "healthy", "status " + str(doc, "status") + " " + compact(field(doc, "current_findings"))
+		return res.exit == 0 && str(doc, "status") == "healthy", "report " + compact(doc)
 	})
 	return str(doc, "status")
 }
