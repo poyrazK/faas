@@ -130,8 +130,8 @@ func printSecretWatchChanges(before, after *api.AppSecretListResponse) {
 		}
 		_, _ = fmt.Fprintf(osStdout, "  %s:\n", key)
 		detailed := false
-		oldState := secretDeliveryState(old.DeliveryStatus, old.DeliveryVersion, old.DeliveredVersion)
-		nextState := secretDeliveryState(next.DeliveryStatus, next.DeliveryVersion, next.DeliveredVersion)
+		oldState := secretDeliveryState(secretClassDeliveryStatus(old.SecretClass, old.DeliveryStatus), old.DeliveryVersion, old.DeliveredVersion)
+		nextState := secretDeliveryState(secretClassDeliveryStatus(next.SecretClass, next.DeliveryStatus), next.DeliveryVersion, next.DeliveredVersion)
 		if oldState != nextState {
 			_, _ = fmt.Fprintf(osStdout, "    Delivery: %s → %s\n", oldState, nextState)
 			detailed = true
