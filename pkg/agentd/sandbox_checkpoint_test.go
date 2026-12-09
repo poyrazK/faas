@@ -18,8 +18,8 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentd"
 	"github.com/onebox-faas/faas/pkg/state"
-	"github.com/onebox-faas/faas/pkg/volbackup"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/volbackup"
 )
 
 func createCheckpoint(t *testing.T, s *agentstore.Store, sessionID, name string) agentstore.SandboxCheckpoint {

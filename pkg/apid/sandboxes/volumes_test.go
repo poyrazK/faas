@@ -56,6 +56,7 @@ func TestCreateNamedVolumesRefused(t *testing.T) {
 		"unknown mode":          {`[{"volume":"a","mount_path":"/data","mode":"wo"}]`, api.CodeValidation},
 		"writer with a version": {`[{"volume":"a","mount_path":"/data","version":"v1"}]`, api.CodeValidation},
 		"no volume":             {`[{"mount_path":"/data"}]`, api.CodeValidation},
+		"a long path":           {`[{"volume":"a","mount_path":"/` + strings.Repeat("a", api.SandboxVolumeMountPathMax) + `"}]`, api.CodeValidation},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -69,6 +70,16 @@ func TestCreateNamedVolumesRefused(t *testing.T) {
 				t.Fatalf("a refused create admitted %d sessions", len(f.store.sessions))
 			}
 		})
+	}
+}
+
+func TestNamedVolumesNotOnPersistentSessions(t *testing.T) {
+	f := newFixture(t)
+	f.h.Persistent, f.h.NamedVolumes = true, true
+	var p api.Problem
+	body := `{"preset":"codex","kind":"persistent","volumes":[{"volume":"data","mount_path":"/data"}]}`
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", body, "", &p); code < 400 || p.Code != api.CodeSandboxUnsupported {
+		t.Fatalf("persistent with volumes = %d %+v", code, p)
 	}
 }
 

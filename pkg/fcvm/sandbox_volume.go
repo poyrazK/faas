@@ -233,3 +233,21 @@ func ext4FilesystemBytes(dumpe2fs []byte) (int64, error) {
 	}
 	return blocks * blockSize, nil
 }
+
+// ReplayJournal replays the journal of a volume no VM has open, so a
+// read-only mount that cannot replay it (ADR-20261209094558 §2.4) sees a
+// consistent filesystem: a version is a clone of a running volume. e2fsck
+// exits 1 when it replayed or corrected something, which is fine.
+func (v *SandboxVolumes) ReplayJournal(ctx context.Context, accountID, sandboxID string) error {
+	path, err := v.Path(accountID, sandboxID)
+	if err != nil {
+		return err
+	}
+	if out, err := v.run(ctx, "e2fsck", "-p", "-f", path); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return fmt.Errorf("fcvm: replay sandbox volume journal: %w: %s", err, out)
+		}
+	}
+	return nil
+}

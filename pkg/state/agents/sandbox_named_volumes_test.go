@@ -143,3 +143,96 @@ func TestSandboxNamedVolumes(t *testing.T) {
 		t.Fatalf("name reuse = %v", err)
 	}
 }
+
+func TestSandboxNamedVolumeVersions(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	vol, err := s.CreateSandboxNamedVolume(ctx, agents.SandboxNamedVolumeCreate{AccountID: account, Name: "data", SizeGB: 2, Max: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := admitSandbox(t, s, agents.SandboxAdmission{Volumes: []agents.SandboxVolumeAttach{
+		{Volume: "data", MountPath: "/data", Mode: agents.SandboxVolumeRW},
+	}})
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready', node_id='node-a', instance_id='i',
+		lease_token='tok', lease_expires_at=now()+interval '1 minute' WHERE id=$1`, writer.ID); err != nil {
+		t.Fatal(err)
+	}
+	record := func(token string, final bool) (string, bool) {
+		t.Helper()
+		id := uuid.NewString()
+		ok, err := s.RecordSandboxNamedVolumeVersion(ctx, writer.ID, token, agents.SandboxNamedVolumeVersionRecord{
+			VolumeID: vol.ID, VersionID: id, NodeID: "node-a", SizeBytes: 2 << 30, DataChunks: 3, UploadedBytes: 100, Final: final})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, ok
+	}
+	if _, ok := record("other", false); ok {
+		t.Fatal("a version under another lease token was recorded")
+	}
+	first, ok := record("tok", false)
+	if !ok {
+		t.Fatal("periodic version not recorded")
+	}
+	got, _ := s.SandboxNamedVolume(ctx, account, vol.ID)
+	if got.LatestVersion == nil || got.LatestVersion.ID != first || got.NodeID != "node-a" || got.WriterSessionID != writer.ID ||
+		got.StoredBytes != 3*4194304 {
+		t.Fatalf("after a periodic version = %+v", got)
+	}
+	// A reader pins the first version.
+	reader := admitSandbox(t, s, agents.SandboxAdmission{Volumes: []agents.SandboxVolumeAttach{
+		{Volume: "data", MountPath: "/data", Mode: agents.SandboxVolumeRO},
+	}})
+	last, ok := record("tok", true)
+	if !ok {
+		t.Fatal("final version not recorded")
+	}
+	got, _ = s.SandboxNamedVolume(ctx, account, vol.ID)
+	if got.LatestVersion == nil || got.LatestVersion.ID != last || got.WriterSessionID != "" {
+		t.Fatalf("after the final version = %+v", got)
+	}
+	if _, ok := record("tok", false); ok {
+		t.Fatal("a version after the lease was released was recorded")
+	}
+	// Nothing is superseded inside the keep window; with none, the pinned
+	// first version stays while its reader lives.
+	if old, err := s.SupersededSandboxNamedVolumeVersions(ctx, 24, 10); err != nil || len(old) != 0 {
+		t.Fatalf("superseded in the window = %+v, %v", old, err)
+	}
+	if old, _ := s.SupersededSandboxNamedVolumeVersions(ctx, 0, 10); len(old) != 0 {
+		t.Fatalf("superseded while read = %+v", old)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='closed', closed_at=now() WHERE id=$1`, reader.ID); err != nil {
+		t.Fatal(err)
+	}
+	old, err := s.SupersededSandboxNamedVolumeVersions(ctx, 0, 10)
+	if err != nil || len(old) != 1 || old[0].VersionID != first || old[0].VolumeID != vol.ID {
+		t.Fatalf("superseded = %+v, %v", old, err)
+	}
+	if err := s.MarkSandboxNamedVolumeVersionDeleted(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if vs, _ := s.SandboxNamedVolumeVersions(ctx, account, vol.ID, 10); len(vs) != 1 || vs[0].ID != last {
+		t.Fatalf("versions = %+v", vs)
+	}
+
+	// A writer that ended without a final version gives the lease up after
+	// a minute.
+	second := admitSandbox(t, s, agents.SandboxAdmission{Volumes: []agents.SandboxVolumeAttach{
+		{Volume: "data", MountPath: "/data", Mode: agents.SandboxVolumeRW},
+	}})
+	if n, err := s.ReleaseEndedSandboxNamedVolumeWriters(ctx); err != nil || n != 0 {
+		t.Fatalf("release while live = %d, %v", n, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='failed', closed_at=now()-interval '2 minutes' WHERE id=$1`, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.ReleaseEndedSandboxNamedVolumeWriters(ctx); err != nil || n != 1 {
+		t.Fatalf("release = %d, %v", n, err)
+	}
+	if got, _ := s.SandboxNamedVolume(ctx, account, vol.ID); got.WriterSessionID != "" {
+		t.Fatalf("lease kept: %+v", got)
+	}
+}

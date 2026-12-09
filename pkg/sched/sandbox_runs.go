@@ -119,6 +119,9 @@ type SandboxAdmission struct {
 	// Volume is a persistent session's workspace volume (ADR-20261122132055
 	// §4); a zero GB has none.
 	Volume SandboxVolume
+	// NamedVolumes are the session's named volumes (ADR-20261209094558
+	// §2.4), in drive order.
+	NamedVolumes []SandboxNamedVolume
 	// Reattach takes over a persistent session's VM that kept running on
 	// its node when its stream ended (ADR-20261122132055 §7).
 	Reattach *SandboxReattach
@@ -159,6 +162,34 @@ type SandboxVolumeBackup struct {
 	UploadedBytes int64
 	BackupMs      int64
 	Incremental   bool
+	// NamedVolumeID marks a named volume's version (ADR-20261209094558
+	// §2.4); Final is the one taken as the session ended.
+	NamedVolumeID string
+	Final         bool
+}
+
+// SandboxNamedVolume is one named volume a session attaches
+// (ADR-20261209094558 §2.4).
+type SandboxNamedVolume struct {
+	VolumeID        string
+	ReadOnly        bool
+	VersionID       string
+	MountPath       string
+	SizeGB          int
+	LatestVersionID string
+}
+
+func namedVolumesToVMMProto(vols []SandboxNamedVolume) []*vmmdpb.RunSandboxNamedVolume {
+	out := make([]*vmmdpb.RunSandboxNamedVolume, 0, len(vols))
+	for _, v := range vols {
+		mode := "rw"
+		if v.ReadOnly {
+			mode = "ro"
+		}
+		out = append(out, &vmmdpb.RunSandboxNamedVolume{VolumeId: v.VolumeID, Mode: mode, VersionId: v.VersionID,
+			MountPath: v.MountPath, SizeGb: int32(v.SizeGB), LatestVersionId: v.LatestVersionID}) //nolint:gosec // G115: bounded volume size.
+	}
+	return out
 }
 
 // SandboxResume is a paused session's capture and the node it was taken on.
@@ -399,6 +430,8 @@ type SandboxSpec struct {
 	ForkedFrom string
 	// Volume is the session's workspace volume.
 	Volume SandboxVolume
+	// NamedVolumes are the session's named volumes.
+	NamedVolumes []SandboxNamedVolume
 	// Persistent: vmmd keeps the VM for a reattach when the stream is lost;
 	// Reattach takes over such a VM instead of booting one
 	// (ADR-20261122132055 §7).
@@ -711,7 +744,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		CPUMillicores: a.CPUMillicores, QuietPauseAfter: api.QuietPauseAfterMillis * time.Millisecond, Network: a.network(),
 		WorkspaceKey: a.WorkspaceKey, ImageKey: a.ImageKey, StartCmd: a.StartCmd, ReadyCmd: a.ReadyCmd, ReadyTimeout: a.ReadyTimeout,
 		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
-		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume,
+		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Docker: a.Docker, Persistent: a.Persistent && a.Task == nil}
 	if a.Resume != nil {
@@ -925,6 +958,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
 		VolumeSourceSandboxId: spec.Volume.SourceSandboxID,
+		NamedVolumes:          namedVolumesToVMMProto(spec.NamedVolumes),
 		Detachable:            spec.Persistent, Reattach: spec.Reattach,
 	}}}); err != nil {
 		return liftErr(err)
@@ -1063,7 +1097,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				b := event.GetVolumeBackup()
 				err = hooks.VolumeBackup(ctx, SandboxVolumeBackup{ID: b.GetBackupId(), SizeBytes: b.GetSizeBytes(),
 					DataChunks: int(b.GetDataChunks()), UploadedBytes: b.GetUploadedBytes(), BackupMs: b.GetBackupMs(),
-					Incremental: b.GetIncremental()})
+					Incremental: b.GetIncremental(), NamedVolumeID: b.GetNamedVolumeId(), Final: b.GetFinal()})
 			}
 		case event.GetPauseRefused() != nil:
 			if hooks.PauseRefused != nil {

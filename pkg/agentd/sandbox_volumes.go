@@ -52,11 +52,16 @@ func (s *Sandboxes) deleteNodeVolume(ctx context.Context, node, accountID, sessi
 	}
 }
 
-// recordVolumeBackup records a backup of a running session's volume.
+// recordVolumeBackup records a backup of a running session's volume, or a
+// version of a named volume it writes.
 func (s *Sandboxes) recordVolumeBackup(ctx context.Context, ss *session, b *scheddpb.SandboxRunVolumeBackup) {
 	ss.mu.Lock()
 	node := ss.placedNode
 	ss.mu.Unlock()
+	if b.GetNamedVolumeId() != "" {
+		s.recordNamedVolumeVersion(ctx, ss, node, b)
+		return
+	}
 	recorded, err := s.store.RecordSandboxVolumeBackup(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxVolumeBackup{
 		ID: b.GetBackupId(), NodeID: node, Reason: agentstore.SandboxVolumeBackupPeriodic, SizeBytes: b.GetSizeBytes(),
 		DataChunks: int(b.GetDataChunks()), UploadedBytes: b.GetUploadedBytes()})
@@ -83,6 +88,9 @@ func (s *Sandboxes) sweepVolumes(ctx context.Context) error {
 		if err := s.deleteVolumeBackup(ctx, b.AccountID, b.SessionID, b.BackupID); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if err := s.sweepNamedVolumes(ctx); err != nil {
+		errs = append(errs, err)
 	}
 	ended, err := s.store.EndedSandboxVolumes(ctx, sandboxVolumeSweepBatch)
 	if err != nil {

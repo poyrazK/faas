@@ -1,0 +1,86 @@
+package agentd
+
+// adr: 20261209094558 §2.4 — a session's named volumes ride its start to
+// vmmd, which prepares a writer's and materialises a reader's version.
+// agentd records each version a writer's vmmd stores; the final one, taken
+// as the session ended, releases the writer lease. A writer that ended
+// without one gives the lease up in the sweep, which also deletes the
+// manifests of versions no longer kept.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
+	"github.com/onebox-faas/faas/pkg/api"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/volbackup"
+)
+
+// sessionNamedVolumes reads the named volumes a session attached, for its
+// start.
+func (s *Sandboxes) sessionNamedVolumes(ctx context.Context, sessionID string) ([]*scheddpb.SandboxRunNamedVolume, error) {
+	atts, err := s.store.SandboxVolumeAttachments(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if len(atts) == 0 {
+		return nil, nil
+	}
+	out := make([]*scheddpb.SandboxRunNamedVolume, 0, len(atts))
+	for _, a := range atts {
+		out = append(out, &scheddpb.SandboxRunNamedVolume{VolumeId: a.VolumeID, Mode: a.Mode, VersionId: a.VersionID,
+			MountPath: a.MountPath, SizeGb: int32(a.SizeGB), LatestVersionId: a.LatestVersionID}) //nolint:gosec // G115: bounded volume size.
+	}
+	return out, nil
+}
+
+// recordNamedVolumeVersion records a version a writer's vmmd stored.
+func (s *Sandboxes) recordNamedVolumeVersion(ctx context.Context, ss *session, node string, b *scheddpb.SandboxRunVolumeBackup) {
+	recorded, err := s.store.RecordSandboxNamedVolumeVersion(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxNamedVolumeVersionRecord{
+		VolumeID: b.GetNamedVolumeId(), VersionID: b.GetBackupId(), NodeID: node, SizeBytes: b.GetSizeBytes(),
+		DataChunks: int(b.GetDataChunks()), UploadedBytes: b.GetUploadedBytes(), Final: b.GetFinal()})
+	if err != nil {
+		s.log.Warn("agentd: record sandbox named volume version", "sandbox_id", ss.claim.ID, "volume_id", b.GetNamedVolumeId(), "err", err)
+		return
+	}
+	if !recorded {
+		// The session no longer holds the lease: the version stays an
+		// orphan manifest, which no row names and nothing reads.
+		s.log.Warn("agentd: named volume version without the writer lease", "sandbox_id", ss.claim.ID, "volume_id", b.GetNamedVolumeId())
+		return
+	}
+	s.metrics.volumeBackedUp(time.Duration(b.GetBackupMs())*time.Millisecond, b.GetUploadedBytes())
+	if b.GetFinal() {
+		s.log.Info("agentd: named volume writer released", "sandbox_id", ss.claim.ID, "volume_id", b.GetNamedVolumeId(), "version_id", b.GetBackupId())
+	}
+}
+
+// sweepNamedVolumes releases the leases of writers that ended without a
+// final version and deletes the manifests of versions no longer kept.
+func (s *Sandboxes) sweepNamedVolumes(ctx context.Context) error {
+	var errs []error
+	if n, err := s.store.ReleaseEndedSandboxNamedVolumeWriters(ctx); err != nil {
+		errs = append(errs, err)
+	} else if n > 0 {
+		s.log.Warn("agentd: named volume writers released without a final version", "volumes", n)
+	}
+	old, err := s.store.SupersededSandboxNamedVolumeVersions(ctx, api.SandboxVolumeVersionKeepHours, sandboxVolumeSweepBatch)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, v := range old {
+		key := volbackup.ManifestKey(v.AccountID, v.VolumeID, v.VersionID)
+		if err := s.scfg.Workspaces.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			errs = append(errs, fmt.Errorf("delete named volume version %s: %w", v.VersionID, err))
+			continue
+		}
+		if err := s.store.MarkSandboxNamedVolumeVersionDeleted(ctx, v.VersionID); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}

@@ -79,6 +79,11 @@ type SandboxStore interface {
 	SandboxVolumeBackupIDs(ctx context.Context, sessionID string) ([]string, error)
 	MarkSandboxVolumeBackupDeleted(ctx context.Context, backupID string) error
 	DeleteSandboxVolume(ctx context.Context, sessionID string) error
+	SandboxVolumeAttachments(ctx context.Context, sessionID string) ([]agentstore.SandboxVolumeAttachment, error)
+	RecordSandboxNamedVolumeVersion(ctx context.Context, sessionID, token string, v agentstore.SandboxNamedVolumeVersionRecord) (bool, error)
+	ReleaseEndedSandboxNamedVolumeWriters(ctx context.Context) (int, error)
+	SupersededSandboxNamedVolumeVersions(ctx context.Context, keepHours, limit int) ([]agentstore.SandboxNamedVolumeVersionRef, error)
+	MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, versionID string) error
 	// Forks (ADR-20261122132055 §3).
 	RecordSandboxFork(ctx context.Context, id, token string, c agentstore.SandboxCapture) (int, error)
 	RequeueSandboxForkElsewhere(ctx context.Context, id, token string) error
@@ -515,6 +520,11 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		if persistent {
 			start.VolumeBackupIntervalMs = int64(api.SandboxVolumeBackupSec) * 1000
 		}
+	}
+	if start.NamedVolumes, err = s.sessionNamedVolumes(ctx, claim.ID); err != nil {
+		s.log.Warn("agentd: sandbox start waits for its named volumes", "sandbox_id", claim.ID, "err", err)
+		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
+		return
 	}
 	if r := claim.Reattach; r != nil {
 		// The VM runs on: take it over instead of booting one

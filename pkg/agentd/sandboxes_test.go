@@ -51,6 +51,29 @@ type fakeSandboxSchedd struct {
 	volumeDeletes []string
 	// forks are the capture IDs fork frames named.
 	forks []string
+	// namedVersions are the named volume versions the fake vmmd stored, as
+	// volume/version, final ones last.
+	namedVersions []string
+}
+
+// sendNamedVersions reports a version of each named volume the session
+// writes (ADR-20261209094558 §2.4).
+func (f *fakeSandboxSchedd) sendNamedVersions(stream scheddpb.Schedd_RunSandboxServer, start *scheddpb.SandboxRunStart, final bool) error {
+	for _, v := range start.GetNamedVolumes() {
+		if v.GetMode() != "rw" {
+			continue
+		}
+		id := uuid.NewString()
+		f.mu.Lock()
+		f.namedVersions = append(f.namedVersions, v.GetVolumeId()+"/"+id)
+		f.mu.Unlock()
+		if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_VolumeBackup{VolumeBackup: &scheddpb.SandboxRunVolumeBackup{
+			BackupId: id, SizeBytes: 1 << 30, DataChunks: 2, UploadedBytes: 100, BackupMs: 10, NamedVolumeId: v.GetVolumeId(),
+			Final: final}}}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (f *fakeSandboxSchedd) DeleteSandboxVolume(_ context.Context, req *scheddpb.DeleteSandboxVolumeRequest) (*scheddpb.DeleteSandboxVolumeResponse, error) {
@@ -178,6 +201,9 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			return err
 		}
 	}
+	if err := f.sendNamedVersions(stream, start, false); err != nil {
+		return err
+	}
 	if script == "evacuate" && start.GetResume() == nil {
 		// The node drains (ADR-20261122132055 §7).
 		if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Evacuate{Evacuate: &scheddpb.SandboxRunEvacuate{
@@ -302,6 +328,9 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			f.mu.Lock()
 			f.closes++
 			f.mu.Unlock()
+			if err := f.sendNamedVersions(stream, start, true); err != nil {
+				return err
+			}
 			return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Usage{Usage: &scheddpb.AgentRunUsage{
 				Method: 1, Samples: 4, ExpectedSamples: 4, MeasuredMs: 4000, PausedMs: 2000, FrozenMs: 1000, BillableMbMs: 528_000,
 				PeakPrivateMb: 300, Final: true}}})

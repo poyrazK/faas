@@ -1093,7 +1093,9 @@ DELETE FROM sandbox_volumes v USING sandbox_sessions sb
 -- Organization profiles (ADR-20261203195815 §1) are not an account's and
 -- are left out: this table keys accounts. ADR-20261209094558 §1.6: a
 -- checkpoint's capture adds to capture bytes and its volume backup's data
--- chunks to volume bytes, for as long as the checkpoint is not deleted.
+-- chunks to volume bytes, for as long as the checkpoint is not deleted;
+-- §2.6: a named volume's stored versions add their data chunks to volume
+-- bytes until the sweep deletes them.
 WITH paused AS (
   SELECT sb.account_id, count(*)::integer AS sessions,
     coalesce(sum(cap.bytes), 0)::bigint AS capture_bytes, coalesce(sum(vol.bytes), 0)::bigint AS volume_bytes
@@ -1112,6 +1114,11 @@ WITH paused AS (
     LEFT JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
    WHERE k.deleted_at IS NULL
    GROUP BY k.account_id
+), named AS (
+  SELECT x.account_id, sum(x.data_chunks::bigint * 4194304)::bigint AS volume_bytes
+    FROM sandbox_named_volume_versions x
+   WHERE x.state='stored'
+   GROUP BY x.account_id
 ), profiles AS (
   SELECT p.account_id, sum(p.bytes)::bigint AS bytes FROM sandbox_browser_profiles p
    JOIN accounts a ON a.id = p.account_id
@@ -1124,18 +1131,20 @@ WITH paused AS (
    GROUP BY g.account_id
 ), accounts_metered AS (
   SELECT account_id FROM paused UNION SELECT account_id FROM profiles UNION SELECT account_id FROM recordings
-  UNION SELECT account_id FROM checkpoints
+  UNION SELECT account_id FROM checkpoints UNION SELECT account_id FROM named
 )
 INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes,
   browser_recording_bytes)
 SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
   coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0) + coalesce(ck.capture_bytes, 0),
-  coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0), coalesce(pr.bytes, 0), coalesce(rc.bytes, 0)
+  coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0) + coalesce(nv.volume_bytes, 0), coalesce(pr.bytes, 0),
+  coalesce(rc.bytes, 0)
   FROM accounts_metered m
   LEFT JOIN paused pa ON pa.account_id=m.account_id
   LEFT JOIN profiles pr ON pr.account_id=m.account_id
   LEFT JOIN recordings rc ON rc.account_id=m.account_id
   LEFT JOIN checkpoints ck ON ck.account_id=m.account_id
+  LEFT JOIN named nv ON nv.account_id=m.account_id
 ON CONFLICT (account_id, hour) DO NOTHING;
 
 -- name: ListSandboxStorageHours :many
@@ -2625,3 +2634,53 @@ UPDATE sandbox_named_volumes SET deleted_at=now(), updated_at=now() WHERE id=sql
 -- Whether a session attached named volumes, which its forks and
 -- checkpoints cannot carry yet (ADR-20261209094558 §2.5).
 SELECT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments WHERE session_id=sqlc.arg(session_id)::text::uuid)::boolean;
+
+-- name: RecordSandboxNamedVolumeVersion :one
+-- The writer's vmmd stored a version of its named volume: it is the
+-- newest, on the writer's node. Only the session holding the writer lease,
+-- under its lease token, records one; the final one, taken as the session
+-- ended, releases the lease (ADR-20261209094558 §2.4).
+WITH holder AS (
+  SELECT v.id, v.account_id FROM sandbox_named_volumes v JOIN sandbox_sessions s ON s.id=v.writer_session_id
+   WHERE v.id=sqlc.arg(volume_id)::text::uuid AND s.id=sqlc.arg(session_id)::text::uuid
+     AND s.lease_token=sqlc.arg(lease_token)::text AND v.deleted_at IS NULL
+), version AS (
+  INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, session_id, node_id, reason, state, size_bytes,
+    data_chunks, uploaded_bytes, stored_at)
+  SELECT sqlc.arg(version_id)::text::uuid, h.id, h.account_id, sqlc.arg(session_id)::text::uuid, sqlc.arg(node_id)::text,
+    sqlc.arg(reason)::text, 'stored', sqlc.arg(size_bytes)::bigint, sqlc.arg(data_chunks)::integer,
+    sqlc.arg(uploaded_bytes)::bigint, now()
+  FROM holder h
+  ON CONFLICT (id) DO NOTHING
+  RETURNING volume_id
+)
+UPDATE sandbox_named_volumes v SET latest_version_id=sqlc.arg(version_id)::text::uuid, node_id=sqlc.arg(node_id)::text,
+  writer_session_id=CASE WHEN sqlc.arg(final)::boolean THEN NULL ELSE v.writer_session_id END, updated_at=now()
+ FROM version x WHERE v.id=x.volume_id
+RETURNING v.id::text AS id;
+
+-- name: ReleaseEndedSandboxNamedVolumeWriters :many
+-- A writer that ended without a final version (its node was lost, or the
+-- backup failed) gives the lease up after a minute; the next writer starts
+-- from the newest stored version.
+UPDATE sandbox_named_volumes v SET writer_session_id=NULL, updated_at=now()
+  FROM sandbox_sessions s
+ WHERE s.id=v.writer_session_id AND s.closed_at IS NOT NULL AND s.closed_at < now() - interval '1 minute'
+RETURNING v.id::text AS id, v.account_id::text AS account_id;
+
+-- name: SupersededSandboxNamedVolumeVersions :many
+-- Versions no longer kept (ADR-20261209094558 §2.6): not the newest, not
+-- one a live reader attaches, older than the keep window. A deleted
+-- volume keeps none.
+SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::text AS account_id
+ FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+ WHERE x.state='stored'
+   AND (v.deleted_at IS NOT NULL OR (
+        x.id IS DISTINCT FROM v.latest_version_id
+    AND x.created_at < now() - make_interval(hours => sqlc.arg(keep_hours)::integer)
+    AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
+                     WHERE a.version_id=x.id AND s.closed_at IS NULL)))
+ ORDER BY x.created_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: MarkSandboxNamedVolumeVersionDeleted :exec
+UPDATE sandbox_named_volume_versions SET state='deleted', deleted_at=now() WHERE id=sqlc.arg(version_id)::text::uuid;

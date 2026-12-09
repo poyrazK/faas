@@ -372,3 +372,89 @@ func (s *Store) refuseAttachedVolumes(ctx context.Context, tx pgx.Tx, sessionID 
 	}
 	return nil
 }
+
+// Named volume version reasons (ADR-20261209094558 §2.4).
+const (
+	SandboxNamedVolumeVersionPeriodic = "periodic"
+	SandboxNamedVolumeVersionEnd      = "end"
+)
+
+// SandboxNamedVolumeVersionRecord is a version a writer's vmmd stored.
+type SandboxNamedVolumeVersionRecord struct {
+	VolumeID      string
+	VersionID     string
+	NodeID        string
+	SizeBytes     int64
+	DataChunks    int
+	UploadedBytes int64
+	// Final is the version taken as the session ended: it releases the
+	// writer lease.
+	Final bool
+}
+
+// RecordSandboxNamedVolumeVersion records a stored version of a named
+// volume the session writes, as the newest, and reports whether it did:
+// only the session holding the writer lease, under its lease token, records
+// one.
+func (s *Store) RecordSandboxNamedVolumeVersion(ctx context.Context, sessionID, token string, v SandboxNamedVolumeVersionRecord) (bool, error) {
+	if !isUUID(sessionID) || !isUUID(v.VolumeID) || !isUUID(v.VersionID) {
+		return false, nil
+	}
+	reason := SandboxNamedVolumeVersionPeriodic
+	if v.Final {
+		reason = SandboxNamedVolumeVersionEnd
+	}
+	_, err := s.q.RecordSandboxNamedVolumeVersion(ctx, s.pool, sqlc.RecordSandboxNamedVolumeVersionParams{VersionID: v.VersionID,
+		NodeID: v.NodeID, Final: v.Final, VolumeID: v.VolumeID, SessionID: sessionID, LeaseToken: token, Reason: reason,
+		SizeBytes: v.SizeBytes, DataChunks: int32(v.DataChunks), UploadedBytes: v.UploadedBytes}) //nolint:gosec // G115: a volume's chunk count.
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("record sandbox volume version: %w", err)
+	}
+	return true, nil
+}
+
+// ReleaseEndedSandboxNamedVolumeWriters gives up the writer leases of
+// sessions that ended over a minute ago without a final version, and
+// returns how many.
+func (s *Store) ReleaseEndedSandboxNamedVolumeWriters(ctx context.Context) (int, error) {
+	rows, err := s.q.ReleaseEndedSandboxNamedVolumeWriters(ctx, s.pool)
+	if err != nil {
+		return 0, fmt.Errorf("release ended sandbox volume writers: %w", err)
+	}
+	return len(rows), nil
+}
+
+// SandboxNamedVolumeVersionRef is a version the sweep deletes.
+type SandboxNamedVolumeVersionRef struct {
+	AccountID string
+	VolumeID  string
+	VersionID string
+}
+
+// SupersededSandboxNamedVolumeVersions lists versions no longer kept: not a
+// volume's newest, not one a live reader attaches, older than keepHours;
+// and every version of a deleted volume.
+func (s *Store) SupersededSandboxNamedVolumeVersions(ctx context.Context, keepHours, limit int) ([]SandboxNamedVolumeVersionRef, error) {
+	rows, err := s.q.SupersededSandboxNamedVolumeVersions(ctx, s.pool, sqlc.SupersededSandboxNamedVolumeVersionsParams{
+		KeepHours: int32(keepHours), MaxRows: int32(max(limit, 1))}) //nolint:gosec // G115: small constants.
+	if err != nil {
+		return nil, fmt.Errorf("list superseded sandbox volume versions: %w", err)
+	}
+	out := make([]SandboxNamedVolumeVersionRef, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SandboxNamedVolumeVersionRef{AccountID: r.AccountID, VolumeID: r.VolumeID, VersionID: r.VersionID})
+	}
+	return out, nil
+}
+
+// MarkSandboxNamedVolumeVersionDeleted records a version whose manifest
+// the sweep deleted.
+func (s *Store) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, versionID string) error {
+	if err := s.q.MarkSandboxNamedVolumeVersionDeleted(ctx, s.pool, versionID); err != nil {
+		return fmt.Errorf("mark sandbox volume version deleted: %w", err)
+	}
+	return nil
+}

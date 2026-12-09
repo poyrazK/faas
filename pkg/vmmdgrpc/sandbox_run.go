@@ -113,6 +113,12 @@ type sandboxActivity struct {
 	volume            bool
 	volumeBackupEvery time.Duration
 	volumeBackingUp   atomic.Bool
+	// namedWriters are the named volumes the session writes
+	// (ADR-20261209094558 §2.4), backed up as versions every
+	// SandboxVolumeBackupSec and as it closes; namedBackingUp runs one
+	// periodic backup at a time.
+	namedWriters   []namedVolumeWriter
+	namedBackingUp atomic.Bool
 	// forking runs one fork capture at a time (ADR-20261122132055 §3).
 	forking atomic.Bool
 	// gone: a pause captured and destroyed the VM; detached: its stream
@@ -277,6 +283,11 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		opErr = problem
 		return grpcerr.ToStatus(problem)
 	}
+	namedVolumes, problem := namedVolumesFromProto(first.GetStart())
+	if problem != nil {
+		opErr = problem
+		return grpcerr.ToStatus(problem)
+	}
 	profile := first.GetStart().GetBrowserProfile()
 	// A browser profile goes with a browser session, a desktop profile with
 	// a desktop (ADR-20261124075005 amendment 10), and neither with a task.
@@ -308,6 +319,18 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 			opErr = err
 			return err
 		}
+	}
+	var namedWriters []namedVolumeWriter
+	if len(namedVolumes) > 0 {
+		writers, release, err := s.prepareNamedVolumes(ctx, &wake, namedVolumes)
+		if err != nil {
+			opErr = err
+			return err
+		}
+		// Deferred before the VM's destroy, so it runs after it: a reader's
+		// version is removed only once no VM has it open.
+		defer release()
+		namedWriters = writers
 	}
 	// The boot and the desktop's or browser's start commands, which fcvm
 	// runs over its own dial rather than SandboxCall, are in flight until
@@ -369,6 +392,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	act := newSandboxActivity(wake.SandboxID, wake.Plan)
 	act.accountID, act.owner = wake.AccountID, owner
 	act.volume, act.volumeBackupEvery = volumeGB > 0, volumeEvery
+	act.namedWriters = namedWriters
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
@@ -491,6 +515,12 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		defer t.Stop()
 		volumeTick = t.C
 	}
+	var namedTick <-chan time.Time
+	if len(act.namedWriters) > 0 {
+		t := time.NewTicker(namedVolumeBackupEvery())
+		defer t.Stop()
+		namedTick = t.C
+	}
 	// A session that keeps running is squeezed on a timer (ADR-20261205174347
 	// §5.1); an idle one is squeezed by its freeze.
 	var squeezeTick <-chan time.Time
@@ -504,6 +534,13 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 	finishClose := func() error {
 		if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 			return err
+		}
+		// The final versions go out before the stream ends: recording one
+		// releases its writer lease (ADR-20261209094558 §2.4).
+		for _, ev := range s.backupNamedVolumes(ctx, act, true) {
+			if err := stream.Send(ev); err != nil {
+				return err
+			}
 		}
 		if act.usage != nil {
 			act.usageStopped = true
@@ -597,6 +634,8 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			}
 		case <-volumeTick:
 			s.backupSandboxVolume(ctx, act)
+		case <-namedTick:
+			s.backupNamedVolumesInBackground(ctx, act)
 		case <-squeezeTick:
 			// Synchronous, so it never races this loop's freeze; a close
 			// saving its profile needs the guest's memory as it is.

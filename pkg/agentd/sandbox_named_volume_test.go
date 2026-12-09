@@ -1,0 +1,87 @@
+// adr: 20261209094558 §2.4 — a session's named volumes ride its start in
+// drive order; each version the writer's vmmd stores becomes the volume's
+// newest, and the final one, taken as the session closes, releases the
+// writer lease. The versions are metered as sandbox storage.
+package agentd_test
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/agentd"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+func TestSandboxNamedVolumes(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	data, err := store.CreateSandboxNamedVolume(ctx, agentstore.SandboxNamedVolumeCreate{AccountID: account, Name: "data", SizeGB: 2, Max: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateSandboxNamedVolume(ctx, agentstore.SandboxNamedVolumeCreate{AccountID: account, Name: "weights", SizeGB: 1, Max: 5}); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: account, Kind: "ephemeral", Preset: "codex",
+		RAMMB: 1024, NetworkMode: "registries", IdleTimeoutSec: 600, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100,
+		Volumes: []agentstore.SandboxVolumeAttach{
+			{Volume: "data", MountPath: "/data", Mode: agentstore.SandboxVolumeRW},
+			{Volume: "weights", MountPath: "/models", Mode: agentstore.SandboxVolumeRO},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: &memStore{blob: map[string][]byte{}}})
+	done := holdSandbox(t, sbx)
+	waitFor(t, "ready", func() bool { return sandboxState(t, store, sb.ID).State == agentstore.SandboxReady })
+
+	fake.mu.Lock()
+	start := fake.starts[0]
+	fake.mu.Unlock()
+	vols := start.GetNamedVolumes()
+	if len(vols) != 2 || vols[0].GetVolumeId() != data.ID || vols[0].GetMode() != "rw" || vols[0].GetMountPath() != "/data" ||
+		vols[0].GetSizeGb() != 2 || vols[1].GetMode() != "ro" || vols[1].GetMountPath() != "/models" || vols[1].GetVersionId() != "" {
+		t.Fatalf("start's named volumes = %+v", vols)
+	}
+
+	// The periodic version is the newest; the writer keeps the lease.
+	waitFor(t, "a version", func() bool {
+		v, _ := store.SandboxNamedVolume(ctx, account, data.ID)
+		return v.LatestVersion != nil
+	})
+	if v, _ := store.SandboxNamedVolume(ctx, account, data.ID); v.WriterSessionID != sb.ID || v.NodeID != "agents-1" {
+		t.Fatalf("after a periodic version = %+v", v)
+	}
+
+	// The close's final version releases it.
+	if _, err := store.CloseSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	fake.mu.Lock()
+	versions := slices.Clone(fake.namedVersions)
+	fake.mu.Unlock()
+	if len(versions) != 2 {
+		t.Fatalf("versions = %v", versions)
+	}
+	final := strings.TrimPrefix(versions[1], data.ID+"/")
+	v, _ := store.SandboxNamedVolume(ctx, account, data.ID)
+	if v.WriterSessionID != "" || v.LatestVersion == nil || v.LatestVersion.ID != final {
+		t.Fatalf("after the final version = %+v (want %s)", v, final)
+	}
+
+	// Both versions are metered until the sweep deletes the superseded one
+	// (after the keep window).
+	if err := sbx.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var volumeBytes int64
+	if err := pool.QueryRow(ctx, `SELECT volume_bytes FROM sandbox_storage_hours WHERE account_id=$1`, account).Scan(&volumeBytes); err != nil ||
+		volumeBytes != 2*2*4194304 {
+		t.Fatalf("metered volume bytes %d: %v", volumeBytes, err)
+	}
+}

@@ -68,7 +68,8 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
-			SourceSandboxID: start.GetVolumeSourceSandboxId()}}
+			SourceSandboxID: start.GetVolumeSourceSandboxId()},
+		NamedVolumes: namedVolumesFromProto(start.GetNamedVolumes())}
 	if r := start.GetReattach(); r != nil {
 		admission.Reattach = &sched.SandboxReattach{NodeID: r.GetNodeId(), Instance: r.GetInstance()}
 	}
@@ -149,7 +150,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		VolumeBackup: func(_ context.Context, b sched.SandboxVolumeBackup) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_VolumeBackup{VolumeBackup: &scheddpb.SandboxRunVolumeBackup{
 				BackupId: b.ID, SizeBytes: b.SizeBytes, DataChunks: int32(b.DataChunks), UploadedBytes: b.UploadedBytes, //nolint:gosec // G115: a volume's chunk count.
-				BackupMs: b.BackupMs, Incremental: b.Incremental}}})
+				BackupMs: b.BackupMs, Incremental: b.Incremental, NamedVolumeId: b.NamedVolumeID, Final: b.Final}}})
 		},
 		PauseRefused: func(_ context.Context, reason string) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PauseRefused{PauseRefused: &scheddpb.SandboxRunPauseRefused{Reason: reason}}})
@@ -391,4 +392,18 @@ func browserProfileFromProto(p *scheddpb.SandboxBrowserProfile) *sched.SandboxBr
 	}
 	return &sched.SandboxBrowserProfile{ProfileID: p.GetProfileId(), Mode: p.GetMode(), StorageKey: p.GetStorageKey(),
 		SealedKey: p.GetSealedKey(), MaxBytes: p.GetMaxBytes(), Kind: p.GetKind(), OwnerID: p.GetOwnerId()}
+}
+
+// namedVolumesFromProto reads a session's named volumes
+// (ADR-20261209094558 §2.4).
+func namedVolumesFromProto(vols []*scheddpb.SandboxRunNamedVolume) []sched.SandboxNamedVolume {
+	if len(vols) == 0 {
+		return nil
+	}
+	out := make([]sched.SandboxNamedVolume, 0, len(vols))
+	for _, v := range vols {
+		out = append(out, sched.SandboxNamedVolume{VolumeID: v.GetVolumeId(), ReadOnly: v.GetMode() == "ro", VersionID: v.GetVersionId(),
+			MountPath: v.GetMountPath(), SizeGB: int(v.GetSizeGb()), LatestVersionID: v.GetLatestVersionId()})
+	}
+	return out
 }

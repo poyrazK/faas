@@ -199,6 +199,11 @@ func (h *Handler) validVolumes(plan api.Plan, a *agentstore.SandboxAdmission, in
 	if !h.namedVolumesOn() {
 		return namedVolumesUnsupported()
 	}
+	if a.Kind == api.SandboxKindPersistent {
+		// A persistent session pauses, and a session with named volumes
+		// always cold-boots: no capture has their drives.
+		return api.ErrSandboxUnsupported("volumes", "named volumes attach to ephemeral sessions only for now")
+	}
 	if maxN := api.SandboxVolumeAttachMax[plan.PlanIndex()]; len(in) > maxN {
 		return api.ErrAgentLimit(plan, "SandboxVolumeAttachMax", maxN, len(in))
 	}

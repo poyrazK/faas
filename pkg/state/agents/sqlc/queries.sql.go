@@ -6990,6 +6990,15 @@ func (q *Queries) MarkSandboxForkCaptureUploaded(ctx context.Context, db DBTX, c
 	return result.RowsAffected(), nil
 }
 
+const markSandboxNamedVolumeVersionDeleted = `-- name: MarkSandboxNamedVolumeVersionDeleted :exec
+UPDATE sandbox_named_volume_versions SET state='deleted', deleted_at=now() WHERE id=$1::text::uuid
+`
+
+func (q *Queries) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, db DBTX, versionID string) error {
+	_, err := db.Exec(ctx, markSandboxNamedVolumeVersionDeleted, versionID)
+	return err
+}
+
 const markSandboxSessionPaused = `-- name: MarkSandboxSessionPaused :execrows
 WITH session AS (
   SELECT id, account_id FROM sandbox_sessions
@@ -7806,6 +7815,62 @@ func (q *Queries) RecordSandboxCheckpointCapture(ctx context.Context, db DBTX, a
 	return checkpoints, err
 }
 
+const recordSandboxNamedVolumeVersion = `-- name: RecordSandboxNamedVolumeVersion :one
+WITH holder AS (
+  SELECT v.id, v.account_id FROM sandbox_named_volumes v JOIN sandbox_sessions s ON s.id=v.writer_session_id
+   WHERE v.id=$4::text::uuid AND s.id=$5::text::uuid
+     AND s.lease_token=$6::text AND v.deleted_at IS NULL
+), version AS (
+  INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, session_id, node_id, reason, state, size_bytes,
+    data_chunks, uploaded_bytes, stored_at)
+  SELECT $1::text::uuid, h.id, h.account_id, $5::text::uuid, $2::text,
+    $7::text, 'stored', $8::bigint, $9::integer,
+    $10::bigint, now()
+  FROM holder h
+  ON CONFLICT (id) DO NOTHING
+  RETURNING volume_id
+)
+UPDATE sandbox_named_volumes v SET latest_version_id=$1::text::uuid, node_id=$2::text,
+  writer_session_id=CASE WHEN $3::boolean THEN NULL ELSE v.writer_session_id END, updated_at=now()
+ FROM version x WHERE v.id=x.volume_id
+RETURNING v.id::text AS id
+`
+
+type RecordSandboxNamedVolumeVersionParams struct {
+	VersionID     string
+	NodeID        string
+	Final         bool
+	VolumeID      string
+	SessionID     string
+	LeaseToken    string
+	Reason        string
+	SizeBytes     int64
+	DataChunks    int32
+	UploadedBytes int64
+}
+
+// The writer's vmmd stored a version of its named volume: it is the
+// newest, on the writer's node. Only the session holding the writer lease,
+// under its lease token, records one; the final one, taken as the session
+// ended, releases the lease (ADR-20261209094558 §2.4).
+func (q *Queries) RecordSandboxNamedVolumeVersion(ctx context.Context, db DBTX, arg RecordSandboxNamedVolumeVersionParams) (string, error) {
+	row := db.QueryRow(ctx, recordSandboxNamedVolumeVersion,
+		arg.VersionID,
+		arg.NodeID,
+		arg.Final,
+		arg.VolumeID,
+		arg.SessionID,
+		arg.LeaseToken,
+		arg.Reason,
+		arg.SizeBytes,
+		arg.DataChunks,
+		arg.UploadedBytes,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const recordSandboxSessionDomains = `-- name: RecordSandboxSessionDomains :execrows
 INSERT INTO sandbox_session_domains (sandbox_id, domain, refused, first_seen)
 SELECT s.id, x.domain, x.refused, x.first_seen
@@ -8011,6 +8076,11 @@ WITH paused AS (
     LEFT JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
    WHERE k.deleted_at IS NULL
    GROUP BY k.account_id
+), named AS (
+  SELECT x.account_id, sum(x.data_chunks::bigint * 4194304)::bigint AS volume_bytes
+    FROM sandbox_named_volume_versions x
+   WHERE x.state='stored'
+   GROUP BY x.account_id
 ), profiles AS (
   SELECT p.account_id, sum(p.bytes)::bigint AS bytes FROM sandbox_browser_profiles p
    JOIN accounts a ON a.id = p.account_id
@@ -8023,18 +8093,20 @@ WITH paused AS (
    GROUP BY g.account_id
 ), accounts_metered AS (
   SELECT account_id FROM paused UNION SELECT account_id FROM profiles UNION SELECT account_id FROM recordings
-  UNION SELECT account_id FROM checkpoints
+  UNION SELECT account_id FROM checkpoints UNION SELECT account_id FROM named
 )
 INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes,
   browser_recording_bytes)
 SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
   coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0) + coalesce(ck.capture_bytes, 0),
-  coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0), coalesce(pr.bytes, 0), coalesce(rc.bytes, 0)
+  coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0) + coalesce(nv.volume_bytes, 0), coalesce(pr.bytes, 0),
+  coalesce(rc.bytes, 0)
   FROM accounts_metered m
   LEFT JOIN paused pa ON pa.account_id=m.account_id
   LEFT JOIN profiles pr ON pr.account_id=m.account_id
   LEFT JOIN recordings rc ON rc.account_id=m.account_id
   LEFT JOIN checkpoints ck ON ck.account_id=m.account_id
+  LEFT JOIN named nv ON nv.account_id=m.account_id
 ON CONFLICT (account_id, hour) DO NOTHING
 `
 
@@ -8047,7 +8119,9 @@ ON CONFLICT (account_id, hour) DO NOTHING
 // Organization profiles (ADR-20261203195815 §1) are not an account's and
 // are left out: this table keys accounts. ADR-20261209094558 §1.6: a
 // checkpoint's capture adds to capture bytes and its volume backup's data
-// chunks to volume bytes, for as long as the checkpoint is not deleted.
+// chunks to volume bytes, for as long as the checkpoint is not deleted;
+// §2.6: a named volume's stored versions add their data chunks to volume
+// bytes until the sweep deletes them.
 func (q *Queries) RecordSandboxStorageHour(ctx context.Context, db DBTX) (int64, error) {
 	result, err := db.Exec(ctx, recordSandboxStorageHour)
 	if err != nil {
@@ -8128,6 +8202,41 @@ func (q *Queries) RecordSandboxVolumeBackup(ctx context.Context, db DBTX, arg Re
 	var recorded int64
 	err := row.Scan(&recorded)
 	return recorded, err
+}
+
+const releaseEndedSandboxNamedVolumeWriters = `-- name: ReleaseEndedSandboxNamedVolumeWriters :many
+UPDATE sandbox_named_volumes v SET writer_session_id=NULL, updated_at=now()
+  FROM sandbox_sessions s
+ WHERE s.id=v.writer_session_id AND s.closed_at IS NOT NULL AND s.closed_at < now() - interval '1 minute'
+RETURNING v.id::text AS id, v.account_id::text AS account_id
+`
+
+type ReleaseEndedSandboxNamedVolumeWritersRow struct {
+	ID        string
+	AccountID string
+}
+
+// A writer that ended without a final version (its node was lost, or the
+// backup failed) gives the lease up after a minute; the next writer starts
+// from the newest stored version.
+func (q *Queries) ReleaseEndedSandboxNamedVolumeWriters(ctx context.Context, db DBTX) ([]ReleaseEndedSandboxNamedVolumeWritersRow, error) {
+	rows, err := db.Query(ctx, releaseEndedSandboxNamedVolumeWriters)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReleaseEndedSandboxNamedVolumeWritersRow{}
+	for rows.Next() {
+		var i ReleaseEndedSandboxNamedVolumeWritersRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const releaseSandboxJob = `-- name: ReleaseSandboxJob :one
@@ -9656,6 +9765,52 @@ func (q *Queries) SupersedeAgentDeliveries(ctx context.Context, db DBTX) ([]Supe
 	for rows.Next() {
 		var i SupersedeAgentDeliveriesRow
 		if err := rows.Scan(&i.RunID, &i.Destination, &i.State); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const supersededSandboxNamedVolumeVersions = `-- name: SupersededSandboxNamedVolumeVersions :many
+SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::text AS account_id
+ FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+ WHERE x.state='stored'
+   AND (v.deleted_at IS NOT NULL OR (
+        x.id IS DISTINCT FROM v.latest_version_id
+    AND x.created_at < now() - make_interval(hours => $1::integer)
+    AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
+                     WHERE a.version_id=x.id AND s.closed_at IS NULL)))
+ ORDER BY x.created_at LIMIT $2::integer
+`
+
+type SupersededSandboxNamedVolumeVersionsParams struct {
+	KeepHours int32
+	MaxRows   int32
+}
+
+type SupersededSandboxNamedVolumeVersionsRow struct {
+	VersionID string
+	VolumeID  string
+	AccountID string
+}
+
+// Versions no longer kept (ADR-20261209094558 §2.6): not the newest, not
+// one a live reader attaches, older than the keep window. A deleted
+// volume keeps none.
+func (q *Queries) SupersededSandboxNamedVolumeVersions(ctx context.Context, db DBTX, arg SupersededSandboxNamedVolumeVersionsParams) ([]SupersededSandboxNamedVolumeVersionsRow, error) {
+	rows, err := db.Query(ctx, supersededSandboxNamedVolumeVersions, arg.KeepHours, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SupersededSandboxNamedVolumeVersionsRow{}
+	for rows.Next() {
+		var i SupersededSandboxNamedVolumeVersionsRow
+		if err := rows.Scan(&i.VersionID, &i.VolumeID, &i.AccountID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

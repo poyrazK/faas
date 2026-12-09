@@ -1,0 +1,242 @@
+package vmmdgrpc
+
+// adr: 20261209094558 §2.4 — a session's named volumes. A writer's volume is
+// a file in the sandbox volume store under the volume's ID: the node's copy
+// when it is the newest version or newer, otherwise the newest version
+// restored, otherwise a new, empty volume. It is backed up every
+// SandboxVolumeBackupSec and once more as the session closes; each backup
+// is a version, the last one final. A reader's version is materialised
+// once per node under the version's ID (an empty volume under
+// empty-<volume>), its journal replayed on the host, and attached read-only
+// to every VM on the node reading it; the last one to end removes it.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/fcvm"
+)
+
+// namedVolumeWriter is a named volume a session writes.
+type namedVolumeWriter struct {
+	volumeID string
+}
+
+// materialised counts the VMs on this node reading each materialised
+// version, keyed by account and store key; its lock also serialises a
+// version's materialisation.
+type materialised struct {
+	mu   sync.Mutex
+	refs map[string]int
+}
+
+func (m *materialised) key(accountID, key string) string { return accountID + "/" + key }
+
+// namedVolumesFromProto checks a start's named volumes.
+func namedVolumesFromProto(start *vmmdpb.RunSandboxStart) ([]*vmmdpb.RunSandboxNamedVolume, *api.Problem) {
+	vols := start.GetNamedVolumes()
+	if len(vols) == 0 {
+		return nil, nil
+	}
+	invalid := func(detail string) *api.Problem {
+		return api.NewProblem(int(codes.InvalidArgument), api.CodeValidation, "Invalid sandbox session", detail)
+	}
+	switch {
+	case len(vols) > fcvm.SandboxNamedVolumesMax:
+		return nil, invalid(fmt.Sprintf("%d named volumes, at most %d", len(vols), fcvm.SandboxNamedVolumesMax))
+	case start.GetSessionCapture() || start.GetReattach():
+		return nil, invalid("a session with named volumes cold-boots: no capture restore or reattach")
+	case start.GetTask() != nil:
+		return nil, invalid("a sandbox task has no named volumes")
+	}
+	for _, v := range vols {
+		switch {
+		case uuid.Validate(v.GetVolumeId()) != nil:
+			return nil, invalid("named volume_id must be a UUID")
+		case v.GetMode() != "rw" && v.GetMode() != "ro":
+			return nil, invalid("named volume mode must be rw or ro")
+		case v.GetSizeGb() < fcvm.SandboxVolumeMinGB || v.GetSizeGb() > fcvm.SandboxVolumeMaxGB:
+			return nil, invalid("named volume size_gb out of range")
+		case v.GetVersionId() != "" && (v.GetMode() == "rw" || uuid.Validate(v.GetVersionId()) != nil):
+			return nil, invalid("a named volume's version_id is a UUID, and only a reader's")
+		case v.GetLatestVersionId() != "" && uuid.Validate(v.GetLatestVersionId()) != nil:
+			return nil, invalid("named volume latest_version_id must be a UUID")
+		}
+	}
+	return vols, nil
+}
+
+// prepareNamedVolumes gives wake the session's named volumes and returns
+// what the session must release when it ends. A volume it cannot prepare
+// is Unavailable: the session waits and is tried again.
+func (s *Server) prepareNamedVolumes(ctx context.Context, wake *fcvm.SandboxWakeRequest, vols []*vmmdpb.RunSandboxNamedVolume) (writers []namedVolumeWriter, release func(), err error) {
+	var reads []string
+	release = func() {
+		for _, key := range reads {
+			s.releaseMaterialised(wake.AccountID, key)
+		}
+	}
+	defer func() {
+		if err != nil {
+			release()
+		}
+	}()
+	if s.sandboxVolumes == nil {
+		return nil, release, status.Error(codes.Unimplemented, "this vmmd keeps no sandbox volumes")
+	}
+	for _, v := range vols {
+		drive := fcvm.SandboxNamedVolumeDrive{MountPath: v.GetMountPath(), ReadOnly: v.GetMode() == "ro"}
+		if drive.ReadOnly {
+			key, path, err := s.materialise(ctx, wake.AccountID, v)
+			if err != nil {
+				return nil, release, err
+			}
+			reads = append(reads, key)
+			drive.Path = path
+		} else {
+			path, err := s.prepareVolumeFile(ctx, wake.AccountID, v.GetVolumeId(), int(v.GetSizeGb()), v.GetLatestVersionId(), v.GetVolumeId())
+			if err != nil {
+				return nil, release, err
+			}
+			drive.Path = path
+			writers = append(writers, namedVolumeWriter{volumeID: v.GetVolumeId()})
+		}
+		wake.NamedVolumes = append(wake.NamedVolumes, drive)
+	}
+	return writers, release, nil
+}
+
+// materialise makes a reader's version a file on this node, once, and takes
+// a reference on it.
+func (s *Server) materialise(ctx context.Context, accountID string, v *vmmdpb.RunSandboxNamedVolume) (key, path string, err error) {
+	key = v.GetVersionId()
+	if key == "" {
+		key = "empty-" + v.GetVolumeId()
+	}
+	m := &s.namedVolumeReads
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.refs == nil {
+		m.refs = map[string]int{}
+	}
+	unavailable := func(err error) error {
+		s.log.Warn("sandbox: named volume version unavailable", "volume_id", v.GetVolumeId(), "version_id", v.GetVersionId(), "err", err)
+		return status.Error(codes.Unavailable, "a named volume could not be prepared")
+	}
+	vols := s.sandboxVolumes
+	if m.refs[m.key(accountID, key)] == 0 || !vols.Exists(accountID, key) {
+		started := time.Now()
+		switch {
+		case v.GetVersionId() == "":
+			_ = vols.Remove(accountID, key)
+			_, _, err = vols.Ensure(ctx, accountID, key, int(v.GetSizeGb()))
+		case s.sandboxStorage == nil:
+			err = errors.New("no store")
+		default:
+			// Restored afresh: a copy a crash left is not trusted.
+			_ = vols.Remove(accountID, key)
+			if _, err = vols.RestoreBackupFrom(ctx, s.sandboxStorage, accountID, v.GetVolumeId(), key, key); err == nil {
+				err = vols.ReplayJournal(ctx, accountID, key)
+			}
+		}
+		s.ops.Observe("SandboxVolumeMaterialise", time.Since(started), err)
+		if err != nil {
+			_ = vols.Remove(accountID, key)
+			return "", "", unavailable(err)
+		}
+	}
+	path, err = vols.Path(accountID, key)
+	if err != nil {
+		return "", "", unavailable(err)
+	}
+	m.refs[m.key(accountID, key)]++
+	return key, path, nil
+}
+
+// releaseMaterialised drops a reference; the last reader removes the file.
+func (s *Server) releaseMaterialised(accountID, key string) {
+	m := &s.namedVolumeReads
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := m.key(accountID, key)
+	if m.refs[k]--; m.refs[k] > 0 {
+		return
+	}
+	delete(m.refs, k)
+	if err := s.sandboxVolumes.Remove(accountID, key); err != nil {
+		s.log.Warn("sandbox: remove materialised named volume", "key", key, "err", err)
+	}
+}
+
+// backupNamedVolumes backs up each volume the session writes and reports
+// every stored one as a version; final marks the close's.
+func (s *Server) backupNamedVolumes(ctx context.Context, act *sandboxActivity, final bool) []*vmmdpb.RunSandboxEvent {
+	if len(act.namedWriters) == 0 || s.sandboxVolumes == nil || s.sandboxStorage == nil {
+		return nil
+	}
+	var out []*vmmdpb.RunSandboxEvent
+	for _, w := range act.namedWriters {
+		started := time.Now()
+		b, err := s.sandboxVolumes.Backup(ctx, s.sandboxStorage, act.accountID, w.volumeID, uuid.NewString())
+		s.ops.Observe("SandboxVolumeVersion", time.Since(started), err)
+		if err != nil {
+			// A writer whose final version fails gives the lease up in
+			// agentd's sweep; its next writer starts from the last version.
+			s.log.Warn("sandbox: named volume version failed", "sandbox_id", act.sandboxID, "volume_id", w.volumeID, "final", final, "err", err)
+			continue
+		}
+		e := volumeBackupEvent(b, time.Since(started))
+		e.NamedVolumeId, e.Final = w.volumeID, final
+		out = append(out, &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_VolumeBackup{VolumeBackup: e}})
+	}
+	return out
+}
+
+// backupNamedVolumesInBackground runs a periodic backup unless one runs.
+func (s *Server) backupNamedVolumesInBackground(ctx context.Context, act *sandboxActivity) {
+	if len(act.namedWriters) == 0 || !act.namedBackingUp.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer act.namedBackingUp.Store(false)
+		for _, ev := range s.backupNamedVolumes(ctx, act, false) {
+			select {
+			case act.outbox <- ev:
+			case <-act.done:
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+}
+
+// writesNamedVolume reports whether a running session writes the volume.
+func (s *Server) writesNamedVolume(volumeID string) bool {
+	found := false
+	s.sandboxRuns.Range(func(_, value any) bool {
+		if act, ok := value.(*sandboxActivity); ok {
+			for _, w := range act.namedWriters {
+				if w.volumeID == volumeID {
+					found = true
+				}
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// namedVolumeBackupEvery is a writer's backup interval.
+func namedVolumeBackupEvery() time.Duration {
+	return time.Duration(api.SandboxVolumeBackupSec) * time.Second
+}

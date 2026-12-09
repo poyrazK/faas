@@ -78,26 +78,39 @@ func (s *Server) prepareSandboxVolume(ctx context.Context, wake *fcvm.SandboxWak
 	if source == "" {
 		source = wake.SandboxID
 	}
+	path, err := s.prepareVolumeFile(ctx, wake.AccountID, wake.SandboxID, gb, backupID, source)
+	if err != nil {
+		return err
+	}
+	wake.Volume = path
+	return nil
+}
+
+// prepareVolumeFile returns volume id's file at gb: the node's copy when it
+// is backupID or newer, otherwise backupID (of source's backups) restored,
+// otherwise a new one. A session's workspace volume and a named volume's
+// writer copy (ADR-20261209094558 §2.4) are prepared alike.
+func (s *Server) prepareVolumeFile(ctx context.Context, accountID, id string, gb int, backupID, source string) (string, error) {
 	v := s.sandboxVolumes
 	if v == nil {
-		return status.Error(codes.Unimplemented, "this vmmd keeps no sandbox volumes")
+		return "", status.Error(codes.Unimplemented, "this vmmd keeps no sandbox volumes")
 	}
 	unavailable := func(err error) error {
-		s.log.Warn("sandbox: volume unavailable", "sandbox_id", wake.SandboxID, "backup_id", backupID, "err", err)
-		return status.Error(codes.Unavailable, "the session's workspace volume could not be prepared")
+		s.log.Warn("sandbox: volume unavailable", "volume", id, "backup_id", backupID, "err", err)
+		return status.Error(codes.Unavailable, "the session's volume could not be prepared")
 	}
-	local := v.Exists(wake.AccountID, wake.SandboxID)
+	local := v.Exists(accountID, id)
 	if local && backupID != "" {
-		last, ok := v.LastBackup(wake.AccountID, wake.SandboxID)
+		last, ok := v.LastBackup(accountID, id)
 		// A backup this node cloned the volume for (a pause's, still
 		// uploading or given up) is the node's copy itself.
-		if (!ok || last.ID != backupID) && !v.TookBackup(wake.AccountID, wake.SandboxID, backupID) {
+		if (!ok || last.ID != backupID) && !v.TookBackup(accountID, id, backupID) {
 			if s.sandboxStorage == nil {
-				return unavailable(errors.New("no store"))
+				return "", unavailable(errors.New("no store"))
 			}
-			want, err := volbackup.ReadManifest(ctx, s.sandboxStorage, wake.AccountID, source, backupID)
+			want, err := volbackup.ReadManifest(ctx, s.sandboxStorage, accountID, source, backupID)
 			if err != nil {
-				return unavailable(err)
+				return "", unavailable(err)
 			}
 			// The node's copy is newer than the newest backup only when this
 			// node backed it up last.
@@ -106,24 +119,23 @@ func (s *Server) prepareSandboxVolume(ctx context.Context, wake *fcvm.SandboxWak
 	}
 	if !local && backupID != "" {
 		if s.sandboxStorage == nil {
-			return unavailable(errors.New("no store"))
+			return "", unavailable(errors.New("no store"))
 		}
 		started := time.Now()
-		_, err := v.RestoreBackupFrom(ctx, s.sandboxStorage, wake.AccountID, source, wake.SandboxID, backupID)
+		_, err := v.RestoreBackupFrom(ctx, s.sandboxStorage, accountID, source, id, backupID)
 		s.ops.Observe("SandboxVolumeRestore", time.Since(started), err)
 		if err != nil {
-			return unavailable(err)
+			return "", unavailable(err)
 		}
 	}
-	path, _, err := v.Ensure(ctx, wake.AccountID, wake.SandboxID, gb)
+	path, _, err := v.Ensure(ctx, accountID, id, gb)
 	if errors.Is(err, fcvm.ErrSandboxVolumeShrink) {
-		return status.Error(codes.InvalidArgument, "a sandbox volume never shrinks")
+		return "", status.Error(codes.InvalidArgument, "a sandbox volume never shrinks")
 	}
 	if err != nil {
-		return unavailable(err)
+		return "", unavailable(err)
 	}
-	wake.Volume = path
-	return nil
+	return path, nil
 }
 
 // backupSandboxVolume backs a running session's volume up unless a backup
@@ -207,7 +219,7 @@ func (s *Server) DeleteSandboxVolume(_ context.Context, req *vmmdpb.DeleteSandbo
 	if uuid.Validate(req.GetAccountId()) != nil || uuid.Validate(req.GetSandboxId()) != nil {
 		return nil, status.Error(codes.InvalidArgument, "account_id and sandbox_id must be UUIDs")
 	}
-	inUse := false
+	inUse := s.writesNamedVolume(req.GetSandboxId())
 	s.sandboxRuns.Range(func(_, value any) bool {
 		if act, ok := value.(*sandboxActivity); ok && act.sandboxID == req.GetSandboxId() {
 			inUse = true
