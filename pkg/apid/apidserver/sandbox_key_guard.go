@@ -35,13 +35,7 @@ type sandboxKeyGuardStore interface {
 	ChargeSandboxBudgets(ctx context.Context, rateMillicents int64, agentScope, loginLabel string) ([]agentstore.SandboxBudgetCharge, error)
 }
 
-func (s *server) sandboxKeyGuard() sandboxKeyGuardStore {
-	if s.sandboxAPI == nil {
-		return nil
-	}
-	st, _ := s.sandboxAPI.Store.(sandboxKeyGuardStore)
-	return st
-}
+func (s *server) sandboxKeyGuard() sandboxKeyGuardStore { return s.sandboxKeys }
 
 // runSandboxKeyGuard charges sandbox budgets and closes dead keys' sessions
 // every sandboxKeyGuardInterval until ctx ends. Several apids may run it:
