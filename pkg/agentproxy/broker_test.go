@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,7 @@ func TestBrokerRewriteSwapsOnlyWhereTheCredentialAllows(t *testing.T) {
 	req.Header.Set("X-Other", testPlaceholder)
 	req.Header.Set("Cookie", "a="+testPlaceholder2)
 	n, used := b.rewrite(req, "api.example.com")
-	if n != 3 || len(used) != 1 {
+	if n != 3 || len(used) == 0 {
 		t.Fatalf("swaps = %d, used = %d", n, len(used))
 	}
 	if got := req.Header.Get("Authorization"); got != "Bearer "+testValue {
@@ -148,7 +149,7 @@ func brokerHarness(t *testing.T) (client func(trustSession, trustUpstream bool) 
 		t.Fatal(err)
 	}
 	upCA, err := NewBroker(BrokerSpec{CACertPEM: upCertPEM, CAKeyPEM: upKeyPEM, Credentials: []BrokerCredential{
-		{Placeholder: testPlaceholder, Value: "x", Hosts: []string{"*.example.com"}}}}, nil)
+		{Placeholder: testPlaceholder, Value: "upstream-unused", Hosts: []string{"*.example.com"}}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,6 +336,44 @@ func TestBrokeredBasicAuthAndWildcardHosts(t *testing.T) {
 	}
 }
 
+// adr: 20261208174206 §3 — a response header that repeats a value in
+// another form (a redirect's query, a Basic token) gets the placeholder
+// back, and short values cannot exist to clobber unrelated headers.
+func TestScrubResponseCatchesEncodedForms(t *testing.T) {
+	spec := testBrokerSpec(t)
+	spec.Credentials[0].Value = "ab/cd+ef=="
+	b, err := NewBroker(spec, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "https://api.example.com/v1?key="+testPlaceholder, nil)
+	req.SetBasicAuth("x-access-token", testPlaceholder)
+	_, used := b.rewrite(req, "api.example.com")
+	h := http.Header{}
+	h.Set("Location", "https://api.example.com/v1/?"+req.URL.RawQuery)
+	h.Set("X-Path", "/keys/"+url.PathEscape("ab/cd+ef=="))
+	h.Set("Www-Authenticate", "echo "+req.Header.Get("Authorization"))
+	h.Set("Content-Length", "1042")
+	scrubResponse(h, used)
+	for name, vals := range h {
+		for _, v := range vals {
+			if strings.Contains(v, "ab/cd") || strings.Contains(v, "ab%2Fcd") {
+				t.Errorf("%s still carries the value: %q", name, v)
+			}
+		}
+	}
+	if got := h.Get("Location"); !strings.Contains(got, "key="+testPlaceholder) {
+		t.Errorf("Location = %q", got)
+	}
+	if h.Get("Content-Length") != "1042" {
+		t.Errorf("an unrelated header changed: %q", h.Get("Content-Length"))
+	}
+	spec.Credentials[0].Value = "42"
+	if _, err := NewBroker(spec, nil); err == nil {
+		t.Fatal("a two-byte value would rewrite every header holding those digits")
+	}
+}
+
 // adr: 20261208174206 §5 — a fork chain can outlive its source's CA: past
 // NotAfter the broker refuses, and issues no leaf.
 func TestBrokerRefusesAnExpiredCA(t *testing.T) {
@@ -351,6 +390,35 @@ func TestBrokerRefusesAnExpiredCA(t *testing.T) {
 	now = later
 	if _, err := br.leaf("api.example.com"); !errors.Is(err, ErrBrokerCAExpired) {
 		t.Fatalf("leaf past the CA = %v", err)
+	}
+}
+
+// A renewal with the same broker keeps its certificates; a new spec gets a
+// new broker.
+func TestRenewalKeepsTheBroker(t *testing.T) {
+	now := time.Now()
+	reg := testRegistry(&now)
+	spec := testBrokerSpec(t)
+	node, addr := netip.MustParseAddr("10.78.8.1"), netip.MustParseAddr("10.78.8.2")
+	register := func(s BrokerSpec) *Broker {
+		t.Helper()
+		b, err := NewBroker(s, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := reg.Register(node, addr, "acct", "sb-1", nil, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Broker
+	}
+	first := register(spec)
+	if second := register(spec); second != first {
+		t.Fatal("a renewal with the same broker replaced it")
+	}
+	spec.Credentials[0].Value = "another-value"
+	if third := register(spec); third == first {
+		t.Fatal("a changed broker kept the old one")
 	}
 }
 
@@ -449,7 +517,7 @@ func TestSessionCAIsNameConstrained(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := NewBroker(BrokerSpec{CACertPEM: certPEM, CAKeyPEM: keyPEM, Credentials: []BrokerCredential{
-		{Placeholder: testPlaceholder, Value: "v", Hosts: []string{"api.example.com"}}}}, nil)
+		{Placeholder: testPlaceholder, Value: "value-0001", Hosts: []string{"api.example.com"}}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

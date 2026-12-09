@@ -12981,6 +12981,10 @@ var (
 	SandboxCredentialsMax          = 20
 	SandboxCredentialHostsMax      = 10
 	SandboxCredentialValueMaxBytes = 4096
+	// SandboxCredentialValueMinBytes keeps a value long enough that
+	// scrubbing it from response headers cannot rewrite unrelated ones (a
+	// value "42" would turn Content-Length: 1042 into garbage).
+	SandboxCredentialValueMinBytes = 8
 	SandboxCredentialFieldsMax     = 8
 	// SandboxCredentialCAValidityDays is how long a session's broker CA is
 	// valid (ADR-20261208174206 §5).
@@ -12993,6 +12997,12 @@ var (
 	// keeps per brokered registration: a *. host would otherwise let a
 	// guest mint one per made-up name.
 	AgentEgressBrokerLeavesMax = 64
+	// SandboxCredentialsSealedPlainMaxBytes bounds a session's sealed
+	// credentials blob before sealing: apid refuses a larger set and vmmd a
+	// larger blob (ADR-20261208174206 §6).
+	SandboxCredentialsSealedPlainMaxBytes = 192 << 10
+	// SandboxEgressTrustCAMaxBytes bounds egress_trust's CA certificate.
+	SandboxEgressTrustCAMaxBytes = 8 << 10
 	// SandboxCreateRequestMaxBytes bounds a POST /v1/sandboxes or
 	// :batch_create body: SandboxCredentialsMax inline values of
 	// SandboxCredentialValueMaxBytes, JSON-escaped up to six times their

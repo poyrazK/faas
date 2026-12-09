@@ -95,14 +95,14 @@ func TestCreateCredentialsRefusals(t *testing.T) {
 		body string
 		off  bool
 	}{
-		"switch off":            {off: true, body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"v"}]}`},
-		"no network":            {body: `{"preset":"codex","network":{"mode":"none"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"v"}]}`},
+		"switch off":            {off: true, body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"value-0001"}]}`},
+		"no network":            {body: `{"preset":"codex","network":{"mode":"none"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"value-0001"}]}`},
 		"header injection":      {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"v\r\nX: 1"}]}`},
-		"no hosts":              {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":[],"value":"v"}]}`},
-		"an address host":       {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["10.0.0.1"],"value":"v"}]}`},
-		"both sources":          {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"v","secret":{"group":"g","key":"K"}}]}`},
-		"platform variable":     {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"NODE_EXTRA_CA_CERTS","hosts":["a.example.com"],"value":"v"}]}`},
-		"repeated variable":     {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"v"},{"env":"T","hosts":["b.example.com"],"value":"w"}]}`},
+		"no hosts":              {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":[],"value":"value-0001"}]}`},
+		"an address host":       {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["10.0.0.1"],"value":"value-0001"}]}`},
+		"both sources":          {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"value-0001","secret":{"group":"g","key":"K"}}]}`},
+		"platform variable":     {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"NODE_EXTRA_CA_CERTS","hosts":["a.example.com"],"value":"value-0001"}]}`},
+		"repeated variable":     {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"value":"value-0001"},{"env":"T","hosts":["b.example.com"],"value":"value-0002"}]}`},
 		"group without secretd": {body: `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["a.example.com"],"secret":{"group":"ci","key":"T"}}]}`},
 	} {
 		f := credentialFixture(t)
@@ -155,7 +155,7 @@ func TestCredentialHostsJoinTheAllowListWithoutWideningIt(t *testing.T) {
 	f.store.egress = agentstore.SandboxEgressPolicy{Allow: []string{"example.com"}, Deny: []string{"admin.example.com"}}
 	var sb api.Sandbox
 	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes",
-		`{"preset":"codex","network":{"mode":"web","allow":["docs.example.com"]},"credentials":[{"env":"T","hosts":["api.example.com","*.svc.example.com"],"value":"v"}]}`,
+		`{"preset":"codex","network":{"mode":"web","allow":["docs.example.com"]},"credentials":[{"env":"T","hosts":["api.example.com","*.svc.example.com"],"value":"value-0001"}]}`,
 		"", &sb); code != http.StatusCreated {
 		t.Fatalf("create = %d", code)
 	}
@@ -163,8 +163,8 @@ func TestCredentialHostsJoinTheAllowListWithoutWideningIt(t *testing.T) {
 		t.Fatalf("allow = %v, want %v", sb.Network.Allow, want)
 	}
 	for name, body := range map[string]string{
-		"outside the account's allow": `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["api.github.com"],"value":"v"}]}`,
-		"denied host":                 `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["admin.example.com"],"value":"v"}]}`,
+		"outside the account's allow": `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["api.github.com"],"value":"value-0001"}]}`,
+		"denied host":                 `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["admin.example.com"],"value":"value-0001"}]}`,
 	} {
 		if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", body, "", nil); code < 400 {
 			t.Errorf("%s: create = %d", name, code)
@@ -186,7 +186,7 @@ func TestExecSessionCredentialsNeedAnAllowRule(t *testing.T) {
 	}
 	call := agentstore.SandboxTaskCall{EndpointID: "ep-1", ThreadID: "t-1", ToolCallID: "call_1", IssuedAt: f.now}
 	group := api.SandboxCredential{Env: "T", Hosts: []string{"api.example.com"}, Secret: &api.SandboxCredentialSecret{Group: "ai", Key: "K"}}
-	inline := api.SandboxCredential{Env: "T", Hosts: []string{"api.example.com"}, Value: "v"}
+	inline := api.SandboxCredential{Env: "T", Hosts: []string{"api.example.com"}, Value: "value-0001"}
 	ctx := context.Background()
 	if _, _, p := f.h.AdmitExecSession(ctx, pro(), agentstore.ExecOpen{Credentials: []api.SandboxCredential{group}}, call); p == nil {
 		t.Fatal("an account without allow rules let an agent choose a credential host")
@@ -223,7 +223,7 @@ func TestGroupCredentialsNeedSecretsWrite(t *testing.T) {
 		return []byte("sealed-by-secretd"), nil
 	}
 	body := `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["github.com"],"secret":{"group":"ci","key":"K"}}]}`
-	inline := `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["github.com"],"value":"v"}]}`
+	inline := `{"preset":"codex","network":{"mode":"web"},"credentials":[{"env":"T","hosts":["github.com"],"value":"value-0001"}]}`
 	for name, tc := range map[string]struct {
 		key  *state.APIKey
 		body string

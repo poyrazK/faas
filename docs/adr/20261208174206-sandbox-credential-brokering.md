@@ -36,9 +36,9 @@ The per-session domain allowlist the owner also asked for exists: `network.allow
 - `hosts` are where the value may go: 1 to `SandboxCredentialHostsMax` (10) lowercase DNS names of at least two labels. A name matches itself only. `*.example.com` matches every name below `example.com`, not `example.com` itself.
 - The value comes from **exactly one** of:
   - `secret: {group, key}`, a value in one of the account's secret groups (§4);
-  - `value`, given inline, 1 to `SandboxCredentialValueMaxBytes` (4,096) bytes of printable ASCII (0x20–0x7E), for an inline value and a secret group value alike (secretd refuses another before the session is admitted). That also bounds a value's JSON at twice its length, which the registration body cap counts on.
+  - `value`, given inline, `SandboxCredentialValueMinBytes` (8) to `SandboxCredentialValueMaxBytes` (4,096) bytes of printable ASCII (0x20–0x7E), for an inline value and a secret group value alike (secretd refuses another before the session is admitted). That also bounds a value's JSON at twice its length, which the registration body cap counts on.
 - Where the value may be put (§3): always the `Authorization` header; also the header names in `headers` and the query parameters in `query` (at most 8 each).
-- The session's `network.mode` must be `web` or `registries`. A `none` session has nowhere to send a credential, so it is refused.
+- The session's `network.mode` must be `web` or `registries`. A `none` session has nowhere to send a credential, so it is refused. In `registries` mode every credential host must be a registry or git host (`api.SandboxRegistryHost`), since that mode resolves nothing else; a credential for another host is refused with a pointer to `web`.
 
 The response and `GET /v1/sandboxes/{id}` show each credential's `env`, `hosts`, source (`group/key` or `inline`) and `placeholder`, never the value.
 
@@ -154,6 +154,11 @@ The first release (owner) carries credentials everywhere a session is made:
 | `SandboxCredentialsMax` | 20 per session |
 | `SandboxCredentialHostsMax` | 10 per credential |
 | `SandboxCredentialValueMaxBytes` | 4,096 |
+| `SandboxCredentialValueMinBytes` | 8 |
+| `SandboxCredentialsSealedPlainMaxBytes` | 192 KiB |
+| `SandboxEgressTrustCAMaxBytes` | 8 KiB |
+| `SandboxCreateRequestMaxBytes` | 640 KiB |
+| `AgentEgressRegistrationMaxBytes` | 256 KiB |
 | `SandboxCredentialFieldsMax` | 8 headers and 8 query names per credential |
 | `SandboxCredentialCAValidity` | 400 days |
 | `SandboxCredentialLeafValidityHours` | 24 |
@@ -184,7 +189,7 @@ Each step is expand-only and dark behind apid `FAAS_SANDBOX_CREDENTIALS`.
 ## Consequences
 
 - **What the guest can still do with a credential:** use it against its hosts, for as long as the session lives. Brokering stops theft, not misuse: an agent with a GitHub token can still delete a repository through the proxy. Scope the token.
-- **Echoes:** response headers are scrubbed, bodies are not. A brokered host that echoes a credential in a response body (a debugging endpoint) hands it to the guest. Broker only to hosts you trust with the value. The docs say so.
+- **Echoes:** response headers and trailers are scrubbed of every form of a value the request carried: the value, its query and path escapes, and the Basic token that held it (a redirect's `Location` repeats the query). The 8-byte minimum keeps scrubbing from rewriting unrelated headers. Bodies are not scrubbed. A brokered host that echoes a credential in a response body (a debugging endpoint) hands it to the guest. Broker only to hosts you trust with the value. The docs say so.
 - **Pinned certificates:** clients that pin certificates, and the Java default trust store, fail TLS to a brokered host. Everything else is unchanged: only brokered hosts are terminated.
 - **What the gateway can see:** brokered hosts' traffic is decrypted on the gateway, in memory, so the gateway sees those requests and responses. It already sees every connection's destination. Nothing of a brokered connection is stored beyond the connection log line.
 - **Cost:** a brokered connection costs the gateway a TLS handshake each way and HTTP parsing. That is bounded by the existing per-VM connection caps.

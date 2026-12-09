@@ -23,9 +23,8 @@ import (
 // node or its guest cannot broker; it never boots with a value inside.
 var ErrCredentialBrokerUnsupported = errors.New("credential_broker_unsupported: this node cannot broker the session's credentials")
 
-// sandboxCredentialsSealedMax bounds the sealed blob's plaintext: a CA and
-// SandboxCredentialsMax values with their hosts.
-const sandboxCredentialsSealedMax = 192 << 10
+// sandboxCredentialsSealedMax is api.SandboxCredentialsSealedPlainMaxBytes.
+var sandboxCredentialsSealedMax = api.SandboxCredentialsSealedPlainMaxBytes
 
 // sandboxEgressTrustTimeout bounds egress_trust.
 const sandboxEgressTrustTimeout = 10 * time.Second

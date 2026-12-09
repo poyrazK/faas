@@ -25,9 +25,8 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
-// SandboxCredentialsPlainMax bounds the sealed blob's plaintext; vmmd
-// refuses more.
-const SandboxCredentialsPlainMax = 192 << 10
+// SandboxCredentialsPlainMax is api.SandboxCredentialsSealedPlainMaxBytes.
+var SandboxCredentialsPlainMax = api.SandboxCredentialsSealedPlainMaxBytes
 
 // GroupCredentialSealer seals one secret group value to the fleet
 // recipient in credential set set's namespace, inside secretd, so apid never
@@ -77,6 +76,18 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	}
 	if a.NetworkMode != api.SandboxNetworkWeb && a.NetworkMode != api.SandboxNetworkRegistries {
 		return api.ErrValidation("credentials need network.mode web or registries: a session without a network has nowhere to send them")
+	}
+	if a.NetworkMode == api.SandboxNetworkRegistries {
+		// Registries mode resolves only registries and git hosts: a
+		// credential for another host could never be used.
+		for _, c := range creds {
+			for _, h := range c.Hosts {
+				if !api.SandboxRegistryHost(strings.TrimPrefix(h, "*.")) {
+					return api.ErrValidation(fmt.Sprintf("credential host %q is not a registry or git host, which is all network.mode "+
+						"registries reaches; use network.mode web", h))
+				}
+			}
+		}
 	}
 	var hosts []string
 	for _, c := range creds {
@@ -135,7 +146,8 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	}
 	plain := buf.Bytes()
 	if len(plain) > SandboxCredentialsPlainMax {
-		return api.ErrValidation("the credentials are too large together")
+		return api.ErrValidation(fmt.Sprintf("the credentials take %d bytes together; a session takes at most %d", len(plain), SandboxCredentialsPlainMax)).
+			WithLimit(int64(SandboxCredentialsPlainMax), int64(len(plain))).WithDocs(api.SandboxCredentialsDocsURL)
 	}
 	blob, err := h.SealCredentials(namespace, plain)
 	clear(plain)

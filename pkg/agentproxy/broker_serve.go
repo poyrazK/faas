@@ -68,6 +68,8 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 					outcome.Store(o)
 					return nil, errors.New(o)
 				}
+				// The connection's outcome is its last dial's.
+				outcome.Store(OutcomeAccepted)
 				return c, nil
 			}
 			dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -75,6 +77,8 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 			c, err := p.Dial(dialCtx, rec.Egress, dst)
 			if err != nil {
 				outcome.Store(OutcomeUpstream)
+			} else {
+				outcome.Store(OutcomeAccepted)
 			}
 			return c, err
 		},
@@ -90,7 +94,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 			pr.Out.Host = host
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			if used, ok := resp.Request.Context().Value(brokerUsedKey{}).([]BrokerCredential); ok {
+			if used, ok := resp.Request.Context().Value(brokerUsedKey{}).([]scrubPair); ok {
 				scrubResponse(resp.Header, used)
 				scrubResponse(resp.Trailer, used)
 			}

@@ -11,10 +11,12 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -22,6 +24,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -81,7 +84,13 @@ type Broker struct {
 	// leafKey is every leaf's key: a host certificate costs one signature,
 	// not a key generation too.
 	leafKey *ecdsa.PrivateKey
+	// spec is the registration's spec as sent, so a renewal that sends the
+	// same one keeps this broker and its certificates.
+	spec [sha256.Size]byte
 }
+
+// Same reports whether o was made from the same spec as b.
+func (b *Broker) Same(o *Broker) bool { return b != nil && o != nil && b.spec == o.spec }
 
 // ErrBrokerCAExpired is a session CA past its NotAfter (ADR-20261208174206
 // §5): a session's forks keep its CA, so a chain of them can outlive it.
@@ -143,7 +152,11 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 	if !now().Before(ca.NotAfter) {
 		return nil, ErrBrokerCAExpired
 	}
-	return &Broker{ca: ca, caKey: key, creds: creds, now: now, leaves: map[string]*tls.Certificate{}}, nil
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return nil, err
+	}
+	return &Broker{ca: ca, caKey: key, creds: creds, now: now, leaves: map[string]*tls.Certificate{}, spec: sha256.Sum256(raw)}, nil
 }
 
 func parseBrokerCA(certPEM, keyPEM string) (*x509.Certificate, crypto.Signer, error) {
@@ -265,12 +278,17 @@ func (b *Broker) leaf(host string) (*tls.Certificate, error) {
 	return c, nil
 }
 
+// scrubPair is a form of a value the request carried and what the response
+// gets in its place.
+type scrubPair struct{ secret, placeholder string }
+
 // rewrite swaps the placeholders of host's credentials in req, where each
-// credential allows, and returns how many it swapped and the values it put
-// in (for scrubbing the response).
-func (b *Broker) rewrite(req *http.Request, host string) (int, []BrokerCredential) {
+// credential allows, and returns how many it swapped and every form of a
+// value it put in (for scrubbing the response): the value, its query and
+// path escapes, and a Basic token that carries it.
+func (b *Broker) rewrite(req *http.Request, host string) (int, []scrubPair) {
 	var swaps int
-	var used []BrokerCredential
+	var used []scrubPair
 	for _, c := range b.credentialsFor(host) {
 		n := 0
 		if vals := req.Header.Values("Authorization"); len(vals) > 0 {
@@ -279,6 +297,9 @@ func (b *Broker) rewrite(req *http.Request, host string) (int, []BrokerCredentia
 				var k int
 				out[i], k = swapAuthorization(v, c.Placeholder, c.Value)
 				n += k
+				if k > 0 && len(v) > 6 && strings.EqualFold(v[:6], "basic ") {
+					used = append(used, scrubPair{strings.TrimSpace(out[i][6:]), strings.TrimSpace(v[6:])})
+				}
 			}
 			req.Header["Authorization"] = out
 		}
@@ -301,9 +322,16 @@ func (b *Broker) rewrite(req *http.Request, host string) (int, []BrokerCredentia
 		}
 		if n > 0 {
 			swaps += n
-			used = append(used, c)
+			used = append(used, scrubPair{c.Value, c.Placeholder})
+			for _, esc := range []string{url.QueryEscape(c.Value), url.PathEscape(c.Value)} {
+				if esc != c.Value {
+					used = append(used, scrubPair{esc, c.Placeholder})
+				}
+			}
 		}
 	}
+	// Longest first: one form may hold another.
+	slices.SortStableFunc(used, func(a, b scrubPair) int { return len(b.secret) - len(a.secret) })
 	return swaps, used
 }
 
@@ -346,16 +374,21 @@ func swapQuery(raw string, c BrokerCredential) (string, int) {
 }
 
 // scrubResponse puts the placeholder back wherever a response header
-// echoes a value the request carried.
-func scrubResponse(h http.Header, used []BrokerCredential) {
-	for _, c := range used {
-		for name, vals := range h {
-			for i, v := range vals {
-				if strings.Contains(v, c.Value) {
-					vals[i] = strings.ReplaceAll(v, c.Value, c.Placeholder)
+// echoes a form of a value the request carried: a redirect's Location
+// repeats the query, an error may repeat the Authorization header.
+func scrubResponse(h http.Header, used []scrubPair) {
+	if len(used) == 0 {
+		return
+	}
+	for name, vals := range h {
+		for i, v := range vals {
+			for _, p := range used {
+				if strings.Contains(v, p.secret) {
+					v = strings.ReplaceAll(v, p.secret, p.placeholder)
 				}
 			}
-			h[name] = vals
+			vals[i] = v
 		}
+		h[name] = vals
 	}
 }

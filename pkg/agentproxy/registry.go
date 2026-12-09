@@ -79,9 +79,14 @@ func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string, 
 	if accountID == "" || len(accountID) > 64 || sandboxID == "" || len(sandboxID) > 64 {
 		return Registration{}, fmt.Errorf("a registration needs an account and a sandbox of at most 64 bytes")
 	}
+	r.mu.Lock()
+	if old, ok := r.regs[addr]; ok && old.Broker.Same(broker) {
+		// vmmd's renewal resends the broker: keep the one with its
+		// certificates (ADR-20261208174206 §5).
+		broker = old.Broker
+	}
 	reg := Registration{Addr: addr, Node: node, AccountID: accountID, SandboxID: sandboxID, Expires: r.now().Add(r.ttl), Upstream: upstream,
 		Broker: broker}
-	r.mu.Lock()
 	r.regs[addr] = reg
 	r.mu.Unlock()
 	return reg, nil

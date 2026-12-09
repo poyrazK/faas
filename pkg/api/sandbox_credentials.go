@@ -121,12 +121,16 @@ var sandboxCredentialReservedEnv = map[string]bool{
 	"DENO_CERT": true, "GREGALE_FORKED_FROM": true,
 }
 
+// SandboxCredentialsDocsURL is the docs page credential limit errors link.
+const SandboxCredentialsDocsURL = docsBase + "/sandboxes/credentials#limits"
+
 // ValidSandboxCredentialValue is a value the proxy can put in a header or
-// a query: 1 to SandboxCredentialValueMaxBytes of printable ASCII. It also
+// a query: SandboxCredentialValueMinBytes to SandboxCredentialValueMaxBytes
+// of printable ASCII. It also
 // bounds the value's JSON encoding at twice its length (ADR-20261208174206
 // §6), which the registration's size cap counts on.
 func ValidSandboxCredentialValue(v string) bool {
-	if v == "" || len(v) > SandboxCredentialValueMaxBytes {
+	if len(v) < SandboxCredentialValueMinBytes || len(v) > SandboxCredentialValueMaxBytes {
 		return false
 	}
 	for i := 0; i < len(v); i++ {
@@ -141,7 +145,8 @@ func ValidSandboxCredentialValue(v string) bool {
 // answers the first problem, nil when they are all good.
 func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
 	if len(creds) > SandboxCredentialsMax {
-		return ErrValidation(fmt.Sprintf("a session takes at most %d credentials", SandboxCredentialsMax))
+		return ErrValidation(fmt.Sprintf("a session takes at most %d credentials; this request has %d", SandboxCredentialsMax, len(creds))).
+			WithLimit(int64(SandboxCredentialsMax), int64(len(creds))).WithDocs(SandboxCredentialsDocsURL)
 	}
 	seen := map[string]bool{}
 	for i, c := range creds {
@@ -155,7 +160,8 @@ func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
 		}
 		seen[c.Env] = true
 		if len(c.Hosts) == 0 || len(c.Hosts) > SandboxCredentialHostsMax {
-			return ErrValidation(fmt.Sprintf("%s.hosts takes 1 to %d hosts", at, SandboxCredentialHostsMax))
+			return ErrValidation(fmt.Sprintf("%s.hosts takes 1 to %d hosts; it has %d", at, SandboxCredentialHostsMax, len(c.Hosts))).
+				WithLimit(int64(SandboxCredentialHostsMax), int64(len(c.Hosts))).WithDocs(SandboxCredentialsDocsURL)
 		}
 		for _, h := range c.Hosts {
 			if !ValidSandboxCredentialHost(h) {
@@ -169,10 +175,14 @@ func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
 			return ErrValidation(at + ".secret needs a group and a key")
 		}
 		if c.Value != "" && !ValidSandboxCredentialValue(c.Value) {
-			return ErrValidation(fmt.Sprintf("%s.value must be 1 to %d bytes of printable ASCII", at, SandboxCredentialValueMaxBytes))
+			return ErrValidation(fmt.Sprintf("%s.value must be %d to %d bytes of printable ASCII; it is %d bytes", at,
+				SandboxCredentialValueMinBytes, SandboxCredentialValueMaxBytes, len(c.Value))).
+				WithLimit(int64(SandboxCredentialValueMaxBytes), int64(len(c.Value))).WithDocs(SandboxCredentialsDocsURL)
 		}
-		if len(c.Headers) > SandboxCredentialFieldsMax || len(c.Query) > SandboxCredentialFieldsMax {
-			return ErrValidation(fmt.Sprintf("%s takes at most %d headers and %d query names", at, SandboxCredentialFieldsMax, SandboxCredentialFieldsMax))
+		if n := max(len(c.Headers), len(c.Query)); n > SandboxCredentialFieldsMax {
+			return ErrValidation(fmt.Sprintf("%s takes at most %d headers and %d query names; it has %d", at,
+				SandboxCredentialFieldsMax, SandboxCredentialFieldsMax, n)).
+				WithLimit(int64(SandboxCredentialFieldsMax), int64(n)).WithDocs(SandboxCredentialsDocsURL)
 		}
 		for _, h := range c.Headers {
 			if !sandboxCredentialHeaderPattern.MatchString(h) || strings.EqualFold(h, "Host") {

@@ -137,7 +137,7 @@ func validateSandboxJobSecrets(secrets []SandboxJobSecretRef) *Problem {
 			return problem
 		}
 		// The value is checked when the job opens it; "-" stands in here.
-		if cred := binding.SandboxCredential("-"); cred != nil {
+		if cred := binding.SandboxCredential(strings.Repeat("x", SandboxCredentialValueMinBytes)); cred != nil {
 			if problem := ValidateSandboxCredentials([]SandboxCredential{*cred}); problem != nil {
 				return problem
 			}

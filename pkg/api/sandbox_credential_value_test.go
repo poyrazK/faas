@@ -12,6 +12,7 @@ func TestValidSandboxCredentialValue(t *testing.T) {
 		"ghp_abc123":                 true,
 		"sk-proj with space & <tag>": true,
 		"":                           false,
+		"42":                         false,
 		"a\nb":                       false,
 		"a\tb":                       false,
 		"tökén":                      false,

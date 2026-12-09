@@ -283,8 +283,8 @@ type Request struct {
 	EgressCA string `json:"egress_ca,omitempty"`
 }
 
-// EgressTrustMaxCABytes bounds egress_trust's CA certificate.
-const EgressTrustMaxCABytes = 8 << 10
+// EgressTrustMaxCABytes is api.SandboxEgressTrustCAMaxBytes.
+var EgressTrustMaxCABytes = api.SandboxEgressTrustCAMaxBytes
 
 // EgressTrustResult answers egress_trust: the system bundles the CA was
 // added to.
