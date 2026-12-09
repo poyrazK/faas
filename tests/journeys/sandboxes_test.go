@@ -119,6 +119,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("desktop_actions_and_live_view", j.keepingMainAlive(j.desktop))
 	s.check("docker_run_and_port", j.keepingMainAlive(j.docker))
 	s.check("docker_persistent_images", j.keepingMainAlive(j.dockerPersistent))
+	s.check("docker_job", j.keepingMainAlive(j.dockerJob))
 	s.check("checkpoint_and_start", j.keepingMainAlive(j.checkpoints))
 	s.check("named_volumes", j.keepingMainAlive(j.namedVolumes))
 	s.step("close_session", j.close)

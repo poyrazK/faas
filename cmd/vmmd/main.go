@@ -2283,6 +2283,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	defer closeEdgeHeaderSecrets()
 	if edgeHeaderSecrets != nil {
 		impl.WithEdgeHeaderSecrets(edgeHeaderSecrets)
+		// ADR-20261206150000 §5: forwards issue fetch-mode tickets and the
+		// guest metadata receiver redeems them, through the same secretd.
+		if opener, ok := edgeHeaderSecrets.(vmmdgrpc.ConsumerCredentialOpener); ok {
+			tickets := vmmdgrpc.NewConsumerCredentialTickets()
+			impl.WithConsumerCredentialTickets(tickets)
+			runtimeConfigRecv.WithConsumerCredentials(tickets, opener)
+		}
 	}
 	if err := vmmdgrpc.FenceStaleStreamBridges(ctx); err != nil {
 		return fmt.Errorf("vmmd: fence previous HTTP forwarding owner: %w", err)

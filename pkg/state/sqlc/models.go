@@ -853,6 +853,20 @@ type AlertWebhookStandDown struct {
 	PendingFireDeliveryIds []pgtype.UUID
 }
 
+type AnalyticsArchiveDay struct {
+	AccountID     pgtype.UUID
+	EnvironmentID pgtype.UUID
+	Day           pgtype.Date
+	ObjectKey     string
+	Parts         int32
+	Events        int64
+	Bytes         int64
+	ArchivedAt    pgtype.Timestamptz
+	State         string
+	ClaimID       pgtype.UUID
+	ClaimedAt     pgtype.Timestamptz
+}
+
 type AnalyticsCohort struct {
 	ID                 pgtype.UUID
 	AccountID          pgtype.UUID
@@ -871,6 +885,19 @@ type AnalyticsCohort struct {
 type AnalyticsCohortMember struct {
 	CohortID   pgtype.UUID
 	CustomerID pgtype.UUID
+}
+
+type AnalyticsDaily struct {
+	EnvironmentID   pgtype.UUID
+	AccountID       pgtype.UUID
+	Name            string
+	Day             pgtype.Date
+	Events          int64
+	Customers       int64
+	Subjects        int64
+	ValueSum        int64
+	SubjectEvents   int64
+	SubjectValueSum int64
 }
 
 type AnalyticsEnvironmentSetting struct {
@@ -3957,6 +3984,32 @@ type ComputeNodeKey struct {
 	KeyState      string
 	ValidUntil    pgtype.Timestamptz
 	RevokedAt     pgtype.Timestamptz
+}
+
+// A consumer's upstream credential values, sealed to the consumer seal domain; only secretd opens them (ADR-20261206150000).
+type ConsumerCredential struct {
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	ConsumerID  pgtype.UUID
+	Name        string
+	SealedValue []byte
+	KeyID       string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+// Upstream credentials an app's API consumers supply, declared by the seller (ADR-20261206150000).
+type ConsumerCredentialField struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Name      string
+	Label     string
+	HelpUrl   string
+	Pattern   string
+	Required  bool
+	Delivery  string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
 }
 
 type ConsumerKey struct {
@@ -12961,6 +13014,7 @@ type ObjectStorageS3Credential struct {
 	IssuerAccessRevision  pgtype.Int8
 	KeyPrefix             pgtype.Text
 	UrlDownloadClaimUntil pgtype.Timestamptz
+	Keyless               bool
 }
 
 type ObjectStorageTimelineAcceptance struct {
@@ -13036,6 +13090,7 @@ type ObjectStorageWorkloadCredential struct {
 	KeyPrefix    pgtype.Text
 	CreatedAt    pgtype.Timestamptz
 	ExpiresAt    pgtype.Timestamptz
+	BindingID    pgtype.UUID
 }
 
 type ObjectStorageWriteAdmission struct {

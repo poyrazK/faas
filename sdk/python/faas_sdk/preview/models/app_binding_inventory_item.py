@@ -82,6 +82,8 @@ class AppBindingInventoryItem:
     transport: str | Unset = UNSET
     credential_generation: int | Unset = UNSET
     rotation_pending: bool | Unset = UNSET
+    keyless: bool | Unset = UNSET
+    """An object storage binding without a stored key: the app gets credentials from its credentials URL (preview)."""
     consumer_state: str | Unset = UNSET
     consumer_state_reason: str | Unset = UNSET
     consumer_liveness: str | Unset = UNSET
@@ -160,6 +162,8 @@ class AppBindingInventoryItem:
 
         rotation_pending = self.rotation_pending
 
+        keyless = self.keyless
+
         consumer_state = self.consumer_state
 
         consumer_state_reason = self.consumer_state_reason
@@ -228,6 +232,8 @@ class AppBindingInventoryItem:
             field_dict["credential_generation"] = credential_generation
         if rotation_pending is not UNSET:
             field_dict["rotation_pending"] = rotation_pending
+        if keyless is not UNSET:
+            field_dict["keyless"] = keyless
         if consumer_state is not UNSET:
             field_dict["consumer_state"] = consumer_state
         if consumer_state_reason is not UNSET:
@@ -345,6 +351,8 @@ class AppBindingInventoryItem:
 
         rotation_pending = d.pop("rotation_pending", UNSET)
 
+        keyless = d.pop("keyless", UNSET)
+
         consumer_state = d.pop("consumer_state", UNSET)
 
         consumer_state_reason = d.pop("consumer_state_reason", UNSET)
@@ -390,6 +398,7 @@ class AppBindingInventoryItem:
             transport=transport,
             credential_generation=credential_generation,
             rotation_pending=rotation_pending,
+            keyless=keyless,
             consumer_state=consumer_state,
             consumer_state_reason=consumer_state_reason,
             consumer_liveness=consumer_liveness,

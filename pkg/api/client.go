@@ -1222,6 +1222,67 @@ func (c *Client) RevokeAPIConsumer(ctx context.Context, slug, consumerID string)
 	return out, c.do(ctx, "DELETE", "/v1/apps/"+slug+"/consumers/"+consumerID, nil, &out)
 }
 
+// ListConsumerCredentialFields lists the upstream credentials an app asks
+// its consumers for (ADR-20261206150000).
+func (c *Client) ListConsumerCredentialFields(ctx context.Context, slug string) (ConsumerCredentialFieldsResponse, error) {
+	var out ConsumerCredentialFieldsResponse
+	return out, c.do(ctx, "GET", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields", nil, &out)
+}
+
+// PutConsumerCredentialField declares or replaces one field.
+func (c *Client) PutConsumerCredentialField(ctx context.Context, slug, name string, req PutConsumerCredentialFieldRequest) (ConsumerCredentialField, error) {
+	var out ConsumerCredentialField
+	return out, c.do(ctx, "PUT", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields/"+url.PathEscape(name), req, &out)
+}
+
+// DeleteConsumerCredentialField removes a field and every consumer's value.
+func (c *Client) DeleteConsumerCredentialField(ctx context.Context, slug, name string) error {
+	return c.do(ctx, "DELETE", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields/"+url.PathEscape(name), nil, nil)
+}
+
+// ConsumerCredentials is a consumer's view of its credentials; the client's
+// token is the consumer key.
+func (c *Client) ConsumerCredentials(ctx context.Context, slug string) (ConsumerCredentialsResponse, error) {
+	var out ConsumerCredentialsResponse
+	return out, c.do(ctx, "GET", "/v1/consumer-credentials/"+url.PathEscape(slug), nil, &out)
+}
+
+// PutConsumerCredential stores the consumer's value for one field.
+func (c *Client) PutConsumerCredential(ctx context.Context, slug, name, value string) error {
+	return c.do(ctx, "PUT", "/v1/consumer-credentials/"+url.PathEscape(slug)+"/"+url.PathEscape(name), PutConsumerCredentialRequest{Value: value}, nil)
+}
+
+// DeleteConsumerCredential removes the consumer's value for one field.
+func (c *Client) DeleteConsumerCredential(ctx context.Context, slug, name string) error {
+	return c.do(ctx, "DELETE", "/v1/consumer-credentials/"+url.PathEscape(slug)+"/"+url.PathEscape(name), nil, nil)
+}
+
+// consumerCredentialPageRequest is a hosted-page write: the signed link
+// token and, for a put, the value.
+type consumerCredentialPageRequest struct {
+	Token string `json:"token"`
+	Value string `json:"value,omitempty"`
+}
+
+// ConsumerCredentialPageState reads the hosted credentials page's state with
+// its signed link token. It needs no other credential.
+func (c *Client) ConsumerCredentialPageState(ctx context.Context, slug, token string) (ConsumerCredentialsResponse, error) {
+	var out ConsumerCredentialsResponse
+	return out, c.do(ctx, "GET", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/state?token="+url.QueryEscape(token), nil, &out)
+}
+
+// PutConsumerCredentialFromPage stores a value with the hosted page's signed
+// link token.
+func (c *Client) PutConsumerCredentialFromPage(ctx context.Context, slug, name, token, value string) error {
+	return c.do(ctx, "PUT", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/"+url.PathEscape(name), consumerCredentialPageRequest{Token: token, Value: value}, nil)
+}
+
+// DeleteConsumerCredentialFromPage removes a value with the hosted page's
+// signed link token.
+func (c *Client) DeleteConsumerCredentialFromPage(ctx context.Context, slug, name, token string) error {
+	return c.do(ctx, "DELETE", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/"+url.PathEscape(name), consumerCredentialPageRequest{Token: token}, nil)
+}
+
 // ListConsumerKeys returns the credential metadata for an end-customer identity.
 func (c *Client) ListConsumerKeys(ctx context.Context, slug, consumerID string) (ConsumerKeyListResponse, error) {
 	var out ConsumerKeyListResponse
@@ -3281,6 +3342,24 @@ func (c *Client) RestartApp(ctx context.Context, slug string) (AppRestartRespons
 func (c *Client) RestartAppFresh(ctx context.Context, slug string) (AppRestartResponse, error) {
 	var out AppRestartResponse
 	return out, c.do(ctx, "POST", "/v1/apps/"+slug+"/restart?fresh=true", nil, &out)
+}
+
+// RestartAppFreshInScope is RestartAppFresh limited to the deployment serving
+// one env scope, so a staging secret change leaves production running. An
+// empty scope, or the default lane, restarts every live deployment.
+// notRunning reports that nothing of the scope was running, so nothing
+// restarted and the response carries no wake id.
+func (c *Client) RestartAppFreshInScope(ctx context.Context, slug, scope string) (out AppRestartResponse, notRunning bool, err error) {
+	if scope == "" || scope == DefaultEnvScope {
+		out, err = c.RestartAppFresh(ctx, slug)
+		return out, false, err
+	}
+	var body struct {
+		AppRestartResponse
+		AppRestartNotRunningResponse
+	}
+	err = c.do(ctx, "POST", "/v1/apps/"+slug+"/restart?fresh=true&scope="+url.QueryEscape(scope), nil, &body)
+	return body.AppRestartResponse, body.NotRunning, err
 }
 
 // GetRuntimeConfigRestartStatus returns the durable status of an accepted

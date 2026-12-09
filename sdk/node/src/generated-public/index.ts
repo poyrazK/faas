@@ -155,6 +155,7 @@ export type { AppResourceInventoryBinding } from './models/AppResourceInventoryB
 export type { AppResourceInventoryItem } from './models/AppResourceInventoryItem.js';
 export type { AppResourceInventoryResponse } from './models/AppResourceInventoryResponse.js';
 export type { AppResponse } from './models/AppResponse.js';
+export type { AppRestartNotRunningResponse } from './models/AppRestartNotRunningResponse.js';
 export type { AppRestartResponse } from './models/AppRestartResponse.js';
 export type { AppScalingReceipt } from './models/AppScalingReceipt.js';
 export type { AppScalingSettings } from './models/AppScalingSettings.js';
@@ -304,6 +305,10 @@ export type { ConnectionBudgetCapacity } from './models/ConnectionBudgetCapacity
 export type { ConnectionBudgetDemand } from './models/ConnectionBudgetDemand.js';
 export type { ConnectionBudgetInventory } from './models/ConnectionBudgetInventory.js';
 export type { ConnectionBudgetRuntimeObservations } from './models/ConnectionBudgetRuntimeObservations.js';
+export type { ConsumerCredentialField } from './models/ConsumerCredentialField.js';
+export type { ConsumerCredentialFieldsResponse } from './models/ConsumerCredentialFieldsResponse.js';
+export type { ConsumerCredentialsResponse } from './models/ConsumerCredentialsResponse.js';
+export type { ConsumerCredentialStatus } from './models/ConsumerCredentialStatus.js';
 export type { ConsumerIdentity } from './models/ConsumerIdentity.js';
 export type { ConsumerIdentityListResponse } from './models/ConsumerIdentityListResponse.js';
 export type { ControlWorkflowRecoveryPolicyRequest } from './models/ControlWorkflowRecoveryPolicyRequest.js';
@@ -1563,6 +1568,8 @@ export type { PutAppEnvRequest } from './models/PutAppEnvRequest.js';
 export type { PutAppRegistryCredentialRequest } from './models/PutAppRegistryCredentialRequest.js';
 export type { PutAppSecretReferenceRequest } from './models/PutAppSecretReferenceRequest.js';
 export type { PutAppSecretRequest } from './models/PutAppSecretRequest.js';
+export type { PutConsumerCredentialFieldRequest } from './models/PutConsumerCredentialFieldRequest.js';
+export type { PutConsumerCredentialRequest } from './models/PutConsumerCredentialRequest.js';
 export type { PutJobRegistryCredentialRequest } from './models/PutJobRegistryCredentialRequest.js';
 export type { PutManagedPostgresCustomRoleRequest } from './models/PutManagedPostgresCustomRoleRequest.js';
 export type { PutOutboundAIFeedbackRequest } from './models/PutOutboundAIFeedbackRequest.js';
@@ -2052,6 +2059,7 @@ export type { TrafficRuntimeFeatureStatus } from './models/TrafficRuntimeFeature
 export type { TrafficRuntimeStatus } from './models/TrafficRuntimeStatus.js';
 export type { TransferOwnershipRequest } from './models/TransferOwnershipRequest.js';
 export type { TriggerKind } from './models/TriggerKind.js';
+export type { Ulimit } from './models/Ulimit.js';
 export type { UpdateAccountBillingInfoRequest } from './models/UpdateAccountBillingInfoRequest.js';
 export type { UpdateAccountReleaseWebhookRequest } from './models/UpdateAccountReleaseWebhookRequest.js';
 export type { UpdateAlertRuleRequest } from './models/UpdateAlertRuleRequest.js';

@@ -2681,6 +2681,13 @@ message EdgeSecretHeader {
   string secret_app_id = 3;
   // secret_id is the edge_rule_header_secrets row.
   string secret_id = 4;
+  // consumer_id and credential_name (ADR-20261206150000) name a consumer's
+  // upstream credential instead: secret_app_id is the instance's app and
+  // secret_id is empty, so a vmmd that predates them refuses the reference
+  // and the request fails closed. vmmd opens it with secretd's
+  // OpenConsumerCredential.
+  string consumer_id = 5;
+  string credential_name = 6;
 }
 
 // ForwardHTTPStreamResponse is one frame on the server→client

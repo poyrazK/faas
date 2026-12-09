@@ -6,8 +6,10 @@ name: edge-store
 # every store method's name, so every store change would rebuild it and
 # redeploy the edge lane. scripts/ci/check_edge_store.sh links each edge
 # daemon with -ldflags=-dumpdep and fails, naming the referrers, when one
-# reaches either type. Any Go change can bring them back through an import,
-# so it runs on every one.
+# reaches either type. Only a change to a package in gatewayd-public's import
+# graph (`go list -deps`, root package included) or to the module, build
+# flags, script or workflow can bring them back; other Go changes skip the
+# link step.
 
 on:
   pull_request:
@@ -35,6 +37,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The merge commit's first parent is the diff base for the gate.
+          fetch-depth: 2
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
@@ -51,5 +56,32 @@ jobs:
           restore-keys: |
             go-unit-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
 
+      # Only a change inside the edge daemon's import graph can make it reach
+      # the whole store. `go list -deps` (no compile, seconds) names that
+      # graph; the ~4-minute release link runs only when a changed Go file
+      # is in it, or the module, build flags, script or workflow change. In
+      # the week to 2026-12-08 this ran on every Go PR push for 2 unique
+      # catches.
+      - name: Does the change reach the edge daemons?
+        id: gate
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only HEAD^1 HEAD)"
+          if grep -qE '^(go\.(mod|sum)|Makefile|scripts/ci/check_edge_store\.sh|\.github/workflows/edge-store\.yml)$' <<<"$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          module="$(awk '$1 == "module" { print $2; exit }' go.mod)"
+          tags="$(sed -n 's/^DAEMON_TAGS := //p' Makefile)"
+          deps="$(GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go list -deps -tags "$tags" -f '{{.ImportPath}}' ./cmd/gatewayd-public \
+            | sed -n -e "s|^${module}$|.|p" -e "s|^${module}/||p")"
+          dirs="$(grep -E '\.go$' <<<"$changed" | xargs -r -n1 dirname | sort -u || true)"
+          if [[ -n "$dirs" ]] && grep -qxFf <(printf '%s\n' "$dirs") <<<"$deps"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No changed package is in gatewayd-public's import graph."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Link the edge daemons and check what they reach
+        if: steps.gate.outputs.run == 'true'
         run: scripts/ci/check_edge_store.sh gatewayd-public

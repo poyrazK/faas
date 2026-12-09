@@ -51,11 +51,18 @@ consumer linked to the issuer and subject (`sign_in_becomes_customer`), the
 account tools in `tools/list` (`account_tools_listed`), the cap refused in MCP
 terms with `consumer_plan_limit_exceeded` while other tools still answer
 (`tool_cap_refuses`), seller stats showing the OAuth sign-up and the tool's
-units (`seller_stats`), a revoked customer refused (`revoked_customer_refused`)
-and unpublishing (`listing_unpublished`). Not covered: paid plans, card
-checkout and upgrades (need a connected Stripe test account), the URL
-elicitation form of the refusal, oauth-proxy sign-in through Gregale Auth, and
-the management MCP tool for seller stats.
+units (`seller_stats`), per-customer upstream credentials (ADR-20261206150000,
+skipped without the `mcp_consumer_credentials` flag: a required field declared
+(`credential_declared`), a tool call refused before wake with `-32042` and the
+customer's hosted page (`credential_required_elicits`), the value set on the
+page whose state never echoes it (`credential_set_on_page`), the app receiving
+`Gregale-Credential-github-token`, proved by a hash the patched starter reports
+(`tool_sees_credential`), and the field removed (`credential_removed`)), a
+revoked customer refused (`revoked_customer_refused`) and unpublishing
+(`listing_unpublished`). Not covered: paid plans, card checkout and upgrades
+(need a connected Stripe test account), the URL elicitation form of the plan
+refusal, fetch-mode credential tickets, oauth-proxy sign-in through Gregale
+Auth, and the management MCP tool for seller stats.
 
 Static egress IPs (inventory row 71, preview, behind the `static_egress_ip`
 flag, ADR-20261128090000) are covered by `TestStaticEgressIP` (full tier). It
@@ -177,8 +184,8 @@ the hold after 10 wrong passwords, and a `users:read` admin key that reads
 users but cannot sign one out. Parking and wake, row-level security through
 the Data API, bans and import stay with `make auth-staging-canary`.
 
-Managed Redis (ADR-20261116192126, row 174) is a preview behind the
-`managed-redis` capability, so it is not a GA row either. `TestManagedRedis`
+Redis-compatible caches (ADR-20261116192126, row 174) are a beta behind the
+`managed-redis` capability (ADR-20261208222405), so they are not a GA row either. `TestManagedRedis`
 runs when the account's capabilities do not report `managed-redis` hidden, and
 skips otherwise. It creates a 64 MB cache, binds it to a probe app
 (`testdata/redis-probe`, which speaks RESP to `REDIS_URL`), writes through the
@@ -187,10 +194,24 @@ answers `NOPERM`), and checks the data is kept across the cache parking and
 waking, `redis restart`, and `redis resize` to 96 MB (the replication handoff).
 Last, `redis export` writes an RDB file, and `redis import --replace` brings
 back exactly that data. The cache counts in its own pool, not the plan's app
-slots, so the journey takes one app slot (for the probe app). The beta flip
-(ADR-20261208222405) waits for this journey to pass on production.
+slots, so the journey takes one app slot (for the probe app). It passed 8/8 on
+production on v0.1.18-rc.401 (2026-12-09), the evidence for the beta flip
+(ADR-20261208222405).
 Many back-to-back handoffs under write load stay with the metal soak
 `TestManagedRedisHandoffSoakMetal` (`FAAS_E2E_REDIS_SOAK=1`).
+
+Keyless bucket bindings (ADR-20261208152756) are a preview behind the
+`object-storage-keyless-bindings` capability, so they are not a GA row either.
+`TestKeylessBucketBinding` skips while `add bucket --keyless` answers
+`object_storage_keyless_unavailable`. It deploys `testdata/keyless-bucket`, an
+app whose `@aws-sdk/client-s3` client sets only path-style addressing, binds a
+bucket with `gregale add bucket --keyless` (no access key in the result, AWS
+SDK defaults set), checks no stored key reaches the app, writes and reads an
+object through the SDK's own default credential chain with a `GRGW` workload
+credential, and checks that revoking the binding stops the app's access.
+Switching a keyed binding in place (`app binding object-storage keyless`),
+gregale.yaml `keyless: true`, staging bindings and the 30-minute credential
+expiry are not run.
 
 Verification contracts (ADR-20261122220000, row 177) are a preview behind the
 `verification-contracts` capability, so they are not a GA row either.
@@ -334,6 +355,7 @@ custom metric history, SLOs and synthetic checks were hidden for it.
 | 102 | Durable inbound webhooks: Standard Webhooks, GitHub and Shopify | `TestInboundWebhookProviders` (full tier), a receiver function (`testdata/webhook-receiver`) with one endpoint per provider: `<provider>_endpoint`, `<provider>_bad_signature_refused` (400 `inbound_webhook_bad_signature` naming the provider's signature header), `<provider>_signed_accepted` (202, a new receipt), `<provider>_redelivery_duplicate` (same receipt, `duplicate: true`), `<provider>_reaches_handler_once` (the handler logs the provider and event id once). `TestHarnessWebhookSignersVerify` checks the journey's signers against the platform's verifiers without a target. Skips on a plan without inbound webhooks | Stripe and `generic` endpoints, Svix-prefixed headers, secret rotation, stored workflow bindings, the backlog and rate-limit 429s, a stale Standard Webhooks timestamp |
 | 108 | Object storage: buckets, signed URLs, S3 gateway, multipart uploads (preview) | `TestObjectStorage`: `object_storage_enabled`, `create_bucket` (`add bucket` on an app made with `deploy --create-only`), `list_bucket`, `retried_create_keeps_one_bucket` (CLI and API), `signed_url_unicode_key`, `signed_url_empty_object`, AWS SDK for Go v2 on `s3.gregale.dev` with an API-minted credential (`s3_put_get`, `s3_multipart_upload` (5.5 MiB in two parts), `s3_copy_object`, `s3_list_objects` (paged), `s3_delete_object`), `other_tenant_credential_denied`, `forged_signature_denied`, `unsigned_request_denied` (list, read, write), `delete_non_empty_bucket_refused` (binding kept), `empty_bucket`, `revoked_credential_denied`, `delete_bucket` | versioning, Object Lock, retention and legal holds, lifecycle rules, change notifications, CORS rules, encryption defaults and keys: all still preview. Also public buckets, upload routes, API-key bucket grants, an app reading its injected `GREGALE_S3_*` settings, `gregale bucket upload/download`, cross-bucket copy, and flexible checksums (the SDK sends them only where required). The suite runs as one account, so a second app's same-named bucket stands in for another account's credential. Unlike the other journeys here, it does not skip while the capability is unavailable: `object_storage_enabled` is a known failure (`known_failures.json`) and the other steps report blocked |
 | 109, 110 | Managed Postgres and the Data API (preview) | `TestDataAPI`: `data_api_enabled`, `create_database` (followed to `ready`), `create_single_app_api` (`data-api create --migrations`: the release task applies an RLS table and a row), `health_reports_ready` (and, from ADR-20261031095954, the current runtime), `anonymous_read_of_public_relation` (`--public-read`), `other_relations_need_a_token` (unlisted relation, write), `exact_numeric_types` (matching ExactNumber types and fingerprint, followed by --check), `app_delete_refused_while_bound` (`app_has_postgres_bindings`), `data_api_delete` (bindings revoked, app deleted); cleanup purges the database | signed-in requests with a real application JWT; server keys, storage, live reads, usage caps and change hooks; point-in-time restore, resize and overage. Until both capabilities are released to the test account, `data_api_enabled` is a known failure and the rest report blocked; `app_delete_refused_while_bound` and `data_api_delete` need a CLI and control plane release carrying this change |
+| 109, 110 | Switching to the Data API (preview; ADR-20261208120000) | `TestDataAPISwitching` (full tier; skips without the PostgreSQL programs, see README): `data_api_enabled`, `old_host_started` (a throwaway PostgreSQL on the runner with a Supabase-style table, an `anon` policy and three rows), `create_database`, `create_single_app_api`, `move_copies_schema_policy_and_rows` (`data-api move postgres`: 3 rows, 1 policy), `verify_matches` (`--verify`), `anonymous_read_with_publishable_key` (`apikey` from `data-api keys`, the `anon` policy decides rows; NULL and empty-string notes survive), `top_up_merges_later_writes` (an insert and an update on the old host make `--verify` fail, `--since` merges both), `verify_matches_after_top_up`, `csv_import` (`data-api import`: 2 rows, `""` stays an empty string and an empty field is NULL), `data_api_delete`; cleanup purges the database | moving from a real Supabase project (`data-api move supabase`, Auth users and `--storage`), supabase-js itself, signed-in requests through `/auth/v1`, imports under RLS with `--as`, `--resume`, JSON and NDJSON files |
 | 109, 110 | Data API for agents and search (preview; ADR-20261129150000, ADR-20261129170000) | `TestDataAPIAgentsAndSearch`: `features_enabled` (managed-postgres, data-api, ai-gateway; with `GREGALE_E2E_DATA_API_NO_AI=1` the AI gateway is not required and `add_ai_and_redeploy`, `search_status_reports_backfill` and `mcp_searches_by_text` report skipped, so such a run does not cover search), `create_database`, `write_migrations` (`init --template data-api-starter`, a seeded RLS table whose migration runs `CREATE EXTENSION IF NOT EXISTS vector` (`postgres extensions enable` is native-only), `data-api search add --embed-with text-embedding-3-small --source title,body`), `create_api` (`data-api create --migrations`), `add_ai_and_redeploy` (`add ai --app` with the shared probe's `/v1/embeddings` as provider, `data-api deploy`), `search_status_reports_backfill` (`data-api search status`: seeded rows embedded, none failed), `mcp_on` (`data-api configure --mcp on`, an agent key's session lists the data tools), `mcp_reads_schema_and_rows` (schema without the embedding queue, rows under the server policy), `mcp_searches_by_text` (`gregale_call_data_function` with `query` text: the row sharing its words first), `mcp_write_waits_once_approvals_opted_in` (ADR-20261104140058 amendment 2026-12-06: a new connection asks only for `billing`; after `mcp connection approval set ID production`, `gregale_insert_data` answers `approval_required`; `--reset` returns it to the default), `drain_schedule_set_and_removed` (`data-api search drain --every 10m|off`, the cron listed), `agent_scope_holds_tables_subject_and_claim` (ADR-20261205134954: `data-api agents add --connection --tables --subject --read-only` reads only the row its `gregale_agent` claim and subject pick, its schema hides other tables, another table answers `data_api_mcp_agent_scope`, `data-api agents activity` shows the refusal, and with `agents mode only-listed` an unlisted agent key answers `data_api_mcp_agent_not_listed`), `data_api_delete`; cleanup removes the AI integration and purges the database | approving and repeating an agent write (needs a signed-in session, covered by `TestHostedMCP`); embedding while parked through the drain cron (waits for a cron run); a real provider's model. Needs a CLI and control plane release carrying ADR-20261129170000 |
 | 27, 109 | PR preview databases (preview; ADR-20261102123523) | `TestPreviewDatabases` (full tier, needs `--github-repo`; skips while `preview-databases` or `release-commands` is hidden): `postgres_available`, `create_database`, `deploy_app`, `attach_database`, `migrate_production` (a `migration` binding kept, a release command creates the table, a production row), `previews_empty` (`postgres previews set empty`), `open_pull_request` (a fixture branch whose tree is `testdata/postgres-probe` with a release command), `preview_database_ready` (`POST /v1/apps/{slug}/previews`; the preview's development database and its copies of both bindings ready), `preview_deploy` (`preview create --repo --ref --pr-number`), `preview_reads_its_own_database` (the release command migrated it; it starts empty, takes a write, production keeps its row), `preview_delete_purges_database` | `copy` previews, the GitHub App's automatic preview with its build waiting for the database, the 80% compute hold, the sweep of databases whose preview closed, organization databases |
 | 112 | Realtime channels: resume, tickets, access, occupancy (preview) | `TestRealtime`, the app as its own OIDC issuer (ES256 tokens the journey signs; the probe serves the JWKS and answers callbacks with the callback token): `realtime_enabled`, `deploy_issuer_app`, `jwks_served`, `create_endpoint` (`realtime create`, callback token on stdin), `v1_connect`, `unsigned_handshake_refused` (no token, another key's token), `connection_listed` (`realtime connections --principal`), `server_subscribe`, `live_publish_delivered`, `direct_send_delivered`, `close_connection`; on the resumable protocol `resumable_protocol_offered`, `subscribe_with_presence`, `retained_publish_delivered` (API, `delivery=retained`), `retained_replayed_to_late_subscriber` (`after: 0`), `presence_seen_both_ways` (snapshot, joined, updated), `occupancy_counts_both` (API and live counts), `authorize_callback_refusal`, `subscriptions_per_connection_limit` (ninth refused), `presence_left_on_close`, `ticket_read_only_and_revoked`, `usage_reports_connections`, `delete_endpoint` (sockets close, handshake refused) | SSE subscriptions, consumer groups and workers, inbox, push, schedules, snapshots and reducers, principal access controls, realtime function triggers, static bearer rotation, drains, channel rules and `gregale.yaml` endpoints, Gregale Auth sign-in, the account and per-node connection limits (they need hundreds of sockets). Like `TestObjectStorage`, it does not skip while realtime is unavailable: `realtime_enabled` and `resumable_protocol_offered` are known failures (`known_failures.json`) until the e2e account is released, and the steps after them report blocked |

@@ -25,14 +25,14 @@ import (
 )
 
 // Cross-app capability bindings (ADR-20261122191423). A workload S3
-// credential lives an hour; guest-init caches it until five minutes before
+// credential lives 30 minutes (ADR-20261208152756 §4); guest-init caches it until five minutes before
 // expiry, so a well-behaved instance holds one or two per bucket and the
 // per-instance cap only bounds rows a looping workload can create.
 // CapabilityGrantsPerKindMax is pkg/capgrant's cap on each `uses:` list;
 // capgrant keeps it as its own constant because it stays stdlib-only, so
 // the manifest parser can validate `uses:` without importing this package.
 const (
-	WorkloadObjectCredentialTTL                = time.Hour
+	WorkloadObjectCredentialTTL                = 30 * time.Minute
 	WorkloadObjectCredentialsPerInstanceBucket = 8
 	CapabilityGrantsPerKindMax                 = capgrant.MaxGrantsPerKind
 )
@@ -390,7 +390,7 @@ const (
 // ObsCPStatementQueryMaxChars) and up to ObsCPRowsMax pools, hubs and
 // backend groups, read under ObsCPPrometheusBudget.
 const (
-	ObsCPConnectionsWarnPercent         = 75     // FaasPostgresConnectionsHigh
+	ObsCPConnectionsWarnPercent         = 85     // FaasPostgresConnectionsHigh
 	ObsCPConnectionsCriticalPercent     = 90     // FaasPostgresConnectionsCritical
 	ObsCPOldestTransactionWarnSeconds   = 600    // FaasPostgresLongTransaction
 	ObsCPIdleInTransactionWarnSeconds   = 300    // FaasPostgresIdleInTransaction
@@ -2154,6 +2154,35 @@ const (
 	ConsumerSpendCapUsageLookback = time.Hour
 )
 
+// Per-consumer upstream credentials (ADR-20261206150000 §6). All plans.
+const (
+	// An app declares at most this many credential fields.
+	ConsumerCredentialFieldsMax = 8
+	// A stored value is at most this many bytes of a valid header value.
+	ConsumerCredentialValueMaxBytes = 4096
+	// A field's name is 1 to this many bytes of [a-z][a-z0-9_]*.
+	ConsumerCredentialNameMaxBytes    = 32
+	ConsumerCredentialLabelMaxBytes   = 80
+	ConsumerCredentialHelpURLMaxBytes = 512
+	// A field's optional RE2 pattern, checked on entry.
+	ConsumerCredentialPatternMaxBytes = 256
+	// The hosted credentials page's link token lives this long.
+	ConsumerCredentialLinkTTL = time.Hour
+	// The gateway reuses an app's fields and a consumer's set fields this
+	// long. A consumer missing a required field is looked up again on each
+	// call, so a value just entered takes effect at once.
+	ConsumerCredentialStateCacheTTL = time.Minute
+	// The gateway reuses a consumer's credentials page link this long.
+	ConsumerCredentialLinkCacheTTL = 10 * time.Minute
+	// A fetch-mode ticket (§5) redeems while its request is in flight, at
+	// most ConsumerCredentialTicketMaxLife, and this long after it ends.
+	ConsumerCredentialTicketTTL     = time.Minute
+	ConsumerCredentialTicketMaxLife = 15 * time.Minute
+	// One vmmd keeps at most this many live tickets; past it a forward
+	// that needs one is refused.
+	ConsumerCredentialTicketsMax = 65536
+)
+
 // Consumer self-service sign-up (ADR-20261021143000).
 const (
 	// An app takes this many sign-ups per UTC day unless its settings say
@@ -3574,6 +3603,32 @@ const (
 	AnalyticsQueryTimeout = 15 * time.Second
 	// AnalyticsSweepBatch bounds the events one sweep statement deletes.
 	AnalyticsSweepBatch = 10_000
+)
+
+// Analytics cold tier (ADR 20261208165344). A plan whose
+// AnalyticsRetentionDays exceeds AnalyticsHotDays keeps older days as sealed
+// objects in the archive bucket and day summaries in Postgres.
+const (
+	// AnalyticsHotDays is how many days of raw events stay in Postgres;
+	// funnels, retention, cohorts and breakdowns read only these.
+	AnalyticsHotDays = 90
+	// AnalyticsArchiveDaysPerPass bounds the (environment, day) pairs one
+	// archive pass writes.
+	AnalyticsArchiveDaysPerPass = 20
+	// AnalyticsArchiveDeleteBatches bounds the AnalyticsSweepBatch deletes
+	// one pass runs for an archived day; the rest go next pass.
+	AnalyticsArchiveDeleteBatches = 10
+	// AnalyticsArchiveExpirePerPass bounds the archived days one pass
+	// deletes after their retention.
+	AnalyticsArchiveExpirePerPass = 200
+	// AnalyticsArchivePartRows bounds one sealed part of an archived day,
+	// which bounds what apid holds in memory while archiving and what one
+	// download page re-reads.
+	AnalyticsArchivePartRows = 100_000
+	// AnalyticsArchiveDeleteGrace is how long a done day's raw events stay
+	// in Postgres, so a download that started before the day was archived
+	// still reads them; a download cursor lives a little less.
+	AnalyticsArchiveDeleteGrace = 24 * time.Hour
 )
 
 // Experiment analytics metrics, CUPED and cohorts (ADR 20261119102741).
@@ -7660,9 +7715,9 @@ type Limits struct {
 	DebugTelemetryRetentionDays int
 	// FlagEventsPerMonth is the monthly quota of flag conversion events
 	// (ADR 20261115163113 §4): Free 0 (request telemetry is off), Hobby
-	// 100,000, Pro 1,000,000, Scale 10,000,000. Events over quota are dropped
-	// and counted, never billed. Provisional until the financial model
-	// carries it.
+	// 100,000, Pro 1,000,000, Scale 5,000,000 (ADR 20261117084505 am. 1).
+	// Events over quota are dropped and counted, never billed. Provisional
+	// until the financial model carries it.
 	FlagEventsPerMonth int64
 	// AnalyticsRetentionDays is how long raw product analytics events are
 	// kept (ADR 20261117084505 §2): Free 0 (off), Hobby 30, Pro 90, Scale
@@ -9632,7 +9687,7 @@ var planLimits = map[Plan]Limits{
 		// would blow up Prometheus cardinality).
 		DebugTelemetryEnabled:           true,
 		DebugTelemetryRetentionDays:     14,
-		FlagEventsPerMonth:              10_000_000,
+		FlagEventsPerMonth:              5_000_000,
 		AnalyticsRetentionDays:          365,
 		AnalyticsCohortMaxMembers:       100_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 14, UploadsPerMinute: 600, CaptureStorageBytes: 4 << 30},
@@ -12957,6 +13012,22 @@ var (
 	SandboxDesktopStepPauseMS         = 300
 	SandboxDesktopStepOutputMaxBytes  = 2048
 	SandboxDesktopStepsShotTimeoutSec = 10
+	// Text on the screen (amendment 25): a find_text action, or a click by
+	// text, looks for one line of at most SandboxDesktopFindTextMaxChars
+	// characters, and find_text answers at most
+	// SandboxDesktopFindTextMaxMatches places (gregale-desktop's
+	// FIND_TEXT_MAX_CHARS and FIND_TEXT_MAX_MATCHES).
+	SandboxDesktopFindTextMaxChars   = 200
+	SandboxDesktopFindTextMaxMatches = 20
+	// Reading the screen's text takes the screen (at most 10 s) and OCR (at
+	// most 20 s, gregale-desktop's OCR_TIMEOUT_S), so a find_text or a click
+	// by text runs as an action of at most SandboxDesktopTextTimeoutSec, with
+	// the settle wait and the screenshot after it, rather than the plan's
+	// SandboxBrowserActionTimeoutSec. A steps action, and an MCP act call's
+	// steps, click by text at most SandboxDesktopStepsTextClicksMax times, so
+	// their reads fit SandboxDesktopStepsTimeoutSec with the other steps.
+	SandboxDesktopTextTimeoutSec     = 60
+	SandboxDesktopStepsTextClicksMax = 2
 	// A desktop's accessibility tree (amendment 9) lists at most
 	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
 	// rest and says so. A tree's refs number its elements from 1, so an
@@ -19357,6 +19428,50 @@ const (
 	DataAPIInsightsMaxLookback     = 7 * 24 * time.Hour
 	DataAPIIndexesMaxTables        = 500
 
+	// A Data API created with --auth forwards /auth/v1 to its Auth app for
+	// supabase-js (ADR-20261208120000): a forwarded request body is at most
+	// DataAPIAuthProxyMaxBodyBytes and the Auth app answers within
+	// DataAPIAuthProxyTimeout.
+	DataAPIAuthProxyMaxBodyBytes = 64 << 10
+	DataAPIAuthProxyTimeout      = 30 * time.Second
+	// The Data API signs the client address it forwards to the Auth app;
+	// the Auth app trusts a signature AuthForwardedClientMaxAgeSeconds either
+	// side of its clock.
+	AuthForwardedClientMaxAgeSeconds = 60
+
+	// storage-js routes (ADR-20261208120000): one bulk remove or bulk signed
+	// URL request names at most DataAPIStorageBatchMaxNames files, and a
+	// FormData upload's form fields add at most
+	// DataAPIStorageMultipartOverheadBytes around the file.
+	DataAPIStorageBatchMaxNames          = 1000
+	DataAPIStorageMultipartOverheadBytes = 64 << 10
+
+	// `data-api import` (ADR-20261208120000). The owner path commits COPY
+	// batches of at most DataAPIImportBatchRows rows and about
+	// DataAPIImportBatchBytes; the --as path sends batches within
+	// DataAPIMaxRows and DataAPIImportRESTBatchBytes (under
+	// DataAPIMaxRequestBytes, leaving room for JSON framing). A dry run
+	// reports at most DataAPIImportMaxFailures refused rows.
+	// One NDJSON line holds at most DataAPIImportMaxLineBytes.
+	DataAPIImportBatchRows      = 5000
+	DataAPIImportBatchBytes     = 8 << 20
+	DataAPIImportRESTBatchBytes = 896 << 10
+	DataAPIImportMaxFailures    = 100
+	DataAPIImportMaxLineBytes   = 16 << 20
+	// Each `import --as` request to the Data API ends within
+	// DataAPIImportRequestTimeout.
+	DataAPIImportRequestTimeout = 2 * time.Minute
+	// `data-api move supabase --verify --project` replays an anonymous read
+	// of each moved table's first DataAPIMoveReadSampleRows rows against
+	// both APIs, each request within DataAPIMoveReadTimeout.
+	DataAPIMoveReadSampleRows = 20
+	DataAPIMoveReadTimeout    = 30 * time.Second
+	// `data-api move supabase --storage` grants server keys storage writes
+	// through policies that expire DataAPIMoveStorageGrantWindow ahead and
+	// are renewed as the copy runs, so a copy that dies cannot leave the
+	// grant open.
+	DataAPIMoveStorageGrantWindow = 15 * time.Minute
+
 	DataAPIMaxRelations = 1000
 	DataAPIMaxColumns   = 10000
 	DataAPIMaxTypes     = 20000
@@ -21752,6 +21867,13 @@ const (
 	// DockerfileBuildLabelKeyMaxBytes and a value DockerfileBuildArgValueMaxBytes.
 	DockerfileBuildLabelsMax        = 64
 	DockerfileBuildLabelKeyMaxBytes = 256
+	// DockerfileBuildContextsMax caps build.additional_contexts
+	// (ADR-20261209090000). Local contexts are staged with the build source,
+	// whose archive stays within the plan's SourceTarballMaxMB.
+	DockerfileBuildContextsMax = 8
+	// DockerfileBuildContextURLMaxBytes caps one HTTPS context URL; a name and
+	// an image reference are capped by DockerfileBuildRefMaxBytes.
+	DockerfileBuildContextURLMaxBytes = 2048
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to

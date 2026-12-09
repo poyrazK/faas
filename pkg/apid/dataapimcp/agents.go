@@ -100,7 +100,7 @@ func (h Handler) putAgent(r *http.Request, accountID string, app state.App, scop
 		return api.NewProblem(http.StatusConflict, api.CodeDataAPIMCPAgentScopesFull, "Too many agent scopes",
 			fmt.Sprintf("%s already has %d agent scopes", app.Slug, held)).
 			WithLimit(api.DataAPIMCPAgentScopesMax, int64(held)).
-			WithDocs("https://gregale.dev/docs/data-api#agent-scopes").
+			WithDocs("https://gregale.dev/docs/data-api-reference#agent-scopes").
 			WithHint("Remove a scope you no longer need with gregale data-api agents remove.")
 	}
 	httpkit.LogCustomerFailure(h.Log, "data api mcp agent scope put", err)

@@ -40,6 +40,10 @@ type ObjectWorkloadCredential struct {
 	KeyPrefix    string
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
+	// BindingID is the keyless compute binding the credential was issued
+	// from (ADR-20261208152756), empty for a uses: grant. Such a credential
+	// resolves only while the binding is active, with its current scope.
+	BindingID string
 }
 
 // ObjectWorkloadCredentialStore issues and sweeps workload credentials.
@@ -51,7 +55,8 @@ type ObjectWorkloadCredentialStore interface {
 	// credentials for one bucket, so apid can cap how many it holds.
 	CountLiveObjectWorkloadCredentials(ctx context.Context, instanceID, bucketID string) (int, error)
 	// ListLiveObjectWorkloadCredentials returns callerAppID's unexpired
-	// credentials (ID, BucketID, Permission and KeyPrefix only).
+	// uses:-grant credentials (ID, BucketID, Permission and KeyPrefix only);
+	// credentials issued from a keyless binding follow the binding instead.
 	ListLiveObjectWorkloadCredentials(ctx context.Context, callerAppID string) ([]ObjectWorkloadCredential, error)
 	// DeleteObjectWorkloadCredentials revokes callerAppID's credentials ids.
 	DeleteObjectWorkloadCredentials(ctx context.Context, callerAppID string, ids []string) (int64, error)
@@ -71,7 +76,8 @@ func validObjectWorkloadCredential(c ObjectWorkloadCredential) bool {
 		len(c.SecretSealed) > 0 && c.KID != "" && len(c.KID) <= 255 &&
 		validObjectS3Permission(c.Permission) &&
 		len(c.KeyPrefix) <= 512 && !strings.HasPrefix(c.KeyPrefix, "/") &&
-		!c.CreatedAt.IsZero() && c.ExpiresAt.After(c.CreatedAt) && !c.ExpiresAt.After(c.CreatedAt.Add(ObjectWorkloadCredentialMaxTTL+5*time.Minute))
+		!c.CreatedAt.IsZero() && c.ExpiresAt.After(c.CreatedAt) && !c.ExpiresAt.After(c.CreatedAt.Add(ObjectWorkloadCredentialMaxTTL+5*time.Minute)) &&
+		(c.BindingID == "" || validUUID(c.BindingID))
 }
 
 // objectWorkloadAsS3Credential is the credential shape the gateway already
@@ -102,6 +108,7 @@ func (s *PgStore) CreateObjectWorkloadCredential(ctx context.Context, c ObjectWo
 		ID: mustPgUUID(c.ID), AccountID: mustPgUUID(c.AccountID), BucketID: mustPgUUID(c.BucketID), CallerAppID: mustPgUUID(c.CallerAppID),
 		InstanceID: c.InstanceID, AccessKeyID: c.AccessKeyID, SecretSealed: c.SecretSealed, Kid: c.KID, Permission: c.Permission,
 		KeyPrefix: prefix, CreatedAt: pgtype.Timestamptz{Time: c.CreatedAt.UTC(), Valid: true}, ExpiresAt: pgtype.Timestamptz{Time: c.ExpiresAt.UTC(), Valid: true},
+		BindingID: pgUUIDOrNull(c.BindingID),
 	}))
 }
 
@@ -190,8 +197,8 @@ func (s *PgStore) resolveObjectWorkloadCredential(ctx context.Context, accessKey
 	}
 	c := ObjectWorkloadCredential{
 		ID: pgUUIDString(row.ID), AccountID: pgUUIDString(row.AccountID), BucketID: pgUUIDString(row.BucketID), CallerAppID: pgUUIDString(row.CallerAppID),
-		AccessKeyID: row.AccessKeyID, SecretSealed: row.SecretSealed, KID: row.Kid, Permission: row.Permission, KeyPrefix: row.KeyPrefix.String,
-		CreatedAt: row.CreatedAt.Time, ExpiresAt: row.ExpiresAt.Time,
+		AccessKeyID: row.AccessKeyID, SecretSealed: row.SecretSealed, KID: row.Kid, Permission: row.Permission, KeyPrefix: row.KeyPrefix,
+		CreatedAt: row.CreatedAt.Time, ExpiresAt: row.ExpiresAt.Time, BindingID: pgUUIDStringNullable(row.BindingID),
 	}
 	return objectWorkloadAsS3Credential(c, bucket), bucket, nil
 }
@@ -255,7 +262,7 @@ func (m *MemStore) ListLiveObjectWorkloadCredentials(_ context.Context, callerAp
 	now := time.Now()
 	var out []ObjectWorkloadCredential
 	for _, c := range m.objectWorkloadCredentials {
-		if c.CallerAppID == callerAppID && c.ExpiresAt.After(now) {
+		if c.CallerAppID == callerAppID && c.BindingID == "" && c.ExpiresAt.After(now) {
 			out = append(out, ObjectWorkloadCredential{ID: c.ID, BucketID: c.BucketID, CallerAppID: c.CallerAppID, Permission: c.Permission, KeyPrefix: c.KeyPrefix})
 		}
 	}
@@ -316,6 +323,15 @@ func (m *MemStore) resolveObjectWorkloadCredentialLocked(accessKeyID string) (Ob
 	for _, c := range m.objectWorkloadCredentials {
 		if c.AccessKeyID != accessKeyID || !c.ExpiresAt.After(now) {
 			continue
+		}
+		if c.BindingID != "" {
+			// Mirrors the resolve query's keyless-binding join: the binding's
+			// current permission and prefix apply while it stays active.
+			binding, ok := m.objectS3Credentials[c.BindingID]
+			if !ok || binding.Status != ObjectS3CredentialStatusActive || !binding.Keyless || binding.BucketID != c.BucketID || binding.ManagedAppID != c.CallerAppID {
+				return ObjectS3Credential{}, ObjectBucket{}, ErrNotFound
+			}
+			c.Permission, c.KeyPrefix = binding.Permission, binding.KeyPrefix
 		}
 		bucket, ok := m.objectBuckets[c.BucketID]
 		if !ok || bucket.AccountID != c.AccountID || bucket.State != "ready" || !m.cloneBucketAccessibleLocked(bucket) ||

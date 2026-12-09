@@ -677,6 +677,10 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "EnqueueBuild: %v", err)
 	}
+	if detail := stagedContextsOverLimit(app, narrowedBytes, resource.Plan); detail != "" {
+		_ = os.Remove(spooled)
+		return nil, status.Errorf(codes.InvalidArgument, "EnqueueBuild: %s", detail)
+	}
 	params.SourcePath = spooled
 	if narrowedBytes > 0 {
 		// The archive root is the service's build context now.
@@ -775,7 +779,10 @@ func (g *githubdBridge) spoolBuildSource(sourcePath string, app state.App) (spoo
 		return "", 0, fmt.Errorf("create source spool: %w", err)
 	}
 	dst := filepath.Join(spool, randomToken(12)+".tar.gz")
-	hasDockerfile, narrowErr := narrowTarGz(sourcePath, root, path.Clean(dockerfile), dst)
+	// Local build.additional_contexts travel with the narrowed context
+	// (ADR-20261209090000).
+	contexts := app.Manifest.DockerfileBuild.LocalContextDirs()
+	hasDockerfile, narrowErr := narrowTarGz(sourcePath, root, path.Clean(dockerfile), contexts, dst)
 	if narrowErr == nil && hasDockerfile {
 		info, statErr := os.Stat(dst)
 		if statErr == nil {

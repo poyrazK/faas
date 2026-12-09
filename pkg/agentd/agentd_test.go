@@ -142,6 +142,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261208100512100_sandbox_desktop_steps.sql", "20261208100512200_sandbox_desktop_steps_validate.sql",
 		// ADR-20261207161113 §1: docker on sandbox sessions.
 		"20261208163339100_sandbox_docker.sql",
+		// ADR-20261124075005 amendment 25: desktop_find_text (kind CHECK v9).
+		"20261209161822100_sandbox_desktop_find_text.sql", "20261209161822200_sandbox_desktop_find_text_validate.sql",
 		// ADR-20261209094558 §1: checkpoints.
 		"20261209165446100_sandbox_checkpoints.sql", "20261209165446200_sandbox_checkpoints_validate.sql",
 		// ADR-20261209094558 §2: named volumes.

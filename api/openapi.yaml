@@ -10254,6 +10254,203 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/consumer-credentials/{slug}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose credentials your consumer key reads.
+        schema: { type: string }
+    get:
+      tags: [consumers]
+      operationId: listConsumerCredentials
+      summary: List which upstream credentials you have set, with your consumer key.
+      description: |
+        For an app's customers. Values are never returned. setup_url is a
+        short-lived signed link to the hosted page where the credentials can
+        be set in a browser.
+      security:
+        - consumerKey: []
+      responses:
+        '200':
+          description: Your credential fields, whether each is set, and a hosted page link.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsumerCredentialsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: Too many credential reads with this consumer key (`consumer_credentials_rate_limited`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/consumer-credentials/{slug}/{name}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose credential your consumer key changes.
+        schema: { type: string }
+      - name: name
+        in: path
+        required: true
+        description: The credential field to set or remove.
+        schema: { type: string }
+    put:
+      tags: [consumers]
+      operationId: putConsumerCredential
+      summary: Set one of your upstream credentials, with your consumer key.
+      description: |
+        The value is sealed at rest and sent to the app only on your own
+        requests. It applies to your next request.
+      security:
+        - consumerKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutConsumerCredentialRequest' }
+      responses:
+        '204': { description: The credential was sealed and saved. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: The value is empty, too long or fails the field's pattern, or the field is unknown (`consumer_credential_invalid`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: Too many credential writes with this consumer key (`consumer_credentials_rate_limited`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: Credential sealing is not configured on this platform (`consumer_credentials_unavailable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      tags: [consumers]
+      operationId: deleteConsumerCredential
+      summary: Remove one of your upstream credentials, with your consumer key.
+      security:
+        - consumerKey: []
+      responses:
+        '204': { description: Your credential was removed. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: Too many credential removals with this consumer key (`consumer_credentials_rate_limited`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/consumer-signup/{slug}/credentials/state:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app the hosted credentials page belongs to.
+        schema: { type: string }
+    get:
+      tags: [consumers]
+      operationId: getConsumerCredentialPageState
+      summary: Read the hosted credentials page's state with its signed link token.
+      security: []
+      parameters:
+        - name: token
+          in: query
+          required: true
+          description: The signed link token from the hosted page's URL.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The fields the link's consumer can set and whether each is set.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsumerCredentialsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: Too many page reads from this address (`consumer_credentials_rate_limited`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/consumer-signup/{slug}/credentials/{name}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose hosted page saves the credential.
+        schema: { type: string }
+      - name: name
+        in: path
+        required: true
+        description: The credential field the hosted page sets or removes.
+        schema: { type: string }
+    put:
+      tags: [consumers]
+      operationId: putConsumerCredentialFromPage
+      summary: Set a credential from the hosted page with its signed link token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, value]
+              properties:
+                token: { type: string, description: The signed link token that names the consumer. }
+                value: { type: string, maxLength: 4096, description: The credential value to seal. }
+      responses:
+        '204': { description: The hosted page saved the credential. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: The page sent an empty or too long value, one that fails the field's pattern, or an unknown field (`consumer_credential_invalid`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: Too many page writes from this address (`consumer_credentials_rate_limited`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: The platform cannot seal credentials right now (`consumer_credentials_unavailable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      tags: [consumers]
+      operationId: deleteConsumerCredentialFromPage
+      summary: Remove a credential from the hosted page with its signed link token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, description: The signed link token of the consumer whose credential to remove. }
+      responses:
+        '204': { description: The hosted page removed the credential. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: Too many page removals from this address (`consumer_credentials_rate_limited`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/consumer-signup/{slug}/listing:
     parameters:
       - name: slug
@@ -13790,6 +13987,28 @@ paths:
               schema: { $ref: '#/components/schemas/ObjectStorageComputeBinding' }
         default:
           description: Binding unavailable, sealing key unavailable, or access denied
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless:
+    parameters:
+      - { name: slug, description: App whose binding stops carrying a stored key., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Logical bucket the keyless binding grants., in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: binding, description: Binding to switch to workload-identity credentials., in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: convertObjectStorageComputeBindingToKeyless
+      summary: Switch a compute binding to keyless credentials
+      description: Replaces the binding's two key variables with PREFIX_CREDENTIALS_URI (and the AWS SDK defaults when the environment has none) and delivers them with the rolling runtime refresh a rotation uses; the previous key keeps working until old instances drain, and rotation_pending is true meanwhile. Preview; 403 object_storage_keyless_unavailable until keyless bindings are released to the account, 409 object_storage_binding_keyless when the binding is already keyless.
+      tags: [storage]
+      responses:
+        '200':
+          description: Binding switched to keyless; Cache-Control no-store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectStorageComputeBinding' }
+        default:
+          description: Binding unavailable, keyless bindings not released, rotation pending, or access denied
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -26896,6 +27115,72 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /v1/apps/{slug}/consumer-credential-fields:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [consumers]
+      operationId: listConsumerCredentialFields
+      summary: List the upstream credentials the app's consumers supply.
+      responses:
+        '200':
+          description: The app's credential fields with how many consumers set each.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsumerCredentialFieldsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/apps/{slug}/consumer-credential-fields/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: name
+        in: path
+        required: true
+        description: The credential field to declare, change or remove.
+        schema: { type: string }
+    put:
+      tags: [consumers]
+      operationId: putConsumerCredentialField
+      summary: Declare or change an upstream credential the app's consumers supply.
+      description: |
+        Each consumer sets their own value. The gateway sends it on that
+        consumer's requests only (header delivery) or the app reads it with
+        the request's ticket (fetch delivery). A required field the consumer
+        has not set is refused before the app wakes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutConsumerCredentialFieldRequest' }
+      responses:
+        '200':
+          description: The stored credential field.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsumerCredentialField' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Consumer credentials are not released to this account (`capability_not_released`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: An invalid name, label, URL or pattern, or the app already has the most fields (`consumer_credential_field_limit_exceeded`, limit 8).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      tags: [consumers]
+      operationId: deleteConsumerCredentialField
+      summary: Remove a credential field and every consumer's value for it.
+      responses:
+        '204': { description: The field and every consumer's value for it were removed. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /v1/apps/{slug}/consumer-signups:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -39188,6 +39473,13 @@ paths:
         `GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}` to inspect
         queued, running, retrying, completed, or failed status and any safe
         failure reason.
+        With `fresh=true&scope=<env>`, only the deployment serving that
+        environment restarts, so a staging secret change leaves production
+        running. `production` resolves to the scope serving it; the default
+        lane, and any scope that is not a project environment, restart every
+        live deployment. When nothing of the environment is running the
+        response is `200` with `not_running` (AppRestartNotRunningResponse):
+        its next wake boots with the current configuration.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - name: fresh
@@ -39197,12 +39489,24 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: scope
+          in: query
+          required: false
+          description: Env scope whose deployment a fresh restart replaces. Requires `fresh=true`.
+          schema:
+            type: string
       responses:
+        '200':
+          description: Nothing of the named environment is running, so nothing restarted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppRestartNotRunningResponse' }
         '202':
           description: Restart accepted.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AppRestartResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -63851,16 +64155,21 @@ paths:
     post:
       tags: [storage]
       operationId: workloadObjectCredentialIssue
-      summary: Trade a binding token for a one-hour S3 credential on a granted bucket.
+      summary: Trade a binding token for a 30-minute S3 credential on a granted bucket.
       description: |
         Called by guest-init's loopback credential endpoint, not by customer
-        code. A live production instance presents its gregale:bindings
-        workload token and names a bucket its app's gregale.yaml `uses:`
-        grants (or omits the bucket when it holds exactly one bucket grant).
-        The answer is the AWS container credential shape, limited to the
-        grant's access and key prefix, and expires within the hour. Each
-        instance holds at most 8 live credentials per bucket. Gated by the
-        cross_app_bindings platform flag (off: 404).
+        code. A live instance presents its gregale:bindings workload token,
+        whose environment must match its deployment, and names a bucket. A
+        keyless compute binding the app holds in that environment answers
+        first (or the only one, when no bucket is named and the app has no
+        `uses:` bucket grants); otherwise, for production instances only, a
+        bucket its app's gregale.yaml `uses:` grants (or none named when it
+        holds exactly one bucket grant). The answer is the AWS container
+        credential shape, limited to the binding's or grant's access and key
+        prefix, and expires within 30 minutes. Each instance holds at most 8
+        live credentials per bucket. Keyless bindings are gated by the
+        object-storage-keyless-bindings capability and `uses:` grants by the
+        cross_app_bindings platform flag (neither: 404).
       security:
         - bindingsWorkloadIdentity: []
       requestBody:
@@ -88849,6 +89158,28 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless:
+    parameters:
+      - { name: organization, description: Organization owning the application whose binding becomes keyless., in: path, required: true, schema: { type: string } }
+      - { name: slug, description: Organization app whose binding stops carrying a stored key., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Organization bucket the keyless binding grants., in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: binding, description: Organization app binding to switch to workload-identity credentials., in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: convertOrgObjectStorageComputeBindingToKeyless
+      summary: Switch an organization application bucket binding to keyless credentials
+      description: Owners and admins can switch application bindings. Requires the corresponding storage scope and current organization membership. Replaces the binding's two key variables with PREFIX_CREDENTIALS_URI and delivers them with a rolling runtime refresh; the previous key keeps working until old instances drain. Preview.
+      tags: [storage]
+      responses:
+        '200':
+          description: Organization binding switched to keyless; Cache-Control no-store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectStorageComputeBinding' }
+        default:
+          description: Organization binding unavailable, keyless bindings not released, or access denied
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity:
     parameters:
       - { name: organization, description: Organization that owns the application and its storage catalog., in: path, required: true, schema: { type: string } }
@@ -107790,6 +108121,7 @@ components:
         transport: { type: string }
         credential_generation: { type: integer, format: int64 }
         rotation_pending: { type: boolean }
+        keyless: { type: boolean, description: 'An object storage binding without a stored key: the app gets credentials from its credentials URL (preview).' }
         consumer_state: { type: string }
         consumer_state_reason: { type: string }
         consumer_liveness: { type: string }
@@ -114437,17 +114769,22 @@ components:
           minLength: 2
           maxLength: 512
           description: "Limit the binding's key to object keys under this literal prefix, such as segments/L0/. It must end in / and may not contain *, ? or [, empty segments, or . and .. segments. Requests outside it, unscoped listings and bucket-wide settings are denied. 403 object_storage_key_scopes_unavailable until key-scoped bindings are released to the account."
+        keyless:
+          type: boolean
+          default: false
+          description: "Bind without a stored key. The app receives PREFIX_CREDENTIALS_URI instead of the two key variables and trades its workload identity there for 30-minute credentials, only in the environment the binding was created in. The first keyless binding in an environment also sets AWS_CONTAINER_CREDENTIALS_FULL_URI, AWS_ENDPOINT_URL_S3 and AWS_REGION unless the app already sets any of them. 409 object_storage_keyless_bucket_name_taken when the app already holds a keyless binding on another bucket of the same name in the environment; 403 object_storage_keyless_unavailable until keyless bindings are released to the account."
     ObjectStorageComputeBindingSecretKeys:
-      description: Names of sealed app secrets written for a compute binding; values are never returned.
+      description: Names of sealed app secrets written for a compute binding; values are never returned. A keyless binding names credentials_uri instead of access_key_id and secret_access_key.
       type: object
-      required: [endpoint, region, bucket, access_key_id, secret_access_key, addressing_style]
+      required: [endpoint, region, bucket, addressing_style]
       properties:
         endpoint: { type: string }
         region: { type: string }
         bucket: { type: string }
-        access_key_id: { type: string }
-        secret_access_key: { type: string }
+        access_key_id: { type: string, description: Variable holding the access key ID; absent for a keyless binding. }
+        secret_access_key: { type: string, description: Variable holding the secret access key; absent for a keyless binding. }
         addressing_style: { type: string }
+        credentials_uri: { type: string, description: Variable holding a keyless binding's loopback credentials URL in the AWS container credentials format. }
     ObjectStorageComputeBinding:
       description: Provider-neutral app-to-bucket compute binding. Rotation responses and binding lists set rotation_pending while the previous key remains valid during a rolling runtime refresh.
       type: object
@@ -114461,6 +114798,8 @@ components:
         credential: { $ref: '#/components/schemas/ObjectS3Credential' }
         secret_keys: { $ref: '#/components/schemas/ObjectStorageComputeBindingSecretKeys' }
         rotation_pending: { type: boolean, description: Previous key is still valid until the rolling refresh has drained old instances. }
+        keyless: { type: boolean, description: The binding holds no stored key; the app gets short-lived credentials from its workload identity. }
+        aws_sdk_defaults: { type: boolean, description: "This keyless binding also set the unprefixed AWS SDK credential, endpoint and region variables." }
     ObjectStorageComputeBindingList:
       description: Active compute bindings for one logical bucket.
       type: object
@@ -120553,7 +120892,7 @@ components:
         label: { type: [string, "null"] , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Permission set attached to the exported key. github:manage controls customer GitHub connection stored workflow; object-storage data scopes additionally require an explicit per-bucket grant; admin remains full access."
           example: [admin]
         created_at: { type: string, format: date-time }
@@ -123426,6 +123765,13 @@ components:
       required: [wake_id]
       properties:
         wake_id: { type: string, format: uuid, description: "Wake id stamped on the replacement instance and wake timeline." }
+
+    AppRestartNotRunningResponse:
+      description: "Answer to a restart scoped to one environment that found nothing of it running."
+      type: object
+      required: [not_running]
+      properties:
+        not_running: { type: boolean, description: "Always true: nothing restarted, and the environment's next wake boots with the current configuration." }
 
     RuntimeConfigRestartStatusResponse:
       description: "Durable status for an accepted fresh runtime-configuration restart."
@@ -127135,6 +127481,12 @@ components:
           items:
             $ref: '#/components/schemas/HostEntry'
           description: "Lines added to the guest's /etc/hosts, from the app's Compose service extra_hosts."
+        ulimits:
+          type: array
+          maxItems: 15
+          items:
+            $ref: '#/components/schemas/Ulimit'
+          description: "Resource limits guest-init sets on the app process before it runs, from the app's Compose service ulimits, sorted by name."
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -146550,6 +146902,25 @@ components:
         ip:
           type: string
           description: "The IPv4 or IPv6 address it resolves to."
+    Ulimit:
+      type: object
+      description: "A Compose ulimits entry: a process resource limit. -1 is unlimited."
+      required: [name, soft, hard]
+      properties:
+        name:
+          type: string
+          enum: [core, cpu, data, fsize, locks, memlock, msgqueue, nice, nofile, nproc, rss, rtprio, rttime, sigpending, stack]
+          description: "The limit's Docker name."
+        soft:
+          type: integer
+          format: int64
+          minimum: -1
+          description: "The soft limit."
+        hard:
+          type: integer
+          format: int64
+          minimum: -1
+          description: "The hard limit."
     ComposeResources:
       type: object
       description: "A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields are undeclared and keep the app's own settings."
@@ -146676,6 +147047,12 @@ components:
           items:
             $ref: '#/components/schemas/HostEntry'
           description: "The service's Compose extra_hosts, added to its guest's /etc/hosts."
+        ulimits:
+          type: array
+          maxItems: 15
+          items:
+            $ref: '#/components/schemas/Ulimit'
+          description: "The service's Compose ulimits, set on its app process."
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:
@@ -151499,7 +151876,7 @@ components:
         label: { type: [string, "null"] , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Closed permission set attached to the key. github:manage controls customer GitHub connection stored workflow; storage:manage controls bucket lifecycle/grants; storage:read and storage:write also require a matching per-bucket grant; admin remains full access."
           example: [admin]
         last_used_at: { type: [string, "null"], format: date-time }
@@ -151588,7 +151965,7 @@ components:
         label: { type: string, maxLength: 100 , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project." }
@@ -151624,7 +152001,7 @@ components:
         label: { type: string, maxLength: 100 , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Requested permission set for the org-scoped key. Unknown scopes are rejected; github:manage controls customer GitHub connection stored workflow; object-storage data scopes also require an explicit logical-bucket grant. The legacy and org-scoped key vocabularies remain identical."
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Slugs of the organization's projects the key is limited to. Only an agent key can be limited; it then reaches only those projects' apps and cannot carry Postgres scopes. Omit for every project." }
@@ -161215,6 +161592,18 @@ components:
             change: true for rate limits, a Retry-After and transient
             platform errors; false when the request or the app must
             change. Absent when unknown.
+        setup_url:
+          type: string
+          format: uri
+          description: |
+            The hosted page where the consumer saves the missing upstream
+            credential. Set on 428 `consumer_credential_required` when the
+            gateway could link one.
+        credential:
+          type: string
+          description: |
+            The credential field the request is missing. Set on 428
+            `consumer_credential_required`.
 
     LogExcerpt:
       type: object
@@ -163834,6 +164223,78 @@ components:
           items: { $ref: '#/components/schemas/StatementInvoiceExportResponse' }
         next_cursor: { type: string, description: "Pass as cursor for the next invoice page; absent on the last page." }
 
+    ConsumerCredentialField:
+      type: object
+      description: An upstream credential an app's consumers supply.
+      required: [name, label, required, delivery]
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{0,31}$'
+          description: Field name; also the header suffix (Gregale-Credential-<Name>) in header delivery. `ticket` is reserved.
+        label: { type: string, maxLength: 80, description: What the hosted page shows the consumer for this field. }
+        help_url: { type: string, format: uri, description: An https link explaining where a consumer gets the value. }
+        pattern: { type: string, maxLength: 256, description: An optional RE2 pattern every value must match. }
+        required:
+          type: boolean
+          description: Whether the gateway refuses a call before waking the app when the consumer has not set it.
+        delivery:
+          type: string
+          enum: [header, fetch]
+          description: header sends the value as a request header; fetch lets the app read it from the in-VM endpoint with the request's ticket.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        set_count: { type: integer, description: How many consumers have set a value for the field. }
+    ConsumerCredentialFieldsResponse:
+      type: object
+      description: The upstream credential fields an app asks its consumers for.
+      required: [fields]
+      properties:
+        fields:
+          type: array
+          items: { $ref: '#/components/schemas/ConsumerCredentialField' }
+    PutConsumerCredentialFieldRequest:
+      type: object
+      description: Declares or changes one upstream credential field.
+      required: [label]
+      properties:
+        label: { type: string, maxLength: 80 }
+        help_url: { type: string, format: uri }
+        pattern: { type: string, maxLength: 256 }
+        required: { type: boolean, description: Whether consumers must set the field; defaults to true. }
+        delivery: { type: string, enum: [header, fetch], description: How the app receives the value; defaults to header. }
+    ConsumerCredentialStatus:
+      type: object
+      description: Whether a consumer has set one credential. The value is never returned.
+      required: [name, label, required, set]
+      properties:
+        name: { type: string }
+        label: { type: string }
+        help_url: { type: string, format: uri }
+        required: { type: boolean }
+        set: { type: boolean }
+        updated_at: { type: string, format: date-time }
+    ConsumerCredentialsResponse:
+      type: object
+      description: A consumer's credential fields and whether each is set.
+      required: [credentials]
+      properties:
+        credentials:
+          type: array
+          items: { $ref: '#/components/schemas/ConsumerCredentialStatus' }
+        setup_url:
+          type: string
+          format: uri
+          description: A short-lived signed link to the hosted page. Only on the consumer-key read.
+    PutConsumerCredentialRequest:
+      type: object
+      description: Sets a consumer's value for one credential field.
+      required: [value]
+      properties:
+        value:
+          type: string
+          maxLength: 4096
+          description: The credential value; sealed at rest and never returned.
     ConsumerBillingPlan:
       description: "The consumer's current plan and its monthly unit cap."
       type: object
