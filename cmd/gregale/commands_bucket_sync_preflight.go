@@ -23,13 +23,19 @@ import (
 const bucketSyncPreflightTimeout = bucketDownloadSigningRetryBudget + 30*time.Second
 
 type bucketSyncPreflightReport struct {
-	PlanSHA256  string                       `json:"plan_sha256"`
-	App         string                       `json:"app"`
-	Bucket      string                       `json:"bucket_id"`
-	AsOf        time.Time                    `json:"as_of,omitzero"`
-	Ready       bool                         `json:"ready"`
-	Entries     []bucketSyncPreflightEntry   `json:"entries"`
-	Filesystems []bucketSyncFilesystemReport `json:"filesystems,omitempty"`
+	PlanSHA256     string                             `json:"plan_sha256"`
+	App            string                             `json:"app"`
+	Bucket         string                             `json:"bucket_id"`
+	AsOf           time.Time                          `json:"as_of,omitzero"`
+	Ready          bool                               `json:"ready"`
+	Entries        []bucketSyncPreflightEntry         `json:"entries"`
+	Filesystems    []bucketSyncFilesystemReport       `json:"filesystems,omitempty"`
+	ReadCapability *bucketSyncPreflightReadCapability `json:"read_capability,omitempty"`
+}
+
+type bucketSyncPreflightReadCapability struct {
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type bucketSyncPreflightEntry struct {
@@ -264,7 +270,9 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 			row.Status, row.Detail = "unverified", row.plannerFailure
 		}
 	}
-	checkBucketSyncReadCapability(ctx, client, plan, pending)
+	if !options.publishOnly {
+		report.ReadCapability = checkBucketSyncReadCapability(ctx, client, plan, report.Entries)
+	}
 	for i := range report.Entries {
 		status := report.Entries[i].Status
 		report.Ready = report.Ready && (status == "ready" || status == "already_restored")
@@ -667,34 +675,46 @@ func compareBucketSyncRemote(row *bucketSyncPreflightEntry, observed *bucketSync
 // Current-object restores need a checksum-enabled, ETag-bound read. The
 // multipart planner also requires this capability. Version-pinned reads use
 // their own selector, and verified local stages bypass remote checks.
-func checkBucketSyncReadCapability(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, rows []*bucketSyncPreflightEntry) {
-	needsVerifiedRead := func(row *bucketSyncPreflightEntry) bool {
-		return row.Status == "ready" && row.Expected.VersionID == ""
+func checkBucketSyncReadCapability(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, rows []bucketSyncPreflightEntry) *bucketSyncPreflightReadCapability {
+	needsVerifiedRead := false
+	for i := range rows {
+		row := &rows[i]
+		if row.Expected.VersionID == "" && (row.Status == "ready" && row.Observed != nil ||
+			row.Status == "insufficient_space" || row.Status == "space_unverified") {
+			needsVerifiedRead = true
+			break
+		}
 	}
-	if !slices.ContainsFunc(rows, needsVerifiedRead) {
-		return
+	if !needsVerifiedRead {
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, bucketSyncPreflightTimeout)
 	defer cancel()
 
 	catalog, err := client.ListObjectBuckets(ctx, plan.App)
-	status, detail := "unverified", "could not check the bucket's verified read capability"
+	result := bucketSyncPreflightReadCapability{
+		Status: "unverified",
+		Detail: "could not check the bucket's verified read capability",
+	}
 	if err == nil {
 		index := slices.IndexFunc(catalog.Items, func(bucket api.ObjectBucket) bool { return bucket.ID == plan.Bucket })
 		switch {
 		case index < 0:
-			detail = "the planned bucket was not found in the app's bucket catalog; verified read capability is unknown"
+			result.Detail = "the planned bucket was not found in the app's bucket catalog; verified read capability is unknown"
 		case catalog.Items[index].VerifiedDownloadSHA256:
-			return
+			return &bucketSyncPreflightReadCapability{Status: "supported"}
 		default:
-			status, detail = "read_unsupported", "the planned bucket does not support the checksum-enabled reads required to restore this object"
+			result.Status = "read_unsupported"
+			result.Detail = "the planned bucket lacks checksum-enabled reads required for current-object restores"
 		}
 	}
-	for _, row := range rows {
-		if needsVerifiedRead(row) {
-			row.Status, row.Detail = status, detail
+	for i := range rows {
+		row := &rows[i]
+		if row.Status == "ready" && row.Expected.VersionID == "" && row.Observed != nil {
+			row.Status, row.Detail = result.Status, result.Detail
 		}
 	}
+	return &result
 }
 
 func renderBucketSyncPreflight(w io.Writer, report bucketSyncPreflightReport) error {
@@ -725,6 +745,11 @@ func renderBucketSyncPreflight(w io.Writer, report bucketSyncPreflightReport) er
 		}
 		if _, err := fmt.Fprintf(w, "Filesystem at %q  %s  %d bytes required, %s\n",
 			filesystem.Directory, filesystem.Status, filesystem.RequiredBytes, available); err != nil {
+			return err
+		}
+	}
+	if capability := report.ReadCapability; capability != nil && capability.Detail != "" {
+		if _, err := fmt.Fprintf(w, "Bucket read capability %s  %s\n", capability.Status, capability.Detail); err != nil {
 			return err
 		}
 	}

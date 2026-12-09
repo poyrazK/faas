@@ -197,14 +197,15 @@ func TestBucketSyncPreflight(t *testing.T) {
 func TestBucketSyncPreflightReadCapability(t *testing.T) {
 	const etag = "\"planned\""
 	for _, tc := range []struct {
-		name, want string
-		verified   bool
-		catalog    int
+		name, want, capability string
+		verified, noSpace      bool
+		catalog                int
 	}{
-		{name: "verified reads available", verified: true, want: "ready"},
-		{name: "matching metadata on unsupported bucket", want: "read_unsupported"},
-		{name: "catalog unavailable", catalog: http.StatusServiceUnavailable, want: "unverified"},
-		{name: "bucket absent from catalog", catalog: http.StatusNotFound, want: "unverified"},
+		{name: "verified reads available", verified: true, want: "ready", capability: "supported"},
+		{name: "matching metadata on unsupported bucket", want: "read_unsupported", capability: "read_unsupported"},
+		{name: "unsupported bucket and insufficient space", noSpace: true, want: "insufficient_space", capability: "read_unsupported"},
+		{name: "catalog unavailable", catalog: http.StatusServiceUnavailable, want: "unverified", capability: "unverified"},
+		{name: "bucket absent from catalog", catalog: http.StatusNotFound, want: "unverified", capability: "unverified"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bucket := uuid.NewString()
@@ -260,21 +261,35 @@ func TestBucketSyncPreflightReadCapability(t *testing.T) {
 			if tc.want == "ready" {
 				wantExit = 0
 			}
-			if code := run([]string{"bucket", "sync", "preflight", filename, "--json"}); code != wantExit {
+			args := []string{"bucket", "sync", "preflight", filename}
+			wantHeads := int32(1)
+			if tc.noSpace {
+				args = append(args, "--min-free-bytes", "9223372036854775807B")
+				wantHeads = 0
+			}
+			if code := run(append(args, "--json")); code != wantExit {
 				t.Fatalf("preflight exited %d, want %d. stdout %s, stderr %s", code, wantExit, out, stderr)
 			}
 			var report bucketSyncPreflightReport
 			if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Ready != (wantExit == 0) ||
-				len(report.Entries) != len(plan.Entries) {
+				len(report.Entries) != len(plan.Entries) || report.ReadCapability == nil || report.ReadCapability.Status != tc.capability {
 				t.Fatalf("unexpected preflight report %s (%v)", out, err)
 			}
 			for _, row := range report.Entries {
-				if row.Status != tc.want || row.Observed == nil || wantExit == 1 && row.Detail == "" {
+				if row.Status != tc.want || (row.Observed == nil) != tc.noSpace || wantExit == 1 && row.Detail == "" {
 					t.Errorf("unexpected result %+v", row)
 				}
 			}
-			if catalogs.Load() != 1 || heads.Load() != 1 {
+			if catalogs.Load() != 1 || heads.Load() != wantHeads {
 				t.Errorf("unexpected request count: catalog %d, metadata %d", catalogs.Load(), heads.Load())
+			}
+			if tc.noSpace {
+				out.Reset()
+				stderr.Reset()
+				if code := run(args); code != 1 || !strings.Contains(out.String(), "insufficient_space") ||
+					!strings.Contains(out.String(), "Bucket read capability read_unsupported") {
+					t.Fatalf("preflight should show both blockers. exit %d. stdout %s, stderr %s", code, out, stderr)
+				}
 			}
 		})
 	}

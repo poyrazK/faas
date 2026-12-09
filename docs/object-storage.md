@@ -428,6 +428,8 @@ revisions, `missing` for unavailable revisions, and `changed` for different
 metadata. A matching current object is `read_unsupported` if its bucket
 lacks the checksum-enabled reads required to restore it. `unverified`
 means the check could not confirm the revision or the required read capability.
+The JSON field `read_capability` reports bucket support even when disk space
+also blocks the restore.
 Preflight uses metadata only and leaves restore files and checkpoints
 untouched. Apply checks the planned revisions again at transfer time.
 
