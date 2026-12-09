@@ -2069,7 +2069,6 @@ export type { WorkloadUses } from './models/WorkloadUses.js';
 
 export { AccountService } from './services/AccountService.js';
 export { AlertRulesService } from './services/AlertRulesService.js';
-export { AnalyticsService } from './services/AnalyticsService.js';
 export { AppsService } from './services/AppsService.js';
 export { AuditService } from './services/AuditService.js';
 export { AuthService } from './services/AuthService.js';
@@ -2086,6 +2085,7 @@ export { DomainsService } from './services/DomainsService.js';
 export { EdgeRulesService } from './services/EdgeRulesService.js';
 export { EnvService } from './services/EnvService.js';
 export { EventsService } from './services/EventsService.js';
+export { FlagsService } from './services/FlagsService.js';
 export { GithubService } from './services/GithubService.js';
 export { InboundWebhooksService } from './services/InboundWebhooksService.js';
 export { InstancesService } from './services/InstancesService.js';
