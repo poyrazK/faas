@@ -10,6 +10,7 @@ ReleaseTimelinePhase = Literal[
     "rolled_back",
     "rolling_out",
     "scheduled",
+    "staged",
     "superseded",
     "watching",
 ]
@@ -24,6 +25,7 @@ RELEASE_TIMELINE_PHASE_VALUES: set[ReleaseTimelinePhase] = {
     "rolled_back",
     "rolling_out",
     "scheduled",
+    "staged",
     "superseded",
     "watching",
 }

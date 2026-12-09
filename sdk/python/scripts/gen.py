@@ -146,6 +146,17 @@ def pre_normalize_spec(spec: Path) -> Path:
         if constraints != [{"required": ["enabled"]}, {"required": ["tls"]}]:
             raise ValueError("UpdateTCPListenerRequest generator adaptation needs review")
         del update["oneOf"]
+    # The two repair modes share the same fields. The generator cannot emit
+    # the boolean and absence predicates of the canonical oneOf as attrs.
+    repair_patch = fixed["components"]["schemas"].get("PromotionRepairPatchRequest", {})
+    modes = repair_patch.get("oneOf")
+    if modes is not None:
+        if modes != [
+            {"required": ["patch"], "properties": {"propose": {"const": False}}},
+            {"required": ["propose"], "properties": {"propose": {"const": True}}, "not": {"required": ["patch"]}},
+        ]:
+            raise ValueError("PromotionRepairPatchRequest generator adaptation needs review")
+        del repair_patch["oneOf"]
     # The pinned generator ignores standalone application/x-ndjson responses.
     # Treat this binary attachment as opaque bytes for generation only; the
     # canonical API continues to return JSONL with its original content type.
@@ -807,7 +818,7 @@ def _preserve_pagination_cursor_inputs(sdk_root: Path) -> None:
 def _patch_generator_bugs(sdk_root: Path) -> None:
     """Fix known bugs in the openapi-python-client 0.29.0 generator output.
 
-    Six cleanups:
+    Seven cleanups:
 
     1. `from ...types import UNSET, Response` is missing `Unset` even
        though generated service files reference `Unset` in type
@@ -849,6 +860,8 @@ def _patch_generator_bugs(sdk_root: Path) -> None:
        preserves ZIP and UTF-8 artifacts without decoding or corruption.
     6. Optional WorkerScaling.name omits any Unset instance, matching the
        established model contract when callers construct Unset() explicitly.
+    7. ProductionRepairVerificationTarget retains the order of its positional
+       arguments when the promotion selector becomes optional.
     """
     import re
 
@@ -892,6 +905,46 @@ def _patch_generator_bugs(sdk_root: Path) -> None:
         # instance, including callers that construct Unset() explicitly.
         if path.relative_to(sdk_root).as_posix() in ("models/worker_scaling.py", "preview/models/worker_scaling.py"):
             text = text.replace("if name is not UNSET:", "if not isinstance(name, Unset):")
+        # Extend these models without moving any existing positional constructor arguments.
+        if path.name == "production_replay_release.py":
+            text = text.replace(
+                "rollout: ComparisonRepairRollout | Unset = UNSET",
+                "rollout: ComparisonRepairRollout | Unset = _attrs_field(default=UNSET, kw_only=True)",
+            )
+        if path.name == "promotion_serving_verifications.py":
+            text = text.replace(
+                "comparison_canary: ComparisonCanaryVerification | Unset = UNSET",
+                "comparison_canary: ComparisonCanaryVerification | Unset = _attrs_field(default=UNSET, kw_only=True)",
+            )
+        if path.name == "production_repair_verification_target.py" and "@_attrs_define\n" in text:
+            text = text.replace("@_attrs_define\n", "@_attrs_define(init=False)\n")
+            text = text.replace(
+                "    def to_dict(",
+                """    def __init__(
+        self,
+        from_promotion: str | Unset = UNSET,
+        pr_number: int | Unset = UNSET,
+        fix_commit_sha: str | Unset = UNSET,
+        *,
+        from_incident: str | Unset = UNSET,
+        from_comparison: UUID | Unset = UNSET,
+        rollout: ProductionRepairVerificationTargetRollout | Unset = UNSET,
+        preview_deployment_id: UUID | Unset = UNSET,
+    ) -> None:
+        if isinstance(pr_number, Unset) or isinstance(fix_commit_sha, Unset):
+            raise TypeError("pr_number and fix_commit_sha are required")
+        self.__attrs_init__(
+            pr_number=pr_number,
+            fix_commit_sha=fix_commit_sha,
+            from_promotion=from_promotion,
+            from_incident=from_incident,
+            from_comparison=from_comparison,
+            rollout=rollout,
+            preview_deployment_id=preview_deployment_id,
+        )
+
+    def to_dict(""",
+            )
         # Fix 5: downloads must preserve bytes, including invalid UTF-8 in ZIPs.
         text = text.replace("BytesIO(response.text)", "BytesIO(response.content)")
         if path.name == "app_manifest.py":

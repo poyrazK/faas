@@ -11,3 +11,4 @@ Run `gregale guide <task>` for one page.
   rollouts              Releases, rollouts and rollback
   functions-and-queues  Functions, queues and crons
   debug-a-failure       Debug a failed deploy or a failing app
+  fix-preview           Fix a failed preview

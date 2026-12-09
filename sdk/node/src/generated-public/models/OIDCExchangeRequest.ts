@@ -2,10 +2,15 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { GitHubCIRunInput } from './GitHubCIRunInput.js';
+import type { GitHubProductionSmokeReport } from './GitHubProductionSmokeReport.js';
+import type { PreviewBrowserCheckRequest } from './PreviewBrowserCheckRequest.js';
+import type { StagedDeploymentCheckRequest } from './StagedDeploymentCheckRequest.js';
 /**
  * Body for `POST /v1/auth/oidc/exchange`.
  */
 export type OIDCExchangeRequest = {
+  github_ci?: GitHubCIRunInput;
   /**
    * IdP identifier (`github`, `gitlab`, `circleci`, or generic `oidc`). Used for audit attribution only — the issuer is pinned in the JWT `iss` claim.
    */
@@ -23,8 +28,11 @@ export type OIDCExchangeRequest = {
    */
   app?: string;
   /**
-   * Optional closed OIDC capability profile. Omit to retain the historical deploy:write bearer; environment-preflight grants only project-environment read and qualification scopes.
+   * Optional closed OIDC capability profile. Omitting it requests a deploy bearer.
    */
-  capability?: 'environment-preflight';
+  capability?: 'environment-preflight' | 'preview-read' | 'preview-verify' | 'preview-browser-check' | 'production-smoke' | 'staged-deployment-check';
+  browser_check?: PreviewBrowserCheckRequest;
+  production_smoke?: GitHubProductionSmokeReport;
+  deployment_check?: StagedDeploymentCheckRequest;
 };
 

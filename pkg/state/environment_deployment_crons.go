@@ -111,7 +111,7 @@ func (m *MemStore) prepareEnvironmentCronActivationLocked(appID string, p Deploy
 			accepted = true
 		}
 	}
-	if (prior == nil || prior.Intent.SessionID != r.SessionID) && m.latestEnvironmentDeploymentLocked(appID, scope) != r.ExpectedDeploymentID {
+	if !matchesCronPreparation(prior, r) && m.latestEnvironmentDeploymentLocked(appID, scope) != r.ExpectedDeploymentID {
 		return DeploymentCronStagingResult{}, ErrDeploymentCronConflict
 	}
 	current := m.environmentHTTPCronsLocked(appID, scope)
@@ -323,7 +323,7 @@ func (s *PgStore) prepareEnvironmentCronActivation(ctx context.Context, appID st
 		}
 		return activationReceipt(appID, r, *prior), nil
 	}
-	if (prior == nil || prior.Intent.SessionID != r.SessionID) && snapshot.LatestDeploymentID != r.ExpectedDeploymentID {
+	if !matchesCronPreparation(prior, r) && snapshot.LatestDeploymentID != r.ExpectedDeploymentID {
 		return DeploymentCronStagingResult{}, ErrDeploymentCronConflict
 	}
 	_, receiptErr := q.ReadDeploymentSubmission(ctx, tx, sqlc.ReadDeploymentSubmissionParams{AppID: appID, AttemptID: r.SessionID})

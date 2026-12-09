@@ -248,6 +248,16 @@ func loadManagedPostgres(ctx context.Context, pool *pgxpool.Pool, getenv func(st
 			}
 			return limits.StorageLimitBytes, nil
 		},
+		AdmitScheduledRestoreDrill: func(ctx context.Context, subject string, source managedpostgres.Database) error {
+			account, err := state.AppResourceAccount(ctx, accountStore, state.App{AccountID: source.AccountID, OrgID: source.OrgID})
+			if err != nil {
+				return err
+			}
+			if account.ResourceOwnerID() != subject || !account.Active() || !restoreDrillWithinPlan(api.Plan(account.Plan), source) {
+				return managedpostgres.ErrNotInPlan
+			}
+			return nil
+		},
 		AdmitResize: func(ctx context.Context, accountID string, target managedpostgres.Spec) error {
 			account, err := state.BillingResourceAccount(ctx, accountStore, accountID)
 			if err != nil {

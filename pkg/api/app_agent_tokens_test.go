@@ -8,7 +8,7 @@ import (
 )
 
 func TestAppAgentTokenScopesStayAppBound(t *testing.T) {
-	for _, scopes := range [][]string{nil, {api.ScopeAppsRead}, {api.ScopeDeployWrite, api.ScopeEnvWrite}, {api.ScopeSecretsRequest, api.ScopeStorageManage}, {api.ScopeUsageRead}} {
+	for _, scopes := range [][]string{nil, {api.ScopeAppsRead}, {api.ScopeDeployWrite, api.ScopeEnvWrite}, {api.ScopeSecretsRequest, api.ScopeStorageManage}, {api.ScopeUsageRead}, {api.ScopePreviewsRequest}} {
 		got, err := api.NormalizeAppAgentScopes(scopes)
 		if err != nil {
 			t.Fatal(err)
@@ -21,6 +21,16 @@ func TestAppAgentTokenScopesStayAppBound(t *testing.T) {
 		if _, err := api.NormalizeAppAgentScopes([]string{scope}); err == nil {
 			t.Errorf("app-agent token accepted %s", scope)
 		}
+	}
+	scopes, err := api.NormalizeAppAgentScopes([]string{api.ScopePreviewsRequest})
+	if err != nil || !slices.Contains(scopes, api.ScopePreviewsRequest) || slices.Contains(scopes, api.ScopeDeployWrite) {
+		t.Fatalf("preview inspection must stay opt-in and independent of deployment: %v, %v", scopes, err)
+	}
+	if _, err := api.NormalizeCreateKeyScopes([]string{api.ScopeAgent, api.ScopePreviewsRequest}); err == nil {
+		t.Fatal("account agent acquired the app-bound preview grant")
+	}
+	if err := api.ValidateDeployTokenScopes([]string{api.ScopePreviewsRequest}); err == nil {
+		t.Fatal("non-agent deploy token acquired the preview grant")
 	}
 	if err := api.ValidateDeployTokenScopes([]string{api.ScopeAppsRead}); err == nil {
 		t.Fatal("ordinary deploy token gained inspection scope")

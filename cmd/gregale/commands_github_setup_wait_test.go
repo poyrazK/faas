@@ -19,7 +19,8 @@ func TestRenderGithubSetupWorkflowWaitsForCI(t *testing.T) {
 		"staging": "staging",
 	}, "", false, "CI")
 	var parsed struct {
-		On struct {
+		RunName string `yaml:"run-name"`
+		On      struct {
 			WorkflowRun struct {
 				Workflows []string `yaml:"workflows"`
 				Types     []string `yaml:"types"`
@@ -34,6 +35,7 @@ func TestRenderGithubSetupWorkflowWaitsForCI(t *testing.T) {
 			If    string `yaml:"if"`
 			Steps []struct {
 				With map[string]string `yaml:"with"`
+				Env  map[string]string `yaml:"env"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
@@ -47,6 +49,14 @@ func TestRenderGithubSetupWorkflowWaitsForCI(t *testing.T) {
 	if len(parsed.On.Push.Branches) != 0 || strings.Join(parsed.On.Push.Tags, ",") != "v*" {
 		t.Fatalf("push trigger = %+v, want release tags only", parsed.On.Push)
 	}
+	for _, want := range []string{
+		"github.event_name == 'workflow_run'", "github.event.workflow_run.head_branch == 'main'",
+		"format('Gregale CI deploy {0}/{1}/{2}/{3}', 'api', github.event.workflow_run.id, github.event.workflow_run.run_attempt, github.event.workflow_run.head_sha)",
+	} {
+		if !strings.Contains(parsed.RunName, want) {
+			t.Errorf("downstream run name lacks %q: %s", want, parsed.RunName)
+		}
+	}
 	deploy := parsed.Jobs["deploy"]
 	for _, want := range []string{
 		"github.event.workflow_run.conclusion == 'success'",
@@ -56,6 +66,9 @@ func TestRenderGithubSetupWorkflowWaitsForCI(t *testing.T) {
 		if !strings.Contains(deploy.If, want) {
 			t.Errorf("deploy condition lacks %q: %s", want, deploy.If)
 		}
+	}
+	if got := deploy.Steps[0].Env["GREGALE_TRACK_CI_GATE"]; got != "${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' }}" {
+		t.Fatalf("CI tracking should apply to the production workflow only: %q", got)
 	}
 	if got := deploy.Steps[0].With["ref"]; got != "${{ github.event.workflow_run.head_sha || github.sha }}" {
 		t.Fatalf("deploy ref = %q, want the CI run's commit", got)

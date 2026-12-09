@@ -51,7 +51,9 @@ jobs:
     # A disposable VM with systemd and cgroup v2: the smoke installs services,
     # users and /etc/faas, which is why it never runs on a shared host.
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # The runtime diagnostics check cold-builds the race-enabled apid tests
+    # after converging the stack.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Restore only: building gregalectl reuses ci-light's warmed caches and

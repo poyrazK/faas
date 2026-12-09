@@ -11,6 +11,8 @@ import (
 // person has decided an agent approval request.
 const defaultApprovalPollInterval = 3 * time.Second
 
+var errComparisonApprovalApplied = errors.New("the approved comparison advance already committed")
+
 // WaitForApproval makes the client wait for a person to decide an agent
 // approval request (ADR-20261104140058 §6). When a request is answered
 // 428 approval_required, the client calls notify with the request and its
@@ -67,6 +69,15 @@ func (c *Client) awaitApproval(ctx context.Context, pending AgentApprovalPending
 				return errors.Join(original, err)
 			}
 			continue // a network blip; keep waiting until the request expires
+		}
+		if execution := got.ComparisonExecution; execution != nil {
+			if problem := execution.Problem(); problem != nil {
+				return &APIError{Problem: *problem}
+			}
+			if execution.Status == ComparisonApprovalApplied && execution.AuditID != "" {
+				return errComparisonApprovalApplied
+			}
+			continue // the worker owns the approved request
 		}
 		switch got.Status {
 		case AgentApprovalApproved:

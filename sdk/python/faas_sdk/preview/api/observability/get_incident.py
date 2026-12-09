@@ -58,6 +58,10 @@ def sync_detailed(
     incident's status updates, for an app incident the app's change
     timeline from an hour before it opened until it resolved, and the
     account's acknowledgement and notes.
+    For a `regression-` incident ID from a route regression webhook,
+    returns the recorded 5xx comparison and availability of the exact request
+    sample, plus any registered draft repair. This lookup uses the app's
+    debugger access and plan.
 
     Args:
         id (str):
@@ -93,6 +97,10 @@ def sync(
     incident's status updates, for an app incident the app's change
     timeline from an hour before it opened until it resolved, and the
     account's acknowledgement and notes.
+    For a `regression-` incident ID from a route regression webhook,
+    returns the recorded 5xx comparison and availability of the exact request
+    sample, plus any registered draft repair. This lookup uses the app's
+    debugger access and plan.
 
     Args:
         id (str):
@@ -123,6 +131,10 @@ async def asyncio_detailed(
     incident's status updates, for an app incident the app's change
     timeline from an hour before it opened until it resolved, and the
     account's acknowledgement and notes.
+    For a `regression-` incident ID from a route regression webhook,
+    returns the recorded 5xx comparison and availability of the exact request
+    sample, plus any registered draft repair. This lookup uses the app's
+    debugger access and plan.
 
     Args:
         id (str):
@@ -156,6 +168,10 @@ async def asyncio(
     incident's status updates, for an app incident the app's change
     timeline from an hour before it opened until it resolved, and the
     account's acknowledgement and notes.
+    For a `regression-` incident ID from a route regression webhook,
+    returns the recorded 5xx comparison and availability of the exact request
+    sample, plus any registered draft repair. This lookup uses the app's
+    debugger access and plan.
 
     Args:
         id (str):

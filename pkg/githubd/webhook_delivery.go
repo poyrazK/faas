@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -38,6 +39,7 @@ type WebhookDelivery struct {
 	InstallationID int64
 	RepoFullName   string
 	CommitSHA      string
+	PushRef        string
 }
 
 // WebhookDeliveryRecord is the operator-safe delivery view. Payload is
@@ -112,27 +114,20 @@ func (s *PGWebhookStore) signalQueued() {
 }
 
 func (s *PGWebhookStore) Enqueue(ctx context.Context, delivery WebhookDelivery) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `
-		insert into github_webhook_deliveries
-			(delivery_id, event_type, payload, installation_id, repo_full_name, commit_sha)
-		values ($1, $2, $3, $4, $5, $6)
-		on conflict (delivery_id) do nothing`,
-		delivery.DeliveryID, delivery.EventType, delivery.Payload,
-		delivery.InstallationID, nullableText(delivery.RepoFullName), nullableText(delivery.CommitSHA))
+	count, err := sqlc.New().InsertGitHubWebhookDelivery(ctx, s.pool, sqlc.InsertGitHubWebhookDeliveryParams{
+		DeliveryID: delivery.DeliveryID, EventType: delivery.EventType, Payload: delivery.Payload,
+		InstallationID: pgtype.Int8{Int64: delivery.InstallationID, Valid: true},
+		RepoFullName:   pgtype.Text{String: delivery.RepoFullName, Valid: delivery.RepoFullName != ""},
+		CommitSha:      pgtype.Text{String: delivery.CommitSHA, Valid: delivery.CommitSHA != ""},
+		PushRef:        pgtype.Text{String: delivery.PushRef, Valid: delivery.PushRef != ""},
+	})
 	if err != nil {
 		return false, fmt.Errorf("githubd: enqueue webhook delivery: %w", err)
 	}
-	if tag.RowsAffected() == 1 {
+	if count == 1 {
 		s.signalQueued()
 	}
-	return tag.RowsAffected() == 1, nil
-}
-
-func nullableText(value string) any {
-	if value == "" {
-		return nil
-	}
-	return value
+	return count == 1, nil
 }
 
 func (s *PGWebhookStore) Claim(ctx context.Context) (WebhookDelivery, error) {
@@ -326,9 +321,28 @@ func (s *PGWebhookStore) RetryWebhookDeliveriesForApp(ctx context.Context, accou
 	return int(tag.RowsAffected()), nil
 }
 
+// PGCheckRunStore can use a pool or a transaction that serializes publishing
+// a check run and recording its provider identity.
+type PGCheckRunStore struct {
+	db interface {
+		QueryRow(context.Context, string, ...any) pgx.Row
+		Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	}
+}
+
+func NewPGCheckRunStore(tx pgx.Tx) PGCheckRunStore { return PGCheckRunStore{db: tx} }
+
 func (s *PGWebhookStore) CheckRunID(ctx context.Context, repoFullName, commitSHA, checkName string) (int64, error) {
+	return (PGCheckRunStore{db: s.pool}).CheckRunID(ctx, repoFullName, commitSHA, checkName)
+}
+
+func (s *PGWebhookStore) SaveCheckRunID(ctx context.Context, repoFullName, commitSHA, checkName string, id int64) error {
+	return (PGCheckRunStore{db: s.pool}).SaveCheckRunID(ctx, repoFullName, commitSHA, checkName, id)
+}
+
+func (s PGCheckRunStore) CheckRunID(ctx context.Context, repoFullName, commitSHA, checkName string) (int64, error) {
 	var id int64
-	err := s.pool.QueryRow(ctx, `
+	err := s.db.QueryRow(ctx, `
 		select check_run_id from github_check_runs
 		where repo_full_name = $1 and commit_sha = $2 and check_name = $3`,
 		repoFullName, commitSHA, checkName).Scan(&id)
@@ -341,8 +355,8 @@ func (s *PGWebhookStore) CheckRunID(ctx context.Context, repoFullName, commitSHA
 	return id, nil
 }
 
-func (s *PGWebhookStore) SaveCheckRunID(ctx context.Context, repoFullName, commitSHA, checkName string, id int64) error {
-	_, err := s.pool.Exec(ctx, `
+func (s PGCheckRunStore) SaveCheckRunID(ctx context.Context, repoFullName, commitSHA, checkName string, id int64) error {
+	_, err := s.db.Exec(ctx, `
 		insert into github_check_runs (repo_full_name, commit_sha, check_name, check_run_id)
 		values ($1, $2, $3, $4)
 		on conflict (repo_full_name, commit_sha, check_name) do update

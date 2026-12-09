@@ -1,10 +1,11 @@
 from typing import Literal
 
-BindingVerificationObjectStorageMode = Literal["read", "read_write", "write"]
+BindingVerificationObjectStorageMode = Literal["read", "read_write", "restored", "write"]
 
 BINDING_VERIFICATION_OBJECT_STORAGE_MODE_VALUES: set[BindingVerificationObjectStorageMode] = {
     "read",
     "read_write",
+    "restored",
     "write",
 }
 

@@ -1,0 +1,42 @@
+name: alert-incident-io
+trigger:
+  type: event
+  source: gregale.alerts
+  event_type: "alert.*"
+steps:
+  - name: fire
+    when:
+      ref: input.type
+      op: eq
+      value: alert.opened
+    outbound:
+      integration_id: 00000000-0000-0000-0000-000000000001
+      method: POST
+      path: /v2/alert_events/http/ALERT_SOURCE_CONFIG_ID
+      idempotency_supported: true
+    input:
+      title: "Gregale alert rule {{input.data.rule_id}} opened"
+      status: firing
+      deduplication_key: "{{input.data.episode_id}}"
+      metadata:
+        rule_id: "{{input.data.rule_id}}"
+        episode_id: "{{input.data.episode_id}}"
+    retry: {max_attempts: 3, backoff: exponential}
+  - name: resolve
+    when:
+      ref: input.type
+      op: eq
+      value: alert.resolved
+    outbound:
+      integration_id: 00000000-0000-0000-0000-000000000001
+      method: POST
+      path: /v2/alert_events/http/ALERT_SOURCE_CONFIG_ID
+      idempotency_supported: true
+    input:
+      title: "Gregale alert rule {{input.data.rule_id}} resolved"
+      status: resolved
+      deduplication_key: "{{input.data.episode_id}}"
+      metadata:
+        rule_id: "{{input.data.rule_id}}"
+        episode_id: "{{input.data.episode_id}}"
+    retry: {max_attempts: 3, backoff: exponential}

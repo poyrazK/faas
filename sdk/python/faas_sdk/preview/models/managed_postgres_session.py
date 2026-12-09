@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import Any, TypeVar
 from uuid import UUID
@@ -24,6 +25,8 @@ class ManagedPostgresSession:
     application_name: str | Unset = UNSET
     target_id: UUID | Unset = UNSET
     """Short-lived cancel target for this execution when available."""
+    backend_start: datetime.datetime | Unset = UNSET
+    """Start time of the PostgreSQL client backend."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -43,6 +46,10 @@ class ManagedPostgresSession:
         if not isinstance(self.target_id, Unset):
             target_id = str(self.target_id)
 
+        backend_start: str | Unset = UNSET
+        if not isinstance(self.backend_start, Unset):
+            backend_start = self.backend_start.isoformat()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -60,6 +67,8 @@ class ManagedPostgresSession:
             field_dict["application_name"] = application_name
         if target_id is not UNSET:
             field_dict["target_id"] = target_id
+        if backend_start is not UNSET:
+            field_dict["backend_start"] = backend_start
 
         return field_dict
 
@@ -85,6 +94,13 @@ class ManagedPostgresSession:
         else:
             target_id = UUID(_target_id)
 
+        _backend_start = d.pop("backend_start", UNSET)
+        backend_start: datetime.datetime | Unset
+        if isinstance(_backend_start, Unset):
+            backend_start = UNSET
+        else:
+            backend_start = datetime.datetime.fromisoformat(_backend_start)
+
         managed_postgres_session = cls(
             pid=pid,
             state=state,
@@ -93,6 +109,7 @@ class ManagedPostgresSession:
             wait_event=wait_event,
             application_name=application_name,
             target_id=target_id,
+            backend_start=backend_start,
         )
 
         managed_postgres_session.additional_properties = d

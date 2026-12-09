@@ -42,6 +42,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261112121456 §6: web egress is on only where the operator
 		// says the fleet routes tenant egress through its gateway.
 		WebNetwork: strings.TrimSpace(getenv("FAAS_SANDBOX_WEB_NETWORK")) == "1",
+		Docker:     strings.TrimSpace(getenv("FAAS_SANDBOX_DOCKER")) == "1",
 		// ADR-20261027090013 step 14: the code interpreter is on once the
 		// operator names its published image.
 		CodeInterpreterImage: strings.TrimSpace(getenv("FAAS_SANDBOX_CODE_INTERPRETER_IMAGE")),
@@ -214,6 +215,17 @@ func (s *server) sandboxRoute(next func(*sandboxes.Handler, http.ResponseWriter,
 			return
 		}
 		if id := r.PathValue("id"); id != "" && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/") {
+			if s.sandboxAPI.Store != nil {
+				session, err := s.sandboxAPI.Store.Sandbox(r.Context(), acct.ID, id)
+				if err == nil && sandboxes.RepairSession(session) {
+					s.notFound(w, "no such sandbox")
+					return
+				}
+				if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+					api.WriteProblem(w, api.ErrCapacity("could not read the sandbox"))
+					return
+				}
+			}
 			if prob := s.sandboxAPI.CheckJobSandboxAccess(r.Context(), acct.ID, id); prob != nil {
 				api.WriteProblem(w, prob)
 				return

@@ -13,18 +13,19 @@ import (
 
 const DeploymentPromotionAttemptHeader = "Deployment-Promotion-Attempt-ID"
 
-// DeploymentPromotionReceipt proves historical guarded traffic acceptance only.
-// Current traffic and health must be read independently.
+// DeploymentPromotionReceipt retains guarded traffic acceptance and any later serving observations.
 type DeploymentPromotionReceipt struct {
-	AttemptID                   string    `json:"attempt_id"`
-	RequestHash                 string    `json:"request_hash"`
-	AppID                       string    `json:"app_id"`
-	DeploymentID                string    `json:"deployment_id"`
-	ExpectedServingDeploymentID string    `json:"expected_serving_deployment_id"`
-	Scope                       string    `json:"scope"`
-	ProjectID                   string    `json:"project_id,omitempty"`
-	EnvironmentID               string    `json:"environment_id,omitempty"`
-	AcceptedAt                  time.Time `json:"accepted_at"`
+	AttemptID                   string                         `json:"attempt_id"`
+	RequestHash                 string                         `json:"request_hash"`
+	AppID                       string                         `json:"app_id"`
+	DeploymentID                string                         `json:"deployment_id"`
+	ExpectedServingDeploymentID string                         `json:"expected_serving_deployment_id"`
+	Scope                       string                         `json:"scope"`
+	ProjectID                   string                         `json:"project_id,omitempty"`
+	EnvironmentID               string                         `json:"environment_id,omitempty"`
+	Automatic                   bool                           `json:"automatic,omitempty"`
+	AcceptedAt                  time.Time                      `json:"accepted_at"`
+	ServingVerification         *PromotionServingVerifications `json:"serving_verification,omitempty"`
 }
 
 // DeploymentPromotionRequestHash binds the canonical candidate/serving identities and exact remaining body.
@@ -53,7 +54,8 @@ func DeploymentPromotionRequestHash(id string, request UpdateDeploymentTrafficRe
 
 type deploymentPromotionAttemptKey struct{}
 
-// ContextWithDeploymentPromotionAttempt affects only guarded traffic PATCHes.
+// ContextWithDeploymentPromotionAttempt binds guarded traffic PATCHes to a
+// receipt and prevents transport replays after a response is lost.
 func ContextWithDeploymentPromotionAttempt(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, deploymentPromotionAttemptKey{}, id)
 }
@@ -70,5 +72,6 @@ func deploymentPromotionHeaders(ctx context.Context) http.Header {
 // GetDeploymentPromotionReceipt never retries a promotion or forwards write keys.
 func (c *Client) GetDeploymentPromotionReceipt(ctx context.Context, slug, attemptID string) (DeploymentPromotionReceipt, error) {
 	var out DeploymentPromotionReceipt
-	return out, c.doWithoutIdempotencyKey(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(slug)+"/deployment-promotions/"+url.PathEscape(attemptID), nil, &out)
+	err := c.doWithoutIdempotencyKey(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(slug)+"/deployment-promotions/"+url.PathEscape(attemptID), nil, &out)
+	return out, err
 }

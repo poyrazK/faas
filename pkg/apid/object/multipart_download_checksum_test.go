@@ -73,15 +73,15 @@ func TestMultipartDownloadChecksumUsesOneRevisionAcrossPages(t *testing.T) {
 				return attributes, nil
 			})
 			req := objectstorage.SignRequest{Method: http.MethodGet, Key: "asset", ChecksumMode: "ENABLED", IfMatch: `"selected"`, VerifyMultipart: true}
-			got, err := readMultipartDownloadChecksum(t.Context(), provider, "physical", req, "", func(context.Context) error {
+			layout, err := readMultipartDownloadLayout(t.Context(), provider, "physical", req, "", func(context.Context) error {
 				admissions++
 				return nil
 			})
 			if !errors.Is(err, tc.want) || requests != 2 {
-				t.Fatalf("manifest=%+v err=%v requests=%d", got, err, requests)
+				t.Fatalf("manifest=%+v err=%v requests=%d", layout, err, requests)
 			}
-			if err == nil && (got == nil || got.ChecksumSHA256 != proof.Value || len(got.Parts) != 2 || got.Parts[1].ChecksumSHA256 != second.Value || got.Parts[1].SizeBytes != second.Size) {
-				t.Fatalf("incomplete manifest: %+v", got)
+			if err == nil && (layout.manifest == nil || layout.manifest.ChecksumSHA256 != proof.Value || len(layout.manifest.Parts) != 2 || layout.manifest.Parts[1].ChecksumSHA256 != second.Value || layout.manifest.Parts[1].SizeBytes != second.Size) {
+				t.Fatalf("incomplete manifest: %+v", layout)
 			}
 		})
 	}

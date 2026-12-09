@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/comparisonabort"
+	"github.com/onebox-faas/faas/pkg/comparisonadvance"
 )
 
 // Verification describes an obligation, or a dated observation of that
@@ -295,6 +297,20 @@ func (m *management) addToolVerification(name string, args any, data json.RawMes
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(data, &fields) != nil || fields == nil {
 		return nil, invalid("invalid_response", "apply result must be an object")
+	}
+	if name == applyCanaryAdvanceTool {
+		var out comparisonadvance.Observation
+		if err := json.Unmarshal(fields["comparison_advance"], &out); err != nil || out.Receipt.AuditID == "" {
+			return nil, invalid("invalid_response", "comparison advance receipt is missing")
+		}
+		v = comparisonAdvanceVerification(out)
+	}
+	if name == applyCanaryAbortTool {
+		var receipt comparisonabort.Observation
+		if err := json.Unmarshal(fields["comparison_abort"], &receipt); err != nil || receipt.Receipt.AuditID == "" {
+			return nil, invalid("invalid_response", "comparison abort receipt is missing")
+		}
+		v = comparisonAbortVerification(receipt)
 	}
 	fields["verification"], _ = json.Marshal(v)
 	out, err := json.Marshal(fields)

@@ -57,7 +57,7 @@ func saveServiceBindingPlan(ctx context.Context, client *api.Client, app api.App
 	if len(encoded)+1 > serviceBindingSavedPlanMaxBytes {
 		return fmt.Errorf("saved plan exceeds size limit")
 	}
-	return writeSavedJSONPlan(path, plan)
+	return writeNewPrivateJSONFile(path, plan)
 }
 
 func readServiceBindingPlan(path string) (serviceBindingSavedPlan, error) {

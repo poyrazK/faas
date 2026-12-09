@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/middleware"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -241,4 +243,136 @@ func transferTimeoutReceipt(t *testing.T, st multipartCopyIntegrationStore) (str
 		t.Fatal("timeout refunded the dispatched write", usage, err)
 	}
 	return receipt, f.bucket
+}
+
+func TestPostgresBackupArchiveUploadUsesExtendedBudgetMem(t *testing.T) {
+	postgresBackupArchiveUpload(t, state.NewMemStore())
+}
+
+func TestPostgresBackupArchiveUploadUsesExtendedBudgetPG(t *testing.T) {
+	st, _ := multipartCopyPGStore(t)
+	postgresBackupArchiveUpload(t, st)
+}
+
+type postSpoolReceiptReadFailure struct {
+	Store
+	state.ObjectURLCapabilityStore
+	state.ObjectTrackedGatewayUploadStore
+	state.ObjectPreparedUploadFailureStore
+}
+
+func (s postSpoolReceiptReadFailure) GetObjectUploadReceipt(ctx context.Context, account, app, route, subject, id string) (state.ObjectUploadCompletion, error) {
+	c, err := s.ObjectTrackedGatewayUploadStore.GetObjectUploadReceipt(ctx, account, app, route, subject, id)
+	if err == nil && c.WritePhase == state.ObjectUploadPrepared && c.RecoveryToken != "" {
+		return state.ObjectUploadCompletion{}, errors.New("catalog temporarily unavailable after staging")
+	}
+	return c, err
+}
+
+func postgresBackupArchiveUpload(t *testing.T, st multipartCopyIntegrationStore) {
+	t.Helper()
+	p := &transferHTTPFixture{path: filepath.Join(t.TempDir(), "archive")}
+	issuer := st.(state.ObjectURLCapabilityStore)
+	f := newMultipartCopyIntegrationWithTransfer(t, st, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { p.serve(t, w, r) }), transferIntegrationConfig(60), 0)
+	h := f.handler
+	h.client.Timeout = time.Minute
+	transport := h.client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	h.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPut {
+			deadline, ok := r.Context().Deadline()
+			if left := time.Until(deadline); !ok || left < 60*time.Minute || left > api.ObjectPostgresBackupTransferTimeout {
+				t.Errorf("provider upload budget %s", left)
+			}
+		}
+		return transport.RoundTrip(r)
+	})
+	now := time.Now().UTC().Truncate(time.Second)
+	size := int64(1)
+	input := api.ObjectSignRequest{Method: http.MethodPut, Key: "postgres-backups/database/archive.dump", SizeBytes: &size, ContentType: "application/octet-stream", IfNoneMatch: "*", ExpiresIn: 300}
+	access, _, err := api.GenerateObjectS3Credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket := f.bucket
+	credential := state.ObjectS3Credential{
+		ID: uuid.NewString(), AccountID: bucket.AccountID, BucketID: bucket.ID, AccessKeyID: access,
+		SecretSealed: []byte("sealed"), KID: "recipient", Label: "signed-url", Permission: state.ObjectBucketPermissionWrite, Status: state.ObjectS3CredentialStatusActive,
+		URL: &state.ObjectURLCapability{Request: input, ReceiptID: uuid.NewString(), ExpiresAt: now.Add(5*time.Minute + api.ObjectPostgresBackupTransferTimeout)},
+	}
+	receipt := state.ObjectUploadCompletion{
+		ID: credential.URL.ReceiptID, AccountID: bucket.AccountID, AppID: bucket.AppID, BucketID: bucket.ID,
+		SubjectID: credential.ID, Key: input.Key, ContentType: input.ContentType, Bytes: size, Status: "pending",
+	}
+	ctx := t.Context()
+	if _, _, err := issuer.IssueObjectURLCredential(ctx, credential, receipt, h.registry.Accounting); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("ordinary URL got an extended credential lifetime: %v", err)
+	}
+	// Public signing requires HTTPS. The local fixture uses HTTP on the
+	// same signed host, and SigV4 does not include the transport scheme.
+	endpoint := strings.Replace(*f.client.Options().BaseEndpoint, "http://", "https://", 1)
+	credential.Label = state.ObjectPostgresBackupURLLabel
+	issue := func() objectstorage.SignedRequest {
+		t.Helper()
+		access, _, err := api.GenerateObjectS3Credential()
+		if err != nil {
+			t.Fatal(err)
+		}
+		credential.ID, credential.AccessKeyID, credential.URL.ReceiptID = uuid.NewString(), access, uuid.NewString()
+		receipt.ID, receipt.SubjectID = credential.URL.ReceiptID, credential.ID
+		if _, _, err := issuer.IssueObjectURLCredential(ctx, credential, receipt, h.registry.Accounting); err != nil {
+			t.Fatalf("could not reserve the archive key: %v", err)
+		}
+		signed, err := objectstorage.PresignPublicObject(ctx, endpoint, "us-east-1", bucket.Name, access, testSecret, objectstorage.SignRequest(input), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signed
+	}
+	tracked := st.(state.ObjectTrackedGatewayUploadStore)
+	assertRejected := func(signed objectstorage.SignedRequest, body io.Reader, status int, responseCode, receiptCode string) {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, signed.Method, signed.URL, body)
+		r.ContentLength = size
+		for name, value := range signed.Headers {
+			r.Header.Set(name, value)
+		}
+		response := httptest.NewRecorder()
+		h.ServeHTTP(response, r)
+		if response.Code != status || !strings.Contains(response.Body.String(), responseCode) || p.puts.Load() != 0 {
+			t.Fatalf("rejected archive reached storage or returned an unexpected response: %d %s", response.Code, response.Body.String())
+		}
+		failed, err := tracked.GetObjectUploadReceipt(ctx, bucket.AccountID, bucket.AppID, "", credential.ID, receipt.ID)
+		if err != nil || failed.Status != "failed" || failed.ErrorCode != receiptCode || failed.WritePhase != state.ObjectUploadSettled {
+			t.Fatalf("rejected archive left a pending receipt: %+v (%v)", failed, err)
+		}
+	}
+	assertRejected(issue(), http.NoBody, http.StatusBadRequest, "IncompleteBody", "staging_failed")
+	h.store = postSpoolReceiptReadFailure{
+		Store: st, ObjectURLCapabilityStore: issuer, ObjectTrackedGatewayUploadStore: tracked,
+		ObjectPreparedUploadFailureStore: st.(state.ObjectPreparedUploadFailureStore),
+	}
+	assertRejected(issue(), strings.NewReader("x"), http.StatusServiceUnavailable, "ServiceUnavailable", "dispatch_failed")
+	h.store = st
+
+	signed := issue()
+	localURL := strings.Replace(signed.URL, "https://", "http://", 1)
+	r, err := http.NewRequestWithContext(ctx, signed.Method, localURL, strings.NewReader("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range signed.Headers {
+		r.Header.Set(name, value)
+	}
+	response, err := f.client.Options().HTTPClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK || p.puts.Load() != 1 {
+		raw, _ := io.ReadAll(response.Body)
+		t.Fatalf("archive upload failed: %d %s", response.StatusCode, raw)
+	}
 }

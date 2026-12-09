@@ -4,12 +4,15 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
@@ -88,6 +91,39 @@ func TestLoadPRPreviewSetCheck_CurrentHeadAndFullClosure(t *testing.T) {
 		environment.Members[0].DeploymentStatus != "live" || environment.Members[0].DeploymentID == "" {
 		t.Fatalf("customer environment projection = (%+v, %v)", environment, err)
 	}
+	proof := api.PreviewVerificationResponse{RootSlug: "pr-42-preview-set-api", CommitSHA: shaA,
+		DeploymentID: environment.Members[1].DeploymentID, HTTPStatus: 200, Verified: true, CheckedAt: now}
+	var generation int64
+	if err := pool.QueryRow(ctx, "select generation from github_check_updates where deployment_id = $1", proof.DeploymentID).Scan(&generation); err != nil {
+		t.Fatal(err)
+	}
+	if err := sets.RecordPRPreviewVerification(ctx, accountID, set, proof); err != nil {
+		t.Fatal(err)
+	}
+	storedEnvironment, err := sets.PRPreviewEnvironmentByRoot(ctx, rootID)
+	if err != nil || !storedEnvironment.Set.ResponseVerification.Matches(proof.RootSlug, shaA, proof.DeploymentID) {
+		t.Fatalf("environment read missing exact receipt: %+v, %v", storedEnvironment.Set.ResponseVerification, err)
+	}
+	var recordedGeneration int64
+	if err := pool.QueryRow(ctx, "select generation from github_check_updates where deployment_id = $1", proof.DeploymentID).Scan(&recordedGeneration); err != nil || recordedGeneration != generation+1 {
+		t.Fatalf("recorded check generation = %d, want %d: %v", recordedGeneration, generation+1, err)
+	}
+	check, err = loadPRPreviewSetCheck(ctx, pool, 77, set.RepoFullName, 42, shaA)
+	if err != nil || !check.Verified || !strings.Contains(check.Summary, "Application response verified (HTTP 200)") ||
+		!strings.Contains(check.Summary, "deployment="+proof.DeploymentID) || !strings.Contains(check.Summary, shaA) {
+		t.Fatalf("current preview verification = (%+v, %v)", check, err)
+	}
+	failedProof := proof
+	failedProof.HTTPStatus, failedProof.Verified = 503, false
+	if err := sets.RecordPRPreviewVerification(ctx, accountID, set, failedProof); err != nil {
+		t.Fatal(err)
+	}
+	check, err = loadPRPreviewSetCheck(ctx, pool, 77, set.RepoFullName, 42, shaA)
+	if err != nil || check.Verified || check.Phase != githubdgrpc.CheckPhaseLive ||
+		!strings.Contains(check.Summary, "Application response check returned HTTP 503") ||
+		!strings.Contains(check.Summary, "deployment="+proof.DeploymentID) {
+		t.Fatalf("failed response with a ready preview = (%+v, %v)", check, err)
+	}
 	// GitHub keys the static check by repository and commit, not PR. A second
 	// PR pointing at the same SHA must hold the shared check until it is live.
 	otherRootID := uuid.NewString()
@@ -115,6 +151,9 @@ func TestLoadPRPreviewSetCheck_CurrentHeadAndFullClosure(t *testing.T) {
 	set.CommitSHA, set.MemberAppIDs = shaB, []string{rootID}
 	if err := sets.PutPRPreviewSet(ctx, set); err != nil {
 		t.Fatal(err)
+	}
+	if err := sets.RecordPRPreviewVerification(ctx, accountID, set, proof); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("old preview verification wrote after a new head: %v", err)
 	}
 	check, err = loadPRPreviewSetCheck(ctx, pool, 77, set.RepoFullName, 42, shaA)
 	if err != nil || check.CurrentHead {
@@ -235,5 +274,225 @@ func TestLoadPRPreviewSetCheck_PinnedMemberReadAtItsCommit(t *testing.T) {
 	var pins, pinsHead *string
 	if err := pool.QueryRow(ctx, `select member_pins::text, member_pins_head from pr_preview_sets where root_app_id = $1`, rootID).Scan(&pins, &pinsHead); err != nil || pins != nil || pinsHead != nil {
 		t.Fatalf("new head kept pins: %v %v %v", pins, pinsHead, err)
+	}
+}
+
+func TestPreviewBrowserCheck_ExactDeployment(t *testing.T) {
+	ctx := t.Context()
+	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	store := state.NewPgStore(pool)
+	account, err := store.CreateAccount(ctx, "browser-"+uuid.NewString()+"@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const repo, slug = "octo/fastapi", "pr-42-browser-fastapi"
+	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: slug, Type: state.AppTypeApp,
+		Status: state.AppActive, PreviewOfSlug: "browser-fastapi", PreviewPrNumber: 42,
+		PreviewPrState: state.PreviewPrStateOpen, RequireAuthn: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.Repeat("a", 40)
+	target := state.PreviewBrowserCheckTarget{PRPreviewSet: state.PRPreviewSet{InstallationID: 77, RepoFullName: repo,
+		PRNumber: 42, CommitSHA: sha, RootAppID: app.ID, MemberAppIDs: []string{app.ID}}, RunAttempt: 1}
+	if err := store.PutPRPreviewSet(ctx, target.PRPreviewSet); err != nil {
+		t.Fatal(err)
+	}
+	insertRelease := func(head string, providerID int64) string {
+		t.Helper()
+		if _, err := pool.Exec(ctx, "update deployments set status = 'superseded', traffic_percent = 0 where app_id = $1 and status = 'live'", app.ID); err != nil {
+			t.Fatal(err)
+		}
+		id := uuid.NewString()
+		if _, err := pool.Exec(ctx, `
+			insert into deployments (id, app_id, image_digest, kind, status, commit_sha)
+			values ($1, $2, 'sha256:preview-fixture', 'preview', 'live', $3)`, id, app.ID, head); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `insert into github_deployments (deployment_id, github_deployment_id) values ($1, $2)`, id, providerID); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	requireSummary := func(head, expected, unwanted string) {
+		t.Helper()
+		check, err := loadPRPreviewSetCheck(ctx, pool, 77, repo, 42, head)
+		if err != nil || check.Phase != githubdgrpc.CheckPhaseLive || !strings.Contains(check.Summary, expected) ||
+			unwanted != "" && strings.Contains(check.Summary, unwanted) {
+			t.Fatalf("check = (%+v, %v)", check, err)
+		}
+	}
+	now := time.Now().UTC()
+	first := insertRelease(sha, 707)
+	failed := api.PreviewBrowserCheck{CommitSHA: sha, DeploymentID: first, WorkflowRunID: "101",
+		Outcome: api.PreviewBrowserCheckFailed, FirstFailure: "FastAPI renders docs", ObservedDeployment: first, UpdatedAt: now}
+	digest := strings.Repeat("a", 64)
+	grant := state.PreviewBrowserGrant{AppID: app.ID, DeploymentID: first, TokenDigest: digest, ExpiresAt: now.Add(time.Minute)}
+	target.GitHubDeploymentID = 708
+	if err := store.BeginPreviewBrowserCheck(ctx, target, failed, grant); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("mismatched GitHub deployment accepted: %v", err)
+	}
+	target.GitHubDeploymentID = 707
+	if err := store.BeginPreviewBrowserCheck(ctx, target, failed, grant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AuthorizePreviewBrowserGrant(ctx, app.ID, first, digest, now); err != nil {
+		t.Fatal(err)
+	}
+	requireSummary(sha, "Browser check running", "")
+	if err := store.FinishPreviewBrowserCheck(ctx, target, failed); err != nil {
+		t.Fatal(err)
+	}
+	requireSummary(sha, "FastAPI renders docs", "")
+	if _, err := store.AuthorizePreviewBrowserGrant(ctx, app.ID, first, digest, now); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("completed job retained browser access: %v", err)
+	}
+	target.RunAttempt++
+	if err := store.BeginPreviewBrowserCheck(ctx, target, failed, grant); err != nil {
+		t.Fatal(err)
+	}
+	rebuild := insertRelease(sha, 708)
+	requireSummary(sha, "", first)
+	if err := store.FinishPreviewBrowserCheck(ctx, target, failed); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("stale same-SHA check accepted: %v", err)
+	}
+	if check, err := store.PreviewBrowserCheck(ctx, rebuild); err != nil || check != nil {
+		t.Fatalf("rebuild inherited a browser check: %v, %v", check, err)
+	}
+	target.CommitSHA = strings.Repeat("b", 40)
+	if err := store.PutPRPreviewSet(ctx, target.PRPreviewSet); err != nil {
+		t.Fatal(err)
+	}
+	fixed := insertRelease(target.CommitSHA, 709)
+	target.GitHubDeploymentID, target.RunAttempt = 709, 1
+	passed := api.PreviewBrowserCheck{CommitSHA: target.CommitSHA, DeploymentID: fixed, WorkflowRunID: "102",
+		Outcome: api.PreviewBrowserCheckPassed, ObservedDeployment: fixed, UpdatedAt: now}
+	grant.DeploymentID = fixed
+	if err := store.BeginPreviewBrowserCheck(ctx, target, passed, grant); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishPreviewBrowserCheck(ctx, target, passed); err != nil {
+		t.Fatal(err)
+	}
+	requireSummary(target.CommitSHA, "Browser check passed for deployment `"+fixed+"`", "FastAPI renders docs")
+	if proof, err := store.PreviewBrowserCheck(ctx, fixed); err != nil || proof == nil || proof.ObservedDeployment != fixed {
+		t.Fatalf("browser proof = %+v, error = %v", proof, err)
+	}
+}
+
+func TestStagedProductionBrowserCheckGuardsTraffic(t *testing.T) {
+	ctx := t.Context()
+	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	store := state.NewPgStore(pool)
+	account, err := store.CreateAccount(ctx, "production-browser-"+uuid.NewString()+"@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "staged-fastapi", Type: state.AppTypeApp,
+		Status: state.AppActive, RAMMB: 256, MaxConcurrency: 1, RequireAuthn: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindImage,
+		Scope: api.DefaultEnvScope, ImageDigest: "sha256:baseline"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkDeploymentLive(ctx, base.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	const repo, spec = "octo/fastapi", "tests/production.spec.ts"
+	makeCandidate := func(sha string, githubID int64) (state.StagedBrowserCheckTarget, api.PreviewBrowserCheck) {
+		t.Helper()
+		stateJSON, err := json.Marshal(state.StageState{
+			StagedResponsePath: "/healthz", StagedPredecessorID: base.ID, StagedBrowserCheckSpec: spec,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindGitHub,
+			Scope: api.DefaultEnvScope, ImageDigest: "sha256:candidate", CommitSHA: sha,
+			SourceURL: "github://" + repo + "@" + sha, StageState: stateJSON, TrafficPercentExplicit: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MarkDeploymentLive(ctx, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "insert into github_deployments (deployment_id, github_deployment_id) values ($1, $2)", d.ID, githubID); err != nil {
+			t.Fatal(err)
+		}
+		target := state.StagedBrowserCheckTarget{AppID: app.ID, Repository: repo, Spec: spec, GitHubDeploymentID: githubID, RunAttempt: 1}
+		check := api.PreviewBrowserCheck{CommitSHA: sha, DeploymentID: d.ID, WorkflowRunID: strconv.FormatInt(githubID, 10),
+			Outcome: api.PreviewBrowserCheckRunning, UpdatedAt: time.Now().UTC()}
+		return target, check
+	}
+	assertBlocked := func(id string) {
+		t.Helper()
+		if _, err := store.UpdateDeploymentTraffic(ctx, id, 100, base.ID); !errors.Is(err, state.ErrStagedBrowserCheckRequired) {
+			t.Fatalf("promotion of %s without its passing check returned %v", id, err)
+		}
+		current, err := store.LiveDeploymentForScope(ctx, app.ID, api.DefaultEnvScope)
+		if err != nil || current.ID != base.ID || current.TrafficPercent != 100 {
+			t.Fatalf("blocked promotion moved traffic: %+v, %v", current, err)
+		}
+	}
+
+	sha := strings.Repeat("a", 40)
+	target, check := makeCandidate(sha, 614)
+	grant := state.PreviewBrowserGrant{AppID: app.ID, DeploymentID: check.DeploymentID,
+		TokenDigest: strings.Repeat("a", 64), ExpiresAt: check.UpdatedAt.Add(time.Minute)}
+	assertBlocked(check.DeploymentID)
+	wrong := target
+	wrong.Spec = "tests/other.spec.ts"
+	if _, err := store.RecordStagedBrowserCheck(ctx, wrong, check, grant); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("wrong spec accepted: %v", err)
+	}
+	if _, err := store.RecordStagedBrowserCheck(ctx, target, check, grant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AuthorizePreviewBrowserGrant(ctx, app.ID, check.DeploymentID, grant.TokenDigest, check.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	check.Outcome, check.ObservedDeployment, check.FirstFailure = api.PreviewBrowserCheckFailed, check.DeploymentID, "FastAPI renders docs"
+	if _, err := store.RecordStagedBrowserCheck(ctx, target, check, state.PreviewBrowserGrant{}); err != nil {
+		t.Fatal(err)
+	}
+	assertBlocked(check.DeploymentID)
+	if _, err := store.AuthorizePreviewBrowserGrant(ctx, app.ID, check.DeploymentID, grant.TokenDigest, check.UpdatedAt); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("failed check retained access: %v", err)
+	}
+	target.RunAttempt++
+	check.Outcome, check.ObservedDeployment, check.FirstFailure = api.PreviewBrowserCheckRunning, "", ""
+	if _, err := store.RecordStagedBrowserCheck(ctx, target, check, grant); err != nil {
+		t.Fatal(err)
+	}
+	_, rebuild := makeCandidate(sha, 615)
+	assertBlocked(rebuild.DeploymentID)
+	check.Outcome, check.ObservedDeployment = api.PreviewBrowserCheckPassed, check.DeploymentID
+	if _, err := store.RecordStagedBrowserCheck(ctx, target, check, state.PreviewBrowserGrant{}); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("superseded same-SHA report accepted: %v", err)
+	}
+
+	fixedTarget, fixed := makeCandidate(strings.Repeat("b", 40), 616)
+	grant.DeploymentID = fixed.DeploymentID
+	assertBlocked(fixed.DeploymentID)
+	if _, err := store.RecordStagedBrowserCheck(ctx, fixedTarget, fixed, grant); err != nil {
+		t.Fatal(err)
+	}
+	fixed.Outcome, fixed.ObservedDeployment = api.PreviewBrowserCheckPassed, fixed.DeploymentID
+	if _, err := store.RecordStagedBrowserCheck(ctx, fixedTarget, fixed, state.PreviewBrowserGrant{}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.UpdateDeploymentTraffic(ctx, fixed.DeploymentID, 100, base.ID)
+	if err != nil || result.ID != fixed.DeploymentID || result.TrafficPercent != 100 {
+		t.Fatalf("passing deployment did not receive traffic: %+v %v", result, err)
 	}
 }

@@ -14,10 +14,12 @@ test_action_sha=f1e2d3c4b5a6987654321098765432109abcdef0
 test_action_ref="poyrazK/faas/.github/actions/deploy@$test_action_sha"
 setup_default="$workflow_dir/$prefix-setup-default.yml"
 setup_override="$workflow_dir/$prefix-setup-override.yml"
+setup_preview="$workflow_dir/$prefix-setup-preview.yml"
+setup_production="$workflow_dir/$prefix-setup-production.yml"
 snippet_default="$workflow_dir/$prefix-snippet-default.yml"
 snippet_refresh="$workflow_dir/$prefix-snippet-refresh.yml"
 
-for path in "$setup_default" "$setup_override" "$snippet_default" "$snippet_refresh"; do
+for path in "$setup_default" "$setup_override" "$setup_preview" "$setup_production" "$snippet_default" "$snippet_refresh"; do
 	if [[ -e "$path" ]]; then
 		printf 'generated workflow fixture already exists: %s\n' "$path" >&2
 		exit 1
@@ -29,7 +31,7 @@ trap 'rm -rf "$tmpdir"' EXIT
 
 cli="$tmpdir/gregale"
 go build \
-	-ldflags "-X main.githubActionDefaultSHA=$test_action_sha" \
+	-ldflags "-X main.githubActionDefaultSHA=$test_action_sha -X github.com/onebox-faas/faas/pkg/wire.GitSHA=$test_action_sha" \
 	-o "$cli" ./cmd/gregale
 
 generate_setup() {
@@ -61,6 +63,11 @@ generate_setup "$setup_override" \
 	--deploy-branches staging=staging \
 	--rollout safe \
 	--enable-action-updates
+generate_setup "$setup_preview" --verify-preview /healthz --browser-checks tests/preview.spec.ts
+expect_action_ref "$setup_preview" "poyrazK/faas/.github/actions/preview-verify@$test_action_sha"
+expect_action_ref "$setup_preview" "poyrazK/faas/.github/actions/preview-browser-check@$test_action_sha"
+generate_setup "$setup_production" --verify-production /healthz --verify-preview /healthz --require-browser-check tests/production.spec.ts --after-production-verified
+expect_action_ref "$setup_production" "poyrazK/faas/.github/actions/stage-production@$test_action_sha"
 
 "$cli" deploy --github --name actionlint-probe > "$snippet_default"
 expect_action_ref "$snippet_default" "$test_action_ref # v0"

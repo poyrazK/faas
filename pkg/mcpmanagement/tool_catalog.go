@@ -16,7 +16,7 @@ import (
 // Some clients refuse a server that lists more than 128 tools (OpenAI's
 // function limit), and every listed schema costs context on every turn. When
 // the selected catalog is larger than Options.MaxListedTools each session
-// lists core tools plus gregale_find_tools; a search adds its matches to that
+// lists a pinned set of core tools plus gregale_find_tools. A search adds its matches to that
 // session's listing and the SDK sends notifications/tools/list_changed
 // (ADR-20261121140000, amended by ADR-20261121190000). Every selected tool
 // stays registered with its handler and checks, so a known name can be called
@@ -41,15 +41,15 @@ type queuedTool struct {
 type toolCatalog struct {
 	mu      sync.Mutex
 	pending []queuedTool
-	// deferring is set when the selected catalog exceeds limit; core counts
-	// the tools every session lists, gregale_find_tools included.
+	// Above the limit, each session lists pinned tools, discovery, and its
+	// own search results. Keep the pinned set fixed across searches.
 	deferring bool
 	limit     int
-	core      int
-	// findable are the registered non-core tools a session lists once found.
+	pinned    map[string]bool
+	// findable are the registered unpinned tools a session lists once found.
 	findable map[string]queuedTool
-	// found lists each session's found tools, oldest first; the oldest
-	// leave its listing when a search would pass the limit.
+	// found lists discoveries oldest first. The nil key is for this
+	// server's OAuth grant, whose HTTP requests use temporary SDK sessions.
 	found map[*mcp.ServerSession][]string
 	// gated are the selected capability-gated tools; hidden are those whose
 	// capability is off for the account and are not registered.
@@ -69,22 +69,42 @@ func (m *management) queueTool(name, description string, add func()) {
 // tool whose API is refused while that capability is off. Previews were
 // listed to every account although each call failed (ADR-20261121140000).
 var toolCapability = map[string]string{
-	"gregale_search_logs":           "log-search",
-	"gregale_get_log_facets":        "log-search",
-	"gregale_list_incidents":        "incidents",
-	"gregale_get_incident":          "incidents",
-	"gregale_acknowledge_incident":  "incidents",
-	"gregale_add_incident_note":     "incidents",
-	"gregale_get_insight_events":    "product-analytics",
-	"gregale_get_insight_funnel":    "product-analytics",
-	"gregale_get_insight_retention": "product-analytics",
-	"gregale_get_insight_requests":  "product-analytics",
-	"gregale_list_insight_cohorts":  "product-analytics",
-	"gregale_list_saved_insights":   "saved-insights",
-	"gregale_run_saved_insight":     "saved-insights",
-	"gregale_auth_setup":            "application-auth",
-	"gregale_auth_status":           "application-auth",
-	"gregale_get_auth_config":       "application-auth",
+	postgresBackupCheckTool:                  "native-postgres-operations",
+	postgresBackupVerificationTool:           "native-postgres-operations",
+	environmentBackupCheckTool:               "native-postgres-operations",
+	environmentBackupAlertsTool:              "native-postgres-operations",
+	environmentBackupCoverageTool:            "native-postgres-operations",
+	environmentBackupSchedulePreviewTool:     "native-postgres-operations",
+	projectBackupScheduleImpactTool:          "native-postgres-operations",
+	projectBackupScheduleRecommendationsTool: "native-postgres-operations",
+	projectBackupScheduleChangePlanTool:      "native-postgres-operations",
+	projectBackupScheduleIssuesTool:          "native-postgres-operations",
+	projectBackupScheduleHistoryTool:         "native-postgres-operations",
+	projectBackupScheduleRecoveryStatusTool:  "native-postgres-operations",
+	projectBackupScheduleRecoveryTool:        "native-postgres-operations",
+	projectBackupScheduleFirstRunTool:        "native-postgres-operations",
+	planEnvironmentBackupBatchTool:           "native-postgres-operations",
+	applyEnvironmentBackupBatchTool:          "native-postgres-operations",
+	getEnvironmentBackupBatchTool:            "native-postgres-operations",
+	planPostgresBackupRefreshTool:            "native-postgres-operations",
+	applyPostgresBackupRefreshTool:           "native-postgres-operations",
+	getPostgresBackupRefreshTool:             "native-postgres-operations",
+	"gregale_search_logs":                    "log-search",
+	"gregale_get_log_facets":                 "log-search",
+	"gregale_list_incidents":                 "incidents",
+	"gregale_get_incident":                   "incidents",
+	"gregale_acknowledge_incident":           "incidents",
+	"gregale_add_incident_note":              "incidents",
+	"gregale_get_insight_events":             "product-analytics",
+	"gregale_get_insight_funnel":             "product-analytics",
+	"gregale_get_insight_retention":          "product-analytics",
+	"gregale_get_insight_requests":           "product-analytics",
+	"gregale_list_insight_cohorts":           "product-analytics",
+	"gregale_list_saved_insights":            "saved-insights",
+	"gregale_run_saved_insight":              "saved-insights",
+	"gregale_auth_setup":                     "application-auth",
+	"gregale_auth_status":                    "application-auth",
+	"gregale_get_auth_config":                "application-auth",
 }
 
 // unavailableCapabilities reads the account's hidden and disabled
@@ -110,7 +130,7 @@ func (m *management) unavailableCapabilities(ctx context.Context) (map[string]bo
 }
 
 // publishCatalog registers the queued tools and, above the cap, lists only
-// core per session. Agent-key servers select toolsets per request and list
+// pinned and discovered tools per session. Agent-key servers select toolsets per request and list
 // them all. A capability read happens only when a gated tool is selected,
 // so a core catalog starts without an API request.
 //
@@ -140,24 +160,26 @@ func (m *management) publishCatalog(s *mcp.Server) {
 		}
 		c.mu.Unlock()
 	}
-	available := slices.DeleteFunc(pending, func(t queuedTool) bool { return c.hidden[t.name] })
 	limit := m.opts.MaxListedTools
-	c.deferring = limit > 0 && len(available) > limit && !m.opts.agentKeyToolsetSelection
+	c.deferring = limit > 0 && len(pending) > limit && !m.opts.agentKeyToolsetSelection
 	c.limit, c.findable = limit, map[string]queuedTool{}
-	for _, t := range available {
-		if c.deferring && !toolsetIncludes(t.name, ToolsetCore) {
+	if c.deferring {
+		c.pinned = pinnedCatalogTools(pending, limit)
+	}
+	for _, t := range pending {
+		if c.hidden[t.name] {
+			continue
+		}
+		if c.deferring && !c.pinned[t.name] {
 			c.findable[t.name] = t
-		} else {
-			c.core++
 		}
 		t.add()
 	}
 	if c.deferring {
-		c.core++
 		m.toolNames[findToolsName] = true
 		m.toolWrites[findToolsName] = false
 		destructive := false
-		mcp.AddTool(s, &mcp.Tool{Name: findToolsName, Title: toolTitle(findToolsName), Description: "Find Gregale tools that are not listed yet and add them to this connection's tool list. This server lists core tools first because the full catalog is larger than many clients accept. Search by task words (for example: postgres schema, cron, domain, rollout, flags, budget); call the returned tools after your client refreshes its tool list.", OutputSchema: registeredToolOutputSchema(findToolsName), Annotations: &mcp.ToolAnnotations{Title: toolTitle(findToolsName), ReadOnlyHint: true, DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: toolOpenWorld(findToolsName)}},
+		mcp.AddTool(s, &mcp.Tool{Name: findToolsName, Title: toolTitle(findToolsName), Description: "Find tools available to this connection by task or name, for example release recovery, postgres schema, or budget. Refresh tools/list to see the matching schemas, then call the returned tools.", OutputSchema: registeredToolOutputSchema(findToolsName), Annotations: &mcp.ToolAnnotations{Title: toolTitle(findToolsName), ReadOnlyHint: true, DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: toolOpenWorld(findToolsName)}},
 			toolHandler(m, findToolsName, true, func(ctx context.Context, a findToolsArgs) (any, error) { return m.findTools(ctx, s, a) }))
 	}
 	if c.deferring || len(c.gated) > 0 {
@@ -165,8 +187,43 @@ func (m *management) publishCatalog(s *mcp.Server) {
 	}
 }
 
+// Prioritize entry points that let a new connection identify a release,
+// inspect the response, and resume an approved or interrupted operation.
+func pinnedCatalogTools(tools []queuedTool, limit int) map[string]bool {
+	const discoverySlots = 1
+	reserved := min(maxFoundTools, max(1, limit/8))
+	budget := max(0, limit-discoverySlots-reserved)
+	priority := []string{
+		openReleaseTool, continueFirstDeployTool, "gregale_context",
+		previewReviewTool, getDeploymentRebuildTool, getReleaseBuildLogsTool,
+		previewInspectionTool, "gregale_verify_preview", "gregale_verify_application_response",
+		productionPromotionVerifyTool, incidentRepairStatusTool, "gregale_get_deployment",
+		"gregale_get_saved_plan", "gregale_check_plan", "gregale_plan_promotion",
+		"gregale_wait_for_approval", "gregale_get_action_outcome", "gregale_get_plan",
+		"gregale_get_action", "gregale_get_rollback", "gregale_promote_deployment",
+	}
+
+	names := make([]string, 0, len(tools))
+	for _, t := range tools {
+		if toolsetIncludes(t.name, ToolsetCore) {
+			names = append(names, t.name)
+		}
+	}
+	slices.Sort(names)
+	pinned := make(map[string]bool, budget)
+	for _, name := range slices.Concat(priority, names) {
+		if len(pinned) == budget {
+			break
+		}
+		if _, selected := slices.BinarySearch(names, name); selected {
+			pinned[name] = true
+		}
+	}
+	return pinned
+}
+
 // catalogMiddleware refreshes capability-gated tools and narrows each
-// session's tools/list page to core plus the tools it found.
+// session's tools/list page to its pinned and discovered tools.
 func (m *management) catalogMiddleware(s *mcp.Server) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -182,11 +239,11 @@ func (m *management) catalogMiddleware(s *mcp.Server) mcp.Middleware {
 			session, _ := req.GetSession().(*mcp.ServerSession)
 			c := &m.catalog
 			c.mu.Lock()
-			found := c.found[session]
+			found := c.found[catalogSession(ctx, session)]
 			filtered := *page
 			filtered.Tools = make([]*mcp.Tool, 0, len(page.Tools))
 			for _, tool := range page.Tools {
-				if _, deferred := c.findable[tool.Name]; !deferred || slices.Contains(found, tool.Name) {
+				if tool.Name == findToolsName || (!c.hidden[tool.Name] && (c.pinned[tool.Name] || slices.Contains(found, tool.Name))) {
 					filtered.Tools = append(filtered.Tools, tool)
 				}
 			}
@@ -230,12 +287,11 @@ func (m *management) refreshCapabilities(ctx context.Context, s *mcp.Server) {
 		case !off && c.hidden[name]:
 			delete(c.hidden, name)
 			shown = append(shown, t)
-			if c.deferring && !toolsetIncludes(name, ToolsetCore) {
+			if c.deferring && !c.pinned[name] {
 				c.findable[name] = t
 			}
 		}
 	}
-	c.mu.Unlock()
 	if len(removed) > 0 {
 		s.RemoveTools(removed...)
 	}
@@ -244,6 +300,17 @@ func (m *management) refreshCapabilities(ctx context.Context, s *mcp.Server) {
 	for _, t := range shown {
 		t.add()
 	}
+	c.mu.Unlock()
+}
+
+// Each OAuth grant has its own management server. The stateless HTTP
+// transport creates a fresh SDK session on every request, so keep its
+// discovery state on the grant server. Stdio uses the actual MCP session.
+func catalogSession(ctx context.Context, session *mcp.ServerSession) *mcp.ServerSession {
+	if _, hosted := ctx.Value(grantContextKey{}).(*oauthGrant); hosted {
+		return nil
+	}
+	return session
 }
 
 type findToolsArgs struct {
@@ -275,13 +342,14 @@ func (m *management) findTools(ctx context.Context, s *mcp.Server, a findToolsAr
 	}
 	var session *mcp.ServerSession
 	if req, ok := ctx.Value(toolRequestKey{}).(*mcp.CallToolRequest); ok {
-		session = req.Session
+		session = catalogSession(ctx, req.Session)
 	}
 	c := &m.catalog
 	c.mu.Lock()
 	m.pruneClosedSessionsLocked(s)
 	found := c.found[session]
-	limit = max(min(limit, maxFoundTools, c.limit-c.core), 0)
+	slots := c.limit - len(c.pinned) - 1 // Keep discovery listed.
+	limit = min(limit, maxFoundTools, max(1, slots))
 	candidates := map[string]queuedTool{}
 	for name, t := range c.findable {
 		if !slices.Contains(found, name) {
@@ -290,28 +358,36 @@ func (m *management) findTools(ctx context.Context, s *mcp.Server, a findToolsAr
 	}
 	matches := matchTools(candidates, words, limit)
 	var removed []string
-	for len(found) > 0 && c.core+len(found)+len(matches) > c.limit {
-		removed = append(removed, found[0])
-		found = found[1:]
+	if slots > 0 {
+		for len(found)+len(matches) > slots {
+			removed = append(removed, found[0])
+			found = found[1:]
+		}
+		for _, t := range matches {
+			found = append(found, t.name)
+		}
+		c.found[session] = found
+		if session != nil && len(matches) > 0 {
+			// Re-adding one registered tool unchanged sends
+			// notifications/tools/list_changed for the updated listing.
+			matches[0].add()
+		}
 	}
-	for _, t := range matches {
-		found = append(found, t.name)
-	}
-	c.found[session] = found
-	remaining := len(c.findable) - len(found)
+	out := findToolsResult{Tools: []foundTool{}, Removed: removed, Remaining: len(c.findable) - len(found)}
 	c.mu.Unlock()
-	out := findToolsResult{Tools: []foundTool{}, Removed: removed, Remaining: remaining}
 	for _, t := range matches {
-		// Re-adding a registered tool replaces it unchanged and sends
-		// notifications/tools/list_changed, so this session lists again.
-		t.add()
 		set, _ := ToolsetOf(t.name)
 		out.Tools = append(out.Tools, foundTool{Name: t.name, Toolset: set, Description: firstSentence(t.description)})
 	}
-	if len(out.Tools) == 0 {
+	switch {
+	case len(out.Tools) == 0:
 		out.Note = "No unlisted tool matches; listed tools already cover it, or try other words."
-	} else {
-		out.Note = "Added to this session's tool list (notifications/tools/list_changed). If your client does not refresh, call the tools by name or reconnect with --toolsets " + toolsetsOf(out.Tools) + "."
+	case slots == 0:
+		out.Note = "Call the matching tool by name. This connection has one list slot and uses it for discovery."
+	case session == nil:
+		out.Note = "Added to this connection's tool list. Refresh tools/list to see their schemas, or call them by name."
+	default:
+		out.Note = "Added to this session's tool list (notifications/tools/list_changed). If your client does not refresh, call the tools by name or reconnect with --tools " + toolsetsOf(out.Tools) + "."
 	}
 	return out, nil
 }
@@ -324,7 +400,7 @@ func (m *management) pruneClosedSessionsLocked(s *mcp.Server) {
 		live[session] = true
 	}
 	for session := range m.catalog.found {
-		if !live[session] {
+		if session != nil && !live[session] {
 			delete(m.catalog.found, session)
 		}
 	}

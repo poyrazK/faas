@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import datetime
+from collections.abc import Mapping
+from typing import Any, TypeVar
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.preview_route_publication_status import (
+    PreviewRoutePublicationStatus,
+    check_preview_route_publication_status,
+)
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="PreviewRoutePublication")
+
+
+@_attrs_define
+class PreviewRoutePublication:
+    """The tracking result for a preview route comparison handed off to a release."""
+
+    status: PreviewRoutePublicationStatus
+    github_check_url: str | Unset = UNSET
+    published_at: datetime.datetime | Unset = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        status: str = self.status
+
+        github_check_url = self.github_check_url
+
+        published_at: str | Unset = UNSET
+        if not isinstance(self.published_at, Unset):
+            published_at = self.published_at.isoformat()
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "status": status,
+            }
+        )
+        if github_check_url is not UNSET:
+            field_dict["github_check_url"] = github_check_url
+        if published_at is not UNSET:
+            field_dict["published_at"] = published_at
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        status = check_preview_route_publication_status(d.pop("status"))
+
+        github_check_url = d.pop("github_check_url", UNSET)
+
+        _published_at = d.pop("published_at", UNSET)
+        published_at: datetime.datetime | Unset
+        if isinstance(_published_at, Unset):
+            published_at = UNSET
+        else:
+            published_at = datetime.datetime.fromisoformat(_published_at)
+
+        preview_route_publication = cls(
+            status=status,
+            github_check_url=github_check_url,
+            published_at=published_at,
+        )
+
+        preview_route_publication.additional_properties = d
+        return preview_route_publication
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

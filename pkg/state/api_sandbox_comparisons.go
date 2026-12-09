@@ -22,6 +22,7 @@ type apiSandboxComparison struct {
 	id, baselineRunID, candidateRunID string
 	createdAt                         time.Time
 	approvalPins                      APISandboxApprovalPins
+	repairDraft                       *api.ProductionReplayDraftPlan
 }
 
 func validateAPISandboxComparisonApps(baseline, candidate App) error {

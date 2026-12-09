@@ -17,11 +17,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/postgresrehearsal"
 )
 
-const postgresMigrationStatusUsage = "usage: gregale postgres migration status <run-id> [--app SLUG | --report FILE | --repo OWNER/REPO] [--base-sha SHA --head-sha SHA]\n       gregale postgres migration status --app SLUG --pr NUMBER [--base-sha SHA --head-sha SHA [--require-pass [--wait [--timeout DURATION]]]]"
+const postgresMigrationStatusUsage = "usage: gregale postgres migration status <run-id> [--app SLUG | --report FILE | --repo OWNER/REPO] [--base-sha SHA --head-sha SHA]\n       gregale postgres migration status --app SLUG --pr NUMBER [--base-sha SHA --head-sha SHA [--require-pass] [--require-traffic-pass] [--require-writer-pass --writer-migration PATH] [--wait [--timeout DURATION]]]"
 
 func cmdPostgresMigration(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(osStderr, "usage: gregale postgres migration <init|preflight|run|status>", "postgres")
+		PrintUsage(osStderr, "usage: gregale postgres migration <init|preflight|replay|run|status|suggest>", "postgres")
 		return 1
 	}
 	switch args[0] {
@@ -31,10 +31,14 @@ func cmdPostgresMigration(args []string) int {
 		return cmdPostgresMigrationRun(args[1:])
 	case "preflight":
 		return cmdPostgresMigrationPreflight(args[1:])
+	case "replay":
+		return cmdPostgresMigrationReplay(args[1:])
+	case "suggest":
+		return cmdPostgresMigrationSuggest(args[1:])
 	case subStatus:
 		return cmdPostgresMigrationStatus(args[1:])
 	default:
-		PrintUsage(osStderr, "usage: gregale postgres migration <init|preflight|run|status>", "postgres")
+		PrintUsage(osStderr, "usage: gregale postgres migration <init|preflight|replay|run|status|suggest>", "postgres")
 		return 1
 	}
 }
@@ -48,7 +52,10 @@ func cmdPostgresMigrationStatus(args []string) int {
 	baseSHA := fs.String("base-sha", "", "expected base commit")
 	headSHA := fs.String("head-sha", "", "expected candidate commit")
 	requirePass := fs.Bool("require-pass", false, "require a passing pull request rehearsal for the exact expected commits")
-	wait := fs.Bool("wait", false, "wait for pending evidence with --require-pass")
+	requireTraffic := fs.Bool("require-traffic-pass", false, "also require a passing migration traffic budget for the exact expected commits")
+	requireWriter := fs.Bool("require-writer-pass", false, "require passing staged writer evidence for the selected migration and exact commits")
+	writerMigration := fs.String("writer-migration", "", "repository-relative migration file required by --require-writer-pass")
+	wait := fs.Bool("wait", false, "wait for pending evidence with a required PR gate")
 	timeout := fs.Duration("timeout", 5*time.Minute, "maximum wait with --wait")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
@@ -58,8 +65,12 @@ func cmdPostgresMigrationStatus(args []string) int {
 		byPR = byPR || f.Name == "pr"
 		explicitTimeout = explicitTimeout || f.Name == "timeout"
 	})
-	if *wait && (!byPR || !*requirePass) {
-		return printErr("Invalid flags", errors.New("--wait requires --pr and --require-pass"))
+	gated := *requirePass || *requireTraffic || *requireWriter
+	if *requireWriter && !api.ValidPostgresWriterMigrationPath(*writerMigration) || !*requireWriter && *writerMigration != "" {
+		return printErr("Invalid flags", errors.New("--require-writer-pass and --writer-migration must be used together with a repository-relative migrations/*.sql file"))
+	}
+	if *wait && (!byPR || !gated) {
+		return printErr("Invalid flags", errors.New("--wait requires --pr and a required gate"))
 	}
 	if explicitTimeout && (!*wait || *timeout <= 0) {
 		return printErr("Invalid flags", errors.New("--timeout must be positive and requires --wait"))
@@ -73,9 +84,9 @@ func cmdPostgresMigrationStatus(args []string) int {
 		if *wait {
 			waitTimeout = *timeout
 		}
-		return cmdPostgresMigrationPRStatus(*app, *pr, *baseSHA, *headSHA, *requirePass, waitTimeout)
+		return cmdPostgresMigrationPRStatus(*app, *pr, *baseSHA, *headSHA, gated, *requireTraffic, *writerMigration, waitTimeout)
 	}
-	if *requirePass || fs.NArg() != 1 || *reportPath != "" && *repo != "" || *app != "" && (*reportPath != "" || *repo != "") {
+	if gated || fs.NArg() != 1 || *reportPath != "" && *repo != "" || *app != "" && (*reportPath != "" || *repo != "") {
 		PrintUsage(osStderr, postgresMigrationStatusUsage, "postgres")
 		return 1
 	}
@@ -237,6 +248,9 @@ func renderManagedMigrationRehearsal(run api.PostgresMigrationRehearsal) int {
 }
 
 func printManagedMigrationRunChecks(run api.PostgresMigrationRehearsal) {
+	if run.TestedPostgresMajor > 0 {
+		_, _ = fmt.Fprintf(osStdout, "Tested PostgreSQL major: %d\n", run.TestedPostgresMajor)
+	}
 	if run.BaseSmoke != nil {
 		_, _ = fmt.Fprintf(osStdout, "Previous release smoke query: %s\n", run.BaseSmoke.Status)
 	}
@@ -245,7 +259,7 @@ func printManagedMigrationRunChecks(run api.PostgresMigrationRehearsal) {
 	}
 	if run.CleanedAt != nil {
 		_, _ = fmt.Fprintf(osStdout, "Database removed: %s\n", run.CleanedAt.Format(time.RFC3339))
-	} else {
+	} else if !run.ExpiresAt.IsZero() {
 		_, _ = fmt.Fprintf(osStdout, "Run expires: %s\n", run.ExpiresAt.Format(time.RFC3339))
 	}
 }

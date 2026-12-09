@@ -22,13 +22,17 @@ from ..models.project_environment_promotion_status_response_verification_status 
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.postgres_promotion_query_capture import PostgresPromotionQueryCapture
     from ..models.project_environment_promotion_release_graph_response import (
         ProjectEnvironmentPromotionReleaseGraphResponse,
     )
     from ..models.project_environment_promotion_status_workload_response import (
         ProjectEnvironmentPromotionStatusWorkloadResponse,
     )
+    from ..models.project_promotion_backup_receipt import ProjectPromotionBackupReceipt
     from ..models.project_promotion_health import ProjectPromotionHealth
+    from ..models.project_promotion_postgres_schema_receipt import ProjectPromotionPostgresSchemaReceipt
+    from ..models.project_promotion_postgres_writer_receipt import ProjectPromotionPostgresWriterReceipt
 
 
 T = TypeVar("T", bound="ProjectEnvironmentPromotionStatusResponse")
@@ -47,6 +51,15 @@ class ProjectEnvironmentPromotionStatusResponse:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     workloads: list[ProjectEnvironmentPromotionStatusWorkloadResponse]
+    postgres_query_capture: PostgresPromotionQueryCapture | Unset = UNSET
+    """Historical database-wide query evidence saved for one exact promotion. Available with account-wide
+    PostgreSQL read access until expires_at."""
+    schema_receipt: ProjectPromotionPostgresSchemaReceipt | Unset = UNSET
+    """Durable schema observations from admission and queued dispatch for the approved manifest."""
+    writer_receipt: ProjectPromotionPostgresWriterReceipt | Unset = UNSET
+    """Retained writer checks from admission and queued dispatch. Requires PostgreSQL read access."""
+    backup_receipt: ProjectPromotionBackupReceipt | Unset = UNSET
+    """Recorded portable backup evidence from promotion admission. Visible with PostgreSQL read access."""
     health: ProjectPromotionHealth | Unset = UNSET
     """Durable destination health checkpoint. Includes counts only, without challenge tokens, credentials or
     response bodies."""
@@ -87,6 +100,22 @@ class ProjectEnvironmentPromotionStatusResponse:
         for workloads_item_data in self.workloads:
             workloads_item = workloads_item_data.to_dict()
             workloads.append(workloads_item)
+
+        postgres_query_capture: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.postgres_query_capture, Unset):
+            postgres_query_capture = self.postgres_query_capture.to_dict()
+
+        schema_receipt: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.schema_receipt, Unset):
+            schema_receipt = self.schema_receipt.to_dict()
+
+        writer_receipt: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.writer_receipt, Unset):
+            writer_receipt = self.writer_receipt.to_dict()
+
+        backup_receipt: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.backup_receipt, Unset):
+            backup_receipt = self.backup_receipt.to_dict()
 
         health: dict[str, Any] | Unset = UNSET
         if not isinstance(self.health, Unset):
@@ -147,6 +176,14 @@ class ProjectEnvironmentPromotionStatusResponse:
                 "workloads": workloads,
             }
         )
+        if postgres_query_capture is not UNSET:
+            field_dict["postgres_query_capture"] = postgres_query_capture
+        if schema_receipt is not UNSET:
+            field_dict["schema_receipt"] = schema_receipt
+        if writer_receipt is not UNSET:
+            field_dict["writer_receipt"] = writer_receipt
+        if backup_receipt is not UNSET:
+            field_dict["backup_receipt"] = backup_receipt
         if health is not UNSET:
             field_dict["health"] = health
         if sync_config is not UNSET:
@@ -178,13 +215,17 @@ class ProjectEnvironmentPromotionStatusResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.postgres_promotion_query_capture import PostgresPromotionQueryCapture
         from ..models.project_environment_promotion_release_graph_response import (
             ProjectEnvironmentPromotionReleaseGraphResponse,
         )
         from ..models.project_environment_promotion_status_workload_response import (
             ProjectEnvironmentPromotionStatusWorkloadResponse,
         )
+        from ..models.project_promotion_backup_receipt import ProjectPromotionBackupReceipt
         from ..models.project_promotion_health import ProjectPromotionHealth
+        from ..models.project_promotion_postgres_schema_receipt import ProjectPromotionPostgresSchemaReceipt
+        from ..models.project_promotion_postgres_writer_receipt import ProjectPromotionPostgresWriterReceipt
 
         d = dict(src_dict)
         promotion_id = d.pop("promotion_id")
@@ -209,6 +250,34 @@ class ProjectEnvironmentPromotionStatusResponse:
             workloads_item = ProjectEnvironmentPromotionStatusWorkloadResponse.from_dict(workloads_item_data)
 
             workloads.append(workloads_item)
+
+        _postgres_query_capture = d.pop("postgres_query_capture", UNSET)
+        postgres_query_capture: PostgresPromotionQueryCapture | Unset
+        if isinstance(_postgres_query_capture, Unset):
+            postgres_query_capture = UNSET
+        else:
+            postgres_query_capture = PostgresPromotionQueryCapture.from_dict(_postgres_query_capture)
+
+        _schema_receipt = d.pop("schema_receipt", UNSET)
+        schema_receipt: ProjectPromotionPostgresSchemaReceipt | Unset
+        if isinstance(_schema_receipt, Unset):
+            schema_receipt = UNSET
+        else:
+            schema_receipt = ProjectPromotionPostgresSchemaReceipt.from_dict(_schema_receipt)
+
+        _writer_receipt = d.pop("writer_receipt", UNSET)
+        writer_receipt: ProjectPromotionPostgresWriterReceipt | Unset
+        if isinstance(_writer_receipt, Unset):
+            writer_receipt = UNSET
+        else:
+            writer_receipt = ProjectPromotionPostgresWriterReceipt.from_dict(_writer_receipt)
+
+        _backup_receipt = d.pop("backup_receipt", UNSET)
+        backup_receipt: ProjectPromotionBackupReceipt | Unset
+        if isinstance(_backup_receipt, Unset):
+            backup_receipt = UNSET
+        else:
+            backup_receipt = ProjectPromotionBackupReceipt.from_dict(_backup_receipt)
 
         _health = d.pop("health", UNSET)
         health: ProjectPromotionHealth | Unset
@@ -293,6 +362,10 @@ class ProjectEnvironmentPromotionStatusResponse:
             created_at=created_at,
             updated_at=updated_at,
             workloads=workloads,
+            postgres_query_capture=postgres_query_capture,
+            schema_receipt=schema_receipt,
+            writer_receipt=writer_receipt,
+            backup_receipt=backup_receipt,
             health=health,
             sync_config=sync_config,
             error=error,

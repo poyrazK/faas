@@ -2,10 +2,12 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { GitHubCIGate } from './GitHubCIGate.js';
 /**
  * Customer-owned project-level GitHub deployment behaviour.
  */
 export type GitHubDeploymentPolicy = {
+  ci_gate?: GitHubCIGate;
   project_id: string;
   /**
    * Repository-relative root used when the project has a root workload.
@@ -38,6 +40,18 @@ export type GitHubDeploymentPolicy = {
    * The single production deploy authority; GitHub App PR previews continue in either mode.
    */
   production_trigger: 'webhook' | 'actions';
+  /**
+   * Repository-relative Playwright spec configured for app-mode PR previews.
+   */
+  preview_browser_spec?: string;
+  /**
+   * The browser check is in setup and preview readiness is independent of its result.
+   */
+  preview_browser_advisory?: boolean;
+  /**
+   * Repository-relative GitHub Actions workflow for the browser check.
+   */
+  preview_browser_workflow?: string;
   /**
    * How pull requests are previewed. `app` gives each previewed
    * workload its own preview app. `branch` makes environment branch

@@ -20,13 +20,21 @@ type queryControlsScheduler interface {
 }
 
 func (p *Provider) ListSessions(ctx context.Context, resourceID string) (dbguest.Sessions, error) {
+	return p.readSessions(ctx, resourceID, 0)
+}
+
+func (p *Provider) LookupSession(ctx context.Context, resourceID string, pid int32) (dbguest.Sessions, error) {
+	return p.readSessions(ctx, resourceID, pid)
+}
+
+func (p *Provider) readSessions(ctx context.Context, resourceID string, pid int32) (dbguest.Sessions, error) {
 	client, ok := p.scheduler.(queryControlsScheduler)
 	if !ok {
 		return dbguest.Sessions{}, managedpostgres.ErrUnsupported
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	response, err := client.ListDatabaseSessions(ctx, &scheddpb.ListDatabaseSessionsRequest{DatabaseId: resourceUUID(resourceID), DatabaseName: p.cfg.Database})
+	response, err := client.ListDatabaseSessions(ctx, &scheddpb.ListDatabaseSessionsRequest{DatabaseId: resourceUUID(resourceID), DatabaseName: p.cfg.Database, SessionPid: pid})
 	if status.Code(err) == codes.Unimplemented {
 		return dbguest.Sessions{}, managedpostgres.ErrUnsupported
 	}
@@ -37,7 +45,7 @@ func (p *Provider) ListSessions(ctx context.Context, resourceID string) (dbguest
 	case dbguest.DiagnosticsParked:
 		return dbguest.Sessions{State: dbguest.DiagnosticsParked}, nil
 	case dbguest.DiagnosticsAvailable:
-		if sample := diagnosticspb.DecodeSessions(response.GetSample()); sample != nil {
+		if sample := diagnosticspb.DecodeSessions(response.GetSample()); sample != nil && (pid == 0 || sample.MatchesPID(pid)) {
 			return dbguest.Sessions{State: dbguest.DiagnosticsAvailable, Sample: sample}, nil
 		}
 	}
