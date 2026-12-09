@@ -72014,6 +72014,71 @@ CREATE TABLE public.sandbox_jobs (
 
 
 --
+-- Name: sandbox_named_volume_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_named_volume_versions (
+    id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    session_id uuid,
+    node_id text NOT NULL,
+    reason text NOT NULL,
+    state text NOT NULL,
+    size_bytes bigint DEFAULT 0 NOT NULL,
+    data_chunks integer DEFAULT 0 NOT NULL,
+    uploaded_bytes bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    stored_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    CONSTRAINT sandbox_named_volume_versions_check CHECK (((state = 'deleted'::text) = (deleted_at IS NOT NULL))),
+    CONSTRAINT sandbox_named_volume_versions_check1 CHECK (((state <> 'stored'::text) OR (stored_at IS NOT NULL))),
+    CONSTRAINT sandbox_named_volume_versions_data_chunks_check CHECK ((data_chunks >= 0)),
+    CONSTRAINT sandbox_named_volume_versions_node_id_check CHECK ((node_id <> ''::text)),
+    CONSTRAINT sandbox_named_volume_versions_reason_check CHECK ((reason = ANY (ARRAY['periodic'::text, 'pause'::text, 'end'::text, 'requested'::text]))),
+    CONSTRAINT sandbox_named_volume_versions_size_bytes_check CHECK ((size_bytes >= 0)),
+    CONSTRAINT sandbox_named_volume_versions_state_check CHECK ((state = ANY (ARRAY['uploading'::text, 'stored'::text, 'deleted'::text]))),
+    CONSTRAINT sandbox_named_volume_versions_uploaded_bytes_check CHECK ((uploaded_bytes >= 0))
+);
+
+
+--
+-- Name: TABLE sandbox_named_volume_versions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_named_volume_versions IS 'ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.';
+
+
+--
+-- Name: sandbox_named_volumes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_named_volumes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    size_gb integer NOT NULL,
+    node_id text,
+    writer_session_id uuid,
+    latest_version_id uuid,
+    labels jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    CONSTRAINT sandbox_named_volumes_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT sandbox_named_volumes_node_id_check CHECK (((node_id IS NULL) OR (node_id <> ''::text))),
+    CONSTRAINT sandbox_named_volumes_size_gb_check CHECK (((size_gb >= 1) AND (size_gb <= 1024)))
+);
+
+
+--
+-- Name: TABLE sandbox_named_volumes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_named_volumes IS 'ADR-20261209094558 §2: an account''s sandbox volume apart from any session; one writer, many read-only versions.';
+
+
+--
 -- Name: sandbox_ports; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -72147,6 +72212,33 @@ CREATE TABLE public.sandbox_session_usage (
 --
 
 COMMENT ON TABLE public.sandbox_session_usage IS 'ADR-20261027090013 step 11 measured private memory of sandbox session VMs, cumulative, written by agentd from vmmd''s usage frames; not billed yet.';
+
+
+--
+-- Name: sandbox_session_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_session_volume_attachments (
+    session_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    mode text NOT NULL,
+    version_id uuid,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_session_volume_attachments_check CHECK (((mode = 'ro'::text) OR (version_id IS NULL))),
+    CONSTRAINT sandbox_session_volume_attachments_mode_check CHECK ((mode = ANY (ARRAY['rw'::text, 'ro'::text]))),
+    CONSTRAINT sandbox_session_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT sandbox_session_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE sandbox_session_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_session_volume_attachments IS 'ADR-20261209094558 §2.3: the named volumes a session attached at create, read-write or a version read-only.';
 
 
 --
@@ -91451,6 +91543,22 @@ ALTER TABLE ONLY public.sandbox_jobs
 
 
 --
+-- Name: sandbox_named_volume_versions sandbox_named_volume_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_named_volume_versions
+    ADD CONSTRAINT sandbox_named_volume_versions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_named_volumes sandbox_named_volumes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_named_volumes
+    ADD CONSTRAINT sandbox_named_volumes_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_ports sandbox_ports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -91488,6 +91596,30 @@ ALTER TABLE ONLY public.sandbox_session_domains
 
 ALTER TABLE ONLY public.sandbox_session_usage
     ADD CONSTRAINT sandbox_session_usage_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_pkey PRIMARY KEY (session_id, volume_id);
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_session_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_session_id_mount_path_key UNIQUE (session_id, mount_path);
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_session_id_position_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_session_id_position_key UNIQUE (session_id, "position");
 
 
 --
@@ -105817,6 +105949,27 @@ CREATE INDEX sandbox_jobs_runnable_idx ON public.sandbox_jobs USING btree (next_
 
 
 --
+-- Name: sandbox_named_volume_versions_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_named_volume_versions_volume ON public.sandbox_named_volume_versions USING btree (volume_id, created_at DESC) WHERE (state <> 'deleted'::text);
+
+
+--
+-- Name: sandbox_named_volumes_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_named_volumes_name ON public.sandbox_named_volumes USING btree (account_id, name) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: sandbox_named_volumes_writer; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_named_volumes_writer ON public.sandbox_named_volumes USING btree (writer_session_id) WHERE (writer_session_id IS NOT NULL);
+
+
+--
 -- Name: sandbox_ports_tcp_public_port_uniq; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -105842,6 +105995,20 @@ CREATE UNIQUE INDEX sandbox_session_captures_live_pause ON public.sandbox_sessio
 --
 
 CREATE INDEX sandbox_session_usage_account_idx ON public.sandbox_session_usage USING btree (account_id, updated_at DESC);
+
+
+--
+-- Name: sandbox_session_volume_attachments_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_session_volume_attachments_version ON public.sandbox_session_volume_attachments USING btree (version_id) WHERE (version_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_session_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_session_volume_attachments_volume ON public.sandbox_session_volume_attachments USING btree (volume_id);
 
 
 --
@@ -134691,6 +134858,38 @@ ALTER TABLE ONLY public.sandbox_jobs
 
 
 --
+-- Name: sandbox_named_volume_versions sandbox_named_volume_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_named_volume_versions
+    ADD CONSTRAINT sandbox_named_volume_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_named_volume_versions sandbox_named_volume_versions_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_named_volume_versions
+    ADD CONSTRAINT sandbox_named_volume_versions_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_named_volumes sandbox_named_volumes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_named_volumes
+    ADD CONSTRAINT sandbox_named_volumes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_named_volumes sandbox_named_volumes_writer_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_named_volumes
+    ADD CONSTRAINT sandbox_named_volumes_writer_session_id_fkey FOREIGN KEY (writer_session_id) REFERENCES public.sandbox_sessions(id) ON DELETE SET NULL;
+
+
+--
 -- Name: sandbox_ports sandbox_ports_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -134744,6 +134943,38 @@ ALTER TABLE ONLY public.sandbox_session_usage
 
 ALTER TABLE ONLY public.sandbox_session_usage
     ADD CONSTRAINT sandbox_session_usage_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_version_id_fkey FOREIGN KEY (version_id) REFERENCES public.sandbox_named_volume_versions(id);
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
 
 
 --

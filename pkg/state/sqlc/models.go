@@ -19183,6 +19183,38 @@ type SandboxJobSecret struct {
 	Version       int64
 }
 
+// ADR-20261209094558 §2: an account's sandbox volume apart from any session; one writer, many read-only versions.
+type SandboxNamedVolume struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	Name            string
+	SizeGb          int32
+	NodeID          pgtype.Text
+	WriterSessionID pgtype.UUID
+	LatestVersionID pgtype.UUID
+	Labels          []byte
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
+}
+
+// ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.
+type SandboxNamedVolumeVersion struct {
+	ID            pgtype.UUID
+	VolumeID      pgtype.UUID
+	AccountID     pgtype.UUID
+	SessionID     pgtype.UUID
+	NodeID        string
+	Reason        string
+	State         string
+	SizeBytes     int64
+	DataChunks    int32
+	UploadedBytes int64
+	CreatedAt     pgtype.Timestamptz
+	StoredAt      pgtype.Timestamptz
+	DeletedAt     pgtype.Timestamptz
+}
+
 // ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.
 type SandboxPort struct {
 	SandboxID  pgtype.UUID
@@ -19343,6 +19375,18 @@ type SandboxSessionUsage struct {
 	BasePrivateMbMs         int64
 	BaseUnpausedPrivateMbMs int64
 	BaseBillableMbMs        int64
+}
+
+// ADR-20261209094558 §2.3: the named volumes a session attached at create, read-write or a version read-only.
+type SandboxSessionVolumeAttachment struct {
+	SessionID pgtype.UUID
+	VolumeID  pgtype.UUID
+	AccountID pgtype.UUID
+	Mode      string
+	VersionID pgtype.UUID
+	MountPath string
+	Position  int16
+	CreatedAt pgtype.Timestamptz
 }
 
 type SandboxStorageHour struct {
