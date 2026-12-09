@@ -3407,7 +3407,7 @@
       "name": "Redis-compatible cache (Valkey)",
       "category": "data",
       "description": "Create a Redis-compatible Valkey cache that scales to zero and bind it to an app.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",

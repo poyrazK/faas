@@ -138,6 +138,14 @@ after a release whose gregalectl reads it has shipped; rolling back past that
 release means removing the key first. Feature stages in the manifest, such as
 `service_tcp` (ADR-576), turn on one stage per rollout and off in reverse.
 
+vmmd's resource journal follows it too. The reader refuses an unknown
+adoption kind or field, and a vmmd that cannot read its journal does not
+start. So a new kind or block is read (and its VM killed) one release before
+any release writes it. Sandbox session adoption (ADR-20261122132055 amendment
+"adoption across a vmmd restart") reads kind `sandbox` first and keeps its
+`sandbox` block raw, so the writer can add fields to it without another
+reader release.
+
 **Headers and trailers between gateways are part of the N±1 contract.**
 gatewayd-public runs on the control-plane host and moves with the
 control-plane stage, so for a whole rollout it sits in front of N-1 compute

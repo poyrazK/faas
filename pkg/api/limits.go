@@ -3605,6 +3605,32 @@ const (
 	AnalyticsSweepBatch = 10_000
 )
 
+// Analytics cold tier (ADR 20261208165344). A plan whose
+// AnalyticsRetentionDays exceeds AnalyticsHotDays keeps older days as sealed
+// objects in the archive bucket and day summaries in Postgres.
+const (
+	// AnalyticsHotDays is how many days of raw events stay in Postgres;
+	// funnels, retention, cohorts and breakdowns read only these.
+	AnalyticsHotDays = 90
+	// AnalyticsArchiveDaysPerPass bounds the (environment, day) pairs one
+	// archive pass writes.
+	AnalyticsArchiveDaysPerPass = 20
+	// AnalyticsArchiveDeleteBatches bounds the AnalyticsSweepBatch deletes
+	// one pass runs for an archived day; the rest go next pass.
+	AnalyticsArchiveDeleteBatches = 10
+	// AnalyticsArchiveExpirePerPass bounds the archived days one pass
+	// deletes after their retention.
+	AnalyticsArchiveExpirePerPass = 200
+	// AnalyticsArchivePartRows bounds one sealed part of an archived day,
+	// which bounds what apid holds in memory while archiving and what one
+	// download page re-reads.
+	AnalyticsArchivePartRows = 100_000
+	// AnalyticsArchiveDeleteGrace is how long a done day's raw events stay
+	// in Postgres, so a download that started before the day was archived
+	// still reads them; a download cursor lives a little less.
+	AnalyticsArchiveDeleteGrace = 24 * time.Hour
+)
+
 // Experiment analytics metrics, CUPED and cohorts (ADR 20261119102741).
 // Per-plan cohort membership is Limits.AnalyticsCohortMaxMembers.
 const (
