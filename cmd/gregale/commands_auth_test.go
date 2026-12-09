@@ -354,6 +354,9 @@ func TestReadAuthzFileAcceptsOnlyRolesAndPolicies(t *testing.T) {
 func authIssuerServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Request) bool) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if main.ServeCompletedRestart(w, r) {
+			return
+		}
 		if r.Method == "GET" && r.URL.Path == "/v1/apps/shop-auth" {
 			main.WriteJSONTest(w, map[string]any{"id": "auth-app", "slug": "shop-auth", "type": "app", "url": "https://shop-auth.gregale.app"})
 			return

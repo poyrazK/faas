@@ -32,6 +32,9 @@ func newCapacityAPI(t *testing.T, present ...string) *capacityAPI {
 		c.present = append(c.present, api.AppSecretResponse{Key: key, Scope: "default"})
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if main.ServeCompletedRestart(w, r) {
+			return
+		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		body, _ := io.ReadAll(r.Body)

@@ -99,9 +99,28 @@ func TestDataAPIPoolCounterResetIsNotAHealthIncident(t *testing.T) {
 	for _, count := range []int{9, 0} {
 		pool := main.ParseDataAPIHealthPool(json.RawMessage(strings.ReplaceAll(dataAPIHealthPoolFixture(2), `"timeouts_total":0`, fmt.Sprintf(`"timeouts_total":%d`, count))), 2)
 		report := &main.DataAPIHealthReport{}
-		main.DescribeDataAPIPool(report, pool)
+		main.DescribeDataAPIPool(report, pool, true)
 		if report.Partial || len(report.CurrentFindings) != 0 {
 			t.Fatal("a cumulative counter or reset became a current incident")
+		}
+	}
+}
+
+// PostgREST's metrics handler runs its own SQL, so an idle API reports one
+// waiter while health reads it. Only waiters with requests in flight count.
+func TestDataAPIPoolWaitingNeedsRequestsInFlight(t *testing.T) {
+	for _, inFlight := range []bool{false, true} {
+		pool := main.ParseDataAPIHealthPool(json.RawMessage(strings.ReplaceAll(dataAPIHealthPoolFixture(2), `"waiting":0`, `"waiting":1`)), 2)
+		report := &main.DataAPIHealthReport{}
+		main.DescribeDataAPIPool(report, pool, inFlight)
+		found := false
+		for _, f := range report.CurrentFindings {
+			if strings.Contains(fmt.Sprint(f), "pool_waiting") {
+				found = true
+			}
+		}
+		if found != inFlight {
+			t.Fatalf("inFlight=%v: pool_waiting found=%v, findings %+v", inFlight, found, report.CurrentFindings)
 		}
 	}
 }

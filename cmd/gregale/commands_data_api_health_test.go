@@ -36,7 +36,7 @@ func dataAPIHealthPoolFixture(capacity int) string {
 }
 
 func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T) {
-	for _, scenario := range []string{"healthy", "saturated", "paused", "unready", "engine-exit", "legacy", "edge-health", "redirect", "partial-logs", "logs-unavailable", "deadline", "pool-waiting", "pool-timeouts", "pool-missing", "pool-invalid", "pool-unknown", "budget-unknown", "budget-exceeded", "database-timings"} {
+	for _, scenario := range []string{"healthy", "saturated", "paused", "unready", "engine-exit", "legacy", "edge-health", "redirect", "partial-logs", "logs-unavailable", "deadline", "pool-waiting", "pool-waiting-idle", "pool-timeouts", "pool-missing", "pool-invalid", "pool-unknown", "budget-unknown", "budget-exceeded", "database-timings"} {
 		t.Run(scenario, func(t *testing.T) {
 			var redirected, reads atomic.Int32
 			target := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { redirected.Add(1) }))
@@ -78,6 +78,9 @@ func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T
 					return
 				case "saturated":
 					ready, active = false, 2
+				case "pool-waiting":
+					// A waiter only matters with requests in flight.
+					active = 1
 				case "paused":
 					refresh = "paused"
 				case "unready", "engine-exit":
@@ -88,7 +91,8 @@ func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T
 				}
 				body := dataAPIHealthFixture(ready, refresh, active)
 				switch scenario {
-				case "pool-waiting":
+				case "pool-waiting", "pool-waiting-idle":
+					// Idle, the waiter is PostgREST's own metrics query.
 					body = strings.ReplaceAll(body, `"waiting":0`, `"waiting":1`)
 				case "pool-timeouts":
 					body = strings.ReplaceAll(body, `"timeouts_total":0`, `"timeouts_total":9`)
@@ -209,7 +213,7 @@ func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T
 			if scenario == "legacy" || scenario == "edge-health" {
 				wantReads++
 			}
-			if (code == 0) != (scenario == "healthy" || scenario == "pool-timeouts" || scenario == "database-timings") || reads.Load() != wantReads || redirected.Load() != 0 {
+			if (code == 0) != (scenario == "healthy" || scenario == "pool-timeouts" || scenario == "pool-waiting-idle" || scenario == "budget-unknown" || scenario == "database-timings") || reads.Load() != wantReads || redirected.Load() != 0 {
 				t.Fatalf("exit=%d reads=%d redirects=%d report=%+v", code, reads.Load(), redirected.Load(), report)
 			}
 			if scenario == "edge-health" && (report.Status != "unknown" || !slices.Contains(report.PartialReasons, "readiness_edge_answered")) {
