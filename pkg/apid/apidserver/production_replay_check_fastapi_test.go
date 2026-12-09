@@ -35,9 +35,9 @@ type comparisonCheckPublisher struct {
 	provider              *comparisonCheckProvider
 }
 
-func newComparisonCheckPublisher(t *testing.T, f productionDiagnosisFixture, canary *comparisonCanaryFixture, candidate, comparison string) *comparisonCheckPublisher {
+func newComparisonCheckPublisher(ctx context.Context, t *testing.T, f productionDiagnosisFixture, canary *comparisonCanaryFixture, candidate, comparison string) *comparisonCheckPublisher {
 	t.Helper()
-	d, err := f.admin.GetDeployment(t.Context(), candidate)
+	d, err := f.admin.GetDeployment(ctx, candidate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,13 +45,12 @@ func newComparisonCheckPublisher(t *testing.T, f productionDiagnosisFixture, can
 		provider: &comparisonCheckProvider{commit: d.CommitSHA, key: "gregale/production-verification/" + candidate}}
 }
 
-func (p *comparisonCheckPublisher) publish(status string, fragments ...string) {
+func (p *comparisonCheckPublisher) publish(ctx context.Context, status string, fragments ...string) {
 	if p == nil {
 		return
 	}
 	t := p.t
 	t.Helper()
-	ctx := t.Context()
 	// Recreate the publisher and token cache for each wakeup. Only the
 	// provider and the database retain the check ID across calls.
 	checks := &githubd.ChecksAPI{AppID: 42, HTTP: p.provider, Tokens: githubd.NewTokenCache(comparisonCheckToken{}, time.Minute)}

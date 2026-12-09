@@ -3,6 +3,7 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -47,10 +48,9 @@ func assertComparisonAdvanceUnavailable(t *testing.T, f productionDiagnosisFixtu
 	}
 }
 
-func testReviewedComparisonCanaryAdvance(t *testing.T, f productionDiagnosisFixture, release productionRepairReleaseFixture,
+func testReviewedComparisonCanaryAdvance(ctx context.Context, t *testing.T, f productionDiagnosisFixture, release productionRepairReleaseFixture,
 	observed previewrepro.ProductionFixRelease) {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {

@@ -1051,7 +1051,8 @@ func TestPreviewFailedContractDiagnosisSurvivesNewHead(t *testing.T) {
 			cmd.Env = append(os.Environ(), "GREGALE_API_URL="+customer.URL, "GREGALE_TOKEN="+token)
 			out, err := cmd.Output()
 			exit := 0
-			if e, ok := err.(*exec.ExitError); ok {
+			var e *exec.ExitError
+			if errors.As(err, &e) {
 				exit = e.ExitCode()
 			} else {
 				must(err)

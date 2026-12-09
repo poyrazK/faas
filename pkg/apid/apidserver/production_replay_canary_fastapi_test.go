@@ -55,10 +55,9 @@ func (p comparisonFastAPIProbes) ProbeStatus(ctx context.Context, _, id, token, 
 	return p.status(ctx, id, path)
 }
 
-func testComparisonCanaryOutcome(t *testing.T, f productionDiagnosisFixture, release productionRepairReleaseFixture,
+func testComparisonCanaryOutcome(ctx context.Context, t *testing.T, f productionDiagnosisFixture, release productionRepairReleaseFixture,
 	candidate, predecessor string, decoy *atomic.Bool, read func(string) previewrepro.ProductionFixRelease) {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -73,9 +72,9 @@ func testComparisonCanaryOutcome(t *testing.T, f productionDiagnosisFixture, rel
 	attempt := accepted.PromotionAttemptID
 	var publisher *comparisonCheckPublisher
 	if release.canary.publisherPool != nil {
-		publisher = newComparisonCheckPublisher(t, f, release.canary, candidate, accepted.ComparisonID)
+		publisher = newComparisonCheckPublisher(ctx, t, f, release.canary, candidate, accepted.ComparisonID)
 	}
-	publisher.publish(api.ReleaseGitHubCheckRollingOut, "1%", "Held until GET /catalog")
+	publisher.publish(ctx, api.ReleaseGitHubCheckRollingOut, "1%", "Held until GET /catalog")
 	assertHeld := func() {
 		t.Helper()
 		_, err := f.admin.AdvanceCanary(ctx, candidate, 0)
@@ -89,7 +88,7 @@ func testComparisonCanaryOutcome(t *testing.T, f productionDiagnosisFixture, rel
 		assertComparisonAdvanceUnavailable(t, f, accepted.ComparisonID)
 	}
 	if fixture := release.canary.manualAbort; fixture != nil {
-		testApprovedComparisonCanaryAbort(t, f, release, *fixture, accepted)
+		testApprovedComparisonCanaryAbort(ctx, t, f, release, *fixture, accepted)
 		return
 	}
 	release.runVerifier()
@@ -106,17 +105,17 @@ func testComparisonCanaryOutcome(t *testing.T, f productionDiagnosisFixture, rel
 		observed.Rollout.Check.Predecessor.ObservedDeploymentID != predecessor {
 		t.Fatalf("the comparison canary lost its paired observations: %+v", observed.Rollout)
 	}
-	publisher.publish(api.ReleaseGitHubCheckRollingOut, "1%", "Canary GET /catalog", "Predecessor GET /catalog", candidate, predecessor)
+	publisher.publish(ctx, api.ReleaseGitHubCheckRollingOut, "1%", "Canary GET /catalog", "Predecessor GET /catalog", candidate, predecessor)
 	if release.canary.activeRollout != nil {
-		testActiveProductionRollout(t, f, release, observed)
+		testActiveProductionRollout(ctx, t, f, release, observed)
 		return
 	}
 	if release.canary.reviewedAdvance != nil {
-		testReviewedComparisonCanaryAdvance(t, f, release, observed)
+		testReviewedComparisonCanaryAdvance(ctx, t, f, release, observed)
 		return
 	}
 	if release.canary.healthStageNewer != nil {
-		testComparisonCanaryHealthEvidence(t, f, release, accepted, read)
+		testComparisonCanaryHealthEvidence(ctx, t, f, release, accepted, read)
 		return
 	}
 	var notifications *comparisonRolloutWebhookFixture
@@ -138,7 +137,7 @@ func testComparisonCanaryOutcome(t *testing.T, f productionDiagnosisFixture, rel
 		assertHeld()
 		release.releaseLease(attempt)
 		release.runVerifier()
-		publisher.publish(api.ReleaseGitHubCheckAborted, "Waiting for GET /catalog", predecessor)
+		publisher.publish(ctx, api.ReleaseGitHubCheckAborted, "Waiting for GET /catalog", predecessor)
 		if notifications != nil {
 			notifications.requireRetriedOutcome(t, accepted, api.ReleaseGitHubCheckAborted, 0)
 			notifications.restart()
@@ -146,7 +145,7 @@ func testComparisonCanaryOutcome(t *testing.T, f productionDiagnosisFixture, rel
 		release.releaseLease(attempt)
 		release.runVerifier()
 		aborted := read("rollout_aborted")
-		publisher.publish(api.ReleaseGitHubCheckAborted, "Canary GET /catalog returned HTTP 500 from "+candidate,
+		publisher.publish(ctx, api.ReleaseGitHubCheckAborted, "Canary GET /catalog returned HTTP 500 from "+candidate,
 			"Restored predecessor GET /catalog returned HTTP 200 from "+predecessor)
 		proof := aborted.Rollout.Check.Restoration
 		stable, err := f.admin.GetDeployment(ctx, predecessor)
@@ -169,7 +168,7 @@ func testComparisonCanaryOutcome(t *testing.T, f productionDiagnosisFixture, rel
 			t.Fatalf("balanced step %d served %d%% instead of %d%%", step, result.Deployment.TrafficPercent, percent)
 		}
 	}
-	publisher.publish(api.ReleaseGitHubCheckVerifying, "At 100%", "Waiting for GET /catalog")
+	publisher.publish(ctx, api.ReleaseGitHubCheckVerifying, "At 100%", "Waiting for GET /catalog")
 	if notifications != nil {
 		notifications.requireCutoverWithoutOutcome(t)
 	}
@@ -203,7 +202,7 @@ func testComparisonCanaryOutcome(t *testing.T, f productionDiagnosisFixture, rel
 		return
 	}
 	verified := read("verified")
-	publisher.publish(api.ReleaseGitHubCheckVerified, "Production GET /catalog returned HTTP 200 from "+candidate)
+	publisher.publish(ctx, api.ReleaseGitHubCheckVerified, "Production GET /catalog returned HTTP 200 from "+candidate)
 	proof := verified.Verification
 	if verified.PromotionAttemptID != attempt || verified.Rollout.TrafficPercent != 100 || proof == nil ||
 		proof.ObservedDeploymentID != candidate || !proof.VerifiesExpectedDeployment() || proof.ProductionVerificationPath() != "/catalog" {

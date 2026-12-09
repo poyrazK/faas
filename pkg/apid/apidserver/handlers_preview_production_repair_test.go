@@ -111,9 +111,8 @@ type productionRepairFixture struct {
 	submit                         func(productionDraftTestInput)
 }
 
-func testProductionRepairFromReceipt(t *testing.T, f productionRepairFixture) {
+func testProductionRepairFromReceipt(ctx context.Context, t *testing.T, f productionRepairFixture) {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -139,7 +138,7 @@ func testProductionRepairFromReceipt(t *testing.T, f productionRepairFixture) {
 		expected.RecordedHTTPStatus != 500 || expected.PromotionAttemptID != attempt || !strings.Contains(command, attempt) {
 		t.Fatalf("MCP handoff lost original production provenance: %+v %s", expected, command)
 	}
-	checkout, testEnv, testedTree := checkLocalProductionRepair(t, f, expected)
+	checkout, testEnv, testedTree := checkLocalProductionRepair(ctx, t, f, expected)
 	current, err := f.admin.GetDeployment(ctx, newer.ID)
 	must(err)
 	if current.TrafficPercent != 100 || browserRepairGitHead(ctx, t, f.source, "HEAD") != newer.CommitSHA {
@@ -151,13 +150,13 @@ func testProductionRepairFromReceipt(t *testing.T, f productionRepairFixture) {
 	}
 }
 
-func testProductionRepairFromIncident(t *testing.T, f productionRepairFixture, id string) {
+func testProductionRepairFromIncident(ctx context.Context, t *testing.T, f productionRepairFixture, id string) {
 	t.Helper()
-	current, err := f.admin.GetDeployment(t.Context(), f.predecessor)
+	current, err := f.admin.GetDeployment(ctx, f.predecessor)
 	if err != nil || current.TrafficPercent != 100 {
 		t.Fatalf("repair must start after the checked rollback: %+v (%v)", current, err)
 	}
-	sourceHead := browserRepairGitHead(t.Context(), t, f.source, "HEAD")
+	sourceHead := browserRepairGitHead(ctx, t, f.source, "HEAD")
 	if sourceHead == f.commit {
 		t.Fatal("the source checkout must point at a different commit")
 	}
@@ -168,9 +167,9 @@ func testProductionRepairFromIncident(t *testing.T, f productionRepairFixture, i
 		expected.RecordedHTTPStatus != 500 || !strings.Contains(command, "--from-incident "+id) {
 		t.Fatalf("MCP handoff selected the wrong incident source: %+v %s", expected, command)
 	}
-	checkout, testEnv, testedTree := checkLocalProductionRepair(t, f, expected)
-	current, err = f.admin.GetDeployment(t.Context(), f.predecessor)
-	if err != nil || current.TrafficPercent != 100 || browserRepairGitHead(t.Context(), t, f.source, "HEAD") != sourceHead {
+	checkout, testEnv, testedTree := checkLocalProductionRepair(ctx, t, f, expected)
+	current, err = f.admin.GetDeployment(ctx, f.predecessor)
+	if err != nil || current.TrafficPercent != 100 || browserRepairGitHead(ctx, t, f.source, "HEAD") != sourceHead {
 		t.Fatalf("local repair changed the restored release or the source checkout: %+v (%v)", current, err)
 	}
 	t.Logf("After rollback restored %s, incident %s selected failing release %s at %s. GET /catalog returned HTTP 500 on that commit and HTTP 200 on edited tree %s.", f.predecessor, id, f.candidate, f.commit, testedTree)
@@ -179,9 +178,8 @@ func testProductionRepairFromIncident(t *testing.T, f productionRepairFixture, i
 	}
 }
 
-func testFirstFailingProductionRepair(t *testing.T, f productionRepairFixture, releases [4]string, selectedAttempt string) {
+func testFirstFailingProductionRepair(ctx context.Context, t *testing.T, f productionRepairFixture, releases [4]string, selectedAttempt string) {
 	t.Helper()
-	ctx := t.Context()
 	commits := map[string]bool{}
 	var deployments [4]api.DeploymentResponse
 	for i, release := range releases {
@@ -228,7 +226,7 @@ func testFirstFailingProductionRepair(t *testing.T, f productionRepairFixture, r
 	if hosted.Original == nil || hosted.Original.DeploymentID != releases[3] || hosted.Original.PromotionAttemptID != selectedAttempt {
 		t.Fatalf("lost the original failure handoff for release 4: %+v", hosted.Original)
 	}
-	checkout, env, fixedTree := checkLocalProductionRepair(t, f, hosted.FirstFailing.ProductionRepair)
+	checkout, env, fixedTree := checkLocalProductionRepair(ctx, t, f, hosted.FirstFailing.ProductionRepair)
 	restored, err := f.admin.GetDeployment(ctx, releases[1])
 	if err != nil || restored.TrafficPercent != 100 || browserRepairGitHead(ctx, t, f.source, "HEAD") != deployments[3].CommitSHA {
 		t.Fatalf("repair changed the restored release or source checkout: %+v (%v)", restored, err)
@@ -252,7 +250,7 @@ func productionRepairHandoff(t *testing.T, f productionRepairFixture, selector, 
 	return incident.Repair.ProductionRepair, incident.Repair.Command
 }
 
-func checkLocalProductionRepair(t *testing.T, f productionRepairFixture, expected previewrepro.ProductionRepair) (string, string, string) {
+func checkLocalProductionRepair(ctx context.Context, t *testing.T, f productionRepairFixture, expected previewrepro.ProductionRepair) (string, string, string) {
 	t.Helper()
 	checkout := filepath.Join(t.TempDir(), "repaired catalog")
 	testEnv := filepath.Join(t.TempDir(), "local.env")
@@ -286,8 +284,8 @@ func checkLocalProductionRepair(t *testing.T, f productionRepairFixture, expecte
 	}
 	reproduced := run(append(args, "--source", f.source)...)
 	if reproduced.ProductionRepair != expected || reproduced.Status != "matched" || reproduced.HTTP != 500 ||
-		browserRepairGitHead(t.Context(), t, checkout, "HEAD") != f.commit ||
-		reproduced.Tree != strings.TrimSpace(previewRepairGit(t.Context(), t, checkout, "rev-parse", "HEAD^{tree}")) {
+		browserRepairGitHead(ctx, t, checkout, "HEAD") != f.commit ||
+		reproduced.Tree != strings.TrimSpace(previewRepairGit(ctx, t, checkout, "rev-parse", "HEAD^{tree}")) {
 		t.Fatalf("fresh CLI did not reproduce the original failure: %+v", reproduced)
 	}
 	writeProductionRepairSource(t, checkout, false)
@@ -296,11 +294,11 @@ func checkLocalProductionRepair(t *testing.T, f productionRepairFixture, expecte
 		fixed.Tree == reproduced.Tree || !api.ValidSourceConfigurationCommit(fixed.Tree) {
 		t.Fatalf("edited source did not pass the original HTTP check: %+v", fixed)
 	}
-	if output := previewRepairGit(t.Context(), t, checkout, "diff", "--cached", "--name-only"); output != "" {
+	if output := previewRepairGit(ctx, t, checkout, "diff", "--cached", "--name-only"); output != "" {
 		t.Fatalf("checking the fix changed the user's Git index: %s", output)
 	}
-	previewRepairGit(t.Context(), t, checkout, "add", productionRepairWorkload+"/main.py")
-	if expectedTree := previewRepairGit(t.Context(), t, checkout, "write-tree"); fixed.Tree != expectedTree {
+	previewRepairGit(ctx, t, checkout, "add", productionRepairWorkload+"/main.py")
+	if expectedTree := previewRepairGit(ctx, t, checkout, "write-tree"); fixed.Tree != expectedTree {
 		t.Fatalf("tested tree = %s, edited tree = %s", fixed.Tree, expectedTree)
 	}
 	return checkout, testEnv, fixed.Tree

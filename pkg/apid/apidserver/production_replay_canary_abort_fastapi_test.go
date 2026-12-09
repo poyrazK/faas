@@ -3,6 +3,7 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -36,10 +37,9 @@ type comparisonAbortFixture struct {
 	stageNewer  func(string) state.Deployment
 }
 
-func testApprovedComparisonCanaryAbort(t *testing.T, f productionDiagnosisFixture, release productionRepairReleaseFixture,
+func testApprovedComparisonCanaryAbort(ctx context.Context, t *testing.T, f productionDiagnosisFixture, release productionRepairReleaseFixture,
 	fixture comparisonAbortFixture, accepted previewrepro.ProductionFixRelease) {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {

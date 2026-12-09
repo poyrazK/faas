@@ -823,7 +823,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 					git("add", productionRepairWorkload)
 				}
 				git("commit", "-qm", "Advance the local source beyond the failing revision")
-				testProductionRepairFromIncident(t, productionRepairFixture{
+				testProductionRepairFromIncident(ctx, t, productionRepairFixture{
 					app: parent, predecessor: base.ID, candidate: candidate.ID, commit: merge, source: repo,
 					admin: api.NewClient(customer.URL, key), agent: client, runCLI: runCLI, reconnect: reconnect, call: call, submit: submit,
 				}, id)
@@ -837,7 +837,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 		if submitFix {
 			submit = submitAndTrackFix
 		}
-		testProductionRepairFromReceipt(t, productionRepairFixture{
+		testProductionRepairFromReceipt(ctx, t, productionRepairFixture{
 			app: parent, predecessor: base.ID, candidate: candidate.ID, commit: merge, source: repo,
 			admin: api.NewClient(customer.URL, key), agent: client, runCLI: runCLI, reconnect: reconnect, call: call,
 			submit: submit,
@@ -863,7 +863,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 				f.stageNewer = func() state.Deployment { return stage(head, "main", f.candidate) }
 				testApprovedPreviewRollback(ctx, t, f, useCLI, stale, attempt, "")
 				if firstFailingRepair {
-					testFirstFailingProductionRepair(t, productionRepairFixture{
+					testFirstFailingProductionRepair(ctx, t, productionRepairFixture{
 						app: parent, source: repo, admin: f.admin, agent: client,
 						runCLI: runCLI, reconnect: reconnect, call: call, submit: submitAndTrackFix,
 					}, deployments, attempt)

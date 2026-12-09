@@ -3,6 +3,7 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -21,10 +22,9 @@ func TestProductionReplayComparisonHealthFastAPI(t *testing.T) {
 	testPreviewProductionHandoffFastAPI(t, true, false, previewProductionReplayComparisonHealth)
 }
 
-func testComparisonCanaryHealthEvidence(t *testing.T, f productionDiagnosisFixture, release productionRepairReleaseFixture,
+func testComparisonCanaryHealthEvidence(ctx context.Context, t *testing.T, f productionDiagnosisFixture, release productionRepairReleaseFixture,
 	accepted previewrepro.ProductionFixRelease, read func(string) previewrepro.ProductionFixRelease) {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {

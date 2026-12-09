@@ -19,10 +19,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func testMergedComparisonRepair(t *testing.T, f productionDiagnosisFixture, release productionRepairReleaseFixture,
+func testMergedComparisonRepair(ctx context.Context, t *testing.T, f productionDiagnosisFixture, release productionRepairReleaseFixture,
 	draft confirmedProductionDraft, comparison api.ProductionReplayComparison, baseline productionReplayTestArtifact, repo, checkout, serving string) {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -212,7 +211,7 @@ func testMergedComparisonRepair(t *testing.T, f productionDiagnosisFixture, rele
 	}
 	f.reconnect()
 	if release.canary != nil {
-		testComparisonCanaryOutcome(t, f, release, candidate.ID, serving, &unrelatedCanaryResponse, func(status string) previewrepro.ProductionFixRelease {
+		testComparisonCanaryOutcome(ctx, t, f, release, candidate.ID, serving, &unrelatedCanaryResponse, func(status string) previewrepro.ProductionFixRelease {
 			view, _ := read(status)
 			return view
 		})

@@ -3,6 +3,7 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -25,9 +26,8 @@ type comparisonActiveRolloutFixture struct {
 	timelineReads <-chan struct{}
 }
 
-func testActiveProductionRollout(t *testing.T, f productionDiagnosisFixture, release productionRepairReleaseFixture, accepted previewrepro.ProductionFixRelease) {
+func testActiveProductionRollout(ctx context.Context, t *testing.T, f productionDiagnosisFixture, release productionRepairReleaseFixture, accepted previewrepro.ProductionFixRelease) {
 	t.Helper()
-	ctx := t.Context()
 	fixture := release.canary.activeRollout
 	candidate, stable := accepted.DeploymentID, accepted.Rollout.PredecessorDeploymentID
 	preview := fixture.newerPreview()

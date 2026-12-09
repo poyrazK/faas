@@ -615,7 +615,7 @@ func recordFailedPreviewPOST(t *testing.T, store *state.MemStore, app state.App,
 		calls.Add(1)
 		status := http.StatusServiceUnavailable
 		if origin != "" {
-			req, err := http.NewRequestWithContext(r.Context(), r.Method, origin+"/releases/"+dep.ID+"/checkout", r.Body)
+			req, err := http.NewRequestWithContext(ctx, r.Method, origin+"/releases/"+dep.ID+"/checkout", r.Body)
 			if err != nil {
 				t.Error(err)
 				w.WriteHeader(http.StatusBadGateway)

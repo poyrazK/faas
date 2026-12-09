@@ -4,6 +4,7 @@ package apidserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -24,10 +25,9 @@ func (f replayDraftFixtureTransport) RoundTrip(req *http.Request) (*http.Respons
 	return f(req)
 }
 
-func testReplayComparisonDraft(t *testing.T, f productionDiagnosisFixture, probe *productionReplayProbe, artifacts productionReplayComparisonArtifacts,
+func testReplayComparisonDraft(ctx context.Context, t *testing.T, f productionDiagnosisFixture, probe *productionReplayProbe, artifacts productionReplayComparisonArtifacts,
 	comparison api.ProductionReplayComparison, repo, checkout, localEnv string, deploy func(state.Deployment) state.Deployment) confirmedProductionDraft {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -225,7 +225,7 @@ func testReplayComparisonDraft(t *testing.T, f productionDiagnosisFixture, probe
 	if retry.Verification == nil || retry.Verification.ID != pending.Verification.ID {
 		t.Fatalf("verification retry did not recover the same run: %+v", retry)
 	}
-	probe.drive(t, pending.Verification.ID)
+	probe.drive(ctx, t, pending.Verification.ID)
 	result := lookup("verified")
 	proof := result.Verification
 	if proof == nil || proof.DeploymentID != exact.ID || proof.IsolatedDeploymentID == "" || proof.IsolatedDeploymentID == exact.ID ||
@@ -287,7 +287,7 @@ func testReplayComparisonDraft(t *testing.T, f productionDiagnosisFixture, probe
 	if pending.Verification == nil {
 		t.Fatal("the ready-for-review PR did not retain the new exact verification")
 	}
-	probe.drive(t, pending.Verification.ID)
+	probe.drive(ctx, t, pending.Verification.ID)
 	if verified := lookup("verified"); verified.Verification == nil || verified.Verification.DeploymentID != replacement.ID {
 		t.Fatalf("the ready-for-review PR lost its exact preview proof: %+v", verified)
 	}

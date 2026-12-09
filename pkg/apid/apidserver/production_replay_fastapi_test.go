@@ -186,9 +186,8 @@ func (p *productionReplayProbe) serve(t *testing.T, w http.ResponseWriter, r *ht
 	return true
 }
 
-func (p *productionReplayProbe) drive(t *testing.T, runIDs ...string) {
+func (p *productionReplayProbe) drive(ctx context.Context, t *testing.T, runIDs ...string) {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -373,7 +372,7 @@ func testProductionCheckReplay(ctx context.Context, t *testing.T, f productionDi
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	probe.drive(t, cliID)
+	probe.drive(ctx, t, cliID)
 	res := <-done
 	if res.err != nil {
 		t.Fatalf("CLI replay failed: %s %s (%v)", res.raw, res.stderr, res.err)
@@ -404,7 +403,7 @@ func testProductionCheckReplay(ctx context.Context, t *testing.T, f productionDi
 	if accepted.ID == "" || accepted.ID == cliID || accepted.Status != "pending" || accepted.Lookup.Tool != "gregale_get_production_replay" {
 		t.Fatalf("MCP did not launch a distinct replay: %+v", accepted)
 	}
-	probe.drive(t, accepted.ID)
+	probe.drive(ctx, t, accepted.ID)
 	f.reconnect()
 	var hosted api.ProductionReplay
 	f.call(accepted.Lookup.Tool, accepted.Lookup.Arguments, &hosted)
