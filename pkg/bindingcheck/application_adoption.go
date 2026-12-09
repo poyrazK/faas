@@ -166,7 +166,7 @@ func (r *Report) checkApplicationAdoption(item api.AppBindingInventoryItem) *api
 		return nil
 	}
 	adoption := SummarizeApplicationAdoption(*item.ApplicationAdoption, r.CheckedAt)
-	keys := api.BindingCredentialSecretKeys(item.Type, item.Binding)
+	keys := api.BindingItemCredentialSecretKeys(item)
 	candidate := false
 	for index := range adoption.Targets {
 		target := &adoption.Targets[index]
