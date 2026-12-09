@@ -121,7 +121,7 @@ func TestPreviewFailedContractDiagnosisSurvivesNewHead(t *testing.T) {
 	var failedRequests, fixedRequests, changedRequests, regressionRequests atomic.Int32
 	var regressionStatuses, agentOrigins sync.Map
 	if agentRunner != "" {
-		agentOrigins.Store(first.ID, startPreviewRepairRuntime(t, filepath.Join(agentSource, app.RootDir)))
+		agentOrigins.Store(first.ID, startPreviewRepairRuntime(ctx, t, filepath.Join(agentSource, app.RootDir)))
 	}
 	origin := os.Getenv("GREGALE_TEST_NATIVE_PREVIEW_FASTAPI_URL")
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -158,7 +158,7 @@ func TestPreviewFailedContractDiagnosisSurvivesNewHead(t *testing.T) {
 			changedRequests.Add(1)
 		}
 		if runtime, ok := agentOrigins.Load(deployment); ok {
-			req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, runtime.(string)+r.URL.Path, nil)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, runtime.(string)+r.URL.Path, nil)
 			if err != nil {
 				t.Error(err)
 				w.WriteHeader(http.StatusBadGateway)
@@ -173,7 +173,7 @@ func TestPreviewFailedContractDiagnosisSurvivesNewHead(t *testing.T) {
 			_ = resp.Body.Close()
 			status = resp.StatusCode
 		} else if origin != "" {
-			req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, fmt.Sprintf("%s/native/%s%s/%d", origin, deployment, r.URL.Path, status), nil)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/native/%s%s/%d", origin, deployment, r.URL.Path, status), nil)
 			if err != nil {
 				t.Error(err)
 				w.WriteHeader(http.StatusBadGateway)
@@ -274,7 +274,7 @@ func TestPreviewFailedContractDiagnosisSurvivesNewHead(t *testing.T) {
 				set.CommitSHA = commit
 				must(store.PutPRPreviewSet(ctx, set))
 				fix := newCandidate(commit)
-				agentOrigins.Store(fix.ID, startPreviewRepairRuntime(t, workload))
+				agentOrigins.Store(fix.ID, startPreviewRepairRuntime(ctx, t, workload))
 				verified := run(fix, apihostingreceipt.SmokeVerified)
 				_, err = store.UpsertDeploymentHostingReceipt(ctx, fix.ID, verified)
 				must(err)

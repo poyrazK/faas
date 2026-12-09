@@ -54,13 +54,23 @@ func (m *MemStore) SetBindingReleasePolicy(_ context.Context, accountID, appID, 
 		age, _ = time.ParseDuration(r.MaxVerificationAge)
 	}
 	now := time.Now().UTC()
+	key := bindingReleasePolicyKey{appID, p.Scope}
+	probes := updatedEnvironmentObjectStorageProbes(m.bindingReleaseEnvironmentProbes[key], r, now)
+	if len(probes) == 0 {
+		delete(m.bindingReleaseEnvironmentProbes, key)
+	} else {
+		if m.bindingReleaseEnvironmentProbes == nil {
+			m.bindingReleaseEnvironmentProbes = make(map[bindingReleasePolicyKey]map[string]api.RestoredObjectProbe)
+		}
+		m.bindingReleaseEnvironmentProbes[key] = probes
+	}
 	p.Mode, p.Revision, p.MaxVerificationAge, p.RequireApplicationAck, p.UpdatedAt, p.Reason = r.Mode, p.Revision+1, age.String(), r.RequireApplicationAck, &now, r.Reason
 	p.ObjectStorageRequirements = maps.Clone(r.ObjectStorageRequirements)
 	p.QueueRequirements = maps.Clone(r.QueueRequirements)
 	if m.bindingReleasePolicies == nil {
 		m.bindingReleasePolicies = map[bindingReleasePolicyKey]api.BindingReleasePolicy{}
 	}
-	m.bindingReleasePolicies[bindingReleasePolicyKey{appID, p.Scope}] = p
+	m.bindingReleasePolicies[key] = p
 	m.bindingReleasePolicyHistory = append(m.bindingReleasePolicyHistory, p)
 	return m.bindingReleasePolicyLocked(appID, scope), nil
 }

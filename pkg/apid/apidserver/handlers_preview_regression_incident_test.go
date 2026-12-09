@@ -98,7 +98,7 @@ def catalog():
     return {"catalog": "ready"}
 `), 0600))
 	}
-	runtime := startPreviewRepairRuntime(t, workload)
+	runtime := startPreviewRepairRuntime(ctx, t, workload)
 	f.probe.Store(&productionDraftProbe{AppID: f.app.ID, DeploymentID: f.candidate, Runtime: runtime})
 	const route = "GET /catalog"
 	sampleTraffic := func(deployment string, statuses []int) string {
@@ -148,7 +148,7 @@ def catalog():
 	sampleTraffic(f.candidate, statuses(40, 200))
 	if f.workload != "" {
 		t.Setenv("CATALOG_PRODUCTION_TEST", "1")
-		runtime = startPreviewRepairRuntime(t, workload)
+		runtime = startPreviewRepairRuntime(ctx, t, workload)
 		f.probe.Store(&productionDraftProbe{AppID: f.app.ID, DeploymentID: f.candidate, Runtime: runtime})
 	} else {
 		must(os.WriteFile(marker, nil, 0600))

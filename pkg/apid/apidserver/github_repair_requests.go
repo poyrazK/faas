@@ -319,7 +319,10 @@ func (s *server) gitHubRepairPreview(ctx context.Context, jobs *githubrepair.Sto
 		return nil, nil
 	}
 	env, liveID, problem := selectPreviewVerification(ctx, reader, preview, submission.FixCommit)
-	if problem != nil || liveID != id || env.Set.InstallationID != submission.InstallationID ||
+	if problem != nil && problem.Status >= http.StatusInternalServerError {
+		return nil, problem
+	}
+	if liveID != id || env.Set.InstallationID != submission.InstallationID ||
 		!strings.EqualFold(env.Set.RepoFullName, submission.Repository) || len(env.Members) != 1 || env.Set.BranchFallback != "" {
 		return nil, nil
 	}

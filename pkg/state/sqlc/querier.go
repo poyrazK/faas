@@ -696,6 +696,7 @@ type Querier interface {
 	ClaimNextPromotionHealth(ctx context.Context, db DBTX, arg ClaimNextPromotionHealthParams) (ClaimNextPromotionHealthRow, error)
 	ClaimNextUnfencedAppTask(ctx context.Context, db DBTX, arg ClaimNextUnfencedAppTaskParams) (AppTask, error)
 	ClaimNotificationForNode(ctx context.Context, db DBTX, arg ClaimNotificationForNodeParams) (ClaimNotificationForNodeRow, error)
+	ClaimObjectURLDownload(ctx context.Context, db DBTX, arg ClaimObjectURLDownloadParams) (int64, error)
 	ClaimOperatorIntentAttempt(ctx context.Context, db DBTX, claimToken pgtype.UUID) (OperatorIntent, error)
 	ClaimPostgresMigrationRehearsalCleanup(ctx context.Context, db DBTX) (ManagedPostgresMigrationRehearsal, error)
 	ClaimPostgresRehearsalPullRequest(ctx context.Context, db DBTX, leaseID pgtype.UUID) (ManagedPostgresRehearsalPullRequest, error)
@@ -2686,6 +2687,7 @@ type Querier interface {
 	FinishManagedPostgresResizeDatabase(ctx context.Context, db DBTX, arg FinishManagedPostgresResizeDatabaseParams) (ManagedPostgresDatabase, error)
 	FinishNativePostgresBackupSchedule(ctx context.Context, db DBTX, arg FinishNativePostgresBackupScheduleParams) (int64, error)
 	FinishNodeLifecycleCompletion(ctx context.Context, db DBTX, arg FinishNodeLifecycleCompletionParams) (int64, error)
+	FinishObjectURLDownload(ctx context.Context, db DBTX, id pgtype.UUID) error
 	FinishProductionQueueTriggerInvocations(ctx context.Context, db DBTX, arg FinishProductionQueueTriggerInvocationsParams) error
 	FinishProfileCanaryCheck(ctx context.Context, db DBTX, arg FinishProfileCanaryCheckParams) error
 	FinishProfileCapture(ctx context.Context, db DBTX, arg FinishProfileCaptureParams) (int64, error)
@@ -4951,6 +4953,7 @@ type Querier interface {
 	// Derive rules of public buckets (ADR-20261207225454). The edge reads them
 	// through pgCore (EdgeStore); apid replaces them.
 	ListObjectDeriveRules(ctx context.Context, db DBTX, arg ListObjectDeriveRulesParams) ([]ListObjectDeriveRulesRow, error)
+	ListObjectMultipartPartRecovery(ctx context.Context, db DBTX, arg ListObjectMultipartPartRecoveryParams) ([]ListObjectMultipartPartRecoveryRow, error)
 	// Usable overrides: unused, unexpired, and unbound or bound to a deployment
 	// that is still a candidate.
 	ListOpenMCPContractOverrides(ctx context.Context, db DBTX, arg ListOpenMCPContractOverridesParams) ([]McpContractOverride, error)
@@ -5645,6 +5648,7 @@ type Querier interface {
 	LockNotificationChannel(ctx context.Context, db DBTX, arg LockNotificationChannelParams) (string, error)
 	// The bucket row serializes replacements of one bucket's rules.
 	LockObjectBucketForDeriveRules(ctx context.Context, db DBTX, arg LockObjectBucketForDeriveRulesParams) (string, error)
+	LockObjectURLDownloadBucket(ctx context.Context, db DBTX, id pgtype.UUID) (pgtype.UUID, error)
 	// ADR-20261019001500 Approval input forms.
 	LockOperationApprovalFormByKey(ctx context.Context, db DBTX, arg LockOperationApprovalFormByKeyParams) (CustomerOperationApprovalForm, error)
 	LockOperationSchedule(ctx context.Context, db DBTX, arg LockOperationScheduleParams) (CustomerOperationSchedule, error)
@@ -5781,6 +5785,7 @@ type Querier interface {
 	LockReleaseEventRoutingWatch(ctx context.Context, db DBTX, windowID pgtype.UUID) (ServingReleaseEventRoutingWindow, error)
 	// Match production promotion's namespace, account, app, then window lock order.
 	LockReleaseEventRoutingWatchOwners(ctx context.Context, db DBTX, windowID pgtype.UUID) (LockReleaseEventRoutingWatchOwnersRow, error)
+	LockRestoredObjectVerificationWaitTasks(ctx context.Context, db DBTX, arg LockRestoredObjectVerificationWaitTasksParams) ([]LockRestoredObjectVerificationWaitTasksRow, error)
 	// A release an automatic guard reverted (ADR-625, ADR-1445) is never an
 	// implicit target either; `rollback --to` can still name it.
 	LockRetainedRollbackDeployment(ctx context.Context, db DBTX, arg LockRetainedRollbackDeploymentParams) (pgtype.UUID, error)
@@ -6361,6 +6366,13 @@ type Querier interface {
 	// bucket's accounting mode (unsafe grants, observed versions) stays bucket-wide.
 	ObjectDeletionKeyReadiness(ctx context.Context, db DBTX, arg ObjectDeletionKeyReadinessParams) (ObjectDeletionKeyReadinessRow, error)
 	ObjectDeletionSave(ctx context.Context, db DBTX, arg ObjectDeletionSaveParams) error
+	ObjectDownloadBatchReceiptClearExpired(ctx context.Context, db DBTX, batchLimit int32) error
+	ObjectDownloadBatchReceiptGet(ctx context.Context, db DBTX, arg ObjectDownloadBatchReceiptGetParams) (ObjectDownloadBatchReceiptGetRow, error)
+	ObjectDownloadBatchReceiptInsert(ctx context.Context, db DBTX, arg ObjectDownloadBatchReceiptInsertParams) error
+	ObjectDownloadBatchReceiptPrune(ctx context.Context, db DBTX, batchLimit int32) error
+	ObjectDownloadBatchRelease(ctx context.Context, db DBTX, arg ObjectDownloadBatchReleaseParams) (int64, error)
+	ObjectDownloadBatchReleasePrune(ctx context.Context, db DBTX, batchLimit int32) error
+	ObjectDownloadURLCredentialsInsert(ctx context.Context, db DBTX, arg ObjectDownloadURLCredentialsInsertParams) (int64, error)
 	ObjectGatewayUploadInsert(ctx context.Context, db DBTX, arg ObjectGatewayUploadInsertParams) (ObjectUploadCompletion, error)
 	// A bucket whose listing is unfinished is due at once (ADR-20261030100835).
 	// The sweep's queue leaves out the buckets it already took (skip) and marks a
@@ -6442,23 +6454,31 @@ type Querier interface {
 	// The caller verified the native abort; see ObjectMultipartAbandonedPartSettler.
 	ObjectMultipartAbandonedPartWritersSettle(ctx context.Context, db DBTX, arg ObjectMultipartAbandonedPartWritersSettleParams) (int64, error)
 	ObjectMultipartAbortOwner(ctx context.Context, db DBTX, arg ObjectMultipartAbortOwnerParams) (ObjectMultipartAbortOwnerRow, error)
+	ObjectMultipartAcquireRecoverySlot(ctx context.Context, db DBTX, arg ObjectMultipartAcquireRecoverySlotParams) (int64, error)
 	ObjectMultipartActivate(ctx context.Context, db DBTX, arg ObjectMultipartActivateParams) (int64, error)
 	ObjectMultipartByKey(ctx context.Context, db DBTX, arg ObjectMultipartByKeyParams) (ObjectStorageMultipartUpload, error)
 	ObjectMultipartCapacityLock(ctx context.Context, db DBTX, arg ObjectMultipartCapacityLockParams) (ObjectStorageMultipartUpload, error)
 	ObjectMultipartCapacitySummary(ctx context.Context, db DBTX, bucketID pgtype.UUID) (ObjectMultipartCapacitySummaryRow, error)
 	ObjectMultipartClaim(ctx context.Context, db DBTX, arg ObjectMultipartClaimParams) (ObjectStorageMultipartUpload, error)
+	ObjectMultipartClearCompletionHold(ctx context.Context, db DBTX, arg ObjectMultipartClearCompletionHoldParams) (int64, error)
 	ObjectMultipartClearTransfers(ctx context.Context, db DBTX, uploadID pgtype.UUID) error
+	ObjectMultipartCompletionHold(ctx context.Context, db DBTX, multipartUploadID pgtype.UUID) (ObjectMultipartCompletionHoldRow, error)
 	ObjectMultipartCopyPartBegin(ctx context.Context, db DBTX, arg ObjectMultipartCopyPartBeginParams) error
 	ObjectMultipartCount(ctx context.Context, db DBTX, bucketID pgtype.UUID) (int64, error)
+	// Replace the worker token so a stale release cannot remove the cooldown.
+	ObjectMultipartDeferRecoverySlot(ctx context.Context, db DBTX, arg ObjectMultipartDeferRecoverySlotParams) (int64, error)
 	ObjectMultipartDispatch(ctx context.Context, db DBTX, arg ObjectMultipartDispatchParams) (int64, error)
-	ObjectMultipartDue(ctx context.Context, db DBTX, batchLimit int32) ([]ObjectStorageMultipartUpload, error)
+	ObjectMultipartDropCompletionHold(ctx context.Context, db DBTX, arg ObjectMultipartDropCompletionHoldParams) (int64, error)
+	ObjectMultipartDue(ctx context.Context, db DBTX, arg ObjectMultipartDueParams) ([]ObjectMultipartDueRow, error)
 	ObjectMultipartFinish(ctx context.Context, db DBTX, arg ObjectMultipartFinishParams) (int64, error)
 	ObjectMultipartFinishResult(ctx context.Context, db DBTX, arg ObjectMultipartFinishResultParams) (ObjectStorageMultipartUpload, error)
 	ObjectMultipartFinishVerifiedAbort(ctx context.Context, db DBTX, arg ObjectMultipartFinishVerifiedAbortParams) (int64, error)
 	ObjectMultipartGet(ctx context.Context, db DBTX, arg ObjectMultipartGetParams) (ObjectStorageMultipartUpload, error)
 	ObjectMultipartInitiationDispatch(ctx context.Context, db DBTX, arg ObjectMultipartInitiationDispatchParams) (int64, error)
+	ObjectMultipartInitiationExpireRecovered(ctx context.Context, db DBTX, arg ObjectMultipartInitiationExpireRecoveredParams) (int64, error)
 	ObjectMultipartInitiationObserve(ctx context.Context, db DBTX, arg ObjectMultipartInitiationObserveParams) (int64, error)
 	ObjectMultipartInitiationRead(ctx context.Context, db DBTX, multipartUploadID pgtype.UUID) (ObjectMultipartInitiationDispatch, error)
+	ObjectMultipartInitiationRecover(ctx context.Context, db DBTX, arg ObjectMultipartInitiationRecoverParams) (int64, error)
 	ObjectMultipartInsert(ctx context.Context, db DBTX, arg ObjectMultipartInsertParams) (ObjectStorageMultipartUpload, error)
 	ObjectMultipartList(ctx context.Context, db DBTX, arg ObjectMultipartListParams) ([]ObjectStorageMultipartUpload, error)
 	ObjectMultipartLockBucket(ctx context.Context, db DBTX, arg ObjectMultipartLockBucketParams) (pgtype.UUID, error)
@@ -6468,6 +6488,7 @@ type Querier interface {
 	ObjectMultipartPartCopyIntentRead(ctx context.Context, db DBTX, arg ObjectMultipartPartCopyIntentReadParams) ([]byte, error)
 	ObjectMultipartPartGrant(ctx context.Context, db DBTX, arg ObjectMultipartPartGrantParams) (int64, error)
 	ObjectMultipartPartGrantUpsert(ctx context.Context, db DBTX, arg ObjectMultipartPartGrantUpsertParams) error
+	ObjectMultipartPartOwnedWriterSettled(ctx context.Context, db DBTX, arg ObjectMultipartPartOwnedWriterSettledParams) (bool, error)
 	ObjectMultipartPartPutIntentRead(ctx context.Context, db DBTX, arg ObjectMultipartPartPutIntentReadParams) (ObjectMultipartPartPutIntentReadRow, error)
 	ObjectMultipartPartRevision(ctx context.Context, db DBTX, id pgtype.UUID) error
 	ObjectMultipartPartSettle(ctx context.Context, db DBTX, arg ObjectMultipartPartSettleParams) (int64, error)
@@ -6476,12 +6497,17 @@ type Querier interface {
 	ObjectMultipartPartWriterDispatch(ctx context.Context, db DBTX, arg ObjectMultipartPartWriterDispatchParams) (ObjectMultipartPartWriter, error)
 	ObjectMultipartPartWriterFinish(ctx context.Context, db DBTX, arg ObjectMultipartPartWriterFinishParams) (int64, error)
 	ObjectMultipartRecordPartURL(ctx context.Context, db DBTX, arg ObjectMultipartRecordPartURLParams) (int64, error)
+	ObjectMultipartRecoveryBacklog(ctx context.Context, db DBTX, pauseInitiation bool) ([]ObjectMultipartRecoveryBacklogRow, error)
 	ObjectMultipartRejectCompletion(ctx context.Context, db DBTX, arg ObjectMultipartRejectCompletionParams) (int64, error)
 	ObjectMultipartRejectResult(ctx context.Context, db DBTX, arg ObjectMultipartRejectResultParams) (int64, error)
+	ObjectMultipartReleaseCompletionCapacity(ctx context.Context, db DBTX, arg ObjectMultipartReleaseCompletionCapacityParams) (int64, error)
+	ObjectMultipartReleaseRecoverySlot(ctx context.Context, db DBTX, arg ObjectMultipartReleaseRecoverySlotParams) error
 	ObjectMultipartReleaseTrackedParts(ctx context.Context, db DBTX, id pgtype.UUID) error
+	ObjectMultipartReleaseUnstarted(ctx context.Context, db DBTX, arg ObjectMultipartReleaseUnstartedParams) (int64, error)
 	ObjectMultipartResultLock(ctx context.Context, db DBTX, arg ObjectMultipartResultLockParams) (ObjectStorageMultipartUpload, error)
 	ObjectMultipartRetry(ctx context.Context, db DBTX, arg ObjectMultipartRetryParams) (int64, error)
 	ObjectMultipartRetryResult(ctx context.Context, db DBTX, arg ObjectMultipartRetryResultParams) (int64, error)
+	ObjectMultipartSetCompletionHold(ctx context.Context, db DBTX, arg ObjectMultipartSetCompletionHoldParams) (int64, error)
 	ObjectMultipartSetSize(ctx context.Context, db DBTX, arg ObjectMultipartSetSizeParams) (int64, error)
 	ObjectMultipartTransfersPending(ctx context.Context, db DBTX, uploadID pgtype.UUID) (bool, error)
 	ObjectMultipartURLPartBegin(ctx context.Context, db DBTX, arg ObjectMultipartURLPartBeginParams) error
@@ -6812,6 +6838,11 @@ type Querier interface {
 	// optional. events_kind_at_idx serves each kind's range.
 	OperatorMemoryPressureEvents(ctx context.Context, db DBTX, arg OperatorMemoryPressureEventsParams) ([]OperatorMemoryPressureEventsRow, error)
 	OperatorNodeHasLiveInstances(ctx context.Context, db DBTX, id pgtype.UUID) (bool, error)
+	OperatorObjectMultipartRecoveryCooldown(ctx context.Context, db DBTX, backendID string) (pgtype.Timestamptz, error)
+	OperatorObjectMultipartRecoveryList(ctx context.Context, db DBTX, arg OperatorObjectMultipartRecoveryListParams) ([]OperatorObjectMultipartRecoveryListRow, error)
+	// Only move the scheduled retry. The worker still claims its lease, checks
+	// provider evidence and settles the original operation.
+	OperatorObjectMultipartRetry(ctx context.Context, db DBTX, arg OperatorObjectMultipartRetryParams) (OperatorObjectMultipartRetryRow, error)
 	OperatorOverviewActivity(ctx context.Context, db DBTX, auditSince pgtype.Timestamptz) (OperatorOverviewActivityRow, error)
 	// Deploys and new accounts by the coding agent the Gregale CLI reported
 	// (ADR-20261112223000 amendment 1: audit_log.data->>'actor_agent'). Deploys

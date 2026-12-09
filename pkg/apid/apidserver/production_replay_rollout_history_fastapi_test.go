@@ -103,7 +103,7 @@ func testProductionRolloutHistoryPages(t *testing.T, f productionDiagnosisFixtur
 	// Add earlier transitions on this app using the same candidate twice.
 	// Use the real private-preview artifacts for observed HTTP evidence.
 	earlier := fixture.stageHistory()
-	runtime := startPreviewRepairRuntime(t, fixture.workload, "FIXTURE_DEPLOYMENT_ID="+earlier.ID)
+	runtime := startPreviewRepairRuntime(ctx, t, fixture.workload, "FIXTURE_DEPLOYMENT_ID="+earlier.ID)
 	now := time.Now().UTC()
 	older := make([]string, 0, 2)
 	for index, status := range []string{api.ReleaseGitHubCheckVerified, api.ReleaseGitHubCheckAborted} {
@@ -153,7 +153,7 @@ func testProductionRolloutHistoryPages(t *testing.T, f productionDiagnosisFixtur
 	must(err)
 
 	f.reconnect()
-	browser := newComparisonApprovalBrowser(t, fixture.browser.server, fixture.browser.handler, f.app.AccountID)
+	browser := newComparisonApprovalBrowser(ctx, t, fixture.browser.server, fixture.browser.handler, f.app.AccountID)
 	dashboardPath := "/dashboard/apps/" + f.app.Slug + "?rollout_history=1&rollout_limit=1"
 	var before string
 	wantAttempts := []string{failed.PromotionAttemptID, older[1], older[0]}

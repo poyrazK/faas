@@ -3,6 +3,7 @@
 package apidserver
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,9 +25,9 @@ type comparisonApprovalBrowser struct {
 	session string
 }
 
-func newComparisonApprovalBrowser(t *testing.T, server *server, handler http.Handler, accountID string) *comparisonApprovalBrowser {
+func newComparisonApprovalBrowser(ctx context.Context, t *testing.T, server *server, handler http.Handler, accountID string) *comparisonApprovalBrowser {
 	t.Helper()
-	session, _, err := server.issueDashboardSession(t.Context(), httptest.NewRequest(http.MethodGet, "/", nil), accountID, false, "test")
+	session, _, err := server.issueDashboardSession(ctx, httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil), accountID, false, "test")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -74,10 +74,10 @@ func (p productionDraftProbe) serve(t *testing.T, w http.ResponseWriter, r *http
 		Scope: api.DefaultEnvScope, InstanceID: uuid.NewString(), HTTPStatus: res.StatusCode, Body: string(body)})
 }
 
-func testProductionDraftSubmission(t *testing.T, in productionDraftTestInput, store *state.PgStore, accountID string,
+func testProductionDraftSubmission(ctx context.Context, t *testing.T, in productionDraftTestInput, store *state.PgStore, accountID string,
 	deploy func(state.Deployment) state.Deployment, probe *atomic.Pointer[productionDraftProbe], github *previewProductionGitHub) confirmedProductionDraft {
 	t.Helper()
-	ctx, f := t.Context(), in.fixture
+	f := in.fixture
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -86,7 +86,7 @@ func testProductionDraftSubmission(t *testing.T, in productionDraftTestInput, st
 	}
 	root := t.TempDir()
 	remote := filepath.Join(root, "private.git")
-	previewRepairGit(t, f.source, "clone", "--quiet", "--bare", f.source, remote)
+	previewRepairGit(ctx, t, f.source, "clone", "--quiet", "--bare", f.source, remote)
 	installProductionDraftGitHub(t, root, remote)
 	draftFile := filepath.Join(root, "draft.json")
 	github.draftFile.Store(&draftFile)
@@ -95,7 +95,7 @@ func testProductionDraftSubmission(t *testing.T, in productionDraftTestInput, st
 	}
 	git := func(dir string, args ...string) string {
 		t.Helper()
-		return previewRepairGit(t, dir, append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"}, args...)...)
+		return previewRepairGit(ctx, t, dir, append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"}, args...)...)
 	}
 	git(in.checkout, "commit", "-qm", "Fix the production catalog")
 	selector := []string{"--app", f.app.Slug, "--from-promotion", in.attempt}
@@ -226,7 +226,7 @@ func testProductionDraftSubmission(t *testing.T, in productionDraftTestInput, st
 	must(err)
 	set := state.PRPreviewSet{InstallationID: 77, RepoFullName: "octo/fastapi", PRNumber: 43,
 		RootAppID: private.ID, MemberAppIDs: []string{private.ID}}
-	runtime := startPreviewRepairRuntime(t, filepath.Join(in.checkout, productionRepairWorkload))
+	runtime := startPreviewRepairRuntime(ctx, t, filepath.Join(in.checkout, productionRepairWorkload))
 	build := func(commit string) state.Deployment {
 		t.Helper()
 		set.CommitSHA = commit

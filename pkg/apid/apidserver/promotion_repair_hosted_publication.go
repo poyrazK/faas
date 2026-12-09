@@ -2,7 +2,7 @@ package apidserver
 
 import (
 	"context"
-	"crypto/sha1"
+	"crypto/sha1" // #nosec G505 -- Git blob object IDs use SHA-1.
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -286,7 +286,7 @@ func (g repairSubmissionGitHub) repairTreeEntries(ctx context.Context, changes [
 			if err != nil {
 				return err
 			}
-			sum := sha1.New() // Git names blob objects with SHA-1.
+			sum := sha1.New() // #nosec G401 -- Required to verify the Git blob object ID.
 			_, _ = fmt.Fprintf(sum, "blob %d\x00", len(blob))
 			_, _ = sum.Write(blob)
 			expected := hex.EncodeToString(sum.Sum(nil))

@@ -3,6 +3,7 @@
 package apidserver_test
 
 import (
+	"context"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (f *savedPreviewRepairFixture) checkProductionPromotion(t *testing.T, attemptPath, account, outsider string,
+func (f *savedPreviewRepairFixture) checkProductionPromotion(ctx context.Context, t *testing.T, attemptPath, account, outsider string,
 	candidate, predecessor state.Deployment, surfaces savedPreviewRepairSurfaces, store *state.PgStore, pool *pgxpool.Pool,
 	handler http.Handler, issueSession func(*http.Request, string, bool) (string, error), notifyGitHub func(), checkProduction func(string),
 ) {
@@ -29,7 +30,7 @@ func (f *savedPreviewRepairFixture) checkProductionPromotion(t *testing.T, attem
 	reviewPath := "/dashboard/apps/" + surfaces.App.Slug + "/rollouts/" + surfaces.AttemptID + "/repair-promotion"
 	session := func(accountID string) *http.Cookie {
 		t.Helper()
-		value, err := issueSession(httptest.NewRequest(http.MethodGet, origin+reviewPath, nil), accountID, false)
+		value, err := issueSession(httptest.NewRequestWithContext(ctx, http.MethodGet, origin+reviewPath, nil), accountID, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -38,7 +39,7 @@ func (f *savedPreviewRepairFixture) checkProductionPromotion(t *testing.T, attem
 	browserSession := session(account)
 	get := func(path string, cookie *http.Cookie) *httptest.ResponseRecorder {
 		path, _, _ = strings.Cut(path, "#")
-		req := httptest.NewRequest(http.MethodGet, origin+path, nil)
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, origin+path, nil)
 		req.Header.Set("Accept", "text/html")
 		req.AddCookie(cookie)
 		rec := httptest.NewRecorder()
@@ -64,7 +65,7 @@ func (f *savedPreviewRepairFixture) checkProductionPromotion(t *testing.T, attem
 		return nil, nil
 	}
 	post := func(values url.Values, csrf *http.Cookie) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, origin+reviewPath, strings.NewReader(values.Encode()))
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, origin+reviewPath, strings.NewReader(values.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", origin)
 		req.AddCookie(browserSession)
@@ -111,7 +112,6 @@ func (f *savedPreviewRepairFixture) checkProductionPromotion(t *testing.T, attem
 			t.Fatalf("repair approval retry did not return to the rollout: HTTP %d %s", response.Code, response.Body.String())
 		}
 	}
-	ctx := t.Context()
 	receipt, err := store.LatestDefaultDeploymentPromotion(ctx, surfaces.App.ID, candidate.ID)
 	if err != nil || receipt.ExpectedServingDeploymentID != predecessor.ID || !api.ValidDeploymentAttemptID(receipt.AttemptID) {
 		t.Fatalf("the browser did not commit an exact guarded promotion: %+v (%v)", receipt, err)

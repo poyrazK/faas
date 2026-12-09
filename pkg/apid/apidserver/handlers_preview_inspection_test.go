@@ -162,7 +162,7 @@ func testPreviewInspectionRace(t *testing.T, multi, byURL, traced bool) {
 			if request.Method != "" {
 				method = request.Method
 			}
-			req, err := http.NewRequestWithContext(r.Context(), method, origin+"/releases/"+first.ID+path, nil)
+			req, err := http.NewRequestWithContext(ctx, method, origin+"/releases/"+first.ID+path, nil)
 			if err != nil {
 				t.Error(err)
 				w.WriteHeader(http.StatusBadGateway)

@@ -199,7 +199,8 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 		cmd.Stderr = &stderr
 		raw, err := cmd.Output()
 		exit := 0
-		if e, okay := err.(*exec.ExitError); okay {
+		var e *exec.ExitError
+		if errors.As(err, &e) {
 			exit = e.ExitCode()
 		} else if err != nil {
 			t.Fatal(err)
@@ -610,7 +611,8 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
 			raw, err := cmd.Output()
-			if e, ok := err.(*exec.ExitError); ok && e.ExitCode() == exit || err == nil && exit == 0 {
+			var e *exec.ExitError
+			if errors.As(err, &e) && e.ExitCode() == exit || err == nil && exit == 0 {
 				if !asJSON {
 					return append(raw, stderr.Bytes()...)
 				}
@@ -698,8 +700,11 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 		}
 		s.servingPromotionProbe = func(ctx context.Context, slug, _, path string) (routeprobe.ServingResult, error) {
 			servingID, err := s.soleProductionDeployment(ctx, app.ID)
-			if err != nil || slug != app.Slug || path != "/catalog" {
-				return routeprobe.ServingResult{}, fmt.Errorf("production route %s%s: %v", slug, path, err)
+			if err != nil {
+				return routeprobe.ServingResult{}, fmt.Errorf("production route %s%s: %w", slug, path, err)
+			}
+			if slug != app.Slug || path != "/catalog" {
+				return routeprobe.ServingResult{}, fmt.Errorf("unexpected production route %s%s", slug, path)
 			}
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, fastAPI+"/"+servingID+path, nil)
 			if err != nil {

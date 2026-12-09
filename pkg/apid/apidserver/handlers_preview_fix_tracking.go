@@ -66,7 +66,7 @@ func (s *server) previewFixTrack(w http.ResponseWriter, r *http.Request, acct st
 			return
 		}
 		dep := s.deploymentResponseWithBuild(ctx, before, preview)
-		plan, planErr := previewrepro.ForDeployment(s.appResponse(preview, acct.Plan), env.Set.RepoFullName, dep)
+		plan, planErr := previewrepro.ForDeployment(s.appResponseWithContext(ctx, preview, acct.Plan), env.Set.RepoFullName, dep)
 		if planErr != nil || plan.RecordedBuild == nil && (plan.RecordedCheck == nil || plan.RecordedCheck.Verified) {
 			api.WriteProblem(w, previewTrackUnavailable())
 			return

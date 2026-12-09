@@ -302,16 +302,16 @@ func (s *server) runProductionReplayCheck(ctx context.Context, store state.APISa
 	request := api.DeploymentResponseCheckRequest{AppID: app.ID, Scope: api.DefaultEnvScope, Path: path, Method: http.MethodGet}
 	probe := responsecheck.Service{Store: s.store, GatewayURL: s.gatewayControlURL(ctx)}
 	result, problem := probe.Probe(ctx, app.Slug, run.SandboxDeploymentID, request)
-	if problem != nil {
+	if problem == nil {
+		now := time.Now().UTC()
+		step := api.APISandboxRunStep{Index: 1, Title: "Replay GET", Kind: "production_replay", Method: http.MethodGet,
+			Path: path, HTTPStatus: result.HTTPStatus, ObservedAt: &now}
+		if err := store.AppendAPISandboxRunStep(ctx, *run, step, now); err != nil {
+			return err
+		}
+		run.Status = api.APISandboxRunPassed
+	} else {
 		run.Status, run.FailureCode = api.APISandboxRunFailed, problem.Code
-		return nil
 	}
-	now := time.Now().UTC()
-	step := api.APISandboxRunStep{Index: 1, Title: "Replay GET", Kind: "production_replay", Method: http.MethodGet,
-		Path: path, HTTPStatus: result.HTTPStatus, ObservedAt: &now}
-	if err := store.AppendAPISandboxRunStep(ctx, *run, step, now); err != nil {
-		return err
-	}
-	run.Status = api.APISandboxRunPassed
 	return nil
 }

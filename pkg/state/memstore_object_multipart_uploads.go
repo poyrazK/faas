@@ -6,11 +6,19 @@ import (
 	"sort"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-var _ ObjectMultipartUploadStore = (*MemStore)(nil)
+var _ ObjectMultipartRecoveryStore = (*MemStore)(nil)
 var _ ObjectFixedMultipartAdmissionStore = (*MemStore)(nil)
+
+type objectMultipartRecoverySlot struct {
+	token   string
+	until   time.Time
+	cooling bool
+}
 
 func objectMultipartLive(state string) bool {
 	return state == ObjectMultipartInitiating || state == ObjectMultipartActive || ObjectMultipartIsCompleting(state) || state == ObjectMultipartAborting
@@ -222,6 +230,7 @@ func (m *MemStore) claimObjectMultipartLocked(account, app, bucket, id, token, o
 	}
 	if oldState != operation {
 		upload.AttemptCount, upload.LastErrorCode = 0, ""
+		upload.recoveryFirstFailedAt = time.Time{}
 	}
 	if upload.AttemptCount < 30 {
 		upload.AttemptCount++
@@ -252,6 +261,7 @@ func (m *MemStore) ActivateObjectMultipartUpload(ctx context.Context, id, token,
 	upload.State, upload.ProviderUploadID = ObjectMultipartActive, providerID
 	upload.LeaseToken, upload.LeaseUntil = "", time.Time{}
 	upload.AttemptCount, upload.LastErrorCode = 0, ""
+	upload.recoveryFirstFailedAt = time.Time{}
 	upload.UpdatedAt, upload.RetryAt = m.clock().UTC(), m.clock().UTC()
 	m.objectMultipartUploads[id] = upload
 	return nil
@@ -291,6 +301,7 @@ func (m *MemStore) FinishObjectMultipartUpload(ctx context.Context, id, token, n
 	}
 	upload.State, upload.LeaseToken, upload.LeaseUntil = next, "", time.Time{}
 	upload.AttemptCount, upload.LastErrorCode = 0, ""
+	upload.recoveryFirstFailedAt = time.Time{}
 	upload.UpdatedAt, upload.RetryAt = m.clock().UTC(), m.clock().UTC()
 	m.objectMultipartUploads[id] = upload
 	m.retireMultipartMutationLocked(id)
@@ -308,9 +319,7 @@ func (m *MemStore) RetryObjectMultipartUpload(ctx context.Context, id, token, co
 	if !ok || token == "" || upload.LeaseToken != token || !validObjectMultipartOperation(upload.State) || !validObjectMultipartRetry(code, delay) {
 		return ErrConflict
 	}
-	now := m.clock().UTC()
-	upload.LeaseToken, upload.LeaseUntil = "", time.Time{}
-	upload.LastErrorCode, upload.UpdatedAt, upload.RetryAt = code, now, now.Add(delay)
+	upload.deferRecovery(m.clock().UTC(), code, delay)
 	m.objectMultipartUploads[id] = upload
 	return nil
 }
@@ -329,18 +338,177 @@ func (m *MemStore) DueObjectMultipartUploads(ctx context.Context, limit int32) (
 	now := m.clock()
 	rows := make([]ObjectMultipartUpload, 0)
 	for _, upload := range m.objectMultipartUploads {
-		dueOperation := upload.State == ObjectMultipartInitiating || ObjectMultipartIsCompleting(upload.State) || upload.State == ObjectMultipartAborting
-		if (dueOperation && !upload.RetryAt.After(now) || upload.State == ObjectMultipartActive && !upload.ExpiresAt.After(now)) && !upload.LeaseUntil.After(now) {
-			upload.Parts = cloneMultipartParts(upload.Parts)
-			upload.Metadata = cloneObjectMultipartMetadata(upload.Metadata)
+		if objectMultipartRecoveryDue(upload, now, false) {
 			rows = append(rows, cloneObjectMultipartUpload(upload))
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool {
-		return rows[i].RetryAt.Before(rows[j].RetryAt) || rows[i].RetryAt.Equal(rows[j].RetryAt) && rows[i].ID < rows[j].ID
+		return objectMultipartRecoveryEarlier(rows[i], rows[j])
 	})
 	if len(rows) > int(limit) {
 		rows = rows[:limit]
 	}
 	return rows, nil
+}
+
+func objectMultipartRecoveryDue(upload ObjectMultipartUpload, now time.Time, pauseInitiation bool) bool {
+	if pauseInitiation && upload.State == ObjectMultipartInitiating && upload.ExpiresAt.After(now) {
+		return false
+	}
+	dueOperation := upload.State == ObjectMultipartInitiating || ObjectMultipartIsCompleting(upload.State) || upload.State == ObjectMultipartAborting
+	return (dueOperation && !upload.RetryAt.After(now) || upload.State == ObjectMultipartActive && !upload.ExpiresAt.After(now)) && !upload.LeaseUntil.After(now)
+}
+
+func objectMultipartRecoveryEarlier(a, b ObjectMultipartUpload) bool {
+	return a.RetryAt.Before(b.RetryAt) || a.RetryAt.Equal(b.RetryAt) && a.ID < b.ID
+}
+
+func (m *MemStore) NextObjectMultipartRecovery(ctx context.Context, excludedBackends, skippedUploads []string, pauseInitiation bool) (ObjectMultipartRecoveryCandidate, error) {
+	if err := ctx.Err(); err != nil {
+		return ObjectMultipartRecoveryCandidate{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return ObjectMultipartRecoveryCandidate{}, err
+	}
+	now := m.clock()
+	var next ObjectMultipartRecoveryCandidate
+	for _, upload := range m.objectMultipartUploads {
+		if !objectMultipartRecoveryDue(upload, now, pauseInitiation) || slices.Contains(skippedUploads, upload.ID) {
+			continue
+		}
+		bucket, ok := m.objectBuckets[upload.BucketID]
+		if !ok || slices.Contains(excludedBackends, bucket.BackendID) || m.objectMultipartRecoverySlots[bucket.BackendID].until.After(now) {
+			continue
+		}
+		if next.Upload.ID == "" || objectMultipartRecoveryEarlier(upload, next.Upload) {
+			next = ObjectMultipartRecoveryCandidate{Upload: upload, BackendID: bucket.BackendID}
+		}
+	}
+	if next.Upload.ID == "" {
+		return ObjectMultipartRecoveryCandidate{}, ErrNotFound
+	}
+	next.Upload = cloneObjectMultipartUpload(next.Upload)
+	return next, nil
+}
+
+func (m *MemStore) ClaimObjectMultipartRecovery(ctx context.Context, candidate ObjectMultipartRecoveryCandidate, token string) (ObjectMultipartUpload, error) {
+	if err := ctx.Err(); err != nil {
+		return ObjectMultipartUpload{}, err
+	}
+	if candidate.BackendID == "" || token == "" || len(token) > 128 {
+		return ObjectMultipartUpload{}, ErrConflict
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return ObjectMultipartUpload{}, err
+	}
+	u := candidate.Upload
+	bucket, ok := m.objectBuckets[u.BucketID]
+	if !ok || bucket.BackendID != candidate.BackendID {
+		return ObjectMultipartUpload{}, ErrConflict
+	}
+	if m.objectMultipartRecoverySlots[bucket.BackendID].until.After(m.clock()) {
+		return ObjectMultipartUpload{}, ErrObjectMultipartBackendBusy
+	}
+	claimed, err := m.claimObjectMultipartLocked(u.AccountID, u.AppID, u.BucketID, u.ID, token, candidate.operation(), u.Parts, true, api.ObjectWriteConditions{})
+	if err != nil {
+		return ObjectMultipartUpload{}, err
+	}
+	if m.objectMultipartRecoverySlots == nil {
+		m.objectMultipartRecoverySlots = make(map[string]objectMultipartRecoverySlot)
+	}
+	m.objectMultipartRecoverySlots[bucket.BackendID] = objectMultipartRecoverySlot{token: token, until: claimed.LeaseUntil}
+	return claimed, nil
+}
+
+func (m *MemStore) ReleaseObjectMultipartRecoverySlot(ctx context.Context, backendID, token string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return err
+	}
+	if slot, ok := m.objectMultipartRecoverySlots[backendID]; ok && slot.token == token {
+		delete(m.objectMultipartRecoverySlots, backendID)
+	}
+	return nil
+}
+
+func (m *MemStore) DeferObjectMultipartRecoverySlot(ctx context.Context, backendID, token string, delay time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !validMultipartRecoveryCooldown(delay) {
+		return ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return err
+	}
+	slot, ok := m.objectMultipartRecoverySlots[backendID]
+	now := m.clock()
+	if !ok || slot.token != token || !slot.until.After(now) {
+		return ErrConflict
+	}
+	m.objectMultipartRecoverySlots[backendID] = objectMultipartRecoverySlot{token: uuid.NewString(), until: now.Add(delay), cooling: true}
+	return nil
+}
+
+func (m *MemStore) OldestDueObjectMultipartRecovery(ctx context.Context, pauseInitiation bool) (time.Time, error) {
+	backlog, err := m.ObjectMultipartRecoveryBacklog(ctx, pauseInitiation)
+	return backlog.OldestDueAt(), err
+}
+
+func (m *MemStore) ObjectMultipartRecoveryBacklog(ctx context.Context, pauseInitiation bool) (ObjectMultipartRecoveryBacklog, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return nil, err
+	}
+	now := m.clock()
+	backlog := make(ObjectMultipartRecoveryBacklog)
+	for _, upload := range m.objectMultipartUploads {
+		due := objectMultipartRecoveryDue(upload, now, pauseInitiation)
+		failed := validObjectMultipartOperation(upload.State) && !upload.recoveryFirstFailedAt.IsZero()
+		if !due && !failed {
+			continue
+		}
+		backendID := m.objectBuckets[upload.BucketID].BackendID
+		stats := backlog[backendID]
+		if due {
+			at := upload.RetryAt
+			if upload.State == ObjectMultipartActive {
+				at = upload.ExpiresAt
+			}
+			at = maxTime(at, upload.LeaseUntil)
+			stats.DueUploads++
+			if stats.OldestDueAt.IsZero() || at.Before(stats.OldestDueAt) {
+				stats.OldestDueAt = at
+			}
+		}
+		if failed {
+			failure := ObjectMultipartRecoveryFailure{FirstFailedAt: upload.recoveryFirstFailedAt, Operation: upload.State, ErrorCode: upload.LastErrorCode}
+			if failure.earlierThan(stats.OldestFailure) {
+				stats.OldestFailure = failure
+			}
+		}
+		backlog[backendID] = stats
+	}
+	for backendID, slot := range m.objectMultipartRecoverySlots {
+		if slot.until.After(now) && !slot.cooling {
+			stats := backlog[backendID]
+			stats.SlotBusy = true
+			backlog[backendID] = stats
+		}
+	}
+	return backlog, nil
 }

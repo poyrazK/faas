@@ -918,8 +918,11 @@ func testOpenExactPreviewReleaseFastAPI(t *testing.T, canaryScenario string) {
 		}})
 		servingProbe := func(probeCtx context.Context, _, _, path string) (routeprobe.ServingResult, error) {
 			current, err := store.ReadReleaseReview(probeCtx, parent.ID, api.DefaultEnvScope)
-			if err != nil || len(current.ServingDeploymentIDs) != 1 {
-				return routeprobe.ServingResult{}, fmt.Errorf("expected one serving deployment, got %+v: %v", current, err)
+			if err != nil {
+				return routeprobe.ServingResult{}, fmt.Errorf("read current release: %w", err)
+			}
+			if len(current.ServingDeploymentIDs) != 1 {
+				return routeprobe.ServingResult{}, fmt.Errorf("expected one serving deployment, got %+v", current)
 			}
 			return pathProbe(probeCtx, current.ServingDeploymentIDs[0], path, false)
 		}
@@ -1406,7 +1409,7 @@ func testOpenExactPreviewReleaseFastAPI(t *testing.T, canaryScenario string) {
 				},
 				MCP: callMCP,
 				ApproveInDashboard: func(review api.PromotionRepairSubmission, surfaces savedPreviewRepairSurfaces) api.PromotionRepairSubmission {
-					return repairFixture.checkDashboardDraft(t, review, savedItem.AttemptPath, account, outsider.ID, *e.H(), (*e.S()).IssueDashboardSession,
+					return repairFixture.checkDashboardDraft(ctx, t, review, savedItem.AttemptPath, account, outsider.ID, *e.H(), (*e.S()).IssueDashboardSession,
 						surfaces, func() { (*e.S()).RunPromotionRepairPatchPass(ctx) }, func() { advanceGitHubRepairFixture(t, *e.Pool(), ctx, advanceRepair) })
 				},
 				ValidatePatch: func(patch, commit, tree string) {
@@ -1530,7 +1533,7 @@ func testOpenExactPreviewReleaseFastAPI(t *testing.T, canaryScenario string) {
 					deployment := stage(merge)
 					repairStagedID.Store(&deployment.ID)
 					stagedTarget.Store(&deployment)
-					repairFixture.checkProductionPromotion(t, savedItem.AttemptPath, account, outsider.ID, deployment, base, surfaces,
+					repairFixture.checkProductionPromotion(ctx, t, savedItem.AttemptPath, account, outsider.ID, deployment, base, surfaces,
 						store, *e.Pool(), *e.H(), (*e.S()).IssueDashboardSession,
 						func() { advanceGitHubRepairFixture(t, *e.Pool(), ctx, advanceRepair) },
 						func(promotion string) {

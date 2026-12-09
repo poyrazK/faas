@@ -2120,6 +2120,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/rotate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.RotateObjectStorageComputeBinding))))
 	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/upload-capacity", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageWriteSurface...)(s.object.GetObjectBucketUploadCapacity))))
 	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/objects", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageReadSurface...)(s.object.ListBucketObjects))))
+	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/objects/checksum", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageReadSurface...)(s.object.GetBucketObjectSyncChecksum))))
+	mux.HandleFunc("POST /v1/apps/{slug}/buckets/{bucket}/objects/sync-head", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageReadSurface...)(s.object.BatchBucketObjectSyncHead))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/buckets/{bucket}/objects", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageWriteSurface...)(s.object.DeleteBucketObject))))
 	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/objects/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageReadSurface...)(s.object.ListBucketObjectVersions))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/buckets/{bucket}/objects/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageWriteSurface...)(s.object.DeleteBucketObjectVersion))))
@@ -2128,6 +2130,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/apps/{slug}/buckets/{bucket}/objects/tags", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageWriteSurface...)(s.object.ObjectBucketTags))))
 	mux.HandleFunc("POST /v1/apps/{slug}/buckets/{bucket}/objects/deletions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageWriteSurface...)(s.object.CreateObjectDeletion))))
 	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/objects/deletions/{deletion}", s.authLimited(s.requireScope(api.ScopesStorageWriteSurface...)(s.object.GetObjectDeletion)))
+	mux.HandleFunc("POST /v1/apps/{slug}/buckets/{bucket}/download-plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageReadSurface...)(s.object.PlanBucketObjectDownload))))
+	mux.HandleFunc("POST /v1/apps/{slug}/buckets/{bucket}/download-plan/parts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageReadSurface...)(s.object.SignBucketDownloadParts))))
+	mux.HandleFunc("POST /v1/apps/{slug}/buckets/{bucket}/download-plan/parts/release", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageReadSurface...)(s.object.ReleaseBucketDownloadParts))))
 	mux.HandleFunc("POST /v1/apps/{slug}/buckets/{bucket}/signed-url", s.authLimited(s.requireMFA(s.requireScope(api.ScopeAdmin, api.ScopeStorageRead, api.ScopeStorageWrite)(s.object.SignBucketObject))))
 	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/encryption-capabilities", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageWriteSurface...)(s.object.GetObjectBucketEncryptionCapabilities))))
 	mux.HandleFunc("GET /v1/apps/{slug}/buckets/{bucket}/versioning", s.authLimited(s.requireMFA(s.requireScope(api.ScopesStorageManageSurface...)(s.object.GetObjectBucketVersioning))))
@@ -5632,6 +5637,10 @@ func (s *server) handler() http.Handler {
 		middleware.TraceID(s.authLimited(s.requireAdminMutation(s.postGithubDeliveryRetry))))
 	mux.Handle("POST /v1/admin/ops/github/check-updates/{id}/retry",
 		middleware.TraceID(s.authLimited(s.requireAdminMutation(s.postGithubCheckRetry))))
+	mux.HandleFunc("GET /v1/admin/ops/object-storage/multipart-recovery",
+		s.authLimited(s.requireOperatorSessionRead(s.getOperatorMultipartRecovery)))
+	mux.Handle("POST /v1/admin/ops/object-storage/multipart-recovery/{id}/retry",
+		middleware.TraceID(s.authLimited(s.requireAdminMutation(s.postOperatorMultipartRetry))))
 	// Account and compute-node lifecycle controls. They are deliberately
 	// separate from the read-only /obs namespace and require strict admin
 	// mutation authentication plus confirm=true.

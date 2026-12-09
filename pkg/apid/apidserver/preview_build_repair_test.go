@@ -63,11 +63,11 @@ func TestPreviewBuildRepairFromExactRelease(t *testing.T) {
 	} {
 		must(os.WriteFile(filepath.Join(project, name), []byte(content), 0600))
 	}
-	previewRepairGit(t, dir, "init", "-q", "-b", "preview-fix")
-	previewRepairGit(t, dir, "add", ".")
-	previewRepairGit(t, dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Seed failing TypeScript build")
-	previewRepairGit(t, dir, "remote", "add", "origin", "https://github.com/octo/shop")
-	head := previewRepairGit(t, dir, "rev-parse", "HEAD")
+	previewRepairGit(ctx, t, dir, "init", "-q", "-b", "preview-fix")
+	previewRepairGit(ctx, t, dir, "add", ".")
+	previewRepairGit(ctx, t, dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Seed failing TypeScript build")
+	previewRepairGit(ctx, t, dir, "remote", "add", "origin", "https://github.com/octo/shop")
+	head := previewRepairGit(ctx, t, dir, "rev-parse", "HEAD")
 
 	runNPM := func(checkout string, args ...string) ([]byte, error) {
 		t.Helper()
@@ -237,20 +237,20 @@ func TestPreviewBuildRepairFromExactRelease(t *testing.T) {
 	}
 
 	remote := filepath.Join(t.TempDir(), "private.git")
-	previewRepairGit(t, dir, "init", "--bare", "--quiet", remote)
-	previewRepairGit(t, dir, "push", "--quiet", remote, "HEAD:refs/heads/preview-fix")
-	previewRepairGit(t, dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Newer shallow head", "--allow-empty")
-	shallowHead := previewRepairGit(t, dir, "rev-parse", "HEAD")
-	previewRepairGit(t, dir, "push", "--quiet", remote, "HEAD:refs/heads/main")
+	previewRepairGit(ctx, t, dir, "init", "--bare", "--quiet", remote)
+	previewRepairGit(ctx, t, dir, "push", "--quiet", remote, "HEAD:refs/heads/preview-fix")
+	previewRepairGit(ctx, t, dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Newer shallow head", "--allow-empty")
+	shallowHead := previewRepairGit(ctx, t, dir, "rev-parse", "HEAD")
+	previewRepairGit(ctx, t, dir, "push", "--quiet", remote, "HEAD:refs/heads/main")
 	shallow := filepath.Join(t.TempDir(), "shallow")
-	previewRepairGit(t, dir, "clone", "--quiet", "--depth=1", "--branch", "main", "file://"+remote, shallow)
-	previewRepairGit(t, shallow, "remote", "set-url", "origin", "https://github.com/octo/shop")
+	previewRepairGit(ctx, t, dir, "clone", "--quiet", "--depth=1", "--branch", "main", "file://"+remote, shallow)
+	previewRepairGit(ctx, t, shallow, "remote", "set-url", "origin", "https://github.com/octo/shop")
 	shallowIsUnchanged := func() {
 		t.Helper()
 		git := exec.CommandContext(ctx, "git", "cat-file", "-e", head+"^{commit}")
 		git.Dir = shallow
-		if git.Run() == nil || previewRepairGit(t, shallow, "rev-parse", "HEAD") != shallowHead ||
-			previewRepairGit(t, shallow, "status", "--porcelain") != "" {
+		if git.Run() == nil || previewRepairGit(ctx, t, shallow, "rev-parse", "HEAD") != shallowHead ||
+			previewRepairGit(ctx, t, shallow, "status", "--porcelain") != "" {
 			t.Fatal("the shallow source must stay clean at the newer commit without the failed commit")
 		}
 	}
@@ -290,7 +290,7 @@ func TestPreviewBuildRepairFromExactRelease(t *testing.T) {
 		t.Fatalf("authentication failure left a checkout: %v", err)
 	}
 	missingRemote := filepath.Join(t.TempDir(), "missing.git")
-	previewRepairGit(t, dir, "init", "--bare", "--quiet", missingRemote)
+	previewRepairGit(ctx, t, dir, "init", "--bare", "--quiet", missingRemote)
 	missingConfig, missingPath := previewBuildPrivateGit(t, missingRemote, head)
 	_, err = startCLI(empty, missingConfig, missingPath, "preview", "checkout", failedURL, "--path", blocked, "--fetch")
 	if !errors.As(err, &denied) || !strings.Contains(string(denied.Stderr), head) ||
@@ -310,10 +310,10 @@ func TestPreviewBuildRepairFromExactRelease(t *testing.T) {
 		if !strings.Contains(string(raw), `"status":"matched"`) || !strings.Contains(string(raw), "TS2322") ||
 			!strings.Contains(string(raw), `"recorded_exit_code":2`) || !strings.Contains(string(raw), failed.ID) ||
 			!strings.Contains(string(raw), `"local_commit_sha":"`+head+`"`) ||
-			previewRepairGit(t, input.destination, "rev-parse", "HEAD") != head {
+			previewRepairGit(ctx, t, input.destination, "rev-parse", "HEAD") != head {
 			t.Fatalf("%s did not reproduce the exact build: %s", input.name, raw)
 		}
-		if origin := previewRepairGit(t, input.destination, "config", "--get", "remote.origin.url"); !strings.HasPrefix(origin, "https://github.com/octo/shop") {
+		if origin := previewRepairGit(ctx, t, input.destination, "config", "--get", "remote.origin.url"); !strings.HasPrefix(origin, "https://github.com/octo/shop") {
 			t.Fatalf("%s has unexpected origin %q", input.name, origin)
 		}
 		t.Logf("Reproduced TypeScript failure from %s at exact recorded commit %s", input.name, head)
@@ -329,13 +329,13 @@ func TestPreviewBuildRepairFromExactRelease(t *testing.T) {
 	if local.Status != "passed" || local.Exit == nil || *local.Exit != 0 {
 		t.Fatalf("local build fix did not pass: %s", raw)
 	}
-	previewRepairGit(t, repair, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+	previewRepairGit(ctx, t, repair, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
 		"commit", "-qm", "A teammate advances the PR", "--allow-empty")
-	intervening := previewRepairGit(t, repair, "rev-parse", "HEAD")
-	previewRepairGit(t, repair, "push", "--quiet", remote, intervening+":refs/heads/teammate")
-	previewRepairGit(t, repair, "add", filepath.Join(root, "app.ts"))
-	previewRepairGit(t, repair, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Fix TypeScript build")
-	fixHead := previewRepairGit(t, repair, "rev-parse", "HEAD")
+	intervening := previewRepairGit(ctx, t, repair, "rev-parse", "HEAD")
+	previewRepairGit(ctx, t, repair, "push", "--quiet", remote, intervening+":refs/heads/teammate")
+	previewRepairGit(ctx, t, repair, "add", filepath.Join(root, "app.ts"))
+	previewRepairGit(ctx, t, repair, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Fix TypeScript build")
+	fixHead := previewRepairGit(ctx, t, repair, "rev-parse", "HEAD")
 	autoPublish := os.Getenv("GREGALE_TEST_PREVIEW_FIX_AUTO_PUBLISH") == "1"
 	trackingURL := submitPreviewFixtureFix(t, failedURL, repair, remote, head, intervening, fixHead, gitConfig, autoPublish, startCLI)
 	raw = runCLI("preview", "track-fix", trackingURL)
@@ -494,9 +494,9 @@ func TestPreviewBuildRepairFromExactRelease(t *testing.T) {
 			t.Fatalf("wrong publication receipt: %+v", receipt)
 		}
 	}
-	previewRepairGit(t, repair, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Advance fixture PR", "--allow-empty")
-	previewRepairGit(t, repair, "push", "--quiet", remote, "HEAD:refs/heads/preview-fix")
-	advance(previewRepairGit(t, repair, "rev-parse", "HEAD"), fixID)
+	previewRepairGit(ctx, t, repair, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Advance fixture PR", "--allow-empty")
+	previewRepairGit(ctx, t, repair, "push", "--quiet", remote, "HEAD:refs/heads/preview-fix")
+	advance(previewRepairGit(ctx, t, repair, "rev-parse", "HEAD"), fixID)
 	var reopened previewrepro.TrackedPreviewFix
 	must(json.Unmarshal(runCLI("preview", "track-fix", tracking.TrackingURL), &reopened))
 	if reopened.TrackingURL != tracking.TrackingURL || reopened.ComparisonURL != link || reopened.FixDeploymentID != fixID ||
@@ -603,7 +603,7 @@ exec "$git" "$@"
 		t.Fatal(err)
 	}
 	config = filepath.Join(dir, "gitconfig")
-	previewRepairGit(t, dir, "config", "--file", config, "credential.https://github.com.helper",
+	previewRepairGit(t.Context(), t, dir, "config", "--file", config, "credential.https://github.com.helper",
 		"!f() { printf 'username=fixture\\npassword=private-fixture-secret\\n'; }; f")
 	return config, dir + string(os.PathListSeparator) + os.Getenv("PATH")
 }

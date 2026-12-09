@@ -7,6 +7,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -169,7 +170,8 @@ func testDeploymentRebuildFastAPI(t *testing.T, checkScope string) {
 		if err == nil && wantExit == 0 {
 			return raw
 		}
-		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == wantExit {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == wantExit {
 			return raw
 		}
 		t.Fatalf("CLI rebuild expected exit %d: %v, %s", wantExit, err, raw)

@@ -175,7 +175,7 @@ func TestPrivatePreviewBrowserCheckAdvisorySetup(t *testing.T) {
 	}
 	git("init", "-q")
 	git("commit", "--allow-empty", "-qm", "Initial preview")
-	initial := browserRepairGitHead(t, repo, "HEAD")
+	initial := browserRepairGitHead(ctx, t, repo, "HEAD")
 
 	account, err := store.CreateAccount(ctx, "browser-advisory@example.test", api.PlanPro)
 	must(err)
@@ -282,7 +282,7 @@ func TestPrivatePreviewBrowserCheckAdvisorySetup(t *testing.T) {
 
 	nextHead := func() {
 		t.Helper()
-		set.CommitSHA = browserRepairGitHead(t, repo, "HEAD")
+		set.CommitSHA = browserRepairGitHead(ctx, t, repo, "HEAD")
 		github.liveHead.Store(set.CommitSHA)
 		must(store.PutPRPreviewSet(ctx, set))
 		must(store.PinPRPreviewMembers(ctx, state.PRPreviewHead{InstallationID: set.InstallationID, RepoFullName: set.RepoFullName,
@@ -449,7 +449,7 @@ func TestPrivatePreviewBrowserCheckAdvisorySetup(t *testing.T) {
 			broken, request.FirstFailure, request.Outcome = request.DeploymentID, "Catalog renders", api.PreviewBrowserCheckFailed
 		}
 		if runner := os.Getenv("GREGALE_TEST_BROWSER_ENVIRONMENT_RUNNER"); runner != "" {
-			request.ObservedWorkloads, request.FirstFailure = runPrivateEnvironmentBrowserFixture(t, store, grant, frontend, backend, broken, runner)
+			request.ObservedWorkloads, request.FirstFailure = runPrivateEnvironmentBrowserFixture(ctx, t, store, grant, frontend, backend, broken, runner)
 		}
 		if (request.FirstFailure != "") != fail || !slices.Contains(request.ObservedWorkloads, request.DeploymentID) ||
 			!slices.Contains(request.ObservedWorkloads, web) {
@@ -518,7 +518,7 @@ func TestPrivatePreviewBrowserCheckAdvisorySetup(t *testing.T) {
 	stale, err := client.PlanPreviewBrowserRetry(ctx, frontend.Slug, parent.Slug)
 	must(err)
 	git("commit", "--allow-empty", "-qm", "Advance PR before retry")
-	github.liveHead.Store(browserRepairGitHead(t, repo, "HEAD"))
+	github.liveHead.Store(browserRepairGitHead(ctx, t, repo, "HEAD"))
 	// The GitHub head advanced before its webhook updated the local preview.
 	_, err = client.ApplyPreviewBrowserRetry(ctx, frontend.Slug, stale.ID, parent.Slug)
 	var conflict *api.APIError

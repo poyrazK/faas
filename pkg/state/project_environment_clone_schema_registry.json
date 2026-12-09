@@ -1971,6 +1971,7 @@
     "table": "app_binding_release_policies",
     "columns": [
       "app_id",
+      "environment_object_storage_probes",
       "max_age_seconds",
       "mode",
       "object_storage_requirements",
@@ -7804,7 +7805,8 @@
       "permission",
       "prefix",
       "recorded_at",
-      "request_id"
+      "request_id",
+      "restored_object_requirement"
     ],
     "kind": "operational"
   },
@@ -14598,6 +14600,27 @@
     "kind": "operational"
   },
   {
+    "table": "object_download_batch_receipts",
+    "columns": [
+      "bucket_id",
+      "expires_at",
+      "fingerprint",
+      "grant_ids",
+      "request_id",
+      "sealed_parts"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_download_batch_releases",
+    "columns": [
+      "bucket_id",
+      "expires_at",
+      "request_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "object_lifecycle_multipart_releases",
     "columns": [
       "released_part_bytes",
@@ -14643,7 +14666,8 @@
       "dispatch_token",
       "dispatched",
       "multipart_upload_id",
-      "provider_upload_id"
+      "provider_upload_id",
+      "recovery_token"
     ],
     "kind": "operational"
   },
@@ -14664,6 +14688,16 @@
       "settled",
       "transfer_token",
       "upload_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_multipart_recovery_slots",
+    "columns": [
+      "backend_id",
+      "cooldown_until",
+      "lease_token",
+      "lease_until"
     ],
     "kind": "operational"
   },
@@ -14995,6 +15029,7 @@
       "protection_snapshot",
       "protection_verified",
       "provider_upload_id",
+      "recovery_first_failed_at",
       "retry_at",
       "size_bytes",
       "state",
@@ -15048,6 +15083,7 @@
       "secret_sealed",
       "status",
       "url_api_key_id",
+      "url_download_claim_until",
       "url_expires_at",
       "url_receipt_id",
       "url_request"
@@ -15147,6 +15183,9 @@
       "id",
       "key_hash",
       "kind",
+      "multipart_hold_bytes",
+      "multipart_hold_keys",
+      "multipart_hold_lease",
       "multipart_upload_id",
       "native_bytes",
       "native_version",

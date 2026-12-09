@@ -15,9 +15,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 )
 
-func previewRepairGit(t *testing.T, dir string, args ...string) string {
+func previewRepairGit(ctx context.Context, t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_ALLOW_PROTOCOL=file")
 	raw, err := cmd.CombinedOutput()
@@ -54,15 +54,15 @@ def ready():
 			t.Fatal(err)
 		}
 	}
-	previewRepairGit(t, dir, "init", "-q", "-b", "preview-fix")
-	previewRepairGit(t, dir, "add", ".")
-	previewRepairGit(t, dir, "-c", "user.name=Preview Fixture", "-c", "user.email=fixture@example.test",
+	previewRepairGit(t.Context(), t, dir, "init", "-q", "-b", "preview-fix")
+	previewRepairGit(t.Context(), t, dir, "add", ".")
+	previewRepairGit(t.Context(), t, dir, "-c", "user.name=Preview Fixture", "-c", "user.email=fixture@example.test",
 		"commit", "-qm", "Seed private FastAPI preview failure")
-	previewRepairGit(t, dir, "remote", "add", "origin", "https://github.com/octo/shop")
-	return dir, previewRepairGit(t, dir, "rev-parse", "HEAD")
+	previewRepairGit(t.Context(), t, dir, "remote", "add", "origin", "https://github.com/octo/shop")
+	return dir, previewRepairGit(t.Context(), t, dir, "rev-parse", "HEAD")
 }
 
-func startPreviewRepairRuntime(t *testing.T, workload string, env ...string) string {
+func startPreviewRepairRuntime(ctx context.Context, t *testing.T, workload string, env ...string) string {
 	t.Helper()
 	const runner = `import pathlib, socket, sys, uvicorn
 listener = socket.socket()
@@ -71,7 +71,7 @@ pathlib.Path(sys.argv[1]).write_text(str(listener.getsockname()[1]))
 uvicorn.Server(uvicorn.Config("main:app", log_level="error")).run(sockets=[listener])
 `
 	portFile := filepath.Join(t.TempDir(), "port")
-	cmd := exec.CommandContext(t.Context(), "python3", "-B", "-c", runner, portFile)
+	cmd := exec.CommandContext(ctx, "python3", "-B", "-c", runner, portFile)
 	cmd.Dir, cmd.Stderr = workload, t.Output()
 	cmd.Env = append(os.Environ(), env...)
 	if err := cmd.Start(); err != nil {
@@ -113,8 +113,8 @@ func runPreviewRepairAgent(t *testing.T, inputs previewRepairInputs) {
 	dir := t.TempDir()
 	bare, project := filepath.Join(dir, "remote"), filepath.Join(dir, "project")
 	report := filepath.Join(t.TempDir(), "report.json")
-	previewRepairGit(t, dir, "clone", "-q", "--bare", "--local", inputs.source, bare)
-	previewRepairGit(t, dir, "clone", "-q", "--local", inputs.source, project)
+	previewRepairGit(ctx, t, dir, "clone", "-q", "--bare", "--local", inputs.source, bare)
+	previewRepairGit(ctx, t, dir, "clone", "-q", "--local", inputs.source, project)
 	gitDir := filepath.Join(dir, "repo-state")
 	if err := os.Rename(filepath.Join(project, ".git"), gitDir); err != nil {
 		t.Fatal(err)
@@ -126,21 +126,21 @@ func runPreviewRepairAgent(t *testing.T, inputs previewRepairInputs) {
 		{"remote", "set-url", "origin", "https://github.com/octo/shop"},
 		{"remote", "set-url", "--push", "origin", bare},
 	} {
-		previewRepairGit(t, project, command...)
+		previewRepairGit(ctx, t, project, command...)
 	}
 	wip := filepath.Join(project, "notes.txt")
 	if err := os.WriteFile(wip, []byte("Notes from a newer checkout.\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	previewRepairGit(t, project, "add", "notes.txt")
-	previewRepairGit(t, project, "-c", "user.name=Preview Fixture", "-c", "user.email=fixture@example.test",
+	previewRepairGit(ctx, t, project, "add", "notes.txt")
+	previewRepairGit(ctx, t, project, "-c", "user.name=Preview Fixture", "-c", "user.email=fixture@example.test",
 		"commit", "-qm", "Add local notes after the failed release")
-	startingHead := previewRepairGit(t, project, "rev-parse", "HEAD")
+	startingHead := previewRepairGit(ctx, t, project, "rev-parse", "HEAD")
 	const dirtyNotes = "Notes from a newer checkout.\nUncommitted notes to preserve.\n"
 	if err := os.WriteFile(wip, []byte(dirtyNotes), 0600); err != nil {
 		t.Fatal(err)
 	}
-	startingStatus := previewRepairGit(t, project, "status", "--porcelain")
+	startingStatus := previewRepairGit(ctx, t, project, "status", "--porcelain")
 	if startingHead == inputs.head || startingStatus != "M notes.txt" {
 		t.Fatal("agent must start with tracked edits at a newer commit")
 	}
@@ -179,14 +179,14 @@ wait:
 			if fixedID != "" {
 				continue
 			}
-			fixHead = previewRepairGit(t, bare, "rev-parse", "refs/heads/preview-fix")
+			fixHead = previewRepairGit(ctx, t, bare, "rev-parse", "refs/heads/preview-fix")
 			if fixHead == inputs.head {
 				continue
 			}
-			previewRepairGit(t, bare, "merge-base", "--is-ancestor", inputs.head, fixHead)
+			previewRepairGit(ctx, t, bare, "merge-base", "--is-ancestor", inputs.head, fixHead)
 			deployedCheckout = filepath.Join(dir, "published")
-			previewRepairGit(t, dir, "clone", "-q", "--local", "--no-checkout", bare, deployedCheckout)
-			previewRepairGit(t, deployedCheckout, "checkout", "-q", "--detach", fixHead)
+			previewRepairGit(ctx, t, dir, "clone", "-q", "--local", "--no-checkout", bare, deployedCheckout)
+			previewRepairGit(ctx, t, deployedCheckout, "checkout", "-q", "--detach", fixHead)
 			fixedID = inputs.publish(fixHead, deployedCheckout)
 		}
 	}
@@ -206,17 +206,17 @@ wait:
 		t.Fatalf("agent did not verify and report the repaired preview: %v", agentErr)
 	}
 	notes, err := os.ReadFile(wip)
-	if err != nil || string(notes) != dirtyNotes || previewRepairGit(t, project, "rev-parse", "HEAD") != startingHead ||
-		previewRepairGit(t, project, "status", "--porcelain") != startingStatus {
+	if err != nil || string(notes) != dirtyNotes || previewRepairGit(ctx, t, project, "rev-parse", "HEAD") != startingHead ||
+		previewRepairGit(ctx, t, project, "status", "--porcelain") != startingStatus {
 		t.Fatal("repair changed the original dirty checkout")
 	}
 	link, err := url.Parse(result.Link)
 	if err != nil || link.Path == "" {
 		t.Fatal("agent did not return a comparison link")
 	}
-	previewRepairGit(t, deployedCheckout, "-c", "user.name=Preview Fixture", "-c", "user.email=fixture@example.test",
+	previewRepairGit(ctx, t, deployedCheckout, "-c", "user.name=Preview Fixture", "-c", "user.email=fixture@example.test",
 		"commit", "-qm", "Advance the isolated PR", "--allow-empty")
-	inputs.advance(previewRepairGit(t, deployedCheckout, "rev-parse", "HEAD"), fixedID)
+	inputs.advance(previewRepairGit(ctx, t, deployedCheckout, "rev-parse", "HEAD"), fixedID)
 	reopen := exec.CommandContext(ctx, inputs.cli, "--non-interactive", "--json", "preview", "verify-fix", result.Link)
 	reopen.Env = append(os.Environ(), "GREGALE_API_URL="+inputs.apiBase, "GREGALE_TOKEN="+inputs.token)
 	output, err := reopen.Output()

@@ -36,7 +36,7 @@ func testReplayComparisonDraft(t *testing.T, f productionDiagnosisFixture, probe
 	}
 	git := func(dir string, args ...string) string {
 		t.Helper()
-		return previewRepairGit(t, dir, append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"}, args...)...)
+		return previewRepairGit(ctx, t, dir, append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"}, args...)...)
 	}
 	serving, err := f.store.DeploymentByID(ctx, probe.serving)
 	must(err)

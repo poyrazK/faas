@@ -99,12 +99,11 @@ func testPreviewProductionReceiptRollback(t *testing.T, f rollbackPreviewFixture
 	if !errors.As(err, &conflict) || conflict.Problem.Code != api.CodeReleaseReviewChanged || f.countRollbacks() != 0 {
 		t.Fatalf("rollback accepted an unbound promotion failure: %v", err)
 	}
-	testApprovedPreviewRollback(t, f, useCLI, stale, attempt, "")
+	testApprovedPreviewRollback(ctx, t, f, useCLI, stale, attempt, "")
 }
 
-func testApprovedPreviewRollback(t *testing.T, f rollbackPreviewFixture, useCLI, stale bool, attempt, incident string) {
+func testApprovedPreviewRollback(ctx context.Context, t *testing.T, f rollbackPreviewFixture, useCLI, stale bool, attempt, incident string) {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {

@@ -193,17 +193,17 @@ func (h *Handler) WithPreviewBrowserFailureRecorder(record PreviewBrowserFailure
 	return h
 }
 
-func (h *Handler) browserFailureCapture(r *http.Request, app App, deploymentID, digest string) func(context.Context, int) {
+func (h *Handler) browserFailureCapture(ctx context.Context, r *http.Request, app App, deploymentID, digest string) func(int) {
 	if h.previewBrowserRecordFailure == nil || !app.IsPreview || r.Method != http.MethodGet ||
 		!api.MustLimitsFor(app.Plan).DebugTelemetryEnabled {
 		return nil
 	}
-	requestID, _ := r.Context().Value(previewTelemetryRequestIDKey{}).(string)
+	requestID, _ := ctx.Value(previewTelemetryRequestIDKey{}).(string)
 	lookup := api.PreviewRequestURLLookup{URL: "https://" + hostname(r.Host), RequestID: requestID}
 	if _, err := lookup.Host(); err != nil {
 		return nil
 	}
-	return func(ctx context.Context, status int) {
+	return func(status int) {
 		// Bound the wait and let the original response finish on a storage
 		// error. Record before sending headers so CI can complete immediately.
 		ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)

@@ -47,7 +47,7 @@ func submitPreviewFixtureFix(t *testing.T, failedURL, checkout, remote, original
 		return out
 	}
 	readHead := func() string {
-		return previewRepairGit(t, checkout, "--git-dir="+remote, "rev-parse", "refs/heads/preview-fix")
+		return previewRepairGit(t.Context(), t, checkout, "--git-dir="+remote, "rev-parse", "refs/heads/preview-fix")
 	}
 	review := func(head string) receipt {
 		t.Helper()

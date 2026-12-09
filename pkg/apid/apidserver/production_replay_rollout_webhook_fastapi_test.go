@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -40,10 +41,9 @@ type comparisonRolloutWebhookFixture struct {
 	disconnect, restart func()
 }
 
-func newComparisonRolloutWebhookFixture(t *testing.T, f productionDiagnosisFixture, log *slog.Logger,
+func newComparisonRolloutWebhookFixture(ctx context.Context, t *testing.T, f productionDiagnosisFixture, log *slog.Logger,
 	disconnect, restart func()) *comparisonRolloutWebhookFixture {
 	t.Helper()
-	ctx := t.Context()
 	identity, err := age.GenerateX25519Identity()
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func newComparisonRolloutWebhookFixture(t *testing.T, f productionDiagnosisFixtu
 	go func() { done <- dispatcher.Run(run) }()
 	t.Cleanup(func() {
 		cancel()
-		if err := <-done; err != nil && err != context.Canceled {
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 			t.Errorf("webhook dispatcher: %v", err)
 		}
 	})

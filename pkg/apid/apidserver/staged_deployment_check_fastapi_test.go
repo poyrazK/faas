@@ -226,7 +226,7 @@ func newStagedCheckSurfaceFixture(t *testing.T, s *server, handler http.Handler,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = connection.Close() })
-	return stagedCheckSurfaceFixture{browser: newComparisonApprovalBrowser(t, s, handler, accountID), connection: connection,
+	return stagedCheckSurfaceFixture{browser: newComparisonApprovalBrowser(t.Context(), t, s, handler, accountID), connection: connection,
 		cli: cli, customerURL: customerURL, token: token, stateHome: t.TempDir()}
 }
 

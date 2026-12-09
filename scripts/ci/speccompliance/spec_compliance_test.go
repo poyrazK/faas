@@ -1368,6 +1368,8 @@ var codeExclude = map[string]bool{
 var schemaSpecOnly = map[string]bool{
 	"RunBudgetKind":  true, // Closed route selector; Go clients use a string.
 	"RunBindingKind": true, // Closed route selector; Go clients use a string.
+	// Canary modes are string values in ObjectStorageReleaseRequirements.
+	"ObjectStorageReleaseRequirementsAdditionalProperty": true,
 	// Browser management envelopes are anonymous structs in
 	// handlers_github_accounts.go and middleware's named-CSRF decoder.
 	"GitHubAccountConnections":      true,
@@ -2405,6 +2407,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "binding_verification_run_list.go"),
 		filepath.Join(root, "pkg", "api", "binding_verification_qualification.go"),
 		filepath.Join(root, "pkg", "api", "binding_verification_review.go"),
+		filepath.Join(root, "pkg", "api", "restored_object_probe.go"),
 		filepath.Join(root, "pkg", "api", "binding_verification_diagnostics.go"),
 		filepath.Join(root, "pkg", "api", "project_binding_verification_run.go"),
 		filepath.Join(root, "pkg", "api", devSyncFile),

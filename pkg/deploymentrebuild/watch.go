@@ -287,7 +287,7 @@ func firstBlocker(out Watch, staging *api.ReleaseStagingEvidence, requirement *s
 		selector := job.Workflow + ":" + job.Job
 		commitScoped := requirement != nil && requirement.Policy == nil && !requirement.DeploymentScoped &&
 			requirement.JobSelector() == selector
-		if job.CommitSHA != out.CommitSHA || (job.DeploymentID != out.DeploymentID && !(commitScoped && job.DeploymentID == "")) {
+		if job.CommitSHA != out.CommitSHA || (job.DeploymentID != out.DeploymentID && (!commitScoped || job.DeploymentID != "")) {
 			return nil, fmt.Errorf("%w: GitHub job", ErrIdentity)
 		}
 		observed[selector] = *job

@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -138,11 +139,11 @@ func (s *server) dashboardPreviewResponse(w http.ResponseWriter, r *http.Request
 			api.WriteProblem(w, api.ErrValidation("use an app-relative GET path such as /healthz"))
 			return nil, false
 		}
-		checkHead := func() *api.Problem {
+		checkHead := func(ctx context.Context) *api.Problem {
 			if view.SelectedPRHead == "" {
 				return nil
 			}
-			env, err := s.readReusedPreviewEnvironment(r.Context(), dep, view.SelectedPRHead, "")
+			env, err := s.readReusedPreviewEnvironment(ctx, dep, view.SelectedPRHead, "")
 			if err != nil {
 				return api.ErrCapacity("could not confirm the selected pull request head")
 			}
@@ -151,7 +152,7 @@ func (s *server) dashboardPreviewResponse(w http.ResponseWriter, r *http.Request
 			}
 			return nil
 		}
-		if problem := checkHead(); problem != nil {
+		if problem := checkHead(r.Context()); problem != nil {
 			api.WriteProblem(w, problem)
 			return nil, false
 		}
@@ -165,7 +166,7 @@ func (s *server) dashboardPreviewResponse(w http.ResponseWriter, r *http.Request
 			api.WriteProblem(w, problem)
 			return nil, false
 		}
-		if problem := checkHead(); problem != nil {
+		if problem := checkHead(r.Context()); problem != nil {
 			api.WriteProblem(w, problem)
 			return nil, false
 		}

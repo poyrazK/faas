@@ -198,6 +198,9 @@ func executeAppTaskCommand(ctx context.Context, req apptaskproto.Request, manife
 	if isOutboundBindingProbeCommand(req) {
 		return executeOutboundBindingProbeCommand(ctx, req, stdout)
 	}
+	if req.Version == apptaskproto.ObjectStorageReadVersion {
+		return executeObjectStorageReadProbe(ctx, req, manifest, secrets, apiEnv, stdout)
+	}
 	if isObjectStorageBindingProbeCommand(req) {
 		return executeObjectStorageBindingProbeCommand(ctx, req, manifest, secrets, apiEnv, stdout)
 	}

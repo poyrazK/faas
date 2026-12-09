@@ -236,7 +236,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 		git("add", productionRepairWorkload)
 	}
 	git("commit", "--allow-empty", "-qm", "Production baseline")
-	baseSHA := browserRepairGitHead(t, repo, "HEAD")
+	baseSHA := browserRepairGitHead(ctx, t, repo, "HEAD")
 	git("switch", "-qc", "feature")
 	must(os.WriteFile(repo+"/catalog.txt", []byte("Private FastAPI catalog"), 0600))
 	git("add", "catalog.txt")
@@ -246,7 +246,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 	}
 	git("commit", "-qm", "Add catalog")
 	git("commit", "--allow-empty", "-qm", "Review catalog")
-	head := browserRepairGitHead(t, repo, "HEAD")
+	head := browserRepairGitHead(ctx, t, repo, "HEAD")
 
 	pool := pgtest.OpenMigrated(t)
 	store := state.NewPgStore(pool)
@@ -409,8 +409,8 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 	git("switch", "-q", "main")
 	git("merge", "--squash", "feature")
 	git("commit", "-qm", "Squash merge the catalog")
-	merge := browserRepairGitHead(t, repo, "HEAD")
-	if merge == head || browserRepairGitHead(t, repo, merge+"^") != baseSHA {
+	merge := browserRepairGitHead(ctx, t, repo, "HEAD")
+	if merge == head || browserRepairGitHead(ctx, t, repo, merge+"^") != baseSHA {
 		t.Fatal("expected a squash merge with a different SHA")
 	}
 	closed := pr
@@ -511,7 +511,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 	if repair {
 		t.Setenv("CATALOG_PRODUCTION_TEST", "1")
 		t.Setenv("FIXTURE_DEPLOYMENT_ID", candidate.ID)
-		productionRuntime = startPreviewRepairRuntime(t, filepath.Join(repo, productionRepairWorkload))
+		productionRuntime = startPreviewRepairRuntime(ctx, t, filepath.Join(repo, productionRepairWorkload))
 	}
 	var usePredecessorResponse, useReplacedRollbackResponse atomic.Bool
 	var productionProbes, rollbackDecoyStatus atomic.Int32
@@ -521,7 +521,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 	startBoundaryRuntime := func(d state.Deployment) {
 		dir := t.TempDir()
 		git("worktree", "add", "-q", "--detach", dir, d.CommitSHA)
-		runtime := startPreviewRepairRuntime(t, filepath.Join(dir, productionRepairWorkload),
+		runtime := startPreviewRepairRuntime(ctx, t, filepath.Join(dir, productionRepairWorkload),
 			"CATALOG_PRODUCTION_TEST=1", "FIXTURE_DEPLOYMENT_ID="+d.ID)
 		boundaryRuntimes.Store(d.ID, runtime)
 	}
@@ -533,8 +533,11 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 		if fix := stagedRepairProbe.Load(); err == nil && slug == parent.Slug && fix != nil && release == fix.DeploymentID {
 			return fix.observeProduction(ctx, slug, path)
 		}
-		if err != nil || slug != parent.Slug || path != "/catalog" {
-			return routeprobe.ServingResult{}, fmt.Errorf("wrong production route %s%s: %v", slug, path, err)
+		if err != nil {
+			return routeprobe.ServingResult{}, fmt.Errorf("read production deployment: %w", err)
+		}
+		if slug != parent.Slug || path != "/catalog" {
+			return routeprobe.ServingResult{}, fmt.Errorf("unexpected production route %s%s", slug, path)
 		}
 		productionProbes.Add(1)
 		rollbackDecoy := useReplacedRollbackResponse.Swap(false)
@@ -759,9 +762,9 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 		}
 	}
 	submitAndTrackFix := func(input productionDraftTestInput) {
-		draft := testProductionDraftSubmission(t, input, store, account.ID, deploy, &draftProbe, github)
+		draft := testProductionDraftSubmission(ctx, t, input, store, account.ID, deploy, &draftProbe, github)
 		if verifyFix || incidentVerifyFix {
-			testMergedProductionRepair(t, input, draft, productionRepairReleaseFixture{
+			testMergedProductionRepair(ctx, t, input, draft, productionRepairReleaseFixture{
 				store: store, accountID: account.ID, stage: stageCandidate, callRaw: callRaw,
 				supersede: operation == previewRegressionVerifyFixSuperseded,
 				interrupt: func() { interruptPromotion.Store(true) },
@@ -804,12 +807,12 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 			stageNewer: func() state.Deployment { return stage(head, "main", candidate.ID) },
 		}
 		if incidentRollback {
-			fixture.onIncident = func(id string) { testApprovedPreviewRollback(t, rollbackFixture(), useCLI, stale, "", id) }
+			fixture.onIncident = func(id string) { testApprovedPreviewRollback(ctx, t, rollbackFixture(), useCLI, stale, "", id) }
 		}
 		if incidentRepair {
 			fixture.workload = filepath.Join(repo, productionRepairWorkload)
 			fixture.onIncident = func(id string) {
-				testApprovedPreviewRollback(t, rollbackFixture(), false, false, "", id)
+				testApprovedPreviewRollback(ctx, t, rollbackFixture(), false, false, "", id)
 				var submit func(productionDraftTestInput)
 				if incidentSubmitFix {
 					must(os.WriteFile(filepath.Join(repo, "newer.txt"), []byte("Unrelated production change"), 0600))
@@ -846,7 +849,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 				}
 				git("add", ".")
 				git("commit", "-qm", "Newer production release")
-				return stage(browserRepairGitHead(t, repo, "HEAD"), "main", candidate.ID)
+				return stage(browserRepairGitHead(ctx, t, repo, "HEAD"), "main", candidate.ID)
 			},
 		})
 		return
@@ -858,7 +861,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 				f := rollbackFixture()
 				f.predecessor, f.candidate, f.lastPassing = deployments[1], deployments[3], true
 				f.stageNewer = func() state.Deployment { return stage(head, "main", f.candidate) }
-				testApprovedPreviewRollback(t, f, useCLI, stale, attempt, "")
+				testApprovedPreviewRollback(ctx, t, f, useCLI, stale, attempt, "")
 				if firstFailingRepair {
 					testFirstFailingProductionRepair(t, productionRepairFixture{
 						app: parent, source: repo, admin: f.admin, agent: client,
@@ -887,24 +890,24 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 								must(os.WriteFile(filepath.Join(repo, "newer.txt"), []byte("New production release"), 0600))
 								git("add", "newer.txt")
 								git("commit", "-qm", "Advance after the repair failed")
-								return stage(browserRepairGitHead(t, repo, "HEAD"), "main", failed.ID)
+								return stage(browserRepairGitHead(ctx, t, repo, "HEAD"), "main", failed.ID)
 							}
 							artifact := replayArtifacts[f.predecessor]
-							runtime := startPreviewRepairRuntime(t, artifact.workload, "FIXTURE_DEPLOYMENT_ID="+f.predecessor)
+							runtime := startPreviewRepairRuntime(ctx, t, artifact.workload, "FIXTURE_DEPLOYMENT_ID="+f.predecessor)
 							status, _, err := fetchProductionReplayRuntime(ctx, runtime, "/catalog", f.predecessor, artifact.marker)
 							must(err)
 							if status != http.StatusOK {
 								t.Fatalf("rollback fixture did not restore healthy predecessor inputs: HTTP %d", status)
 							}
 							boundaryRuntimes.Store(f.predecessor, runtime)
-							testApprovedPreviewRollback(t, f, useCLI, stale, promotion, "")
+							testApprovedPreviewRollback(ctx, t, f, useCLI, stale, promotion, "")
 						}
 					}
 					var canary *comparisonCanaryFixture
 					if comparisonCanary {
 						predecessor := deployments[3]
 						artifact := replayArtifacts[predecessor]
-						runtime := startPreviewRepairRuntime(t, artifact.workload, "FIXTURE_DEPLOYMENT_ID="+predecessor)
+						runtime := startPreviewRepairRuntime(ctx, t, artifact.workload, "FIXTURE_DEPLOYMENT_ID="+predecessor)
 						boundaryRuntimes.Store(predecessor, runtime)
 						must(store.StampSafeReleaseWorkerLease(ctx, 10*time.Minute))
 						canary = &comparisonCanaryFixture{fail: stale && !comparisonAbort, predecessorRuntime: runtime,
@@ -919,7 +922,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 								restore:     func() bool { return canaryDisconnected.Swap(false) },
 								stageNewer: func(predecessor string) state.Deployment {
 									git("commit", "--allow-empty", "-qm", "Newer production release")
-									return stage(browserRepairGitHead(t, repo, "HEAD"), "main", predecessor)
+									return stage(browserRepairGitHead(ctx, t, repo, "HEAD"), "main", predecessor)
 								},
 							}
 						}
@@ -929,7 +932,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 								restore:   func() bool { return canaryDisconnected.Swap(false) },
 							}
 							if comparisonBrowser {
-								canary.reviewedAdvance.browser = newComparisonApprovalBrowser(t, server, handler, account.ID)
+								canary.reviewedAdvance.browser = newComparisonApprovalBrowser(ctx, t, server, handler, account.ID)
 								canary.reviewedAdvance.disconnect = disconnect
 								canary.reviewedAdvance.restart = restartBridge
 							}
@@ -937,12 +940,12 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 						if comparisonHealth {
 							canary.healthStageNewer = func(predecessor string) state.Deployment {
 								git("commit", "--allow-empty", "-qm", "Release after the observed comparison")
-								return stage(browserRepairGitHead(t, repo, "HEAD"), "main", predecessor)
+								return stage(browserRepairGitHead(ctx, t, repo, "HEAD"), "main", predecessor)
 							}
 						}
 						if activeRollout {
 							canary.activeRollout = &comparisonActiveRolloutFixture{
-								browser: newComparisonApprovalBrowser(t, server, handler, account.ID),
+								browser: newComparisonApprovalBrowser(ctx, t, server, handler, account.ID),
 								newerPreview: func() string {
 									newerApp, err := store.CreateApp(ctx, state.App{Slug: "pr-44-fastapi-handoff", AccountID: account.ID, Type: state.AppTypeApp,
 										Status: state.AppActive, RAMMB: 128, PreviewOfSlug: parent.Slug, PreviewPrNumber: 44, PreviewPrState: state.PreviewPrStateOpen, RequireAuthn: true})
@@ -966,7 +969,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 						}
 						if rolloutOutcome {
 							canary.lastOutcome = &comparisonRolloutOutcomeFixture{
-								browser:          newComparisonApprovalBrowser(t, server, handler, account.ID),
+								browser:          newComparisonApprovalBrowser(ctx, t, server, handler, account.ID),
 								failAfterCutover: failedOutcome,
 								pool:             pool, predecessorRuntime: canary.predecessorRuntime,
 								stageHistory: func() state.Deployment {
@@ -985,11 +988,11 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 									server: server, disconnect: disconnect, reconnect: restartBridge,
 								}
 							} else {
-								canary.lastOutcome.webhooks = newComparisonRolloutWebhookFixture(t, f, server.log, disconnect, restartBridge)
+								canary.lastOutcome.webhooks = newComparisonRolloutWebhookFixture(ctx, t, f, server.log, disconnect, restartBridge)
 							}
 						}
 					}
-					testProductionReplayComparison(t, f, server, deployments, attempt, repo, &replayProbe, replayArtifacts, removeCheck, deploy,
+					testProductionReplayComparison(ctx, t, f, server, deployments, attempt, repo, &replayProbe, replayArtifacts, removeCheck, deploy,
 						productionRepairReleaseFixture{
 							accountID: account.ID, stage: stageCandidate, probe: &stagedRepairProbe,
 							onComparisonFailure: onComparisonFailure, canary: canary,
@@ -1006,7 +1009,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 							},
 						})
 				} else {
-					testProductionCheckReplay(t, f, server, deployments, attempt, &replayProbe, replayArtifacts[deployments[2]], removeCheck)
+					testProductionCheckReplay(ctx, t, f, server, deployments, attempt, &replayProbe, replayArtifacts[deployments[2]], removeCheck)
 				}
 			}
 		}
@@ -1022,7 +1025,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 				writeProductionReplaySource(t, filepath.Join(repo, productionRepairWorkload), marker, release >= 3)
 				git("add", productionRepairWorkload)
 				git("commit", "-qm", fmt.Sprintf("Replay repair release %d", release))
-				commit = browserRepairGitHead(t, repo, "HEAD")
+				commit = browserRepairGitHead(ctx, t, repo, "HEAD")
 			} else if firstFailingRepair {
 				if release == 3 {
 					writeProductionRepairSource(t, repo, true)
@@ -1033,7 +1036,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 					git("add", "release-notes.txt")
 				}
 				git("commit", "--allow-empty", "-qm", fmt.Sprintf("Production release %d", release))
-				commit = browserRepairGitHead(t, repo, "HEAD")
+				commit = browserRepairGitHead(ctx, t, repo, "HEAD")
 			}
 			d := stage(commit, "main", predecessor)
 			if productionReplay && release == 3 || replayComparison && release == 2 || (comparisonRollback || comparisonCanary) && release == 4 {
@@ -1046,7 +1049,7 @@ func testPreviewProductionHandoffFastAPI(t *testing.T, useCLI, stale bool, opera
 				replayArtifacts[d.ID] = replayArtifact
 				must(store.SetDeploymentRootfs(ctx, d.ID, replayArtifact.key, replayArtifact.key, 4096))
 				if release != 4 {
-					runtime := startPreviewRepairRuntime(t, replayArtifact.workload,
+					runtime := startPreviewRepairRuntime(ctx, t, replayArtifact.workload,
 						"FIXTURE_DEPLOYMENT_ID="+d.ID, "GREGALE_API_SANDBOX_SEED={\"catalog_failure\":true}")
 					boundaryRuntimes.Store(d.ID, runtime)
 				}

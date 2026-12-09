@@ -31,7 +31,7 @@ func testMergedComparisonRepair(t *testing.T, f productionDiagnosisFixture, rele
 	}
 	git := func(args ...string) string {
 		t.Helper()
-		return previewRepairGit(t, repo, append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"}, args...)...)
+		return previewRepairGit(ctx, t, repo, append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"}, args...)...)
 	}
 	git("fetch", "--no-tags", "--quiet", checkout, draft.FixCommit)
 	git("merge", "--squash", "FETCH_HEAD")
@@ -90,18 +90,18 @@ func testMergedComparisonRepair(t *testing.T, f productionDiagnosisFixture, rele
 	}
 	read("waiting_for_candidate")
 	candidate := release.stage(merge, "main", serving, "/health")
-	runtime := startPreviewRepairRuntime(t, filepath.Join(repo, productionRepairWorkload), "FIXTURE_DEPLOYMENT_ID="+candidate.ID)
+	runtime := startPreviewRepairRuntime(ctx, t, filepath.Join(repo, productionRepairWorkload), "FIXTURE_DEPLOYMENT_ID="+candidate.ID)
 	productionRuntime := runtime
 	failAfterCutover := release.canary != nil && release.canary.lastOutcome != nil && release.canary.lastOutcome.failAfterCutover
 	if failAfterCutover {
 		release.canary.lastOutcome.workload = filepath.Join(repo, productionRepairWorkload)
 	}
 	if release.onComparisonFailure != nil || release.canary != nil && release.canary.fail || failAfterCutover {
-		productionRuntime = startPreviewRepairRuntime(t, filepath.Join(repo, productionRepairWorkload),
+		productionRuntime = startPreviewRepairRuntime(ctx, t, filepath.Join(repo, productionRepairWorkload),
 			"FIXTURE_DEPLOYMENT_ID="+candidate.ID, "FIXTURE_FAIL_PRODUCTION=1")
 	}
 	if release.canary != nil && release.canary.healthStageNewer != nil {
-		productionRuntime = startPreviewRepairRuntime(t, filepath.Join(repo, productionRepairWorkload),
+		productionRuntime = startPreviewRepairRuntime(ctx, t, filepath.Join(repo, productionRepairWorkload),
 			"FIXTURE_DEPLOYMENT_ID="+candidate.ID, "FIXTURE_FAIL_HEALTH_SAMPLE=1")
 		release.canary.healthCandidateRuntime = productionRuntime
 	}
@@ -109,7 +109,7 @@ func testMergedComparisonRepair(t *testing.T, f productionDiagnosisFixture, rele
 	var decoy atomic.Bool
 	decoy.Store(release.canary == nil)
 	other := comparison.Baseline.DeploymentID
-	olderRuntime := startPreviewRepairRuntime(t, baseline.workload, "FIXTURE_DEPLOYMENT_ID="+other)
+	olderRuntime := startPreviewRepairRuntime(ctx, t, baseline.workload, "FIXTURE_DEPLOYMENT_ID="+other)
 	release.probe.Store(&productionDraftProbe{
 		AppID: f.app.ID, DeploymentID: candidate.ID, Runtime: runtime, stagedGETs: &stagedGETs,
 		observeServing: func(ctx context.Context, slug, path string) (routeprobe.ServingResult, error) {

@@ -72,23 +72,23 @@ type savedPreviewRepairGitHubPR struct {
 func newSavedPreviewRepairFixture(t *testing.T, repo string) *savedPreviewRepairFixture {
 	t.Helper()
 	source := t.TempDir()
-	savedPreviewRepairGit(t, source, "init", "--quiet", "--initial-branch=main", "--object-format=sha1")
-	savedPreviewRepairGit(t, source, "remote", "add", "origin", "https://github.com/"+repo+".git")
+	savedPreviewRepairGit(t.Context(), t, source, "init", "--quiet", "--initial-branch=main", "--object-format=sha1")
+	savedPreviewRepairGit(t.Context(), t, source, "remote", "add", "origin", "https://github.com/"+repo+".git")
 	if err := os.WriteFile(filepath.Join(source, "requirements.txt"), []byte("fastapi\nuvicorn\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	writeSavedPreviewRepairSource(t, source, http.StatusOK)
-	savedPreviewRepairGit(t, source, "add", ".")
-	savedPreviewRepairGit(t, source, "commit", "--quiet", "--no-gpg-sign", "-m", "Working catalog route")
-	passingCommit := savedPreviewRepairGit(t, source, "rev-parse", "HEAD")
-	passingTree := savedPreviewRepairGit(t, source, "rev-parse", "HEAD^{tree}")
+	savedPreviewRepairGit(t.Context(), t, source, "add", ".")
+	savedPreviewRepairGit(t.Context(), t, source, "commit", "--quiet", "--no-gpg-sign", "-m", "Working catalog route")
+	passingCommit := savedPreviewRepairGit(t.Context(), t, source, "rev-parse", "HEAD")
+	passingTree := savedPreviewRepairGit(t.Context(), t, source, "rev-parse", "HEAD^{tree}")
 	if err := os.WriteFile(filepath.Join(source, "release-note.txt"), []byte("keep this change from the failed release\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	writeSavedPreviewRepairSource(t, source, http.StatusServiceUnavailable)
-	savedPreviewRepairGit(t, source, "add", ".")
-	savedPreviewRepairGit(t, source, "commit", "--quiet", "--no-gpg-sign", "-m", "Fail the catalog route")
-	return &savedPreviewRepairFixture{repository: repo, source: source, passingCommit: passingCommit, passingTree: passingTree, failedCommit: savedPreviewRepairGit(t, source, "rev-parse", "HEAD"), failedTree: savedPreviewRepairGit(t, source, "rev-parse", "HEAD^{tree}")}
+	savedPreviewRepairGit(t.Context(), t, source, "add", ".")
+	savedPreviewRepairGit(t.Context(), t, source, "commit", "--quiet", "--no-gpg-sign", "-m", "Fail the catalog route")
+	return &savedPreviewRepairFixture{repository: repo, source: source, passingCommit: passingCommit, passingTree: passingTree, failedCommit: savedPreviewRepairGit(t.Context(), t, source, "rev-parse", "HEAD"), failedTree: savedPreviewRepairGit(t.Context(), t, source, "rev-parse", "HEAD^{tree}")}
 }
 
 func writeSavedPreviewRepairSource(t *testing.T, root string, status int) {
@@ -99,9 +99,9 @@ func writeSavedPreviewRepairSource(t *testing.T, root string, status int) {
 	}
 }
 
-func savedPreviewRepairGit(t *testing.T, root string, args ...string) string {
+func savedPreviewRepairGit(ctx context.Context, t *testing.T, root string, args ...string) string {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"}, args...)...)
 	cmd.Dir = root
 	raw, err := cmd.CombinedOutput()
 	if err != nil {
@@ -151,24 +151,24 @@ func (f *savedPreviewRepairFixture) productionBase() (commit, tree string) {
 	return f.failedCommit, f.failedTree
 }
 
-func (f *savedPreviewRepairFixture) moveProductionBase(t *testing.T, conflict bool) {
+func (f *savedPreviewRepairFixture) moveProductionBase(ctx context.Context, t *testing.T, conflict bool) {
 	t.Helper()
-	savedPreviewRepairGit(t, f.source, "checkout", "--detach", f.failedCommit)
+	savedPreviewRepairGit(ctx, t, f.source, "checkout", "--detach", f.failedCommit)
 	if conflict {
 		writeSavedPreviewRepairSource(t, f.source, http.StatusBadGateway)
 	} else if err := os.WriteFile(filepath.Join(f.source, "production-update.txt"), []byte("preserve the newer production change\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	savedPreviewRepairGit(t, f.source, "add", ".")
-	savedPreviewRepairGit(t, f.source, "commit", "--quiet", "--no-gpg-sign", "-m", "Move the production base")
-	f.productionCommit = savedPreviewRepairGit(t, f.source, "rev-parse", "HEAD")
-	f.productionTree = savedPreviewRepairGit(t, f.source, "rev-parse", "HEAD^{tree}")
+	savedPreviewRepairGit(ctx, t, f.source, "add", ".")
+	savedPreviewRepairGit(ctx, t, f.source, "commit", "--quiet", "--no-gpg-sign", "-m", "Move the production base")
+	f.productionCommit = savedPreviewRepairGit(ctx, t, f.source, "rev-parse", "HEAD")
+	f.productionTree = savedPreviewRepairGit(ctx, t, f.source, "rev-parse", "HEAD^{tree}")
 	if !conflict {
 		writeSavedPreviewRepairSource(t, f.source, http.StatusOK)
-		savedPreviewRepairGit(t, f.source, "add", "main.py")
-		savedPreviewRepairGit(t, f.source, "commit", "--quiet", "--no-gpg-sign", "-m", "Fix catalog on the new base")
-		f.fixedCommit = savedPreviewRepairGit(t, f.source, "rev-parse", "HEAD")
-		f.fixedTree = savedPreviewRepairGit(t, f.source, "rev-parse", "HEAD^{tree}")
+		savedPreviewRepairGit(ctx, t, f.source, "add", "main.py")
+		savedPreviewRepairGit(ctx, t, f.source, "commit", "--quiet", "--no-gpg-sign", "-m", "Fix catalog on the new base")
+		f.fixedCommit = savedPreviewRepairGit(ctx, t, f.source, "rev-parse", "HEAD")
+		f.fixedTree = savedPreviewRepairGit(ctx, t, f.source, "rev-parse", "HEAD^{tree}")
 		f.publicationSource = f.source
 	}
 }
@@ -424,17 +424,17 @@ func (f *savedPreviewRepairFixture) check(t *testing.T, s savedPreviewRepairSurf
 	if err != nil || local.Status != "passed" || local.LocalHTTPStatus != http.StatusOK {
 		t.Fatalf("CLI did not check the fixed source: %s (%v)", raw, err)
 	}
-	savedPreviewRepairGit(t, checkout, "add", "main.py")
-	savedPreviewRepairGit(t, checkout, "commit", "--quiet", "--no-gpg-sign", "-m", "Fix catalog")
+	savedPreviewRepairGit(t.Context(), t, checkout, "add", "main.py")
+	savedPreviewRepairGit(t.Context(), t, checkout, "commit", "--quiet", "--no-gpg-sign", "-m", "Fix catalog")
 	f.publicationSource = checkout
-	f.fixedCommit = savedPreviewRepairGit(t, checkout, "rev-parse", "HEAD")
-	f.fixedTree = savedPreviewRepairGit(t, checkout, "rev-parse", "HEAD^{tree}")
+	f.fixedCommit = savedPreviewRepairGit(t.Context(), t, checkout, "rev-parse", "HEAD")
+	f.fixedTree = savedPreviewRepairGit(t.Context(), t, checkout, "rev-parse", "HEAD^{tree}")
 
 	submit := append([]string{"release", "submit-fix"}, selector...)
 	if f.fixedTree == f.passingTree {
 		t.Fatal("the fixture's repaired tree lost the unrelated change")
 	}
-	s.ValidatePatch(savedPreviewRepairGit(t, checkout, "diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD^", "HEAD"), f.fixedCommit, f.fixedTree)
+	s.ValidatePatch(savedPreviewRepairGit(t.Context(), t, checkout, "diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD^", "HEAD"), f.fixedCommit, f.fixedTree)
 	raw, err = s.CLI(s.WriterKey, append(submit, "--hosted")...)
 	var reviewed api.PromotionRepairSubmission
 	readSavedPreviewRepairJSON(t, raw, &reviewed)
@@ -486,7 +486,7 @@ func (f *savedPreviewRepairFixture) check(t *testing.T, s savedPreviewRepairSurf
 	f.checkPreview(t, s, read, submit, child, deploy)
 }
 
-func (f *savedPreviewRepairFixture) checkDashboardDraft(t *testing.T, reviewed api.PromotionRepairSubmission, attemptPath, account, outsider string,
+func (f *savedPreviewRepairFixture) checkDashboardDraft(ctx context.Context, t *testing.T, reviewed api.PromotionRepairSubmission, attemptPath, account, outsider string,
 	handler http.Handler, issueSession func(*http.Request, string, bool) (string, error),
 	s savedPreviewRepairSurfaces, runPatch, notifyGitHub func(),
 ) api.PromotionRepairSubmission {
@@ -502,7 +502,7 @@ func (f *savedPreviewRepairFixture) checkDashboardDraft(t *testing.T, reviewed a
 	requestPath, _, _ := strings.Cut(attemptPath, "#")
 	session := func(accountID string) *http.Cookie {
 		t.Helper()
-		value, err := issueSession(httptest.NewRequest(http.MethodGet, origin+requestPath, nil), accountID, false)
+		value, err := issueSession(httptest.NewRequestWithContext(ctx, http.MethodGet, origin+requestPath, nil), accountID, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -511,7 +511,7 @@ func (f *savedPreviewRepairFixture) checkDashboardDraft(t *testing.T, reviewed a
 	ownerSession := session(account)
 	get := func(target string) *httptest.ResponseRecorder {
 		path, _, _ := strings.Cut(target, "#")
-		req := httptest.NewRequest(http.MethodGet, origin+path, nil)
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, origin+path, nil)
 		req.Header.Set("Accept", "text/html")
 		req.AddCookie(ownerSession)
 		rec := httptest.NewRecorder()
@@ -552,7 +552,7 @@ func (f *savedPreviewRepairFixture) checkDashboardDraft(t *testing.T, reviewed a
 	}
 	post := func(path string, sessionCookie, csrf *http.Cookie, review string) *httptest.ResponseRecorder {
 		values := url.Values{"csrf_token": {csrf.Value}, "review_id": {review}}
-		req := httptest.NewRequest(http.MethodPost, origin+path, strings.NewReader(values.Encode()))
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, origin+path, strings.NewReader(values.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Accept", "text/html")
 		req.Header.Set("Origin", origin)
@@ -591,7 +591,7 @@ func (f *savedPreviewRepairFixture) checkDashboardDraft(t *testing.T, reviewed a
 	if rec := submit(ownerSession, csrf, strings.Repeat("1", 64)); rec.Code != http.StatusBadRequest {
 		t.Fatalf("the form accepted another review ID with HTTP %d", rec.Code)
 	}
-	f.moveProductionBase(t, true)
+	f.moveProductionBase(ctx, t, true)
 	changed := redirect(submit(ownerSession, csrf, reviewed.ReviewID), "changed")
 	stale := get(changed)
 	if !strings.Contains(stale.Body.String(), "The production base or repair review changed") || f.gitWrites.Load() != writesBefore {
@@ -626,7 +626,7 @@ func (f *savedPreviewRepairFixture) checkDashboardDraft(t *testing.T, reviewed a
 		f.gitWrites.Load() != writesBefore {
 		t.Fatal("the original reply or dashboard did not report the conflicting patch before GitHub writes")
 	}
-	f.moveProductionBase(t, false)
+	f.moveProductionBase(ctx, t, false)
 	run := start(failedPage)
 	if run.ID == failedRun.ID {
 		t.Fatal("a distinct production base reused the failed run")

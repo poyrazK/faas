@@ -77,9 +77,9 @@ func (p productionDraftProbe) observeProduction(ctx context.Context, slug, path 
 	return result, nil
 }
 
-func testMergedProductionRepair(t *testing.T, in productionDraftTestInput, draft confirmedProductionDraft, f productionRepairReleaseFixture, useCLI bool) {
+func testMergedProductionRepair(ctx context.Context, t *testing.T, in productionDraftTestInput, draft confirmedProductionDraft, f productionRepairReleaseFixture, useCLI bool) {
 	t.Helper()
-	ctx, fixture := t.Context(), in.fixture
+	fixture := in.fixture
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -88,7 +88,7 @@ func testMergedProductionRepair(t *testing.T, in productionDraftTestInput, draft
 	}
 	git := func(dir string, args ...string) string {
 		t.Helper()
-		return previewRepairGit(t, dir, append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"}, args...)...)
+		return previewRepairGit(ctx, t, dir, append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"}, args...)...)
 	}
 	git(fixture.source, "fetch", "--no-tags", "--quiet", in.checkout, draft.FixCommit)
 	git(fixture.source, "merge", "--squash", "FETCH_HEAD")
@@ -125,7 +125,7 @@ func testMergedProductionRepair(t *testing.T, in productionDraftTestInput, draft
 	var stagedGETs atomic.Int32
 	var otherDeployment atomic.Bool
 	otherDeployment.Store(useCLI || in.incident != "")
-	runtime := startPreviewRepairRuntime(t, filepath.Join(fixture.source, productionRepairWorkload))
+	runtime := startPreviewRepairRuntime(ctx, t, filepath.Join(fixture.source, productionRepairWorkload))
 	f.probe.Store(&productionDraftProbe{AppID: fixture.app.ID, DeploymentID: candidate.ID, Runtime: runtime, stagedGETs: &stagedGETs,
 		otherDeploymentID: in.newer.ID, useOtherDeploymentOnce: &otherDeployment})
 	args := []string{"release", "verify-fix", "--from-promotion", in.attempt, "--tracking-url", draft.TrackingURL}

@@ -8327,7 +8327,7 @@ haveApp:
 			return
 		}
 		rec.previewBrowserDeploymentID = target.DeploymentID
-		rec.previewBrowserFailure = h.browserFailureCapture(r, app, target.DeploymentID, browserDigest)
+		rec.previewBrowserFailure = h.browserFailureCapture(r.Context(), r, app, target.DeploymentID, browserDigest)
 		r = r.WithContext(context.WithValue(r.Context(), previewBrowserDeploymentContextKey{}, target.DeploymentID))
 	}
 	if enrollTrafficScopes(w, r, h.trafficRevocations, trafficrevocation.Scope{Kind: "deployment", ID: target.DeploymentID}) {
@@ -9884,7 +9884,7 @@ type statusRecorder struct {
 	servingProbe               bool
 	previewBrowserTraffic      bool
 	previewBrowserDeploymentID string
-	previewBrowserFailure      func(context.Context, int)
+	previewBrowserFailure      func(int)
 	// sharedCachePrivate is set when an access control decided the request
 	// (keepFromSharedCaches): no shared cache may store the answer.
 	sharedCachePrivate bool
@@ -10049,7 +10049,7 @@ func (s *statusRecorder) prepareResponseHeaders(code int) {
 			if browserEvidence {
 				s.Header().Set(api.DeploymentIDHeader, s.previewBrowserDeploymentID)
 				if s.previewBrowserFailure != nil && code >= http.StatusInternalServerError && code <= 599 {
-					s.previewBrowserFailure(s.request.Context(), code)
+					s.previewBrowserFailure(code)
 				}
 			}
 		}

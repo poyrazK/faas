@@ -175,11 +175,11 @@ func (s *server) applyDeploymentRebuild(w http.ResponseWriter, r *http.Request, 
 		s.getDeploymentRebuild(w, r, acct)
 		return
 	}
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = store.ReleaseDeploymentRebuildClaim(ctx, plan.ID, claim)
-	}()
+	}(r.Context())
 	if plan.StartedAt.IsZero() {
 		plan.StartedAt = time.Now()
 	}

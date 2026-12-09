@@ -230,7 +230,7 @@ func (p *productionReplayProbe) drive(t *testing.T, runIDs ...string) {
 			}
 			// The local fixture supplies the VM boot acknowledgement after
 			// starting FastAPI from the pinned artifact.
-			p.runtimes.Store(clone.ID, startPreviewRepairRuntime(t, source.artifact.workload, bootEnv...))
+			p.runtimes.Store(clone.ID, startPreviewRepairRuntime(ctx, t, source.artifact.workload, bootEnv...))
 			must(p.store.MarkDeploymentLive(ctx, clone.ID))
 		}
 		if ready == len(runIDs) {
@@ -292,10 +292,9 @@ func validateReplayFixtureEnv(env []state.AppEnv, err error) error {
 	return nil
 }
 
-func testProductionCheckReplay(t *testing.T, f productionDiagnosisFixture, server *server, releases [4]string, attempt string,
+func testProductionCheckReplay(ctx context.Context, t *testing.T, f productionDiagnosisFixture, server *server, releases [4]string, attempt string,
 	slot *atomic.Pointer[productionReplayProbe], artifact productionReplayTestArtifact, removeCheck func(string)) {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {

@@ -34,7 +34,7 @@ func submitBrowserFixtureRepair(t *testing.T, cli, apiURL, token, preview, works
 	root := filepath.Dir(backend)
 	git := func(args ...string) string {
 		t.Helper()
-		return previewRepairGit(t, root, args...)
+		return previewRepairGit(t.Context(), t, root, args...)
 	}
 	commit := func(message string) string {
 		t.Helper()
@@ -52,9 +52,9 @@ func submitBrowserFixtureRepair(t *testing.T, cli, apiURL, token, preview, works
 	}
 	untested := commit("Edit after local pass")
 	remote := filepath.Join(t.TempDir(), "remote.git")
-	previewRepairGit(t, sourceRepo, "init", "-q", "--bare", remote)
+	previewRepairGit(t.Context(), t, sourceRepo, "init", "-q", "--bare", remote)
 	localURL := (&url.URL{Scheme: "file", Path: remote}).String()
-	previewRepairGit(t, sourceRepo, "-c", "protocol.file.allow=always", "push", "-q", localURL, failed.CommitSHA+":refs/heads/preview-fix")
+	previewRepairGit(t.Context(), t, sourceRepo, "-c", "protocol.file.allow=always", "push", "-q", localURL, failed.CommitSHA+":refs/heads/preview-fix")
 	bin, _, pushes := previewSubmissionFixtureGitForRepo(t, failed.Repository, remote, "")
 	if err := os.Symlink(cli, filepath.Join(bin, "gregale")); err != nil {
 		t.Fatal(err)

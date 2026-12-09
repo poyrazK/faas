@@ -4,6 +4,7 @@ package apidserver
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -124,8 +125,8 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 	specDigest := strings.Repeat("1", 64)
 	repairRepo := os.Getenv("GREGALE_TEST_BROWSER_REPAIR_REPO")
 	if repairRepo != "" {
-		head = browserRepairGitHead(t, repairRepo, "HEAD")
-		frontendHead = browserRepairGitHead(t, repairRepo, "HEAD^")
+		head = browserRepairGitHead(ctx, t, repairRepo, "HEAD")
+		frontendHead = browserRepairGitHead(ctx, t, repairRepo, "HEAD^")
 		spec, err := os.ReadFile(filepath.Join(repairRepo, policy.PreviewBrowserSpec))
 		must(err)
 		specDigest = fmt.Sprintf("%x", sha256.Sum256(spec))
@@ -239,7 +240,7 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 			failure = "Catalog renders"
 		}
 		if runner := os.Getenv("GREGALE_TEST_BROWSER_ENVIRONMENT_RUNNER"); runner != "" {
-			observed, failure = runPrivateEnvironmentBrowserFixture(t, store, grant, frontend, backend, broken, runner)
+			observed, failure = runPrivateEnvironmentBrowserFixture(ctx, t, store, grant, frontend, backend, broken, runner)
 		}
 		if (failure != "") != fail {
 			t.Fatalf("unexpected browser outcome for %s: %q", anchor, failure)
@@ -505,9 +506,9 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 	t.Logf("Catalog failure %s tested frontend %s and backend %s. Replacement %s passed as check %s.", failed.ID, web, broken, fixed, passed.ID)
 }
 
-func browserRepairGitHead(t *testing.T, repo, ref string) string {
+func browserRepairGitHead(ctx context.Context, t *testing.T, repo, ref string) string {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", "-C", repo, "rev-parse", ref)
+	cmd := exec.CommandContext(ctx, "git", "-C", repo, "rev-parse", ref)
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("could not read fixture commit %s: %v", ref, err)
@@ -552,16 +553,16 @@ func verifyLocalBrowserRepair(t *testing.T, cli, customerURL, token, preview str
 		t.Fatal(err)
 	}
 	status, _ := run("http://127.0.0.1:1", "--check-fix")
-	if status != "passed" || browserRepairGitHead(t, filepath.Join(work, "workloads", "browser-web"), "HEAD") != frontendHead ||
-		browserRepairGitHead(t, backend, "HEAD") != failed.CommitSHA ||
-		browserRepairGitHead(t, filepath.Join(work, "spec"), "HEAD") != failed.CommitSHA {
+	if status != "passed" || browserRepairGitHead(t.Context(), t, filepath.Join(work, "workloads", "browser-web"), "HEAD") != frontendHead ||
+		browserRepairGitHead(t.Context(), t, backend, "HEAD") != failed.CommitSHA ||
+		browserRepairGitHead(t.Context(), t, filepath.Join(work, "spec"), "HEAD") != failed.CommitSHA {
 		t.Fatalf("local fix did not pass while the frontend and spec stayed pinned: %s", status)
 	}
 	t.Logf("Reproduced Chromium catalog failure %s and passed it with uncommitted FastAPI changes at %s.", failed.ID, failed.CommitSHA)
 	return submitBrowserFixtureRepair(t, cli, customerURL, token, preview, work, backend, failed, repo)
 }
 
-func runPrivateEnvironmentBrowserFixture(t *testing.T, store *state.PgStore, grant api.PreviewBrowserCheckGrant,
+func runPrivateEnvironmentBrowserFixture(ctx context.Context, t *testing.T, store *state.PgStore, grant api.PreviewBrowserCheckGrant,
 	frontend, backend state.App, broken, runner string) ([]string, string) {
 	t.Helper()
 	clientCode, err := os.ReadFile(os.Getenv("GREGALE_TEST_BROWSER_ENVIRONMENT_FRONTEND"))
@@ -678,7 +679,7 @@ func runPrivateEnvironmentBrowserFixture(t *testing.T, store *state.PgStore, gra
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), runner)
+	cmd := exec.CommandContext(ctx, runner)
 	cmd.Stdin = bytes.NewReader(input)
 	raw, err := cmd.Output()
 	var result struct {

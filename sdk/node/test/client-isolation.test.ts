@@ -226,6 +226,9 @@ test('public and preview client surfaces preserve generated signatures and capab
   const preview = createPreviewClient('https://preview.test');
   assert.equal('queues' in client, false);
   assert.equal(typeof preview.queues, 'object');
+  assert.equal(typeof client.flags.postAnalyticsEvents, 'function');
+  assert.equal('getProjectAnalyticsSettings' in client.flags, false);
+  assert.equal(typeof preview.flags.getProjectAnalyticsSettings, 'function');
   assert.ok(Object.isFrozen(client) && Object.isFrozen(client.apps));
   // Compile-time checks exercise the published signatures without making requests.
   if (false) {
@@ -237,6 +240,8 @@ test('public and preview client surfaces preserve generated signatures and capab
     client.flags.getProjectFlags;
     // @ts-expect-error preview-only namespace is excluded from the default entry
     client.queues;
+    // @ts-expect-error analytics settings remain preview-only
+    client.flags.getProjectAnalyticsSettings;
     // @ts-expect-error generated static names are accessed through namespaces
     client.AppsService;
     // @ts-expect-error clients expose no global installation lifecycle

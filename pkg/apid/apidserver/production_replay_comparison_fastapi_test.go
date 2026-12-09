@@ -48,10 +48,9 @@ func (artifacts productionReplayComparisonArtifacts) CheckPresent(ctx context.Co
 	return storage.ErrNotFound
 }
 
-func testProductionReplayComparison(t *testing.T, f productionDiagnosisFixture, server *server, releases [4]string, attempt, repo string,
+func testProductionReplayComparison(ctx context.Context, t *testing.T, f productionDiagnosisFixture, server *server, releases [4]string, attempt, repo string,
 	slot *atomic.Pointer[productionReplayProbe], artifacts productionReplayComparisonArtifacts, removeCheck func(string), deploy func(state.Deployment) state.Deployment, release productionRepairReleaseFixture) {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -257,7 +256,7 @@ func testReplayComparisonRepairCheckout(t *testing.T, f productionDiagnosisFixtu
 	if handoff.ProductionRepair != expected || handoff.StartRepairCommand != expected.Handoff().StartRepairCommand || len(handoff.Fixture) != 0 {
 		t.Fatalf("MCP repair did not return the pinned source handoff: %+v", handoff.ProductionRepairHandoff)
 	}
-	originalHead := browserRepairGitHead(t, repo, "HEAD")
+	originalHead := browserRepairGitHead(t.Context(), t, repo, "HEAD")
 	if originalHead == candidate.CommitSHA {
 		t.Fatal("source checkout should already be on the newer release")
 	}
@@ -289,8 +288,8 @@ func testReplayComparisonRepairCheckout(t *testing.T, f productionDiagnosisFixtu
 	}
 	broken := run(append(args, "--source", repo)...)
 	if broken.ProductionRepair != expected || broken.Status != "matched" || broken.HTTP != 500 ||
-		browserRepairGitHead(t, checkout, "HEAD") != candidate.CommitSHA ||
-		broken.Tree != previewRepairGit(t, checkout, "rev-parse", "HEAD^{tree}") ||
+		browserRepairGitHead(t.Context(), t, checkout, "HEAD") != candidate.CommitSHA ||
+		broken.Tree != previewRepairGit(t.Context(), t, checkout, "rev-parse", "HEAD^{tree}") ||
 		!strings.Contains(broken.Command, "--from-comparison "+comparison.ID) {
 		t.Fatalf("repair did not reproduce release 3 at its exact Git commit: %+v", broken)
 	}
@@ -308,12 +307,12 @@ func testReplayComparisonRepairCheckout(t *testing.T, f productionDiagnosisFixtu
 	}
 	fixed := run(append(args, "--check-fix")...)
 	if fixed.ProductionRepair != expected || fixed.Status != "passed" || fixed.HTTP != 200 ||
-		fixed.Tree == broken.Tree || browserRepairGitHead(t, repo, "HEAD") != originalHead ||
-		previewRepairGit(t, checkout, "diff", "--cached", "--name-only") != "" {
+		fixed.Tree == broken.Tree || browserRepairGitHead(t.Context(), t, repo, "HEAD") != originalHead ||
+		previewRepairGit(t.Context(), t, checkout, "diff", "--cached", "--name-only") != "" {
 		t.Fatalf("comparison fix did not pass on its edited tree: %+v", fixed)
 	}
-	previewRepairGit(t, checkout, "add", productionRepairWorkload+"/main.py")
-	if want := previewRepairGit(t, checkout, "write-tree"); fixed.Tree != want {
+	previewRepairGit(t.Context(), t, checkout, "add", productionRepairWorkload+"/main.py")
+	if want := previewRepairGit(t.Context(), t, checkout, "write-tree"); fixed.Tree != want {
 		t.Fatalf("tested tree = %s, edited Git tree = %s", fixed.Tree, want)
 	}
 	t.Logf("MCP and CLI repair pinned %s at %s. GET /catalog reproduced HTTP 500 and the same fixture returned HTTP 200 on edited Git tree %s.", candidate.ID, candidate.CommitSHA, fixed.Tree)

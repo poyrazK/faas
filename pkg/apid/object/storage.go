@@ -228,6 +228,14 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 409, "object_storage_capacity_reserved", "The object storage capacity limit would be exceeded by this upload reservation."
 	case errors.Is(err, state.ErrNotFound), errors.Is(err, objectstorage.ErrNotFound):
 		status, code, detail = 404, "object_storage_not_found", "Bucket or object not found."
+	case errors.Is(err, state.ErrObjectDownloadBatchChanged):
+		status, code, detail = 409, "object_download_batch_changed", "The recovery token is bound to a different batch of parts."
+	case errors.Is(err, state.ErrObjectDownloadBatchGone):
+		status, code, detail = 410, "object_download_batch_gone", "The original batch was released, expired, or has a used grant."
+	case errors.Is(err, errObjectDownloadPlanExpired):
+		status, code, detail = 412, api.ObjectDownloadPlanExpiredCode, "The download plan expired. Request a fresh plan."
+	case errors.Is(err, errObjectDownloadPlanUnavailable):
+		status, code, detail = 501, "object_download_plan_unavailable", "This API instance cannot verify the download plan."
 	case errors.Is(err, objectstorage.ErrPreconditionFailed):
 		status, code, detail = 412, "object_storage_precondition_failed", "The object no longer matches the requested condition."
 	case errors.Is(err, objectstorage.ErrConditionalConflict):
@@ -261,6 +269,9 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		problem.Limit, problem.Observed, problem.LimitKind = &limit.Limit, &limit.Observed, limit.Kind
 		problem.Detail = detail + " Limit: " + limit.Kind + "."
 		problem.DocsURL = api.ObjectStorageLimitsDocsURL
+		if status == http.StatusConflict && limit.Kind == "active_url_capabilities" {
+			problem = problem.WithHeader("Retry-After", "1")
+		}
 	}
 	if errors.Is(err, objectstorage.ErrNotEmpty) {
 		// The refusal named no way to empty the bucket, and the CLI has no

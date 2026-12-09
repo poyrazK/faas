@@ -151,7 +151,8 @@ func (s *server) rolloutInvestigationTelemetry(ctx context.Context, appID string
 	request := debugTelemetryGetRowToItem(telemetry)
 	if row.SavedPreview {
 		path, err := url.Parse(row.Path)
-		if err != nil || proof.ProductionVerificationPath() != path.EscapedPath() {
+		matchesProbe := err == nil && proof.ProductionVerificationPath() == path.EscapedPath()
+		if !matchesProbe {
 			return result, nil
 		}
 		// The gateway binds the request ID to the exact probe path. It
