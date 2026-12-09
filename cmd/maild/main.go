@@ -342,8 +342,12 @@ func serve(ctx context.Context, log *slog.Logger, server *http.Server, listener 
 // listener (ADR-20261209094951 §4).
 func poolTransports(cfg internalmail.Config) map[string]internalmail.Transport {
 	out := make(map[string]internalmail.Transport, len(cfg.PoolSMTPAddrs))
-	for pool, addr := range cfg.PoolSMTPAddrs {
-		out[pool] = internalmail.SMTP{Address: addr, Hello: "mail.gregale.internal", RequestDSN: cfg.Reports}
+	for pool, addrs := range cfg.PoolSMTPAddrs {
+		rr := &internalmail.RoundRobin{}
+		for _, addr := range addrs {
+			rr.Transports = append(rr.Transports, internalmail.SMTP{Address: addr, Hello: "mail.gregale.internal", RequestDSN: cfg.Reports})
+		}
+		out[pool] = rr
 	}
 	return out
 }

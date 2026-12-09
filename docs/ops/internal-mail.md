@@ -132,10 +132,13 @@ record over the last 30 days (delivered count, bounce and complaint rates)
 is clean. Test-domain mail always uses `new`. The decision is cached per
 tenant for 10 minutes.
 
-`FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS` (`new=127.0.0.1:2526,established=127.0.0.1:2527`)
-sends each pool to its own loopback Postfix listener, whose transport binds
-that pool's IPs with `smtp_bind_address`. A pool without a listener uses
-`FAAS_INTERNAL_MAIL_SMTP_ADDR`.
+`FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS`
+(`new=127.0.0.1:2526|127.0.0.1:2527,established=127.0.0.1:2528|127.0.0.1:2529`)
+lists one loopback Postfix listener per sending IP. maild round-robins over a
+pool's listeners; each listener's `content_filter` names an smtp transport
+whose `smtp_bind_address` is that IP (see
+`deploy/internal-mail/postfix-customer-master.cf.example`). A pool without a
+listener uses `FAAS_INTERNAL_MAIL_SMTP_ADDR`.
 
 The thresholds and the warm-up schedule are the hot runtime setting
 `customer_email_policy` (`gregalectl config set customer_email_policy ...`),
@@ -158,9 +161,25 @@ Each worker pass serves the platform namespace, then every tenant with due
 mail, starting at a different tenant per worker. A worker that delivered
 something goes again at once; an idle one waits one second.
 
-Bounce and relay reports are still matched in the platform namespace only.
-Tenant reports arrive with the inbound bounce MX in a later slice, so keep
-tenant delivery to test domains until then.
+### Inbound bounce MX
+
+Late bounces (sent after Postfix accepted delivery) go to the envelope sender
+`bounce+<recipient UUID>@bounces.<domain>`, whose MX is the relay
+(`FAAS_INTERNAL_MAIL_TENANT_BOUNCE_MX`). Postfix listens on TCP 25 on the
+customer-mail IPs only, accepts only `bounce+<uuid>@bounces.*` recipients
+(`postfix-gregale-bounce-domains.example`,
+`postfix-gregale-inbound-recipients.example`), one recipient and at most
+1 MiB per message, and pipes each message to `faas-mail-report --inbound`,
+which posts it to `/internal/v1/mail/reports/inbound` with the report token.
+This is the one public listener besides `gatewayd-public` on that host.
+
+The route is unauthenticated evidence, so maild records a message only when
+the envelope sender is null, it is a delivery status report, and its returned
+headers carry the Message-ID, `X-Gregale-Mail-Recipient-ID`, To and From of
+the very recipient the envelope names. Suppressions it creates show source
+`provider` / `inbound_mx`. Everything else is answered `discarded` (HTTP 200)
+and Postfix drops it; a re-delivered bounce is recorded once. Open TCP 25
+inbound on the customer-mail IPs only.
 
 ## Prepare Gregale's SMTP relay
 

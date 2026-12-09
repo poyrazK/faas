@@ -132,9 +132,21 @@ audiences, campaigns or unsubscribe management. Customers add their own
   day 1, doubling each day until 50,000 a day (about day 9). Admission
   beyond the pool's current warm-up volume is queued, not refused, and
   expires with the message's `expires_at`.
-- maild submits each pool's mail to its own local Postfix listener; that
-  listener's transport binds the pool's IPs (`smtp_bind_address`). No
-  header-based routing.
+- maild submits each pool's mail to its own local Postfix listeners, one
+  per sending IP, round-robin; each listener's transport binds its IP
+  (`smtp_bind_address`). No header-based routing.
+- **Inbound bounce MX (owner decision 2026-12-09).** Postfix on the relay
+  host listens on port 25 on the customer-mail IPs only, never on the
+  control plane's own address. It is the one public listener besides
+  `gatewayd-public` on that node, and it is mail-only: it accepts nothing
+  but `bounce+<recipient UUID>@bounces.<domain>`, relays nothing, offers no
+  authentication, and hands each message to a pipe separate from the
+  trusted local-DSN pipe. maild records a remote bounce only when it is a
+  delivery status report whose returned headers carry the Message-ID and
+  recipient ID Gregale sent to that same recipient and address, from the
+  same customer domain (the provider-feedback correlation). Anything else is
+  discarded. A forged bounce therefore needs the recipient's own copy of the
+  message.
 - **Gregale's own platform mail stays on Resend.** maild does not carry
   verification, password reset, billing or security mail for Gregale
   accounts, so customer abuse can never block those. The per-message outbox

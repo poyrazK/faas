@@ -56,3 +56,34 @@ func TestHelperRetainsReportWhenSocketIsUnavailable(t *testing.T) {
 		t.Fatal(status, output.String())
 	}
 }
+
+// The inbound MX drops a message that cannot be a Gregale bounce instead of
+// queueing it, but still keeps a real bounce it could not deliver to maild.
+func TestInboundHelperDropsNonBouncesAndRetainsBounces(t *testing.T) {
+	socket := t.TempDir() + "/absent.sock"
+	getenv := func(key string) string {
+		switch key {
+		case internalmail.EnableEnv, internalmail.ReportsEnableEnv:
+			return "1"
+		case "FAAS_INTERNAL_MAIL_SOCKET":
+			return socket
+		case "FAAS_INTERNAL_MAIL_REPORT_TOKEN":
+			return "private-report-token-at-least-32-bytes"
+		}
+		return ""
+	}
+	for _, args := range [][]string{
+		{"--inbound", "--sender=someone@example.net", "--recipient=bounce+71a25d88-9a8e-425f-9e9b-b28802234faa@bounces.example.test"},
+		{"--inbound", "--sender=<>", "--recipient=postmaster@bounces.example.test"},
+	} {
+		var output bytes.Buffer
+		if status := run(t.Context(), getenv, args, strings.NewReader("junk"), &output); status != 0 || output.Len() != 0 {
+			t.Fatal(args, status, output.String())
+		}
+	}
+	var output bytes.Buffer
+	status := run(t.Context(), getenv, []string{"--inbound", "--sender=<>", "--recipient=bounce+71a25d88-9a8e-425f-9e9b-b28802234faa@bounces.example.test"}, strings.NewReader("private bounce"), &output)
+	if status != temporaryFailure || strings.Contains(output.String(), "private") {
+		t.Fatal(status, output.String())
+	}
+}

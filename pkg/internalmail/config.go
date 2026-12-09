@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -203,11 +204,11 @@ type Config struct {
 	TenantDailyLimit    int
 	TenantDomains       *TenantDomainPolicy
 	// PoolSMTPAddrs are the loopback relay listeners of customer email
-	// pools; a pool without one uses SMTPAddr.
-	PoolSMTPAddrs map[string]string
-	DeliveryWorkers     int
-	Producers           map[string]Producer
-	PacingPolicy        PacingPolicy
+	// pools, one per sending IP; a pool without any uses SMTPAddr.
+	PoolSMTPAddrs   map[string][]string
+	DeliveryWorkers int
+	Producers       map[string]Producer
+	PacingPolicy    PacingPolicy
 }
 
 // LoadConfig returns before reading credentials or delivery configuration when
@@ -494,23 +495,29 @@ func AgentRunDeliveredOutboxEnabled(getenv func(string) string) bool {
 	return getenv(AgentRunDeliveredOutboxEnableEnv) == "1" && ProducerOutboxEnabled(getenv)
 }
 
-// parsePoolSMTPAddrs reads "new=127.0.0.1:2526,established=127.0.0.1:2527":
-// each customer email pool's own loopback Postfix listener, whose transport
-// binds that pool's sending IPs (ADR-20261209094951 §4).
-func parsePoolSMTPAddrs(value string) (map[string]string, error) {
-	out := map[string]string{}
+// parsePoolSMTPAddrs reads
+// "new=127.0.0.1:2526|127.0.0.1:2527,established=127.0.0.1:2528": each
+// customer email pool's loopback Postfix listeners, one per sending IP whose
+// transport binds it (ADR-20261209094951 §4).
+func parsePoolSMTPAddrs(value string) (map[string][]string, error) {
+	out := map[string][]string{}
 	if strings.TrimSpace(value) == "" {
 		return out, nil
 	}
 	for _, item := range strings.Split(value, ",") {
-		pool, addr, ok := strings.Cut(strings.TrimSpace(item), "=")
-		if !ok || pool != api.CustomerEmailPoolNew && pool != api.CustomerEmailPoolEstablished || !LoopbackSMTP(addr) {
-			return nil, errors.New("internal mail: FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS must be new=<loopback host:port>,established=<loopback host:port>")
+		pool, addrs, ok := strings.Cut(strings.TrimSpace(item), "=")
+		if !ok || pool != api.CustomerEmailPoolNew && pool != api.CustomerEmailPoolEstablished {
+			return nil, errors.New("internal mail: FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS must be new=<host:port>|...,established=<host:port>|... on loopback")
 		}
 		if _, dup := out[pool]; dup {
 			return nil, errors.New("internal mail: FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS names a pool twice")
 		}
-		out[pool] = addr
+		for _, addr := range strings.Split(addrs, "|") {
+			if !LoopbackSMTP(addr) || slices.Contains(out[pool], addr) || len(out[pool]) >= api.CustomerEmailMaxPoolIPs {
+				return nil, errors.New("internal mail: FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS needs distinct loopback listeners, at most one per pool IP")
+			}
+			out[pool] = append(out[pool], addr)
+		}
 	}
 	return out, nil
 }

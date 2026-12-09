@@ -70,7 +70,9 @@ docs/adr/
   HA is achieved by having N nodes each with one `gatewayd-public` in
   front of their local `gatewayd-internal` set — NOT by having multiple
   public listeners on one node. Database nodes (ADR-1027) run no app VMs
-  and their one public listener is `pgproxyd`.
+  and their one public listener is `pgproxyd`. The customer-mail relay's
+  inbound bounce MX (Postfix :25 on the customer-mail IPs only, bounce
+  addresses only) is the one mail exception (ADR-20261209094951).
 - Components talk via Postgres rows + `pg_notify`, or gRPC on unix sockets in /run/faas/.
   Never add a direct call that bypasses an owner (e.g. apid must not call vmmd).
 

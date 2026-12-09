@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -144,6 +145,22 @@ func (s *Service) transportFor(m Message) Transport {
 		return t
 	}
 	return s.Transport
+}
+
+// RoundRobin spreads submissions over a pool's relay listeners, one per
+// sending IP.
+type RoundRobin struct {
+	Transports []Transport
+	next       atomic.Uint64
+}
+
+// Submit hands e to the next listener.
+func (r *RoundRobin) Submit(ctx context.Context, e Envelope) (string, string) {
+	if len(r.Transports) == 0 {
+		return "deferred", "relay_unconfigured"
+	}
+	i := (r.next.Add(1) - 1) % uint64(len(r.Transports))
+	return r.Transports[i].Submit(ctx, e)
 }
 
 // nextUTCDay is the start of the UTC day after t.

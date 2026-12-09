@@ -80,6 +80,7 @@ func Handler(s *Service, token string) (http.Handler, error) {
 	mux.HandleFunc("GET "+APIPath+"/messages/{id}/events", s.getEvents)
 	mux.HandleFunc("POST "+APIPath+"/reports", s.postReport)
 	mux.HandleFunc("POST "+PostfixReportPath, s.postPostfixReport)
+	mux.HandleFunc("POST "+InboundReportPath, s.postInboundReport)
 	s.registerRelayHealth(mux)
 	s.registerReputation(mux)
 	s.registerEventFeed(mux)
@@ -170,7 +171,7 @@ func Handler(s *Service, token string) (http.Handler, error) {
 			}
 			credential = sha256.Sum256([]byte("Bearer " + s.OperationsToken))
 		}
-		if r.URL.Path == PostfixReportPath || r.URL.Path == MonitoringPath || r.URL.Path == RelayHealthPath {
+		if r.URL.Path == PostfixReportPath || r.URL.Path == InboundReportPath || r.URL.Path == MonitoringPath || r.URL.Path == RelayHealthPath {
 			if !s.reportsEnabled() || !validToken(s.ReportToken) {
 				http.NotFound(w, r)
 				return

@@ -13,14 +13,22 @@ import (
 // adr: 20261209094951
 
 func TestPoolSMTPAddrs(t *testing.T) {
-	got, err := parsePoolSMTPAddrs("new=127.0.0.1:2526, established=[::1]:2527")
-	if err != nil || got["new"] != "127.0.0.1:2526" || got["established"] != "[::1]:2527" {
+	got, err := parsePoolSMTPAddrs("new=127.0.0.1:2526|127.0.0.1:2527, established=[::1]:2528")
+	if err != nil || len(got["new"]) != 2 || got["new"][1] != "127.0.0.1:2527" || len(got["established"]) != 1 || got["established"][0] != "[::1]:2528" {
 		t.Fatal(got, err)
+	}
+	a, b := &recordingTransport{}, &recordingTransport{}
+	rr := &RoundRobin{Transports: []Transport{a, b}}
+	for range 4 {
+		rr.Submit(t.Context(), Envelope{})
+	}
+	if len(a.envelopes) != 2 || len(b.envelopes) != 2 {
+		t.Fatal("round robin uneven", len(a.envelopes), len(b.envelopes))
 	}
 	if got, err := parsePoolSMTPAddrs(""); err != nil || len(got) != 0 {
 		t.Fatal("empty", got, err)
 	}
-	for _, bad := range []string{"new=192.0.2.1:25", "dedicated=127.0.0.1:2526", "new", "new=127.0.0.1:2526,new=127.0.0.1:2527"} {
+	for _, bad := range []string{"new=192.0.2.1:25", "dedicated=127.0.0.1:2526", "new", "new=127.0.0.1:2526,new=127.0.0.1:2527", "new=127.0.0.1:2526|127.0.0.1:2526", "new=127.0.0.1:2526|"} {
 		if _, err := parsePoolSMTPAddrs(bad); err == nil {
 			t.Fatal("accepted", bad)
 		}
