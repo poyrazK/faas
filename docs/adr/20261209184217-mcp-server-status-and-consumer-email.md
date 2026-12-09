@@ -32,25 +32,33 @@ unsubscribe.
 
 ### 1. What the gateway reports
 
-Consumer usage events (one per consumer per minute) gain, all optional:
+Each consumer usage event (one per consumer call) gains two optional
+fields:
 
-- `latency_hist`: the request analytics 45-bucket log histogram
-  (ADR-20261103113952), sparse, over calls the guest answered;
-- `platform_errors`: 5xx the guest never began to answer (the existing
-  `platformErrorForSLO` rule: failed wakes, capacity, queue timeouts);
-- `refusals`: 4xx the gateway authored (auth, plan caps, edge rules;
-  ADR-20261107170000).
+- `status_outcome`: `ok` or `app_error` (the guest answered, below 500 or
+  not), `platform_error` (a 5xx the guest never began to answer: the
+  existing `platformErrorForSLO` rule, failed wakes, capacity, queue
+  timeouts) or `refused` (any other error the gateway authored: auth, plan
+  caps, edge rules, the app's own budget; ADR-20261107170000);
+- `latency_ms` of a call the guest answered.
 
 `error_count` keeps its meaning. Nothing new is measured: the gateway
-already knows each request's latency and which of these it was.
+already knows each request's latency and which of these it was. Calls by
+nobody in particular (no consumer, tenant or evidence) are not journaled
+today and are not counted; a sold MCP server's calls always have a
+consumer.
 
 ### 2. Status rollup
 
-apid's usage receiver folds each event into `mcp_status_hours` (app, UTC
-hour, calls, answered, app_errors, platform_errors, refusals,
-latency_hist[45]) for apps with an MCP listing, whatever the plan. Kept
-`api.MCPStatusRetentionDays = 90` days; one row per listed app per hour.
-meterd's retention loop deletes older hours.
+apid's usage receiver adds each newly applied event (a redelivery is not
+applied twice) to an in-memory aggregator, which every minute adds its sums
+to `api_status_hours` (app, UTC hour, calls, app_errors, platform_errors,
+refusals, latency_hist[45] in the request analytics buckets of
+ADR-20261103113952, latency_max_ms) for every app that has consumers,
+whatever the plan. A failed flush keeps its rows for the next one, up to
+`api.APIStatusMaxPendingRows`; status is telemetry, so a crash may lose a
+minute. Kept `api.APIStatusRetentionDays = 90` days: the flusher deletes
+older hours once an hour. One row per app per hour with calls.
 
 Definitions, per window:
 
@@ -59,8 +67,8 @@ Definitions, per window:
   platform but is shown as the error rate.
 - **Error rate** = (app_errors + platform_errors) / (calls − refusals).
 - **Latency** p50 and p95 of answered calls, from the histogram.
-- A day with fewer than `api.MCPStatusMinDailyCalls = 20` counted calls
-  shows "not enough calls", never 100 %.
+- A day with fewer than `api.APIStatusMinDailyCalls = 20` counted calls
+  (a window: that many per day) shows "not enough calls", never 100 %.
 - Hours inside a readiness maintenance window are shown as maintenance and
   left out of availability.
 
@@ -107,15 +115,16 @@ per app. Webhooks (`mcp.contract.changed`, team events) still fire.
 
 ### 6. Limits
 
-New in `pkg/api/limits.go`: `MCPStatusRetentionDays = 90`,
-`MCPStatusMinDailyCalls = 20`, `MCPErrorSpikeDefaultPercent = 5`,
+New in `pkg/api/limits.go`: `APIStatusRetentionDays = 90`,
+`APIStatusMinDailyCalls = 20`, `APIStatusFlushInterval = 1m`,
+`APIStatusMaxPendingRows = 50,000`, `MCPErrorSpikeDefaultPercent = 5`,
 `MCPErrorSpikeMinCalls = 50`, `ConsumerEmailsPerAppPerDay = 1000`. All
 plans. Status storage and consumer email are not billed.
 
 ## Slices
 
-1. Gateway event fields, `mcp_status_hours`, apid rollup, retention,
-   status computation (pure package with table tests).
+1. Gateway event fields, `api_status_hours`, apid aggregator and flusher,
+   retention, status computation (`pkg/apistatus`, table tests).
 2. Seller API, CLI, MCP tool; `mcp_error_spike` preset.
 3. Listing opt-in and public block.
 4. Consumer email: settings, trusted-address rule, opt-outs, breaking

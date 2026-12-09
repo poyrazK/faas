@@ -182,6 +182,13 @@ message ConsumerUsageEvent {
   // (ADR-20261104120000). Empty from older gateways, which count as
   // production.
   string discovered_deployment_id = 19;
+  // How the call ended for the app's status (ADR-20261209184217): "ok" and
+  // "app_error" (the guest answered, 5xx or not), "platform_error" (a 5xx
+  // the guest never began to answer) or "refused" (a gateway-authored
+  // refusal). Empty from older gateways.
+  string status_outcome = 20;
+  // Latency of a call the guest answered, in milliseconds; 0 otherwise.
+  int32 latency_ms = 21;
 }
 
 message ConsumerUsageReceipt {

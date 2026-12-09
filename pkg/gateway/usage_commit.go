@@ -95,6 +95,7 @@ func (h *Handler) usageEvent(r *http.Request, in usageEventInput) usageoutbox.Ev
 		WindowStart:                          in.at.UTC().Truncate(time.Minute),
 		RequestCount:                         1, ErrorCount: errorCount, BillableUnits: billableUnits,
 	}
+	event.StatusOutcome, event.LatencyMS = callStatusOutcome(r, in.status, in.latencyMS)
 	// Consumers and tenant surfaces and JWT rules are billed subjects whose
 	// routes and resources rate cards can price (ADR-952, ADR-1308,
 	// ADR-1310).

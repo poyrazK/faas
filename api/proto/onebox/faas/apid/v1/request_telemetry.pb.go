@@ -504,8 +504,15 @@ type ConsumerUsageEvent struct {
 	// (ADR-20261104120000). Empty from older gateways, which count as
 	// production.
 	DiscoveredDeploymentId string `protobuf:"bytes,19,opt,name=discovered_deployment_id,json=discoveredDeploymentId,proto3" json:"discovered_deployment_id,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// How the call ended for the app's status (ADR-20261209184217): "ok" and
+	// "app_error" (the guest answered, 5xx or not), "platform_error" (a 5xx
+	// the guest never began to answer) or "refused" (a gateway-authored
+	// refusal). Empty from older gateways.
+	StatusOutcome string `protobuf:"bytes,20,opt,name=status_outcome,json=statusOutcome,proto3" json:"status_outcome,omitempty"`
+	// Latency of a call the guest answered, in milliseconds; 0 otherwise.
+	LatencyMs     int32 `protobuf:"varint,21,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ConsumerUsageEvent) Reset() {
@@ -669,6 +676,20 @@ func (x *ConsumerUsageEvent) GetDiscoveredDeploymentId() string {
 		return x.DiscoveredDeploymentId
 	}
 	return ""
+}
+
+func (x *ConsumerUsageEvent) GetStatusOutcome() string {
+	if x != nil {
+		return x.StatusOutcome
+	}
+	return ""
+}
+
+func (x *ConsumerUsageEvent) GetLatencyMs() int32 {
+	if x != nil {
+		return x.LatencyMs
+	}
+	return 0
 }
 
 type ConsumerUsageReceipt struct {
@@ -2379,7 +2400,7 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"#RecordRequestIDJournalBatchResponse\x12\x1a\n" +
 	"\brecorded\x18\x01 \x01(\x05R\brecorded\x12!\n" +
 	"\fnot_entitled\x18\x02 \x01(\x05R\vnotEntitled\x12\x1a\n" +
-	"\brejected\x18\x03 \x01(\x05R\brejected\"\xc5\a\n" +
+	"\brejected\x18\x03 \x01(\x05R\brejected\"\x8b\b\n" +
 	"\x12ConsumerUsageEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
 	"\n" +
@@ -2405,7 +2426,10 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\x0eresponse_bytes\x18\x11 \x01(\x03R\rresponseBytes\x12X\n" +
 	"\vmeter_units\x18\x12 \x03(\v27.onebox.faas.apid.v1.ConsumerUsageEvent.MeterUnitsEntryR\n" +
 	"meterUnits\x128\n" +
-	"\x18discovered_deployment_id\x18\x13 \x01(\tR\x16discoveredDeploymentId\x1a=\n" +
+	"\x18discovered_deployment_id\x18\x13 \x01(\tR\x16discoveredDeploymentId\x12%\n" +
+	"\x0estatus_outcome\x18\x14 \x01(\tR\rstatusOutcome\x12\x1d\n" +
+	"\n" +
+	"latency_ms\x18\x15 \x01(\x05R\tlatencyMs\x1a=\n" +
 	"\x0fMeterUnitsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"\xfd\x02\n" +

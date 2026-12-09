@@ -26655,5 +26655,21 @@
       "updated_at"
     ],
     "kind": "account_identity"
+  },
+  {
+    "table": "api_status_hours",
+    "columns": [
+      "account_id",
+      "app_errors",
+      "app_id",
+      "calls",
+      "hour_start",
+      "latency_hist",
+      "latency_max_ms",
+      "platform_errors",
+      "refusals",
+      "updated_at"
+    ],
+    "kind": "operational"
   }
 ]

@@ -66,6 +66,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/rediscache"
 	"github.com/onebox-faas/faas/pkg/apid/routeinsights"
 	"github.com/onebox-faas/faas/pkg/apid/runfiles"
+	"github.com/onebox-faas/faas/pkg/apistatus"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/auth"
 	"github.com/onebox-faas/faas/pkg/authcode"
@@ -2927,7 +2928,17 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		rollups = receivers.NewRequestAnalyticsRollups(rollupStore, srv.ops.Registry(), log).WithCrashMarker(marker)
 		go rollups.Run(ctx, api.RequestAnalyticsRollupFlushInterval)
 	}
-	ingest := telemetryIngest{gate: receivers.NewIngestGate(api.TelemetryIngestDBConcurrency), rollups: rollups, routeResources: routeResources}
+	// ADR-20261209184217: apps' hourly call status from consumer usage
+	// events, on every plan. Off with a store that does not keep it.
+	var apiStatus *receivers.APIStatus
+	if statusStore, ok := srv.store.(state.APIStatusStore); ok {
+		agg := apistatus.NewAggregator(api.APIStatusMaxPendingRows)
+		flusher := &apistatus.Flusher{Agg: agg, Store: statusStore, Log: log, Interval: api.APIStatusFlushInterval}
+		go flusher.Run(ctx)
+		apiStatus = receivers.NewAPIStatus(agg)
+	}
+	ingest := telemetryIngest{gate: receivers.NewIngestGate(api.TelemetryIngestDBConcurrency), rollups: rollups, routeResources: routeResources,
+		apiStatus: apiStatus}
 	// ADR-20261101085552: gateways that keep the request-ID journal on their
 	// node hold a lookup stream on whichever listener carries their request
 	// telemetry; one hub serves both and the debug request lookup.
@@ -3636,7 +3647,7 @@ func runAppErrorsServer(ctx context.Context, target string, tlsCfg *tls.Config, 
 	// request_telemetry.sock server below, preserving the separate DAC
 	// boundaries for the legacy Unix sockets.
 	if !isUnixSocketPath(target) {
-		receivers.RegisterRequestTelemetryReceiver(srv, store, ops, limiter, os.Getenv("FAAS_REQUEST_TELEMETRY_ENABLED") != "false", ingest.gate, ingest.rollups, ingest.routeResources)
+		receivers.RegisterRequestTelemetryReceiver(srv, store, ops, limiter, os.Getenv("FAAS_REQUEST_TELEMETRY_ENABLED") != "false", ingest.gate, ingest.rollups, ingest.routeResources, ingest.apiStatus)
 	}
 	// gatewayd-internal's platform-owned spans use the same private mTLS
 	// listener in split-box deployments. The dedicated Unix socket remains the
@@ -3666,7 +3677,7 @@ func runRequestTelemetryServer(ctx context.Context, target string, store state.S
 		return nil, nil, fmt.Errorf("request telemetry listen: %w", err)
 	}
 	srv := grpc.NewServer(wire.TraceServerOptions()...)
-	receivers.RegisterRequestTelemetryReceiver(srv, store, ops, limiter, enabled, ingest.gate, ingest.rollups, ingest.routeResources)
+	receivers.RegisterRequestTelemetryReceiver(srv, store, ops, limiter, enabled, ingest.gate, ingest.rollups, ingest.routeResources, ingest.apiStatus)
 	// Single-box realtimed reaches apid through this DAC-protected socket,
 	// and asks it to match Data API server keys there (ADR 20261029202403
 	// amendment 1).
@@ -3729,6 +3740,8 @@ type telemetryIngest struct {
 	rollups *receivers.RequestAnalyticsRollups
 	// routeResources keeps gateway route minutes (ADR-20261121170000).
 	routeResources *receivers.RouteResources
+	// apiStatus keeps apps' call status (ADR-20261209184217).
+	apiStatus *receivers.APIStatus
 }
 
 // spansIngest is the span-ingest wiring every telemetry listener shares:

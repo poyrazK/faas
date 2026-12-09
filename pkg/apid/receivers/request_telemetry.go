@@ -119,6 +119,9 @@ type requestTelemetryReceiver struct {
 	// routeResources, when set, stores gateway route minutes
 	// (ADR-20261121170000).
 	routeResources *RouteResources
+	// apiStatus, when set, counts applied consumer usage events into apps'
+	// call status (ADR-20261209184217).
+	apiStatus *APIStatus
 	// dbErrorLoggedAt throttles the db_error warning to one a minute.
 	dbErrorLoggedAt atomic.Int64
 	// invalidLoggedAt throttles the invalid-row warning to one a minute.
@@ -189,6 +192,11 @@ func (r *requestTelemetryReceiver) RecordConsumerUsage(ctx context.Context, req 
 	applied, err := usageStore.RecordAPIConsumerUsage(ctx, event)
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "record consumer usage: %v", err)
+	}
+	if applied {
+		// A redelivered event is not applied again, so it is not counted
+		// twice.
+		r.apiStatus.add(req)
 	}
 	return &apidpb.ConsumerUsageReceipt{
 		Applied:       applied,
