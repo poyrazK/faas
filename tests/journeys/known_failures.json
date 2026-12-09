@@ -40,11 +40,6 @@
     "since": "2026-11-05"
   },
   {
-    "step": "TestAIManagedPrompts/prompts_enabled",
-    "bug": "managed prompts stay preview while the AI gateway is beta (GA row 178, ADR-20261208115402): gregale feature list reports ai-prompts disabled until they are released to the e2e account, and the journey's other steps report blocked; remove once the owner releases it",
-    "since": "2026-11-14"
-  },
-  {
     "step": "TestOutboundIntegrations/outbound_enabled",
     "bug": "outbound integrations are still preview (GA row 115): gregale feature list reports outbound-integrations disabled until it is released to the e2e account, and the journey's other steps report blocked; remove once the owner releases it",
     "since": "2026-11-05"
