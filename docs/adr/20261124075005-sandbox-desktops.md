@@ -554,3 +554,16 @@ An agent that knows the label it wants ("Save", "Report.pdf", "Allow") still has
 4. **MCP tools.** The screenshot tool takes `find_text` and answers `text_matches` beside the screenshot, in its pixels (read-only servers can use it); the text is read after the screenshot, so the matches are of that screen or later. The act tool's click kinds, and its steps (at most two clicks by text), take `text` in place of `x` and `y` and answer the clicked place in the output; a refusal is `desktop_failed` with its places scaled, the server asking the screen's size first when no screenshot has told it. The eval server's `-no-text` (`DesktopEvalOptions.NoText`) leaves both out, for comparing runs with and without them.
 5. **Rollout.** apid offers `find_text` and clicks by text only with `FAAS_AGENT_DESKTOP_TEXT=1`: an older vmmd refuses the kind and runs a click with text and no point as a click without a point (refused), and an image without Tesseract cannot read the screen. The switch goes on once schedd, agentd and vmmd run this release and the desktop image with Tesseract is staged. The MCP tools need no switch: an older image refuses `find-text` and `click-text` with a usage error before doing anything.
 6. **Not decided here.** Other languages (more `tesseract-ocr-*` packs, a `lang` field), reading a region or a window only, and OCR text in the tree's place for programs without accessibility. Accuracy and speed on a 2-vCPU desktop are measured on the metal test host before the switch goes on.
+
+**Measured (2026-12-09).** The desktop image built from b463edae8b, run as a container limited to 2 CPUs and 2 GB on the EC2 test host (m7i-flex, no VM around it), with known text in Thunar, Mousepad and a Chromium page, at two screen sizes:
+
+| Screen | One find-text (median of 22) | A click by text, with its settle |
+|---|---|---|
+| 1280x800 | 0.56 s | 0.59 s |
+| 1920x1080 | 0.82 s | 0.83 s |
+
+A read is about 25 times inside `OCR_TIMEOUT_S` and the 60 s text action time, so those bounds and two text clicks a steps call stand; a guest VM's own overhead is still to be seen on the hosted path. Three changes followed from what Tesseract read:
+
+7. **Punctuation splits phrases.** Button borders are read as `|` or `||` "words" (and a panel separator as `=`), which joined side-by-side buttons into one phrase, so "Cancel" between "Save draft" and "Submit order" was never exact. A "word" with no letter or digit now ends a phrase and is dropped; the three buttons are each exact.
+8. **Confusable letters.** Thunar's `invoice-2026-11.xlsx` was read as `invoice-2026-11.xIsx`. Matching folds `i`, `l`, `1` and `|` together, and `0` with `o`, on the query and the screen alike; the answer keeps the text as read.
+9. **Low-confidence words as a last resort.** That file name was read at confidence 0, under `OCR_MIN_CONFIDENCE` (30). Words under it are still left out, so noise does not join phrases, unless nothing matches without them; then they are searched too and the match carries its low confidence for the agent to weigh.

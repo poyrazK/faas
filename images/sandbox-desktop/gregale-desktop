@@ -2673,6 +2673,17 @@ def normalize_text(s):
     return " ".join(s.split())
 
 
+# Letters OCR mistakes for one another in screen fonts ("xlsx" read as
+# "xIsx", "2026" as "2O26"); matching folds each set to one, on the query and
+# the screen alike, and answers the text as read.
+OCR_CONFUSABLE = str.maketrans({"i": "l", "1": "l", "|": "l", "0": "o"})
+
+
+def match_text(s):
+    """s as find-text compares it: normalize_text, confusable letters folded."""
+    return normalize_text(s).translate(OCR_CONFUSABLE)
+
+
 def query_text(words):
     """The query from argv (`-- TEXT...`), checked."""
     if words and words[0] == "--":
@@ -2721,7 +2732,7 @@ def ocr_words(image=None, fmt="ppm", ocr=None):
             left, top, width, height, conf = (int(cols[6]), int(cols[7]), int(cols[8]), int(cols[9]), float(cols[10]))
         except ValueError:
             continue
-        if conf < OCR_MIN_CONFIDENCE:
+        if conf < 0:
             continue
         words.append({"text": cols[11].strip(), "x": left // OCR_SCALE, "y": top // OCR_SCALE,
                       "width": max(width // OCR_SCALE, 1), "height": max(height // OCR_SCALE, 1), "confidence": conf})
@@ -2751,7 +2762,9 @@ def ocr_tsv(image, fmt, run_ocr=subprocess.run):
 def text_phrases(words):
     """words joined into phrases: words on one row (their middles within
     half a word's height) and close together (a gap under their height),
-    each phrase its words left to right."""
+    each phrase its words left to right. A "word" with no letter or digit
+    (a button's border read as "|", a separator read as "=") ends a phrase
+    and is not part of one, so side-by-side buttons stay apart."""
     rows = []
     for w in sorted(words, key=lambda w: (w["y"] + w["height"] / 2, w["x"])):
         mid = w["y"] + w["height"] / 2
@@ -2765,24 +2778,39 @@ def text_phrases(words):
     for row in rows:
         phrase = []
         for w in sorted(row["words"], key=lambda w: w["x"]):
+            if not any(c.isalnum() for c in w["text"]):
+                if phrase:
+                    phrases.append(phrase)
+                phrase = []
+                continue
             if phrase:
                 last = phrase[-1]
                 if w["x"] - (last["x"] + last["width"]) > max(last["height"], w["height"]) * 1.2:
                     phrases.append(phrase)
                     phrase = []
             phrase.append(w)
-        phrases.append(phrase)
+        if phrase:
+            phrases.append(phrase)
     return phrases
 
 
 def find_text(query, words):
     """The places query is on the screen, best first: a run of a phrase's
     words whose text contains it. A match is exact when the run's text is
-    the query itself and the whole phrase, not a part of a longer label."""
-    q = normalize_text(query)
+    the query itself and the whole phrase, not a part of a longer label.
+    Words read with confidence under OCR_MIN_CONFIDENCE are left out, unless
+    nothing matches without them: then they are looked at too, and their
+    match carries its low confidence."""
+    confident = [w for w in words if w["confidence"] >= OCR_MIN_CONFIDENCE]
+    return find_text_in(query, confident) or find_text_in(query, words)
+
+
+def find_text_in(query, words):
+    """find_text over words as they are."""
+    q = match_text(query)
     found = []
     for phrase in text_phrases(words):
-        norm = [normalize_text(w["text"]) for w in phrase]
+        norm = [match_text(w["text"]) for w in phrase]
         for i in range(len(phrase)):
             for j in range(i + 1, len(phrase) + 1):
                 text = " ".join(norm[i:j])
@@ -2822,7 +2850,7 @@ def whole_words(text, q):
     the punctuation at either end are set aside ("Save:" is Save, "Unsaved"
     is not)."""
     def edge(s):
-        return re.sub(r"^[^\w]+|[^\w]+$", "", normalize_text(s))
+        return re.sub(r"^[^\w]+|[^\w]+$", "", match_text(s))
     return edge(text) == edge(q)
 
 

@@ -1497,10 +1497,33 @@ class FindText(unittest.TestCase):
     def words(self):
         return gd.ocr_words(ocr=SCREEN_TSV)
 
-    def test_words_are_in_screen_pixels_and_confident(self):
+    def test_words_are_in_screen_pixels(self):
         words = self.words()
-        self.assertEqual([w["text"] for w in words], ["File", "Edit", "Save", "Save", "as...", "Cancel"])
+        self.assertEqual([w["text"] for w in words], ["File", "Edit", "Save", "Save", "as...", "Cancel", "noise"])
         self.assertEqual((words[0]["x"], words[0]["y"], words[0]["width"], words[0]["height"]), (10, 5, 30, 15))
+
+    def test_low_confidence_words_only_when_nothing_else_matches(self):
+        # "noise" (confidence 12) is found only because nothing confident is.
+        self.assertEqual([m["confidence"] for m in gd.find_text("noise", self.words())], [12])
+        # A confident match keeps low-confidence ones out.
+        words = gd.ocr_words(ocr=tsv(("Open", 100, 100, 80, 30, 95), ("Open", 900, 900, 80, 30, 5)))
+        self.assertEqual(len(gd.find_text("open", words)), 1)
+
+    def test_button_borders_split_phrases(self):
+        # Chromium buttons as Tesseract reads them: borders become "||" words.
+        row = gd.ocr_words(ocr=tsv(("Save", 142, 584, 70, 24, 96), ("draft", 223, 584, 63, 24, 96), ("||", 300, 576, 12, 44, 82),
+                                   ("Cancel", 328, 584, 97, 24, 96), ("||", 440, 580, 14, 36, 90),
+                                   ("Submit", 469, 584, 98, 24, 96), ("order", 577, 584, 73, 24, 95), ("|", 664, 580, 2, 36, 96)))
+        self.assertEqual([" ".join(w["text"] for w in p) for p in gd.text_phrases(row)], ["Save draft", "Cancel", "Submit order"])
+        self.assertTrue(gd.find_text("Cancel", row)[0]["exact"])
+        self.assertTrue(gd.find_text("submit order", row)[0]["exact"])
+
+    def test_confusable_letters_match(self):
+        # Thunar's "invoice-2026-11.xlsx" as Tesseract read it, at confidence 0.
+        words = gd.ocr_words(ocr=tsv(("invoice-2026-11.xIsx", 366, 406, 249, 20, 0), ("notes.txt", 706, 409, 109, 17, 91)))
+        found = gd.find_text("invoice-2026-11.xlsx", words)
+        self.assertEqual([(m["text"], m["exact"], m["confidence"]) for m in found], [("invoice-2026-11.xIsx", True, 0)])
+        self.assertEqual(gd.find_text("2O26", words)[0]["text"], "invoice-2026-11.xIsx")
 
     def test_phrases_split_on_gaps(self):
         texts = [" ".join(w["text"] for w in p) for p in gd.text_phrases(self.words())]
