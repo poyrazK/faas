@@ -134,18 +134,3 @@ func (o *DockerfileBuildOptions) BuildKitArgs() []string {
 	}
 	return argv
 }
-
-// CacheFromRepositories returns the canonical repositories build.cache_from
-// pulls, for the build registry scope.
-func (o *DockerfileBuildOptions) CacheFromRepositories() []string {
-	if o == nil {
-		return nil
-	}
-	var repos []string
-	for _, ref := range o.CacheFrom {
-		if repo, err := dockerfilebase.Canonical(ref); err == nil && !slices.Contains(repos, repo) {
-			repos = append(repos, repo)
-		}
-	}
-	return repos
-}

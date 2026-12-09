@@ -206,6 +206,15 @@ class Problem:
     platform errors; false when the request or the app must
     change. Absent when unknown.
     """
+    setup_url: str | Unset = UNSET
+    """The hosted page where the consumer saves the missing upstream
+    credential. Set on 428 `consumer_credential_required` when the
+    gateway could link one.
+    """
+    credential: str | Unset = UNSET
+    """The credential field the request is missing. Set on 428
+    `consumer_credential_required`.
+    """
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -376,6 +385,10 @@ class Problem:
 
         retryable = self.retryable
 
+        setup_url = self.setup_url
+
+        credential = self.credential
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -477,6 +490,10 @@ class Problem:
             field_dict["fix_commands"] = fix_commands
         if retryable is not UNSET:
             field_dict["retryable"] = retryable
+        if setup_url is not UNSET:
+            field_dict["setup_url"] = setup_url
+        if credential is not UNSET:
+            field_dict["credential"] = credential
 
         return field_dict
 
@@ -713,6 +730,10 @@ class Problem:
 
         retryable = d.pop("retryable", UNSET)
 
+        setup_url = d.pop("setup_url", UNSET)
+
+        credential = d.pop("credential", UNSET)
+
         problem = cls(
             title=title,
             status=status,
@@ -763,6 +784,8 @@ class Problem:
             relevant_logs=relevant_logs,
             fix_commands=fix_commands,
             retryable=retryable,
+            setup_url=setup_url,
+            credential=credential,
         )
 
         problem.additional_properties = d

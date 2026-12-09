@@ -44145,6 +44145,61 @@ COMMENT ON COLUMN public.compute_nodes.edge_listener_heartbeat_at IS 'Last time 
 
 
 --
+-- Name: consumer_credential_fields; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.consumer_credential_fields (
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    name text NOT NULL,
+    label text NOT NULL,
+    help_url text DEFAULT ''::text NOT NULL,
+    pattern text DEFAULT ''::text NOT NULL,
+    required boolean DEFAULT true NOT NULL,
+    delivery text DEFAULT 'header'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT consumer_credential_fields_delivery_chk CHECK ((delivery = ANY (ARRAY['header'::text, 'fetch'::text]))),
+    CONSTRAINT consumer_credential_fields_help_url_chk CHECK (((help_url = ''::text) OR ((help_url ~~ 'https://%'::text) AND (octet_length(help_url) <= 512)))),
+    CONSTRAINT consumer_credential_fields_label_chk CHECK (((char_length(label) >= 1) AND (char_length(label) <= 80))),
+    CONSTRAINT consumer_credential_fields_name_chk CHECK ((name ~ '^[a-z][a-z0-9_]{0,31}$'::text)),
+    CONSTRAINT consumer_credential_fields_pattern_chk CHECK ((octet_length(pattern) <= 256))
+);
+
+
+--
+-- Name: TABLE consumer_credential_fields; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.consumer_credential_fields IS 'Upstream credentials an app''s API consumers supply, declared by the seller (ADR-20261206150000).';
+
+
+--
+-- Name: consumer_credentials; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.consumer_credentials (
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    name text NOT NULL,
+    sealed_value bytea NOT NULL,
+    key_id text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT consumer_credentials_key_id_chk CHECK ((char_length(key_id) <= 128)),
+    CONSTRAINT consumer_credentials_sealed_chk CHECK (((octet_length(sealed_value) >= 1) AND (octet_length(sealed_value) <= 16384)))
+);
+
+
+--
+-- Name: TABLE consumer_credentials; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.consumer_credentials IS 'A consumer''s upstream credential values, sealed to the consumer seal domain; only secretd opens them (ADR-20261206150000).';
+
+
+--
 -- Name: consumer_keys; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -79216,6 +79271,22 @@ ALTER TABLE public.compute_nodes
 
 
 --
+-- Name: consumer_credential_fields consumer_credential_fields_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credential_fields
+    ADD CONSTRAINT consumer_credential_fields_pkey PRIMARY KEY (app_id, name);
+
+
+--
+-- Name: consumer_credentials consumer_credentials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credentials
+    ADD CONSTRAINT consumer_credentials_pkey PRIMARY KEY (consumer_id, name);
+
+
+--
 -- Name: consumer_keys consumer_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -95793,6 +95864,13 @@ CREATE INDEX compute_nodes_lifecycle_idx ON public.compute_nodes USING btree (na
 --
 
 CREATE INDEX compute_nodes_region_zone_idx ON public.compute_nodes USING btree (region, zone) WHERE active;
+
+
+--
+-- Name: consumer_credentials_app_name_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX consumer_credentials_app_name_idx ON public.consumer_credentials USING btree (app_id, name);
 
 
 --
@@ -120415,6 +120493,46 @@ ALTER TABLE ONLY public.compute_node_heartbeats
 
 ALTER TABLE ONLY public.compute_node_keys
     ADD CONSTRAINT compute_node_keys_compute_node_id_fkey FOREIGN KEY (compute_node_id) REFERENCES public.compute_nodes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: consumer_credential_fields consumer_credential_fields_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credential_fields
+    ADD CONSTRAINT consumer_credential_fields_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: consumer_credential_fields consumer_credential_fields_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credential_fields
+    ADD CONSTRAINT consumer_credential_fields_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: consumer_credentials consumer_credentials_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credentials
+    ADD CONSTRAINT consumer_credentials_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: consumer_credentials consumer_credentials_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credentials
+    ADD CONSTRAINT consumer_credentials_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: consumer_credentials consumer_credentials_field_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credentials
+    ADD CONSTRAINT consumer_credentials_field_fk FOREIGN KEY (app_id, name) REFERENCES public.consumer_credential_fields(app_id, name) ON DELETE CASCADE;
 
 
 --
