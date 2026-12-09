@@ -161,7 +161,7 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    identity, plan, billing, usage, cost and margin, issues and a timeline of
    issues, deployments, plan changes and statements. 1b: health, flags and
    experiments, and the ranked list (`GET /v1/account/customers`,
-   `gregale api tenant ranking`; margin ranks lowest first). 1c: SLO burn,
+   `gregale api tenant ranking list`; margin ranks lowest first). 1c: SLO burn,
    Product Control and `platform_tenant.*` events on the timeline, and the
    console page.
 2. **Auth organization linking:** outbox events, the apid linker,

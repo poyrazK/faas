@@ -12,7 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const platformTenantRankingUsage = "usage: gregale api tenant ranking [--sort impact|cost|margin|revenue|requests] [--month YYYY-MM] [--limit N]"
+const platformTenantRankingUsage = "usage: gregale api tenant ranking list [--sort impact|cost|margin|revenue|requests] [--month YYYY-MM] [--limit N]"
 
 var rankingSorts = []string{api.Customer360SortImpact, api.Customer360SortCost, api.Customer360SortMargin,
 	api.Customer360SortRevenue, api.Customer360SortRequests}

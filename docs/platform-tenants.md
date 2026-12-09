@@ -278,7 +278,7 @@ Rank every customer for a month by open issues (`impact`, the default),
 `revenue` or `requests`:
 
 ```sh
-gregale api tenant ranking --sort margin --limit 20
+gregale api tenant ranking list --sort margin --limit 20
 ```
 
 ```http
