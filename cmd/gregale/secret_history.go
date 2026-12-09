@@ -42,12 +42,6 @@ func secretsRotateUndo(args []string, app, scope string, appSource, scopeSource 
 	if problem := api.ValidateSecretKey(key); problem != nil {
 		return printErr("Invalid secret key", errors.New(problem.Detail))
 	}
-	// A restart reaches only the production deployment, so --restart for
-	// another environment would restart production and leave that
-	// environment's instances on the old value.
-	if restart && !productionValueScope(scope) {
-		return printErr("Invalid --restart", fmt.Errorf("--restart restarts only production; %s's instances read the restored value at their next cold wake, so run the undo without --restart", scope))
-	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -69,7 +63,7 @@ func secretsRotateUndo(args []string, app, scope string, appSource, scopeSource 
 		}
 	}
 	if restart {
-		wakeID, parked, err := restartAfterSecretChange(context.Background(), client, app)
+		wakeID, parked, err := restartAfterSecretChange(context.Background(), client, app, scope)
 		if err != nil {
 			return printConfigurationPartialError("Restart failed", err, app, scope, "The previous value was restored; restart was not confirmed.", []string{key}, "")
 		}
@@ -86,10 +80,4 @@ func secretsRotateUndo(args []string, app, scope string, appSource, scopeSource 
 		return jsonOut(writeJSON(receipt))
 	}
 	return 0
-}
-
-// productionValueScope reports whether scope holds production's values: the
-// default scope or the production environment.
-func productionValueScope(scope string) bool {
-	return scope == "" || scope == api.DefaultEnvScope || scope == "production"
 }
