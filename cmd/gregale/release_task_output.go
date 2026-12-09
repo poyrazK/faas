@@ -20,6 +20,16 @@ var releaseTaskFailure = regexp.MustCompile(`release task ([0-9a-fA-F-]{36}) end
 // of that detail ("GET /v1/apps/<slug>/tasks/<id>").
 var releaseTaskReceiptApp = regexp.MustCompile(`/v1/apps/([a-z0-9][a-z0-9-]*)/tasks/[0-9a-fA-F-]{36}`)
 
+// urlPassword matches the password in a URL's userinfo, such as a database
+// connection string a release command printed, which the CLI never knew.
+var urlPassword = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]*:)[^\s@/]+@`)
+
+// redactURLPasswords replaces every URL userinfo password in text with
+// [redacted], keeping the scheme, user and host that make an error readable.
+func redactURLPasswords(text string) string {
+	return urlPassword.ReplaceAllString(text, "${1}[redacted]@")
+}
+
 type appTaskReader interface {
 	GetAppTask(ctx context.Context, slug, id string) (api.AppTaskResponse, error)
 }
@@ -81,7 +91,10 @@ func releaseOutputLines(stdout, stderr string) []string {
 			all = all[len(all)-keep:]
 		}
 		for _, line := range all {
-			lines = append(lines, part.label+": "+line)
+			// Deploys print this unasked, so it lands in CI logs: a
+			// migration that echoed its DATABASE_URL showed the password
+			// (production probe 2026-12-09).
+			lines = append(lines, part.label+": "+redactURLPasswords(line))
 		}
 	}
 	return lines
