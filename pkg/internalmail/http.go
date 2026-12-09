@@ -260,7 +260,7 @@ func (s *Service) postReport(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err, 0)
 		return
 	}
-	err := s.Store.Report(r.Context(), report)
+	err := s.recordReport(r.Context(), report)
 	respond(w, map[string]string{"status": "recorded"}, err, http.StatusOK)
 }
 
@@ -282,7 +282,7 @@ func (s *Service) postPostfixReport(w http.ResponseWriter, r *http.Request) {
 	report, err := ParsePostfixReport(r.Header.Get(ReportRecipientHeader), raw)
 	if err == nil {
 		report.suppressionSource = suppressionSource{kind: "postfix"}
-		err = s.Store.Report(r.Context(), report)
+		err = s.recordReport(r.Context(), report)
 	}
 	respond(w, map[string]string{"status": "recorded"}, err, http.StatusOK)
 }

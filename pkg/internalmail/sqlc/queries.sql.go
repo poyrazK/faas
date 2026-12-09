@@ -734,6 +734,22 @@ func (q *Queries) Quota(ctx context.Context, db DBTX, namespace string) (QuotaRo
 	return i, err
 }
 
+const recipientTenantNamespace = `-- name: RecipientTenantNamespace :one
+SELECT namespace FROM internal_mail_recipients WHERE id=$1 AND namespace LIKE $2::text
+`
+
+type RecipientTenantNamespaceParams struct {
+	ID     pgtype.UUID
+	Prefix string
+}
+
+func (q *Queries) RecipientTenantNamespace(ctx context.Context, db DBTX, arg RecipientTenantNamespaceParams) (string, error) {
+	row := db.QueryRow(ctx, recipientTenantNamespace, arg.ID, arg.Prefix)
+	var namespace string
+	err := row.Scan(&namespace)
+	return namespace, err
+}
+
 const recipients = `-- name: Recipients :many
 SELECT id, namespace, message_id, address, status, attempts, lease_id, lease_until, next_attempt_at, code, updated_at, signing_selector, suppression_revision, recovery_id FROM internal_mail_recipients WHERE namespace=$1 AND message_id=$2 ORDER BY id
 `

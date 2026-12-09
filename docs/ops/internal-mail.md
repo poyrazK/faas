@@ -123,6 +123,14 @@ the same admission transaction as the daily and pending limits. apid
 apply to tenants; with tenants on, platform delivery no longer requires it
 (an empty allowlist then means platform mail is never dispatched).
 
+Bounces, delay notices and complaints for tenant mail arrive on the same
+private report routes as platform mail (`/reports`, the Postfix DSN pipe and
+provider feedback). Recipient IDs are globally unique, so maild records each
+report in the namespace that holds its recipient: a customer's hard bounces
+and complaints suppress addresses, count toward reputation and appear in
+events for that customer only. With tenants off every report stays in the
+platform namespace.
+
 Each worker pass serves the platform namespace, then every tenant with due
 mail, starting at a different tenant per worker. A worker that delivered
 something goes again at once; an idle one waits one second.

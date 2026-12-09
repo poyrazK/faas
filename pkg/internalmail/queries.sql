@@ -219,3 +219,6 @@ WHERE r.namespace=$1 AND m.created_at >= date_trunc('month', now() AT TIME ZONE 
 SELECT count(*)::bigint FROM internal_mail_recipients r
 JOIN internal_mail_messages m ON m.id=r.message_id AND m.namespace=r.namespace
 WHERE r.namespace=$1 AND m.domain_id=$2 AND m.created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+
+-- name: RecipientTenantNamespace :one
+SELECT namespace FROM internal_mail_recipients WHERE id=$1 AND namespace LIKE sqlc.arg(prefix)::text;

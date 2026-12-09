@@ -124,9 +124,17 @@ audiences, campaigns or unsubscribe management. Customers add their own
     history, and the test domain.
   - `established`: accounts with a clean sending record.
   Dedicated IPs are not offered yet.
-- Each new IP warms up on a hot-configured daily volume schedule.
-  Admission beyond the pool's current warm-up volume is queued, not
-  refused, and expires with the message's `expires_at`.
+- An account moves to `established` once it is at least 30 days old and
+  has had at least 1,000 emails delivered in the last 30 days with a bounce
+  rate under 4% and a complaint rate under 0.08% (the warn thresholds in
+  §7). Everything else, and all test-domain mail, uses `new`.
+- Each new IP warms up on a hot-configured daily volume schedule: 200 on
+  day 1, doubling each day until 50,000 a day (about day 9). Admission
+  beyond the pool's current warm-up volume is queued, not refused, and
+  expires with the message's `expires_at`.
+- maild submits each pool's mail to its own local Postfix listener; that
+  listener's transport binds the pool's IPs (`smtp_bind_address`). No
+  header-based routing.
 - **Gregale's own platform mail stays on Resend.** maild does not carry
   verification, password reset, billing or security mail for Gregale
   accounts, so customer abuse can never block those. The per-message outbox
