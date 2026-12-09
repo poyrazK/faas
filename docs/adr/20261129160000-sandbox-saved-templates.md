@@ -1,6 +1,6 @@
 # ADR-20261129160000 · Save a running sandbox session as a template
 
-- **Status:** proposed
+- **Status:** superseded by ADR-20261209094558 (sandbox checkpoints and named volumes), which keeps this machinery under the checkpoint name; the routes and schema below never shipped.
 - **Date:** 2026-11-29
 - **Amends:** ADR-20261027090013 §12 (a template may be saved from a session as well as built from a Dockerfile), ADR-20261122132055 §3 (a fork capture may serve a template) and §8 (template captures are metered storage).
 - **Builds on:** ADR-20261122132055 (fork captures of a running session, the capture sweep, sandbox storage metering), ADR-005 (cold boot always works), ADR-171 (a restore gets a new identity), ADR-20261027090013 step 13 (session environment).

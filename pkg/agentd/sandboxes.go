@@ -85,11 +85,11 @@ type SandboxStore interface {
 	UnuploadedSandboxForkCaptures(ctx context.Context, limit int) ([]agentstore.SandboxCapture, error)
 	MarkSandboxForkCaptureUploaded(ctx context.Context, captureID string) error
 	SweepSandboxForks(ctx context.Context) (consumed, failed int, err error)
-	// Saved templates (ADR-20261129160000).
-	RecordSandboxTemplateCapture(ctx context.Context, id, token string, c agentstore.SandboxCapture) (int, error)
-	FailSandboxTemplateSaves(ctx context.Context, id, token, code, message string) (int, error)
-	MarkSandboxTemplatesReady(ctx context.Context) (int, error)
-	SweepSandboxTemplates(ctx context.Context, captureWait, uploadWait time.Duration) (ready, failed, consumed int, err error)
+	// Checkpoints (ADR-20261209094558 §1.3).
+	RecordSandboxCheckpointCapture(ctx context.Context, id, token string, c agentstore.SandboxCapture) (int, error)
+	FailSandboxCheckpoints(ctx context.Context, id, token, code, message string) (int, error)
+	MarkSandboxCheckpointsReady(ctx context.Context) (int, error)
+	SweepSandboxCheckpoints(ctx context.Context, captureWait, uploadWait time.Duration) (ready, failed, consumed int, err error)
 	// Storage metering (ADR-20261122132055 §8).
 	RecordSandboxStorageHour(ctx context.Context) (int, error)
 }
@@ -308,7 +308,7 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
 	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepBrowserRecordings(ctx), s.sweepScreenshots(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
-		s.sweepVolumes(ctx), s.sweepForks(ctx), s.sweepTemplates(ctx), s.meterStorage(ctx))
+		s.sweepVolumes(ctx), s.sweepForks(ctx), s.sweepCheckpoints(ctx), s.meterStorage(ctx))
 }
 
 func (s *Sandboxes) sweep(ctx context.Context) {
@@ -387,9 +387,9 @@ type session struct {
 	forkID      string
 	forkAsked   time.Time
 	forkRetryAt time.Time
-	// forkTemplate: the capture being taken is a saved template's
-	// (ADR-20261129160000).
-	forkTemplate bool
+	// forkCheckpoint: the capture being taken is a checkpoint's
+	// (ADR-20261209094558).
+	forkCheckpoint bool
 }
 
 type sessionEnd struct{ state, code, message string }
@@ -888,8 +888,8 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 		ss.mu.Unlock()
 		if s.forkDue(ss, now) {
 			s.fork(ctx, ss, send)
-		} else if s.templateDue(ss, now) {
-			s.saveTemplate(ctx, ss, send)
+		} else if s.checkpointDue(ss, now) {
+			s.checkpoint(ctx, ss, send)
 		}
 		sendFreeze := func() {
 			ss.mu.Lock()

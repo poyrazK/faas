@@ -328,8 +328,8 @@ func (m *Manager) markSandboxForked(ctx context.Context, dialer SandboxDialer, r
 }
 
 // SandboxSessionEnvCount asks a session's guest how many session
-// environment variables are set, before vmmd captures it as a saved
-// template (ADR-20261129160000). A guest-init from before session_state
+// environment variables are set, before vmmd captures it as a
+// checkpoint (ADR-20261209094558 §1.2). A guest-init from before session_state
 // answers with a *sandboxproto.GuestError.
 func (m *Manager) SandboxSessionEnvCount(ctx context.Context, instance, sandboxID string) (int, error) {
 	conn, err := m.DialSandboxSession(ctx, instance, sandboxID)

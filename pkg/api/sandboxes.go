@@ -280,37 +280,11 @@ const (
 	// Templates (ADR-20261027090013 step 10, part three).
 	// CodeSandboxTemplateNotFound: the account has no template of that name.
 	CodeSandboxTemplateNotFound = "sandbox_template_not_found"
-	// CodeSandboxTemplateNotReady: the template has no finished build yet,
-	// or a saved one is still saving or failed.
+	// CodeSandboxTemplateNotReady: the template has no finished build yet.
 	CodeSandboxTemplateNotReady = "sandbox_template_not_ready"
 	// CodeSandboxTemplateBuildUnavailable: a pinned build is no longer retained.
 	CodeSandboxTemplateBuildUnavailable = "sandbox_template_build_unavailable"
-	// CodeSandboxTemplateExists: a save names a template the account has.
-	CodeSandboxTemplateExists = "sandbox_template_exists"
-	// CodeSandboxNotSavable: a template save of a session that is not a
-	// running ephemeral one without a volume, or is a task or closing
-	// (ADR-20261129160000).
-	CodeSandboxNotSavable = "sandbox_not_savable"
-	// CodeSandboxTemplateSaved: a build-template request names a template
-	// saved from a session, which has no build.
-	CodeSandboxTemplateSaved = "sandbox_template_saved"
 )
-
-// Saved template states (ADR-20261129160000).
-const (
-	SandboxTemplateKindBuilt  = "built"
-	SandboxTemplateKindSaved  = "saved"
-	SandboxTemplateSaving     = "saving"
-	SandboxTemplateReadyState = "ready"
-	SandboxTemplateFailed     = "failed"
-)
-
-// SaveSandboxTemplateRequest saves a running session as a template
-// (POST /v1/sandboxes/{id}/template, ADR-20261129160000): sessions started
-// from it restore the session's memory and disk as it was captured.
-type SaveSandboxTemplateRequest struct {
-	Name string `json:"name"`
-}
 
 // SandboxTemplateRequest creates a template, or replaces an existing one's
 // start and ready commands (PUT /v1/sandbox-templates/{name}). Its image is
@@ -342,35 +316,6 @@ type SandboxTemplate struct {
 	// Build is the newest build, if any.
 	Build   *SandboxTemplateBuild `json:"build,omitempty"`
 	BuiltAt *time.Time            `json:"built_at,omitempty"`
-	// Kind is built (a Dockerfile build) or saved (captured from a running
-	// session, ADR-20261129160000).
-	Kind string `json:"kind,omitempty"`
-	// Saved describes a saved template; empty for a built one.
-	Saved *SavedSandboxTemplate `json:"saved,omitempty"`
-}
-
-// SavedSandboxTemplate is a template saved from a running session.
-type SavedSandboxTemplate struct {
-	// State is saving (the capture is being taken or uploaded), ready or
-	// failed; Error says why a save failed.
-	State string `json:"state"`
-	// SourceSandboxID is the session it was captured from.
-	SourceSandboxID string `json:"source_sandbox_id"`
-	// StoredBytes is what the capture keeps stored, billed as sandbox
-	// storage.
-	StoredBytes int64                     `json:"stored_bytes"`
-	Preset      string                    `json:"preset"`
-	RAMMB       int                       `json:"ram_mb"`
-	VCPU        int                       `json:"vcpu,omitempty"`
-	NetworkMode string                    `json:"network_mode"`
-	Browser     bool                      `json:"browser,omitempty"`
-	Error       *SandboxTemplateSaveError `json:"error,omitempty"`
-}
-
-// SandboxTemplateSaveError says why a template save failed.
-type SandboxTemplateSaveError struct {
-	Code    string `json:"code"`
-	Message string `json:"message,omitempty"`
 }
 
 // SandboxTemplateBuild is one build of a template: a deployment of its app.
@@ -402,25 +347,6 @@ func ErrSandboxTemplateNotReady(name string) *Problem {
 func ErrSandboxTemplateBuildUnavailable(name, buildID string) *Problem {
 	return NewProblem(http.StatusConflict, CodeSandboxTemplateBuildUnavailable, "Sandbox template build unavailable",
 		fmt.Sprintf("build %s of sandbox template %q is no longer available. Start a new job to use the latest build", buildID, name))
-}
-
-// ErrSandboxTemplateExists is a save naming a template the account has.
-func ErrSandboxTemplateExists(name string) *Problem {
-	return NewProblem(http.StatusConflict, CodeSandboxTemplateExists, "Sandbox template exists",
-		fmt.Sprintf("the account already has a sandbox template named %q; delete it or pick another name", name))
-}
-
-// ErrSandboxTemplateSaved is a build-template request naming a saved one.
-func ErrSandboxTemplateSaved(name string) *Problem {
-	return NewProblem(http.StatusConflict, CodeSandboxTemplateSaved, "Sandbox template saved from a session",
-		fmt.Sprintf("sandbox template %q was saved from a session and has no build; delete it to reuse the name", name))
-}
-
-// ErrSandboxSavedTemplateNotReady is a session from a saved template that
-// is still saving or failed.
-func ErrSandboxSavedTemplateNotReady(name, state string) *Problem {
-	return NewProblem(http.StatusConflict, CodeSandboxTemplateNotReady, "Sandbox template not ready",
-		fmt.Sprintf("sandbox template %q is %s; sessions start from it once it is ready", name, state))
 }
 
 // ValidSandboxTemplateName reports a template name: 1-63 lowercase letters,
@@ -464,6 +390,11 @@ type CreateSandboxRequest struct {
 	Image string `json:"image,omitempty"`
 	// Template boots the session from a sandbox template's newest finished
 	// build in place of a preset or image.
+	// Checkpoint starts the session from a ready checkpoint, by id or name
+	// (ADR-20261209094558 §1.1): it restores the checkpoint's memory and
+	// disk, and takes its source's shape, so the request names no preset,
+	// image, template, size, network or snapshot of its own.
+	Checkpoint string `json:"checkpoint,omitempty"`
 	Template string `json:"template,omitempty"`
 	// Browser boots a preset session with the sandbox browser running and
 	// its DevTools protocol exposed privately on SandboxBrowserCDPPort
@@ -941,6 +872,9 @@ type Sandbox struct {
 	Durability        string     `json:"durability,omitempty"`
 	ResumedCold       bool       `json:"resumed_cold,omitempty"`
 	ForkedFrom        string     `json:"forked_from,omitempty"`
+	// CheckpointID is the checkpoint the session started from
+	// (ADR-20261209094558 §1.4).
+	CheckpointID string `json:"checkpoint_id,omitempty"`
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its workspace volume's newest backup (ADR-20261122132055 §8).
 	StoredBytes int64 `json:"stored_bytes,omitempty"`

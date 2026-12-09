@@ -103,6 +103,9 @@ type Sandbox struct {
 	Durability        string
 	ResumedCold       bool
 	ForkedFrom        string
+	// CheckpointID is the checkpoint the session started from
+	// (ADR-20261209094558 §1.4).
+	CheckpointID string
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its newest volume backup's data (ADR-20261122132055 §8).
 	StoredBytes int64
@@ -206,11 +209,6 @@ type SandboxAdmission struct {
 type SandboxTemplatePin struct {
 	RootfsKey string
 	SandboxTemplateSpec
-	// SavedTemplateID starts the session from a template saved from a
-	// running session (ADR-20261129160000): it restores the template's
-	// capture as a fork restores its source's. The caller copies the
-	// template's shape into the other fields.
-	SavedTemplateID string
 }
 
 // SandboxFilter narrows a session listing. Before pages backwards from a
@@ -395,13 +393,6 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	}
 	if a.Task != nil {
 		params.TaskKind, params.TaskUrl, params.TaskMaxChars = optText(a.Task.Kind), optText(a.Task.URL), optInt(a.Task.MaxChars)
-	}
-	if a.SavedTemplateID != "" {
-		capture, err := s.savedTemplateCapture(ctx, tx, a.AccountID, a.SavedTemplateID)
-		if err != nil {
-			return "", err
-		}
-		params.ForkCaptureID, params.SavedTemplateID = optText(capture), optText(a.SavedTemplateID)
 	}
 	id, err := s.q.InsertSandboxSession(ctx, tx, params)
 	if err != nil {
@@ -653,7 +644,7 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser, DesktopResolution: row.DesktopResolution,
 		EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, VCPU: int(row.Vcpu), VolumeGB: int(row.VolumeGb),
 		PauseRequestedAt: optTime(row.PauseRequestedAt), ResumeRequestedAt: optTime(row.ResumeRequestedAt), PausedAt: optTime(row.PausedAt),
-		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes,
+		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, CheckpointID: row.CheckpointID, StoredBytes: row.StoredBytes,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker}

@@ -1,0 +1,246 @@
+// adr: 20261209094558 §1 — checkpoints: apid records a checkpoint of a
+// running session; agentd asks vmmd for a capture that requires an empty
+// session environment and records it on the checkpoint, which is ready once
+// the shared store holds it. Sessions from the checkpoint restore that
+// capture as forks do, any number of times; the capture outlives its
+// source, is metered as storage, and goes once the checkpoint is deleted. A
+// refusal for set env, or a node that did not check it, fails the
+// checkpoint.
+package agentd_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/onebox-faas/faas/pkg/agentd"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+func createCheckpoint(t *testing.T, s *agentstore.Store, sessionID, name string) agentstore.SandboxCheckpoint {
+	t.Helper()
+	k, err := s.CreateSandboxCheckpoint(context.Background(), agentstore.SandboxCheckpointCreate{AccountID: account,
+		SessionID: sessionID, Name: name, Labels: map[string]string{"team": "evals"}, Max: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.State != agentstore.SandboxCheckpointSaving || k.SourceID != sessionID || k.Name != name || k.RAMMB != 1024 ||
+		k.Preset != "codex" || k.NetworkMode != "registries" || k.Kind != "ephemeral" || k.Labels["team"] != "evals" {
+		t.Fatalf("checkpoint %+v", k)
+	}
+	return k
+}
+
+func checkpoint(t *testing.T, s *agentstore.Store, ref string) agentstore.SandboxCheckpoint {
+	t.Helper()
+	k, err := s.SandboxCheckpoint(context.Background(), account, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+func captureState(t *testing.T, pool *pgxpool.Pool, id string) string {
+	t.Helper()
+	var st string
+	err := pool.QueryRow(context.Background(), `SELECT state FROM sandbox_session_captures WHERE id=$1`, id).Scan(&st)
+	if err != nil {
+		return "gone"
+	}
+	return st
+}
+
+// startCheckpoint starts count ephemeral sessions from the checkpoint ref.
+func startCheckpoint(ctx context.Context, s *agentstore.Store, ref string, count int) ([]agentstore.Sandbox, error) {
+	return s.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: account, Ref: ref, Count: count,
+		Kind: "ephemeral", ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100, PersistentMax: 0})
+}
+
+func TestSandboxCheckpoint(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	src := queueSandbox(t, store, 600)
+	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
+	blobs := &memStore{blob: map[string][]byte{}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: blobs})
+	srcDone := holdSandbox(t, sbx)
+	waitFor(t, "ready", func() bool { return sandboxState(t, store, src).State == agentstore.SandboxReady })
+
+	k := createCheckpoint(t, store, src, "warm")
+	if _, err := store.CreateSandboxCheckpoint(ctx, agentstore.SandboxCheckpointCreate{AccountID: account, SessionID: src,
+		Name: "warm", Max: 3}); !errors.Is(err, agentstore.ErrCheckpointExists) {
+		t.Fatalf("a second checkpoint under the name: %v", err)
+	}
+	// A start from a checkpoint still saving is refused.
+	if _, err := startCheckpoint(ctx, store, "warm", 1); !errors.Is(err, agentstore.ErrCheckpointNotReady) {
+		t.Fatalf("a start from a saving checkpoint: %v", err)
+	}
+	waitFor(t, "the checkpoint capture", func() bool { return checkpoint(t, store, "warm").CaptureID != "" })
+	fake.mu.Lock()
+	captureID := fake.forks[0]
+	fake.mu.Unlock()
+	if got := checkpoint(t, store, k.ID); got.CaptureID != captureID || got.State != agentstore.SandboxCheckpointSaving ||
+		got.StoredBytes != 2<<30+40_000 {
+		t.Fatalf("captured checkpoint %+v", got)
+	}
+	mem := "snap/sandbox-session-" + account + "/captures/" + captureID + "/v2/mem"
+	snap := state.Snapshot{StorageKey: mem}
+	for _, key := range []string{mem, state.SnapshotVMStateKey(snap), state.SnapshotDriveKey(snap)} {
+		blobs.blob[key] = []byte("x")
+	}
+	// The replica that recorded the capture watches its upload.
+	waitFor(t, "the checkpoint ready", func() bool { return checkpoint(t, store, "warm").State == agentstore.SandboxCheckpointReady })
+	if got := checkpoint(t, store, "warm"); got.ReadyAt == nil {
+		t.Fatalf("ready checkpoint without ready_at: %+v", got)
+	}
+
+	// The source ends; its checkpoint capture stays.
+	if _, err := store.CloseSandbox(ctx, account, src); err != nil {
+		t.Fatal(err)
+	}
+	<-srcDone
+	if err := sbx.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := captureState(t, pool, captureID); st != "live" {
+		t.Fatalf("the checkpoint capture is %s after its source ended", st)
+	}
+	var captureBytes int64
+	if err := pool.QueryRow(ctx, `SELECT capture_bytes FROM sandbox_storage_hours WHERE account_id=$1`, account).Scan(&captureBytes); err != nil || captureBytes != 2<<30+40_000 {
+		t.Fatalf("metered capture bytes %d: %v", captureBytes, err)
+	}
+
+	// Two sessions from the checkpoint restore its capture as forks do,
+	// with the source's shape and the checkpoint's labels.
+	sessions, err := startCheckpoint(ctx, store, "warm", 2)
+	if err != nil || len(sessions) != 2 {
+		t.Fatalf("start: %v %v", sessions, err)
+	}
+	pending := map[string]bool{sessions[0].ID: true, sessions[1].ID: true}
+	for len(pending) > 0 {
+		// Each claim holds one session, either of the two.
+		done := holdSandbox(t, sbx)
+		var sb agentstore.Sandbox
+		waitFor(t, "a session from the checkpoint ready", func() bool {
+			for id := range pending {
+				if got := sandboxState(t, store, id); got.State == agentstore.SandboxReady {
+					sb = got
+					return true
+				}
+			}
+			return false
+		})
+		delete(pending, sb.ID)
+		start := lastStart(t, fake, sb.ID)
+		if r := start.GetResume(); r == nil || !r.GetFork() || r.GetStorageKey() != mem || r.GetForkedFrom() != src || start.GetPersistent() {
+			t.Fatalf("session from the checkpoint: start = %v", start)
+		}
+		got := sandboxState(t, store, sb.ID)
+		if got.ForkedFrom != "" || got.CheckpointID != k.ID || got.RAMMB != 1024 || got.Preset != "codex" {
+			t.Fatalf("a session from a checkpoint: %+v", got)
+		}
+		if _, err := store.CloseSandbox(ctx, account, sb.ID); err != nil {
+			t.Fatal(err)
+		}
+		<-done
+	}
+	if err := sbx.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := captureState(t, pool, captureID); st != "live" {
+		t.Fatalf("the checkpoint capture is %s after sessions from it ended", st)
+	}
+
+	// Deleting the checkpoint frees the name and lets the sweep take its
+	// capture.
+	if err := store.DeleteSandboxCheckpoint(ctx, account, "warm"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SandboxCheckpoint(ctx, account, k.ID); !errors.Is(err, agentstore.ErrNotFound) {
+		t.Fatalf("read a deleted checkpoint: %v", err)
+	}
+	if _, err := startCheckpoint(ctx, store, k.ID, 1); !errors.Is(err, agentstore.ErrNotFound) {
+		t.Fatalf("a start from a deleted checkpoint: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_session_captures SET created_at=now()-interval '2 minutes' WHERE id=$1`, captureID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := sbx.SweepOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := blobs.blob[mem]; ok {
+		t.Fatal("the deleted checkpoint's capture was kept")
+	}
+}
+
+func TestSandboxCheckpointRefusals(t *testing.T) {
+	_, store := openStore(t)
+	ctx := context.Background()
+	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: &memStore{blob: map[string][]byte{}}})
+
+	// Only a running session is checkpointed.
+	queued := queueSandbox(t, store, 600)
+	if _, err := store.CreateSandboxCheckpoint(ctx, agentstore.SandboxCheckpointCreate{AccountID: account, SessionID: queued,
+		Name: "early", Max: 3}); !errors.Is(err, agentstore.ErrSandboxNotCheckpointable) {
+		t.Fatalf("a checkpoint of a queued session: %v", err)
+	}
+	fake.mu.Lock()
+	fake.scripts[queued] = "env-set"
+	fake.mu.Unlock()
+	done := holdSandbox(t, sbx)
+	waitFor(t, "ready", func() bool { return sandboxState(t, store, queued).State == agentstore.SandboxReady })
+
+	// A session with env set is refused for good.
+	createCheckpoint(t, store, queued, "envy")
+	waitFor(t, "the checkpoint failed", func() bool { return checkpoint(t, store, "envy").State == agentstore.SandboxCheckpointFailed })
+	if k := checkpoint(t, store, "envy"); k.OutcomeCode != "session_env_set" || k.OutcomeMessage == "" {
+		t.Fatalf("refused checkpoint %+v", k)
+	}
+	// The cap counts failed checkpoints until they are deleted.
+	createCheckpoint(t, store, queued, "two")
+	if _, err := store.CreateSandboxCheckpoint(ctx, agentstore.SandboxCheckpointCreate{AccountID: account, SessionID: queued,
+		Name: "three", Max: 2}); err == nil {
+		t.Fatal("a checkpoint over SandboxCheckpointsMax was admitted")
+	} else if limit := (*agentstore.LimitError)(nil); !errors.As(err, &limit) || limit.Limit != "SandboxCheckpointsMax" {
+		t.Fatalf("a checkpoint over the cap: %v", err)
+	}
+	if _, err := store.CloseSandbox(ctx, account, queued); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	// A checkpoint never captured whose source ended fails.
+	if err := sbx.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if k := checkpoint(t, store, "two"); k.State != agentstore.SandboxCheckpointFailed || k.OutcomeCode != "source_ended" {
+		t.Fatalf("orphaned checkpoint %+v", k)
+	}
+
+	// A node that did not check the env cannot serve a checkpoint.
+	old := queueSandbox(t, store, 600)
+	fake.mu.Lock()
+	fake.scripts[old] = "old-vmmd"
+	fake.mu.Unlock()
+	done = holdSandbox(t, sbx)
+	waitFor(t, "ready", func() bool { return sandboxState(t, store, old).State == agentstore.SandboxReady })
+	if err := store.DeleteSandboxCheckpoint(ctx, account, "envy"); err != nil {
+		t.Fatal(err)
+	}
+	// A deleted checkpoint frees its name.
+	createCheckpoint(t, store, old, "envy")
+	waitFor(t, "the checkpoint failed", func() bool { return checkpoint(t, store, "envy").State == agentstore.SandboxCheckpointFailed })
+	if k := checkpoint(t, store, "envy"); k.OutcomeCode != "unsupported_node" || k.CaptureID != "" {
+		t.Fatalf("checkpoint on an old node %+v", k)
+	}
+	if _, err := store.CloseSandbox(ctx, account, old); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+}

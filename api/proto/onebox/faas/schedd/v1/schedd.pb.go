@@ -3530,8 +3530,8 @@ func (*SandboxRunRequest_Fork) isSandboxRunRequest_Frame() {}
 type SandboxRunFork struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	CaptureId string                 `protobuf:"bytes,1,opt,name=capture_id,json=captureId,proto3" json:"capture_id,omitempty"`
-	// require_no_session_env asks for a saved template's capture
-	// (ADR-20261129160000): vmmd refuses it with session_env_set while the
+	// require_no_session_env asks for a checkpoint capture
+	// (ADR-20261209094558 §1.2): vmmd refuses it with session_env_set while the
 	// session's environment holds variables. An older schedd or vmmd drops
 	// it, and its forked answer then lacks session_env_checked.
 	RequireNoSessionEnv bool `protobuf:"varint,2,opt,name=require_no_session_env,json=requireNoSessionEnv,proto3" json:"require_no_session_env,omitempty"`
@@ -5926,7 +5926,7 @@ type SandboxRunForked struct {
 	HasBacking        bool                   `protobuf:"varint,7,opt,name=has_backing,json=hasBacking,proto3" json:"has_backing,omitempty"`
 	VolumeBackupId    string                 `protobuf:"bytes,8,opt,name=volume_backup_id,json=volumeBackupId,proto3" json:"volume_backup_id,omitempty"`
 	// session_env_checked: vmmd found the session's environment empty before
-	// the capture, as require_no_session_env asked (ADR-20261129160000).
+	// the capture, as require_no_session_env asked (ADR-20261209094558 §1.2).
 	SessionEnvChecked bool `protobuf:"varint,9,opt,name=session_env_checked,json=sessionEnvChecked,proto3" json:"session_env_checked,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache

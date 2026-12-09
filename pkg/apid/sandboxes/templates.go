@@ -81,9 +81,6 @@ func (h *Handler) PutTemplate(w http.ResponseWriter, r *http.Request, acct state
 // then the template; a create that loses a race to another updates instead.
 func (h *Handler) putTemplate(r *http.Request, acct state.Account, store TemplateStore, name string, spec agentstore.SandboxTemplateSpec) (bool, *api.Problem) {
 	ctx := r.Context()
-	if t, err := store.SandboxTemplate(ctx, acct.ID, name); err == nil && t.Saved != nil {
-		return false, api.ErrSandboxTemplateSaved(name)
-	}
 	if err := store.UpdateSandboxTemplateSpec(ctx, acct.ID, name, spec); !errors.Is(err, agentstore.ErrNotFound) {
 		if err != nil {
 			return false, h.problem(acct, "sandbox.template.update", err)
@@ -149,8 +146,7 @@ func (h *Handler) GetTemplate(w http.ResponseWriter, r *http.Request, acct state
 
 // DeleteTemplate handles DELETE /v1/sandbox-templates/{name}: the build app
 // is deleted first, so a failure leaves the template whole to retry. Live
-// sessions keep their private copy of the image. A saved template has no
-// app: its capture is swept once no session is still restoring it.
+// sessions keep their private copy of the image.
 func (h *Handler) DeleteTemplate(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	store, ok := h.templates(w)
 	if !ok {
@@ -166,11 +162,9 @@ func (h *Handler) DeleteTemplate(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, h.problem(acct, "sandbox.template.read", err))
 		return
 	}
-	if t.Saved == nil {
-		if prob := h.TemplateApps.Delete(r.Context(), r, acct, t.AppID); prob != nil {
-			api.WriteProblem(w, prob)
-			return
-		}
+	if prob := h.TemplateApps.Delete(r.Context(), r, acct, t.AppID); prob != nil {
+		api.WriteProblem(w, prob)
+		return
 	}
 	if _, err := store.DeleteSandboxTemplate(r.Context(), acct.ID, name); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
 		api.WriteProblem(w, h.problem(acct, "sandbox.template.delete", err))
@@ -210,19 +204,11 @@ func templateView(t agentstore.SandboxTemplate) api.SandboxTemplate {
 	if t.BuildID != "" {
 		out.Build = &api.SandboxTemplateBuild{ID: t.BuildID, Status: t.BuildStatus, Error: t.BuildError}
 	}
-	out.Kind = api.SandboxTemplateKindBuilt
-	if t.Saved != nil {
-		out.Kind, out.Saved, out.ReadyTimeoutS = api.SandboxTemplateKindSaved, savedTemplateView(t), 0
-	}
 	return out
 }
 
 func (h *Handler) auditTemplate(ctx context.Context, action string, t agentstore.SandboxTemplate) {
 	if h.Audit != nil {
-		fields := map[string]any{"template": t.Name, "app_id": t.AppID}
-		if t.Saved != nil {
-			fields["source_sandbox_id"] = t.Saved.SourceID
-		}
-		h.Audit(ctx, action, t.AccountID, fields)
+		h.Audit(ctx, action, t.AccountID, map[string]any{"template": t.Name, "app_id": t.AppID})
 	}
 }

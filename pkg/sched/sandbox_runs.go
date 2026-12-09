@@ -187,7 +187,7 @@ type SandboxForked struct {
 	HasBacking     bool
 	VolumeBackupID string
 	// SessionEnvChecked: vmmd found the session's environment empty, as
-	// RequireNoSessionEnv asked (ADR-20261129160000).
+	// RequireNoSessionEnv asked (ADR-20261209094558 §1.2).
 	SessionEnvChecked bool
 }
 
@@ -416,8 +416,8 @@ type SandboxControl struct {
 	Action          *SandboxAction
 	// CaptureID names a pause's capture (ADR-20261122132055 §2).
 	CaptureID string
-	// RequireNoSessionEnv makes a fork a saved template's capture, refused
-	// while the session's environment holds variables (ADR-20261129160000).
+	// RequireNoSessionEnv makes a fork a checkpoint capture, refused
+	// while the session's environment holds variables (ADR-20261209094558 §1.2).
 	RequireNoSessionEnv bool
 }
 

@@ -1,6 +1,6 @@
 package main
 
-// adr: 20261129160000 — before vmmd captures a session as a saved template
+// adr: 20261129160000 — before vmmd captures a session as a checkpoint
 // it asks how many session environment variables are set; the answer
 // counts them and never names them. Only vmmd sends session_state.
 

@@ -1390,8 +1390,8 @@ message SandboxRunRequest {
 
 message SandboxRunFork {
   string capture_id = 1;
-  // require_no_session_env asks for a saved template's capture
-  // (ADR-20261129160000): vmmd refuses it with session_env_set while the
+  // require_no_session_env asks for a checkpoint capture
+  // (ADR-20261209094558 §1.2): vmmd refuses it with session_env_set while the
   // session's environment holds variables. An older schedd or vmmd drops
   // it, and its forked answer then lacks session_env_checked.
   bool require_no_session_env = 2;
@@ -1787,7 +1787,7 @@ message SandboxRunForked {
   bool has_backing = 7;
   string volume_backup_id = 8;
   // session_env_checked: vmmd found the session's environment empty before
-  // the capture, as require_no_session_env asked (ADR-20261129160000).
+  // the capture, as require_no_session_env asked (ADR-20261209094558 §1.2).
   bool session_env_checked = 9;
 }
 

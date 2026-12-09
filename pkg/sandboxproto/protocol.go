@@ -124,9 +124,9 @@ const (
 	// DockerStartResult. Only vmmd sends it, once, after grow_workspace.
 	OpDockerStart = "docker_start"
 	// OpSessionState reports what of the session would outlive a capture
-	// other sessions restore (ADR-20261129160000): how many session
+	// other sessions restore (ADR-20261209094558 §1.2): how many session
 	// environment variables are set, never their names or values. Only vmmd
-	// sends it, before it captures a session as a saved template.
+	// sends it, before it captures a session as a checkpoint.
 	OpSessionState = "session_state"
 )
 
@@ -311,6 +311,8 @@ type DockerStartResult struct {
 type GrowWorkspaceResult struct {
 	FromBytes int64 `json:"from_bytes"`
 	ToBytes   int64 `json:"to_bytes"`
+}
+
 // SessionStateResult answers OpSessionState.
 type SessionStateResult struct {
 	EnvCount int `json:"env_count"`

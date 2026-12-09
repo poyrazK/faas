@@ -280,7 +280,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			}
 			noEnv := frame.GetFork().GetRequireNoSessionEnv()
 			if noEnv && script == "env-set" {
-				// The guest has session env set (ADR-20261129160000).
+				// The guest has session env set (ADR-20261209094558).
 				_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ForkRefused{
 					ForkRefused: &scheddpb.SandboxRunForkRefused{Reason: "session_env_set"}}})
 				continue

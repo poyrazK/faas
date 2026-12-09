@@ -24,7 +24,7 @@ type sandboxForker interface {
 }
 
 // sandboxEnvCounter asks a guest how many session environment variables
-// are set (ADR-20261129160000); *fcvm.Manager has it.
+// are set (ADR-20261209094558 §1.2); *fcvm.Manager has it.
 type sandboxEnvCounter interface {
 	SandboxSessionEnvCount(ctx context.Context, instance, sandboxID string) (int, error)
 }
@@ -32,7 +32,7 @@ type sandboxEnvCounter interface {
 // sandboxSessionStateTimeout bounds the guest's session_state answer.
 const sandboxSessionStateTimeout = 5 * time.Second
 
-// noSessionEnvRefusal checks, for a saved template's capture, that the
+// noSessionEnvRefusal checks, for a checkpoint capture, that the
 // session's environment is empty: every session restored from the template
 // would inherit it. It returns the refusal reason, or "" to go on.
 func (s *Server) noSessionEnvRefusal(ctx context.Context, instance, sandboxID string) string {
@@ -48,7 +48,7 @@ func (s *Server) noSessionEnvRefusal(ctx context.Context, instance, sandboxID st
 	case errors.As(err, &guestErr):
 		return "unsupported_guest"
 	case err != nil:
-		s.log.Warn("sandbox: session state before a template capture failed", "instance", instance, "err", err)
+		s.log.Warn("sandbox: session state before a checkpoint capture failed", "instance", instance, "err", err)
 		return "failed"
 	case n > 0:
 		return "session_env_set"

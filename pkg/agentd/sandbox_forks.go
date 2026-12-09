@@ -31,7 +31,7 @@ func (s *Sandboxes) forkDue(ss *session, now time.Time) bool {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if ss.forking && now.Sub(ss.forkAsked) > sandboxForkTimeout {
-		ss.forking, ss.forkTemplate, ss.forkID, ss.forkRetryAt = false, false, "", now.Add(sandboxForkRetry)
+		ss.forking, ss.forkCheckpoint, ss.forkID, ss.forkRetryAt = false, false, "", now.Add(sandboxForkRetry)
 	}
 	return ss.lease.ForkRequested && ss.ready && ss.end == nil && !ss.forking && !ss.pausing && !ss.paused &&
 		!now.Before(ss.forkRetryAt)
@@ -50,14 +50,14 @@ func (s *Sandboxes) fork(ctx context.Context, ss *session, send func(*scheddpb.S
 }
 
 // markForked records vmmd's fork capture: the forks waiting for one
-// restore it once it is uploaded. The session runs on. A template capture
-// goes to its saving templates instead (ADR-20261129160000).
+// restore it once it is uploaded. The session runs on. A checkpoint
+// capture goes to its saving checkpoints instead (ADR-20261209094558).
 func (s *Sandboxes) markForked(ctx context.Context, ss *session, f *scheddpb.SandboxRunForked) error {
 	ss.mu.Lock()
-	captureID, node, asked, template := ss.forkID, ss.placedNode, ss.forkAsked, ss.forkTemplate
+	captureID, node, asked, checkpoint := ss.forkID, ss.placedNode, ss.forkAsked, ss.forkCheckpoint
 	ss.mu.Unlock()
-	if template && captureID != "" {
-		return s.markTemplateCaptured(ctx, ss, f)
+	if checkpoint && captureID != "" {
+		return s.markCheckpointCaptured(ctx, ss, f)
 	}
 	if captureID == "" {
 		return errors.New("vmmd forked a session agentd did not fork")
@@ -91,15 +91,15 @@ func (s *Sandboxes) markForked(ctx context.Context, ss *session, f *scheddpb.San
 }
 
 // forkRefused leaves the request for the next try after sandboxForkRetry;
-// a template capture's final refusal fails its saves.
+// a checkpoint capture's final refusal fails its checkpoints.
 func (s *Sandboxes) forkRefused(ctx context.Context, ss *session, reason string) {
 	ss.mu.Lock()
-	template := ss.forkTemplate
-	ss.forking, ss.forkTemplate, ss.forkID, ss.forkRetryAt = false, false, "", s.now().Add(sandboxForkRetry)
+	checkpoint := ss.forkCheckpoint
+	ss.forking, ss.forkCheckpoint, ss.forkID, ss.forkRetryAt = false, false, "", s.now().Add(sandboxForkRetry)
 	ss.mu.Unlock()
-	s.log.Info("agentd: sandbox fork refused", "sandbox_id", ss.claim.ID, "reason", reason, "template", template)
-	if template {
-		s.templateRefused(ctx, ss, reason)
+	s.log.Info("agentd: sandbox fork refused", "sandbox_id", ss.claim.ID, "reason", reason, "checkpoint", checkpoint)
+	if checkpoint {
+		s.checkpointRefused(ctx, ss, reason)
 	}
 }
 

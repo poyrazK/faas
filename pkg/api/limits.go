@@ -13072,14 +13072,15 @@ var (
 	// clients wait for every session of a batch to run, so a larger batch
 	// would leave some queued until the clients gave up on all of it.
 	SandboxBatchCreateMax = [4]int{0, 2, 5, 20}
-	// SandboxSavedTemplatesMax bounds an account's templates saved from a
-	// running session (ADR-20261129160000); each keeps a live capture,
-	// metered as sandbox storage. SandboxTemplateSaveCaptureSec bounds how
-	// long a save waits for its capture and SandboxTemplateSaveUploadSec for
-	// the shared store to hold it before the save fails.
-	SandboxSavedTemplatesMax      = [4]int{0, 3, 20, 100}
-	SandboxTemplateSaveCaptureSec = 600
-	SandboxTemplateSaveUploadSec  = 3600
+	// SandboxCheckpointsMax bounds an account's checkpoints
+	// (ADR-20261209094558 §1.6); each keeps a live capture and its volume
+	// backup until deleted, metered as sandbox storage. Failed ones count
+	// until deleted. SandboxCheckpointCaptureSec bounds how long a checkpoint
+	// waits for its capture and SandboxCheckpointUploadSec for the shared
+	// store to hold it before it fails.
+	SandboxCheckpointsMax       = [4]int{0, 3, 20, 100}
+	SandboxCheckpointCaptureSec = 600
+	SandboxCheckpointUploadSec  = 3600
 	// SandboxVolumeMaxGB bounds a persistent session's workspace volume, and
 	// SandboxVolumeDefaultGB is its size when create names none (§4). A
 	// running volume is backed up every SandboxVolumeBackupSec.

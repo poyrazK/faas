@@ -1445,6 +1445,65 @@
         }
       },
       "description": "ADR-20261122132055 §3: fork starts by outcome: node (restored on its capture's node before or after the upload), remote (from the shared store on another node), cold (cold-booted), refused_node (the capture's node refused it; it waits for the upload) or orphaned (its source ended before the capture)."
+    },
+    {
+      "type": "timeseries",
+      "title": "Sandbox checkpoints (per hour)",
+      "id": 28,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 87
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(sandbox_checkpoints_total[1h])) by (outcome)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "ADR-20261209094558 \u00a71: sandbox checkpoints by outcome: captured, refused (a final vmmd refusal such as session_env_set) or orphaned (the source ended or the checkpoint timed out)."
     }
   ]
 }

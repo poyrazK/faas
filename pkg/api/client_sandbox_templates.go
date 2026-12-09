@@ -30,11 +30,3 @@ func (c *Client) ListSandboxTemplates(ctx context.Context) (SandboxTemplateList,
 func (c *Client) DeleteSandboxTemplate(ctx context.Context, name string) error {
 	return c.do(ctx, "DELETE", "/v1/sandbox-templates/"+url.PathEscape(name), nil, nil)
 }
-
-// SaveSandboxTemplate saves a running ephemeral session as a template
-// (ADR-20261129160000). The template is saving until its capture is in
-// object storage; read it with GetSandboxTemplate to see it ready.
-func (c *Client) SaveSandboxTemplate(ctx context.Context, sandboxID string, req SaveSandboxTemplateRequest) (SandboxTemplate, error) {
-	var out SandboxTemplate
-	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(sandboxID)+"/template", req, &out)
-}

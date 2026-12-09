@@ -49,9 +49,9 @@ func (s *sandboxServer) setSessionEnv(env map[string]string) sandboxproto.Sessio
 	return sandboxproto.SessionEnvResult{Names: names}
 }
 
-// sessionState counts the session's environment variables, which a saved
-// template's capture would hand every session restored from it
-// (ADR-20261129160000).
+// sessionState counts the session's environment variables, which a
+// checkpoint's capture would hand every session restored from it
+// (ADR-20261209094558 §1.2).
 func (s *sandboxServer) sessionState() sandboxproto.SessionStateResult {
 	s.envMu.Lock()
 	defer s.envMu.Unlock()
