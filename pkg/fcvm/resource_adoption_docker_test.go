@@ -1,7 +1,10 @@
 package fcvm
 
-// adr: 20261207161113 §6 — a vmmd restart keeps a Docker session's Docker Hub
-// cache port: the adoption block carries the lease's private Docker mark.
+// adr: 20261207161113 §6 — the journal reads a Docker session's
+// sandbox_docker mark and puts it back on the lease, but does not write it
+// yet: an older vmmd's strict reader would refuse the record and not start
+// (expand, then contract; ADR-20261122132055 amendment "adoption across a
+// vmmd restart").
 
 import (
 	"encoding/json"
@@ -10,17 +13,30 @@ import (
 	"time"
 )
 
-func TestAdoptionBlockCarriesTheSandboxDockerMark(t *testing.T) {
+func TestAdoptionBlockDoesNotWriteTheSandboxDockerMarkYet(t *testing.T) {
 	m := newTestManager(&fakeRunner{}, &fakeVMM{})
-	for _, docker := range []bool{false, true} {
-		inst := &Instance{Lease: Lease{Instance: idLive, sandboxDocker: docker}}
-		m.mu.Lock()
-		block := m.adoptionBlockFor(inst, time.Now())
-		m.mu.Unlock()
-		if block.Instance.SandboxDocker != docker {
-			t.Fatalf("lease docker %v wrote sandbox_docker %v", docker, block.Instance.SandboxDocker)
-		}
+	inst := &Instance{Lease: Lease{Instance: idLive, sandboxDocker: true}}
+	m.mu.Lock()
+	block := m.adoptionBlockFor(inst, time.Now())
+	m.mu.Unlock()
+	raw, err := json.Marshal(block)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if block.Instance.SandboxDocker || containsKey(raw, "sandbox_docker") {
+		t.Fatalf("adoption block wrote sandbox_docker before a release reads it: %s", raw)
+	}
+}
+
+func containsKey(raw []byte, key string) bool {
+	var v struct {
+		Instance map[string]json.RawMessage `json:"instance"`
+	}
+	if json.Unmarshal(raw, &v) != nil {
+		return false
+	}
+	_, ok := v.Instance[key]
+	return ok
 }
 
 func TestAdoptedRecordRestoresTheSandboxDockerMark(t *testing.T) {

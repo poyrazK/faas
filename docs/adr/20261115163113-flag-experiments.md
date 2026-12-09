@@ -4,6 +4,7 @@
 - **Date:** 2026-11-15
 - **Amends:** ADR-377 (customer-aware application feature flags),
   ADR-20261114150000 (flags usability)
+- **Amended by:** ADR-20261117084505 amendment 1 (Scale event quota 5M)
 
 This record has a date-and-time identifier because numbered ADRs collide
 when parallel changes pick the next number.
@@ -103,7 +104,8 @@ to another variant (a rule edit) mark the unit `crossed` and exclude it.
 ### 4. Quota
 
 `FlagEventsPerMonth` per plan: Free 0 (request telemetry is off), Hobby
-100,000, Pro 1,000,000, Scale 10,000,000. Events over quota are dropped
+100,000, Pro 1,000,000, Scale 5,000,000 (10,000,000 until ADR 20261117084505
+amendment 1). Events over quota are dropped
 before storage; the runtime endpoint answers with the accepted and dropped
 counts and the account's usage, and the results report says when events were
 dropped in the experiment's window. No overage is billed. The numbers are
