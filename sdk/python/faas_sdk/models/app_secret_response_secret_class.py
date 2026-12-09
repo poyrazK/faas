@@ -1,8 +1,9 @@
 from typing import Literal
 
-AppSecretResponseSecretClass = Literal["ephemeral", "persistent"]
+AppSecretResponseSecretClass = Literal["build", "ephemeral", "persistent"]
 
 APP_SECRET_RESPONSE_SECRET_CLASS_VALUES: set[AppSecretResponseSecretClass] = {
+    "build",
     "ephemeral",
     "persistent",
 }

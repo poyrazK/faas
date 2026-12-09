@@ -1499,6 +1499,7 @@ var StartupCrashCauseHint = startupCrashCauseHint
 var WaitAppReadiness = waitAppReadiness
 var PrintSecretDeliveryOverview = printSecretDeliveryOverview
 var SecretDeliveryRowLabel = secretDeliveryRowLabel
+var SecretClassDeliveryStatus = secretClassDeliveryStatus
 var InspectRuntime = inspectRuntime
 var InspectResources = inspectResources
 var InspectUnavailable = inspectUnavailable
