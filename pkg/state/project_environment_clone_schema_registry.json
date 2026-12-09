@@ -19750,6 +19750,19 @@
     }
   },
   {
+    "table": "sandbox_credential_seal_audit",
+    "columns": [
+      "account_id",
+      "created_by",
+      "credential_set",
+      "group_id",
+      "id",
+      "key",
+      "sealed_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_cli_apps",
     "columns": [
       "app_id",
@@ -19855,6 +19868,9 @@
       "close_requested_at",
       "closed_at",
       "created_at",
+      "credentials",
+      "credentials_sealed",
+      "credentials_set",
       "desktop_resolution",
       "device",
       "docker",
