@@ -62,7 +62,7 @@ func (t Tools) DumpSchema(ctx context.Context, sourceURL, snapshot string, inv *
 	if err != nil {
 		return Schema{}, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	archive := filepath.Join(dir, "schema.dump")
 	dsn, password, err := splitPassword(sourceURL)
 	if err != nil {
@@ -128,7 +128,7 @@ func FilterTOC(list []byte, skip map[uint32]Problem) ([]byte, int) {
 	for i, line := range lines {
 		if fields := tocFields(line); keep[i] && len(fields) >= 6 && fields[2] == "COMMENT" {
 			// Extension comments belong to the extension's owner.
-			keep[i] = fields[4] != "POLICY" && fields[4] != "EXTENSION" && !(fields[4] == "SCHEMA" && fields[5] == "public") && !commentsOnSkipped(fields, skipped)
+			keep[i] = fields[4] != "POLICY" && fields[4] != "EXTENSION" && (fields[4] != "SCHEMA" || fields[5] != "public") && !commentsOnSkipped(fields, skipped)
 		}
 		if !keep[i] {
 			out.WriteString(";")

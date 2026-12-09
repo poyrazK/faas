@@ -159,7 +159,7 @@ func parseDataAPIMove(args []string) (dataAPIMoveOptions, bool) {
 	if opts.usersFile == "" {
 		opts.usersFile = fmt.Sprintf("gregale-move-%s-%s-users.jsonl", opts.app, opts.scope)
 	}
-	valid := api.ValidAppSlug(opts.app) && api.ValidateScope(opts.scope) == nil && !(opts.verify && opts.since != "") &&
+	valid := api.ValidAppSlug(opts.app) && api.ValidateScope(opts.scope) == nil && (!opts.verify || opts.since == "") &&
 		(opts.migrationApp == "" || api.ValidAppSlug(opts.migrationApp)) && opts.sourceEnv != "" &&
 		(!opts.storage || (opts.kind == datamove.Supabase && opts.project != "" && !opts.verify && opts.since == "")) &&
 		(opts.project == "" || opts.kind == datamove.Supabase)
@@ -307,7 +307,7 @@ func printDataAPIMove(r dataAPIMoveReceipt) int {
 	// traffic on it.
 	// A top-up's problems are changed tables it could not merge: the copy is
 	// behind the source until they are copied by hand.
-	ok := (r.Match == nil || *r.Match) && (r.Storage == nil || r.Storage.Failures == 0) && !(r.Mode == "top-up" && len(r.Problems) > 0)
+	ok := (r.Match == nil || *r.Match) && (r.Storage == nil || r.Storage.Failures == 0) && (r.Mode != "top-up" || len(r.Problems) == 0)
 	if jsonOutput {
 		if code := jsonOut(writeJSON(r)); code != 0 {
 			return code

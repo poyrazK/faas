@@ -284,7 +284,7 @@ END $$`)
 	exec(ctx, t, conn, "CREATE DATABASE "+src)
 	exec(ctx, t, conn, "CREATE DATABASE "+dst+" OWNER move_owner")
 	t.Cleanup(func() {
-		ctx := context.Background()
+		ctx := context.WithoutCancel(ctx)
 		for _, db := range []string{src, dst} {
 			_, _ = conn.Exec(ctx, "DROP DATABASE IF EXISTS "+db+" WITH (FORCE)")
 		}
@@ -342,7 +342,7 @@ func connect(ctx context.Context, t *testing.T, dsn string) *pgx.Conn {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	t.Cleanup(func() { _ = conn.Close(context.WithoutCancel(ctx)) })
 	return conn
 }
 

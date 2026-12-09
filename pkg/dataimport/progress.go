@@ -29,19 +29,19 @@ type Progress struct {
 // PrefixHasher hashes a file's first lines, reading forward as an import
 // commits further, so each save costs only the new lines.
 type PrefixHasher struct {
-	f    *os.File
+	f    io.ReadCloser
 	r    *bufio.Reader
 	sum  hash.Hash
 	line int
 }
 
-// NewPrefixHasher opens path for hashing its leading lines.
-func NewPrefixHasher(path string) (*PrefixHasher, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	return &PrefixHasher{f: f, r: bufio.NewReaderSize(f, 64<<10), sum: sha256.New()}, nil
+// Opener opens an import file. The CLI passes its customer-path guard,
+// which refuses symlinks and non-regular files.
+type Opener func(path string) (io.ReadCloser, error)
+
+// NewPrefixHasher hashes the leading lines of f, which it closes on Close.
+func NewPrefixHasher(f io.ReadCloser) *PrefixHasher {
+	return &PrefixHasher{f: f, r: bufio.NewReaderSize(f, 64<<10), sum: sha256.New()}
 }
 
 // Through returns the hash of lines 1..line (each with its newline). It
@@ -84,7 +84,7 @@ func ProgressPath(file, target string) string {
 
 // LoadProgress reads the progress for file into target. A missing file is
 // zero progress. A file whose committed lines changed is an error.
-func LoadProgress(file, target string) (Progress, error) {
+func LoadProgress(file, target string, open Opener) (Progress, error) {
 	raw, err := os.ReadFile(ProgressPath(file, target))
 	if errors.Is(err, fs.ErrNotExist) {
 		return Progress{}, nil
@@ -96,10 +96,11 @@ func LoadProgress(file, target string) (Progress, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return Progress{}, fmt.Errorf("read %s: %w", ProgressPath(file, target), err)
 	}
-	h, err := NewPrefixHasher(file)
+	f, err := open(file)
 	if err != nil {
 		return Progress{}, err
 	}
+	h := NewPrefixHasher(f)
 	defer func() { _ = h.Close() }()
 	prefix, err := h.Through(p.CommittedLine)
 	if p.Target != target || p.PrefixSHA256 == "" || err != nil || prefix != p.PrefixSHA256 {

@@ -187,13 +187,14 @@ func TestProgressRefusesAChangedFile(t *testing.T) {
 	if err := os.WriteFile(file, []byte("a\n1\n2\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := dataimport.LoadProgress(file, "api.notes"); err != nil || p.CommittedLine != 0 {
+	if p, err := dataimport.LoadProgress(file, "api.notes", openFile); err != nil || p.CommittedLine != 0 {
 		t.Fatalf("no progress = %+v, %v", p, err)
 	}
-	h, err := dataimport.NewPrefixHasher(file)
+	f, err := openFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
+	h := dataimport.NewPrefixHasher(f)
 	sum, err := h.Through(2)
 	_ = h.Close()
 	if err != nil {
@@ -202,23 +203,23 @@ func TestProgressRefusesAChangedFile(t *testing.T) {
 	if err := dataimport.SaveProgress(dataimport.Progress{Target: "api.notes", File: file, PrefixSHA256: sum, CommittedLine: 2, CommittedRows: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := dataimport.LoadProgress(file, "api.notes"); err != nil || p.CommittedLine != 2 {
+	if p, err := dataimport.LoadProgress(file, "api.notes", openFile); err != nil || p.CommittedLine != 2 {
 		t.Fatalf("progress = %+v, %v", p, err)
 	}
-	if p, _ := dataimport.LoadProgress(file, "api.other"); p.CommittedLine != 0 {
+	if p, _ := dataimport.LoadProgress(file, "api.other", openFile); p.CommittedLine != 0 {
 		t.Fatalf("another table must not share progress: %+v", p)
 	}
 	// Fixing a line after the committed ones (and growing the file) is fine.
 	if err := os.WriteFile(file, []byte("a\n1\n2 fixed\n3\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := dataimport.LoadProgress(file, "api.notes"); err != nil || p.CommittedLine != 2 {
+	if p, err := dataimport.LoadProgress(file, "api.notes", openFile); err != nil || p.CommittedLine != 2 {
 		t.Fatalf("after a fix past the committed lines: %+v, %v", p, err)
 	}
 	if err := os.WriteFile(file, []byte("a\n9\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dataimport.LoadProgress(file, "api.notes"); err == nil || !strings.Contains(err.Error(), "changed") {
+	if _, err := dataimport.LoadProgress(file, "api.notes", openFile); err == nil || !strings.Contains(err.Error(), "changed") {
 		t.Fatalf("changed file: %v", err)
 	}
 	if err := dataimport.ClearProgress(file, "api.notes"); err != nil {
@@ -277,4 +278,9 @@ func TestCSVQuotedEmptyIsEmptyString(t *testing.T) {
 	if _, err := reader.Next(); !errors.Is(err, io.EOF) {
 		t.Fatalf("after the rows: %v", err)
 	}
+}
+
+// openFile opens fixtures the tests write under t.TempDir.
+func openFile(path string) (io.ReadCloser, error) {
+	return os.Open(path) //nolint:forbidigo // test fixture under t.TempDir, not a customer path
 }

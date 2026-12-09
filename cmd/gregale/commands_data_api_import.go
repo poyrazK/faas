@@ -77,16 +77,17 @@ func cmdDataAPIImport(args []string) int {
 	}
 	skip, committedRows := 0, 0
 	if opts.resume {
-		progress, err := dataimport.LoadProgress(opts.file, progressKey)
+		progress, err := dataimport.LoadProgress(opts.file, progressKey, openDataAPIImportFile)
 		if err != nil {
 			return printErr("Cannot resume", err)
 		}
 		skip, receipt.Resumed, committedRows = progress.CommittedLine, progress.CommittedLine, progress.CommittedRows
 	}
-	prefix, err := dataimport.NewPrefixHasher(opts.file)
+	prefixFile, err := openCustomerFile(opts.file)
 	if err != nil {
 		return printErr("Could not read "+opts.file, err)
 	}
+	prefix := dataimport.NewPrefixHasher(prefixFile)
 	defer func() { _ = prefix.Close() }()
 	committed := func(b dataimport.Batch) error {
 		committedRows += len(b.Records)
@@ -157,12 +158,15 @@ func parseDataAPIImport(args []string) (dataAPIImportOptions, bool) {
 		return opts, false
 	}
 	valid := api.ValidAppSlug(opts.app) && api.ValidateScope(opts.scope) == nil && dataAPIImportIdentifier.MatchString(opts.schema) && dataAPIImportIdentifier.MatchString(opts.table) &&
-		!(opts.dryRun && opts.resume) && (opts.migrationApp == "" || (api.ValidAppSlug(opts.migrationApp) && opts.subject == ""))
+		(!opts.dryRun || !opts.resume) && (opts.migrationApp == "" || (api.ValidAppSlug(opts.migrationApp) && opts.subject == ""))
 	for _, c := range opts.upsertOn {
 		valid = valid && dataAPIImportIdentifier.MatchString(c)
 	}
 	return opts, valid
 }
+
+// openDataAPIImportFile opens the import file through the customer-path guard.
+func openDataAPIImportFile(path string) (io.ReadCloser, error) { return openCustomerFile(path) }
 
 // dataAPIImportColumns reads the CSV header, or scans JSON and NDJSON rows
 // for the keys they use.
