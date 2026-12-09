@@ -297,6 +297,7 @@ from .app_response_status import AppResponseStatus
 from .app_response_type import AppResponseType
 from .app_response_visibility import AppResponseVisibility
 from .app_response_workload_class import AppResponseWorkloadClass
+from .app_restart_not_running_response import AppRestartNotRunningResponse
 from .app_restart_response import AppRestartResponse
 from .app_scaling_receipt import AppScalingReceipt
 from .app_scaling_settings import AppScalingSettings
@@ -4536,6 +4537,7 @@ __all__ = (
     "AppResponseType",
     "AppResponseVisibility",
     "AppResponseWorkloadClass",
+    "AppRestartNotRunningResponse",
     "AppRestartResponse",
     "AppScalingReceipt",
     "AppScalingSettings",

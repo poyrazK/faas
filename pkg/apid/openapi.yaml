@@ -39514,6 +39514,13 @@ paths:
         `GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}` to inspect
         queued, running, retrying, completed, or failed status and any safe
         failure reason.
+        With `fresh=true&scope=<env>`, only the deployment serving that
+        environment restarts, so a staging secret change leaves production
+        running. `production` resolves to the scope serving it; the default
+        lane, and any scope that is not a project environment, restart every
+        live deployment. When nothing of the environment is running the
+        response is `200` with `not_running` (AppRestartNotRunningResponse):
+        its next wake boots with the current configuration.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - name: fresh
@@ -39523,12 +39530,24 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: scope
+          in: query
+          required: false
+          description: Env scope whose deployment a fresh restart replaces. Requires `fresh=true`.
+          schema:
+            type: string
       responses:
+        '200':
+          description: Nothing of the named environment is running, so nothing restarted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppRestartNotRunningResponse' }
         '202':
           description: Restart accepted.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AppRestartResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -123870,6 +123889,13 @@ components:
       required: [wake_id]
       properties:
         wake_id: { type: string, format: uuid, description: "Wake id stamped on the replacement instance and wake timeline." }
+
+    AppRestartNotRunningResponse:
+      description: "Answer to a restart scoped to one environment that found nothing of it running."
+      type: object
+      required: [not_running]
+      properties:
+        not_running: { type: boolean, description: "Always true: nothing restarted, and the environment's next wake boots with the current configuration." }
 
     RuntimeConfigRestartStatusResponse:
       description: "Durable status for an accepted fresh runtime-configuration restart."

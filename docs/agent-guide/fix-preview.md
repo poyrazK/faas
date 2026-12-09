@@ -7,9 +7,9 @@ Repair a failed HTTP check or supported npm build on a private GitHub PR preview
 - For an HTTP failure, edit the app and check the fix before pushing. For an npm build failure, use the returned check_fix_command:
     gregale dev --local --from-preview '<failed-release-url>' --path ../preview-repair --check-fix --json
 - Commit the fix, review its PR submission, and run the returned apply_command:
-    gregale preview submit-fix '<failed-release-url>' --path ../preview-repair --json
+    gregale preview fix submit '<failed-release-url>' --path ../preview-repair --json
 - Reopen the selected fix from the returned tracking_url:
-    gregale preview track-fix '<tracking-url>' --json
+    gregale preview fix track '<tracking-url>' --json
 
 Notes:
 - Use the signed-in failed deployment or failed-request link. If the commit is missing locally, --fetch uses your local Git HTTPS credentials to fetch it from GitHub. For a blocked check, use resume_command to continue from the prepared checkout. Supply local test values with --env-file or in the shell.

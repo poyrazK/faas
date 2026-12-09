@@ -36,6 +36,7 @@
     {"path": "releases", "source": "docs/releases.md"},
     {"path": "rollouts", "source": "docs/rollouts.md"},
     {"path": "scenario-tests", "source": "docs/scenario-tests.md"},
+    {"path": "sandbox-docker", "source": "docs/sandbox-docker.md", "unpublished": "off until FAAS_SANDBOX_DOCKER (ADR-20261207161113); published when it turns on"},
     {"path": "service-bindings", "source": "docs/service-bindings.md"},
     {"path": "service-release-graphs", "source": "docs/service-release-graphs.md"},
     {"path": "stored-workflows", "source": "docs/stored-workflow-authoring.md"},
