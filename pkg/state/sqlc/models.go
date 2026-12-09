@@ -19185,17 +19185,18 @@ type SandboxJobSecret struct {
 
 // ADR-20261209094558 §2: an account's sandbox volume apart from any session; one writer, many read-only versions.
 type SandboxNamedVolume struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	Name            string
-	SizeGb          int32
-	NodeID          pgtype.Text
-	WriterSessionID pgtype.UUID
-	LatestVersionID pgtype.UUID
-	Labels          []byte
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	DeletedAt       pgtype.Timestamptz
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	Name               string
+	SizeGb             int32
+	NodeID             pgtype.Text
+	WriterSessionID    pgtype.UUID
+	VersionRequestedAt pgtype.Timestamptz
+	LatestVersionID    pgtype.UUID
+	Labels             []byte
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	DeletedAt          pgtype.Timestamptz
 }
 
 // ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.

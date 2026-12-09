@@ -72060,6 +72060,7 @@ CREATE TABLE public.sandbox_named_volumes (
     size_gb integer NOT NULL,
     node_id text,
     writer_session_id uuid,
+    version_requested_at timestamp with time zone,
     latest_version_id uuid,
     labels jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
