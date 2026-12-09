@@ -1,5 +1,5 @@
 from http import HTTPStatus
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -9,8 +9,10 @@ from ...models.o_auth_token_exchange_request import OAuthTokenExchangeRequest
 from ...models.o_auth_token_exchange_response import OAuthTokenExchangeResponse
 from ...models.oidc_exchange_request import OIDCExchangeRequest
 from ...models.oidc_exchange_response import OIDCExchangeResponse
+from ...models.preview_browser_check_grant import PreviewBrowserCheckGrant
 from ...models.problem import Problem
-from ...types import UNSET, Response
+from ...models.staged_deployment_check_access import StagedDeploymentCheckAccess
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
@@ -38,10 +40,20 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> OAuthTokenExchangeResponse | OIDCExchangeResponse | Problem | None:
+) -> (
+    Any
+    | OAuthTokenExchangeResponse
+    | OIDCExchangeResponse
+    | PreviewBrowserCheckGrant
+    | StagedDeploymentCheckAccess
+    | Problem
+    | None
+):
     if response.status_code == 200:
 
-        def _parse_response_200(data: object) -> OAuthTokenExchangeResponse | OIDCExchangeResponse:
+        def _parse_response_200(
+            data: object,
+        ) -> OAuthTokenExchangeResponse | OIDCExchangeResponse | PreviewBrowserCheckGrant | StagedDeploymentCheckAccess:
             try:
                 if not isinstance(data, dict):
                     raise TypeError()
@@ -50,15 +62,35 @@ def _parse_response(
                 return response_200_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
                 pass
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                response_200_type_1 = OAuthTokenExchangeResponse.from_dict(data)
+
+                return response_200_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                response_200_type_2 = PreviewBrowserCheckGrant.from_dict(data)
+
+                return response_200_type_2
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
             if not isinstance(data, dict):
                 raise TypeError()
-            response_200_type_1 = OAuthTokenExchangeResponse.from_dict(data)
+            response_200_type_3 = StagedDeploymentCheckAccess.from_dict(data)
 
-            return response_200_type_1
+            return response_200_type_3
 
         response_200 = _parse_response_200(response.json())
 
         return response_200
+
+    if response.status_code == 204:
+        response_204 = cast(Any, None)
+        return response_204
 
     if response.status_code == 400:
         response_400 = Problem.from_dict(response.json())
@@ -69,6 +101,16 @@ def _parse_response(
         response_401 = Problem.from_dict(response.json())
 
         return response_401
+
+    if response.status_code == 403:
+        response_403 = Problem.from_dict(response.json())
+
+        return response_403
+
+    if response.status_code == 409:
+        response_409 = Problem.from_dict(response.json())
+
+        return response_409
 
     if response.status_code == 429:
         response_429 = Problem.from_dict(response.json())
@@ -83,7 +125,14 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[OAuthTokenExchangeResponse | OIDCExchangeResponse | Problem]:
+) -> Response[
+    Any
+    | OAuthTokenExchangeResponse
+    | OIDCExchangeResponse
+    | PreviewBrowserCheckGrant
+    | StagedDeploymentCheckAccess
+    | Problem
+]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -96,7 +145,14 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: OIDCExchangeRequest | OAuthTokenExchangeRequest | Unset = UNSET,
-) -> Response[OAuthTokenExchangeResponse | OIDCExchangeResponse | Problem]:
+) -> Response[
+    Any
+    | OAuthTokenExchangeResponse
+    | OIDCExchangeResponse
+    | PreviewBrowserCheckGrant
+    | StagedDeploymentCheckAccess
+    | Problem
+]:
     """Exchange an IdP-issued JWT for a short-lived deploy bearer
 
      CI runners that have an IdP-issued OIDC
@@ -127,6 +183,10 @@ def sync_detailed(
     `subject_token` (a JWT), `subject_token_type` set to the registered
     JWT identifier, and one `audience`; it returns an opaque deploy bearer
     as an OAuth `access_token`. The legacy JSON shape remains supported.
+    The JSON `production-smoke` capability records a smoke attempt from an
+    authenticated GitHub Actions deployment-status run and returns no bearer.
+    The `staged-deployment-check` capability returns temporary access for
+    the configured job of the exact GitHub deployment status.
 
     Args:
         body (OIDCExchangeRequest): Body for `POST /v1/auth/oidc/exchange`.
@@ -141,7 +201,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[OAuthTokenExchangeResponse | OIDCExchangeResponse | Problem]
+        Response[Any | OAuthTokenExchangeResponse | OIDCExchangeResponse | PreviewBrowserCheckGrant | StagedDeploymentCheckAccess | Problem]
     """
 
     kwargs = _get_kwargs(
@@ -159,7 +219,15 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: OIDCExchangeRequest | OAuthTokenExchangeRequest | Unset = UNSET,
-) -> OAuthTokenExchangeResponse | OIDCExchangeResponse | Problem | None:
+) -> (
+    Any
+    | OAuthTokenExchangeResponse
+    | OIDCExchangeResponse
+    | PreviewBrowserCheckGrant
+    | StagedDeploymentCheckAccess
+    | Problem
+    | None
+):
     """Exchange an IdP-issued JWT for a short-lived deploy bearer
 
      CI runners that have an IdP-issued OIDC
@@ -190,6 +258,10 @@ def sync(
     `subject_token` (a JWT), `subject_token_type` set to the registered
     JWT identifier, and one `audience`; it returns an opaque deploy bearer
     as an OAuth `access_token`. The legacy JSON shape remains supported.
+    The JSON `production-smoke` capability records a smoke attempt from an
+    authenticated GitHub Actions deployment-status run and returns no bearer.
+    The `staged-deployment-check` capability returns temporary access for
+    the configured job of the exact GitHub deployment status.
 
     Args:
         body (OIDCExchangeRequest): Body for `POST /v1/auth/oidc/exchange`.
@@ -204,7 +276,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        OAuthTokenExchangeResponse | OIDCExchangeResponse | Problem
+        Any | OAuthTokenExchangeResponse | OIDCExchangeResponse | PreviewBrowserCheckGrant | StagedDeploymentCheckAccess | Problem
     """
 
     return sync_detailed(
@@ -217,7 +289,14 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: OIDCExchangeRequest | OAuthTokenExchangeRequest | Unset = UNSET,
-) -> Response[OAuthTokenExchangeResponse | OIDCExchangeResponse | Problem]:
+) -> Response[
+    Any
+    | OAuthTokenExchangeResponse
+    | OIDCExchangeResponse
+    | PreviewBrowserCheckGrant
+    | StagedDeploymentCheckAccess
+    | Problem
+]:
     """Exchange an IdP-issued JWT for a short-lived deploy bearer
 
      CI runners that have an IdP-issued OIDC
@@ -248,6 +327,10 @@ async def asyncio_detailed(
     `subject_token` (a JWT), `subject_token_type` set to the registered
     JWT identifier, and one `audience`; it returns an opaque deploy bearer
     as an OAuth `access_token`. The legacy JSON shape remains supported.
+    The JSON `production-smoke` capability records a smoke attempt from an
+    authenticated GitHub Actions deployment-status run and returns no bearer.
+    The `staged-deployment-check` capability returns temporary access for
+    the configured job of the exact GitHub deployment status.
 
     Args:
         body (OIDCExchangeRequest): Body for `POST /v1/auth/oidc/exchange`.
@@ -262,7 +345,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[OAuthTokenExchangeResponse | OIDCExchangeResponse | Problem]
+        Response[Any | OAuthTokenExchangeResponse | OIDCExchangeResponse | PreviewBrowserCheckGrant | StagedDeploymentCheckAccess | Problem]
     """
 
     kwargs = _get_kwargs(
@@ -278,7 +361,15 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: OIDCExchangeRequest | OAuthTokenExchangeRequest | Unset = UNSET,
-) -> OAuthTokenExchangeResponse | OIDCExchangeResponse | Problem | None:
+) -> (
+    Any
+    | OAuthTokenExchangeResponse
+    | OIDCExchangeResponse
+    | PreviewBrowserCheckGrant
+    | StagedDeploymentCheckAccess
+    | Problem
+    | None
+):
     """Exchange an IdP-issued JWT for a short-lived deploy bearer
 
      CI runners that have an IdP-issued OIDC
@@ -309,6 +400,10 @@ async def asyncio(
     `subject_token` (a JWT), `subject_token_type` set to the registered
     JWT identifier, and one `audience`; it returns an opaque deploy bearer
     as an OAuth `access_token`. The legacy JSON shape remains supported.
+    The JSON `production-smoke` capability records a smoke attempt from an
+    authenticated GitHub Actions deployment-status run and returns no bearer.
+    The `staged-deployment-check` capability returns temporary access for
+    the configured job of the exact GitHub deployment status.
 
     Args:
         body (OIDCExchangeRequest): Body for `POST /v1/auth/oidc/exchange`.
@@ -323,7 +418,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        OAuthTokenExchangeResponse | OIDCExchangeResponse | Problem
+        Any | OAuthTokenExchangeResponse | OIDCExchangeResponse | PreviewBrowserCheckGrant | StagedDeploymentCheckAccess | Problem
     """
 
     return (

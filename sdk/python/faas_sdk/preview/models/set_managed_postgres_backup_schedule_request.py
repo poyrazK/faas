@@ -7,6 +7,8 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="SetManagedPostgresBackupScheduleRequest")
 
 
@@ -18,6 +20,9 @@ class SetManagedPostgresBackupScheduleRequest:
     bucket_app: str
     """App slug that owns the destination bucket."""
     bucket_id: UUID
+    verify_after_delivery: bool | Unset = UNSET
+    """Opt into restoring new deliveries in a temporary database using standard provisioning capacity and usage.
+    Omit to keep the existing setting. New schedules default to off."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -26,6 +31,8 @@ class SetManagedPostgresBackupScheduleRequest:
         bucket_app = self.bucket_app
 
         bucket_id = str(self.bucket_id)
+
+        verify_after_delivery = self.verify_after_delivery
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -36,6 +43,8 @@ class SetManagedPostgresBackupScheduleRequest:
                 "bucket_id": bucket_id,
             }
         )
+        if verify_after_delivery is not UNSET:
+            field_dict["verify_after_delivery"] = verify_after_delivery
 
         return field_dict
 
@@ -48,10 +57,13 @@ class SetManagedPostgresBackupScheduleRequest:
 
         bucket_id = UUID(d.pop("bucket_id"))
 
+        verify_after_delivery = d.pop("verify_after_delivery", UNSET)
+
         set_managed_postgres_backup_schedule_request = cls(
             daily_at_utc=daily_at_utc,
             bucket_app=bucket_app,
             bucket_id=bucket_id,
+            verify_after_delivery=verify_after_delivery,
         )
 
         set_managed_postgres_backup_schedule_request.additional_properties = d

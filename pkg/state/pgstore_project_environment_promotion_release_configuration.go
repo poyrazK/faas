@@ -151,7 +151,7 @@ func lockPromotionReleaseInputsDB(ctx context.Context, tx pgx.Tx, p ProjectEnvir
 	return mapErr(err)
 }
 
-func capturePromotionReleaseConfigurationDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironmentPromotion, workloads []ProjectEnvironmentPromotionWorkload) error {
+func capturePromotionReleaseConfigurationDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironmentPromotion, workloads []ProjectEnvironmentPromotionWorkload, backupPolicy promotionBackupPolicySnapshot) error {
 	if err := lockPromotionReleaseInputsDB(ctx, tx, p); err != nil {
 		return err
 	}
@@ -181,6 +181,7 @@ func capturePromotionReleaseConfigurationDB(ctx context.Context, tx pgx.Tx, p Pr
 	if err := c.validateWorkloads(workloads); err != nil {
 		return err
 	}
+	c.BackupPolicy = &backupPolicy
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return ErrConflict

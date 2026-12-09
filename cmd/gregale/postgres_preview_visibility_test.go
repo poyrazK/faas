@@ -10,7 +10,7 @@ import (
 )
 
 func TestNativePostgresOperationsRequireOptInForDiscovery(t *testing.T) {
-	preview := []string{"auto-grow", "backup-schedule", "diagnose", "export", "migrate", "restore-drill", "upgrade-rehearsal"}
+	preview := []string{"auto-grow", "backup", "backup-schedule", "diagnose", "export", "migrate", "restore-drill", "upgrade-rehearsal"}
 	for _, tc := range []struct {
 		commands []cliCommand
 		enabled  bool

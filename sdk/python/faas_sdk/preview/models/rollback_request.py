@@ -33,6 +33,15 @@ class RollbackRequest:
     """Exact current deployment UUID or vN. Together with an explicit target starts the checked asynchronous
     workflow and returns rollback_operation. Rejects a changed current deployment instead of selecting another one.
    """
+    promotion_attempt_id: str | Unset = UNSET
+    """Retained failed promotion for the exact checked rollback pair. Requires Rollback-Attempt-ID and uses the
+    failure's GET for verification after cutover."""
+    comparison_id: UUID | Unset = UNSET
+    """With promotion_attempt_id, restore the exact predecessor of the comparison repair after an attributed
+    production GET failure. Requires the comparison's stable Rollback-Attempt-ID."""
+    restore_last_passing: bool | Unset = UNSET
+    """With promotion_attempt_id, require retained production checks to confirm the explicit target as the last
+    passing release for the same GET."""
     reason: str | Unset = UNSET
     """One-line reason for an exact checked rollback. Cannot be combined with alert_rule_id."""
     acknowledge_releases: bool | Unset = UNSET
@@ -59,6 +68,14 @@ class RollbackRequest:
         if not isinstance(self.expected_current_deployment_id, Unset):
             expected_current_deployment_id = str(self.expected_current_deployment_id)
 
+        promotion_attempt_id = self.promotion_attempt_id
+
+        comparison_id: str | Unset = UNSET
+        if not isinstance(self.comparison_id, Unset):
+            comparison_id = str(self.comparison_id)
+
+        restore_last_passing = self.restore_last_passing
+
         reason = self.reason
 
         acknowledge_releases = self.acknowledge_releases
@@ -74,6 +91,12 @@ class RollbackRequest:
             field_dict["alert_rule_id"] = alert_rule_id
         if expected_current_deployment_id is not UNSET:
             field_dict["expected_current_deployment_id"] = expected_current_deployment_id
+        if promotion_attempt_id is not UNSET:
+            field_dict["promotion_attempt_id"] = promotion_attempt_id
+        if comparison_id is not UNSET:
+            field_dict["comparison_id"] = comparison_id
+        if restore_last_passing is not UNSET:
+            field_dict["restore_last_passing"] = restore_last_passing
         if reason is not UNSET:
             field_dict["reason"] = reason
         if acknowledge_releases is not UNSET:
@@ -107,6 +130,17 @@ class RollbackRequest:
         else:
             expected_current_deployment_id = UUID(_expected_current_deployment_id)
 
+        promotion_attempt_id = d.pop("promotion_attempt_id", UNSET)
+
+        _comparison_id = d.pop("comparison_id", UNSET)
+        comparison_id: UUID | Unset
+        if isinstance(_comparison_id, Unset):
+            comparison_id = UNSET
+        else:
+            comparison_id = UUID(_comparison_id)
+
+        restore_last_passing = d.pop("restore_last_passing", UNSET)
+
         reason = d.pop("reason", UNSET)
 
         acknowledge_releases = d.pop("acknowledge_releases", UNSET)
@@ -117,6 +151,9 @@ class RollbackRequest:
             target_deployment_id=target_deployment_id,
             alert_rule_id=alert_rule_id,
             expected_current_deployment_id=expected_current_deployment_id,
+            promotion_attempt_id=promotion_attempt_id,
+            comparison_id=comparison_id,
+            restore_last_passing=restore_last_passing,
             reason=reason,
             acknowledge_releases=acknowledge_releases,
             restore_databases=restore_databases,

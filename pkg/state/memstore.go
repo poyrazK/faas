@@ -157,6 +157,10 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
+	previewReviewLinks   map[string]PreviewReviewLink
+	previewFixTracks     map[previewFixTrackKey]PRPreviewFixTrack
+	previewBrowserGrants map[string]PreviewBrowserGrant
+	previewFeedback      map[string]map[string]memPreviewFeedback
 	// deploymentLayerUploads holds developer layers handed off before their
 	// upload (ADR-20261204195146), keyed by deployment id.
 	deploymentLayerUploads         map[string]DeploymentLayerUpload
@@ -746,10 +750,15 @@ type MemStore struct {
 	// the in-memory implementation of the I1 cooldown gate.
 	deployFailedEmailAt          map[string]time.Time
 	deployments                  map[string]Deployment
+	previewReusedHeads           map[string]map[string]struct{}
 	deploymentSubmissionReceipts map[string]api.DeploymentSubmissionReceipt
 	environmentRollbackReceipts  map[string]api.EnvironmentRollbackReceipt
 	environmentPromotionReceipts map[string]api.EnvironmentPromotionReceipt
 	deploymentPromotionReceipts  map[string]api.DeploymentPromotionReceipt
+	promotionRepairDrafts        map[string]api.RegressionIncidentRepair
+	releaseAutomation            map[string]ReleaseAutomationClaim
+	deploymentCheckPolicies      map[string]api.DeploymentCheckPolicy
+	automaticProofLease          map[string]time.Time
 	deploymentPolicyStates       map[string]deploymentPolicyState
 	deploymentCronStates         map[string]deploymentPolicyState
 	deploymentCronActivations    map[string]cronActivation
@@ -4553,6 +4562,13 @@ func (m *MemStore) CreateProjectEnvironment(ctx context.Context, env ProjectEnvi
 }
 
 func (m *MemStore) UpdateProjectEnvironmentProtection(ctx context.Context, accountID, projectID, slug string, protected bool) (ProjectEnvironment, error) {
+	return m.UpdateProjectEnvironmentProtectionSettings(ctx, accountID, projectID, slug, ProjectEnvironmentProtectionUpdate{Protected: &protected})
+}
+
+func (m *MemStore) UpdateProjectEnvironmentProtectionSettings(ctx context.Context, accountID, projectID, slug string, update ProjectEnvironmentProtectionUpdate) (ProjectEnvironment, error) {
+	if !update.valid() {
+		return ProjectEnvironment{}, ErrInvalidArgument
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkOrgAccessLocked(ctx); err != nil {
@@ -4564,7 +4580,14 @@ func (m *MemStore) UpdateProjectEnvironmentProtection(ctx context.Context, accou
 	}
 	for id, env := range m.projectEnvironments {
 		if env.ProjectID == projectID && env.Slug == slug {
-			if protected {
+			if !update.protectionAllowsPolicy(env) {
+				return ProjectEnvironment{}, ErrProjectEnvironmentBackupProtection
+			}
+			warn, ok := update.backupWarningSettings(env)
+			if !ok {
+				return ProjectEnvironment{}, ErrProjectEnvironmentBackupWarning
+			}
+			if update.Protected != nil && *update.Protected || update.BackupMaxAgeSeconds != nil && *update.BackupMaxAgeSeconds > 0 {
 				for _, op := range m.projectEnvironmentCloneOperations {
 					if op.AccountID == accountID && op.ProjectID == projectID && op.TargetEnvironment == slug &&
 						op.Status != CloneOperationReady && op.Status != CloneOperationCompensated {
@@ -4572,7 +4595,14 @@ func (m *MemStore) UpdateProjectEnvironmentProtection(ctx context.Context, accou
 					}
 				}
 			}
-			env.Protected = protected
+			if update.Protected != nil {
+				env.Protected = *update.Protected
+			}
+			if update.BackupMaxAgeSeconds != nil && env.PromotionBackupMaxAgeSeconds != *update.BackupMaxAgeSeconds {
+				env.PromotionBackupMaxAgeSeconds = *update.BackupMaxAgeSeconds
+				env.PromotionBackupPolicyRevision++
+			}
+			env.PromotionBackupWarnBeforeSeconds = warn
 			env.UpdatedAt = time.Now()
 			m.projectEnvironments[id] = env
 			return env, nil
@@ -6536,6 +6566,9 @@ func (m *MemStore) UpdateDeploymentMinInstances(ctx context.Context, id string, 
 // step is a compare-and-swap: concurrent meterd workers cannot both advance
 // the same row.
 func (m *MemStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdvanceParams) (Deployment, int64, error) {
+	if params.ComparisonAdvance != nil {
+		return Deployment{}, 0, ErrComparisonCanaryStageChanged
+	}
 	if params.CacheRecovery != nil {
 		return Deployment{}, 0, ErrCanaryCacheHoldChanged
 	}
@@ -6786,12 +6819,42 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 		return Deployment{}, err
 	}
 	if promotionReceipt != nil {
+		if attempt := ctx.Value(deploymentPromotionKey{}).(deploymentPromotionAttempt); attempt.Request.QueuedRepair() != nil || attempt.Request.StagedPreviewRoute != nil {
+			return Deployment{}, ErrReleaseReviewChanged
+		}
 		if prior, ok := m.deploymentPromotionReceipts[submissionKey(d.AppID, promotionReceipt.AttemptID)]; ok {
 			return Deployment{}, promotionAttemptError(prior, *promotionReceipt)
 		}
 	}
+	automation := releaseAutomationFenceFrom(ctx)
+	if automation != nil {
+		review, err := m.releaseReviewLocked(d.AppID, api.DefaultEnvScope)
+		if err != nil {
+			return Deployment{}, err
+		}
+		if err := checkReleaseReview(automation.configuration, review); err != nil {
+			return Deployment{}, err
+		}
+		if err := automation.validate(m.releaseAutomation[d.AppID], d, review.LatestDeploymentID, newPercent, expectedServingID); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if d.Status != DeployLive {
 		return Deployment{}, ErrDeploymentNotLive
+	}
+	if newPercent > 0 && d.TrafficPercent == 0 && d.ServingEndedAt == nil &&
+		d.Kind == DeploymentKindGitHub && normalizedDeploymentScope(d.Scope) == api.DefaultEnvScope &&
+		!d.StagedDeploymentCheckPolicyMatches(d.StagedGitHubRequirement(), m.deploymentCheckPolicyLocked(d.AppID)) {
+		return Deployment{}, ErrDeploymentCheckPolicyChanged
+	}
+	if err := d.checkStagedPreviewRouteTraffic(newPercent); err != nil {
+		return Deployment{}, err
+	}
+	if err := d.checkStagedBrowserTraffic(newPercent); err != nil {
+		return Deployment{}, err
+	}
+	if err := d.checkStagedGitHubTraffic(ctx, newPercent); err != nil {
+		return Deployment{}, err
 	}
 	start, starting := scheduledStartFrom(ctx, id)
 	if starting {
@@ -6811,11 +6874,14 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 		if len(reviews) != 1 || reviews[0] == nil {
 			return Deployment{}, ErrInvalidArgument
 		}
+		if abortedCanaryCandidate(d) {
+			return Deployment{}, ErrReviewedCanaryAborted
+		}
 		current, err := m.releaseReviewLocked(d.AppID, normalizedDeploymentScope(d.Scope))
 		if err != nil {
 			return Deployment{}, err
 		}
-		if err := validateReviewedTraffic(*reviews[0], current, newPercent); err != nil {
+		if err := validateReviewedTraffic(*reviews[0], current, id, newPercent); err != nil {
 			return Deployment{}, err
 		}
 	}
@@ -6929,6 +6995,9 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 	sum := newPercent
 	for i, sibling := range siblings {
 		other := m.deployments[sibling.ID]
+		if err := other.checkStagedGitHubTraffic(ctx, newWeights[i]); err != nil {
+			return Deployment{}, err
+		}
 		other.TrafficPercentExplicit = manualTrafficExplicit(other.TrafficPercent, newWeights[i], other.TrafficPercentExplicit)
 		other.TrafficPercent = newWeights[i]
 		if err := m.checkRuntimeUpgradeTrafficLocked(other); err != nil {
@@ -6942,6 +7011,11 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 	if starting {
 		applyScheduledStart(&d, start)
 		m.finishScheduledStartLocked(start)
+	}
+	if automation.startsCanary() {
+		if err := m.stampAutomaticStagedCanaryLocked(&d, expectedServingID[0]); err != nil {
+			return Deployment{}, err
+		}
 	}
 	recovery, err := m.prepareTaskRecoveryTrafficLocked(ctx, id, newPercent, expectedServingID)
 	if err != nil {
@@ -8463,6 +8537,7 @@ func (m *MemStore) DeleteAppPermanently(ctx context.Context, id string) error {
 		if d.AppID == id {
 			depIDs[key] = struct{}{}
 			delete(m.deployments, key)
+			delete(m.previewReusedHeads, key)
 			delete(m.deploymentRuntimeConfig, key)
 			delete(m.releaseTaskPostgres, key)
 			delete(m.releaseEnvironmentPins, key)
@@ -8802,6 +8877,9 @@ func (m *MemStore) UpdateGitHubAppPolicy(_ context.Context, appID, accountID str
 	}
 	if patch.PreviewEnabled != nil {
 		b.PreviewsOff = !*patch.PreviewEnabled
+	}
+	if patch.CIGate != nil {
+		b.CIGate = *patch.CIGate
 	}
 	m.githubBindings[appID] = b
 	return nil
@@ -9211,6 +9289,9 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 		if err := checkReleaseReview(*d.ExpectedReview, review); err != nil {
 			return Deployment{}, 0, err
 		}
+		if err := validateReviewedRebuild(d, m.deploymentCheckPolicyLocked(d.AppID)); err != nil {
+			return Deployment{}, 0, err
+		}
 		reviewedSpec, err = m.prepareReviewedWorkloadLocked(app, d, review)
 		if err != nil {
 			return Deployment{}, 0, err
@@ -9555,6 +9636,7 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 		*hold.result = m.holdDeploymentLocked(hold, d.ID)
 	}
 	d.StageState = m.deployments[d.ID].StageState
+	m.pinPRPreviewFixTracksLocked(d)
 	return d, outboxID, nil
 }
 
@@ -10887,7 +10969,7 @@ func (m *MemStore) failDeploymentLocked(d Deployment, message string) {
 	var fallback Deployment
 	for id, candidate := range m.deployments {
 		if id == d.ID || candidate.AppID != d.AppID || normalizedDeploymentScope(candidate.Scope) != normalizedDeploymentScope(d.Scope) ||
-			candidate.Status != DeployLive || !m.runtimeUpgradeTrafficAllowedLocked(candidate) {
+			candidate.Status != DeployLive || candidate.StagedPreviewRouteBlocked() || !m.runtimeUpgradeTrafficAllowedLocked(candidate) {
 			continue
 		}
 		if fallbackID == "" || candidate.TrafficPercent > fallback.TrafficPercent ||
@@ -10970,6 +11052,11 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 	d, ok := m.deployments[id]
 	if !ok {
 		return ErrNotFound
+	}
+	if d.TrafficPercent > 0 && d.ServingEndedAt == nil && d.Status != DeployLive &&
+		d.Kind == DeploymentKindGitHub && normalizedDeploymentScope(d.Scope) == api.DefaultEnvScope &&
+		!d.StagedDeploymentCheckPolicyMatches(d.StagedGitHubRequirement(), m.deploymentCheckPolicyLocked(d.AppID)) {
+		return ErrDeploymentCheckPolicyChanged
 	}
 	if err = m.checkDatabaseSwitchLeaseLocked(ctx, d); err != nil {
 		return err
@@ -11842,7 +11929,7 @@ func (m *MemStore) RetryDeploymentFromStage(ctx context.Context, failedID string
 	// empty history. imaged's transitionWithStage will append
 	// the first row (fromStage → next) the same way it does on
 	// a CLI-driven fresh deploy.
-	seed, err := json.Marshal(RetryStageStateAt(fromStage, now))
+	seed, err := json.Marshal(retryDeploymentStageState(src, fromStage, now))
 	if err != nil {
 		return Deployment{}, fmt.Errorf("RetryDeploymentFromStage: encode stage_state seed: %w", err)
 	}
@@ -12166,6 +12253,7 @@ func (m *MemStore) prepareDeploymentRollbackLocked(ctx context.Context, appID, t
 		m.rollbackPrepared = map[string]time.Time{}
 	}
 	m.rollbackPrepared[targetDeploymentID] = now
+	m.pauseReleaseAutomationLocked(appID, target.Scope)
 	if m.plainRollbackReleaseReviews == nil {
 		m.plainRollbackReleaseReviews = map[string][]ReleaseRun{}
 	}
@@ -23575,6 +23663,10 @@ func (m *MemStore) consumeCliAuthRowLocked(key string, row CliAuthCode) (api.Cli
 func (m *MemStore) AppendDeploymentLog(_ context.Context, deploymentID, stream, line string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.appendDeploymentLogLocked(deploymentID, stream, line), nil
+}
+
+func (m *MemStore) appendDeploymentLogLocked(deploymentID, stream, line string) int64 {
 	m.deploymentSeq[deploymentID]++
 	seq := m.deploymentSeq[deploymentID]
 	if m.deploymentLogs == nil {
@@ -23587,7 +23679,7 @@ func (m *MemStore) AppendDeploymentLog(_ context.Context, deploymentID, stream, 
 		Line:         line,
 		WrittenAt:    time.Now().UTC(),
 	})
-	return seq, nil
+	return seq
 }
 
 // ListDeploymentLogs returns the page of rows whose seq < beforeSeq
@@ -25550,6 +25642,7 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 		if app, ok := m.apps[d.AppID]; ok && personalApps[app.ID] {
 			deletedDeployments[did] = struct{}{}
 			delete(m.deployments, did)
+			delete(m.previewReusedHeads, did)
 			delete(m.deploymentRuntimeConfig, did)
 			delete(m.releaseTaskPostgres, did)
 			delete(m.releaseEnvironmentPins, did)

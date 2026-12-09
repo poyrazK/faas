@@ -50,7 +50,8 @@ func (s *Service) SetErrorHistory(ctx context.Context, account, id string, enabl
 	}); err != nil {
 		return api.ManagedPostgresErrorHistory{}, mapPostgresError(err)
 	}
-	return s.readErrorHistory(ctx, store, d.ID, time.Hour, "", dbqueryerrors.DefaultResultLimit)
+	out := api.ManagedPostgresErrorHistory{DatabaseID: d.ID, Since: s.now().UTC().Add(-time.Hour)}
+	return s.readErrorHistory(ctx, store, out, "", "", dbqueryerrors.DefaultResultLimit)
 }
 
 func (s *Service) ErrorHistory(ctx context.Context, account, id string, since time.Duration, sqlstate string, limit int) (api.ManagedPostgresErrorHistory, error) {
@@ -62,14 +63,46 @@ func (s *Service) ErrorHistory(ctx context.Context, account, id string, since ti
 	if err != nil {
 		return api.ManagedPostgresErrorHistory{}, err
 	}
-	return s.readErrorHistory(ctx, store, d.ID, since, sqlstate, limit)
+	out := api.ManagedPostgresErrorHistory{DatabaseID: d.ID, Since: s.now().UTC().Add(-since)}
+	return s.readErrorHistory(ctx, store, out, "", sqlstate, limit)
 }
 
-func (s *Service) readErrorHistory(ctx context.Context, store *PostgresStore, database string, since time.Duration, code string, limit int) (api.ManagedPostgresErrorHistory, error) {
-	out := api.ManagedPostgresErrorHistory{
-		DatabaseID: database, Since: s.now().UTC().Add(-since), Events: []api.ManagedPostgresQueryError{},
+func (s *Service) ErrorHistoryBetween(ctx context.Context, account string, window api.ManagedPostgresErrorHistoryWindow, sqlstate string, limit int) (api.ManagedPostgresErrorHistory, error) {
+	if window.From.IsZero() || !window.From.Before(window.Until) || window.Until.Sub(window.From) > dbqueryerrors.Retention ||
+		limit < 1 || limit > dbqueryerrors.MaxResultLimit || sqlstate != "" && !dbqueryerrors.ValidSQLState(sqlstate) ||
+		(window.Binding != "" && window.Binding != api.PostgresUnattributedBinding && !dbqueryerrors.ValidID(window.Binding)) {
+		return api.ManagedPostgresErrorHistory{}, ErrInvalid
 	}
-	dbID, err := postgresUUID(database)
+	store, d, err := s.errorHistoryDatabase(ctx, account, window.DatabaseID)
+	if err != nil {
+		return api.ManagedPostgresErrorHistory{}, err
+	}
+	out := retainedErrorHistoryWindow(d.ID, window.From.UTC(), window.Until.UTC(), s.now().UTC())
+	return s.readErrorHistory(ctx, store, out, window.Binding, sqlstate, limit)
+}
+
+func retainedErrorHistoryWindow(database string, from, until, now time.Time) api.ManagedPostgresErrorHistory {
+	status := "retained"
+	floor := now.Add(-dbqueryerrors.Retention)
+	switch {
+	case !until.After(floor):
+		from, status = until, "expired"
+	case !from.Before(now):
+		until, status = from, "pending"
+	default:
+		if from.Before(floor) {
+			from, status = floor, "partial"
+		}
+		if until.After(now) {
+			until, status = now, "partial"
+		}
+	}
+	return api.ManagedPostgresErrorHistory{DatabaseID: database, Since: from, Until: &until, RetentionStatus: status}
+}
+
+func (s *Service) readErrorHistory(ctx context.Context, store *PostgresStore, out api.ManagedPostgresErrorHistory, binding, code string, limit int) (api.ManagedPostgresErrorHistory, error) {
+	out.Events = []api.ManagedPostgresQueryError{}
+	dbID, err := postgresUUID(out.DatabaseID)
 	if err != nil {
 		return out, err
 	}
@@ -82,10 +115,27 @@ func (s *Service) readErrorHistory(ctx context.Context, store *PostgresStore, da
 			return err
 		}
 		out.Enabled = enabled
+		if out.Until != nil && !out.Since.Before(*out.Until) {
+			return nil
+		}
 		// Callers validate the limit to 1–100 before requesting one extra row.
-		rows, err := q.ListNativePostgresErrorEvents(ctx, tx, sqlc.ListNativePostgresErrorEventsParams{
+		params := sqlc.ListNativePostgresErrorEventsParams{
 			DatabaseID: dbID, Since: pgtype.Timestamptz{Time: out.Since, Valid: true}, FilterSqlstate: code, ResultLimit: int32(limit + 1),
-		})
+		}
+		if out.Until != nil {
+			params.UntilAt = pgtype.Timestamptz{Time: *out.Until, Valid: true}
+		}
+		switch binding {
+		case api.PostgresUnattributedBinding:
+			params.Unattributed = true
+		case "":
+		default:
+			params.FilterBindingID, err = postgresUUID(binding)
+			if err != nil {
+				return err
+			}
+		}
+		rows, err := q.ListNativePostgresErrorEvents(ctx, tx, params)
 		if err != nil {
 			return err
 		}

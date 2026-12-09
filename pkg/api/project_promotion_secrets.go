@@ -8,10 +8,12 @@ import (
 
 // Values are staged separately; preview and approval carry immutable IDs only.
 type ProjectEnvironmentPromotionSecretPreviewRequest struct {
-	FromEnvironment string                       `json:"from_environment"`
-	SyncConfig      bool                         `json:"sync_config"`
-	Verify          bool                         `json:"verify"`
-	Secrets         map[string]map[string]string `json:"secrets"`
+	PostgresWriterEvidence  *ProjectPromotionPostgresWriterEvidence `json:"postgres_writer_evidence,omitempty"`
+	PostgresSchemaBaselines *ProjectPromotionPostgresSchemaManifest `json:"postgres_schema_baselines,omitempty"`
+	FromEnvironment         string                                  `json:"from_environment"`
+	SyncConfig              bool                                    `json:"sync_config"`
+	Verify                  bool                                    `json:"verify"`
+	Secrets                 map[string]map[string]string            `json:"secrets"`
 }
 
 func ValidatePromotionSecretReferences(refs map[string]map[string]string) error {

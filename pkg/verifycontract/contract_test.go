@@ -161,7 +161,7 @@ type fakeExec struct {
 	httpRan []string
 }
 
-func (f *fakeExec) HTTP(_ context.Context, c HTTPCheck) (HTTPResponse, error) {
+func (f *fakeExec) HTTP(_ context.Context, _ string, c HTTPCheck) (HTTPResponse, error) {
 	f.httpRan = append(f.httpRan, c.EffectiveMethod()+" "+c.Path)
 	return f.http(c)
 }
@@ -237,5 +237,36 @@ func TestRunBudgetExpiryErrorsRemainingChecks(t *testing.T) {
 	report := Run(ctx, c, exec, RunOptions{})
 	if report.Status != StatusFailed || report.Checks[0].Code != CodeTimeout || report.Checks[1].Code != CodeTimeout {
 		t.Fatalf("report = %+v", report)
+	}
+}
+func TestPreviewResponseCheckRequiresABoundedGET(t *testing.T) {
+	for _, tc := range []struct {
+		name, target, check string
+		valid               bool
+	}{
+		{"default GET", "health", "http: {path: /healthz}", true},
+		{"missing target", "unknown", "http: {path: /healthz}", false},
+		{"advisory", "health", "advisory: true, http: {path: /healthz}", false},
+		{"mutation", "health", "http: {method: POST, path: /healthz}", false},
+		{"body", "health", "http: {path: /healthz, body: payload}", false},
+		{"custom outcome", "health", "http: {path: /healthz, expect: {status: 500}}", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := "version: 1\npreview_response_check: " + tc.target + "\nchecks:\n  - {name: health, " + tc.check + "}\n"
+			contract, err := ParseYAML([]byte(raw))
+			if (err == nil) != tc.valid {
+				t.Fatalf("parse = %v", err)
+			}
+			if tc.valid {
+				encoded, _, err := contract.Canonical()
+				if err != nil {
+					t.Fatal(err)
+				}
+				parsed, err := ParseJSON(encoded)
+				if err != nil || parsed.PreviewResponseCheck != tc.target {
+					t.Fatalf("round trip = %+v, %v", parsed, err)
+				}
+			}
+		})
 	}
 }

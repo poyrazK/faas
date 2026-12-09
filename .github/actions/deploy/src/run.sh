@@ -65,6 +65,7 @@ write_step_summary() {
 check_run_request() {
 	local status="$1" conclusion="$2" dep_id="$3" url="$4" title="$5"
 	local display_status="${6:-$status}"
+	local summary="${7:-Deployment ${dep_id} is ${display_status}.}"
 	local repo="${GITHUB_REPOSITORY:-}" sha token="${GITHUB_TOKEN:-}"
 	sha="$(check_run_commit)"
 	local api_base="${GITHUB_API_URL:-https://api.github.com}"
@@ -77,7 +78,9 @@ check_run_request() {
 	fi
 
 	local payload response_file http_status check_name="Gregale deployment"
-	if [ "${INPUT_WAIT:-true}" = "false" ]; then
+	if [ -n "${INPUT_STAGE_VERIFICATION_PATH:-}" ]; then
+		check_name="Gregale staged production release"
+	elif [ "${INPUT_WAIT:-true}" = "false" ]; then
 		check_name="Gregale deployment queued"
 	fi
 	if [ "$status" = "completed" ]; then
@@ -88,7 +91,7 @@ check_run_request() {
 			--arg conclusion "$conclusion" \
 			--arg details_url "$url" \
 			--arg title "$title" \
-			--arg summary "Deployment ${dep_id} is ${display_status}." \
+			--arg summary "$summary" \
 			'{name:$name, head_sha:$head_sha, status:$status, conclusion:$conclusion, details_url:$details_url, output:{title:$title, summary:$summary}}')"
 	else
 		payload="$(jq -n \
@@ -97,10 +100,10 @@ check_run_request() {
 		--arg status "$status" \
 		--arg details_url "$url" \
 		--arg title "$title" \
-		--arg summary "Deployment ${dep_id} is ${display_status}." \
+			--arg summary "$summary" \
 		'{name:$name, head_sha:$head_sha, status:$status, details_url:$details_url, output:{title:$title, summary:$summary}}')"
 	fi
-	response_file="${RUNNER_TEMP:-/tmp}/gregale-check-run-${BASHPID}.json"
+	response_file="$(mktemp "${RUNNER_TEMP:-/tmp}/gregale-check-run.XXXXXX")" || return
 	http_status="$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
 		--request POST \
 		-H "Accept: application/vnd.github+json" \
@@ -123,6 +126,7 @@ check_run_request() {
 
 check_run_update() {
 	local status="$1" conclusion="$2" dep_id="$3" url="$4" title="$5"
+	local summary="${6:-Deployment ${dep_id} is ${status}.}"
 	local repo="${GITHUB_REPOSITORY:-}" token="${GITHUB_TOKEN:-}" check_id="${GITHUB_CHECK_RUN_ID:-}"
 	local api_base="${GITHUB_API_URL:-https://api.github.com}"
 	if [ -z "$repo" ] || [ -z "$token" ] || [ -z "$check_id" ] || ! command -v jq >/dev/null 2>&1; then
@@ -135,7 +139,7 @@ check_run_update() {
 		--arg conclusion "$conclusion" \
 		--arg details_url "$url" \
 		--arg title "$title" \
-		--arg summary "Deployment ${dep_id} is ${status}." \
+		--arg summary "$summary" \
 		'{status:$status, conclusion:$conclusion, details_url:$details_url, output:{title:$title, summary:$summary}}')"
 	local http_status
 	http_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
@@ -202,7 +206,7 @@ cmd_validate() {
 # refs remain deliberate operator choices and do not use this guard.
 verify_current_push_head() {
 	local branch
-	branch="$(current_run_source_branch)"
+	branch="${1:-$(current_run_source_branch)}"
 	if [ -z "$branch" ]; then
 		return 0
 	fi
@@ -266,6 +270,17 @@ workflow_run_source_branch() {
 		| select(.event == "push" and .conclusion == "success"
 			and .head_sha == $sha and .head_repository.full_name == $repo)
 		| .head_branch // empty' "$GITHUB_EVENT_PATH" 2>/dev/null || true
+}
+
+# Send the selected upstream attempt for server-side GitHub verification.
+workflow_run_ci_identity() {
+	jq -ce --arg sha "${INPUT_REF:-}" --arg repo "${GITHUB_REPOSITORY:-}" '
+		.workflow_run
+		| select(.event == "push" and .conclusion == "success"
+			and .head_sha == $sha and .head_repository.full_name == $repo)
+		| select((.id | type) == "number" and (.run_attempt | type) == "number")
+		| {run_id:(.id | tostring), attempt:(.run_attempt | tostring), commit_sha:.head_sha}
+	' "${GITHUB_EVENT_PATH:-}"
 }
 
 # The commit a Check Run reports on: the tested commit a workflow_run deploy
@@ -380,9 +395,16 @@ exchange_oidc() {
 	fi
 	api_base="${FAAS_API:-https://api.gregale.dev}"
 	api_base="${api_base%/}"
+	local exchange_body ci_run
+	exchange_body="{\"provider\":\"github\",\"token\":\"${github_jwt}\",\"aud\":\"${audience}\",\"app\":\"${INPUT_APP}\"}"
+	if [ "${GREGALE_TRACK_CI_GATE:-}" = "true" ] && [ "${GITHUB_EVENT_NAME:-}" = "workflow_run" ]; then
+		ci_run="$(workflow_run_ci_identity)" || die "could not read the successful upstream CI attempt"
+		exchange_body="$(jq -ce --argjson ci "$ci_run" '. + {github_ci:$ci}' <<< "$exchange_body")" ||
+			die "could not prepare CI evidence"
+	fi
 	if ! exchange_response="$(curl --fail --silent --show-error \
 		-H "Content-Type: application/json" \
-		--data "{\"provider\":\"github\",\"token\":\"${github_jwt}\",\"aud\":\"${audience}\",\"app\":\"${INPUT_APP}\"}" \
+		--data "$exchange_body" \
 		"${api_base}/v1/auth/oidc/exchange")"; then
 		die "Gregale rejected the GitHub OIDC identity; verify the account trust policy"
 	fi

@@ -64,6 +64,70 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   its log, and `metric` lines (e.g. cold-wake time). The raw `go test -json`
   stream and `report.md` land in `.e2e-journeys/<timestamp>/` (gitignored).
 
+### Hosted FastAPI release journey
+
+`TestHostedFastAPIRelease` exercises the candidate API, gateway, dashboard and
+hosted management MCP together. Use a dedicated Pro or Scale staging account
+and an exclusive private GitHub fixture repository connected through that
+installation. Use a matching CLI and GitHub Action revision that include the
+staged production action and smoke result reporting.
+
+In the fixture repository, copy `Dockerfile`, `main.py`, `requirements.txt`
+and `version.txt` from [the FastAPI fixture](testdata/fastapi-release). Seed the
+dedicated fixture app with an open HTTP release and use `main` as the repo's
+default branch. Set the candidate API and app domain for the CLI, then run
+these commands from the fixture checkout before committing the workflow:
+
+```sh
+export FAAS_API="$STAGING_API" FAAS_APPS_DOMAIN="$STAGING_APPS_DOMAIN"
+gregale deploy --name "$APP" --path . --healthcheck-path /ready --no-require-authn --wait --yes
+gregale github setup "$APP" --repo "$REPO" --preview \
+  --verify-production /ready --after-production-verified --pinned-sha "$ACTION_SHA"
+python3 /absolute/path/to/gregale/tests/journeys/testdata/fastapi-release/prepare_workflow.py \
+  .github/workflows/gregale.yml --api "$STAGING_API" --apps-domain "$STAGING_APPS_DOMAIN" --app "$APP"
+```
+
+Commit the generated workflow and `gregale-fastapi-release-fixture.json` on
+`main`. The helper points the Action and its smoke reporter at the staging
+installation. It injects an intentional failure into the first smoke job
+attempt so the rerun can exercise recovery without making FastAPI unhealthy.
+Keep automatic promotion disabled and use a fixture without manual production
+or GitHub approvals. Run one journey at a time per fixture.
+
+Supply the staging owner's API key via `--token-file`, their signed-in staging
+dashboard session via `GREGALE_E2E_SESSION`, and a GitHub login with repository
+write and Actions rerun access. Install Playwright with Chromium and set
+`GREGALE_E2E_PLAYWRIGHT_MODULE` to the absolute module directory.
+`GREGALE_E2E_CHROMIUM` can point to a compatible local Chromium executable.
+Set `GREGALE_E2E_FASTAPI_RELEASE_DEPLOY_DOMAIN` when deployment preview hosts
+use a different domain from the staging apps.
+
+```sh
+GREGALE_E2E_FASTAPI_RELEASE_REPO="$REPO" \
+GREGALE_E2E_FASTAPI_RELEASE_APP="$APP" \
+GREGALE_E2E_FASTAPI_RELEASE_DASHBOARD="$STAGING_DASHBOARD" \
+GREGALE_E2E_PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright \
+scripts/e2e-journeys.sh --tier full --api "$STAGING_API" \
+  --apps-domain "$STAGING_APPS_DOMAIN" --cli /absolute/path/to/matching/gregale \
+  --token-file /private/path/to/staging-owner-token \
+  --run '^TestHostedFastAPIRelease$' --sweep-hours 0
+```
+
+The test protects the dedicated fixture app while testing its inherited
+private PR preview gate. It opens the exact deployment with a temporary
+browser grant, verifies its response header and version, then revokes the
+grant and restores open access before the merge. The merge must stage the
+exact production candidate at 0% traffic. After the guarded promotion,
+the canonical gateway must attribute HTTP 200 to that deployment. GitHub
+must fail the first smoke attempt and pass its rerun. A new hosted MCP
+session, the CLI and the dashboard must agree on both job links.
+
+Cleanup closes the test PR if necessary, deletes the test branch and the discovered preview,
+revokes the short-lived browser grant and agent key, and restores the
+fixture's open access on failure. The merged fixture commit and its final
+production release are available as the starting point for the next run.
+The report logs deployment IDs and GitHub job URLs.
+
 ### Published-tool lifecycle preview
 
 `TestMCPToolLifecycle` is excluded unless explicitly enabled. Run it against a

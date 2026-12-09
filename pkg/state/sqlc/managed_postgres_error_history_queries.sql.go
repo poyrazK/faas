@@ -105,15 +105,21 @@ func (q *Queries) GetNativePostgresErrorHistoryPolicies(ctx context.Context, db 
 const listNativePostgresErrorEvents = `-- name: ListNativePostgresErrorEvents :many
 SELECT observed_at, severity, sqlstate, binding_id FROM native_postgres_error_events
 WHERE database_id = $1 AND observed_at >= $2
-  AND ($3::text = '' OR sqlstate = $3)
-ORDER BY observed_at DESC, id DESC LIMIT $4
+  AND ($3::timestamptz IS NULL OR observed_at < $3::timestamptz)
+  AND ($4::uuid IS NULL OR binding_id = $4::uuid)
+  AND (NOT $5::boolean OR binding_id IS NULL)
+  AND ($6::text = '' OR sqlstate = $6)
+ORDER BY observed_at DESC, id DESC LIMIT $7
 `
 
 type ListNativePostgresErrorEventsParams struct {
-	DatabaseID     pgtype.UUID
-	Since          pgtype.Timestamptz
-	FilterSqlstate string
-	ResultLimit    int32
+	DatabaseID      pgtype.UUID
+	Since           pgtype.Timestamptz
+	UntilAt         pgtype.Timestamptz
+	FilterBindingID pgtype.UUID
+	Unattributed    bool
+	FilterSqlstate  string
+	ResultLimit     int32
 }
 
 type ListNativePostgresErrorEventsRow struct {
@@ -127,6 +133,9 @@ func (q *Queries) ListNativePostgresErrorEvents(ctx context.Context, db DBTX, ar
 	rows, err := db.Query(ctx, listNativePostgresErrorEvents,
 		arg.DatabaseID,
 		arg.Since,
+		arg.UntilAt,
+		arg.FilterBindingID,
+		arg.Unattributed,
 		arg.FilterSqlstate,
 		arg.ResultLimit,
 	)
