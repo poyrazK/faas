@@ -1,4 +1,4 @@
--- filename: 20261209084218100_analytics_cold_tier.sql
+-- filename: 20261209111201100_analytics_cold_tier.sql
 -- ADR 20261208165344: analytics cold tier. Raw events older than the hot
 -- window move to the archive bucket one (environment, UTC day) at a time.
 -- analytics_archive_days claims and then records each archived day's

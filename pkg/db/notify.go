@@ -716,6 +716,11 @@ const (
 	// analytics cohort (payload: environment id). gatewayd empties its
 	// X-Faas-Flag-Cohorts cache (ADR 20261119102741 §4).
 	NotifyAnalyticsCohortsChanged = "analytics_cohorts_changed"
+	// NotifyConsumerCredentialsChanged fires when apid declares or removes
+	// an app's consumer credential field or a consumer's value (payload:
+	// app id). gatewayd drops that app's credential cache
+	// (ADR-20261206150000).
+	NotifyConsumerCredentialsChanged = "consumer_credentials_changed"
 	// NotifyEnvironmentWorkloadImage is a durable apid-to-imaged handoff
 	// for a held GitOps candidate. The deployment row carries its authority;
 	// receiving this event never authorizes priming or live activation.

@@ -3986,6 +3986,32 @@ type ComputeNodeKey struct {
 	RevokedAt     pgtype.Timestamptz
 }
 
+// A consumer's upstream credential values, sealed to the consumer seal domain; only secretd opens them (ADR-20261206150000).
+type ConsumerCredential struct {
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	ConsumerID  pgtype.UUID
+	Name        string
+	SealedValue []byte
+	KeyID       string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+// Upstream credentials an app's API consumers supply, declared by the seller (ADR-20261206150000).
+type ConsumerCredentialField struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Name      string
+	Label     string
+	HelpUrl   string
+	Pattern   string
+	Required  bool
+	Delivery  string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
 type ConsumerKey struct {
 	ID            pgtype.UUID
 	AccountID     pgtype.UUID
