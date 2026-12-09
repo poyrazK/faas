@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS internal_mail_tenant_standing (
     bounces bigint NOT NULL DEFAULT 0 CHECK (bounces >= 0),
     complaints bigint NOT NULL DEFAULT 0 CHECK (complaints >= 0),
     revision bigint NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    -- The revision apid last told the owner about (warned and paused).
+    notified_revision bigint NOT NULL DEFAULT 0 CHECK (notified_revision >= 0),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 -- A new sender's daily cap: the cap of the tenant's last sending day.

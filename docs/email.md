@@ -131,5 +131,6 @@ applies. Contact support to have a paused account reviewed.
 | 429 | `email_rate_limited` | The daily or pending limit is reached; retry later. |
 | 429 | `email_daily_ramp` | A new sender's daily limit is reached; retry tomorrow. |
 | 403 | `email_paused` | Sending is paused for this account; see `standing` in the usage. |
+| 403 | `email_held` | Sending is held while the account is under abuse review. |
 | 400 | `email_refused` | The request was invalid, for example a `from` address on an unverified domain. |
 | 503 | `email_unavailable` | Email is not available right now; retry later. |

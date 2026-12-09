@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -307,5 +308,77 @@ func TestCustomerEmailAbuseStanding(t *testing.T) {
 		if state, reason := a.Standing(tc.samples, tc.bounces, tc.complaints); state != tc.state || reason != tc.reason {
 			t.Errorf("%+v: got %s %s", tc, state, reason)
 		}
+	}
+}
+
+// apid holds a tenant for an account abuse signal, lists standings whose
+// owner it has not told, and marks the revision it told them about.
+func TestPGTenantHoldAndNotices(t *testing.T) {
+	f := newStandingFixture(t, `{"abuse":{"min_recipients":2,"warn_bounce_bp":1000,"pause_bounce_bp":10000}}`)
+	f.service.TenantToken = tenantToken
+	h, err := Handler(f.service, testToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, path, body string) (int, []byte) {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tenantToken)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code, w.Body.Bytes()
+	}
+	pending := func() []TenantStanding {
+		t.Helper()
+		code, body := call(http.MethodGet, TenantStandingsPath, "")
+		var out struct{ Items []TenantStanding }
+		if code != http.StatusOK || json.Unmarshal(body, &out) != nil {
+			t.Fatal("standings", code, string(body))
+		}
+		return out.Items
+	}
+	m, err := f.send(t, "batch", addresses(2)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.deliverAll(t)
+	f.bounce(t, m.Recipients[0])
+	items := pending()
+	if len(items) != 1 || items[0].Namespace != f.ns || items[0].State != api.CustomerEmailStandingWarned {
+		t.Fatal("warned tenant not pending notice", items)
+	}
+	root := TenantPath + "/" + f.ns
+	if code, _ := call(http.MethodPost, root+"/standing/notified", `{"revision":9}`); code != http.StatusConflict {
+		t.Fatal("stale revision marked", code)
+	}
+	if code, body := call(http.MethodPost, root+"/standing/notified", fmt.Sprintf(`{"revision":%d}`, items[0].Revision)); code != http.StatusOK {
+		t.Fatal("mark notified", code, string(body))
+	}
+	if items := pending(); len(items) != 0 {
+		t.Fatal("notified standing still pending", items)
+	}
+
+	code, body := call(http.MethodPost, root+"/hold", `{}`)
+	var st TenantStanding
+	if code != http.StatusOK || json.Unmarshal(body, &st) != nil || st.State != api.CustomerEmailStandingHeld || st.Reason != "account_abuse" {
+		t.Fatal("hold", code, string(body))
+	}
+	if _, err := f.send(t, "held", "one@example.net"); !errors.Is(err, ErrTenantPaused) {
+		t.Fatal("held tenant admitted a send", err)
+	}
+	if items := pending(); len(items) != 0 {
+		t.Fatal("apid's own hold listed for a notice", items)
+	}
+	// Holding again is a no-op; an operator suspension is not downgraded.
+	if _, body := call(http.MethodPost, root+"/hold", `{}`); !strings.Contains(string(body), `"revision":`+fmt.Sprint(st.Revision)) {
+		t.Fatal("repeat hold changed the revision", string(body))
+	}
+	if _, err := f.service.SuspendTenant(t.Context(), f.ns, auditInput()); err != nil {
+		t.Fatal(err)
+	}
+	if _, body := call(http.MethodPost, root+"/hold", `{}`); !strings.Contains(string(body), `"state":"suspended"`) {
+		t.Fatal("hold replaced a suspension", string(body))
 	}
 }

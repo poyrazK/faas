@@ -301,3 +301,12 @@ RETURNING day_cap;
 
 -- name: TenantRamp :one
 SELECT * FROM internal_mail_tenant_ramp WHERE namespace=$1;
+
+-- name: UnnotifiedTenantStandings :many
+SELECT * FROM internal_mail_tenant_standing
+WHERE state IN ('warned','paused') AND notified_revision < revision
+ORDER BY updated_at, namespace LIMIT sqlc.arg('limit');
+
+-- name: MarkTenantStandingNotified :execrows
+UPDATE internal_mail_tenant_standing SET notified_revision=revision
+WHERE namespace=$1 AND revision=sqlc.arg(revision)::bigint;

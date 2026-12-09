@@ -185,6 +185,9 @@ func (s *Service) registerTenants(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+root+"/sends", scoped((*Service).postTenantSend))
 	mux.HandleFunc("GET "+root+"/usage", scoped((*Service).getTenantUsage))
 	mux.HandleFunc("POST "+root+"/test-domain", scoped((*Service).postTestDomain))
+	mux.HandleFunc("POST "+root+"/hold", scoped((*Service).postTenantHold))
+	mux.HandleFunc("POST "+root+"/standing/notified", scoped((*Service).postStandingNotified))
+	mux.HandleFunc("GET "+TenantStandingsPath, s.getUnnotifiedStandings)
 }
 
 // TenantMonthlyLimitHeader carries the account's monthly recipient limit

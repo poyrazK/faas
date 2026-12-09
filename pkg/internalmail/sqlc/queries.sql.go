@@ -462,7 +462,7 @@ ON CONFLICT (namespace) DO UPDATE SET state=EXCLUDED.state, reason=EXCLUDED.reas
   revision=internal_mail_tenant_standing.revision + CASE WHEN internal_mail_tenant_standing.state=EXCLUDED.state THEN 0 ELSE 1 END,
   updated_at=now()
 WHERE internal_mail_tenant_standing.state='warned'
-RETURNING namespace, state, reason, samples, bounces, complaints, revision, updated_at
+RETURNING namespace, state, reason, samples, bounces, complaints, revision, notified_revision, updated_at
 `
 
 type EscalateTenantStandingParams struct {
@@ -494,6 +494,7 @@ func (q *Queries) EscalateTenantStanding(ctx context.Context, db DBTX, arg Escal
 		&i.Bounces,
 		&i.Complaints,
 		&i.Revision,
+		&i.NotifiedRevision,
 		&i.UpdatedAt,
 	)
 	return i, err
@@ -607,7 +608,7 @@ VALUES ($1, $2::text, $3::text)
 ON CONFLICT (namespace) DO UPDATE SET state=EXCLUDED.state, reason=EXCLUDED.reason,
   revision=internal_mail_tenant_standing.revision+1, updated_at=now()
 WHERE internal_mail_tenant_standing.state IS DISTINCT FROM EXCLUDED.state OR internal_mail_tenant_standing.reason IS DISTINCT FROM EXCLUDED.reason
-RETURNING namespace, state, reason, samples, bounces, complaints, revision, updated_at
+RETURNING namespace, state, reason, samples, bounces, complaints, revision, notified_revision, updated_at
 `
 
 type HoldTenantStandingParams struct {
@@ -628,6 +629,7 @@ func (q *Queries) HoldTenantStanding(ctx context.Context, db DBTX, arg HoldTenan
 		&i.Bounces,
 		&i.Complaints,
 		&i.Revision,
+		&i.NotifiedRevision,
 		&i.UpdatedAt,
 	)
 	return i, err
@@ -694,6 +696,24 @@ func (q *Queries) LockRecipient(ctx context.Context, db DBTX, arg LockRecipientP
 		&i.RecoveryID,
 	)
 	return i, err
+}
+
+const markTenantStandingNotified = `-- name: MarkTenantStandingNotified :execrows
+UPDATE internal_mail_tenant_standing SET notified_revision=revision
+WHERE namespace=$1 AND revision=$2::bigint
+`
+
+type MarkTenantStandingNotifiedParams struct {
+	Namespace string
+	Revision  int64
+}
+
+func (q *Queries) MarkTenantStandingNotified(ctx context.Context, db DBTX, arg MarkTenantStandingNotifiedParams) (int64, error) {
+	result, err := db.Exec(ctx, markTenantStandingNotified, arg.Namespace, arg.Revision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const message = `-- name: Message :one
@@ -1163,7 +1183,7 @@ func (q *Queries) TenantRampDay(ctx context.Context, db DBTX, arg TenantRampDayP
 }
 
 const tenantStanding = `-- name: TenantStanding :one
-SELECT namespace, state, reason, samples, bounces, complaints, revision, updated_at FROM internal_mail_tenant_standing WHERE namespace=$1
+SELECT namespace, state, reason, samples, bounces, complaints, revision, notified_revision, updated_at FROM internal_mail_tenant_standing WHERE namespace=$1
 `
 
 func (q *Queries) TenantStanding(ctx context.Context, db DBTX, namespace string) (InternalMailTenantStanding, error) {
@@ -1177,13 +1197,14 @@ func (q *Queries) TenantStanding(ctx context.Context, db DBTX, namespace string)
 		&i.Bounces,
 		&i.Complaints,
 		&i.Revision,
+		&i.NotifiedRevision,
 		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const tenantStandingForUpdate = `-- name: TenantStandingForUpdate :one
-SELECT namespace, state, reason, samples, bounces, complaints, revision, updated_at FROM internal_mail_tenant_standing WHERE namespace=$1 FOR UPDATE
+SELECT namespace, state, reason, samples, bounces, complaints, revision, notified_revision, updated_at FROM internal_mail_tenant_standing WHERE namespace=$1 FOR UPDATE
 `
 
 func (q *Queries) TenantStandingForUpdate(ctx context.Context, db DBTX, namespace string) (InternalMailTenantStanding, error) {
@@ -1197,13 +1218,14 @@ func (q *Queries) TenantStandingForUpdate(ctx context.Context, db DBTX, namespac
 		&i.Bounces,
 		&i.Complaints,
 		&i.Revision,
+		&i.NotifiedRevision,
 		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const tenantStandings = `-- name: TenantStandings :many
-SELECT namespace, state, reason, samples, bounces, complaints, revision, updated_at FROM internal_mail_tenant_standing
+SELECT namespace, state, reason, samples, bounces, complaints, revision, notified_revision, updated_at FROM internal_mail_tenant_standing
 WHERE namespace > $1::text AND state <> 'warned'
 ORDER BY namespace LIMIT $2
 `
@@ -1230,6 +1252,7 @@ func (q *Queries) TenantStandings(ctx context.Context, db DBTX, arg TenantStandi
 			&i.Bounces,
 			&i.Complaints,
 			&i.Revision,
+			&i.NotifiedRevision,
 			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -1266,4 +1289,40 @@ func (q *Queries) TenantTrustStats(ctx context.Context, db DBTX, arg TenantTrust
 	var i TenantTrustStatsRow
 	err := row.Scan(&i.Sent, &i.Bounced, &i.Complained)
 	return i, err
+}
+
+const unnotifiedTenantStandings = `-- name: UnnotifiedTenantStandings :many
+SELECT namespace, state, reason, samples, bounces, complaints, revision, notified_revision, updated_at FROM internal_mail_tenant_standing
+WHERE state IN ('warned','paused') AND notified_revision < revision
+ORDER BY updated_at, namespace LIMIT $1
+`
+
+func (q *Queries) UnnotifiedTenantStandings(ctx context.Context, db DBTX, limit int32) ([]InternalMailTenantStanding, error) {
+	rows, err := db.Query(ctx, unnotifiedTenantStandings, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InternalMailTenantStanding{}
+	for rows.Next() {
+		var i InternalMailTenantStanding
+		if err := rows.Scan(
+			&i.Namespace,
+			&i.State,
+			&i.Reason,
+			&i.Samples,
+			&i.Bounces,
+			&i.Complaints,
+			&i.Revision,
+			&i.NotifiedRevision,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

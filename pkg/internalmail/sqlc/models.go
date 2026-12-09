@@ -340,12 +340,13 @@ type InternalMailTenantRamp struct {
 }
 
 type InternalMailTenantStanding struct {
-	Namespace  string
-	State      string
-	Reason     string
-	Samples    int64
-	Bounces    int64
-	Complaints int64
-	Revision   int64
-	UpdatedAt  pgtype.Timestamptz
+	Namespace        string
+	State            string
+	Reason           string
+	Samples          int64
+	Bounces          int64
+	Complaints       int64
+	Revision         int64
+	NotifiedRevision int64
+	UpdatedAt        pgtype.Timestamptz
 }

@@ -70,7 +70,7 @@ func startFakeMaild(t *testing.T) (*fakeMaild, string) {
 			f.keys = append(f.keys, r.Header.Get("Idempotency-Key"))
 			f.owners = append(f.owners, r.Header.Get(internalmail.TenantTestRecipientHeader))
 			f.created = append(f.created, r.Header.Get(internalmail.TenantAccountCreatedHeader))
-			if f.refuse == "test_domain_recipient" {
+			if f.refuse == "test_domain_recipient" || f.refuse == "tenant_paused" {
 				w.WriteHeader(http.StatusForbidden)
 				_ = json.NewEncoder(w).Encode(map[string]any{"code": f.refuse})
 				return
@@ -87,7 +87,10 @@ func startFakeMaild(t *testing.T) (*fakeMaild, string) {
 			_ = json.NewEncoder(w).Encode(internalmail.DomainResponse{Domain: internalmail.Domain{ID: "d2", Name: "abc.test.mail.example", Status: "verified"},
 				Records: []internalmail.DNSRecord{}, Test: true})
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/usage"):
-			_ = json.NewEncoder(w).Encode(internalmail.TenantUsage{Month: 12, Today: 3, Pending: 1})
+			_ = json.NewEncoder(w).Encode(internalmail.TenantUsage{Month: 12, Today: 3, Pending: 1, DailyLimit: 400,
+				Standing: internalmail.TenantStanding{State: "warned", Reason: "bounce_rate", Samples: 1000, Bounces: 45, Revision: 2}})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/hold"):
+			_ = json.NewEncoder(w).Encode(internalmail.TenantStanding{State: "held", Reason: "account_abuse", Revision: 1})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": "not_found"})
@@ -155,9 +158,32 @@ func TestCustomerEmailSendAndAllowance(t *testing.T) {
 	rec = e.do(t, "GET", "/v1/email/usage", nil, nil)
 	var usage api.EmailUsage
 	if err := json.Unmarshal(rec.Body.Bytes(), &usage); err != nil || rec.Code != http.StatusOK ||
-		usage.Allowance != 50_000 || usage.Month != 12 || usage.Plan != api.PlanPro {
+		usage.Allowance != 50_000 || usage.Month != 12 || usage.Plan != api.PlanPro || usage.DailyLimit != 400 ||
+		usage.Standing.State != "warned" || usage.Standing.Reason != "bounce_rate" || usage.Standing.Bounces != 45 {
 		t.Fatalf("usage: %d %s", rec.Code, rec.Body.String())
 	}
+
+	// A paused account's sends are refused with a standing pointer.
+	f.mu.Lock()
+	f.refuse = "tenant_paused"
+	f.mu.Unlock()
+	rec = e.do(t, "POST", "/v1/email/messages", send, nil)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "email_paused") {
+		t.Fatalf("send while paused: %d %s", rec.Code, rec.Body.String())
+	}
+	// An account abuse hold holds the tenant in maild and refuses the send.
+	if _, err := e.store.SetAccountAbuseHold(t.Context(), e.acct.ID, "test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rec = e.do(t, "POST", "/v1/email/messages", send, nil)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "email_held") {
+		t.Fatalf("send while abuse-held: %d %s", rec.Code, rec.Body.String())
+	}
+	f.mu.Lock()
+	if last := f.paths[len(f.paths)-1]; last != "POST "+internalmail.TenantPath+"/"+ns+"/hold" {
+		t.Fatalf("abuse hold did not hold the tenant: %s", last)
+	}
+	f.mu.Unlock()
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -183,7 +209,7 @@ func TestCustomerEmailSendAndAllowance(t *testing.T) {
 			t.Fatalf("sends carried account created %q, want %q", created, wantCreated)
 		}
 	}
-	if len(f.limits) != 3 || f.limits[0] != "50000" {
+	if len(f.limits) != 4 || f.limits[0] != "50000" {
 		t.Fatalf("monthly limits sent = %v, want the Pro allowance", f.limits)
 	}
 	if f.keys[0] != "order-1" || f.keys[2] == "" || f.keys[2] == "order-1" || f.keys[1] == f.keys[2] {

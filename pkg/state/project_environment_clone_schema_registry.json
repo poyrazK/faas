@@ -9966,6 +9966,7 @@
       "bounces",
       "complaints",
       "namespace",
+      "notified_revision",
       "reason",
       "revision",
       "samples",

@@ -1,10 +1,12 @@
 package apidserver
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -234,6 +236,18 @@ func (s *server) sendEmail(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
+	if held, err := s.emailAbuseHeld(r.Context(), acct); err != nil || held {
+		if err == nil {
+			_, err = s.customerEmailClient.Hold(r.Context(), ns)
+		}
+		if err != nil {
+			writeCustomerEmailProblem(w, err)
+			return
+		}
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, "email_held", "Email sending held",
+			"Sending is held while this account is under abuse review. Queued email waits until Gregale reviews the account; contact support"))
+		return
+	}
 	key := r.Header.Get("Idempotency-Key")
 	if key == "" {
 		key = uuid.NewString()
@@ -245,6 +259,57 @@ func (s *server) sendEmail(w http.ResponseWriter, r *http.Request, acct state.Ac
 		return
 	}
 	writeJSON(w, http.StatusAccepted, emailMessage(m))
+}
+
+// runCustomerEmailNotices emails account owners whose customer email
+// standing maild warned or paused (ADR-20261209094951 §7).
+func (s *server) runCustomerEmailNotices(ctx context.Context) {
+	if s.customerEmailClient == nil || s.mailer == nil {
+		return
+	}
+	n := customeremail.Notifier{
+		Client: s.customerEmailClient,
+		OwnerEmail: func(ctx context.Context, accountID string) (string, error) {
+			acct, err := s.store.AccountByID(ctx, accountID)
+			if errors.Is(err, state.ErrNotFound) {
+				return "", nil
+			}
+			return acct.Email, err
+		},
+		Send: func(ctx context.Context, to, subject, body, key string) error {
+			return s.mailer.Send(ctx, Message{To: []string{to}, Subject: subject, TextBody: body, MessageID: key})
+		},
+	}
+	tick := time.NewTicker(customeremail.NoticeInterval)
+	defer tick.Stop()
+	for {
+		if _, err := n.RunOnce(ctx); err != nil && ctx.Err() == nil && !errors.Is(err, customeremail.ErrUnavailable) {
+			s.log.Warn("customer_email.standing_notice", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// emailAbuseHeld reports whether an account abuse signal holds the
+// account's email (ADR-20261209094951 §7): an abuse hold, or any abuse
+// strike inside the strike window.
+func (s *server) emailAbuseHeld(ctx context.Context, acct state.Account) (bool, error) {
+	if acct.AbuseHeld() {
+		return true, nil
+	}
+	risk, ok := s.store.(state.AccountRiskStore)
+	if !ok {
+		return false, nil
+	}
+	strikes, err := risk.AccountAbuseStrikes(ctx, acct.ID, time.Now().Add(-accountRiskStrikeWindow))
+	if err != nil {
+		return false, err
+	}
+	return len(strikes) > 0, nil
 }
 
 func (s *server) getEmailMessage(w http.ResponseWriter, r *http.Request, acct state.Account) {

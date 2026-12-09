@@ -294,3 +294,65 @@ func (s *Service) postTenantResume(w http.ResponseWriter, r *http.Request) {
 	record, err := s.ResumeTenant(r.Context(), r.PathValue("ns"), input)
 	respond(w, record, err, http.StatusOK)
 }
+
+// TenantStandingsPath lists, for apid, tenant standings whose owner has not
+// been told yet: warned or paused at a revision past the notified one.
+const TenantStandingsPath = TenantPath + "/standings"
+
+// postTenantHold is apid's account abuse hold: the tenant's queued mail
+// waits and new sends are refused until an operator resumes it. Holding a
+// held tenant is a no-op; an operator suspension stays a suspension.
+func (s *Service) postTenantHold(w http.ResponseWriter, r *http.Request) {
+	store, ok := s.Store.(*PGStore)
+	if !ok || s.tenantNamespace == "" {
+		respond(w, nil, ErrInvalid, 0)
+		return
+	}
+	current, err := store.standing(r.Context(), store.pool, store.namespace)
+	if err != nil || current.State == api.CustomerEmailStandingSuspended {
+		respond(w, current, err, http.StatusOK)
+		return
+	}
+	st, err := store.holdStanding(r.Context(), store.pool, store.namespace, api.CustomerEmailStandingHeld, "account_abuse")
+	respond(w, st, err, http.StatusOK)
+}
+
+// postStandingNotified records that apid told the owner about a revision.
+func (s *Service) postStandingNotified(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Revision int64 `json:"revision"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	store, ok := s.Store.(*PGStore)
+	if !ok || s.tenantNamespace == "" || input.Revision < 1 {
+		respond(w, nil, ErrInvalid, 0)
+		return
+	}
+	n, err := store.queries.MarkTenantStandingNotified(r.Context(), store.pool, q.MarkTenantStandingNotifiedParams{Namespace: store.namespace, Revision: input.Revision})
+	if err == nil && n != 1 {
+		err = ErrStandingRevision
+	}
+	respond(w, map[string]string{"status": "notified"}, err, http.StatusOK)
+}
+
+func (s *Service) getUnnotifiedStandings(w http.ResponseWriter, r *http.Request) {
+	store, ok := s.Store.(*PGStore)
+	if !s.tenantsEnabled() {
+		http.NotFound(w, r)
+		return
+	}
+	if !ok || s.tenantNamespace != "" || r.URL.RawQuery != "" {
+		respond(w, nil, ErrInvalid, 0)
+		return
+	}
+	rows, err := store.queries.UnnotifiedTenantStandings(r.Context(), store.pool, api.CustomerMailStandingNoticeBatch)
+	out := struct {
+		Items []TenantStanding `json:"items"`
+	}{Items: []TenantStanding{}}
+	for _, row := range rows {
+		out.Items = append(out.Items, standingRow(row))
+	}
+	respond(w, out, err, http.StatusOK)
+}

@@ -211,6 +211,18 @@ Suspend and resume are audited in the platform namespace as
 Resume names the revision from `tenants standing`, so a tenant re-paused
 since the review stays paused. Queued mail past its expiry still expires.
 
+apid holds a tenant (`POST /tenants/{ns}/hold`, state `held`, reason
+`account_abuse`) when a send comes from an account with an abuse hold or an
+abuse strike inside the strike window, and refuses the send with
+`email_held`. A hold never replaces an operator suspension. A held account
+whose owner stops sending is not held until its next send attempt.
+
+Every apid replica runs the standing notifier: every 5 minutes it reads
+`GET /tenants/standings` (warned or paused tenants whose `notified_revision`
+is behind), emails the account owner through Gregale's own mail with the
+provider idempotency key `customer_email_standing:<ns>:<state>:<revision>`,
+and marks the revision with `POST /tenants/{ns}/standing/notified`.
+
 New senders ramp: a tenant's first sending day allows `ramp.first_day`
 (100) recipients, and each later sending day doubles the previous day's cap
 up to the tenant daily limit (`internal_mail_tenant_ramp`). While warned the

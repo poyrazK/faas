@@ -227,7 +227,10 @@ const (
 const (
 	CustomerMailDefaultDailyRecipients = 10_000
 	CustomerMailMaxDailyRecipients     = 1_000_000
-	CustomerMailMaxPending             = 10_000
+	// CustomerMailStandingNoticeBatch is how many unnotified standings apid
+	// reads per notifier pass.
+	CustomerMailStandingNoticeBatch = 100
+	CustomerMailMaxPending          = 10_000
 	// CustomerMailMaxMonthlyRecipients bounds the monthly limit apid may
 	// pass on a tenant send.
 	CustomerMailMaxMonthlyRecipients = 100_000_000

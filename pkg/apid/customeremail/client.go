@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -224,4 +225,36 @@ func (c *Client) Usage(ctx context.Context, ns string) (internalmail.TenantUsage
 	var out internalmail.TenantUsage
 	err := c.do(ctx, http.MethodGet, ns, "/usage", nil, nil, &out)
 	return out, err
+}
+
+// AccountID is the account UUID a tenant namespace was derived from.
+func AccountID(ns string) (string, bool) {
+	if !internalmail.ValidTenantNamespace(ns) {
+		return "", false
+	}
+	h := strings.TrimPrefix(ns, "t-")
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32], true
+}
+
+// Hold holds the tenant for an account abuse signal (ADR-20261209094951
+// §7): new sends are refused and queued mail waits for an operator.
+func (c *Client) Hold(ctx context.Context, ns string) (internalmail.TenantStanding, error) {
+	var out internalmail.TenantStanding
+	err := c.do(ctx, http.MethodPost, ns, "/hold", nil, struct{}{}, &out)
+	return out, err
+}
+
+// UnnotifiedStandings lists warned or paused tenants whose owner has not
+// been told about the current revision.
+func (c *Client) UnnotifiedStandings(ctx context.Context) ([]internalmail.TenantStanding, error) {
+	var out struct {
+		Items []internalmail.TenantStanding `json:"items"`
+	}
+	err := c.do(ctx, http.MethodGet, strings.TrimPrefix(internalmail.TenantStandingsPath, internalmail.TenantPath+"/"), "", nil, nil, &out)
+	return out.Items, err
+}
+
+// MarkNotified records that the owner was told about revision.
+func (c *Client) MarkNotified(ctx context.Context, ns string, revision int64) error {
+	return c.do(ctx, http.MethodPost, ns, "/standing/notified", nil, map[string]int64{"revision": revision}, nil)
 }
