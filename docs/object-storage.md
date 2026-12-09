@@ -1401,8 +1401,8 @@ bindings, the defaults belong to the first; name the bucket on the second's
   `409 object_storage_keyless_bucket_name_taken`.
 - Code running outside Gregale cannot use a keyless binding; keep a keyed
   binding or an API key for it.
-- During the preview, an environment clone refuses an app that holds a keyless
-  binding (blocker `keyless_bucket_binding_unsupported`).
+- An environment clone copies a keyless binding as keyless, with the AWS SDK
+  defaults when the source binding set them.
 - If gregale.yaml declares the bucket, set `keyless: true` on its entry after
   switching, or the next deploy refuses the mismatch.
 - Until keyless bindings are released to your account, `keyless` is refused

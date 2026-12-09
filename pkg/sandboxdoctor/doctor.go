@@ -16,7 +16,9 @@ const recentDenialsMax = 10
 type Report struct {
 	Session Session `json:"session"`
 	Egress  Egress  `json:"egress"`
-	Probe   *Probe  `json:"probe,omitempty"`
+	// Docker is set only for a session created with docker: true.
+	Docker *Docker `json:"docker,omitempty"`
+	Probe  *Probe  `json:"probe,omitempty"`
 }
 
 type Session struct {
@@ -46,13 +48,17 @@ type Probe struct {
 	Next       string `json:"next,omitempty"`
 }
 
-// Ready reports whether the session and any requested probe are usable.
+// Ready reports whether the session, its Docker Engine when it asked for
+// one, and any requested probe are usable.
 func (r Report) Ready() bool {
-	return r.Session.Availability == "ready" && (r.Probe == nil || r.Probe.Status == "reachable")
+	return r.Session.Availability == "ready" && (r.Docker == nil || r.Docker.Status != "stopped") &&
+		(r.Probe == nil || r.Probe.Status == "reachable")
 }
 
-// Inspect reads the control plane first. An explicit provider probe may
-// open one HTTPS connection from an available guest.
+// Inspect reads the control plane first. A session that asked for Docker
+// runs one short command in an available guest to read the daemon's state
+// and the end of its log. An explicit provider probe may open one HTTPS
+// connection from an available guest.
 func Inspect(ctx context.Context, client *api.Client, id, provider string) (Report, error) {
 	if provider != "" && provider != ProviderAnthropic {
 		return Report{}, api.ErrValidation("probe must be anthropic")
@@ -64,6 +70,13 @@ func Inspect(ctx context.Context, client *api.Client, id, provider string) (Repo
 	report := Report{Session: sessionStatus(sb), Egress: inspectEgress(ctx, client, sb)}
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
+	}
+	if sb.Docker {
+		docker := inspectDocker(ctx, client, sb, report.Session)
+		if err := ctx.Err(); err != nil {
+			return Report{}, err
+		}
+		report.Docker = &docker
 	}
 	if provider == ProviderAnthropic {
 		probe := inspectAnthropic(ctx, client, sb, report.Session, report.Egress)
