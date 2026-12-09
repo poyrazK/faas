@@ -25,6 +25,8 @@ type EmailDNSRecord struct {
 	Name  string `json:"name"`
 	Type  string `json:"type"`
 	Value string `json:"value"`
+	// Optional records are recommended but not checked by verification.
+	Optional bool `json:"optional,omitempty"`
 }
 
 // EmailDomain is a sending domain. Status is pending until verified, then

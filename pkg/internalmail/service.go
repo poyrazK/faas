@@ -90,6 +90,10 @@ type Service struct {
 	TenantsEnabled   func() bool
 	TenantToken      string
 	TenantDailyLimit int
+	// TenantDomains says where customer DKIM keys and bounces live; required
+	// with tenants on. tenantDomains is set only on tenant-scoped copies.
+	TenantDomains *TenantDomainPolicy
+	tenantDomains *TenantDomainPolicy
 	// DeliveryWorkers is how many concurrent delivery loops RunWorkers
 	// starts; zero means one.
 	DeliveryWorkers int
@@ -122,6 +126,11 @@ func (s *Service) RegisterDomain(ctx context.Context, name string) (DomainRespon
 		return DomainResponse{}, ErrInvalid
 	}
 	if d, err := s.Store.DomainByName(ctx, name); err == nil {
+		if s.tenantDomains != nil {
+			if err := s.publishTenantKey(ctx, d); err != nil {
+				return DomainResponse{}, ErrKeyPublish
+			}
+		}
 		return s.domainResponse(d), nil
 	} else if !errors.Is(err, ErrNotFound) {
 		return DomainResponse{}, err
@@ -136,6 +145,11 @@ func (s *Service) RegisterDomain(ctx context.Context, name string) (DomainRespon
 	d, err = s.Store.CreateDomain(ctx, d)
 	if err != nil {
 		return DomainResponse{}, err
+	}
+	if s.tenantDomains != nil {
+		if err := s.publishTenantKey(ctx, d); err != nil {
+			return DomainResponse{}, ErrKeyPublish
+		}
 	}
 	return s.domainResponse(d), nil
 }
@@ -163,6 +177,9 @@ func (s *Service) newDomain(name string) (Domain, error) {
 }
 
 func (s *Service) domainResponse(d Domain) DomainResponse {
+	if s.tenantDomains != nil {
+		return s.tenantDomainResponse(d)
+	}
 	ipMechanism := "ip4:"
 	if s.SendingIP.Is6() {
 		ipMechanism = "ip6:"
@@ -738,7 +755,7 @@ func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (string, st
 		submitCtx, expireCancel = context.WithDeadline(submitCtx, *expires)
 		defer expireCancel()
 	}
-	return s.Transport.Submit(submitCtx, Envelope{From: "bounce+" + r.ID + "@" + d.Name, To: r.Address, Data: data, RecipientID: r.ID, ExpiresAt: expires})
+	return s.Transport.Submit(submitCtx, Envelope{From: "bounce+" + r.ID + "@" + s.envelopeDomain(d), To: r.Address, Data: data, RecipientID: r.ID, ExpiresAt: expires})
 }
 
 func retryDelay(attempt int32) time.Duration {

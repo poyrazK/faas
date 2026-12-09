@@ -40,6 +40,16 @@ func TestTenantConfig(t *testing.T) {
 	}
 	delete(base, "FAAS_INTERNAL_MAIL_NAMESPACE")
 	base[TenantsEnableEnv] = "1"
+	dkimEnv := map[string]string{
+		"FAAS_INTERNAL_MAIL_TENANT_DKIM_ZONE":        "dkim.mail.example",
+		"FAAS_INTERNAL_MAIL_TENANT_BOUNCE_MX":        "bounce.mail.example",
+		"FAAS_INTERNAL_MAIL_TENANT_SPF_INCLUDE":      "_spf.mail.example",
+		"FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_ZONE_ID": "zone123",
+		"FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_TOKEN":   "cloudflare-dns-token-0123456789abcdef",
+	}
+	for key, value := range dkimEnv {
+		base[key] = value
+	}
 	for _, token := range []string{"", "short", testToken} {
 		base["FAAS_INTERNAL_MAIL_TENANT_TOKEN"] = token
 		if _, err := LoadConfig(get); err == nil {
@@ -47,6 +57,13 @@ func TestTenantConfig(t *testing.T) {
 		}
 	}
 	base["FAAS_INTERNAL_MAIL_TENANT_TOKEN"] = tenantToken
+	for key, value := range dkimEnv {
+		delete(base, key)
+		if _, err := LoadConfig(get); err == nil {
+			t.Fatal("tenants accepted a config without", key)
+		}
+		base[key] = value
+	}
 	for _, limit := range []string{"0", "-1", "1000001", "x"} {
 		base["FAAS_INTERNAL_MAIL_TENANT_DAILY_LIMIT"] = limit
 		if _, err := LoadConfig(get); err == nil {
@@ -65,7 +82,7 @@ func TestTenantConfig(t *testing.T) {
 	base[DeliveryEnableEnv] = "1"
 	base["FAAS_INTERNAL_MAIL_SMTP_ADDR"] = "127.0.0.1:2525"
 	cfg, err = LoadConfig(get)
-	if err != nil || !cfg.Tenants || cfg.TenantToken != tenantToken || cfg.TenantDailyLimit != 10_000 || cfg.DeliveryWorkers != 8 {
+	if err != nil || !cfg.Tenants || cfg.TenantToken != tenantToken || cfg.TenantDailyLimit != 10_000 || cfg.DeliveryWorkers != 8 || cfg.TenantDomains == nil || cfg.TenantDomains.KeyZone != "dkim.mail.example" {
 		t.Fatal(cfg, err)
 	}
 	base[TenantsEnableEnv] = "0"
@@ -81,6 +98,7 @@ func TestPGTenantNamespacesAreIsolatedAndDelivered(t *testing.T) {
 		t.Fatal("tenant served with tenants off", err)
 	}
 	f.service.TenantsEnabled = func() bool { return true }
+	f.service.TenantDomains = testTenantPolicy(f.resolver)
 	// The platform allowlist denies everyone; tenants must not inherit it.
 	f.service.RecipientAllowed = func(string) bool { return false }
 	if _, err := f.service.Tenant(t.Context(), "platform"); !errors.Is(err, ErrInvalid) {
@@ -101,9 +119,7 @@ func TestPGTenantNamespacesAreIsolatedAndDelivered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, record := range domain.Records {
-		f.resolver[record.Name] = []string{record.Value}
-	}
+	f.resolver.publish(domain.Records)
 	if _, err := a.VerifyDomain(t.Context(), domain.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +167,7 @@ func TestPGTenantNamespacesAreIsolatedAndDelivered(t *testing.T) {
 		t.Fatalf("delivered %d envelopes, want 2", len(f.transport.envelopes))
 	}
 	for _, e := range f.transport.envelopes {
-		if !strings.HasPrefix(e.From, "bounce+") || !strings.HasSuffix(e.From, "@customer.test") {
+		if !strings.HasPrefix(e.From, "bounce+") || !strings.HasSuffix(e.From, "@bounces.customer.test") {
 			t.Fatal("bounce address not on the customer domain", e.From)
 		}
 		if !strings.Contains(string(e.Data), "DKIM-Signature:") || !strings.Contains(string(e.Data), "d=customer.test") {
@@ -178,6 +194,7 @@ func TestPGTenantRoutesUseOnlyTheTenantToken(t *testing.T) {
 	tenants := true
 	f.service.TenantsEnabled = func() bool { return tenants }
 	f.service.TenantToken = tenantToken
+	f.service.TenantDomains = testTenantPolicy(f.resolver)
 	h, err := Handler(f.service, testToken)
 	if err != nil {
 		t.Fatal(err)

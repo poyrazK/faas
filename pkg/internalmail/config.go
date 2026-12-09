@@ -201,6 +201,7 @@ type Config struct {
 	Tenants             bool
 	TenantToken         string
 	TenantDailyLimit    int
+	TenantDomains       *TenantDomainPolicy
 	DeliveryWorkers     int
 	Producers           map[string]Producer
 	PacingPolicy        PacingPolicy
@@ -328,6 +329,20 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		c.TenantToken = getenv("FAAS_INTERNAL_MAIL_TENANT_TOKEN")
 		if err := validateTenantToken(c.TenantToken, c.Token, c.ReportToken, c.OperationsToken, c.FeedbackSources, c.Producers); err != nil {
 			return Config{}, err
+		}
+		zone := strings.ToLower(getenv("FAAS_INTERNAL_MAIL_TENANT_DKIM_ZONE"))
+		c.TenantDomains = &TenantDomainPolicy{
+			KeyZone:    zone,
+			BounceMX:   strings.ToLower(getenv("FAAS_INTERNAL_MAIL_TENANT_BOUNCE_MX")),
+			SPFInclude: strings.ToLower(getenv("FAAS_INTERNAL_MAIL_TENANT_SPF_INCLUDE")),
+			Keys: &CloudflareKeys{ZoneID: getenv("FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_ZONE_ID"),
+				Token: getenv("FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_TOKEN"), Suffix: zone},
+		}
+		if err := c.TenantDomains.validate(); err != nil {
+			return Config{}, err
+		}
+		if keys := c.TenantDomains.Keys.(*CloudflareKeys); keys.ZoneID == "" || !validToken(keys.Token) {
+			return Config{}, errors.New("internal mail: tenants require a Cloudflare zone ID and DNS token for the DKIM key zone")
 		}
 		c.TenantDailyLimit = api.CustomerMailDefaultDailyRecipients
 		if value := getenv("FAAS_INTERNAL_MAIL_TENANT_DAILY_LIMIT"); value != "" {

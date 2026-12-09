@@ -84,6 +84,21 @@ pacing, holds, encryption fences, recovery and retention.
 | `FAAS_INTERNAL_MAIL_TENANT_TOKEN` | none | Required with tenants on. At least 32 bytes and different from every other maild credential. It authorizes only tenant routes, and the service token never authorizes them. |
 | `FAAS_INTERNAL_MAIL_TENANT_DAILY_LIMIT` | 10000 | maild's own per-tenant daily ceiling (1 to 1,000,000). apid enforces plan allowances and trust limits below it. Each tenant may also hold up to 10,000 undelivered recipients. |
 | `FAAS_INTERNAL_MAIL_DELIVERY_WORKERS` | 1 | Concurrent delivery loops (1 to 64), for the platform and tenant namespaces alike. |
+| `FAAS_INTERNAL_MAIL_TENANT_DKIM_ZONE` | none | Required with tenants on. DNS name under which maild publishes customer DKIM keys as `<selector>.<domain id>.<zone>` TXT records. |
+| `FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_ZONE_ID`, `FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_TOKEN` | none | Required with tenants on. The Cloudflare zone holding the key zone, and a token with Zone > DNS: Edit on that zone only. maild refuses to write names outside the key zone. |
+| `FAAS_INTERNAL_MAIL_TENANT_BOUNCE_MX` | none | Required with tenants on. The host customers point `bounces.<domain>` MX at. |
+| `FAAS_INTERNAL_MAIL_TENANT_SPF_INCLUDE` | none | Required with tenants on. Gregale's SPF record (for example `_spf.mail.gregale.dev`) listing every sending IP; customers include it from `bounces.<domain>`. |
+
+Tenant domains differ from platform domains. Registration publishes the
+domain's DKIM key in the key zone (an idempotent upsert, repeated on every
+verification so a failed publish heals). The customer publishes a
+verification TXT, a DKIM CNAME to that key, and `bounces.<domain>` MX and
+SPF records; verification checks each one and that the CNAME resolves to
+the current key. Tenant envelope senders use `bounces.<domain>`. If
+Cloudflare refuses a publish, registration answers
+`503 dkim_publish_unavailable` and the customer retries. Give the key zone
+its own Cloudflare zone: a token cannot be scoped below a zone, and the
+production zone also serves the API.
 
 The tenant routes are `POST|GET …/tenants/{namespace}/domains[/{id}]`,
 `POST …/domains/{id}/verify|disable`, `POST …/tenants/{namespace}/sends`,

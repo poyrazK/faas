@@ -88,16 +88,26 @@ audiences, campaigns or unsubscribe management. Customers add their own
 
 - **Production mail requires a verified customer domain.** The customer
   adds the domain and publishes the records Gregale shows:
-  - DKIM: a CNAME per selector to a Gregale-managed key, so rotation needs
-    no customer change.
-  - Bounce subdomain: an MX and SPF record for `bounces.<domain>` (the
-    return path), pointing at Gregale's inbound bounce MX.
+  - Ownership: a `_gregale-mail.<domain>` TXT verification token.
+  - DKIM: a CNAME per selector, `<selector>._domainkey.<domain>` →
+    `<selector>.<domain id>.<key zone>`, where maild publishes the TXT key
+    itself through a Cloudflare token scoped to the key zone. Rotation
+    needs no customer change.
+  - Bounce subdomain: an MX and an SPF record (`include:` of Gregale's SPF
+    record) for `bounces.<domain>`, the return path. Envelope senders are
+    `bounce+<id>@bounces.<domain>`, so the customer's root SPF record is
+    never touched; DMARC passes on the aligned DKIM signature and relaxed
+    SPF alignment.
   - DMARC: recommended, not required.
+  The key zone should be a Cloudflare zone of its own (for example a
+  delegated `dkim.mail.gregale.dev`), because a Cloudflare token cannot be
+  scoped below a zone and `gregale.dev` also serves the API. maild refuses
+  to publish any name outside the key zone either way.
   Verification uses the existing domain authorization and re-check code,
   made self-serve. A domain is owned by one account or org. A domain that
   fails a re-check stops new admission and keeps queued mail held.
-- **A shared test domain.** Each app can send from
-  `<app>.gregale.email` without DNS work, only to the account's own
+- **A shared test domain.** Each account can send from its own subdomain
+  of a Gregale test zone under `gregale.dev` without DNS work, only to the account's own
   verified email addresses (and its org members' addresses), at a low daily
   limit. This lets a customer try the API before setting up DNS. It never
   reaches third parties, so it cannot be used for spam.
@@ -236,7 +246,8 @@ passes about 1 million emails a day.
   `gregale:email` audience, the `gregale` Auth provider and the
   `gregale.email.*` events.
 - New infrastructure: extra OVH IPs with PTR records, the relay on bhs-1,
-  the inbound bounce MX, `gregale.email` DNS, and the warm-up schedule.
+  the inbound bounce MX, the DKIM key zone and test zone DNS, and the
+  warm-up schedule.
 - The single-namespace pilot allowlist (`FAAS_INTERNAL_MAIL_ALLOWED_RECIPIENTS`)
   and the 100-per-day ceiling are replaced by per-customer plan and trust
   limits.
@@ -252,7 +263,7 @@ passes about 1 million emails a day.
    `POST /v1/email/send` and allowance metering, all behind a default-off
    `customer_email` flag.
 2. Self-serve domains (records, verification, per-domain DKIM) and the
-   `gregale.email` test domain.
+   `gregale.dev` test subdomain.
 3. Relay on bhs-1 with dedicated IPs, the inbound bounce MX, trust pools and
    warm-up.
 4. Abuse controls: trust limits, rate thresholds, automatic pause, kill

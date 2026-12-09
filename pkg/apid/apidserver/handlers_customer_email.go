@@ -67,7 +67,7 @@ func writeCustomerEmailProblem(w http.ResponseWriter, err error) {
 	case errors.As(err, &refused) && refused.Status == http.StatusTooManyRequests:
 		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "email_rate_limited", "Email limit reached",
 			"The daily or pending email limit for this account is reached; retry later"))
-	case errors.As(err, &refused):
+	case errors.As(err, &refused) && refused.Status < http.StatusInternalServerError:
 		detail := "The email request was refused"
 		if refused.Code != "" {
 			detail += ": " + refused.Code
@@ -91,7 +91,7 @@ func (s *server) emailNamespace(w http.ResponseWriter, acct state.Account) (stri
 func emailDomain(d internalmail.Domain, records []internalmail.DNSRecord) api.EmailDomain {
 	out := api.EmailDomain{ID: d.ID, Name: d.Name, Status: d.Status, AuthorizationState: d.AuthorizationState, CreatedAt: d.CreatedAt, LastVerifiedAt: d.LastVerifiedAt}
 	for _, r := range records {
-		out.Records = append(out.Records, api.EmailDNSRecord{Name: r.Name, Type: r.Type, Value: r.Value})
+		out.Records = append(out.Records, api.EmailDNSRecord{Name: r.Name, Type: r.Type, Value: r.Value, Optional: r.Optional})
 	}
 	return out
 }

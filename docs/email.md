@@ -22,8 +22,19 @@ curl -X POST https://api.gregale.dev/v1/email/domains \
   -d '{"name": "shop.example"}'
 ```
 
-The response lists the DNS records to publish at your DNS provider. When
-they are live, verify the domain:
+The response lists the DNS records to publish at your DNS provider:
+
+| Record | Type | Purpose |
+| --- | --- | --- |
+| `_gregale-mail.<domain>` | TXT | Proves you control the domain. |
+| `<selector>._domainkey.<domain>` | CNAME | Points at the DKIM key Gregale hosts, so Gregale can rotate it without another DNS change. |
+| `bounces.<domain>` | MX | Sends bounces back to Gregale. |
+| `bounces.<domain>` | TXT | SPF for the bounce address. Your root SPF record is not touched. |
+| `_dmarc.<domain>` | TXT | Optional. Recommended if you don't have a DMARC policy yet. |
+
+Messages are signed with your domain's DKIM key and sent with a
+`bounces.<domain>` return path, so they pass DMARC for your domain. When
+the records are live, verify the domain:
 
 ```bash
 curl -X POST https://api.gregale.dev/v1/email/domains/$DOMAIN_ID/verify \

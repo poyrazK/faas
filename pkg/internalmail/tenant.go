@@ -105,7 +105,7 @@ func (s *Service) Tenant(ctx context.Context, namespace string) (*Service, error
 		return t, nil
 	}
 	base, ok := s.Store.(*PGStore)
-	if !ok {
+	if !ok || s.TenantDomains.validate() != nil {
 		return nil, ErrInvalid
 	}
 	limit := s.TenantDailyLimit
@@ -129,6 +129,7 @@ func (s *Service) Tenant(ctx context.Context, namespace string) (*Service, error
 	// Customers send to any address that passed admission validation; the
 	// platform pilot allowlist does not apply to tenant namespaces.
 	t.RecipientAllowed = tenantRecipientAllowed
+	t.tenantDomains = s.TenantDomains
 	if codec, ok := s.Codec.(*KeyringCodec); ok {
 		scoped, err := codec.forNamespace(namespace)
 		if err != nil {

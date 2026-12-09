@@ -58,7 +58,11 @@ func startFakeMaild(t *testing.T) (*fakeMaild, string) {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/domains"):
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(internalmail.DomainResponse{Domain: internalmail.Domain{ID: "d1", Name: "shop.test", Status: "pending"},
-				Records: []internalmail.DNSRecord{{Name: "_gregale-mail.shop.test", Type: "TXT", Value: "gregale-mail-verification=x"}}})
+				Records: []internalmail.DNSRecord{{Name: "_gregale-mail.shop.test", Type: "TXT", Value: "gregale-mail-verification=x"},
+					{Name: "_dmarc.shop.test", Type: "TXT", Value: "v=DMARC1; p=none", Optional: true}}})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/verify"):
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": "dkim_publish_unavailable"})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sends"):
 			f.limits = append(f.limits, r.Header.Get(internalmail.TenantMonthlyLimitHeader))
 			f.keys = append(f.keys, r.Header.Get("Idempotency-Key"))
@@ -97,8 +101,12 @@ func TestCustomerEmailSendAndAllowance(t *testing.T) {
 		t.Fatalf("create domain: %d %s", rec.Code, rec.Body.String())
 	}
 	var domain api.EmailDomain
-	if err := json.Unmarshal(rec.Body.Bytes(), &domain); err != nil || domain.ID != "d1" || len(domain.Records) != 1 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &domain); err != nil || domain.ID != "d1" || len(domain.Records) != 2 || domain.Records[0].Optional || !domain.Records[1].Optional {
 		t.Fatalf("domain = %+v %v", domain, err)
+	}
+	// maild's own outages are unavailability, not a refused request.
+	if rec := e.do(t, "POST", "/v1/email/domains/d1/verify", nil, nil); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "email_unavailable") {
+		t.Fatalf("verify during a DKIM publish outage: %d %s", rec.Code, rec.Body.String())
 	}
 
 	send := api.SendEmailRequest{From: "orders@shop.test", To: []string{"buyer@example.org"}, Subject: "Order", Text: "Shipped"}

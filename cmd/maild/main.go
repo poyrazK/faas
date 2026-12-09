@@ -204,6 +204,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		TenantsEnabled:   func() bool { return internalmail.TenantsEnabled(os.Getenv) },
 		TenantToken:      cfg.TenantToken,
 		TenantDailyLimit: cfg.TenantDailyLimit,
+		TenantDomains:    cfg.TenantDomains,
 		DeliveryWorkers:  cfg.DeliveryWorkers,
 	}
 	monitor := internalmail.NewMonitor(store, service.Enabled, service.DeliveryEnabled, service.ReportsEnabled, service.FeedbackEnabled)
