@@ -58,13 +58,17 @@ func parseDataAPIHealthPool(raw json.RawMessage, capacity int) *dataAPIHealthPoo
 	return &pool
 }
 
-func describeDataAPIPool(report *dataAPIHealthReport, pool *dataAPIHealthPool) {
+// inFlight reports admitted or queued requests. The engine's metrics handler
+// runs its own SQL checks before it exports, so an idle API read waiting 1:
+// the probe waiting on itself, which made every idle production API degraded
+// (2026-12-09). Waiting counts only while requests are in flight.
+func describeDataAPIPool(report *dataAPIHealthReport, pool *dataAPIHealthPool, inFlight bool) {
 	if pool.State != "observed" {
 		report.Partial = true
 		report.PartialReasons = append(report.PartialReasons, "pool_"+pool.State)
 		return
 	}
-	if *pool.Waiting > 0 {
+	if *pool.Waiting > 0 && inFlight {
 		report.CurrentFindings = append(report.CurrentFindings, "pool_waiting")
 	}
 	// Available connections are idle connections already created by a lazy pool.

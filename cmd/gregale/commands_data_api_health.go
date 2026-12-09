@@ -177,10 +177,23 @@ func cmdDataAPIHealth(args []string) int {
 			_, _ = fmt.Fprintf(osStdout, "Partial report: %s\n", strings.Join(report.PartialReasons, ", "))
 		}
 	}
-	if report.Status != "healthy" || report.Partial {
+	if report.Status != "healthy" || dataAPIHealthPartialCounts(report) {
 		return 1
 	}
 	return 0
+}
+
+// dataAPIHealthPartialCounts reports a partial health report that should fail
+// the command. An unknown connection budget alone does not: no production
+// placement has a capacity observer yet, so every ready API reported it and
+// `data-api health` exited 1 (owner decision 2026-12-09). It stays listed.
+func dataAPIHealthPartialCounts(report dataAPIHealthReport) bool {
+	for _, reason := range report.PartialReasons {
+		if reason != "connection_budget_unknown" {
+			return true
+		}
+	}
+	return false
 }
 
 func probeDataAPIHealth(ctx context.Context, client *http.Client, address string, liveness bool) dataAPIHealthProbe {
@@ -305,7 +318,7 @@ func describeDataAPIHealth(app string, live, ready dataAPIHealthProbe) dataAPIHe
 		ready.Pool = &dataAPIHealthPool{State: "unsupported"}
 		r.Readiness.Pool = ready.Pool
 	}
-	describeDataAPIPool(&r, ready.Pool)
+	describeDataAPIPool(&r, ready.Pool, *ready.Admission.Active > 0 || *ready.Admission.Queued > 0)
 	if r.Status == "healthy" && (len(r.CurrentFindings) > 0 || r.Partial) {
 		r.Status = "degraded"
 	}
