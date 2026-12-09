@@ -1,0 +1,104 @@
+package api
+
+import "time"
+
+// Customer email (ADR-20261209094951): transactional email sent by Gregale's
+// one sending service from the customer's verified domain.
+
+// CustomerEmailMonthlyAllowance is how many emails a plan includes each UTC
+// month; one recipient is one email. Free includes none and cannot send.
+func CustomerEmailMonthlyAllowance(plan Plan) int64 {
+	switch plan {
+	case PlanHobby:
+		return 5_000
+	case PlanPro:
+		return 50_000
+	case PlanScale:
+		return 250_000
+	default:
+		return 0
+	}
+}
+
+// EmailDNSRecord is a DNS record the customer publishes for a domain.
+type EmailDNSRecord struct {
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	Value string `json:"value"`
+}
+
+// EmailDomain is a sending domain. Status is pending until verified, then
+// verified or disabled.
+type EmailDomain struct {
+	ID                 string           `json:"id"`
+	Name               string           `json:"name"`
+	Status             string           `json:"status"`
+	AuthorizationState string           `json:"authorization_state,omitempty"`
+	CreatedAt          time.Time        `json:"created_at"`
+	LastVerifiedAt     *time.Time       `json:"last_verified_at,omitempty"`
+	Records            []EmailDNSRecord `json:"records,omitempty"`
+}
+
+// CreateEmailDomainRequest adds a sending domain.
+type CreateEmailDomainRequest struct {
+	Name string `json:"name"`
+}
+
+// ListEmailDomainsResponse is one page of domains.
+type ListEmailDomainsResponse struct {
+	Domains []EmailDomain `json:"domains"`
+	Next    string        `json:"next,omitempty"`
+}
+
+// SendEmailRequest is one message to up to 10 recipients. From must be an
+// address on a verified domain. Text is required; HTML is optional.
+type SendEmailRequest struct {
+	From    string            `json:"from"`
+	To      []string          `json:"to"`
+	Subject string            `json:"subject"`
+	Text    string            `json:"text"`
+	HTML    string            `json:"html,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// EmailRecipient is one recipient's delivery state as maild records it, for
+// example queued, submitted, deferred, suppressed, failed or expired.
+type EmailRecipient struct {
+	ID        string    `json:"id"`
+	Address   string    `json:"address"`
+	Status    string    `json:"status"`
+	Code      string    `json:"code,omitempty"`
+	Attempts  int32     `json:"attempts"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// EmailMessage is a sent message and its recipients.
+type EmailMessage struct {
+	ID         string           `json:"id"`
+	DomainID   string           `json:"domain_id"`
+	CreatedAt  time.Time        `json:"created_at"`
+	Recipients []EmailRecipient `json:"recipients"`
+}
+
+// EmailEvent is one delivery event for a recipient.
+type EmailEvent struct {
+	ID          string    `json:"id"`
+	RecipientID string    `json:"recipient_id"`
+	Kind        string    `json:"kind"`
+	Code        string    `json:"code,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// ListEmailEventsResponse lists a message's events.
+type ListEmailEventsResponse struct {
+	Events []EmailEvent `json:"events"`
+}
+
+// EmailUsage is the account's email use this UTC month against its plan.
+type EmailUsage struct {
+	Plan      Plan  `json:"plan"`
+	Allowance int64 `json:"allowance"`
+	Month     int64 `json:"month"`
+	Today     int64 `json:"today"`
+	Pending   int64 `json:"pending"`
+}

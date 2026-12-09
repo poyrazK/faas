@@ -1,0 +1,254 @@
+package apidserver
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/customeremail"
+	"github.com/onebox-faas/faas/pkg/internalmail"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// Customer email (ADR-20261209094951). apid authenticates the account,
+// applies the plan, and calls maild's tenant routes for the account's own
+// tenant namespace. maild enforces the monthly allowance at admission.
+
+// customerEmailBodyMaxBytes fits maild's 256 KiB text+HTML limit plus JSON
+// framing and headers.
+const customerEmailBodyMaxBytes = 600 << 10
+
+func (s *server) registerCustomerEmailRoutes(mux *http.ServeMux) {
+	read := func(h accountHandler) http.HandlerFunc {
+		return s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.customerEmail(h))))
+	}
+	write := func(h accountHandler) http.HandlerFunc {
+		return s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.customerEmail(h)))))
+	}
+	mux.HandleFunc("GET /v1/email/domains", read(s.listEmailDomains))
+	mux.HandleFunc("POST /v1/email/domains", write(s.createEmailDomain))
+	mux.HandleFunc("GET /v1/email/domains/{id}", read(s.getEmailDomain))
+	mux.HandleFunc("POST /v1/email/domains/{id}/verify", write(s.verifyEmailDomain))
+	mux.HandleFunc("DELETE /v1/email/domains/{id}", write(s.disableEmailDomain))
+	mux.HandleFunc("POST /v1/email/messages", write(s.sendEmail))
+	mux.HandleFunc("GET /v1/email/messages/{id}", read(s.getEmailMessage))
+	mux.HandleFunc("GET /v1/email/messages/{id}/events", read(s.listEmailEvents))
+	mux.HandleFunc("GET /v1/email/usage", read(s.getEmailUsage))
+}
+
+// customerEmail refuses accounts whose plan includes no email and
+// installations without customer email. The capability flag has already
+// hidden the routes from accounts outside the preview.
+func (s *server) customerEmail(next accountHandler) accountHandler {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if api.CustomerEmailMonthlyAllowance(acct.Plan) == 0 {
+			api.WriteProblem(w, api.ErrPlanFeatureGated("email", acct.Plan))
+			return
+		}
+		if s.customerEmailClient == nil {
+			writeCustomerEmailProblem(w, customeremail.ErrUnavailable)
+			return
+		}
+		next(w, r, acct)
+	}
+}
+
+func writeCustomerEmailProblem(w http.ResponseWriter, err error) {
+	var refused *customeremail.Error
+	switch {
+	case errors.As(err, &refused) && refused.Status == http.StatusNotFound:
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "email_not_found", "Not found", "No such email domain or message in this account"))
+	case errors.As(err, &refused) && refused.Code == "monthly_limit":
+		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "email_allowance_reached", "Monthly email allowance reached",
+			"This send would pass the plan's monthly email allowance. Upgrade the plan or wait for the next month"))
+	case errors.As(err, &refused) && refused.Status == http.StatusTooManyRequests:
+		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "email_rate_limited", "Email limit reached",
+			"The daily or pending email limit for this account is reached; retry later"))
+	case errors.As(err, &refused):
+		detail := "The email request was refused"
+		if refused.Code != "" {
+			detail += ": " + refused.Code
+		}
+		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, "email_refused", "Email request refused", detail))
+	default:
+		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, "email_unavailable", "Email unavailable",
+			"Email sending is not available right now; retry later"))
+	}
+}
+
+func (s *server) emailNamespace(w http.ResponseWriter, acct state.Account) (string, bool) {
+	ns, err := customeremail.Namespace(acct.ID)
+	if err != nil {
+		writeCustomerEmailProblem(w, err)
+		return "", false
+	}
+	return ns, true
+}
+
+func emailDomain(d internalmail.Domain, records []internalmail.DNSRecord) api.EmailDomain {
+	out := api.EmailDomain{ID: d.ID, Name: d.Name, Status: d.Status, AuthorizationState: d.AuthorizationState, CreatedAt: d.CreatedAt, LastVerifiedAt: d.LastVerifiedAt}
+	for _, r := range records {
+		out.Records = append(out.Records, api.EmailDNSRecord{Name: r.Name, Type: r.Type, Value: r.Value})
+	}
+	return out
+}
+
+func emailMessage(m internalmail.MessageResponse) api.EmailMessage {
+	out := api.EmailMessage{ID: m.ID, DomainID: m.DomainID, CreatedAt: m.CreatedAt, Recipients: []api.EmailRecipient{}}
+	for _, r := range m.Recipients {
+		out.Recipients = append(out.Recipients, api.EmailRecipient{ID: r.ID, Address: r.Address, Status: r.Status, Code: r.Code, Attempts: r.Attempts, UpdatedAt: r.UpdatedAt})
+	}
+	return out
+}
+
+func (s *server) listEmailDomains(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	ns, ok := s.emailNamespace(w, acct)
+	if !ok {
+		return
+	}
+	limit := 50
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 100 {
+			api.WriteProblem(w, api.ErrValidation("limit must be between 1 and 100"))
+			return
+		}
+		limit = n
+	}
+	page, err := s.customerEmailClient.Domains(r.Context(), ns, r.URL.Query().Get("after"), limit)
+	if err != nil {
+		writeCustomerEmailProblem(w, err)
+		return
+	}
+	out := api.ListEmailDomainsResponse{Domains: []api.EmailDomain{}, Next: page.Next}
+	for _, d := range page.Items {
+		out.Domains = append(out.Domains, emailDomain(d, nil))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) createEmailDomain(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	ns, ok := s.emailNamespace(w, acct)
+	if !ok {
+		return
+	}
+	var req api.CreateEmailDomainRequest
+	if err := decodeJSON(r, &req); err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	d, err := s.customerEmailClient.CreateDomain(r.Context(), ns, req.Name)
+	if err != nil {
+		writeCustomerEmailProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, emailDomain(d.Domain, d.Records))
+}
+
+func (s *server) getEmailDomain(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	ns, ok := s.emailNamespace(w, acct)
+	if !ok {
+		return
+	}
+	d, err := s.customerEmailClient.Domain(r.Context(), ns, r.PathValue("id"))
+	if err != nil {
+		writeCustomerEmailProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emailDomain(d.Domain, d.Records))
+}
+
+func (s *server) verifyEmailDomain(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	ns, ok := s.emailNamespace(w, acct)
+	if !ok {
+		return
+	}
+	d, err := s.customerEmailClient.VerifyDomain(r.Context(), ns, r.PathValue("id"))
+	if err != nil {
+		writeCustomerEmailProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emailDomain(d.Domain, d.Records))
+}
+
+func (s *server) disableEmailDomain(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	ns, ok := s.emailNamespace(w, acct)
+	if !ok {
+		return
+	}
+	if err := s.customerEmailClient.DisableDomain(r.Context(), ns, r.PathValue("id")); err != nil {
+		writeCustomerEmailProblem(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// sendEmail admits one message. A caller's Idempotency-Key makes retries
+// safe; without one each request is a new message.
+func (s *server) sendEmail(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	ns, ok := s.emailNamespace(w, acct)
+	if !ok {
+		return
+	}
+	var req api.SendEmailRequest
+	if err := decodeJSONSized(r, &req, customerEmailBodyMaxBytes); err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if key == "" {
+		key = uuid.NewString()
+	}
+	m, err := s.customerEmailClient.Send(r.Context(), ns, key, api.CustomerEmailMonthlyAllowance(acct.Plan), req)
+	if err != nil {
+		writeCustomerEmailProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, emailMessage(m))
+}
+
+func (s *server) getEmailMessage(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	ns, ok := s.emailNamespace(w, acct)
+	if !ok {
+		return
+	}
+	m, err := s.customerEmailClient.Message(r.Context(), ns, r.PathValue("id"))
+	if err != nil {
+		writeCustomerEmailProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emailMessage(m))
+}
+
+func (s *server) listEmailEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	ns, ok := s.emailNamespace(w, acct)
+	if !ok {
+		return
+	}
+	events, err := s.customerEmailClient.Events(r.Context(), ns, r.PathValue("id"))
+	if err != nil {
+		writeCustomerEmailProblem(w, err)
+		return
+	}
+	out := api.ListEmailEventsResponse{Events: []api.EmailEvent{}}
+	for _, e := range events {
+		out.Events = append(out.Events, api.EmailEvent{ID: e.ID, RecipientID: e.RecipientID, Kind: e.Kind, Code: e.Code, CreatedAt: e.CreatedAt})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) getEmailUsage(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	ns, ok := s.emailNamespace(w, acct)
+	if !ok {
+		return
+	}
+	usage, err := s.customerEmailClient.Usage(r.Context(), ns)
+	if err != nil {
+		writeCustomerEmailProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, api.EmailUsage{Plan: acct.Plan, Allowance: api.CustomerEmailMonthlyAllowance(acct.Plan), Month: usage.Month, Today: usage.Today, Pending: usage.Pending})
+}

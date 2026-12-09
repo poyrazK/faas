@@ -405,6 +405,8 @@ func respond(w http.ResponseWriter, value any, err error, status int) {
 		writeProblem(w, http.StatusConflict, "reputation_revision_changed")
 	case errors.Is(err, ErrEventFeedGeneration):
 		writeProblem(w, http.StatusConflict, "event_consumer_generation_changed")
+	case errors.Is(err, ErrMonthlyLimit):
+		writeProblem(w, http.StatusTooManyRequests, "monthly_limit")
 	case errors.Is(err, ErrQuota):
 		writeProblem(w, http.StatusTooManyRequests, "internal_safeguard")
 	default:

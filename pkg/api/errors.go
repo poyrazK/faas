@@ -7512,6 +7512,12 @@ func ErrPlanFeatureGated(feature string, p Plan) *Problem {
 			fmt.Sprintf("the %s plan doesn't include the AI gateway's semantic cache; upgrade to Pro or Scale to answer calls that mean the same as a cached one.", p)).
 			WithDocs(docsBase + "/plans")
 	}
+	if feature == "email" {
+		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
+			"Plan doesn't include email",
+			fmt.Sprintf("the %s plan doesn't include sending email; upgrade to Hobby or higher to send from your own domain.", p)).
+			WithDocs(docsBase + "/email")
+	}
 	if feature == "route_controls" {
 		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
 			"Plan doesn't include route controls",

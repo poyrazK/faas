@@ -130,6 +130,16 @@ func TestPGTenantNamespacesAreIsolatedAndDelivered(t *testing.T) {
 	if _, err := a.Submit(t.Context(), "order-43", send); !errors.Is(err, ErrQuota) {
 		t.Fatal("tenant daily limit not enforced", err)
 	}
+	// The monthly limit apid passes is checked at admission: 2 used, a
+	// limit of 3 refuses another 2.
+	one := send
+	one.To = []string{"buyer@example.org"}
+	if _, err := a.Submit(withMonthlyLimit(t.Context(), 2), "order-44", one); !errors.Is(err, ErrMonthlyLimit) {
+		t.Fatal("monthly limit not enforced", err)
+	}
+	if month, err := a.Store.(*PGStore).monthRecipients(t.Context()); err != nil || month != 2 {
+		t.Fatal("month usage", month, err)
+	}
 
 	f.delivery.Store(true)
 	for range 5 {
@@ -192,6 +202,19 @@ func TestPGTenantRoutesUseOnlyTheTenantToken(t *testing.T) {
 	}
 	if code := call(http.MethodPost, tenantDomains, tenantToken); code != http.StatusCreated {
 		t.Fatal("tenant domain not created", code)
+	}
+	if code := call(http.MethodGet, tenantDomains, tenantToken); code != http.StatusOK {
+		t.Fatal("tenant domains not listed", code)
+	}
+	if code := call(http.MethodGet, TenantPath+"/t-0000000000000000000000000000000a/usage", tenantToken); code != http.StatusOK {
+		t.Fatal("tenant usage not served", code)
+	}
+	// Tenants send only through /sends, which requires the monthly limit.
+	if code := call(http.MethodPost, TenantPath+"/t-0000000000000000000000000000000a/messages", tenantToken); code != http.StatusMethodNotAllowed && code != http.StatusNotFound {
+		t.Fatal("tenant message route bypasses the monthly limit", code)
+	}
+	if code := call(http.MethodPost, TenantPath+"/t-0000000000000000000000000000000a/sends", tenantToken); code != http.StatusBadRequest {
+		t.Fatal("tenant send accepted without a monthly limit", code)
 	}
 	tenants = false
 	if code := call(http.MethodPost, tenantDomains, tenantToken); code != http.StatusNotFound {

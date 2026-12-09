@@ -255,6 +255,15 @@ func (s *PGStore) checkAdmission(ctx context.Context, tx pgx.Tx, m Message, coun
 	if usage.Daily+int64(count) > int64(s.dailyLimit) || usage.Pending+int64(count) > maxPending {
 		return ErrQuota
 	}
+	if limit := monthlyLimit(ctx); limit > 0 && validTenantNamespace(s.namespace) {
+		month, err := s.queries.TenantMonthRecipients(ctx, tx, s.namespace)
+		if err != nil {
+			return err
+		}
+		if month+int64(count) > limit {
+			return ErrMonthlyLimit
+		}
+	}
 	return nil
 }
 

@@ -911,3 +911,16 @@ func (q *Queries) Suppressed(ctx context.Context, db DBTX, arg SuppressedParams)
 	err := row.Scan(&exists)
 	return exists, err
 }
+
+const tenantMonthRecipients = `-- name: TenantMonthRecipients :one
+SELECT count(*)::bigint FROM internal_mail_recipients r
+JOIN internal_mail_messages m ON m.id=r.message_id AND m.namespace=r.namespace
+WHERE r.namespace=$1 AND m.created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+`
+
+func (q *Queries) TenantMonthRecipients(ctx context.Context, db DBTX, namespace string) (int64, error) {
+	row := db.QueryRow(ctx, tenantMonthRecipients, namespace)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}

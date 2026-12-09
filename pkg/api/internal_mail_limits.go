@@ -228,6 +228,9 @@ const (
 	CustomerMailDefaultDailyRecipients = 10_000
 	CustomerMailMaxDailyRecipients     = 1_000_000
 	CustomerMailMaxPending             = 10_000
+	// CustomerMailMaxMonthlyRecipients bounds the monthly limit apid may
+	// pass on a tenant send.
+	CustomerMailMaxMonthlyRecipients = 100_000_000
 	// InternalMailMaxDeliveryWorkers bounds the concurrent delivery loops in
 	// one maild process. Claims use FOR UPDATE SKIP LOCKED, so workers never
 	// take the same recipient.

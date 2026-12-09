@@ -26,3 +26,23 @@ func (s *PGStore) dueTenantNamespaces(ctx context.Context, limit int) ([]string,
 	}
 	return s.queries.DueTenantNamespaces(ctx, s.pool, q.DueTenantNamespacesParams{Prefix: tenantNamespacePrefix + "%", Limit: int32(limit)})
 }
+
+// monthRecipients counts the tenant's recipients admitted since the start of
+// the current UTC month, the unit plan allowances are counted in.
+func (s *PGStore) monthRecipients(ctx context.Context) (int64, error) {
+	return s.queries.TenantMonthRecipients(ctx, s.pool, s.namespace)
+}
+
+type monthlyLimitKey struct{}
+
+// withMonthlyLimit carries a tenant's monthly recipient limit from the
+// tenant send route to admission, where it is checked with the daily and
+// pending limits in the admission transaction.
+func withMonthlyLimit(ctx context.Context, limit int64) context.Context {
+	return context.WithValue(ctx, monthlyLimitKey{}, limit)
+}
+
+func monthlyLimit(ctx context.Context) int64 {
+	limit, _ := ctx.Value(monthlyLimitKey{}).(int64)
+	return limit
+}

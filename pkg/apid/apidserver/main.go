@@ -38,6 +38,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/background"
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
 	"github.com/onebox-faas/faas/pkg/apid/credentialkeys"
+	"github.com/onebox-faas/faas/pkg/apid/customeremail"
 	"github.com/onebox-faas/faas/pkg/apid/mcpreadiness"
 	"github.com/onebox-faas/faas/pkg/apid/orgpurge"
 
@@ -1738,6 +1739,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureMailOutbox(ctx, deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid: producer mail outbox: %w", err)
 	}
+	customerEmailClient, err := customeremail.NewFromEnv(deps.getenv)
+	if err != nil {
+		return fmt.Errorf("apid: customer email: %w", err)
+	}
+	srv.customerEmailClient = customerEmailClient
 
 	if err := srv.configureCustomerSupport(ctx, deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid: customer support: %w", err)

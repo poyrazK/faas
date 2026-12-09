@@ -209,3 +209,8 @@ WHERE r.namespace LIKE sqlc.arg(prefix)::text
   AND ((r.status IN ('queued','deferred') AND r.next_attempt_at<=clock_timestamp())
     OR (r.status='claimed' AND r.lease_until<clock_timestamp()))
 LIMIT sqlc.arg('limit');
+
+-- name: TenantMonthRecipients :one
+SELECT count(*)::bigint FROM internal_mail_recipients r
+JOIN internal_mail_messages m ON m.id=r.message_id AND m.namespace=r.namespace
+WHERE r.namespace=$1 AND m.created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';

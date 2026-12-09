@@ -10,14 +10,16 @@ import (
 )
 
 var (
-	ErrDisabled   = errors.New("internal mail disabled")
-	ErrInvalid    = errors.New("invalid internal mail request")
-	ErrNotFound   = errors.New("internal mail resource not found")
-	ErrConflict   = errors.New("internal mail idempotency conflict")
-	ErrQuota      = errors.New("internal mail safeguard exceeded")
-	ErrUnverified = errors.New("internal mail sending domain is not verified")
-	ErrLeaseLost  = errors.New("internal mail lease lost")
-	ErrNotAllowed = errors.New("internal mail recipient is outside the pilot allowlist")
+	ErrDisabled = errors.New("internal mail disabled")
+	ErrInvalid  = errors.New("invalid internal mail request")
+	ErrNotFound = errors.New("internal mail resource not found")
+	ErrConflict = errors.New("internal mail idempotency conflict")
+	ErrQuota    = errors.New("internal mail safeguard exceeded")
+	// ErrMonthlyLimit is a tenant admission past its plan's monthly limit.
+	ErrMonthlyLimit = errors.New("internal mail monthly limit reached")
+	ErrUnverified   = errors.New("internal mail sending domain is not verified")
+	ErrLeaseLost    = errors.New("internal mail lease lost")
+	ErrNotAllowed   = errors.New("internal mail recipient is outside the pilot allowlist")
 )
 
 type Domain struct {

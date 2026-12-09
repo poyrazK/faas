@@ -1,0 +1,155 @@
+package apidserver
+
+import (
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/customeremail"
+	"github.com/onebox-faas/faas/pkg/internalmail"
+)
+
+// adr: 20261209094951
+
+const fakeMaildTenantToken = "tenant-token-0123456789abcdef0123456789"
+
+type fakeMaild struct {
+	mu       sync.Mutex
+	paths    []string
+	limits   []string
+	keys     []string
+	refuse   string
+	tokenBad bool
+}
+
+// startFakeMaild serves maild's tenant routes on a Unix socket with a short
+// path (macOS limits socket paths to 104 bytes).
+func startFakeMaild(t *testing.T) (*fakeMaild, string) {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "maild")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "m.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeMaild{}
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer "+fakeMaildTenantToken {
+			f.tokenBad = true
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		f.paths = append(f.paths, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/domains"):
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(internalmail.DomainResponse{Domain: internalmail.Domain{ID: "d1", Name: "shop.test", Status: "pending"},
+				Records: []internalmail.DNSRecord{{Name: "_gregale-mail.shop.test", Type: "TXT", Value: "gregale-mail-verification=x"}}})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sends"):
+			f.limits = append(f.limits, r.Header.Get(internalmail.TenantMonthlyLimitHeader))
+			f.keys = append(f.keys, r.Header.Get("Idempotency-Key"))
+			if f.refuse != "" {
+				w.WriteHeader(http.StatusTooManyRequests)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": f.refuse})
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(internalmail.MessageResponse{Message: internalmail.Message{ID: "m1", DomainID: "d1"},
+				Recipients: []internalmail.Recipient{{ID: "r1", Address: "buyer@example.org", Status: "queued"}}})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/usage"):
+			_ = json.NewEncoder(w).Encode(internalmail.TenantUsage{Month: 12, Today: 3, Pending: 1})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": "not_found"})
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return f, sock
+}
+
+func TestCustomerEmailSendAndAllowance(t *testing.T) {
+	e := setup(t, api.PlanPro)
+	// Without maild's tenant gate the routes answer unavailable.
+	if rec := e.do(t, "GET", "/v1/email/usage", nil, nil); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("usage without maild: %d %s", rec.Code, rec.Body.String())
+	}
+	f, sock := startFakeMaild(t)
+	e.s.customerEmailClient = customeremail.New(sock, fakeMaildTenantToken)
+	ns, _ := internalmail.TenantNamespace(e.acct.ID)
+
+	rec := e.do(t, "POST", "/v1/email/domains", api.CreateEmailDomainRequest{Name: "shop.test"}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create domain: %d %s", rec.Code, rec.Body.String())
+	}
+	var domain api.EmailDomain
+	if err := json.Unmarshal(rec.Body.Bytes(), &domain); err != nil || domain.ID != "d1" || len(domain.Records) != 1 {
+		t.Fatalf("domain = %+v %v", domain, err)
+	}
+
+	send := api.SendEmailRequest{From: "orders@shop.test", To: []string{"buyer@example.org"}, Subject: "Order", Text: "Shipped"}
+	rec = e.do(t, "POST", "/v1/email/messages", send, map[string]string{"Idempotency-Key": "order-1"})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("send: %d %s", rec.Code, rec.Body.String())
+	}
+	var msg api.EmailMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &msg); err != nil || msg.ID != "m1" || len(msg.Recipients) != 1 || msg.Recipients[0].Status != "queued" {
+		t.Fatalf("message = %+v %v", msg, err)
+	}
+
+	f.mu.Lock()
+	f.refuse = "monthly_limit"
+	f.mu.Unlock()
+	rec = e.do(t, "POST", "/v1/email/messages", send, nil)
+	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "email_allowance_reached") {
+		t.Fatalf("send past allowance: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = e.do(t, "GET", "/v1/email/usage", nil, nil)
+	var usage api.EmailUsage
+	if err := json.Unmarshal(rec.Body.Bytes(), &usage); err != nil || rec.Code != http.StatusOK ||
+		usage.Allowance != 50_000 || usage.Month != 12 || usage.Plan != api.PlanPro {
+		t.Fatalf("usage: %d %s", rec.Code, rec.Body.String())
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.tokenBad {
+		t.Fatal("apid called maild without the tenant token")
+	}
+	for _, p := range f.paths {
+		if !strings.HasPrefix(p[strings.Index(p, " ")+1:], internalmail.TenantPath+"/"+ns+"/") {
+			t.Fatal("apid called outside the account's tenant namespace:", p)
+		}
+	}
+	if len(f.limits) != 2 || f.limits[0] != "50000" {
+		t.Fatalf("monthly limits sent = %v, want the Pro allowance", f.limits)
+	}
+	if f.keys[0] != "order-1" || f.keys[1] == "" || f.keys[1] == "order-1" {
+		t.Fatalf("idempotency keys = %v", f.keys)
+	}
+}
+
+func TestCustomerEmailRefusesFreePlan(t *testing.T) {
+	e := setup(t, api.PlanFree)
+	_, sock := startFakeMaild(t)
+	e.s.customerEmailClient = customeremail.New(sock, fakeMaildTenantToken)
+	rec := e.do(t, "GET", "/v1/email/usage", nil, nil)
+	if rec.Code != http.StatusPaymentRequired || !strings.Contains(rec.Body.String(), "/docs/email") {
+		t.Fatalf("free plan reached email: %d %s", rec.Code, rec.Body.String())
+	}
+}

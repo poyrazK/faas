@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -172,9 +173,67 @@ func (s *Service) registerTenants(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+root+"/domains/{id}", scoped((*Service).getDomain))
 	mux.HandleFunc("POST "+root+"/domains/{id}/verify", scoped((*Service).postVerify))
 	mux.HandleFunc("POST "+root+"/domains/{id}/disable", scoped((*Service).postDisable))
-	mux.HandleFunc("POST "+root+"/messages", scoped((*Service).postMessage))
 	mux.HandleFunc("GET "+root+"/messages/{id}", scoped((*Service).getMessage))
 	mux.HandleFunc("GET "+root+"/messages/{id}/events", scoped((*Service).getEvents))
+	mux.HandleFunc("GET "+root+"/domains", scoped((*Service).getTenantDomains))
+	mux.HandleFunc("POST "+root+"/sends", scoped((*Service).postTenantSend))
+	mux.HandleFunc("GET "+root+"/usage", scoped((*Service).getTenantUsage))
+}
+
+// TenantMonthlyLimitHeader carries the account's monthly recipient limit
+// on a tenant send. apid sets it from the plan allowance; maild checks it in
+// the admission transaction.
+const TenantMonthlyLimitHeader = "X-Gregale-Monthly-Limit"
+
+// TenantUsage is a tenant's recipient counts.
+type TenantUsage struct {
+	Month   int64 `json:"month"`
+	Today   int64 `json:"today"`
+	Pending int64 `json:"pending"`
+}
+
+func (s *Service) getTenantDomains(w http.ResponseWriter, r *http.Request) {
+	store, ok := s.Store.(*PGStore)
+	if !ok {
+		respond(w, nil, ErrInvalid, 0)
+		return
+	}
+	list, err := operatorList(r, true, false)
+	if err != nil {
+		respond(w, nil, err, 0)
+		return
+	}
+	page, err := store.operatorDomains(r.Context(), list)
+	respond(w, page, err, http.StatusOK)
+}
+
+func (s *Service) postTenantSend(w http.ResponseWriter, r *http.Request) {
+	values := r.Header.Values(TenantMonthlyLimitHeader)
+	if len(values) != 1 {
+		respond(w, nil, ErrInvalid, 0)
+		return
+	}
+	limit, err := strconv.ParseInt(values[0], 10, 64)
+	if err != nil || limit < 1 || limit > api.CustomerMailMaxMonthlyRecipients {
+		respond(w, nil, ErrInvalid, 0)
+		return
+	}
+	s.postMessage(w, r.WithContext(withMonthlyLimit(r.Context(), limit)))
+}
+
+func (s *Service) getTenantUsage(w http.ResponseWriter, r *http.Request) {
+	store, ok := s.Store.(*PGStore)
+	if !ok {
+		respond(w, nil, ErrInvalid, 0)
+		return
+	}
+	month, err := store.monthRecipients(r.Context())
+	if err != nil {
+		respond(w, nil, err, 0)
+		return
+	}
+	usage, err := store.queries.Quota(r.Context(), store.pool, store.namespace)
+	respond(w, TenantUsage{Month: month, Today: usage.Daily, Pending: usage.Pending}, err, http.StatusOK)
 }
 
 func tenantRoute(path string) bool { return strings.HasPrefix(path, TenantPath+"/") }

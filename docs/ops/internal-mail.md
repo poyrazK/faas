@@ -86,9 +86,14 @@ pacing, holds, encryption fences, recovery and retention.
 | `FAAS_INTERNAL_MAIL_DELIVERY_WORKERS` | 1 | Concurrent delivery loops (1 to 64), for the platform and tenant namespaces alike. |
 
 The tenant routes are `POST|GET …/tenants/{namespace}/domains[/{id}]`,
-`POST …/domains/{id}/verify|disable`, `POST …/tenants/{namespace}/messages`
-and `GET …/messages/{id}[/events]` under `/internal/v1/mail`. They take the
-same bodies as the platform routes. The platform pilot allowlist does not
+`POST …/domains/{id}/verify|disable`, `POST …/tenants/{namespace}/sends`,
+`GET …/messages/{id}[/events]` and `GET …/tenants/{namespace}/usage` under
+`/internal/v1/mail`. They take the same bodies as the platform routes.
+A tenant send must carry `X-Gregale-Monthly-Limit`, the account's plan
+allowance; maild refuses a send that would pass it (`429 monthly_limit`) in
+the same admission transaction as the daily and pending limits. apid
+(`pkg/apid/customeremail`) is the only caller and serves the customer API at
+`/v1/email`. The platform pilot allowlist does not
 apply to tenants; with tenants on, platform delivery no longer requires it
 (an empty allowlist then means platform mail is never dispatched).
 
