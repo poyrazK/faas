@@ -136,7 +136,7 @@ func TestSandboxNamedVolumes(t *testing.T) {
 	if id, err := s.DeleteSandboxNamedVolume(ctx, account, "weights"); err != nil || id == "" {
 		t.Fatalf("delete = %q, %v", id, err)
 	}
-	if _, err := s.SandboxNamedVolume(ctx, account, "weights"); !errors.Is(err, agents.ErrNotFound) {
+	if _, err := s.SandboxNamedVolume(ctx, account, "weights"); !errors.Is(err, agents.ErrNamedVolumeNotFound) {
 		t.Fatalf("deleted volume = %v", err)
 	}
 	if _, err := s.CreateSandboxNamedVolume(ctx, agents.SandboxNamedVolumeCreate{AccountID: account, Name: "weights", SizeGB: 1, Max: 2}); err != nil {

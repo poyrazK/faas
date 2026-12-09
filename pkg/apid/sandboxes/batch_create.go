@@ -45,6 +45,10 @@ func (h *Handler) BatchCreate(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := batchVolumesProblem(body.Count, body.Volumes); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	admission, prob := h.createAdmission(r, acct, &body.createBody)
 	if prob != nil {
 		api.WriteProblem(w, prob)

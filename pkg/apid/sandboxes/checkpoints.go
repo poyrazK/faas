@@ -171,7 +171,7 @@ func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, a
 	}
 	in := body.CreateSandboxRequest
 	if in.Preset != "" || in.Image != "" || in.Template != "" || in.SnapshotID != "" || in.RAMMB != 0 || in.Network != nil ||
-		in.Browser || in.Tenant != "" || in.CLIApp != "" || len(body.Manifest) > 0 || len(body.Env) > 0 {
+		in.Browser || in.Tenant != "" || in.CLIApp != "" || len(in.Volumes) > 0 || len(body.Manifest) > 0 || len(body.Env) > 0 {
 		api.WriteProblem(w, api.ErrValidation("a session from a checkpoint takes the checkpoint's shape: give only checkpoint, kind, labels, idle_timeout_s and lifetime_s"))
 		return
 	}

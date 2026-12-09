@@ -13081,6 +13081,14 @@ var (
 	SandboxCheckpointsMax       = [4]int{0, 3, 20, 100}
 	SandboxCheckpointCaptureSec = 600
 	SandboxCheckpointUploadSec  = 3600
+	// SandboxNamedVolumesMax bounds an account's named volumes and
+	// SandboxVolumeAttachMax the named volumes one session attaches
+	// (ADR-20261209094558 §2.6). A named volume's size is bounded by
+	// SandboxVolumeMaxGB. Versions younger than SandboxVolumeVersionKeepHours
+	// are kept beside the newest one and those a session or checkpoint names.
+	SandboxNamedVolumesMax        = [4]int{0, 5, 20, 100}
+	SandboxVolumeAttachMax        = [4]int{0, 2, 4, 8}
+	SandboxVolumeVersionKeepHours = 24
 	// SandboxVolumeMaxGB bounds a persistent session's workspace volume, and
 	// SandboxVolumeDefaultGB is its size when create names none (§4). A
 	// running volume is backed up every SandboxVolumeBackupSec.

@@ -26,6 +26,9 @@ const (
 )
 
 var (
+	// ErrNamedVolumeNotFound: the account has no live volume of that ID or
+	// name.
+	ErrNamedVolumeNotFound = errors.New("agents: sandbox volume not found")
 	// ErrNamedVolumeExists: the account has a live volume of that name.
 	ErrNamedVolumeExists = errors.New("agents: sandbox volume exists")
 	// ErrNamedVolumeInUse: a session writes the volume, or a live session
@@ -159,14 +162,14 @@ func (s *Store) CreateSandboxNamedVolume(ctx context.Context, a SandboxNamedVolu
 // SandboxNamedVolume reads one named volume by ID or name.
 func (s *Store) SandboxNamedVolume(ctx context.Context, accountID, ref string) (SandboxNamedVolume, error) {
 	if ref == "" {
-		return SandboxNamedVolume{}, ErrNotFound
+		return SandboxNamedVolume{}, ErrNamedVolumeNotFound
 	}
 	vols, err := s.listNamedVolumes(ctx, accountID, ref, 1)
 	if err != nil {
 		return SandboxNamedVolume{}, err
 	}
 	if len(vols) == 0 {
-		return SandboxNamedVolume{}, ErrNotFound
+		return SandboxNamedVolume{}, ErrNamedVolumeNotFound
 	}
 	return vols[0], nil
 }
@@ -281,7 +284,7 @@ func (s *Store) DeleteSandboxNamedVolume(ctx context.Context, accountID, ref str
 func (s *Store) lockNamedVolume(ctx context.Context, tx pgx.Tx, accountID, ref string) (sqlc.LockSandboxNamedVolumeRow, error) {
 	vol, err := s.q.LockSandboxNamedVolume(ctx, tx, sqlc.LockSandboxNamedVolumeParams{AccountID: accountID, Ref: ref})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return vol, ErrNotFound
+		return vol, ErrNamedVolumeNotFound
 	}
 	if err != nil {
 		return vol, fmt.Errorf("lock sandbox volume: %w", err)

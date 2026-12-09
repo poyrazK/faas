@@ -141,6 +141,10 @@ type Handler struct {
 	// serve them. They need Persistent too. Off, they are
 	// sandbox_unsupported.
 	Checkpoints bool
+	// NamedVolumes is FAAS_SANDBOX_NAMED_VOLUMES: the volume routes and
+	// create {volumes} (ADR-20261209094558 §2), once agentd and vmmd mount
+	// them. They need Persistent too. Off, they are sandbox_unsupported.
+	NamedVolumes bool
 	// CodeInterpreterImage is FAAS_SANDBOX_CODE_INTERPRETER_IMAGE: the
 	// image preset code-interpreter boots (ADR-20261027090013 step 14).
 	// Empty, the preset is sandbox_unsupported.
@@ -683,6 +687,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	switch {
 	case errors.As(err, &problem):
 		return problem
+	case namedVolumeStoreProblem(err) != nil:
+		return namedVolumeStoreProblem(err)
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
 	case errors.Is(err, agentstore.ErrNotFound):
