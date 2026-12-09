@@ -4160,6 +4160,11 @@ type WakeRequest struct {
 	// (ADR-20261209094558 §2.4), which WakeSandbox sets; such a wake always
 	// cold boots.
 	sandboxNamedVolumes []SandboxNamedVolumeDrive
+	// sandboxColdLayerKey is the drive1 a sandbox session's capture restore
+	// cold boots on when the capture cannot restore (ADR-20261209094558
+	// §1.4): the capture's own drive, so the disk outlives its memory.
+	// WakeSandbox sets it for a session capture without a workspace volume.
+	sandboxColdLayerKey string
 	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
 	// plan's workspace (WakeSandbox sets it).
 	sandboxLayerBytes int64
@@ -9627,6 +9632,9 @@ func workloadNamesFor(sidecars []WorkloadSpec) []string {
 func layerKeyForColdBoot(req WakeRequest) string {
 	if len(req.Sidecars) > 0 {
 		return ""
+	}
+	if req.sandboxColdLayerKey != "" {
+		return req.sandboxColdLayerKey
 	}
 	return req.LayerKey
 }

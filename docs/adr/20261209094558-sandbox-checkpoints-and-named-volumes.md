@@ -257,7 +257,7 @@ Rollout steps 1 and 2 (§6) are built behind `FAAS_SANDBOX_CHECKPOINTS`. Where t
 
 Not built yet:
 
-- **Cold fallback without a volume (§1.4):** a session without a workspace volume still boots the base image when its checkpoint capture cannot restore. Booting the capture's drive1 cold needs `fcvm` staging changes (`JailerVMM` stages the capture's drive only on the restore path; a cold boot resolves its `LayerKey` through the layer store, and an image drive takes drive1's place) and a metal run.
+- **Cold fallback without a volume (§1.4), built, metal run pending:** `WakeSandbox` gives a session-capture restore without a workspace volume `sandboxColdLayerKey`, the capture's drive key (`state.SnapshotDriveKey`), and `layerKeyForColdBoot` boots it in place of the layer or image drive. The cold boot resolves it through the same store and node cache as the restore (`probeRestoreLocalPath`, `materializeFromStorage`) and stages its own writable clone, so the capture object is never written. A session with a workspace volume cold boots its layer on the volume as before. A metal run must still show a forced restore failure (FC version mismatch) booting a checkpoint session with its installed packages.
 - Clients other than Go (step 6), and the metal run and journey (step 7).
 - The source's node copy of its workspace volume is not released while a checkpoint names its backup; the backup is what a start restores.
 

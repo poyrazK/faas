@@ -18,6 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
@@ -165,6 +166,19 @@ type SandboxWakeRequest struct {
 	Docker bool
 }
 
+// sandboxColdLayerKey is the drive a session capture restore cold boots on
+// when its capture cannot restore (ADR-20261209094558 §1.4): the capture's
+// drive1, the session's root filesystem as it was captured, so what was
+// installed survives without the memory. A session with a workspace volume
+// keeps its disk on the volume and cold boots its layer; any other wake
+// cold boots its layer as before.
+func sandboxColdLayerKey(req SandboxWakeRequest) string {
+	if !req.SessionCapture || req.Snapshot == nil || req.Volume != "" {
+		return ""
+	}
+	return state.SnapshotDriveKey(state.Snapshot{StorageKey: req.Snapshot.StorageKey})
+}
+
 // WakeSandbox cold-boots one sandbox session VM on the execution-only path
 // (a fresh jail, cgroup and lease; a network only in registries or web mode) and
 // returns once
@@ -257,7 +271,8 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxNamedVolumes: req.NamedVolumes, sandboxLayerBytes: layerBytes,
-		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream,
+		sandboxColdLayerKey: sandboxColdLayerKey(req),
+		sandboxTrackDirty:   req.Snapshot != nil, sandboxEgressProxy: upstream,
 		sandboxDocker: req.Docker && req.Network != api.SandboxNetworkNone,
 	})
 	if err != nil {
