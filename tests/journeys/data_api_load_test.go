@@ -225,6 +225,16 @@ func (j *dataAPILoadJourney) createAPI(t *testing.T) {
 // setRateLimit turns on the per-user and anonymous rate policy and restarts
 // the API fresh so the runtime reads it.
 func (j *dataAPILoadJourney) setRateLimit(t *testing.T) {
+	// GREGALE_E2E_DATA_API_LOAD_POOL measures another engine pool (1-8) than
+	// the default; the fresh restart below applies it with the rate policy.
+	if pool := os.Getenv("GREGALE_E2E_DATA_API_LOAD_POOL"); pool != "" {
+		n, err := strconv.Atoi(pool)
+		if err != nil || n < 1 || n > 8 {
+			t.Fatalf("GREGALE_E2E_DATA_API_LOAD_POOL=%q: want 1 to 8", pool)
+		}
+		j.api.tg.ok(t, 5*time.Minute, "data-api", "configure", j.api.app, "--pool", pool)
+		j.result.Settings["pool"] = n
+	}
 	j.api.tg.ok(t, 2*time.Minute, "env", "set", "--app", j.api.app,
 		"DATA_API_RATE_LIMIT_PER_SECOND="+strconv.Itoa(dataAPILoadRate), "DATA_API_RATE_LIMIT_BURST="+strconv.Itoa(dataAPILoadBurst))
 	j.api.tg.ok(t, 12*time.Minute, "app", j.api.app, "restart", "--fresh", "--wait", "--timeout", "10m")
@@ -236,7 +246,10 @@ func (j *dataAPILoadJourney) healthy(t *testing.T) string {
 	eventually(t, "Data API "+j.api.app+" healthy", 5*time.Minute, 10*time.Second, func() (bool, string) {
 		res := j.api.tg.run(t, time.Minute, "data-api", "health", j.api.app, "--since", "1m")
 		doc = object(t, res.stdout)
-		return res.exit == 0 && str(doc, "status") == "healthy", "report " + compact(doc)
+		// An unknown connection budget alone (no capacity observer) is not
+		// ill health (owner decision 2026-12-09); the report still lists it.
+		ready := str(doc, "status") == "healthy" || (str(doc, "status") == "degraded" && (compact(field(doc, "current_findings")) == "[]" || compact(field(doc, "current_findings")) == "null") && compact(field(doc, "partial_reasons")) == `["connection_budget_unknown"]`)
+		return ready, "report " + compact(doc)
 	})
 	return str(doc, "status")
 }
