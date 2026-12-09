@@ -346,7 +346,7 @@ func TestFilterAppSecretListByClassPreservesNestedShape(t *testing.T) {
 }
 
 func TestValidSecretClassFilterValues(t *testing.T) {
-	for _, class := range []string{"", api.SecretClassPersistent, api.SecretClassEphemeral} {
+	for _, class := range []string{"", api.SecretClassPersistent, api.SecretClassEphemeral, api.SecretClassBuild} {
 		if !main.ValidSecretClass(class) {
 			t.Errorf("validSecretClass(%q) = false", class)
 		}
@@ -765,6 +765,55 @@ func TestCmdSecretsSetSendsEphemeralClass(t *testing.T) {
 
 	if code := main.CmdSecrets([]string{"set", "--app", "x", "SESSION_TOKEN=value", "--class", "temporary"}); code != 1 {
 		t.Fatalf("invalid --class exit = %d, want 1", code)
+	}
+}
+
+// adr: 20261209114649 — --build-only sends the build class and warns when a
+// secret the app receives becomes build-only.
+func TestCmdSecretsSetBuildOnly(t *testing.T) {
+	var body api.PutAppSecretRequest
+	sink := &secretsSink{
+		onGet: func() (int, any) {
+			return http.StatusOK, api.AppSecretListResponse{Quota: 25, Secrets: []api.AppSecretResponse{
+				{Key: "NPM_TOKEN", Scope: "default", SecretClass: api.SecretClassPersistent},
+			}}
+		},
+		onPut: func(raw []byte) (int, any) {
+			if err := json.Unmarshal(raw, &body); err != nil {
+				t.Errorf("decode secret request: %v", err)
+			}
+			return http.StatusOK, nil
+		},
+	}
+	server := httptest.NewServer(sink)
+	defer server.Close()
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_x")
+	var stderr bytes.Buffer
+	old := *main.OsStderr
+	*main.OsStderr = &stderr
+	defer func() { *main.OsStderr = old }()
+
+	if code := main.CmdSecrets([]string{"set", "--app", "x", "NPM_TOKEN=value", "GH_TOKEN=other", "--build-only"}); code != 0 {
+		t.Fatalf("cmdSecrets set --build-only = %d, want 0", code)
+	}
+	if body.SecretClass != api.SecretClassBuild {
+		t.Fatalf("secret request = %+v", body)
+	}
+	out := stderr.String()
+	if !strings.Contains(out, "now build-only: NPM_TOKEN;") || strings.Contains(out, "build-only: GH_TOKEN;") ||
+		!strings.Contains(out, "until they restart") || !strings.Contains(out, "build.secrets") {
+		t.Fatalf("build-only warning = %q", out)
+	}
+	if code := main.CmdSecrets([]string{"set", "--app", "x", "NPM_TOKEN=value", "--build-only", "--class", api.SecretClassEphemeral}); code != 1 {
+		t.Fatalf("--build-only with --class ephemeral exit = %d, want 1", code)
+	}
+	// No workload acknowledges a build-only secret, so waiting would only time out.
+	if code := main.CmdSecrets([]string{"set", "--app", "x", "NPM_TOKEN=value", "--build-only", "--wait-for-ack"}); code != 1 {
+		t.Fatalf("--build-only with --wait-for-ack exit = %d, want 1", code)
+	}
+	if got := main.SecretDeliveryRowLabel(main.SecretClassDeliveryStatus(api.SecretClassBuild, "pending"), true, nil); got != "builds only, never delivered to the app" {
+		t.Fatalf("build-only delivery label = %q", got)
 	}
 }
 

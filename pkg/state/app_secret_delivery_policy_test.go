@@ -60,3 +60,42 @@ func testManagedPostgresSecretDeliveryPolicy(t *testing.T, access string) {
 		}
 	}
 }
+
+// adr: 20261209114649 — build-only secrets reach no workload.
+func TestBuildOnlySecretDeliveryPolicy(t *testing.T) {
+	rows := []state.AppSecret{
+		{Key: "TOKEN"},
+		{Key: "NPM_TOKEN", SecretClass: state.SecretClassBuild},
+	}
+	for _, tc := range []struct {
+		name      string
+		requested map[string]string
+		release   bool
+	}{
+		{name: "serving defaults"},
+		{name: "release defaults", release: true},
+		// An explicit reference is withheld, not refused: flagging a granted
+		// secret build-only must not fail the app's next start.
+		{name: "explicit grant", requested: map[string]string{"NPM_TOKEN": "secret:NPM_TOKEN", "TOKEN": "secret:TOKEN"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := state.SelectAppSecretsForDelivery(rows, tc.requested, tc.release)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Key != "TOKEN" {
+				t.Fatalf("delivered %+v; want only TOKEN", got)
+			}
+		})
+	}
+	if err := state.CheckBuildSecretSource(rows[1], "NPM_TOKEN", "secret:NPM_TOKEN"); err != nil {
+		t.Fatalf("build source refused: %v", err)
+	}
+	migration := state.AppSecret{Key: "DDL", ManagedPostgresBindingID: "b", ManagedPostgresAccess: "migration"}
+	if err := state.CheckBuildSecretSource(migration, "DDL", "secret:DDL"); err == nil {
+		t.Fatal("a build read a release-only credential")
+	}
+	if got := state.BuildOnlySecretKeys(rows); len(got) != 1 || !got["NPM_TOKEN"] {
+		t.Fatalf("BuildOnlySecretKeys = %v", got)
+	}
+}
