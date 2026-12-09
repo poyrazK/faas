@@ -150,9 +150,9 @@ jobs:
       # package (test files included). Type-checking their importers meant
       # compiling 200+ packages whenever pkg/api changed (25 minutes); the
       # mega tier (ci.yml) builds and vets the whole tree nightly.
-      # Same linter, rules and per-package invocation as the mega tier's
-      # sharded `Go lint` jobs (scripts/ci/lint_go_shard.py), restricted to the
-      # packages this change touches. The complete tree is linted nightly;
+      # Same linter and rules as the mega tier's sharded `Go lint` jobs
+      # (scripts/ci/lint_go_shard.py), restricted to the packages this change
+      # touches. The complete tree is linted nightly;
       # a lint-config change is validated here by
       # `config verify` and fully exercised by the next mega run.
       - name: install linter
@@ -174,9 +174,35 @@ jobs:
           GOMEMLIMIT: 10GiB
           GOGC: 100
           GOMAXPROCS: 4
+        # One invocation analyses the selected packages concurrently on the
+        # runner's 4 cores and loads shared dependencies once. The former
+        # one-package-at-a-time loop summed the large packages (pkg/state
+        # ~8m, apidserver ~7m, cmd/gregale ~6m, pkg/api ~5m): broad PRs spent
+        # 25–43 minutes here. Generated packages (sqlc, protobuf) are skipped:
+        # nobody edits them by hand, and pkg/state/sqlc alone took ~4 minutes;
+        # the mega tier still lints them nightly. If the combined run errors
+        # (exit code other than 1 = findings, e.g. out of memory), fall back to
+        # the per-package loop so a resource limit never hides findings.
         run: |
-          failed=()
+          pkgs=()
           for pkg in $PKGS; do
+            case "$pkg" in
+              */sqlc|*/sqlc/*|./api/proto/*) echo "Skipping generated $pkg" ;;
+              *) pkgs+=("$pkg") ;;
+            esac
+          done
+          (( ${#pkgs[@]} )) || exit 0
+          echo "Checking ${pkgs[*]}"
+          status=0
+          golangci-lint run --timeout=30m "${pkgs[@]}" || status=$?
+          if (( status == 0 )); then exit 0; fi
+          if (( status == 1 )); then
+            echo "::error::lint findings in the changed packages (see above)"
+            exit 1
+          fi
+          echo "::warning::combined golangci-lint run exited $status; retrying one package at a time"
+          failed=()
+          for pkg in "${pkgs[@]}"; do
             echo "Checking $pkg"
             golangci-lint run --timeout=20m "$pkg" || failed+=("$pkg")
           done
