@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/pgexport"
@@ -37,6 +38,15 @@ func TestArchiveReceiptAndPayload(t *testing.T) {
 	var output bytes.Buffer
 	if err := m.Copy(&output, bytes.NewReader(body)); err != nil || !bytes.Equal(output.Bytes(), body) {
 		t.Fatalf("verified payload failed: %v", err)
+	}
+	for _, length := range []int{0, 2, 5, len(body)} {
+		interrupted := io.MultiReader(bytes.NewReader(body[:length]), iotest.ErrReader(io.ErrUnexpectedEOF))
+		if err := m.Copy(io.Discard, interrupted); !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrArchive) {
+			t.Fatalf("transport failure at byte %d lost its identity: %v", length, err)
+		}
+	}
+	if err := ConfirmUpload(iotest.ErrReader(io.ErrUnexpectedEOF)); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("interrupted upload marker was reported as corruption: %v", err)
 	}
 	corrupt := bytes.Clone(body)
 	corrupt[6] ^= 1

@@ -1,3 +1,4 @@
+import datetime
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
@@ -14,9 +15,12 @@ def _get_kwargs(
     organization: str,
     id: str,
     *,
-    since_seconds: int | Unset = 3600,
+    since_seconds: int | Unset = UNSET,
     sqlstate: str | Unset = UNSET,
     limit: int | Unset = 40,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    binding: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -26,6 +30,18 @@ def _get_kwargs(
     params["sqlstate"] = sqlstate
 
     params["limit"] = limit
+
+    json_from_: str | Unset = UNSET
+    if not isinstance(from_, Unset):
+        json_from_ = from_.isoformat()
+    params["from"] = json_from_
+
+    json_until: str | Unset = UNSET
+    if not isinstance(until, Unset):
+        json_until = until.isoformat()
+    params["until"] = json_until
+
+    params["binding"] = binding
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -70,9 +86,12 @@ def sync_detailed(
     id: str,
     *,
     client: AuthenticatedClient | Client,
-    since_seconds: int | Unset = 3600,
+    since_seconds: int | Unset = UNSET,
     sqlstate: str | Unset = UNSET,
     limit: int | Unset = 40,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    binding: str | Unset = UNSET,
 ) -> Response[ManagedPostgresErrorHistory | Problem]:
     """Read recent errors from native PostgreSQL pooled connections for the organization.
 
@@ -82,9 +101,12 @@ def sync_detailed(
     Args:
         organization (str):
         id (str):
-        since_seconds (int | Unset):  Default: 3600.
+        since_seconds (int | Unset):
         sqlstate (str | Unset):
         limit (int | Unset):  Default: 40.
+        from_ (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
+        binding (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -100,6 +122,9 @@ def sync_detailed(
         since_seconds=since_seconds,
         sqlstate=sqlstate,
         limit=limit,
+        from_=from_,
+        until=until,
+        binding=binding,
     )
 
     response = client.get_httpx_client().request(
@@ -114,9 +139,12 @@ def sync(
     id: str,
     *,
     client: AuthenticatedClient | Client,
-    since_seconds: int | Unset = 3600,
+    since_seconds: int | Unset = UNSET,
     sqlstate: str | Unset = UNSET,
     limit: int | Unset = 40,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    binding: str | Unset = UNSET,
 ) -> ManagedPostgresErrorHistory | Problem | None:
     """Read recent errors from native PostgreSQL pooled connections for the organization.
 
@@ -126,9 +154,12 @@ def sync(
     Args:
         organization (str):
         id (str):
-        since_seconds (int | Unset):  Default: 3600.
+        since_seconds (int | Unset):
         sqlstate (str | Unset):
         limit (int | Unset):  Default: 40.
+        from_ (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
+        binding (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -145,6 +176,9 @@ def sync(
         since_seconds=since_seconds,
         sqlstate=sqlstate,
         limit=limit,
+        from_=from_,
+        until=until,
+        binding=binding,
     ).parsed
 
 
@@ -153,9 +187,12 @@ async def asyncio_detailed(
     id: str,
     *,
     client: AuthenticatedClient | Client,
-    since_seconds: int | Unset = 3600,
+    since_seconds: int | Unset = UNSET,
     sqlstate: str | Unset = UNSET,
     limit: int | Unset = 40,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    binding: str | Unset = UNSET,
 ) -> Response[ManagedPostgresErrorHistory | Problem]:
     """Read recent errors from native PostgreSQL pooled connections for the organization.
 
@@ -165,9 +202,12 @@ async def asyncio_detailed(
     Args:
         organization (str):
         id (str):
-        since_seconds (int | Unset):  Default: 3600.
+        since_seconds (int | Unset):
         sqlstate (str | Unset):
         limit (int | Unset):  Default: 40.
+        from_ (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
+        binding (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -183,6 +223,9 @@ async def asyncio_detailed(
         since_seconds=since_seconds,
         sqlstate=sqlstate,
         limit=limit,
+        from_=from_,
+        until=until,
+        binding=binding,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -195,9 +238,12 @@ async def asyncio(
     id: str,
     *,
     client: AuthenticatedClient | Client,
-    since_seconds: int | Unset = 3600,
+    since_seconds: int | Unset = UNSET,
     sqlstate: str | Unset = UNSET,
     limit: int | Unset = 40,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    binding: str | Unset = UNSET,
 ) -> ManagedPostgresErrorHistory | Problem | None:
     """Read recent errors from native PostgreSQL pooled connections for the organization.
 
@@ -207,9 +253,12 @@ async def asyncio(
     Args:
         organization (str):
         id (str):
-        since_seconds (int | Unset):  Default: 3600.
+        since_seconds (int | Unset):
         sqlstate (str | Unset):
         limit (int | Unset):  Default: 40.
+        from_ (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
+        binding (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -227,5 +276,8 @@ async def asyncio(
             since_seconds=since_seconds,
             sqlstate=sqlstate,
             limit=limit,
+            from_=from_,
+            until=until,
+            binding=binding,
         )
     ).parsed

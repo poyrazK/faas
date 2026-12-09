@@ -328,7 +328,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"bucket sync recovery review", "bucket sync review-candidates"},
 	{"bucket sync recovery apply", "bucket sync apply-review"},
 	{"bucket sync recovery rollback", "bucket sync rollback-review"},
-	{"bucket sync recovery get", "bucket sync recovery-status"},
+	{"bucket sync recovery status", "bucket sync recovery-status"},
 	{"bucket sync recovery prune", "bucket sync recovery-cleanup"},
 	{"bucket", "bucket"},
 	{"pipeline connection explain", "pipeline connection guide"},
@@ -644,6 +644,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp server approvals set", "mcp approval-channels"},
 	{"mcp observer", "mcp tasks observer"},
 	{"environment check", "projects environments preflight"},
+	{"environment writer evidence", "projects environments writer-evidence"},
 	{"environment cancel", "projects environments abort"},
 	{"environment gitops promotion create", "projects environments gitops promotion-pr"},
 	{"environment gitops recovery create", "projects environments gitops rollback-pr"},
@@ -816,6 +817,26 @@ var cliTreeAliases = []cliTreeAlias{
 	{"postgres drill plan", "postgres restore-drill-plan"},
 	{"postgres incident get", "postgres incident"},
 	{"postgres migration check", "postgres migration preflight"},
+
+	// Managed PostgreSQL workflows. Earlier spellings remain accepted.
+	{"environment backup alerts", "projects environments backup-alerts"},
+	{"environment backup check", "projects environments backup-check"},
+	{"environment backup coverage", "projects environments backup-coverage"},
+	{"environment backup policy", "projects environments backup-policy"},
+	{"environment backup refresh", "projects environments backup-refresh"},
+	{"postgres backup get", "postgres backup refresh-status"},
+	{"postgres backup schedule issues", "postgres backup-schedule-issues"},
+	{"postgres backup schedule recover", "postgres backup-schedule-recovery"},
+	{"postgres promotion capture", "postgres promotion-capture"},
+	{"postgres promotion capture plan", "postgres promotion-capture preview"},
+	{"postgres recovery ci", "postgres recovery-ci"},
+	{"postgres recovery ci plan", "postgres recovery-ci preflight"},
+	{"postgres recovery ci create", "postgres recovery-ci issue-credential"},
+	{"postgres recovery ci run", "postgres recovery-ci dispatch"},
+	{"postgres recovery export", "postgres recovery-record"},
+	{"postgres drill schedule", "postgres restore-drill-schedule"},
+	{"postgres schema capture", "postgres schema snapshot"},
+	{"postgres schema generate", "postgres schema manifest"},
 
 	// Operator tools live under the hidden admin command (rule 7) and keep
 	// their names; the naming rules cover the customer tree.

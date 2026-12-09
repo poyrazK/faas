@@ -8,6 +8,8 @@ import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
 import type { FieldError } from './FieldError.js';
 import type { LogExcerpt } from './LogExcerpt.js';
 import type { MCPToolScanFinding } from './MCPToolScanFinding.js';
+import type { ProjectPromotionBackupGate } from './ProjectPromotionBackupGate.js';
+import type { ProjectPromotionPostgresSchemaObservation } from './ProjectPromotionPostgresSchemaObservation.js';
 import type { ReleaseApprovalStatus } from './ReleaseApprovalStatus.js';
 import type { ReleaseFreeze } from './ReleaseFreeze.js';
 import type { ReleaseRestorePoint } from './ReleaseRestorePoint.js';
@@ -38,6 +40,8 @@ import type { SourceConfigurationPreflight } from './SourceConfigurationPrefligh
  */
 export type Problem = {
   configuration_preflight?: SourceConfigurationPreflight;
+  promotion_backup_gate?: ProjectPromotionBackupGate;
+  promotion_schema_check?: ProjectPromotionPostgresSchemaObservation;
   /**
    * Retained-event evidence for a rejected guarded promotion.
    */

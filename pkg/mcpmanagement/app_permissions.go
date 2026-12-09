@@ -84,6 +84,10 @@ func (m *management) authorizeToolArgs(ctx context.Context, args any, write bool
 	if preview, ok := args.(previewRequestArgs); ok {
 		args = appArgs{App: preview.App}
 	}
+	if writer, ok := args.(postgresWriterEvidenceArgs); ok {
+		// The handler checks the selected app in both environments without requiring whole-project consent.
+		args = appArgs{App: writer.App}
+	}
 	if m.opts.AllowedApps == nil && m.opts.Environments == nil {
 		return nil
 	}

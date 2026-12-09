@@ -944,15 +944,28 @@ var dtoExclude = map[string]bool{
 	"RolloutInvestigationRepairLookup":  true, // Inline in RolloutInvestigationReadyWebhookPayload.
 	"RolloutOutcomeWebhookVerification": true, // Inline in RolloutOutcomeWebhookPayload.
 
-	"ReleaseEventHandlerCheckPolicy":         true, // Source manifest declaration.
-	"ReleaseEventHandlerFixture":             true, // Source manifest fixture.
-	"ReleaseEventHandlerExpectedEvent":       true, // Source manifest assertion.
-	"ReleaseEventExecutionWatchPolicy":       true, // Source manifest declaration.
-	"ListReleasePerformanceSnapshotsOptions": true, // Client-side query options, represented as parameters.
-	"ProjectReleaseActivationDiffOptions":    true, // Client-side query options, represented as parameters.
-	"ReleasePerformanceSnapshotEvidence":     true, // Embedded in ReleasePerformanceSnapshot.
-	"APISandboxPartnerStep":                  true, // internal permit for an in-flight guest request
-	"ImageBaseLayer":                         true, // declared inline as ImageBase.layers items
+	// Outbound webhook event data lives outside the management API schemas.
+	"PostgresBackupFirstRunOverdueWebhookPayload":  true,
+	"PostgresBackupFirstRunWebhookPayload":         true,
+	"PostgresBackupScheduleRecoveryWebhookPayload": true,
+	"PostgresPromotionQueryRegressionPayload":      true,
+	// Go query builders and filters are expressed as parameters on their routes.
+	"PostgresPromotionQueryAlertPreviewOptions":  true,
+	"ProjectBackupSchedulePageOptions":           true,
+	"ProjectBackupScheduleRecoveryScope":         true,
+	"ProjectBackupScheduleRecoveryStatusOptions": true,
+	"ProjectEnvironmentBackupAlertListOptions":   true,
+	"ProjectEnvironmentBackupBatchPlanOptions":   true,
+	"ProjectEnvironmentBackupRefreshRef":         true,
+	"ReleaseEventHandlerCheckPolicy":             true, // Source manifest declaration.
+	"ReleaseEventHandlerFixture":                 true, // Source manifest fixture.
+	"ReleaseEventHandlerExpectedEvent":           true, // Source manifest assertion.
+	"ReleaseEventExecutionWatchPolicy":           true, // Source manifest declaration.
+	"ListReleasePerformanceSnapshotsOptions":     true, // Client-side query options, represented as parameters.
+	"ProjectReleaseActivationDiffOptions":        true, // Client-side query options, represented as parameters.
+	"ReleasePerformanceSnapshotEvidence":         true, // Embedded in ReleasePerformanceSnapshot.
+	"APISandboxPartnerStep":                      true, // internal permit for an in-flight guest request
+	"ImageBaseLayer":                             true, // declared inline as ImageBase.layers items
 	// Gateway control listener messages are internal.
 	"CacheInspectControlRequest":  true,
 	"CacheInspectControlResponse": true,
@@ -1973,6 +1986,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_pool_evidence.go"),       // Scoped serving-replica pool evidence for scale previews.
 		filepath.Join(root, "pkg", "api", "postgres_migration_rehearsal.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_runs.go"),
+		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_schedule.go"),
+		filepath.Join(root, "pkg", "api", "managed_postgres_recovery.go"),
+		filepath.Join(root, "pkg", "api", "managed_postgres_recovery_alerts.go"),
 		filepath.Join(root, "pkg", "api", "data_api_usage.go"),          // ADR-20261019102108 runtime usage reports and owner views.
 		filepath.Join(root, "pkg", "api", "data_api_change_events.go"),  // ADR-20261022121642 runtime change hook publications.
 		filepath.Join(root, "pkg", "api", "data_api_access.go"),         // ADR-20261016151947 access settings for live reads without a token.
@@ -2186,6 +2202,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "project_promotion_control.go"),
 		filepath.Join(root, "pkg", "api", "project_promotion_health.go"),
 		filepath.Join(root, "pkg", "api", "project_promotion_migration_recovery.go"),
+		filepath.Join(root, "pkg", "api", "project_promotion_postgres_recovery.go"),
+		filepath.Join(root, "pkg", "api", "project_promotion_postgres_backup_policy.go"),
+		filepath.Join(root, "pkg", "api", "project_promotion_postgres_schema.go"),
+		filepath.Join(root, "pkg", "api", "project_promotion_postgres_writer.go"),
 		filepath.Join(root, "pkg", "api", "project_promotion_secrets.go"),
 		filepath.Join(root, "pkg", "api", "deployment_readiness.go"),
 		filepath.Join(root, "pkg", "api", "domain_readiness.go"),
@@ -2356,6 +2376,43 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "managed_postgres_diagnostics.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_table_health.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_binding_timeouts.go"),
+		filepath.Join(root, "pkg", "api", "managed_postgres_backup_refresh.go"),
+		filepath.Join(root, "pkg", "api", "postgres_migration_traffic_budget.go"),
+		filepath.Join(root, "pkg", "api", "postgres_migration_traffic_coverage.go"),
+		filepath.Join(root, "pkg", "api", "postgres_migration_traffic_setup.go"),
+		filepath.Join(root, "pkg", "api", "postgres_migration_traffic_workload.go"),
+		filepath.Join(root, "pkg", "api", "postgres_migration_writers.go"),
+		filepath.Join(root, "pkg", "api", "postgres_promotion_capture_history.go"),
+		filepath.Join(root, "pkg", "api", "postgres_promotion_capture_readiness.go"),
+		filepath.Join(root, "pkg", "api", "postgres_promotion_query_alert.go"),
+		filepath.Join(root, "pkg", "api", "postgres_promotion_query_alert_preview.go"),
+		filepath.Join(root, "pkg", "api", "postgres_promotion_query_capture.go"),
+		filepath.Join(root, "pkg", "api", "postgres_promotion_timeline.go"),
+		filepath.Join(root, "pkg", "api", "postgres_promotion_verification.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_change.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_first_run.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_first_run_follow_up.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_first_run_webhook.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_history.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_impact.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_issues.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_pending_diagnostics.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_promotion_recheck.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_recommendations.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_recovery.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_recovery_next_step.go"),
+		filepath.Join(root, "pkg", "api", "project_backup_schedule_recovery_status.go"),
+		filepath.Join(root, "pkg", "api", "project_environment_backup_alert.go"),
+		filepath.Join(root, "pkg", "api", "project_environment_backup_alert_list.go"),
+		filepath.Join(root, "pkg", "api", "project_environment_backup_batch.go"),
+		filepath.Join(root, "pkg", "api", "project_environment_backup_batch_follow_up.go"),
+		filepath.Join(root, "pkg", "api", "project_environment_backup_batch_progress.go"),
+		filepath.Join(root, "pkg", "api", "project_environment_backup_completion_forecast.go"),
+		filepath.Join(root, "pkg", "api", "project_environment_backup_coverage.go"),
+		filepath.Join(root, "pkg", "api", "project_environment_backup_refresh.go"),
+		filepath.Join(root, "pkg", "api", "project_environment_backup_schedule_preview.go"),
+		filepath.Join(root, "pkg", "api", "project_environment_backup_schedule_timing.go"),
+		filepath.Join(root, "pkg", "api", "project_environment_backup_steps.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_backup_schedule.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_error_history.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill.go"),
@@ -2584,6 +2641,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "managed_postgres_masked_branch.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_import.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_export.go"),
+		filepath.Join(root, "pkg", "api", "managed_postgres_backup_verification.go"),
+		filepath.Join(root, "pkg", "api", "managed_postgres_backup_check.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_migration.go"),
 		filepath.Join(root, "pkg", "api", "debug_rollout.go"),          // ADR-1447 amendment: rollout explanation + debug status
 		filepath.Join(root, "pkg", "api", "agent_connections.go"),      // ADR-20261030133644: connected agents
@@ -2642,6 +2701,20 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		dtos["ManagedPostgresSessions"][field] = required
 	}
 	dtos["ManagedPostgresSessionSample"] = diagnosticsDTOs["SessionSample"]
+	dtos["ManagedPostgresLockBlockerSession"] = diagnosticsDTOs["LockBlockerSession"]
+	// The wire names distinguish these uses of shared PostgreSQL DTOs.
+	dtos["ManagedPostgresErrorHistoryExactWindow"] = dtos["ManagedPostgresErrorHistoryWindow"]
+	delete(dtos, "ManagedPostgresErrorHistoryWindow")
+	dtos["BackupScheduleFirstRunWindowArgs"] = dtos["ProjectBackupScheduleRecommendationArgs"]
+	delete(dtos, "ProjectBackupScheduleRecommendationArgs")
+	dtos["ProjectEnvironmentBackupCoverageAction"] = dtos["ProjectEnvironmentBackupAlertAction"]
+	for field := range dtos["PostgresMigrationWriterCaseResult"] {
+		dtos["PostgresMigrationWriterCase"][field] = true
+	}
+	delete(dtos, "PostgresMigrationWriterCaseResult")
+	for field := range dtos["PostgresPromotionQueryCaptureMetadata"] {
+		dtos["PostgresPromotionQueryCapture"][field] = true
+	}
 	dtos["ManagedPostgresSession"] = diagnosticsDTOs["SessionRow"]
 	// This public SDK schema names an inline Go map. Verify its actual wire
 	// shape before including it in both directions of schema parity.

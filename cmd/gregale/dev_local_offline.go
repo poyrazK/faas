@@ -160,11 +160,15 @@ const devOfflinePullTimeout = 15 * time.Minute
 // ensureOfflineImage pulls image when it is not present locally, with its own
 // longer timeout and a progress line, so a slow first pull is not killed.
 func ensureOfflineImage(ctx context.Context, image string, progress io.Writer) error {
-	if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", image); err == nil {
+	return ensureDockerImage(ctx, nil, image, progress)
+}
+
+func ensureDockerImage(ctx context.Context, dockerOptions []string, image string, progress io.Writer) error {
+	if _, err := docker(ctx, append(dockerOptions, "image", "inspect", "--format", "{{.Id}}", image)...); err == nil {
 		return nil
 	}
 	_, _ = fmt.Fprintf(progress, "Pulling %s (first run only)...\n", image)
-	if _, err := dockerWithTimeout(ctx, devOfflinePullTimeout, "pull", image); err != nil {
+	if _, err := dockerWithTimeout(ctx, devOfflinePullTimeout, append(dockerOptions, "pull", image)...); err != nil {
 		return fmt.Errorf("pull %s: %w", image, err)
 	}
 	return nil

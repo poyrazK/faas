@@ -100,7 +100,7 @@ func TestUnavailableCapabilitiesHideTheirTools(t *testing.T) {
 		status int
 		listed bool
 	}{
-		"hidden":   {body: `{"plan":"free","capabilities":[{"key":"incidents","enabled":false}],"hidden_capabilities":["agents","log-search","product-analytics","saved-insights","application-auth"]}`, status: 200},
+		"hidden":   {body: `{"plan":"free","capabilities":[{"key":"incidents","enabled":false}],"hidden_capabilities":["agents","log-search","product-analytics","saved-insights","application-auth","native-postgres-operations"]}`, status: 200},
 		"released": {body: `{"plan":"pro","capabilities":[{"key":"incidents","enabled":true}]}`, status: 200, listed: true},
 		"failed":   {status: 503, listed: true},
 	} {
@@ -122,8 +122,9 @@ func TestUnavailableCapabilitiesHideTheirTools(t *testing.T) {
 			}
 			names := toolNamesOf(catalog.Tools)
 			for tool := range toolCapability {
-				if slices.Contains(names, tool) != tc.listed {
-					t.Errorf("%s listed=%v, want %v", tool, !tc.listed, tc.listed)
+				want := tc.listed && tool != applyPostgresBackupRefreshTool && tool != applyEnvironmentBackupBatchTool
+				if listed := slices.Contains(names, tool); listed != want {
+					t.Errorf("%s listed=%v, want %v", tool, listed, want)
 				}
 			}
 			if !slices.Contains(names, "gregale_get_logs") {

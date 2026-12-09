@@ -108,9 +108,12 @@ type ObjectMultipartURLCapabilityStore interface {
 
 type ObjectURLCapabilityStore interface {
 	IssueObjectURLCredential(context.Context, ObjectS3Credential, ObjectUploadCompletion, api.ObjectStoragePolicy) (ObjectS3Credential, ObjectUploadCompletion, error)
-	// DispatchObjectURLUpload meters the winning attempt at the same commit
-	// boundary as its single-dispatch fence. Losing retries spend no request.
-	DispatchObjectURLUpload(context.Context, string, string, string) (ObjectUploadCompletion, error)
+	// StartPostgresBackupURLUpload claims the prepared receipt for one
+	// staging request and keeps it live while the gateway reads the body.
+	StartPostgresBackupURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error)
+	// DispatchObjectURLUpload meters the winning attempt at the single-dispatch
+	// fence. A staged archive must supply its staging token.
+	DispatchObjectURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error)
 }
 
 // ObjectURLDownloadClaimStore owns the single-dispatch fence and life of a
@@ -292,11 +295,29 @@ func validObjectURLCredential(c ObjectS3Credential, receipt ObjectUploadCompleti
 	return c.Permission == ObjectBucketPermissionRead && u.ReceiptID == "" && receipt.ID == ""
 }
 
+// ObjectPostgresBackupURLLabel is set only when the managed backup worker
+// issues a capability. User-created S3 credentials have no URL capability.
+const ObjectPostgresBackupURLLabel = "managed-postgres-backup"
+
+func (c ObjectS3Credential) PostgresBackupURL() bool {
+	u := c.URL
+	return c.Label == ObjectPostgresBackupURLLabel && u != nil && u.APIKeyID == "" && u.Multipart == nil && u.JobArtifact == nil &&
+		strings.HasPrefix(u.Request.Key, "postgres-backups/") && strings.HasSuffix(u.Request.Key, ".dump") &&
+		(u.Request.Method == http.MethodPut || u.Request.Method == http.MethodGet)
+}
+
 func validObjectURLCredentialIdentity(c ObjectS3Credential, now time.Time) bool {
 	u := c.URL
 	plain := c
 	plain.URL = nil
-	if u == nil || !validObjectS3Credential(plain) || c.ManagedAppID != "" || c.RotationParentID != "" || !u.ExpiresAt.After(now) || u.ExpiresAt.After(now.Add(time.Duration(u.Request.ExpiresIn)*time.Second)) {
+	if u == nil || !validObjectS3Credential(plain) || c.ManagedAppID != "" || c.RotationParentID != "" || !u.ExpiresAt.After(now) {
+		return false
+	}
+	maxValidity := time.Duration(u.Request.ExpiresIn) * time.Second
+	if c.PostgresBackupURL() && u.Request.Method == http.MethodPut {
+		maxValidity += api.ObjectPostgresBackupTransferTimeout
+	}
+	if u.ExpiresAt.After(now.Add(maxValidity)) {
 		return false
 	}
 	for _, id := range []string{c.ID, c.AccountID, c.BucketID} {

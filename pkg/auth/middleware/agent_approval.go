@@ -103,6 +103,18 @@ func (m *Middleware) RequireAgentApprovalForApp(w http.ResponseWriter, r *http.R
 	return m.gateAgentRequest(w, r, acct, *key, agentapproval.UploadCommitRule)
 }
 
+// RequireAgentApprovalForPostgresBackupRefresh gates a new operation after
+// its exact destination is resolved. Admitted operations may be read or replayed
+// without creating a second approval request.
+func (m *Middleware) RequireAgentApprovalForPostgresBackupRefresh(w http.ResponseWriter, r *http.Request, acct state.Account, key *state.APIKey) bool {
+	if key == nil || !ProjectLimitable(*key) {
+		return false
+	}
+	return m.gateAgentRequest(w, r, acct, *key, agentapproval.Rule{
+		Category: api.AgentApprovalProduction, Required: true, Window: api.AgentApprovalTTL,
+	})
+}
+
 // productionApp reports whether an app serves production: previews and
 // developer environments name their parent app.
 func productionApp(app state.App) bool {

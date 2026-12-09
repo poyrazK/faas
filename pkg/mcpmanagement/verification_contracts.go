@@ -7,8 +7,8 @@ import (
 )
 
 func isApplyTool(name string) bool {
-	// Rebuilds use the native saved receipt and its exact watch.
-	return name != applyDeploymentRebuildTool && (strings.HasPrefix(name, "gregale_apply_") || name == "gregale_promote_deployment")
+	// Native rebuild and backup workflows carry their own durable verification receipts.
+	return name != applyDeploymentRebuildTool && name != applyPostgresBackupRefreshTool && name != applyEnvironmentBackupBatchTool && (strings.HasPrefix(name, "gregale_apply_") || name == "gregale_promote_deployment")
 }
 
 func verificationSchema(detailed bool) map[string]any {

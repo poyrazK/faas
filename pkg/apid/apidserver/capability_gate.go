@@ -72,11 +72,11 @@ func (s *server) capabilityPathHidden(r *http.Request) bool {
 }
 
 // capabilityAllowed hides an authenticated route whose capability flag is
-// off for the caller. It runs before app and organization resources are
-// resolved, so a hidden route never reveals whether the resource exists.
+// off for the caller. Most routes run it before resolving resources. Routes
+// needing organization context for session rollout run it after access checks.
 func (s *server) capabilityAllowed(next accountHandler) accountHandler {
 	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-		if !s.capabilityAllowedFor(r, acct) {
+		if !s.capabilityAllowedFor(r, actorAccount(r, acct)) {
 			if eventPublishRoutes[r.Pattern] {
 				api.WriteProblem(w, api.ErrEventsPaused(true))
 				return

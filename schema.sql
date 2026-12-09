@@ -11493,6 +11493,74 @@ $$;
 
 
 --
+-- Name: enqueue_project_postgres_promotion_capture(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enqueue_project_postgres_promotion_capture() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- The recorded result and the enqueue use the same eligibility snapshot.
+    WITH selection AS MATERIALIZED (
+        SELECT e.id AS environment_id, p.org_id, b.id AS binding_id, b.app_id, d.id AS database_id,
+               d.account_id AS database_account_id, d.provider_resource_id,
+               COALESCE(decision.capture_expires_at, existing.expires_at) AS existing_expiry,
+               CASE
+                   WHEN decision.capture_expires_at IS NOT NULL OR existing.promotion_id IS NOT NULL THEN 'capture_scheduled'
+                   WHEN NEW.verification_status = 'failed' THEN 'verification_failed'
+                   WHEN NEW.status = 'failed' THEN 'promotion_failed'
+                   WHEN NEW.completed_at IS NULL OR NEW.previous_target_release_set_id IS NULL OR NEW.target_release_set_id IS NULL
+                       THEN 'release_graph_unavailable'
+                   WHEN NEW.previous_target_release_set_id = NEW.target_release_set_id THEN 'release_unchanged'
+                   WHEN policy.binding_id IS NULL THEN 'capture_disabled'
+                   WHEN policy.enabled_at > NEW.created_at THEN 'capture_enabled_after_promotion_started'
+                   WHEN d.provider_resource_id IS NULL THEN 'capture_target_unavailable'
+                   ELSE 'capture_scheduled'
+               END AS decision_code
+        FROM project_environments e
+        JOIN projects p ON p.id = e.project_id
+        LEFT JOIN project_postgres_capture_policies policy ON policy.environment_id = e.id AND policy.org_id = p.org_id
+        LEFT JOIN managed_postgres_bindings b ON b.id = policy.binding_id AND b.scope = e.slug AND b.deleted_at IS NULL
+        LEFT JOIN apps a ON a.id = b.app_id AND a.project_id = e.project_id
+        LEFT JOIN managed_postgres_databases d ON a.id IS NOT NULL AND d.id = b.database_id
+            AND d.account_id = b.database_account_id AND d.org_id = policy.org_id AND d.deleted_at IS NULL
+        LEFT JOIN project_postgres_promotion_capture_decisions decision ON decision.promotion_id = NEW.id
+            AND decision.environment_id = e.id AND decision.org_id = p.org_id
+        LEFT JOIN project_postgres_promotion_captures existing ON existing.promotion_id = NEW.id
+            AND existing.environment_id = e.id AND existing.org_id = p.org_id
+        WHERE e.project_id = NEW.project_id AND e.account_id = NEW.account_id AND e.slug = NEW.to_environment
+    ), enqueued AS (
+        INSERT INTO project_postgres_promotion_captures (
+            promotion_id, environment_id, binding_id, app_id, database_id, org_id,
+            database_account_id, provider_resource_id, previous_release_id, target_release_id,
+            ready_at, next_attempt_at, expires_at
+        )
+        SELECT NEW.id, environment_id, binding_id, app_id, database_id, org_id,
+               database_account_id, provider_resource_id, NEW.previous_target_release_set_id, NEW.target_release_set_id,
+               NEW.completed_at + interval '30 minutes', NEW.completed_at + interval '31 minutes',
+               NEW.completed_at + interval '720 hours'
+        FROM selection
+        WHERE decision_code = 'capture_scheduled' AND existing_expiry IS NULL
+        ON CONFLICT (promotion_id) DO NOTHING
+        RETURNING expires_at
+    )
+    INSERT INTO project_postgres_promotion_capture_decisions AS current
+        (promotion_id, environment_id, org_id, code, capture_expires_at)
+    SELECT NEW.id, selection.environment_id, selection.org_id,
+           CASE WHEN decision_code = 'capture_scheduled' AND COALESCE(enqueued.expires_at, existing_expiry) IS NULL
+                THEN 'capture_target_unavailable' ELSE decision_code END,
+           COALESCE(enqueued.expires_at, existing_expiry)
+    FROM selection LEFT JOIN enqueued ON true
+    ON CONFLICT (promotion_id) DO UPDATE
+    SET code = EXCLUDED.code, recorded_at = EXCLUDED.recorded_at, capture_expires_at = EXCLUDED.capture_expires_at
+    WHERE current.code <> 'capture_scheduled' AND current.environment_id = EXCLUDED.environment_id
+        AND current.org_id = EXCLUDED.org_id;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: enqueue_realtime_channel_acknowledgement(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -26832,7 +26900,7 @@ CREATE TABLE public.object_storage_s3_credentials (
     CONSTRAINT object_storage_s3_credentials_secret_sealed_check CHECK ((length(secret_sealed) > 0)),
     CONSTRAINT object_storage_s3_credentials_status_check CHECK ((status = ANY (ARRAY['active'::text, 'revoked'::text]))),
     CONSTRAINT object_storage_s3_credentials_url_api_key_id_check CHECK (((url_api_key_id IS NULL) OR (url_api_key_id <> '00000000-0000-0000-0000-000000000000'::uuid))),
-    CONSTRAINT object_url_credential_shape CHECK ((((url_request IS NULL) AND (url_api_key_id IS NULL) AND (url_expires_at IS NULL) AND (url_receipt_id IS NULL)) OR ((url_request IS NOT NULL) AND (url_expires_at IS NOT NULL) AND (url_expires_at > created_at) AND (url_expires_at <= (created_at + '00:15:00'::interval)) AND (managed_app_id IS NULL) AND (rotation_parent_id IS NULL) AND ((((url_request ->> 'method'::text) = 'PUT'::text) AND (permission = 'write'::text) AND (((NOT (url_request ? 'multipart'::text)) AND (url_receipt_id IS NOT NULL)) OR ((url_request ? 'multipart'::text) AND (url_receipt_id IS NULL)))) OR (((url_request ->> 'method'::text) = ANY (ARRAY['GET'::text, 'HEAD'::text])) AND (permission = 'read'::text) AND (url_receipt_id IS NULL))))))
+    CONSTRAINT object_url_credential_transfer_shape CHECK ((((url_request IS NULL) AND (url_api_key_id IS NULL) AND (url_expires_at IS NULL) AND (url_receipt_id IS NULL)) OR ((url_request IS NOT NULL) AND (url_expires_at IS NOT NULL) AND (url_expires_at > created_at) AND ((url_expires_at <= (created_at + '00:15:00'::interval)) OR ((label = 'managed-postgres-backup'::text) AND (url_api_key_id IS NULL) AND (COALESCE((url_request ->> 'method'::text), ''::text) = 'PUT'::text) AND (COALESCE((url_request ->> 'key'::text), ''::text) ~~ 'postgres-backups/%.dump'::text) AND (NOT (url_request ? 'multipart'::text)) AND (NOT (url_request ? 'job_artifact'::text)) AND (url_expires_at <= (created_at + '01:20:00'::interval)))) AND (managed_app_id IS NULL) AND (rotation_parent_id IS NULL) AND ((((url_request ->> 'method'::text) = 'PUT'::text) AND (permission = 'write'::text) AND (((NOT (url_request ? 'multipart'::text)) AND (url_receipt_id IS NOT NULL)) OR ((url_request ? 'multipart'::text) AND (url_receipt_id IS NULL)))) OR (((url_request ->> 'method'::text) = ANY (ARRAY['GET'::text, 'HEAD'::text])) AND (permission = 'read'::text) AND (url_receipt_id IS NULL))))))
 );
 
 
@@ -29376,7 +29444,15 @@ BEGIN
  END IF;
  IF TG_OP='INSERT' THEN
   IF NEW.write_phase<>'prepared' OR NEW.status<>'pending' THEN RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_url_capability_fenced',MESSAGE='Signed URL requires a prepared write'; END IF;
-  NEW.recovery_retry_at:=c.url_expires_at;
+  -- Archive credentials outlive the signed start window so a request that
+  -- has begun staging can still dispatch after that window has closed.
+  NEW.recovery_retry_at:=CASE
+   WHEN c.label='managed-postgres-backup' AND c.url_api_key_id IS NULL
+    AND c.url_request->>'method'='PUT' AND c.url_request->>'key' LIKE 'postgres-backups/%.dump'
+    AND NOT (c.url_request ? 'multipart') AND NOT (c.url_request ? 'job_artifact')
+    AND c.url_expires_at>c.created_at+interval '65 minutes'
+   THEN c.url_expires_at-interval '65 minutes' ELSE c.url_expires_at
+  END;
  ELSE
   IF (NEW.id,NEW.account_id,NEW.app_id,NEW.bucket_id,NEW.subject_id,NEW.object_key,NEW.bytes,NEW.content_type,NEW.origin,NEW.encryption_snapshot) IS DISTINCT FROM
    (OLD.id,OLD.account_id,OLD.app_id,OLD.bucket_id,OLD.subject_id,OLD.object_key,OLD.bytes,OLD.content_type,OLD.origin,OLD.encryption_snapshot) THEN
@@ -29704,6 +29780,29 @@ BEGIN
  END IF;
  RETURN OLD;
 END $$;
+
+
+--
+-- Name: protect_promotion_writer_dispatch(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.protect_promotion_writer_dispatch() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM project_environment_promotion_writer_evidence
+        WHERE promotion_id = OLD.promotion_id AND (
+            payload #>> '{receipt,dispatch,verdict,status}' IS DISTINCT FROM 'passed'
+            OR coalesce(current_setting('faas.promotion_writer_dispatch', true), '') <>
+                OLD.promotion_id::text || ':' || OLD.generation::text || ':' || coalesce(OLD.lease_token::text, '')
+        )
+    ) THEN
+        RAISE EXCEPTION 'queued promotion requires current PostgreSQL writer evidence' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END
+$$;
 
 
 --
@@ -31348,6 +31447,111 @@ BEGIN
  END IF;
  END LOOP;
 END $$;
+
+
+--
+-- Name: record_reviewed_backup_schedule_progress(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_reviewed_backup_schedule_progress() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        UPDATE native_postgres_reviewed_backup_first_runs
+        SET state = 'superseded', completed_at = clock_timestamp(), error_code = 'schedule_disabled'
+        WHERE (database_id, configuration_id, scheduled_at) =
+              (OLD.database_id, OLD.configuration_id, OLD.next_run_at)
+          AND state IN ('scheduled', 'delivering');
+
+        UPDATE native_postgres_reviewed_backup_first_runs
+        SET state = 'verification_unavailable', completed_at = clock_timestamp(), error_code = 'schedule_disabled'
+        WHERE (database_id, configuration_id, scheduled_at, archive_key) =
+              (OLD.database_id, OLD.last_scheduled_configuration_id, OLD.last_scheduled_at, OLD.last_archive_key)
+          AND state = 'awaiting_verification';
+        RETURN OLD;
+    END IF;
+
+    IF OLD.configuration_id IS DISTINCT FROM NEW.configuration_id THEN
+        UPDATE native_postgres_reviewed_backup_first_runs
+        SET state = 'superseded', completed_at = clock_timestamp(), error_code = 'schedule_replaced'
+        WHERE (database_id, configuration_id, scheduled_at) =
+              (OLD.database_id, OLD.configuration_id, OLD.next_run_at)
+          AND state IN ('scheduled', 'delivering');
+    ELSIF OLD.run_id IS NOT NULL AND NOT OLD.refresh_run AND NEW.run_id IS NULL THEN
+        IF (NEW.last_scheduled_configuration_id, NEW.last_scheduled_at) =
+           (OLD.configuration_id, OLD.next_run_at)
+           AND NEW.last_scheduled_archive_key = NEW.last_archive_key
+           AND NEW.last_archive_key LIKE '%/' || OLD.run_id::text || '.dump'
+           AND NEW.last_success_at IS NOT NULL THEN
+            UPDATE native_postgres_reviewed_backup_first_runs
+            SET state = 'awaiting_verification', run_id = OLD.run_id,
+                started_at = COALESCE(started_at, OLD.run_deadline - interval '3 hours'),
+                archive_key = NEW.last_archive_key, delivered_at = NEW.last_success_at
+            WHERE (database_id, configuration_id, scheduled_at) =
+                  (OLD.database_id, OLD.configuration_id, OLD.next_run_at)
+              AND state IN ('scheduled', 'delivering') AND (run_id IS NULL OR run_id = OLD.run_id);
+        ELSE
+            UPDATE native_postgres_reviewed_backup_first_runs
+            SET state = 'delivery_failed', run_id = OLD.run_id,
+                started_at = COALESCE(started_at, OLD.run_deadline - interval '3 hours'),
+                completed_at = clock_timestamp(), error_code = COALESCE(NULLIF(NEW.last_error_code, ''), 'delivery_failed')
+            WHERE (database_id, configuration_id, scheduled_at) =
+                  (OLD.database_id, OLD.configuration_id, OLD.next_run_at)
+              AND state IN ('scheduled', 'delivering') AND (run_id IS NULL OR run_id = OLD.run_id);
+        END IF;
+    END IF;
+
+    IF NEW.run_id IS NOT NULL AND NOT NEW.refresh_run AND NEW.run_id IS DISTINCT FROM OLD.run_id THEN
+        UPDATE native_postgres_reviewed_backup_first_runs
+        SET state = 'delivering', run_id = NEW.run_id, started_at = clock_timestamp()
+        WHERE (database_id, configuration_id, scheduled_at) =
+              (NEW.database_id, NEW.configuration_id, NEW.next_run_at)
+          AND state = 'scheduled';
+    END IF;
+
+    -- Automatic admission has already pinned a verifying run. A waiting
+    -- delivery can be displaced by another delivery or by disabling verification.
+    IF OLD.last_scheduled_configuration_id IS NOT NULL
+       AND (OLD.last_archive_key IS DISTINCT FROM NEW.last_archive_key
+            OR (OLD.verification_policy_subject <> '' AND NEW.verification_policy_subject = '')) THEN
+        UPDATE native_postgres_reviewed_backup_first_runs
+        SET state = 'verification_unavailable', completed_at = clock_timestamp(),
+            error_code = CASE WHEN NEW.verification_policy_subject = '' THEN 'verification_disabled'
+                              ELSE 'delivery_replaced_before_verification' END
+        WHERE (database_id, configuration_id, scheduled_at, archive_key) =
+              (OLD.database_id, OLD.last_scheduled_configuration_id, OLD.last_scheduled_at, OLD.last_archive_key)
+          AND state = 'awaiting_verification';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: record_reviewed_backup_verification_progress(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_reviewed_backup_verification_progress() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.schedule_configuration_id IS NULL OR NEW.scheduled_at IS NULL THEN
+        RETURN NEW;
+    END IF;
+
+    UPDATE native_postgres_reviewed_backup_first_runs
+    SET verification_id = NEW.id,
+        state = CASE NEW.state WHEN 'passed' THEN 'verified' WHEN 'failed' THEN 'verification_failed' ELSE 'verifying' END,
+        completed_at = NEW.finished_at,
+        error_code = CASE WHEN NEW.state = 'failed' THEN COALESCE(NULLIF(NEW.error_code, ''), 'verification_failed') END
+    WHERE (database_id, configuration_id, scheduled_at, archive_key) =
+          (NEW.database_id, NEW.schedule_configuration_id, NEW.scheduled_at, NEW.archive_key)
+      AND (state = 'awaiting_verification' OR (state = 'verifying' AND verification_id = NEW.id));
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -48216,6 +48420,11 @@ CREATE TABLE public.project_environments (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     shared_secret_generation bigint DEFAULT 0 NOT NULL,
     secret_group_presence_changed_at timestamp with time zone,
+    promotion_backup_max_age_seconds bigint DEFAULT 0 NOT NULL,
+    promotion_backup_policy_revision bigint DEFAULT 0 NOT NULL,
+    promotion_backup_warn_before_seconds bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT project_environments_backup_warn_before_check CHECK (((promotion_backup_warn_before_seconds >= 0) AND (promotion_backup_warn_before_seconds <= '9223372036'::bigint))),
+    CONSTRAINT project_environments_promotion_backup_policy_check CHECK ((((promotion_backup_max_age_seconds >= 0) AND (promotion_backup_max_age_seconds <= '9223372036'::bigint)) AND (promotion_backup_policy_revision >= 0) AND ((promotion_backup_max_age_seconds = 0) OR (protected AND (promotion_backup_policy_revision > 0))))),
     CONSTRAINT project_environments_shared_secret_generation_check CHECK ((shared_secret_generation >= 0)),
     CONSTRAINT project_environments_slug_shape CHECK ((slug ~ '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$'::text))
 );
@@ -55985,6 +56194,17 @@ COMMENT ON TABLE public.managed_postgres_local_logins IS 'ADR-20261203140817 dev
 
 
 --
+-- Name: managed_postgres_migration_lock_probes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_migration_lock_probes (
+    app_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    result jsonb NOT NULL
+);
+
+
+--
 -- Name: managed_postgres_migration_rehearsals; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -56011,6 +56231,17 @@ CREATE TABLE public.managed_postgres_migration_rehearsals (
     tested_postgres_major smallint DEFAULT 0 NOT NULL,
     CONSTRAINT managed_postgres_migration_rehearsa_tested_postgres_major_check CHECK ((tested_postgres_major >= 0)),
     CONSTRAINT managed_postgres_migration_rehearsals_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'passed'::text, 'failed'::text, 'expired'::text])))
+);
+
+
+--
+-- Name: managed_postgres_migration_traffic_results; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_migration_traffic_results (
+    app_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    result jsonb NOT NULL
 );
 
 
@@ -56120,6 +56351,95 @@ COMMENT ON TABLE public.managed_postgres_plan_excess_notices IS 'Notices for man
 
 
 --
+-- Name: managed_postgres_recovery_alert_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_recovery_alert_policies (
+    source_database_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid,
+    max_age_seconds integer NOT NULL,
+    blocked_after_seconds integer NOT NULL,
+    enabled_at timestamp with time zone NOT NULL,
+    evaluate_at timestamp with time zone NOT NULL,
+    blocked_since timestamp with time zone,
+    blocked_schedule_id uuid,
+    blocked_due_at timestamp with time zone,
+    backup_grace_seconds integer DEFAULT 0 NOT NULL,
+    CONSTRAINT managed_postgres_recovery_alert_pol_blocked_after_seconds_check CHECK (((blocked_after_seconds >= 60) AND (blocked_after_seconds <= 86400))),
+    CONSTRAINT managed_postgres_recovery_alert_poli_backup_grace_seconds_check CHECK (((backup_grace_seconds = 0) OR ((backup_grace_seconds >= 60) AND (backup_grace_seconds <= 86400)))),
+    CONSTRAINT managed_postgres_recovery_alert_policies_max_age_seconds_check CHECK (((max_age_seconds >= 300) AND (max_age_seconds <= 2592000)))
+);
+
+
+--
+-- Name: managed_postgres_recovery_alerts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_recovery_alerts (
+    id uuid NOT NULL,
+    source_database_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid,
+    source_backend_id text NOT NULL,
+    source_backend_fingerprint text NOT NULL,
+    source_resource_id text NOT NULL,
+    condition text NOT NULL,
+    code text NOT NULL,
+    next_action text NOT NULL,
+    run_id uuid,
+    last_success_at timestamp with time zone,
+    opened_at timestamp with time zone NOT NULL,
+    resolved_at timestamp with time zone,
+    resolution text DEFAULT ''::text NOT NULL,
+    email_status text DEFAULT 'pending'::text NOT NULL,
+    available_at timestamp with time zone NOT NULL,
+    attempts smallint DEFAULT 0 NOT NULL,
+    lease_token uuid,
+    archive_id uuid,
+    CONSTRAINT managed_postgres_recovery_alerts_condition_check CHECK ((((condition = ANY (ARRAY['failed'::text, 'stale'::text, 'blocked'::text])) AND (archive_id IS NULL)) OR ((condition = ANY (ARRAY['backup_failed'::text, 'backup_overdue'::text, 'backup_cleanup_stalled'::text])) AND (archive_id IS NOT NULL)))),
+    CONSTRAINT managed_postgres_recovery_alerts_email_status_check CHECK ((email_status = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text]))),
+    CONSTRAINT managed_postgres_recovery_alerts_resolution_check CHECK ((resolution = ANY (ARRAY[''::text, 'verified'::text, 'condition_cleared'::text, 'source_changed'::text, 'monitoring_disabled'::text])))
+);
+
+
+--
+-- Name: managed_postgres_rehearsal_pr_lock_risks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_rehearsal_pr_lock_risks (
+    app_id uuid NOT NULL,
+    binding_id uuid NOT NULL,
+    pr_number bigint NOT NULL,
+    base_sha text NOT NULL,
+    head_sha text NOT NULL,
+    app_root text NOT NULL,
+    lock_risks jsonb NOT NULL,
+    truncated boolean NOT NULL,
+    CONSTRAINT postgres_rehearsal_pr_lock_risks_limit CHECK (
+CASE
+    WHEN (jsonb_typeof(lock_risks) = 'array'::text) THEN (jsonb_array_length(lock_risks) <= 50)
+    ELSE false
+END)
+);
+
+
+--
+-- Name: managed_postgres_rehearsal_pr_traffic_setup; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_rehearsal_pr_traffic_setup (
+    app_id uuid NOT NULL,
+    binding_id uuid NOT NULL,
+    pr_number bigint NOT NULL,
+    base_sha text NOT NULL,
+    head_sha text NOT NULL,
+    app_root text NOT NULL,
+    setup jsonb NOT NULL
+);
+
+
+--
 -- Name: managed_postgres_rehearsal_pull_requests; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -56183,6 +56503,27 @@ CREATE TABLE public.managed_postgres_resizes (
     CONSTRAINT managed_postgres_resizes_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'succeeded'::text, 'failed'::text]))),
     CONSTRAINT managed_postgres_resizes_target_class_check CHECK ((target_class = ANY (ARRAY['development'::text, 'burstable'::text, 'production'::text]))),
     CONSTRAINT managed_postgres_storage_resize_target_check CHECK (((target_storage_limit_bytes IS NULL) OR ((target_scale_to_zero IS NULL) AND (jsonb_typeof((source_spec -> 'StorageLimitBytes'::text)) = 'number'::text) AND (((source_spec ->> 'StorageLimitBytes'::text))::numeric > (0)::numeric) AND ((target_storage_limit_bytes)::numeric > ((source_spec ->> 'StorageLimitBytes'::text))::numeric))))
+);
+
+
+--
+-- Name: managed_postgres_restore_drill_schedules; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_restore_drill_schedules (
+    source_database_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid,
+    policy_subject_id uuid NOT NULL,
+    schedule_id uuid NOT NULL,
+    every_seconds integer NOT NULL,
+    expect_table text NOT NULL,
+    next_due_at timestamp with time zone NOT NULL,
+    retry_at timestamp with time zone NOT NULL,
+    last_run_id uuid,
+    code text DEFAULT ''::text NOT NULL,
+    next_action text DEFAULT ''::text NOT NULL,
+    CONSTRAINT managed_postgres_restore_drill_schedules_every_seconds_check CHECK (((every_seconds >= 3600) AND (every_seconds <= 2592000)))
 );
 
 
@@ -58588,6 +58929,73 @@ CREATE TABLE public.native_postgres_autovacuum_settings (
 
 
 --
+-- Name: native_postgres_backup_refresh_batches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_backup_refresh_batches (
+    id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    owner_id text NOT NULL,
+    org_id text NOT NULL,
+    plan_digest text NOT NULL,
+    scope_digest text NOT NULL,
+    plan jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    finished_at timestamp with time zone,
+    error_code text DEFAULT ''::text NOT NULL,
+    retry_at timestamp with time zone
+);
+
+
+--
+-- Name: native_postgres_backup_refreshes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_backup_refreshes (
+    database_id uuid NOT NULL,
+    id uuid NOT NULL,
+    owner_id text NOT NULL,
+    org_id text NOT NULL,
+    policy_subject text NOT NULL,
+    configuration_id uuid NOT NULL,
+    plan_digest text NOT NULL,
+    bucket_account_id uuid NOT NULL,
+    bucket_app_id uuid NOT NULL,
+    bucket_id uuid NOT NULL,
+    archive_id uuid DEFAULT gen_random_uuid() NOT NULL,
+    verification_id uuid DEFAULT gen_random_uuid() NOT NULL,
+    state text DEFAULT 'delivering'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    delivered_at timestamp with time zone,
+    archive_key text,
+    manifest_sha256 text,
+    error_code text DEFAULT ''::text NOT NULL,
+    finished_at timestamp with time zone,
+    batch_id uuid,
+    CONSTRAINT native_postgres_backup_refreshes_check CHECK (((finished_at IS NOT NULL) = (state = ANY (ARRAY['passed'::text, 'failed'::text])))),
+    CONSTRAINT native_postgres_backup_refreshes_state_check CHECK ((state = ANY (ARRAY['delivering'::text, 'awaiting_verification'::text, 'verifying'::text, 'passed'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: native_postgres_backup_schedule_changes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_backup_schedule_changes (
+    id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    owner_id text NOT NULL,
+    org_id text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    fingerprint text NOT NULL,
+    environment_ids text[] NOT NULL,
+    plan jsonb NOT NULL,
+    receipt jsonb
+);
+
+
+--
 -- Name: native_postgres_backup_schedules; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -58609,12 +59017,60 @@ CREATE TABLE public.native_postgres_backup_schedules (
     last_success_at timestamp with time zone,
     last_archive_key text,
     last_error_code text,
+    last_manifest_sha256 text,
+    last_manifest_archive_key text,
+    verification_policy_subject text DEFAULT ''::text NOT NULL,
+    verification_pending boolean DEFAULT false NOT NULL,
+    configuration_id uuid DEFAULT gen_random_uuid() NOT NULL,
+    refresh_run boolean DEFAULT false NOT NULL,
+    last_scheduled_archive_key text,
+    last_scheduled_at timestamp with time zone,
+    last_scheduled_configuration_id uuid,
+    CONSTRAINT native_postgres_backup_schedule_verification_policy CHECK (((NOT verification_pending) OR (verification_policy_subject <> ''::text))),
     CONSTRAINT native_postgres_backup_schedules_check CHECK (((run_id IS NULL) = (run_deadline IS NULL))),
     CONSTRAINT native_postgres_backup_schedules_check1 CHECK (((NOT export_queued) OR (run_id IS NOT NULL))),
     CONSTRAINT native_postgres_backup_schedules_check2 CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
     CONSTRAINT native_postgres_backup_schedules_check3 CHECK (((lease_token IS NULL) OR (run_id IS NOT NULL))),
     CONSTRAINT native_postgres_backup_schedules_check4 CHECK (((last_success_at IS NULL) = (last_archive_key IS NULL))),
     CONSTRAINT native_postgres_backup_schedules_utc_minute_check CHECK (((utc_minute >= 0) AND (utc_minute <= 1439)))
+);
+
+
+--
+-- Name: native_postgres_backup_verifications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_backup_verifications (
+    database_id uuid NOT NULL,
+    id uuid NOT NULL,
+    owner_id text NOT NULL,
+    org_id text NOT NULL,
+    policy_subject text NOT NULL,
+    bucket_account_id uuid NOT NULL,
+    bucket_app_id uuid NOT NULL,
+    bucket_id uuid NOT NULL,
+    archive_key text NOT NULL,
+    manifest_sha256 text NOT NULL,
+    delivered_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    retry_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    lease_token uuid,
+    lease_until timestamp with time zone,
+    state text DEFAULT 'queued'::text NOT NULL,
+    error_code text DEFAULT ''::text NOT NULL,
+    cleanup_code text DEFAULT ''::text NOT NULL,
+    captured_at timestamp with time zone,
+    checked_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    cleanup_started_at timestamp with time zone,
+    scheduled_at timestamp with time zone,
+    schedule_configuration_id uuid,
+    started_at timestamp with time zone,
+    CONSTRAINT native_postgres_backup_verifications_check CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
+    CONSTRAINT native_postgres_backup_verifications_check1 CHECK (((finished_at IS NOT NULL) = (state = ANY (ARRAY['passed'::text, 'failed'::text])))),
+    CONSTRAINT native_postgres_backup_verifications_check2 CHECK (((state <> 'passed'::text) OR ((checked_at IS NOT NULL) AND (error_code = ''::text)))),
+    CONSTRAINT native_postgres_backup_verifications_manifest_sha256_check CHECK ((manifest_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT native_postgres_backup_verifications_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'restoring'::text, 'checking'::text, 'cleaning_up'::text, 'passed'::text, 'failed'::text])))
 );
 
 
@@ -58830,6 +59286,107 @@ CREATE TABLE public.native_postgres_query_snapshots (
     observed_at timestamp with time zone NOT NULL,
     active jsonb NOT NULL,
     CONSTRAINT native_postgres_query_snapshots_active_check CHECK ((jsonb_typeof(active) = 'array'::text))
+);
+
+
+--
+-- Name: native_postgres_reviewed_backup_first_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_reviewed_backup_first_runs (
+    plan_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    configuration_id uuid NOT NULL,
+    scheduled_at timestamp with time zone NOT NULL,
+    state text DEFAULT 'scheduled'::text NOT NULL,
+    run_id uuid,
+    verification_id uuid,
+    archive_key text,
+    started_at timestamp with time zone,
+    delivered_at timestamp with time zone,
+    completed_at timestamp with time zone,
+    error_code text,
+    CONSTRAINT native_postgres_reviewed_backup_first_runs_state_check CHECK ((state = ANY (ARRAY['scheduled'::text, 'delivering'::text, 'awaiting_verification'::text, 'verifying'::text, 'verified'::text, 'delivery_failed'::text, 'verification_failed'::text, 'verification_unavailable'::text, 'superseded'::text])))
+);
+
+
+--
+-- Name: native_postgres_reviewed_backup_notifications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_reviewed_backup_notifications (
+    plan_id uuid NOT NULL,
+    email_status text DEFAULT 'queued'::text NOT NULL,
+    available_at timestamp with time zone DEFAULT now() NOT NULL,
+    lease_token uuid,
+    attempts smallint DEFAULT 0 NOT NULL,
+    sent_at timestamp with time zone,
+    CONSTRAINT native_postgres_reviewed_backup_notification_email_status_check CHECK ((email_status = ANY (ARRAY['queued'::text, 'sent'::text, 'failed'::text, 'skipped'::text]))),
+    CONSTRAINT native_postgres_reviewed_backup_notifications_attempts_check CHECK (((attempts >= 0) AND (attempts <= 7))),
+    CONSTRAINT native_postgres_reviewed_backup_notifications_check CHECK (((email_status = 'sent'::text) = (sent_at IS NOT NULL)))
+);
+
+
+--
+-- Name: native_postgres_reviewed_backup_overdue_webhooks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_reviewed_backup_overdue_webhooks (
+    plan_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    webhook_id uuid NOT NULL,
+    receiver_sha256 bytea NOT NULL,
+    available_at timestamp with time zone NOT NULL,
+    delivery_id uuid,
+    skipped boolean DEFAULT false NOT NULL,
+    CONSTRAINT native_postgres_reviewed_backup_overdue_w_receiver_sha256_check CHECK ((octet_length(receiver_sha256) = 32)),
+    CONSTRAINT native_postgres_reviewed_backup_overdue_webhooks_check CHECK (((NOT skipped) OR (delivery_id IS NULL)))
+);
+
+
+--
+-- Name: native_postgres_reviewed_backup_recoveries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_reviewed_backup_recoveries (
+    plan_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    operation_id uuid NOT NULL
+);
+
+
+--
+-- Name: native_postgres_reviewed_backup_recovery_webhooks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_reviewed_backup_recovery_webhooks (
+    plan_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    app_slug text NOT NULL,
+    webhook_id uuid NOT NULL,
+    receiver_sha256 bytea NOT NULL,
+    available_at timestamp with time zone DEFAULT now() NOT NULL,
+    delivery_id uuid,
+    skipped boolean DEFAULT false NOT NULL,
+    CONSTRAINT native_postgres_reviewed_backup_recovery__receiver_sha256_check CHECK ((octet_length(receiver_sha256) = 32)),
+    CONSTRAINT native_postgres_reviewed_backup_recovery_webhooks_check CHECK (((NOT skipped) OR (delivery_id IS NULL)))
+);
+
+
+--
+-- Name: native_postgres_reviewed_backup_webhooks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.native_postgres_reviewed_backup_webhooks (
+    plan_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    webhook_id uuid NOT NULL,
+    receiver_sha256 bytea NOT NULL,
+    available_at timestamp with time zone DEFAULT now() NOT NULL,
+    delivery_id uuid,
+    skipped boolean DEFAULT false NOT NULL,
+    CONSTRAINT native_postgres_reviewed_backup_webhooks_check CHECK (((NOT skipped) OR (delivery_id IS NULL))),
+    CONSTRAINT native_postgres_reviewed_backup_webhooks_receiver_sha256_check CHECK ((octet_length(receiver_sha256) = 32))
 );
 
 
@@ -60337,7 +60894,7 @@ CREATE TABLE public.object_upload_completions (
     CONSTRAINT object_upload_event_protection_snapshot CHECK (public.valid_object_event_write_protection(protection_snapshot)),
     CONSTRAINT object_upload_gateway_receipt CHECK (((origin <> ALL (ARRAY['gateway'::text, 'gateway_copy'::text])) OR ((route_id IS NULL) AND (idempotency_key = ''::text) AND (request_fingerprint = ''::text) AND (write_phase <> 'untracked'::text)))),
     CONSTRAINT object_upload_protection_phase CHECK ((((protection_snapshot = '{}'::jsonb) OR (write_phase = ANY (ARRAY['prepared'::text, 'dispatched'::text, 'settled'::text]))) AND ((NOT protection_dispatched) OR ((protection_snapshot <> '{}'::jsonb) AND (write_phase = ANY (ARRAY['dispatched'::text, 'settled'::text])))) AND ((NOT protection_verified) OR (protection_dispatched AND (status = 'completed'::text) AND (write_phase = 'settled'::text) AND (version_id <> ''::text) AND (version_id <> 'null'::text))) AND ((protection_snapshot = '{}'::jsonb) OR (status <> 'completed'::text) OR protection_verified))),
-    CONSTRAINT object_upload_recovery_lease CHECK (((recovery_token = ''::text) = (recovery_lease_until IS NULL))),
+    CONSTRAINT object_upload_recovery_lease_v2 CHECK ((((recovery_token = ''::text) = (recovery_lease_until IS NULL)) OR ((write_phase = 'prepared'::text) AND (status = 'pending'::text) AND (origin = 'gateway'::text) AND (route_id IS NULL) AND (object_key ~~ 'postgres-backups/%.dump'::text) AND (recovery_lease_until IS NULL)))),
     CONSTRAINT object_upload_recovery_pending CHECK (((recovery_lease_until IS NULL) OR (write_phase = 'dispatched'::text))),
     CONSTRAINT object_upload_tracked_status CHECK (((write_phase = 'untracked'::text) OR (((write_phase = 'settled'::text) = (status = ANY (ARRAY['completed'::text, 'failed'::text]))) AND (status <> 'rejected'::text))))
 );
@@ -64180,6 +64737,47 @@ CREATE TABLE public.project_environment_approvals (
 
 
 --
+-- Name: project_environment_backup_alert_schedules; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_environment_backup_alert_schedules (
+    environment_id uuid NOT NULL,
+    evaluate_at timestamp with time zone NOT NULL,
+    last_attempted_at timestamp with time zone,
+    last_successful_check_at timestamp with time zone,
+    evaluated_org_id uuid,
+    evaluated_policy_revision bigint,
+    evaluated_warn_before_seconds bigint,
+    evaluation_status text,
+    fresh_until timestamp with time zone
+);
+
+
+--
+-- Name: project_environment_backup_alerts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_environment_backup_alerts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    environment_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    policy_revision bigint NOT NULL,
+    warn_before_seconds bigint NOT NULL,
+    database_id uuid NOT NULL,
+    archive_id uuid NOT NULL,
+    stage text NOT NULL,
+    opened_at timestamp with time zone NOT NULL,
+    resolved_at timestamp with time zone,
+    email_status text DEFAULT 'pending'::text NOT NULL,
+    available_at timestamp with time zone NOT NULL,
+    attempts smallint DEFAULT 0 NOT NULL,
+    lease_token uuid,
+    CONSTRAINT project_environment_backup_alerts_email_status_check CHECK ((email_status = ANY (ARRAY['pending'::text, 'sent'::text, 'failed'::text, 'skipped'::text]))),
+    CONSTRAINT project_environment_backup_alerts_stage_check CHECK ((stage = ANY (ARRAY['warning'::text, 'expired'::text])))
+);
+
+
+--
 -- Name: project_environment_branch_buckets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -65994,6 +66592,17 @@ CREATE TABLE public.project_environment_edge_policies (
 
 
 --
+-- Name: project_environment_promotion_backup_receipts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_environment_promotion_backup_receipts (
+    promotion_id uuid NOT NULL,
+    receipt jsonb NOT NULL,
+    CONSTRAINT project_environment_promotion_backup_receipts_receipt_check CHECK ((jsonb_typeof(receipt) = 'object'::text))
+);
+
+
+--
 -- Name: project_environment_promotion_controls; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -66124,6 +66733,17 @@ CREATE TABLE public.project_environment_promotion_release_config (
 
 
 --
+-- Name: project_environment_promotion_schema_evidence; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_environment_promotion_schema_evidence (
+    promotion_id uuid NOT NULL,
+    payload jsonb NOT NULL,
+    CONSTRAINT project_environment_promotion_schema_evidence_payload_check CHECK ((jsonb_typeof(payload) = 'object'::text))
+);
+
+
+--
 -- Name: project_environment_promotion_workload_specs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -66168,6 +66788,17 @@ CREATE TABLE public.project_environment_promotion_workloads (
     CONSTRAINT project_environment_promotion_workloads_rollback_status_check CHECK ((rollback_status = ANY (ARRAY[''::text, 'pending'::text, 'restored'::text, 'cleared'::text, 'unchanged'::text, 'skipped'::text, 'failed'::text]))),
     CONSTRAINT project_environment_promotion_workloads_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'promoted'::text, 'unchanged'::text, 'failed'::text]))),
     CONSTRAINT project_environment_promotion_workloads_verification_status_che CHECK ((verification_status = ANY (ARRAY[''::text, 'pending'::text, 'verified'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: project_environment_promotion_writer_evidence; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_environment_promotion_writer_evidence (
+    promotion_id uuid NOT NULL,
+    payload jsonb NOT NULL,
+    CONSTRAINT project_environment_promotion_writer_evidence_payload_check CHECK ((jsonb_typeof(payload) = 'object'::text))
 );
 
 
@@ -66596,6 +67227,96 @@ CREATE TABLE public.project_migrations (
     CONSTRAINT project_migration_report_check CHECK (COALESCE(((jsonb_typeof((snapshot -> 'Report'::text)) = 'object'::text) AND (((snapshot -> 'Report'::text) ->> 'status'::text) = ANY (ARRAY['prepared'::text, 'applying'::text, 'tracking'::text, 'attention'::text])) AND (((snapshot -> 'Report'::text) ->> 'id'::text) = (id)::text) AND (((snapshot -> 'Report'::text) ->> 'project'::text) = project_slug) AND ((jsonb_array_length(((snapshot -> 'Report'::text) -> 'services'::text)) >= 1) AND (jsonb_array_length(((snapshot -> 'Report'::text) -> 'services'::text)) <= 10))), false)),
     CONSTRAINT project_migrations_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text)),
     CONSTRAINT project_migrations_version_check CHECK ((version > 0))
+);
+
+
+--
+-- Name: project_postgres_capture_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_postgres_capture_policies (
+    environment_id uuid NOT NULL,
+    binding_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    enabled_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
+);
+
+
+--
+-- Name: project_postgres_promotion_alert_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_postgres_promotion_alert_policies (
+    environment_id uuid NOT NULL,
+    binding_id uuid NOT NULL,
+    revision uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    webhook_id uuid NOT NULL,
+    receiver_sha256 bytea NOT NULL,
+    min_latency_increase_percent integer NOT NULL,
+    min_added_execution_ms_per_minute integer NOT NULL,
+    enabled_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT project_postgres_promotion_a_min_added_execution_ms_per_m_check CHECK (((min_added_execution_ms_per_minute >= 1) AND (min_added_execution_ms_per_minute <= 1000000000))),
+    CONSTRAINT project_postgres_promotion_a_min_latency_increase_percent_check CHECK (((min_latency_increase_percent >= 20) AND (min_latency_increase_percent <= 10000))),
+    CONSTRAINT project_postgres_promotion_alert_policies_receiver_sha256_check CHECK ((octet_length(receiver_sha256) = 32))
+);
+
+
+--
+-- Name: project_postgres_promotion_alerts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_postgres_promotion_alerts (
+    promotion_id uuid NOT NULL,
+    policy_revision uuid NOT NULL,
+    status text NOT NULL,
+    code text NOT NULL,
+    available_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    delivery_id uuid,
+    CONSTRAINT project_postgres_promotion_alerts_check CHECK (((status = 'queued'::text) = (delivery_id IS NOT NULL))),
+    CONSTRAINT project_postgres_promotion_alerts_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'not_triggered'::text, 'skipped'::text, 'queued'::text])))
+);
+
+
+--
+-- Name: project_postgres_promotion_capture_decisions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_postgres_promotion_capture_decisions (
+    promotion_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    code text NOT NULL,
+    recorded_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    capture_expires_at timestamp with time zone,
+    CONSTRAINT project_postgres_promotion_capture_decisions_check CHECK (((code = 'capture_scheduled'::text) = (capture_expires_at IS NOT NULL))),
+    CONSTRAINT project_postgres_promotion_capture_decisions_code_check CHECK ((code = ANY (ARRAY['capture_scheduled'::text, 'capture_disabled'::text, 'capture_enabled_after_promotion_started'::text, 'capture_target_unavailable'::text, 'promotion_failed'::text, 'verification_failed'::text, 'release_graph_unavailable'::text, 'release_unchanged'::text])))
+);
+
+
+--
+-- Name: project_postgres_promotion_captures; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_postgres_promotion_captures (
+    promotion_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    binding_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    database_account_id uuid NOT NULL,
+    provider_resource_id text NOT NULL,
+    previous_release_id uuid NOT NULL,
+    target_release_id uuid NOT NULL,
+    ready_at timestamp with time zone NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    lease_token uuid,
+    captured_at timestamp with time zone,
+    result jsonb,
+    saved_timeline jsonb,
+    CONSTRAINT project_postgres_promotion_capture_result_check CHECK ((((captured_at IS NULL) AND (result IS NULL)) OR ((captured_at IS NOT NULL) AND (result IS NOT NULL) AND (jsonb_typeof(result) = 'object'::text) AND (lease_token IS NULL))))
 );
 
 
@@ -83733,6 +84454,14 @@ ALTER TABLE ONLY public.managed_postgres_local_logins
 
 
 --
+-- Name: managed_postgres_migration_lock_probes managed_postgres_migration_lock_probes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_migration_lock_probes
+    ADD CONSTRAINT managed_postgres_migration_lock_probes_pkey PRIMARY KEY (app_id, run_id);
+
+
+--
 -- Name: managed_postgres_migration_rehearsals managed_postgres_migration_rehearsals_database_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -83746,6 +84475,14 @@ ALTER TABLE ONLY public.managed_postgres_migration_rehearsals
 
 ALTER TABLE ONLY public.managed_postgres_migration_rehearsals
     ADD CONSTRAINT managed_postgres_migration_rehearsals_pkey PRIMARY KEY (app_id, run_id);
+
+
+--
+-- Name: managed_postgres_migration_traffic_results managed_postgres_migration_traffic_results_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_migration_traffic_results
+    ADD CONSTRAINT managed_postgres_migration_traffic_results_pkey PRIMARY KEY (app_id, run_id);
 
 
 --
@@ -83821,6 +84558,38 @@ ALTER TABLE ONLY public.managed_postgres_plan_excess_notices
 
 
 --
+-- Name: managed_postgres_recovery_alert_policies managed_postgres_recovery_alert_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_recovery_alert_policies
+    ADD CONSTRAINT managed_postgres_recovery_alert_policies_pkey PRIMARY KEY (source_database_id);
+
+
+--
+-- Name: managed_postgres_recovery_alerts managed_postgres_recovery_alerts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_recovery_alerts
+    ADD CONSTRAINT managed_postgres_recovery_alerts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: managed_postgres_rehearsal_pr_lock_risks managed_postgres_rehearsal_pr_lock_risks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_rehearsal_pr_lock_risks
+    ADD CONSTRAINT managed_postgres_rehearsal_pr_lock_risks_pkey PRIMARY KEY (app_id, binding_id, pr_number);
+
+
+--
+-- Name: managed_postgres_rehearsal_pr_traffic_setup managed_postgres_rehearsal_pr_traffic_setup_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_rehearsal_pr_traffic_setup
+    ADD CONSTRAINT managed_postgres_rehearsal_pr_traffic_setup_pkey PRIMARY KEY (app_id, binding_id, pr_number);
+
+
+--
 -- Name: managed_postgres_rehearsal_pull_requests managed_postgres_rehearsal_pull_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -83842,6 +84611,14 @@ ALTER TABLE ONLY public.managed_postgres_resizes
 
 ALTER TABLE ONLY public.managed_postgres_resizes
     ADD CONSTRAINT managed_postgres_resizes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: managed_postgres_restore_drill_schedules managed_postgres_restore_drill_schedules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_restore_drill_schedules
+    ADD CONSTRAINT managed_postgres_restore_drill_schedules_pkey PRIMARY KEY (source_database_id);
 
 
 --
@@ -84845,11 +85622,43 @@ ALTER TABLE ONLY public.native_postgres_autovacuum_settings
 
 
 --
+-- Name: native_postgres_backup_refresh_batches native_postgres_backup_refresh_batches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_backup_refresh_batches
+    ADD CONSTRAINT native_postgres_backup_refresh_batches_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: native_postgres_backup_refreshes native_postgres_backup_refreshes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_backup_refreshes
+    ADD CONSTRAINT native_postgres_backup_refreshes_pkey PRIMARY KEY (database_id, id);
+
+
+--
+-- Name: native_postgres_backup_schedule_changes native_postgres_backup_schedule_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_backup_schedule_changes
+    ADD CONSTRAINT native_postgres_backup_schedule_changes_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: native_postgres_backup_schedules native_postgres_backup_schedules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.native_postgres_backup_schedules
     ADD CONSTRAINT native_postgres_backup_schedules_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: native_postgres_backup_verifications native_postgres_backup_verifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_backup_verifications
+    ADD CONSTRAINT native_postgres_backup_verifications_pkey PRIMARY KEY (database_id, id);
 
 
 --
@@ -84970,6 +85779,86 @@ ALTER TABLE ONLY public.native_postgres_query_settings
 
 ALTER TABLE ONLY public.native_postgres_query_snapshots
     ADD CONSTRAINT native_postgres_query_snapshots_pkey PRIMARY KEY (owner_id);
+
+
+--
+-- Name: native_postgres_reviewed_backup_first_runs native_postgres_reviewed_back_database_id_configuration_id__key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_first_runs
+    ADD CONSTRAINT native_postgres_reviewed_back_database_id_configuration_id__key UNIQUE (database_id, configuration_id, scheduled_at);
+
+
+--
+-- Name: native_postgres_reviewed_backup_first_runs native_postgres_reviewed_backup_first_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_first_runs
+    ADD CONSTRAINT native_postgres_reviewed_backup_first_runs_pkey PRIMARY KEY (plan_id);
+
+
+--
+-- Name: native_postgres_reviewed_backup_notifications native_postgres_reviewed_backup_notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_notifications
+    ADD CONSTRAINT native_postgres_reviewed_backup_notifications_pkey PRIMARY KEY (plan_id);
+
+
+--
+-- Name: native_postgres_reviewed_backup_overdue_webhooks native_postgres_reviewed_backup_overdue_webhook_delivery_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_overdue_webhooks
+    ADD CONSTRAINT native_postgres_reviewed_backup_overdue_webhook_delivery_id_key UNIQUE (delivery_id);
+
+
+--
+-- Name: native_postgres_reviewed_backup_overdue_webhooks native_postgres_reviewed_backup_overdue_webhooks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_overdue_webhooks
+    ADD CONSTRAINT native_postgres_reviewed_backup_overdue_webhooks_pkey PRIMARY KEY (plan_id);
+
+
+--
+-- Name: native_postgres_reviewed_backup_recoveries native_postgres_reviewed_backup_recoveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_recoveries
+    ADD CONSTRAINT native_postgres_reviewed_backup_recoveries_pkey PRIMARY KEY (plan_id);
+
+
+--
+-- Name: native_postgres_reviewed_backup_recovery_webhooks native_postgres_reviewed_backup_recovery_webhoo_delivery_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_recovery_webhooks
+    ADD CONSTRAINT native_postgres_reviewed_backup_recovery_webhoo_delivery_id_key UNIQUE (delivery_id);
+
+
+--
+-- Name: native_postgres_reviewed_backup_recovery_webhooks native_postgres_reviewed_backup_recovery_webhooks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_recovery_webhooks
+    ADD CONSTRAINT native_postgres_reviewed_backup_recovery_webhooks_pkey PRIMARY KEY (plan_id);
+
+
+--
+-- Name: native_postgres_reviewed_backup_webhooks native_postgres_reviewed_backup_webhooks_delivery_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_webhooks
+    ADD CONSTRAINT native_postgres_reviewed_backup_webhooks_delivery_id_key UNIQUE (delivery_id);
+
+
+--
+-- Name: native_postgres_reviewed_backup_webhooks native_postgres_reviewed_backup_webhooks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_webhooks
+    ADD CONSTRAINT native_postgres_reviewed_backup_webhooks_pkey PRIMARY KEY (plan_id);
 
 
 --
@@ -87357,6 +88246,30 @@ ALTER TABLE ONLY public.project_environment_approvals
 
 
 --
+-- Name: project_environment_backup_alerts project_environment_backup_alert_identity; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_backup_alerts
+    ADD CONSTRAINT project_environment_backup_alert_identity UNIQUE (environment_id, org_id, policy_revision, warn_before_seconds, database_id, archive_id, stage);
+
+
+--
+-- Name: project_environment_backup_alert_schedules project_environment_backup_alert_schedules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_backup_alert_schedules
+    ADD CONSTRAINT project_environment_backup_alert_schedules_pkey PRIMARY KEY (environment_id);
+
+
+--
+-- Name: project_environment_backup_alerts project_environment_backup_alerts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_backup_alerts
+    ADD CONSTRAINT project_environment_backup_alerts_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: project_environment_branch_buckets project_environment_branch_buckets_one_copy; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -88253,6 +89166,14 @@ ALTER TABLE ONLY public.project_environment_edge_policies
 
 
 --
+-- Name: project_environment_promotion_backup_receipts project_environment_promotion_backup_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_promotion_backup_receipts
+    ADD CONSTRAINT project_environment_promotion_backup_receipts_pkey PRIMARY KEY (promotion_id);
+
+
+--
 -- Name: project_environment_promotion_controls project_environment_promotion_controls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -88325,6 +89246,14 @@ ALTER TABLE ONLY public.project_environment_promotion_release_config
 
 
 --
+-- Name: project_environment_promotion_schema_evidence project_environment_promotion_schema_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_promotion_schema_evidence
+    ADD CONSTRAINT project_environment_promotion_schema_evidence_pkey PRIMARY KEY (promotion_id);
+
+
+--
 -- Name: project_environment_promotion_workload_specs project_environment_promotion_workload_specs_deployment_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -88354,6 +89283,14 @@ ALTER TABLE ONLY public.project_environment_promotion_workloads
 
 ALTER TABLE ONLY public.project_environment_promotion_workloads
     ADD CONSTRAINT project_environment_promotion_workloads_unique UNIQUE (promotion_id, workload_slug);
+
+
+--
+-- Name: project_environment_promotion_writer_evidence project_environment_promotion_writer_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_promotion_writer_evidence
+    ADD CONSTRAINT project_environment_promotion_writer_evidence_pkey PRIMARY KEY (promotion_id);
 
 
 --
@@ -88570,6 +89507,54 @@ ALTER TABLE ONLY public.project_migration_recoveries
 
 ALTER TABLE ONLY public.project_migrations
     ADD CONSTRAINT project_migrations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: project_postgres_capture_policies project_postgres_capture_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_capture_policies
+    ADD CONSTRAINT project_postgres_capture_policies_pkey PRIMARY KEY (environment_id);
+
+
+--
+-- Name: project_postgres_promotion_alert_policies project_postgres_promotion_alert_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_promotion_alert_policies
+    ADD CONSTRAINT project_postgres_promotion_alert_policies_pkey PRIMARY KEY (environment_id);
+
+
+--
+-- Name: project_postgres_promotion_alerts project_postgres_promotion_alerts_delivery_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_promotion_alerts
+    ADD CONSTRAINT project_postgres_promotion_alerts_delivery_id_key UNIQUE (delivery_id);
+
+
+--
+-- Name: project_postgres_promotion_alerts project_postgres_promotion_alerts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_promotion_alerts
+    ADD CONSTRAINT project_postgres_promotion_alerts_pkey PRIMARY KEY (promotion_id);
+
+
+--
+-- Name: project_postgres_promotion_capture_decisions project_postgres_promotion_capture_decisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_promotion_capture_decisions
+    ADD CONSTRAINT project_postgres_promotion_capture_decisions_pkey PRIMARY KEY (promotion_id);
+
+
+--
+-- Name: project_postgres_promotion_captures project_postgres_promotion_captures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_promotion_captures
+    ADD CONSTRAINT project_postgres_promotion_captures_pkey PRIMARY KEY (promotion_id);
 
 
 --
@@ -89602,6 +90587,14 @@ ALTER TABLE ONLY public.response_cache_wake_refill_observations
 
 ALTER TABLE ONLY public.response_cache_wake_refills
     ADD CONSTRAINT response_cache_wake_refills_pkey PRIMARY KEY (instance_id);
+
+
+--
+-- Name: native_postgres_reviewed_backup_recoveries reviewed_backup_recoveries_operation_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_recoveries
+    ADD CONSTRAINT reviewed_backup_recoveries_operation_key UNIQUE (database_id, operation_id);
 
 
 --
@@ -99596,6 +100589,34 @@ CREATE UNIQUE INDEX managed_postgres_preview_key ON public.managed_postgres_data
 
 
 --
+-- Name: managed_postgres_recovery_alert_policies_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_recovery_alert_policies_due ON public.managed_postgres_recovery_alert_policies USING btree (evaluate_at, source_database_id);
+
+
+--
+-- Name: managed_postgres_recovery_alerts_delivery; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_recovery_alerts_delivery ON public.managed_postgres_recovery_alerts USING btree (available_at, id) WHERE (email_status = 'pending'::text);
+
+
+--
+-- Name: managed_postgres_recovery_alerts_history; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_recovery_alerts_history ON public.managed_postgres_recovery_alerts USING btree (source_database_id, opened_at DESC, id DESC);
+
+
+--
+-- Name: managed_postgres_recovery_alerts_open; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX managed_postgres_recovery_alerts_open ON public.managed_postgres_recovery_alerts USING btree (source_database_id, account_id, org_id, condition) NULLS NOT DISTINCT WHERE (resolved_at IS NULL);
+
+
+--
 -- Name: managed_postgres_rehearsal_pr_due; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -99607,6 +100628,13 @@ CREATE INDEX managed_postgres_rehearsal_pr_due ON public.managed_postgres_rehear
 --
 
 CREATE UNIQUE INDEX managed_postgres_resizes_active_idx ON public.managed_postgres_resizes USING btree (database_id) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: managed_postgres_restore_drill_schedules_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_restore_drill_schedules_due ON public.managed_postgres_restore_drill_schedules USING btree (retry_at, source_database_id);
 
 
 --
@@ -100331,10 +101359,108 @@ CREATE INDEX native_issue_ticket_receipts_issue_idx ON public.native_issue_ticke
 
 
 --
+-- Name: native_postgres_backup_refresh_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX native_postgres_backup_refresh_active_idx ON public.native_postgres_backup_refreshes USING btree (database_id) WHERE (finished_at IS NULL);
+
+
+--
+-- Name: native_postgres_backup_refresh_archive_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX native_postgres_backup_refresh_archive_idx ON public.native_postgres_backup_refreshes USING btree (database_id, archive_id);
+
+
+--
+-- Name: native_postgres_backup_refresh_batch_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_backup_refresh_batch_idx ON public.native_postgres_backup_refreshes USING btree (batch_id) WHERE (batch_id IS NOT NULL);
+
+
+--
+-- Name: native_postgres_backup_refresh_batches_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_backup_refresh_batches_due_idx ON public.native_postgres_backup_refresh_batches USING btree (retry_at, id) WHERE ((finished_at IS NULL) AND (retry_at IS NOT NULL));
+
+
+--
+-- Name: native_postgres_backup_refresh_batches_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_backup_refresh_batches_environment_idx ON public.native_postgres_backup_refresh_batches USING btree (environment_id, created_at);
+
+
+--
+-- Name: native_postgres_backup_refresh_prune_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_backup_refresh_prune_idx ON public.native_postgres_backup_refreshes USING btree (finished_at) WHERE (finished_at IS NOT NULL);
+
+
+--
+-- Name: native_postgres_backup_refresh_verifier_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX native_postgres_backup_refresh_verifier_idx ON public.native_postgres_backup_refreshes USING btree (database_id, verification_id);
+
+
+--
+-- Name: native_postgres_backup_schedule_changes_database_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_backup_schedule_changes_database_idx ON public.native_postgres_backup_schedule_changes USING btree (database_id);
+
+
+--
+-- Name: native_postgres_backup_schedule_changes_project_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_backup_schedule_changes_project_expiry_idx ON public.native_postgres_backup_schedule_changes USING btree (project_id, expires_at);
+
+
+--
 -- Name: native_postgres_backup_schedules_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX native_postgres_backup_schedules_due_idx ON public.native_postgres_backup_schedules USING btree (retry_at, database_id);
+
+
+--
+-- Name: native_postgres_backup_schedules_verification_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_backup_schedules_verification_pending_idx ON public.native_postgres_backup_schedules USING btree (last_success_at, database_id) WHERE verification_pending;
+
+
+--
+-- Name: native_postgres_backup_verifications_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX native_postgres_backup_verifications_active_idx ON public.native_postgres_backup_verifications USING btree (database_id) WHERE (finished_at IS NULL);
+
+
+--
+-- Name: native_postgres_backup_verifications_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_backup_verifications_due_idx ON public.native_postgres_backup_verifications USING btree (retry_at, database_id) WHERE (finished_at IS NULL);
+
+
+--
+-- Name: native_postgres_backup_verifications_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_backup_verifications_expiry_idx ON public.native_postgres_backup_verifications USING btree (finished_at) WHERE (finished_at IS NOT NULL);
+
+
+--
+-- Name: native_postgres_backup_verifications_latest_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_backup_verifications_latest_idx ON public.native_postgres_backup_verifications USING btree (database_id, created_at DESC, id DESC);
 
 
 --
@@ -100433,6 +101559,34 @@ CREATE INDEX native_postgres_query_cancels_owner_pending ON public.native_postgr
 --
 
 CREATE INDEX native_postgres_query_intervals_expiry_idx ON public.native_postgres_query_intervals USING btree (ended_at);
+
+
+--
+-- Name: native_postgres_reviewed_backup_notifications_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_reviewed_backup_notifications_due_idx ON public.native_postgres_reviewed_backup_notifications USING btree (available_at, plan_id) WHERE (email_status = 'queued'::text);
+
+
+--
+-- Name: native_postgres_reviewed_backup_overdue_webhooks_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_reviewed_backup_overdue_webhooks_due_idx ON public.native_postgres_reviewed_backup_overdue_webhooks USING btree (available_at, plan_id) WHERE ((delivery_id IS NULL) AND (NOT skipped));
+
+
+--
+-- Name: native_postgres_reviewed_backup_recovery_webhooks_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_reviewed_backup_recovery_webhooks_due_idx ON public.native_postgres_reviewed_backup_recovery_webhooks USING btree (available_at, plan_id) WHERE ((delivery_id IS NULL) AND (NOT skipped));
+
+
+--
+-- Name: native_postgres_reviewed_backup_webhooks_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX native_postgres_reviewed_backup_webhooks_due_idx ON public.native_postgres_reviewed_backup_webhooks USING btree (available_at, plan_id) WHERE ((delivery_id IS NULL) AND (NOT skipped));
 
 
 --
@@ -102368,6 +103522,20 @@ CREATE INDEX project_environment_approvals_lookup_idx ON public.project_environm
 
 
 --
+-- Name: project_environment_backup_alert_delivery_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_environment_backup_alert_delivery_idx ON public.project_environment_backup_alerts USING btree (available_at, id) WHERE ((email_status = 'pending'::text) AND (resolved_at IS NULL));
+
+
+--
+-- Name: project_environment_backup_alert_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_environment_backup_alert_due_idx ON public.project_environment_backup_alert_schedules USING btree (evaluate_at, environment_id);
+
+
+--
 -- Name: project_environment_branch_buckets_environment_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -102631,6 +103799,55 @@ CREATE INDEX project_migrations_account_idx ON public.project_migrations USING b
 --
 
 CREATE INDEX project_migrations_project_idx ON public.project_migrations USING btree (account_id, project_slug);
+
+
+--
+-- Name: project_postgres_capture_policies_binding_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_postgres_capture_policies_binding_idx ON public.project_postgres_capture_policies USING btree (binding_id);
+
+
+--
+-- Name: project_postgres_promotion_alerts_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_postgres_promotion_alerts_due_idx ON public.project_postgres_promotion_alerts USING btree (available_at, promotion_id) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: project_postgres_promotion_capture_decisions_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_postgres_promotion_capture_decisions_environment_idx ON public.project_postgres_promotion_capture_decisions USING btree (environment_id);
+
+
+--
+-- Name: project_postgres_promotion_captures_database_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_postgres_promotion_captures_database_idx ON public.project_postgres_promotion_captures USING btree (database_id);
+
+
+--
+-- Name: project_postgres_promotion_captures_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_postgres_promotion_captures_due_idx ON public.project_postgres_promotion_captures USING btree (next_attempt_at, promotion_id) WHERE (captured_at IS NULL);
+
+
+--
+-- Name: project_postgres_promotion_captures_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_postgres_promotion_captures_environment_idx ON public.project_postgres_promotion_captures USING btree (environment_id);
+
+
+--
+-- Name: project_postgres_promotion_captures_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_postgres_promotion_captures_expiry_idx ON public.project_postgres_promotion_captures USING btree (expires_at);
 
 
 --
@@ -111755,6 +112972,20 @@ CREATE TRIGGER native_postgres_masked_preview_owner BEFORE INSERT OR UPDATE OF p
 
 
 --
+-- Name: native_postgres_backup_schedules native_postgres_reviewed_backup_schedule_progress; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER native_postgres_reviewed_backup_schedule_progress AFTER DELETE OR UPDATE OF configuration_id, next_run_at, run_id, last_archive_key, verification_policy_subject ON public.native_postgres_backup_schedules FOR EACH ROW EXECUTE FUNCTION public.record_reviewed_backup_schedule_progress();
+
+
+--
+-- Name: native_postgres_backup_verifications native_postgres_reviewed_backup_verification_progress; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER native_postgres_reviewed_backup_verification_progress AFTER INSERT OR UPDATE OF state ON public.native_postgres_backup_verifications FOR EACH ROW EXECUTE FUNCTION public.record_reviewed_backup_verification_progress();
+
+
+--
 -- Name: native_postgres_storage_samples native_postgres_storage_alert_from_sample; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -113064,6 +114295,13 @@ CREATE TRIGGER project_migration_workflow_fence BEFORE INSERT OR UPDATE ON publi
 
 
 --
+-- Name: project_environment_promotions project_postgres_promotion_capture_verified; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER project_postgres_promotion_capture_verified AFTER UPDATE OF status, verification_status ON public.project_environment_promotions FOR EACH ROW WHEN ((((old.status IS DISTINCT FROM new.status) OR (old.verification_status IS DISTINCT FROM new.verification_status)) AND ((new.status = 'failed'::text) OR ((new.status = 'succeeded'::text) AND (new.verification_status = ANY (ARRAY['verified'::text, 'failed'::text])))))) EXECUTE FUNCTION public.enqueue_project_postgres_promotion_capture();
+
+
+--
 -- Name: project_release_members project_release_member_policy_changed_trg; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -113159,6 +114397,13 @@ CREATE TRIGGER promotion_recovery_schedule AFTER INSERT OR UPDATE OF status ON p
 --
 
 CREATE TRIGGER promotion_worker_set_publication_gate BEFORE UPDATE OF target_release_set_id, restored_target_release_set_id ON public.project_environment_promotions FOR EACH ROW EXECUTE FUNCTION public.guard_promotion_worker_set_publication();
+
+
+--
+-- Name: project_environment_promotion_health promotion_writer_dispatch_gate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER promotion_writer_dispatch_gate BEFORE UPDATE OF phase ON public.project_environment_promotion_health FOR EACH ROW WHEN (((old.phase = 'queued'::text) AND (new.phase = ANY (ARRAY['preflight'::text, 'migrating'::text])))) EXECUTE FUNCTION public.protect_promotion_writer_dispatch();
 
 
 --
@@ -125396,6 +126641,22 @@ ALTER TABLE ONLY public.managed_postgres_plan_excess_notices
 
 
 --
+-- Name: managed_postgres_recovery_alert_policies managed_postgres_recovery_alert_policie_source_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_recovery_alert_policies
+    ADD CONSTRAINT managed_postgres_recovery_alert_policie_source_database_id_fkey FOREIGN KEY (source_database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_recovery_alerts managed_postgres_recovery_alerts_source_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_recovery_alerts
+    ADD CONSTRAINT managed_postgres_recovery_alerts_source_database_id_fkey FOREIGN KEY (source_database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
 -- Name: managed_postgres_rehearsal_pull_requests managed_postgres_rehearsal_pull_requests_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -125417,6 +126678,14 @@ ALTER TABLE ONLY public.managed_postgres_resizes
 
 ALTER TABLE ONLY public.managed_postgres_resizes
     ADD CONSTRAINT managed_postgres_resizes_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_restore_drill_schedules managed_postgres_restore_drill_schedule_source_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_restore_drill_schedules
+    ADD CONSTRAINT managed_postgres_restore_drill_schedule_source_database_id_fkey FOREIGN KEY (source_database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
 
 
 --
@@ -126524,6 +127793,46 @@ ALTER TABLE ONLY public.native_postgres_autovacuum_settings
 
 
 --
+-- Name: native_postgres_backup_refresh_batches native_postgres_backup_refresh_batches_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_backup_refresh_batches
+    ADD CONSTRAINT native_postgres_backup_refresh_batches_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_backup_refreshes native_postgres_backup_refreshes_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_backup_refreshes
+    ADD CONSTRAINT native_postgres_backup_refreshes_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.native_postgres_backup_refresh_batches(id) ON DELETE SET NULL;
+
+
+--
+-- Name: native_postgres_backup_refreshes native_postgres_backup_refreshes_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_backup_refreshes
+    ADD CONSTRAINT native_postgres_backup_refreshes_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_backup_schedule_changes native_postgres_backup_schedule_changes_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_backup_schedule_changes
+    ADD CONSTRAINT native_postgres_backup_schedule_changes_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_backup_schedule_changes native_postgres_backup_schedule_changes_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_backup_schedule_changes
+    ADD CONSTRAINT native_postgres_backup_schedule_changes_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
+
+
+--
 -- Name: native_postgres_backup_schedules native_postgres_backup_schedules_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -126609,6 +127918,54 @@ ALTER TABLE ONLY public.native_postgres_query_intervals
 
 ALTER TABLE ONLY public.native_postgres_query_settings
     ADD CONSTRAINT native_postgres_query_settings_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.database_vms(database_id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_reviewed_backup_first_runs native_postgres_reviewed_backup_first_runs_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_first_runs
+    ADD CONSTRAINT native_postgres_reviewed_backup_first_runs_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES public.native_postgres_backup_schedule_changes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_reviewed_backup_notifications native_postgres_reviewed_backup_notifications_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_notifications
+    ADD CONSTRAINT native_postgres_reviewed_backup_notifications_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES public.native_postgres_reviewed_backup_first_runs(plan_id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_reviewed_backup_overdue_webhooks native_postgres_reviewed_backup_overdue_webhooks_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_overdue_webhooks
+    ADD CONSTRAINT native_postgres_reviewed_backup_overdue_webhooks_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES public.native_postgres_reviewed_backup_first_runs(plan_id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_reviewed_backup_recoveries native_postgres_reviewed_backup_recoveries_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_recoveries
+    ADD CONSTRAINT native_postgres_reviewed_backup_recoveries_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES public.native_postgres_reviewed_backup_first_runs(plan_id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_reviewed_backup_recovery_webhooks native_postgres_reviewed_backup_recovery_webhooks_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_recovery_webhooks
+    ADD CONSTRAINT native_postgres_reviewed_backup_recovery_webhooks_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES public.native_postgres_reviewed_backup_recoveries(plan_id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_reviewed_backup_webhooks native_postgres_reviewed_backup_webhooks_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_webhooks
+    ADD CONSTRAINT native_postgres_reviewed_backup_webhooks_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES public.native_postgres_reviewed_backup_first_runs(plan_id) ON DELETE CASCADE;
 
 
 --
@@ -128444,6 +129801,38 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_imports
 
 
 --
+-- Name: managed_postgres_migration_lock_probes postgres_migration_lock_probes_run_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_migration_lock_probes
+    ADD CONSTRAINT postgres_migration_lock_probes_run_fk FOREIGN KEY (app_id, run_id) REFERENCES public.managed_postgres_migration_rehearsals(app_id, run_id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_migration_traffic_results postgres_migration_traffic_result_run_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_migration_traffic_results
+    ADD CONSTRAINT postgres_migration_traffic_result_run_fk FOREIGN KEY (app_id, run_id) REFERENCES public.managed_postgres_migration_rehearsals(app_id, run_id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_rehearsal_pr_lock_risks postgres_rehearsal_pr_lock_risks_parent_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_rehearsal_pr_lock_risks
+    ADD CONSTRAINT postgres_rehearsal_pr_lock_risks_parent_fk FOREIGN KEY (app_id, binding_id, pr_number) REFERENCES public.managed_postgres_rehearsal_pull_requests(app_id, binding_id, pr_number) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_rehearsal_pr_traffic_setup postgres_rehearsal_pr_traffic_setup_parent_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_rehearsal_pr_traffic_setup
+    ADD CONSTRAINT postgres_rehearsal_pr_traffic_setup_parent_fk FOREIGN KEY (app_id, binding_id, pr_number) REFERENCES public.managed_postgres_rehearsal_pull_requests(app_id, binding_id, pr_number) ON DELETE CASCADE;
+
+
+--
 -- Name: pr_preview_browser_grants pr_preview_browser_grants_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -129345,6 +130734,22 @@ ALTER TABLE ONLY public.project_deploy_rollback_members
 
 ALTER TABLE ONLY public.project_environment_approvals
     ADD CONSTRAINT project_environment_approvals_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_environment_backup_alert_schedules project_environment_backup_alert_schedules_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_backup_alert_schedules
+    ADD CONSTRAINT project_environment_backup_alert_schedules_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_environment_backup_alerts project_environment_backup_alerts_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_backup_alerts
+    ADD CONSTRAINT project_environment_backup_alerts_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
 
 
 --
@@ -130484,6 +131889,14 @@ ALTER TABLE ONLY public.project_environment_edge_policies
 
 
 --
+-- Name: project_environment_promotion_backup_receipts project_environment_promotion_backup_receipts_promotion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_promotion_backup_receipts
+    ADD CONSTRAINT project_environment_promotion_backup_receipts_promotion_id_fkey FOREIGN KEY (promotion_id) REFERENCES public.project_environment_promotions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: project_environment_promotion_controls project_environment_promotion_controls_promotion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -130588,6 +132001,14 @@ ALTER TABLE ONLY public.project_environment_promotions
 
 
 --
+-- Name: project_environment_promotion_schema_evidence project_environment_promotion_schema_evidence_promotion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_promotion_schema_evidence
+    ADD CONSTRAINT project_environment_promotion_schema_evidence_promotion_id_fkey FOREIGN KEY (promotion_id) REFERENCES public.project_environment_promotions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: project_environment_promotion_workload_specs project_environment_promotion_workload_sp_prepared_spec_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -130633,6 +132054,14 @@ ALTER TABLE ONLY public.project_environment_promotion_workload_specs
 
 ALTER TABLE ONLY public.project_environment_promotion_workloads
     ADD CONSTRAINT project_environment_promotion_workloads_promotion_id_fkey FOREIGN KEY (promotion_id) REFERENCES public.project_environment_promotions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_environment_promotion_writer_evidence project_environment_promotion_writer_evidence_promotion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_promotion_writer_evidence
+    ADD CONSTRAINT project_environment_promotion_writer_evidence_promotion_id_fkey FOREIGN KEY (promotion_id) REFERENCES public.project_environment_promotions(id) ON DELETE CASCADE;
 
 
 --
@@ -130945,6 +132374,78 @@ ALTER TABLE ONLY public.project_migration_recoveries
 
 ALTER TABLE ONLY public.project_migrations
     ADD CONSTRAINT project_migrations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_postgres_capture_policies project_postgres_capture_policies_binding_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_capture_policies
+    ADD CONSTRAINT project_postgres_capture_policies_binding_id_fkey FOREIGN KEY (binding_id) REFERENCES public.managed_postgres_bindings(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_postgres_capture_policies project_postgres_capture_policies_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_capture_policies
+    ADD CONSTRAINT project_postgres_capture_policies_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_postgres_promotion_alert_policies project_postgres_promotion_alert_policies_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_promotion_alert_policies
+    ADD CONSTRAINT project_postgres_promotion_alert_policies_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_postgres_capture_policies(environment_id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_postgres_promotion_alerts project_postgres_promotion_alerts_promotion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_promotion_alerts
+    ADD CONSTRAINT project_postgres_promotion_alerts_promotion_id_fkey FOREIGN KEY (promotion_id) REFERENCES public.project_postgres_promotion_captures(promotion_id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_postgres_promotion_capture_decisions project_postgres_promotion_capture_decision_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_promotion_capture_decisions
+    ADD CONSTRAINT project_postgres_promotion_capture_decision_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_postgres_promotion_capture_decisions project_postgres_promotion_capture_decisions_promotion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_promotion_capture_decisions
+    ADD CONSTRAINT project_postgres_promotion_capture_decisions_promotion_id_fkey FOREIGN KEY (promotion_id) REFERENCES public.project_environment_promotions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_postgres_promotion_captures project_postgres_promotion_captures_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_promotion_captures
+    ADD CONSTRAINT project_postgres_promotion_captures_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_postgres_promotion_captures project_postgres_promotion_captures_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_promotion_captures
+    ADD CONSTRAINT project_postgres_promotion_captures_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_postgres_promotion_captures project_postgres_promotion_captures_promotion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_postgres_promotion_captures
+    ADD CONSTRAINT project_postgres_promotion_captures_promotion_id_fkey FOREIGN KEY (promotion_id) REFERENCES public.project_environment_promotions(id) ON DELETE CASCADE;
 
 
 --
@@ -132089,6 +133590,14 @@ ALTER TABLE ONLY public.response_cache_wake_refill_observations
 
 ALTER TABLE ONLY public.response_cache_wake_refills
     ADD CONSTRAINT response_cache_wake_refills_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES public.instances(id) ON DELETE CASCADE;
+
+
+--
+-- Name: native_postgres_reviewed_backup_recoveries reviewed_backup_recoveries_refresh_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.native_postgres_reviewed_backup_recoveries
+    ADD CONSTRAINT reviewed_backup_recoveries_refresh_fkey FOREIGN KEY (database_id, operation_id) REFERENCES public.native_postgres_backup_refreshes(database_id, id) ON DELETE CASCADE;
 
 
 --

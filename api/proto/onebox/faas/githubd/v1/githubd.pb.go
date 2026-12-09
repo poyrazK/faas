@@ -4978,22 +4978,33 @@ func (x *PushWorkflowFailedJob) GetFailedStep() string {
 }
 
 type WritePostgresMigrationCheckRequest struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	AccountId      string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
-	InstallationId int64                  `protobuf:"varint,2,opt,name=installation_id,json=installationId,proto3" json:"installation_id,omitempty"`
-	RepoFullName   string                 `protobuf:"bytes,3,opt,name=repo_full_name,json=repoFullName,proto3" json:"repo_full_name,omitempty"`
-	RepoId         int64                  `protobuf:"varint,4,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
-	PrNumber       int64                  `protobuf:"varint,5,opt,name=pr_number,json=prNumber,proto3" json:"pr_number,omitempty"`
-	BaseBranch     string                 `protobuf:"bytes,6,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
-	BaseSha        string                 `protobuf:"bytes,7,opt,name=base_sha,json=baseSha,proto3" json:"base_sha,omitempty"`
-	HeadSha        string                 `protobuf:"bytes,8,opt,name=head_sha,json=headSha,proto3" json:"head_sha,omitempty"`
-	BindingId      string                 `protobuf:"bytes,9,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
-	AppSlug        string                 `protobuf:"bytes,10,opt,name=app_slug,json=appSlug,proto3" json:"app_slug,omitempty"`
-	Status         string                 `protobuf:"bytes,11,opt,name=status,proto3" json:"status,omitempty"`
-	Code           string                 `protobuf:"bytes,12,opt,name=code,proto3" json:"code,omitempty"`
-	RunId          string                 `protobuf:"bytes,13,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state               protoimpl.MessageState                `protogen:"open.v1"`
+	AccountId           string                                `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	InstallationId      int64                                 `protobuf:"varint,2,opt,name=installation_id,json=installationId,proto3" json:"installation_id,omitempty"`
+	RepoFullName        string                                `protobuf:"bytes,3,opt,name=repo_full_name,json=repoFullName,proto3" json:"repo_full_name,omitempty"`
+	RepoId              int64                                 `protobuf:"varint,4,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
+	PrNumber            int64                                 `protobuf:"varint,5,opt,name=pr_number,json=prNumber,proto3" json:"pr_number,omitempty"`
+	BaseBranch          string                                `protobuf:"bytes,6,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
+	BaseSha             string                                `protobuf:"bytes,7,opt,name=base_sha,json=baseSha,proto3" json:"base_sha,omitempty"`
+	HeadSha             string                                `protobuf:"bytes,8,opt,name=head_sha,json=headSha,proto3" json:"head_sha,omitempty"`
+	BindingId           string                                `protobuf:"bytes,9,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
+	AppSlug             string                                `protobuf:"bytes,10,opt,name=app_slug,json=appSlug,proto3" json:"app_slug,omitempty"`
+	Status              string                                `protobuf:"bytes,11,opt,name=status,proto3" json:"status,omitempty"`
+	Code                string                                `protobuf:"bytes,12,opt,name=code,proto3" json:"code,omitempty"`
+	RunId               string                                `protobuf:"bytes,13,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	AppRootSha256       string                                `protobuf:"bytes,14,opt,name=app_root_sha256,json=appRootSha256,proto3" json:"app_root_sha256,omitempty"`
+	LockRisksAnalyzed   bool                                  `protobuf:"varint,15,opt,name=lock_risks_analyzed,json=lockRisksAnalyzed,proto3" json:"lock_risks_analyzed,omitempty"`
+	LockRisks           []*PostgresMigrationLockRisk          `protobuf:"bytes,16,rep,name=lock_risks,json=lockRisks,proto3" json:"lock_risks,omitempty"`
+	LockRisksTruncated  bool                                  `protobuf:"varint,17,opt,name=lock_risks_truncated,json=lockRisksTruncated,proto3" json:"lock_risks_truncated,omitempty"`
+	LockProbe           *PostgresMigrationLockProbe           `protobuf:"bytes,18,opt,name=lock_probe,json=lockProbe,proto3" json:"lock_probe,omitempty"`
+	Traffic             *PostgresMigrationTraffic             `protobuf:"bytes,19,opt,name=traffic,proto3" json:"traffic,omitempty"`
+	TrafficSetup        *PostgresMigrationTrafficSetup        `protobuf:"bytes,20,opt,name=traffic_setup,json=trafficSetup,proto3" json:"traffic_setup,omitempty"`
+	TrafficBudget       *PostgresMigrationTrafficBudget       `protobuf:"bytes,21,opt,name=traffic_budget,json=trafficBudget,proto3" json:"traffic_budget,omitempty"`
+	TrafficCoverage     *PostgresMigrationTrafficCoverage     `protobuf:"bytes,22,opt,name=traffic_coverage,json=trafficCoverage,proto3" json:"traffic_coverage,omitempty"`
+	TrafficWorkloads    []*PostgresMigrationTrafficWorkload   `protobuf:"bytes,23,rep,name=traffic_workloads,json=trafficWorkloads,proto3" json:"traffic_workloads,omitempty"`
+	WriterCompatibility *PostgresMigrationWriterCompatibility `protobuf:"bytes,24,opt,name=writer_compatibility,json=writerCompatibility,proto3" json:"writer_compatibility,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *WritePostgresMigrationCheckRequest) Reset() {
@@ -5117,15 +5128,979 @@ func (x *WritePostgresMigrationCheckRequest) GetRunId() string {
 	return ""
 }
 
-type WritePostgresMigrationCheckResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+func (x *WritePostgresMigrationCheckRequest) GetAppRootSha256() string {
+	if x != nil {
+		return x.AppRootSha256
+	}
+	return ""
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetLockRisksAnalyzed() bool {
+	if x != nil {
+		return x.LockRisksAnalyzed
+	}
+	return false
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetLockRisks() []*PostgresMigrationLockRisk {
+	if x != nil {
+		return x.LockRisks
+	}
+	return nil
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetLockRisksTruncated() bool {
+	if x != nil {
+		return x.LockRisksTruncated
+	}
+	return false
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetLockProbe() *PostgresMigrationLockProbe {
+	if x != nil {
+		return x.LockProbe
+	}
+	return nil
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetTraffic() *PostgresMigrationTraffic {
+	if x != nil {
+		return x.Traffic
+	}
+	return nil
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetTrafficSetup() *PostgresMigrationTrafficSetup {
+	if x != nil {
+		return x.TrafficSetup
+	}
+	return nil
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetTrafficBudget() *PostgresMigrationTrafficBudget {
+	if x != nil {
+		return x.TrafficBudget
+	}
+	return nil
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetTrafficCoverage() *PostgresMigrationTrafficCoverage {
+	if x != nil {
+		return x.TrafficCoverage
+	}
+	return nil
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetTrafficWorkloads() []*PostgresMigrationTrafficWorkload {
+	if x != nil {
+		return x.TrafficWorkloads
+	}
+	return nil
+}
+
+func (x *WritePostgresMigrationCheckRequest) GetWriterCompatibility() *PostgresMigrationWriterCompatibility {
+	if x != nil {
+		return x.WriterCompatibility
+	}
+	return nil
+}
+
+type PostgresMigrationWriterCompatibility struct {
+	state         protoimpl.MessageState         `protogen:"open.v1"`
+	Status        string                         `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Code          string                         `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	Path          string                         `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	FixturePath   string                         `protobuf:"bytes,4,opt,name=fixture_path,json=fixturePath,proto3" json:"fixture_path,omitempty"`
+	RunId         string                         `protobuf:"bytes,5,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Cases         []*PostgresMigrationWriterCase `protobuf:"bytes,6,rep,name=cases,proto3" json:"cases,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
+func (x *PostgresMigrationWriterCompatibility) Reset() {
+	*x = PostgresMigrationWriterCompatibility{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostgresMigrationWriterCompatibility) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostgresMigrationWriterCompatibility) ProtoMessage() {}
+
+func (x *PostgresMigrationWriterCompatibility) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostgresMigrationWriterCompatibility.ProtoReflect.Descriptor instead.
+func (*PostgresMigrationWriterCompatibility) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *PostgresMigrationWriterCompatibility) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *PostgresMigrationWriterCompatibility) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *PostgresMigrationWriterCompatibility) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *PostgresMigrationWriterCompatibility) GetFixturePath() string {
+	if x != nil {
+		return x.FixturePath
+	}
+	return ""
+}
+
+func (x *PostgresMigrationWriterCompatibility) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *PostgresMigrationWriterCompatibility) GetCases() []*PostgresMigrationWriterCase {
+	if x != nil {
+		return x.Cases
+	}
+	return nil
+}
+
+type PostgresMigrationWriterCase struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Status        string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	Code          string                 `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
+	Check         string                 `protobuf:"bytes,4,opt,name=check,proto3" json:"check,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostgresMigrationWriterCase) Reset() {
+	*x = PostgresMigrationWriterCase{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostgresMigrationWriterCase) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostgresMigrationWriterCase) ProtoMessage() {}
+
+func (x *PostgresMigrationWriterCase) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostgresMigrationWriterCase.ProtoReflect.Descriptor instead.
+func (*PostgresMigrationWriterCase) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *PostgresMigrationWriterCase) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *PostgresMigrationWriterCase) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *PostgresMigrationWriterCase) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *PostgresMigrationWriterCase) GetCheck() string {
+	if x != nil {
+		return x.Check
+	}
+	return ""
+}
+
+type PostgresMigrationLockRisk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Line          int32                  `protobuf:"varint,3,opt,name=line,proto3" json:"line,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostgresMigrationLockRisk) Reset() {
+	*x = PostgresMigrationLockRisk{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostgresMigrationLockRisk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostgresMigrationLockRisk) ProtoMessage() {}
+
+func (x *PostgresMigrationLockRisk) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostgresMigrationLockRisk.ProtoReflect.Descriptor instead.
+func (*PostgresMigrationLockRisk) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *PostgresMigrationLockRisk) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *PostgresMigrationLockRisk) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *PostgresMigrationLockRisk) GetLine() int32 {
+	if x != nil {
+		return x.Line
+	}
+	return 0
+}
+
+type PostgresMigrationLockProbe struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Outcome       string                 `protobuf:"bytes,1,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	Code          string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	Path          string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	Line          int32                  `protobuf:"varint,4,opt,name=line,proto3" json:"line,omitempty"`
+	Schema        string                 `protobuf:"bytes,5,opt,name=schema,proto3" json:"schema,omitempty"`
+	Table         string                 `protobuf:"bytes,6,opt,name=table,proto3" json:"table,omitempty"`
+	LockBudgetMs  int32                  `protobuf:"varint,7,opt,name=lock_budget_ms,json=lockBudgetMs,proto3" json:"lock_budget_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostgresMigrationLockProbe) Reset() {
+	*x = PostgresMigrationLockProbe{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostgresMigrationLockProbe) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostgresMigrationLockProbe) ProtoMessage() {}
+
+func (x *PostgresMigrationLockProbe) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostgresMigrationLockProbe.ProtoReflect.Descriptor instead.
+func (*PostgresMigrationLockProbe) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *PostgresMigrationLockProbe) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *PostgresMigrationLockProbe) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *PostgresMigrationLockProbe) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *PostgresMigrationLockProbe) GetLine() int32 {
+	if x != nil {
+		return x.Line
+	}
+	return 0
+}
+
+func (x *PostgresMigrationLockProbe) GetSchema() string {
+	if x != nil {
+		return x.Schema
+	}
+	return ""
+}
+
+func (x *PostgresMigrationLockProbe) GetTable() string {
+	if x != nil {
+		return x.Table
+	}
+	return ""
+}
+
+func (x *PostgresMigrationLockProbe) GetLockBudgetMs() int32 {
+	if x != nil {
+		return x.LockBudgetMs
+	}
+	return 0
+}
+
+type PostgresMigrationTraffic struct {
+	state         protoimpl.MessageState         `protogen:"open.v1"`
+	Outcome       string                         `protobuf:"bytes,1,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	Code          string                         `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	Path          string                         `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	LockBudgetMs  int32                          `protobuf:"varint,4,opt,name=lock_budget_ms,json=lockBudgetMs,proto3" json:"lock_budget_ms,omitempty"`
+	Baseline      *PostgresMigrationTrafficPhase `protobuf:"bytes,5,opt,name=baseline,proto3" json:"baseline,omitempty"`
+	During        *PostgresMigrationTrafficPhase `protobuf:"bytes,6,opt,name=during,proto3" json:"during,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostgresMigrationTraffic) Reset() {
+	*x = PostgresMigrationTraffic{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostgresMigrationTraffic) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostgresMigrationTraffic) ProtoMessage() {}
+
+func (x *PostgresMigrationTraffic) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostgresMigrationTraffic.ProtoReflect.Descriptor instead.
+func (*PostgresMigrationTraffic) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *PostgresMigrationTraffic) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTraffic) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTraffic) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTraffic) GetLockBudgetMs() int32 {
+	if x != nil {
+		return x.LockBudgetMs
+	}
+	return 0
+}
+
+func (x *PostgresMigrationTraffic) GetBaseline() *PostgresMigrationTrafficPhase {
+	if x != nil {
+		return x.Baseline
+	}
+	return nil
+}
+
+func (x *PostgresMigrationTraffic) GetDuring() *PostgresMigrationTrafficPhase {
+	if x != nil {
+		return x.During
+	}
+	return nil
+}
+
+type PostgresMigrationTrafficPhase struct {
+	state         protoimpl.MessageState          `protogen:"open.v1"`
+	Read          *PostgresMigrationTrafficSample `protobuf:"bytes,1,opt,name=read,proto3" json:"read,omitempty"`
+	Write         *PostgresMigrationTrafficSample `protobuf:"bytes,2,opt,name=write,proto3" json:"write,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostgresMigrationTrafficPhase) Reset() {
+	*x = PostgresMigrationTrafficPhase{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostgresMigrationTrafficPhase) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostgresMigrationTrafficPhase) ProtoMessage() {}
+
+func (x *PostgresMigrationTrafficPhase) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostgresMigrationTrafficPhase.ProtoReflect.Descriptor instead.
+func (*PostgresMigrationTrafficPhase) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *PostgresMigrationTrafficPhase) GetRead() *PostgresMigrationTrafficSample {
+	if x != nil {
+		return x.Read
+	}
+	return nil
+}
+
+func (x *PostgresMigrationTrafficPhase) GetWrite() *PostgresMigrationTrafficSample {
+	if x != nil {
+		return x.Write
+	}
+	return nil
+}
+
+type PostgresMigrationTrafficSample struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Status             string                 `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	DurationMs         int64                  `protobuf:"varint,2,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	LockWaitObserved   bool                   `protobuf:"varint,3,opt,name=lock_wait_observed,json=lockWaitObserved,proto3" json:"lock_wait_observed,omitempty"`
+	BlockedByMigration bool                   `protobuf:"varint,4,opt,name=blocked_by_migration,json=blockedByMigration,proto3" json:"blocked_by_migration,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *PostgresMigrationTrafficSample) Reset() {
+	*x = PostgresMigrationTrafficSample{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostgresMigrationTrafficSample) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostgresMigrationTrafficSample) ProtoMessage() {}
+
+func (x *PostgresMigrationTrafficSample) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostgresMigrationTrafficSample.ProtoReflect.Descriptor instead.
+func (*PostgresMigrationTrafficSample) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *PostgresMigrationTrafficSample) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficSample) GetDurationMs() int64 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
+func (x *PostgresMigrationTrafficSample) GetLockWaitObserved() bool {
+	if x != nil {
+		return x.LockWaitObserved
+	}
+	return false
+}
+
+func (x *PostgresMigrationTrafficSample) GetBlockedByMigration() bool {
+	if x != nil {
+		return x.BlockedByMigration
+	}
+	return false
+}
+
+type PostgresMigrationTrafficSetup struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Status            string                 `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Code              string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	Path              string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	Revision          string                 `protobuf:"bytes,4,opt,name=revision,proto3" json:"revision,omitempty"`
+	MeasurementStatus string                 `protobuf:"bytes,5,opt,name=measurement_status,json=measurementStatus,proto3" json:"measurement_status,omitempty"`
+	MeasurementCode   string                 `protobuf:"bytes,6,opt,name=measurement_code,json=measurementCode,proto3" json:"measurement_code,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *PostgresMigrationTrafficSetup) Reset() {
+	*x = PostgresMigrationTrafficSetup{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostgresMigrationTrafficSetup) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostgresMigrationTrafficSetup) ProtoMessage() {}
+
+func (x *PostgresMigrationTrafficSetup) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostgresMigrationTrafficSetup.ProtoReflect.Descriptor instead.
+func (*PostgresMigrationTrafficSetup) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *PostgresMigrationTrafficSetup) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficSetup) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficSetup) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficSetup) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficSetup) GetMeasurementStatus() string {
+	if x != nil {
+		return x.MeasurementStatus
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficSetup) GetMeasurementCode() string {
+	if x != nil {
+		return x.MeasurementCode
+	}
+	return ""
+}
+
+type PostgresMigrationTrafficBudget struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Operation     string                 `protobuf:"bytes,3,opt,name=operation,proto3" json:"operation,omitempty"`
+	LimitMs       *int64                 `protobuf:"varint,4,opt,name=limit_ms,json=limitMs,proto3,oneof" json:"limit_ms,omitempty"`
+	ObservedMs    *int64                 `protobuf:"varint,5,opt,name=observed_ms,json=observedMs,proto3,oneof" json:"observed_ms,omitempty"`
+	Workload      string                 `protobuf:"bytes,6,opt,name=workload,proto3" json:"workload,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostgresMigrationTrafficBudget) Reset() {
+	*x = PostgresMigrationTrafficBudget{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostgresMigrationTrafficBudget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostgresMigrationTrafficBudget) ProtoMessage() {}
+
+func (x *PostgresMigrationTrafficBudget) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostgresMigrationTrafficBudget.ProtoReflect.Descriptor instead.
+func (*PostgresMigrationTrafficBudget) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *PostgresMigrationTrafficBudget) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficBudget) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficBudget) GetOperation() string {
+	if x != nil {
+		return x.Operation
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficBudget) GetLimitMs() int64 {
+	if x != nil && x.LimitMs != nil {
+		return *x.LimitMs
+	}
+	return 0
+}
+
+func (x *PostgresMigrationTrafficBudget) GetObservedMs() int64 {
+	if x != nil && x.ObservedMs != nil {
+		return *x.ObservedMs
+	}
+	return 0
+}
+
+func (x *PostgresMigrationTrafficBudget) GetWorkload() string {
+	if x != nil {
+		return x.Workload
+	}
+	return ""
+}
+
+type PostgresMigrationTrafficWorkload struct {
+	state         protoimpl.MessageState            `protogen:"open.v1"`
+	Name          string                            `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Status        string                            `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	Path          string                            `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	Budget        *PostgresMigrationTrafficBudget   `protobuf:"bytes,4,opt,name=budget,proto3" json:"budget,omitempty"`
+	Coverage      *PostgresMigrationTrafficCoverage `protobuf:"bytes,5,opt,name=coverage,proto3" json:"coverage,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostgresMigrationTrafficWorkload) Reset() {
+	*x = PostgresMigrationTrafficWorkload{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostgresMigrationTrafficWorkload) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostgresMigrationTrafficWorkload) ProtoMessage() {}
+
+func (x *PostgresMigrationTrafficWorkload) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostgresMigrationTrafficWorkload.ProtoReflect.Descriptor instead.
+func (*PostgresMigrationTrafficWorkload) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *PostgresMigrationTrafficWorkload) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficWorkload) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficWorkload) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficWorkload) GetBudget() *PostgresMigrationTrafficBudget {
+	if x != nil {
+		return x.Budget
+	}
+	return nil
+}
+
+func (x *PostgresMigrationTrafficWorkload) GetCoverage() *PostgresMigrationTrafficCoverage {
+	if x != nil {
+		return x.Coverage
+	}
+	return nil
+}
+
+type PostgresMigrationTrafficCoverage struct {
+	state         protoimpl.MessageState          `protogen:"open.v1"`
+	ProbeLimit    int32                           `protobuf:"varint,1,opt,name=probe_limit,json=probeLimit,proto3" json:"probe_limit,omitempty"`
+	AnalysisCode  string                          `protobuf:"bytes,2,opt,name=analysis_code,json=analysisCode,proto3" json:"analysis_code,omitempty"`
+	Files         []*PostgresMigrationTrafficFile `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostgresMigrationTrafficCoverage) Reset() {
+	*x = PostgresMigrationTrafficCoverage{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostgresMigrationTrafficCoverage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostgresMigrationTrafficCoverage) ProtoMessage() {}
+
+func (x *PostgresMigrationTrafficCoverage) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostgresMigrationTrafficCoverage.ProtoReflect.Descriptor instead.
+func (*PostgresMigrationTrafficCoverage) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *PostgresMigrationTrafficCoverage) GetProbeLimit() int32 {
+	if x != nil {
+		return x.ProbeLimit
+	}
+	return 0
+}
+
+func (x *PostgresMigrationTrafficCoverage) GetAnalysisCode() string {
+	if x != nil {
+		return x.AnalysisCode
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficCoverage) GetFiles() []*PostgresMigrationTrafficFile {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+type PostgresMigrationTrafficFile struct {
+	state         protoimpl.MessageState          `protogen:"open.v1"`
+	Path          string                          `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Status        string                          `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	Code          string                          `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
+	Budget        *PostgresMigrationTrafficBudget `protobuf:"bytes,4,opt,name=budget,proto3" json:"budget,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostgresMigrationTrafficFile) Reset() {
+	*x = PostgresMigrationTrafficFile{}
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostgresMigrationTrafficFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostgresMigrationTrafficFile) ProtoMessage() {}
+
+func (x *PostgresMigrationTrafficFile) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostgresMigrationTrafficFile.ProtoReflect.Descriptor instead.
+func (*PostgresMigrationTrafficFile) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *PostgresMigrationTrafficFile) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficFile) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficFile) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *PostgresMigrationTrafficFile) GetBudget() *PostgresMigrationTrafficBudget {
+	if x != nil {
+		return x.Budget
+	}
+	return nil
+}
+
+type WritePostgresMigrationCheckResponse struct {
+	state                     protoimpl.MessageState `protogen:"open.v1"`
+	LockRisksSupported        bool                   `protobuf:"varint,1,opt,name=lock_risks_supported,json=lockRisksSupported,proto3" json:"lock_risks_supported,omitempty"`
+	LockProbeSupported        bool                   `protobuf:"varint,2,opt,name=lock_probe_supported,json=lockProbeSupported,proto3" json:"lock_probe_supported,omitempty"`
+	MigrationTrafficSupported bool                   `protobuf:"varint,3,opt,name=migration_traffic_supported,json=migrationTrafficSupported,proto3" json:"migration_traffic_supported,omitempty"`
+	TrafficSetupSupported     bool                   `protobuf:"varint,4,opt,name=traffic_setup_supported,json=trafficSetupSupported,proto3" json:"traffic_setup_supported,omitempty"`
+	TrafficBudgetSupported    bool                   `protobuf:"varint,5,opt,name=traffic_budget_supported,json=trafficBudgetSupported,proto3" json:"traffic_budget_supported,omitempty"`
+	TrafficCoverageSupported  bool                   `protobuf:"varint,6,opt,name=traffic_coverage_supported,json=trafficCoverageSupported,proto3" json:"traffic_coverage_supported,omitempty"`
+	TrafficWorkloadsSupported bool                   `protobuf:"varint,7,opt,name=traffic_workloads_supported,json=trafficWorkloadsSupported,proto3" json:"traffic_workloads_supported,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
+}
+
 func (x *WritePostgresMigrationCheckResponse) Reset() {
 	*x = WritePostgresMigrationCheckResponse{}
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[69]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5137,7 +6112,7 @@ func (x *WritePostgresMigrationCheckResponse) String() string {
 func (*WritePostgresMigrationCheckResponse) ProtoMessage() {}
 
 func (x *WritePostgresMigrationCheckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[69]
+	mi := &file_onebox_faas_githubd_v1_githubd_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5150,7 +6125,56 @@ func (x *WritePostgresMigrationCheckResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use WritePostgresMigrationCheckResponse.ProtoReflect.Descriptor instead.
 func (*WritePostgresMigrationCheckResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{69}
+	return file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *WritePostgresMigrationCheckResponse) GetLockRisksSupported() bool {
+	if x != nil {
+		return x.LockRisksSupported
+	}
+	return false
+}
+
+func (x *WritePostgresMigrationCheckResponse) GetLockProbeSupported() bool {
+	if x != nil {
+		return x.LockProbeSupported
+	}
+	return false
+}
+
+func (x *WritePostgresMigrationCheckResponse) GetMigrationTrafficSupported() bool {
+	if x != nil {
+		return x.MigrationTrafficSupported
+	}
+	return false
+}
+
+func (x *WritePostgresMigrationCheckResponse) GetTrafficSetupSupported() bool {
+	if x != nil {
+		return x.TrafficSetupSupported
+	}
+	return false
+}
+
+func (x *WritePostgresMigrationCheckResponse) GetTrafficBudgetSupported() bool {
+	if x != nil {
+		return x.TrafficBudgetSupported
+	}
+	return false
+}
+
+func (x *WritePostgresMigrationCheckResponse) GetTrafficCoverageSupported() bool {
+	if x != nil {
+		return x.TrafficCoverageSupported
+	}
+	return false
+}
+
+func (x *WritePostgresMigrationCheckResponse) GetTrafficWorkloadsSupported() bool {
+	if x != nil {
+		return x.TrafficWorkloadsSupported
+	}
+	return false
 }
 
 var File_onebox_faas_githubd_v1_githubd_proto protoreflect.FileDescriptor
@@ -5574,7 +6598,8 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	"conclusion\x18\x03 \x01(\tR\n" +
 	"conclusion\x12\x1f\n" +
 	"\vfailed_step\x18\x04 \x01(\tR\n" +
-	"failedStep\"\x9c\x03\n" +
+	"failedStep\"\x8f\n" +
+	"\n" +
 	"\"WritePostgresMigrationCheckRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12'\n" +
@@ -5592,8 +6617,101 @@ const file_onebox_faas_githubd_v1_githubd_proto_rawDesc = "" +
 	" \x01(\tR\aappSlug\x12\x16\n" +
 	"\x06status\x18\v \x01(\tR\x06status\x12\x12\n" +
 	"\x04code\x18\f \x01(\tR\x04code\x12\x15\n" +
-	"\x06run_id\x18\r \x01(\tR\x05runId\"%\n" +
-	"#WritePostgresMigrationCheckResponse*b\n" +
+	"\x06run_id\x18\r \x01(\tR\x05runId\x12&\n" +
+	"\x0fapp_root_sha256\x18\x0e \x01(\tR\rappRootSha256\x12.\n" +
+	"\x13lock_risks_analyzed\x18\x0f \x01(\bR\x11lockRisksAnalyzed\x12P\n" +
+	"\n" +
+	"lock_risks\x18\x10 \x03(\v21.onebox.faas.githubd.v1.PostgresMigrationLockRiskR\tlockRisks\x120\n" +
+	"\x14lock_risks_truncated\x18\x11 \x01(\bR\x12lockRisksTruncated\x12Q\n" +
+	"\n" +
+	"lock_probe\x18\x12 \x01(\v22.onebox.faas.githubd.v1.PostgresMigrationLockProbeR\tlockProbe\x12J\n" +
+	"\atraffic\x18\x13 \x01(\v20.onebox.faas.githubd.v1.PostgresMigrationTrafficR\atraffic\x12Z\n" +
+	"\rtraffic_setup\x18\x14 \x01(\v25.onebox.faas.githubd.v1.PostgresMigrationTrafficSetupR\ftrafficSetup\x12]\n" +
+	"\x0etraffic_budget\x18\x15 \x01(\v26.onebox.faas.githubd.v1.PostgresMigrationTrafficBudgetR\rtrafficBudget\x12c\n" +
+	"\x10traffic_coverage\x18\x16 \x01(\v28.onebox.faas.githubd.v1.PostgresMigrationTrafficCoverageR\x0ftrafficCoverage\x12e\n" +
+	"\x11traffic_workloads\x18\x17 \x03(\v28.onebox.faas.githubd.v1.PostgresMigrationTrafficWorkloadR\x10trafficWorkloads\x12o\n" +
+	"\x14writer_compatibility\x18\x18 \x01(\v2<.onebox.faas.githubd.v1.PostgresMigrationWriterCompatibilityR\x13writerCompatibility\"\xeb\x01\n" +
+	"$PostgresMigrationWriterCompatibility\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12!\n" +
+	"\ffixture_path\x18\x04 \x01(\tR\vfixturePath\x12\x15\n" +
+	"\x06run_id\x18\x05 \x01(\tR\x05runId\x12I\n" +
+	"\x05cases\x18\x06 \x03(\v23.onebox.faas.githubd.v1.PostgresMigrationWriterCaseR\x05cases\"s\n" +
+	"\x1bPostgresMigrationWriterCase\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x12\n" +
+	"\x04code\x18\x03 \x01(\tR\x04code\x12\x14\n" +
+	"\x05check\x18\x04 \x01(\tR\x05check\"W\n" +
+	"\x19PostgresMigrationLockRisk\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
+	"\x04line\x18\x03 \x01(\x05R\x04line\"\xc6\x01\n" +
+	"\x1aPostgresMigrationLockProbe\x12\x18\n" +
+	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12\x12\n" +
+	"\x04line\x18\x04 \x01(\x05R\x04line\x12\x16\n" +
+	"\x06schema\x18\x05 \x01(\tR\x06schema\x12\x14\n" +
+	"\x05table\x18\x06 \x01(\tR\x05table\x12$\n" +
+	"\x0elock_budget_ms\x18\a \x01(\x05R\flockBudgetMs\"\xa4\x02\n" +
+	"\x18PostgresMigrationTraffic\x12\x18\n" +
+	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12$\n" +
+	"\x0elock_budget_ms\x18\x04 \x01(\x05R\flockBudgetMs\x12Q\n" +
+	"\bbaseline\x18\x05 \x01(\v25.onebox.faas.githubd.v1.PostgresMigrationTrafficPhaseR\bbaseline\x12M\n" +
+	"\x06during\x18\x06 \x01(\v25.onebox.faas.githubd.v1.PostgresMigrationTrafficPhaseR\x06during\"\xb9\x01\n" +
+	"\x1dPostgresMigrationTrafficPhase\x12J\n" +
+	"\x04read\x18\x01 \x01(\v26.onebox.faas.githubd.v1.PostgresMigrationTrafficSampleR\x04read\x12L\n" +
+	"\x05write\x18\x02 \x01(\v26.onebox.faas.githubd.v1.PostgresMigrationTrafficSampleR\x05write\"\xb9\x01\n" +
+	"\x1ePostgresMigrationTrafficSample\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\x12\x1f\n" +
+	"\vduration_ms\x18\x02 \x01(\x03R\n" +
+	"durationMs\x12,\n" +
+	"\x12lock_wait_observed\x18\x03 \x01(\bR\x10lockWaitObserved\x120\n" +
+	"\x14blocked_by_migration\x18\x04 \x01(\bR\x12blockedByMigration\"\xd5\x01\n" +
+	"\x1dPostgresMigrationTrafficSetup\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12\x1a\n" +
+	"\brevision\x18\x04 \x01(\tR\brevision\x12-\n" +
+	"\x12measurement_status\x18\x05 \x01(\tR\x11measurementStatus\x12)\n" +
+	"\x10measurement_code\x18\x06 \x01(\tR\x0fmeasurementCode\"\xe5\x01\n" +
+	"\x1ePostgresMigrationTrafficBudget\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1c\n" +
+	"\toperation\x18\x03 \x01(\tR\toperation\x12\x1e\n" +
+	"\blimit_ms\x18\x04 \x01(\x03H\x00R\alimitMs\x88\x01\x01\x12$\n" +
+	"\vobserved_ms\x18\x05 \x01(\x03H\x01R\n" +
+	"observedMs\x88\x01\x01\x12\x1a\n" +
+	"\bworkload\x18\x06 \x01(\tR\bworkloadB\v\n" +
+	"\t_limit_msB\x0e\n" +
+	"\f_observed_ms\"\x88\x02\n" +
+	" PostgresMigrationTrafficWorkload\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12N\n" +
+	"\x06budget\x18\x04 \x01(\v26.onebox.faas.githubd.v1.PostgresMigrationTrafficBudgetR\x06budget\x12T\n" +
+	"\bcoverage\x18\x05 \x01(\v28.onebox.faas.githubd.v1.PostgresMigrationTrafficCoverageR\bcoverage\"\xb4\x01\n" +
+	" PostgresMigrationTrafficCoverage\x12\x1f\n" +
+	"\vprobe_limit\x18\x01 \x01(\x05R\n" +
+	"probeLimit\x12#\n" +
+	"\ranalysis_code\x18\x02 \x01(\tR\fanalysisCode\x12J\n" +
+	"\x05files\x18\x03 \x03(\v24.onebox.faas.githubd.v1.PostgresMigrationTrafficFileR\x05files\"\xae\x01\n" +
+	"\x1cPostgresMigrationTrafficFile\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x12\n" +
+	"\x04code\x18\x03 \x01(\tR\x04code\x12N\n" +
+	"\x06budget\x18\x04 \x01(\v26.onebox.faas.githubd.v1.PostgresMigrationTrafficBudgetR\x06budget\"\xb9\x03\n" +
+	"#WritePostgresMigrationCheckResponse\x120\n" +
+	"\x14lock_risks_supported\x18\x01 \x01(\bR\x12lockRisksSupported\x120\n" +
+	"\x14lock_probe_supported\x18\x02 \x01(\bR\x12lockProbeSupported\x12>\n" +
+	"\x1bmigration_traffic_supported\x18\x03 \x01(\bR\x19migrationTrafficSupported\x126\n" +
+	"\x17traffic_setup_supported\x18\x04 \x01(\bR\x15trafficSetupSupported\x128\n" +
+	"\x18traffic_budget_supported\x18\x05 \x01(\bR\x16trafficBudgetSupported\x12<\n" +
+	"\x1atraffic_coverage_supported\x18\x06 \x01(\bR\x18trafficCoverageSupported\x12>\n" +
+	"\x1btraffic_workloads_supported\x18\a \x01(\bR\x19trafficWorkloadsSupported*b\n" +
 	"\fInstallState\x12\x15\n" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rNOT_INSTALLED\x10\x01\x12\x0e\n" +
@@ -5662,83 +6780,95 @@ func file_onebox_faas_githubd_v1_githubd_proto_rawDescGZIP() []byte {
 }
 
 var file_onebox_faas_githubd_v1_githubd_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_onebox_faas_githubd_v1_githubd_proto_msgTypes = make([]protoimpl.MessageInfo, 72)
+var file_onebox_faas_githubd_v1_githubd_proto_msgTypes = make([]protoimpl.MessageInfo, 84)
 var file_onebox_faas_githubd_v1_githubd_proto_goTypes = []any{
-	(InstallState)(0),                           // 0: onebox.faas.githubd.v1.InstallState
-	(CheckPhase)(0),                             // 1: onebox.faas.githubd.v1.CheckPhase
-	(EnqueueBuildEventKind)(0),                  // 2: onebox.faas.githubd.v1.EnqueueBuildEventKind
-	(*ListRecoveryQueueItemsRequest)(nil),       // 3: onebox.faas.githubd.v1.ListRecoveryQueueItemsRequest
-	(*WebhookDeliveryRecord)(nil),               // 4: onebox.faas.githubd.v1.WebhookDeliveryRecord
-	(*CheckUpdateRecord)(nil),                   // 5: onebox.faas.githubd.v1.CheckUpdateRecord
-	(*ListRecoveryQueueItemsResponse)(nil),      // 6: onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
-	(*RetryWebhookDeliveryRequest)(nil),         // 7: onebox.faas.githubd.v1.RetryWebhookDeliveryRequest
-	(*RetryCheckUpdateRequest)(nil),             // 8: onebox.faas.githubd.v1.RetryCheckUpdateRequest
-	(*RetryRecoveryItemResponse)(nil),           // 9: onebox.faas.githubd.v1.RetryRecoveryItemResponse
-	(*GetAppActivityRequest)(nil),               // 10: onebox.faas.githubd.v1.GetAppActivityRequest
-	(*WebhookActivity)(nil),                     // 11: onebox.faas.githubd.v1.WebhookActivity
-	(*CheckActivity)(nil),                       // 12: onebox.faas.githubd.v1.CheckActivity
-	(*GetAppActivityResponse)(nil),              // 13: onebox.faas.githubd.v1.GetAppActivityResponse
-	(*RetryAppActivityRequest)(nil),             // 14: onebox.faas.githubd.v1.RetryAppActivityRequest
-	(*RetryAppActivityResponse)(nil),            // 15: onebox.faas.githubd.v1.RetryAppActivityResponse
-	(*VerifyInstallationRequest)(nil),           // 16: onebox.faas.githubd.v1.VerifyInstallationRequest
-	(*VerifyInstallationResponse)(nil),          // 17: onebox.faas.githubd.v1.VerifyInstallationResponse
-	(*GetInstallStateRequest)(nil),              // 18: onebox.faas.githubd.v1.GetInstallStateRequest
-	(*GetInstallStateResponse)(nil),             // 19: onebox.faas.githubd.v1.GetInstallStateResponse
-	(*ExchangeOAuthCodeRequest)(nil),            // 20: onebox.faas.githubd.v1.ExchangeOAuthCodeRequest
-	(*ExchangeOAuthCodeResponse)(nil),           // 21: onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
-	(*Repo)(nil),                                // 22: onebox.faas.githubd.v1.Repo
-	(*ListInstallableReposRequest)(nil),         // 23: onebox.faas.githubd.v1.ListInstallableReposRequest
-	(*ListInstallableReposResponse)(nil),        // 24: onebox.faas.githubd.v1.ListInstallableReposResponse
-	(*BindAppRepoRequest)(nil),                  // 25: onebox.faas.githubd.v1.BindAppRepoRequest
-	(*BindAppRepoResponse)(nil),                 // 26: onebox.faas.githubd.v1.BindAppRepoResponse
-	(*UnbindAppRepoRequest)(nil),                // 27: onebox.faas.githubd.v1.UnbindAppRepoRequest
-	(*UnbindAppRepoResponse)(nil),               // 28: onebox.faas.githubd.v1.UnbindAppRepoResponse
-	(*GetAppBindingRequest)(nil),                // 29: onebox.faas.githubd.v1.GetAppBindingRequest
-	(*GetAppBindingResponse)(nil),               // 30: onebox.faas.githubd.v1.GetAppBindingResponse
-	(*CreateDeploymentFromPushRequest)(nil),     // 31: onebox.faas.githubd.v1.CreateDeploymentFromPushRequest
-	(*CreateDeploymentFromPushResponse)(nil),    // 32: onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
-	(*WriteCheckRequest)(nil),                   // 33: onebox.faas.githubd.v1.WriteCheckRequest
-	(*WriteCheckResponse)(nil),                  // 34: onebox.faas.githubd.v1.WriteCheckResponse
-	(*EnqueueBuildRequest)(nil),                 // 35: onebox.faas.githubd.v1.EnqueueBuildRequest
-	(*EnqueueBuildResponse)(nil),                // 36: onebox.faas.githubd.v1.EnqueueBuildResponse
-	(*MintInstallationTokenRequest)(nil),        // 37: onebox.faas.githubd.v1.MintInstallationTokenRequest
-	(*MintInstallationTokenResponse)(nil),       // 38: onebox.faas.githubd.v1.MintInstallationTokenResponse
-	(*StreamSourceRefRequest)(nil),              // 39: onebox.faas.githubd.v1.StreamSourceRefRequest
-	(*StreamPublicSourceRefRequest)(nil),        // 40: onebox.faas.githubd.v1.StreamPublicSourceRefRequest
-	(*StreamSourceRefChunk)(nil),                // 41: onebox.faas.githubd.v1.StreamSourceRefChunk
-	(*GetBranchHeadRequest)(nil),                // 42: onebox.faas.githubd.v1.GetBranchHeadRequest
-	(*GetBranchHeadResponse)(nil),               // 43: onebox.faas.githubd.v1.GetBranchHeadResponse
-	(*GetInstallationRepositoryRequest)(nil),    // 44: onebox.faas.githubd.v1.GetInstallationRepositoryRequest
-	(*GetInstallationRepositoryResponse)(nil),   // 45: onebox.faas.githubd.v1.GetInstallationRepositoryResponse
-	(*GetCIPullRequestRequest)(nil),             // 46: onebox.faas.githubd.v1.GetCIPullRequestRequest
-	(*GetCIPullRequestResponse)(nil),            // 47: onebox.faas.githubd.v1.GetCIPullRequestResponse
-	(*GetCIChangedFilesRequest)(nil),            // 48: onebox.faas.githubd.v1.GetCIChangedFilesRequest
-	(*CIChangedFile)(nil),                       // 49: onebox.faas.githubd.v1.CIChangedFile
-	(*GetCIChangedFilesResponse)(nil),           // 50: onebox.faas.githubd.v1.GetCIChangedFilesResponse
-	(*UpsertIssueCommentRequest)(nil),           // 51: onebox.faas.githubd.v1.UpsertIssueCommentRequest
-	(*UpsertIssueCommentResponse)(nil),          // 52: onebox.faas.githubd.v1.UpsertIssueCommentResponse
-	(*PublishGitHubEventRequest)(nil),           // 53: onebox.faas.githubd.v1.PublishGitHubEventRequest
-	(*PublishGitHubEventResponse)(nil),          // 54: onebox.faas.githubd.v1.PublishGitHubEventResponse
-	(*GetProtectedBranchEvidenceRequest)(nil),   // 55: onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
-	(*GetProtectedBranchEvidenceResponse)(nil),  // 56: onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
-	(*GetReviewedMergeEvidenceResponse)(nil),    // 57: onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
-	(*GetInstallationAccessRequest)(nil),        // 58: onebox.faas.githubd.v1.GetInstallationAccessRequest
-	(*GetInstallationAccessResponse)(nil),       // 59: onebox.faas.githubd.v1.GetInstallationAccessResponse
-	(*EnsurePullRequestBranchRequest)(nil),      // 60: onebox.faas.githubd.v1.EnsurePullRequestBranchRequest
-	(*EnsurePullRequestBranchResponse)(nil),     // 61: onebox.faas.githubd.v1.EnsurePullRequestBranchResponse
-	(*PullRequestBranchWorkload)(nil),           // 62: onebox.faas.githubd.v1.PullRequestBranchWorkload
-	(*ClosePullRequestBranchRequest)(nil),       // 63: onebox.faas.githubd.v1.ClosePullRequestBranchRequest
-	(*ClosePullRequestBranchResponse)(nil),      // 64: onebox.faas.githubd.v1.ClosePullRequestBranchResponse
-	(*GetReleaseJobRequest)(nil),                // 65: onebox.faas.githubd.v1.GetReleaseJobRequest
-	(*GetReleaseJobResponse)(nil),               // 66: onebox.faas.githubd.v1.GetReleaseJobResponse
-	(*GetPushWorkflowRunRequest)(nil),           // 67: onebox.faas.githubd.v1.GetPushWorkflowRunRequest
-	(*GetPushWorkflowRunResponse)(nil),          // 68: onebox.faas.githubd.v1.GetPushWorkflowRunResponse
-	(*PushWorkflowFailure)(nil),                 // 69: onebox.faas.githubd.v1.PushWorkflowFailure
-	(*PushWorkflowFailedJob)(nil),               // 70: onebox.faas.githubd.v1.PushWorkflowFailedJob
-	(*WritePostgresMigrationCheckRequest)(nil),  // 71: onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest
-	(*WritePostgresMigrationCheckResponse)(nil), // 72: onebox.faas.githubd.v1.WritePostgresMigrationCheckResponse
-	nil, // 73: onebox.faas.githubd.v1.EnqueueBuildRequest.ComposeServiceAddressesEntry
-	nil, // 74: onebox.faas.githubd.v1.GetInstallationAccessResponse.PermissionsEntry
+	(InstallState)(0),                            // 0: onebox.faas.githubd.v1.InstallState
+	(CheckPhase)(0),                              // 1: onebox.faas.githubd.v1.CheckPhase
+	(EnqueueBuildEventKind)(0),                   // 2: onebox.faas.githubd.v1.EnqueueBuildEventKind
+	(*ListRecoveryQueueItemsRequest)(nil),        // 3: onebox.faas.githubd.v1.ListRecoveryQueueItemsRequest
+	(*WebhookDeliveryRecord)(nil),                // 4: onebox.faas.githubd.v1.WebhookDeliveryRecord
+	(*CheckUpdateRecord)(nil),                    // 5: onebox.faas.githubd.v1.CheckUpdateRecord
+	(*ListRecoveryQueueItemsResponse)(nil),       // 6: onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
+	(*RetryWebhookDeliveryRequest)(nil),          // 7: onebox.faas.githubd.v1.RetryWebhookDeliveryRequest
+	(*RetryCheckUpdateRequest)(nil),              // 8: onebox.faas.githubd.v1.RetryCheckUpdateRequest
+	(*RetryRecoveryItemResponse)(nil),            // 9: onebox.faas.githubd.v1.RetryRecoveryItemResponse
+	(*GetAppActivityRequest)(nil),                // 10: onebox.faas.githubd.v1.GetAppActivityRequest
+	(*WebhookActivity)(nil),                      // 11: onebox.faas.githubd.v1.WebhookActivity
+	(*CheckActivity)(nil),                        // 12: onebox.faas.githubd.v1.CheckActivity
+	(*GetAppActivityResponse)(nil),               // 13: onebox.faas.githubd.v1.GetAppActivityResponse
+	(*RetryAppActivityRequest)(nil),              // 14: onebox.faas.githubd.v1.RetryAppActivityRequest
+	(*RetryAppActivityResponse)(nil),             // 15: onebox.faas.githubd.v1.RetryAppActivityResponse
+	(*VerifyInstallationRequest)(nil),            // 16: onebox.faas.githubd.v1.VerifyInstallationRequest
+	(*VerifyInstallationResponse)(nil),           // 17: onebox.faas.githubd.v1.VerifyInstallationResponse
+	(*GetInstallStateRequest)(nil),               // 18: onebox.faas.githubd.v1.GetInstallStateRequest
+	(*GetInstallStateResponse)(nil),              // 19: onebox.faas.githubd.v1.GetInstallStateResponse
+	(*ExchangeOAuthCodeRequest)(nil),             // 20: onebox.faas.githubd.v1.ExchangeOAuthCodeRequest
+	(*ExchangeOAuthCodeResponse)(nil),            // 21: onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
+	(*Repo)(nil),                                 // 22: onebox.faas.githubd.v1.Repo
+	(*ListInstallableReposRequest)(nil),          // 23: onebox.faas.githubd.v1.ListInstallableReposRequest
+	(*ListInstallableReposResponse)(nil),         // 24: onebox.faas.githubd.v1.ListInstallableReposResponse
+	(*BindAppRepoRequest)(nil),                   // 25: onebox.faas.githubd.v1.BindAppRepoRequest
+	(*BindAppRepoResponse)(nil),                  // 26: onebox.faas.githubd.v1.BindAppRepoResponse
+	(*UnbindAppRepoRequest)(nil),                 // 27: onebox.faas.githubd.v1.UnbindAppRepoRequest
+	(*UnbindAppRepoResponse)(nil),                // 28: onebox.faas.githubd.v1.UnbindAppRepoResponse
+	(*GetAppBindingRequest)(nil),                 // 29: onebox.faas.githubd.v1.GetAppBindingRequest
+	(*GetAppBindingResponse)(nil),                // 30: onebox.faas.githubd.v1.GetAppBindingResponse
+	(*CreateDeploymentFromPushRequest)(nil),      // 31: onebox.faas.githubd.v1.CreateDeploymentFromPushRequest
+	(*CreateDeploymentFromPushResponse)(nil),     // 32: onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
+	(*WriteCheckRequest)(nil),                    // 33: onebox.faas.githubd.v1.WriteCheckRequest
+	(*WriteCheckResponse)(nil),                   // 34: onebox.faas.githubd.v1.WriteCheckResponse
+	(*EnqueueBuildRequest)(nil),                  // 35: onebox.faas.githubd.v1.EnqueueBuildRequest
+	(*EnqueueBuildResponse)(nil),                 // 36: onebox.faas.githubd.v1.EnqueueBuildResponse
+	(*MintInstallationTokenRequest)(nil),         // 37: onebox.faas.githubd.v1.MintInstallationTokenRequest
+	(*MintInstallationTokenResponse)(nil),        // 38: onebox.faas.githubd.v1.MintInstallationTokenResponse
+	(*StreamSourceRefRequest)(nil),               // 39: onebox.faas.githubd.v1.StreamSourceRefRequest
+	(*StreamPublicSourceRefRequest)(nil),         // 40: onebox.faas.githubd.v1.StreamPublicSourceRefRequest
+	(*StreamSourceRefChunk)(nil),                 // 41: onebox.faas.githubd.v1.StreamSourceRefChunk
+	(*GetBranchHeadRequest)(nil),                 // 42: onebox.faas.githubd.v1.GetBranchHeadRequest
+	(*GetBranchHeadResponse)(nil),                // 43: onebox.faas.githubd.v1.GetBranchHeadResponse
+	(*GetInstallationRepositoryRequest)(nil),     // 44: onebox.faas.githubd.v1.GetInstallationRepositoryRequest
+	(*GetInstallationRepositoryResponse)(nil),    // 45: onebox.faas.githubd.v1.GetInstallationRepositoryResponse
+	(*GetCIPullRequestRequest)(nil),              // 46: onebox.faas.githubd.v1.GetCIPullRequestRequest
+	(*GetCIPullRequestResponse)(nil),             // 47: onebox.faas.githubd.v1.GetCIPullRequestResponse
+	(*GetCIChangedFilesRequest)(nil),             // 48: onebox.faas.githubd.v1.GetCIChangedFilesRequest
+	(*CIChangedFile)(nil),                        // 49: onebox.faas.githubd.v1.CIChangedFile
+	(*GetCIChangedFilesResponse)(nil),            // 50: onebox.faas.githubd.v1.GetCIChangedFilesResponse
+	(*UpsertIssueCommentRequest)(nil),            // 51: onebox.faas.githubd.v1.UpsertIssueCommentRequest
+	(*UpsertIssueCommentResponse)(nil),           // 52: onebox.faas.githubd.v1.UpsertIssueCommentResponse
+	(*PublishGitHubEventRequest)(nil),            // 53: onebox.faas.githubd.v1.PublishGitHubEventRequest
+	(*PublishGitHubEventResponse)(nil),           // 54: onebox.faas.githubd.v1.PublishGitHubEventResponse
+	(*GetProtectedBranchEvidenceRequest)(nil),    // 55: onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
+	(*GetProtectedBranchEvidenceResponse)(nil),   // 56: onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
+	(*GetReviewedMergeEvidenceResponse)(nil),     // 57: onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
+	(*GetInstallationAccessRequest)(nil),         // 58: onebox.faas.githubd.v1.GetInstallationAccessRequest
+	(*GetInstallationAccessResponse)(nil),        // 59: onebox.faas.githubd.v1.GetInstallationAccessResponse
+	(*EnsurePullRequestBranchRequest)(nil),       // 60: onebox.faas.githubd.v1.EnsurePullRequestBranchRequest
+	(*EnsurePullRequestBranchResponse)(nil),      // 61: onebox.faas.githubd.v1.EnsurePullRequestBranchResponse
+	(*PullRequestBranchWorkload)(nil),            // 62: onebox.faas.githubd.v1.PullRequestBranchWorkload
+	(*ClosePullRequestBranchRequest)(nil),        // 63: onebox.faas.githubd.v1.ClosePullRequestBranchRequest
+	(*ClosePullRequestBranchResponse)(nil),       // 64: onebox.faas.githubd.v1.ClosePullRequestBranchResponse
+	(*GetReleaseJobRequest)(nil),                 // 65: onebox.faas.githubd.v1.GetReleaseJobRequest
+	(*GetReleaseJobResponse)(nil),                // 66: onebox.faas.githubd.v1.GetReleaseJobResponse
+	(*GetPushWorkflowRunRequest)(nil),            // 67: onebox.faas.githubd.v1.GetPushWorkflowRunRequest
+	(*GetPushWorkflowRunResponse)(nil),           // 68: onebox.faas.githubd.v1.GetPushWorkflowRunResponse
+	(*PushWorkflowFailure)(nil),                  // 69: onebox.faas.githubd.v1.PushWorkflowFailure
+	(*PushWorkflowFailedJob)(nil),                // 70: onebox.faas.githubd.v1.PushWorkflowFailedJob
+	(*WritePostgresMigrationCheckRequest)(nil),   // 71: onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest
+	(*PostgresMigrationWriterCompatibility)(nil), // 72: onebox.faas.githubd.v1.PostgresMigrationWriterCompatibility
+	(*PostgresMigrationWriterCase)(nil),          // 73: onebox.faas.githubd.v1.PostgresMigrationWriterCase
+	(*PostgresMigrationLockRisk)(nil),            // 74: onebox.faas.githubd.v1.PostgresMigrationLockRisk
+	(*PostgresMigrationLockProbe)(nil),           // 75: onebox.faas.githubd.v1.PostgresMigrationLockProbe
+	(*PostgresMigrationTraffic)(nil),             // 76: onebox.faas.githubd.v1.PostgresMigrationTraffic
+	(*PostgresMigrationTrafficPhase)(nil),        // 77: onebox.faas.githubd.v1.PostgresMigrationTrafficPhase
+	(*PostgresMigrationTrafficSample)(nil),       // 78: onebox.faas.githubd.v1.PostgresMigrationTrafficSample
+	(*PostgresMigrationTrafficSetup)(nil),        // 79: onebox.faas.githubd.v1.PostgresMigrationTrafficSetup
+	(*PostgresMigrationTrafficBudget)(nil),       // 80: onebox.faas.githubd.v1.PostgresMigrationTrafficBudget
+	(*PostgresMigrationTrafficWorkload)(nil),     // 81: onebox.faas.githubd.v1.PostgresMigrationTrafficWorkload
+	(*PostgresMigrationTrafficCoverage)(nil),     // 82: onebox.faas.githubd.v1.PostgresMigrationTrafficCoverage
+	(*PostgresMigrationTrafficFile)(nil),         // 83: onebox.faas.githubd.v1.PostgresMigrationTrafficFile
+	(*WritePostgresMigrationCheckResponse)(nil),  // 84: onebox.faas.githubd.v1.WritePostgresMigrationCheckResponse
+	nil, // 85: onebox.faas.githubd.v1.EnqueueBuildRequest.ComposeServiceAddressesEntry
+	nil, // 86: onebox.faas.githubd.v1.GetInstallationAccessResponse.PermissionsEntry
 }
 var file_onebox_faas_githubd_v1_githubd_proto_depIdxs = []int32{
 	4,  // 0: onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse.deliveries:type_name -> onebox.faas.githubd.v1.WebhookDeliveryRecord
@@ -5749,81 +6879,98 @@ var file_onebox_faas_githubd_v1_githubd_proto_depIdxs = []int32{
 	22, // 5: onebox.faas.githubd.v1.ListInstallableReposResponse.repos:type_name -> onebox.faas.githubd.v1.Repo
 	1,  // 6: onebox.faas.githubd.v1.WriteCheckRequest.phase:type_name -> onebox.faas.githubd.v1.CheckPhase
 	2,  // 7: onebox.faas.githubd.v1.EnqueueBuildRequest.event_kind:type_name -> onebox.faas.githubd.v1.EnqueueBuildEventKind
-	73, // 8: onebox.faas.githubd.v1.EnqueueBuildRequest.compose_service_addresses:type_name -> onebox.faas.githubd.v1.EnqueueBuildRequest.ComposeServiceAddressesEntry
+	85, // 8: onebox.faas.githubd.v1.EnqueueBuildRequest.compose_service_addresses:type_name -> onebox.faas.githubd.v1.EnqueueBuildRequest.ComposeServiceAddressesEntry
 	49, // 9: onebox.faas.githubd.v1.GetCIChangedFilesResponse.files:type_name -> onebox.faas.githubd.v1.CIChangedFile
-	74, // 10: onebox.faas.githubd.v1.GetInstallationAccessResponse.permissions:type_name -> onebox.faas.githubd.v1.GetInstallationAccessResponse.PermissionsEntry
+	86, // 10: onebox.faas.githubd.v1.GetInstallationAccessResponse.permissions:type_name -> onebox.faas.githubd.v1.GetInstallationAccessResponse.PermissionsEntry
 	62, // 11: onebox.faas.githubd.v1.EnsurePullRequestBranchResponse.workloads:type_name -> onebox.faas.githubd.v1.PullRequestBranchWorkload
 	69, // 12: onebox.faas.githubd.v1.GetPushWorkflowRunResponse.failure:type_name -> onebox.faas.githubd.v1.PushWorkflowFailure
 	70, // 13: onebox.faas.githubd.v1.PushWorkflowFailure.jobs:type_name -> onebox.faas.githubd.v1.PushWorkflowFailedJob
-	18, // 14: onebox.faas.githubd.v1.Githubd.GetInstallState:input_type -> onebox.faas.githubd.v1.GetInstallStateRequest
-	20, // 15: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:input_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeRequest
-	23, // 16: onebox.faas.githubd.v1.Githubd.ListInstallableRepos:input_type -> onebox.faas.githubd.v1.ListInstallableReposRequest
-	25, // 17: onebox.faas.githubd.v1.Githubd.BindAppRepo:input_type -> onebox.faas.githubd.v1.BindAppRepoRequest
-	27, // 18: onebox.faas.githubd.v1.Githubd.UnbindAppRepo:input_type -> onebox.faas.githubd.v1.UnbindAppRepoRequest
-	29, // 19: onebox.faas.githubd.v1.Githubd.GetAppBinding:input_type -> onebox.faas.githubd.v1.GetAppBindingRequest
-	10, // 20: onebox.faas.githubd.v1.Githubd.GetAppActivity:input_type -> onebox.faas.githubd.v1.GetAppActivityRequest
-	31, // 21: onebox.faas.githubd.v1.Githubd.CreateDeploymentFromPush:input_type -> onebox.faas.githubd.v1.CreateDeploymentFromPushRequest
-	35, // 22: onebox.faas.githubd.v1.Githubd.EnqueueBuild:input_type -> onebox.faas.githubd.v1.EnqueueBuildRequest
-	33, // 23: onebox.faas.githubd.v1.Githubd.WriteCheck:input_type -> onebox.faas.githubd.v1.WriteCheckRequest
-	16, // 24: onebox.faas.githubd.v1.Githubd.VerifyInstallation:input_type -> onebox.faas.githubd.v1.VerifyInstallationRequest
-	58, // 25: onebox.faas.githubd.v1.Githubd.GetInstallationAccess:input_type -> onebox.faas.githubd.v1.GetInstallationAccessRequest
-	37, // 26: onebox.faas.githubd.v1.Githubd.MintInstallationToken:input_type -> onebox.faas.githubd.v1.MintInstallationTokenRequest
-	39, // 27: onebox.faas.githubd.v1.Githubd.StreamSourceRef:input_type -> onebox.faas.githubd.v1.StreamSourceRefRequest
-	40, // 28: onebox.faas.githubd.v1.Githubd.StreamPublicSourceRef:input_type -> onebox.faas.githubd.v1.StreamPublicSourceRefRequest
-	42, // 29: onebox.faas.githubd.v1.Githubd.GetBranchHead:input_type -> onebox.faas.githubd.v1.GetBranchHeadRequest
-	44, // 30: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:input_type -> onebox.faas.githubd.v1.GetInstallationRepositoryRequest
-	46, // 31: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:input_type -> onebox.faas.githubd.v1.GetCIPullRequestRequest
-	71, // 32: onebox.faas.githubd.v1.Githubd.WritePostgresMigrationCheck:input_type -> onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest
-	48, // 33: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:input_type -> onebox.faas.githubd.v1.GetCIChangedFilesRequest
-	55, // 34: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:input_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
-	65, // 35: onebox.faas.githubd.v1.Githubd.GetReleaseJob:input_type -> onebox.faas.githubd.v1.GetReleaseJobRequest
-	67, // 36: onebox.faas.githubd.v1.Githubd.GetPushWorkflowRun:input_type -> onebox.faas.githubd.v1.GetPushWorkflowRunRequest
-	55, // 37: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:input_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
-	3,  // 38: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:input_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsRequest
-	7,  // 39: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:input_type -> onebox.faas.githubd.v1.RetryWebhookDeliveryRequest
-	8,  // 40: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:input_type -> onebox.faas.githubd.v1.RetryCheckUpdateRequest
-	14, // 41: onebox.faas.githubd.v1.Githubd.RetryAppActivity:input_type -> onebox.faas.githubd.v1.RetryAppActivityRequest
-	51, // 42: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:input_type -> onebox.faas.githubd.v1.UpsertIssueCommentRequest
-	53, // 43: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:input_type -> onebox.faas.githubd.v1.PublishGitHubEventRequest
-	60, // 44: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:input_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchRequest
-	63, // 45: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:input_type -> onebox.faas.githubd.v1.ClosePullRequestBranchRequest
-	19, // 46: onebox.faas.githubd.v1.Githubd.GetInstallState:output_type -> onebox.faas.githubd.v1.GetInstallStateResponse
-	21, // 47: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:output_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
-	24, // 48: onebox.faas.githubd.v1.Githubd.ListInstallableRepos:output_type -> onebox.faas.githubd.v1.ListInstallableReposResponse
-	26, // 49: onebox.faas.githubd.v1.Githubd.BindAppRepo:output_type -> onebox.faas.githubd.v1.BindAppRepoResponse
-	28, // 50: onebox.faas.githubd.v1.Githubd.UnbindAppRepo:output_type -> onebox.faas.githubd.v1.UnbindAppRepoResponse
-	30, // 51: onebox.faas.githubd.v1.Githubd.GetAppBinding:output_type -> onebox.faas.githubd.v1.GetAppBindingResponse
-	13, // 52: onebox.faas.githubd.v1.Githubd.GetAppActivity:output_type -> onebox.faas.githubd.v1.GetAppActivityResponse
-	32, // 53: onebox.faas.githubd.v1.Githubd.CreateDeploymentFromPush:output_type -> onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
-	36, // 54: onebox.faas.githubd.v1.Githubd.EnqueueBuild:output_type -> onebox.faas.githubd.v1.EnqueueBuildResponse
-	34, // 55: onebox.faas.githubd.v1.Githubd.WriteCheck:output_type -> onebox.faas.githubd.v1.WriteCheckResponse
-	17, // 56: onebox.faas.githubd.v1.Githubd.VerifyInstallation:output_type -> onebox.faas.githubd.v1.VerifyInstallationResponse
-	59, // 57: onebox.faas.githubd.v1.Githubd.GetInstallationAccess:output_type -> onebox.faas.githubd.v1.GetInstallationAccessResponse
-	38, // 58: onebox.faas.githubd.v1.Githubd.MintInstallationToken:output_type -> onebox.faas.githubd.v1.MintInstallationTokenResponse
-	41, // 59: onebox.faas.githubd.v1.Githubd.StreamSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
-	41, // 60: onebox.faas.githubd.v1.Githubd.StreamPublicSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
-	43, // 61: onebox.faas.githubd.v1.Githubd.GetBranchHead:output_type -> onebox.faas.githubd.v1.GetBranchHeadResponse
-	45, // 62: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:output_type -> onebox.faas.githubd.v1.GetInstallationRepositoryResponse
-	47, // 63: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:output_type -> onebox.faas.githubd.v1.GetCIPullRequestResponse
-	72, // 64: onebox.faas.githubd.v1.Githubd.WritePostgresMigrationCheck:output_type -> onebox.faas.githubd.v1.WritePostgresMigrationCheckResponse
-	50, // 65: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:output_type -> onebox.faas.githubd.v1.GetCIChangedFilesResponse
-	56, // 66: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:output_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
-	66, // 67: onebox.faas.githubd.v1.Githubd.GetReleaseJob:output_type -> onebox.faas.githubd.v1.GetReleaseJobResponse
-	68, // 68: onebox.faas.githubd.v1.Githubd.GetPushWorkflowRun:output_type -> onebox.faas.githubd.v1.GetPushWorkflowRunResponse
-	57, // 69: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:output_type -> onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
-	6,  // 70: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:output_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
-	9,  // 71: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
-	9,  // 72: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
-	15, // 73: onebox.faas.githubd.v1.Githubd.RetryAppActivity:output_type -> onebox.faas.githubd.v1.RetryAppActivityResponse
-	52, // 74: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:output_type -> onebox.faas.githubd.v1.UpsertIssueCommentResponse
-	54, // 75: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:output_type -> onebox.faas.githubd.v1.PublishGitHubEventResponse
-	61, // 76: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:output_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchResponse
-	64, // 77: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:output_type -> onebox.faas.githubd.v1.ClosePullRequestBranchResponse
-	46, // [46:78] is the sub-list for method output_type
-	14, // [14:46] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	74, // 14: onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest.lock_risks:type_name -> onebox.faas.githubd.v1.PostgresMigrationLockRisk
+	75, // 15: onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest.lock_probe:type_name -> onebox.faas.githubd.v1.PostgresMigrationLockProbe
+	76, // 16: onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest.traffic:type_name -> onebox.faas.githubd.v1.PostgresMigrationTraffic
+	79, // 17: onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest.traffic_setup:type_name -> onebox.faas.githubd.v1.PostgresMigrationTrafficSetup
+	80, // 18: onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest.traffic_budget:type_name -> onebox.faas.githubd.v1.PostgresMigrationTrafficBudget
+	82, // 19: onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest.traffic_coverage:type_name -> onebox.faas.githubd.v1.PostgresMigrationTrafficCoverage
+	81, // 20: onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest.traffic_workloads:type_name -> onebox.faas.githubd.v1.PostgresMigrationTrafficWorkload
+	72, // 21: onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest.writer_compatibility:type_name -> onebox.faas.githubd.v1.PostgresMigrationWriterCompatibility
+	73, // 22: onebox.faas.githubd.v1.PostgresMigrationWriterCompatibility.cases:type_name -> onebox.faas.githubd.v1.PostgresMigrationWriterCase
+	77, // 23: onebox.faas.githubd.v1.PostgresMigrationTraffic.baseline:type_name -> onebox.faas.githubd.v1.PostgresMigrationTrafficPhase
+	77, // 24: onebox.faas.githubd.v1.PostgresMigrationTraffic.during:type_name -> onebox.faas.githubd.v1.PostgresMigrationTrafficPhase
+	78, // 25: onebox.faas.githubd.v1.PostgresMigrationTrafficPhase.read:type_name -> onebox.faas.githubd.v1.PostgresMigrationTrafficSample
+	78, // 26: onebox.faas.githubd.v1.PostgresMigrationTrafficPhase.write:type_name -> onebox.faas.githubd.v1.PostgresMigrationTrafficSample
+	80, // 27: onebox.faas.githubd.v1.PostgresMigrationTrafficWorkload.budget:type_name -> onebox.faas.githubd.v1.PostgresMigrationTrafficBudget
+	82, // 28: onebox.faas.githubd.v1.PostgresMigrationTrafficWorkload.coverage:type_name -> onebox.faas.githubd.v1.PostgresMigrationTrafficCoverage
+	83, // 29: onebox.faas.githubd.v1.PostgresMigrationTrafficCoverage.files:type_name -> onebox.faas.githubd.v1.PostgresMigrationTrafficFile
+	80, // 30: onebox.faas.githubd.v1.PostgresMigrationTrafficFile.budget:type_name -> onebox.faas.githubd.v1.PostgresMigrationTrafficBudget
+	18, // 31: onebox.faas.githubd.v1.Githubd.GetInstallState:input_type -> onebox.faas.githubd.v1.GetInstallStateRequest
+	20, // 32: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:input_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeRequest
+	23, // 33: onebox.faas.githubd.v1.Githubd.ListInstallableRepos:input_type -> onebox.faas.githubd.v1.ListInstallableReposRequest
+	25, // 34: onebox.faas.githubd.v1.Githubd.BindAppRepo:input_type -> onebox.faas.githubd.v1.BindAppRepoRequest
+	27, // 35: onebox.faas.githubd.v1.Githubd.UnbindAppRepo:input_type -> onebox.faas.githubd.v1.UnbindAppRepoRequest
+	29, // 36: onebox.faas.githubd.v1.Githubd.GetAppBinding:input_type -> onebox.faas.githubd.v1.GetAppBindingRequest
+	10, // 37: onebox.faas.githubd.v1.Githubd.GetAppActivity:input_type -> onebox.faas.githubd.v1.GetAppActivityRequest
+	31, // 38: onebox.faas.githubd.v1.Githubd.CreateDeploymentFromPush:input_type -> onebox.faas.githubd.v1.CreateDeploymentFromPushRequest
+	35, // 39: onebox.faas.githubd.v1.Githubd.EnqueueBuild:input_type -> onebox.faas.githubd.v1.EnqueueBuildRequest
+	33, // 40: onebox.faas.githubd.v1.Githubd.WriteCheck:input_type -> onebox.faas.githubd.v1.WriteCheckRequest
+	16, // 41: onebox.faas.githubd.v1.Githubd.VerifyInstallation:input_type -> onebox.faas.githubd.v1.VerifyInstallationRequest
+	58, // 42: onebox.faas.githubd.v1.Githubd.GetInstallationAccess:input_type -> onebox.faas.githubd.v1.GetInstallationAccessRequest
+	37, // 43: onebox.faas.githubd.v1.Githubd.MintInstallationToken:input_type -> onebox.faas.githubd.v1.MintInstallationTokenRequest
+	39, // 44: onebox.faas.githubd.v1.Githubd.StreamSourceRef:input_type -> onebox.faas.githubd.v1.StreamSourceRefRequest
+	40, // 45: onebox.faas.githubd.v1.Githubd.StreamPublicSourceRef:input_type -> onebox.faas.githubd.v1.StreamPublicSourceRefRequest
+	42, // 46: onebox.faas.githubd.v1.Githubd.GetBranchHead:input_type -> onebox.faas.githubd.v1.GetBranchHeadRequest
+	44, // 47: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:input_type -> onebox.faas.githubd.v1.GetInstallationRepositoryRequest
+	46, // 48: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:input_type -> onebox.faas.githubd.v1.GetCIPullRequestRequest
+	71, // 49: onebox.faas.githubd.v1.Githubd.WritePostgresMigrationCheck:input_type -> onebox.faas.githubd.v1.WritePostgresMigrationCheckRequest
+	48, // 50: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:input_type -> onebox.faas.githubd.v1.GetCIChangedFilesRequest
+	55, // 51: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:input_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
+	65, // 52: onebox.faas.githubd.v1.Githubd.GetReleaseJob:input_type -> onebox.faas.githubd.v1.GetReleaseJobRequest
+	67, // 53: onebox.faas.githubd.v1.Githubd.GetPushWorkflowRun:input_type -> onebox.faas.githubd.v1.GetPushWorkflowRunRequest
+	55, // 54: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:input_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceRequest
+	3,  // 55: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:input_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsRequest
+	7,  // 56: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:input_type -> onebox.faas.githubd.v1.RetryWebhookDeliveryRequest
+	8,  // 57: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:input_type -> onebox.faas.githubd.v1.RetryCheckUpdateRequest
+	14, // 58: onebox.faas.githubd.v1.Githubd.RetryAppActivity:input_type -> onebox.faas.githubd.v1.RetryAppActivityRequest
+	51, // 59: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:input_type -> onebox.faas.githubd.v1.UpsertIssueCommentRequest
+	53, // 60: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:input_type -> onebox.faas.githubd.v1.PublishGitHubEventRequest
+	60, // 61: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:input_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchRequest
+	63, // 62: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:input_type -> onebox.faas.githubd.v1.ClosePullRequestBranchRequest
+	19, // 63: onebox.faas.githubd.v1.Githubd.GetInstallState:output_type -> onebox.faas.githubd.v1.GetInstallStateResponse
+	21, // 64: onebox.faas.githubd.v1.Githubd.ExchangeOAuthCode:output_type -> onebox.faas.githubd.v1.ExchangeOAuthCodeResponse
+	24, // 65: onebox.faas.githubd.v1.Githubd.ListInstallableRepos:output_type -> onebox.faas.githubd.v1.ListInstallableReposResponse
+	26, // 66: onebox.faas.githubd.v1.Githubd.BindAppRepo:output_type -> onebox.faas.githubd.v1.BindAppRepoResponse
+	28, // 67: onebox.faas.githubd.v1.Githubd.UnbindAppRepo:output_type -> onebox.faas.githubd.v1.UnbindAppRepoResponse
+	30, // 68: onebox.faas.githubd.v1.Githubd.GetAppBinding:output_type -> onebox.faas.githubd.v1.GetAppBindingResponse
+	13, // 69: onebox.faas.githubd.v1.Githubd.GetAppActivity:output_type -> onebox.faas.githubd.v1.GetAppActivityResponse
+	32, // 70: onebox.faas.githubd.v1.Githubd.CreateDeploymentFromPush:output_type -> onebox.faas.githubd.v1.CreateDeploymentFromPushResponse
+	36, // 71: onebox.faas.githubd.v1.Githubd.EnqueueBuild:output_type -> onebox.faas.githubd.v1.EnqueueBuildResponse
+	34, // 72: onebox.faas.githubd.v1.Githubd.WriteCheck:output_type -> onebox.faas.githubd.v1.WriteCheckResponse
+	17, // 73: onebox.faas.githubd.v1.Githubd.VerifyInstallation:output_type -> onebox.faas.githubd.v1.VerifyInstallationResponse
+	59, // 74: onebox.faas.githubd.v1.Githubd.GetInstallationAccess:output_type -> onebox.faas.githubd.v1.GetInstallationAccessResponse
+	38, // 75: onebox.faas.githubd.v1.Githubd.MintInstallationToken:output_type -> onebox.faas.githubd.v1.MintInstallationTokenResponse
+	41, // 76: onebox.faas.githubd.v1.Githubd.StreamSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
+	41, // 77: onebox.faas.githubd.v1.Githubd.StreamPublicSourceRef:output_type -> onebox.faas.githubd.v1.StreamSourceRefChunk
+	43, // 78: onebox.faas.githubd.v1.Githubd.GetBranchHead:output_type -> onebox.faas.githubd.v1.GetBranchHeadResponse
+	45, // 79: onebox.faas.githubd.v1.Githubd.GetInstallationRepository:output_type -> onebox.faas.githubd.v1.GetInstallationRepositoryResponse
+	47, // 80: onebox.faas.githubd.v1.Githubd.GetCIPullRequest:output_type -> onebox.faas.githubd.v1.GetCIPullRequestResponse
+	84, // 81: onebox.faas.githubd.v1.Githubd.WritePostgresMigrationCheck:output_type -> onebox.faas.githubd.v1.WritePostgresMigrationCheckResponse
+	50, // 82: onebox.faas.githubd.v1.Githubd.GetCIChangedFiles:output_type -> onebox.faas.githubd.v1.GetCIChangedFilesResponse
+	56, // 83: onebox.faas.githubd.v1.Githubd.GetProtectedBranchEvidence:output_type -> onebox.faas.githubd.v1.GetProtectedBranchEvidenceResponse
+	66, // 84: onebox.faas.githubd.v1.Githubd.GetReleaseJob:output_type -> onebox.faas.githubd.v1.GetReleaseJobResponse
+	68, // 85: onebox.faas.githubd.v1.Githubd.GetPushWorkflowRun:output_type -> onebox.faas.githubd.v1.GetPushWorkflowRunResponse
+	57, // 86: onebox.faas.githubd.v1.Githubd.GetReviewedMergeEvidence:output_type -> onebox.faas.githubd.v1.GetReviewedMergeEvidenceResponse
+	6,  // 87: onebox.faas.githubd.v1.Githubd.ListRecoveryQueueItems:output_type -> onebox.faas.githubd.v1.ListRecoveryQueueItemsResponse
+	9,  // 88: onebox.faas.githubd.v1.Githubd.RetryWebhookDelivery:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
+	9,  // 89: onebox.faas.githubd.v1.Githubd.RetryCheckUpdate:output_type -> onebox.faas.githubd.v1.RetryRecoveryItemResponse
+	15, // 90: onebox.faas.githubd.v1.Githubd.RetryAppActivity:output_type -> onebox.faas.githubd.v1.RetryAppActivityResponse
+	52, // 91: onebox.faas.githubd.v1.Githubd.UpsertIssueComment:output_type -> onebox.faas.githubd.v1.UpsertIssueCommentResponse
+	54, // 92: onebox.faas.githubd.v1.Githubd.PublishGitHubEvent:output_type -> onebox.faas.githubd.v1.PublishGitHubEventResponse
+	61, // 93: onebox.faas.githubd.v1.Githubd.EnsurePullRequestBranch:output_type -> onebox.faas.githubd.v1.EnsurePullRequestBranchResponse
+	64, // 94: onebox.faas.githubd.v1.Githubd.ClosePullRequestBranch:output_type -> onebox.faas.githubd.v1.ClosePullRequestBranchResponse
+	63, // [63:95] is the sub-list for method output_type
+	31, // [31:63] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_onebox_faas_githubd_v1_githubd_proto_init() }
@@ -5832,13 +6979,14 @@ func file_onebox_faas_githubd_v1_githubd_proto_init() {
 		return
 	}
 	file_onebox_faas_githubd_v1_githubd_proto_msgTypes[44].OneofWrappers = []any{}
+	file_onebox_faas_githubd_v1_githubd_proto_msgTypes[77].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_onebox_faas_githubd_v1_githubd_proto_rawDesc), len(file_onebox_faas_githubd_v1_githubd_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   72,
+			NumMessages:   84,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

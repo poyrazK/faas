@@ -37,6 +37,8 @@ const (
 
 // Rule is the classification of one route.
 type Rule struct {
+	// Required asks for approval independently of configurable categories.
+	Required bool
 	Category string
 	Target   Target
 	// Window, when positive, lets one approval cover the key's same request
@@ -467,6 +469,9 @@ func Effective(s Settings) map[string]bool {
 // undo, production or delete: it may change a production app, and it
 // deletes what the agent created.
 func Asks(categories map[string]bool, rule Rule) bool {
+	if rule.Required {
+		return true
+	}
 	if rule.Category == api.AgentApprovalUndo {
 		return categories[api.AgentApprovalUndo] || categories[api.AgentApprovalProduction] || categories[api.AgentApprovalDelete]
 	}

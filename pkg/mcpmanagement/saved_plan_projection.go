@@ -89,6 +89,12 @@ func (m *management) projectSavedEnvironmentPlan(p *environmentPlan) map[string]
 		delete(out, "changes")
 		out["change_coverage"] = "promotion_reference_only"
 	}
+	if p.PostgresWriter != nil && m.hasCapability(api.ScopeManagedPostgresRead) {
+		out["postgres_writer"] = p.PostgresWriter
+	}
+	if p.PostgresSchema != nil && m.canReadPromotionSchema() {
+		out["postgres_schema"] = p.PostgresSchema
+	}
 	if p.PromotionID != "" {
 		out["promotion_id"] = p.PromotionID
 	}

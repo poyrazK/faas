@@ -243,7 +243,30 @@ func TestOrgManagedPostgresPostgresHTTP(t *testing.T) {
 	if err := store.RemoveOrgMember(ctx, org.ID, developer.ID); err != nil {
 		t.Fatal(err)
 	}
+	if rec := e.Do(t, "GET", base+"/databases/"+created.ID, nil, developerHeaders); rec.Code != 200 {
+		t.Fatalf("organization-owned key lost its read scope after the minter left: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.Do(t, "POST", base+"/databases/"+created.ID+"/bindings", request, developerHeaders); rec.Code != 403 {
+		t.Fatalf("organization-owned key regained a broader role after the minter left: %d %s", rec.Code, rec.Body)
+	}
+	keys, err := store.ListOrgAPIKeys(ctx, org.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var developerKeyID string
+	for _, key := range keys {
+		if key.AccountID == developer.ID && key.Label == "team-developer" {
+			developerKeyID = key.ID
+			break
+		}
+	}
+	if developerKeyID == "" {
+		t.Fatal("organization-owned key disappeared after the minter left")
+	}
+	if _, err := store.RevokeOrgAPIKey(ctx, org.ID, developerKeyID); err != nil {
+		t.Fatal(err)
+	}
 	if rec := e.Do(t, "GET", base+"/databases/"+created.ID, nil, developerHeaders); rec.Code < 400 {
-		t.Fatal("removed member retained access")
+		t.Fatal("revoked organization-owned key retained access")
 	}
 }

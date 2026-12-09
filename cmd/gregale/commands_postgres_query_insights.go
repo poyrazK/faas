@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -12,6 +13,11 @@ import (
 )
 
 func cmdPostgresQueries(args []string) int {
+	// Keep "compare" usable as a database name on the existing read path.
+	if len(args) > 1 && args[0] == "compare" &&
+		(!strings.HasPrefix(args[1], "-") || args[1] == "--" || args[1] == "--help" || args[1] == "-h") {
+		return cmdPostgresQueriesCompare(args[1:])
+	}
 	const usage = "usage: gregale postgres queries DATABASE [--since 1h | --enable | --disable]"
 	fs := newFlagSet("postgres queries", 0)
 	since := fs.Duration("since", time.Hour, "history window from 1 second to 24 hours")

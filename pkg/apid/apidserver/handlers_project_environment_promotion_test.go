@@ -36,7 +36,7 @@ func TestProjectEnvironmentPromotionRequiresApprovalAndPromotesArtifact(t *testi
 	}
 	// What imaged stamps on a source-built container app must reach the
 	// promoted copy, or it boots without its runtime (Hunt 33 H33-35).
-	stampPromotionSourceArtifact(t, store, source.ID)
+	stampPromotionSourceArtifact(ctx, t, store, source.ID)
 	if err := store.MarkDeploymentLive(ctx, source.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -1276,9 +1276,8 @@ func createProjectEnvironmentQualificationForTest(t *testing.T, store *state.Mem
 	return qualification
 }
 
-func stampPromotionSourceArtifact(t *testing.T, store state.Store, deploymentID string) {
+func stampPromotionSourceArtifact(ctx context.Context, t *testing.T, store state.Store, deploymentID string) {
 	t.Helper()
-	ctx := context.Background()
 	stamper, ok := store.(state.DeploymentRuntimeBaseStore)
 	if !ok {
 		t.Fatalf("store %T cannot stamp a runtime base", store)
@@ -1303,7 +1302,7 @@ func TestCopyPromotedArtifactStampsWritesImagedStamps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stampPromotionSourceArtifact(t, store, source.ID)
+	stampPromotionSourceArtifact(ctx, t, store, source.ID)
 	source, err = store.DeploymentByID(ctx, source.ID)
 	if err != nil {
 		t.Fatal(err)

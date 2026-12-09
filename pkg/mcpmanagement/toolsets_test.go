@@ -120,7 +120,7 @@ func connectionCatalog(t *testing.T, toolsets []string, hosted bool) []*mcp.Tool
 			t.Fatal(err)
 		}
 		opts.Environments = &EnvironmentConsent{DefaultWrite: true, Named: map[string]EnvironmentGrant{}}
-		opts.Capabilities, opts.uploads = []string{api.ScopeSecretsRequest, api.ScopeStorageManage, api.ScopeManagedPostgresManage, api.ScopeEnvWrite, api.ScopeUsageRead}, store
+		opts.Capabilities, opts.uploads = []string{api.ScopeSecretsRequest, api.ScopeStorageManage, api.ScopeManagedPostgresRead, api.ScopeManagedPostgresManage, api.ScopeEnvWrite, api.ScopeUsageRead}, store
 	}
 	cs, ctx := connectSelectedTestServer(t, backend, opts, "2026-07-28")
 	var tools []*mcp.Tool
@@ -162,6 +162,17 @@ func TestEveryToolHasAToolset(t *testing.T) {
 	for name := range toolsetOf {
 		if !slices.Contains(listed, name) {
 			t.Errorf("toolsetOf names %s, which no connection registers", name)
+		}
+	}
+}
+
+func TestBackupRefreshApplyToolsRequireHostedConnection(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		names := toolNamesOf(connectionCatalog(t, []string{ToolsetOperate}, hosted))
+		for _, tool := range []string{applyPostgresBackupRefreshTool, applyEnvironmentBackupBatchTool} {
+			if listed := slices.Contains(names, tool); listed != hosted {
+				t.Errorf("%s listed=%v for hosted=%v", tool, listed, hosted)
+			}
 		}
 	}
 }

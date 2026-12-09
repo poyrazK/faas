@@ -82,7 +82,7 @@ func (m *management) restorePlans() error {
 			if !record.Provision.valid(&p) {
 				return errors.New("stored native provisioning binding mismatch")
 			}
-			p.Provision = &provisionPlan{Kind: record.Provision.Kind, Native: record.Provision, Resumable: true}
+			p.Provision = &provisionPlan{Kind: record.Provision.Kind, Native: record.Provision, Resumable: true, PostgresSetup: record.Provision.PostgresSetup}
 		}
 		if id != p.ID || len(id) != 64 || p.APIBase != m.opts.APIBase || !m.appIDAllowed(p.AppID) || (p.Scope != api.DefaultEnvScope && (!api.ValidProjectEnvironmentSlug(p.Scope) || p.EnvironmentID == "" || p.ProjectID == "" || p.Project == "")) {
 			return errors.New("stored release plan binding mismatch")

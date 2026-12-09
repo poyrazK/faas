@@ -3046,6 +3046,28 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/postgres/recovery:
+    get:
+      operationId: getManagedPostgresRecoveryReport
+      summary: Read the personal account PostgreSQL recovery report
+      description: Reports recorded restore drill evidence and schedule blockers for the authorized managed PostgreSQL inventory. Requires managed PostgreSQL read permission.
+      tags: [managed_postgres]
+      parameters:
+        - name: max_age
+          in: query
+          description: Maximum age of passing drill evidence, given as a positive duration or whole days such as 7d.
+          schema: {type: string, default: '7d'}
+      responses:
+        '200':
+          description: Recovery report sorted with databases needing attention first
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRecoveryReport'}
+        default:
+          description: Inventory access or freshness limit validation failed
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /v1/postgres/databases:
     get:
       operationId: listManagedPostgresDatabases
@@ -3261,6 +3283,33 @@ paths:
               schema: {$ref: '#/components/schemas/Problem'}
         default:
           description: Missing sign-in, data:read scope or MFA, a database this account does not own, an invalid request, managed databases not configured, or the rate limit.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/postgres/databases/{id}/schema:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      tags: [managed_postgres]
+      operationId: getManagedPostgresSchema
+      summary: Read a bounded snapshot of public PostgreSQL schema metadata.
+      description: |
+        Requires data:read (or admin) and MFA. Runs one fixed read-only
+        catalog statement that returns relations, columns, primary keys,
+        and indexes in the public schema. Reading may wake a suspended
+        database and create or refresh its read-only query identity.
+        Clients must treat truncated results as incomplete. The
+        kind, relation, name, and definition columns identify each object.
+        A schema row may appear in any position and confirms public exists.
+        Cache-Control no-store.
+      responses:
+        '200':
+          description: Bounded schema catalog rows.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresQueryResponse'}
+        default:
+          description: Insufficient access, unavailable database, unsupported backend or rate limit.
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -3714,6 +3763,141 @@ paths:
               schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillPlan'}
         default:
           description: Database access, lookup or drill plan input failed
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/postgres/databases/{id}/restore-drill-runs/alerts:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: getManagedPostgresRecoveryAlerts
+      summary: Read PostgreSQL recovery alerts
+      description: Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Recovery alert policy and recorded history
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRecoveryAlerts'}
+        default:
+          description: Database access or policy validation failed
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    put:
+      operationId: setManagedPostgresRecoveryAlerts
+      summary: Enable or update PostgreSQL recovery alerts
+      description: Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a verified email.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ManagedPostgresRecoveryAlertPolicy'}
+      responses:
+        '200':
+          description: "Recovery alert policy and recorded history (restore drill runs alerts update)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRecoveryAlerts'}
+        default:
+          description: "Database access or policy validation failed (restore drill runs alerts update)."
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    delete:
+      operationId: disableManagedPostgresRecoveryAlerts
+      summary: Disable PostgreSQL recovery alerts
+      description: Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed PostgreSQL manage permission and a verified email.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: "Recovery alert policy and recorded history (restore drill runs alerts disable)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRecoveryAlerts'}
+        default:
+          description: "Database access or policy validation failed (restore drill runs alerts disable)."
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/postgres/databases/{id}/restore-drill-runs/recovery-status:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      tags: [managed_postgres]
+      operationId: getManagedPostgresRecoveryStatus
+      summary: Inspect recovery readiness for a personal database.
+      parameters:
+        - name: max_age
+          in: query
+          schema: {type: string}
+          description: Maximum age of passing drill evidence for the personal database, such as 24h or 7d. Defaults to 7d.
+      responses:
+        '200':
+          description: The recovery verdict and recorded evidence for the requested personal database.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRecoveryBrief'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/postgres/databases/{id}/restore-drill-runs/schedule:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: getManagedPostgresRestoreDrillSchedule
+      summary: Read the restore drill schedule for a personal database
+      description: Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Schedule state and latest passing evidence
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule'}
+        default:
+          description: Database access, plan admission, lookup or validation failed
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    put:
+      operationId: setManagedPostgresRestoreDrillSchedule
+      summary: Enable or update the restore drill schedule for a personal database
+      description: Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating the same cadence and table preserves the existing due time.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetManagedPostgresRestoreDrillScheduleRequest'}
+      responses:
+        '200':
+          description: "Schedule state and latest passing evidence (restore drill runs schedule update)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule'}
+        default:
+          description: "Database access, plan admission, lookup or validation failed (restore drill runs schedule update)."
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    delete:
+      operationId: disableManagedPostgresRestoreDrillSchedule
+      summary: Disable the restore drill schedule for a personal database
+      description: Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run continues its normal lifecycle.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: "Schedule state and latest passing evidence (restore drill runs schedule disable)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule'}
+        default:
+          description: "Database access, plan admission, lookup or validation failed (restore drill runs schedule disable)."
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -31009,37 +31193,6 @@ paths:
           content:
             text/html:
               schema: {type: string}
-  /v1/events:
-    options:
-      tags: [flags]
-      operationId: preflightAnalyticsEvents
-      summary: CORS preflight for browser analytics events.
-      description: "Allows POST with Authorization and Content-Type from any origin; the POST itself checks the browser key's allowed origins."
-      security: []
-      responses:
-        '204': {description: The preflight answer.}
-    post:
-      tags: [flags]
-      operationId: postAnalyticsEvents
-      summary: Send analytics events with an ingest key.
-      description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments. Each key sends at most 20 batches a second."
-      security:
-        - analyticsIngestKey: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/IngestEventsRequest'}
-      responses:
-        '200':
-          description: What happened to each ingested event, and this month's event usage.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/FlagEventsResponse'}
-        '400': {$ref: '#/components/responses/ValidationFailed'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/apps/{slug}/realtime/endpoints/{id}/principals/messages/{message_id}/receipt:
     parameters:
       - $ref: '#/components/parameters/ManagedRealtimeSlugPath'
@@ -34123,6 +34276,34 @@ paths:
         '413': {$ref: '#/components/responses/SourceTooLarge'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /v1/orgs/{organization}/postgres/recovery:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Organization whose managed PostgreSQL inventory is reported.
+        schema: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$'}
+    get:
+      operationId: getOrgManagedPostgresRecoveryReport
+      summary: Read the organization PostgreSQL recovery report
+      description: "Reports recorded restore drill evidence and schedule blockers for the authorized managed PostgreSQL inventory. Requires managed PostgreSQL read permission (organization recovery read)."
+      tags: [managed_postgres]
+      parameters:
+        - name: max_age
+          in: query
+          description: "Maximum age of passing drill evidence, given as a positive duration or whole days such as 7d (organization recovery read)."
+          schema: {type: string, default: '7d'}
+      responses:
+        '200':
+          description: "Recovery report sorted with databases needing attention first (organization recovery read)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRecoveryReport'}
+        default:
+          description: "Inventory access or freshness limit validation failed (organization recovery read)."
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /v1/orgs/{organization}/postgres/databases:
     parameters:
       - name: organization
@@ -34454,6 +34635,30 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /v1/orgs/{organization}/postgres/databases/{id}/schema:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresOrganization'
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      tags: [managed_postgres]
+      operationId: getOrgManagedPostgresSchema
+      summary: Read a bounded snapshot of an organization's public PostgreSQL schema.
+      description: |
+        Requires data:read (or admin), MFA, and organization permission to
+        bind the database. Returns the same fixed catalog rows and truncation
+        signal as the personal schema endpoint. Reading may wake the database.
+        Cache-Control no-store.
+      responses:
+        '200':
+          description: "Bounded schema catalog rows (organization schema read)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresQueryResponse'}
+        default:
+          description: "Insufficient access, unavailable database, unsupported backend or rate limit (organization schema read)."
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /v1/orgs/{organization}/postgres/databases/{id}/restore:
     parameters:
       - name: organization
@@ -34595,6 +34800,152 @@ paths:
               schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillPlan'}
         default:
           description: Organization authorization, database selection or plan input was invalid
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/alerts:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Organization owning the source database.
+        schema: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$'}
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: getOrgManagedPostgresRecoveryAlerts
+      summary: "Read PostgreSQL recovery alerts (organization scope)."
+      description: "Returns the current policy and recent recovery alerts. Requires managed PostgreSQL read permission (organization restore drill runs alerts read)."
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: "Recovery alert policy and recorded history (organization restore drill runs alerts read)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRecoveryAlerts'}
+        default:
+          description: "Database access or policy validation failed (organization restore drill runs alerts read)."
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    put:
+      operationId: setOrgManagedPostgresRecoveryAlerts
+      summary: "Enable or update PostgreSQL recovery alerts (organization scope)."
+      description: "Sets the alert policy for verified-owner email. Requires managed PostgreSQL manage permission and a verified email (organization restore drill runs alerts update)."
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ManagedPostgresRecoveryAlertPolicy'}
+      responses:
+        '200':
+          description: "Recovery alert policy and recorded history (organization restore drill runs alerts update)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRecoveryAlerts'}
+        default:
+          description: "Database access or policy validation failed (organization restore drill runs alerts update)."
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    delete:
+      operationId: disableOrgManagedPostgresRecoveryAlerts
+      summary: "Disable PostgreSQL recovery alerts (organization scope)."
+      description: "Stops monitoring and records open alerts as resolved by disabling monitoring. Requires managed PostgreSQL manage permission and a verified email (organization restore drill runs alerts disable)."
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: "Recovery alert policy and recorded history (organization restore drill runs alerts disable)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRecoveryAlerts'}
+        default:
+          description: "Database access or policy validation failed (organization restore drill runs alerts disable)."
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/recovery-status:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresOrganization'
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      tags: [managed_postgres]
+      operationId: getOrgManagedPostgresRecoveryStatus
+      summary: Inspect recovery readiness for a organization database.
+      parameters:
+        - name: max_age
+          in: query
+          schema: {type: string}
+          description: Maximum age of passing drill evidence for the organization database, such as 24h or 7d. Defaults to 7d.
+      responses:
+        '200':
+          description: The recovery verdict and recorded evidence for the requested organization database.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRecoveryBrief'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Organization owning the source database and its drill schedule.
+        schema: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$'}
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    get:
+      operationId: getOrgManagedPostgresRestoreDrillSchedule
+      summary: Read the restore drill schedule for an organization database
+      description: "Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database (organization restore drill runs schedule read)."
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: "Schedule state and latest passing evidence (organization restore drill runs schedule read)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule'}
+        default:
+          description: "Database access, plan admission, lookup or validation failed (organization restore drill runs schedule read)."
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    put:
+      operationId: setOrgManagedPostgresRestoreDrillSchedule
+      summary: Enable or update the restore drill schedule for an organization database
+      description: "Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating the same cadence and table preserves the existing due time (organization restore drill runs schedule update)."
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetManagedPostgresRestoreDrillScheduleRequest'}
+      responses:
+        '200':
+          description: "Schedule state and latest passing evidence (organization restore drill runs schedule update)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule'}
+        default:
+          description: "Database access, plan admission, lookup or validation failed (organization restore drill runs schedule update)."
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    delete:
+      operationId: disableOrgManagedPostgresRestoreDrillSchedule
+      summary: Disable the restore drill schedule for an organization database
+      description: "Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run continues its normal lifecycle (organization restore drill runs schedule disable)."
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: "Schedule state and latest passing evidence (organization restore drill runs schedule disable)."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule'}
+        default:
+          description: "Database access, plan admission, lookup or validation failed (organization restore drill runs schedule disable)."
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -35463,6 +35814,16 @@ components:
       required: true
       schema: {type: string, format: uuid}
       description: UUID of the release selected as the sandbox source.
+    ManagedPostgresOrganization:
+      name: organization
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 63
+        pattern: ^[a-z0-9][a-z0-9-]*$
+      description: Slug of the organization that owns the native PostgreSQL resource.
     AgentActivityBefore:
       name: before
       in: query
@@ -40729,37 +41090,6 @@ components:
           description: Plan fee plus every meter's projected usage charge for the month, in millicents. Present only when every meter has an available forecast; it excludes the components listed in missing_bill_components.
         bill_estimate_available: {type: boolean}
         missing_bill_components: {type: array, items: {type: string}}
-    IngestEvent:
-      description: "One event for POST /v1/events: a FlagEvent whose customer is named by customer_id or customer_ref."
-      type: object
-      additionalProperties: false
-      required: [name]
-      properties:
-        name: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$'}
-        customer_id: {type: string, format: uuid}
-        customer_ref: {type: string, maxLength: 256, description: The platform tenant's external reference.}
-        value: {type: integer, format: int64, minimum: -1000000000000, maximum: 1000000000000}
-        at: {type: string, format: date-time}
-        subject: {type: string, maxLength: 128}
-        properties:
-          type: object
-          maxProperties: 10
-          additionalProperties: {type: string, maxLength: 256}
-        flags:
-          type: object
-          maxProperties: 32
-          additionalProperties: {type: string}
-    IngestEventsRequest:
-      description: A batch of events sent with an ingest key.
-      type: object
-      additionalProperties: false
-      required: [events]
-      properties:
-        events:
-          type: array
-          minItems: 1
-          maxItems: 100
-          items: {$ref: '#/components/schemas/IngestEvent'}
     AnalyticsExportEvent:
       description: One exported analytics event (an NDJSON line).
       type: object
@@ -40774,28 +41104,6 @@ components:
         properties: {type: object, additionalProperties: {type: string}}
         flags: {type: object, additionalProperties: {type: string}}
         source: {type: string, enum: [app, server, browser, request]}
-    FlagEventsResponse:
-      description: Accepted and dropped events of a batch, with the month's event usage.
-      type: object
-      required: [accepted, dropped, month]
-      properties:
-        accepted: {type: integer}
-        exposures: {type: integer, description: "Exposures that matched a running subject experiment of an active customer."}
-        dropped:
-          type: object
-          required: [quota, unknown_customer, name_limit, invalid]
-          properties:
-            quota: {type: integer, description: Over the monthly event quota.}
-            unknown_customer: {type: integer, description: Not an active platform tenant of the account.}
-            name_limit: {type: integer, description: A new event name over the environment's name bound.}
-            invalid: {type: integer, description: "Invalid name or value, or a time outside the accepted window."}
-        month:
-          type: object
-          required: [limit, accepted, dropped]
-          properties:
-            limit: {type: integer, format: int64}
-            accepted: {type: integer, format: int64}
-            dropped: {type: integer, format: int64}
     PostgresChangeFeed:
       description: Allowlisted columns of one table whose row changes are captured.
       type: object
@@ -42629,6 +42937,162 @@ components:
         limit: {type: integer, minimum: 1}
         used: {type: integer, format: int64, minimum: 0}
         available: {type: integer, format: int64, minimum: 0}
+    ManagedPostgresRecoveryAlertPolicy:
+      description: "Freshness, schedule-blocker and portable backup thresholds for recovery alerts."
+      type: object
+      required: [max_age_seconds, blocked_after_seconds]
+      properties:
+        max_age_seconds: {type: integer, minimum: 300, maximum: 2592000}
+        blocked_after_seconds: {type: integer, minimum: 60, maximum: 86400}
+        backup_grace_seconds: {type: integer, minimum: 0, maximum: 86400, description: Set 60 to 86400 seconds to opt in to portable backup alerts. Set 0 to disable or omit to preserve the setting.}
+    ManagedPostgresRecoveryAlert:
+      description: "A recorded recovery alert with its evidence, notification state and follow-up."
+      type: object
+      required: [alert_id, condition, code, next_action, opened_at, email_status]
+      properties:
+        alert_id: {type: string, format: uuid}
+        condition: {type: string, enum: [failed, stale, blocked, backup_failed, backup_overdue, backup_cleanup_stalled]}
+        code: {type: string}
+        next_action: {type: string}
+        run_id: {type: string, format: uuid}
+        archive_id: {type: string, format: uuid, description: Archive associated with a portable backup alert.}
+        action: {$ref: '#/components/schemas/ManagedPostgresRecoveryAction'}
+        last_success_at: {type: string, format: date-time}
+        opened_at: {type: string, format: date-time}
+        resolved_at: {type: string, format: date-time}
+        resolution: {type: string, enum: [verified, condition_cleared, source_changed, monitoring_disabled]}
+        email_status: {type: string, enum: [pending, sent, skipped, failed]}
+    ManagedPostgresRecoveryAlerts:
+      description: "The database recovery alert policy and retained alert history."
+      type: object
+      required: [database_id, alerts]
+      properties:
+        database_id: {type: string, format: uuid}
+        policy:
+          $ref: '#/components/schemas/ManagedPostgresRecoveryAlertPolicy'
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedPostgresRecoveryAlert'
+    ManagedPostgresRecoverySchedule:
+      description: "The next scheduled recovery drill and any blocker that delays it."
+      type: object
+      required: [status, next_due_at]
+      properties:
+        status: {type: string, enum: [scheduled, blocked]}
+        next_due_at: {type: string, format: date-time}
+        retry_at: {type: string, format: date-time}
+        code: {type: string}
+        next_action: {type: string}
+        last_run_id: {type: string, format: uuid}
+    ManagedPostgresRecoveryBrief:
+      description: The recovery verdict, timestamp and recommended read-only action for a database.
+      type: object
+      required: [evaluated_at, max_age_seconds, database]
+      properties:
+        evaluated_at: {type: string, format: date-time}
+        max_age_seconds: {type: number}
+        database: {$ref: '#/components/schemas/ManagedPostgresRecoveryItem'}
+        action: {$ref: '#/components/schemas/ManagedPostgresRecoveryAction'}
+    ManagedPostgresRecoveryAction:
+      type: object
+      description: Read-only CLI follow-up scoped to the database and organization.
+      required: [code, database_id, command_args]
+      properties:
+        code: {type: string}
+        database_id: {type: string, format: uuid}
+        run_id: {type: string, format: uuid}
+        command_args: {type: array, items: {type: string}}
+    ManagedPostgresRecoveryBackup:
+      type: object
+      description: Recorded portable backup delivery and verification evidence for databases with a schedule or retained verification history. Included when native PostgreSQL operations are enabled.
+      required: [state, verified_latest]
+      properties:
+        state: {type: string, enum: [no_delivery, delivered_unverified, delivery_unverifiable, verification_running, verification_failed, cleanup_pending, verified]}
+        last_delivered_at: {type: string, format: date-time}
+        latest_archive_id: {type: string, format: uuid}
+        verify_after_delivery: {type: boolean, description: Automatic verification is enabled for new deliveries.}
+        verification_pending: {type: boolean, description: The latest delivery is queued for automatic verification.}
+        verification_blocker: {type: string, enum: [previous_verification_active], description: Why the queued delivery is waiting.}
+        verified_latest: {type: boolean, description: Whether a passing receipt covers the current delivery.}
+        latest_run:
+          $ref: '#/components/schemas/ManagedPostgresBackupVerification'
+        failed_run:
+          $ref: '#/components/schemas/ManagedPostgresBackupVerification'
+        last_passed:
+          $ref: '#/components/schemas/ManagedPostgresBackupVerification'
+        action:
+          $ref: '#/components/schemas/ManagedPostgresRecoveryAction'
+    ManagedPostgresRecoveryItem:
+      description: "A database recovery verdict with drill evidence, alerts and portable backup status."
+      type: object
+      required: [database_id, name, database_state, needs_attention, status, code, next_action]
+      properties:
+        database_id: {type: string, format: uuid}
+        name: {type: string}
+        database_state: {type: string}
+        needs_attention: {type: boolean}
+        status: {type: string, enum: [passed, missing, stale, pending, failed, unavailable, blocked, not_applicable]}
+        code: {type: string}
+        next_action: {type: string}
+        evidence:
+          $ref: '#/components/schemas/ManagedPostgresRestoreDrillCheck'
+        portable_backup:
+          $ref: '#/components/schemas/ManagedPostgresRecoveryBackup'
+        schedule:
+          $ref: '#/components/schemas/ManagedPostgresRecoverySchedule'
+        alert_policy:
+          $ref: '#/components/schemas/ManagedPostgresRecoveryAlertPolicy'
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedPostgresRecoveryAlert'
+    ManagedPostgresRecoveryReport:
+      description: "Recovery verdicts for the databases visible in the selected workspace."
+      type: object
+      required: [evaluated_at, max_age_seconds, needs_attention_count, items]
+      properties:
+        evaluated_at: {type: string, format: date-time}
+        max_age_seconds: {type: number, minimum: 0, exclusiveMinimum: true}
+        needs_attention_count: {type: integer, minimum: 0}
+        items:
+          type: array
+          description: Databases needing attention first, then sorted by name and ID within each group.
+          items:
+            $ref: '#/components/schemas/ManagedPostgresRecoveryItem'
+    SetManagedPostgresRestoreDrillScheduleRequest:
+      description: "The requested restore drill cadence and optional table to check on each copy."
+      type: object
+      required: [every_seconds]
+      properties:
+        every_seconds:
+          type: integer
+          minimum: 3600
+          maximum: 2592000
+          description: Fixed cadence in seconds. The first slot is due one cadence after enabling or changing the schedule.
+        expect_table:
+          type: string
+          description: Optional unquoted schema.table to verify in the private restore copy.
+    ManagedPostgresRestoreDrillSchedule:
+      description: "The recurring drill configuration, next slot and latest successful check."
+      type: object
+      required: [source_database_id, enabled, status, code, next_action, billing]
+      properties:
+        source_database_id: {type: string, format: uuid}
+        enabled: {type: boolean}
+        status: {type: string, enum: [disabled, scheduled, blocked]}
+        code: {type: string}
+        next_action: {type: string}
+        billing: {type: string, enum: [standard_branch_usage]}
+        every_seconds: {type: integer, minimum: 3600, maximum: 2592000}
+        expect_table: {type: string}
+        next_due_at: {type: string, format: date-time}
+        retry_at: {type: string, format: date-time}
+        last_run_id: {type: string, format: uuid}
+        last_success:
+          description: Latest passing SQL check for the current source data identity from either a manual or a scheduled drill.
+          allOf:
+            - $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun'
     ManagedPostgresRestoreDrillPlan:
       description: Read-only assessment of a possible managed PostgreSQL restore drill.
       type: object
@@ -42853,6 +43317,22 @@ components:
         scale_to_zero: {type: boolean, default: true}
         storage_limit_bytes: {type: integer, format: int64, minimum: 0}
         restore_window_seconds: {type: integer, format: int64, minimum: 0}
+    ManagedPostgresBackupVerification:
+      type: object
+      description: A receipt for one scheduled backup. A passing receipt includes confirmed target cleanup.
+      required: [run_id, database_id, archive_id, state, delivered_at, created_at]
+      properties:
+        run_id: {type: string, format: uuid}
+        database_id: {type: string, format: uuid}
+        archive_id: {type: string, format: uuid}
+        state: {type: string, enum: [queued, restoring, checking, cleaning_up, passed, failed]}
+        error_code: {type: string}
+        cleanup_code: {type: string}
+        delivered_at: {type: string, format: date-time}
+        captured_at: {type: string, format: date-time}
+        checked_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
     RestoreManagedPostgresDatabaseRequest:
       description: Point-in-time restore request that creates a new database. A restore is a copy-on-write branch of the source where the backend supports it.
       type: object
@@ -58417,6 +58897,33 @@ components:
           type: array
           maxItems: 1024
           items: {$ref: '#/components/schemas/ProjectDeploymentCheck'}
+    ProjectPromotionPostgresSchemaGate:
+      description: Verdict for the requested schema check, without catalog definitions.
+      type: object
+      required: [status, code, next_step, databases]
+      properties:
+        manifest_sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        status: {type: string, enum: [match, drift, unknown]}
+        code: {type: string}
+        next_step: {type: string}
+        databases:
+          type: array
+          items: {$ref: '#/components/schemas/ProjectPromotionPostgresSchemaRow'}
+    ProjectPromotionPostgresSchemaRow:
+      description: Schema verdict for one destination or expected database.
+      type: object
+      required: [database_id, status, code]
+      properties:
+        database_id: {type: string, format: uuid}
+        status: {type: string, enum: [match, drift, unknown]}
+        code: {type: string}
+    ProjectPromotionPostgresSchemaObservation:
+      description: PostgreSQL schema verdict and observation time for one promotion check.
+      type: object
+      required: [checked_at, verdict]
+      properties:
+        checked_at: {type: string, format: date-time}
+        verdict: {$ref: '#/components/schemas/ProjectPromotionPostgresSchemaGate'}
     EnvironmentChange:
       description: A change held in a protected project environment until an owner or admin of the organization decides it.
       type: object
@@ -69089,6 +69596,7 @@ components:
         docs_url: "https://gregale.dev/docs/errors/validation_failed"
       properties:
         configuration_preflight: {$ref: '#/components/schemas/SourceConfigurationPreflight'}
+        promotion_schema_check: {$ref: '#/components/schemas/ProjectPromotionPostgresSchemaObservation'}
         event_loss_promotion:
           $ref: '#/components/schemas/EventLossPromotionReport'
           description: Retained-event evidence for a rejected guarded promotion.
@@ -70549,6 +71057,10 @@ components:
               - rollout.investigation.ready
               - rollout.outcome.recorded
               - job.finished
+              - postgres.backup.first_run.finished
+              - postgres.backup.first_run.overdue
+              - postgres.backup.schedule_recovery.finished
+              - postgres.promotion.query_regressed
               - operation.finished
               - outbound.ai_budget.threshold
               - outbound.ai_quality.drift
@@ -71070,6 +71582,10 @@ components:
               - rollout.investigation.ready
               - rollout.outcome.recorded
               - job.finished
+              - postgres.backup.first_run.finished
+              - postgres.backup.first_run.overdue
+              - postgres.backup.schedule_recovery.finished
+              - postgres.promotion.query_regressed
               - operation.finished
               - outbound.ai_budget.threshold
               - outbound.ai_quality.drift
@@ -71224,6 +71740,10 @@ components:
               - rollout.investigation.ready
               - rollout.outcome.recorded
               - job.finished
+              - postgres.backup.first_run.finished
+              - postgres.backup.first_run.overdue
+              - postgres.backup.schedule_recovery.finished
+              - postgres.promotion.query_regressed
               - operation.finished
               - outbound.ai_budget.threshold
               - outbound.ai_quality.drift

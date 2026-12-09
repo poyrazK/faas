@@ -46,7 +46,7 @@ func saveBucketSyncPlan(ctx context.Context, base, path string, plan *bucketSync
 		if err := validateSavedBucketSyncPlan(*plan); err != nil {
 			return err
 		}
-		return writeSavedJSONPlan(path, plan)
+		return writeNewPrivateJSONFile(path, plan)
 	}
 	root, err := openBucketSyncRoot(plan.Directory)
 	if err != nil {
@@ -76,7 +76,7 @@ func saveBucketSyncPlan(ctx context.Context, base, path string, plan *bucketSync
 			break
 		}
 	}
-	return writeSavedJSONPlan(path, plan)
+	return writeNewPrivateJSONFile(path, plan)
 }
 
 func readSavedBucketSyncPlan(path string) (bucketSyncPlan, string, error) {

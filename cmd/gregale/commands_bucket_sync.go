@@ -28,7 +28,7 @@ const bucketSyncUsage = "usage: gregale bucket sync plan <app> <bucket-id> <dire
 	" | gregale bucket sync recovery review <plan.json> --receipt PATH --candidates PATH [--directory PATH] [--out PATH] [--json]" +
 	" | gregale bucket sync recovery apply <plan.json> --confirm --receipt PATH --review PATH --backup-directory PATH [--resume] [--json]" +
 	" | gregale bucket sync recovery rollback <plan.json> --confirm --receipt PATH --review PATH --backup-directory PATH --preserve-directory PATH [--resume] [--json]" +
-	" | gregale bucket sync recovery get <plan.json> --receipt PATH --review PATH --backup-directory PATH [--preserve-directory PATH] [--json]" +
+	" | gregale bucket sync recovery status <plan.json> --receipt PATH --review PATH --backup-directory PATH [--preserve-directory PATH] [--json]" +
 	" | gregale bucket sync recovery prune <plan.json> --receipt PATH --review PATH --backup-directory PATH [--preserve-directory PATH] [--confirm] [--json]"
 
 type bucketSyncOptions struct {

@@ -786,7 +786,7 @@ the same inputs and CLI state directory to reconcile an interrupted run.
 ### Roll back an applied recovery review
 
 Use the saved pull plan, receipt, review, backups, and the same CLI state
-directory as `apply-review`. Rollback runs offline and uses the apply
+directory as `gregale bucket sync recovery apply`. Rollback runs offline and uses the apply
 journal to select completed replacements.
 
 ```sh
@@ -814,7 +814,7 @@ Use the saved plan, receipt, review, directories, and the same CLI state
 directory as the recovery operation.
 
 ```sh
-gregale bucket sync recovery get restore.json \
+gregale bucket sync recovery status restore.json \
   --receipt restore.receipt.json --review recovery-review.json \
   --backup-directory ./restore-backup \
   --preserve-directory ./rolled-back-files --json
@@ -830,7 +830,7 @@ to run with `--resume` for those swaps and for pending work.
 
 Changed or missing files that an operation needs appear as `conflict`
 and produce a nonzero exit code. Pass the preserve directory used by
-`rollback-review` to inspect that rollback. If a recovery operation is
+`gregale bucket sync recovery rollback` to inspect that rollback. If a recovery operation is
 active, retry status after it stops. Status leaves the recovery trees
 and journals untouched.
 
