@@ -15,6 +15,13 @@ type ExecStore interface {
 	CreateExecSession(ctx context.Context, a agentstore.SandboxAdmission, call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, error)
 }
 
+// ExecSessionFinder finds the session a tool call already opened, so a
+// retried open with credentials does not seal them again; *agentstore.Store
+// implements it.
+type ExecSessionFinder interface {
+	ExecSessionForCall(ctx context.Context, accountID string, call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, error)
+}
+
 // AdmitExecSession admits a gregale_sandbox session for an agent thread's
 // tool call (ADR-20261207200000 §1): an ephemeral session admitted like
 // POST /v1/sandboxes, so the same switches, plan limits and concurrency
@@ -68,6 +75,16 @@ func (h *Handler) AdmitExecSession(ctx context.Context, acct state.Account, open
 	a, prob := h.admission(ctx, acct, createBody{CreateSandboxRequest: req})
 	if prob != nil {
 		return sb, false, prob
+	}
+	if finder, ok := h.Store.(ExecSessionFinder); ok && len(open.Credentials) > 0 {
+		// A retry: its first try sealed the credentials already.
+		found, ok, err := finder.ExecSessionForCall(ctx, acct.ID, call)
+		if err != nil {
+			return sb, false, h.problem(acct, "sandbox.exec.find", err)
+		}
+		if ok {
+			return found, true, nil
+		}
 	}
 	if prob := h.credentials(ctx, acct, open.Credentials, credentialCaller{By: "account:" + acct.ID, ModelChosen: true}, &a); prob != nil {
 		return sb, false, prob

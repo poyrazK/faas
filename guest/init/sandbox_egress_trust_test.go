@@ -98,3 +98,30 @@ func TestSandboxEgressTrustRefusesWhatIsNotACA(t *testing.T) {
 		t.Fatal("a caller could send egress_trust")
 	}
 }
+
+// adr: 20261208174206 §5 — a cold boot's sandbox-egress-trust.json is read
+// before the template's commands; a missing file is no broker, a broken one
+// fails the boot.
+func TestReadSandboxEgressTrustBoot(t *testing.T) {
+	root := t.TempDir()
+	if _, ok, err := readSandboxEgressTrustBoot(root); ok || err != nil {
+		t.Fatalf("no file: ok %v err %v", ok, err)
+	}
+	p := filepath.Join(root, sandboxEgressTrustBootRelativePath)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"egress_ca":"pem","env":{"T":"gregale_ph_x"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, ok, err := readSandboxEgressTrustBoot(root)
+	if !ok || err != nil || b.EgressCA != "pem" || b.Env["T"] != "gregale_ph_x" {
+		t.Fatalf("file: %+v ok %v err %v", b, ok, err)
+	}
+	if err := os.WriteFile(p, []byte(`{`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readSandboxEgressTrustBoot(root); err == nil {
+		t.Fatal("a broken file read as no broker")
+	}
+}

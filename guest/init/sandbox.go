@@ -79,6 +79,36 @@ type sandboxManifest struct {
 // (ADR-20261207161113 §1): Docker starts before them.
 const sandboxDockerBootRelativePath = "etc/faas/sandbox-docker.json"
 
+// sandboxEgressTrustBootRelativePath is sandbox-egress-trust.json, staged
+// beside sandbox.json when a brokered session cold-boots with template
+// commands (ADR-20261208174206 §5): the CA and placeholders are installed
+// before Docker and the commands start. It holds no value.
+const sandboxEgressTrustBootRelativePath = "etc/faas/sandbox-egress-trust.json"
+
+// sandboxEgressTrustBoot is sandbox-egress-trust.json.
+type sandboxEgressTrustBoot struct {
+	EgressCA string            `json:"egress_ca"`
+	Env      map[string]string `json:"env,omitempty"`
+}
+
+// readSandboxEgressTrustBoot reads sandbox-egress-trust.json under root;
+// ok is false when vmmd staged none.
+func readSandboxEgressTrustBoot(root string) (sandboxEgressTrustBoot, bool, error) {
+	var b sandboxEgressTrustBoot
+	//nolint:forbidigo // the platform-staged file at a fixed guest path
+	data, err := os.ReadFile(filepath.Join(root, sandboxEgressTrustBootRelativePath))
+	if errors.Is(err, os.ErrNotExist) {
+		return b, false, nil
+	}
+	if err != nil {
+		return b, false, err
+	}
+	if err := json.Unmarshal(data, &b); err != nil {
+		return b, false, fmt.Errorf("decode %s: %w", sandboxEgressTrustBootRelativePath, err)
+	}
+	return b, true, nil
+}
+
 // sandboxDockerBoot is sandbox-docker.json.
 type sandboxDockerBoot struct {
 	RegistryMirror bool `json:"registry_mirror,omitempty"`
@@ -256,7 +286,7 @@ func (s *sandboxServer) templateStart(ctx context.Context, req sandboxproto.Requ
 	}
 	m := sandboxManifest{Kind: sandboxManifestKind, Version: sandboxManifestVersionCommands, StartCmd: req.StartCmd,
 		ReadyCmd: req.ReadyCmd, ReadyTimeoutMs: req.TimeoutMillis}
-	if err := runSandboxStartup(ctx, s.runner, m, s.workspace, s.home, out, s.log); err != nil {
+	if err := runSandboxStartup(ctx, s.runner, m, s.workspace, s.home, s.commandEnv(nil), out, s.log); err != nil {
 		return nil, sandboxError(sandboxproto.CodeStartFailed, "%v", err)
 	}
 	return struct{}{}, nil

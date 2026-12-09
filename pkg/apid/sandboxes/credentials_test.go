@@ -179,7 +179,9 @@ var _ sandboxes.GroupCredentialSealer = nil
 // network web.
 func TestExecSessionCredentialsNeedAnAllowRule(t *testing.T) {
 	f := credentialFixture(t)
+	seals := 0
 	f.h.SealGroupCredential = func(context.Context, state.Account, string, string, string, string) ([]byte, *api.Problem) {
+		seals++
 		return []byte("sealed-by-secretd"), nil
 	}
 	call := agentstore.SandboxTaskCall{EndpointID: "ep-1", ThreadID: "t-1", ToolCallID: "call_1", IssuedAt: f.now}
@@ -201,6 +203,14 @@ func TestExecSessionCredentialsNeedAnAllowRule(t *testing.T) {
 	}
 	if a := f.store.admitted; a.NetworkMode != api.SandboxNetworkWeb || len(a.Credentials) != 1 || a.Credentials[0].Source != "ai/K" {
 		t.Fatalf("admitted network %q, credentials %+v", a.NetworkMode, a.Credentials)
+	}
+	// A retried call finds its session; secretd seals nothing again.
+	before := seals
+	if _, existing, p := f.h.AdmitExecSession(ctx, pro(), agentstore.ExecOpen{Credentials: []api.SandboxCredential{group}}, call); p != nil || !existing {
+		t.Fatalf("retried open = existing %v, %+v", existing, p)
+	}
+	if seals != before {
+		t.Fatalf("a retried open sealed %d values again", seals-before)
 	}
 }
 

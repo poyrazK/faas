@@ -3,6 +3,7 @@ package secretd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 
 	"filippo.io/age"
@@ -98,8 +99,8 @@ func (s *Server) SealSandboxCredential(ctx context.Context, req *secretdpb.SealS
 	if !api.ValidSandboxCredentialValue(value) {
 		// The proxy could not put it in a request: refuse it before the
 		// session is admitted, not at its boot.
-		return refuse(ReasonNotAuthorized, codes.FailedPrecondition,
-			"a sandbox credential's value is 1 to 4096 bytes of printable ASCII, without line breaks")
+		return refuse(ReasonNotAuthorized, codes.FailedPrecondition, fmt.Sprintf(
+			"a sandbox credential's value is 1 to %d bytes of printable ASCII, without line breaks", api.SandboxCredentialValueMaxBytes))
 	}
 	sealed, err := secretbox.SealBytes(s.sandboxRecipient, api.SandboxCredentialsNamespace(set), plain, api.SandboxCredentialValueMaxBytes)
 	if err != nil {

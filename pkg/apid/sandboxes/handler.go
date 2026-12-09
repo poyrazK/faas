@@ -229,7 +229,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	var body createBody
-	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
+	if !httpkit.DecodeJSONLimit(w, r, &body, int64(api.SandboxCreateRequestMaxBytes)) {
 		return
 	}
 	admission, prob := h.createAdmission(r, acct, &body)
@@ -305,14 +305,6 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 			admission.CLIAppIssuerKeyID = key.ID
 		}
 	}
-	// Credentials after the other checks: secretd records each group value
-	// it seals, which a request refused later should not leave behind.
-	if prob == nil {
-		prob = h.credentials(ctx, acct, body.Credentials, credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}, &admission)
-	}
-	if prob == nil && body.Image != "" {
-		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
-	}
 	if prob == nil && body.Template != "" {
 		t, templateProblem := h.readyTemplate(ctx, acct, body.Template)
 		prob = templateProblem
@@ -320,6 +312,15 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 			admission.ImageRef, admission.TemplateID = api.SandboxTemplateRefPrefix+body.Template, t.ID
 			admission.TemplatePin = &agentstore.SandboxTemplatePin{RootfsKey: t.LiveRootfsKey, SandboxTemplateSpec: t.SandboxTemplateSpec}
 		}
+	}
+	// Credentials after every check but the image cache, which may evict
+	// another image: secretd records each group value it seals, which a
+	// request refused later should not leave behind.
+	if prob == nil {
+		prob = h.credentials(ctx, acct, body.Credentials, credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}, &admission)
+	}
+	if prob == nil && body.Image != "" {
+		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
 	}
 	return admission, prob
 }

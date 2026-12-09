@@ -83,6 +83,10 @@ type Broker struct {
 	leafKey *ecdsa.PrivateKey
 }
 
+// ErrBrokerCAExpired is a session CA past its NotAfter (ADR-20261208174206
+// §5): a session's forks keep its CA, so a chain of them can outlive it.
+var ErrBrokerCAExpired = errors.New("the session's broker CA has expired")
+
 // ErrBadBroker refuses a broker spec vmmd should never send.
 var ErrBadBroker = errors.New("bad credential broker")
 
@@ -135,6 +139,9 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 	ca, key, err := parseBrokerCA(spec.CACertPEM, spec.CAKeyPEM)
 	if err != nil {
 		return nil, err
+	}
+	if !now().Before(ca.NotAfter) {
+		return nil, ErrBrokerCAExpired
 	}
 	return &Broker{ca: ca, caKey: key, creds: creds, now: now, leaves: map[string]*tls.Certificate{}}, nil
 }
@@ -219,6 +226,10 @@ func (b *Broker) leaf(host string) (*tls.Certificate, error) {
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
 	if err != nil {
 		return nil, err
+	}
+	if !now.Before(b.ca.NotAfter) {
+		// A fork outlived its source's CA: no client would take the leaf.
+		return nil, ErrBrokerCAExpired
 	}
 	notAfter := now.Add(brokerLeafValidity)
 	if notAfter.After(b.ca.NotAfter) {

@@ -335,6 +335,25 @@ func TestBrokeredBasicAuthAndWildcardHosts(t *testing.T) {
 	}
 }
 
+// adr: 20261208174206 §5 — a fork chain can outlive its source's CA: past
+// NotAfter the broker refuses, and issues no leaf.
+func TestBrokerRefusesAnExpiredCA(t *testing.T) {
+	spec := testBrokerSpec(t)
+	later := time.Now().Add(2 * time.Hour) // the CA is valid an hour
+	if _, err := NewBroker(spec, func() time.Time { return later }); !errors.Is(err, ErrBrokerCAExpired) {
+		t.Fatalf("NewBroker past the CA = %v", err)
+	}
+	now := time.Now()
+	br, err := NewBroker(spec, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = later
+	if _, err := br.leaf("api.example.com"); !errors.Is(err, ErrBrokerCAExpired) {
+		t.Fatalf("leaf past the CA = %v", err)
+	}
+}
+
 // A *. host must not let a guest grow the proxy's certificates without
 // bound: one key signs every leaf, and the cache keeps at most
 // AgentEgressBrokerLeavesMax of them.

@@ -242,6 +242,12 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if creds != nil {
 		broker = creds.broker
 	}
+	// A cold boot runs an image's template commands before egress_trust
+	// below: guest-init installs the trust from this file first.
+	trustBoot, err := sandboxEgressTrustBoot(creds, manifest != "" && (req.StartCmd != "" || req.ReadyCmd != ""))
+	if err != nil {
+		return nil, fmt.Errorf("fcvm: sandbox egress trust boot: %w", err)
+	}
 	// Every session restored from a snapshot tracks dirty pages
 	// (ADR-20261124075005 amendment 6), ephemeral ones too: any running
 	// session can be forked, and a persistent session (it has a volume) never
@@ -256,7 +262,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxWarmCapture: req.warmCapture,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
-		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, AccountID: req.AccountID, Plan: req.Plan,
+		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, sandboxEgressTrustBoot: trustBoot, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxLayerBytes: layerBytes,
@@ -287,9 +293,11 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if layerBytes > 0 {
 		m.growSandboxWorkspace(ctx, dialer, req.Instance, inst.Method == WakeRestore, layerBytes)
 	}
-	// Before any browser, desktop or template command, on every boot and
-	// restore: the guest trusts the CA and holds the placeholders, or the
-	// session ends (ADR-20261208174206 §5).
+	// Before any browser, desktop or template command vmmd starts, on every
+	// boot and restore: the guest trusts the CA and holds the placeholders,
+	// or the session ends (ADR-20261208174206 §5). A cold boot's manifest
+	// commands ran after guest-init installed them from trustBoot; this
+	// finds them installed.
 	if creds != nil {
 		if err := installSandboxEgressTrust(ctx, dialer, req.Instance, creds); err != nil {
 			return destroy(err)

@@ -29,9 +29,12 @@ var errSandboxNotReady = errors.New("sandbox: the template's ready command did n
 
 // runSandboxStartup starts m's start command as the session user, with its
 // output in out, then runs the ready command until it exits 0 or the ready
-// timeout passes. Without commands it returns at once.
-func runSandboxStartup(ctx context.Context, runner sandboxRunner, m sandboxManifest, workspace, home string, out io.Writer, log *slog.Logger) error {
-	env := sandboxEnv(home, "app", false, nil)
+// timeout passes. Without commands it returns at once. extra is the
+// session's environment (commandEnv): a brokered session's placeholders and
+// CA variables (ADR-20261208174206 §5).
+func runSandboxStartup(ctx context.Context, runner sandboxRunner, m sandboxManifest, workspace, home string, extra map[string]string,
+	out io.Writer, log *slog.Logger) error {
+	env := sandboxEnv(home, "app", false, extra)
 	if m.StartCmd != "" {
 		p, err := runner.start(sandboxCommandSpec{argv: []string{"/bin/sh", "-c", m.StartCmd}, env: env, dir: workspace})
 		if err != nil {

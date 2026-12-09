@@ -108,12 +108,14 @@ A guest-init from before this ADR refuses the unknown operation. vmmd then destr
 ### 6. Sealing and transport
 
 - apid seals one blob per session to the fleet recipient (`secretbox`, as for egress proxies). It is bound to the namespace `sandbox-credentials/<credential set id>`, a UUID apid draws for the session at admission, and holds the CA key and, for each credential, its placeholder, value, hosts, headers and query names.
-- A **fork** copies the blob, the display fields and the credential set id. A fork's guest already trusts the CA and holds the placeholders, because it restores the source's memory.
+- A **fork** copies the blob, the display fields and the credential set id. A fork's guest already trusts the CA and holds the placeholders, because it restores the source's memory. A chain of forks can outlive the CA: past its NotAfter the proxy issues no leaf and vmmd refuses to wake the session (`credential_broker_unsupported`), so it never runs with broken trust unannounced.
+- A **batch create** admits its sessions with one credential set: they share the CA, the placeholders and the seal record, as forks do.
+- A **cold boot with template commands** (an image or template session): guest-init runs the manifest's start command before vmmd's `egress_trust`, so vmmd also stages `sandbox-egress-trust.json` (the CA and the placeholders, no value) beside `sandbox.json`. guest-init installs it before Docker and the commands start; the later `egress_trust` finds it installed. The start, ready and code-interpreter commands get the placeholders like any command.
 - Like the egress proxy fields, the blob, the origin id and the CA certificate travel:
   - on the session row (`sandbox_sessions.credentials_sealed`, `credentials_set`, and `credentials` jsonb for the display fields; the CA certificate is inside the blob);
   - then on the claim, agentd's start frame, schedd's `SandboxRunStart`, vmmd's `RunSandboxStart`;
   - then in vmmd's agentproxy registration.
-- vmmd opens the blob with the fleet identity and checks the namespace. It sends the CA key and the credentials in the registration (`PUT /v1/registrations/{addr}`), inside the agent tunnel. The body limit grows to 128 KiB.
+- vmmd opens the blob with the fleet identity and checks the namespace. It sends the CA key and the credentials in the registration (`PUT /v1/registrations/{addr}`), inside the agent tunnel. The body limit grows to `AgentEgressRegistrationMaxBytes` (256 KiB): values are printable ASCII and vmmd encodes them without HTML escaping, so they take at most twice their length. A gateway that cannot take the broker ends the session as `credential_broker_unsupported`.
 - `agentproxyd` keeps all of it in memory only, for the registration's life. The guest never receives a value or the CA key.
 - **Fails closed** (as ADR-20261117091026 §3):
   - A vmmd that brokers says so in `booted.credential_broker`. agentd ends a session with credentials that boots without it, `failed` with `credential_broker_unsupported`.

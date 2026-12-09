@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/netip"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // RegistrationRequest is the body of PUT /v1/registrations/{addr}.
@@ -23,11 +25,8 @@ type RegistrationRequest struct {
 	Broker *BrokerSpec `json:"broker,omitempty"`
 }
 
-// registrationBodyMax bounds a registration: a broker carries a CA and up
-// to BrokerCredentialsMax values of BrokerValueMaxBytes printable ASCII,
-// which vmmd encodes without HTML escaping, so at most twice their length
-// (160 KiB), with their hosts and field names.
-const registrationBodyMax = 256 << 10
+// registrationBodyMax is api.AgentEgressRegistrationMaxBytes.
+var registrationBodyMax = int64(api.AgentEgressRegistrationMaxBytes)
 
 // RegistrationResponse is a stored registration.
 type RegistrationResponse struct {

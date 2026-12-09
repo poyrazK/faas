@@ -166,6 +166,12 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 	if err := m.registerAgentEgress(ctx, addr, req.Instance, req.AccountID, req.sandboxID, req.sandboxEgressProxy,
 		req.sandboxBroker); err != nil {
 		undo()
+		if req.sandboxBroker != nil {
+			// A gateway that cannot take the broker (one from before it, or
+			// a body over its cap) is the broker's refusal, not a lost
+			// tunnel (ADR-20261208174206 §6).
+			return nil, fmt.Errorf("%w: %w: %w", ErrCredentialBrokerUnsupported, errAgentEgressUnavailable, err)
+		}
 		return nil, fmt.Errorf("%w: %w", errAgentEgressUnavailable, err)
 	}
 	if err := m.renderHostSMTPAllowlistRules(ctx, false); err != nil {

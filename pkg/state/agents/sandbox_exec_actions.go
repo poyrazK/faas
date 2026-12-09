@@ -3,8 +3,12 @@ package agents
 import (
 	"context"
 	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
 // Exec sessions (ADR-20261207200000): gregale_sandbox drives a session with
@@ -25,6 +29,28 @@ type ExecOpen struct {
 	LifetimeS int
 	// Credentials are brokered secret group values (ADR-20261208174206 §8).
 	Credentials []api.SandboxCredential
+}
+
+// ExecSessionForCall is the session a tool call already opened; found is
+// false when it opened none. A retried open with credentials finds it
+// before secretd seals the values again (ADR-20261208174206 §8).
+func (s *Store) ExecSessionForCall(ctx context.Context, accountID string, call SandboxTaskCall) (sb Sandbox, found bool, err error) {
+	if !isUUID(call.EndpointID) || call.ThreadID == "" || call.ToolCallID == "" {
+		return Sandbox{}, false, errors.New("exec session for call: incomplete call")
+	}
+	row, err := s.q.SandboxActionByCall(ctx, s.pool, sqlc.SandboxActionByCallParams{EndpointID: call.EndpointID,
+		ThreadID: call.ThreadID, ToolCallID: call.ToolCallID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Sandbox{}, false, nil
+	}
+	if err != nil {
+		return Sandbox{}, false, fmt.Errorf("read sandbox action: %w", err)
+	}
+	sb, err = s.Sandbox(ctx, accountID, row.SessionID)
+	if errors.Is(err, ErrNotFound) {
+		return Sandbox{}, false, nil
+	}
+	return sb, err == nil, err
 }
 
 // CreateExecSession admits a gregale_sandbox session for a tool call with

@@ -12993,6 +12993,16 @@ var (
 	// keeps per brokered registration: a *. host would otherwise let a
 	// guest mint one per made-up name.
 	AgentEgressBrokerLeavesMax = 64
+	// SandboxCreateRequestMaxBytes bounds a POST /v1/sandboxes or
+	// :batch_create body: SandboxCredentialsMax inline values of
+	// SandboxCredentialValueMaxBytes, JSON-escaped up to six times their
+	// length by an HTML-escaping encoder (Go's), with their hosts.
+	SandboxCreateRequestMaxBytes = 640 << 10
+	// AgentEgressRegistrationMaxBytes bounds a registration agentproxyd
+	// takes from vmmd: the broker's CA and values (printable ASCII, encoded
+	// without HTML escaping, so at most twice their length: 160 KiB) with
+	// their hosts and field names (ADR-20261208174206 §6).
+	AgentEgressRegistrationMaxBytes = 256 << 10
 	// SandboxEgressProxiesMax bounds the customer egress proxies an account
 	// registers (ADR-20261202083459 §1). Free registers none.
 	SandboxEgressProxiesMax = [4]int{0, 2, 5, 20}
