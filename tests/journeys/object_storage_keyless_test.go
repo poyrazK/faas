@@ -1,0 +1,114 @@
+package journeys
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Keyless bucket bindings (ADR-20261208152756) are a preview: apid serves
+// them only to accounts the object-storage-keyless-bindings capability
+// admits, and the journey skips while `add bucket --keyless` answers that
+// the capability is not released.
+
+// keylessJourney is the state TestKeylessBucketBinding's steps share.
+type keylessJourney struct {
+	tg      *target
+	key     string // API key for the bucket cleanup's object calls
+	bucket  *journeyBucket
+	base    string
+	src     string
+	binding string
+}
+
+// TestKeylessBucketBinding is a customer's keyless bucket journey: deploy an
+// app that uses an unchanged AWS SDK, bind a bucket to it with `gregale add
+// bucket --keyless`, and check the app reads and writes the bucket with a
+// 30-minute workload credential while no stored key reaches it. Revoking
+// the binding stops the app's access.
+func TestKeylessBucketBinding(t *testing.T) {
+	tg := needs(t, tierFull, true)
+	t.Parallel()
+	skipHidden(t, hiddenCapabilities(t, tg), "object-storage")
+	j := &keylessJourney{tg: tg, bucket: &journeyBucket{app: tg.app(t, "keyless")}}
+	j.base = tg.appURL(j.bucket.app)
+	j.key = tg.scopedKey(t, "keyless-storage")
+	// Gregale refuses to delete an app that still has buckets, so the
+	// bucket goes first (cleanups run last-registered first).
+	t.Cleanup(func() { tg.removeBucket(t, j.key, j.bucket) })
+	s := newStory(t)
+	s.step("deploy_app", j.deploy)
+	s.step("bind_keyless", j.bind)
+	s.step("app_gets_no_stored_key", j.noStoredKey)
+	s.check("sdk_reads_and_writes_with_workload_credential", j.roundtrip)
+	s.step("revoke_stops_access", j.revoke)
+}
+
+func (j *keylessJourney) deploy(t *testing.T) {
+	j.src = fixtureSource(t, "keyless-bucket")
+	j.tg.deploy(t, j.bucket.app, "--path", j.src)
+}
+
+// bind adds the bucket keyless and redeploys, so the app starts with the
+// binding's variables and, as it sets no AWS variables of its own, the AWS
+// SDK defaults.
+func (j *keylessJourney) bind(t *testing.T) {
+	res := j.tg.run(t, 6*time.Minute, "add", "bucket", objectBucket, "--app", j.bucket.app, "--env", "default", "--keyless")
+	if res.exit != 0 {
+		code := res.problemCode()
+		if code == "object_storage_keyless_unavailable" {
+			t.Skipf("keyless bindings are not released to this account: %s", res.problem())
+		}
+		skipUnreleased(t, code, res.problem())
+		t.Fatalf("add bucket --keyless failed (exit %d): %s", res.exit, res.problem())
+	}
+	doc := object(t, res.stdout)
+	j.bucket.id, j.binding = str(doc, "bucket.id"), str(doc, "binding.id")
+	if j.bucket.id == "" || j.binding == "" || str(doc, "binding.keyless") != "true" || str(doc, "binding.aws_sdk_defaults") != "true" ||
+		str(doc, "binding.secret_keys.access_key_id") != "" || !strings.HasSuffix(str(doc, "binding.secret_keys.credentials_uri"), "_CREDENTIALS_URI") {
+		t.Fatalf("add bucket --keyless returned an unexpected binding: %s", compact(doc))
+	}
+	j.tg.deploy(t, j.bucket.app, "--path", j.src, "--rollout", "immediate")
+}
+
+// noStoredKey waits for the app to see the keyless binding and checks that
+// no access key variable reached it.
+func (j *keylessJourney) noStoredKey(t *testing.T) {
+	eventually(t, "the app sees the keyless binding", 3*time.Minute, 5*time.Second, func() (bool, string) {
+		r := get(j.base + "/")
+		if r.status != http.StatusOK {
+			return false, r.String()
+		}
+		doc := jsonBody(t, r)
+		return str(doc, "keyless") == "true" && str(doc, "bucket") != "", compact(doc)
+	})
+	if doc := jsonBody(t, get(j.base+"/")); str(doc, "stored_key") != "false" {
+		t.Fatalf("a keyless binding delivered a stored key: %s", compact(doc))
+	}
+}
+
+// roundtrip writes and reads an object through the app's AWS SDK client,
+// which resolved a workload credential (GRGW…) from the guest endpoint.
+func (j *keylessJourney) roundtrip(t *testing.T) {
+	body := "keyless " + j.tg.slug("object")
+	r := get(j.base + "/roundtrip?" + url.Values{"key": {"e2e/keyless.txt"}, "body": {body}}.Encode())
+	if r.status != http.StatusOK {
+		t.Fatalf("the app's S3 round trip failed: %s", r.String())
+	}
+	doc := jsonBody(t, r)
+	if str(doc, "body") != body || str(doc, "access_key_prefix") != "GRGW" {
+		t.Fatalf("the app's S3 round trip returned %s, want body %q from a GRGW workload credential", compact(doc), body)
+	}
+}
+
+// revoke deletes the binding: its variables go, its workload credentials
+// stop resolving, and the app can no longer reach the bucket.
+func (j *keylessJourney) revoke(t *testing.T) {
+	j.tg.ok(t, 2*time.Minute, "app", "binding", "object-storage", "revoke", j.bucket.app, j.bucket.id, j.binding)
+	eventually(t, "the app loses the bucket", 5*time.Minute, 10*time.Second, func() (bool, string) {
+		r := get(j.base + "/roundtrip?" + url.Values{"key": {"e2e/after-revoke.txt"}, "body": {"denied"}}.Encode())
+		return r.status != http.StatusOK && r.status != 0, r.String()
+	})
+}
