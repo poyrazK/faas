@@ -6,7 +6,7 @@
 #
 # Needs, from the Dockerfile's ARGs: DOCKER_VERSION, DOCKER_SHA256,
 # DOCKER_COMPOSE_VERSION, DOCKER_COMPOSE_SHA256, DOCKER_BUILDX_VERSION,
-# DOCKER_BUILDX_SHA256. The distribution's iptables (with its legacy
+# DOCKER_BUILDX_SHA256, CONTAINERD_VERSION, CONTAINERD_SHA256. The distribution's iptables (with its legacy
 # backend) must already be installed: the guest kernel has the legacy
 # MASQUERADE target but not NFT_MASQ, so dockerd's iptables is pointed at the
 # legacy one.
@@ -15,6 +15,7 @@ set -eu
 : "${DOCKER_VERSION:?}" "${DOCKER_SHA256:?}"
 : "${DOCKER_COMPOSE_VERSION:?}" "${DOCKER_COMPOSE_SHA256:?}"
 : "${DOCKER_BUILDX_VERSION:?}" "${DOCKER_BUILDX_SHA256:?}"
+: "${CONTAINERD_VERSION:?}" "${CONTAINERD_SHA256:?}"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -32,6 +33,18 @@ fetch "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_VE
 tar -xzf "$tmp/docker.tgz" -C "$tmp"
 for bin in docker dockerd containerd containerd-shim-runc-v2 ctr runc docker-init docker-proxy; do
   install -m 0755 "$tmp/docker/$bin" "/usr/local/bin/$bin"
+done
+
+# containerd from its own static release, over the bundle's: Docker's bundle
+# can lag containerd's security releases (29.10.1 bundles 2.4.2, whose
+# golang.org/x/net fails the image CVE gate). Checked against the release's
+# published checksum.
+fetch "https://github.com/containerd/containerd/releases/download/v${CONTAINERD_VERSION}/containerd-static-${CONTAINERD_VERSION}-linux-amd64.tar.gz" \
+  "$CONTAINERD_SHA256" "$tmp/containerd.tgz"
+mkdir "$tmp/containerd"
+tar -xzf "$tmp/containerd.tgz" -C "$tmp/containerd"
+for bin in containerd containerd-shim-runc-v2 ctr; do
+  install -m 0755 "$tmp/containerd/bin/$bin" "/usr/local/bin/$bin"
 done
 
 # The compose and buildx CLI plugins, checked against their releases'
@@ -69,5 +82,6 @@ fi
 # The engine reports its version without a daemon.
 /usr/local/bin/dockerd --version
 /usr/local/bin/docker --version
+/usr/local/bin/containerd --version
 /usr/local/bin/docker compose version
 /usr/local/bin/docker buildx version

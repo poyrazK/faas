@@ -71,6 +71,8 @@ ARG DOCKER_COMPOSE_VERSION=5.8.1
 ARG DOCKER_COMPOSE_SHA256=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
 ARG DOCKER_BUILDX_VERSION=0.39.1
 ARG DOCKER_BUILDX_SHA256=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+ARG CONTAINERD_VERSION=2.4.3
+ARG CONTAINERD_SHA256=3c04696609939393e9943924009ce39177bdf0718d742b35796cb2b42adcbf05
 COPY --chmod=0755 images/install-docker-engine.sh /tmp/install-docker-engine.sh
 RUN apt-get update && \
     apt-get install -y --no-install-recommends iptables && \
