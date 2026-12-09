@@ -3,7 +3,6 @@
 
 export { AccountService } from './AccountService.js';
 export { AlertRulesService } from './AlertRulesService.js';
-export { AnalyticsService } from './AnalyticsService.js';
 export { AppsService } from './AppsService.js';
 export { AuditService } from './AuditService.js';
 export { AuthService } from './AuthService.js';
