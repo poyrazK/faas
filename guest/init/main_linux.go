@@ -101,6 +101,11 @@ func main() {
 	if len(os.Args) > 0 && os.Args[0] == appTaskCopyOutHelperArg0 && os.Getpid() != 1 {
 		os.Exit(runCopyOutHelper(os.Args[1:]))
 	}
+	// Nor does the helper that sets an app's Compose ulimits and execs it
+	// (ADR-20261208170000).
+	if len(os.Args) > 0 && os.Args[0] == appUlimitHelperArg0 && os.Getpid() != 1 {
+		os.Exit(runUlimitExecHelper(os.Args[1:]))
+	}
 	// Nor does a debug session's helper (ADR-20261117070620).
 	if len(os.Args) > 0 && os.Args[0] == appTaskDebugHelperArg0 && os.Getpid() != 1 {
 		os.Exit(runAppTaskDebugHelper(os.Args[1:]))
@@ -782,6 +787,11 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 		cmd.Env = append(cmd.Env, SecretsReloadReadyEnv+"="+guestReadyPath)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: execProcessCredential(credential)}
+	// Compose ulimits (ADR-20261208170000): the app starts through a helper
+	// that sets them and execs it, under the same pid.
+	if err := applyAppUlimits(cmd, m.Ulimits); err != nil {
+		return fmt.Errorf("run app: ulimits: %w", err)
+	}
 	// ADR-051 Phase 4: expose the forked cmd to the supervisor so
 	// runCharacterizationForSup can read the PID via LastAppPID().
 	// The supervisor's Run() loop captures the cmd at every
