@@ -9171,7 +9171,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "project"
+      "owner": "project",
+      "strategy": "production_only"
     }
   },
   {
@@ -9198,7 +9199,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "project"
+      "owner": "project",
+      "strategy": "production_only"
     }
   },
   {
@@ -23024,7 +23026,10 @@
       "version"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app"
     }
@@ -23071,7 +23076,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "app"
+      "owner": "app",
+      "strategy": "production_only"
     }
   },
   {
@@ -23148,7 +23154,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "app"
+      "owner": "app",
+      "strategy": "production_only"
     }
   },
   {
@@ -23181,7 +23188,10 @@
       "version"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app"
     }

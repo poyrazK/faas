@@ -165,7 +165,7 @@ func secretsSetInteractive(app, scope, class string) int {
 		if err := ctx.Err(); err != nil {
 			return startInputExit(err)
 		}
-		wakeID, parked, err := restartAfterSecretChange(ctx, client, app)
+		wakeID, parked, err := restartAfterSecretChange(ctx, client, app, selectedScope)
 		if err != nil {
 			return printErr("Secrets saved, but restart failed", err)
 		}
