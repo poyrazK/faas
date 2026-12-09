@@ -3749,3 +3749,11 @@ func DataAPIMoveNextFlags(args ...string) (again, state string) {
 func ReleaseFailureOutputForTest(ctx context.Context, client testReleaseTaskClient, slug, deploymentID string, secrets []string) string {
 	return testReleaseFailureOutput(ctx, client, slug, deploymentID, secrets)
 }
+
+// RedactCommandOutput exposes redactCommandOutput.
+func RedactCommandOutput(line string) string { return redactCommandOutput(line) }
+
+// ReleaseOutputLines exposes releaseOutputLines.
+func ReleaseOutputLines(stdout, stderr string, truncated bool) []string {
+	return releaseOutputLines(stdout, stderr, truncated)
+}

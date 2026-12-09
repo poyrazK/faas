@@ -806,7 +806,7 @@ func writeSecretsPairs(ctx context.Context, client *Client, app string, pairs []
 		printSecretsQuotaStamp(ctx, client, app, scope)
 	}
 	if restart {
-		wakeID, parked, err := restartAfterSecretChange(ctx, client, app)
+		wakeID, parked, err := restartAfterSecretChange(ctx, client, app, scope)
 		if err != nil {
 			return printConfigurationPartialError("Restart failed", err, app, scope, "All requested secret values were saved; restart was not confirmed.", keys, "")
 		}
@@ -1331,7 +1331,7 @@ func secretsUnset(args []string) int {
 	return executeSecretsUnset(context.Background(), client, *app, keys[0], *scope, *restart, *waitForAck, *timeout)
 }
 
-const parkedSecretChangeNote = "App is parked; its next wake boots with the updated secrets, so no restart was needed."
+const parkedSecretChangeNote = "Nothing is running to restart (the app or this environment is parked); its next wake boots with the updated secrets, so no restart was needed."
 
 // restartAfterSecretChange restarts an app so running instances pick up a
 // secret change. The restart API refuses an app that is not active, and a
@@ -1339,10 +1339,15 @@ const parkedSecretChangeNote = "App is parked; its next wake boots with the upda
 // boots with the change. That case reports parked instead of failing the
 // command after the secret was already written (hunt #9 H9-74: `secrets unset
 // --restart` on a parked app removed the secret and exited 5).
-func restartAfterSecretChange(ctx context.Context, client *Client, app string) (wakeID string, parked bool, err error) {
-	out, err := client.RestartAppFresh(ctx, app)
+//
+// scope is the env scope the change was written to: only the deployment
+// serving it restarts, so a staging change leaves production running.
+func restartAfterSecretChange(ctx context.Context, client *Client, app, scope string) (wakeID string, parked bool, err error) {
+	out, notRunning, err := client.RestartAppFreshInScope(ctx, app, scope)
 	if err == nil {
-		return out.WakeID, false, nil
+		// Nothing of scope's deployment is running: like a parked app, its
+		// next wake boots with the change.
+		return out.WakeID, notRunning, nil
 	}
 	if info, getErr := client.GetApp(ctx, app); getErr == nil && info.Status == "evicted_cold" {
 		return "", true, nil
@@ -1397,7 +1402,7 @@ func executeSecretsUnset(ctx context.Context, client *Client, app, key, scope st
 	wakeID := ""
 	if restart {
 		var parked bool
-		wakeID, parked, err = restartAfterSecretChange(ctx, client, app)
+		wakeID, parked, err = restartAfterSecretChange(ctx, client, app, scope)
 		if err != nil {
 			return printConfigurationPartialError("Secret removed, but restart failed", err, app, scope, "Secret removal was saved; restart was not confirmed.", []string{key}, "")
 		}

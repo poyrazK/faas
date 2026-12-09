@@ -58,10 +58,6 @@ type testDiagnosticLogsClient interface {
 var testDiagnosticSensitiveLine = regexp.MustCompile(`(?i)authorization|password|passwd|secret|token|api[_-]?key|cookie|private[ _-]?key|\bbody\b|\bpayload\b|\bheaders?\b`)
 var testDiagnosticOpaqueValue = regexp.MustCompile(`[A-Za-z0-9_+/=]{32,}`)
 
-// testDiagnosticURLPassword matches the password in a URL's userinfo, such as a
-// connection string a release command printed, which the CLI never knew.
-var testDiagnosticURLPassword = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]*:)[^\s@/]+@`)
-
 func redactTestDiagnosticText(value string, secrets []string, limit int) string {
 	for _, secret := range secrets {
 		if secret == "" {
@@ -70,7 +66,7 @@ func redactTestDiagnosticText(value string, secrets []string, limit int) string 
 		value = strings.ReplaceAll(value, secret, "[redacted]")
 		value = strings.ReplaceAll(value, url.QueryEscape(secret), "[redacted]")
 	}
-	value = testDiagnosticURLPassword.ReplaceAllString(value, "${1}[redacted]@")
+	value = redactURLPasswords(value)
 	if testDiagnosticSensitiveLine.MatchString(value) {
 		value = "[redacted sensitive log line]"
 	}
