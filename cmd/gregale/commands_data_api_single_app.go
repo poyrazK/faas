@@ -324,12 +324,16 @@ func cmdDataAPIDeploy(args []string) int {
 	ctx := context.Background()
 	update := api.UpdateAppRequest{}
 	setDataAPILifecycle(&update)
-	if _, err = client.UpdateApp(ctx, fs.Arg(0), update); err != nil {
+	updated, err := client.UpdateApp(ctx, fs.Arg(0), update)
+	if err != nil {
 		return printErr("Could not set the Data API lifecycle hooks", err)
 	}
 	// APIs created before the scale-out default get it here too; a value
 	// already on the app stays.
-	if _, scaleErr := setDataAPIScaleOut(ctx, client, fs.Arg(0), 0, true); scaleErr != nil {
+	if updated.Slug == "" {
+		updated.Slug = fs.Arg(0)
+	}
+	if _, scaleErr := applyDataAPIScaleOut(ctx, client, updated, 0, true); scaleErr != nil {
 		if err := reportDataAPIScaleOut(os.Stderr, fs.Arg(0), scaleErr); err != nil {
 			return printErr("Could not set the Data API's per-instance concurrency", err)
 		}
