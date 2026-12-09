@@ -51,7 +51,8 @@ class AppSecretResponse:
     key: str
     scope: str
     secret_class: AppSecretResponseSecretClass
-    """Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope."""
+    """Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope; build values
+    reach builds only."""
     created_at: datetime.datetime
     updated_at: datetime.datetime
     delivery_version: int
