@@ -1159,7 +1159,9 @@
     # (ADR-20261205174347 amendment 2), so every imaged stages the agent
     # base and the agent and sandbox layers when it starts, and vmmd boots
     # the node's first session from a warm cache
-    # (group_vars/compute_nodes/agent_base.yml). Empty stages nothing.
+    # (group_vars/compute_nodes/agent_base.yml). The release manifest's
+    # agent_base_digest, when it carries one, wins over that pin. Empty
+    # stages nothing.
     - name: Install the agent base image imaged stages
       ansible.builtin.copy:
         dest: /etc/systemd/system/faas-imaged.service.d/zz-faas-agent-base.conf
@@ -1168,7 +1170,7 @@
         mode: "0644"
         content: |
           [Service]
-          Environment=FAAS_AGENT_BASE_REF={{ imaged_agent_base_ref | default('') }}
+          Environment=FAAS_AGENT_BASE_REF={{ (faas_join_agent_base_ref | default('')) or (imaged_agent_base_ref | default('')) }}
 
     - name: Pin imaged guest-init to the active release
       ansible.builtin.copy:
