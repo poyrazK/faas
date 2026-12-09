@@ -187,7 +187,8 @@ type ArchiveLogsHandler struct {
 // ?archive=1 is absent the handler delegates to AppLogsHandler
 // (the live-stream sibling) so the URL is owned end-to-end here.
 func (h *ArchiveLogsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("archive") != "1" {
+	archive := r.URL.Query().Get("archive")
+	if archive != "1" && archive != "latest" {
 		// Hand off to the live handler. The mux that wires this
 		// handler is responsible for mounting both — see
 		// cmd/gatewayd-internal/run.go (PR-B-3). Bailout returns
@@ -209,7 +210,11 @@ func (h *ArchiveLogsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	inner := mwauth.AccountHandler(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		h.stream(w, r, acct, slug)
 	})
-	chain := h.Auth.RequireScope(api.ScopesReadSurface...)(h.Auth.RequireMFA(logsReleased(h.CapabilityAllowed, appaccess.Wrap(h.Store, h.Auth.Audit, inner))))
+	scopes := api.ScopesReadSurface
+	if archive == "latest" {
+		scopes = []string{api.ScopeLogsRead}
+	}
+	chain := h.Auth.RequireScope(scopes...)(h.Auth.RequireMFA(logsReleased(h.CapabilityAllowed, appaccess.Wrap(h.Store, h.Auth.Audit, inner))))
 	h.Auth.RequireLimited(chain)(w, r)
 }
 
@@ -247,6 +252,28 @@ func (h *ArchiveLogsHandler) stream(w http.ResponseWriter, r *http.Request, acct
 	}
 	instance := r.URL.Query().Get("instance")
 	day := r.URL.Query().Get("date")
+	if r.URL.Query().Get("archive") == "latest" {
+		// Choose the archive from the resolved app server-side. A logs-only
+		// holder may not enumerate instances or supply instance/date selectors.
+		latest, err := h.Store.ListLatestInstancesForApp(ctx, app.ID, 1)
+		if err != nil {
+			api.WriteProblem(w, api.ErrLogArchiveUnavailable())
+			return
+		}
+		if len(latest) == 0 || latest[0].StartedAt.IsZero() {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "runtime_logs_unavailable",
+				"No retained runtime logs", "The app has no recent instance; retry while it is serving."))
+			return
+		}
+		ins := latest[0]
+		lastActive := ins.StartedAt
+		for _, at := range []time.Time{ins.LastRequestAt, ins.ParkedAt} {
+			if at.After(lastActive) {
+				lastActive = at
+			}
+		}
+		instance, day = ins.ID, lastActive.UTC().Format("2006-01-02")
+	}
 	if instance == "" || day == "" {
 		api.WriteProblem(w, api.ErrLogArchiveInvalidQuery("Both instance and date are required for archived logs."))
 		return

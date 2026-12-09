@@ -58,6 +58,10 @@ func (s *server) whoami(w http.ResponseWriter, r *http.Request, acct state.Accou
 			api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Forbidden", "app-bound principal is no longer available"))
 			return
 		}
+		if api.IsAppLogsOnlyScope(p.Key.Scopes) {
+			writeJSON(w, http.StatusOK, api.AccountResponse{ID: acct.ID, KeyScopes: p.Key.Scopes, KeyApp: &api.AppAgentBinding{ID: app.ID, Slug: app.Slug}})
+			return
+		}
 		limits := s.accountResponse(r.Context(), acct, r).Limits
 		writeJSON(w, http.StatusOK, api.AccountResponse{ID: acct.ID, Plan: string(acct.Plan), Status: string(acct.Status), Limits: limits, KeyScopes: p.Key.Scopes, KeyApp: &api.AppAgentBinding{ID: app.ID, Slug: app.Slug}})
 		return

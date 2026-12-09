@@ -142,6 +142,12 @@ func (c *Client) StreamAppLogs(ctx context.Context, slug, deploymentID string, f
 	return c.stream(ctx, "/v1/apps/"+url.PathEscape(slug)+"/logs?"+q.Encode())
 }
 
+// StreamAppLatestArchivedLogs opens the server-selected latest per-app
+// archive day for a logs-only app token. It cannot name an instance or date.
+func (c *Client) StreamAppLatestArchivedLogs(ctx context.Context, slug string) (io.ReadCloser, error) {
+	return c.stream(ctx, "/v1/apps/"+url.PathEscape(slug)+"/logs?archive=latest")
+}
+
 // StreamAppArchivedLogs opens the durable log archive for one instance and UTC
 // day. The server validates instance ownership and plan retention before
 // reading the archive. Date must use YYYY-MM-DD.

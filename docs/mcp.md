@@ -172,6 +172,19 @@ for named-environment delegation. Ordinary deploy tokens still cannot open MCP.
 App-bound agents appear in `gregale mcp connection list` with kind `app_agent`
 and can be revoked there or through `gregale app deploy-token delete`.
 
+### Give an agent access only to one app’s runtime logs
+
+```sh
+gregale app deploy-token create --app my-api --agent --scopes logs:read --label support
+```
+
+Use the token as the bearer for hosted management MCP. The only tool is
+`gregale_get_logs`; do not pass an app, project or service selector. The tool
+reads a bounded runtime snapshot and can use one server-selected archive day
+when the app is parked. The token cannot inspect app inventory, deployments,
+configuration or secrets, read build logs, invoke an app, or change anything.
+It does not protect secrets your app writes to its logs.
+
 ### See and revoke connected agents
 
 Every agent that can reach your account is listed in one place

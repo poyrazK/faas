@@ -525,7 +525,7 @@ func (m *management) toolError(err error) *mcp.CallToolResult {
 	return errorResult(p)
 }
 
-var credentialPattern = regexp.MustCompile(`(?i)\b(?:fp_(?:live|test|oidc)_|gmcp_(?:at|rt|code|csrf|browser)_)[a-z0-9_-]+|\bBearer[ \t]+[a-z0-9._~+/-]+=*`)
+var credentialPattern = regexp.MustCompile(`(?i)\b(?:fp_(?:live|test|oidc|deploy)_|gmcp_(?:at|rt|code|csrf|browser)_)[a-z0-9_-]+|\bBearer[ \t]+[a-z0-9._~+/-]+=*`)
 
 func (m *management) clean(s string) string {
 	if m.opts.Token != "" {

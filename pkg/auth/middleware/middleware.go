@@ -49,6 +49,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -852,6 +853,11 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 				acct, key, err := deployAuth.AuthenticateDeployToken(r.Context(), api.HashAPIKey(tok))
 				if err == nil {
 					noteAccount(r, acct.ID)
+					if slices.Contains(key.Scopes, api.ScopeLogsRead) && !appLogsOnlyRequestAllowed(r, key) {
+						api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+							"Logs-only token scope is app-bound", "this token may only read runtime logs from its app"))
+						return
+					}
 					if m.appBoundCredentialRefused(w, r, key, "Deploy token scope is app-bound") {
 						return
 					}
@@ -1880,7 +1886,47 @@ func isOIDCLogWindowRequest(r *http.Request) bool {
 // deploy token, or an OIDC bearer exchanged for one app): it reaches its app's
 // /v1/apps/{slug} routes, the upload routes and its app's deployment reads,
 // and nothing else. It answers the request and reports true when it refuses.
+// The identity handshake exposes only the credential's own app binding.
+func appLogsOnlyRequestAllowed(r *http.Request, key state.APIKey) bool {
+	if key.AppID == "" || !api.IsAppLogsOnlyScope(key.Scopes) || r.Method != http.MethodGet {
+		return false
+	}
+	switch r.Pattern {
+	case "GET /v1/account":
+		return r.URL.Path == "/v1/account" && r.URL.RawQuery == ""
+	case "GET /v1/apps/{slug}/logs":
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			return false
+		}
+		if q.Has("archive") {
+			return len(q) == 1 && slices.Equal(q["archive"], []string{"latest"})
+		}
+		for name, values := range q {
+			switch name {
+			case "since", "level", "grep":
+				if len(values) != 1 {
+					return false
+				}
+			case "follow":
+				if len(values) != 1 || values[0] != "0" {
+					return false
+				}
+			default:
+				// No caller-selected archives, deployment/build logs, or OIDC windows.
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
 func (m *Middleware) appBoundCredentialRefused(w http.ResponseWriter, r *http.Request, key state.APIKey, title string) bool {
+	if api.IsAppLogsOnlyScope(key.Scopes) && r.Pattern == "GET /v1/account" {
+		return false
+	}
 	// A preview verifier is bound to the preview itself and reaches only its
 	// verification route. The path slug check below compares that exact app ID.
 	previewVerify := slices.Contains(key.Scopes, api.ScopePreviewsVerify)
