@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/postgresrehearsal"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -31,8 +32,26 @@ func NewMigrationRehearsalStore(pool *pgxpool.Pool) *MigrationRehearsalStore {
 type rehearsalRun struct {
 	api.PostgresMigrationRehearsal
 	account, digest string
-	testedMajor     int16
-	plan            api.PostgresMigrationRehearsalRequest
+	plan            rehearsalPlan
+	lockProbe       api.PostgresMigrationLockProbe
+	traffic         map[int]api.PostgresMigrationTraffic
+	workloadTraffic []storedMigrationTrafficWorkload
+	writers         *api.PostgresMigrationWriterCompatibility
+}
+
+type HostedMigrationOptions struct {
+	LockProbe        *MigrationLockProbePlan                   `json:"hosted_lock_probe,omitempty"`
+	Traffic          *postgresrehearsal.TrafficPlan            `json:"hosted_migration_traffic,omitempty"`
+	TrafficWorkloads []postgresrehearsal.NamedTrafficPlan      `json:"hosted_migration_traffic_workloads,omitempty"`
+	WriterSetup      *api.PostgresMigrationWriterCompatibility `json:"hosted_writer_setup,omitempty"`
+	WriterWork       *postgresrehearsal.HostedWriterWork       `json:"hosted_writer_work,omitempty"`
+}
+
+// Keep the established on-disk request fields at the top level so workers
+// can consume plans created on either side of a rolling deploy.
+type rehearsalPlan struct {
+	api.PostgresMigrationRehearsalRequest
+	HostedMigrationOptions
 }
 
 func rehearsalUUID(value string) pgtype.UUID {
@@ -41,11 +60,11 @@ func rehearsalUUID(value string) pgtype.UUID {
 }
 
 func rehearsalView(row sqlc.ManagedPostgresMigrationRehearsal) (rehearsalRun, error) {
-	r := rehearsalRun{account: uuid.UUID(row.AccountID.Bytes).String(), digest: row.RequestSha256, testedMajor: row.TestedPostgresMajor, PostgresMigrationRehearsal: api.PostgresMigrationRehearsal{
+	r := rehearsalRun{account: uuid.UUID(row.AccountID.Bytes).String(), digest: row.RequestSha256, PostgresMigrationRehearsal: api.PostgresMigrationRehearsal{
 		AppID: uuid.UUID(row.AppID.Bytes).String(), RunID: uuid.UUID(row.RunID.Bytes).String(),
 		DatabaseID: uuid.UUID(row.DatabaseID.Bytes).String(), SourceDatabaseID: uuid.UUID(row.SourceDatabaseID.Bytes).String(),
 		BaseSHA: row.BaseSha, HeadSHA: row.HeadSha, Status: row.Status, Step: row.Step, Code: row.Code, SQLState: row.Sqlstate,
-		CreatedAt: row.CreatedAt.Time, ExpiresAt: row.ExpiresAt.Time,
+		CreatedAt: row.CreatedAt.Time, ExpiresAt: row.ExpiresAt.Time, TestedPostgresMajor: row.TestedPostgresMajor,
 	}}
 	if row.CleanedAt.Valid {
 		r.CleanedAt = &row.CleanedAt.Time
@@ -64,10 +83,14 @@ func rehearsalView(row sqlc.ManagedPostgresMigrationRehearsal) (rehearsalRun, er
 }
 
 func (s *MigrationRehearsalStore) Start(ctx context.Context, account, app string, request api.PostgresMigrationRehearsalRequest, admit func() error) (api.PostgresMigrationRehearsal, error) {
+	return s.StartHosted(ctx, account, app, request, HostedMigrationOptions{}, admit)
+}
+
+func (s *MigrationRehearsalStore) StartHosted(ctx context.Context, account, app string, request api.PostgresMigrationRehearsalRequest, options HostedMigrationOptions, admit func() error) (api.PostgresMigrationRehearsal, error) {
 	if err := ValidateMigrationRehearsal(request); err != nil {
 		return api.PostgresMigrationRehearsal{}, err
 	}
-	plan, err := json.Marshal(request)
+	plan, err := json.Marshal(rehearsalPlan{PostgresMigrationRehearsalRequest: request, HostedMigrationOptions: options})
 	if err != nil {
 		return api.PostgresMigrationRehearsal{}, err
 	}
@@ -160,7 +183,7 @@ func (s *MigrationRehearsalStore) save(ctx context.Context, r rehearsalRun) erro
 	}
 	rows, err := s.q.SavePostgresMigrationRehearsal(ctx, s.pool, sqlc.SavePostgresMigrationRehearsalParams{
 		AppID: rehearsalUUID(r.AppID), RunID: rehearsalUUID(r.RunID), Status: r.Status, Step: r.Step,
-		Code: r.Code, Sqlstate: r.SQLState, BaseSmoke: base, HeadSmoke: head, TestedPostgresMajor: r.testedMajor,
+		Code: r.Code, Sqlstate: r.SQLState, BaseSmoke: base, HeadSmoke: head, TestedPostgresMajor: r.TestedPostgresMajor,
 	})
 	if err == nil && rows != 1 {
 		return ErrMigrationRehearsalConflict

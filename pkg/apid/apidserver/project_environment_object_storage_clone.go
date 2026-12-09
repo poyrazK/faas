@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/s3gateway"
@@ -185,10 +184,10 @@ func (s *server) createProjectEnvironmentObjectStorageCredential(ctx context.Con
 		return state.ObjectS3Credential{}, 0, fmt.Errorf("seal isolated object storage credential: %w", err)
 	}
 	credentialID := uuid.NewString()
-	values := object.ObjectStorageBindingSecretValues(
-		object.ObjectStorageBindingSecretKeys(plan.objectCred.ManagedPrefix), endpoint,
-		s.objectStorage.PublicRegion, bucket.Name, accessKeyID, secretAccessKey,
-	)
+	values, err := s.object.CloneBindingSecretValues(ctx, plan.objectCred, endpoint, bucket.Name, accessKeyID, secretAccessKey)
+	if err != nil {
+		return state.ObjectS3Credential{}, 0, err
+	}
 	limits := api.MustLimitsFor(acct.Plan)
 	secrets, problem := s.object.SealObjectStorageBindingValues(acct, plan.app, credentialID, target, values, limits)
 	if problem != nil {
@@ -199,6 +198,7 @@ func (s *server) createProjectEnvironmentObjectStorageCredential(ctx context.Con
 		SecretSealed: sealed, KID: kid, Label: plan.objectCred.Label,
 		Permission: plan.objectCred.Permission, Status: state.ObjectS3CredentialStatusActive,
 		ManagedAppID: plan.app.ID, ManagedScope: target, ManagedPrefix: plan.objectCred.ManagedPrefix, KeyPrefix: plan.objectCred.KeyPrefix,
+		Keyless: plan.objectCred.Keyless,
 	}, Secrets: secrets, MaxCredentialsPerBucket: api.MaxObjectS3CredentialsPerBucket, MaxSecretsPerApp: limits.SecretCountMax})
 	if err != nil {
 		return state.ObjectS3Credential{}, 0, fmt.Errorf("create isolated object storage credential: %w", err)

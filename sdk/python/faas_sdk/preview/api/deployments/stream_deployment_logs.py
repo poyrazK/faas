@@ -1,6 +1,7 @@
 from http import HTTPStatus
 from typing import Any, cast
 from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 
@@ -17,6 +18,7 @@ def _get_kwargs(
     before_seq: int | Unset = UNSET,
     limit: int | Unset = UNSET,
     follow: StreamDeploymentLogsFollow | Unset = 0,
+    build_id: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -30,6 +32,11 @@ def _get_kwargs(
         json_follow = follow
 
     params["follow"] = json_follow
+
+    json_build_id: str | Unset = UNSET
+    if not isinstance(build_id, Unset):
+        json_build_id = str(build_id)
+    params["build_id"] = json_build_id
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -49,6 +56,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
         response_200 = cast(Any, None)
         return response_200
 
+    if response.status_code == 400:
+        response_400 = Problem.from_dict(response.json())
+
+        return response_400
+
     if response.status_code == 401:
         response_401 = Problem.from_dict(response.json())
 
@@ -63,6 +75,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
         response_429 = Problem.from_dict(response.json())
 
         return response_429
+
+    if response.status_code == 503:
+        response_503 = Problem.from_dict(response.json())
+
+        return response_503
 
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
@@ -86,6 +103,7 @@ def sync_detailed(
     before_seq: int | Unset = UNSET,
     limit: int | Unset = UNSET,
     follow: StreamDeploymentLogsFollow | Unset = 0,
+    build_id: UUID | Unset = UNSET,
 ) -> Response[Any | Problem]:
     r"""Stream build logs (SSE).
 
@@ -115,6 +133,7 @@ def sync_detailed(
         before_seq (int | Unset):
         limit (int | Unset):
         follow (StreamDeploymentLogsFollow | Unset):  Default: 0.
+        build_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -129,6 +148,7 @@ def sync_detailed(
         before_seq=before_seq,
         limit=limit,
         follow=follow,
+        build_id=build_id,
     )
 
     response = client.get_httpx_client().request(
@@ -145,6 +165,7 @@ def sync(
     before_seq: int | Unset = UNSET,
     limit: int | Unset = UNSET,
     follow: StreamDeploymentLogsFollow | Unset = 0,
+    build_id: UUID | Unset = UNSET,
 ) -> Any | Problem | None:
     r"""Stream build logs (SSE).
 
@@ -174,6 +195,7 @@ def sync(
         before_seq (int | Unset):
         limit (int | Unset):
         follow (StreamDeploymentLogsFollow | Unset):  Default: 0.
+        build_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -189,6 +211,7 @@ def sync(
         before_seq=before_seq,
         limit=limit,
         follow=follow,
+        build_id=build_id,
     ).parsed
 
 
@@ -199,6 +222,7 @@ async def asyncio_detailed(
     before_seq: int | Unset = UNSET,
     limit: int | Unset = UNSET,
     follow: StreamDeploymentLogsFollow | Unset = 0,
+    build_id: UUID | Unset = UNSET,
 ) -> Response[Any | Problem]:
     r"""Stream build logs (SSE).
 
@@ -228,6 +252,7 @@ async def asyncio_detailed(
         before_seq (int | Unset):
         limit (int | Unset):
         follow (StreamDeploymentLogsFollow | Unset):  Default: 0.
+        build_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -242,6 +267,7 @@ async def asyncio_detailed(
         before_seq=before_seq,
         limit=limit,
         follow=follow,
+        build_id=build_id,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -256,6 +282,7 @@ async def asyncio(
     before_seq: int | Unset = UNSET,
     limit: int | Unset = UNSET,
     follow: StreamDeploymentLogsFollow | Unset = 0,
+    build_id: UUID | Unset = UNSET,
 ) -> Any | Problem | None:
     r"""Stream build logs (SSE).
 
@@ -285,6 +312,7 @@ async def asyncio(
         before_seq (int | Unset):
         limit (int | Unset):
         follow (StreamDeploymentLogsFollow | Unset):  Default: 0.
+        build_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -301,5 +329,6 @@ async def asyncio(
             before_seq=before_seq,
             limit=limit,
             follow=follow,
+            build_id=build_id,
         )
     ).parsed

@@ -91,19 +91,22 @@ func AsProblem(err error) *Problem {
 // §Conventions, UX spec §7). Every limit error carries the limit, the observed
 // value, and a docs URL so the surface never has to invent copy.
 type Problem struct {
-	EventLossPromotion *EventLossPromotionReport `json:"event_loss_promotion,omitempty"`
-	RunBudget          *RunBudgetRefusal         `json:"run_budget,omitempty"`
-	ConditionField     string                    `json:"condition_field,omitempty"`
-	ConditionIndex     *int                      `json:"condition_index,omitempty"`
-	FieldExists        *bool                     `json:"field_exists,omitempty"`
-	EntityKey          string                    `json:"entity_key,omitempty"`
-	ExpectedVersion    *int64                    `json:"expected_version,omitempty"`
-	CurrentVersion     *int64                    `json:"current_version,omitempty"`
-	EntityExists       *bool                     `json:"entity_exists,omitempty"`
-	MessageIndex       *int                      `json:"message_index,omitempty"`
-	ExpectedSequence   *int64                    `json:"expected_sequence,omitempty"`
-	CurrentSequence    *int64                    `json:"current_sequence,omitempty"`
-	BindingsCheck      *BindingCheckReport       `json:"bindings_check,omitempty"`
+	ConfigurationPreflight *SourceConfigurationPreflight              `json:"configuration_preflight,omitempty"`
+	EventLossPromotion     *EventLossPromotionReport                  `json:"event_loss_promotion,omitempty"`
+	RunBudget              *RunBudgetRefusal                          `json:"run_budget,omitempty"`
+	ConditionField         string                                     `json:"condition_field,omitempty"`
+	ConditionIndex         *int                                       `json:"condition_index,omitempty"`
+	FieldExists            *bool                                      `json:"field_exists,omitempty"`
+	EntityKey              string                                     `json:"entity_key,omitempty"`
+	ExpectedVersion        *int64                                     `json:"expected_version,omitempty"`
+	CurrentVersion         *int64                                     `json:"current_version,omitempty"`
+	EntityExists           *bool                                      `json:"entity_exists,omitempty"`
+	MessageIndex           *int                                       `json:"message_index,omitempty"`
+	ExpectedSequence       *int64                                     `json:"expected_sequence,omitempty"`
+	CurrentSequence        *int64                                     `json:"current_sequence,omitempty"`
+	BindingsCheck          *BindingCheckReport                        `json:"bindings_check,omitempty"`
+	PromotionBackupGate    *ProjectPromotionBackupGate                `json:"promotion_backup_gate,omitempty"`
+	PromotionSchemaCheck   *ProjectPromotionPostgresSchemaObservation `json:"promotion_schema_check,omitempty"`
 	// CrossedReleases and RestorePoints explain rollback_crosses_release
 	// (ADR-1448).
 	CrossedReleases []RollbackCrossedRelease `json:"crossed_releases,omitempty"`
@@ -158,6 +161,10 @@ type Problem struct {
 	// UpgradeURL opens the API's hosted upgrade page for the consumer that
 	// reached its plan's limit (ADR-20261124094745).
 	UpgradeURL string `json:"upgrade_url,omitempty"`
+	// SetupURL opens the hosted credentials page and Credential names the
+	// missing field, on consumer_credential_required (ADR-20261206150000).
+	SetupURL   string `json:"setup_url,omitempty"`
+	Credential string `json:"credential,omitempty"`
 	// BillingPortalURL is set on payment_required (CodePayment) errors
 	// when the customer must manage an existing subscription. It may be a
 	// provider-created session URL or an operator-controlled URL with the
@@ -490,6 +497,9 @@ func (p *Problem) HasHeader(key string) []string {
 const (
 	CodeProjectEnvironmentApprovalRequired = "project_environment_approval_required"
 	CodeProjectEnvironmentApprovalInvalid  = "project_environment_approval_invalid"
+	CodePromotionBackupRequired            = "promotion_backup_required"
+	CodePromotionBackupUnavailable         = "promotion_backup_evidence_unavailable"
+	CodePromotionBackupPolicyChanged       = "promotion_backup_policy_changed"
 	CodePlanLimitApps                      = "plan_limit_apps"
 	CodePlanLimitDeveloperApps             = "plan_limit_developer_apps"
 	CodePlanLimitDeveloperLease            = "plan_limit_developer_lease"

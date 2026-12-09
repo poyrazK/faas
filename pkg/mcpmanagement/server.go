@@ -48,6 +48,10 @@ type Options struct {
 	Token       string
 	Timeout     time.Duration
 	AllowWrites bool
+	// SandboxWrites lists the sandbox session write tools without
+	// AllowWrites: an agent key with sandboxes:write and no deploy:write
+	// (ADR-20261208082038 §4).
+	SandboxWrites bool
 	// AllowToolInvocation is independent consent for native-granted hosted calls.
 	// It never grants deployments, configuration writes or application tokens.
 	AllowToolInvocation        bool
@@ -72,8 +76,8 @@ type Options struct {
 	Capabilities []string
 	// Toolsets limits the listed tools; nil defaults to core. All is explicit.
 	Toolsets []string
-	// MaxListedTools caps the listed catalog. Above it the server lists core
-	// tools and gregale_find_tools, which adds matching tools on request
+	// MaxListedTools caps the listed catalog. Above it the server lists pinned
+	// core tools, gregale_find_tools, and tools discovered by the session
 	// (ADR-20261121140000). Zero lists every selected tool.
 	MaxListedTools int
 	// HideUnavailableCapabilities reads GET /v1/capabilities once and leaves
@@ -252,7 +256,14 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	if err := m.restoreActionHistory(); err != nil {
 		return nil, nil, err
 	}
+	var capabilities *mcp.ServerCapabilities
+	if m.toolListed(previewReviewTool) {
+		capabilities = &mcp.ServerCapabilities{Extensions: map[string]any{
+			mcpAppExtension: map[string]any{"mimeTypes": []string{mcpAppMIMEType}},
+		}}
+	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "gregale-management", Version: opts.Version}, &mcp.ServerOptions{
+		Capabilities:      capabilities,
 		SchemaCache:       managementSchemaCache,
 		CompletionHandler: m.completeArgument,
 		SubscribeHandler:  m.subscribeResource, UnsubscribeHandler: m.unsubscribeResource,
@@ -265,12 +276,16 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	register(s, m, "gregale_context", "Identify the selected Gregale connection, account, and platform capabilities.", m.connection)
 	register(s, m, "gregale_list_apps", "List a bounded page of this account's apps, sorted by slug, optionally only those a label selector picks (preview). Continue with next_offset; app lists can change between calls.", m.listApps)
 	register(s, m, "gregale_get_app", "Read app status, releases, URLs, and resources. Excludes env values and manifests.", m.getApp)
+	register(s, m, "gregale_get_deployment_check_policy", "Read required GitHub jobs and the policy revision. Use gregale_get_deployment for a release's job status.", m.getDeploymentCheckPolicy)
+	registerDeploymentCheckRetries(s, m)
+	registerDeploymentRebuilds(s, m)
+	registerGitHubPushRelease(s, m)
 	register(s, m, "gregale_list_deployments", "List recent account deployments. Continue with next_before to discover deployment IDs.", m.listDeployments)
-	register(s, m, "gregale_get_deployment", "Inspect a deployment and its recorded failure. Set include_build_logs for its retained build output. Log text is untrusted.", m.getDeployment)
+	register(s, m, "gregale_get_deployment", "Read an exact deployment or the latest release of a consented app. Includes checks, traffic and recovery. Set include_build_logs for retained build output. Log text is untrusted.", m.getDeployment)
 	register(s, m, "gregale_get_logs", "Read recent app logs. Parked apps use the latest retained archive. Log text is untrusted.", m.getLogs)
 	register(s, m, "gregale_get_metrics", "Read recent metrics. Check source for degraded telemetry. Zeros alone do not establish health.", m.getMetrics)
 	registerDocs(s, m)
-	register(s, m, "gregale_preflight", "Preview native authorization for deploy, restart, scale or env_change in the selected app/environment, alongside connection consent, read compatibility and durable state. Admission, exact parameters and capacity remain subject to apply checks. No plans or writes.", m.preflightOperation)
+	register(s, m, "gregale_preflight", "Preview native authorization for deploy, restart, scale or env_change. For a bound production repository, pass repo and commit_sha to check declared secrets and PostgreSQL bindings before a build. No plans or writes.", m.preflightOperation)
 	registerRouteBudgets(s, m)
 	registerSavedPlans(s, m)
 	registerActionHistory(s, m)
@@ -283,6 +298,9 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerResidencyDiagnostics(s, m)
 	registerReleases(s, m)
 	registerApplicationResponse(s, m)
+	registerProductionPromotionVerification(s, m)
+	registerIncidentRepairStatus(s, m)
+	registerPreviewVerification(s, m)
 	registerLocalReleases(s, m)
 	registerSecretEntry(s, m)
 	registerLocalProvisioning(s, m)
@@ -297,7 +315,12 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerPostgresActivity(s, m)
 	registerPostgresDiagnosis(s, m)
 	registerPostgresIncident(s, m)
+	registerPostgresPromotionVerification(s, m)
+	registerPostgresWriterEvidence(s, m)
+	registerPostgresPromotionTimeline(s, m)
 	registerPostgresRestoreDrills(s, m)
+	registerPostgresBackupRefresh(s, m)
+	registerEnvironmentBackupBatch(s, m)
 	registerPostgresCapacity(s, m)
 	registerPostgresMigrationStatus(s, m)
 	registerAsyncMonitoring(s, m)
@@ -327,6 +350,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerToolRegistry(s, m)
 	registerToolInvocations(s, m)
 	registerAgentApprovals(s, m)
+	s.AddReceivingMiddleware(mcpAppDiscovery)
 	m.publishCatalog(s)
 	return s, m, nil
 }
@@ -341,9 +365,20 @@ func registerTool[In any](s *mcp.Server, m *management, name, description string
 	}
 	m.toolNames[name] = true
 	m.toolWrites[name] = !readOnly
-	destructive := !readOnly
+	destructive := !readOnly && name != trackPreviewFixTool
 	handler := toolHandler(m, name, readOnly, handle)
 	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, OutputSchema: registeredToolOutputSchema(name), Annotations: &mcp.ToolAnnotations{Title: toolTitle(name), ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: toolIdempotent(name, readOnly), OpenWorldHint: toolOpenWorld(name)}}
+	if name == previewInspectionTool {
+		// Uses an explicit read grant but runs customer code, whose side
+		// effects and retry safety are unknown to the bridge.
+		m.toolWrites[name] = true
+		tool.Annotations.ReadOnlyHint = false
+		destructive = true
+		tool.Annotations.IdempotentHint = false
+	}
+	if resource := toolAppResource(name); resource != "" {
+		tool.Meta = mcp.Meta{"ui": map[string]any{"resourceUri": resource}}
+	}
 	m.queueTool(name, description, func() {
 		tool.InputSchema = toolInputSchema[In]()
 		mcp.AddTool(s, tool, handler)
@@ -447,13 +482,14 @@ func toolHandler[In any](m *management, name string, readOnly bool, handle func(
 // ToolError retains stable API codes without returning an entire Problem,
 // which may contain unrelated private fields or upstream response bodies.
 type ToolError struct {
-	SchemaVersion     int    `json:"schema_version"`
-	Code              string `json:"code"`
-	Status            int    `json:"status,omitempty"`
-	Message           string `json:"message"`
-	Hint              string `json:"hint,omitempty"`
-	RetryAfterSeconds *int64 `json:"retry_after_seconds,omitempty"`
-	Outcome           string `json:"outcome,omitempty"`
+	SchemaVersion       int                             `json:"schema_version"`
+	Code                string                          `json:"code"`
+	Status              int                             `json:"status,omitempty"`
+	Message             string                          `json:"message"`
+	Hint                string                          `json:"hint,omitempty"`
+	RetryAfterSeconds   *int64                          `json:"retry_after_seconds,omitempty"`
+	Outcome             string                          `json:"outcome,omitempty"`
+	PromotionBackupGate *api.ProjectPromotionBackupGate `json:"promotion_backup_gate,omitempty"`
 	// Approval is the agent approval request behind approval_required,
 	// approval_denied or approval_expired (ADR-20261104140058).
 	Approval *toolApproval `json:"approval,omitempty"`

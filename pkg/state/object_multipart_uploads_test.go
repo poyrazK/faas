@@ -134,6 +134,21 @@ func objectMultipartUploadStoreSuite(t *testing.T, base state.Store) {
 	if err != nil || len(due) != 1 || due[0].ID != expired.ID {
 		t.Fatal("expired session not due", due, err)
 	}
+	recovery := base.(state.ObjectMultipartRecoveryStore)
+	next, err := recovery.NextObjectMultipartRecovery(ctx, nil, nil, true)
+	if err != nil || next.Upload.ID != expired.ID || next.BackendID != bucket.BackendID {
+		t.Fatal("expired session unavailable for recovery", next, err)
+	}
+	oldest, err := recovery.OldestDueObjectMultipartRecovery(ctx, true)
+	if err != nil || !oldest.Equal(expired.ExpiresAt) {
+		t.Fatal("oldest due time did not reflect the expiry", oldest, err)
+	}
+	if _, err = recovery.NextObjectMultipartRecovery(ctx, []string{bucket.BackendID}, nil, false); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("selected a busy backend", err)
+	}
+	if _, err = recovery.NextObjectMultipartRecovery(ctx, nil, []string{expired.ID}, false); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("reselected a skipped session", err)
+	}
 	claimed, err = uploads.ClaimObjectMultipartUpload(ctx, account.ID, app.ID, bucket.ID, expired.ID, "abort", state.ObjectMultipartAborting, nil, true)
 	if err != nil {
 		t.Fatal(err)
@@ -151,6 +166,16 @@ func objectMultipartUploadStoreSuite(t *testing.T, base state.Store) {
 	publicUpload, err := uploads.ReserveObjectMultipartUpload(ctx, public, 2)
 	if err != nil || publicUpload.PartCount != 0 || publicUpload.SizeBytes != 0 {
 		t.Fatal("public S3 layout rejected", publicUpload, err)
+	}
+	next, err = recovery.NextObjectMultipartRecovery(ctx, nil, nil, false)
+	if err != nil || next.Upload.ID != publicUpload.ID {
+		t.Fatal("initiation unavailable for recovery", next, err)
+	}
+	if _, err = recovery.NextObjectMultipartRecovery(ctx, nil, nil, true); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("reselected an unexpired initiation while paused", err)
+	}
+	if oldest, err = recovery.OldestDueObjectMultipartRecovery(ctx, true); err != nil || !oldest.IsZero() {
+		t.Fatal("paused initiation counted as overdue", oldest, err)
 	}
 	if _, err = uploads.ClaimObjectMultipartUpload(ctx, account.ID, app.ID, bucket.ID, publicUpload.ID, "public-init", state.ObjectMultipartInitiating, nil, false); err != nil {
 		t.Fatal(err)

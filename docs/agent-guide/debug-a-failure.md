@@ -17,3 +17,4 @@ Notes:
 - app_startup_timeout: the app did not answer readiness in 30 s; see `gregale guide health-checks`.
 - liveness_exhausted: the app kept failing its health check while serving and was parked.
 - app_runtime_oom: raise memory with `gregale app <app> --ram <MB>`.
+- For a failed private PR preview check, see `gregale guide fix-preview`.

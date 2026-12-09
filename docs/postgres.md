@@ -135,6 +135,12 @@ release command through a deployment. The result includes a scoped doctor
 command. When the release is serving, doctor can suggest a connection
 probe for that release.
 
+Agents can preview and apply the same setup through [MCP provisioning](mcp.md#provision-a-domain-data-and-crons).
+Pass `project` and `environment` to select a registered environment, `database`
+to reuse an existing database, and `with_migrations: true` to plan both bindings.
+The preview's `provision.postgres_setup` reports the proposed actions and
+conflicts. Apply with the returned `plan_id` and reuse that ID after a timeout.
+
 ## Connect an app
 
 To connect an app to Postgres, attach the database to it. Gregale delivers
@@ -278,10 +284,470 @@ overlap before adding demand. The snapshot covers the whole database and
 represents planning or reservations. Live session occupancy and lock waits
 require their own observations. An expired snapshot keeps its timestamps
 and removes its numbers from the assessment. See the
-[connection budget model](data-api.md#runtime-admission-and-overload).
+[connection budget model](data-api-reference.md#runtime-admission-and-overload).
 
 Agents can use the same report through
 [`gregale_get_postgres_incident`](mcp.md#query-postgresql).
+
+Add `--live-pressure` to sample a running native primary during the
+incident read.
+
+```sh
+gregale postgres incident get orders --app checkout --env production --live-pressure --json
+```
+
+`live_pressure` reports the sample time, connections in use against the
+primary's ordinary slots, and the selected database's lock waiters,
+idle transactions, and oldest idle-in-transaction age. It reports
+`observed`, `parked`, or `unavailable`. An observed count of zero means
+the source confirmed there were zero at the sample time. The sample
+describes current activity and has its own timestamp alongside the
+historical spans and modeled connection budget.
+The read leaves parked databases asleep and requires account-wide
+PostgreSQL read access.
+
+Use `--lock-details` to include live pressure and group the sampled waiters
+by blocker, with the blockers affecting the most sampled waiters first.
+
+```sh
+gregale postgres incident get orders --app checkout --env production --lock-details --json
+```
+
+`live_pressure.lock_details` includes the total and sampled waiter counts,
+blocker PIDs and their waiter PIDs, and waiters whose blocker is unknown.
+A waiter can appear under several blockers. Prepared transaction waiters
+appear in a separate list because PostgreSQL reports a shared placeholder.
+The sample sets `truncated` when it covers fewer waiters than the observed
+total and `blocker_limit_reached` when any waiter reaches the sample limit
+of 20 blocker PIDs. Use `live_pressure.sampled_at` to interpret these
+point-in-time relationships.
+
+Each blocker includes a `session` status. An `observed` session includes
+the PostgreSQL session state, the age of its open transaction when
+available, and whether the blocker was also waiting on a lock. The age
+measures time since the transaction started. When session context is
+`unavailable`, the report still shows the blocker PID and sampled waiters.
+Session context comes from the selected database in the same activity sample.
+When available, it includes the client-reported `application_name` and
+PostgreSQL's `wait_event_type` and `wait_event`. Use the application name
+as a hint when identifying the workload. The CLI also shows the reported
+application alongside each root blocker when the sample includes it.
+
+The report traces observed lock chains through blockers that are also
+waiting. A root blocker is a session observed at the end of a chain
+with no lock wait of its own. Each `root_blockers` entry includes one
+example path from waiter to root and the distinct sampled waiters that
+reach it directly or indirectly. A waiter can reach several roots.
+
+`unresolved_waiters` records branches that reached a prepared
+transaction, a cycle, the blocker list limit, or a point with missing
+evidence. A waiter can have both a root and an unresolved branch.
+The counts describe the observed sample.
+
+When live pressure observes lock waits, the report includes a
+`live_pressure.lock_finding` with code `lock_waits_observed`, the sample
+time, and JSON Pointers to the evidence in the report. It becomes the
+incident headline ahead of modeled connection pressure or inconclusive
+telemetry. Database failures, pending operations, missing serving releases,
+and observed app regressions or errors keep priority. The live finding
+remains visible alongside those signals.
+
+The finding suggests a read-only follow-up. `collect_lock_details` means
+rerunning the incident with `--lock-details`. `inspect_root_blocker` points
+to the observed session, which you can look up by PID.
+`resample_lock_details` means the
+chain evidence is incomplete and a fresh `--lock-details` sample may help
+if contention continues.
+
+### Look up a blocker session
+
+```sh
+gregale postgres sessions orders --pid 789 --json
+```
+
+The targeted read checks the PID directly on the running primary. Pass
+`--backend-start TIMESTAMP` with the blocker session's `backend_start`
+from the incident when you want to verify that the PID still identifies
+the same session. The lookup returns `found`, `gone`, `pid_reused`,
+`parked`, or `unavailable`. A matching session includes its state,
+transaction age, wait event and reported application when available.
+This read requires account-wide PostgreSQL access and leaves parked
+databases asleep.
+
+### Watch live lock waits
+
+```sh
+gregale postgres incident get orders --app checkout --env production \
+  --lock-details --watch --interval 5s --timeout 2m
+```
+
+The watch resolves the app binding at startup and polls live diagnostics
+for that database. It includes lock details automatically. The interval
+defaults to 5 seconds and accepts 1 second to 1 minute. The watch lasts
+2 minutes by default and accepts a positive timeout up to 30 minutes.
+Use `--since` and `--promotion` with a one-shot incident report.
+
+Add `--json` for one versioned JSON event per line. Each event identifies
+the database, app and scope and includes the current `live_pressure`.
+The first successful observation emits `snapshot`. Later observations
+report `lock_waits_started`, `lock_chain_changed` for changes in counts,
+coverage or relationships, and `lock_waits_cleared` after a successful
+sample reports zero waiters. Changes in timestamps or transaction ages
+alone produce no event.
+
+A missed sample emits `sample_unavailable` with an evidence code.
+`sample_recovered` signals fresh evidence when the lock state is the same
+as in the last successful sample. Parking emits `database_parked` and
+ends the watch with exit code 0. Timeout exits 124 and Ctrl-C exits 130.
+The diagnostics read leaves the database's idle deadline untouched.
+
+## Compare queries around a promotion
+
+```sh
+gregale postgres incident get orders --app checkout --env production \
+  --promotion latest --json
+```
+
+Use `latest` to find the verified promotion that published the currently
+serving release. The lookup is bounded. If it finds no match or cannot
+finish, the report includes a reason code and the general incident evidence.
+Pass an exact promotion UUID to inspect that promotion directly.
+Gregale compares 30 minutes before the previous release retired with
+30 minutes after verification completed. Reads use retained Query Insights
+statistics, so they leave sleeping databases idle. Both windows must fit
+within the last 24 hours.
+
+The `promotion_queries` section reports the cutover, fixed windows, coverage,
+and query comparisons ranked by added execution time per minute. Query
+statistics cover the whole database, including other apps using it. A
+restart, another release, or incomplete samples can make the comparison
+inconclusive. The report includes a reason code and next action.
+While the follow-up window is open, `retry_at` gives its end time. Retry
+with the returned `promotion_id` to check the same release.
+Agents can pass the same promotion ID to
+[`gregale_get_postgres_incident`](mcp.md#query-postgresql).
+
+### Save comparisons with promotions
+
+With native PostgreSQL operations preview enabled, enable Query Insights
+on the selected database. Select its ready binding in the destination
+environment. Use the binding ID from `gregale postgres bindings list DATABASE_ID`.
+
+```sh
+gregale postgres promotion capture set --project shop --env production --binding BINDING_ID
+gregale postgres promotion capture status --project shop --env production --json
+```
+
+Gregale schedules a capture when a promotion with distinct release graphs
+starts after opt-in and verifies. It reads the retained windows in the
+background after the follow-up window closes. Each environment can select
+one database.
+Enabling capture requires PostgreSQL management access and access to the
+destination environment.
+
+Promotion status shows the capture state, query changes and window
+coverage. Use the exact promotion UUID to read the saved comparison
+after a newer release takes over.
+
+```sh
+gregale environment status shop PROMOTION_ID --to production
+gregale postgres incident get orders --app checkout --env production --promotion PROMOTION_ID --json
+```
+
+The report identifies the database and release graphs, and includes the
+capture and expiry timestamps. It keeps the comparison for 30 days from
+promotion verification. If the release changes before comparison or the
+samples are insufficient, the status records why.
+
+Capture reads aggregate metrics and query IDs from the control plane
+without waking the database. Reading a saved comparison requires
+account-wide PostgreSQL read access. Use
+`gregale postgres promotion capture disable --project shop --env production`
+to stop scheduling future captures.
+
+### Review PostgreSQL promotion history
+
+```sh
+gregale environment history shop production --postgres --json
+```
+
+The PostgreSQL view adds capture status, comparison outcome, reason
+codes and any regression notification to each promotion. A comparison
+can report slower queries under its evidence thresholds even when
+notification thresholds were unmet or notifications were disabled. It uses the existing history filters
+and cursors. Pass `postgres=true` to the environment promotions list API
+for the same view. It reads the control plane with account-wide
+PostgreSQL read access and leaves sleeping databases idle.
+
+Pending captures can include `retry_at`. Retained comparisons include
+the exact incident tool arguments when the saved database is still
+bound to the app in that environment. Open the incident with access to
+the promotion's source and destination environments for query details.
+
+The history also shows each promotion's saved timeline status. For
+available timelines, terminal output includes the save time, expiry, and a
+copyable command pinned to that promotion. In JSON, read
+`postgres_capture.saved_timeline.snapshot` for availability and timestamps.
+Pass `postgres_capture.saved_timeline.follow_up.arguments` directly to
+`gregale_get_postgres_promotion_timeline` to open the saved per-binding
+evidence, even after raw errors expire or a new release goes live.
+
+New terminal promotions record a capture decision. Common skip reasons
+include disabled capture, a policy enabled after the promotion began,
+an unavailable binding target, an unchanged release, and failed
+verification. Older promotions without a recorded decision or retained
+comparison show `not_recorded`. The timeline can still show `expired`
+after a recorded capture's evidence passes its retention window.
+
+### Check promotion capture readiness
+
+Run the check against the destination environment before the next release.
+
+```sh
+gregale postgres promotion capture check --project shop --env production --json
+```
+
+The report checks the selected binding and database, whether Query
+Insights is enabled, sample freshness and coverage over the last 30
+minutes, and whether an opted-in webhook still matches its saved
+receiver and event subscription. It reads retained control-plane
+evidence and leaves sleeping databases idle. A ready baseline requires
+at least 80% coverage from a single database boot and observations
+within the last six minutes.
+
+The command exits 0 when `readiness.status` is `ready` and exits 1 for
+`blocked` or `waiting_for_samples`. Each check has a stable reason code
+and a structured next action when one is available. `retry_at` gives a
+suggested retry time when recent collection supports one. A missing
+optional webhook is reported as `not_configured` and capture can still
+be ready.
+
+`delivery_evidence` reports the latest retained successful delivery for
+the selected webhook and policy revision separately. Current receiver
+readiness and past delivery confirmation are independent. A ready
+baseline still needs a verified promotion and comparable samples in
+the follow-up window. SDK clients can request the same report with
+`check=true` on the capture policy GET.
+
+### Notify on promotion query regressions
+
+Choose an app webhook on the selected binding's app. Adding the webhook
+to the capture policy requires permission to manage that app's webhooks.
+
+```sh
+gregale webhook create --app checkout --target-url https://receiver.example.com/gregale \
+  --event postgres.promotion.query_regressed
+gregale postgres promotion capture set --project shop --env production --binding BINDING_ID \
+  --webhook WEBHOOK_ID
+gregale environment status shop PROMOTION_ID --to production --json
+```
+
+Gregale evaluates promotions started after webhook opt-in. A notification
+requires enough evidence to compare a query in both windows and both
+thresholds on that same query. The defaults are a 30% increase in mean
+execution time and 1,000 additional execution milliseconds per minute.
+Set `--min-slowdown-percent` and `--min-added-ms-per-minute` alongside
+`--webhook` to adjust them. Traffic growth alone doesn't trigger an event.
+
+The signed JSON or CloudEvents delivery includes a stable `event_id`, the
+promotion and database IDs, and `follow_up` with the exact arguments for
+`gregale_get_postgres_incident`. Use `event_id` to deduplicate delivery
+retries.
+
+When the promotion has a saved timeline at enqueue time, the payload
+includes `timeline_expires_at` and `timeline_follow_up`. Pass
+`timeline_follow_up.arguments` to `gregale_get_postgres_promotion_timeline`
+to open the exact saved evidence with per-binding counts. Use the same
+organization connection as the event and the usual PostgreSQL read access
+and consent for both promotion environments. The webhook carries the
+follow-up and expiry, while the authorized tool read returns the evidence.
+
+Read `postgres_query_capture.regression_notification` on promotion
+status to see why an event did not trigger or whether it is pending,
+queued, retrying, delivered, skipped, or failed. Use the returned
+`delivery_id` to find further details in the app's webhook delivery
+history. Run `promotion-capture set` with the same binding and
+`--disable-webhook` to stop notifications and keep capturing comparisons.
+Gregale skips unsent notifications whose policy or receiver no longer
+matches at delivery time.
+
+### Preview regression thresholds
+
+```sh
+gregale postgres promotion capture plan --project shop --env production \
+  --since 7d --min-slowdown-percent 40 --min-added-ms-per-minute 1500 --json
+```
+
+The preview evaluates the same completed, retained comparisons for the
+currently selected destination binding under the baseline and proposed
+settings. It uses the saved webhook thresholds when configured and
+the standard defaults otherwise. Supply at least one proposed threshold.
+The other inherits its baseline value.
+
+Lookback uses promotion completion time and defaults to seven days.
+Set `--since` to a positive duration up to 30 days. If more than 100
+comparisons match, the report evaluates the newest 100 and sets
+`truncated`. Each comparison shows its baseline and proposed verdict,
+whether eligibility changed, and exact incident tool arguments when
+the saved database is still bound.
+
+The preview uses the live rule. Both thresholds must be met by the
+same query with comparable evidence. `insufficient_evidence` has its
+own count, separate from valid comparisons that fall below threshold.
+The report estimates threshold eligibility from retained control-plane
+evidence and leaves sleeping databases idle. It requires account-wide
+PostgreSQL read access.
+
+### Verify a promotion's PostgreSQL query budget
+
+Pass the exact promotion UUID from the release workflow.
+
+```sh
+gregale --json postgres promotion-capture verify "$PROMOTION_ID" \
+  --project shop --scope production --wait --timeout 40m
+```
+
+Gregale waits for the saved comparison for that promotion, which requires
+the 30-minute post-promotion observation window. Omit `--wait` to read the
+current verdict once. A wait retries temporary read failures within its
+timeout and honors the server's retry timing when available.
+Verification uses the live regression rule and
+defaults to at least 30% higher mean execution time and 1,000 additional
+execution milliseconds per minute on the same query. Override either with
+`--min-slowdown-percent` or `--min-added-ms-per-minute`. Verification
+thresholds are independent of webhook settings.
+
+The command exits 0 only for `passed`. Pending, regressed, inconclusive,
+and timed-out checks exit 1 and emit the report in JSON mode. A timeout
+before the first successful status read includes the requested promotion,
+project, environment, and thresholds. For an inconclusive result, check `code` to
+distinguish insufficient samples, a skipped capture, and expired evidence.
+The report identifies the promotion and its release sets and includes `retry_at` and incident
+tool arguments when available. The API and MCP return a single snapshot.
+Verification leaves sleeping databases idle and requires account-wide
+PostgreSQL read access. Query evidence covers the entire database,
+including traffic from any other apps that use it.
+
+Add `--explain` to show the database-wide sample coverage and up to five
+queries that crossed both thresholds. The report ranks those queries by
+added execution time per minute and gives before-and-after mean latency,
+calls per minute, and execution time. JSON includes the total matching
+query count, the largest increase, and query IDs. The API supports
+`explain=true`, and the MCP tool accepts `explain: true`. The explanation
+appears with comparable evidence, including a zero count for a passed check.
+
+The repository's
+[`postgres-promotion-verify` composite action](../.github/actions/postgres-promotion-verify/action.yml)
+takes the promotion UUID and destination release-set UUID from the same
+promotion output. Run it after installing the Gregale CLI in a job with
+Python 3 and supplying `FAAS_TOKEN` with project environment read and
+account-wide PostgreSQL read access. The step reports the exact IDs
+in the GitHub job summary, exposes `status` and `code`, and fails when the
+query budget is unverified or breached. Set the action's `explain` input
+to `'true'` to add the matching query count and largest increase to a
+regression summary. The GitHub summary contains aggregate numbers.
+
+Set the action's `include-timeline` input to `'true'` to check saved
+timeline availability for the same promotion and target release. The
+summary shows the snapshot status, save time and expiry when available,
+and a command to open the saved per-binding view. The action exposes
+`timeline-status` and, when the snapshot is saved, a JSON
+`timeline-follow-up` tool call for `gregale_get_postgres_promotion_timeline`.
+Pass its arguments to an MCP connection scoped to the same organization
+for organization projects. The lookup uses a CLI that supports
+`promotion-capture timeline --saved` and has a 15-second timeout. The
+verification verdict still determines the action's exit status.
+
+### Investigate a promotion on a timeline
+
+```sh
+gregale postgres promotion capture timeline "$PROMOTION_ID" \
+  --project shop --scope production --json
+```
+
+The timeline pins the promotion, destination, and captured database. It
+combines promotion and verification timestamps, the saved release cutover,
+observed database boots, recorded compute starts, and Query Insights
+coverage. Events inside the observation window are labeled `before`,
+`rollout`, or `after`. The rollout phase covers the gap between the
+comparison windows. Events outside those windows can still provide context.
+A recorded compute start includes its likely trigger when available.
+
+Each source reports its status and available interval. Pending, expired,
+and unavailable comparisons can still show recorded promotion events.
+The original windows and observation metadata are used when retained,
+including for inconclusive comparisons. Compute starts have up to 30 days
+of retention and the report includes at most 200. Use timing overlap to
+choose what to investigate next.
+
+The before and after windows also report retained counts for deadlocks
+(`40P01`), lock unavailable (`55P03`), and query canceled (`57014`).
+These codes may include lock or statement timeouts. Counts cover the retained
+records within each window, up to 24 hours, and can be incomplete because
+collection is opt-in and bounded. Current collection status describes the
+setting at read time.
+
+Add `--by-binding` to see the same retained counts grouped by binding
+for both windows. Gregale labels current bindings that resolve to apps in
+the selected destination. It keeps unresolved binding IDs and groups
+events without a recorded binding under `unattributed`. The groups sum
+to the database-wide retained totals for each available window.
+
+The text report prints a drill-down command. JSON includes exact
+`follow_up` arguments for each group and window with matching errors.
+Use those bounds with `postgres errors --from TIME --until TIME --binding ID`.
+Use `unattributed` for events without a binding, or add `--sqlstate 40P01`
+to focus on deadlocks. The history view reports the retained interval if
+the requested window has aged out in the meantime.
+
+#### Reopen the saved timeline
+
+```sh
+gregale postgres promotion capture timeline "$PROMOTION_ID" \
+  --project shop --scope production --saved --by-binding --json
+```
+
+Gregale saves the timeline when it finishes a promotion capture. The
+snapshot keeps the original observation windows, source coverage, compute
+starts and aggregate error counts by binding under the comparison's
+expiry. Use `snapshot.saved_at`, `snapshot.expires_at`, and
+`snapshot.schema_version` to cite the evidence. The saved counts remain
+available after the underlying pooled error records expire. Use the live
+timeline for links into the currently retained raw error history.
+
+`snapshot.status` distinguishes saved, pending, expired, unavailable, and
+older captures with no recorded timeline. Use `saved=true` on the API or
+`saved: true` in the MCP tool to select the saved evidence.
+
+A successful timeline read exits 0. The API, SDKs, and
+[`gregale_get_postgres_promotion_timeline`](mcp.md#query-postgresql) expose
+the same evidence. The timeline requires account-wide PostgreSQL read
+access and leaves sleeping databases idle.
+
+## Compare PostgreSQL query performance
+
+Save Query Insights JSON before a rollout. After the rollout has supplied
+another observation window, save a second report and compare them offline.
+
+```sh
+gregale postgres queries orders --since 30m --json > before.json
+# Capture the second window after the rollout and at least 30 minutes of traffic.
+gregale postgres queries orders --since 30m --json > after.json
+gregale postgres queries compare before.json after.json --json
+```
+
+Use nonoverlapping windows from the same database and boot. The comparison
+shows calls per minute, mean execution time per call, and execution time per
+minute. It normalizes rates by observed time. Coverage is measured from
+the requested start through the last completed interval. The report uses
+an 80% coverage minimum, at least 10 calls per matched query in each window,
+and a 20% threshold for a material change.
+
+Query Insights returns the 20 statements with the most execution time in
+each window. A query absent from either ranking has insufficient evidence
+for a comparison. JSON includes the window coverage, per-query verdicts,
+and reason codes. A valid report exits 0, including when the comparison is
+inconclusive. Invalid input uses the CLI's usual error format.
 
 ## Preview rollout connection capacity
 
@@ -540,6 +1006,139 @@ previous source data identities. Each item has `matches_current_source`
 so you can tell whether it applies to the current data. Pass the response's
 `next_cursor` as `--cursor` to read another page. Reading history leaves the
 database idle.
+
+### Schedule restore drills
+
+```sh
+gregale postgres drill schedule set orders --every 24h --expect-table public.orders
+gregale postgres drill schedule status orders --json
+gregale postgres drill schedule disable orders
+```
+
+Each database can have one opt-in schedule with a fixed cadence from
+`1h` to `30d`. Use a regular credential with `postgres:manage` to set it.
+The first slot is due one cadence after setup. Repeating the same settings
+preserves that time. Changing the cadence or table starts a new cadence.
+A late run catches up with one drill and advances to the next future slot.
+
+Gregale chooses a recent point inside the reported restore bounds or
+retention policy. A successful restore and read-only SQL check are the
+evidence that point was recoverable. Each copy uses the standard branch
+allowance and billing. When the schedule is blocked, status reports a
+reason code, a next action and when Gregale will retry. Disabling the
+schedule stops new runs and any admitted drill continues through cleanup.
+
+Read status with `postgres:read`. JSON includes `next_due_at`,
+`last_run_id` for the latest scheduled attempt, and `last_success` for the
+latest passing check on the current source from either a manual or
+scheduled drill. Use `restore-drill-status` with that run ID to inspect its
+result, or keep using `restore-drill-check` to gate CI.
+
+### Review recovery across databases
+
+```sh
+gregale --org commerce postgres recovery status
+gregale --org commerce postgres recovery status --max-age 24h --json
+```
+
+The report shows the managed PostgreSQL inventory visible to a credential
+with `postgres:read`. Omit `--org` for your personal inventory. It puts
+databases that need attention first and defaults to a seven-day freshness
+limit. It evaluates recorded drill evidence for the current source data
+identity and includes the latest attempt, last passing check, and any
+configured schedule's next due time and retry blocker.
+
+JSON includes a stable `code`, a `next_action`, and drill run IDs for
+follow-up. Pending drills appear with their current step. Preview databases
+and databases scheduled for deletion are marked `not_applicable`. The
+command exits 0 when it retrieves a report. Use the per-database
+`restore-drill-check` command for a CI gate.
+
+Agents can use [`gregale_list_postgres_recovery`](mcp.md#query-postgresql) to
+review databases bound to consented workloads in one project environment.
+
+### Read recovery status for one database
+
+```sh
+gregale postgres recovery status orders --max-age 24h --json
+gregale --org commerce postgres recovery status orders
+```
+
+The brief combines the latest drill attempt, last passing check, schedule,
+and recent alerts with their delivery and resolution state. It uses the
+same recovery verdict as the fleet report and reads recorded metadata.
+In JSON, `database` contains the verdict and evidence. When attention is
+needed, `action` contains a stable code, the database ID, a run ID when the
+action concerns a particular drill, and `command_args` for a read-only
+follow-up. A successful read exits 0, including when action is needed.
+
+With native PostgreSQL operations enabled, databases with a portable backup
+schedule or retained verification history include `portable_backup`. The
+recovery inbox and CLI show the delivery and verification state. Use the
+database brief to see the current archive ID, delivery time, latest run,
+last passing receipt, and a read-only follow-up command.
+
+A delivery that arrived after the last passing verification appears as
+`delivered_unverified`. The older receipt remains visible with its archive
+ID and SQL check time. Active cleanup appears as `cleanup_pending` and
+links to the specific run through its status command. With
+[verification after delivery](native-postgres-operations.md#automatically-verify-delivered-backups)
+enabled, `verification_pending` shows the latest delivery is queued before it
+has a run ID. `verification_blocker` explains why it is waiting. The recovery summary
+counts and `--max-age` apply to restore drill evidence.
+
+Agents can read the same brief for a bound database in a consented app and
+environment with
+[`gregale_get_postgres_recovery_status`](mcp.md#query-postgresql).
+
+### Get recovery alert email
+
+```sh
+gregale postgres recovery alerts set orders --max-age 7d --blocked-for 30m
+gregale postgres recovery alerts status orders --json
+gregale postgres recovery alerts disable orders
+```
+
+Recovery alerts are opt-in per database. Gregale emails the current
+verified owner when the latest drill fails, passing evidence exceeds the
+maximum age, or a scheduled slot stays blocked beyond the grace period.
+The defaults are seven days for evidence and 30 minutes for blockers.
+A database without a passing check gets the maximum-age window from the
+time monitoring was enabled.
+
+The per-database status and `postgres recovery status --json` show recent
+alerts with their reason, run ID when available, next action, and email
+delivery status. A passing drill resolves failure and stale-evidence
+alerts. A schedule that clears a blocker resolves the blocker alert.
+Disabling monitoring records that reason on open alerts. Alert history
+shows up to ten entries per database and keeps resolved entries for
+30 days. Setting or disabling alerts requires `postgres:manage`.
+Reading alert history requires `postgres:read`.
+
+#### Alert on portable backup verification
+
+For databases with native PostgreSQL operations enabled, opt into backup
+alerts on the same policy.
+
+```sh
+gregale postgres recovery alerts set orders --backup-grace 30m
+gregale postgres recovery alerts status orders --json
+```
+
+A terminal verification failure opens an alert on the next evaluation.
+An unverified delivery or stalled cleanup opens an alert after the grace
+period, measured from delivery or the start of cleanup. Choose a period
+from `1m` to `24h`. The alert identifies the affected archive and run when
+available. `action.command_args` provides a read-only status command, scoped
+to the database and organization. The recovery brief keeps the last passing
+receipt visible while the latest delivery needs attention.
+
+When a current delivery passes verification, its passing receipt resolves
+open verification failure and overdue alerts. Cleanup alerts follow the
+run until its cleanup finishes. Repeated evaluations reuse the open alert
+and its email delivery record. Use `--backup-grace off` on the existing
+policy to stop backup alerts. Omitting the option preserves the saved
+backup alert setting when changing drill thresholds.
 
 ### Check restore drill freshness in CI
 
@@ -879,6 +1478,20 @@ attached app cannot be deleted. Detach the app first with
 The signed-in dashboard's `/dashboard/postgres` page shows your databases,
 their bindings and any scheduled delete. It is read-only: create, restore,
 delete and bind with the CLI or the API.
+
+The **Recovery inbox** puts personal databases that need attention first.
+It shows the last passing check, next scheduled drill, and recent alert
+delivery status. Select a database to open its recovery brief, copy the
+suggested read-only command, or review alert history. A passing drill clears
+the recovery verdict when no other condition needs attention. Resolved
+alerts stay visible for their retention period.
+
+For shared databases, open **Organizations**, select your organization, and
+choose **PostgreSQL recovery inbox**. Owners, admins, developers, and viewers can
+review the same evidence as the organization recovery report. The inbox groups
+app bindings by app and scope, shows the latest drill ID, and provides
+organization-scoped follow-up commands. Select a database to see the drill
+details and alert history.
 
 ## API and SDKs
 

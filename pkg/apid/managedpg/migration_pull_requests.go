@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -30,7 +31,7 @@ type MigrationPullRequests struct {
 	Source  func(context.Context, state.GitHubBinding, string, string, bool) (postgresrehearsal.PRSource, error)
 	// SourceMajor verifies the app's live migration binding before returning the source version.
 	SourceMajor func(ctx context.Context, accountID, appID, databaseID string) (int, error)
-	Start       func(context.Context, state.App, api.PostgresMigrationRehearsalRequest) (api.PostgresMigrationRehearsal, error)
+	Start       func(context.Context, state.App, api.PostgresMigrationRehearsalRequest, HostedMigrationOptions) (api.PostgresMigrationRehearsal, error)
 	Publish     func(context.Context, state.GitHubBinding, state.App, ci.PullRequestState, api.PostgresMigrationPullRequest) error
 	Logger      *slog.Logger
 }
@@ -57,6 +58,8 @@ func (p *MigrationPullRequests) Get(ctx context.Context, app state.App, binding 
 		}
 		out.BaseSHA, out.HeadSHA = pr.BaseSHA, pr.HeadSHA
 		out.Status, out.Code = "checking", "rehearsal_tracking_pending"
+		out.TrafficSetup = missingTrafficSetup(app.RootDir, &out)
+		completeTrafficBudget(&out)
 		return out, nil
 	}
 	if err != nil {
@@ -73,14 +76,33 @@ func (p *MigrationPullRequests) Get(ctx context.Context, app state.App, binding 
 			return api.PostgresMigrationPullRequest{}, err
 		} else {
 			out.Run = &run.PostgresMigrationRehearsal
+			if _, err := p.populateLockProbe(ctx, &out); err != nil && p.Logger != nil {
+				p.Logger.Warn("could not read PostgreSQL migration lock probe", "app_id", app.ID, "pr", number)
+			}
+			if _, err := p.populateTraffic(ctx, &out); err != nil && p.Logger != nil {
+				p.Logger.Warn("could not read PostgreSQL migration traffic evidence", "app_id", app.ID, "pr", number)
+			}
 			out.Status, out.Code = managedRunConclusion(run.PostgresMigrationRehearsal)
 			if code := p.rehearsalSourceCode(ctx, app.ID, run); code != "" {
 				out.Status, out.Code = "waiting", code
 			} else if retryableMigrationExecution(run.PostgresMigrationRehearsal) {
 				out.Status = "waiting"
 			}
+			if (out.Status == "passed" || out.Status == "failed") && run.BaseSHA == out.BaseSHA && run.HeadSHA == out.HeadSHA {
+				out.AppRoot = path.Clean(app.RootDir)
+			}
 		}
 	}
+	if _, err := p.populateLockRisks(ctx, row, app.RootDir, &out); err != nil && p.Logger != nil {
+		p.Logger.Warn("could not read PostgreSQL migration lock advisories", "app_id", app.ID, "pr", number)
+	}
+	if _, err := p.populateTrafficSetup(ctx, row, app.RootDir, &out); err != nil && p.Logger != nil {
+		p.Logger.Warn("could not read PostgreSQL migration traffic setup", "app_id", app.ID, "pr", number)
+	}
+	completeTrafficBudget(&out)
+	p.populateWriterAttempt(ctx, app, &out)
+	postgresrehearsal.AttachTrafficWorkloadReplayArgs(&out)
+	postgresrehearsal.AttachHostedWriterVerifyArgs(&out)
 	return out, nil
 }
 
@@ -226,14 +248,14 @@ func (p *MigrationPullRequests) reconcile(ctx context.Context, row *sqlc.Managed
 	if row.AttemptID != attempt || row.BaseSha != pr.BaseSHA || row.HeadSha != pr.HeadSHA {
 		resetMigrationPR(row, pr, app.RootDir)
 		if row.OptedIn {
-			// GitHub keys a Check Run to the head SHA. Update the previous
-			// result before preparing a rehearsal for the new inputs.
+			// Publish the new pair's pending result before preparing its rehearsal.
 			if err := p.publish(ctx, row, binding, app, pr); err != nil {
 				return 0, err
 			}
 		}
 		return 0, nil
 	}
+	var writersPending bool
 	switch row.Status {
 	case "checking", "waiting":
 		p.prepare(ctx, row, binding, app, pr)
@@ -248,7 +270,11 @@ func (p *MigrationPullRequests) reconcile(ctx context.Context, row *sqlc.Managed
 			case err != nil:
 				return 0, err
 			default:
+				alreadyTerminal := row.Status == "passed" || row.Status == "failed"
 				p.refreshMigrationAttempt(ctx, row, pr, app, run)
+				if alreadyTerminal && (row.Status == "passed" || row.Status == "failed") {
+					writersPending = p.reconcileWriterAttempt(ctx, binding, app, pr, run)
+				}
 			}
 		}
 	}
@@ -257,6 +283,9 @@ func (p *MigrationPullRequests) reconcile(ctx context.Context, row *sqlc.Managed
 		if err := p.publish(ctx, row, binding, app, pr); err != nil {
 			return 0, err
 		}
+	}
+	if writersPending {
+		return 8 * time.Second, nil
 	}
 	switch row.Status {
 	case "checking":
@@ -294,31 +323,53 @@ func (p *MigrationPullRequests) prepare(ctx context.Context, row *sqlc.ManagedPo
 	// between reserving the run and saving the pull request projection.
 	attemptID := uuid.UUID(row.AttemptID.Bytes).String()
 	run, err := p.Runs.get(ctx, app.AccountID, app.ID, attemptID)
-	if err == nil {
+	runExists := err == nil
+	if runExists {
 		row.OptedIn = true
-		p.refreshMigrationAttempt(ctx, row, pr, app, run)
-		return
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+		defer p.refreshMigrationAttempt(ctx, row, pr, app, run)
+		// A previous pair can become current again and reuse its run.
+		// Refresh its advisory if the current projection stored another pair.
+		view := api.PostgresMigrationPullRequest{BaseSHA: pr.BaseSHA, HeadSHA: pr.HeadSHA}
+		riskKey, readErr := p.populateLockRisks(ctx, *row, app.RootDir, &view)
+		if readErr != nil {
+			return
+		}
+		setupKey, readErr := p.populateTrafficSetup(ctx, *row, app.RootDir, &view)
+		if readErr != nil || riskKey != "" && setupKey != "" {
+			return
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
 		row.Status, row.Code = "waiting", "rehearsal_unavailable"
 		return
 	}
 	base, err := p.Source(ctx, binding, pr.BaseSHA, app.RootDir, true)
 	if err != nil {
+		var finding *postgresrehearsal.PRInputError
+		if errors.As(err, &finding) {
+			p.saveTrafficSetup(ctx, row, app.RootDir, postgresrehearsal.DescribeTrafficSetup(app.RootDir, base, &finding.PRFinding, nil))
+		}
 		row.Status, row.Code = migrationSourceFailure(err)
 		return
 	}
+	setup := postgresrehearsal.DescribeTrafficSetup(app.RootDir, base, nil, nil)
+	var head postgresrehearsal.PRSource
+	if base.Config != nil || setup == nil {
+		head, err = p.Source(ctx, binding, pr.HeadSHA, app.RootDir, false)
+		if err == nil && setup == nil {
+			setup = postgresrehearsal.DescribeTrafficSetup(app.RootDir, base, nil, &head.CandidateTraffic)
+		}
+	}
+	p.saveTrafficSetup(ctx, row, app.RootDir, setup)
 	if base.Config == nil {
 		row.Status, row.Code = "skipped", "repository_not_opted_in"
 		return
 	}
 	row.OptedIn = true
-	head, err := p.Source(ctx, binding, pr.HeadSHA, app.RootDir, false)
 	if err != nil {
 		row.Status, row.Code = migrationSourceFailure(err)
 		return
 	}
-	plan, err := postgresrehearsal.BuildPRPlan(base, head, attemptID, pr.BaseSHA, pr.HeadSHA)
+	plan, err := postgresrehearsal.BuildNamedPRPlan(base, head, attemptID, pr.BaseSHA, pr.HeadSHA)
 	switch {
 	case errors.Is(err, postgresrehearsal.ErrPRNoMigration):
 		row.Status, row.Code = "skipped", "no_new_migrations"
@@ -333,6 +384,7 @@ func (p *MigrationPullRequests) prepare(ctx context.Context, row *sqlc.ManagedPo
 		row.Status, row.Code = "blocked", "invalid_rehearsal_source"
 		return
 	}
+	risks, truncated := hostedMigrationLockRisks(base, head, app.RootDir)
 	// A pair can move while the archives are streaming.
 	live, err := p.Resolve(ctx, binding, row.PrNumber)
 	if err != nil {
@@ -352,7 +404,22 @@ func (p *MigrationPullRequests) prepare(ctx context.Context, row *sqlc.ManagedPo
 		row.Status, row.Code = "waiting", "rehearsal_source_changed"
 		return
 	}
-	_, err = p.Start(ctx, currentApp, plan)
+	if err := p.saveLockRisks(ctx, row, app.RootDir, risks, truncated); errors.Is(err, errMigrationPRLockRiskLease) || ctx.Err() != nil {
+		row.Status, row.Code = "waiting", "rehearsal_unavailable"
+		return
+	} else if err != nil && p.Logger != nil {
+		p.Logger.Warn("could not store PostgreSQL migration lock advisories", "app_id", app.ID, "pr", row.PrNumber)
+	}
+	if runExists {
+		return
+	}
+	writerSetup, _ := postgresrehearsal.PlanHostedWriters(plan, head, app.RootDir)
+	_, err = p.Start(ctx, currentApp, plan.Request, HostedMigrationOptions{
+		WriterSetup:      writerSetup,
+		LockProbe:        hostedLockProbePlan(base, head, app.RootDir, risks),
+		Traffic:          hostedTrafficPlan(base, head, app.RootDir, risks, truncated),
+		TrafficWorkloads: postgresrehearsal.PlanNamedTraffic(base.Traffic, postgresrehearsal.CandidateMigrationNames(base, head), app.RootDir, risks, truncated),
+	})
 	switch {
 	case errors.Is(err, ErrMigrationRehearsalConflict):
 		row.Status, row.Code = "waiting", "active_rehearsal_exists"
@@ -385,7 +452,7 @@ func migrationSourceFailure(err error) (string, string) {
 const rehearsalPostgresVersionChanged = "rehearsal_postgres_version_changed"
 
 func (p *MigrationPullRequests) rehearsalSourceCode(ctx context.Context, appID string, run rehearsalRun) string {
-	if run.Status != "passed" && (run.Status != "failed" || run.testedMajor == 0) {
+	if run.Status != "passed" && (run.Status != "failed" || run.TestedPostgresMajor == 0) {
 		return ""
 	}
 	major, err := p.SourceMajor(ctx, run.account, appID, run.SourceDatabaseID)
@@ -398,7 +465,7 @@ func (p *MigrationPullRequests) rehearsalSourceCode(ctx context.Context, appID s
 		}
 		return ""
 	}
-	if int(run.testedMajor) != major {
+	if int(run.TestedPostgresMajor) != major {
 		return rehearsalPostgresVersionChanged
 	}
 	return ""
@@ -466,9 +533,34 @@ func exposesMigrationRun(status, code string) bool {
 func (p *MigrationPullRequests) publish(ctx context.Context, row *sqlc.ManagedPostgresRehearsalPullRequest, binding state.GitHubBinding, app state.App, pr ci.PullRequestState) error {
 	view := api.PostgresMigrationPullRequest{PR: pr.Number, App: app.Slug, BaseSHA: pr.BaseSHA, HeadSHA: pr.HeadSHA, Status: row.Status, Code: row.Code}
 	key := pr.BaseSHA + "/" + pr.HeadSHA + "/" + row.Status + "/" + row.Code
+	riskKey, err := p.populateLockRisks(ctx, *row, app.RootDir, &view)
+	if err != nil {
+		return err
+	}
+	key += riskKey
 	if row.AttemptID.Valid && exposesMigrationRun(row.Status, row.Code) {
-		view.Run = &api.PostgresMigrationRehearsal{RunID: uuid.UUID(row.AttemptID.Bytes).String()}
+		view.Run = &api.PostgresMigrationRehearsal{AppID: app.ID, RunID: uuid.UUID(row.AttemptID.Bytes).String()}
 		key += "/" + view.Run.RunID
+		probeKey, err := p.populateLockProbe(ctx, &view)
+		if err != nil {
+			return err
+		}
+		key += probeKey
+		trafficKey, err := p.populateTraffic(ctx, &view)
+		if err != nil {
+			return err
+		}
+		key += trafficKey
+		key += p.populateWriterAttempt(ctx, app, &view)
+	}
+	setupKey, err := p.populateTrafficSetup(ctx, *row, app.RootDir, &view)
+	if err != nil && p.Logger != nil {
+		p.Logger.Warn("could not read PostgreSQL migration traffic setup", "app_id", app.ID, "pr", row.PrNumber)
+	}
+	key += setupKey
+	completeTrafficBudget(&view)
+	if view.TrafficBudget != nil {
+		key += "/traffic_budget/" + view.TrafficBudget.Code
 	}
 	if key == row.Published {
 		return nil

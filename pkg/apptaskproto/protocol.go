@@ -20,6 +20,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/dataapiinspectioncommand"
 	"github.com/onebox-faas/faas/pkg/jobresult"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"github.com/onebox-faas/faas/pkg/rehearsalcommand"
 )
 
@@ -29,6 +30,9 @@ const (
 	// host-supplied CA set fingerprint. Older guests reject this version; a
 	// version 5 result is not sufficient evidence of inspection trust.
 	DataAPIInspectionVersion uint16 = 6
+	// ObjectStorageReadVersion prevents older guests from treating the
+	// reserved read check as an executable from the app image.
+	ObjectStorageReadVersion uint16 = 7
 	VsockPort                uint32 = 1031
 	// ForkExecVsockPort is the guest port app VMs listen on for ADR-732 fork
 	// exec. vmmd dials it only for a quarantined fork instance.
@@ -122,6 +126,10 @@ func (r Request) Validate() error {
 		if r.Interactive || r.TTY || r.Rows != 0 || r.Cols != 0 || len(r.DataAPIInspectionCA) > dataapiinspectioncommand.MaxTrustBundleBytes || !dataapiinspectioncommand.Valid(r.Command, r.CommandShell) {
 			return fmt.Errorf("%w: invalid Data API inspection request", ErrInvalidRequest)
 		}
+	case ObjectStorageReadVersion:
+		if _, ok := objectreadprobe.Parse(r.Command, r.CommandShell); !ok || r.Interactive || r.TTY || r.Rows != 0 || r.Cols != 0 {
+			return fmt.Errorf("%w: invalid object-storage read probe request", ErrInvalidRequest)
+		}
 	default:
 		return fmt.Errorf("%w: unsupported version %d", ErrInvalidRequest, r.Version)
 	}
@@ -133,6 +141,9 @@ func (r Request) Validate() error {
 	}
 	if dataapiinspectioncommand.IsCommand(r.Command) && r.Version != DataAPIInspectionVersion {
 		return fmt.Errorf("%w: Data API inspection requires version %d", ErrInvalidRequest, DataAPIInspectionVersion)
+	}
+	if objectreadprobe.IsCommand(r.Command) && r.Version != ObjectStorageReadVersion {
+		return fmt.Errorf("%w: object-storage read probe requires version %d", ErrInvalidRequest, ObjectStorageReadVersion)
 	}
 	if strings.TrimSpace(r.TaskID) == "" || len(r.TaskID) > MaxTaskIDBytes || strings.ContainsRune(r.TaskID, '\x00') {
 		return fmt.Errorf("%w: task_id is empty or too long", ErrInvalidRequest)

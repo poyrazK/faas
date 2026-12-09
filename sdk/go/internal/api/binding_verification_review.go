@@ -8,8 +8,9 @@ import (
 )
 
 type ReviewBindingVerificationRequest struct {
-	DeploymentID   string            `json:"deployment_id,omitempty"`
-	ServiceTargets map[string]string `json:"service_targets,omitempty"`
+	DeploymentID        string                         `json:"deployment_id,omitempty"`
+	ServiceTargets      map[string]string              `json:"service_targets,omitempty"`
+	ObjectStorageProbes map[string]RestoredObjectProbe `json:"object_storage_probes,omitempty"`
 }
 type BindingVerificationReview struct {
 	App                        string                        `json:"app"`

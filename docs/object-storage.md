@@ -229,6 +229,634 @@ What your app's answer does:
   at most 512 bytes, and a placeholder's `values` list holds at most 64
   values of at most 128 bytes each.
 
+## Browse objects
+
+List current objects using a bucket name or ID. Each item includes its key,
+size in bytes, last-modified time, and ETag when available.
+
+```sh
+gregale bucket objects list my-api BUCKET_ID --prefix reports/ --limit 100 --json
+```
+
+Each call fetches one page. For the next page, pass the returned `next_cursor`
+as `--cursor` and keep the same bucket and prefix. Use `--json` to read the
+exact keys and cursor in scripts.
+
+## Preview a directory upload
+
+`bucket sync plan` compares local file metadata with the current objects in
+a bucket. Relative file paths become slash-separated object keys. A nonempty
+prefix gets a trailing `/` if needed.
+
+```sh
+gregale bucket sync plan my-api BUCKET_ID ./reports --prefix reports/ --json
+```
+
+The read-only plan marks new objects as `would_upload`, and existing objects
+with a different size as `would_replace`. Equal sizes leave content equality
+unknown and are marked `needs_verification`. Objects found only in the bucket
+appear as `remote_only`. Each remote entry includes its listed ETag when
+available. The `skipped` section identifies symlinks and other non-regular
+files that the planner encountered.
+
+Add `--verify` to compare equal-size files using SHA-256 checksum metadata on
+supported buckets. Matching files are marked `unchanged`. A checksum mismatch
+is marked `would_replace`, including when the files have the same size.
+Entries with unavailable checksum metadata or a changed ETag during planning
+stay at `needs_verification`. Each verification uses metered metadata requests
+and reads the local file. Remote object bodies are unnecessary.
+
+Save a plan with `--out` to record SHA-256 fingerprints for the proposed
+uploads and replacements. Review the saved JSON, then apply it explicitly.
+
+```sh
+gregale bucket sync plan my-api BUCKET_ID ./reports --prefix reports/ --verify --out plan.json
+gregale bucket sync apply plan.json --confirm --json
+```
+
+Apply uses the original API endpoint and bucket. By default it stages each
+candidate and checks its fingerprint before uploading. A new key uses `If-None-Match: *`.
+A replacement uses the recorded ETag as `If-Match`.
+
+Apply processes one file at a time by default. Use `--parallel 4` to stage
+and transfer up to four files at once. Choose 1 to 16 file workers. Each
+multipart transfer sends one part at a time, and temporary disk space must
+fit the files and multipart parts staged by the active workers. The report
+follows the order in the saved plan.
+
+Use `--max-staging-bytes 8GiB` to cap the temporary upload data reserved by one
+sync run. By default, each worker reserves the file size and room for one
+potential multipart part before staging. Workers wait for space to become
+available. A file whose reservation exceeds the budget reports
+`staging_budget_exceeded`, and other files can continue. The flag accepts
+positive byte counts or whole numbers with `KiB`, `MiB`, `GiB`, or `TiB`.
+
+Use `--stream-multipart` to upload a multipart file that is larger than the
+staging budget. Sync verifies the complete source against the plan, then checks
+each part against its saved fingerprint before sending its staged bytes.
+The multipart reservation covers one part per active file. Single PUTs
+reserve and stage the full file.
+
+```sh
+gregale bucket sync apply plan.json --confirm --stream-multipart --max-staging-bytes 256MiB --json
+```
+
+Entries marked `unchanged`, `needs_verification` or `remote_only` appear as skipped.
+A conflict, changed source, or pending upload produces a nonzero exit code
+even when other files upload successfully.
+
+Apply records progress in Gregale's private CLI state directory. To continue
+an interrupted run, use the same plan JSON and CLI state directory.
+
+```sh
+gregale bucket sync apply plan.json --confirm --resume --json
+```
+
+Resume retains completed results, continues existing multipart sessions, and
+starts files that were never dispatched. Every upload still uses the saved
+source fingerprint and destination condition. If a single PUT was interrupted,
+resume checks its write receipt. An unconfirmed outcome stays pending.
+You can choose a different `--parallel` value or staging budget when resuming
+the same plan. Include `--stream-multipart` on resume to keep staging one part
+at a time. If an edit interrupts an upload, restore the planned source before
+resuming.
+
+Use `--progress plain` to watch an apply run or `--progress ndjson` to read
+progress from a script. Progress is off by default and goes to stderr.
+With `--json`, stdout contains the final apply report.
+
+```sh
+gregale bucket sync apply plan.json --confirm --parallel 4 --progress plain
+gregale bucket sync apply plan.json --confirm --resume --progress ndjson --json
+```
+
+Progress shows file counts by phase, planned upload bytes, bytes confirmed by
+storage, and bytes in completed objects. A resumed multipart upload counts
+each part it verifies against storage once. Single PUTs contribute bytes when
+their outcome is confirmed. NDJSON records have type `bucket_sync_progress`,
+`schema_version` 1, and an `event` of `start`, `update`, `finished`, or
+`stopped`. A phase absent from `files` has a count of zero. Check the final
+report for each file's outcome.
+
+## Restore a bucket prefix to a directory
+
+Use `--direction pull` to plan a restore of missing files. A key such as
+`reports/annual/2026.csv` under the prefix `reports/` maps to
+`annual/2026.csv` in the destination directory. Review the saved plan before
+applying it.
+
+```sh
+gregale bucket sync plan my-api BUCKET_ID ./restore --direction pull --prefix reports/ --out pull.json
+gregale bucket sync apply pull.json --confirm --parallel 4 --progress plain
+```
+
+The plan records object sizes and ETags. It marks existing regular files as
+`already_present` and flags unsafe paths, file and directory
+collisions, and objects without a strong ETag as `blocked`. Case and Unicode
+normalization aliases count as collisions for portability. Apply creates
+missing directories and skips these entries. It uses a signed conditional
+GET on buckets that support verified reads, then publishes each complete file
+atomically. A changed or removed object, or a local file that appears after
+planning, reports a conflict. Other files can still finish. Progress tracks
+bytes received into staging and bytes published to the destination.
+
+Add `--verify` to audit files already present on disk. The plan reports
+`unchanged` for matching checksums, `differs` for different sizes or
+checksums, and `needs_verification` when checksums are unavailable or the
+listed revision changes during planning. Equal-size comparisons use local
+file reads and ETag-guarded remote SHA-256 metadata, including multipart
+checksums. Apply skips these audit findings and restores the missing files
+listed in the plan.
+
+```sh
+gregale bucket sync plan my-api BUCKET_ID ./restore --direction pull --prefix reports/ --verify --json
+```
+
+Resume with the same plan and CLI state directory to keep completed results
+and retry incomplete downloads. For objects with a verified multipart layout,
+resume checks saved parts against the planned revision and fetches missing or
+damaged parts. Progress counts parts once their checksums are verified.
+Downloads without a verified layout restart from the beginning of the file.
+When every part is already staged and the planner is unavailable, apply
+compares the stage against a guarded whole-object read before publishing it.
+If the stage differs, apply keeps it until a verified replacement is ready.
+Replacing the stage requires space for a second copy. Before an online resume
+starts downloads, apply removes interrupted replacements tracked by the run.
+Apply checks any advertised full-object SHA-256 against the downloaded bytes.
+Save a fresh plan to reconsider conflicts. Use `--max-staging-bytes` to limit
+the bytes reserved by active downloads. The `--stream-multipart` flag applies
+to uploads.
+
+```sh
+gregale bucket sync apply pull.json --confirm --resume --progress ndjson --json
+```
+
+### Restore from retained history
+
+For buckets with version history, use `--as-of` with an RFC 3339 timestamp.
+The plan selects the newest retained revision at or before the cutoff for
+each key. A selected delete marker appears as `deleted_at_cutoff` and is
+skipped on apply. Planning rejects tied timestamps for a selected revision
+and mutable null versions. The results reflect the versions and delete
+markers still present in the bucket's history.
+
+```sh
+gregale bucket sync plan my-api BUCKET_ID ./restore --direction pull --prefix reports/ \
+  --as-of 2026-12-05T18:00:00Z --out restore.json
+gregale bucket sync apply restore.json --confirm --progress plain
+```
+
+Apply and resume use the immutable version IDs in the plan. A removed
+version reports a conflict. With `--verify`, historical pull plans compare
+equal-size files against SHA-256 metadata for the selected version. Purged
+versions and unavailable checksum metadata appear as `needs_verification`.
+Verification requests metadata only.
+
+### Preflight a saved restore plan
+
+Run preflight before apply to check the remote objects selected for download.
+
+```sh
+gregale bucket sync check restore.json --json
+```
+
+Preflight compares ETags, sizes, and any pinned version IDs. Gregale checks
+up to 50 revisions per API request using metered provider HEAD requests.
+Older servers and environment branch buckets use individual signed HEAD
+requests through the gateway. Preflight reports `ready` for matching
+revisions, `missing` for unavailable revisions, `changed` for different
+metadata, and `unverified` when the check cannot confirm a revision.
+Preflight uses metadata only and leaves restore files and checkpoints
+untouched. Apply checks the planned revisions again at transfer time.
+
+For an interrupted restore, use the same saved plan and CLI state directory
+as apply.
+
+```sh
+gregale bucket sync check restore.json --resume --json
+```
+
+Resume preflight uses the checkpoint SHA-256 to verify completed files and
+reports matches as `already_restored`. It reports missing, changed, or
+unreadable completed files as `local_missing`, `local_changed`, or
+`local_unreadable`. Saved conflicts and unreadable entry checkpoints appear
+as `conflict` and `checkpoint_unreadable`. Only pending downloads are
+checked remotely. The command exits successfully when every entry is
+`ready` or `already_restored`.
+
+If verification finished before the restore stopped, resume preflight
+rechecks the staged file against its saved SHA-256. A matching stage with
+a missing destination reports `ready` when its file flags and directory
+permissions allow publication. Preflight excludes it from download space
+estimates and remote checks. A changed stage or a blocked publication
+reports `local_conflict` and leaves the stage available for review.
+
+Add `--check-destination` to inspect pending download paths before checking
+their remote revisions. It works for a fresh plan and with `--resume`.
+
+```sh
+gregale bucket sync check restore.json --check-destination --json
+```
+
+Occupied destinations, unsafe parent paths, and permissions that prevent
+creating files or missing directories appear as `local_conflict`. Paths that
+cannot be inspected appear as `local_unreadable`. These entries skip remote
+checks and make preflight exit nonzero. When resuming after an interrupted
+publish, a destination that matches its verified staging file appears as
+`already_restored`. Apply rechecks paths when it runs.
+
+Use `--check-space` to check destination paths and estimate space for the
+remaining downloads.
+
+```sh
+gregale bucket sync check restore.json --check-space --json
+```
+
+Preflight sums the bytes still needed by filesystem and uses the nearest
+existing parent for a directory that apply will create. With `--resume`, it
+excludes completed files that match their checkpoints. For staged multipart
+downloads, it checks the pinned layout and part checksums and counts the
+parts that still need to be fetched. When the layout is unavailable and apply
+will restart an incomplete multipart download as a whole-object read, preflight
+budgets the full planned size and estimates the space reclaimed by discarding
+the stage. A failed planner request keeps the full space estimate and reports
+`unverified` if the entry would otherwise be ready.
+A complete stage of the expected size may be published in place
+after apply verifies its bytes. If space is only sufficient for in-place
+publication, preflight reports `space_unverified`. It also estimates
+reclaimable space for incomplete single-stream downloads.
+When resuming a retained multipart layout, preflight checks that the stage
+can be opened for writing. Whole-object fallback can verify a complete stage
+with read-only access and publish it in place. When its size already differs
+from the plan, preflight checks whether apply can replace it. Apply checks
+replacement permissions before downloading replacement data.
+Preflight also estimates the space reclaimable from an interrupted replacement.
+Preflight reads layout metadata and staged files without transferring object
+data or updating checkpoints.
+
+Set `--min-free-bytes` to include the same free-space floor you plan to use
+with apply. This also enables the destination and space checks.
+
+```sh
+gregale bucket sync check restore.json --resume --min-free-bytes 2GiB --json
+```
+
+The JSON `filesystems` list reports `required_bytes` and `available_bytes`.
+When obsolete stages can free space, it reports `reclaimable_bytes`. It also reports
+`min_free_bytes` when a floor is set. Preflight checks each filesystem's
+available space and the combined demand on any APFS container they share.
+Shared capacity checks count downloads that fit on their own volume, so an
+object over its volume's quota does not consume capacity in the estimate.
+When download order determines which quota-limited files fit and can change the
+shared result, preflight reports `space_unverified`. Interrupted replacements
+reclaimed at startup can contribute shared space even when their volume is over
+quota or their destination is occupied. Online resume preflight reports a
+local conflict for a replacement that fails apply's cleanup checks.
+Stages blocked by permissions, deletion ACLs, or immutable and append-only
+flags contribute zero reclaimable bytes. Preflight reports a local conflict
+when the selected download path would discard one.
+Preflight also reports
+`space_unverified` when cleanup on a sibling volume might make a currently
+blocked download fit, or when capacity depends on when workers discard their
+obsolete stages. A worker can discard an unverified stage when its own volume
+quota blocks the download, the destination is occupied, or the multipart
+planner rejects the saved revision or layout. A worker can also discard an
+obsolete single-stream stage in a directory that allows deletion and blocks
+creation of new files.
+On macOS, preflight reads shared capacity through `diskutil` and counts unused
+APFS reserves toward downloads and the free-space floor on the volumes that own
+them. If a measurement is unavailable, preflight reports `space_unverified`
+unless the remaining measurements establish sufficient space.
+
+Space measurements are available on Linux and macOS. Filesystems with too
+little space report `insufficient_space`. Where space cannot be measured,
+preflight reports `space_unverified`. Both outcomes skip further remote
+metadata checks for the affected downloads and make preflight exit nonzero.
+The estimate reflects the space observed during preflight.
+
+### Keep free disk space during apply
+
+Set a free-space floor when applying a saved pull plan on Linux or macOS.
+
+```sh
+gregale bucket sync apply restore.json --confirm --min-free-bytes 2GiB
+```
+
+Before transferring object data, apply measures free space on its destination
+filesystem and accounts for active downloads in the same apply run. For a
+multipart resume, it checks the pinned layout and reads each checkpointed part
+to verify its checksum. The guard reserves space for the parts that still
+need to be fetched, including any that fail verification. It uses the full
+planned size for fresh downloads and when the multipart layout is unavailable.
+When active reservations or their staged writes leave too little space, apply
+queues waiting downloads for another space check when a reservation in the
+same pool clears. Discarding a failed transfer or publishing a replacement can
+free space for those downloads. Eligible transfers can use the available
+worker slots.
+A download that would cross the floor reports
+`insufficient_space`. A failed space measurement reports
+`space_unverified`. Apply defers those files, keeps their checkpoints
+available for `--resume`, and continues with eligible files on other
+filesystems. Each admission uses the free space observed at that moment.
+
+If a download runs out of disk space or hits a filesystem quota during apply,
+it reports `insufficient_space`. Free space or increase the quota, then rerun
+apply with `--resume`. Multipart restores recheck the
+staged parts recorded in the last durable checkpoint and fetch the remaining
+parts. Single-stream restores restart the download of the same pinned revision.
+Apply publishes the destination file only after verifying the download.
+
+On backends with signed part range reads, multipart restores also save a
+SHA-256 checkpoint every 64 MiB within the current part. On resume, apply
+rehashes the saved prefix and fetches the unread range from the same pinned
+revision. A prefix that fails verification causes the affected part to be
+downloaded from its start. Apply checks the complete part against its
+verified SHA-256 before recording it as complete. Space checks count an
+unfinished part at its full size.
+
+### Publish verified staged files offline
+
+Use the original saved pull plan and its local checkpoint to finish
+publishing files whose downloads already passed verification.
+
+```sh
+gregale bucket sync check restore.json --resume --publish-only --json
+```
+
+The offline preview checks local paths and staged SHA-256 digests without
+credentials or S3 requests. It reports `ready` for verified stages that can
+be published, `deferred` for entries that still need a download, and
+`local_conflict` for occupied or unsafe paths. It leaves files and
+checkpoints intact and exits nonzero when entries still need attention.
+Use online preflight for download space estimates.
+
+```sh
+gregale bucket sync apply restore.json --confirm --resume --publish-only --json
+```
+
+This mode works without credentials or network access. Apply rechecks each
+staged file against its checkpoint SHA-256 and publishes it atomically.
+If the destination is occupied by another file, apply reports a conflict
+and preserves both files. Downloads that still need data report `deferred`
+and retain their checkpoints and staged bytes. Apply exits nonzero while
+the restore has deferred entries or conflicts. Run an online apply with
+`--resume` to finish those downloads when the bucket is available.
+
+### Compare saved restore plans
+
+After saving a fresh pull plan, compare it with the reviewed plan before
+applying it.
+
+```sh
+gregale bucket sync diff restore-old.json restore-new.json --json
+```
+
+Both plans must use the same API endpoint, app, bucket, prefix, destination,
+and historical cutoff. The comparison reads the two plan files offline.
+It reports changes by key in sorted order, with before and after metadata.
+
+* `added` or `removed` means the key appears in just one plan.
+* `revision_changed` means the ETag, size, version ID, or delete marker differs.
+* `decision_changed` means the planned action, path, or reason differs. For
+  example, a download may become `already_present` after a partial restore.
+
+A key can have both a revision and a decision change. A successful
+comparison exits zero even when it finds differences.
+
+### Apply the exact plan you reviewed
+
+Preflight reports the file's `plan_sha256`. Diff reports
+`before_plan_sha256` and `after_plan_sha256`. Use the digest for the plan
+you reviewed and intend to apply.
+
+```sh
+gregale bucket sync apply restore-new.json --confirm --plan-sha256 "$REVIEWED_SHA256"
+```
+
+Set `REVIEWED_SHA256` to the 64-character lowercase digest from that review.
+Apply checks the exact saved file bytes, including JSON whitespace, before
+it contacts the API or creates a destination or checkpoint.
+
+### Check restored files offline
+
+Use the saved pull plan and the same CLI state directory as apply.
+
+```sh
+gregale bucket sync verify restore.json --json
+```
+
+The command reads local restore checkpoints and compares downloaded files
+against their recorded SHA-256 fingerprints. It reports `verified` for files
+that match, `changed` for drift, `missing` for absent completed files, and
+`not_restored` when a planned download has no completed checkpoint. A file or
+checkpoint that cannot be read is reported as `unreadable`. Any unverified
+download produces a nonzero exit code.
+
+### Verify a copied restore with a receipt
+
+Export a receipt from the original CLI state after restoring the files.
+
+```sh
+gregale bucket sync verify restore.json --export-receipt restore.receipt.json
+```
+
+The CLI writes a new receipt after all planned downloads pass verification.
+It records the saved plan's SHA-256 and each restored file's relative path,
+size, and original SHA-256. Keep the receipt and the exact plan file with
+the backup.
+
+On another machine, verify the copy offline without Gregale state or
+credentials.
+
+```sh
+gregale bucket sync verify restore.json --receipt restore.receipt.json --directory ./copied-restore --json
+```
+
+Omit `--directory` to use the original directory from the plan. Verify uses
+the trusted receipt as its checksum baseline and reports missing or changed
+files by relative path.
+
+### Repair missing restored files
+
+Resume the saved pull plan with `--repair-missing` to restore previously
+completed downloads whose local paths are now absent. Incomplete downloads
+resume as usual.
+
+```sh
+gregale bucket sync apply restore.json --confirm --resume --repair-missing --progress plain
+```
+
+Repair reads the object pinned by the plan's ETag or version ID. The CLI
+checks the original restore's SHA-256 before publishing to the absent path.
+If the source changed, the version was removed, or a local file appeared
+during the repair, apply reports a conflict. The original fingerprint remains
+available for offline verification after a failed or interrupted repair.
+
+### Repair a copied restore with a receipt
+
+Use the saved pull plan and an exported receipt to repair missing files on
+a replacement machine. Sign in to the same Gregale endpoint to read the
+objects pinned by the plan.
+
+```sh
+gregale bucket sync apply restore.json --confirm --repair-missing \
+  --receipt restore.receipt.json --directory ./copied-restore
+```
+
+Gregale checks existing files against the receipt locally and downloads
+only absent files. It verifies the receipt's SHA-256 before publishing
+each download. Changed local files, paths occupied during repair, and
+unavailable source revisions are reported as conflicts.
+
+The repair creates its own checkpoints. To continue an interrupted run,
+repeat the command with `--resume` and the same plan, receipt, and directory.
+Omit `--directory` to repair the original directory from the plan. Run
+`bucket sync verify` with the receipt afterward to check the result offline.
+
+### Stage recovery candidates for changed files
+
+Use a saved pull plan and receipt to fetch verified copies of changed
+regular files into a separate directory. Sign in to the same Gregale
+endpoint to read the pinned revisions.
+
+```sh
+gregale bucket sync apply restore.json --confirm \
+  --receipt restore.receipt.json --directory ./copied-restore \
+  --stage-changed ./restore-candidates
+```
+
+Gregale checks the copied restore locally and skips matching or missing
+files. It verifies each downloaded candidate against the receipt's
+SHA-256 before publishing at the original relative path in the candidate
+directory. Use the reported `staged` paths to compare the candidates with
+the files in your restore. An occupied candidate path, an unsafe local
+path, or an unavailable source revision reports a conflict.
+
+Repeat the command with `--resume` and the same directories to continue
+an interrupted staging run. Use `--repair-missing` in a separate run to
+recover absent files.
+
+### Review staged recovery candidates offline
+
+Review the paths covered by a saved pull plan and receipt without an API
+connection or CLI state.
+
+```sh
+gregale bucket sync recovery review restore.json \
+  --receipt restore.receipt.json --directory ./copied-restore \
+  --candidates ./restore-candidates --out recovery-review.json
+```
+
+A path is `ready` when the local file differs and the candidate matches
+the receipt. A matching local file is `unchanged` when its candidate is
+verified or absent.
+Other findings include `candidate_missing`, `candidate_changed`,
+`local_missing`, and `unreadable`. Review reports both files' statuses
+by relative path.
+
+Use `--json` for the structured report. With `--out`, Gregale saves a
+new review containing the plan SHA-256 and the observed sizes and
+SHA-256 hashes of readable files on both sides. The review is saved even
+when a finding needs attention and the command exits nonzero. Omit
+`--directory` to use the directory recorded in the plan.
+
+### Apply a saved recovery review
+
+Apply the `ready` candidates offline with the saved pull plan, receipt,
+and recovery review.
+
+```sh
+gregale bucket sync recovery apply restore.json --confirm \
+  --receipt restore.receipt.json --review recovery-review.json \
+  --backup-directory ./restore-backup
+```
+
+Gregale checks the current file and candidate against their reviewed
+SHA-256 fingerprints before replacement. A change to either file, an
+occupied backup path, or another hard link to the file being replaced
+reports a conflict. Other ready files can still
+complete. Each completed replacement preserves its displaced file at
+the same relative path in the backup directory.
+
+Apply uses atomic file swaps on macOS and Linux. Choose a separate backup
+directory on the same filesystem as the restore so Gregale can hard-link
+each original before the swap. Repeat the command with `--resume` and
+the same inputs and CLI state directory to reconcile an interrupted run.
+
+### Roll back an applied recovery review
+
+Use the saved pull plan, receipt, review, backups, and the same CLI state
+directory as `gregale bucket sync recovery apply`. Rollback runs offline and uses the apply
+journal to select completed replacements.
+
+```sh
+gregale bucket sync recovery rollback restore.json --confirm \
+  --receipt restore.receipt.json --review recovery-review.json \
+  --backup-directory ./restore-backup \
+  --preserve-directory ./rolled-back-files
+```
+
+Gregale rechecks the installed file against the receipt and the backup
+against the review. A changed file, missing backup, occupied preserve
+path, or another hard link to the installed file reports a conflict.
+A completed rollback restores the original
+bytes and keeps the displaced replacement at the same relative path in
+the preserve directory. The original backup remains available.
+
+Choose a separate preserve directory on the same filesystem as the
+restore. Rollback uses atomic swaps on macOS and Linux. Repeat the
+command with `--resume` and the same inputs to continue an interrupted
+rollback.
+
+### Inspect recovery status offline
+
+Use the saved plan, receipt, review, directories, and the same CLI state
+directory as the recovery operation.
+
+```sh
+gregale bucket sync recovery status restore.json \
+  --receipt restore.receipt.json --review recovery-review.json \
+  --backup-directory ./restore-backup \
+  --preserve-directory ./rolled-back-files --json
+```
+
+Status reads journal phases and checks the fingerprints and file links
+needed for each recorded operation. It reports `not_started` before an
+apply run exists, `apply_pending` or `rollback_pending` for work that can
+continue, and `applied` or `rolled_back` for verified completions.
+`apply_swapped` and `rollback_swapped` identify verified swaps that
+finished before the journal was updated. The report names the command
+to run with `--resume` for those swaps and for pending work.
+
+Changed or missing files that an operation needs appear as `conflict`
+and produce a nonzero exit code. Pass the preserve directory used by
+`gregale bucket sync recovery rollback` to inspect that rollback. If a recovery operation is
+active, retry status after it stops. Status leaves the recovery trees
+and journals untouched.
+
+### Clean up staging after recovery
+
+An interruption after a recovery entry completes can leave its hidden
+staging directory behind. Preview cleanup using the saved inputs and the
+same CLI state directory as the recovery.
+
+```sh
+gregale bucket sync recovery prune restore.json \
+  --receipt restore.receipt.json --review recovery-review.json \
+  --backup-directory ./restore-backup \
+  --preserve-directory ./rolled-back-files --json
+```
+
+Add `--confirm` to remove eligible staging links and their empty
+directories. Gregale selects completed journal entries and checks that
+each staging link refers to the same verified file at its expected
+restore, backup, or preserve path. Include the preserve directory used
+for rollback to check the links left by that rollback and its apply.
+
+Pending entries remain available for resume. Cleanup reports a conflict
+if a recovery file differs or the staging directory contains an
+unrecognized file. It keeps conflicted staging directories for review.
+
 ## Upload and download files
 
 From the CLI:
@@ -238,11 +866,41 @@ gregale bucket upload my-api BUCKET_ID reports/2026-10.pdf ./report.pdf --conten
 gregale bucket download my-api BUCKET_ID reports/2026-10.pdf ./report.pdf
 ```
 
-Large files upload in parts automatically. If an upload is interrupted, rerun it
-with `--resume UPLOAD_ID` (printed when it stopped); only the missing parts are
-sent. `download` replaces an existing file only with `--force`, and only after
+Large files upload in parts automatically. Add `--parallel 4` to send up to
+four parts concurrently. Multipart uploads default to one worker and use
+temporary disk space for one part per active worker. To continue an interrupted
+upload, rerun it with `--resume UPLOAD_ID` and optionally choose a parallelism
+level. The CLI sends only unconfirmed parts. `download` replaces an existing
+file only with `--force`, and only after
 the whole object has arrived. `--if-none-match '*'` creates the object only if
 the key is free, and `--if-match '"ETAG"'` replaces it only if it is unchanged.
+
+Buckets that advertise `conditional_multipart` also support both guards for
+multipart uploads. The condition is checked when the object is committed.
+Resume with `--resume UPLOAD_ID` to reuse the saved condition. If you repeat
+the flag, pass the original value. If completion rejects the condition,
+review the destination before starting a new upload.
+
+Use `--checksum sha256` for files large enough for multipart upload on buckets
+that advertise `multipart_checksum_sha256`.
+
+```sh
+gregale bucket upload my-api BUCKET_ID exports/data ./data --parallel 4 --checksum sha256
+```
+
+The CLI verifies each part and the completed object's composite checksum.
+Resume with `--resume UPLOAD_ID` to reuse the saved checksum mode. If an
+acknowledgment was lost, the CLI can reuse a stored part when its number,
+size, and SHA-256 match the checkpoint. A checksum mismatch stops the upload
+for inspection.
+
+During a multipart upload, the CLI retries temporary signed URL capacity
+limits and parts the gateway explicitly throttled before writing. A throttled
+part can get up to two retries with fresh signed URLs, while respecting the
+server's `Retry-After` and the upload deadline. If a checksum-protected PUT
+loses its response, the CLI looks up that part and continues when storage
+confirms the expected size and checksum. An unconfirmed outcome leaves the
+upload pending for `--resume`.
 
 ### Signed URLs
 
@@ -352,6 +1010,65 @@ the GET's composite SHA-256 to match it, hash the streamed bytes using
 the ordered part sizes, and verify each part and the recomputed composite
 before saving. This uses one data GET. The signing API meters each provider
 metadata page. Inherited branch files can still use the full-object flow.
+
+Use `--parallel` to download and verify parts of the current object on
+Gregale-owned storage with verified multipart downloads enabled.
+
+```sh
+gregale bucket download my-api BUCKET_ID exports/data ./data --parallel 4
+```
+
+The object needs a retained composite SHA-256 multipart layout. Choose 1 to
+16 concurrent parts. Each part uses its own signed URL and request budget.
+A verified download plan gives the CLI the object's ETag, size and checksum
+layout in one response. The CLI requests signed URLs for free download workers
+and groups nearby completions into one request. Workers can start new parts
+while earlier parts are still streaming. Signing these URLs requires no
+additional provider metadata lookups. When fewer URL slots are free, the API
+returns the parts it could sign in request order. If every URL slot is
+occupied, the signing API returns a conflict with a `Retry-After` header. The
+CLI retries with a short backoff for about a minute while it waits for a slot.
+Each planned part URL admits one stream. Finishing or disconnecting frees its
+bucket URL slot. On backends with verified range downloads enabled, the CLI
+reuses bytes received during the current run and requests a fresh URL for the
+unread bytes of the part. The CLI checks the full part's SHA-256 before accepting it.
+When the control connection loses a signing response, the CLI can recover the
+original batch as long as all its URLs are unclaimed and unexpired. Recovery
+uses the same authorization charges and URL slots. When a download is
+canceled or fails, the CLI asks Gregale to release unused URLs in outstanding
+batches. Claimed streams release their slots through the gateway.
+The CLI retries a part up to twice if its transfer is interrupted and
+publishes the file after every part verifies. Use `--force` to replace an
+existing destination.
+
+Add `--resume` to keep verified parts across CLI restarts.
+
+```sh
+gregale bucket download my-api BUCKET_ID exports/data ./data --parallel 4 --resume
+```
+
+After an interruption, rerun the command for the same source and destination.
+After checking the saved ETag and multipart layout, the CLI starts downloading
+missing parts while it rehashes saved parts on disk. It queues damaged parts as
+it finds them and verifies all parts before publishing. On backends with
+verified range downloads enabled, the CLI also saves progress every 64 MiB
+within a part. After a restart it rehashes that saved prefix, then requests the
+remaining bytes. A damaged prefix restarts that part. A changed object stops
+the resume. The CLI keeps partial data and progress in a private
+`.gregale-download-*` directory beside the destination and removes it after
+publication. To discard a saved download, remove the checkpoint directory
+reported by the command after the transfer has stopped.
+
+On S3 backends that support immutable versions and verified multipart downloads,
+include the public version ID to resume the same revision after an overwrite.
+
+```sh
+gregale bucket download my-api BUCKET_ID exports/data ./data --version-id VERSION_ID --parallel 4 --resume
+```
+
+The CLI accepts parts only from that revision and stops if the selected version
+has been removed. Each part's bytes are verified against the version's saved
+SHA-256 manifest.
 
 Backends advertising `resumable_verified_downloads` support same-tab retries
 for verified multipart downloads using the browser file save picker. On a
@@ -605,6 +1322,73 @@ Or `gregale add bucket segments --app store --permission write --key-prefix v1/L
 - The key keeps its prefix through rotation and environment clones.
 - Until key-scoped bindings are released to your account, a binding with
   `key_prefix` is refused with `403 object_storage_key_scopes_unavailable`.
+
+### Keyless bindings (preview)
+
+A keyless binding gives your app the same bucket, permission and key prefix
+without a stored key. Your app trades its workload identity for a credential
+that lasts 30 minutes, and only in the environment the binding was created in.
+A leaked credential stops working within 30 minutes, and right away when you
+revoke the binding or the instance stops.
+
+```sh
+gregale add bucket assets --app my-api --keyless
+```
+
+```yaml
+buckets:
+  - bucket: assets
+    permission: read_write
+    keyless: true
+```
+
+Your app receives `<PREFIX>_ENDPOINT`, `_REGION`, `_BUCKET`,
+`_ADDRESSING_STYLE` and `_CREDENTIALS_URI`. The two key variables are not set.
+The first keyless binding in an environment also sets
+`AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_ENDPOINT_URL_S3` and `AWS_REGION`,
+so a default AWS SDK client works with no settings beyond path-style
+addressing:
+
+```js
+import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+
+const s3 = new S3Client({ forcePathStyle: true });
+await s3.send(new PutObjectCommand({ Bucket: process.env.GREGALE_S3_ASSETS_BUCKET, Key: "hello.txt", Body: "hi" }));
+```
+
+```python
+import boto3, os
+from botocore.config import Config
+
+s3 = boto3.client("s3", config=Config(s3={"addressing_style": "path"}))
+s3.put_object(Bucket=os.environ["GREGALE_S3_ASSETS_BUCKET"], Key="hello.txt", Body=b"hi")
+```
+
+The SDK reads credentials from the local endpoint and refreshes them before they
+expire. If your app already sets any of those AWS variables (or
+`AWS_DEFAULT_REGION`), the binding leaves them alone and `aws_sdk_defaults` is
+false. In that case, point one client at `<PREFIX>_CREDENTIALS_URI` as its
+container credentials URL and at `<PREFIX>_ENDPOINT`. With two keyless
+bindings, the defaults belong to the first; name the bucket on the second's
+`_CREDENTIALS_URI`, which already carries `?bucket=`.
+
+- To switch an existing binding, run
+  `gregale app binding object-storage keyless my-api assets BINDING_ID --wait`.
+  Instances roll onto the new variables, and the old key stops when the
+  refresh finishes. To go back, bind again without `--keyless`.
+- A keyless binding has no key to rotate: `rotate` answers
+  `409 object_storage_binding_keyless`.
+- In one environment, an app cannot hold keyless bindings on two buckets with
+  the same name (its own and a borrowed one):
+  `409 object_storage_keyless_bucket_name_taken`.
+- Code running outside Gregale cannot use a keyless binding; keep a keyed
+  binding or an API key for it.
+- During the preview, an environment clone refuses an app that holds a keyless
+  binding (blocker `keyless_bucket_binding_unsupported`).
+- If gregale.yaml declares the bucket, set `keyless: true` on its entry after
+  switching, or the next deploy refuses the mismatch.
+- Until keyless bindings are released to your account, `keyless` is refused
+  with `403 object_storage_keyless_unavailable`.
 
 ## API keys and bucket grants
 

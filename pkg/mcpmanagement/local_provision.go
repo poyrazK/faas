@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/postgressetup"
 )
 
 // Provisioning tools attach what an app needs next to its code — a custom
@@ -33,10 +34,11 @@ var (
 )
 
 type provisionPlan struct {
-	Resumable bool             `json:"resumable,omitempty"`
-	Native    *nativeProvision `json:"-"`
-	Kind      string           `json:"kind"`
-	Command   []string         `json:"command"`
+	Resumable     bool                `json:"resumable,omitempty"`
+	Native        *nativeProvision    `json:"-"`
+	Kind          string              `json:"kind"`
+	Command       []string            `json:"command"`
+	PostgresSetup *postgressetup.Plan `json:"postgres_setup,omitempty"`
 	// AlreadyAttached: the domain is on this app; apply only reports it.
 	AlreadyAttached bool `json:"already_attached,omitempty"`
 	// DuplicateOf names an existing cron with the same schedule and path.
@@ -64,10 +66,14 @@ type planBucketArgs struct {
 }
 
 type planPostgresArgs struct {
-	App    string `json:"app" jsonschema:"App slug"`
-	Region string `json:"region,omitempty" jsonschema:"Region for a new database; omit it to use the platform default"`
-	Access string `json:"access,omitempty" jsonschema:"read_write (default), read_only or migration"`
-	Reason string `json:"reason" jsonschema:"Why; at most 280 characters"`
+	App            string `json:"app" jsonschema:"App slug"`
+	Project        string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
+	Environment    string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for the default scope"`
+	Database       string `json:"database,omitempty" jsonschema:"Existing database name or ID to reuse explicitly"`
+	WithMigrations bool   `json:"with_migrations,omitempty" jsonschema:"Also bind MIGRATION_DATABASE_URL for release tasks"`
+	Region         string `json:"region,omitempty" jsonschema:"Region for a new database; omit it to use the platform default"`
+	Access         string `json:"access,omitempty" jsonschema:"read_write (default), read_only or migration"`
+	Reason         string `json:"reason" jsonschema:"Why; at most 280 characters"`
 }
 
 type planCronArgs struct {
@@ -97,7 +103,7 @@ func registerLocalProvisioning(s *mcp.Server, m *management) {
 		register(s, m, "gregale_plan_bucket", "Review creating a private object storage bucket for an app and binding it; the app receives GREGALE_S3_<NAME>_* variables on its next start.", m.planBucket)
 	}
 	if consented(api.ScopeManagedPostgresManage) {
-		register(s, m, "gregale_plan_postgres", "Review creating a managed PostgreSQL database for an app and binding it as DATABASE_URL. Apply can take up to ten minutes.", m.planPostgres)
+		register(s, m, "gregale_plan_postgres", "Review creating or reusing a managed PostgreSQL database and binding it as DATABASE_URL. Select a project and environment for named scope, database to reuse explicitly, and with_migrations for a separate release-task binding. Apply can take up to ten minutes.", m.planPostgres)
 	}
 	if consented(api.ScopeDeployWrite) && consented(api.ScopeSecretsWrite) {
 		register(s, m, "gregale_plan_redis", "Review creating a private Redis-compatible cache (Valkey) for an app, or reusing one, and binding it as REDIS_URL; the app receives it on its next start.", m.planRedis)
@@ -187,6 +193,9 @@ func (m *management) planPostgres(ctx context.Context, args planPostgresArgs) (a
 	region := strings.TrimSpace(args.Region)
 	if (region != "" && !regionName.MatchString(region)) || !postgresAccess[access] {
 		return nil, invalid("invalid_argument", "region must be a region name (or omitted) and access must be read_write, read_only or migration")
+	}
+	if args.Project != "" || args.Environment != "" || args.Database != "" || args.WithMigrations {
+		return m.planPostgresSetup(ctx, args, region, access)
 	}
 	p, err := m.provisionBase(ctx, args.App, args.Reason, "postgres")
 	if err != nil {
@@ -385,6 +394,9 @@ func (m *management) applyProvision(ctx context.Context, args applyArgs) (any, e
 	switch p.Provision.Kind {
 	case "bucket", "postgres", "redis":
 		out["next"] = "Restart or redeploy the app so running instances receive the new variables."
+		if setup := p.Provision.PostgresSetup; setup != nil && len(setup.Bindings) > 1 {
+			out["next"] = "Deploy the app in the reviewed environment with a release command that uses MIGRATION_DATABASE_URL."
+		}
 	case "domain":
 		out["next"] = "Ask the user to create the dns_records at their DNS provider, then call gregale_check_domain."
 	}

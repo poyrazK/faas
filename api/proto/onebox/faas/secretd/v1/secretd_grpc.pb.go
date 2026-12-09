@@ -30,6 +30,7 @@ const (
 	Secretd_OpenLogDrainHeader_FullMethodName         = "/onebox.faas.secretd.v1.Secretd/OpenLogDrainHeader"
 	Secretd_OpenTriggerConfig_FullMethodName          = "/onebox.faas.secretd.v1.Secretd/OpenTriggerConfig"
 	Secretd_OpenEdgeHeaderSecret_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/OpenEdgeHeaderSecret"
+	Secretd_OpenConsumerCredential_FullMethodName     = "/onebox.faas.secretd.v1.Secretd/OpenConsumerCredential"
 	Secretd_RegistryFetch_FullMethodName              = "/onebox.faas.secretd.v1.Secretd/RegistryFetch"
 	Secretd_MintInternalServiceToken_FullMethodName   = "/onebox.faas.secretd.v1.Secretd/MintInternalServiceToken"
 	Secretd_MintWorkflowIdentity_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/MintWorkflowIdentity"
@@ -81,6 +82,13 @@ type SecretdClient interface {
 	// secret_app_id's headers rules still references the value. secretd reads
 	// edge_rule_header_secrets itself and opens it with the edge seal domain.
 	OpenEdgeHeaderSecret(ctx context.Context, in *OpenEdgeHeaderSecretRequest, opts ...grpc.CallOption) (*OpenEdgeHeaderSecretResponse, error)
+	// OpenConsumerCredential opens one API consumer's upstream credential for
+	// the node that runs an instance of app_id (ADR-20261206150000 §3): the
+	// caller owns the app or holds a grant for it, the consumer is an active
+	// consumer of the app, and the envelope's namespace names the account,
+	// consumer and field. secretd reads consumer_credentials itself and opens
+	// it with the consumer seal domain.
+	OpenConsumerCredential(ctx context.Context, in *OpenConsumerCredentialRequest, opts ...grpc.CallOption) (*OpenConsumerCredentialResponse, error)
 	// RegistryFetch makes one read request to an app's private registry on
 	// the caller's behalf and streams the answer back (ADR-20261110210000
 	// slice 3j). secretd opens the app's registry password with the build seal
@@ -217,6 +225,16 @@ func (c *secretdClient) OpenEdgeHeaderSecret(ctx context.Context, in *OpenEdgeHe
 	return out, nil
 }
 
+func (c *secretdClient) OpenConsumerCredential(ctx context.Context, in *OpenConsumerCredentialRequest, opts ...grpc.CallOption) (*OpenConsumerCredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenConsumerCredentialResponse)
+	err := c.cc.Invoke(ctx, Secretd_OpenConsumerCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *secretdClient) RegistryFetch(ctx context.Context, in *RegistryFetchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RegistryFetchResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &Secretd_ServiceDesc.Streams[0], Secretd_RegistryFetch_FullMethodName, cOpts...)
@@ -338,6 +356,13 @@ type SecretdServer interface {
 	// secret_app_id's headers rules still references the value. secretd reads
 	// edge_rule_header_secrets itself and opens it with the edge seal domain.
 	OpenEdgeHeaderSecret(context.Context, *OpenEdgeHeaderSecretRequest) (*OpenEdgeHeaderSecretResponse, error)
+	// OpenConsumerCredential opens one API consumer's upstream credential for
+	// the node that runs an instance of app_id (ADR-20261206150000 §3): the
+	// caller owns the app or holds a grant for it, the consumer is an active
+	// consumer of the app, and the envelope's namespace names the account,
+	// consumer and field. secretd reads consumer_credentials itself and opens
+	// it with the consumer seal domain.
+	OpenConsumerCredential(context.Context, *OpenConsumerCredentialRequest) (*OpenConsumerCredentialResponse, error)
 	// RegistryFetch makes one read request to an app's private registry on
 	// the caller's behalf and streams the answer back (ADR-20261110210000
 	// slice 3j). secretd opens the app's registry password with the build seal
@@ -417,6 +442,9 @@ func (UnimplementedSecretdServer) OpenTriggerConfig(context.Context, *OpenTrigge
 }
 func (UnimplementedSecretdServer) OpenEdgeHeaderSecret(context.Context, *OpenEdgeHeaderSecretRequest) (*OpenEdgeHeaderSecretResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenEdgeHeaderSecret not implemented")
+}
+func (UnimplementedSecretdServer) OpenConsumerCredential(context.Context, *OpenConsumerCredentialRequest) (*OpenConsumerCredentialResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenConsumerCredential not implemented")
 }
 func (UnimplementedSecretdServer) RegistryFetch(*RegistryFetchRequest, grpc.ServerStreamingServer[RegistryFetchResponse]) error {
 	return status.Error(codes.Unimplemented, "method RegistryFetch not implemented")
@@ -604,6 +632,24 @@ func _Secretd_OpenEdgeHeaderSecret_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Secretd_OpenConsumerCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenConsumerCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).OpenConsumerCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_OpenConsumerCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).OpenConsumerCredential(ctx, req.(*OpenConsumerCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Secretd_RegistryFetch_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(RegistryFetchRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -761,6 +807,10 @@ var Secretd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OpenEdgeHeaderSecret",
 			Handler:    _Secretd_OpenEdgeHeaderSecret_Handler,
+		},
+		{
+			MethodName: "OpenConsumerCredential",
+			Handler:    _Secretd_OpenConsumerCredential_Handler,
 		},
 		{
 			MethodName: "MintInternalServiceToken",

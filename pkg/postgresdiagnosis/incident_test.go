@@ -96,3 +96,36 @@ func TestIncidentCorrelatesRecordedEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestIncidentLockFindingPriority(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		db           Check
+		dependencies IncidentDependencyGroup
+		wantCode     string
+		wantStatus   string
+	}{
+		{name: "healthy retained spans", wantCode: "lock_waits_observed", wantStatus: "attention"},
+		{name: "pending operation", db: Check{Status: Pending, Code: "database_pending"}, wantCode: "database_pending", wantStatus: "inconclusive"},
+		{name: "observed app regression", dependencies: IncidentDependencyGroup{LatencyRegression: true}, wantCode: "app_postgres_regression", wantStatus: "attention"},
+		{name: "observed app errors", dependencies: IncidentDependencyGroup{ErrorCalls: 2}, wantCode: "app_postgres_errors_observed", wantStatus: "attention"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now().UTC()
+			observed := IncidentEvidence{Status: "observed"}
+			pressure := &IncidentLivePressure{IncidentEvidence: observed, SampledAt: &now, Transactions: &IncidentLiveTransactions{LockWaits: 1}}
+			pressure.LockFinding = projectIncidentLockFinding(pressure)
+			report := IncidentReport{
+				Health: IncidentHealth{IncidentEvidence: observed}, Release: IncidentRelease{IncidentEvidence: observed},
+				Activity:     IncidentActivity{IncidentEvidence: observed},
+				Dependencies: IncidentDependencies{IncidentEvidence: observed, Groups: []IncidentDependencyGroup{tc.dependencies}},
+				LivePressure: pressure,
+			}
+			report.summarize(tc.db)
+			if report.Code != tc.wantCode || report.Status != tc.wantStatus || report.LivePressure.LockFinding == nil ||
+				report.LivePressure.LockFinding.Code != "lock_waits_observed" {
+				t.Fatalf("unexpected assessment: %+v", report)
+			}
+		})
+	}
+}

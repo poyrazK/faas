@@ -9,6 +9,10 @@ import type { ManagedPostgresSession } from './ManagedPostgresSession.js';
 export type ManagedPostgresSessionSample = {
   sampled_at: string;
   has_more: boolean;
+  /**
+   * Backend process explicitly included in the session sample.
+   */
+  selected_pid?: number;
   sessions: Array<ManagedPostgresSession>;
 };
 

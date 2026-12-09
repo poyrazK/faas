@@ -48,7 +48,7 @@ func (s *Store) scanOnlineBlobs(ctx context.Context, limit int) (err error) {
 		if !validScrubFindingID(digest) || entry.Name() != digest+".data" || !entry.Type().IsRegular() {
 			return ErrCorrupt
 		}
-		if s.retentionIndex.refs[digest] == 0 && s.retentionIndex.pins[digest] == 0 && (s.pending == nil || s.pending.Object.SHA256 != digest) {
+		if s.retentionIndex.refs[digest].count == 0 && s.retentionIndex.pins[digest] == 0 && (s.pending == nil || s.pending.Object.SHA256 != digest) {
 			path := s.replicationPath("blobs/" + entry.Name())
 			_, size, statErr := retainedFileProof(path)
 			if statErr != nil {

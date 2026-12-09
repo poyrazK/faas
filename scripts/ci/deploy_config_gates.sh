@@ -49,6 +49,7 @@ rules() {
     deploy/ansible/roles/prometheus/files/data_repair.rules.yml \
     deploy/ansible/roles/prometheus/files/database_nodes.rules.yml \
     pkg/promqlrules/data_placement.yaml \
+    pkg/promqlrules/object_node_follower.yaml \
     examples/event-acknowledgment-monitoring/preparation.rules.yml \
     examples/event-acknowledgment-monitoring/recovery.rules.yml
   promtool check config \
@@ -102,6 +103,7 @@ syntax() {
   ansible-playbook --syntax-check node_join_control_plane.yml
   # Operator-run drained kernel patch reboot (docs/runbooks/host-kernel-patch.md).
   ansible-playbook --syntax-check kernel_patch_reboot.yml
+  ansible-playbook --syntax-check object_storage_follower_monitoring.yml
 }
 
 # Syntax-check does not evaluate Jinja, so it would not catch a template
@@ -110,6 +112,7 @@ syntax() {
 templates() {
   : "${RUNNER_TEMP:=$(mktemp -d)}"
   cd deploy/ansible
+  ansible-playbook -i localhost, -c local tests/object_storage_follower_monitoring.yml
   test ! -e roles/prometheus/files/prometheus.service
   test ! -e roles/node_exporter/files/node_exporter.service
   ansible control_plane -i inventory/hosts.ini -c local \

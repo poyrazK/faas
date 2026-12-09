@@ -1,6 +1,7 @@
 package builderd
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -8,10 +9,10 @@ import (
 )
 
 // WithComposeBuildOptions sends the Compose build-time options (build.cache_from,
-// network, extra_hosts, shm_size, ulimits, labels; ADR-20261208130000) to the
-// builder guest. Turn it on once the runtime release that applies them has
-// reached the builder image: an older guest drops them and its acknowledgement
-// fails the build.
+// network, extra_hosts, shm_size, ulimits, labels; ADR-20261208130000) and
+// build.additional_contexts (ADR-20261209090000) to the builder guest. Turn it
+// on once the runtime release that applies them has reached the builder image:
+// an older guest drops them and its acknowledgement fails the build.
 func (b *Builderd) WithComposeBuildOptions(enabled bool) *Builderd {
 	b.composeBuildOptions = enabled
 	return b
@@ -24,7 +25,10 @@ func (b *Builderd) WithComposeBuildOptions(enabled bool) *Builderd {
 // none. Only Dockerfile builds receive options; ignored reports options that a
 // Railpack build drops. Without buildTimeOptions (FAAS_BUILDER_COMPOSE_BUILD_OPTIONS,
 // ADR-20261208130000) the build-time options are left out, as a builder guest
-// from before them would, and deferred reports that.
+// from before them would, and deferred reports that. Named contexts cannot be
+// left out that way, since FROM and COPY --from would then read the name from
+// a registry, so a build that declares them fails with
+// errBuildContextsUnavailable instead.
 func selectDockerfileBuild(app state.App, dep state.Deployment, reviewedSource bool, fw Framework, buildTimeOptions bool) (options *api.DockerfileBuildOptions, ignored, deferred bool, err error) {
 	options = declaredDockerfileBuild(app, dep)
 	if reviewedSource || options.IsZero() {
@@ -32,6 +36,9 @@ func selectDockerfileBuild(app state.App, dep state.Deployment, reviewedSource b
 	}
 	if fw != FrameworkDocker {
 		return nil, true, false, nil
+	}
+	if !buildTimeOptions && len(options.Contexts) > 0 {
+		return nil, false, false, errBuildContextsUnavailable
 	}
 	if !buildTimeOptions && options.HasBuildTimeOptions() {
 		options, deferred = options.WithoutBuildTimeOptions(), true
@@ -44,6 +51,10 @@ func selectDockerfileBuild(app state.App, dep state.Deployment, reviewedSource b
 	}
 	return options.Clone(), false, deferred, nil
 }
+
+// errBuildContextsUnavailable fails a build with build.additional_contexts
+// while the builder does not apply them yet.
+var errBuildContextsUnavailable = errors.New("build.additional_contexts are not available on this platform's builders yet; remove them from the service's build or deploy again later")
 
 // declaredDockerfileBuild returns the build options the deployment froze, else
 // the app's. A deployment that froze a profile without an inline Dockerfile

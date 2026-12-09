@@ -43,8 +43,8 @@ const (
 )
 
 func registerDocs(s *mcp.Server, m *management) {
-	register(s, m, "gregale_search_docs", "Search the published Gregale docs for how to use the CLI, deploys, configuration, limits and errors. Returns ranked sections with links; read one with gregale_get_docs_page.", m.searchDocs)
-	register(s, m, "gregale_get_docs_page", "Read a published Gregale docs page, or one section of it, as Markdown. Pass page and section from gregale_search_docs.", m.getDocsPage)
+	register(s, m, "gregale_search_docs", "Search published Gregale docs. Open a result with gregale_get_docs_page.", m.searchDocs)
+	register(s, m, "gregale_get_docs_page", "Read Gregale docs as Markdown using page and section from gregale_search_docs.", m.getDocsPage)
 }
 
 type docsSearchArgs struct {

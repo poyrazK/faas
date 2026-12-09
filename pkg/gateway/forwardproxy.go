@@ -715,6 +715,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			stopWriteGuard := sync.OnceFunc(guardResponseWrites(ctx, w))
 			defer stopWriteGuard()
 			stampDeploymentSmokeResponse(r.Context(), w.Header())
+			stampPreviewBrowserResponse(r.Context(), w.Header())
 			// Connection can nominate headers appearing anywhere in the
 			// frame, so filter the complete block before forwarding fields.
 			responseHeaders := make(http.Header, len(init.GetHeaders()))

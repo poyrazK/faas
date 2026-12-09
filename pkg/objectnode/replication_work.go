@@ -2,6 +2,7 @@ package objectnode
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"time"
 
@@ -66,11 +67,21 @@ func (w *replicaWorkBudget) waitEntries(ctx context.Context, n int) error {
 type pacedReplicaReader struct {
 	ctx    context.Context
 	reader io.Reader
-	work   *replicaWorkBudget
+	burst  int
+	wait   func(context.Context, int) error
 }
 
 func (r pacedReplicaReader) Read(p []byte) (int, error) {
-	if err := r.work.waitBytes(r.ctx, len(p)); err != nil {
+	p = p[:min(len(p), r.burst)]
+	if err := r.wait(r.ctx, len(p)); err != nil {
+		if ctxErr := r.ctx.Err(); ctxErr != nil {
+			return 0, ctxErr
+		}
+		// The read fits in a burst. WaitN can also reject a reservation
+		// before the deadline when the required wait would exceed it.
+		if _, hasDeadline := r.ctx.Deadline(); hasDeadline {
+			return 0, fmt.Errorf("%w: %w", context.DeadlineExceeded, err)
+		}
 		return 0, err
 	}
 	return r.reader.Read(p)

@@ -135,7 +135,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261208091358100_sandbox_exec_actions.sql", "20261208091358200_sandbox_exec_actions_validate.sql",
 		// ADR-20261124075005 amendment 23: desktop_steps (kind CHECK v8).
 		"20261208100512100_sandbox_desktop_steps.sql", "20261208100512200_sandbox_desktop_steps_validate.sql",
-		"20261208200133100_sandbox_desktop_find_text.sql", "20261208200133200_sandbox_desktop_find_text_validate.sql"} {
+		// ADR-20261207161113 §1: docker on sandbox sessions.
+		"20261208163339100_sandbox_docker.sql",
+		// ADR-20261124075005 amendment 25: desktop_find_text (kind CHECK v9).
+		"20261209161822100_sandbox_desktop_find_text.sql", "20261209161822200_sandbox_desktop_find_text_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

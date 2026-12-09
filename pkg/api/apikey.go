@@ -360,6 +360,11 @@ const (
 	// without granting deployment or secret-management permissions.
 	ScopeRunsRead  = "runs:read"
 	ScopeRunsWrite = "runs:write"
+	// Sandbox credentials let an agent use sandbox sessions and their
+	// account kit without deploy authority (ADR-20261208082038);
+	// sandboxes:write includes reads.
+	ScopeSandboxesRead  = "sandboxes:read"
+	ScopeSandboxesWrite = "sandboxes:write"
 	// Issue #395 / ADR-045: env:read scopes the GET endpoint;
 	// env:write scopes PUT/DELETE. Distinct codes from secrets:* so
 	// the secret-quota bypass argument is closed — a customer can't
@@ -439,6 +444,10 @@ const (
 	// stored key (ADR-20261102203228). It is not in validScopes: no API key
 	// carries it.
 	ScopePreviewsRead = "previews:read"
+	// ScopePreviewsVerify is issued only by OIDC and binds to a single PR preview app.
+	ScopePreviewsVerify = "previews:verify"
+	// ScopePreviewsRequest is minted only in an app-bound agent token.
+	ScopePreviewsRequest = "previews:request"
 	// ScopeLogsWindowRead is issued only to an app-bound OIDC bearer. It
 	// permits one bounded runtime-log query, never tails or other read APIs.
 	ScopeLogsWindowRead = "logs_window:read"
@@ -475,6 +484,8 @@ var validScopes = map[string]struct{}{
 	ScopeUsageRead:                  {},
 	ScopeRunsRead:                   {},
 	ScopeRunsWrite:                  {},
+	ScopeSandboxesRead:              {},
+	ScopeSandboxesWrite:             {},
 	ScopeEnvRead:                    {},
 	ScopeEnvWrite:                   {},
 	ScopeRegistryCredentialsRead:    {},
@@ -586,6 +597,12 @@ var (
 	// ScopesRunsWriteSurface retains deploy:write compatibility and allows a
 	// purpose-built runs:write key to submit or cancel disposable executions.
 	ScopesRunsWriteSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeRunsWrite}
+
+	// ScopesSandboxesReadSurface and ScopesSandboxesWriteSurface are the
+	// sandbox session routes and their account kit (ADR-20261208082038).
+	// They keep apps:read and deploy:write compatibility.
+	ScopesSandboxesReadSurface  = []string{ScopeAdmin, ScopeAppsRead, ScopeSandboxesRead, ScopeSandboxesWrite}
+	ScopesSandboxesWriteSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeSandboxesWrite}
 
 	// ScopesDeploymentReadSurface: read one deployment by opaque ID.
 	// deploy:write is admitted so a least-privilege CI token can poll the
