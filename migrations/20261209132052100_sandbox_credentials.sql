@@ -1,10 +1,10 @@
--- filename: 20261209111000100_sandbox_credentials.sql
+-- filename: 20261209132052100_sandbox_credentials.sql
 -- migration-compat: expand
 
 -- +goose Up
 -- New nullable columns on sandbox_sessions, added bare; their CHECKs are NOT
 -- VALID, so adding them locks sandbox_sessions briefly without scanning it.
--- 20261209111000200 validates them.
+-- 20261209132052200 validates them.
 SET LOCAL lock_timeout = '5s';
 -- ADR-20261208174206 §6: a session's brokered credentials. apid is the only
 -- writer. credentials_sealed holds the values and the session's broker CA,
