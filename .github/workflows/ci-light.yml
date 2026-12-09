@@ -95,7 +95,8 @@ jobs:
       - name: free runner disk before restoring the lint cache
         run: |
           df -h .
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          # Hosted runners now have ~85 GB free; the delete took ~100 s, so run it only when space is short.
+          if (( $(df --output=avail -BG / | tail -1 | tr -dc 0-9) < 30 )); then sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; fi
           df -h .
       # The light tier owns the go-lint family (golangci-lint analysis cache
       # included): main pushes save it, pull requests only restore it.
@@ -426,8 +427,22 @@ jobs:
         run: make daemon-deps-check
       - name: MemStore stub guard
         run: make memstore-stubs-check
+      # The contract is FAAS_* string literals in daemon code checked against
+      # pkg/daemonunitspec and the deploy config. The literal scan is fast and
+      # always runs; the Go test (~2 min, mostly compile) runs only when that
+      # contract can have changed: a diff line naming FAAS_, or the contract
+      # package, deploy config, its doc, the script or the module.
       - name: daemon environment contract
-        run: make env-contract-check
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] \
+            || git diff --name-only "$LIGHT_DIFF_BASE" HEAD | grep -qE '^(pkg/daemonunitspec/|deploy/|docs/ops/env-contract\.md$|scripts/ci/check_env_contract\.sh$|Makefile$|go\.(mod|sum)$)' \
+            || git diff -U0 "$LIGHT_DIFF_BASE" HEAD | grep -qE '^[-+][^-+].*FAAS_'; then
+            make env-contract-check
+          else
+            bash scripts/ci/check_env_contract.sh
+            echo "no FAAS_* or contract change: skipped the daemonunitspec contract test"
+          fi
       # ADR-20261023115741: every customer entry point (route, CLI command,
       # manifest key, flag, SDK file, table, ...) maps to a row of
       # docs/ga-capability-inventory.md, so nothing ships without a tier and
@@ -544,8 +559,17 @@ jobs:
       # hostnames and paths; handlers log the error instead.
       - name: problem detail check
         run: go run ./scripts/ci/problemdetailcheck
+      # Static checks of migrations/ (~2 min, a -race test build): on pull
+      # requests only when migrations/, the module or the Makefile change.
       - name: migrations check (static)
-        run: make migrations-check
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] \
+            || git diff --name-only "$LIGHT_DIFF_BASE" HEAD | grep -qE '^(migrations/|Makefile$|go\.(mod|sum)$)'; then
+            make migrations-check
+          else
+            echo "no migrations change"
+          fi
       - name: select migration changes
         id: migrations
         run: |
@@ -649,7 +673,8 @@ jobs:
       - name: free runner disk for the test builds
         run: |
           df -h / "$RUNNER_TEMP"
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          # Hosted runners now have ~85 GB free; the delete took ~100 s, so run it only when space is short.
+          if (( $(df --output=avail -BG / | tail -1 | tr -dc 0-9) < 30 )); then sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; fi
           df -h / "$RUNNER_TEMP"
       # Main pushes save one family per shard; pull requests only restore.
       # The race-built pg shard 1 family is the cold-start fallback.

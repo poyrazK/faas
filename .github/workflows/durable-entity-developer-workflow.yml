@@ -46,11 +46,17 @@ jobs:
         working-directory: sdk/node
 
   go-source-workflow:
+    # Pull requests build without -race on all 4 cores and reuse main's
+    # non-race ci-light shard 3 cache (it holds the apidserver test build).
+    # The race build under 2 cores and GOGC=10 compiled cold on every PR
+    # (~20 of the job's ~22 minutes; no setup-go cache survived the 10 GB
+    # repository limit). ci.yml's nightly call keeps -race and its bounds.
     env:
-      GOMEMLIMIT: 3GiB
+      RACE: ${{ github.event_name == 'pull_request' && '' || '-race' }}
+      GOMEMLIMIT: ${{ github.event_name == 'pull_request' && '6GiB' || '3GiB' }}
       GOGC: '50'
-      GOMAXPROCS: '2'
-      GOFLAGS: '-p=2'
+      GOMAXPROCS: ${{ github.event_name == 'pull_request' && '4' || '2' }}
+      GOFLAGS: ${{ github.event_name == 'pull_request' && '-p=4' || '-p=2' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -77,21 +83,27 @@ jobs:
           key: setup-go-${{ runner.os }}-x64-ubuntu24-go-pr-restore-only
           restore-keys: |
             setup-go-${{ runner.os }}-x64-ubuntu24-go-
+            go-light-test-3-${{ runner.os }}-go1.26.11-
       - name: Verify generated durable entity protocol contracts
         run: |
           python3 scripts/gen-durable-entity-contract.py
           git diff --exit-code
       - name: Verify declared project artifacts and metadata diagnostics
-        run: go test -race ./pkg/durableentity ./pkg/durableentity/project ./pkg/durableentity/visibility ./pkg/durableentity/socket ./pkg/apid/durable
+        run: |
+          # shellcheck disable=SC2086 # RACE is empty or -race
+          go test $RACE ./pkg/durableentity ./pkg/durableentity/project ./pkg/durableentity/visibility ./pkg/durableentity/socket ./pkg/apid/durable
       - name: Verify CLI workflow, read-only inspection and generated reference
-        run: go test -race ./cmd/gregale -run 'Test(DurableEntity|Entity|MarkdownReferenceFresh)' -count=1
+        run: |
+          # shellcheck disable=SC2086 # RACE is empty or -race
+          go test $RACE ./cmd/gregale -run 'Test(DurableEntity|Entity|MarkdownReferenceFresh)' -count=1
 
       - name: Verify authenticated entity sockets, quotas, alarms and restore admission
         run: |
           # Match the repository race-build bounds for the large API package.
           # Cold API race compilation can be quiet for several minutes. Keep
           # its progress visible without masking the test process exit status.
-          GOMEMLIMIT=2GiB GOGC=10 go test -race "-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1" ./pkg/apid/apidserver -run 'Test(DurableEntitySocket|DurableEntityAlarm|ApplicationValidatedRestore|EntityExportRestore)' -count=1 -v -timeout=2m &
+          # shellcheck disable=SC2086 # RACE is empty or -race
+          ${RACE:+env GOMEMLIMIT=2GiB GOGC=10} go test $RACE "-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1" ./pkg/apid/apidserver -run 'Test(DurableEntitySocket|DurableEntityAlarm|ApplicationValidatedRestore|EntityExportRestore)' -count=1 -v -timeout=2m &
           api_check_pid=$!
           while kill -0 "$api_check_pid" 2>/dev/null; do
             sleep 30
