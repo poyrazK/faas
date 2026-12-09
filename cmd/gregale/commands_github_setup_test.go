@@ -293,6 +293,8 @@ func TestCmdGithubSetupNativePreviewChecksAccountBeforeWriting(t *testing.T) {
 			}
 			t.Chdir(root)
 
+			const previewWorkflowPath = ".github/workflows/gregale-preview-api.yml"
+			const browserSpec = "tests/preview.spec.ts"
 			var policyWrites int
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -300,7 +302,7 @@ func TestCmdGithubSetupNativePreviewChecksAccountBeforeWriting(t *testing.T) {
 				case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/api/github":
 					_, _ = w.Write([]byte(`{"connected":true,"installation_id":42,"repo_full_name":"acme/api","production_branch":"main"}`))
 				case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/api/github/deployment-policy":
-					_, _ = w.Write([]byte(`{"production_trigger":"actions","preview_mode":"app","native_preview_required":false,"ci_gate":{"workflow":".github/workflows/ci.yml","deploy_workflow":".github/workflows/gregale.yml"}}`))
+					_, _ = w.Write([]byte(`{"project_id":"project","production_trigger":"actions","preview_mode":"app","native_preview_required":false,"ci_gate":{"workflow":".github/workflows/ci.yml","deploy_workflow":".github/workflows/gregale.yml"}}`))
 				case r.Method == http.MethodGet && r.URL.Path == "/v1/capabilities":
 					_ = json.NewEncoder(w).Encode(api.CapabilitiesResponse{Capabilities: []api.CapabilityStatus{
 						{Key: "verification-contracts", Enabled: enabled},
@@ -309,7 +311,9 @@ func TestCmdGithubSetupNativePreviewChecksAccountBeforeWriting(t *testing.T) {
 					policyWrites++
 					var patch api.GitHubDeploymentPolicyPatch
 					if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || patch.PreviewEnabled == nil || !*patch.PreviewEnabled ||
-						patch.ProductionTrigger != nil || patch.CIGate != nil || patch.NativePreviewRequired == nil || !*patch.NativePreviewRequired {
+						patch.ProductionTrigger != nil || patch.CIGate != nil || patch.NativePreviewRequired == nil || !*patch.NativePreviewRequired ||
+						patch.PreviewBrowserWorkflow == nil || *patch.PreviewBrowserWorkflow != previewWorkflowPath ||
+						patch.PreviewBrowserSpec == nil || *patch.PreviewBrowserSpec != browserSpec {
 						t.Errorf("native preview policy patch = %+v, %v", patch, err)
 					}
 					_, _ = w.Write([]byte(`{"production_trigger":"actions","preview_mode":"app","preview_enabled":true,"native_preview_required":true}`))
@@ -335,13 +339,20 @@ func TestCmdGithubSetupNativePreviewChecksAccountBeforeWriting(t *testing.T) {
 			if err := os.WriteFile(workflowFile, []byte(stagedWorkflow), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			code := cmdGithubSetup([]string{"api", "--native-preview-verification", "--force"})
+			code := cmdGithubSetup([]string{"api", "--native-preview-verification", "--force",
+				"--require-preview-browser-check", browserSpec, "--preview-action-sha", strings.Repeat("a", 40)})
 			workflow, err := os.ReadFile(workflowFile)
+			preview, previewErr := os.ReadFile(filepath.Join(root, previewWorkflowPath))
 			if enabled {
-				if code != 0 || policyWrites != 1 || err != nil || string(workflow) != stagedWorkflow {
+				if code != 0 || policyWrites != 1 || err != nil || string(workflow) != stagedWorkflow ||
+					previewErr != nil || !strings.Contains(string(preview), "browser-check:") || !strings.Contains(string(preview), "run-name:") ||
+					strings.Contains(string(preview), "  deploy:") {
 					t.Fatalf("enabled native setup = %d, writes %d, workflow error %v: %s", code, policyWrites, err, out.String())
 				}
-			} else if code == 0 || policyWrites != 0 || err != nil || string(workflow) != stagedWorkflow {
+				if code := cmdGithubSetup([]string{"api", "--repo", "acme/api", "--dry-run", "--force", "--workflow", previewWorkflowPath}); code == 0 {
+					t.Fatal("production setup accepted a preview-only workflow as its output")
+				}
+			} else if code == 0 || policyWrites != 0 || err != nil || string(workflow) != stagedWorkflow || !os.IsNotExist(previewErr) {
 				t.Fatalf("unavailable native setup = %d, writes %d, workflow error %v: %s", code, policyWrites, err, out.String())
 			}
 		})

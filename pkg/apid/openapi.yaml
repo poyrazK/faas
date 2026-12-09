@@ -116512,7 +116512,7 @@ components:
       properties:
         native_preview_required:
           type: boolean
-          description: Require an exact native response receipt for this app's GitHub preview check.
+          description: Set or clear this app's exact-release native check requirement.
         ci_gate: { $ref: '#/components/schemas/GitHubCIGate' }
         root_dir: { type: string, maxLength: 255 }
         ignored_paths:

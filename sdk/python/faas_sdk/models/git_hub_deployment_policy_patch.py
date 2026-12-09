@@ -32,7 +32,7 @@ class GitHubDeploymentPolicyPatch:
     """Partial replacement for a project's GitHub deployment policy."""
 
     native_preview_required: bool | Unset = UNSET
-    """Require an exact native response receipt for this app's GitHub preview check."""
+    """Set or clear this app's exact-release native check requirement."""
     ci_gate: GitHubCIGate | Unset = UNSET
     """The upstream CI workflow file and the deploy workflow file for GitHub CI-gated releases."""
     root_dir: str | Unset = UNSET

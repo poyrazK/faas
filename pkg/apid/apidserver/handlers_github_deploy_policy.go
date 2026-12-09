@@ -227,22 +227,6 @@ func (s *server) patchGitHubDeployPolicy(w http.ResponseWriter, r *http.Request,
 			"Invalid GitHub deployment policy", err.Error()))
 		return
 	}
-	if req.NativePreviewRequired != nil {
-		if req != (githubDeployPolicyPatch{NativePreviewRequired: req.NativePreviewRequired}) {
-			api.WriteProblem(w, api.ErrValidation("submit the native preview requirement separately from project policy changes"))
-			return
-		}
-		if *req.NativePreviewRequired && current.PreviewMode == state.PreviewModeBranch {
-			api.WriteProblem(w, api.ErrValidation("switch to app-mode previews before requiring native preview verification"))
-			return
-		}
-		if problem := s.updateAppGitHubPolicy(r, app, acct, state.GitHubAppPolicyPatch{NativePreviewRequired: req.NativePreviewRequired}); problem != nil {
-			api.WriteProblem(w, problem)
-			return
-		}
-		s.writeGitHubDeployPolicy(w, r, app, current)
-		return
-	}
 	if req.RequirePreviewBrowser != nil {
 		if req != (githubDeployPolicyPatch{RequirePreviewBrowser: req.RequirePreviewBrowser}) {
 			api.WriteProblem(w, api.ErrValidation("submit the browser check proof separately from other policy changes"))
@@ -262,26 +246,40 @@ func (s *server) patchGitHubDeployPolicy(w http.ResponseWriter, r *http.Request,
 	}
 	var stored state.GitHubDeployPolicy
 	var err error
-	if updater, ok := store.(state.GitHubDeployPolicyUpdater); ok {
+	if updater, ok := store.(state.GitHubNativeProjectPolicyUpdater); ok {
+		stored, err = updater.UpdateGitHubDeployPolicyWithNativePreview(r.Context(), current, app.ID, req.NativePreviewRequired)
+	} else if req.NativePreviewRequired != nil {
+		api.WriteProblem(w, api.ErrCapacity("native preview policy storage is unavailable"))
+		return
+	} else if updater, ok := store.(state.GitHubDeployPolicyUpdater); ok {
 		stored, err = updater.UpdateGitHubDeployPolicy(r.Context(), current)
 	} else {
 		stored, err = store.UpsertGitHubDeployPolicy(r.Context(), current)
 	}
 	if err != nil {
+		if errors.Is(err, state.ErrNativePreviewRequiresAppMode) {
+			api.WriteProblem(w, api.ErrValidation("native preview verification requires app mode. Select app mode or clear the requirement on the enrolled apps."))
+			return
+		}
 		if errors.Is(err, state.ErrConflict) {
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, "github_deploy_policy_changed",
 				"GitHub deployment policy changed", "Read the current policy and retry your edit."))
 			return
 		}
 		if errors.Is(err, state.ErrNotFound) {
-			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "not_found", "Project not found", "the app project no longer exists"))
+			if req.NativePreviewRequired != nil {
+				api.WriteProblem(w, api.NewProblem(http.StatusConflict, "github_not_bound",
+					"GitHub is not connected to this app", "bind a repository before changing its GitHub deployment policy"))
+			} else {
+				api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "not_found", "Project not found", "the app project no longer exists"))
+			}
 			return
 		}
 		api.WriteProblem(w, api.ErrCapacity("could not save GitHub deployment policy"))
 		return
 	}
 	acctID := acct.ID
-	s.audit.Emit(r.Context(), "github.deploy_policy.updated", &acctID, map[string]any{
+	fields := map[string]any{
 		"app_id":                 app.ID,
 		"project_id":             app.ProjectID,
 		"root_dir":               stored.RootDir,
@@ -293,9 +291,19 @@ func (s *server) patchGitHubDeployPolicy(w http.ResponseWriter, r *http.Request,
 		"preview_service_policy": stored.PreviewServicePolicy,
 		"production_trigger":     stored.ProductionTrigger,
 		"preview_mode":           githubPreviewMode(stored.PreviewMode),
-	})
+	}
+	if req.NativePreviewRequired != nil {
+		fields["native_preview_required"] = *req.NativePreviewRequired
+	}
+	s.audit.Emit(r.Context(), "github.deploy_policy.updated", &acctID, fields)
 	if problem := s.retireProjectPreviewsWhenOff(r.Context(), acct.ID, app.ProjectID, stored); problem != nil {
 		api.WriteProblem(w, problem)
+		return
+	}
+	if req.NativePreviewRequired != nil {
+		response := githubDeployPolicyDTO(stored, app)
+		response.NativePreviewRequired = req.NativePreviewRequired
+		writeJSON(w, http.StatusOK, response)
 		return
 	}
 	s.writeGitHubDeployPolicy(w, r, app, stored)

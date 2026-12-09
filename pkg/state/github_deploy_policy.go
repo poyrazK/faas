@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 const (
@@ -183,6 +184,14 @@ type GitHubDeployPolicyUpdater interface {
 	UpdateGitHubDeployPolicy(context.Context, GitHubDeployPolicy) (GitHubDeployPolicy, error)
 }
 
+// GitHubNativeProjectPolicyUpdater applies the project policy and optional
+// app-level requirement in one transaction.
+type GitHubNativeProjectPolicyUpdater interface {
+	UpdateGitHubDeployPolicyWithNativePreview(context.Context, GitHubDeployPolicy, string, *bool) (GitHubDeployPolicy, error)
+}
+
+var ErrNativePreviewRequiresAppMode = errors.New("native preview verification requires app-mode previews")
+
 // Validate checks the untrusted customer-facing policy before it reaches
 // either Postgres or githubd's source tree walker.
 func (p GitHubDeployPolicy) Validate() error {
@@ -291,14 +300,18 @@ func (m *MemStore) GetGitHubDeployPolicy(_ context.Context, projectID, accountID
 }
 
 func (m *MemStore) UpsertGitHubDeployPolicy(_ context.Context, policy GitHubDeployPolicy) (GitHubDeployPolicy, error) {
-	return m.saveGitHubDeployPolicy(policy, false)
+	return m.saveGitHubDeployPolicy(policy, false, "", nil)
 }
 
 func (m *MemStore) UpdateGitHubDeployPolicy(_ context.Context, policy GitHubDeployPolicy) (GitHubDeployPolicy, error) {
-	return m.saveGitHubDeployPolicy(policy, true)
+	return m.saveGitHubDeployPolicy(policy, true, "", nil)
 }
 
-func (m *MemStore) saveGitHubDeployPolicy(policy GitHubDeployPolicy, compareVersion bool) (GitHubDeployPolicy, error) {
+func (m *MemStore) UpdateGitHubDeployPolicyWithNativePreview(_ context.Context, policy GitHubDeployPolicy, appID string, required *bool) (GitHubDeployPolicy, error) {
+	return m.saveGitHubDeployPolicy(policy, true, appID, required)
+}
+
+func (m *MemStore) saveGitHubDeployPolicy(policy GitHubDeployPolicy, compareVersion bool, appID string, required *bool) (GitHubDeployPolicy, error) {
 	if policy.ProductionTrigger == "" {
 		policy.ProductionTrigger = ProductionTriggerWebhook
 	}
@@ -316,6 +329,29 @@ func (m *MemStore) saveGitHubDeployPolicy(policy GitHubDeployPolicy, compareVers
 	}
 	if compareVersion && !m.githubDeployPolicies[policy.ProjectID].UpdatedAt.Equal(policy.UpdatedAt) {
 		return GitHubDeployPolicy{}, ErrConflict
+	}
+	binding := m.githubBindings[appID]
+	if required != nil {
+		app := m.apps[appID]
+		if app.ProjectID != policy.ProjectID || app.AccountID != policy.AccountID ||
+			binding.InstallID == 0 || binding.AccountID != policy.AccountID {
+			return GitHubDeployPolicy{}, ErrNotFound
+		}
+		binding.NativePreviewRequired = *required
+	}
+	if policy.PreviewMode == PreviewModeBranch {
+		for id, candidate := range m.githubBindings {
+			if id == appID && required != nil {
+				candidate = binding
+			}
+			app := m.apps[id]
+			if candidate.NativePreviewRequired && app.ProjectID == policy.ProjectID && app.AccountID == policy.AccountID && app.Status != AppDeleted {
+				return GitHubDeployPolicy{}, ErrNativePreviewRequiresAppMode
+			}
+		}
+	}
+	if required != nil {
+		m.githubBindings[appID] = binding
 	}
 	policy.IgnoredPaths = append([]string(nil), policy.IgnoredPaths...)
 	policy.UpdatedAt = time.Now().UTC()
@@ -360,14 +396,78 @@ func (s *PgStore) GetGitHubDeployPolicy(ctx context.Context, projectID, accountI
 }
 
 func (s *PgStore) UpsertGitHubDeployPolicy(ctx context.Context, policy GitHubDeployPolicy) (GitHubDeployPolicy, error) {
-	return s.saveGitHubDeployPolicy(ctx, policy, nil)
+	return s.updateGitHubDeployPolicy(ctx, policy, nil, "", nil)
 }
 
 func (s *PgStore) UpdateGitHubDeployPolicy(ctx context.Context, policy GitHubDeployPolicy) (GitHubDeployPolicy, error) {
-	return s.saveGitHubDeployPolicy(ctx, policy, &policy.UpdatedAt)
+	return s.UpdateGitHubDeployPolicyWithNativePreview(ctx, policy, "", nil)
 }
 
-func (s *PgStore) saveGitHubDeployPolicy(ctx context.Context, policy GitHubDeployPolicy, expected *time.Time) (GitHubDeployPolicy, error) {
+func (s *PgStore) UpdateGitHubDeployPolicyWithNativePreview(ctx context.Context, policy GitHubDeployPolicy, appID string, required *bool) (GitHubDeployPolicy, error) {
+	return s.updateGitHubDeployPolicy(ctx, policy, &policy.UpdatedAt, appID, required)
+}
+
+func (s *PgStore) updateGitHubDeployPolicy(ctx context.Context, policy GitHubDeployPolicy, expected *time.Time, appID string, required *bool) (GitHubDeployPolicy, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return GitHubDeployPolicy{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Serialize mode changes and native enrollment even before the first
+	// project deployment policy row has been created.
+	var projectID string
+	if err := tx.QueryRow(ctx, `select id::text from projects where id=$1 and account_id=$2
+		for no key update`, policy.ProjectID, policy.AccountID).Scan(&projectID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return GitHubDeployPolicy{}, ErrNotFound
+		}
+		return GitHubDeployPolicy{}, err
+	}
+	if required != nil {
+		var boundProjectID string
+		err := tx.QueryRow(ctx, `select project_id::text from apps where id=$1 and account_id=$2
+			and project_id=$3 and deleted_at is null for update`, appID, policy.AccountID, projectID).Scan(&boundProjectID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return GitHubDeployPolicy{}, ErrNotFound
+		}
+		if err != nil {
+			return GitHubDeployPolicy{}, err
+		}
+		if err := updateGitHubAppPolicy(ctx, tx, appID, policy.AccountID, GitHubAppPolicyPatch{NativePreviewRequired: required}); err != nil {
+			return GitHubDeployPolicy{}, err
+		}
+	}
+	if policy.PreviewMode == PreviewModeBranch {
+		enabled, err := projectRequiresGitHubNativePreview(ctx, tx, projectID, policy.AccountID)
+		if err != nil {
+			return GitHubDeployPolicy{}, err
+		}
+		if enabled {
+			return GitHubDeployPolicy{}, ErrNativePreviewRequiresAppMode
+		}
+	}
+	stored, err := saveGitHubDeployPolicy(ctx, tx, policy, expected)
+	if err != nil {
+		return GitHubDeployPolicy{}, err
+	}
+	return stored, tx.Commit(ctx)
+}
+
+// ProjectRequiresGitHubNativePreview checks the enrolled app bindings in a
+// project, including when an older environment-branch build finishes later.
+func (s *PgStore) ProjectRequiresGitHubNativePreview(ctx context.Context, projectID, accountID string) (bool, error) {
+	return projectRequiresGitHubNativePreview(ctx, s.pool, projectID, accountID)
+}
+
+func projectRequiresGitHubNativePreview(ctx context.Context, db sqlc.DBTX, projectID, accountID string) (bool, error) {
+	var enabled bool
+	err := db.QueryRow(ctx, `select exists (select 1 from apps where project_id=$1 and account_id=$2
+		and github_native_preview_required and github_install_id is not null and deleted_at is null
+		and status <> 'deleted')`, projectID, accountID).Scan(&enabled)
+	return enabled, err
+}
+
+func saveGitHubDeployPolicy(ctx context.Context, db sqlc.DBTX, policy GitHubDeployPolicy, expected *time.Time) (GitHubDeployPolicy, error) {
 	if policy.ProductionTrigger == "" {
 		policy.ProductionTrigger = ProductionTriggerWebhook
 	}
@@ -383,7 +483,7 @@ func (s *PgStore) saveGitHubDeployPolicy(ctx context.Context, policy GitHubDeplo
 	}
 	var stored GitHubDeployPolicy
 	var storedRaw, storedGate []byte
-	err = s.pool.QueryRow(ctx, `
+	err = db.QueryRow(ctx, `
 		insert into github_deploy_policies
 		    (project_id, account_id, root_dir, ignored_paths, preview_enabled, preview_ttl_hours,
 		     preview_service_policy, production_trigger, preview_bot_prs, preview_draft_prs, preview_mode, preview_browser_spec, preview_browser_advisory, preview_browser_workflow, preview_browser_generation, ci_gate, updated_at)

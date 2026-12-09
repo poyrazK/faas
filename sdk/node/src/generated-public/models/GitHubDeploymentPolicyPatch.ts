@@ -9,7 +9,7 @@ import type { PreviewBrowserRequirement } from './PreviewBrowserRequirement.js';
  */
 export type GitHubDeploymentPolicyPatch = {
   /**
-   * Require an exact native response receipt for this app's GitHub preview check.
+   * Set or clear this app's exact-release native check requirement.
    */
   native_preview_required?: boolean;
   ci_gate?: GitHubCIGate;
