@@ -1,4 +1,4 @@
--- filename: 20261209111036100_api_key_sandboxes_scopes.sql
+-- filename: 20261209132050100_api_key_sandboxes_scopes.sql
 -- migration-compat: expand
 -- ADR-20261208082038: sandboxes:read and sandboxes:write let a key use
 -- sandbox sessions and their account kit without deploy authority.
