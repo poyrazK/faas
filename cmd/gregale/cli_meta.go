@@ -1066,16 +1066,19 @@ var cliCommands = []cliCommand{
 				Short: "Manage app-to-bucket compute bindings",
 				Subcommands: []cliSub{
 					{Name: "list", Short: "List safe binding metadata", Positionals: []string{"<app>", "<bucket>"}, Examples: []string{"gregale app binding object-storage list my-api assets"}},
+					{Name: "audit", Short: "List bindings that still hand their app a stored key", Notes: []string{"Without <app> it checks every app you can see."}, Positionals: []string{"[<app>]"}, Examples: []string{"gregale app binding object-storage audit", "gregale app binding object-storage audit my-api --json"}},
 					{Name: "rotate", Short: "Rotate a binding credential and optionally wait for retirement", Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Flags: []cliFlag{
 						{Name: "wait", Short: "wait for the previous credential to retire"},
 						{Name: "wait-timeout", Short: "maximum time to wait for rotation (default 5m)", Value: "DURATION"},
 						{Name: "poll-interval", Short: "status polling interval while waiting (default 1s)", Value: "DURATION"},
 					}, Examples: []string{"gregale app binding object-storage rotate my-api assets BINDING_ID --wait"}},
-					{Name: "keyless", Short: "Switch a binding from a stored key to workload-identity credentials", Notes: []string{"Preview. The app's instances roll onto the keyless variables; the old key stops when the refresh finishes. Switching back means binding again without --keyless."}, Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Flags: []cliFlag{
+					{Name: "keyless", Short: "Switch a binding from a stored key to workload-identity credentials", Notes: []string{"Preview. The app's instances roll onto the keyless variables; the old key stops when the refresh finishes. Switching back means binding again without --keyless.", "With --all, give only <app>: every stored-key binding of the app switches after one confirmation."}, Positionals: []string{"<app>", "[<bucket>]", "[<binding-id>]"}, Flags: []cliFlag{
+						{Name: "all", Short: "switch every stored-key binding of the app"},
+						{Name: "yes", Short: "with --all, switch without asking"},
 						{Name: "wait", Short: "wait for the old key to retire"},
 						{Name: "wait-timeout", Short: "maximum time to wait for the switch (default 5m)", Value: "DURATION"},
 						{Name: "poll-interval", Short: "status polling interval while waiting (default 1s)", Value: "DURATION"},
-					}, Examples: []string{"gregale app binding object-storage keyless my-api assets BINDING_ID --wait"}},
+					}, Examples: []string{"gregale app binding object-storage keyless my-api assets BINDING_ID --wait", "gregale app binding object-storage keyless my-api --all --wait"}},
 					{Name: "revoke", Short: "Revoke a binding credential", Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Examples: []string{"gregale app binding object-storage revoke my-api assets BINDING_ID"}},
 				},
 			},

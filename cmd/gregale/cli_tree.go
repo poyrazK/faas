@@ -677,6 +677,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"api route migration check", "routes migration gate"},
 	{"api route migration verify", "routes migration server-check"},
 	{"app binding call", "bindings smoke"},
+	{"app binding object-storage convert", "bindings object-storage keyless"},
 	{"app binding probe-policy set", "bindings probe-policy"},
 	{"app binding verification", "bindings verification-runs"},
 	{"workflow stored failure-recovery evidence", "stored-workflows failure-recovery-evidence"},
