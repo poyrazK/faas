@@ -8,6 +8,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ApiConsumer struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Status    string
+	RevokedAt pgtype.Timestamptz
+}
+
 type App struct {
 	ID        pgtype.UUID
 	ProjectID pgtype.UUID
@@ -44,6 +52,14 @@ type Build struct {
 	Status          string
 	StartedAt       pgtype.Timestamptz
 	BuilderNodeName pgtype.Text
+}
+
+type ConsumerCredential struct {
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	ConsumerID  pgtype.UUID
+	Name        string
+	SealedValue []byte
 }
 
 type CrashCapture struct {
