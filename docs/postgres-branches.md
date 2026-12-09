@@ -38,8 +38,8 @@ What you can choose:
   branch's app bindings and deletes it for good, with no 7-day undo.
   `expires_at` in `get` and `list` shows when.
 - **Its name.** A branch is a database, so its name must be unused in your
-  account. Prefix it with the source, as in `orders-try`, so a list of
-  databases stays readable.
+  account. Pick one that says what the branch is for, such as `orders-try`
+  or `pr-42`.
 
 ## Try a migration on it
 
@@ -65,11 +65,13 @@ Nothing in this touches `orders` or the apps bound to it.
 
 ## One branch per pull request
 
-In CI, name the branch after the pull request and give it a TTL longer than
-the review usually takes, so a forgotten branch still goes away:
+In CI, name the branch after the pull request, give it a TTL longer than
+the review usually takes so a forgotten branch still goes away, and bind it
+to the pull request's preview app:
 
 ```sh
-gregale postgres branch orders "orders-pr-$PR_NUMBER" --ttl 1d
+gregale postgres branch orders pr-42 --ttl 1d
+gregale postgres attach pr-42 my-api-pr-42 --env DATABASE_URL
 ```
 
 Delete it when the pull request closes. If the branch already exists because

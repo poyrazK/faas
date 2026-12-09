@@ -53,8 +53,8 @@ Operators: see the [operator guide](managed-postgres.md).
   per database, from 1 minute to 1 hour, with
   `gregale postgres suspend-timeout set`, and let a waking app start its
   database early with `gregale postgres app-wake set`. See
-  [Scale-to-zero settings](postgres-scale-to-zero.md). Always-on compute is
-  not part of these plans.
+  [Scale-to-zero settings](postgres-scale-to-zero.md).
+  Always-on compute is not part of these plans.
 - Restore history (what point-in-time restore keeps) and snapshots are
   included up to the size of the storage pool, averaged over the month.
 - Without overage, storage is a limit and nothing past the plan is billed.
