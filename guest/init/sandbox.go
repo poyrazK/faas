@@ -217,6 +217,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return growSandboxLayer(ctx, s.log, req.DeviceBytes)
 	case sandboxproto.OpDockerStart:
 		return s.dockerStart(ctx, req)
+	case sandboxproto.OpSessionState:
+		return s.sessionState(), nil
 	case sandboxproto.OpCodeRun:
 		return s.codeRun(ctx, req, call)
 	case sandboxproto.OpCodeContext:

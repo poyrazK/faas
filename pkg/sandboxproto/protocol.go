@@ -123,6 +123,11 @@ const (
 	// dockerd until its socket answers, within TimeoutMillis. It answers
 	// DockerStartResult. Only vmmd sends it, once, after grow_workspace.
 	OpDockerStart = "docker_start"
+	// OpSessionState reports what of the session would outlive a capture
+	// other sessions restore (ADR-20261129160000): how many session
+	// environment variables are set, never their names or values. Only vmmd
+	// sends it, before it captures a session as a saved template.
+	OpSessionState = "session_state"
 )
 
 // ForkedFromEnv names the fork's source session in a fork's commands.
@@ -130,7 +135,8 @@ const ForkedFromEnv = "GREGALE_FORKED_FROM"
 
 // IsHostOnly reports whether only vmmd may send op, never a caller.
 func IsHostOnly(op string) bool {
-	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpDockerStart
+	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpDockerStart ||
+		op == OpSessionState
 }
 
 // Command users (ADR-20261027090013 §10).
@@ -305,6 +311,9 @@ type DockerStartResult struct {
 type GrowWorkspaceResult struct {
 	FromBytes int64 `json:"from_bytes"`
 	ToBytes   int64 `json:"to_bytes"`
+// SessionStateResult answers OpSessionState.
+type SessionStateResult struct {
+	EnvCount int `json:"env_count"`
 }
 
 // handleRE is a background command's handle.
@@ -367,6 +376,7 @@ func (r Request) Validate() error {
 		}
 	case OpDockerStart:
 		err = positive("timeout_ms", r.TimeoutMillis, MaxDockerStartMillis)
+	case OpSessionState:
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}

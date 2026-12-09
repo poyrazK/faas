@@ -50,6 +50,8 @@ type Metrics struct {
 	// browserChallenges counts CAPTCHAs a person was asked to solve, by
 	// provider (ADR-20261202083459 §3).
 	browserChallenges *prometheus.CounterVec
+	// Saved templates (ADR-20261129160000).
+	templateSaves *prometheus.CounterVec
 }
 
 // Outcomes of sandbox_forks_total: a fork restored on its capture's node, or
@@ -216,6 +218,13 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, o := range []string{forkNode, forkRemote, forkCold, forkRefused, forkOrphaned} {
 		m.forks.WithLabelValues(o)
 	}
+	m.templateSaves = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_template_saves_total",
+		Help: "Saved sandbox templates by outcome: captured (vmmd captured the source), refused (vmmd refused for good, e.g. session_env_set) or orphaned (the source ended or the save timed out) (ADR-20261129160000).",
+	}, []string{"outcome"})
+	for _, o := range []string{templateSaveCaptured, templateSaveRefused, templateSaveOrphaned} {
+		m.templateSaves.WithLabelValues(o)
+	}
 	for _, source := range []string{resumeNode, resumeRemote, resumeCold} {
 		m.sandboxResume.WithLabelValues(source)
 	}
@@ -225,7 +234,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
 		m.sandboxPause, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
-		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges} {
+		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.templateSaves} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -427,6 +436,13 @@ func (m *Metrics) forkOutcome(outcome string, n int) {
 		return
 	}
 	m.forks.WithLabelValues(outcome).Add(float64(n))
+}
+
+func (m *Metrics) templateSave(outcome string, n int) {
+	if m == nil || n <= 0 {
+		return
+	}
+	m.templateSaves.WithLabelValues(outcome).Add(float64(n))
 }
 
 func (m *Metrics) creditGranted(d time.Duration) {

@@ -3528,10 +3528,15 @@ func (*SandboxRunRequest_Pause) isSandboxRunRequest_Frame() {}
 func (*SandboxRunRequest_Fork) isSandboxRunRequest_Frame() {}
 
 type SandboxRunFork struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	CaptureId     string                 `protobuf:"bytes,1,opt,name=capture_id,json=captureId,proto3" json:"capture_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	CaptureId string                 `protobuf:"bytes,1,opt,name=capture_id,json=captureId,proto3" json:"capture_id,omitempty"`
+	// require_no_session_env asks for a saved template's capture
+	// (ADR-20261129160000): vmmd refuses it with session_env_set while the
+	// session's environment holds variables. An older schedd or vmmd drops
+	// it, and its forked answer then lacks session_env_checked.
+	RequireNoSessionEnv bool `protobuf:"varint,2,opt,name=require_no_session_env,json=requireNoSessionEnv,proto3" json:"require_no_session_env,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *SandboxRunFork) Reset() {
@@ -3569,6 +3574,13 @@ func (x *SandboxRunFork) GetCaptureId() string {
 		return x.CaptureId
 	}
 	return ""
+}
+
+func (x *SandboxRunFork) GetRequireNoSessionEnv() bool {
+	if x != nil {
+		return x.RequireNoSessionEnv
+	}
+	return false
 }
 
 type SandboxRunPause struct {
@@ -5913,6 +5925,9 @@ type SandboxRunForked struct {
 	ForkMs            int64                  `protobuf:"varint,6,opt,name=fork_ms,json=forkMs,proto3" json:"fork_ms,omitempty"`
 	HasBacking        bool                   `protobuf:"varint,7,opt,name=has_backing,json=hasBacking,proto3" json:"has_backing,omitempty"`
 	VolumeBackupId    string                 `protobuf:"bytes,8,opt,name=volume_backup_id,json=volumeBackupId,proto3" json:"volume_backup_id,omitempty"`
+	// session_env_checked: vmmd found the session's environment empty before
+	// the capture, as require_no_session_env asked (ADR-20261129160000).
+	SessionEnvChecked bool `protobuf:"varint,9,opt,name=session_env_checked,json=sessionEnvChecked,proto3" json:"session_env_checked,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -6001,6 +6016,13 @@ func (x *SandboxRunForked) GetVolumeBackupId() string {
 		return x.VolumeBackupId
 	}
 	return ""
+}
+
+func (x *SandboxRunForked) GetSessionEnvChecked() bool {
+	if x != nil {
+		return x.SessionEnvChecked
+	}
+	return false
 }
 
 type SandboxRunForkRefused struct {
@@ -12683,10 +12705,11 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06action\x18\a \x01(\v2'.onebox.faas.schedd.v1.SandboxRunActionH\x00R\x06action\x12>\n" +
 	"\x05pause\x18\b \x01(\v2&.onebox.faas.schedd.v1.SandboxRunPauseH\x00R\x05pause\x12;\n" +
 	"\x04fork\x18\t \x01(\v2%.onebox.faas.schedd.v1.SandboxRunForkH\x00R\x04forkB\a\n" +
-	"\x05frame\"/\n" +
+	"\x05frame\"d\n" +
 	"\x0eSandboxRunFork\x12\x1d\n" +
 	"\n" +
-	"capture_id\x18\x01 \x01(\tR\tcaptureId\"0\n" +
+	"capture_id\x18\x01 \x01(\tR\tcaptureId\x123\n" +
+	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"0\n" +
 	"\x0fSandboxRunPause\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\"\x90\x02\n" +
@@ -12895,7 +12918,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1a\n" +
 	"\binstance\x18\x02 \x01(\tR\binstance\",\n" +
 	"\x12SandboxRunEvacuate\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xa8\x02\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xd8\x02\n" +
 	"\x10SandboxRunForked\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +
@@ -12907,7 +12930,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\afork_ms\x18\x06 \x01(\x03R\x06forkMs\x12\x1f\n" +
 	"\vhas_backing\x18\a \x01(\bR\n" +
 	"hasBacking\x12(\n" +
-	"\x10volume_backup_id\x18\b \x01(\tR\x0evolumeBackupId\"/\n" +
+	"\x10volume_backup_id\x18\b \x01(\tR\x0evolumeBackupId\x12.\n" +
+	"\x13session_env_checked\x18\t \x01(\bR\x11sessionEnvChecked\"/\n" +
 	"\x15SandboxRunForkRefused\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xdb\x01\n" +
 	"\x16SandboxRunVolumeBackup\x12\x1b\n" +

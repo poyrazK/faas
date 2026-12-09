@@ -55,10 +55,43 @@ type SandboxTemplate struct {
 	LiveDeploymentID string
 	LiveRootfsKey    string
 	LiveBuiltAt      *time.Time
+	// Saved is set on a template saved from a running session
+	// (ADR-20261129160000), which has no build app.
+	Saved *SavedSandboxTemplate
+}
+
+// SavedSandboxTemplate is a saved template's state, source and shape.
+type SavedSandboxTemplate struct {
+	// State is saving, ready or failed; OutcomeCode and OutcomeMessage say
+	// why a save failed.
+	State          string
+	OutcomeCode    string
+	OutcomeMessage string
+	SourceID       string
+	CaptureID      string
+	// CaptureBytes is what the capture keeps stored, metered as sandbox
+	// storage.
+	CaptureBytes   int64
+	Preset         string
+	RAMMB          int
+	VCPU           int
+	NetworkMode    string
+	IdleTimeoutSec int
+	ImageRef       string
+	ImageJobID     string
+	BaseTemplateID string
+	Browser        bool
+	EgressAllow    []string
+	EgressDeny     []string
 }
 
 // Ready reports whether sessions can start from the template.
-func (t SandboxTemplate) Ready() bool { return t.LiveRootfsKey != "" }
+func (t SandboxTemplate) Ready() bool {
+	if t.Saved != nil {
+		return t.Saved.State == SandboxTemplateReady
+	}
+	return t.LiveRootfsKey != ""
+}
 
 // CreateSandboxTemplate records a template over its build app.
 func (s *Store) CreateSandboxTemplate(ctx context.Context, accountID, name, appID string, spec SandboxTemplateSpec) (string, error) {
@@ -87,7 +120,7 @@ func (s *Store) UpdateSandboxTemplateSpec(ctx context.Context, accountID, name s
 }
 
 // DeleteSandboxTemplate removes a template and returns its build app, which
-// the caller deletes.
+// the caller deletes; a saved template has none, and its capture is swept.
 func (s *Store) DeleteSandboxTemplate(ctx context.Context, accountID, name string) (string, error) {
 	appID, err := s.q.DeleteSandboxTemplate(ctx, s.pool, sqlc.DeleteSandboxTemplateParams{AccountID: accountID, Name: name})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -134,6 +167,13 @@ func (s *Store) sandboxTemplates(ctx context.Context, accountID, name string) ([
 		if r.LiveBuiltAt.Valid {
 			at := r.LiveBuiltAt.Time.UTC()
 			t.LiveBuiltAt = &at
+		}
+		if r.AppID == "" {
+			t.Saved = &SavedSandboxTemplate{State: r.State, OutcomeCode: r.OutcomeCode, OutcomeMessage: r.OutcomeMessage,
+				SourceID: r.SourceSessionID, CaptureID: r.CaptureID, CaptureBytes: r.CaptureBytes, Preset: r.Preset,
+				RAMMB: int(r.RamMb), VCPU: int(r.Vcpu), NetworkMode: r.NetworkMode, IdleTimeoutSec: int(r.IdleTimeoutSec),
+				ImageRef: r.ImageRef, ImageJobID: r.ImageJobID, BaseTemplateID: r.BaseTemplateID, Browser: r.Browser,
+				EgressAllow: r.EgressAllow, EgressDeny: r.EgressDeny}
 		}
 		out = append(out, t)
 	}

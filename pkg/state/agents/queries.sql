@@ -499,7 +499,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s)
+  template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,fork_capture_id,saved_template_id)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
@@ -513,7 +513,8 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(pinned_template_rootfs_key)::text,sqlc.narg(pinned_template_start_cmd)::text,
   sqlc.narg(pinned_template_ready_cmd)::text,sqlc.narg(pinned_template_ready_timeout_s)::integer,sqlc.narg(pinned_registry_rootfs_key)::text,
   sqlc.narg(template_build_id)::text::uuid,sqlc.narg(template_start_cmd)::text,
-  sqlc.narg(template_ready_cmd)::text,sqlc.narg(template_ready_timeout_s)::integer)
+  sqlc.narg(template_ready_cmd)::text,sqlc.narg(template_ready_timeout_s)::integer,
+  sqlc.narg(fork_capture_id)::text::uuid,sqlc.narg(saved_template_id)::text::uuid)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -718,7 +719,8 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
-  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested;
+  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
+  (template_save_requested_at IS NOT NULL)::boolean AS template_save_requested;
 
 -- name: MarkSandboxSessionResumed :execrows
 -- A resumed session is ready again (ADR-20261122132055 §2): its capture is
@@ -729,7 +731,7 @@ WITH session AS (
    WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='resuming'
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM session) AND state='live'
+   WHERE session_id IN (SELECT id FROM session) AND state='live' AND purpose <> 'template'
 )
 UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
   last_activity_at=now(), paused_at=NULL, durability=NULL, resumed_cold=sqlc.arg(resumed_cold)::boolean,
@@ -872,7 +874,8 @@ UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=N
 -- is used, so the sweep deletes it.
 WITH used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id=sqlc.arg(session_id)::text::uuid AND state='live' AND sqlc.arg(state)::text IN ('closed','expired','failed')
+   WHERE session_id=sqlc.arg(session_id)::text::uuid AND state='live' AND purpose <> 'template'
+   AND sqlc.arg(state)::text IN ('closed','expired','failed')
    AND EXISTS (SELECT 1 FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
      AND state IN ('starting','ready','frozen','pausing','resuming'))
 )
@@ -959,7 +962,7 @@ WITH ended AS (
   RETURNING id
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM ended) AND state='live'
+   WHERE session_id IN (SELECT id FROM ended) AND state='live' AND purpose <> 'template'
 )
 SELECT id::text AS id FROM ended;
 
@@ -1207,11 +1210,12 @@ SELECT count(*)::bigint AS forks FROM forks;
 -- Captures forks wait for that the shared store may not hold yet: a live
 -- fork capture, or a pause capture a queued fork names (its session may have
 -- resumed before the upload). agentd checks each and marks it uploaded once
--- the store holds it, and its forks become claimable.
+-- the store holds it, and its forks become claimable. A live template
+-- capture too (ADR-20261129160000): its template is ready once uploaded.
 SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
   cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id
   FROM sandbox_session_captures cap WHERE cap.uploaded_at IS NULL
-   AND ((cap.purpose='fork' AND cap.state='live')
+   AND ((cap.purpose IN ('fork','template') AND cap.state='live')
      OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=cap.id AND f.state='queued'))
  ORDER BY cap.created_at, cap.id LIMIT sqlc.arg(max_rows)::integer;
 
@@ -1251,7 +1255,7 @@ WITH old AS (
   RETURNING sb.id, old.volume_gb < sqlc.arg(volume_gb)::integer AS larger
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live'
+   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live' AND purpose <> 'template'
 )
 SELECT id::text AS id FROM grown;
 
@@ -1524,20 +1528,31 @@ WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
 
 -- name: DeleteSandboxTemplate :one
 DELETE FROM sandbox_templates WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text
-RETURNING app_id::text AS app_id;
+RETURNING coalesce(app_id::text, '')::text AS app_id;
 
 -- name: ListSandboxTemplates :many
 -- A template with its build app and that app's newest deployment (the build
 -- in progress or last finished) and newest live one (what sessions boot).
-SELECT t.id::text AS id, t.name, t.app_id::text AS app_id, a.slug AS app_slug,
+-- A saved template (ADR-20261129160000) has no app: it has its source's
+-- shape and the capture its sessions restore.
+SELECT t.id::text AS id, t.name, coalesce(t.app_id::text, '')::text AS app_id, coalesce(a.slug, '')::text AS app_slug,
   coalesce(t.start_cmd,'')::text AS start_cmd, coalesce(t.ready_cmd,'')::text AS ready_cmd, t.ready_timeout_s,
   t.created_at, t.updated_at,
   coalesce(latest.id::text,'')::text AS build_id, coalesce(latest.status,'')::text AS build_status,
   coalesce(latest.error,'')::text AS build_error,
   coalesce(live.id::text,'')::text AS live_deployment_id, coalesce(live.rootfs_key,'')::text AS live_rootfs_key,
-  live.created_at AS live_built_at
+  live.created_at AS live_built_at,
+  t.state, coalesce(t.outcome_code, '')::text AS outcome_code, coalesce(t.outcome_message, '')::text AS outcome_message,
+  coalesce(t.source_session_id::text, '')::text AS source_session_id, coalesce(t.capture_id::text, '')::text AS capture_id,
+  coalesce(cap.mem_bytes + cap.vmstate_bytes, 0)::bigint AS capture_bytes,
+  coalesce(t.preset, '')::text AS preset, coalesce(t.ram_mb, 0)::integer AS ram_mb, coalesce(t.vcpu, 0)::integer AS vcpu,
+  coalesce(t.network_mode, '')::text AS network_mode, coalesce(t.idle_timeout_sec, 0)::integer AS idle_timeout_sec,
+  coalesce(t.image_ref, '')::text AS image_ref, coalesce(t.image_job_id::text, '')::text AS image_job_id,
+  coalesce(t.base_template_id::text, '')::text AS base_template_id, t.browser,
+  coalesce(t.egress_allow, '{}')::text[] AS egress_allow, coalesce(t.egress_deny, '{}')::text[] AS egress_deny
 FROM sandbox_templates t
-JOIN apps a ON a.id = t.app_id
+LEFT JOIN apps a ON a.id = t.app_id
+LEFT JOIN sandbox_session_captures cap ON cap.id = t.capture_id AND cap.state = 'live'
 LEFT JOIN LATERAL (SELECT d.id, d.status, d.error FROM deployments d WHERE d.app_id = t.app_id
   ORDER BY d.created_at DESC, d.id DESC LIMIT 1) latest ON true
 LEFT JOIN LATERAL (SELECT d.id, d.rootfs_key, d.created_at FROM deployments d WHERE d.app_id = t.app_id
@@ -1557,6 +1572,107 @@ SELECT EXISTS (
    AND d.deleted_at IS NULL AND d.rootfs_key <> ''
    AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
 )::boolean AS available;
+-- name: GetSandboxTemplateSaveSource :one
+-- ADR-20261129160000: the session a save names, locked so the save sees
+-- one state.
+SELECT sb.state, sb.kind, (sb.task_kind IS NOT NULL)::boolean AS is_task,
+  (sb.close_requested_at IS NOT NULL)::boolean AS close_requested, coalesce(sb.volume_gb, 0)::integer AS volume_gb
+ FROM sandbox_sessions sb WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+ FOR UPDATE OF sb;
+
+-- name: CountSavedSandboxTemplates :one
+-- An account's saved templates (SandboxSavedTemplatesMax), failed ones too:
+-- each keeps its name until deleted.
+SELECT count(*)::bigint FROM sandbox_templates WHERE account_id=sqlc.arg(account_id)::text::uuid AND app_id IS NULL;
+
+-- name: InsertSavedSandboxTemplate :one
+-- A saved template takes its source session's shape and waits, saving, for
+-- the capture agentd records.
+INSERT INTO sandbox_templates (account_id, name, source_session_id, state, preset, ram_mb, vcpu, network_mode, idle_timeout_sec,
+  image_ref, image_job_id, base_template_id, browser, egress_allow, egress_deny)
+SELECT src.account_id, sqlc.arg(name)::text, src.id, 'saving', src.preset, src.ram_mb, src.vcpu, src.network_mode,
+  src.idle_timeout_sec, src.image_ref, src.image_job_id, src.template_id, src.browser, src.egress_allow, src.egress_deny
+ FROM sandbox_sessions src WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
+ON CONFLICT (account_id, name) DO NOTHING
+RETURNING id::text AS id;
+
+-- name: RequestSandboxTemplateSave :execrows
+-- A running source's template capture is agentd's: apid records the request.
+UPDATE sandbox_sessions SET template_save_requested_at=coalesce(template_save_requested_at, now()), updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+ AND state IN ('starting','ready','frozen');
+
+-- name: RecordSandboxTemplateCapture :one
+-- vmmd captured the running source for its saving templates: the capture
+-- is theirs and the request is answered. A template deleted meanwhile
+-- leaves the capture to the orphan sweep.
+WITH source AS (
+  SELECT id, account_id FROM sandbox_sessions
+   WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
+), capture AS (
+  INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
+    mem_bytes, vmstate_bytes, has_backing, purpose)
+  SELECT sqlc.arg(capture_id)::text::uuid, id, account_id, sqlc.arg(node_id)::text, sqlc.arg(storage_key)::text,
+    sqlc.arg(vmstate_storage_key)::text, sqlc.arg(fc_version)::text, sqlc.arg(mem_bytes)::bigint, sqlc.arg(vmstate_bytes)::bigint,
+    sqlc.arg(has_backing)::boolean, 'template'
+  FROM source
+  RETURNING id, session_id
+), saved AS (
+  UPDATE sandbox_templates t SET capture_id=c.id, updated_at=now() FROM capture c
+   WHERE t.source_session_id=c.session_id AND t.state='saving' AND t.capture_id IS NULL
+  RETURNING t.id
+), answered AS (
+  UPDATE sandbox_sessions sb SET template_save_requested_at=NULL, updated_at=now() FROM capture c WHERE sb.id=c.session_id
+)
+SELECT count(*)::bigint AS templates FROM saved;
+
+-- name: FailSandboxTemplateSaves :execrows
+-- vmmd refused the capture: the source's saving templates fail and the
+-- request is answered.
+WITH source AS (
+  SELECT id FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
+), answered AS (
+  UPDATE sandbox_sessions sb SET template_save_requested_at=NULL, updated_at=now() FROM source s WHERE sb.id=s.id
+)
+UPDATE sandbox_templates t SET state='failed', outcome_code=sqlc.arg(outcome_code)::text,
+  outcome_message=sqlc.narg(outcome_message)::text, updated_at=now()
+  FROM source s WHERE t.source_session_id=s.id AND t.state='saving' AND t.capture_id IS NULL;
+
+-- name: MarkSandboxTemplatesReady :execrows
+-- A saving template whose capture the shared store holds is ready.
+UPDATE sandbox_templates t SET state='ready', updated_at=now()
+  FROM sandbox_session_captures c
+ WHERE c.id=t.capture_id AND t.state='saving' AND c.state='live' AND c.uploaded_at IS NOT NULL;
+
+-- name: FailOrphanedSandboxTemplateSaves :execrows
+-- A save never captured, whose source ended or which waited past
+-- capture_seconds, or never uploaded within upload_seconds, fails.
+UPDATE sandbox_templates t SET state='failed',
+  outcome_code=CASE WHEN t.capture_id IS NOT NULL THEN 'upload_timeout'
+    WHEN src.state IN ('closed','expired','failed') THEN 'source_ended' ELSE 'capture_timeout' END,
+  outcome_message=CASE WHEN t.capture_id IS NOT NULL THEN 'the template capture never reached the shared store'
+    WHEN src.state IN ('closed','expired','failed') THEN 'the session ended before the template was captured'
+    ELSE 'the session was not captured in time' END,
+  updated_at=now()
+  FROM sandbox_sessions src
+ WHERE src.id=t.source_session_id AND t.state='saving'
+   AND ((t.capture_id IS NULL AND (src.state IN ('closed','expired','failed')
+       OR t.created_at < now()-make_interval(secs=>sqlc.arg(capture_seconds)::double precision)))
+     OR (t.capture_id IS NOT NULL AND t.created_at < now()-make_interval(secs=>sqlc.arg(upload_seconds)::double precision)));
+
+-- name: ConsumeOrphanedSandboxTemplateCaptures :execrows
+-- A template capture no saving or ready template holds is used; the capture
+-- sweep deletes its objects once no session restoring it is still starting.
+UPDATE sandbox_session_captures cap SET state='consumed', consumed_at=now()
+ WHERE cap.purpose='template' AND cap.state='live' AND cap.created_at < now() - interval '1 minute'
+ AND NOT EXISTS (SELECT 1 FROM sandbox_templates t WHERE t.capture_id=cap.id AND t.state IN ('saving','ready'));
+
+-- name: GetUsableSavedSandboxTemplate :one
+-- The capture a session from a saved template restores, locked against a
+-- delete until the session is inserted.
+SELECT coalesce(t.capture_id::text, '')::text AS capture_id, t.state FROM sandbox_templates t
+ WHERE t.id=sqlc.arg(template_id)::text::uuid AND t.account_id=sqlc.arg(account_id)::text::uuid AND t.app_id IS NULL
+ FOR SHARE OF t;
 
 -- name: RecordSandboxTaskResult :execrows
 -- ADR-20261116182615 §3: agentd records a sandbox task's end under its lease,

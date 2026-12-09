@@ -519,6 +519,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/resume":                            true,
 	"POST /v1/sandboxes/{id}/fork":                              true,
 	"POST /v1/sandboxes:batch_create":                           true,
+	"POST /v1/sandboxes/{id}/template":                          true, // ADR-20261129160000, dark behind FAAS_SANDBOX_PERSISTENT
 	"GET /v1/sandbox-storage":                                   true,
 	"GET /v1/sandbox-snapshots":                                 true,
 	"GET /v1/sandbox-snapshots/{id}":                            true,

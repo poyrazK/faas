@@ -170,6 +170,11 @@ func (s *Sandboxes) markForkCaptureUploaded(ctx context.Context, c agentstore.Sa
 			return true, err
 		}
 	}
+	// A saved template whose capture this is is ready now, not at the next
+	// sweep (ADR-20261129160000).
+	if _, err := s.store.MarkSandboxTemplatesReady(ctx); err != nil {
+		return true, err
+	}
 	s.log.Info("agentd: sandbox fork capture uploaded", "sandbox_id", c.SessionID, "capture_id", c.ID)
 	return true, nil
 }
