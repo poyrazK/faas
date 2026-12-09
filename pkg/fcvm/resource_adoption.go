@@ -183,11 +183,14 @@ type resourceAdoptionInstance struct {
 	ObservedClass string `json:"observed_class,omitempty"`
 	// SandboxDocker: the guest is a sandbox session running Docker whose
 	// lease gets the Docker Hub cache's vsock port (ADR-20261207161113 §6).
-	// The lease field is private and absent from JSON, so without this a
-	// successor re-opens the guest's channels without the port and dockerd
-	// pulls from Docker Hub directly until the session restarts. Records
-	// written before it carry none; an older vmmd refuses to adopt a guest
-	// that carries it, and that guest is replaced.
+	// The lease field is private and absent from JSON; the reader puts it
+	// back (restorePrivateLease) so an adopted session's channels get the
+	// port again. Read only, never written yet: the journal reader refuses
+	// an unknown field and a vmmd that cannot read its journal does not
+	// start, so the writer waits until a release that reads it is the
+	// rollback floor and sessions are adopted at all
+	// (ADR-20261122132055 amendment "adoption across a vmmd restart",
+	// step 2). Until then a vmmd restart kills a session, Docker or not.
 	SandboxDocker bool `json:"sandbox_docker,omitempty"`
 	// Job is set for a job guest (kind job).
 	Job *resourceAdoptionJob `json:"job,omitempty"`
@@ -574,7 +577,6 @@ func (m *Manager) adoptionBlockFor(inst *Instance, now time.Time) resourceAdopti
 			Admitted:                 inst.runtimeAdmissionReceipt.Binding.ProtocolVersion != 0 || m.runtimeAdmissionFlights[inst.Lease.Instance] != nil,
 			MigrationPaused:          inst.migrationPaused,
 			ObservedClass:            inst.Characterization.ObservedClass,
-			SandboxDocker:            inst.Lease.sandboxDocker,
 		},
 		Network: resourceAdoptionNetwork{
 			AllowlistHandleV4:          inst.AllowlistHandleV4,
