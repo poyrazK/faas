@@ -4,6 +4,7 @@
 - **Date:** 2026-11-15
 - **Amends:** ADR-377 (customer-aware application feature flags),
   ADR-20261114150000 (flags usability)
+- **Amended by:** ADR-20261117084505 amendment 1 (Scale event quota 5M)
 
 This record has a date-and-time identifier because numbered ADRs collide
 when parallel changes pick the next number.
