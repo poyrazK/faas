@@ -4583,6 +4583,7 @@ export type { TriggerRoutedTo } from './models/TriggerRoutedTo.js';
 export type { TriggerWorkBinding } from './models/TriggerWorkBinding.js';
 export type { TrustedSigner } from './models/TrustedSigner.js';
 export type { UDPListenerResponse } from './models/UDPListenerResponse.js';
+export type { Ulimit } from './models/Ulimit.js';
 export type { UnclaimedLimits } from './models/UnclaimedLimits.js';
 export type { UpdateAccountBillingInfoRequest } from './models/UpdateAccountBillingInfoRequest.js';
 export type { UpdateAccountReleaseWebhookRequest } from './models/UpdateAccountReleaseWebhookRequest.js';

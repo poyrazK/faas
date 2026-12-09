@@ -153,6 +153,9 @@ type Workload struct {
 	// extra_hosts, which its guest applies (ADR-20261208090000).
 	Hostname   string
 	ExtraHosts []api.HostEntry
+	// Ulimits are the service's Compose ulimits, which its guest sets on the
+	// app process (ADR-20261208170000).
+	Ulimits []api.Ulimit
 	// Resources are the service's Compose deploy.replicas and resource
 	// limits (ADR-20261023120000); nil declares none.
 	Resources *api.ComposeResources
