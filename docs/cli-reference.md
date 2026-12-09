@@ -7240,6 +7240,153 @@ Cancel reconciliation and resume writes
 
 `gregale bucket inventory cancel <app> <bucket-id> <job-id>`
 
+### bucket sync
+
+Compare a local directory with a bucket
+
+#### bucket sync check
+
+Check whether a saved pull plan is ready
+
+`gregale bucket sync check <plan.json> [--resume] [--publish-only] [--check-destination] [--check-space] [--min-free-bytes <SIZE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--resume` | verify completed files before checking pending downloads |  |
+| `--publish-only` | preview offline publication of verified staged downloads |  |
+| `--check-destination` | check pending restore paths for local conflicts |  |
+| `--check-space` | check destination paths and estimate available filesystem space |  |
+| `--min-free-bytes <SIZE>` | check that this much filesystem space remains after restores |  |
+
+#### bucket sync recovery
+
+review · apply · rollback · status · prune
+
+`gregale bucket sync recovery <review|apply|rollback|status|prune>`
+
+##### bucket sync recovery review
+
+Review staged recovery candidates offline
+
+`gregale bucket sync recovery review <plan.json> --receipt <PATH> [--directory <PATH>] --candidates <PATH> [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--receipt <PATH>` | check candidates against an exported restore receipt | required |
+| `--directory <PATH>` | inspect a copied restore directory |  |
+| `--candidates <PATH>` | directory containing staged recovery candidates | required |
+| `--out <PATH>` | save a new recovery review |  |
+
+##### bucket sync recovery apply
+
+Apply reviewed recovery candidates and preserve displaced files
+
+`gregale bucket sync recovery apply <plan.json> --confirm --receipt <PATH> --review <PATH> --backup-directory <PATH> [--resume]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed recovery candidates | required |
+| `--receipt <PATH>` | verify replacements against an exported restore receipt | required |
+| `--review <PATH>` | apply a saved recovery review | required |
+| `--backup-directory <PATH>` | keep displaced files in a separate backup directory | required |
+| `--resume` | continue the saved recovery apply run |  |
+
+##### bucket sync recovery rollback
+
+Roll back completed recovery replacements and preserve displaced files
+
+`gregale bucket sync recovery rollback <plan.json> --confirm --receipt <PATH> --review <PATH> --backup-directory <PATH> --preserve-directory <PATH> [--resume]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | roll back completed reviewed replacements | required |
+| `--receipt <PATH>` | check installed files against the original restore receipt | required |
+| `--review <PATH>` | use the saved recovery review from apply-review | required |
+| `--backup-directory <PATH>` | read the original files saved by apply-review | required |
+| `--preserve-directory <PATH>` | keep displaced replacements in a separate directory | required |
+| `--resume` | continue the saved recovery rollback run |  |
+
+##### bucket sync recovery status
+
+Inspect recovery journals and verify files offline
+
+`gregale bucket sync recovery status <plan.json> --receipt <PATH> --review <PATH> --backup-directory <PATH> [--preserve-directory <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--receipt <PATH>` | check files against the original restore receipt | required |
+| `--review <PATH>` | inspect the saved recovery review | required |
+| `--backup-directory <PATH>` | inspect the backup directory used by apply-review | required |
+| `--preserve-directory <PATH>` | also inspect the rollback-review run for this directory |  |
+
+##### bucket sync recovery prune
+
+Preview or remove redundant completed recovery staging links
+
+`gregale bucket sync recovery prune <plan.json> --receipt <PATH> --review <PATH> --backup-directory <PATH> [--preserve-directory <PATH>] [--confirm]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--receipt <PATH>` | check files against the original restore receipt | required |
+| `--review <PATH>` | inspect the saved recovery review | required |
+| `--backup-directory <PATH>` | check the backup directory used by apply-review | required |
+| `--preserve-directory <PATH>` | also check the rollback-review run for this directory |  |
+| `--confirm` | remove verified redundant staging links |  |
+
+#### bucket sync plan
+
+Preview changes for a directory transfer
+
+`gregale bucket sync plan <app> <bucket-id> <directory> [--direction <DIRECTION>] [--prefix <PREFIX>] [--as-of <TIME>] [--verify] [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--direction <DIRECTION>` | sync direction (default push) | one of `push` · `pull` |
+| `--prefix <PREFIX>` | object key prefix |  |
+| `--as-of <TIME>` | restore retained versions at an RFC 3339 cutoff |  |
+| `--verify` | compare equal-size files using remote SHA-256 metadata |  |
+| `--out <PATH>` | save a new plan for apply |  |
+
+#### bucket sync diff
+
+Compare two saved pull plans offline
+
+`gregale bucket sync diff <before.json> <after.json>`
+
+#### bucket sync apply
+
+Apply reviewed transfers from a saved plan
+
+`gregale bucket sync apply <plan.json> --confirm [--plan-sha256 <SHA256>] [--resume] [--publish-only] [--repair-missing] [--receipt <PATH>] [--directory <PATH>] [--stage-changed <PATH>] [--parallel <N>] [--max-staging-bytes <SIZE>] [--min-free-bytes <SIZE>] [--stream-multipart] [--progress <MODE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed sync plan | required |
+| `--plan-sha256 <SHA256>` | require the reviewed plan&#39;s SHA-256 digest |  |
+| `--resume` | continue the saved sync run |  |
+| `--publish-only` | publish verified staged downloads offline |  |
+| `--repair-missing` | restore missing downloads using a checkpoint or receipt |  |
+| `--receipt <PATH>` | use an exported restore receipt |  |
+| `--directory <PATH>` | inspect a copied restore directory with --receipt |  |
+| `--stage-changed <PATH>` | stage verified replacements for changed files in a separate directory |  |
+| `--parallel <N>` | transfer up to N files at once (1 to 16, default 1) |  |
+| `--max-staging-bytes <SIZE>` | limit temporary transfer data, for example 8GiB |  |
+| `--min-free-bytes <SIZE>` | keep this much free space during restores |  |
+| `--stream-multipart` | stage one verified part at a time for multipart uploads |  |
+| `--progress <MODE>` | live sync progress on stderr (off, plain or ndjson) | one of `off` · `plain` · `ndjson` |
+
+#### bucket sync verify
+
+Check restored files against local checkpoints or a receipt
+
+`gregale bucket sync verify <plan.json> [--export-receipt <PATH>] [--receipt <PATH>] [--directory <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--export-receipt <PATH>` | save a new receipt after verifying the restore |  |
+| `--receipt <PATH>` | verify against an exported restore receipt |  |
+| `--directory <PATH>` | verify a copied restore directory with --receipt |  |
+
 ### bucket copy-source
 
 Manage copy-only owned source grants
@@ -7287,147 +7434,6 @@ List a page of objects
 | `--prefix <PREFIX>` | key prefix |  |
 | `--limit <N>` | page size (1 to 1000, default 100) |  |
 | `--cursor <CURSOR>` | continuation cursor from the previous page |  |
-
-### bucket sync
-
-Compare a local directory with a bucket
-
-#### bucket sync plan
-
-Preview changes for a directory transfer
-
-`gregale bucket sync plan <app> <bucket-id> <directory> [--direction <DIRECTION>] [--prefix <PREFIX>] [--as-of <TIME>] [--verify] [--out <PATH>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--direction <DIRECTION>` | sync direction (default push) | one of `push` · `pull` |
-| `--prefix <PREFIX>` | object key prefix |  |
-| `--as-of <TIME>` | restore retained versions at an RFC 3339 cutoff |  |
-| `--verify` | compare equal-size files using remote SHA-256 metadata |  |
-| `--out <PATH>` | save a new plan for apply |  |
-
-#### bucket sync diff
-
-Compare two saved pull plans offline
-
-`gregale bucket sync diff <before.json> <after.json>`
-
-#### bucket sync preflight
-
-Check whether a saved pull plan is ready
-
-`gregale bucket sync preflight <plan.json> [--resume] [--publish-only] [--check-destination] [--check-space] [--min-free-bytes <SIZE>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--resume` | verify completed files before checking pending downloads |  |
-| `--publish-only` | preview offline publication of verified staged downloads |  |
-| `--check-destination` | check pending restore paths for local conflicts |  |
-| `--check-space` | check destination paths and estimate available filesystem space |  |
-| `--min-free-bytes <SIZE>` | check that this much filesystem space remains after restores |  |
-
-#### bucket sync apply
-
-Apply reviewed transfers from a saved plan
-
-`gregale bucket sync apply <plan.json> --confirm [--plan-sha256 <SHA256>] [--resume] [--publish-only] [--repair-missing] [--receipt <PATH>] [--directory <PATH>] [--stage-changed <PATH>] [--parallel <N>] [--max-staging-bytes <SIZE>] [--min-free-bytes <SIZE>] [--stream-multipart] [--progress <MODE>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--confirm` | apply the reviewed sync plan | required |
-| `--plan-sha256 <SHA256>` | require the reviewed plan&#39;s SHA-256 digest |  |
-| `--resume` | continue the saved sync run |  |
-| `--publish-only` | publish verified staged downloads offline |  |
-| `--repair-missing` | restore missing downloads using a checkpoint or receipt |  |
-| `--receipt <PATH>` | use an exported restore receipt |  |
-| `--directory <PATH>` | inspect a copied restore directory with --receipt |  |
-| `--stage-changed <PATH>` | stage verified replacements for changed files in a separate directory |  |
-| `--parallel <N>` | transfer up to N files at once (1 to 16, default 1) |  |
-| `--max-staging-bytes <SIZE>` | limit temporary transfer data, for example 8GiB |  |
-| `--min-free-bytes <SIZE>` | keep this much free space during restores |  |
-| `--stream-multipart` | stage one verified part at a time for multipart uploads |  |
-| `--progress <MODE>` | live sync progress on stderr (off, plain or ndjson) | one of `off` · `plain` · `ndjson` |
-
-#### bucket sync verify
-
-Check restored files against local checkpoints or a receipt
-
-`gregale bucket sync verify <plan.json> [--export-receipt <PATH>] [--receipt <PATH>] [--directory <PATH>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--export-receipt <PATH>` | save a new receipt after verifying the restore |  |
-| `--receipt <PATH>` | verify against an exported restore receipt |  |
-| `--directory <PATH>` | verify a copied restore directory with --receipt |  |
-
-#### bucket sync review-candidates
-
-Review staged recovery candidates offline
-
-`gregale bucket sync review-candidates <plan.json> --receipt <PATH> [--directory <PATH>] --candidates <PATH> [--out <PATH>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--receipt <PATH>` | check candidates against an exported restore receipt | required |
-| `--directory <PATH>` | inspect a copied restore directory |  |
-| `--candidates <PATH>` | directory containing staged recovery candidates | required |
-| `--out <PATH>` | save a new recovery review |  |
-
-#### bucket sync apply-review
-
-Apply reviewed recovery candidates and preserve displaced files
-
-`gregale bucket sync apply-review <plan.json> --confirm --receipt <PATH> --review <PATH> --backup-directory <PATH> [--resume]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--confirm` | apply the reviewed recovery candidates | required |
-| `--receipt <PATH>` | verify replacements against an exported restore receipt | required |
-| `--review <PATH>` | apply a saved recovery review | required |
-| `--backup-directory <PATH>` | keep displaced files in a separate backup directory | required |
-| `--resume` | continue the saved recovery apply run |  |
-
-#### bucket sync rollback-review
-
-Roll back completed recovery replacements and preserve displaced files
-
-`gregale bucket sync rollback-review <plan.json> --confirm --receipt <PATH> --review <PATH> --backup-directory <PATH> --preserve-directory <PATH> [--resume]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--confirm` | roll back completed reviewed replacements | required |
-| `--receipt <PATH>` | check installed files against the original restore receipt | required |
-| `--review <PATH>` | use the saved recovery review from apply-review | required |
-| `--backup-directory <PATH>` | read the original files saved by apply-review | required |
-| `--preserve-directory <PATH>` | keep displaced replacements in a separate directory | required |
-| `--resume` | continue the saved recovery rollback run |  |
-
-#### bucket sync recovery-status
-
-Inspect recovery journals and verify files offline
-
-`gregale bucket sync recovery-status <plan.json> --receipt <PATH> --review <PATH> --backup-directory <PATH> [--preserve-directory <PATH>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--receipt <PATH>` | check files against the original restore receipt | required |
-| `--review <PATH>` | inspect the saved recovery review | required |
-| `--backup-directory <PATH>` | inspect the backup directory used by apply-review | required |
-| `--preserve-directory <PATH>` | also inspect the rollback-review run for this directory |  |
-
-#### bucket sync recovery-cleanup
-
-Preview or remove redundant completed recovery staging links
-
-`gregale bucket sync recovery-cleanup <plan.json> --receipt <PATH> --review <PATH> --backup-directory <PATH> [--preserve-directory <PATH>] [--confirm]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--receipt <PATH>` | check files against the original restore receipt | required |
-| `--review <PATH>` | inspect the saved recovery review | required |
-| `--backup-directory <PATH>` | check the backup directory used by apply-review | required |
-| `--preserve-directory <PATH>` | also check the rollback-review run for this directory |  |
-| `--confirm` | remove verified redundant staging links |  |
 
 ### bucket delete
 

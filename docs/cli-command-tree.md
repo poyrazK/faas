@@ -217,6 +217,12 @@ touch them. The tables below map each earlier name.
 | `gregale bucket protection legal-hold` | `gregale bucket protection legal-hold set` |
 | `gregale bucket reconcile status` | `gregale bucket inventory get` |
 | `gregale bucket reconcile` | `gregale bucket inventory` |
+| `gregale bucket sync apply-review` | `gregale bucket sync recovery apply` |
+| `gregale bucket sync preflight` | `gregale bucket sync check` |
+| `gregale bucket sync recovery-cleanup` | `gregale bucket sync recovery prune` |
+| `gregale bucket sync recovery-status` | `gregale bucket sync recovery status` |
+| `gregale bucket sync review-candidates` | `gregale bucket sync recovery review` |
+| `gregale bucket sync rollback-review` | `gregale bucket sync recovery rollback` |
 | `gregale bucket uploads abort` | `gregale bucket multipart cancel` |
 | `gregale bucket uploads status` | `gregale bucket multipart get` |
 | `gregale bucket uploads` | `gregale bucket multipart` |
