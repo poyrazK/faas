@@ -58,21 +58,21 @@ type planFlagChangeArgs struct {
 	Project     string       `json:"project" jsonschema:"Project slug"`
 	Environment string       `json:"environment" jsonschema:"Named project environment, e.g. production"`
 	Changes     []flagChange `json:"changes" jsonschema:"Ordered edits, 1 to 20, applied to the current configuration"`
-	Reason      string       `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason      string       `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type planFlagRollbackArgs struct {
 	Project     string `json:"project" jsonschema:"Project slug"`
 	Environment string `json:"environment" jsonschema:"Named project environment, e.g. production"`
 	Version     int64  `json:"version" jsonschema:"Earlier configuration version to restore"`
-	Reason      string `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason      string `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type killFlagArgs struct {
 	Project     string `json:"project" jsonschema:"Project slug"`
 	Environment string `json:"environment" jsonschema:"Named project environment, e.g. production"`
 	Key         string `json:"key" jsonschema:"Flag key to kill"`
-	Reason      string `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason      string `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 // flagDiff is one changed flag; Before or After is nil when it was created

@@ -136,9 +136,15 @@ checked before a build starts:
   in those directories are fine. Keep data in managed Postgres or object
   storage.
 
+A GitHub push these checks refuse is not retried: the same commit gets the
+same answer. The commit gets a failed `gregale / <app>` check naming the file
+and line, and the organization's activity feed records the refusal. Fix the
+file and push again.
+
 ### Dockerfile builds
 
-A `Dockerfile` at the source root is built with BuildKit. To use another
+To deploy any Dockerfile app, keep the `Dockerfile` at the source root:
+Gregale builds it with BuildKit. To use another
 Dockerfile or pass build options, declare them in `gregale.yaml`:
 
 ```yaml
@@ -174,6 +180,207 @@ seconds, for up to 5 minutes from the first refusal, and only then fails the
 deployment with `release_infrastructure_failed`. One-off commands such as
 `gregale app exec`, and command crons, do not wait; they fail at once with
 `capacity_unavailable`.
+
+### Follow a GitHub PR preview
+
+From a GitHub checkout, run `gregale release follow --preview` after pushing a
+PR commit. The command reads the checkout's origin and full HEAD SHA and displays
+the current branch. The watch waits for a preview of that exact commit to
+finish readiness, including any required browser check for its environment. If the
+current head reuses an unchanged workload, the watch identifies that head and the
+build commit separately. A saved watch for that head keeps its deployment and
+build log cursor after another push, even if no HTTP check was recorded.
+
+```sh
+gregale release follow --preview
+gregale --json release follow --preview --repo owner/repo --commit FULL_SHA --no-wait
+```
+
+The first matching deployment is pinned as soon as it can be selected
+unambiguously. If several apps, PRs, or builds match, use the displayed choice
+with its `--app` and `--deployment`. A timeout or interruption prints a resume
+command. JSON output carries the same selectors in `resume`. A new push can
+advance the PR while the watch continues to read the selected deployment's build
+logs or recorded HTTP check.
+
+Add `--logs` to print build output as it becomes available. A resumed watch
+uses its saved deployment ID, build ID, and last printed sequence:
+
+```sh
+gregale release follow --preview --logs
+gregale release follow --preview --logs --repo owner/repo --commit FULL_SHA \
+  --deployment DEPLOYMENT_ID --build-id BUILD_ID --after-seq LAST_SEQ
+```
+
+With `--json --logs`, each JSON line includes the build output and its `resume`
+checkpoint. The final watch result carries the latest cursor. If the command
+ends with logs unavailable, it exits with status 1 and reports
+`watch_status: "logs_unavailable"` in JSON. Use the saved cursor to resume the
+same build if its logs become available.
+
+When the recorded response check failed, the watch prints a `gregale preview
+trace` command if you can read its retained request evidence. JSON includes the
+same exact app, deployment, and request ID in `preview.failure_request`. The
+command reads the original response status and correlated runtime logs without
+sending another request to the preview.
+
+### Follow a GitHub push
+
+After pushing, run `gregale release follow` from a linked checkout. The
+command reads local `HEAD` and uses the app's configured production branch.
+Pass a full SHA and the app slug to follow from another directory. Pass
+`--branch` to look up a push on a different branch.
+
+```sh
+gregale release follow
+gregale release follow --app api --commit FULL_SHA --branch main
+gregale --json release follow --app api --commit FULL_SHA --no-wait
+```
+
+The watch can start before the webhook arrives. Once Gregale finds a
+deployment, it follows that deployment and build through completion.
+A verified result includes the exact deployment ID, checked path, and
+HTTP status recorded by the platform. Use `--deployment ID` to resume
+with that release or to select one when the same branch and SHA were
+pushed more than once. The command waits up to 10 minutes by default.
+Use `--timeout` to change the deadline or `--no-wait` to get one snapshot.
+
+The watch reports webhook skips and delivery failures. For an Actions-owned
+production branch, it also follows a direct push through the default
+`.github/workflows/gregale.yml` created by `gregale github setup`. It shows the
+GitHub run, attempt, conclusion, and link. Once that attempt submits a release
+using Gregale's app-bound GitHub OIDC credential, the watch follows the exact
+deployment and its HTTP evidence. This lookup uses the connected GitHub App's
+Actions read permission.
+
+```sh
+gregale release follow --app api --commit FULL_SHA --run-id RUN_ID --run-attempt ATTEMPT
+```
+
+Start a fresh watch after rerunning the workflow, or specify the new attempt.
+Reuse both run selectors to reopen the previous attempt. The watch covers the
+app's production scope. Gregale prunes completed webhook receipts after seven
+days.
+
+For a CI-gated deploy configured with `gregale github setup --wait-for CI`,
+the watch reports the required CI attempt and links to GitHub. A passing
+attempt follows the downstream deploy and then the exact release. Reuse
+`--run-id` and `--run-attempt` with the **upstream CI attempt** to resume it.
+For a failed attempt, the watch shows up to eight failed jobs, the first
+failed step per job when available, and links to those jobs on GitHub. If
+Gregale cannot read job details, the attempt link is still available.
+Use an Action version with CI tracking and regenerate the workflow with
+`github setup` to enable this on an older setup.
+
+Regenerate the workflow to see the downstream run before it submits a
+deployment. The watch shows its status and any reported failed jobs and
+steps. Pin the downstream attempt separately to reopen a failure after a retry.
+
+```sh
+gregale release follow --app api --commit FULL_SHA --run-id CI_RUN --run-attempt CI_ATTEMPT --deploy-run-id DEPLOY_RUN --deploy-run-attempt DEPLOY_ATTEMPT
+```
+
+Hosted MCP provides the same snapshot through
+`gregale_get_github_push_release`. Repeat a nonterminal read with the returned
+`branch` and `deployment_id` when present. For an Actions run, also send its
+`id` as `run_id` and its `attempt` as `run_attempt`. Use `ci_run` when
+present, which selects the upstream CI attempt.
+
+### Rebuild a GitHub release
+
+Open a GitHub deployment in the dashboard and select **Rebuild**, or use
+the exact deployment ID from the CLI. A rebuild fetches the original full
+commit through the app's bound GitHub installation, even if the branch has
+advanced. The review shows the build root, cache choice, serving predecessor,
+and the new release's required checks.
+
+When `gregale release follow` stops at an exact failed build, it prints a
+command to review that deployment. With `--json`, the same command and
+pinned selectors are in `rebuild_review`. The MCP release card also offers
+**Review rebuild**, followed by **Start rebuild** and the exact receipt watch.
+
+```sh
+gregale release rebuild DEPLOYMENT_ID --cache bypass
+gregale release rebuild DEPLOYMENT_ID --rebuild REBUILD_ID --apply
+gregale release rebuild DEPLOYMENT_ID --rebuild REBUILD_ID
+```
+
+The default cache mode is `reuse`. Choose `bypass` to build with fresh
+artifact and dependency caches and a cold builder. The receipt reports
+`build_cache_status: bypassed` once the builder records that decision.
+A rebuild still resolves mutable dependencies using the repository's build
+instructions.
+
+Use the original rebuild ID to recover after an interrupted submission.
+Reading the receipt shows the exact new deployment and build. If submission
+stopped before queuing the build, apply the same saved review to resume it.
+The dashboard keeps the receipt ID in the address bar, so reopening the
+page resumes the same rebuild. Hosted MCP exposes
+`gregale_plan_deployment_rebuild` and `gregale_apply_deployment_rebuild`
+in the release toolset and `gregale_get_deployment_rebuild` in core.
+
+To follow the exact build through staging from the saved receipt, add
+`--follow`. `--timeout` sets the observation deadline, which defaults to
+10 minutes. After an interrupt or a timeout, reuse the same command.
+
+```sh
+gregale release rebuild DEPLOYMENT_ID --rebuild REBUILD_ID --follow
+```
+
+The watch reports the build step when available, the builder's cache
+decision, and any failed build step or required check. A verified result uses
+the stored HTTP evidence for the exact rebuilt deployment. The watch stops
+at verified staging, a terminal failure, or a gate that requires action.
+The output links to that release. Hosted MCP shows the same read in a
+live card on clients that support MCP Apps. Text clients can repeat
+`gregale_get_deployment_rebuild` with the same IDs for the structured
+`observation`. Build-step names follow existing build-log permissions.
+
+For public HTTP apps, the watch prints a guarded `gregale release traffic promote`
+command for the latest verified production candidate while its recorded
+predecessor still owns traffic. The command includes both deployment IDs and
+`--verify-production`. On the MCP card, open **Review promotion** to inspect
+the same traffic change before confirming it. Gregale applies the existing
+production approval rules. Reopen the rebuild watch to recover the promotion
+attempt and the canonical production response.
+
+If that response failed on the rebuilt release while it still serves
+production, **Review rollback** shows the failed GET and the recorded
+predecessor before approval. The watch recovers the accepted operation ID
+and reports the traffic switch and the restored release's HTTP check
+separately. Follow the printed `release rollback status --operation` command
+to resume from a terminal.
+
+The rebuild watch also prints `gregale release diagnose --from-promotion`
+for the original failed request. On either MCP card, **Investigate failed
+check** reads the original request ID and correlated runtime logs using the
+existing diagnostic permissions. The recorded failure stays visible after
+rollback and when its request evidence is unavailable. Investigation reads
+stored evidence and sends no request to the app.
+
+After the reviewed `release submit-fix --from-promotion` creates and
+registers a draft, reopen the same rebuild to find **Continue repair**.
+The watch links the draft and reports the reviewed commit, exact private
+deployment, and the result of the original GET. A newer pull request head
+needs its own review and preview check. From the CLI, use the printed
+verification command or run `release submit-fix --from-promotion ATTEMPT --status`.
+
+After merge, **Continue repair** follows the exact staged release through the
+retained preview receipt. **Review repair promotion** uses the existing traffic
+guard and approval. The CLI prints the equivalent
+`release verify-fix --app APP --from-promotion ATTEMPT --promote` command.
+The accepted promotion queues the original production GET. Reopen the same
+rebuild watch to see its attempt and the release that answered.
+
+Open a saved rebuild and its repair from a GitHub PR or a Gregale dashboard
+release link with `gregale release open LINK`. Add `--watch` to follow the
+selected rebuild. If several rebuilds share the source, the CLI lists the exact
+builds and how to choose one with `--rebuild ID`.
+
+Rebuilds currently support single-app HTTP projects with a bound GitHub
+repository, an unchanged build root, and one serving production release
+on a plan that supports traffic splitting. The new deployment starts at
+zero traffic. It must pass its own staging checks and be promoted explicitly.
 
 ## Waiting and resuming
 

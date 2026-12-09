@@ -10,6 +10,9 @@ SELECT enabled FROM native_postgres_error_history_settings WHERE database_id = @
 -- name: ListNativePostgresErrorEvents :many
 SELECT observed_at, severity, sqlstate, binding_id FROM native_postgres_error_events
 WHERE database_id = @database_id AND observed_at >= @since
+  AND (sqlc.narg(until_at)::timestamptz IS NULL OR observed_at < sqlc.narg(until_at)::timestamptz)
+  AND (sqlc.narg(filter_binding_id)::uuid IS NULL OR binding_id = sqlc.narg(filter_binding_id)::uuid)
+  AND (NOT sqlc.arg(unattributed)::boolean OR binding_id IS NULL)
   AND (@filter_sqlstate::text = '' OR sqlstate = @filter_sqlstate)
 ORDER BY observed_at DESC, id DESC LIMIT @result_limit;
 

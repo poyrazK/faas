@@ -38,7 +38,7 @@ type planEdgeArgs struct {
 	Update          map[string]any `json:"update,omitempty" jsonschema:"update: only the fields to change, as PATCH /v1/edge-rules/{id} takes them"`
 	Version         int            `json:"version,omitempty" jsonschema:"rollback: rule-set version from gregale_list_edge_rules"`
 	DurationSeconds int            `json:"duration_seconds,omitempty" jsonschema:"attack_mode_on: how long it stays on; it always ends on its own"`
-	Reason          string         `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason          string         `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type edgeChangeRequest struct {

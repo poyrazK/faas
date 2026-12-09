@@ -18,6 +18,13 @@ import (
 	"golang.org/x/net/http/httpguts"
 )
 
+// MultipartPartRetryHeader signals that the gateway refused a signed part
+// before beginning a provider write.
+const (
+	MultipartPartRetryHeader      = "X-Gregale-Part-Retry"
+	MultipartPartRetryBeforeWrite = "before-write"
+)
+
 // NormalizePublicSignRequest freezes defaults and canonical metadata before
 // its authority is persisted. Public URLs never contain native placement.
 func NormalizePublicSignRequest(r SignRequest, maxBytes int64) (SignRequest, error) {
@@ -65,9 +72,12 @@ func PublicSignedObjectHeaders(r SignRequest) (http.Header, error) {
 		if r.ResumeRange != nil {
 			h.Set("Range", r.ResumeRange.RangeHeader())
 		}
-		if r.IfMatch != "" {
-			h.Set("If-Match", r.IfMatch)
-		}
+	}
+	if r.PartResumeRange != nil {
+		h.Set("Range", r.PartResumeRange.RangeHeader())
+	}
+	if (r.ChecksumMode != "" || r.PartNumber != nil) && r.IfMatch != "" {
+		h.Set("If-Match", r.IfMatch)
 	}
 	if r.Method != http.MethodPut {
 		return h, nil
@@ -178,6 +188,9 @@ func presignPublicRequest(ctx context.Context, endpoint, region, bucket, access,
 	}
 	if r.VersionID != "" {
 		query.Set("versionId", r.VersionID)
+	}
+	if r.PartNumber != nil && r.PartResumeRange == nil {
+		query.Set("partNumber", strconv.FormatInt(int64(*r.PartNumber), 10))
 	}
 	query.Set("X-Amz-Expires", strconv.FormatInt(r.ExpiresIn, 10))
 	u.RawQuery = query.Encode()

@@ -39,10 +39,36 @@ func cmdPreview(args []string) int {
 		return cmdPreviewCustomers(args[1:])
 	case "wait":
 		return cmdPreviewWait(args[1:])
+	case "verify":
+		return cmdPreviewVerify(args[1:])
+	case "retry-browser-check":
+		return cmdPreviewBrowserRetry(args[1:])
+	case "require-browser-check":
+		return cmdPreviewRequireBrowserCheck(args[1:])
+	case "checkout":
+		return cmdPreviewCheckout(args[1:])
+	case "check-build":
+		return cmdPreviewCheckBuild(args[1:])
+	case "verify-fix":
+		return cmdPreviewVerifyFix(args[1:])
+	case "track-fix":
+		return cmdPreviewTrackFix(args[1:])
+	case "submit-fix":
+		return cmdPreviewSubmitFix(args[1:])
+	case "regression":
+		return cmdPreviewRegression(args[1:])
+	case "request":
+		return cmdPreviewRequest(args[1:])
+	case "trace":
+		return cmdPreviewTrace(args[1:])
+	case "compare-route":
+		return cmdPreviewCompareRoute(args[1:])
+	case "retry":
+		return cmdPreviewRetry(args[1:])
 	case "destroy":
 		return cmdPreviewDestroy(args[1:])
 	default:
-		printCommandValidation(os.Stderr, "unknown preview subcommand %q (try: create, list, show, report, review, customers, wait, destroy)\n", args[0])
+		printCommandValidation(os.Stderr, "unknown preview subcommand %q (try: create, list, show, report, review, customers, wait, verify, require-browser-check, retry-browser-check, checkout, check-build, submit-fix, track-fix, verify-fix, regression, request, trace, compare-route, retry, destroy)\n", args[0])
 		return 1
 	}
 }

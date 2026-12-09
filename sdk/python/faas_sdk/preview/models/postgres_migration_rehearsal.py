@@ -38,6 +38,8 @@ class PostgresMigrationRehearsal:
     created_at: datetime.datetime
     expires_at: datetime.datetime
     """Deadline for execution of the temporary rehearsal."""
+    tested_postgres_major: int | Unset = UNSET
+    """PostgreSQL major of the database that executed the rehearsal."""
     code: str | Unset = UNSET
     sqlstate: str | Unset = UNSET
     base_smoke: PostgresMigrationSmoke | Unset = UNSET
@@ -68,6 +70,8 @@ class PostgresMigrationRehearsal:
         created_at = self.created_at.isoformat()
 
         expires_at = self.expires_at.isoformat()
+
+        tested_postgres_major = self.tested_postgres_major
 
         code = self.code
 
@@ -101,6 +105,8 @@ class PostgresMigrationRehearsal:
                 "expires_at": expires_at,
             }
         )
+        if tested_postgres_major is not UNSET:
+            field_dict["tested_postgres_major"] = tested_postgres_major
         if code is not UNSET:
             field_dict["code"] = code
         if sqlstate is not UNSET:
@@ -139,6 +145,8 @@ class PostgresMigrationRehearsal:
 
         expires_at = datetime.datetime.fromisoformat(d.pop("expires_at"))
 
+        tested_postgres_major = d.pop("tested_postgres_major", UNSET)
+
         code = d.pop("code", UNSET)
 
         sqlstate = d.pop("sqlstate", UNSET)
@@ -175,6 +183,7 @@ class PostgresMigrationRehearsal:
             step=step,
             created_at=created_at,
             expires_at=expires_at,
+            tested_postgres_major=tested_postgres_major,
             code=code,
             sqlstate=sqlstate,
             base_smoke=base_smoke,

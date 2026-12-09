@@ -12,21 +12,45 @@ import (
 )
 
 // replicaResponse withholds successful S3/receipt/inventory headers until the
-// captured final journal position is confirmed. Conditional rejection also waits
-// because its terminal negative receipt is durable recovery evidence. Replication
-// export and confirmation RPCs bypass this gate so they can make progress.
+// required journal position is confirmed. Conditional rejections and read
+// responses that describe the selected object also wait for confirmation.
+// Replication export and confirmation RPCs bypass this gate.
 type replicaResponse struct {
 	http.ResponseWriter
-	handler *DiskHandler
-	request *http.Request
-	id      string
-	status  int
-	failed  bool
+	handler             *DiskHandler
+	request             *http.Request
+	id                  string
+	status              int
+	failed              bool
+	waitForReadSnapshot func(context.Context) error
 }
 
 func (w *replicaResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *replicaResponse) WriteHeader(status int) {
+	w.writeHeader(w.request.Context(), status, w.waitForReadSnapshot)
+}
+
+func (w *replicaResponse) writeSnapshotXML(ctx context.Context, snapshot objectnode.ReplicaCommit, result any) {
+	w.Header().Set("Content-Type", "application/xml")
+	w.Header().Set("x-amz-request-id", w.id)
+	w.writeHeader(ctx, http.StatusOK, func(ctx context.Context) error {
+		return w.handler.config.Store.WaitForReplicaCommit(ctx, snapshot)
+	})
+	if !w.failed {
+		writeS3XMLBody(w, result)
+	}
+}
+
+func (w *replicaResponse) writeMutationFailure(ctx context.Context, err error, commit objectnode.ReplicaCommit) {
+	w.handler.writeFailure(w, w.request, w.id, err, func(status int) {
+		w.writeHeader(ctx, status, func(ctx context.Context) error {
+			return w.handler.config.Store.WaitForReplicaCommit(ctx, commit)
+		})
+	})
+}
+
+func (w *replicaResponse) writeHeader(ctx context.Context, status int, waitForPosition func(context.Context) error) {
 	if w.status != 0 {
 		return
 	}
@@ -35,8 +59,9 @@ func (w *replicaResponse) WriteHeader(status int) {
 		return
 	}
 	w.status = status
-	if status >= 200 && status < 300 || status == http.StatusPreconditionFailed {
-		if err := w.handler.awaitReplica(w.request.Context()); err != nil {
+	readMetadata := w.waitForReadSnapshot != nil && (status == http.StatusNotModified || status == http.StatusRequestedRangeNotSatisfiable)
+	if status >= 200 && status < 300 || status == http.StatusPreconditionFailed || readMetadata {
+		if err := w.handler.awaitReplica(ctx, waitForPosition); err != nil {
 			w.failed = true
 			// Remove object length, checksum, receipt and range headers before
 			// emitting an uncertain outcome instead of the prepared response.
@@ -62,7 +87,7 @@ func (w *replicaResponse) Write(body []byte) (int, error) {
 	return w.ResponseWriter.Write(body)
 }
 
-func (h *DiskHandler) awaitReplica(ctx context.Context) error {
+func (h *DiskHandler) awaitReplica(ctx context.Context, waitForPosition func(context.Context) error) error {
 	policy, _, err := h.config.Store.DurabilityStatus()
 	if err != nil || policy.Mode == objectnode.DurabilityLocal {
 		return err
@@ -72,7 +97,10 @@ func (h *DiskHandler) awaitReplica(ctx context.Context) error {
 	started := time.Now()
 	wait, cancel := context.WithTimeout(ctx, api.ObjectNodeReplicaWaitTimeout)
 	defer cancel()
-	err = h.config.Store.WaitForReplica(wait)
+	if waitForPosition == nil {
+		waitForPosition = h.config.Store.WaitForReplica
+	}
+	err = waitForPosition(wait)
 	outcome := "confirmed"
 	if errors.Is(err, objectnode.ErrReplicaPending) {
 		outcome = "pending"

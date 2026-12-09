@@ -19,10 +19,10 @@ expiry, rotation, catalog drift and revocation. See the
 It does not certify external OAuth provider login/refresh or API/bridge restart
 recovery; local preparation checks do not establish deployed acceptance.
 
-Scenario tests (`gregale test`, preview behind `scenario_tests`) have
+Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
-`preflight` (opt-in and developer-slot checks; skips when the account has not
-joined the preview), `passing_run` (a warm real-VM run of the probe reports
+`preflight` (capability and developer-slot checks; fails when the account has
+scenario tests turned off), `passing_run` (a warm real-VM run of the probe reports
 `passed` and writes `--report`; logs `scenario_test_warm_run_s`),
 `failing_run` (a failed expectation exits non-zero and names it) and
 `sessions_removed` (no developer session left). Not covered: cold and
@@ -180,8 +180,13 @@ Managed Redis (ADR-20261116192126, row 174) is a preview behind the
 runs when the account's capabilities do not report `managed-redis` hidden, and
 skips otherwise. It creates a 64 MB cache, binds it to a probe app
 (`testdata/redis-probe`, which speaks RESP to `REDIS_URL`), writes through the
-app's public URL, and checks the data is kept across the cache parking and
+app's public URL, reads through `redis connect --read-only` (a write there
+answers `NOPERM`), and checks the data is kept across the cache parking and
 waking, `redis restart`, and `redis resize` to 96 MB (the replication handoff).
+Last, `redis export` writes an RDB file, and `redis import --replace` brings
+back exactly that data. The cache counts in its own pool, not the plan's app
+slots, so the journey takes one app slot (for the probe app). The beta flip
+(ADR-20261208222405) waits for this journey to pass on production.
 Many back-to-back handoffs under write load stay with the metal soak
 `TestManagedRedisHandoffSoakMetal` (`FAAS_E2E_REDIS_SOAK=1`).
 

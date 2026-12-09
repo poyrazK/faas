@@ -124,6 +124,9 @@ func (s *server) executeAPISandboxRun(ctx context.Context, store state.APISandbo
 		}
 	}
 	run.SandboxDeploymentID = receipt.DeploymentID
+	if app.Manifest.APISandboxReplay != nil {
+		return s.runProductionReplayCheck(ctx, store, run, app, operation.Scenario)
+	}
 	if operation.Scenario.OutboundWebhook != nil {
 		return s.runAPISandboxOutboundWebhook(ctx, store, run, app, operation.Scenario)
 	}

@@ -377,6 +377,8 @@ var ErrRolloutAmbiguous = errors.New("state: rollouts are in progress in more th
 // The store applies all requested gates with the expected-step CAS, traffic
 // rebalance, rollout completion, and audit insert atomically.
 type CanaryAdvanceParams struct {
+	ComparisonAdvance   *api.ComparisonCanaryAdvanceGuard
+	ComparisonApproval  *ComparisonAdvanceExecutionClaim
 	ProfileGateOverride *api.ProfileGateOverride
 	ProfileGateDecision *api.ProfileCanaryGateDecision
 	// Only the worker may request a preplanned zero-traffic recovery.
@@ -2656,6 +2658,7 @@ type Store interface {
 	ProjectEnvironmentBySlug(ctx context.Context, accountID, projectID, slug string) (ProjectEnvironment, error)
 	CreateProjectEnvironment(ctx context.Context, env ProjectEnvironment) (ProjectEnvironment, error)
 	UpdateProjectEnvironmentProtection(ctx context.Context, accountID, projectID, slug string, protected bool) (ProjectEnvironment, error)
+	UpdateProjectEnvironmentProtectionSettings(ctx context.Context, accountID, projectID, slug string, update ProjectEnvironmentProtectionUpdate) (ProjectEnvironment, error)
 	// DeleteProjectEnvironment removes an unprotected, non-production
 	// environment when it has no live releases. Scoped app variables and
 	// ordinary secrets plus related configuration/approval rows are removed;

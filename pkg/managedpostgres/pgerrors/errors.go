@@ -3,7 +3,10 @@
 // the managed database service and its lifecycle implementation.
 package pgerrors
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 var (
 	ErrUnavailable   = errors.New("managed postgres unavailable")
@@ -13,4 +16,7 @@ var (
 	ErrUnsupported   = errors.New("managed postgres feature unsupported")
 	ErrQuotaExceeded = errors.New("managed postgres quota exceeded")
 	ErrUsageStale    = errors.New("managed postgres usage is stale")
+
+	// ErrAuthenticationFailed narrows unavailability to a rejected SQL login.
+	ErrAuthenticationFailed = fmt.Errorf("%w: SQL authentication rejected", ErrUnavailable)
 )

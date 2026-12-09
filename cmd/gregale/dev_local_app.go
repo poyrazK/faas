@@ -26,7 +26,10 @@ type devLocalAppOptions struct {
 	env           []string
 	envConfig     devLocalEnvConfig
 	port          int
+	listener      net.Listener
 	noReload      bool
+	check         func(context.Context, string) error
+	onReady       func()
 	out, errOut   io.Writer
 }
 
@@ -91,9 +94,13 @@ func (p *devLocalAppProcess) stop() error {
 }
 
 func serveDevLocalApp(ctx context.Context, opts devLocalAppOptions) error {
-	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.port)))
-	if err != nil {
-		return fmt.Errorf("listen on port %d (choose another --port): %w", opts.port, err)
+	ln := opts.listener
+	if ln == nil {
+		var err error
+		ln, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.port)))
+		if err != nil {
+			return fmt.Errorf("listen on port %d (choose another --port): %w", opts.port, err)
+		}
 	}
 	defer func() { _ = ln.Close() }()
 	reservation, err := net.Listen("tcp", "127.0.0.1:0")
@@ -200,6 +207,12 @@ func superviseDevLocalApp(ctx context.Context, opts devLocalAppOptions, env []st
 			if process != nil && !ready.Load() {
 				if localDevAppListening(ctx, backend) {
 					ready.Store(true)
+					if opts.onReady != nil {
+						opts.onReady()
+					}
+					if opts.check != nil {
+						return opts.check(ctx, backend)
+					}
 					_, _ = fmt.Fprintln(opts.out, "Local app is listening. Ctrl-C to stop.")
 				} else if time.Since(started) > time.Minute {
 					if err := process.stop(); err != nil {

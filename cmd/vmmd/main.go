@@ -1855,6 +1855,17 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			return fmt.Errorf("register sandbox CLI receiver: %w", err)
 		}
 	}
+	// ADR-20261207161113 §6: Docker sessions pull Docker Hub through a
+	// node-local cache on their vsock.
+	dockerHubCache, err := sandboxRegistryCacheFromEnv(os.Getenv, jailer.SandboxMinFreeDiskBytes, ops.Registry(), log)
+	if err != nil {
+		return err
+	}
+	if dockerHubCache != nil {
+		if err := mgr.RegisterSandboxDockerMirror(jailer, dockerHubCache); err != nil {
+			return fmt.Errorf("register sandbox Docker Hub cache: %w", err)
+		}
+	}
 	jailer.WithGuestVsockTransportObserver(guestReceiverHealth.Observe)
 	if functionlifetime.NativeQualificationBuild {
 		if err := mgr.RegisterFunctionExecutionReceiver(jailer); err != nil {

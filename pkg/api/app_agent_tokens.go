@@ -14,9 +14,18 @@ func NormalizeAppAgentScopes(requested []string) ([]string, error) {
 	if !slices.Contains(requested, ScopeAgent) {
 		requested = append(slices.Clone(requested), ScopeAgent)
 	}
+	// Inspecting preview responses is explicit and is available only on the
+	// app-bound token path. Account-wide key normalization never accepts it.
+	inspect := slices.Contains(requested, ScopePreviewsRequest)
+	if inspect {
+		requested = slices.DeleteFunc(slices.Clone(requested), func(scope string) bool { return scope == ScopePreviewsRequest })
+	}
 	scopes, err := NormalizeCreateKeyScopes(requested)
 	if err != nil {
 		return nil, err
+	}
+	if inspect {
+		scopes = append(scopes, ScopePreviewsRequest)
 	}
 	return scopes, ValidateDeployTokenScopes(scopes)
 }
@@ -27,7 +36,7 @@ func ValidateDeployTokenScopes(scopes []string) error {
 		if scope == ScopeDeployWrite {
 			continue
 		}
-		if agent && slices.Contains([]string{ScopeAgent, ScopeAppsRead, ScopeEnvWrite, ScopeSecretsRequest, ScopeStorageManage, ScopeUsageRead}, scope) {
+		if agent && slices.Contains([]string{ScopeAgent, ScopeAppsRead, ScopeEnvWrite, ScopeSecretsRequest, ScopeStorageManage, ScopeUsageRead, ScopePreviewsRequest}, scope) {
 			continue
 		}
 		return fmt.Errorf("unsupported app-bound token scope %q", scope)

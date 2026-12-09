@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // BuildCacheStats is the app-scoped cache rollup used by the API. Eligible
@@ -16,12 +18,12 @@ type BuildCacheStats struct {
 	Eligible int64
 }
 
-// validBuildCacheStatus mirrors builds_cache_status_check. Keeping the
+// validBuildCacheStatus mirrors builds_cache_status_rebuild_check. Keeping the
 // validation in the shared state package makes MemStore and PgStore fail in
 // the same way before a malformed value reaches Postgres.
 func validBuildCacheStatus(status string) bool {
 	switch status {
-	case "hit", "miss", "invalidated":
+	case "hit", "miss", "invalidated", api.BuildCacheBypassed:
 		return true
 	default:
 		return false

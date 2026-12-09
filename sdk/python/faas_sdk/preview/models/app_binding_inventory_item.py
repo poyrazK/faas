@@ -60,6 +60,10 @@ class AppBindingInventoryItem:
     """Sanitized durable evidence from the latest admitted service, PostgreSQL or object-storage task guest canary.
     Object-storage verification records bucket listing or explicitly requested permission-aware object operations
     and cleanup; inspect checks for coverage. Resident application adoption is not checked."""
+    restored_object_verification: BindingVerification | Unset = UNSET
+    """Sanitized durable evidence from the latest admitted service, PostgreSQL or object-storage task guest canary.
+    Object-storage verification records bucket listing or explicitly requested permission-aware object operations
+    and cleanup; inspect checks for coverage. Resident application adoption is not checked."""
     refresh: BindingRefresh | Unset = UNSET
     """Durable rolling restart handoff for a pending PostgreSQL or object-storage rotation. Completion does not
     imply fresh resident instances or successful verification. Not_queued means no retained outbox record was found;
@@ -127,6 +131,10 @@ class AppBindingInventoryItem:
         verification: dict[str, Any] | Unset = UNSET
         if not isinstance(self.verification, Unset):
             verification = self.verification.to_dict()
+
+        restored_object_verification: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.restored_object_verification, Unset):
+            restored_object_verification = self.restored_object_verification.to_dict()
 
         refresh: dict[str, Any] | Unset = UNSET
         if not isinstance(self.refresh, Unset):
@@ -200,6 +208,8 @@ class AppBindingInventoryItem:
             field_dict["queue_environment"] = queue_environment
         if verification is not UNSET:
             field_dict["verification"] = verification
+        if restored_object_verification is not UNSET:
+            field_dict["restored_object_verification"] = restored_object_verification
         if refresh is not UNSET:
             field_dict["refresh"] = refresh
         if application_adoption is not UNSET:
@@ -295,6 +305,13 @@ class AppBindingInventoryItem:
         else:
             verification = BindingVerification.from_dict(_verification)
 
+        _restored_object_verification = d.pop("restored_object_verification", UNSET)
+        restored_object_verification: BindingVerification | Unset
+        if isinstance(_restored_object_verification, Unset):
+            restored_object_verification = UNSET
+        else:
+            restored_object_verification = BindingVerification.from_dict(_restored_object_verification)
+
         _refresh = d.pop("refresh", UNSET)
         refresh: BindingRefresh | Unset
         if isinstance(_refresh, Unset):
@@ -363,6 +380,7 @@ class AppBindingInventoryItem:
             queue_canary_reason=queue_canary_reason,
             queue_environment=queue_environment,
             verification=verification,
+            restored_object_verification=restored_object_verification,
             refresh=refresh,
             application_adoption=application_adoption,
             observed_at=observed_at,

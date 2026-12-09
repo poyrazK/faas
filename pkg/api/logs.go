@@ -6,7 +6,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // MaxLogGrepPatternBytes caps LogFilter.Grep. It lives here, not in
@@ -182,6 +185,28 @@ func (c *Client) StreamDeploymentLogs(ctx context.Context, id string, beforeSeq 
 	return c.stream(ctx, path)
 }
 
+// DeploymentBuildLogsIDHeader confirms a snapshot was attributed by APID.
+const DeploymentBuildLogsIDHeader = "X-Gregale-Build-ID"
+
+// StreamDeploymentBuildLogs opens a bounded snapshot for an exact build.
+// APID versions that only support deployment-wide logs omit the identity header.
+func (c *Client) StreamDeploymentBuildLogs(ctx context.Context, deploymentID, buildID string, limit int) (io.ReadCloser, error) {
+	if !ValidDeploymentResponseCheckID(deploymentID) || !ValidDeploymentResponseCheckID(buildID) {
+		return nil, ErrValidation("exact deployment and build IDs are required")
+	}
+	build := uuid.MustParse(buildID).String()
+	query := url.Values{"build_id": {build}, "follow": {"0"}, "limit": {strconv.Itoa(limit)}}
+	resp, err := c.streamResponse(ctx, "/v1/deployments/"+url.PathEscape(deploymentID)+"/logs?"+query.Encode())
+	if err != nil {
+		return nil, err
+	}
+	if resp.Header.Get(DeploymentBuildLogsIDHeader) != build {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("API did not confirm the selected build's log snapshot")
+	}
+	return resp.Body, nil
+}
+
 // StreamEvents opens GET /v1/events — the multi-channel push surface
 // apid forwards to dashboard SSE clients and the CLI's `faas tail`.
 //
@@ -219,6 +244,14 @@ func (c *Client) StreamEvents(ctx context.Context) (io.ReadCloser, error) {
 // public API can stay "return io.ReadCloser, error" without dragging
 // response.closer semantics into every helper.
 func (c *Client) stream(ctx context.Context, path string) (io.ReadCloser, error) {
+	resp, err := c.streamResponse(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
+func (c *Client) streamResponse(ctx context.Context, path string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
 		return nil, err
@@ -236,7 +269,7 @@ func (c *Client) stream(ctx context.Context, path string) (io.ReadCloser, error)
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return nil, apiErrorFromResponse(resp, data)
 	}
-	return resp.Body, nil
+	return resp, nil
 }
 
 // ParkedLogsSelection picks the archive that holds a parked app's most recent

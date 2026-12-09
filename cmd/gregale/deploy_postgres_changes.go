@@ -56,7 +56,7 @@ func (s *savedDeploySession) applyActivatedPostgresChanges(ctx context.Context, 
 		return err
 	}
 	if !complete {
-		PrintWarn(os.Stderr, "Postgres Changes installation pending. Set %s and resume this deployment or run gregale postgres-changes install --app %s.", step.OwnerEnv, s.record.AppSlug)
+		PrintWarn(os.Stderr, "Postgres Changes installation pending. Set %s to the database owner URL and resume this deployment.", step.OwnerEnv)
 		return nil
 	}
 	step.Done = true
@@ -98,6 +98,8 @@ func (step deployPostgresChangesStep) apply(ctx context.Context, client postgres
 	if os.Getenv(step.OwnerEnv) == "" {
 		return false, nil
 	}
-	err = installPostgresChanges(ctx, client, slug, step.OwnerEnv, status.PendingInstall.CaptureID)
+	err = installPostgresChanges(ctx, client, slug, step.OwnerEnv, postgresChangesInstallTarget{
+		deploymentID: status.PendingInstall.DeploymentID, captureID: status.PendingInstall.CaptureID,
+	})
 	return err == nil, err
 }

@@ -154,6 +154,29 @@ again after a rollback publishes a second `deployment.live`. You cannot publish
 to a `gregale.*` source yourself. Outbound webhooks for the same changes are
 unchanged.
 
+### Start from a starter
+
+Five stored workflow starters react to platform events without handler code.
+Each step calls the provider through an
+[outbound integration](outbound-integrations.md):
+
+```sh
+gregale workflow stored init --list
+gregale workflow stored init --template deploy-failed-slack
+```
+
+| Starter | Reacts to | Calls |
+|---|---|---|
+| `deploy-failed-slack` | `gregale.deployments` `deployment.failed` | Slack `chat.postMessage` |
+| `deploy-failed-github-issue` | `gregale.deployments` `deployment.failed` | GitHub: create an issue |
+| `alert-incident-io` | `gregale.alerts` `alert.*` | incident.io HTTP alert source: fire on `alert.opened`, resolve on `alert.resolved` |
+| `budget-stop-incident-io` | `gregale.budgets` `budget.stopped` | incident.io HTTP alert source |
+| `customer-lifecycle-slack` | `gregale.product` `product.customer.*` | Slack `chat.postMessage` |
+
+Each starter's README covers the integration setup, and its scenarios simulate
+sample events before you publish
+([stored workflow authoring](stored-workflow-authoring.md)).
+
 ## Internal event subscriptions
 
 Applications can subscribe to events published through Gregale's internal

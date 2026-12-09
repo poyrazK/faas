@@ -358,6 +358,23 @@
           <input type="hidden" name="csrf_token" value="{{.Data.GitHubConnection.CSRFToken}}">
           <button type="submit">Disconnect</button>
         </form>
+        {{with .Data.DeploymentChecks}}
+          <section id="deployment-checks">
+            <h3>Deployment checks</h3>
+            {{if .Error}}<p class="cron-flash-error" role="alert">{{.Error}}</p>{{else}}
+              <p class="muted">Policy revision {{.Revision}}. Every listed job must pass on the staged deployment before promotion.</p>
+            {{end}}
+            {{if .CSRF}}
+              <form method="POST" action="/dashboard/apps/{{$.Data.App.Slug}}/deployment-check-policy">
+                <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+                <input type="hidden" name="expected_revision" value="{{.Revision}}">
+                <label for="deployment-required-checks">Required GitHub jobs, one .github/workflows/FILE.yml:JOB per line</label>
+                <textarea id="deployment-required-checks" name="required_checks" rows="4" maxlength="2051">{{.Checks}}</textarea>
+                <button type="submit">Save deployment checks</button>
+              </form>
+            {{else if .Checks}}<pre>{{.Checks}}</pre>{{end}}
+          </section>
+        {{end}}
         {{if .Data.GitHubConnection.Activity}}
           <section class="github-activity" aria-label="GitHub activity">
             <h3>Recent GitHub events</h3>
@@ -465,6 +482,148 @@
       {{end}}
 
       <h2 id="deployments">Recent deployments</h2>
+      {{with .Data.ProductionRollout}}
+        {{if or .InProgress .LastOutcome}}<p><a href="?rollout_history=1#production-rollout-history">View production rollout history</a></p>{{end}}
+        {{if .InProgress}}
+        <section aria-labelledby="active-production-rollout">
+          <h3 id="active-production-rollout">Active production rollout</h3>
+          <p>{{.Comparison.Message}}</p>
+          {{with .Comparison.Rollout.Health}}{{with .HoldRule}}<p>Hold reason <code>{{.}}</code></p>{{end}}{{end}}
+          {{with .CurrentTraffic}}<ul>{{range .Deployments}}<li>{{.TrafficPercent}}% to <code>{{.DeploymentID}}</code></li>{{end}}</ul>{{end}}
+          <p><a href="{{.ReleasePath}}">Open release timeline</a>{{with .Comparison.PreviewComparisonURL}} · <a href="{{.}}">Review saved preview rollout</a>{{end}}</p>
+        </section>
+        {{end}}
+        {{with .LastOutcome}}
+        <section aria-labelledby="last-production-rollout">
+          <h3 id="last-production-rollout">Last production rollout</h3>
+          <p><strong>{{.Status}}</strong> · <code>{{.DeploymentID}}</code> · <time datetime="{{.FinishedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.FinishedAt.UTC.Format "2006-01-02 15:04 UTC"}}</time></p>
+          {{if .CandidateFailure}}<p>Candidate GET <code>{{.Path}}</code> returned HTTP {{.CandidateFailure.HTTPStatus}} from <code>{{.CandidateFailure.ObservedDeploymentID}}</code>.</p>{{end}}
+          {{if .Verification}}<p>{{if eq .Status "aborted"}}Restored predecessor {{end}}GET <code>{{.Path}}</code> returned HTTP {{.Verification.HTTPStatus}} from <code>{{.Verification.ObservedDeploymentID}}</code>.</p>
+          {{else}}<p>Restoration evidence is unavailable for GET <code>{{.Path}}</code>.</p>{{end}}
+          {{if not $.Data.ProductionRollout.InProgress}}{{with $.Data.ProductionRollout.CurrentTraffic}}
+            <ul>{{range .Deployments}}<li>{{.TrafficPercent}}% of production traffic to <code>{{.DeploymentID}}</code></li>{{end}}</ul>
+          {{end}}{{end}}
+          <p><a href="{{.ReleasePath}}">{{if .RollbackAvailable}}Review guarded rollback{{else}}Open release timeline{{end}}</a> · <a href="?rollout_attempt={{.PromotionAttemptID}}#production-rollout-history">Open rollout attempt</a></p>
+        </section>
+        {{end}}
+      {{end}}
+      {{with .Data.ProductionRolloutHistory}}
+        <section id="production-rollout-history" aria-labelledby="production-rollout-history-title">
+          <h3 id="production-rollout-history-title">Production rollout history</h3>
+          {{if .AttemptID}}
+          <p><a href="{{.AllURL}}">Back to rollout history</a></p>
+          {{else}}
+          <form method="get" action="#production-rollout-history">
+            <input type="hidden" name="rollout_history" value="1">
+            {{if .Limit}}<input type="hidden" name="rollout_limit" value="{{.Limit}}">{{end}}
+            <label for="rollout-status">Outcome</label>
+            <select id="rollout-status" name="rollout_status">
+              <option value="">All outcomes</option>
+              <option value="verified"{{if eq .Status "verified"}} selected{{end}}>Verified</option>
+              <option value="failed"{{if eq .Status "failed"}} selected{{end}}>Failed</option>
+              <option value="aborted"{{if eq .Status "aborted"}} selected{{end}}>Aborted</option>
+            </select>
+            <button type="submit">Filter</button>
+          </form>
+          {{end}}
+          {{if .Notice}}
+          <p role="status">{{.Notice}}</p>
+          {{else}}
+            {{with .Page.CurrentTraffic}}<ul aria-label="Current production traffic">
+              {{range .Deployments}}<li>{{.TrafficPercent}}% of production traffic to <code>{{.DeploymentID}}</code></li>{{end}}
+            </ul>{{end}}
+            {{range .Page.Items}}
+            <article>
+              <h4>{{.Status}} · <time datetime="{{.FinishedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.FinishedAt.UTC.Format "2006-01-02 15:04 UTC"}}</time></h4>
+              <p>Candidate <code>{{.DeploymentID}}</code> · Promotion attempt <a href="{{.AttemptPath}}"><code>{{.PromotionAttemptID}}</code></a></p>
+              {{if .CandidateFailure}}<p>Candidate GET <code>{{.Path}}</code> returned HTTP {{.CandidateFailure.HTTPStatus}} from <code>{{.CandidateFailure.ObservedDeploymentID}}</code>.</p>{{end}}
+              {{if .Verification}}<p>{{if eq .Status "aborted"}}Restored predecessor {{end}}GET <code>{{.Path}}</code> returned HTTP {{.Verification.HTTPStatus}} from <code>{{.Verification.ObservedDeploymentID}}</code>.</p>
+              {{else}}<p>Restoration evidence is unavailable for GET <code>{{.Path}}</code>.</p>{{end}}
+              {{with .Investigation}}
+              <h5>Rollout investigation</h5>
+              <p><strong>{{.Status}}</strong> · <code>{{.ID}}</code></p>
+              {{with .LastPassing}}
+              <p>The last passing canary check returned HTTP {{.HTTPStatus}} from <code>{{.DeploymentID}}</code>.</p>
+              <p><a href="{{.DiffPath}}">Open exact release diff (JSON)</a></p>
+              {{end}}
+              {{with .Telemetry}}
+                {{if .DashboardPath}}
+                <p><a href="{{.DashboardPath}}">Inspect the failed request</a> · {{.LogCount}} log {{if eq .LogCount 1}}line{{else}}lines{{end}} and {{.SpanCount}} trace {{if eq .SpanCount 1}}span{{else}}spans{{end}} found</p>
+                {{else if eq .Status "expired"}}<p>Request telemetry has expired.</p>
+                {{else if eq .Status "not_captured"}}<p>The production check captured no request ID.</p>
+                {{else}}<p>Request telemetry is unavailable.</p>{{end}}
+              {{end}}
+              {{end}}
+              {{if .SavedPreviewRepairFailure}}{{if not $.Data.ProductionRolloutHistory.AttemptID}}
+              <p><a href="{{.AttemptPath}}">Start or resume repair</a></p>
+              {{end}}{{end}}
+              <p><a href="{{.ReleasePath}}">{{if .RollbackAvailable}}Review guarded rollback{{else}}Open release timeline{{end}}</a></p>
+            </article>
+            {{else}}<p>No matching rollout outcomes.</p>{{end}}
+            {{with .Repair}}
+            <div aria-labelledby="rollout-repair-heading">
+              <h4 id="rollout-repair-heading">Repair this rollout</h4>
+              {{with .PublishNotice}}<p role="status">{{.}}</p>{{end}}
+              {{if not .PullRequest}}
+              {{if not .Submission}}<p>Start a repair checkout at the failed commit.</p><pre><code>{{.StartCommand}}</code></pre>{{end}}
+              {{end}}
+              {{with .Submission}}
+                {{if ne .Status "draft_registered"}}
+                {{if .PublishBranch}}<p>Repair branch <code>{{.Branch}}</code> · Production base <code>{{.BaseCommit}}</code> · Tested Git tree <code>{{.TestedSourceTree}}</code></p>{{end}}
+                {{if .CompareURL}}<p><a href="{{.CompareURL}}">Review the checked fix diff on GitHub</a> · <code>{{.FixCommit}}</code></p>{{end}}
+                {{with .Patch}}<details><summary>Review verified patch</summary><pre><code>{{.}}</code></pre></details>{{end}}
+                {{end}}
+              {{end}}
+              {{if .PublishURL}}
+              <form method="post" action="{{.PublishURL}}">
+                <input type="hidden" name="csrf_token" value="{{.PublishCSRF}}">
+                <input type="hidden" name="review_id" value="{{.Submission.ReviewID}}">
+                <button type="submit">{{if eq .Submission.Status "publication_pending"}}Resume draft publication{{else}}Approve and open draft{{end}}</button>
+              </form>
+              {{end}}
+              {{if .AwaitingRevalidation}}
+                {{with .Submission.Revalidation}}
+                  {{if eq .Status "failed"}}
+                    {{if eq .FailureCode "patch_does_not_apply"}}<p role="status">The patch needs manual edits to apply to the new production base.</p>
+                    {{else}}<p role="status">The patch failed verification on the new production base. Sandbox result <code>{{.FailureCode}}</code>.</p>{{end}}
+                  {{else}}
+                    <p role="status">Revalidating repair on production base <code>{{.BaseCommit}}</code>. <a href="?rollout_attempt={{$.Data.ProductionRolloutHistory.AttemptID}}#production-rollout-history">Refresh validation status</a></p>
+                  {{end}}
+                {{end}}
+              {{end}}
+              {{if .RevalidateURL}}
+              <form method="post" action="{{.RevalidateURL}}">
+                <input type="hidden" name="csrf_token" value="{{.RevalidateCSRF}}">
+                <input type="hidden" name="review_id" value="{{.Submission.ReviewID}}">
+                <button type="submit">Revalidate on current base</button>
+              </form>
+              {{end}}
+              {{with .PublishCommand}}<pre><code>{{.}}</code></pre>{{end}}
+              {{if .PullRequest}}
+                <p><a href="{{.PullRequest}}">Open the registered draft PR</a></p>
+                {{if .Production}}
+                  {{with .Production}}
+                  <p role="status">{{.Status}}</p>
+                  {{with .Verification}}<p>Production GET <code>{{.ProductionVerificationPath}}</code> returned HTTP {{.HTTPStatus}} from <code>{{.ObservedDeploymentID}}</code>.</p>{{end}}
+                  {{with .PromotionAttempt}}<p>Promotion attempt <code>{{.}}</code></p>{{end}}
+                  <p><a href="{{.ReviewURL}}">{{if .CanReview}}Review repair promotion{{else}}Open repair production status{{end}}</a></p>
+                  {{end}}
+                {{else}}
+                <p>{{.PreviewStatus}}{{with .PreviewURL}} <a href="{{.}}">Open exact fix preview</a>{{end}}</p>
+                {{with .Verification}}<p>GET <code>{{.CheckedPath}}</code> returned HTTP {{.HTTPStatus}} from <code>{{.DeploymentID}}</code>.</p>{{end}}
+                {{with .VerifyCommand}}<pre><code>{{.}}</code></pre>{{end}}
+                {{end}}
+                <p>Recover the registered draft from a fresh terminal.</p><pre><code>{{.ResumeCommand}}</code></pre>
+              {{end}}
+            </div>
+            {{end}}
+            {{with .NextURL}}<p><a href="{{.}}" rel="next">Older rollout outcomes</a></p>{{end}}
+          {{end}}
+        </section>
+      {{else}}{{with .Data.ProductionRolloutHistoryURL}}<p><a href="{{.}}">Rollout history</a></p>{{end}}{{end}}
+      {{if .Data.ProductionRolloutReadFailed}}
+        <p role="status">Production rollout status is temporarily unavailable. Refresh to try again.</p>
+      {{end}}
       {{if .Data.Deployments}}
         <table>
           <thead><tr><th>Revision</th><th>Created</th><th>Kind</th><th>Status</th><th>Annotation</th><th>Scan</th><th>Error</th><th>Action</th></tr></thead>

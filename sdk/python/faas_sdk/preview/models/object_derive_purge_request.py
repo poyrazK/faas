@@ -17,7 +17,7 @@ class ObjectDerivePurgeRequest:
     source: str | Unset = UNSET
     dry_run: bool | Unset = UNSET
     after: str | Unset = UNSET
-    """Resume past this key, a previous result's next."""
+    """Resume after the key returned in the previous result's next field."""
 
     def to_dict(self) -> dict[str, Any]:
         source = self.source

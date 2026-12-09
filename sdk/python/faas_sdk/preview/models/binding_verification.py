@@ -44,8 +44,9 @@ class BindingVerification:
     target_deployment_id: UUID | Unset = UNSET
     """Service recipient qualified by the probe; absent for legacy any-replica evidence."""
     object_storage_mode: BindingVerificationObjectStorageMode | Unset = UNSET
-    """Object operation level admitted for this stored verification; missing values denote a legacy listing canary
-    and do not qualify required write operations."""
+    """Object operation level admitted for this stored verification; missing values denote a legacy listing canary."""
+    restored_object_fingerprint: str | Unset = UNSET
+    """Fingerprint of the destination, key and checksum bound to a restored-object read."""
     reason: str | Unset = UNSET
     """Stable reason such as configuration_changed, deployment_changed, probe_pending, report_invalid or
     report_truncated."""
@@ -78,6 +79,8 @@ class BindingVerification:
         object_storage_mode: str | Unset = UNSET
         if not isinstance(self.object_storage_mode, Unset):
             object_storage_mode = self.object_storage_mode
+
+        restored_object_fingerprint = self.restored_object_fingerprint
 
         reason = self.reason
 
@@ -112,6 +115,8 @@ class BindingVerification:
             field_dict["target_deployment_id"] = target_deployment_id
         if object_storage_mode is not UNSET:
             field_dict["object_storage_mode"] = object_storage_mode
+        if restored_object_fingerprint is not UNSET:
+            field_dict["restored_object_fingerprint"] = restored_object_fingerprint
         if reason is not UNSET:
             field_dict["reason"] = reason
         if checked_at is not UNSET:
@@ -165,6 +170,8 @@ class BindingVerification:
         else:
             object_storage_mode = check_binding_verification_object_storage_mode(_object_storage_mode)
 
+        restored_object_fingerprint = d.pop("restored_object_fingerprint", UNSET)
+
         reason = d.pop("reason", UNSET)
 
         _checked_at = d.pop("checked_at", UNSET)
@@ -194,6 +201,7 @@ class BindingVerification:
             task_id=task_id,
             target_deployment_id=target_deployment_id,
             object_storage_mode=object_storage_mode,
+            restored_object_fingerprint=restored_object_fingerprint,
             reason=reason,
             checked_at=checked_at,
             credential_generation=credential_generation,

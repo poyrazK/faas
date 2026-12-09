@@ -100,7 +100,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SourceReviewRequest,
 ) -> Response[Problem | SourceReviewResponse]:
-    """Resolve a connected GitHub branch or commit and review target release configuration without
+    """Resolve connected GitHub source and optionally check declared production configuration without
     building.
 
     Args:
@@ -134,7 +134,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SourceReviewRequest,
 ) -> Problem | SourceReviewResponse | None:
-    """Resolve a connected GitHub branch or commit and review target release configuration without
+    """Resolve connected GitHub source and optionally check declared production configuration without
     building.
 
     Args:
@@ -163,7 +163,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SourceReviewRequest,
 ) -> Response[Problem | SourceReviewResponse]:
-    """Resolve a connected GitHub branch or commit and review target release configuration without
+    """Resolve connected GitHub source and optionally check declared production configuration without
     building.
 
     Args:
@@ -195,7 +195,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SourceReviewRequest,
 ) -> Problem | SourceReviewResponse | None:
-    """Resolve a connected GitHub branch or commit and review target release configuration without
+    """Resolve connected GitHub source and optionally check declared production configuration without
     building.
 
     Args:

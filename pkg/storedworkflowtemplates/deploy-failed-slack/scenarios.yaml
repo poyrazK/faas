@@ -1,0 +1,8 @@
+definition: stored_workflow.yaml
+scenarios:
+  - name: deployment-failed
+    input_file: sample-input.json
+    mock_outputs_file: mock-outputs.json
+    mock_attempts_file: mock-attempts.json
+    expect:
+      notify: {state: mocked}
