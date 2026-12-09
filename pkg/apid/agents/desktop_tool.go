@@ -134,7 +134,7 @@ func desktopActionNames(o desktopToolOptions) []string {
 const (
 	desktopTextField     = "What type enters as keystrokes, or element's set_text text"
 	desktopStepTextField = "type's text, or element's set_text text"
-	desktopTextClick     = "; for find_text or a click without x and y, the text on the screen to find, matched without case"
+	desktopTextClick     = "; for find_text or a click without x and y, the text on the screen to find, matched without case and with letters OCR confuses (i l 1 |, 0 o) taken as one"
 )
 
 // desktopTool is gregale_desktop's definition; it neither lists nor

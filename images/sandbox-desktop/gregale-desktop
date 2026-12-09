@@ -2673,6 +2673,27 @@ def normalize_text(s):
     return " ".join(s.split())
 
 
+# Letters OCR mistakes for one another in screen fonts ("xlsx" read as
+# "xIsx", "2026" as "2O26"); matching folds each set to one, on the query and
+# the screen alike, and answers the text as read.
+OCR_CONFUSABLE = str.maketrans({"i": "l", "1": "l", "|": "l", "0": "o"})
+
+# What OCR reads a button's or a panel's border as: a "word" of only these
+# ends a phrase, and these at a word's ends ("|Save") are not part of it.
+OCR_BORDER = "|[](){}=_¦‖"
+
+
+def screen_word(s):
+    """An OCR word as find-text compares it: normalize_text, the border
+    characters at its ends dropped, confusable letters folded."""
+    return normalize_text(s).strip(OCR_BORDER).translate(OCR_CONFUSABLE)
+
+
+def match_text(s):
+    """s as find-text compares it: normalize_text, confusable letters folded."""
+    return normalize_text(s).translate(OCR_CONFUSABLE)
+
+
 def query_text(words):
     """The query from argv (`-- TEXT...`), checked."""
     if words and words[0] == "--":
@@ -2721,7 +2742,7 @@ def ocr_words(image=None, fmt="ppm", ocr=None):
             left, top, width, height, conf = (int(cols[6]), int(cols[7]), int(cols[8]), int(cols[9]), float(cols[10]))
         except ValueError:
             continue
-        if conf < OCR_MIN_CONFIDENCE:
+        if conf < 0:
             continue
         words.append({"text": cols[11].strip(), "x": left // OCR_SCALE, "y": top // OCR_SCALE,
                       "width": max(width // OCR_SCALE, 1), "height": max(height // OCR_SCALE, 1), "confidence": conf})
@@ -2751,7 +2772,10 @@ def ocr_tsv(image, fmt, run_ocr=subprocess.run):
 def text_phrases(words):
     """words joined into phrases: words on one row (their middles within
     half a word's height) and close together (a gap under their height),
-    each phrase its words left to right."""
+    each phrase its words left to right. A "word" of border characters
+    only (a button's border read as "|" or "||", a separator read as "=")
+    ends a phrase and is not part of one, so side-by-side buttons stay
+    apart; other symbols ("&" in "Save & close", "...") stay in it."""
     rows = []
     for w in sorted(words, key=lambda w: (w["y"] + w["height"] / 2, w["x"])):
         mid = w["y"] + w["height"] / 2
@@ -2765,24 +2789,43 @@ def text_phrases(words):
     for row in rows:
         phrase = []
         for w in sorted(row["words"], key=lambda w: w["x"]):
+            if not w["text"].strip(OCR_BORDER):
+                if phrase:
+                    phrases.append(phrase)
+                phrase = []
+                continue
             if phrase:
                 last = phrase[-1]
                 if w["x"] - (last["x"] + last["width"]) > max(last["height"], w["height"]) * 1.2:
                     phrases.append(phrase)
                     phrase = []
             phrase.append(w)
-        phrases.append(phrase)
+        if phrase:
+            phrases.append(phrase)
     return phrases
 
 
 def find_text(query, words):
     """The places query is on the screen, best first: a run of a phrase's
     words whose text contains it. A match is exact when the run's text is
-    the query itself and the whole phrase, not a part of a longer label."""
-    q = normalize_text(query)
+    the query itself and the whole phrase, not a part of a longer label.
+    Words read with confidence under OCR_MIN_CONFIDENCE are left out, unless
+    nothing matches as whole words without them ("OK" only inside "Tokens"):
+    then they are looked at too, and their match carries its low confidence
+    (click-text does not click it)."""
+    confident = [w for w in words if w["confidence"] >= OCR_MIN_CONFIDENCE]
+    found = find_text_in(query, confident)
+    if any(m["exact"] or whole_words(m["text"], query) for m in found):
+        return found
+    return find_text_in(query, words) or found
+
+
+def find_text_in(query, words):
+    """find_text over words as they are."""
+    q = match_text(query)
     found = []
     for phrase in text_phrases(words):
-        norm = [normalize_text(w["text"]) for w in phrase]
+        norm = [screen_word(w["text"]) for w in phrase]
         for i in range(len(phrase)):
             for j in range(i + 1, len(phrase) + 1):
                 text = " ".join(norm[i:j])
@@ -2801,8 +2844,14 @@ def find_text(query, words):
                               "height": y2 - y1, "center_x": (x1 + x2) // 2, "center_y": (y1 + y2) // 2,
                               "confidence": round(sum(w["confidence"] for w in run_words) / len(run_words)),
                               "exact": text == q and i == 0 and j == len(phrase)})
-    found.sort(key=lambda m: (not m["exact"], -m["confidence"], m["y"], m["x"]))
+    found.sort(key=lambda m: (not m["exact"], not literal(m["text"], query), -m["confidence"], m["y"], m["x"]))
     return found
+
+
+def literal(text, q):
+    """Whether text is q without folding confusable letters: of two folded
+    matches ("1" and "i" for "1"), the one read as asked."""
+    return " ".join(normalize_text(w).strip(OCR_BORDER) for w in text.split()) == normalize_text(q)
 
 
 def cmd_find_text(args, words=None):
@@ -2822,7 +2871,9 @@ def whole_words(text, q):
     the punctuation at either end are set aside ("Save:" is Save, "Unsaved"
     is not)."""
     def edge(s):
-        return re.sub(r"^[^\w]+|[^\w]+$", "", normalize_text(s))
+        # the ends' punctuation, borders included, goes before folding, so a
+        # border glued on ("|Save") is not folded into a letter.
+        return re.sub(r"^[^\w]+|[^\w]+$", "", normalize_text(s)).translate(OCR_CONFUSABLE)
     return edge(text) == edge(q)
 
 
@@ -2830,11 +2881,20 @@ def click_target(q, found):
     """The one place a click by text goes: the only exact match, or else the
     only match of q as whole words. None, more than one, or q only inside
     longer words ("OK" in "Token") fails naming what it found, so the agent
-    clicks one by its point instead of a guess clicking the wrong control."""
+    clicks one by its point instead of a guess clicking the wrong control.
+    Of several, the only one read as asked wins over folded look-alikes
+    ("1" over "i"). A pick read under OCR_MIN_CONFIDENCE is not clicked:
+    it may be noise, and the agent checks it on a screenshot first."""
     def places(ms):
         return "; ".join(f"{m['text']!r} at ({m['center_x']}, {m['center_y']})" for m in ms[:5])
     pick = [m for m in found if m["exact"]] or [m for m in found if whole_words(m["text"], q)]
+    if len(pick) > 1:
+        pick = [m for m in pick if literal(m["text"], q)] or pick
     if len(pick) == 1:
+        if pick[0]["confidence"] < OCR_MIN_CONFIDENCE:
+            m = pick[0]
+            raise RuntimeError(f"{q!r} was read only faintly (confidence {m['confidence']}) at ({m['center_x']}, "
+                               f"{m['center_y']}); check it on a screenshot and click it by its x and y")
         return pick[0]
     if pick:
         raise RuntimeError(f"{q!r} is on the screen {len(pick)} times: {places(pick)}; click one by its x and y")

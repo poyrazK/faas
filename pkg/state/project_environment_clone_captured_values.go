@@ -27,7 +27,7 @@ func normalizeCloneWorkloadValues(appID, scope string, values projectCloneWorklo
 	}
 	for _, s := range values.Secrets {
 		if s.AppID != appID || s.Scope != scope || s.Key == "" || secrets[s.Key] || s.SecretVersion < 0 ||
-			(s.SecretClass != "" && s.SecretClass != SecretClassPersistent && s.SecretClass != SecretClassEphemeral) ||
+			(s.SecretClass != "" && !validSecretClass(s.SecretClass)) ||
 			(s.ManagedPostgresBindingID != "" && s.ManagedObjectStorageCredentialID != "") {
 			return projectCloneWorkloadValues{}, ErrConflict
 		}

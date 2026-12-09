@@ -95,7 +95,7 @@ type screenshotSandboxDesktopArgs struct {
 	// Zoom (amendment 19).
 	Zoom *desktopZoomArgs `json:"zoom,omitempty" jsonschema:"Answer only this region of the screen, x, y, width and height in the pixels of the last screenshot, at the screen's own pixels (scaled down only to fit 1280x800), to read small text. It does not change the screenshot the act tool's points are on; scale false gives the region in screen pixels"`
 	// FindText (amendment 25).
-	FindText string `json:"find_text,omitempty" jsonschema:"Also read the screen's English text and answer where this text is (text_matches): each match's words, box and center_x, center_y in the screenshot's pixels, OCR confidence and exact when it is the whole label, best first; matched without case, at most 200 characters"`
+	FindText string `json:"find_text,omitempty" jsonschema:"Also read the screen's English text and answer where this text is (text_matches): each match's words, box and center_x, center_y in the screenshot's pixels, OCR confidence and exact when it is the whole label, best first; matched without case and with letters OCR confuses (i l 1 |, 0 o) taken as one, so check a match's text; a match under 30 confidence is a guess, given only when nothing clearer is; at most 200 characters"`
 }
 
 type actSandboxDesktopArgs struct {
