@@ -31,8 +31,10 @@ gregale env set --app my-api DATABASE_URL="$DATABASE_URL" --restart
 ```
 
 A change reaches the app at its next cold wake; `--restart` applies it now.
-`env list` shows each key's kind, age and whether the current value has been
-delivered. That is all most apps need.
+With `--env`, `--restart` restarts only that environment's deployment, so a
+staging change leaves production running; when nothing of it is running there
+is nothing to restart. `env list` shows each key's kind, age and whether the
+current value has been delivered. That is all most apps need.
 
 ## Walkthroughs
 

@@ -491,11 +491,17 @@ func (m *management) applyNativeEnv(ctx context.Context, p *releasePlan, retry b
 	}
 	out := map[string]any{"updated_keys": result.UpdatedKeys, "revision": result.ConfigChange.Revision, "config_change": result.ConfigChange}
 	if a.Restart {
-		r, err := m.client.RestartAppFresh(ctx, p.App)
+		// Restart only the deployment serving the scope written, as the CLI
+		// does: a staging change leaves production running.
+		r, notRunning, err := m.client.RestartAppFreshInScope(ctx, p.App, p.Scope)
 		if err != nil {
 			return nil, err
 		}
-		out["wake_id"] = r.WakeID
+		if notRunning {
+			out["not_running"] = true
+		} else {
+			out["wake_id"] = r.WakeID
+		}
 	}
 	return out, nil
 }
