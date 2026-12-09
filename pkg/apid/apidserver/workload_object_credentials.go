@@ -40,7 +40,7 @@ func (s *server) workloadObjectCredentials() http.Handler {
 				api.WriteProblem(w, stageBindingRefused())
 				return
 			}
-			if !(keyless || uses) || !s.capabilityAllowedFor(r, acct) {
+			if (!keyless && !uses) || !s.capabilityAllowedFor(r, acct) {
 				writeMissingRoute(w, r)
 				return
 			}
