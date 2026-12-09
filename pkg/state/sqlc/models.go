@@ -18918,6 +18918,7 @@ type SandboxSession struct {
 	TemplateStartCmd            pgtype.Text
 	TemplateReadyCmd            pgtype.Text
 	TemplateReadyTimeoutS       pgtype.Int4
+	Docker                      bool
 }
 
 type SandboxSessionCapture struct {

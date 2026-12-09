@@ -102,6 +102,9 @@ type Handler struct {
 	// Browser is FAAS_SANDBOX_BROWSER: it admits browser: true
 	// (ADR-20261116182615 §1). Off, browser is sandbox_unsupported.
 	Browser bool
+	// Docker is FAAS_SANDBOX_DOCKER: it admits docker: true
+	// (ADR-20261207161113 §1). Off, docker is sandbox_unsupported.
+	Docker bool
 	// BrowserActions is FAAS_SANDBOX_BROWSER_ACTIONS_API: the HTTP browser
 	// actions routes (ADR-20261128180713 §3), once vmmd, schedd and agentd
 	// carry the new kinds. Off, they are sandbox_unsupported.
@@ -626,6 +629,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies
 	out.Dialogs = sb.Dialogs
+	out.Docker = sb.Docker
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name
 	} else {

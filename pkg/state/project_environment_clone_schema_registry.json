@@ -19933,6 +19933,7 @@
       "created_at",
       "desktop_resolution",
       "device",
+      "docker",
       "durability",
       "egress_allow",
       "egress_deny",
