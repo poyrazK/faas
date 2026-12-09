@@ -1,0 +1,13 @@
+groups:
+  - name: object_node_follower_inventory
+    rules:
+      - record: faas_object_node_follower:inventory_configured
+        expr: vector(1)
+{% for follower in prom_object_storage_follower_targets %}
+      - record: faas_object_node_follower:expected
+        expr: vector(1)
+        labels:
+          job: {{ follower.job | to_json }}
+          instance: {{ follower.instance | to_json }}
+          node_id: {{ follower.node_id | to_json }}
+{% endfor %}

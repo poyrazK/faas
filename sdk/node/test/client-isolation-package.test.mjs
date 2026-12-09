@@ -125,10 +125,12 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     assert.deepEqual(seen, [['https://a.test/v1/apps/a', 'Bearer a'], ['https://b.test/v1/apps/b', 'Bearer b']]);
     assert.equal(globalThis.fetch, original);
     assert.equal('queues' in a, false);
+    assert.equal(typeof a.flags.postAnalyticsEvents, 'function');
+    assert.equal('getProjectAnalyticsSettings' in a.flags, false);
     // Object storage is GA, application files stay preview (ADR-20261121230052).
     assert.equal(typeof a.storage, 'object'); assert.equal('files' in a.storage, false);
     assert.equal(typeof createPreviewClient('https://preview.test').storage.files, 'function');
-    assert.equal(typeof createPreviewClient('https://preview.test').flags, 'object');
+    assert.equal(typeof createPreviewClient('https://preview.test').flags.getProjectAnalyticsSettings, 'function');
     const diagnostics = [];
     const observed = createClient('https://options.test', { onResponse: info => diagnostics.push(info), fetch: async () =>
       Response.json({ id: 'observed' }, { headers: { 'X-Request-ID': '11111111-1111-4111-8111-111111111111' } }) });
@@ -503,6 +505,8 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     preview.runExecution({ runtime: 'unsupported' });
     // @ts-expect-error preview APIs are not exposed by the public factory
     void client.queues;
+    // @ts-expect-error analytics settings remain preview-only
+    void client.flags.getProjectAnalyticsSettings;
     // @ts-expect-error generated method arguments remain checked
     client.apps.getApp({});
     // @ts-expect-error request options cannot replace required API parameters

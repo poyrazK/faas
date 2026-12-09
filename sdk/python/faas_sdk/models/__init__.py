@@ -598,6 +598,9 @@ from .create_app_webhook_request_delivery_format import CreateAppWebhookRequestD
 from .create_app_webhook_request_event_filter_item import CreateAppWebhookRequestEventFilterItem
 from .create_app_webhook_request_retry_policy import CreateAppWebhookRequestRetryPolicy
 from .create_binding_verification_run_request import CreateBindingVerificationRunRequest
+from .create_binding_verification_run_request_object_storage_probes import (
+    CreateBindingVerificationRunRequestObjectStorageProbes,
+)
 from .create_binding_verification_run_request_service_targets import CreateBindingVerificationRunRequestServiceTargets
 from .create_cors_preset_request import CreateCorsPresetRequest
 from .create_cron_request import CreateCronRequest
@@ -688,6 +691,8 @@ from .create_outbound_integration_request import CreateOutboundIntegrationReques
 from .create_outbound_integration_request_ai_provider import CreateOutboundIntegrationRequestAiProvider
 from .create_outbound_integration_request_allowed_methods_item import CreateOutboundIntegrationRequestAllowedMethodsItem
 from .create_preview_request import CreatePreviewRequest
+from .create_scenario_objects_request import CreateScenarioObjectsRequest
+from .create_scenario_postgres_request import CreateScenarioPostgresRequest
 from .create_secret_group_link_request import CreateSecretGroupLinkRequest
 from .create_secret_group_request import CreateSecretGroupRequest
 from .create_workflow_callback_webhook_binding_request import CreateWorkflowCallbackWebhookBindingRequest
@@ -1312,6 +1317,8 @@ from .ingest_event import IngestEvent
 from .ingest_event_flags import IngestEventFlags
 from .ingest_event_properties import IngestEventProperties
 from .ingest_events_request import IngestEventsRequest
+from .inject_scenario_test_chaos_request import InjectScenarioTestChaosRequest
+from .inject_scenario_test_chaos_response import InjectScenarioTestChaosResponse
 from .inject_workflow_event_request import InjectWorkflowEventRequest
 from .inject_workflow_event_response import InjectWorkflowEventResponse
 from .inject_workflow_event_response_status import InjectWorkflowEventResponseStatus
@@ -1753,7 +1760,16 @@ from .object_deletion import ObjectDeletion
 from .object_deletion_last_error_code import ObjectDeletionLastErrorCode
 from .object_deletion_request import ObjectDeletionRequest
 from .object_deletion_state import ObjectDeletionState
+from .object_download_part_batch import ObjectDownloadPartBatch
+from .object_download_part_batch_release import ObjectDownloadPartBatchRelease
+from .object_download_part_batch_release_request import ObjectDownloadPartBatchReleaseRequest
+from .object_download_part_batch_request import ObjectDownloadPartBatchRequest
+from .object_download_part_proof import ObjectDownloadPartProof
+from .object_download_part_resume_range import ObjectDownloadPartResumeRange
+from .object_download_plan import ObjectDownloadPlan
+from .object_download_plan_request import ObjectDownloadPlanRequest
 from .object_download_resume_range import ObjectDownloadResumeRange
+from .object_download_signed_part import ObjectDownloadSignedPart
 from .object_encryption import ObjectEncryption
 from .object_encryption_algorithm import ObjectEncryptionAlgorithm
 from .object_multipart_completed_part import ObjectMultipartCompletedPart
@@ -1802,6 +1818,11 @@ from .object_storage_usage import ObjectStorageUsage
 from .object_storage_usage_response import ObjectStorageUsageResponse
 from .object_storage_usage_response_billing_mode import ObjectStorageUsageResponseBillingMode
 from .object_storage_usage_unavailable_meters_item import ObjectStorageUsageUnavailableMetersItem
+from .object_sync_head_batch import ObjectSyncHeadBatch
+from .object_sync_head_batch_request import ObjectSyncHeadBatchRequest
+from .object_sync_head_result import ObjectSyncHeadResult
+from .object_sync_head_result_status import ObjectSyncHeadResultStatus
+from .object_sync_head_target import ObjectSyncHeadTarget
 from .object_tagging_request import ObjectTaggingRequest
 from .object_tagging_request_tags import ObjectTaggingRequestTags
 from .object_tagging_result import ObjectTaggingResult
@@ -3075,6 +3096,7 @@ from .restore_deleted_app_body import RestoreDeletedAppBody
 from .restore_managed_postgres_database_request import RestoreManagedPostgresDatabaseRequest
 from .restore_mcp_readiness_policy_request import RestoreMCPReadinessPolicyRequest
 from .restore_stored_workflow_revision_request import RestoreStoredWorkflowRevisionRequest
+from .restored_object_probe import RestoredObjectProbe
 from .resume_stored_workflow_failure_pause_request import ResumeStoredWorkflowFailurePauseRequest
 from .resume_workflow_run_request import ResumeWorkflowRunRequest
 from .retire_stored_workflow_live_baseline_request import RetireStoredWorkflowLiveBaselineRequest
@@ -3083,6 +3105,9 @@ from .retry_deployment_request import RetryDeploymentRequest
 from .retry_deployment_request_from_stage import RetryDeploymentRequestFromStage
 from .retry_policy_dto import RetryPolicyDTO
 from .review_binding_verification_request import ReviewBindingVerificationRequest
+from .review_binding_verification_request_object_storage_probes import (
+    ReviewBindingVerificationRequestObjectStorageProbes,
+)
 from .review_binding_verification_request_service_targets import ReviewBindingVerificationRequestServiceTargets
 from .rollback_cache_status import RollbackCacheStatus
 from .rollback_cache_status_first_hit_state import RollbackCacheStatusFirstHitState
@@ -3196,6 +3221,97 @@ from .scan_project_project_stabilization import ScanProjectProjectStabilization
 from .scan_project_project_worker_health import ScanProjectProjectWorkerHealth
 from .scan_result import ScanResult
 from .scan_result_status import ScanResultStatus
+from .scenario_action_snapshot import ScenarioActionSnapshot
+from .scenario_action_snapshot_event_capture_version import ScenarioActionSnapshotEventCaptureVersion
+from .scenario_action_snapshot_platform_capture_version import ScenarioActionSnapshotPlatformCaptureVersion
+from .scenario_action_snapshot_queue_capture_version import ScenarioActionSnapshotQueueCaptureVersion
+from .scenario_action_snapshot_recorder_version import ScenarioActionSnapshotRecorderVersion
+from .scenario_action_snapshot_scope import ScenarioActionSnapshotScope
+from .scenario_action_snapshot_simulation_version import ScenarioActionSnapshotSimulationVersion
+from .scenario_action_snapshot_status import ScenarioActionSnapshotStatus
+from .scenario_action_snapshot_version import ScenarioActionSnapshotVersion
+from .scenario_captured_action import ScenarioCapturedAction
+from .scenario_captured_action_source import ScenarioCapturedActionSource
+from .scenario_captured_event import ScenarioCapturedEvent
+from .scenario_captured_platform_call import ScenarioCapturedPlatformCall
+from .scenario_captured_platform_call_kind import ScenarioCapturedPlatformCallKind
+from .scenario_captured_queue_message import ScenarioCapturedQueueMessage
+from .scenario_captured_queue_message_kind import ScenarioCapturedQueueMessageKind
+from .scenario_cold_preparation import ScenarioColdPreparation
+from .scenario_cold_preparation_method import ScenarioColdPreparationMethod
+from .scenario_cold_preparation_state import ScenarioColdPreparationState
+from .scenario_cold_start_evidence import ScenarioColdStartEvidence
+from .scenario_cold_start_evidence_status import ScenarioColdStartEvidenceStatus
+from .scenario_cold_start_evidence_version import ScenarioColdStartEvidenceVersion
+from .scenario_cold_start_spec import ScenarioColdStartSpec
+from .scenario_cold_start_spec_version import ScenarioColdStartSpecVersion
+from .scenario_efficiency_evidence import ScenarioEfficiencyEvidence
+from .scenario_efficiency_evidence_status import ScenarioEfficiencyEvidenceStatus
+from .scenario_managed_work_attempt import ScenarioManagedWorkAttempt
+from .scenario_managed_work_binding import ScenarioManagedWorkBinding
+from .scenario_managed_work_evidence import ScenarioManagedWorkEvidence
+from .scenario_managed_work_evidence_status import ScenarioManagedWorkEvidenceStatus
+from .scenario_managed_work_evidence_version import ScenarioManagedWorkEvidenceVersion
+from .scenario_managed_work_job import ScenarioManagedWorkJob
+from .scenario_managed_work_participant import ScenarioManagedWorkParticipant
+from .scenario_managed_work_participant_objects import ScenarioManagedWorkParticipantObjects
+from .scenario_managed_work_participant_postgres import ScenarioManagedWorkParticipantPostgres
+from .scenario_managed_work_plan import ScenarioManagedWorkPlan
+from .scenario_managed_work_plan_version import ScenarioManagedWorkPlanVersion
+from .scenario_objects_data import ScenarioObjectsData
+from .scenario_objects_data_metadata import ScenarioObjectsDataMetadata
+from .scenario_objects_evidence import ScenarioObjectsEvidence
+from .scenario_objects_evidence_provenance import ScenarioObjectsEvidenceProvenance
+from .scenario_objects_evidence_status import ScenarioObjectsEvidenceStatus
+from .scenario_objects_mutation import ScenarioObjectsMutation
+from .scenario_objects_mutation_method import ScenarioObjectsMutationMethod
+from .scenario_objects_mutation_status import ScenarioObjectsMutationStatus
+from .scenario_objects_object import ScenarioObjectsObject
+from .scenario_objects_object_metadata import ScenarioObjectsObjectMetadata
+from .scenario_objects_receipt import ScenarioObjectsReceipt
+from .scenario_objects_receipt_version import ScenarioObjectsReceiptVersion
+from .scenario_objects_spec import ScenarioObjectsSpec
+from .scenario_objects_spec_version import ScenarioObjectsSpecVersion
+from .scenario_postgres_delta import ScenarioPostgresDelta
+from .scenario_postgres_delta_deleted_item import ScenarioPostgresDeltaDeletedItem
+from .scenario_postgres_delta_inserted_item import ScenarioPostgresDeltaInsertedItem
+from .scenario_postgres_evidence import ScenarioPostgresEvidence
+from .scenario_postgres_evidence_provenance import ScenarioPostgresEvidenceProvenance
+from .scenario_postgres_evidence_status import ScenarioPostgresEvidenceStatus
+from .scenario_postgres_fault_receipt import ScenarioPostgresFaultReceipt
+from .scenario_postgres_fault_receipt_state import ScenarioPostgresFaultReceiptState
+from .scenario_postgres_fault_spec import ScenarioPostgresFaultSpec
+from .scenario_postgres_receipt import ScenarioPostgresReceipt
+from .scenario_postgres_receipt_version import ScenarioPostgresReceiptVersion
+from .scenario_postgres_snapshot import ScenarioPostgresSnapshot
+from .scenario_postgres_snapshot_rows_item import ScenarioPostgresSnapshotRowsItem
+from .scenario_postgres_spec import ScenarioPostgresSpec
+from .scenario_postgres_spec_version import ScenarioPostgresSpecVersion
+from .scenario_postgres_table import ScenarioPostgresTable
+from .scenario_postgres_table_schema import ScenarioPostgresTableSchema
+from .scenario_simulation_attempt import ScenarioSimulationAttempt
+from .scenario_simulation_attempt_adapter import ScenarioSimulationAttemptAdapter
+from .scenario_simulation_attempt_fault import ScenarioSimulationAttemptFault
+from .scenario_simulation_attempt_status import ScenarioSimulationAttemptStatus
+from .scenario_suppressed_webhook_events import ScenarioSuppressedWebhookEvents
+from .scenario_suspend_resume_evidence import ScenarioSuspendResumeEvidence
+from .scenario_suspend_resume_evidence_status import ScenarioSuspendResumeEvidenceStatus
+from .scenario_suspend_resume_evidence_version import ScenarioSuspendResumeEvidenceVersion
+from .scenario_suspend_resume_receipt import ScenarioSuspendResumeReceipt
+from .scenario_suspend_resume_receipt_method import ScenarioSuspendResumeReceiptMethod
+from .scenario_suspend_resume_receipt_state import ScenarioSuspendResumeReceiptState
+from .scenario_suspend_resume_spec import ScenarioSuspendResumeSpec
+from .scenario_suspend_resume_spec_checkpoint import ScenarioSuspendResumeSpecCheckpoint
+from .scenario_suspend_resume_spec_version import ScenarioSuspendResumeSpecVersion
+from .scenario_test_chaos_match import ScenarioTestChaosMatch
+from .scenario_test_chaos_matches_response import ScenarioTestChaosMatchesResponse
+from .scenario_test_chaos_rule import ScenarioTestChaosRule
+from .scenario_test_chaos_rule_direction import ScenarioTestChaosRuleDirection
+from .scenario_test_chaos_rule_kind import ScenarioTestChaosRuleKind
+from .scenario_test_chaos_rule_status_code_type_0 import ScenarioTestChaosRuleStatusCodeType0
+from .scenario_worker_fault import ScenarioWorkerFault
+from .scenario_worker_fault_state import ScenarioWorkerFaultState
+from .scenario_worker_termination import ScenarioWorkerTermination
 from .schedule_occurrence_response import ScheduleOccurrenceResponse
 from .schedule_occurrence_response_status import ScheduleOccurrenceResponseStatus
 from .schedule_policy import SchedulePolicy
@@ -3221,6 +3337,8 @@ from .scoped_app_secret_response_last_runtime_reload_projection import (
 )
 from .scoped_app_secret_response_last_runtime_reload_signal import ScopedAppSecretResponseLastRuntimeReloadSignal
 from .scoped_app_secret_response_secret_class import ScopedAppSecretResponseSecretClass
+from .seal_scenario_objects_request import SealScenarioObjectsRequest
+from .seal_scenario_postgres_request import SealScenarioPostgresRequest
 from .seat_usage_response import SeatUsageResponse
 from .seat_usage_response_plan import SeatUsageResponsePlan
 from .secret_entry_request import SecretEntryRequest
@@ -3311,6 +3429,9 @@ from .session_list_response import SessionListResponse
 from .sessions_revoke_all_response import SessionsRevokeAllResponse
 from .set_account_egress_allowlist_extra_request import SetAccountEgressAllowlistExtraRequest
 from .set_binding_release_policy_request import SetBindingReleasePolicyRequest
+from .set_binding_release_policy_request_environment_object_storage_probes import (
+    SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes,
+)
 from .set_binding_release_policy_request_mode import SetBindingReleasePolicyRequestMode
 from .set_custom_domain_hosts_request import SetCustomDomainHostsRequest
 from .set_deployment_alias_request import SetDeploymentAliasRequest
@@ -4447,6 +4568,7 @@ __all__ = (
     "CreateAppWebhookRequestEventFilterItem",
     "CreateAppWebhookRequestRetryPolicy",
     "CreateBindingVerificationRunRequest",
+    "CreateBindingVerificationRunRequestObjectStorageProbes",
     "CreateBindingVerificationRunRequestServiceTargets",
     "CreateCorsPresetRequest",
     "CreateCronRequest",
@@ -4529,6 +4651,8 @@ __all__ = (
     "CreateOutboundIntegrationRequestAiProvider",
     "CreateOutboundIntegrationRequestAllowedMethodsItem",
     "CreatePreviewRequest",
+    "CreateScenarioObjectsRequest",
+    "CreateScenarioPostgresRequest",
     "CreateSecretGroupLinkRequest",
     "CreateSecretGroupRequest",
     "CreateWorkflowCallbackWebhookBindingRequest",
@@ -5139,6 +5263,8 @@ __all__ = (
     "IngestEventFlags",
     "IngestEventProperties",
     "IngestEventsRequest",
+    "InjectScenarioTestChaosRequest",
+    "InjectScenarioTestChaosResponse",
     "InjectWorkflowEventRequest",
     "InjectWorkflowEventResponse",
     "InjectWorkflowEventResponseStatus",
@@ -5560,7 +5686,16 @@ __all__ = (
     "ObjectDeletionLastErrorCode",
     "ObjectDeletionRequest",
     "ObjectDeletionState",
+    "ObjectDownloadPartBatch",
+    "ObjectDownloadPartBatchRelease",
+    "ObjectDownloadPartBatchReleaseRequest",
+    "ObjectDownloadPartBatchRequest",
+    "ObjectDownloadPartProof",
+    "ObjectDownloadPartResumeRange",
+    "ObjectDownloadPlan",
+    "ObjectDownloadPlanRequest",
     "ObjectDownloadResumeRange",
+    "ObjectDownloadSignedPart",
     "ObjectEncryption",
     "ObjectEncryptionAlgorithm",
     "ObjectMultipartCompletedPart",
@@ -5609,6 +5744,11 @@ __all__ = (
     "ObjectStorageUsageResponse",
     "ObjectStorageUsageResponseBillingMode",
     "ObjectStorageUsageUnavailableMetersItem",
+    "ObjectSyncHeadBatch",
+    "ObjectSyncHeadBatchRequest",
+    "ObjectSyncHeadResult",
+    "ObjectSyncHeadResultStatus",
+    "ObjectSyncHeadTarget",
     "ObjectTaggingRequest",
     "ObjectTaggingRequestTags",
     "ObjectTaggingResult",
@@ -6727,6 +6867,7 @@ __all__ = (
     "ResourceProfile",
     "RestoreAppBody",
     "RestoreDeletedAppBody",
+    "RestoredObjectProbe",
     "RestoreManagedPostgresDatabaseRequest",
     "RestoreMCPReadinessPolicyRequest",
     "RestoreStoredWorkflowRevisionRequest",
@@ -6738,6 +6879,7 @@ __all__ = (
     "RetryDeploymentRequestFromStage",
     "RetryPolicyDTO",
     "ReviewBindingVerificationRequest",
+    "ReviewBindingVerificationRequestObjectStorageProbes",
     "ReviewBindingVerificationRequestServiceTargets",
     "RollbackCacheStatus",
     "RollbackCacheStatusFirstHitState",
@@ -6849,6 +6991,97 @@ __all__ = (
     "ScanProjectProjectWorkerHealth",
     "ScanResult",
     "ScanResultStatus",
+    "ScenarioActionSnapshot",
+    "ScenarioActionSnapshotEventCaptureVersion",
+    "ScenarioActionSnapshotPlatformCaptureVersion",
+    "ScenarioActionSnapshotQueueCaptureVersion",
+    "ScenarioActionSnapshotRecorderVersion",
+    "ScenarioActionSnapshotScope",
+    "ScenarioActionSnapshotSimulationVersion",
+    "ScenarioActionSnapshotStatus",
+    "ScenarioActionSnapshotVersion",
+    "ScenarioCapturedAction",
+    "ScenarioCapturedActionSource",
+    "ScenarioCapturedEvent",
+    "ScenarioCapturedPlatformCall",
+    "ScenarioCapturedPlatformCallKind",
+    "ScenarioCapturedQueueMessage",
+    "ScenarioCapturedQueueMessageKind",
+    "ScenarioColdPreparation",
+    "ScenarioColdPreparationMethod",
+    "ScenarioColdPreparationState",
+    "ScenarioColdStartEvidence",
+    "ScenarioColdStartEvidenceStatus",
+    "ScenarioColdStartEvidenceVersion",
+    "ScenarioColdStartSpec",
+    "ScenarioColdStartSpecVersion",
+    "ScenarioEfficiencyEvidence",
+    "ScenarioEfficiencyEvidenceStatus",
+    "ScenarioManagedWorkAttempt",
+    "ScenarioManagedWorkBinding",
+    "ScenarioManagedWorkEvidence",
+    "ScenarioManagedWorkEvidenceStatus",
+    "ScenarioManagedWorkEvidenceVersion",
+    "ScenarioManagedWorkJob",
+    "ScenarioManagedWorkParticipant",
+    "ScenarioManagedWorkParticipantObjects",
+    "ScenarioManagedWorkParticipantPostgres",
+    "ScenarioManagedWorkPlan",
+    "ScenarioManagedWorkPlanVersion",
+    "ScenarioObjectsData",
+    "ScenarioObjectsDataMetadata",
+    "ScenarioObjectsEvidence",
+    "ScenarioObjectsEvidenceProvenance",
+    "ScenarioObjectsEvidenceStatus",
+    "ScenarioObjectsMutation",
+    "ScenarioObjectsMutationMethod",
+    "ScenarioObjectsMutationStatus",
+    "ScenarioObjectsObject",
+    "ScenarioObjectsObjectMetadata",
+    "ScenarioObjectsReceipt",
+    "ScenarioObjectsReceiptVersion",
+    "ScenarioObjectsSpec",
+    "ScenarioObjectsSpecVersion",
+    "ScenarioPostgresDelta",
+    "ScenarioPostgresDeltaDeletedItem",
+    "ScenarioPostgresDeltaInsertedItem",
+    "ScenarioPostgresEvidence",
+    "ScenarioPostgresEvidenceProvenance",
+    "ScenarioPostgresEvidenceStatus",
+    "ScenarioPostgresFaultReceipt",
+    "ScenarioPostgresFaultReceiptState",
+    "ScenarioPostgresFaultSpec",
+    "ScenarioPostgresReceipt",
+    "ScenarioPostgresReceiptVersion",
+    "ScenarioPostgresSnapshot",
+    "ScenarioPostgresSnapshotRowsItem",
+    "ScenarioPostgresSpec",
+    "ScenarioPostgresSpecVersion",
+    "ScenarioPostgresTable",
+    "ScenarioPostgresTableSchema",
+    "ScenarioSimulationAttempt",
+    "ScenarioSimulationAttemptAdapter",
+    "ScenarioSimulationAttemptFault",
+    "ScenarioSimulationAttemptStatus",
+    "ScenarioSuppressedWebhookEvents",
+    "ScenarioSuspendResumeEvidence",
+    "ScenarioSuspendResumeEvidenceStatus",
+    "ScenarioSuspendResumeEvidenceVersion",
+    "ScenarioSuspendResumeReceipt",
+    "ScenarioSuspendResumeReceiptMethod",
+    "ScenarioSuspendResumeReceiptState",
+    "ScenarioSuspendResumeSpec",
+    "ScenarioSuspendResumeSpecCheckpoint",
+    "ScenarioSuspendResumeSpecVersion",
+    "ScenarioTestChaosMatch",
+    "ScenarioTestChaosMatchesResponse",
+    "ScenarioTestChaosRule",
+    "ScenarioTestChaosRuleDirection",
+    "ScenarioTestChaosRuleKind",
+    "ScenarioTestChaosRuleStatusCodeType0",
+    "ScenarioWorkerFault",
+    "ScenarioWorkerFaultState",
+    "ScenarioWorkerTermination",
     "ScheduledCachePreparation",
     "ScheduledCachePreparationFailurePolicy",
     "ScheduledCacheStaging",
@@ -6872,6 +7105,8 @@ __all__ = (
     "ScopedAppSecretResponseLastRuntimeReloadProjection",
     "ScopedAppSecretResponseLastRuntimeReloadSignal",
     "ScopedAppSecretResponseSecretClass",
+    "SealScenarioObjectsRequest",
+    "SealScenarioPostgresRequest",
     "SeatUsageResponse",
     "SeatUsageResponsePlan",
     "SecretEntryRequest",
@@ -6960,6 +7195,7 @@ __all__ = (
     "SessionsRevokeAllResponse",
     "SetAccountEgressAllowlistExtraRequest",
     "SetBindingReleasePolicyRequest",
+    "SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes",
     "SetBindingReleasePolicyRequestMode",
     "SetCustomDomainHostsRequest",
     "SetDeploymentAliasRequest",

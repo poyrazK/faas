@@ -1,0 +1,171 @@
+# Multipart recovery observations come from a shared PostgreSQL queue.
+rule_files:
+  - ../../../deploy/ansible/roles/prometheus/files/faas.rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: a busy backend alerts once and clears using the newest observation
+    interval: 1m
+    input_series:
+      - series: faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds{backend="slow",job="apid",instance="older"}
+        values: 0 55+60x14
+      - series: faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds{backend="slow",job="apid",instance="newer"}
+        values: 0+60x15
+      - series: faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds{backend="healthy",job="apid",instance="newer"}
+        values: 0+60x15
+      - series: faas_object_storage_multipart_recovery_backend_due_uploads{backend="slow",job="apid",instance="older"}
+        values: 15x15
+      - series: faas_object_storage_multipart_recovery_backend_due_uploads{backend="slow",job="apid",instance="newer"}
+        values: 0 4x6 0x7
+      - series: faas_object_storage_multipart_recovery_backend_due_uploads{backend="healthy",job="apid",instance="newer"}
+        values: 0x15
+      - series: faas_object_storage_multipart_recovery_backend_waiting_for_slot_uploads{backend="slow",job="apid",instance="older"}
+        values: 15x15
+      - series: faas_object_storage_multipart_recovery_backend_waiting_for_slot_uploads{backend="slow",job="apid",instance="newer"}
+        values: 0 4x6 0x7
+      - series: faas_object_storage_multipart_recovery_backend_slot_busy{backend="slow",job="apid",instance="older"}
+        values: 1x15
+      - series: faas_object_storage_multipart_recovery_backend_slot_busy{backend="slow",job="apid",instance="newer"}
+        values: 0 1x6 0x7
+      - series: faas_object_storage_multipart_recovery_backend_oldest_due_seconds{backend="slow",job="apid",instance="older"}
+        values: 400x15
+      - series: faas_object_storage_multipart_recovery_backend_oldest_due_seconds{backend="slow",job="apid",instance="newer"}
+        values: 0 301+60x6 0x7
+      - series: faas_object_storage_multipart_recovery_backend_oldest_due_seconds{backend="healthy",job="apid",instance="newer"}
+        values: 0x15
+    promql_expr_test:
+      - expr: faas_object_storage_multipart_recovery:backend_due_uploads
+        eval_time: 6m
+        exp_samples:
+          - labels: 'faas_object_storage_multipart_recovery:backend_due_uploads{backend="slow"}'
+            value: 4
+          - labels: 'faas_object_storage_multipart_recovery:backend_due_uploads{backend="healthy"}'
+            value: 0
+      - expr: faas_object_storage_multipart_recovery:backend_waiting_for_slot_uploads
+        eval_time: 6m
+        exp_samples:
+          - labels: 'faas_object_storage_multipart_recovery:backend_waiting_for_slot_uploads{backend="slow"}'
+            value: 4
+      - expr: faas_object_storage_multipart_recovery:backend_slot_busy
+        eval_time: 8m
+        exp_samples:
+          - labels: 'faas_object_storage_multipart_recovery:backend_slot_busy{backend="slow"}'
+            value: 0
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: FaasObjectStorageMultipartRecoveryBacklog
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: FaasObjectStorageMultipartRecoveryBacklog
+        exp_alerts:
+          - exp_labels:
+              backend: slow
+              severity: warn
+              component: apid
+              family: object_storage
+            exp_annotations:
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+              summary: "Multipart recovery is falling behind on slow"
+              description: "The oldest due multipart upload has waited over five minutes for five consecutive minutes. Check the backend's due count, slot wait count, and slot occupancy."
+      - eval_time: 8m
+        alertname: FaasObjectStorageMultipartRecoveryBacklog
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: FaasObjectStorageMultipartRecoveryObservationStale
+        exp_alerts: []
+
+  - name: a backoff failure alerts once through a code change and clears on recovery
+    interval: 1m
+    input_series:
+      - series: faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds{backend="slow",job="apid",instance="older"}
+        values: 0 55+60x9
+      - series: faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds{backend="slow",job="apid",instance="newer"}
+        values: 0+60x10
+      - series: faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds{backend="healthy",job="apid",instance="newer"}
+        values: 0+60x10
+      - series: faas_object_storage_multipart_recovery_backend_oldest_due_seconds{backend="slow",job="apid",instance="newer"}
+        values: 0x10
+      - series: faas_object_storage_multipart_recovery_backend_oldest_failure_seconds{backend="slow",job="apid",instance="older",operation="initiating",error_code="configuration"}
+        values: 1800x10
+      - series: faas_object_storage_multipart_recovery_backend_oldest_failure_seconds{backend="slow",job="apid",instance="newer",operation="initiating",error_code="configuration"}
+        values: 840 900 960 1020 stale
+      - series: faas_object_storage_multipart_recovery_backend_oldest_failure_seconds{backend="slow",job="apid",instance="newer",operation="initiating",error_code="temporary"}
+        values: _ _ _ _ 1080 1140 stale
+    promql_expr_test:
+      - expr: faas_object_storage_multipart_recovery:backend_oldest_failure_seconds
+        eval_time: 4m
+        exp_samples:
+          - labels: 'faas_object_storage_multipart_recovery:backend_oldest_failure_seconds{backend="slow",operation="initiating",error_code="temporary"}'
+            value: 1080
+      - expr: faas_object_storage_multipart_recovery:backend_oldest_failure_seconds
+        eval_time: 6m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: FaasObjectStorageMultipartRecoveryRetryStalled
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: FaasObjectStorageMultipartRecoveryBacklog
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: FaasObjectStorageMultipartRecoveryRetryStalled
+        exp_alerts:
+          - exp_labels:
+              backend: slow
+              severity: warn
+              component: apid
+              family: object_storage
+            exp_annotations:
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+              summary: "Multipart recovery has an unresolved failure on slow"
+              description: "The oldest unresolved multipart operation has been failing for 18m 0s. Latest failure code temporary during initiating."
+      - eval_time: 6m
+        alertname: FaasObjectStorageMultipartRecoveryRetryStalled
+        exp_alerts: []
+
+  - name: stale and never successful observations warn until sampling resumes
+    interval: 1m
+    input_series:
+      - series: faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds{backend="missing",job="apid",instance="cp"}
+        values: 0x6 420+60x4
+      - series: faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds{backend="stale",job="apid",instance="cp"}
+        values: 0 60x5 420+60x4
+      - series: faas_object_storage_multipart_recovery_backend_oldest_due_seconds{backend="stale",job="apid",instance="cp"}
+        values: 600x6 0x4
+      - series: faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds{backend="healthy",job="apid",instance="old"}
+        values: 0 60x10
+      - series: faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds{backend="healthy",job="apid",instance="live"}
+        values: 0+60x11
+    promql_expr_test:
+      - expr: faas_object_storage_multipart_recovery:backend_oldest_due_seconds{backend="stale"}
+        eval_time: 6m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: FaasObjectStorageMultipartRecoveryBacklog
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: FaasObjectStorageMultipartRecoveryObservationStale
+        exp_alerts:
+          - exp_labels:
+              backend: missing
+              severity: warn
+              component: apid
+              family: object_storage
+            exp_annotations:
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+              summary: "Multipart recovery observations are stale on missing"
+              description: "No apid replica has a recent successful multipart recovery observation for this backend. Check apid logs and PostgreSQL connectivity."
+          - exp_labels:
+              backend: stale
+              severity: warn
+              component: apid
+              family: object_storage
+            exp_annotations:
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+              summary: "Multipart recovery observations are stale on stale"
+              description: "No apid replica has a recent successful multipart recovery observation for this backend. Check apid logs and PostgreSQL connectivity."
+      - eval_time: 8m
+        alertname: FaasObjectStorageMultipartRecoveryObservationStale
+        exp_alerts: []
