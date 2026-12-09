@@ -103,6 +103,12 @@ type SandboxConfig struct {
 	// Concurrency bounds the sessions this replica holds at once; sessions
 	// are long-lived, so they have slots of their own.
 	Concurrency int
+	// EphemeralDetach leaves an ephemeral session without a task for a
+	// reattach when its stream ends Unavailable, as a persistent one
+	// (ADR-20261122132055 amendment "adoption across a vmmd restart", step
+	// 3; FAAS_SANDBOX_EPHEMERAL_DETACH). Its store must have the same
+	// switch, so a claim takes it over.
+	EphemeralDetach bool
 	// Tick is how often a session's timers are checked.
 	Tick time.Duration
 	// ActionTick is how often held sessions are sent their next pending
@@ -601,7 +607,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 			return
 		}
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeVMLost, "the session's VM ended unexpectedly"})
-	case claim.Reattach != nil && !ready, persistent && detachable && code == codes.Unavailable:
+	case claim.Reattach != nil && !ready, s.detachableKind(claim) && detachable && code == codes.Unavailable:
 		// The VM may run on without a stream: the lease lapses and a claim
 		// reattaches to it within the grace (ADR-20261122132055 §7).
 		s.log.Info("agentd: sandbox stream lost; left for a reattach", "sandbox_id", claim.ID, "cause", code.String())
@@ -1321,6 +1327,17 @@ func (s *Sandboxes) finish(ctx context.Context, claim agentstore.SandboxClaim, e
 		return
 	}
 	s.log.Info("agentd: sandbox ended", "sandbox_id", claim.ID, "state", end.state, "outcome", end.code)
+}
+
+// detachableKind reports whether claim's VM outlives a lost stream for a
+// reattach: a persistent session's, and with EphemeralDetach an ephemeral
+// one's without a task (ADR-20261122132055 §7 and amendment "adoption
+// across a vmmd restart", step 3).
+func (s *Sandboxes) detachableKind(claim agentstore.SandboxClaim) bool {
+	if claim.Kind == agentstore.SandboxPersistent {
+		return true
+	}
+	return s.scfg.EphemeralDetach && claim.Task == nil
 }
 
 // reattachFinal reports a reattach failure no later claim gets past: no VM

@@ -401,17 +401,18 @@ const claimDetachedSandboxSession = `-- name: ClaimDetachedSandboxSession :one
 UPDATE sandbox_sessions SET lease_token=$1::text, lease_owner=$2::text,
   lease_expires_at=now()+make_interval(secs=>$3::double precision), updated_at=now()
  WHERE id=(SELECT d.id FROM sandbox_sessions d
-   WHERE d.kind='persistent' AND d.state IN ('ready','frozen') AND d.node_id IS NOT NULL AND d.instance_id IS NOT NULL
-     AND d.lease_expires_at < now() AND d.lease_expires_at > now()-make_interval(secs=>$4::double precision)
+   WHERE (d.kind='persistent' OR $4::boolean AND coalesce(d.task_kind, '')='') AND d.state IN ('ready','frozen') AND d.node_id IS NOT NULL AND d.instance_id IS NOT NULL
+     AND d.lease_expires_at < now() AND d.lease_expires_at > now()-make_interval(secs=>$5::double precision)
    ORDER BY d.lease_expires_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING id::text AS id, state, coalesce(node_id, '')::text AS node_id, coalesce(instance_id, '')::text AS instance_id
 `
 
 type ClaimDetachedSandboxSessionParams struct {
-	LeaseToken   string
-	LeaseOwner   string
-	TtlSeconds   float64
-	GraceSeconds float64
+	LeaseToken      string
+	LeaseOwner      string
+	TtlSeconds      float64
+	EphemeralDetach bool
+	GraceSeconds    float64
 }
 
 type ClaimDetachedSandboxSessionRow struct {
@@ -422,12 +423,14 @@ type ClaimDetachedSandboxSessionRow struct {
 }
 
 // A running persistent session whose replica stopped renewing, within the
-// reattach grace: a replica takes it over and reattaches to its VM.
+// reattach grace: a replica takes it over and reattaches to its VM. With
+// ephemeral_detach, an ephemeral one without a task too.
 func (q *Queries) ClaimDetachedSandboxSession(ctx context.Context, db DBTX, arg ClaimDetachedSandboxSessionParams) (ClaimDetachedSandboxSessionRow, error) {
 	row := db.QueryRow(ctx, claimDetachedSandboxSession,
 		arg.LeaseToken,
 		arg.LeaseOwner,
 		arg.TtlSeconds,
+		arg.EphemeralDetach,
 		arg.GraceSeconds,
 	)
 	var i ClaimDetachedSandboxSessionRow
@@ -1419,16 +1422,24 @@ const failExpiredLiveSandboxSessions = `-- name: FailExpiredLiveSandboxSessions 
 UPDATE sandbox_sessions SET state='failed', outcome_code='lease_lost',
   outcome_message='agentd lost the session; its VM ended with it', lease_token=NULL, lease_expires_at=NULL, closed_at=now(), updated_at=now()
  WHERE state IN ('ready','frozen','pausing') AND lease_expires_at < now()
-   AND NOT (kind='persistent' AND state IN ('ready','frozen') AND node_id IS NOT NULL
-     AND lease_expires_at > now()-make_interval(secs=>$1::double precision))
+   AND NOT ((kind='persistent' OR $1::boolean AND coalesce(task_kind, '')='')
+     AND state IN ('ready','frozen') AND node_id IS NOT NULL
+     AND lease_expires_at > now()-make_interval(secs=>$2::double precision))
 `
+
+type FailExpiredLiveSandboxSessionsParams struct {
+	EphemeralDetach bool
+	GraceSeconds    float64
+}
 
 // A live session whose replica stopped renewing has lost its VM with the
 // replica's stream; it is never booted again. A running persistent
 // session's VM waits on its node for a reattach until grace_seconds past
-// its lease (ADR-20261122132055 §7).
-func (q *Queries) FailExpiredLiveSandboxSessions(ctx context.Context, db DBTX, graceSeconds float64) (int64, error) {
-	result, err := db.Exec(ctx, failExpiredLiveSandboxSessions, graceSeconds)
+// its lease (ADR-20261122132055 §7), and so does an ephemeral one without a
+// task when ephemeral_detach is on (amendment "adoption across a vmmd
+// restart", step 3).
+func (q *Queries) FailExpiredLiveSandboxSessions(ctx context.Context, db DBTX, arg FailExpiredLiveSandboxSessionsParams) (int64, error) {
+	result, err := db.Exec(ctx, failExpiredLiveSandboxSessions, arg.EphemeralDetach, arg.GraceSeconds)
 	if err != nil {
 		return 0, err
 	}
