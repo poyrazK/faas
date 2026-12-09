@@ -1035,3 +1035,13 @@ func TestCmdGithubSetupDryRunDoesNotWriteOrCallAPI(t *testing.T) {
 		t.Fatalf("dry-run did not preview the Dependabot config: %s", out.String())
 	}
 }
+
+func TestGithubSetupPreviewHandoffUsesExplicitWorkloadRoot(t *testing.T) {
+	receipt := githubSetupReceipt{
+		App: "api", Repo: "acme/api", VerifyPreview: "/healthz",
+		Policy: &api.GitHubDeploymentPolicy{ProjectID: "project", RootDir: "apps", WorkloadRootDir: "services/api"},
+	}
+	if handoff := githubSetupPreviewHandoff(receipt, ""); handoff == nil || handoff.SourceRoot != "services/api" {
+		t.Fatalf("preview source root = %+v", handoff)
+	}
+}
