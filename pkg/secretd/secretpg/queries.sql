@@ -55,6 +55,15 @@ SELECT s.ciphertext FROM edge_rule_header_secrets s
          THEN r.action->'headers'->'request_headers' ELSE '[]'::jsonb END) op
       WHERE r.app_id = s.app_id AND r.kind = 'headers' AND op->>'secret_id' = s.id::text);
 
+-- name: ConsumerCredentialSealed :one
+-- An active consumer's value for one field of the named app
+-- (ADR-20261206150000 §3), with the account it was sealed for.
+SELECT c.account_id::text AS account_id, c.sealed_value FROM consumer_credentials c
+  JOIN api_consumers k ON k.id = c.consumer_id
+ WHERE c.consumer_id = sqlc.arg(consumer_id)::uuid AND c.name = sqlc.arg(name)::text
+   AND c.app_id = sqlc.arg(app_id)::uuid AND k.app_id = c.app_id
+   AND k.status = 'active' AND k.revoked_at IS NULL;
+
 -- name: RegistryCredentialSealed :one
 -- The app's own credential for one registry host (ADR-20261110210000 slice
 -- 3j), else its project's (ADR-20261205140000).
