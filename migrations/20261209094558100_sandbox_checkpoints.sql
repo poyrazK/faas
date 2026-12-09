@@ -55,6 +55,13 @@ BEGIN
         ALTER TABLE sandbox_session_captures ADD CONSTRAINT sandbox_session_captures_purpose_v2_check
             CHECK (purpose IN ('pause', 'fork', 'checkpoint')) NOT VALID;
     END IF;
+    -- A session from a checkpoint may be ephemeral with its source's volume,
+    -- as a fork may (§1.4).
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sandbox_sessions_volume_gb_v3_check' AND conrelid = 'sandbox_sessions'::regclass) THEN
+        ALTER TABLE sandbox_sessions ADD CONSTRAINT sandbox_sessions_volume_gb_v3_check
+            CHECK (volume_gb IS NULL OR ((kind = 'persistent' OR forked_from IS NOT NULL OR checkpoint_id IS NOT NULL)
+                AND volume_gb BETWEEN 1 AND 1024)) NOT VALID;
+    END IF;
 END
 $migration$;
 -- +goose StatementEnd
@@ -67,5 +74,6 @@ COMMENT ON COLUMN sandbox_sessions.checkpoint_id IS
 
 -- +goose Down
 ALTER TABLE sandbox_session_captures DROP CONSTRAINT IF EXISTS sandbox_session_captures_purpose_v2_check;
+ALTER TABLE sandbox_sessions DROP CONSTRAINT IF EXISTS sandbox_sessions_volume_gb_v3_check;
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS checkpoint_id, DROP COLUMN IF EXISTS checkpoint_requested_at;
 DROP TABLE IF EXISTS sandbox_checkpoints;

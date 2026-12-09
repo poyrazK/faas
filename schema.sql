@@ -72264,7 +72264,7 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_user_agent_check CHECK (((user_agent IS NULL) OR (((char_length(user_agent) >= 1) AND (char_length(user_agent) <= 512)) AND (user_agent ~ '^[ -~]+$'::text)))),
     CONSTRAINT sandbox_sessions_vcpu_check CHECK (((vcpu IS NULL) OR ((vcpu >= 1) AND (vcpu <= 16)))),
     CONSTRAINT sandbox_sessions_viewport_check CHECK ((((viewport_width IS NULL) AND (viewport_height IS NULL) AND (viewport_scale IS NULL) AND (viewport_mobile IS NULL)) OR ((viewport_width IS NOT NULL) AND (viewport_height IS NOT NULL) AND (viewport_scale IS NOT NULL) AND (viewport_mobile IS NOT NULL) AND ((viewport_width >= 240) AND (viewport_width <= 3840)) AND ((viewport_height >= 240) AND (viewport_height <= 2160)) AND ((viewport_scale >= (1)::double precision) AND (viewport_scale <= (4)::double precision))))),
-    CONSTRAINT sandbox_sessions_volume_gb_v2_check CHECK (((volume_gb IS NULL) OR (((kind = 'persistent'::text) OR (forked_from IS NOT NULL)) AND ((volume_gb >= 1) AND (volume_gb <= 1024)))))
+    CONSTRAINT sandbox_sessions_volume_gb_v3_check CHECK (((volume_gb IS NULL) OR (((kind = 'persistent'::text) OR (forked_from IS NOT NULL) OR (checkpoint_id IS NOT NULL)) AND ((volume_gb >= 1) AND (volume_gb <= 1024)))))
 );
 
 

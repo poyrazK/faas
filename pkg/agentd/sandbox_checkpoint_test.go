@@ -18,6 +18,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentd"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/volbackup"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -240,6 +241,77 @@ func TestSandboxCheckpointRefusals(t *testing.T) {
 		t.Fatalf("checkpoint on an old node %+v", k)
 	}
 	if _, err := store.CloseSandbox(ctx, account, old); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+}
+
+// A persistent session's checkpoint keeps the volume backup taken with its
+// capture: the checkpoint is ready once the backup is stored too, the backup
+// outlives the source, and sessions from the checkpoint restore it.
+func TestSandboxCheckpointWithVolume(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	src := queuePersistent(t, store, time.Hour)
+	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
+	blobs := &memStore{blob: map[string][]byte{}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: blobs})
+	srcDone := holdSandbox(t, sbx)
+	waitFor(t, "ready", func() bool { return sandboxState(t, store, src).State == agentstore.SandboxReady })
+
+	if _, err := store.CreateSandboxCheckpoint(ctx, agentstore.SandboxCheckpointCreate{AccountID: account, SessionID: src,
+		Name: "disk", Max: 3}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the checkpoint capture", func() bool { return checkpoint(t, store, "disk").CaptureID != "" })
+	fake.mu.Lock()
+	captureID := fake.forks[0]
+	backup := fake.volumeBackups[len(fake.volumeBackups)-1]
+	fake.mu.Unlock()
+	if k := checkpoint(t, store, "disk"); k.Kind != "persistent" || k.VolumeGB != 10 {
+		t.Fatalf("checkpoint of a persistent session %+v", k)
+	}
+	waitFor(t, "the backup recorded", func() bool { return backupStates(t, pool, src)[backup] == "uploading" })
+	mem := "snap/sandbox-session-" + account + "/captures/" + captureID + "/v2/mem"
+	snap := state.Snapshot{StorageKey: mem}
+	for _, key := range []string{mem, state.SnapshotVMStateKey(snap), state.SnapshotDriveKey(snap)} {
+		blobs.blob[key] = []byte("x")
+	}
+	// Without the volume manifest the checkpoint is not ready.
+	if err := sbx.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if k := checkpoint(t, store, "disk"); k.State != agentstore.SandboxCheckpointSaving {
+		t.Fatalf("checkpoint ready before its volume backup: %+v", k)
+	}
+	blobs.blob[volbackup.ManifestKey(account, src, backup)] = []byte("x")
+	waitFor(t, "the checkpoint ready", func() bool { return checkpoint(t, store, "disk").State == agentstore.SandboxCheckpointReady })
+
+	// The source ends: its volume backup stays for the checkpoint.
+	if _, err := store.CloseSandbox(ctx, account, src); err != nil {
+		t.Fatal(err)
+	}
+	<-srcDone
+	for range 2 {
+		if err := sbx.SweepOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := blobs.blob[volbackup.ManifestKey(account, src, backup)]; !ok {
+		t.Fatal("the checkpoint's volume backup went with its source")
+	}
+	sessions, err := startCheckpoint(ctx, store, "disk", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := holdSandbox(t, sbx)
+	waitFor(t, "the session ready", func() bool { return sandboxState(t, store, sessions[0].ID).State == agentstore.SandboxReady })
+	start := lastStart(t, fake, sessions[0].ID)
+	if r := start.GetResume(); r == nil || !r.GetFork() || r.GetStorageKey() != mem || start.GetVolumeGb() != 10 ||
+		start.GetVolumeBackupId() != backup || start.GetVolumeSourceSandboxId() != src {
+		t.Fatalf("session from a checkpoint with a volume: start = %v", start)
+	}
+	if _, err := store.CloseSandbox(ctx, account, sessions[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	<-done
