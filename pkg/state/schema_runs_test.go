@@ -52,6 +52,7 @@ func schemaRunsSuite(t *testing.T, store releaseRunTestStore) {
 	base := time.Now().UTC().Truncate(time.Second).Add(time.Second)
 	digest := sha256.Sum256([]byte("attach-token"))
 	sql := api.AppTaskSQLCommandFor("DATABASE_MIGRATION_URL", []byte("CREATE TABLE t (id int);\n"))
+	databaseTaskSQL := api.PostgresTaskSQLCommandFor("DATABASE_URL", api.PostgresTaskSQLWrite, []byte("SELECT 1;"), 500, 30)
 	params := func(kind state.AppTaskKind, command []string, interactive *state.AppTaskInteractive, at time.Duration) state.CreateAppTaskParams {
 		return state.CreateAppTaskParams{AccountID: account.ID, AppID: app.ID, DeploymentID: current.ID, Kind: kind,
 			Command: command, Interactive: interactive, CreatedAt: base.Add(at)}
@@ -63,6 +64,9 @@ func schemaRunsSuite(t *testing.T, store releaseRunTestStore) {
 		"SQL built-in as a manual task":    params(state.AppTaskKindManual, sql, session, 0),
 		"schema run without a session":     params(state.AppTaskKindSchema, sql, nil, 0),
 		"schema run with a tty":            params(state.AppTaskKindSchema, sql, &state.AppTaskInteractive{TTY: true, TokenSHA256: digest[:]}, 0),
+		// ADR-20261204214006: the database task built-in is never an app task.
+		"database task SQL as a manual task": params(state.AppTaskKindManual, databaseTaskSQL, session, 0),
+		"database task SQL as a schema task": params(state.AppTaskKindSchema, databaseTaskSQL, session, 0),
 	} {
 		if _, err := store.CreateAppTask(ctx, p); !errors.Is(err, state.ErrAppTaskInvalid) {
 			t.Fatalf("%s: err = %v, want ErrAppTaskInvalid", name, err)

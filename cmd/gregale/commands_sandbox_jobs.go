@@ -66,6 +66,7 @@ func cmdSandboxJobRun(args []string) int {
 	source := fs.String("source", "", "package a local working tree or directory")
 	fs.StringVar(&req.SnapshotID, "snapshot", "", "use an existing workspace snapshot")
 	fs.StringVar(&req.Template, "template", "", "run in a named sandbox template build")
+	fs.BoolVar(&req.Docker, "docker", false, "start a Docker Engine in the job's sandbox before the command (at least 1024 MB)")
 	network := fs.String("network", "", "egress mode (none, registries or web)")
 	var allowDomains, denyDomains, secrets stringList
 	fs.Var(&secrets, "secret", "bind ENV=PROJECT/ENVIRONMENT/KEY (repeatable)")
@@ -634,6 +635,9 @@ func printSandboxJob(job api.SandboxJob, artifactPath string) int {
 	}
 	if job.Template != "" {
 		_, _ = fmt.Fprintf(osStdout, "Template %s (build %s)\n", job.Template, job.TemplateBuildID)
+	}
+	if job.Docker {
+		_, _ = fmt.Fprintln(osStdout, "Docker Engine on")
 	}
 	if job.Network != nil {
 		printSandboxJobNetwork(*job.Network)

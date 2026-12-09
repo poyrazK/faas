@@ -37,7 +37,8 @@ type cacheSnapshotter interface {
 
 // handoffEnabled reports whether outboundd hands off on reload and keeps its
 // caches across restarts (ADR-20261128150000). It is off unless
-// FAAS_OUTBOUNDD_HANDOFF_ENABLED is 1: neither has run on a systemd host yet.
+// FAAS_OUTBOUNDD_HANDOFF_ENABLED is 1, which the control plane's drop-in sets
+// by default since amendment 2.
 func handoffEnabled(getenv func(string) string) bool {
 	return getenv("FAAS_OUTBOUNDD_HANDOFF_ENABLED") == "1"
 }
