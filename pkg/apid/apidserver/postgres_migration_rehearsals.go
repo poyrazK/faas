@@ -36,7 +36,7 @@ func (s *server) startPostgresMigrationRehearsal(w http.ResponseWriter, r *http.
 		s.notFound(w, "no such source app")
 		return
 	}
-	run, err := s.reservePostgresMigrationRehearsal(r.Context(), app, req)
+	run, err := s.reservePostgresMigrationRehearsal(r.Context(), app, req, managedpg.HostedMigrationOptions{})
 	if errors.Is(err, managedpg.ErrMigrationRehearsalConflict) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "rehearsal_conflict", "Migration rehearsal conflict", "An active rehearsal already exists or the attempt ID belongs to a different plan."))
 		return
@@ -57,7 +57,7 @@ func (s *server) startPostgresMigrationRehearsal(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusAccepted, run)
 }
 
-func (s *server) reservePostgresMigrationRehearsal(ctx context.Context, app state.App, req api.PostgresMigrationRehearsalRequest) (api.PostgresMigrationRehearsal, error) {
+func (s *server) reservePostgresMigrationRehearsal(ctx context.Context, app state.App, req api.PostgresMigrationRehearsalRequest, options managedpg.HostedMigrationOptions) (api.PostgresMigrationRehearsal, error) {
 	ctx, err := s.rehearsalOwnership(ctx, app.AccountID)
 	if err != nil {
 		return api.PostgresMigrationRehearsal{}, api.ErrCapacity("managed migration rehearsal ownership unavailable")
@@ -65,7 +65,7 @@ func (s *server) reservePostgresMigrationRehearsal(ctx context.Context, app stat
 	if app.Status == state.AppDeleted || app.PreviewOfSlug != "" || app.OrgID != "" && app.OrgID != managedpostgres.Organization(ctx) {
 		return api.PostgresMigrationRehearsal{}, api.NewProblem(http.StatusNotFound, "rehearsal_app_unavailable", "App unavailable", "Choose an app in your personal workspace.")
 	}
-	return s.postgresRehearsals.Start(ctx, app.AccountID, app.ID, req, func() error {
+	return s.postgresRehearsals.StartHosted(ctx, app.AccountID, app.ID, req, options, func() error {
 		return s.requirePostgresMigrationBinding(ctx, app.AccountID, app.ID, req.SourceDatabaseID)
 	})
 }

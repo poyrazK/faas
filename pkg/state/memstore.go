@@ -4553,6 +4553,13 @@ func (m *MemStore) CreateProjectEnvironment(ctx context.Context, env ProjectEnvi
 }
 
 func (m *MemStore) UpdateProjectEnvironmentProtection(ctx context.Context, accountID, projectID, slug string, protected bool) (ProjectEnvironment, error) {
+	return m.UpdateProjectEnvironmentProtectionSettings(ctx, accountID, projectID, slug, ProjectEnvironmentProtectionUpdate{Protected: &protected})
+}
+
+func (m *MemStore) UpdateProjectEnvironmentProtectionSettings(ctx context.Context, accountID, projectID, slug string, update ProjectEnvironmentProtectionUpdate) (ProjectEnvironment, error) {
+	if !update.valid() {
+		return ProjectEnvironment{}, ErrInvalidArgument
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkOrgAccessLocked(ctx); err != nil {
@@ -4564,7 +4571,14 @@ func (m *MemStore) UpdateProjectEnvironmentProtection(ctx context.Context, accou
 	}
 	for id, env := range m.projectEnvironments {
 		if env.ProjectID == projectID && env.Slug == slug {
-			if protected {
+			if !update.protectionAllowsPolicy(env) {
+				return ProjectEnvironment{}, ErrProjectEnvironmentBackupProtection
+			}
+			warn, ok := update.backupWarningSettings(env)
+			if !ok {
+				return ProjectEnvironment{}, ErrProjectEnvironmentBackupWarning
+			}
+			if update.Protected != nil && *update.Protected || update.BackupMaxAgeSeconds != nil && *update.BackupMaxAgeSeconds > 0 {
 				for _, op := range m.projectEnvironmentCloneOperations {
 					if op.AccountID == accountID && op.ProjectID == projectID && op.TargetEnvironment == slug &&
 						op.Status != CloneOperationReady && op.Status != CloneOperationCompensated {
@@ -4572,7 +4586,14 @@ func (m *MemStore) UpdateProjectEnvironmentProtection(ctx context.Context, accou
 					}
 				}
 			}
-			env.Protected = protected
+			if update.Protected != nil {
+				env.Protected = *update.Protected
+			}
+			if update.BackupMaxAgeSeconds != nil && env.PromotionBackupMaxAgeSeconds != *update.BackupMaxAgeSeconds {
+				env.PromotionBackupMaxAgeSeconds = *update.BackupMaxAgeSeconds
+				env.PromotionBackupPolicyRevision++
+			}
+			env.PromotionBackupWarnBeforeSeconds = warn
 			env.UpdatedAt = time.Now()
 			m.projectEnvironments[id] = env
 			return env, nil

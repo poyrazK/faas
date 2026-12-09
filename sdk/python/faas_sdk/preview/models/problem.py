@@ -16,6 +16,8 @@ if TYPE_CHECKING:
     from ..models.field_error import FieldError
     from ..models.log_excerpt import LogExcerpt
     from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+    from ..models.project_promotion_backup_gate import ProjectPromotionBackupGate
+    from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
     from ..models.release_approval_status import ReleaseApprovalStatus
     from ..models.release_freeze import ReleaseFreeze
     from ..models.release_restore_point import ReleaseRestorePoint
@@ -59,6 +61,10 @@ class Problem:
     status: int
     code: str
     """Stable machine-readable error code. See StatusForCode."""
+    promotion_backup_gate: ProjectPromotionBackupGate | Unset = UNSET
+    """Refused promotion admission with optional authorized database details."""
+    promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset = UNSET
+    """PostgreSQL schema verdict and observation time for one promotion check."""
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
     """Retained-event evidence and the gate decision for a production promotion."""
     active_operation_id: UUID | Unset = UNSET
@@ -209,6 +215,14 @@ class Problem:
         status = self.status
 
         code = self.code
+
+        promotion_backup_gate: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.promotion_backup_gate, Unset):
+            promotion_backup_gate = self.promotion_backup_gate.to_dict()
+
+        promotion_schema_check: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.promotion_schema_check, Unset):
+            promotion_schema_check = self.promotion_schema_check.to_dict()
 
         event_loss_promotion: dict[str, Any] | Unset = UNSET
         if not isinstance(self.event_loss_promotion, Unset):
@@ -372,6 +386,10 @@ class Problem:
                 "code": code,
             }
         )
+        if promotion_backup_gate is not UNSET:
+            field_dict["promotion_backup_gate"] = promotion_backup_gate
+        if promotion_schema_check is not UNSET:
+            field_dict["promotion_schema_check"] = promotion_schema_check
         if event_loss_promotion is not UNSET:
             field_dict["event_loss_promotion"] = event_loss_promotion
         if active_operation_id is not UNSET:
@@ -471,6 +489,8 @@ class Problem:
         from ..models.field_error import FieldError
         from ..models.log_excerpt import LogExcerpt
         from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+        from ..models.project_promotion_backup_gate import ProjectPromotionBackupGate
+        from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
         from ..models.release_approval_status import ReleaseApprovalStatus
         from ..models.release_freeze import ReleaseFreeze
         from ..models.release_restore_point import ReleaseRestorePoint
@@ -484,6 +504,20 @@ class Problem:
         status = d.pop("status")
 
         code = d.pop("code")
+
+        _promotion_backup_gate = d.pop("promotion_backup_gate", UNSET)
+        promotion_backup_gate: ProjectPromotionBackupGate | Unset
+        if isinstance(_promotion_backup_gate, Unset):
+            promotion_backup_gate = UNSET
+        else:
+            promotion_backup_gate = ProjectPromotionBackupGate.from_dict(_promotion_backup_gate)
+
+        _promotion_schema_check = d.pop("promotion_schema_check", UNSET)
+        promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset
+        if isinstance(_promotion_schema_check, Unset):
+            promotion_schema_check = UNSET
+        else:
+            promotion_schema_check = ProjectPromotionPostgresSchemaObservation.from_dict(_promotion_schema_check)
 
         _event_loss_promotion = d.pop("event_loss_promotion", UNSET)
         event_loss_promotion: EventLossPromotionReport | Unset
@@ -684,6 +718,8 @@ class Problem:
             title=title,
             status=status,
             code=code,
+            promotion_backup_gate=promotion_backup_gate,
+            promotion_schema_check=promotion_schema_check,
             event_loss_promotion=event_loss_promotion,
             active_operation_id=active_operation_id,
             run_budget=run_budget,

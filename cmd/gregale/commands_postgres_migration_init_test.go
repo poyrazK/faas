@@ -76,10 +76,117 @@ func readMigrationInitReport(t *testing.T, wantExit int, args ...string) postgre
 	if err := json.Unmarshal(output, &report); err != nil || exit != wantExit {
 		t.Fatalf("init exit=%d, want %d: %s (%v)", exit, wantExit, output, err)
 	}
-	if bytes.Contains(output, []byte("synthetic row")) || bytes.Contains(output, []byte("SELECT EXISTS")) {
+	if bytes.Contains(output, []byte("synthetic row")) || bytes.Contains(output, []byte("SELECT EXISTS")) ||
+		bytes.Contains(output, []byte("traffic fixture marker")) {
 		t.Fatalf("init exposed SQL inputs: %s", output)
 	}
 	return report
+}
+
+func TestPostgresMigrationInitTraffic(t *testing.T) {
+	migrationInitTestAPI(t, false)
+	repo := initTestRepo(t)
+	t.Chdir(repo)
+	const appRoot = "apps/checkout"
+	write := func(name, contents string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(contents), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workloadPath := filepath.Join(appRoot, postgresrehearsal.PRTrafficPath)
+	verifyMissing := func() {
+		t.Helper()
+		for _, name := range []string{workloadPath, filepath.Join(appRoot, postgresrehearsal.PRConfigPath)} {
+			if _, err := os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("preview or blocked apply touched %s: %v", name, err)
+			}
+		}
+	}
+	write(filepath.Join(appRoot, postgresrehearsal.PRFixturePath), "INSERT INTO orders VALUES (1, 'synthetic row');\n")
+	write(filepath.Join(appRoot, postgresrehearsal.PRSmokePath), "SELECT EXISTS (SELECT 1 FROM orders WHERE id = 1);\n")
+	readSQL := "/* traffic fixture marker */ SELECT note FROM orders WHERE id = 1;\n"
+	writeSQL := "UPDATE orders SET note = 'traffic fixture marker' WHERE id = 1;\n"
+	write("traffic-read.sql", readSQL)
+	args := []string{"--root", appRoot, "--traffic-read-file", "traffic-read.sql", "--traffic-write-file", "traffic-write.sql"}
+	report := readMigrationInitReport(t, 1, "--root", appRoot, "--traffic-read-file", "traffic-read.sql", "--apply")
+	if report.Status != "needs_input" || len(report.Findings) != 1 || report.Findings[0].Code != "migration_traffic_sql_pair_required" ||
+		len(report.Files) != 4 || report.Files[2].Action != "provide" || report.Findings[0].Path != workloadPath {
+		t.Fatalf("expected paired SQL inputs: %+v", report)
+	}
+	verifyMissing()
+
+	write("traffic-write.sql", "CREATE TABLE bad(id int);")
+	report = readMigrationInitReport(t, 1, append(args, "--apply")...)
+	if report.Status != "blocked" || len(report.Findings) != 1 || report.Findings[0].Code != postgresrehearsal.InvalidTrafficWorkloadCode ||
+		report.Findings[0].Path != workloadPath {
+		t.Fatalf("expected hosted workload validation: %+v", report)
+	}
+	verifyMissing()
+
+	// Each file fits on its own, but the encoded pair exceeds the hosted limit.
+	write("traffic-write.sql", "/*"+strings.Repeat("x", postgresrehearsal.MaxTrafficConfigBytes-60)+"*/ DELETE FROM orders WHERE id = 1;")
+	if report := readMigrationInitReport(t, 1, append(args, "--dry-run")...); report.Status != "blocked" ||
+		len(report.Findings) != 1 || report.Findings[0].Code != postgresrehearsal.InvalidTrafficWorkloadCode {
+		t.Fatalf("expected the generated JSON to exceed the workload limit: %+v", report)
+	}
+	verifyMissing()
+
+	write("traffic-write.sql", writeSQL)
+	report = readMigrationInitReport(t, 0, append(args, "--dry-run")...)
+	if report.Status != "ready" || len(report.Files) != 4 || report.Files[2].Path != workloadPath || report.Files[2].Action != "create" {
+		t.Fatalf("unexpected workload preview: %+v", report)
+	}
+	verifyMissing()
+	report = readMigrationInitReport(t, 0, append(args, "--apply")...)
+	if report.Status != "applied" || report.Files[2].Action != "created" || report.Files[3].Path != filepath.Join(appRoot, postgresrehearsal.PRConfigPath) {
+		t.Fatalf("expected workload and primary config to be created: %+v", report)
+	}
+	expected := postgresrehearsal.TrafficWorkload{ReadSQL: readSQL, WriteSQL: writeSQL}
+	payload, err := os.ReadFile(workloadPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workload, err := postgresrehearsal.ParseTrafficWorkload(payload); err != nil || workload.ReadSQL != expected.ReadSQL || workload.WriteSQL != expected.WriteSQL || len(workload.Workloads) != 0 {
+		t.Fatalf("generated file did not round-trip through the hosted validator: %v", err)
+	}
+	reformatted, err := json.MarshalIndent(expected, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(workloadPath, string(reformatted))
+	for _, flags := range [][]string{args, {"--root", appRoot}} {
+		report = readMigrationInitReport(t, 0, append(flags, "--apply")...)
+		if report.Status != "applied" || len(report.Files) != 4 || report.Files[2].Action != "reuse" {
+			t.Fatalf("expected the existing workload to be reused: %+v", report)
+		}
+	}
+	write("traffic-write.sql", "DELETE FROM orders WHERE id = 1;")
+	report = readMigrationInitReport(t, 1, append(args, "--apply")...)
+	if report.Status != "blocked" || report.Files[2].Action != "conflict" ||
+		len(report.Findings) != 1 || report.Findings[0].Path != workloadPath || report.Findings[0].Code != "rehearsal_file_conflict" {
+		t.Fatalf("expected conflict with the existing workload: %+v", report)
+	}
+	if after, err := os.ReadFile(workloadPath); err != nil || !bytes.Equal(after, reformatted) {
+		t.Fatalf("workload changed during retry or conflict: %v", err)
+	}
+	var terminal bytes.Buffer
+	previous := osStdout
+	osStdout = &terminal
+	t.Cleanup(func() { osStdout = previous })
+	if exit := run(append([]string{"postgres", "migration", "init", "--app", "checkout"}, args...)); exit != 1 ||
+		!strings.Contains(terminal.String(), workloadPath) || !strings.Contains(terminal.String(), "rehearsal_file_conflict") ||
+		strings.Contains(terminal.String(), "traffic fixture marker") {
+		t.Fatalf("unexpected terminal conflict, exit %d: %s", exit, &terminal)
+	}
+	write(workloadPath, `{"read_sql":"SELECT 1","write_sql":"SELECT 2"}`)
+	if report := readMigrationInitReport(t, 1, "--root", appRoot, "--apply"); report.Status != "blocked" ||
+		len(report.Findings) != 1 || report.Findings[0].Code != postgresrehearsal.InvalidTrafficWorkloadCode {
+		t.Fatalf("invalid existing workload was not reported: %+v", report)
+	}
 }
 
 func TestPostgresMigrationInitToPreflight(t *testing.T) {

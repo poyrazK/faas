@@ -297,7 +297,12 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerPostgresActivity(s, m)
 	registerPostgresDiagnosis(s, m)
 	registerPostgresIncident(s, m)
+	registerPostgresPromotionVerification(s, m)
+	registerPostgresWriterEvidence(s, m)
+	registerPostgresPromotionTimeline(s, m)
 	registerPostgresRestoreDrills(s, m)
+	registerPostgresBackupRefresh(s, m)
+	registerEnvironmentBackupBatch(s, m)
 	registerPostgresCapacity(s, m)
 	registerPostgresMigrationStatus(s, m)
 	registerAsyncMonitoring(s, m)
@@ -447,13 +452,14 @@ func toolHandler[In any](m *management, name string, readOnly bool, handle func(
 // ToolError retains stable API codes without returning an entire Problem,
 // which may contain unrelated private fields or upstream response bodies.
 type ToolError struct {
-	SchemaVersion     int    `json:"schema_version"`
-	Code              string `json:"code"`
-	Status            int    `json:"status,omitempty"`
-	Message           string `json:"message"`
-	Hint              string `json:"hint,omitempty"`
-	RetryAfterSeconds *int64 `json:"retry_after_seconds,omitempty"`
-	Outcome           string `json:"outcome,omitempty"`
+	SchemaVersion       int                             `json:"schema_version"`
+	Code                string                          `json:"code"`
+	Status              int                             `json:"status,omitempty"`
+	Message             string                          `json:"message"`
+	Hint                string                          `json:"hint,omitempty"`
+	RetryAfterSeconds   *int64                          `json:"retry_after_seconds,omitempty"`
+	Outcome             string                          `json:"outcome,omitempty"`
+	PromotionBackupGate *api.ProjectPromotionBackupGate `json:"promotion_backup_gate,omitempty"`
 	// Approval is the agent approval request behind approval_required,
 	// approval_denied or approval_expired (ADR-20261104140058).
 	Approval *toolApproval `json:"approval,omitempty"`

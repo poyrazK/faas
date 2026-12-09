@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.managed_postgres_session import ManagedPostgresSession
 
@@ -21,6 +23,8 @@ class ManagedPostgresSessionSample:
     sampled_at: datetime.datetime
     has_more: bool
     sessions: list[ManagedPostgresSession]
+    selected_pid: int | Unset = UNSET
+    """Backend process explicitly included in the session sample."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -33,6 +37,8 @@ class ManagedPostgresSessionSample:
             sessions_item = sessions_item_data.to_dict()
             sessions.append(sessions_item)
 
+        selected_pid = self.selected_pid
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -42,6 +48,8 @@ class ManagedPostgresSessionSample:
                 "sessions": sessions,
             }
         )
+        if selected_pid is not UNSET:
+            field_dict["selected_pid"] = selected_pid
 
         return field_dict
 
@@ -61,10 +69,13 @@ class ManagedPostgresSessionSample:
 
             sessions.append(sessions_item)
 
+        selected_pid = d.pop("selected_pid", UNSET)
+
         managed_postgres_session_sample = cls(
             sampled_at=sampled_at,
             has_more=has_more,
             sessions=sessions,
+            selected_pid=selected_pid,
         )
 
         managed_postgres_session_sample.additional_properties = d

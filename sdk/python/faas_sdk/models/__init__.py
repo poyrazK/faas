@@ -1233,9 +1233,6 @@ from .fire_cron_request_response import FireCronRequestResponse
 from .fire_cron_request_response_status import FireCronRequestResponseStatus
 from .fire_cron_response import FireCronResponse
 from .fire_cron_response_status import FireCronResponseStatus
-from .flag_events_response import FlagEventsResponse
-from .flag_events_response_dropped import FlagEventsResponseDropped
-from .flag_events_response_month import FlagEventsResponseMonth
 from .gdpr_audit_export_response import GdprAuditExportResponse
 from .gdpr_audit_export_response_action import GdprAuditExportResponseAction
 from .gdpr_audit_export_response_data import GdprAuditExportResponseData
@@ -1313,10 +1310,6 @@ from .inbound_webhook_endpoint_response_provider import InboundWebhookEndpointRe
 from .inbound_webhook_endpoint_response_signing_secret_masked import InboundWebhookEndpointResponseSigningSecretMasked
 from .inbound_webhook_receipt_response import InboundWebhookReceiptResponse
 from .inbound_webhook_receipt_response_status import InboundWebhookReceiptResponseStatus
-from .ingest_event import IngestEvent
-from .ingest_event_flags import IngestEventFlags
-from .ingest_event_properties import IngestEventProperties
-from .ingest_events_request import IngestEventsRequest
 from .inject_scenario_test_chaos_request import InjectScenarioTestChaosRequest
 from .inject_scenario_test_chaos_response import InjectScenarioTestChaosResponse
 from .inject_workflow_event_request import InjectWorkflowEventRequest
@@ -1494,6 +1487,8 @@ from .managed_postgres_activity_compute_start import ManagedPostgresActivityComp
 from .managed_postgres_activity_compute_start_cause import ManagedPostgresActivityComputeStartCause
 from .managed_postgres_activity_hint import ManagedPostgresActivityHint
 from .managed_postgres_activity_hint_code import ManagedPostgresActivityHintCode
+from .managed_postgres_backup_verification import ManagedPostgresBackupVerification
+from .managed_postgres_backup_verification_state import ManagedPostgresBackupVerificationState
 from .managed_postgres_binding import ManagedPostgresBinding
 from .managed_postgres_binding_access import ManagedPostgresBindingAccess
 from .managed_postgres_binding_list import ManagedPostgresBindingList
@@ -1531,6 +1526,22 @@ from .managed_postgres_overage_request import ManagedPostgresOverageRequest
 from .managed_postgres_query_request import ManagedPostgresQueryRequest
 from .managed_postgres_query_response import ManagedPostgresQueryResponse
 from .managed_postgres_query_response_columns_item import ManagedPostgresQueryResponseColumnsItem
+from .managed_postgres_recovery_action import ManagedPostgresRecoveryAction
+from .managed_postgres_recovery_alert import ManagedPostgresRecoveryAlert
+from .managed_postgres_recovery_alert_condition import ManagedPostgresRecoveryAlertCondition
+from .managed_postgres_recovery_alert_email_status import ManagedPostgresRecoveryAlertEmailStatus
+from .managed_postgres_recovery_alert_policy import ManagedPostgresRecoveryAlertPolicy
+from .managed_postgres_recovery_alert_resolution import ManagedPostgresRecoveryAlertResolution
+from .managed_postgres_recovery_alerts import ManagedPostgresRecoveryAlerts
+from .managed_postgres_recovery_backup import ManagedPostgresRecoveryBackup
+from .managed_postgres_recovery_backup_state import ManagedPostgresRecoveryBackupState
+from .managed_postgres_recovery_backup_verification_blocker import ManagedPostgresRecoveryBackupVerificationBlocker
+from .managed_postgres_recovery_brief import ManagedPostgresRecoveryBrief
+from .managed_postgres_recovery_item import ManagedPostgresRecoveryItem
+from .managed_postgres_recovery_item_status import ManagedPostgresRecoveryItemStatus
+from .managed_postgres_recovery_report import ManagedPostgresRecoveryReport
+from .managed_postgres_recovery_schedule import ManagedPostgresRecoverySchedule
+from .managed_postgres_recovery_schedule_status import ManagedPostgresRecoveryScheduleStatus
 from .managed_postgres_resize import ManagedPostgresResize
 from .managed_postgres_resize_from_class import ManagedPostgresResizeFromClass
 from .managed_postgres_resize_state import ManagedPostgresResizeState
@@ -1546,6 +1557,9 @@ from .managed_postgres_restore_drill_plan_status import ManagedPostgresRestoreDr
 from .managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
 from .managed_postgres_restore_drill_run_status import ManagedPostgresRestoreDrillRunStatus
 from .managed_postgres_restore_drill_run_step import ManagedPostgresRestoreDrillRunStep
+from .managed_postgres_restore_drill_schedule import ManagedPostgresRestoreDrillSchedule
+from .managed_postgres_restore_drill_schedule_billing import ManagedPostgresRestoreDrillScheduleBilling
+from .managed_postgres_restore_drill_schedule_status import ManagedPostgresRestoreDrillScheduleStatus
 from .managed_postgres_restore_range import ManagedPostgresRestoreRange
 from .managed_postgres_restore_readiness import ManagedPostgresRestoreReadiness
 from .managed_postgres_restore_readiness_status import ManagedPostgresRestoreReadinessStatus
@@ -2700,6 +2714,11 @@ from .project_migration_recovery import ProjectMigrationRecovery
 from .project_migration_recovery_request import ProjectMigrationRecoveryRequest
 from .project_migration_recovery_status import ProjectMigrationRecoveryStatus
 from .project_postgres_changes_install import ProjectPostgresChangesInstall
+from .project_promotion_postgres_schema_gate import ProjectPromotionPostgresSchemaGate
+from .project_promotion_postgres_schema_gate_status import ProjectPromotionPostgresSchemaGateStatus
+from .project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
+from .project_promotion_postgres_schema_row import ProjectPromotionPostgresSchemaRow
+from .project_promotion_postgres_schema_row_status import ProjectPromotionPostgresSchemaRowStatus
 from .project_release_addition import ProjectReleaseAddition
 from .project_release_command import ProjectReleaseCommand
 from .project_release_command_compatibility import ProjectReleaseCommandCompatibility
@@ -3437,6 +3456,7 @@ from .set_custom_domain_hosts_request import SetCustomDomainHostsRequest
 from .set_deployment_alias_request import SetDeploymentAliasRequest
 from .set_financial_budget_channels_request import SetFinancialBudgetChannelsRequest
 from .set_grace_window_request import SetGraceWindowRequest
+from .set_managed_postgres_restore_drill_schedule_request import SetManagedPostgresRestoreDrillScheduleRequest
 from .set_managed_postgres_suspend_timeout_request import SetManagedPostgresSuspendTimeoutRequest
 from .set_managed_postgres_wake_with_app_request import SetManagedPostgresWakeWithAppRequest
 from .set_mcp_readiness_fallback_request import SetMCPReadinessFallbackRequest
@@ -5181,9 +5201,6 @@ __all__ = (
     "FireCronRequestResponseStatus",
     "FireCronResponse",
     "FireCronResponseStatus",
-    "FlagEventsResponse",
-    "FlagEventsResponseDropped",
-    "FlagEventsResponseMonth",
     "GdprAuditExportResponse",
     "GdprAuditExportResponseAction",
     "GdprAuditExportResponseData",
@@ -5259,10 +5276,6 @@ __all__ = (
     "InboundWebhookEndpointResponseSigningSecretMasked",
     "InboundWebhookReceiptResponse",
     "InboundWebhookReceiptResponseStatus",
-    "IngestEvent",
-    "IngestEventFlags",
-    "IngestEventProperties",
-    "IngestEventsRequest",
     "InjectScenarioTestChaosRequest",
     "InjectScenarioTestChaosResponse",
     "InjectWorkflowEventRequest",
@@ -5430,6 +5443,8 @@ __all__ = (
     "ManagedPostgresActivityComputeStartCause",
     "ManagedPostgresActivityHint",
     "ManagedPostgresActivityHintCode",
+    "ManagedPostgresBackupVerification",
+    "ManagedPostgresBackupVerificationState",
     "ManagedPostgresBinding",
     "ManagedPostgresBindingAccess",
     "ManagedPostgresBindingList",
@@ -5467,6 +5482,22 @@ __all__ = (
     "ManagedPostgresQueryRequest",
     "ManagedPostgresQueryResponse",
     "ManagedPostgresQueryResponseColumnsItem",
+    "ManagedPostgresRecoveryAction",
+    "ManagedPostgresRecoveryAlert",
+    "ManagedPostgresRecoveryAlertCondition",
+    "ManagedPostgresRecoveryAlertEmailStatus",
+    "ManagedPostgresRecoveryAlertPolicy",
+    "ManagedPostgresRecoveryAlertResolution",
+    "ManagedPostgresRecoveryAlerts",
+    "ManagedPostgresRecoveryBackup",
+    "ManagedPostgresRecoveryBackupState",
+    "ManagedPostgresRecoveryBackupVerificationBlocker",
+    "ManagedPostgresRecoveryBrief",
+    "ManagedPostgresRecoveryItem",
+    "ManagedPostgresRecoveryItemStatus",
+    "ManagedPostgresRecoveryReport",
+    "ManagedPostgresRecoverySchedule",
+    "ManagedPostgresRecoveryScheduleStatus",
     "ManagedPostgresResize",
     "ManagedPostgresResizeFromClass",
     "ManagedPostgresResizeState",
@@ -5482,6 +5513,9 @@ __all__ = (
     "ManagedPostgresRestoreDrillRun",
     "ManagedPostgresRestoreDrillRunStatus",
     "ManagedPostgresRestoreDrillRunStep",
+    "ManagedPostgresRestoreDrillSchedule",
+    "ManagedPostgresRestoreDrillScheduleBilling",
+    "ManagedPostgresRestoreDrillScheduleStatus",
     "ManagedPostgresRestoreRange",
     "ManagedPostgresRestoreReadiness",
     "ManagedPostgresRestoreReadinessStatus",
@@ -6504,6 +6538,11 @@ __all__ = (
     "ProjectMigrationRecoveryRequest",
     "ProjectMigrationRecoveryStatus",
     "ProjectPostgresChangesInstall",
+    "ProjectPromotionPostgresSchemaGate",
+    "ProjectPromotionPostgresSchemaGateStatus",
+    "ProjectPromotionPostgresSchemaObservation",
+    "ProjectPromotionPostgresSchemaRow",
+    "ProjectPromotionPostgresSchemaRowStatus",
     "ProjectReleaseAddition",
     "ProjectReleaseCommand",
     "ProjectReleaseCommandCompatibility",
@@ -7201,6 +7240,7 @@ __all__ = (
     "SetDeploymentAliasRequest",
     "SetFinancialBudgetChannelsRequest",
     "SetGraceWindowRequest",
+    "SetManagedPostgresRestoreDrillScheduleRequest",
     "SetManagedPostgresSuspendTimeoutRequest",
     "SetManagedPostgresWakeWithAppRequest",
     "SetMCPReadinessFallbackRequest",

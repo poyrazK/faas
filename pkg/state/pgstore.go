@@ -5633,7 +5633,7 @@ func scanProjectEnvironment(row pgx.Row) (ProjectEnvironment, error) {
 	var env ProjectEnvironment
 	if err := row.Scan(
 		&env.ID, &env.AccountID, &env.ProjectID, &env.Slug, &env.Protected,
-		&env.CreatedAt, &env.UpdatedAt,
+		&env.CreatedAt, &env.UpdatedAt, &env.PromotionBackupMaxAgeSeconds, &env.PromotionBackupPolicyRevision, &env.PromotionBackupWarnBeforeSeconds,
 	); err != nil {
 		return ProjectEnvironment{}, mapErr(err)
 	}
@@ -5646,7 +5646,7 @@ func scanProjectEnvironments(rows pgx.Rows) ([]ProjectEnvironment, error) {
 		var env ProjectEnvironment
 		if err := rows.Scan(
 			&env.ID, &env.AccountID, &env.ProjectID, &env.Slug, &env.Protected,
-			&env.CreatedAt, &env.UpdatedAt,
+			&env.CreatedAt, &env.UpdatedAt, &env.PromotionBackupMaxAgeSeconds, &env.PromotionBackupPolicyRevision, &env.PromotionBackupWarnBeforeSeconds,
 		); err != nil {
 			return nil, mapErr(err)
 		}
@@ -5971,7 +5971,7 @@ func (s *PgStore) ListProjectEnvironments(ctx context.Context, accountID, projec
 	}
 	rows, err := s.pool.Query(ctx, `
 		select e.id, e.account_id, e.project_id, e.slug, e.protected,
-		       e.created_at, e.updated_at
+		       e.created_at, e.updated_at, e.promotion_backup_max_age_seconds, e.promotion_backup_policy_revision, e.promotion_backup_warn_before_seconds
 		  from project_environments e
 		  join projects p on p.id = e.project_id
 		 where p.account_id = $1 and e.project_id = $2
@@ -5998,9 +5998,13 @@ func (s *PgStore) projectByIDForAccount(ctx context.Context, accountID, projectI
 }
 
 func (s *PgStore) ProjectEnvironmentBySlug(ctx context.Context, accountID, projectID, slug string) (ProjectEnvironment, error) {
-	row := s.pool.QueryRow(ctx, `
+	return projectEnvironmentBySlugDB(ctx, s.pool, accountID, projectID, slug)
+}
+
+func projectEnvironmentBySlugDB(ctx context.Context, db sqlc.DBTX, accountID, projectID, slug string) (ProjectEnvironment, error) {
+	row := db.QueryRow(ctx, `
 		select e.id, e.account_id, e.project_id, e.slug, e.protected,
-		       e.created_at, e.updated_at
+		       e.created_at, e.updated_at, e.promotion_backup_max_age_seconds, e.promotion_backup_policy_revision, e.promotion_backup_warn_before_seconds
 		  from project_environments e
 		  join projects p on p.id = e.project_id
 		 where p.account_id = $1 and e.project_id = $2 and e.slug = $3
@@ -6016,7 +6020,8 @@ func (s *PgStore) ProjectEnvironmentBySlug(ctx context.Context, accountID, proje
 // carries its own ID.
 func (s *PgStore) ProjectEnvironmentByID(ctx context.Context, id string) (ProjectEnvironment, error) {
 	row := s.pool.QueryRow(ctx, `
-		select id, account_id, project_id, slug, protected, created_at, updated_at
+		select id, account_id, project_id, slug, protected, created_at, updated_at,
+		       promotion_backup_max_age_seconds, promotion_backup_policy_revision, promotion_backup_warn_before_seconds
 		  from project_environments
 		 where id = $1 or id = (select environment_id from project_environment_branches where slot_id = $1)
 		 order by (id = $1) desc
@@ -6052,25 +6057,52 @@ func (s *PgStore) CreateProjectEnvironment(ctx context.Context, env ProjectEnvir
 }
 
 func (s *PgStore) UpdateProjectEnvironmentProtection(ctx context.Context, accountID, projectID, slug string, protected bool) (ProjectEnvironment, error) {
-	// An operation only moves from unfinished to ready, failed or compensated,
-	// and none can target an existing environment, so the single statement
-	// cannot protect a target its clone will refuse to publish or delete.
+	return s.UpdateProjectEnvironmentProtectionSettings(ctx, accountID, projectID, slug, ProjectEnvironmentProtectionUpdate{Protected: &protected})
+}
+
+func (s *PgStore) UpdateProjectEnvironmentProtectionSettings(ctx context.Context, accountID, projectID, slug string, update ProjectEnvironmentProtectionUpdate) (ProjectEnvironment, error) {
+	if !update.valid() {
+		return ProjectEnvironment{}, ErrInvalidArgument
+	}
 	row := s.pool.QueryRow(ctx, `
+		with updated as (
 		update project_environments e
-		   set protected = $4, updated_at = now()
+		   set protected = coalesce($4::boolean, e.protected), updated_at = now(),
+		       promotion_backup_warn_before_seconds = coalesce($6::bigint, case when $5::bigint = 0 then 0 else e.promotion_backup_warn_before_seconds end),
+		       promotion_backup_max_age_seconds = coalesce($5::bigint, e.promotion_backup_max_age_seconds),
+		       promotion_backup_policy_revision = e.promotion_backup_policy_revision +
+		           case when $5::bigint is not null and $5 <> e.promotion_backup_max_age_seconds then 1 else 0 end
 		  from projects p
 		 where p.id = e.project_id and p.account_id = $1
 		   and e.project_id = $2 and e.slug = $3
-		   and (not $4 or not exists (
+		   and (coalesce($4::boolean, e.protected) or coalesce($5::bigint, e.promotion_backup_max_age_seconds) = 0)
+		   and (coalesce($6::bigint, case when $5::bigint = 0 then 0 else e.promotion_backup_warn_before_seconds end) = 0
+		        or coalesce($6::bigint, e.promotion_backup_warn_before_seconds) < coalesce($5::bigint, e.promotion_backup_max_age_seconds))
+		   and (not (coalesce($4::boolean, false) or coalesce($5::bigint, 0) > 0) or not exists (
 		        select 1 from project_environment_clone_operations o
 		         where o.account_id = $1 and o.project_id = $2 and o.target_environment = $3
 		           and o.status not in ('ready', 'compensated')))
-		returning e.id, e.account_id, e.project_id, e.slug, e.protected,
-		          e.created_at, e.updated_at
-	`, accountID, projectID, slug, protected)
+		returning e.id, e.account_id, e.project_id, e.slug, e.protected, e.created_at, e.updated_at,
+		          e.promotion_backup_max_age_seconds, e.promotion_backup_policy_revision, e.promotion_backup_warn_before_seconds
+		), scheduled as (
+			insert into project_environment_backup_alert_schedules (environment_id, evaluate_at)
+			select id, now() from updated where promotion_backup_warn_before_seconds > 0
+			on conflict (environment_id) do update set evaluate_at=excluded.evaluate_at
+		), disabled as (
+			delete from project_environment_backup_alert_schedules q using updated e
+			where q.environment_id=e.id and e.promotion_backup_warn_before_seconds=0
+		)
+		select * from updated
+	`, accountID, projectID, slug, update.Protected, update.BackupMaxAgeSeconds, update.BackupWarnBeforeSeconds)
 	environment, err := scanProjectEnvironment(row)
-	if errors.Is(err, ErrNotFound) && protected {
-		if _, lookupErr := s.ProjectEnvironmentBySlug(ctx, accountID, projectID, slug); lookupErr == nil {
+	if errors.Is(err, ErrNotFound) {
+		if current, lookupErr := s.ProjectEnvironmentBySlug(ctx, accountID, projectID, slug); lookupErr == nil {
+			if !update.protectionAllowsPolicy(current) {
+				return ProjectEnvironment{}, ErrProjectEnvironmentBackupProtection
+			}
+			if _, ok := update.backupWarningSettings(current); !ok {
+				return ProjectEnvironment{}, ErrProjectEnvironmentBackupWarning
+			}
 			return ProjectEnvironment{}, ErrProjectEnvironmentCloneUnfinished
 		}
 	}

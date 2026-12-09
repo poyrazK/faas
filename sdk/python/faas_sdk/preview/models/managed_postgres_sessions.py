@@ -11,6 +11,7 @@ from ..models.managed_postgres_sessions_state import ManagedPostgresSessionsStat
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.managed_postgres_session_lookup import ManagedPostgresSessionLookup
     from ..models.managed_postgres_session_sample import ManagedPostgresSessionSample
 
 
@@ -25,6 +26,8 @@ class ManagedPostgresSessions:
     state: ManagedPostgresSessionsState
     sample: ManagedPostgresSessionSample | Unset = UNSET
     """Timestamped snapshot of sessions observed on the running primary."""
+    lookup: ManagedPostgresSessionLookup | Unset = UNSET
+    """Result of an exact session inspection on the selected primary."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -36,6 +39,10 @@ class ManagedPostgresSessions:
         if not isinstance(self.sample, Unset):
             sample = self.sample.to_dict()
 
+        lookup: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.lookup, Unset):
+            lookup = self.lookup.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -46,11 +53,14 @@ class ManagedPostgresSessions:
         )
         if sample is not UNSET:
             field_dict["sample"] = sample
+        if lookup is not UNSET:
+            field_dict["lookup"] = lookup
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.managed_postgres_session_lookup import ManagedPostgresSessionLookup
         from ..models.managed_postgres_session_sample import ManagedPostgresSessionSample
 
         d = dict(src_dict)
@@ -65,10 +75,18 @@ class ManagedPostgresSessions:
         else:
             sample = ManagedPostgresSessionSample.from_dict(_sample)
 
+        _lookup = d.pop("lookup", UNSET)
+        lookup: ManagedPostgresSessionLookup | Unset
+        if isinstance(_lookup, Unset):
+            lookup = UNSET
+        else:
+            lookup = ManagedPostgresSessionLookup.from_dict(_lookup)
+
         managed_postgres_sessions = cls(
             database_id=database_id,
             state=state,
             sample=sample,
+            lookup=lookup,
         )
 
         managed_postgres_sessions.additional_properties = d

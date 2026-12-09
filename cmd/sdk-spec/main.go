@@ -42,5 +42,12 @@ func render() ([]byte, error) {
 			hidden[capability.ID] = true
 		}
 	}
-	return apid.FilterSpec(apid.OpenAPIYAML(), func(path string) bool { return gate.SpecHidden(path, hidden) }, apid.Visibility{}), nil
+	return apid.FilterSpec(apid.OpenAPIYAML(), func(path string) bool {
+		// The documented /v1/events operations are analytics ingestion.
+		// The catalog's exact owner also serves the platform's GET event stream.
+		if path == "/v1/events" {
+			return hidden["product-analytics"]
+		}
+		return gate.SpecHidden(path, hidden)
+	}, apid.Visibility{}), nil
 }

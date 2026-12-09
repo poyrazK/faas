@@ -187,6 +187,33 @@ func (q *Queries) PrunePostgresMigrationRehearsals(ctx context.Context, db DBTX)
 	return err
 }
 
+const rotatePostgresMigrationRehearsalDatabase = `-- name: RotatePostgresMigrationRehearsalDatabase :execrows
+UPDATE managed_postgres_migration_rehearsals
+SET database_id = $1, step = 'provisioning', base_smoke = NULL, head_smoke = NULL
+WHERE app_id = $2 AND run_id = $3
+  AND database_id = $4 AND status = 'running' AND expires_at > now()
+`
+
+type RotatePostgresMigrationRehearsalDatabaseParams struct {
+	NextDatabaseID     pgtype.UUID
+	AppID              pgtype.UUID
+	RunID              pgtype.UUID
+	PreviousDatabaseID pgtype.UUID
+}
+
+func (q *Queries) RotatePostgresMigrationRehearsalDatabase(ctx context.Context, db DBTX, arg RotatePostgresMigrationRehearsalDatabaseParams) (int64, error) {
+	result, err := db.Exec(ctx, rotatePostgresMigrationRehearsalDatabase,
+		arg.NextDatabaseID,
+		arg.AppID,
+		arg.RunID,
+		arg.PreviousDatabaseID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const savePostgresMigrationRehearsal = `-- name: SavePostgresMigrationRehearsal :execrows
 UPDATE managed_postgres_migration_rehearsals
 SET status=$1, step=$2, code=$3, sqlstate=$4,
