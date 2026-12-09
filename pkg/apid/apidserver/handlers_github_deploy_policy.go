@@ -15,6 +15,7 @@ type githubDeployPolicyResponse struct {
 	CIGate                 *api.GitHubCIGate          `json:"ci_gate,omitempty"`
 	ProjectID              string                     `json:"project_id"`
 	RootDir                string                     `json:"root_dir"`
+	WorkloadRootDir        string                     `json:"workload_root_dir,omitempty"`
 	IgnoredPaths           []string                   `json:"ignored_paths"`
 	PreviewEnabled         bool                       `json:"preview_enabled"`
 	PreviewTTLHours        int                        `json:"preview_ttl_hours"`
@@ -44,7 +45,7 @@ type githubDeployPolicyPatch struct {
 	PreviewMode            *state.PreviewMode             `json:"preview_mode,omitempty"`
 }
 
-func githubDeployPolicyDTO(policy state.GitHubDeployPolicy) githubDeployPolicyResponse {
+func githubDeployPolicyDTO(policy state.GitHubDeployPolicy, app state.App) githubDeployPolicyResponse {
 	var gate *api.GitHubCIGate
 	if policy.CIGate.Valid() {
 		gate = &policy.CIGate
@@ -53,6 +54,7 @@ func githubDeployPolicyDTO(policy state.GitHubDeployPolicy) githubDeployPolicyRe
 		CIGate:                 gate,
 		ProjectID:              policy.ProjectID,
 		RootDir:                policy.RootDir,
+		WorkloadRootDir:        app.RootDir,
 		IgnoredPaths:           append([]string(nil), policy.IgnoredPaths...),
 		PreviewEnabled:         policy.PreviewEnabled,
 		PreviewTTLHours:        policy.PreviewTTLHours,
@@ -131,7 +133,7 @@ func (s *server) getGitHubDeployPolicy(w http.ResponseWriter, r *http.Request, a
 			api.WriteProblem(w, problem)
 			return
 		}
-		writeJSON(w, http.StatusOK, githubDeployPolicyDTO(policy))
+		writeJSON(w, http.StatusOK, githubDeployPolicyDTO(policy, app))
 		return
 	}
 	policy, problem := s.githubDeployPolicyForApp(r, app, acct)
@@ -139,7 +141,7 @@ func (s *server) getGitHubDeployPolicy(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, problem)
 		return
 	}
-	writeJSON(w, http.StatusOK, githubDeployPolicyDTO(policy))
+	writeJSON(w, http.StatusOK, githubDeployPolicyDTO(policy, app))
 }
 
 func (s *server) patchGitHubDeployPolicy(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -217,7 +219,7 @@ func (s *server) patchGitHubDeployPolicy(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, problem)
 		return
 	}
-	writeJSON(w, http.StatusOK, githubDeployPolicyDTO(stored))
+	writeJSON(w, http.StatusOK, githubDeployPolicyDTO(stored, app))
 }
 
 // patchAppGitHubPolicy sets the production trigger and preview switch of an
@@ -254,7 +256,7 @@ func (s *server) patchAppGitHubPolicy(w http.ResponseWriter, r *http.Request, ap
 		api.WriteProblem(w, problem)
 		return
 	}
-	writeJSON(w, http.StatusOK, githubDeployPolicyDTO(policy))
+	writeJSON(w, http.StatusOK, githubDeployPolicyDTO(policy, app))
 }
 
 // updateAppGitHubPolicy stores patch on app's binding and audits it.
