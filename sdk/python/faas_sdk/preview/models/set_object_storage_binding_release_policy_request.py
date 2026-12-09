@@ -15,6 +15,9 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.object_storage_release_requirements import ObjectStorageReleaseRequirements
     from ..models.queue_release_requirements import QueueReleaseRequirements
+    from ..models.set_binding_release_policy_request_environment_object_storage_probes import (
+        SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes,
+    )
 
 
 T = TypeVar("T", bound="SetObjectStorageBindingReleasePolicyRequest")
@@ -27,9 +30,12 @@ class SetObjectStorageBindingReleasePolicyRequest:
     mode: SetBindingReleasePolicyRequestMode
     expected_revision: int
     object_storage_requirements: ObjectStorageReleaseRequirements
-    """Managed environment prefix to required canary mode in the selected scope. Prefixes match
-    ^[A-Z][A-Z0-9_]{0,47}$. read covers listing; read_write requires byte transfer; write and read_write require
-    successful cleanup. No implicit probes or writes."""
+    """Managed environment prefix to required canary in the selected scope. Prefixes match ^[A-Z][A-Z0-9_]{0,47}$.
+    read covers listing; read_write requires byte transfer; write and read_write require successful cleanup. A
+    restored requirement records the reviewed probe fingerprint and expiry."""
+    environment_object_storage_probes: SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes | Unset = UNSET
+    """Private checked probe inputs by managed binding prefix for GitOps environment qualification. Each supplied
+    probe must match its unexpired restored-object storage requirement."""
     queue_requirements: QueueReleaseRequirements | Unset = UNSET
     """Binding name to explicit required queue evidence. Names match ^[a-z][a-z0-9-]{0,62}$. consumer_readiness
     requires one enabled push consumer with a healthy poll no older than thirty seconds; connectivity coverage
@@ -47,6 +53,10 @@ class SetObjectStorageBindingReleasePolicyRequest:
         expected_revision = self.expected_revision
 
         object_storage_requirements = self.object_storage_requirements.to_dict()
+
+        environment_object_storage_probes: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.environment_object_storage_probes, Unset):
+            environment_object_storage_probes = self.environment_object_storage_probes.to_dict()
 
         queue_requirements: dict[str, Any] | Unset = UNSET
         if not isinstance(self.queue_requirements, Unset):
@@ -67,6 +77,8 @@ class SetObjectStorageBindingReleasePolicyRequest:
                 "object_storage_requirements": object_storage_requirements,
             }
         )
+        if environment_object_storage_probes is not UNSET:
+            field_dict["environment_object_storage_probes"] = environment_object_storage_probes
         if queue_requirements is not UNSET:
             field_dict["queue_requirements"] = queue_requirements
         if max_verification_age is not UNSET:
@@ -82,6 +94,9 @@ class SetObjectStorageBindingReleasePolicyRequest:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.object_storage_release_requirements import ObjectStorageReleaseRequirements
         from ..models.queue_release_requirements import QueueReleaseRequirements
+        from ..models.set_binding_release_policy_request_environment_object_storage_probes import (
+            SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes,
+        )
 
         d = dict(src_dict)
         mode = check_set_binding_release_policy_request_mode(d.pop("mode"))
@@ -89,6 +104,15 @@ class SetObjectStorageBindingReleasePolicyRequest:
         expected_revision = d.pop("expected_revision")
 
         object_storage_requirements = ObjectStorageReleaseRequirements.from_dict(d.pop("object_storage_requirements"))
+
+        _environment_object_storage_probes = d.pop("environment_object_storage_probes", UNSET)
+        environment_object_storage_probes: SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes | Unset
+        if isinstance(_environment_object_storage_probes, Unset):
+            environment_object_storage_probes = UNSET
+        else:
+            environment_object_storage_probes = SetBindingReleasePolicyRequestEnvironmentObjectStorageProbes.from_dict(
+                _environment_object_storage_probes
+            )
 
         _queue_requirements = d.pop("queue_requirements", UNSET)
         queue_requirements: QueueReleaseRequirements | Unset
@@ -107,6 +131,7 @@ class SetObjectStorageBindingReleasePolicyRequest:
             mode=mode,
             expected_revision=expected_revision,
             object_storage_requirements=object_storage_requirements,
+            environment_object_storage_probes=environment_object_storage_probes,
             queue_requirements=queue_requirements,
             max_verification_age=max_verification_age,
             require_application_ack=require_application_ack,

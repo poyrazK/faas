@@ -3662,6 +3662,12 @@ See [Registry credentials](registry-credentials.md).
 
 HTTP 409 Conflict · Regression changed
 
+### `rehearsal_not_enabled`
+
+HTTP 501 Not Implemented · Rehearsal capability not enabled
+
+See [Application scenario tests](scenario-tests.md).
+
 ### `release_approval_canary_required`
 
 HTTP 409 Conflict · Release approvals need a canary; Release approvals need an approved promotion
@@ -3824,6 +3830,8 @@ See [Safe releases](releases.md).
 
 HTTP 422 Unprocessable Entity · Release commands unavailable
 
+See [Application scenario tests](scenario-tests.md).
+
 ### `release_scheduled`
 
 HTTP 409 Conflict · Release is scheduled
@@ -3879,6 +3887,14 @@ See [Account and organization management](account.md#profile-sign-in-and-session
 ### `response_too_large`
 
 HTTP 413 Request Entity Too Large · Response exceeded plan cap
+
+### `restored_object_policy_expired`
+
+HTTP 422 Unprocessable Entity · Restore probe expired
+
+### `restored_object_probe_mismatch`
+
+HTTP 422 Unprocessable Entity · Restore probe does not match the policy
 
 ### `retry_batch_handler_unavailable`
 

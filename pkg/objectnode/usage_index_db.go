@@ -3,6 +3,7 @@ package objectnode
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectinventory"
@@ -210,6 +211,17 @@ func putUsageUpload(tx *bolt.Tx, u MultipartUpload) error {
 		return members.Delete([]byte(u.ID))
 	}
 	return nil
+}
+
+func usagePartNumber(suffix []byte) (int32, error) {
+	if len(suffix) != sequenceKeyDigits {
+		return 0, ErrCatalogIndex
+	}
+	n, err := strconv.ParseUint(string(suffix), 10, 32)
+	if err != nil || n < 1 || n > api.MaxMultipartParts {
+		return 0, ErrCatalogIndex
+	}
+	return int32(n), nil
 }
 
 func putUsagePart(tx *bolt.Tx, u MultipartUpload, p MultipartPart) error {

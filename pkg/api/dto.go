@@ -11461,7 +11461,12 @@ type EdgeRuleEventResponse struct {
 
 // WAFSummary renders a detection's detail for people, for example
 // "sqli, xss · CRS 942100, 941100 · score 10"; empty for other events.
+// A Gregale emergency rule's match (ADR-20261202210153) names the rule: its
+// SecLang id and score say nothing to a customer.
 func (e EdgeRuleEventResponse) WAFSummary() string {
+	if id, ok := EdgeWAFEmergencyRuleIDForUUID(e.RuleID); ok {
+		return EdgeWAFEmergencyRuleLabel(id)
+	}
 	if len(e.WAFRuleIDs) == 0 && len(e.WAFCategories) == 0 {
 		return ""
 	}
@@ -11785,6 +11790,33 @@ type SweepStuckBuildsResponse struct {
 	SweptCount    int    `json:"swept_count"`
 	OlderThanSecs int    `json:"older_than_seconds"`
 	ThresholdISO  string `json:"threshold_iso"`
+}
+
+// OperatorMultipartRecoveryItem projects a durable recovery row by Gregale IDs.
+type OperatorMultipartRecoveryItem struct {
+	UploadID      string     `json:"upload_id"`
+	AccountID     string     `json:"account_id"`
+	AppID         string     `json:"app_id"`
+	BucketID      string     `json:"bucket_id"`
+	Operation     string     `json:"operation"`
+	FirstFailedAt *time.Time `json:"first_failed_at,omitempty"`
+	LastErrorCode string     `json:"last_error_code,omitempty"`
+	RetryAt       time.Time  `json:"retry_at"`
+	LeaseActive   bool       `json:"lease_active"`
+}
+
+type OperatorMultipartRecoveryResponse struct {
+	BackendID      string                          `json:"backend_id"`
+	Items          []OperatorMultipartRecoveryItem `json:"items"`
+	NextOffset     *int                            `json:"next_offset,omitempty"`
+	CooldownUntil  *time.Time                      `json:"cooldown_until,omitempty"`
+	CooldownReason string                          `json:"cooldown_reason,omitempty"`
+}
+
+type OperatorMultipartRetryResponse struct {
+	BackendID string    `json:"backend_id"`
+	UploadID  string    `json:"upload_id"`
+	RetryAt   time.Time `json:"retry_at"`
 }
 
 // GithubRecoveryStatusResponse is the operator-safe projection of githubd's

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestS3MultipartInitiationClaimsBeforeSingleCreate(t *testing.T) {
@@ -14,10 +15,12 @@ func TestS3MultipartInitiationClaimsBeforeSingleCreate(t *testing.T) {
 		name, body string
 		status     int
 		wantErr    error
+		throttle   bool
 	}{
-		{"positive", `<InitiateMultipartUploadResult><UploadId>original</UploadId></InitiateMultipartUploadResult>`, http.StatusOK, nil},
-		{"uncertain", `<Error><Code>SlowDown</Code></Error>`, http.StatusServiceUnavailable, ErrUnavailable},
-		{"invalid reply", `<InitiateMultipartUploadResult/>`, http.StatusOK, ErrUnavailable},
+		{"positive", `<InitiateMultipartUploadResult><UploadId>original</UploadId></InitiateMultipartUploadResult>`, http.StatusOK, nil, false},
+		{"throttled", `<Error><Code>SlowDown</Code></Error>`, http.StatusServiceUnavailable, ErrUnavailable, true},
+		{"generic unavailable", `<Error><Code>ServiceUnavailable</Code></Error>`, http.StatusServiceUnavailable, ErrUnavailable, false},
+		{"invalid reply", `<InitiateMultipartUploadResult/>`, http.StatusOK, ErrUnavailable, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var creates, claims, lists atomic.Int32
@@ -32,6 +35,7 @@ func TestS3MultipartInitiationClaimsBeforeSingleCreate(t *testing.T) {
 				}
 				creates.Add(1)
 				w.Header().Set("Content-Type", "application/xml")
+				w.Header().Set("Retry-After", "45")
 				w.WriteHeader(tc.status)
 				_, _ = io.WriteString(w, tc.body)
 			})
@@ -41,6 +45,10 @@ func TestS3MultipartInitiationClaimsBeforeSingleCreate(t *testing.T) {
 			})
 			if !errors.Is(err, tc.wantErr) || creates.Load() != 1 || claims.Load() != 1 || lists.Load() != 0 || err == nil && id != "original" {
 				t.Fatalf("id=%q err=%v creates=%d claims=%d lists=%d", id, err, creates.Load(), claims.Load(), lists.Load())
+			}
+			var throttled *BackendThrottleError
+			if errors.As(err, &throttled) != tc.throttle || throttled != nil && throttled.RetryAfter != 45*time.Second {
+				t.Fatalf("throttle evidence = %+v, error = %v", throttled, err)
 			}
 		})
 	}

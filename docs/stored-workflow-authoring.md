@@ -155,6 +155,18 @@ It does not save or publish a stored workflow.
 | `scheduled-report` | Collect and deliver a weekday report | Deploy report handlers, choose a timezone, and explicitly enable the initially disabled schedule |
 | `contact-sync` | Read a provider contact and synchronize it into the app | Replace the placeholder integration UUID with a real app-bound integration and deploy the sync handler |
 | `approval-flow` | Request approval, fulfill an approved order, or expire the request | Deploy handlers and deliver approval events from an authorized service |
+| `deploy-failed-slack` | Post to Slack when a production deployment fails | Create a Slack integration, replace its placeholder UUID, and set the channel |
+| `deploy-failed-github-issue` | Open a GitHub issue when a production deployment fails | Create a GitHub integration for one repository, replace its placeholder UUID, and set `OWNER/REPO` |
+| `alert-incident-io` | Fire an incident.io alert when an alert rule opens, and resolve it when it recovers | Create an incident.io integration, replace its placeholder UUID, and set the alert source config ID |
+| `budget-stop-incident-io` | Page through incident.io when a financial budget stops work | Create an incident.io integration, replace its placeholder UUID, set the alert source config ID, and publish on one app |
+| `customer-lifecycle-slack` | Post Product Control customer changes to Slack | Create a Slack integration, replace its placeholder UUID, and set the channel |
+
+`--list` prints each starter with its trigger. The last five react to
+[platform events](events.md#platform-events) and need no handler code: each
+step calls the provider through an
+[outbound integration](outbound-integrations.md), which is a preview
+capability. `alert-incident-io` also ships `sample-resolved.json` and
+`mock-resolved-outputs.json` for its second scenario.
 
 Follow the generated README setup instructions before validating against an app.
 Validation and simulation use your configured account and app; contact sync also
