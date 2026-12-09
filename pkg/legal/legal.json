@@ -5,12 +5,12 @@
   "operator_country": "",
   "governing_law": "",
   "courts": "",
-  "effective_date": "2026-11-21",
+  "effective_date": "2027-01-07",
   "minimum_age": 16,
   "contact_email": "gregale@gregale.dev",
   "privacy_email": "gregale@gregale.dev",
   "abuse_email": "gregale@gregale.dev",
   "security_email": "gregale@gregale.dev",
   "support_email": "gregale@gregale.dev",
-  "change_notice": ""
+  "change_notice": "On 2027-01-07 our Privacy Policy and Data Processing Agreement change to describe usage analytics on the website and dashboard: PostHog, in the EU, records which pages and buttons are used and where errors appear, with everything you type hidden. It sets no cookies, and Do Not Track or Global Privacy Control turns it off."
 }
