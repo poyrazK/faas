@@ -19193,6 +19193,7 @@ type SandboxNamedVolume struct {
 	WriterSessionID    pgtype.UUID
 	VersionRequestedAt pgtype.Timestamptz
 	LatestVersionID    pgtype.UUID
+	CopyFromVersionID  pgtype.UUID
 	Labels             []byte
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz

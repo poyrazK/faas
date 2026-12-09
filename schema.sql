@@ -72035,7 +72035,7 @@ CREATE TABLE public.sandbox_named_volume_versions (
     CONSTRAINT sandbox_named_volume_versions_check1 CHECK (((state <> 'stored'::text) OR (stored_at IS NOT NULL))),
     CONSTRAINT sandbox_named_volume_versions_data_chunks_check CHECK ((data_chunks >= 0)),
     CONSTRAINT sandbox_named_volume_versions_node_id_check CHECK ((node_id <> ''::text)),
-    CONSTRAINT sandbox_named_volume_versions_reason_check CHECK ((reason = ANY (ARRAY['periodic'::text, 'pause'::text, 'end'::text, 'requested'::text]))),
+    CONSTRAINT sandbox_named_volume_versions_reason_check CHECK ((reason = ANY (ARRAY['periodic'::text, 'pause'::text, 'end'::text, 'requested'::text, 'copy'::text]))),
     CONSTRAINT sandbox_named_volume_versions_size_bytes_check CHECK ((size_bytes >= 0)),
     CONSTRAINT sandbox_named_volume_versions_state_check CHECK ((state = ANY (ARRAY['uploading'::text, 'stored'::text, 'deleted'::text]))),
     CONSTRAINT sandbox_named_volume_versions_uploaded_bytes_check CHECK ((uploaded_bytes >= 0))
@@ -72062,6 +72062,7 @@ CREATE TABLE public.sandbox_named_volumes (
     writer_session_id uuid,
     version_requested_at timestamp with time zone,
     latest_version_id uuid,
+    copy_from_version_id uuid,
     labels jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
