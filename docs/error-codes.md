@@ -2438,6 +2438,34 @@ HTTP 403 Forbidden · The model has no price, so the integration's cost caps can
 
 The request could not be checked against the moderation policy
 
+### `outbound_ai_prompt_limit`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_prompt_not_found`
+
+AI prompt not found; AI prompt version not found
+
+### `outbound_ai_prompt_request_invalid`
+
+The prompt request is invalid
+
+### `outbound_ai_prompt_target_unavailable`
+
+The prompt version's target is unavailable
+
+### `outbound_ai_prompt_unavailable`
+
+AI prompt is temporarily unavailable
+
+### `outbound_ai_prompt_variable_missing`
+
+A prompt variable is missing
+
+### `outbound_ai_prompts_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
 ### `outbound_ai_realtime_policy_unenforceable`
 
 HTTP 403 Forbidden · The integration's content policy cannot check realtime sessions; turn its request, moderation and response checks off to use them
