@@ -35,9 +35,11 @@ func TestPgCloneBindingCatalogueCapturesObjectComputeBinding(t *testing.T) {
 
 // ADR-20261208152756 amendment 1: keyless bindings are captured keyless.
 func TestPgCloneBindingCatalogueCapturesKeylessBinding(t *testing.T) {
-	s, _, _ := pgWithPool(t)
 	for _, defaults := range []bool{false, true} {
-		cloneBindingCatalogueCapturesKeylessBinding(t, s, defaults)
+		t.Run(map[bool]string{false: "settings", true: "aws-defaults"}[defaults], func(t *testing.T) {
+			s, _, _ := pgWithPool(t)
+			cloneBindingCatalogueCapturesKeylessBinding(t, s, defaults)
+		})
 	}
 }
 
