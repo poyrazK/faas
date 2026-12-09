@@ -22,16 +22,7 @@ func cmdStoredWorkflowsInit(args []string) int {
 		if *template != "" || *destination != "" {
 			return printErr("Invalid stored workflow init options", fmt.Errorf("--list cannot be combined with --template or --path"))
 		}
-		if jsonOutput {
-			return jsonOut(writeJSON(struct {
-				Templates []string `json:"templates"`
-			}{storedworkflowtemplates.Names}))
-		}
-		_, err := fmt.Fprintln(osStdout, strings.Join(storedworkflowtemplates.Names, "\n"))
-		if err != nil {
-			return printErr("Could not list stored workflow templates", err)
-		}
-		return 0
+		return listStoredWorkflowStarters()
 	}
 	if strings.TrimSpace(*template) == "" {
 		PrintUsage(os.Stderr, "usage: gregale workflow stored init --template <name> [--path <new-directory>] | --list", "stored-workflows")
@@ -57,5 +48,36 @@ func cmdStoredWorkflowsInit(args []string) int {
 	}
 	PrintProgress(osStdout, "Created %s in %s", *template, absolute)
 	PrintProgress(osStdout, "Read README.md for handler and integration setup, then simulate with the supplied sample files before publishing.")
+	return 0
+}
+
+// listStoredWorkflowStarters prints each starter with how its run begins, so
+// the ones that react to platform events (event gregale.*) stand out.
+func listStoredWorkflowStarters() int {
+	type starter struct {
+		Name    string `json:"name"`
+		Trigger string `json:"trigger"`
+	}
+	starters := make([]starter, 0, len(storedworkflowtemplates.Names))
+	width := 0
+	for _, name := range storedworkflowtemplates.Names {
+		trigger, err := storedworkflowtemplates.Trigger(name)
+		if err != nil {
+			return printErr("Could not list stored workflow templates", err)
+		}
+		starters = append(starters, starter{name, trigger})
+		width = max(width, len(name))
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(struct {
+			Templates []string  `json:"templates"`
+			Starters  []starter `json:"starters"`
+		}{storedworkflowtemplates.Names, starters}))
+	}
+	for _, s := range starters {
+		if _, err := fmt.Fprintf(osStdout, "%-*s  %s\n", width, s.Name, s.Trigger); err != nil {
+			return printErr("Could not list stored workflow templates", err)
+		}
+	}
 	return 0
 }
