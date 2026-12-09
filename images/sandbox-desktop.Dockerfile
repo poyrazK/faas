@@ -8,7 +8,8 @@
 # session's user (uid 1000) and brings up Xvfb on :0, Xfce, two x11vnc
 # servers on loopback (one view only) and noVNC on 6080 and 6081. Agents
 # act on the screen with gregale-desktop (xdotool, the X protocol, ImageMagick,
-# wmctrl) and read it as an accessibility tree (AT-SPI, amendment 9).
+# wmctrl) and read it as an accessibility tree (AT-SPI, amendment 9) and as
+# text (Tesseract with its English data, amendment 25).
 # Nothing is setuid; the microVM is the sandbox. There is no
 # xfce4-session, systemd user session or x11-xserver-utils (and so no cpp):
 # gregale-desktop starts Xfce's parts itself under dbus-run-session.
@@ -21,7 +22,7 @@ RUN apt-get update && \
       xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfconf thunar xfce4-terminal mousepad \
       adwaita-icon-theme-legacy hicolor-icon-theme \
       x11vnc novnc python3-websockify \
-      xdotool wmctrl xclip imagemagick \
+      xdotool wmctrl xclip imagemagick tesseract-ocr \
       at-spi2-core gir1.2-atspi-2.0 python3-gi \
       chromium \
       fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-color-emoji && \

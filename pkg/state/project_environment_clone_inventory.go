@@ -119,9 +119,6 @@ const (
 	// A bucket on a storage backend not yet qualified for clones
 	// (ADR-20261103160000).
 	CloneBlockerObjectStorageProviderUnqualified = "object_storage_provider_unqualified"
-	// A keyless bucket binding, which clones do not copy during its preview
-	// (ADR-20261208152756).
-	CloneBlockerKeylessBucketBinding = "keyless_bucket_binding_unsupported"
 )
 
 var cloneInventoryIdentifier = lazyregexp.New(`^[a-z_][a-z0-9_]{0,62}$`)

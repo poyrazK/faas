@@ -8648,7 +8648,9 @@ SELECT (jsonb_build_object(
             'managed_prefix', coalesce(c.managed_prefix, ''))
             -- ADR-20261106114500: present only on a key-scoped binding, as
             -- the Go capture omits it when empty.
-            || CASE WHEN c.key_prefix IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('key_prefix', c.key_prefix) END ORDER BY c.id)
+            || CASE WHEN c.key_prefix IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('key_prefix', c.key_prefix) END
+            -- ADR-20261208152756: present only on a keyless binding.
+            || CASE WHEN c.keyless THEN jsonb_build_object('keyless', true) ELSE '{}'::jsonb END ORDER BY c.id)
         FROM object_storage_s3_credentials c
         WHERE c.bucket_id = b.id AND c.account_id = b.account_id AND c.status = 'active' AND c.rotation_parent_id IS NULL
     ), '[]'::jsonb),

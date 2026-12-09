@@ -73,11 +73,11 @@ created in; workload credentials live 30 minutes.
   `<PREFIX>_CREDENTIALS_URI`, as an SDK would, and lists the bucket with it, so
   verification proves the keyless path end to end. It accepts only the guest's
   own loopback URL.
-- An environment clone refuses an app holding a keyless binding during the
-  preview: clone capture copies the six keyed variables only, so it stops
-  with the `keyless_bucket_binding_unsupported` blocker. A shared or copied
-  bucket binding made for a new environment outside a captured clone stays
-  keyless, with the AWS SDK defaults when the source binding set them.
+- An environment clone copies a keyless binding as keyless (amendment 1):
+  capture records `keyless` and whether the binding owns the AWS SDK
+  defaults, and the copy sets the same variable set with a fresh,
+  undelivered key. A shared or copied bucket binding made for a new
+  environment outside a captured clone stays keyless the same way.
 - Environment qualification cannot reach a guest's loopback endpoint: for a
   keyless binding it checks the sealed variables and that the credentials URL
   names the bucket; the in-guest probe checks the credentials themselves.
@@ -154,3 +154,21 @@ its environment incomplete.
 - **Keyless by default.** Breaks code that runs outside Gregale with the
   binding's key and doubles the change in one release; revisit at GA.
 - **Any environment of the app.** Lets staging code reach production data.
+
+## Amendment 1 (2026-12-09): environment clones copy keyless bindings
+
+The preview refused a full environment clone of an app holding a keyless
+binding. Clone capture now records `keyless` on the frozen binding (present
+only when true, so keyed catalogues hash as before) and `aws_sdk_defaults`
+when the binding owns the unprefixed AWS SDK variables. The checkpoint
+expects that variable set, and the copy is created keyless with a fresh,
+undelivered key and the same variables. The `keyless_bucket_binding_unsupported`
+blocker is gone.
+
+The copy is made without the preview capability and same-name checks that
+`add bucket --keyless` runs. The source already holds a keyless binding the
+clone must reproduce. Refusing at copy time would stall a clone that capture
+accepted, and falling back to a keyed copy would hand a key to the guest. The
+copy's bucket is the clone's own fresh bucket, so the name check has nothing
+to compare against. Checkpoint clones carry the same flags on their credential
+slots and validate them, along with the key prefix, against the prepared copy.

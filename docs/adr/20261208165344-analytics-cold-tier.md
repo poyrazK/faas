@@ -16,7 +16,8 @@ plane's Postgres for the plan's analytics retention: Hobby 30 days, Pro 90,
 Scale 365. Measured on 1M synthetic events (2026-12-08), a row costs 437
 bytes with its indexes (heap 221, indexes 216); the same events as gzipped
 NDJSON cost 50 bytes. One Scale account that uses its 10M events a month for
-a year holds ~52 GB in Postgres, more than ten times today's whole `faas`
+a year holds ~52 GB in Postgres (~26 GB at 5M, the quota since ADR
+20261117084505 amendment 1), more than ten times today's whole `faas`
 database (4.2 GB) on a control plane disk that is shared with everything
 else. A slimmer table only saves 18%.
 
@@ -125,7 +126,8 @@ read Postgres and are unchanged: they run daily, well inside the hot window.
 ## Consequences
 
 - A fully used Scale account holds ~13 GB in Postgres instead of ~52 GB, and
-  ~6 GB a year in the archive bucket.
+  ~6 GB a year in the archive bucket. At the 5M quota of ADR 20261117084505
+  amendment 1 these halve to ~6.5 GB and ~3 GB.
 - Old windows lose breakdowns, filters and sub-day buckets; the download
   still has every event.
 - A part is sealed in apid's memory, and a download page re-reads at most
