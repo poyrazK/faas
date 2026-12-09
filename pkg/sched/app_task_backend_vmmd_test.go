@@ -5,6 +5,8 @@ package sched
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apptaskproto"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -67,6 +70,18 @@ type inspectionOutcomeVMM struct {
 	recordingRoutedAppTaskVMM
 	result apptaskproto.Result
 	err    error
+}
+
+func TestRestoredObjectDispatchUsesDedicatedProtocol(t *testing.T) {
+	sum := sha256.Sum256([]byte("restored object"))
+	spec := objectreadprobe.Spec{Prefix: "ASSETS", Endpoint: "https://s3.gregale.dev", Region: "us-east-1",
+		Bucket: "restored", Key: "reports/probe.json", SHA256: base64.StdEncoding.EncodeToString(sum[:])}
+	router := &recordingRoutedAppTaskVMM{}
+	session := &routedVmmdAppTaskSession{router: router, nodeID: "node", instance: "task"}
+	_, err := session.Execute(t.Context(), AppTaskExecuteRequest{Command: spec.Args(), Timeout: time.Second, MaxOutputBytes: 4096})
+	if err != nil || router.executeRequest.Version != apptaskproto.ObjectStorageReadVersion {
+		t.Fatalf("restored object protocol version=%d, error=%v", router.executeRequest.Version, err)
+	}
 }
 
 func (v *inspectionOutcomeVMM) ExecuteAppTask(_ context.Context, _, _ string, _ apptaskproto.Request) (apptaskproto.Result, error) {

@@ -9,7 +9,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/objectnode"
 )
 
-func (h *DiskHandler) listParts(w http.ResponseWriter, r *http.Request, bucket, key, uploadID, id string) {
+func (h *DiskHandler) listParts(w *replicaResponse, r *http.Request, bucket, key, uploadID, id string) {
 	q := operationQuery(r.URL.Query())
 	limit, err := listLimit(q, "max-parts")
 	if err != nil {
@@ -24,28 +24,23 @@ func (h *DiskHandler) listParts(w http.ResponseWriter, r *http.Request, bucket, 
 		h.failure(w, r, id, objectnode.ErrInvalid)
 		return
 	}
-	u, err := h.config.Store.MultipartInfo(bucket, key, uploadID)
+	page, snapshot, err := h.config.Store.ListPartsWithReplicaSnapshot(bucket, key, uploadID, int32(marker), int(limit))
 	if err != nil {
 		h.failure(w, r, id, err)
 		return
 	}
-	parts, truncated, err := h.config.Store.ListParts(bucket, key, uploadID, int32(marker), int(limit))
-	if err != nil {
-		h.failure(w, r, id, err)
-		return
-	}
-	result := listMultipartPartsResult{XMLNS: s3XMLNamespace, Bucket: bucket, Key: key, UploadID: uploadID, PartNumberMarker: int32(marker), MaxParts: limit, IsTruncated: truncated, ChecksumAlgorithm: u.Checksum.Algorithm, ChecksumType: u.Checksum.Type}
-	for _, part := range parts {
+	result := listMultipartPartsResult{XMLNS: s3XMLNamespace, Bucket: bucket, Key: key, UploadID: uploadID, PartNumberMarker: int32(marker), MaxParts: limit, IsTruncated: page.Truncated, ChecksumAlgorithm: page.Checksum.Algorithm, ChecksumType: page.Checksum.Type}
+	for _, part := range page.Parts {
 		o := part.Object
 		result.Parts = append(result.Parts, listedMultipartPart{PartNumber: part.Number, ETag: o.ETag, Size: o.Size, LastModified: o.Modified.UTC().Format(time.RFC3339Nano), checksumXML: checksumXMLFor(objectchecksum.Digest{Policy: objectchecksum.Policy{Algorithm: o.ChecksumAlgorithm}, Value: o.Checksum})})
 	}
-	if truncated && len(parts) != 0 {
-		result.NextPartNumberMarker = parts[len(parts)-1].Number
+	if page.Truncated && len(page.Parts) != 0 {
+		result.NextPartNumberMarker = page.Parts[len(page.Parts)-1].Number
 	}
-	writeS3XML(w, http.StatusOK, id, result)
+	w.writeSnapshotXML(r.Context(), snapshot, result)
 }
 
-func (h *DiskHandler) listMultipart(w http.ResponseWriter, r *http.Request, bucket, id string) {
+func (h *DiskHandler) listMultipart(w *replicaResponse, r *http.Request, bucket, id string) {
 	q := operationQuery(r.URL.Query())
 	if !diskMultipartQuery(q, "uploads", "prefix", "key-marker", "upload-id-marker", "max-uploads", "encoding-type") {
 		h.unsupported(w, r, id)
@@ -57,7 +52,7 @@ func (h *DiskHandler) listMultipart(w http.ResponseWriter, r *http.Request, buck
 		h.failure(w, r, id, objectnode.ErrInvalid)
 		return
 	}
-	items, truncated, err := h.config.Store.ListMultipart(r.Context(), bucket, objectnode.MultipartListRequest{Prefix: q.Get("prefix"), KeyMarker: q.Get("key-marker"), UploadMarker: q.Get("upload-id-marker"), Limit: int(limit)})
+	items, truncated, snapshot, err := h.config.Store.ListMultipartWithReplicaSnapshot(r.Context(), bucket, objectnode.MultipartListRequest{Prefix: q.Get("prefix"), KeyMarker: q.Get("key-marker"), UploadMarker: q.Get("upload-id-marker"), Limit: int(limit)})
 	if err != nil {
 		h.failure(w, r, id, err)
 		return
@@ -71,5 +66,5 @@ func (h *DiskHandler) listMultipart(w http.ResponseWriter, r *http.Request, buck
 		last := items[len(items)-1]
 		result.NextKeyMarker, result.NextUploadMarker = encodeListText(last.Key, encode), last.ID
 	}
-	writeS3XML(w, http.StatusOK, id, result)
+	w.writeSnapshotXML(r.Context(), snapshot, result)
 }

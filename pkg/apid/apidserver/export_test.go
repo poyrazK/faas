@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"io"
 	"log/slog"
 	"net"
@@ -2151,7 +2152,12 @@ func VerifyCandidateObjectStorageCredentialsForTest(ctx context.Context, intent 
 // with explicit host material and an injected bucket canary.
 func VerifyCandidateObjectStorageCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*age.X25519Identity,
 	hmacKey []byte, canary func(context.Context, string, string, func(string) string) api.ObjectStorageBindingProbeReport) error {
-	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, canary, c)
+	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, canary, nil, c)
+}
+
+func VerifyCandidateRestoredObjectCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*age.X25519Identity,
+	hmacKey []byte, read func(context.Context, objectreadprobe.Spec, func(string) string) api.ObjectStorageReadProbeReport) error {
+	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, nil, read, c)
 }
 
 // Members of cloneDatabaseDeadlineProvider
