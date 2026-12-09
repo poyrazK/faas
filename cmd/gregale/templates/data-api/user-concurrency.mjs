@@ -141,7 +141,7 @@ export async function admitServerKeyConcurrency(limiter, req, res, problem) {
     res.setHeader('Retry-After', String(rejected.retry_after_seconds))
     res.setHeader('Connection', 'close')
     problem(res, 429, 'data_api_concurrency_limited', { ...rejected, limit: { concurrent_server_key_requests: rejected.max_concurrent },
-      observed: { active_requests: rejected.active, cooling_down_requests: rejected.cooling_down }, docs: 'https://gregale.dev/docs/data-api#server-key-limits' })
+      observed: { active_requests: rejected.active, cooling_down_requests: rejected.cooling_down }, docs: 'https://gregale.dev/docs/data-api-reference#server-key-limits' })
     return false
   }
   if (!lease) return false
