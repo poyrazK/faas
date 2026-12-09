@@ -37,7 +37,7 @@ func (s *server) envExecApp(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, api.ErrEnvExecUnavailable())
 		return
 	}
-	app, scope, _, ok := s.configRevisionScope(w, r, acct)
+	app, scope, _, ok := s.configRevisionRequestedScope(w, r, acct)
 	if !ok {
 		return
 	}
