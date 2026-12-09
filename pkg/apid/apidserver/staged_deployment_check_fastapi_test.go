@@ -242,7 +242,8 @@ func (f stagedCheckSurfaceFixture) require(t *testing.T, admin *api.Client, d st
 
 func (f stagedCheckSurfaceFixture) read(t *testing.T, admin *api.Client, d state.Deployment) api.ReleaseTimeline {
 	t.Helper()
-	timeline, err := admin.GetReleaseTimeline(t.Context(), d.ID)
+	ctx := t.Context()
+	timeline, err := admin.GetReleaseTimeline(ctx, d.ID)
 	if err != nil || timeline.Evidence == nil || timeline.Evidence.Staging == nil {
 		t.Fatalf("no staged release timeline: %+v (%v)", timeline, err)
 	}
@@ -251,12 +252,12 @@ func (f stagedCheckSurfaceFixture) read(t *testing.T, admin *api.Client, d state
 			reflect.DeepEqual(other.NextAction, timeline.Evidence.NextAction)
 	}
 	// The dashboard uses the signed-in timeline endpoint used by its release page.
-	page := f.browser.getPage("/v1/deployments/" + d.ID + "/timeline")
+	page := f.browser.getPage(ctx, "/v1/deployments/"+d.ID+"/timeline")
 	var rendered api.ReleaseTimeline
 	if page.Code != http.StatusOK || json.Unmarshal(page.Body.Bytes(), &rendered) != nil || !sameChecks(rendered.Evidence) {
 		t.Fatalf("dashboard timeline did not show the exact check: %d %s", page.Code, page.Body)
 	}
-	cmd := exec.CommandContext(t.Context(), f.cli, "--non-interactive", "--json", "release", "timeline", d.ID)
+	cmd := exec.CommandContext(ctx, f.cli, "--non-interactive", "--json", "release", "timeline", d.ID)
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(), "GREGALE_API_URL="+f.customerURL, "GREGALE_TOKEN="+f.token, "XDG_STATE_HOME="+f.stateHome)
 	raw, err := cmd.Output()
@@ -264,7 +265,7 @@ func (f stagedCheckSurfaceFixture) read(t *testing.T, admin *api.Client, d state
 	if err != nil || json.Unmarshal(raw, &cli) != nil || !sameChecks(cli.Evidence) {
 		t.Fatalf("CLI returned a different check: %s (%v)", raw, err)
 	}
-	res, err := f.connection.CallTool(t.Context(), &mcp.CallToolParams{Name: "gregale_get_deployment", Arguments: map[string]any{"deployment_id": d.ID}})
+	res, err := f.connection.CallTool(ctx, &mcp.CallToolParams{Name: "gregale_get_deployment", Arguments: map[string]any{"deployment_id": d.ID}})
 	if err != nil || res.IsError {
 		t.Fatalf("hosted MCP did not read the deployment: %+v (%v)", res, err)
 	}

@@ -3,6 +3,7 @@
 package apidserver
 
 import (
+	"context"
 	"net/http"
 	"reflect"
 	"strings"
@@ -24,10 +25,10 @@ type rolloutInvestigationFixture struct {
 	disconnect, reconnect func()
 }
 
-func (f *rolloutInvestigationFixture) requireCount(t *testing.T, pool *pgxpool.Pool, appID string, expected int) {
+func (f *rolloutInvestigationFixture) requireCount(ctx context.Context, t *testing.T, pool *pgxpool.Pool, appID string, expected int) {
 	t.Helper()
 	var investigations, hooks int
-	err := pool.QueryRow(t.Context(), `SELECT
+	err := pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM comparison_rollout_investigations WHERE app_id=$1),
 		(SELECT count(*) FROM app_webhooks WHERE app_id=$1)`, appID).Scan(&investigations, &hooks)
 	if err != nil || investigations != expected || hooks != 0 {
@@ -35,16 +36,15 @@ func (f *rolloutInvestigationFixture) requireCount(t *testing.T, pool *pgxpool.P
 	}
 }
 
-func (f *rolloutInvestigationFixture) completeAfterRestart(t *testing.T, fixture productionDiagnosisFixture, pool *pgxpool.Pool, release previewrepro.ProductionFixRelease) *api.ProductionRolloutInvestigation {
+func (f *rolloutInvestigationFixture) completeAfterRestart(ctx context.Context, t *testing.T, fixture productionDiagnosisFixture, pool *pgxpool.Pool, release previewrepro.ProductionFixRelease) *api.ProductionRolloutInvestigation {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	f.requireCount(t, pool, fixture.app.ID, 1)
+	f.requireCount(ctx, t, pool, fixture.app.ID, 1)
 	options := api.ProductionRolloutHistoryOptions{AttemptID: release.PromotionAttemptID}
 	pending, err := fixture.admin.ListProductionRolloutOutcomes(ctx, fixture.app.Slug, options)
 	must(err)
@@ -99,7 +99,7 @@ func (f *rolloutInvestigationFixture) completeAfterRestart(t *testing.T, fixture
 	if accepted {
 		t.Fatal("the original lease could still overwrite the investigation")
 	}
-	f.requireCount(t, pool, fixture.app.ID, 1)
+	f.requireCount(ctx, t, pool, fixture.app.ID, 1)
 
 	history, err := fixture.admin.ListProductionRolloutOutcomes(ctx, fixture.app.Slug, options)
 	must(err)
@@ -119,7 +119,7 @@ func (f *rolloutInvestigationFixture) completeAfterRestart(t *testing.T, fixture
 	return got
 }
 
-func (f *rolloutInvestigationFixture) requireRetained(t *testing.T, fixture productionDiagnosisFixture, outcome *comparisonRolloutOutcomeFixture,
+func (f *rolloutInvestigationFixture) requireRetained(ctx context.Context, t *testing.T, fixture productionDiagnosisFixture, outcome *comparisonRolloutOutcomeFixture,
 	release previewrepro.ProductionFixRelease, serving string, expected *api.ProductionRolloutInvestigation) {
 	t.Helper()
 	cli := runRolloutHistoryCLI(t, fixture, "--attempt", release.PromotionAttemptID)
@@ -130,7 +130,7 @@ func (f *rolloutInvestigationFixture) requireRetained(t *testing.T, fixture prod
 		t.Fatalf("reopening the failed rollout lost its investigation or exposed stale rollback: %+v %+v", cli, mcp)
 	}
 	entry := cli.Items[0]
-	panel := requireHistoryPanel(t, outcome.browser, entry.AttemptPath, entry, serving)
+	panel := requireHistoryPanel(ctx, t, outcome.browser, entry.AttemptPath, entry, serving)
 	for _, value := range []string{expected.ID, expected.LastPassing.DeploymentID, expected.LastPassing.DiffPath, "Inspect the failed request", "1 log line and 1 trace span"} {
 		if !strings.Contains(panel, value) {
 			t.Fatalf("dashboard investigation omitted %q: %s", value, panel)

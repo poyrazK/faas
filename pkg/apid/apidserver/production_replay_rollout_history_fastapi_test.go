@@ -3,6 +3,7 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"html"
 	"net/http"
@@ -49,10 +50,10 @@ func requireRolloutHistoryEntry(t *testing.T, page api.ProductionRolloutHistory,
 	return page.Items[0]
 }
 
-func requireHistoryPanel(t *testing.T, browser *comparisonApprovalBrowser, path string, entry api.ProductionRolloutHistoryEntry, serving string) string {
+func requireHistoryPanel(ctx context.Context, t *testing.T, browser *comparisonApprovalBrowser, path string, entry api.ProductionRolloutHistoryEntry, serving string) string {
 	t.Helper()
 	path, _, _ = strings.Cut(path, "#")
-	page := browser.getPage(path)
+	page := browser.getPage(ctx, path)
 	if page.Code != http.StatusOK {
 		t.Fatalf("rollout history dashboard returned %d", page.Code)
 	}
@@ -69,7 +70,7 @@ func requireHistoryPanel(t *testing.T, browser *comparisonApprovalBrowser, path 
 	return panel
 }
 
-func assertProductionRolloutHistoryAttempt(t *testing.T, f productionDiagnosisFixture, browser *comparisonApprovalBrowser, want api.ProductionRolloutOutcome, serving string) {
+func assertProductionRolloutHistoryAttempt(ctx context.Context, t *testing.T, f productionDiagnosisFixture, browser *comparisonApprovalBrowser, want api.ProductionRolloutOutcome, serving string) {
 	t.Helper()
 	page := runRolloutHistoryCLI(t, f, "--status", want.Status, "--attempt", want.PromotionAttemptID)
 	entry := requireRolloutHistoryEntry(t, page, want, serving)
@@ -82,12 +83,11 @@ func assertProductionRolloutHistoryAttempt(t *testing.T, f productionDiagnosisFi
 	if p := mcp.Items[0].RollbackPlan; p != nil && (p.Tool != "gregale_plan_rollback" || p.Arguments["comparison_id"] != want.ComparisonID) {
 		t.Fatalf("MCP history offered a different guarded rollback: %+v", p)
 	}
-	requireHistoryPanel(t, browser, entry.AttemptPath, entry, serving)
+	requireHistoryPanel(ctx, t, browser, entry.AttemptPath, entry, serving)
 }
 
-func testProductionRolloutHistoryPages(t *testing.T, f productionDiagnosisFixture, fixture *comparisonRolloutOutcomeFixture, failed previewrepro.ProductionFixRelease, serving string) {
+func testProductionRolloutHistoryPages(ctx context.Context, t *testing.T, f productionDiagnosisFixture, fixture *comparisonRolloutOutcomeFixture, failed previewrepro.ProductionFixRelease, serving string) {
 	t.Helper()
-	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -184,7 +184,7 @@ func testProductionRolloutHistoryPages(t *testing.T, f productionDiagnosisFixtur
 			entry.Verification.ProductionVerificationPath() != "/catalog" || entry.RollbackAvailable || mcp.Items[0].RollbackPlan != nil {
 			t.Fatalf("page %d returned an incorrect or actionable historical attempt: %+v", index, entry)
 		}
-		panel := requireHistoryPanel(t, browser, dashboardPath, entry, serving)
+		panel := requireHistoryPanel(ctx, t, browser, dashboardPath, entry, serving)
 		next := regexp.MustCompile(`href="([^"]+)" rel="next"`).FindStringSubmatch(panel)
 		if index < len(wantAttempts)-1 {
 			if len(next) != 2 || cli.NextBefore == "" || cli.NextBefore == before {

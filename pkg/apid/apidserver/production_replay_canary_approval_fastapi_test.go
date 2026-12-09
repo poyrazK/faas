@@ -34,27 +34,27 @@ func newComparisonApprovalBrowser(ctx context.Context, t *testing.T, server *ser
 	return &comparisonApprovalBrowser{t: t, server: server, handler: handler, session: session}
 }
 
-func (b *comparisonApprovalBrowser) open(id string) *httptest.ResponseRecorder {
-	return b.getPage(cliAuthPath + "?agent_approval=" + url.QueryEscape(id))
+func (b *comparisonApprovalBrowser) open(ctx context.Context, id string) *httptest.ResponseRecorder {
+	return b.getPage(ctx, cliAuthPath+"?agent_approval="+url.QueryEscape(id))
 }
 
-func (b *comparisonApprovalBrowser) getPage(path string) *httptest.ResponseRecorder {
+func (b *comparisonApprovalBrowser) getPage(ctx context.Context, path string) *httptest.ResponseRecorder {
 	b.t.Helper()
-	req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(b.t.Context())
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: b.session})
 	page := httptest.NewRecorder()
 	b.handler.ServeHTTP(page, req)
 	return page
 }
 
-func (b *comparisonApprovalBrowser) approve(id string, review *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+func (b *comparisonApprovalBrowser) approve(ctx context.Context, id string, review *httptest.ResponseRecorder) *httptest.ResponseRecorder {
 	b.t.Helper()
 	match := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(review.Body.String())
 	if len(match) != 2 {
 		b.t.Fatalf("the approval page did not offer a CSRF-bound form: %d %s", review.Code, review.Body)
 	}
 	form := url.Values{"agent_approval": {id}, "decision": {"approve_advance"}, middleware.FormFieldName: {match[1]}}
-	req := httptest.NewRequest(http.MethodPost, cliAuthPath, strings.NewReader(form.Encode())).WithContext(b.t.Context())
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, cliAuthPath, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: b.session})
 	for _, cookie := range review.Result().Cookies() {

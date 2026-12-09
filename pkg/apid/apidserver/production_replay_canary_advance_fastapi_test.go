@@ -159,11 +159,11 @@ func testReviewedComparisonCanaryAdvance(ctx context.Context, t *testing.T, f pr
 		f.reconnect()
 	} else {
 		firstApproval = requestApproval(apply)
-		page := browser.open(firstApproval.ID)
+		page := browser.open(ctx, firstApproval.ID)
 		browser.expect(page, http.StatusOK, "Approve and advance to 10%", "1% to 10%", candidate, predecessor, "Original GET", "/catalog", "Canary HTTP 200", "Predecessor HTTP 200", "Recorded health")
 		release.canary.reviewedAdvance.disconnect()
-		browser.expect(browser.approve(firstApproval.ID, page), http.StatusOK, "Approved and queued")
-		browser.expect(browser.approve(firstApproval.ID, page), http.StatusOK, "Approved and queued")
+		browser.expect(browser.approve(ctx, firstApproval.ID, page), http.StatusOK, "Approved and queued")
+		browser.expect(browser.approve(ctx, firstApproval.ID, page), http.StatusOK, "Approved and queued")
 		if len(advances()) != 0 {
 			t.Fatal("approval changed traffic before the worker claimed it")
 		}
@@ -172,7 +172,7 @@ func testReviewedComparisonCanaryAdvance(ctx context.Context, t *testing.T, f pr
 		if claim.Approval.ID != firstApproval.ID {
 			t.Fatalf("worker claimed %s instead of %s", claim.Approval.ID, firstApproval.ID)
 		}
-		browser.expect(browser.open(firstApproval.ID), http.StatusOK, "Applying the approved advance")
+		browser.expect(browser.open(ctx, firstApproval.ID), http.StatusOK, "Applying the approved advance")
 		// Stop at the native commit. A replacement worker must recover the
 		// saved result without a response or a separate success write.
 		if p := browser.server.applyApprovedComparisonAdvance(ctx, claim); p != nil {
@@ -214,7 +214,7 @@ func testReviewedComparisonCanaryAdvance(ctx context.Context, t *testing.T, f pr
 	}
 
 	if browser != nil {
-		applied := browser.open(firstApproval.ID)
+		applied := browser.open(ctx, firstApproval.ID)
 		browser.expect(applied, http.StatusOK, "Applied", "Advance receipt", ">"+cli.Receipt.AuditID+"</code>", api.ReleaseDashboardPath(candidate))
 		browser.noDecision(applied)
 		var settled struct {
@@ -231,9 +231,9 @@ func testReviewedComparisonCanaryAdvance(ctx context.Context, t *testing.T, f pr
 		approveLegacy(stale)
 	} else {
 		waiting = requestApproval(stale)
-		earlier := browser.open(waiting.ID)
+		earlier := browser.open(ctx, waiting.ID)
 		browser.expect(earlier, http.StatusOK, "10% to 50%", "Approve and advance to 50%")
-		browser.expect(browser.approve(waiting.ID, earlier), http.StatusOK, "Approved and queued")
+		browser.expect(browser.approve(ctx, waiting.ID, earlier), http.StatusOK, "Approved and queued")
 		queuedRetry := f.callRaw(applyAdvance, stale)
 		raw, err := json.Marshal(queuedRetry.StructuredContent)
 		must(err)
@@ -249,7 +249,7 @@ func testReviewedComparisonCanaryAdvance(ctx context.Context, t *testing.T, f pr
 		if !found {
 			t.Fatal("worker did not pick up the stale advance")
 		}
-		stalePage := browser.open(waiting.ID)
+		stalePage := browser.open(ctx, waiting.ID)
 		browser.expect(stalePage, http.StatusOK, "Stale review", "50% to")
 		browser.noDecision(stalePage)
 		settled, err := f.store.AgentApproval(ctx, waiting.ID)

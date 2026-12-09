@@ -157,7 +157,7 @@ func testComparisonCanaryOutcome(ctx context.Context, t *testing.T, f production
 		}
 		t.Logf("Recovered rollout %s by comparison ID. Candidate %s stayed at 1%% through GET /catalog HTTP 500, then restored predecessor %s answered HTTP 200.", attempt, candidate, predecessor)
 		if release.canary.lastOutcome != nil {
-			assertRetainedProductionRolloutOutcome(t, f, release.canary.lastOutcome, accepted, api.ReleaseGitHubCheckAborted, predecessor, predecessor, http.StatusOK, false)
+			assertRetainedProductionRolloutOutcome(ctx, t, f, release.canary.lastOutcome, accepted, api.ReleaseGitHubCheckAborted, predecessor, predecessor, http.StatusOK, false)
 		}
 		return
 	}
@@ -170,10 +170,10 @@ func testComparisonCanaryOutcome(ctx context.Context, t *testing.T, f production
 	}
 	publisher.publish(ctx, api.ReleaseGitHubCheckVerifying, "At 100%", "Waiting for GET /catalog")
 	if notifications != nil {
-		notifications.requireCutoverWithoutOutcome(t)
+		notifications.requireCutoverWithoutOutcome(ctx, t)
 	}
 	if investigation != nil {
-		investigation.requireCount(t, release.canary.lastOutcome.pool, f.app.ID, 0)
+		investigation.requireCount(ctx, t, release.canary.lastOutcome.pool, f.app.ID, 0)
 	}
 	release.releaseLease(attempt)
 	release.runVerifier()
@@ -188,17 +188,17 @@ func testComparisonCanaryOutcome(ctx context.Context, t *testing.T, f production
 	if outcome := release.canary.lastOutcome; outcome != nil && outcome.failAfterCutover {
 		var retained *api.ProductionRolloutInvestigation
 		if investigation != nil {
-			retained = investigation.completeAfterRestart(t, f, outcome.pool, accepted)
+			retained = investigation.completeAfterRestart(ctx, t, f, outcome.pool, accepted)
 			investigation.reconnect()
 		}
 		read("failed")
-		assertRetainedProductionRolloutOutcome(t, f, outcome, accepted, api.ReleaseGitHubCheckFailed, candidate, candidate, http.StatusInternalServerError, true)
+		assertRetainedProductionRolloutOutcome(ctx, t, f, outcome, accepted, api.ReleaseGitHubCheckFailed, candidate, candidate, http.StatusInternalServerError, true)
 		newServing := outcome.replace(candidate)
-		assertRetainedProductionRolloutOutcome(t, f, outcome, accepted, api.ReleaseGitHubCheckFailed, candidate, newServing, http.StatusInternalServerError, false)
+		assertRetainedProductionRolloutOutcome(ctx, t, f, outcome, accepted, api.ReleaseGitHubCheckFailed, candidate, newServing, http.StatusInternalServerError, false)
 		if investigation != nil {
-			investigation.requireRetained(t, f, outcome, accepted, newServing, retained)
+			investigation.requireRetained(ctx, t, f, outcome, accepted, newServing, retained)
 		}
-		testProductionRolloutHistoryPages(t, f, outcome, accepted, newServing)
+		testProductionRolloutHistoryPages(ctx, t, f, outcome, accepted, newServing)
 		return
 	}
 	verified := read("verified")
@@ -210,6 +210,6 @@ func testComparisonCanaryOutcome(ctx context.Context, t *testing.T, f production
 	}
 	t.Logf("Recovered rollout %s by comparison ID. GET /catalog passed on %s at 1%% and after promotion to 100%%.", attempt, candidate)
 	if release.canary.lastOutcome != nil {
-		assertRetainedProductionRolloutOutcome(t, f, release.canary.lastOutcome, accepted, api.ReleaseGitHubCheckVerified, candidate, candidate, http.StatusOK, false)
+		assertRetainedProductionRolloutOutcome(ctx, t, f, release.canary.lastOutcome, accepted, api.ReleaseGitHubCheckVerified, candidate, candidate, http.StatusOK, false)
 	}
 }

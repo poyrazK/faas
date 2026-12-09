@@ -213,7 +213,7 @@ func testDeploymentRebuildFastAPI(t *testing.T, checkScope string) {
 			SET review = (review - 'CommitCheck') || jsonb_build_object('DeploymentCheck', $2::text) WHERE id = $1`, plan.ID, selector)
 		must(err)
 	}
-	page := view.browser.getPage("/dashboard/apps/" + app.Slug + "/deployments/" + original.ID + "?rebuild=" + plan.ID)
+	page := view.browser.getPage(ctx, "/dashboard/apps/"+app.Slug+"/deployments/"+original.ID+"?rebuild="+plan.ID)
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Review rebuild") {
 		t.Fatalf("dashboard rebuild entry missing: %d", page.Code)
 	}

@@ -3,6 +3,7 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -41,7 +42,7 @@ type comparisonRolloutOutcomeFixture struct {
 	predecessorRuntime string
 }
 
-func assertRetainedProductionRolloutOutcome(t *testing.T, f productionDiagnosisFixture, fixture *comparisonRolloutOutcomeFixture,
+func assertRetainedProductionRolloutOutcome(ctx context.Context, t *testing.T, f productionDiagnosisFixture, fixture *comparisonRolloutOutcomeFixture,
 	accepted previewrepro.ProductionFixRelease, status, observed, serving string, httpStatus int, rollback bool) {
 	t.Helper()
 	f.reconnect()
@@ -78,7 +79,7 @@ func assertRetainedProductionRolloutOutcome(t *testing.T, f productionDiagnosisF
 	if p := mcp.RollbackPlan; p != nil && (p.Tool != "gregale_plan_rollback" || p.Arguments["app"] != f.app.Slug || p.Arguments["comparison_id"] != last.ComparisonID) {
 		t.Fatalf("MCP offered a different rollback review: %+v", p)
 	}
-	page := fixture.browser.getPage("/dashboard/apps/" + f.app.Slug)
+	page := fixture.browser.getPage(ctx, "/dashboard/apps/"+f.app.Slug)
 	fixture.browser.expect(page, http.StatusOK, "Last production rollout")
 	_, panel, found := strings.Cut(page.Body.String(), `<section aria-labelledby="last-production-rollout">`)
 	panel, _, closed := strings.Cut(panel, "</section>")
@@ -94,7 +95,7 @@ func assertRetainedProductionRolloutOutcome(t *testing.T, f productionDiagnosisF
 	if strings.Contains(panel, "Review guarded rollback") != rollback {
 		t.Fatalf("dashboard eligibility differed from CLI and MCP: %s", panel)
 	}
-	assertProductionRolloutHistoryAttempt(t, f, fixture.browser, *last, serving)
+	assertProductionRolloutHistoryAttempt(ctx, t, f, fixture.browser, *last, serving)
 	t.Logf("Starting from app %s, dashboard, CLI and MCP recovered %s rollout %s, GET /catalog HTTP %d from %s, and current production %s. Rollback review available: %t.",
 		f.app.Slug, status, last.DeploymentID, httpStatus, observed, serving, rollback)
 }

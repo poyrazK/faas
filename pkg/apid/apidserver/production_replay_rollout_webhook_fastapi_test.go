@@ -116,9 +116,9 @@ func newComparisonRolloutWebhookFixture(ctx context.Context, t *testing.T, f pro
 	}
 }
 
-func (f *comparisonRolloutWebhookFixture) requireCutoverWithoutOutcome(t *testing.T) {
+func (f *comparisonRolloutWebhookFixture) requireCutoverWithoutOutcome(ctx context.Context, t *testing.T) {
 	t.Helper()
-	page, err := f.admin.ListAppWebhookDeliveries(t.Context(), f.app.Slug, f.id, api.ListAppWebhookDeliveriesOptions{})
+	page, err := f.admin.ListAppWebhookDeliveries(ctx, f.app.Slug, f.id, api.ListAppWebhookDeliveriesOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

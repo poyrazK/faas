@@ -47,7 +47,7 @@ func testActiveProductionRollout(ctx context.Context, t *testing.T, f production
 		}
 	}
 	path := "/dashboard/apps/" + f.app.Slug
-	page := fixture.browser.getPage(path)
+	page := fixture.browser.getPage(ctx, path)
 	fixture.browser.expect(page, http.StatusOK, "Active production rollout", "1% to", "99% to", candidate, stable, api.ReleaseDashboardPath(candidate))
 	_, section, found := strings.Cut(page.Body.String(), `<section aria-labelledby="active-production-rollout">`)
 	section, _, closed := strings.Cut(section, "</section>")
