@@ -10,9 +10,32 @@ import (
 )
 
 //go:embed webhook-enrichment scheduled-report contact-sync approval-flow
+//go:embed deploy-failed-slack deploy-failed-github-issue alert-incident-io budget-stop-incident-io customer-lifecycle-slack
 var assets embed.FS
 
-var Names = []string{"webhook-enrichment", "scheduled-report", "contact-sync", "approval-flow"}
+var Names = []string{"webhook-enrichment", "scheduled-report", "contact-sync", "approval-flow",
+	"deploy-failed-slack", "deploy-failed-github-issue", "alert-incident-io", "budget-stop-incident-io", "customer-lifecycle-slack"}
+
+// Trigger summarizes how a starter's run begins, for listings: "manual",
+// "schedule <cron>" or "event <source>/<event_type>". Starters triggered by a
+// gregale.* source react to platform events (ADR-20261207230000).
+func Trigger(name string) (string, error) {
+	bundle, err := Load(name)
+	if err != nil {
+		return "", err
+	}
+	trigger := bundle.Definition.Trigger
+	switch {
+	case trigger == nil || trigger.Type == "" || trigger.Type == "manual":
+		return "manual", nil
+	case trigger.Type == "schedule":
+		return "schedule " + trigger.Schedule, nil
+	case trigger.Type == "event":
+		return "event " + trigger.Source + "/" + trigger.EventType, nil
+	default:
+		return trigger.Type, nil
+	}
+}
 
 // Materialize writes a starter into a new directory, refusing existing paths.
 func Materialize(name, destination string) (files []string, err error) {

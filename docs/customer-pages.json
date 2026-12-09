@@ -35,6 +35,7 @@
     {"path": "release-controls", "source": "docs/release-controls.md"},
     {"path": "releases", "source": "docs/releases.md"},
     {"path": "rollouts", "source": "docs/rollouts.md"},
+    {"path": "scenario-tests", "source": "docs/scenario-tests.md"},
     {"path": "service-bindings", "source": "docs/service-bindings.md"},
     {"path": "service-release-graphs", "source": "docs/service-release-graphs.md"},
     {"path": "stored-workflows", "source": "docs/stored-workflow-authoring.md"},

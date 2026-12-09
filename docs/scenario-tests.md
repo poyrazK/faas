@@ -20,9 +20,8 @@ authentication remains the application's responsibility.
 
 ### Before you start
 
-- Real-VM scenario tests are a preview. Join it once per account with
-  `gregale feature join scenario_tests`. `--validate`, `--engine local` and
-  `--engine simulated` need no opt-in.
+- Scenario tests are in beta on every plan; no opt-in is needed. Beta notes
+  are at the [end of this page](#beta-notes).
 - Each workload in a run (the app plus every `services` entry) uses one
   developer app slot while the run is live: Free 1, Hobby 2, Pro 5, Scale 10.
   `gregale test --scenario NAME --preflight` reports whether the scenario fits
@@ -74,9 +73,9 @@ Declare repeatable rules in the scenario manifest:
 Or run a single fault experiment without editing the manifest:
 
 ```sh
-gregale chaos inject --scenario customer-export --target inventory \
+gregale test chaos --scenario customer-export --target inventory \
   --error 503 --percent 10 --duration 5m --from worker
-gregale chaos inject --scenario customer-export --target payment \
+gregale test chaos --scenario customer-export --target payment \
   --latency 1500ms --percent 20 --profile restored
 ```
 
@@ -238,10 +237,10 @@ resolver. Match counts are reported with the installed plan in JSON and HTML.
 One-off DNS experiments use the same run-scoped policy:
 
 ```sh
-gregale chaos inject --scenario cache-resilience --target cache --dns-servfail --from checkout
-gregale chaos inject --scenario cache-resilience --target cache --dns-latency 250ms --percent 100
-gregale chaos inject --scenario cache-resilience --target cache --dns-timeout --duration 10s
-gregale chaos inject --scenario cache-resilience --target cache --dns-nxdomain --percent 100
+gregale test chaos --scenario cache-resilience --target cache --dns-servfail --from checkout
+gregale test chaos --scenario cache-resilience --target cache --dns-latency 250ms --percent 100
+gregale test chaos --scenario cache-resilience --target cache --dns-timeout --duration 10s
+gregale test chaos --scenario cache-resilience --target cache --dns-nxdomain --percent 100
 ```
 
 ### TCP dependencies
@@ -306,17 +305,17 @@ SYN loss or a kernel-level `ECONNREFUSED` at the initial system call.
 One-off experiments use a scenario without an existing chaos block:
 
 ```sh
-gregale chaos inject --scenario cache-resilience --target cache \
+gregale test chaos --scenario cache-resilience --target cache \
   --tcp-port 6379 --latency 200ms --direction downstream
-gregale chaos inject --scenario cache-resilience --target cache \
+gregale test chaos --scenario cache-resilience --target cache \
   --tcp-port 6379 --bandwidth 64
-gregale chaos inject --scenario cache-resilience --target cache \
+gregale test chaos --scenario cache-resilience --target cache \
   --tcp-port 6379 --timeout --duration 5s
-gregale chaos inject --scenario cache-resilience --target cache \
+gregale test chaos --scenario cache-resilience --target cache \
   --tcp-port 6379 --reset --reset-after 1s
-gregale chaos inject --scenario cache-resilience --target cache \
+gregale test chaos --scenario cache-resilience --target cache \
   --tcp-port 6379 --connect-timeout --duration 8s
-gregale chaos inject --scenario cache-resilience --target cache \
+gregale test chaos --scenario cache-resilience --target cache \
   --tcp-port 6379 --connect-refused
 ```
 
@@ -379,10 +378,8 @@ For HTTPS or database TLS, keep verification enabled and explicitly set the
 TLS server name to the original upstream hostname. Connecting to the relay's
 service hostname must not change the certificate name being verified.
 
-TCP scenarios require private service TCP routing enabled on the test compute
-nodes: vmmd `service_tcp_enabled`, nftables `faas_service_tcp_enabled`, and the
-internal gateway's `service_tcp_listen` and `service_tcp_dns`. The runner does
-not enable these fleet settings. Ports 443, 10080 and 10081 are reserved for the
+TCP scenarios require private service TCP routing on the compute nodes that run
+the test; the runner does not turn it on. Ports 443, 10080 and 10081 are reserved for the
 HTTP mesh; relay listeners must use another port. TCP faults model established
 byte streams, not SYN loss, kernel-level connection refusal, or packet loss.
 Private service DNS faults are handled separately by the node-local resolver;
@@ -1227,9 +1224,8 @@ gregale test rehearse \
 
 > **Availability.** The contained rehearsal features in the sections below
 > (network containment, command execution, action simulation, PostgreSQL and
-> object-storage fixtures, worker, cold-start and suspend/resume rehearsals) each
-> need an operator switch after native qualification, and they are off on
-> Gregale's hosted platform today. A scenario that declares one is refused when
+> object-storage fixtures, worker, cold-start and suspend/resume rehearsals) are
+> not available on Gregale's hosted platform yet. A scenario that declares one is refused when
 > the run is registered, before anything is deployed, with a message naming the
 > missing capability. Plain `gregale test rehearse` with the simulated or local
 > engine needs none of them.
@@ -1463,29 +1459,24 @@ of evidence:
 
 Events published after sealing are refused. More than 256 events, or event data
 over 64 KiB, make the evidence incomplete. A comparison between servers with
-different event capture versions is inconclusive. See
-[ADR-20261020090000](adr/20261020090000-rehearsal-event-capture.md).
+different event capture versions is inconclusive.
 
 Enrolled apps also never receive the account's events: their event
 subscriptions and workflow event triggers are left out of every fan-out, so
 production traffic during a run cannot reach candidate code or change its
-evidence. Drive event-driven behaviour from the recipe instead. See
-[ADR-20261021210000](adr/20261021210000-rehearsal-event-fanout-exclusion.md).
+evidence. Drive event-driven behaviour from the recipe instead.
 
 A repeated publish with the same source and `id` counts once, as in production.
 The same content is a duplicate; different content is refused with
 `409 Event identity conflict`. Contained apps can also publish through the
 public API routes (`/v1/events:publish` and `:publish-batch`) at the run-local
 platform API described under containment. Those publishes are validated like
-the public API and captured the same way. See
-[ADR-20261021120000](adr/20261021120000-rehearsal-public-api-event-capture.md).
+the public API and captured the same way.
 
 This setting covers Gregale-managed webhooks. Direct application HTTP calls,
 email/payment SDKs and workload network containment are separate capabilities.
 A passing action comparison applies to the declared scope; existing `behavior`
-observations remain application-reported. Hosted/native qualification requires
-the supported acceptance hosts. See the
-[sealed comparison decision](adr/20261017201004-sealed-rehearsal-action-comparison.md).
+observations remain application-reported.
 
 Platform work done on behalf of an enrolled app stays inside the run as well,
 in both capture-only and contained rehearsals:
@@ -1493,17 +1484,17 @@ in both capture-only and contained rehearsals:
 - Its route-discovery events do not fan out to other apps.
 - Workflow outbound steps are refused, so they never use live provider credentials.
 - Log drains, deployment-failure mail and Kafka/NATS/Redis Streams/SQS triggers do not run for it.
-- Its crons never fire from the clock. To exercise one, send the cron's request or run its command from the recipe, so both revisions see the same work ([ADR-20261020200000](adr/20261020200000-rehearsal-crons-fire-from-the-recipe.md)).
+- Its crons never fire from the clock. To exercise one, send the cron's request or run its command from the recipe, so both revisions see the same work.
 
 Contained enrollment refuses an app that already holds real managed PostgreSQL
 or object-storage bindings; declare the isolated fixtures below instead. Builds
 of the candidate revision keep ordinary builder egress, so a receipt makes no
-claim about build-script side effects. See
-[ADR-20261019180000](adr/20261019180000-rehearsal-side-effects-stay-inside-the-run.md).
+claim about build-script side effects.
 
 ### Contain serving-VM outbound traffic
 
-Rehearsal containment version 1 is an operator-gated extension:
+Rehearsal containment version 1 is not available on Gregale's hosted platform
+yet; a scenario that declares it is refused at registration:
 
 ```yaml
 actions:
@@ -1511,13 +1502,7 @@ actions:
   network: contained
 ```
 
-The complete serving fleet must run the new scheduler, vmmd and internal gateway
-code, with database-backed runtime policy reads. After native qualification,
-the operator sets `FAAS_REHEARSAL_NETWORK_CONTAINMENT=1` on every serving vmmd
-(which turns on its durable policy reads) and then on apid (which enables
-enrollment). It is disabled by default. A vmmd without the flag makes no
-rehearsal reads on ordinary wakes and resumes and refuses contained boots
-([ADR-20261019120000](adr/20261019120000-rehearsal-runtime-hot-path-isolation.md)). Registration must echo `network_mode: contained`
+Registration must echo `network_mode: contained`
 before the runner deploys anything; every VM must also acknowledge the exact run
 before the scheduler accepts its boot. An older runtime refuses the dedicated
 boot methods. Policy read or firewall installation failures stop boot/resume.
@@ -1555,8 +1540,7 @@ consumer from the recipe.
 
 More than 256 requests or a body over 64 KiB make the evidence incomplete.
 Requests after sealing are refused with `409`. A customer *secret* named
-`GREGALE_API_URL` overrides the platform value and stays blocked. See
-[ADR-20261021090000](adr/20261021090000-rehearsal-queue-capture.md).
+`GREGALE_API_URL` overrides the platform value and stays blocked.
 
 The inbox (`POST /v1/apps/{slug}/inbox`), asynchronous invokes
 (`POST /v1/apps/{slug}/invoke/async`) and organization-scoped queue sends are
@@ -1566,7 +1550,6 @@ captured, in the public API's shapes: `GET /v1/invocations/{id}`,
 `/v1/delayed-tasks/{id}`, `/v1/workflows/runs/{id}` and
 `/v1/events/receipt`. Captured work never runs, so it stays `pending` and an
 event receipt has no recipients; anything the run did not capture is not found.
-See [ADR-20261022082721](adr/20261022082721-rehearsal-captured-reads-inbox-async-invoke.md).
 
 The same endpoint captures workflow calls:
 `POST /v1/apps/{slug}/workflows/{name}/runs` and
@@ -1578,8 +1561,7 @@ started is named by its starter, workflow and start order
 across runs. Sealed snapshots carry `platform_capture_version: 1` and
 `platform_calls`, compared per workload, kind, target and name by canonical
 content. Workflow definitions, plan gates and run status are not checked; a
-captured run reads back as `pending`. See
-[ADR-20261021150000](adr/20261021150000-rehearsal-workflow-capture.md).
+captured run reads back as `pending`.
 
 Realtime channel publishes and backend signals are captured the same way:
 `…/realtime/endpoints/{id}/channels/{channel}/publish`, `…/signals` and
@@ -1588,8 +1570,7 @@ never delivered. A publish answers with no subscribers; a retained publish
 gets no history sequence. A run member's endpoint is named by workload and
 creation order (`workload:chat/endpoint#1`), so preview endpoint IDs never
 compare. `publish-batch`, publisher-credential publishes and realtime reads are
-not served. See
-[ADR-20261021180000](adr/20261021180000-rehearsal-realtime-capture.md).
+not served.
 
 Database and object-store access require future isolated adapters. Ordinary app tasks,
 live migration, managed application-standard native admission and GitOps
@@ -1598,9 +1579,8 @@ qualification remain unsupported for contained apps. Explicit
 boundary to deployment-attached command VMs. A candidate's own release command,
 for example a database migration, runs the same way: it executes as the run's
 pinned contained command against the isolated fixtures before the deployment
-primes. This requires `FAAS_REHEARSAL_COMMAND_EXECUTION=1` on imaged and apid;
-without it, the candidate fails with `release_phase_unavailable` rather than
-waiting. Builds, other job VMs and standalone Runs remain outside this boundary.
+primes. Where contained commands are unavailable, the candidate fails with
+`release_phase_unavailable` rather than waiting. Builds, other job VMs and standalone Runs remain outside this boundary.
 
 The receipt records `actions.network: contained`; comparisons with a different
 network policy are inconclusive. Blocked requests are not simulated or captured
@@ -1608,17 +1588,10 @@ as business intents. Without simulation fixtures, the sealed action snapshot
 compares managed webhook intent. A passing result does not establish complete asynchronous drain
 or coverage of every integration.
 
-Run `scripts/ci/rehearsal-network-acceptance.sh` on the dedicated native x86_64
-Linux KVM host before enabling enrollment. See the
-[containment decision and rollout boundary](adr/20261017201005-rehearsal-network-containment.md)
-for supported paths, required assets and lifecycle acceptance. Portable checks
-and metal compilation do not qualify a production fleet.
-
 ### Simulate HTTP and email actions
 
 Contained serving apps can use declared fixtures through the managed outbound
-relay. Simulation enrollment additionally requires the default-off
-`FAAS_REHEARSAL_ACTION_SIMULATION=1` on apid after native qualification. Add this
+relay. Simulation is not available on Gregale's hosted platform yet. Add this
 to a scenario whose main workload is `import-api`:
 
 ```yaml
@@ -1691,7 +1664,7 @@ calls are refused after sealing. An extra simulated attempt is evidence of an
 extra request, not proof that a real provider delivered an email twice.
 
 Simulation registration also requires `recorder_version: 1` acknowledgement
-before deployment. vmmd opens a durable recorder before each serving VM starts
+before deployment. The platform opens a durable recorder before each serving VM starts
 and records each host relay request before contacting the broker. Sealing first
 waits for supported managed work, then fences new relay admission and requires
 the owning recorders to shut down their HTTP connections and acknowledge all
@@ -1706,15 +1679,12 @@ This covers requests received by the host relay. Assert application and
 integration outcomes in the recipe, including client failures before that
 boundary and expected injected faults. General external queues and timers still
 need application completion checks. Host shell commands and separate job/Run
-executions do not acquire this serving-VM recorder coverage. See the
-[recorder session and closing decision](adr/20261017201007-rehearsal-recorder-sessions.md).
+executions do not acquire this serving-VM recorder coverage.
 
 Bounds are 64 fixtures/64 KiB per plan, 16 responses per fixture, 8 KiB response
 bodies, 2-second delays, 64 KiB request bodies, 256 attempts, 256 recorder
 sessions and 256 request obligations per run. Existing
-combined payload and snapshot bounds still apply. Enrollment remains disabled
-until the native qualification gate passes. See the
-[outbound simulation decision](adr/20261017201006-rehearsal-outbound-simulation.md).
+combined payload and snapshot bounds still apply.
 
 ### Execute rehearsal commands in microVMs
 
@@ -1735,10 +1705,8 @@ checks:
 
 Use `--engine real-vm --profile warm`, or the separately qualified cold profile
 below. Registration requires `command_version: 1`
-before configuration or source deployment. The operator must first qualify and
-set `FAAS_REHEARSAL_COMMAND_EXECUTION=1`, in addition to the containment,
-simulation and ordinary app-task gates. All remain opt-in; portable tests do not
-qualify the native runtime.
+before configuration or source deployment. Contained commands are not available
+on Gregale's hosted platform yet.
 
 Every `setup`, `trigger`, assertion `command` and `cleanup` runs in a fresh
 app-task microVM pinned to that run's deployment. There is no host fallback.
@@ -1774,19 +1742,16 @@ output. Output hashes bind receipt bytes; they do not compare runtime identifier
 between revisions.
 
 A leased command network identity enables private calls without making the task
-VM a serving target. It is revoked before address release and on vmmd restart.
+VM a serving target. It is revoked before address release and on a host restart.
 If revocation storage is unavailable, cleanup retains the address reservation.
-Exit zero alone is insufficient: vmmd must stop relay admission, join handlers,
+Exit zero alone is insufficient: the host must stop relay admission, join handlers,
 confirm VM cleanup and persist the exact command retirement receipt before the
-scheduler can mark success. Sealing also counts queued and failed commands, so a
+command can succeed. Sealing also counts queued and failed commands, so a
 missing recorder cannot become a passing empty action inventory. Behavior is
 collected before cleanup commands; action sealing follows their completion.
 Detached processes are terminated with the command VM. The explicit managed-worker
 adapter below tracks supported async work; other delegation still needs recipe
 completion checks and assertions for failures before the host relay.
-
-See [ADR-20261017201008](adr/20261017201008-contained-rehearsal-commands.md) for rollout and native
-qualification requirements.
 
 ### Observe isolated PostgreSQL effects
 
@@ -1857,44 +1822,19 @@ missed. A command or startup migration failure remains a failed execution with
 its existing task/deployment diagnostics.
 
 A deployment's release command runs against this fixture as the run's contained
-release, before the candidate primes (see
-[ADR-20261020150000](adr/20261020150000-rehearsal-contained-release-commands.md)).
-Declared tables compare row by row.
+release, before the candidate primes. Declared tables compare row by row.
 
-The collector also seals a schema inventory
-([ADR-20261020180000](adr/20261020180000-rehearsal-postgres-schema-inventory.md)). It covers every relation (with column types), index, constraint, user type, function and trigger, and a bounded row count for each undeclared table. A migration that creates tables, types or indexes is therefore compared as `schema_changes` rather than refused.
+The collector also seals a schema inventory. It covers every relation (with column types), index, constraint, user type, function and trigger, and a bounded row count for each undeclared table. A migration that creates tables, types or indexes is therefore compared as `schema_changes` rather than refused.
 
 Two limits remain:
 - Extensions, views replacing declared tables and forced row security are still refused.
 - An intended migration still reports `failed`, with the exact schema differences listed. Arbitrary detached work and external
 queues still require explicit recipe completion checks.
 
-The adapter is **disabled pending dedicated native qualification**. Operators
-must use a separate disposable cluster with a `gregale_rehearsal_admin` database,
-authenticated local TCP access, `max_prepared_transactions=0`, and no production
-or platform databases. Set `FAAS_REHEARSAL_POSTGRES_ADMIN_URL` only on apid; it
-must explicitly select that database and a loopback address with
-`sslmode=disable`. Configure
-`FAAS_REHEARSAL_POSTGRES_PROXY_TARGET=127.0.0.1:PORT` on the same node's private
-gateway. After qualification, `FAAS_REHEARSAL_POSTGRES_FIXTURES=1` on apid and the
-gateway enables admission in addition to the existing rehearsal gates. Port
-10083 is private on the service bridge; plaintext PostgreSQL stays on the local
-fixture path and inside the VM network boundary. Other placements, TLS-required
-clients, protocol cancellation packets and production snapshots are unsupported.
-Keep the admin URL configured during draining so expired journals can be cleaned.
-
-Portable SQL acceptance uses an explicitly disposable fixture cluster:
-
-```bash
-FAAS_REHEARSAL_PG_TEST_ADMIN_URL='postgres://USER:PASSWORD@127.0.0.1:PORT/gregale_rehearsal_admin?sslmode=disable' \
-  go test -race -count=1 ./pkg/rehearsalpg/...
-```
-
-This acceptance does not qualify KVM, private bridge isolation, guest secret
-delivery or native VM cleanup. Native qualification must exercise the contained
-import command, both revisions, cross-run/database/login rejection, lock waits,
-cancellation, collector failure, cleanup failure and leakcheck before enabling
-the gate. See [ADR-20261017201009](adr/20261017201009-rehearsal-postgres-fixtures.md).
+The adapter is **not available on Gregale's hosted platform yet**. Port 10083 is
+private on the service bridge; plaintext PostgreSQL stays on the local fixture
+path and inside the VM network boundary. TLS-required clients, protocol
+cancellation packets and production snapshots are unsupported.
 
 ### Observe isolated object-storage effects
 
@@ -1965,8 +1905,8 @@ collection; a replacement cannot adopt it. The collector hashes every final
 object directly and publishes evidence in the same transaction that removes all
 object bodies. Lost requests, unsupported operations, changed deployments,
 expired namespaces, exceeded bounds and failed cleanup cannot pass. Cleanup is
-idempotent after an ambiguous response. Fixed 14-minute resource expiries and an
-apid reaper bound abandoned resources; cleanup remains active when admission is
+idempotent after an ambiguous response. Fixed 14-minute resource expiries and a
+platform reaper bound abandoned resources; cleanup remains active when admission is
 disabled. Active journals block owner purging until cleanup; terminal journals
 follow owner retention.
 
@@ -1989,27 +1929,8 @@ current content, eight metadata entries per object and 256 requests per run.
 Evidence is bounded to 1 MiB. These are format bounds; existing account and app
 quotas still apply.
 
-The adapter stays **disabled pending native qualification**. After qualification,
-`FAAS_REHEARSAL_OBJECT_FIXTURES=1` on apid and the private gateway enables it in
-addition to the existing containment, simulation and command gates. The gateway
-needs the existing fleet/host secret opener. No provider credentials or customer
-endpoint are configured. The apid expiry reaper starts independently of this
-admission flag.
-
-Portable acceptance exercises the actual AWS Go S3 client and both durable
-store implementations:
-
-```bash
-go test -race -count=1 ./pkg/rehearsalobj/...
-```
-
-The PostgreSQL cases require the repository's disposable test database and must
-run without skips for qualification. Native acceptance must additionally cover
-the guest SDK/secret delivery, both firewall hooks with real packets, cross-run
-and ordinary-caller denial, an upload racing sealing, cancellation, collector
-restart, expired-resource cleanup, both revision reports and leakcheck. Portable
-acceptance does not establish those native properties. See
-[ADR-20261017201010](adr/20261017201010-rehearsal-object-fixtures.md).
+The adapter is **not available on Gregale's hosted platform yet**. No provider
+credentials or customer endpoint are involved.
 
 ## Native HTTP workflows
 
@@ -2293,22 +2214,11 @@ export and simulates a notification twice after a retry. Their effect comparison
 fails even though the final data matches. Missing completion evidence instead
 makes comparison inconclusive.
 
-The adapter remains **disabled pending native qualification**. After native VM
-identity, containment, secret delivery and cleanup acceptance passes, operators
-may set `FAAS_REHEARSAL_WORKERS=1` on apid alongside the required earlier rehearsal
-gates. The private gateway continues honoring durable enrollment when new
-admission is disabled. Cleanup removes participant database roles and isolated
-object data; existing expiry cleanup stays available with admission disabled.
-Contained cold starts use the separate preparation and boot protocol below;
-snapshot restore remains unsupported. The separately qualified in-place suspend/resume checkpoint below uses warm execution. The worker-termination extension uses warm execution.
-See [ADR-20261017201011](adr/20261017201011-rehearsal-managed-workers.md).
-
-Portable acceptance (the fixture URL must name a separate disposable cluster):
-
-```bash
-FAAS_REHEARSAL_PG_TEST_ADMIN_URL='postgres://USER:PASSWORD@127.0.0.1:PORT/gregale_rehearsal_admin?sslmode=disable' \
-  go test -race -count=1 ./pkg/rehearsalwork/...
-```
+The adapter is **not available on Gregale's hosted platform yet**. Cleanup
+removes participant database roles and isolated object data. Contained cold
+starts use the separate preparation and boot protocol below; snapshot restore
+remains unsupported. The in-place suspend/resume checkpoint and the
+worker-termination extension below use warm execution.
 
 The v1 evidence bounds are 64 jobs per run, 32 attempts per job and 8 KiB of stored
 JSON payload per job, in addition to each fixture adapter's limits.
@@ -2317,7 +2227,7 @@ JSON payload per job, in addition to each fixture adapter's limits.
 
 An optional `managed_work.worker_termination` exercises a single worker job's
 retry after its VM is terminated at an explicit application checkpoint. It uses
-the managed worker setup above and remains disabled pending native qualification.
+the managed worker setup above and is not available on Gregale's hosted platform yet.
 
 ```yaml
 managed_work:
@@ -2353,7 +2263,7 @@ After its chosen operation, the worker awaits a POST with a JSON body to
 `GREGALE_OUTBOUND_URL + "/i/checkpoint/after-commit"`, using the existing
 outbound relay configuration. Allow at least 35 seconds for that checkpoint call.
 The host relay receives the simulator's durable receipt and holds the response;
-schedd then asks vmmd to fence effects, join collectors and destroy that VM. The
+the platform then fences effects, joins collectors and destroys that VM. The
 first checkpoint call ends with the VM's termination. The same call on a retry
 receives the ordinary fixture response. Configure the managed async route's retry
 policy and invocation deadline to allow this recovery, and use existing HTTP
@@ -2370,17 +2280,6 @@ the replacement VM's dispatch. Missing checkpoints, an early disconnect, uncerta
 cleanup, unknown attempts or recovery on the old VM cannot pass. A declared fault
 never excuses missing collector evidence. Cold/resume profiles, process-only
 termination and dependency faults remain unsupported by this contract.
-
-After native qualification, `FAAS_REHEARSAL_WORKER_FAULTS=1` on apid enables new
-fault enrollment alongside all preceding rehearsal gates. Existing enrolled fault
-cleanup and receipt reconciliation continue when new admission is disabled.
-See [ADR-20261017201012](adr/20261017201012-rehearsal-worker-termination.md).
-
-The native VM cleanup component gate is
-`scripts/ci/rehearsal-worker-fault-acceptance.sh`. It requires the dedicated root
-x86 KVM host and staged metal-test images. It complements the portable store,
-relay, scheduler, retry and effect-comparison suites; it does not replace the
-preceding containment, credential-delivery and resource qualification gates.
 
 ### Rehearse PostgreSQL disconnect and recovery
 
@@ -2425,18 +2324,11 @@ interrupted checkpoints, owner loss or failed cleanup cannot pass. Confirmed
 recovery over budget fails even if both revisions exceed it. Disabling enrollment
 leaves recovery and expiry cleanup active.
 
-Admission remains **off pending native qualification**. The additional apid flag
-is `FAAS_REHEARSAL_POSTGRES_FAULTS=1`. See the
-[complete recipe](../tests/scenario-acceptance/rehearsal-running-job/gregale-postgres-fault-test.yaml),
-[native coordinator](rehearsal-native-acceptance.md) (`--journey postgres-recovery`)
-and [ADR-20261018000200](adr/20261018000200-rehearsal-postgres-fault-recovery.md).
+This fault is **not available on Gregale's hosted platform yet**.
 
 ### Rehearse contained cold starts
 
-Cold-start support remains **disabled pending native qualification**. After the
-preceding rehearsal gates and native acceptance pass, operators may enable
-`FAAS_REHEARSAL_COLD_START=1` on apid for new enrollment. Turning admission off
-continues honoring existing durable preparations and cleanup receipts.
+Contained cold starts are **not available on Gregale's hosted platform yet**.
 
 Reuse a contained command recipe and select `--profile cold`:
 
@@ -2466,7 +2358,7 @@ supply serving lifecycle proof.
 
 The existing preview-only fresh park prepares each workload. If setup started a
 serving VM, its original relay owner must fence requests, join collectors, and
-acknowledge normal physical teardown before schedd retires its instance row.
+acknowledge normal physical teardown before the platform retires its instance.
 After all old instances drain and snapshots are invalidated, preparation becomes
 ready. The next serving boot rejects snapshot inputs and records its actual
 `cold_boot` method, startup duration, deployment, instance, wake and recorder
@@ -2489,18 +2381,10 @@ job execution modes, snapshot restore, and combining cold start with suspend/res
 termination remain unsupported. `--profile all` includes restored execution and
 is therefore rejected for contained command recipes.
 
-Portable acceptance covers both stores, original-owner loss, unsettled effects,
-missing/foreign boot proof, scheduler recovery, RPC capability refusal, startup
-budgets and duplicate notifications. The native component gate is
-`scripts/ci/rehearsal-cold-start-acceptance.sh`; run it only on the dedicated root
-x86 KVM host with the staged metal-test images. It complements the required
-containment, credential-delivery and fixture qualifications. See
-[ADR-20261017201013](adr/20261017201013-rehearsal-cold-start-parity.md).
-
 ### Rehearse contained suspend/resume
 
-Operator-qualified contained command recipes can declare one in-place pause per
-selected HTTP-serving workload. Use the warm profile and add:
+Contained command recipes can declare one in-place pause per selected
+HTTP-serving workload. This is not available on Gregale's hosted platform yet. Use the warm profile and add:
 
 ```yaml
 suspend_resume:
@@ -2559,21 +2443,10 @@ network members, gRPC readiness, cold-start and worker-termination combinations,
 persistent snapshot restore, and fixture credential rotation during the pause
 remain outside this protocol. `restored` and `all` do not qualify it.
 
-New admission requires `FAAS_REHEARSAL_SUSPEND_RESUME=1` on apid, off by default.
-Previously enrolled intent and receipt handling continues when admission is
-disabled. Portable tests exercise both metadata stores, ownership loss, missing
-proof, lost replies, configuration changes, budget failures and post-resume
-notification multiplicity. Before rollout, run
-`scripts/ci/rehearsal-suspend-resume-acceptance.sh` on the dedicated native root
-x86 Linux KVM host with staged V6 guest images, and satisfy the existing network,
-credential-delivery and cleanup gates. Compilation and portable tests do not
-replace those gates. See [ADR-20261017201014](adr/20261017201014-rehearsal-suspend-resume.md).
-
 
 #### Pause a running managed job
 
-New running-job admission additionally requires operator qualification and
-`FAAS_REHEARSAL_RUNNING_JOB_SUSPEND=1` on apid, off by default.
+Pausing a running job is not available on Gregale's hosted platform yet.
 To pause inside an operation, use the same warm contained recipe with one declared
 async HTTP worker and one managed job in the entire run:
 
@@ -2638,15 +2511,7 @@ writes. This protocol retains the original worker VM and collector for the
 operation, including retries. A retry that replaces that VM remains inconclusive
 and needs a separate ownership protocol. The CLI polls this lifecycle while draining and sealing managed work;
 JSON and HTML retain its identities for inspection. Missing evidence cannot be
-replaced by a fresh VM or a reconstructed collector. See
-[ADR-20261017201015](adr/20261017201015-rehearsal-running-job-suspend.md).
-
-The [native running-job acceptance journey](rehearsal-native-acceptance.md)
-combines this checkpoint with contained commands, a real HTTP job retry,
-PostgreSQL and object fixtures, and a duplicate-notification candidate. It
-requires a passing control comparison, the specific captured regression and
-confirmed cleanup on a dedicated native installation. Portable checks and
-offline fixture preparation do not qualify that installation or enable rollout.
+replaced by a fresh VM or a reconstructed collector.
 
 ### Start and stop the app with the test
 
@@ -5217,7 +5082,7 @@ Render exercised-event rates across application versions without logging in or
 provisioning workloads:
 
 ```sh
-gregale test coverage-trend --manifest gregale-test.yaml --scenario checkout \
+gregale test coverage report --manifest gregale-test.yaml --scenario checkout \
   --config coverage-trend.yaml --html coverage-trend.html
 ```
 
@@ -5267,7 +5132,7 @@ Compare recovery behavior across application versions using compatible campaign
 reports, without logging in or provisioning workloads:
 
 ```sh
-gregale test recovery-trend --manifest gregale-test.yaml --scenario checkout \
+gregale test recovery report --manifest gregale-test.yaml --scenario checkout \
   --config recovery-trend.yaml --html recovery-trend.html
 ```
 
@@ -5493,8 +5358,7 @@ HTML and terminal reports show the profile names and existing measured results.
 Replay fingerprints bind the expanded limits of profiles used by the scenario.
 The [complete reference manifest](../examples/scenario-http-write/gregale-assertions-test.yaml)
 uses the two-dependency fixture; the same profile syntax works with your own
-application and HTTP request names. Its sealed native fixture requirements are
-listed in the [native acceptance guide](scenario-restart-native-acceptance.md).
+application and HTTP request names.
 
 ### Reusable dependency-attempt limits
 
@@ -5639,8 +5503,7 @@ the declared order and effective assertions and retains minimized schedules.
 These connection limits are phase-wide ratios. Use the same template with your
 application and database, Redis or another declared TCP service; the echo fixture
 does not certify any database protocol or client library. The platform performs
-normal isolated workload cleanup and records its result. Local tests do not replace
-native acceptance on the designated KVM host.
+normal isolated workload cleanup and records its result.
 
 ### Detect retained TCP connections
 
@@ -5834,3 +5697,23 @@ response failures, expected status and verdict. Use the existing connection-leak
 or pool-drain checks to independently observe downstream resources after load or
 cancellation. These checks use application-reported counters and do not replace
 native VM qualification or certify arbitrary multi-service workflow deadlines.
+
+## Beta notes
+
+- **Every plan.** Scenario tests are on for Free, Hobby, Pro and Scale with no
+  opt-in. Real-VM runs use your plan's developer app slots, one per workload
+  (Free 1, Hobby 2, Pro 5, Scale 10), and its ordinary quotas. A scenario with
+  more workloads than free slots is refused by `--preflight` before anything is
+  deployed.
+- **Not on the hosted platform yet.** Network containment, contained commands,
+  action simulation, isolated PostgreSQL and object-storage fixtures, managed
+  worker rehearsals, worker and PostgreSQL faults, contained cold starts and
+  suspend/resume are refused when a run that declares them is registered.
+  Everything else on this page, including `gregale test rehearse` with the local
+  or simulated engine, works.
+- **Cleanup.** The CLI destroys a run's environments when it ends. If the CLI is
+  killed, the server lease removes them, with their databases and buckets, after
+  the scenario timeout plus 30 minutes (at least one hour).
+- **Failed releases.** When a test deploy's release command fails, the run error
+  includes the command's last output lines, redacted, because the environment
+  is gone by the time you read it.
