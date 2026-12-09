@@ -4577,6 +4577,7 @@ export type { TriggerRoutedTo } from './TriggerRoutedTo.js';
 export type { TriggerWorkBinding } from './TriggerWorkBinding.js';
 export type { TrustedSigner } from './TrustedSigner.js';
 export type { UDPListenerResponse } from './UDPListenerResponse.js';
+export type { Ulimit } from './Ulimit.js';
 export type { UnclaimedLimits } from './UnclaimedLimits.js';
 export type { UpdateAPIConsumerPlanLimitsRequest } from './UpdateAPIConsumerPlanLimitsRequest.js';
 export type { UpdateAccountBillingInfoRequest } from './UpdateAccountBillingInfoRequest.js';

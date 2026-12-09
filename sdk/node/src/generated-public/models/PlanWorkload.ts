@@ -14,6 +14,7 @@ import type { ServiceBindingPolicy } from './ServiceBindingPolicy.js';
 import type { ServiceBindingTransport } from './ServiceBindingTransport.js';
 import type { ServiceCallerScopes } from './ServiceCallerScopes.js';
 import type { ServiceReliabilityPolicies } from './ServiceReliabilityPolicies.js';
+import type { Ulimit } from './Ulimit.js';
 import type { WorkloadUses } from './WorkloadUses.js';
 /**
  * One discovered unit of work. Mirrors reposcan.Workload.
@@ -93,6 +94,10 @@ export type PlanWorkload = {
    * The service's Compose extra_hosts, added to its guest's /etc/hosts.
    */
   extra_hosts?: Array<HostEntry>;
+  /**
+   * The service's Compose ulimits, set on its app process.
+   */
+  ulimits?: Array<Ulimit>;
   resources?: ComposeResources;
   command: Array<string>;
   /**
