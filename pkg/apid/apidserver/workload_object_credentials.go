@@ -117,7 +117,7 @@ func keylessBindingMissing(caller state.App, scope, bucket string) *api.Problem 
 		detail = fmt.Sprintf("app %q holds no keyless binding for bucket %q in environment %q", caller.Slug, bucket, scope)
 	}
 	return api.NewProblem(http.StatusForbidden, CodeBindingNotGranted, "Binding not granted", detail).
-		WithHint("Bind the bucket keyless in this environment: gregale bucket bind BUCKET --app APP --keyless.")
+		WithHint("Bind the bucket keyless in this environment: gregale add bucket BUCKET --app APP --env ENV --keyless.")
 }
 
 // reconcileWorkloadCredentials, after a project apply, rescopes or revokes
