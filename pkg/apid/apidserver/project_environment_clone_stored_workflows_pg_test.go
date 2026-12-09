@@ -37,10 +37,22 @@ func TestPGDatalessFullCloneCopiesStoredWorkflowsDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prod, err := store.MutateStoredWorkflow(ctx, app.ID, "nightly", state.StoredWorkflowMutation{Action: "publish", ExpectedVersion: saved.Version})
-	if err != nil || !prod.Enabled || prod.PublishedVersion == 0 {
-		t.Fatalf("production publish = %+v, %v", prod, err)
+	// Publish as the store does. A production publish reads the workflow
+	// manifest of a live `default`-scoped deployment, and this fixture's
+	// production deployments are scoped `production`.
+	if _, err := pool.Exec(ctx, `UPDATE stored_workflows SET published = draft, published_version = version, enabled = true
+		WHERE app_id = $1 AND name = 'nightly' AND environment_id IS NULL`, app.ID); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO stored_workflow_revisions(app_id, name, version, definition, published_by_account_id)
+		VALUES($1, 'nightly', $2, $3, $4)`, app.ID, saved.Version, saved.Draft, d.acct.ID); err != nil {
+		t.Fatal(err)
+	}
+	published, err := store.ListStoredWorkflows(ctx, app.ID)
+	if err != nil || len(published) != 1 || !published[0].Enabled || published[0].PublishedVersion != saved.Version {
+		t.Fatalf("production workflows = %+v, %v", published, err)
+	}
+	prod := published[0]
 	if _, err := store.SetStoredWorkflowPublishPolicy(ctx, app.ID, api.SetStoredWorkflowPublishPolicyRequest{Mode: "scenarios"}); err != nil {
 		t.Fatal(err)
 	}
