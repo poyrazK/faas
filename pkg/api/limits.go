@@ -21790,6 +21790,13 @@ const (
 	// DockerfileBuildLabelKeyMaxBytes and a value DockerfileBuildArgValueMaxBytes.
 	DockerfileBuildLabelsMax        = 64
 	DockerfileBuildLabelKeyMaxBytes = 256
+	// DockerfileBuildContextsMax caps build.additional_contexts
+	// (ADR-20261209090000). Local contexts are staged with the build source,
+	// whose archive stays within the plan's SourceTarballMaxMB.
+	DockerfileBuildContextsMax = 8
+	// DockerfileBuildContextURLMaxBytes caps one HTTPS context URL; a name and
+	// an image reference are capped by DockerfileBuildRefMaxBytes.
+	DockerfileBuildContextURLMaxBytes = 2048
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to

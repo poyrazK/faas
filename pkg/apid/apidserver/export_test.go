@@ -94,6 +94,10 @@ import (
 
 var ResolveAlertmanagerURL = resolveAlertmanagerURL
 
+var NarrowTarGz = narrowTarGz
+
+var StagedContextsOverLimit = stagedContextsOverLimit
+
 var DeploymentChangeSummary = deploymentChangeSummary
 
 var AuditChangeLabel = auditChangeLabel

@@ -1248,6 +1248,11 @@ func runBuildOnce(m api.BuildManifest) error {
 		if out, err := exec.Command("/bin/tar", "-xaf", m.SourceTarPath, "-C", m.BuildContext).CombinedOutput(); err != nil {
 			return writeAndPoweroff(m, fmt.Errorf("tar extract: %w (%s)", err, out), "")
 		}
+		// Staged local build contexts (ADR-20261209090000) leave the build
+		// context first, so flattening and the main context ignore them.
+		if err := extractBuildContexts(m.BuildContext, buildContextsRoot); err != nil {
+			return writeAndPoweroff(m, err, "")
+		}
 		// The legacy packer wraps a self-contained source directory in one
 		// transport directory. Only flatten when the build context and
 		// working directory are the same; a workspace build must preserve
@@ -1261,6 +1266,11 @@ func runBuildOnce(m api.BuildManifest) error {
 		// packages, without erasing executable bits or following symlinks.
 		if err := prepareBuildSourceModes(m.BuildContext); err != nil {
 			return writeAndPoweroff(m, fmt.Errorf("prepare source modes and times: %w", err), "")
+		}
+		if _, err := os.Stat(buildContextsRoot); err == nil {
+			if err := prepareBuildSourceModes(buildContextsRoot); err != nil {
+				return writeAndPoweroff(m, fmt.Errorf("prepare build context modes and times: %w", err), "")
+			}
 		}
 	}
 
@@ -2144,6 +2154,8 @@ func buildArgv(m api.BuildManifest) []string {
 			// build.cache_from, network, extra_hosts, shm_size, ulimits and
 			// labels (ADR-20261208130000).
 			argv = append(argv, m.DockerfileBuild.BuildKitArgs()...)
+			// build.additional_contexts (ADR-20261209090000).
+			argv = append(argv, buildContextArgs(m)...)
 		}
 		for _, key := range publicBuildURLKeys(m.PublicBuildURLs) {
 			argv = append(argv, "--opt", "build-arg:"+key+"="+m.PublicBuildURLs[key])
