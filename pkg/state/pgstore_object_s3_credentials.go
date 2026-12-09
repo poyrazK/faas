@@ -64,6 +64,7 @@ func insertObjectS3CredentialTx(ctx context.Context, tx pgx.Tx, credential Objec
 		AccessKeyID: credential.AccessKeyID, SecretSealed: credential.SecretSealed, Kid: credential.KID, Label: credential.Label, Permission: credential.Permission,
 		IssuerAccountID: mustPgUUID(credential.IssuerAccountID), IssuerAccessRevision: pgtype.Int8{Int64: credential.IssuerAccessRevision, Valid: credential.IssuerAccessRevision != 0},
 		Column9: credential.ManagedAppID, Column10: credential.ManagedScope, Column11: credential.ManagedPrefix, KeyPrefix: credential.KeyPrefix,
+		Keyless: credential.Keyless,
 	})
 	if err != nil {
 		return ObjectS3Credential{}, mapErr(err)
@@ -123,6 +124,7 @@ func insertObjectS3ComputeBindingTx(ctx context.Context, tx pgx.Tx, req ObjectS3
 		AccessKeyID: c.AccessKeyID, SecretSealed: c.SecretSealed, Kid: c.KID, Label: c.Label, Permission: c.Permission,
 		IssuerAccountID: mustPgUUID(c.IssuerAccountID), IssuerAccessRevision: pgtype.Int8{Int64: c.IssuerAccessRevision, Valid: c.IssuerAccessRevision != 0},
 		Column9: c.ManagedAppID, Column10: c.ManagedScope, Column11: c.ManagedPrefix, KeyPrefix: c.KeyPrefix,
+		Keyless: c.Keyless,
 	})
 	if err != nil {
 		return ObjectS3Credential{}, mapErr(err)
@@ -317,6 +319,83 @@ func (s *PgStore) StageObjectS3CredentialRotation(ctx context.Context, req Objec
 	return objectS3CredentialFromSQL(row), nil
 }
 
+// ConvertObjectS3ComputeBindingToKeyless converts a keyed binding in one
+// transaction: the binding takes a fresh, never-delivered key and turns
+// keyless, its current key is staged as the rotation's previous credential,
+// and its two key secrets give way to req.Secrets.
+func (s *PgStore) ConvertObjectS3ComputeBindingToKeyless(ctx context.Context, req ObjectS3KeylessConversionRequest) (ObjectS3Credential, error) {
+	if !validObjectS3KeylessConversionRequest(req) {
+		return ObjectS3Credential{}, ErrInvalidArgument
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ObjectS3Credential{}, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := sqlc.New()
+	parent, err := q.ObjectS3CredentialRotationParentForUpdate(ctx, tx, sqlc.ObjectS3CredentialRotationParentForUpdateParams{
+		ID: mustPgUUID(req.BindingID), AccountID: mustPgUUID(req.AccountID), BucketID: mustPgUUID(req.BucketID),
+	})
+	if err != nil {
+		return ObjectS3Credential{}, mapErr(err)
+	}
+	current := objectS3CredentialFromSQL(parent)
+	if err := validateObjectS3KeylessConversionSecrets(req, current); err != nil {
+		return ObjectS3Credential{}, err
+	}
+	if _, err := q.ObjectS3CredentialRotationPending(ctx, tx, sqlc.ObjectS3CredentialRotationPendingParams{
+		AccountID: mustPgUUID(req.AccountID), BucketID: mustPgUUID(req.BucketID), RotationParentID: mustPgUUID(req.BindingID),
+	}); err == nil {
+		return ObjectS3Credential{}, ErrConflict
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return ObjectS3Credential{}, mapErr(err)
+	}
+	row, err := q.ObjectS3CredentialKeylessReplace(ctx, tx, sqlc.ObjectS3CredentialKeylessReplaceParams{
+		ID: parent.ID, AccountID: parent.AccountID, BucketID: parent.BucketID,
+		AccessKeyID: req.AccessKeyID, SecretSealed: req.SecretSealed, Kid: req.KID,
+	})
+	if err != nil {
+		return ObjectS3Credential{}, mapErr(err)
+	}
+	if _, err = q.ObjectS3CredentialRotationStage(ctx, tx, sqlc.ObjectS3CredentialRotationStageParams{
+		ID: mustPgUUID(uuid.NewString()), AccountID: parent.AccountID, BucketID: parent.BucketID,
+		AccessKeyID: parent.AccessKeyID, SecretSealed: parent.SecretSealed, Kid: parent.Kid,
+		Label: parent.Label, Permission: parent.Permission, KeyPrefix: parent.KeyPrefix,
+		RotationParentID: parent.ID, RotationWakeID: mustPgUUID(req.WakeID),
+	}); err != nil {
+		return ObjectS3Credential{}, mapErr(err)
+	}
+	removed, err := q.ObjectS3BindingDeleteSecretKeys(ctx, tx, sqlc.ObjectS3BindingDeleteSecretKeysParams{
+		CredentialID: parent.ID, Keys: objectS3KeyedSecretKeys(current.ManagedPrefix),
+	})
+	if err != nil {
+		return ObjectS3Credential{}, mapErr(err)
+	}
+	if removed != 2 {
+		return ObjectS3Credential{}, ErrConflict
+	}
+	for _, secret := range req.Secrets {
+		if err := lockAppSecretTarget(ctx, tx, secret.AppID, secret.Scope, secret.Key); err != nil {
+			return ObjectS3Credential{}, err
+		}
+		if _, err := q.ObjectS3BindingSecretInsert(ctx, tx, sqlc.ObjectS3BindingSecretInsertParams{
+			AccountID: mustPgUUID(secret.AccountID), AppID: mustPgUUID(secret.AppID), Scope: secret.Scope,
+			Key: secret.Key, Ciphertext: secret.Ciphertext, Kid: pgtype.Text{String: secret.Kid, Valid: true},
+			ValueHash:                        pgtype.Text{String: secret.ValueHash, Valid: true},
+			ManagedObjectStorageCredentialID: parent.ID,
+		}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ObjectS3Credential{}, ErrConflict
+			}
+			return ObjectS3Credential{}, mapErr(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ObjectS3Credential{}, mapErr(err)
+	}
+	return objectS3CredentialFromSQL(row), nil
+}
+
 func (s *PgStore) StampObjectS3CredentialRotation(ctx context.Context, appID, wakeID string) error {
 	if _, err := uuid.Parse(appID); err != nil {
 		return ErrInvalidArgument
@@ -440,6 +519,7 @@ func objectS3CredentialFromSQL(row sqlc.ObjectStorageS3Credential) ObjectS3Crede
 		ManagedAppID: pgUUIDStringNullable(row.ManagedAppID), ManagedScope: row.ManagedScope.String, ManagedPrefix: row.ManagedPrefix.String, KeyPrefix: row.KeyPrefix.String,
 		RotationParentID: pgUUIDStringNullable(row.RotationParentID), RotationWakeID: pgUUIDStringNullable(row.RotationWakeID),
 		RotationStampedAt: optionalObjectS3Time(row.RotationStampedAt),
+		Keyless:           row.Keyless,
 	}
 }
 

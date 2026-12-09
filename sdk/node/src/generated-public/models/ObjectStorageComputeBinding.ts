@@ -22,5 +22,13 @@ export type ObjectStorageComputeBinding = {
    * Previous key is still valid until the rolling refresh has drained old instances.
    */
   rotation_pending?: boolean;
+  /**
+   * The binding holds no stored key; the app gets short-lived credentials from its workload identity.
+   */
+  keyless?: boolean;
+  /**
+   * This keyless binding also set the unprefixed AWS SDK credential, endpoint and region variables.
+   */
+  aws_sdk_defaults?: boolean;
 };
 

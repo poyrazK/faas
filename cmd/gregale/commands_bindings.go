@@ -32,6 +32,8 @@ type objectStorageBindingCLIItem struct {
 	Permission      string `json:"permission"`
 	State           string `json:"state"`
 	RotationPending bool   `json:"rotation_pending"`
+	Keyless         bool   `json:"keyless,omitempty"`
+	AWSSDKDefaults  bool   `json:"aws_sdk_defaults,omitempty"`
 }
 
 type objectStorageBindingCLIList struct {
@@ -101,7 +103,7 @@ func cmdBindings(args []string) int {
 	positionals = bindingListPositionals(positionals, *app)
 	positionals, mergeErr := mergeAppFlag(positionals, *app, 1)
 	if parseErr != nil || mergeErr != nil || fs.NArg() != 0 || len(positionals) != 1 || !api.ValidAppSlug(strings.TrimSpace(positionals[0])) {
-		PrintUsage(osStderr, "usage: gregale app binding <app> [--env SCOPE] [--release ID|vN] [--require-complete] | gregale app binding check <app> [--scope SCOPE] [--max-verification-age DURATION] [--allow-unsupported] | gregale app binding object-storage <list|rotate|revoke> ... | gregale app binding verify <app> <service>|--all | gregale app binding call <app> <service> --release <id> --path </path>", "bindings")
+		PrintUsage(osStderr, "usage: gregale app binding <app> [--env SCOPE] [--release ID|vN] [--require-complete] | gregale app binding check <app> [--scope SCOPE] [--max-verification-age DURATION] [--allow-unsupported] | gregale app binding object-storage <list|rotate|keyless|revoke> ... | gregale app binding verify <app> <service>|--all | gregale app binding call <app> <service> --release <id> --path </path>", "bindings")
 		return 1
 	}
 	if *scope != "" {
@@ -146,7 +148,7 @@ func cmdBindings(args []string) int {
 
 func cmdBindingsObjectStorage(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(osStderr, "usage: gregale app binding object-storage <list|rotate|revoke> ...", "bindings")
+		PrintUsage(osStderr, "usage: gregale app binding object-storage <list|rotate|keyless|revoke> ...", "bindings")
 		return 1
 	}
 	switch args[0] {
@@ -154,6 +156,8 @@ func cmdBindingsObjectStorage(args []string) int {
 		return cmdBindingsObjectStorageList(args[1:])
 	case "rotate":
 		return cmdBindingsObjectStorageRotate(args[1:])
+	case "keyless":
+		return cmdBindingsObjectStorageKeyless(args[1:])
 	case "revoke":
 		return cmdBindingsObjectStorageRevoke(args[1:])
 	default:
@@ -195,13 +199,24 @@ func cmdBindingsObjectStorageList(args []string) int {
 }
 
 func cmdBindingsObjectStorageRotate(args []string) int {
-	usage := "usage: gregale app binding object-storage rotate <app> <bucket> <binding-id> [--wait] [--wait-timeout DURATION] [--poll-interval DURATION]"
-	positionals, waitOptions, ok := parseBindingRotationWaitArgs(args, "bindings object-storage rotate", 3, bindingRotationWaitTimeoutDefault)
+	return cmdBindingsObjectStorageRefresh(args, "rotate", "rotate", (*api.Client).RotateObjectStorageComputeBinding)
+}
+
+// cmdBindingsObjectStorageKeyless switches a binding from a stored key to
+// workload-identity credentials (ADR-20261208152756), delivered by the same
+// rolling refresh a rotation uses.
+func cmdBindingsObjectStorageKeyless(args []string) int {
+	return cmdBindingsObjectStorageRefresh(args, "keyless", "switch to keyless", (*api.Client).ConvertObjectStorageComputeBindingToKeyless)
+}
+
+func cmdBindingsObjectStorageRefresh(args []string, sub, verb string, call func(*api.Client, context.Context, string, string, string) (api.ObjectStorageComputeBinding, error)) int {
+	usage := "usage: gregale app binding object-storage " + sub + " <app> <bucket> <binding-id> [--wait] [--wait-timeout DURATION] [--poll-interval DURATION]"
+	positionals, waitOptions, ok := parseBindingRotationWaitArgs(args, "bindings object-storage "+sub, 3, bindingRotationWaitTimeoutDefault)
 	if !ok {
 		PrintUsage(osStderr, usage, "bindings")
 		return 1
 	}
-	app, bucketRef, bindingID, ok := parseObjectStorageBindingActionArgs("bindings object-storage rotate", positionals)
+	app, bucketRef, bindingID, ok := parseObjectStorageBindingActionArgs("bindings object-storage "+sub, positionals)
 	if !ok {
 		return 1
 	}
@@ -214,9 +229,9 @@ func cmdBindingsObjectStorageRotate(args []string) int {
 	if err != nil {
 		return printErr("Could not find object-storage bucket", err)
 	}
-	binding, err := client.RotateObjectStorageComputeBinding(ctx, app, bucket.ID, bindingID)
+	binding, err := call(client, ctx, app, bucket.ID, bindingID)
 	if err != nil {
-		return printErr("Could not rotate object-storage binding", err)
+		return printErr("Could not "+verb+" object-storage binding", err)
 	}
 	timedOut := false
 	if waitOptions.Wait {
@@ -227,7 +242,7 @@ func cmdBindingsObjectStorageRotate(args []string) int {
 			},
 		)
 		if err != nil {
-			return printErr("Could not check object-storage binding rotation", err)
+			return printErr("Could not check object-storage binding refresh", err)
 		}
 	}
 	result := objectStorageBindingCLIView(bucket, binding)
@@ -237,9 +252,12 @@ func cmdBindingsObjectStorageRotate(args []string) int {
 		}
 	} else {
 		renderObjectStorageBinding(result)
+		if sub == "keyless" {
+			_, _ = fmt.Fprintln(osStdout, "If gregale.yaml declares this bucket, add `keyless: true` to its entry so the next deploy keeps the binding keyless.")
+		}
 	}
 	if timedOut {
-		PrintFail(osStderr, "timed out after %s waiting for object-storage binding %s rotation", waitOptions.WaitTimeout, bindingID)
+		PrintFail(osStderr, "timed out after %s waiting for object-storage binding %s refresh", waitOptions.WaitTimeout, bindingID)
 		return 1
 	}
 	return 0
@@ -347,6 +365,7 @@ func objectStorageBindingCLIView(bucket api.ObjectBucket, binding api.ObjectStor
 		Scope: binding.Scope, Prefix: binding.Prefix,
 		Permission: binding.Credential.Permission, State: state,
 		RotationPending: binding.RotationPending,
+		Keyless:         binding.Keyless, AWSSDKDefaults: binding.AWSSDKDefaults,
 	}
 }
 
@@ -356,11 +375,11 @@ func renderObjectStorageBindingList(list objectStorageBindingCLIList) {
 		return
 	}
 	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "BINDING ID\tBUCKET\tSCOPE\tPREFIX\tPERMISSION\tSTATE\tROTATION PENDING")
+	_, _ = fmt.Fprintln(tw, "BINDING ID\tBUCKET\tSCOPE\tPREFIX\tPERMISSION\tSTATE\tKEYLESS\tROTATION PENDING")
 	for _, binding := range list.Items {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%t\n",
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%t\t%t\n",
 			binding.ID, binding.Bucket, binding.Scope, binding.Prefix,
-			binding.Permission, binding.State, binding.RotationPending,
+			binding.Permission, binding.State, binding.Keyless, binding.RotationPending,
 		)
 	}
 	_ = tw.Flush()
@@ -374,6 +393,10 @@ func renderObjectStorageBinding(binding objectStorageBindingCLIItem) {
 	_, _ = fmt.Fprintf(osStdout, "  prefix:            %s\n", binding.Prefix)
 	_, _ = fmt.Fprintf(osStdout, "  permission:        %s\n", binding.Permission)
 	_, _ = fmt.Fprintf(osStdout, "  state:             %s\n", binding.State)
+	_, _ = fmt.Fprintf(osStdout, "  keyless:           %t\n", binding.Keyless)
+	if binding.Keyless {
+		_, _ = fmt.Fprintf(osStdout, "  aws_sdk_defaults:  %t\n", binding.AWSSDKDefaults)
+	}
 	_, _ = fmt.Fprintf(osStdout, "  rotation_pending:  %t\n", binding.RotationPending)
 }
 

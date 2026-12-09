@@ -42,6 +42,7 @@ func (m *MemStore) ListObjectStorageBindingsForApp(_ context.Context, accountID,
 			BindingID:          c.ID,
 			BucketName:         b.Name, Scope: c.ManagedScope, Prefix: c.ManagedPrefix,
 			Permission: c.Permission, State: c.Status, RotationPending: pending, RotationWakeID: wakeID,
+			Keyless: c.Keyless,
 		})
 	}
 	sort.Slice(items, func(i, j int) bool {
