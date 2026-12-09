@@ -122,7 +122,7 @@ var sandboxCredentialReservedEnv = map[string]bool{
 }
 
 // SandboxCredentialsDocsURL is the docs page credential limit errors link.
-const SandboxCredentialsDocsURL = docsBase + "/sandboxes/credentials#limits"
+const SandboxCredentialsDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/sandbox-migration.md#keep-api-keys-out-of-the-sandbox"
 
 // ValidSandboxCredentialValue is a value the proxy can put in a header or
 // a query: SandboxCredentialValueMinBytes to SandboxCredentialValueMaxBytes
