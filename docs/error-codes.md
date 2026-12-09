@@ -3892,6 +3892,14 @@ See [Account and organization management](account.md#profile-sign-in-and-session
 
 HTTP 413 Request Entity Too Large · Response exceeded plan cap
 
+### `restored_object_policy_expired`
+
+HTTP 422 Unprocessable Entity · Restore probe expired
+
+### `restored_object_probe_mismatch`
+
+HTTP 422 Unprocessable Entity · Restore probe does not match the policy
+
 ### `retry_batch_handler_unavailable`
 
 HTTP 409 Conflict · Handler retry unavailable

@@ -16,7 +16,7 @@ func (s *Service) EnsureAdmittedObjectMultipart(ctx context.Context, journal sta
 	if _, capable := provider.(objectstorage.MultipartInitiationProvider); !capable {
 		return objectstorageactivity.Execute(ctx, s.Host.Store(), bucket, func(callCtx context.Context) (string, error) { return call(callCtx, nil) })
 	}
-	return objectstorageactivity.ExecuteMultipartInitiation(ctx, s.Host.Store(), journal, bucket, upload, call)
+	return objectstorageactivity.ExecuteMultipartInitiation(ctx, s.Host.Store(), journal, bucket, upload, call, provider)
 }
 
 func (s *Service) ensureUnfencedObjectMultipart(ctx context.Context, provider objectstorage.Provider, bucket state.ObjectBucket, upload state.ObjectMultipartUpload, request objectstorage.MultipartCreateRequest, dispatch func(context.Context) error) (string, error) {

@@ -223,7 +223,7 @@ func (s *Store) FencePrimary(ctx context.Context, request FenceRequest) (Primary
 	if err = s.recoverReceipts(); err != nil {
 		return PrimaryHandoff{}, err
 	}
-	if err = s.recoverMultipart(); err != nil {
+	if err = s.recoverMultipart(context.WithoutCancel(ctx)); err != nil {
 		return PrimaryHandoff{}, err
 	}
 	if err = ctx.Err(); err != nil {

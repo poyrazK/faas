@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -59,4 +60,43 @@ func (s *PgStore) ObserveObjectMultipartInitiation(ctx context.Context, u Object
 		return ErrConflict
 	}
 	return nil
+}
+
+func (s *PgStore) ObserveRecoveredObjectMultipartInitiation(ctx context.Context, u ObjectMultipartUpload, proof objectrecovery.MultipartInitiationProof) error {
+	d, err := s.ReadObjectMultipartInitiation(ctx, u)
+	if err != nil {
+		return err
+	}
+	if !d.acceptsRecovery(u, proof) {
+		return ErrConflict
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return mapErr(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := sqlc.New()
+	n, err := q.ObjectMultipartInitiationRecover(ctx, tx, sqlc.ObjectMultipartInitiationRecoverParams{
+		MultipartUploadID: mustPgUUID(u.ID), DispatchToken: d.DispatchToken,
+		RecoveryToken: u.LeaseToken, ProviderUploadID: proof.UploadID,
+		RequireExpired: proof.Status == objectrecovery.MultipartInitiationCancelled,
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	if proof.Status == objectrecovery.MultipartInitiationExpired {
+		n, err = q.ObjectMultipartInitiationExpireRecovered(ctx, tx, sqlc.ObjectMultipartInitiationExpireRecoveredParams{
+			ID: mustPgUUID(u.ID), RecoveryToken: u.LeaseToken,
+		})
+		if err != nil {
+			return mapErr(err)
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+	}
+	return mapErr(tx.Commit(ctx))
 }

@@ -122,7 +122,7 @@ func TestReplicationJournalCatchUpAllMutations(t *testing.T) {
 	if err = primary.CreateBucket("recreated-bucket"); err != nil {
 		t.Fatal(err)
 	}
-	u := newMultipart(t, primary, objectchecksum.Policy{})
+	u := newMultipart(t, primary, objectchecksum.Policy{Algorithm: "SHA256", Type: objectchecksum.Composite})
 	p := multipartPart(t, primary, u, 1, []byte("multipart"))
 	if _, err = primary.CompleteMultipart(t.Context(), u.Bucket, u.Key, u.ID, completion(p), nil); err != nil {
 		t.Fatal(err)
@@ -151,6 +151,11 @@ func TestReplicationJournalCatchUpAllMutations(t *testing.T) {
 	}
 	if followerText(t, copy, "baseline") != "seed" || followerText(t, copy, "key") != "multipart" {
 		t.Fatal("follower bytes differ")
+	}
+	replicated, err := readObject(copy.objectPath(u.Bucket, u.Key))
+	if want := (objectchecksum.Part{Number: 1, Size: p.Object.Size, Value: p.Object.Checksum}); err != nil ||
+		len(replicated.CompletedParts) != 1 || replicated.CompletedParts[0] != want {
+		t.Fatal("follower lost the completed part layout", replicated.CompletedParts, err)
 	}
 	if _, err = readObject(copy.objectPath("test-bucket", "receipt")); !errors.Is(err, ErrNoObject) {
 		t.Fatal("delete was resurrected", err)

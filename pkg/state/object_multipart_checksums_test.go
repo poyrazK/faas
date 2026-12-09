@@ -18,13 +18,13 @@ import (
 func TestObjectMultipartChecksumsMem(t *testing.T) { multipartChecksums(t, state.NewMemStore()) }
 func TestObjectMultipartChecksumsPG(t *testing.T)  { st, _ := pgStore(t); multipartChecksums(t, st) }
 
-func prepareChecksumResult(t *testing.T, st accountingStore) state.ObjectMultipartUpload {
+func prepareChecksumUpload(t *testing.T, st accountingStore, key string) (state.ObjectBucket, state.ObjectMultipartUpload) {
 	t.Helper()
 	ctx := t.Context()
 	b, _ := seedAccounting(t, st)
 	sessions := st.(state.ObjectMultipartUploadStore)
 	p := objectchecksum.Policy{Algorithm: "CRC32C", Type: objectchecksum.FullObject}
-	u, err := sessions.ReserveObjectMultipartUpload(ctx, state.ObjectMultipartUpload{ID: uuid.NewString(), AccountID: b.AccountID, AppID: b.AppID, BucketID: b.ID, Key: "checksum-object", ExpiresAt: time.Now().Add(time.Hour), Checksum: objectchecksum.Snapshot{Digest: objectchecksum.Digest{Policy: p}}}, 100)
+	u, err := sessions.ReserveObjectMultipartUpload(ctx, state.ObjectMultipartUpload{ID: uuid.NewString(), AccountID: b.AccountID, AppID: b.AppID, BucketID: b.ID, Key: key, ExpiresAt: time.Now().Add(time.Hour), Checksum: objectchecksum.Snapshot{Digest: objectchecksum.Digest{Policy: p}}}, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,14 @@ func prepareChecksumResult(t *testing.T, st accountingStore) state.ObjectMultipa
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err = x.PrepareObjectMultipartCompletion(ctx, u, "complete", 30, []api.ObjectMultipartCompletedPart{{PartNumber: 1, ETag: `"part"`}}, accountingPolicy())
+	return b, u
+}
+
+func prepareChecksumResult(t *testing.T, st accountingStore) state.ObjectMultipartUpload {
+	t.Helper()
+	ctx := t.Context()
+	_, u := prepareChecksumUpload(t, st, "checksum-object")
+	u, err := st.(state.ObjectMultipartTransferStore).PrepareObjectMultipartCompletion(ctx, u, "complete", 30, []api.ObjectMultipartCompletedPart{{PartNumber: 1, ETag: `"part"`}}, accountingPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}

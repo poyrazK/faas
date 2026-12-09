@@ -37,7 +37,7 @@ func (p *S3) discoverMultipartUpload(ctx context.Context, bucket string, r Multi
 			KeyMarker: stringPtrOrNil(keyMarker), UploadIdMarker: stringPtrOrNil(uploadMarker), EncodingType: types.EncodingTypeUrl,
 		})
 		if err != nil {
-			return "", normalize(err)
+			return "", p.normalizeMultipartError(err)
 		}
 		if out == nil || out.IsTruncated == nil || len(out.Uploads) > api.MaxObjectS3ListItems || len(out.CommonPrefixes) != 0 {
 			return "", ErrUnavailable
