@@ -1,6 +1,8 @@
 # ADR-20261209135431: Managed prompts join beta; the AI token host is set by the manifest
 
-- **Status:** accepted (owner decision 2026-12-09)
+- **Status:** accepted (owner decision 2026-12-09). On 2026-12-09 the operator
+  set the `ai_prompts` platform flag's default to on (version 2), before this
+  change merged, as was done for `ai_gateway`.
 - **Date:** 2026-12-09
 - **Amends:** ADR-20261208115402 (decision 2: `ai-prompts` stays preview),
   ADR-1431 (how the public token host is turned on), the tier of row 178 in
