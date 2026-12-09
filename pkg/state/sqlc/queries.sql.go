@@ -1805,7 +1805,8 @@ SELECT c.id AS binding_id, b.name AS bucket_name, c.managed_scope AS scope, c.ma
                  AND stage.status = 'active') AS rotation_pending,
        COALESCE((SELECT stage.rotation_wake_id::text FROM object_storage_s3_credentials stage
                  WHERE stage.rotation_parent_id = c.id AND stage.account_id = c.account_id
-                   AND stage.status = 'active' ORDER BY stage.id LIMIT 1), '')::text AS rotation_wake_id
+                   AND stage.status = 'active' ORDER BY stage.id LIMIT 1), '')::text AS rotation_wake_id,
+       c.keyless
 FROM object_storage_s3_credentials c
 JOIN object_buckets b ON b.id = c.bucket_id AND b.account_id = c.account_id
 WHERE c.account_id = $1 AND c.managed_app_id = $2
@@ -1831,6 +1832,7 @@ type AppObjectStorageBindingInventoryRow struct {
 	State              string
 	RotationPending    bool
 	RotationWakeID     string
+	Keyless            bool
 }
 
 func (q *Queries) AppObjectStorageBindingInventory(ctx context.Context, db DBTX, arg AppObjectStorageBindingInventoryParams) ([]AppObjectStorageBindingInventoryRow, error) {
@@ -1852,6 +1854,7 @@ func (q *Queries) AppObjectStorageBindingInventory(ctx context.Context, db DBTX,
 			&i.State,
 			&i.RotationPending,
 			&i.RotationWakeID,
+			&i.Keyless,
 		); err != nil {
 			return nil, err
 		}
@@ -67651,7 +67654,7 @@ func (q *Queries) LockProjectEnvironmentClonePostgresBinding(ctx context.Context
 }
 
 const lockProjectEnvironmentClonePreparedObjectCredential = `-- name: LockProjectEnvironmentClonePreparedObjectCredential :one
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless FROM object_storage_s3_credentials
 WHERE id = $1 AND account_id = $2 AND bucket_id = $3 AND rotation_parent_id IS NULL
 FOR UPDATE
 `
@@ -67692,6 +67695,7 @@ func (q *Queries) LockProjectEnvironmentClonePreparedObjectCredential(ctx contex
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
 		&i.UrlDownloadClaimUntil,
+		&i.Keyless,
 	)
 	return i, err
 }
@@ -74788,7 +74792,7 @@ func (q *Queries) ObjectCopySourceCount(ctx context.Context, db DBTX, credential
 }
 
 const objectCopySourceCredentialLock = `-- name: ObjectCopySourceCredentialLock :one
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials WHERE id=$1 AND account_id=$2 AND bucket_id=$3
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless FROM object_storage_s3_credentials WHERE id=$1 AND account_id=$2 AND bucket_id=$3
  AND rotation_parent_id IS NULL AND url_request IS NULL FOR NO KEY UPDATE
 `
 
@@ -74828,6 +74832,7 @@ func (q *Queries) ObjectCopySourceCredentialLock(ctx context.Context, db DBTX, a
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
 		&i.UrlDownloadClaimUntil,
+		&i.Keyless,
 	)
 	return i, err
 }
@@ -79489,6 +79494,24 @@ func (q *Queries) ObjectRouteWriteSettle(ctx context.Context, db DBTX, arg Objec
 	return result.RowsAffected(), nil
 }
 
+const objectS3BindingDeleteSecretKeys = `-- name: ObjectS3BindingDeleteSecretKeys :execrows
+DELETE FROM app_secrets
+WHERE managed_object_storage_credential_id=$1::uuid AND key = ANY($2::text[])
+`
+
+type ObjectS3BindingDeleteSecretKeysParams struct {
+	CredentialID pgtype.UUID
+	Keys         []string
+}
+
+func (q *Queries) ObjectS3BindingDeleteSecretKeys(ctx context.Context, db DBTX, arg ObjectS3BindingDeleteSecretKeysParams) (int64, error) {
+	result, err := db.Exec(ctx, objectS3BindingDeleteSecretKeys, arg.CredentialID, arg.Keys)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const objectS3BindingDeleteSecrets = `-- name: ObjectS3BindingDeleteSecrets :execrows
 DELETE FROM app_secrets WHERE managed_object_storage_credential_id=$1
 `
@@ -79542,7 +79565,7 @@ func (q *Queries) ObjectS3BindingLockBorrower(ctx context.Context, db DBTX, arg 
 }
 
 const objectS3BindingRevokeLock = `-- name: ObjectS3BindingRevokeLock :one
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless FROM object_storage_s3_credentials
 WHERE id=$1 AND account_id=$2 AND bucket_id=$3
   AND managed_app_id IS NOT NULL AND rotation_parent_id IS NULL
 FOR UPDATE
@@ -79584,6 +79607,7 @@ func (q *Queries) ObjectS3BindingRevokeLock(ctx context.Context, db DBTX, arg Ob
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
 		&i.UrlDownloadClaimUntil,
+		&i.Keyless,
 	)
 	return i, err
 }
@@ -79659,7 +79683,7 @@ func (q *Queries) ObjectS3BindingStampRuntime(ctx context.Context, db DBTX, appI
 }
 
 const objectS3ComputeBindingsHeldBy = `-- name: ObjectS3ComputeBindingsHeldBy :many
-SELECT c.id, c.account_id, c.bucket_id, c.access_key_id, c.secret_sealed, c.kid, c.label, c.permission, c.status, c.created_at, c.last_used_at, c.revoked_at, c.managed_app_id, c.managed_scope, c.managed_prefix, c.rotation_parent_id, c.rotation_wake_id, c.rotation_stamped_at, c.url_request, c.url_api_key_id, c.url_expires_at, c.url_receipt_id, c.issuer_account_id, c.issuer_access_revision, c.key_prefix, c.url_download_claim_until, b.app_id AS bucket_app_id
+SELECT c.id, c.account_id, c.bucket_id, c.access_key_id, c.secret_sealed, c.kid, c.label, c.permission, c.status, c.created_at, c.last_used_at, c.revoked_at, c.managed_app_id, c.managed_scope, c.managed_prefix, c.rotation_parent_id, c.rotation_wake_id, c.rotation_stamped_at, c.url_request, c.url_api_key_id, c.url_expires_at, c.url_receipt_id, c.issuer_account_id, c.issuer_access_revision, c.key_prefix, c.url_download_claim_until, c.keyless, b.app_id AS bucket_app_id
 FROM object_storage_s3_credentials c
 JOIN object_buckets b ON b.id=c.bucket_id AND b.account_id=c.account_id
 WHERE c.account_id=$1::uuid AND c.managed_app_id=$2::uuid
@@ -79713,6 +79737,7 @@ func (q *Queries) ObjectS3ComputeBindingsHeldBy(ctx context.Context, db DBTX, ar
 			&i.ObjectStorageS3Credential.IssuerAccessRevision,
 			&i.ObjectStorageS3Credential.KeyPrefix,
 			&i.ObjectStorageS3Credential.UrlDownloadClaimUntil,
+			&i.ObjectStorageS3Credential.Keyless,
 			&i.BucketAppID,
 		); err != nil {
 			return nil, err
@@ -79738,7 +79763,7 @@ func (q *Queries) ObjectS3CredentialCount(ctx context.Context, db DBTX, bucketID
 }
 
 const objectS3CredentialGet = `-- name: ObjectS3CredentialGet :one
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless FROM object_storage_s3_credentials
 WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND rotation_parent_id IS NULL AND url_request IS NULL
 `
 
@@ -79778,14 +79803,15 @@ func (q *Queries) ObjectS3CredentialGet(ctx context.Context, db DBTX, arg Object
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
 		&i.UrlDownloadClaimUntil,
+		&i.Keyless,
 	)
 	return i, err
 }
 
 const objectS3CredentialInsert = `-- name: ObjectS3CredentialInsert :one
 INSERT INTO object_storage_s3_credentials
-(id,account_id,bucket_id,access_key_id,secret_sealed,kid,label,permission,status,managed_app_id,managed_scope,managed_prefix,issuer_account_id,issuer_access_revision,key_prefix)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',NULLIF($9::text,'')::uuid,NULLIF($10,''),NULLIF($11,''),$12::uuid,$13::bigint,NULLIF($14::text,'')) RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until
+(id,account_id,bucket_id,access_key_id,secret_sealed,kid,label,permission,status,managed_app_id,managed_scope,managed_prefix,issuer_account_id,issuer_access_revision,key_prefix,keyless)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',NULLIF($9::text,'')::uuid,NULLIF($10,''),NULLIF($11,''),$12::uuid,$13::bigint,NULLIF($14::text,''),$15::boolean) RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless
 `
 
 type ObjectS3CredentialInsertParams struct {
@@ -79803,6 +79829,7 @@ type ObjectS3CredentialInsertParams struct {
 	IssuerAccountID      pgtype.UUID
 	IssuerAccessRevision pgtype.Int8
 	KeyPrefix            string
+	Keyless              bool
 }
 
 func (q *Queries) ObjectS3CredentialInsert(ctx context.Context, db DBTX, arg ObjectS3CredentialInsertParams) (ObjectStorageS3Credential, error) {
@@ -79821,6 +79848,7 @@ func (q *Queries) ObjectS3CredentialInsert(ctx context.Context, db DBTX, arg Obj
 		arg.IssuerAccountID,
 		arg.IssuerAccessRevision,
 		arg.KeyPrefix,
+		arg.Keyless,
 	)
 	var i ObjectStorageS3Credential
 	err := row.Scan(
@@ -79850,12 +79878,75 @@ func (q *Queries) ObjectS3CredentialInsert(ctx context.Context, db DBTX, arg Obj
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
 		&i.UrlDownloadClaimUntil,
+		&i.Keyless,
+	)
+	return i, err
+}
+
+const objectS3CredentialKeylessReplace = `-- name: ObjectS3CredentialKeylessReplace :one
+UPDATE object_storage_s3_credentials
+SET access_key_id=$4, secret_sealed=$5, kid=$6, last_used_at=NULL, keyless=true
+WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND status='active' AND NOT keyless
+  AND managed_app_id IS NOT NULL AND rotation_parent_id IS NULL
+RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless
+`
+
+type ObjectS3CredentialKeylessReplaceParams struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	BucketID     pgtype.UUID
+	AccessKeyID  string
+	SecretSealed []byte
+	Kid          string
+}
+
+// Converts a keyed binding to keyless (ADR-20261208152756): a fresh key that
+// is never delivered replaces the current one, which the caller stages as
+// the rotation's previous credential.
+func (q *Queries) ObjectS3CredentialKeylessReplace(ctx context.Context, db DBTX, arg ObjectS3CredentialKeylessReplaceParams) (ObjectStorageS3Credential, error) {
+	row := db.QueryRow(ctx, objectS3CredentialKeylessReplace,
+		arg.ID,
+		arg.AccountID,
+		arg.BucketID,
+		arg.AccessKeyID,
+		arg.SecretSealed,
+		arg.Kid,
+	)
+	var i ObjectStorageS3Credential
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.BucketID,
+		&i.AccessKeyID,
+		&i.SecretSealed,
+		&i.Kid,
+		&i.Label,
+		&i.Permission,
+		&i.Status,
+		&i.CreatedAt,
+		&i.LastUsedAt,
+		&i.RevokedAt,
+		&i.ManagedAppID,
+		&i.ManagedScope,
+		&i.ManagedPrefix,
+		&i.RotationParentID,
+		&i.RotationWakeID,
+		&i.RotationStampedAt,
+		&i.UrlRequest,
+		&i.UrlApiKeyID,
+		&i.UrlExpiresAt,
+		&i.UrlReceiptID,
+		&i.IssuerAccountID,
+		&i.IssuerAccessRevision,
+		&i.KeyPrefix,
+		&i.UrlDownloadClaimUntil,
+		&i.Keyless,
 	)
 	return i, err
 }
 
 const objectS3CredentialList = `-- name: ObjectS3CredentialList :many
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless FROM object_storage_s3_credentials
 WHERE account_id=$1 AND bucket_id=$2 AND status='active' AND rotation_parent_id IS NULL AND url_request IS NULL
 ORDER BY created_at,id
 `
@@ -79901,6 +79992,7 @@ func (q *Queries) ObjectS3CredentialList(ctx context.Context, db DBTX, arg Objec
 			&i.IssuerAccessRevision,
 			&i.KeyPrefix,
 			&i.UrlDownloadClaimUntil,
+			&i.Keyless,
 		); err != nil {
 			return nil, err
 		}
@@ -79913,7 +80005,7 @@ func (q *Queries) ObjectS3CredentialList(ctx context.Context, db DBTX, arg Objec
 }
 
 const objectS3CredentialListForRekey = `-- name: ObjectS3CredentialListForRekey :many
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless FROM object_storage_s3_credentials
 WHERE status='active' AND id > $1 AND (url_request IS NULL OR url_expires_at>clock_timestamp())
 ORDER BY id LIMIT $2::int
 `
@@ -79959,6 +80051,7 @@ func (q *Queries) ObjectS3CredentialListForRekey(ctx context.Context, db DBTX, a
 			&i.IssuerAccessRevision,
 			&i.KeyPrefix,
 			&i.UrlDownloadClaimUntil,
+			&i.Keyless,
 		); err != nil {
 			return nil, err
 		}
@@ -80032,13 +80125,13 @@ func (q *Queries) ObjectS3CredentialReseal(ctx context.Context, db DBTX, arg Obj
 }
 
 const objectS3CredentialResolve = `-- name: ObjectS3CredentialResolve :one
-SELECT c.id, c.account_id, c.bucket_id, c.access_key_id, c.secret_sealed, c.kid, c.label, c.permission, c.status, c.created_at, c.last_used_at, c.revoked_at, c.managed_app_id, c.managed_scope, c.managed_prefix, c.rotation_parent_id, c.rotation_wake_id, c.rotation_stamped_at, c.url_request, c.url_api_key_id, c.url_expires_at, c.url_receipt_id, c.issuer_account_id, c.issuer_access_revision, c.key_prefix, c.url_download_claim_until, b.app_id, b.org_id, b.name AS bucket_name, b.scope AS bucket_scope,
+SELECT c.id, c.account_id, c.bucket_id, c.access_key_id, c.secret_sealed, c.kid, c.label, c.permission, c.status, c.created_at, c.last_used_at, c.revoked_at, c.managed_app_id, c.managed_scope, c.managed_prefix, c.rotation_parent_id, c.rotation_wake_id, c.rotation_stamped_at, c.url_request, c.url_api_key_id, c.url_expires_at, c.url_receipt_id, c.issuer_account_id, c.issuer_access_revision, c.key_prefix, c.url_download_claim_until, c.keyless, b.app_id, b.org_id, b.name AS bucket_name, b.scope AS bucket_scope,
        b.region AS bucket_region, b.backend_id, b.backend_fingerprint,
        b.physical_name, b.state AS bucket_state, b.created_at AS bucket_created_at,
        b.updated_at AS bucket_updated_at
 FROM object_storage_s3_credentials c
 JOIN object_buckets b ON b.id=c.bucket_id AND b.account_id=c.account_id
-WHERE c.access_key_id=$1 AND c.status='active' AND b.state='ready' AND object_storage_credential_live(c.id)
+WHERE c.access_key_id=$1 AND c.status='active' AND NOT c.keyless AND b.state='ready' AND object_storage_credential_live(c.id)
   AND (b.environment_clone_operation_id IS NULL OR EXISTS (
       SELECT 1 FROM project_environment_clone_operations clone_owner
       WHERE clone_owner.id = b.environment_clone_operation_id
@@ -80077,6 +80170,7 @@ type ObjectS3CredentialResolveRow struct {
 	IssuerAccessRevision  pgtype.Int8
 	KeyPrefix             pgtype.Text
 	UrlDownloadClaimUntil pgtype.Timestamptz
+	Keyless               bool
 	AppID                 pgtype.UUID
 	OrgID                 pgtype.UUID
 	BucketName            string
@@ -80120,6 +80214,7 @@ func (q *Queries) ObjectS3CredentialResolve(ctx context.Context, db DBTX, access
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
 		&i.UrlDownloadClaimUntil,
+		&i.Keyless,
 		&i.AppID,
 		&i.OrgID,
 		&i.BucketName,
@@ -80177,7 +80272,7 @@ func (q *Queries) ObjectS3CredentialRotationFinalizeForApp(ctx context.Context, 
 }
 
 const objectS3CredentialRotationParentForUpdate = `-- name: ObjectS3CredentialRotationParentForUpdate :one
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless FROM object_storage_s3_credentials
 WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND status='active'
   AND managed_app_id IS NOT NULL AND rotation_parent_id IS NULL
 FOR UPDATE
@@ -80219,6 +80314,7 @@ func (q *Queries) ObjectS3CredentialRotationParentForUpdate(ctx context.Context,
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
 		&i.UrlDownloadClaimUntil,
+		&i.Keyless,
 	)
 	return i, err
 }
@@ -80246,7 +80342,7 @@ UPDATE object_storage_s3_credentials
 SET access_key_id=$4, secret_sealed=$5, kid=$6, last_used_at=NULL
 WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND status='active'
   AND managed_app_id IS NOT NULL AND rotation_parent_id IS NULL
-RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until
+RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless
 `
 
 type ObjectS3CredentialRotationReplaceParams struct {
@@ -80295,6 +80391,7 @@ func (q *Queries) ObjectS3CredentialRotationReplace(ctx context.Context, db DBTX
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
 		&i.UrlDownloadClaimUntil,
+		&i.Keyless,
 	)
 	return i, err
 }
@@ -80303,7 +80400,7 @@ const objectS3CredentialRotationStage = `-- name: ObjectS3CredentialRotationStag
 INSERT INTO object_storage_s3_credentials
 (id,account_id,bucket_id,access_key_id,secret_sealed,kid,label,permission,status,rotation_parent_id,rotation_wake_id,key_prefix)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',$9,$10,$11::text)
-RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until
+RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless
 `
 
 type ObjectS3CredentialRotationStageParams struct {
@@ -80362,6 +80459,7 @@ func (q *Queries) ObjectS3CredentialRotationStage(ctx context.Context, db DBTX, 
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
 		&i.UrlDownloadClaimUntil,
+		&i.Keyless,
 	)
 	return i, err
 }
@@ -81445,7 +81543,7 @@ func (q *Queries) ObjectURLCredentialForReceipt(ctx context.Context, db DBTX, ar
 const objectURLCredentialInsert = `-- name: ObjectURLCredentialInsert :one
 INSERT INTO object_storage_s3_credentials
 (id,account_id,bucket_id,access_key_id,secret_sealed,kid,label,permission,url_request,url_api_key_id,url_expires_at,url_receipt_id,issuer_account_id,issuer_access_revision)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::uuid,$11::timestamptz,$12::uuid,$13::uuid,$14::bigint) RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::uuid,$11::timestamptz,$12::uuid,$13::uuid,$14::bigint) RETURNING id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless
 `
 
 type ObjectURLCredentialInsertParams struct {
@@ -81510,6 +81608,7 @@ func (q *Queries) ObjectURLCredentialInsert(ctx context.Context, db DBTX, arg Ob
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
 		&i.UrlDownloadClaimUntil,
+		&i.Keyless,
 	)
 	return i, err
 }
@@ -81539,7 +81638,7 @@ func (q *Queries) ObjectURLCredentialLockBucket(ctx context.Context, db DBTX, ar
 }
 
 const objectURLMultipartCredential = `-- name: ObjectURLMultipartCredential :one
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials WHERE id=$1 AND url_request ? 'multipart' AND status='active'
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless FROM object_storage_s3_credentials WHERE id=$1 AND url_request ? 'multipart' AND status='active'
 AND object_url_issuer_live(account_id,bucket_id,url_api_key_id,permission,url_expires_at) FOR UPDATE
 `
 
@@ -81573,6 +81672,7 @@ func (q *Queries) ObjectURLMultipartCredential(ctx context.Context, db DBTX, id 
 		&i.IssuerAccessRevision,
 		&i.KeyPrefix,
 		&i.UrlDownloadClaimUntil,
+		&i.Keyless,
 	)
 	return i, err
 }
@@ -82997,9 +83097,9 @@ func (q *Queries) ObjectWorkloadCredentialDeleteExpired(ctx context.Context, db 
 const objectWorkloadCredentialInsert = `-- name: ObjectWorkloadCredentialInsert :exec
 
 INSERT INTO object_storage_workload_credentials
-    (id, account_id, bucket_id, caller_app_id, instance_id, access_key_id, secret_sealed, kid, permission, key_prefix, created_at, expires_at)
+    (id, account_id, bucket_id, caller_app_id, instance_id, access_key_id, secret_sealed, kid, permission, key_prefix, created_at, expires_at, binding_id)
 VALUES ($1, $2, $3, $4, $5, $6,
-        $7, $8, $9, $10, $11, $12)
+        $7, $8, $9, $10, $11, $12, $13)
 `
 
 type ObjectWorkloadCredentialInsertParams struct {
@@ -83015,6 +83115,7 @@ type ObjectWorkloadCredentialInsertParams struct {
 	KeyPrefix    pgtype.Text
 	CreatedAt    pgtype.Timestamptz
 	ExpiresAt    pgtype.Timestamptz
+	BindingID    pgtype.UUID
 }
 
 // ADR-20261122191423 slice 2: short-lived workload S3 credentials.
@@ -83032,13 +83133,14 @@ func (q *Queries) ObjectWorkloadCredentialInsert(ctx context.Context, db DBTX, a
 		arg.KeyPrefix,
 		arg.CreatedAt,
 		arg.ExpiresAt,
+		arg.BindingID,
 	)
 	return err
 }
 
 const objectWorkloadCredentialListLiveForApp = `-- name: ObjectWorkloadCredentialListLiveForApp :many
 SELECT id, bucket_id, permission, key_prefix FROM object_storage_workload_credentials
-WHERE caller_app_id = $1 AND expires_at > now()
+WHERE caller_app_id = $1 AND binding_id IS NULL AND expires_at > now()
 `
 
 type ObjectWorkloadCredentialListLiveForAppRow struct {
@@ -83103,8 +83205,10 @@ func (q *Queries) ObjectWorkloadCredentialRegrant(ctx context.Context, db DBTX, 
 }
 
 const objectWorkloadCredentialResolve = `-- name: ObjectWorkloadCredentialResolve :one
-SELECT c.id, c.account_id, c.bucket_id, c.caller_app_id, c.access_key_id, c.secret_sealed, c.kid, c.permission, c.key_prefix,
-       c.created_at, c.expires_at,
+SELECT c.id, c.account_id, c.bucket_id, c.caller_app_id, c.access_key_id, c.secret_sealed, c.kid,
+       COALESCE(kb.permission, c.permission)::text AS permission,
+       COALESCE(CASE WHEN c.binding_id IS NULL THEN c.key_prefix ELSE kb.key_prefix END, '')::text AS key_prefix,
+       c.created_at, c.expires_at, c.binding_id,
        b.app_id, b.org_id, b.name AS bucket_name, b.scope AS bucket_scope,
        b.region AS bucket_region, b.backend_id, b.backend_fingerprint,
        b.physical_name, b.state AS bucket_state, b.created_at AS bucket_created_at,
@@ -83112,7 +83216,9 @@ SELECT c.id, c.account_id, c.bucket_id, c.caller_app_id, c.access_key_id, c.secr
 FROM object_storage_workload_credentials c
 JOIN object_buckets b ON b.id = c.bucket_id AND b.account_id = c.account_id
 JOIN orgs o ON o.id = b.org_id
+LEFT JOIN object_storage_s3_credentials kb ON kb.id = c.binding_id
 WHERE c.access_key_id = $1 AND c.expires_at > now() AND b.state = 'ready' AND NOT o.deleted_pending
+  AND (c.binding_id IS NULL OR (kb.status = 'active' AND kb.keyless AND kb.bucket_id = c.bucket_id AND kb.managed_app_id = c.caller_app_id))
   AND b.environment_clone_operation_id IS NULL
   AND EXISTS (SELECT 1 FROM apps ca WHERE ca.id = c.caller_app_id AND ca.status <> 'deleted')
   AND EXISTS (SELECT 1 FROM instances i WHERE i.id::text = c.instance_id AND i.app_id = c.caller_app_id
@@ -83130,9 +83236,10 @@ type ObjectWorkloadCredentialResolveRow struct {
 	SecretSealed       []byte
 	Kid                string
 	Permission         string
-	KeyPrefix          pgtype.Text
+	KeyPrefix          string
 	CreatedAt          pgtype.Timestamptz
 	ExpiresAt          pgtype.Timestamptz
+	BindingID          pgtype.UUID
 	AppID              pgtype.UUID
 	OrgID              pgtype.UUID
 	BucketName         string
@@ -83152,6 +83259,9 @@ type ObjectWorkloadCredentialResolveRow struct {
 // owner rule object_storage_credential_live applies to compute keys. A grant
 // that uses: drops is revoked by deleting the row (ObjectWorkloadCredentialDelete);
 // one whose access or prefix changed is rescoped (ObjectWorkloadCredentialRegrant).
+// A credential issued from a keyless binding (ADR-20261208152756) resolves
+// only while that binding is active and keyless, with the binding's current
+// permission and key prefix, so revoking or narrowing it applies at once.
 func (q *Queries) ObjectWorkloadCredentialResolve(ctx context.Context, db DBTX, accessKeyID string) (ObjectWorkloadCredentialResolveRow, error) {
 	row := db.QueryRow(ctx, objectWorkloadCredentialResolve, accessKeyID)
 	var i ObjectWorkloadCredentialResolveRow
@@ -83167,6 +83277,7 @@ func (q *Queries) ObjectWorkloadCredentialResolve(ctx context.Context, db DBTX, 
 		&i.KeyPrefix,
 		&i.CreatedAt,
 		&i.ExpiresAt,
+		&i.BindingID,
 		&i.AppID,
 		&i.OrgID,
 		&i.BucketName,
@@ -90840,7 +90951,7 @@ func (q *Queries) ReadCloneCheckpointObjectPublication(ctx context.Context, db D
 }
 
 const readCloneCheckpointObjectPublicationCredentials = `-- name: ReadCloneCheckpointObjectPublicationCredentials :many
-SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until FROM object_storage_s3_credentials WHERE bucket_id=$1 ORDER BY id FOR UPDATE
+SELECT id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission, status, created_at, last_used_at, revoked_at, managed_app_id, managed_scope, managed_prefix, rotation_parent_id, rotation_wake_id, rotation_stamped_at, url_request, url_api_key_id, url_expires_at, url_receipt_id, issuer_account_id, issuer_access_revision, key_prefix, url_download_claim_until, keyless FROM object_storage_s3_credentials WHERE bucket_id=$1 ORDER BY id FOR UPDATE
 `
 
 func (q *Queries) ReadCloneCheckpointObjectPublicationCredentials(ctx context.Context, db DBTX, bucketID pgtype.UUID) ([]ObjectStorageS3Credential, error) {
@@ -90879,6 +90990,7 @@ func (q *Queries) ReadCloneCheckpointObjectPublicationCredentials(ctx context.Co
 			&i.IssuerAccessRevision,
 			&i.KeyPrefix,
 			&i.UrlDownloadClaimUntil,
+			&i.Keyless,
 		); err != nil {
 			return nil, err
 		}

@@ -2,7 +2,6 @@ package object
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -82,10 +81,15 @@ func (s *Service) ObjectStorageSecretSealReady() bool {
 }
 
 func viewObjectStorageComputeBinding(c state.ObjectS3Credential) api.ObjectStorageComputeBinding {
-	return api.ObjectStorageComputeBinding{
+	view := api.ObjectStorageComputeBinding{
 		ID: c.ID, BucketID: c.BucketID, Scope: c.ManagedScope, Prefix: c.ManagedPrefix, KeyPrefix: c.KeyPrefix,
-		Credential: viewObjectS3Credential(c), SecretKeys: ObjectStorageBindingSecretKeys(c.ManagedPrefix),
+		Credential: viewObjectS3Credential(c), SecretKeys: ObjectStorageBindingSecretKeys(c.ManagedPrefix), Keyless: c.Keyless,
 	}
+	if c.Keyless {
+		view.SecretKeys.AccessKeyID, view.SecretKeys.SecretAccessKey = "", ""
+		view.SecretKeys.CredentialsURI = c.ManagedPrefix + api.ObjectStorageKeylessCredentialsURISuffix
+	}
+	return view
 }
 
 func (s *Service) ListObjectStorageComputeBindings(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -112,6 +116,7 @@ func (s *Service) ListObjectStorageComputeBindings(w http.ResponseWriter, r *htt
 			items = append(items, item)
 		}
 	}
+	s.markAWSSDKDefaults(r.Context(), acct, app, bucket.Scope, items)
 	httpkit.WriteJSON(w, http.StatusOK, api.ObjectStorageComputeBindingList{Items: items})
 }
 
@@ -175,7 +180,9 @@ func (s *Service) CreateObjectStorageComputeBinding(w http.ResponseWriter, r *ht
 		return
 	}
 	s.publishObjectStorageComputeBinding(r.Context(), acct, app, bucket, credential)
-	httpkit.WriteJSON(w, http.StatusCreated, viewObjectStorageComputeBinding(credential))
+	views := []api.ObjectStorageComputeBinding{viewObjectStorageComputeBinding(credential)}
+	s.markAWSSDKDefaults(r.Context(), acct, app, bucket.Scope, views)
+	httpkit.WriteJSON(w, http.StatusCreated, views[0])
 }
 
 // newObjectStorageComputeBinding shares sealing, quota and atomic secret custody
@@ -195,6 +202,17 @@ func (s *Service) newObjectStorageComputeBinding(ctx context.Context, acct state
 		keySet[row.Key] = true
 	}
 	secretValues := ObjectStorageBindingSecretValues(keys, s.Host.ObjectStorage().PublicEndpoint, s.Host.ObjectStorage().PublicRegion, bucket.Name, "", "")
+	awsDefaults := false
+	if req.Keyless {
+		if prob := s.keylessProblem(acct, app); prob != nil {
+			return state.ObjectS3Credential{}, prob, nil
+		}
+		if prob, err := s.keylessBucketNameProblem(ctx, acct, app, bucket, ""); err != nil || prob != nil {
+			return state.ObjectS3Credential{}, prob, err
+		}
+		awsDefaults = keylessAWSDefaultsAvailable(secretRows, app)
+		secretValues = s.keylessBindingSecretValues(req.Prefix, bucket.Name, false)
+	}
 	for _, item := range secretValues {
 		if keySet[item.key] {
 			// The default prefix maps punctuation to "_" and truncates, so two
@@ -241,6 +259,11 @@ func (s *Service) newObjectStorageComputeBinding(ctx context.Context, acct state
 		credentialID = uuid.NewString()
 	}
 	secretValues = ObjectStorageBindingSecretValues(keys, s.Host.ObjectStorage().PublicEndpoint, s.Host.ObjectStorage().PublicRegion, bucket.Name, accessKeyID, secretAccessKey)
+	if req.Keyless {
+		// The row keeps a key so every column and inventory keeps its
+		// shape; it is never delivered and never resolves.
+		secretValues = s.keylessBindingSecretValues(req.Prefix, bucket.Name, awsDefaults)
+	}
 	secrets, prob := s.SealObjectStorageBindingValues(acct, app, credentialID, bucket.Scope, secretValues, limits)
 	if prob != nil {
 		return state.ObjectS3Credential{}, prob, nil
@@ -249,7 +272,7 @@ func (s *Service) newObjectStorageComputeBinding(ctx context.Context, acct state
 		ID: credentialID, AccountID: acct.ID, BucketID: bucket.ID, AccessKeyID: accessKeyID,
 		SecretSealed: sealed, KID: kid, Label: req.Label, Permission: req.Permission,
 		Status: state.ObjectS3CredentialStatusActive, ManagedAppID: app.ID, ManagedScope: bucket.Scope, ManagedPrefix: req.Prefix,
-		KeyPrefix: req.KeyPrefix,
+		KeyPrefix: req.KeyPrefix, Keyless: req.Keyless,
 	}, Secrets: secrets, MaxCredentialsPerBucket: api.MaxObjectS3CredentialsPerBucket, MaxSecretsPerApp: limits.SecretCountMax,
 		Borrowed: bucket.AppID != app.ID})
 	if err != nil {
@@ -349,6 +372,11 @@ func (s *Service) RotateObjectStorageComputeBinding(w http.ResponseWriter, r *ht
 		BucketProblem(w, state.ErrNotFound)
 		return
 	}
+	if credential.Keyless {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "object_storage_binding_keyless", "Keyless bindings have no key to rotate",
+			"this binding issues short-lived credentials from the app's workload identity; there is no stored key to rotate"))
+		return
+	}
 	wakeID, err := store.PendingObjectS3CredentialRotation(r.Context(), acct.ID, bucket.ID, credential.ID)
 	if err != nil {
 		BucketProblem(w, err)
@@ -392,77 +420,5 @@ func (s *Service) RotateObjectStorageComputeBinding(w http.ResponseWriter, r *ht
 			return
 		}
 	}
-	if err := store.StampObjectS3CredentialRotation(r.Context(), app.ID, wakeID); err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not stamp runtime configuration change; retry rotation"))
-		return
-	}
-	if _, err := state.InvalidateAppSnapshotsAtExistingStamp(r.Context(), s.Host.Store(), app.ID); err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not invalidate application snapshots"))
-		return
-	}
-	deployments, err := s.Host.Store().ListDeploymentsForApp(r.Context(), app.ID, 0, 0)
-	if err != nil {
-		BucketProblem(w, err)
-		return
-	}
-	hasLive := false
-	for _, deployment := range deployments {
-		if deployment.Status == state.DeployLive {
-			hasLive = true
-			break
-		}
-	}
-	resident := false
-	if !hasLive {
-		instances, err := s.Host.Store().ListInstancesForApp(r.Context(), app.ID)
-		if err != nil {
-			BucketProblem(w, err)
-			return
-		}
-		for _, instance := range instances {
-			if state.State(instance.State).CountsForRAM() {
-				resident = true
-				break
-			}
-		}
-	}
-	// Resident instances without a live deployment still hold the previous
-	// credential: queue the same rolling runtime refresh a live app gets, as
-	// managed PostgreSQL rotation does, instead of refusing the rotation on
-	// every retry while the staged credential waits.
-	if !hasLive && !resident {
-		if err := store.FinalizeObjectS3CredentialRotationsForApp(r.Context(), app.ID, wakeID); err != nil {
-			BucketProblem(w, err)
-			return
-		}
-		response := viewObjectStorageComputeBinding(rotated)
-		s.Host.EmitAudit(r.Context(), "object_storage.compute_binding_rotated", &acct.ID, map[string]any{"app_id": app.ID, "bucket_id": bucket.ID, "binding_id": credential.ID, "wake_id": wakeID})
-		httpkit.WriteJSON(w, http.StatusOK, response)
-		return
-	}
-	claimed := false
-	if app.Status == state.AppActive {
-		claimed, err = s.Host.ClaimAppRestart(r.Context(), s.Host.Store(), app.ID)
-		if err != nil {
-			api.WriteProblem(w, api.ErrCapacity("could not claim runtime configuration refresh"))
-			return
-		}
-	}
-	payload, err := json.Marshal(map[string]string{"app_id": app.ID, "wake_id": wakeID})
-	if err == nil {
-		err = s.Host.Notify(r.Context(), db.NotifyRuntimeConfigRestart, string(payload))
-	}
-	if err != nil {
-		if claimed {
-			if releaseErr := s.Host.ReleaseAppRestartClaim(context.WithoutCancel(r.Context()), s.Host.Store(), app.ID); releaseErr != nil {
-				s.Host.Logger().Error("binding rotation: release failed restart claim", "app", app.ID, "err", releaseErr)
-			}
-		}
-		api.WriteProblem(w, api.ErrCapacity("could not queue runtime configuration refresh; retry rotation"))
-		return
-	}
-	s.Host.EmitAudit(r.Context(), "object_storage.compute_binding_rotated", &acct.ID, map[string]any{"app_id": app.ID, "bucket_id": bucket.ID, "binding_id": credential.ID, "wake_id": wakeID})
-	response := viewObjectStorageComputeBinding(rotated)
-	response.RotationPending = true
-	httpkit.WriteJSON(w, http.StatusOK, response)
+	s.refreshBindingRuntime(w, r, acct, app, bucket, store, credential.ID, wakeID, viewObjectStorageComputeBinding(rotated), "object_storage.compute_binding_rotated")
 }

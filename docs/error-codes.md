@@ -420,6 +420,8 @@ HTTP 501 Not Implemented · Billing provider not initialised; State store not in
 
 HTTP 403 Forbidden · Binding not granted
 
+Bind the bucket keyless in this environment: gregale add bucket BUCKET --app APP --env ENV --keyless.
+
 ### `binding_verification_budget_full`
 
 HTTP 429 Too Many Requests · Verification budget full
@@ -3967,6 +3969,8 @@ HTTP 409 Conflict · Cache not bound
 HTTP 409 Conflict · Read-only sessions not available
 
 Connect without --read-only using a key with deploy:write.
+
+See [Redis-compatible caches (Valkey)](redis.md).
 
 ### `registry_credential_not_found`
 

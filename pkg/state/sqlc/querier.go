@@ -6612,6 +6612,7 @@ type Querier interface {
 	ObjectReadUsageRecordMetrics(ctx context.Context, db DBTX, arg ObjectReadUsageRecordMetricsParams) error
 	ObjectReadUsageSubjects(ctx context.Context, db DBTX, arg ObjectReadUsageSubjectsParams) ([]ObjectReadUsageSubjectsRow, error)
 	ObjectRouteWriteSettle(ctx context.Context, db DBTX, arg ObjectRouteWriteSettleParams) (int64, error)
+	ObjectS3BindingDeleteSecretKeys(ctx context.Context, db DBTX, arg ObjectS3BindingDeleteSecretKeysParams) (int64, error)
 	ObjectS3BindingDeleteSecrets(ctx context.Context, db DBTX, managedObjectStorageCredentialID pgtype.UUID) (int64, error)
 	ObjectS3BindingLockApp(ctx context.Context, db DBTX, arg ObjectS3BindingLockAppParams) (pgtype.UUID, error)
 	ObjectS3BindingLockBorrower(ctx context.Context, db DBTX, arg ObjectS3BindingLockBorrowerParams) (pgtype.UUID, error)
@@ -6624,6 +6625,10 @@ type Querier interface {
 	ObjectS3CredentialCount(ctx context.Context, db DBTX, bucketID pgtype.UUID) (int64, error)
 	ObjectS3CredentialGet(ctx context.Context, db DBTX, arg ObjectS3CredentialGetParams) (ObjectStorageS3Credential, error)
 	ObjectS3CredentialInsert(ctx context.Context, db DBTX, arg ObjectS3CredentialInsertParams) (ObjectStorageS3Credential, error)
+	// Converts a keyed binding to keyless (ADR-20261208152756): a fresh key that
+	// is never delivered replaces the current one, which the caller stages as
+	// the rotation's previous credential.
+	ObjectS3CredentialKeylessReplace(ctx context.Context, db DBTX, arg ObjectS3CredentialKeylessReplaceParams) (ObjectStorageS3Credential, error)
 	ObjectS3CredentialList(ctx context.Context, db DBTX, arg ObjectS3CredentialListParams) ([]ObjectStorageS3Credential, error)
 	ObjectS3CredentialListForRekey(ctx context.Context, db DBTX, arg ObjectS3CredentialListForRekeyParams) ([]ObjectStorageS3Credential, error)
 	ObjectS3CredentialLockBucket(ctx context.Context, db DBTX, arg ObjectS3CredentialLockBucketParams) (pgtype.UUID, error)
@@ -6772,6 +6777,9 @@ type Querier interface {
 	// owner rule object_storage_credential_live applies to compute keys. A grant
 	// that uses: drops is revoked by deleting the row (ObjectWorkloadCredentialDelete);
 	// one whose access or prefix changed is rescoped (ObjectWorkloadCredentialRegrant).
+	// A credential issued from a keyless binding (ADR-20261208152756) resolves
+	// only while that binding is active and keyless, with the binding's current
+	// permission and key prefix, so revoking or narrowing it applies at once.
 	ObjectWorkloadCredentialResolve(ctx context.Context, db DBTX, accessKeyID string) (ObjectWorkloadCredentialResolveRow, error)
 	ObjectWriteInsert(ctx context.Context, db DBTX, arg ObjectWriteInsertParams) error
 	ObjectWriteKeyFenced(ctx context.Context, db DBTX, arg ObjectWriteKeyFencedParams) (bool, error)

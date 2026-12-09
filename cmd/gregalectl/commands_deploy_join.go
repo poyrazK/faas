@@ -869,6 +869,10 @@ func deployJoinApplyWithContext(ctx context.Context, opts *deployJoinOptions, re
 		// with faas_builder_base_ref when using a mirror.
 		builderBaseRef = "ghcr.io/poyrazk/builder-base@sha256:" + digest
 	}
+	// ADR-20261027090010 §2: the agent base the release was built with, when
+	// the release manifest carries it; empty leaves group_vars'
+	// imaged_agent_base_ref in force.
+	agentBaseRef := joinAgentBaseRef(m.Release.AgentBaseDigest)
 	manifestSANs, err := joinHostSANs(m, opts.Node)
 	if err != nil {
 		return 1, err
@@ -967,6 +971,7 @@ func deployJoinApplyWithContext(ctx context.Context, opts *deployJoinOptions, re
 		"faas_join_release_signature_source":   signature,
 		"faas_join_release_sbom_source":        sbom,
 		"faas_join_builder_base_ref":           builderBaseRef,
+		"faas_join_agent_base_ref":             agentBaseRef,
 		"faas_join_bootstrap_contract_sha256":  bootstrapContractSHA256,
 		"faas_join_peer_contract_sha256":       peerContractSHA256,
 		"faas_join_environment_sha256":         environmentSHA256,
@@ -2237,4 +2242,15 @@ func emitDeployJoinReport(report deployJoinReport, applied bool, jsonOut bool) i
 		_, _ = fmt.Fprintf(os.Stdout, "  timing %s=%dms\n", timing.Phase, timing.DurationMS)
 	}
 	return 0
+}
+
+// joinAgentBaseRef names the agent-base image a release manifest pins, or ""
+// when it pins none. The repository is the platform's published agent base
+// (images.yml); the digest is what makes the reference immutable.
+func joinAgentBaseRef(digest string) string {
+	digest = strings.TrimPrefix(strings.TrimSpace(digest), "sha256:")
+	if digest == "" {
+		return ""
+	}
+	return "ghcr.io/poyrazk/agent-base@sha256:" + digest
 }

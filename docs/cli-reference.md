@@ -51,6 +51,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`domain`](#domain) | Manage custom domains |
 | [`edge`](#edge) | Manage edge rules, rule lists, caching and CORS |
 | [`postgres`](#postgres) | Create, attach and restore managed PostgreSQL databases |
+| [`redis`](#redis) | Create and bind Redis-compatible caches (Valkey) |
 | [`bucket`](#bucket) | Manage object storage buckets |
 | [`export`](#export) | Verify and compare saved JSON Lines exports offline |
 | [`ai`](#ai) | Configure the AI gateway |
@@ -936,7 +937,7 @@ gregale add postgres --database orders --app checkout --scope staging --with-mig
 
 Provision or attach object storage and inject sealed S3 settings
 
-`gregale add bucket [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--region <REGION>] [--object-lock] [--public] [--serve-at <PATH>] [--permission <MODE>] [--label <LABEL>] [--prefix <PREFIX>] [--key-prefix <KEYS/>] [--wait-timeout <DURATION>] <name>`
+`gregale add bucket [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--region <REGION>] [--object-lock] [--public] [--serve-at <PATH>] [--permission <MODE>] [--label <LABEL>] [--prefix <PREFIX>] [--key-prefix <KEYS/>] [--keyless] [--wait-timeout <DURATION>] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -951,6 +952,7 @@ Provision or attach object storage and inject sealed S3 settings
 | `--label <LABEL>` | bucket-scoped compute credential label |  |
 | `--prefix <PREFIX>` | injected storage secret prefix |  |
 | `--key-prefix <KEYS/>` | limit the binding to object keys under this prefix |  |
+| `--keyless` | bind without a stored key; 30-minute workload credentials (preview) |  |
 | `--wait-timeout <DURATION>` | readiness timeout |  |
 
 ### add redis
@@ -7748,6 +7750,229 @@ Read-only by default: one statement in a READ ONLY transaction that is always ro
 --json prints typed rows: numbers, booleans and json stay typed; NULL is null; other values are PostgreSQL text.
 
 
+## redis
+
+Create and bind Redis-compatible caches (Valkey)
+
+`gregale redis [<subcommand>]`
+
+### redis exec
+
+Send one Redis command to a cache through a bound app
+
+`gregale redis exec [--app <APP>] [--wait-timeout <DURATION>] <name> <command> [arg...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | bound app the command runs through (defaults to the only bound app) |  |
+| `--wait-timeout <DURATION>` | how long to wait for the reply (default 5m) |  |
+
+Examples:
+
+```sh
+gregale redis exec sessions PING
+gregale redis exec sessions --app web LRANGE queue 0 -1
+```
+
+The command runs in a short task VM of the bound app and reaches the cache over its private address, so it obeys the same binding and command rules as the app.
+
+One command per call; commands that stream (SUBSCRIBE, MONITOR) are refused. Put `--` before a command whose first word starts with a dash.
+
+### redis list
+
+List Redis-compatible caches
+
+### redis create
+
+Create a Redis-compatible cache
+
+`gregale redis create [--memory <MB>] [--eviction-policy <POLICY>] [--idle-timeout <SECONDS>] [--no-wait] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--memory <MB>` | data size in MB, a multiple of 32 up to 512 (default 128) |  |
+| `--eviction-policy <POLICY>` | what to evict when full (default allkeys-lru) | one of `allkeys-lru` · `allkeys-lfu` · `allkeys-random` · `volatile-lru` · `volatile-lfu` · `volatile-random` · `volatile-ttl` · `noeviction` |
+| `--idle-timeout <SECONDS>` | seconds without traffic before the cache parks (default 900) |  |
+| `--no-wait` | return once the cache is created, without waiting until it is live |  |
+
+Examples:
+
+```sh
+gregale redis create sessions --memory 128
+```
+
+### redis get
+
+Show one Redis-compatible cache
+
+`gregale redis get <name>`
+
+### redis bind
+
+Let an app call the cache and set its connection URL
+
+`gregale redis bind [--app <APP>] [--env <KEY>] [--environment <ENV>] [--replace] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | app that receives the URL (defaults to the linked app) |  |
+| `--env <KEY>` | environment variable (default REDIS_URL) |  |
+| `--environment <ENV>` | project environment the binding serves (default production); only its deployments may connect |  |
+| `--replace` | replace a variable of that name the app already has |  |
+
+Examples:
+
+```sh
+gregale redis bind sessions --app web
+gregale redis bind sessions-staging --app web --environment staging
+```
+
+### redis unbind
+
+Stop an app from calling the cache
+
+`gregale redis unbind [--app <APP>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | app that loses access (defaults to the linked app) |  |
+
+Examples:
+
+```sh
+gregale redis unbind sessions --app web
+```
+
+The app&#39;s connection variable stays set; unset it with `gregale env unset`.
+
+### redis resize
+
+Change a cache&#39;s size, eviction policy or idle timeout; data is kept
+
+`gregale redis resize [--memory <MB>] [--eviction-policy <POLICY>] [--evict] [--idle-timeout <SECONDS>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--memory <MB>` | new data size in MB |  |
+| `--eviction-policy <POLICY>` | new eviction policy | one of `allkeys-lru` · `allkeys-lfu` · `allkeys-random` · `volatile-lru` · `volatile-lfu` · `volatile-random` · `volatile-ttl` · `noeviction` |
+| `--evict` | allow shrinking below the data the cache holds |  |
+| `--idle-timeout <SECONDS>` | new seconds without traffic before the cache parks; needs no new VM |  |
+
+Examples:
+
+```sh
+gregale redis resize sessions --memory 256
+gregale redis resize sessions --idle-timeout 3600
+```
+
+### redis connect
+
+Open an interactive Redis client on a cache through a bound app
+
+`gregale redis connect [--app <APP>] [--env <ENV>] [--read-only] [--port <N>] [--address <A>] [--proxy] [--wait-timeout <D>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | bound app that carries the session (default: the first bound for the environment) |  |
+| `--env <ENV>` | environment whose binding to use (default production) (also --environment) |  |
+| `--read-only` | allow read commands only; keys without deploy:write always get this |  |
+| `--port <N>` | local port (default: a free port) |  |
+| `--address <A>` | local address to listen on (default 127.0.0.1) |  |
+| `--proxy` | keep the tunnel open for another client instead of starting one |  |
+| `--wait-timeout <D>` | maximum time to wait for the session VM to start |  |
+
+Examples:
+
+```sh
+gregale redis connect sessions
+gregale redis connect sessions --read-only --env staging
+gregale redis connect sessions --proxy --port 6380
+```
+
+Runs valkey-cli or redis-cli against a local tunnel through a session VM of the bound app; without either it opens its own prompt. Arguments after -- go to the client, or are sent as one command by the prompt.
+
+No password is involved: the cache admits the bound app&#39;s session VM. A read-only session is enforced by the cache proxy, so no client can write through it.
+
+Needs interactive sessions; the session VM is billed as a task of the bound app.
+
+### redis export
+
+Write a cache&#39;s keys to an RDB file
+
+`gregale redis export [--output <FILE>] [--app <APP>] [--env <ENV>] [--wait-timeout <D>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output <FILE>` | file to write (default standard output, never a terminal) |  |
+| `--app <APP>` | bound app that carries the session (default: the first bound for the environment) |  |
+| `--env <ENV>` | environment whose binding to use (default production) (also --environment) |  |
+| `--wait-timeout <D>` | maximum time to wait for the session VM to start |  |
+
+Examples:
+
+```sh
+gregale redis export sessions --output sessions.rdb
+gregale redis export sessions --env staging > staging.rdb
+```
+
+Reads every key with SCAN, DUMP and PTTL through a session of a bound app, like redis connect, and writes a standard RDB file that Redis, Valkey and `gregale redis import` load.
+
+The cache keeps serving. Each key is copied whole, but keys written while the export runs may be missing or newer: stop writers for an exact copy.
+
+Uses a read-only session where those are on.
+
+### redis import
+
+Load an RDB file into a cache
+
+`gregale redis import [--merge] [--replace] [--yes] [--app <APP>] [--env <ENV>] [--wait-timeout <D>] <name> <file|->`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--merge` | keep the cache&#39;s keys and overwrite those the file holds |  |
+| `--replace` | empty the cache first (asks you to type its name) |  |
+| `--yes` | skip the typed confirmation of --replace |  |
+| `--app <APP>` | bound app that carries the session (default: the first bound for the environment) |  |
+| `--env <ENV>` | environment whose binding to use (default production) (also --environment) |  |
+| `--wait-timeout <D>` | maximum time to wait for the session VM to start |  |
+
+Examples:
+
+```sh
+gregale redis import sessions sessions.rdb
+gregale redis import sessions dump.rdb --merge
+gregale redis import sessions dump.rdb --replace --yes
+```
+
+Loads each key with RESTORE through a session of a bound app. Without --merge or --replace a cache that holds keys is refused.
+
+Reads RDB files of Redis up to 7.2 and of Valkey; keys of database 0 only. Keys whose expiry has passed are skipped, and function libraries are not loaded.
+
+A damaged file, or one in an RDB version the cache cannot read, is refused before anything changes. A key the cache refuses (out of memory) stops the import; the keys already loaded stay, and the command says how many. With --replace from standard input, pass --yes.
+
+### redis update
+
+Move a cache to the current Valkey release; its data is kept
+
+`gregale redis update <name>`
+
+### redis restart
+
+Restart a Redis-compatible cache; its data is kept
+
+`gregale redis restart <name>`
+
+### redis delete
+
+Delete a Redis-compatible cache and its data
+
+`gregale redis delete [--yes] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | skip the typed confirmation |  |
+
+
 ## bucket
 
 Manage object storage buckets
@@ -12510,7 +12735,7 @@ Add Gregale&#39;s hosted MCP server to your agents
 | `--check` | only check why an agent does not see Gregale; changes nothing |  |
 | `--ci` | set up an agent in GitHub Actions: key, repository secret, workflow |  |
 | `--repo <OWNER/NAME>` | GitHub repository for --ci (default: the current clone&#39;s) |  |
-| `--scopes <LIST>` | agent key scopes for --ci (default agent,deploy:write) |  |
+| `--scopes <LIST>` | agent key scopes for --ci (default: what --toolsets needs; agent,deploy:write for core) |  |
 | `--approvals <LIST>` | kinds of action the --ci key needs approval for (default: the account&#39;s, billing only unless changed; all; none) |  |
 
 Examples:
@@ -12522,11 +12747,12 @@ gregale mcp connect --client claude-code --project
 gregale mcp connect --headless --yes
 gregale mcp connect --check
 gregale mcp connect --ci --repo acme/api
+gregale mcp connect --headless --toolsets sandbox --yes
 ```
 
 With no --client, connects the clients it finds on this machine, asking for each one in a terminal.
 
-The agent signs in through your browser the first time it connects; nothing secret is written. --headless mints an agent key instead and the config reads it from GREGALE_AGENT_KEY.
+The agent signs in through your browser the first time it connects; nothing secret is written. --headless mints an agent key instead and the config reads it from GREGALE_AGENT_KEY. The key holds deploy:write, or only sandboxes:write when --toolsets is sandbox alone; --ci does the same unless --scopes names the scopes.
 
 Claude Code is configured with claude mcp add; Codex&#39;s ~/.codex/config.toml gets only its [mcp_servers.gregale] table; Cursor, VS Code, Windsurf and Antigravity get a gregale entry in their JSON config, keeping everything else; Antigravity signs in only through the browser, so --headless skips it. Claude Desktop adds remote servers only in its settings, so connect prints those steps.
 

@@ -1,4 +1,4 @@
--- filename: 20261209122923200_apps_managed_kind_validate.sql
+-- filename: 20261209161856200_apps_managed_kind_validate.sql
 -- migration-compat: expand
 
 -- +goose Up
