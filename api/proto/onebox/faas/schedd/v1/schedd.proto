@@ -1531,6 +1531,9 @@ message SandboxRunStart {
   string browser_dialogs = 35;
   // A pinned template job cold-boots image_key instead of using a mutable warm slot.
   bool pinned_template_build = 36;
+  // ADR-20261207161113 §3: start a Docker Engine in the session before it
+  // is ready.
+  bool docker = 37;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.

@@ -290,6 +290,23 @@
   notify: restart faas-vmmd
   when: not (faas_vmmd_build_registry_mirror | default(false) | bool)
 
+- name: vmmd_service — install vmmd's sandbox Docker Hub cache drop-in (ADR-20261207161113)
+  ansible.builtin.template:
+    src: 99-faas-vmmd-sandbox-registry-cache.conf.j2
+    dest: /etc/systemd/system/faas-vmmd.service.d/99-faas-vmmd-sandbox-registry-cache.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart faas-vmmd
+  when: faas_vmmd_sandbox_registry_cache | default(false) | bool
+
+- name: vmmd_service — remove vmmd's sandbox Docker Hub cache drop-in (ADR-20261207161113)
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-vmmd.service.d/99-faas-vmmd-sandbox-registry-cache.conf
+    state: absent
+  notify: restart faas-vmmd
+  when: not (faas_vmmd_sandbox_registry_cache | default(false) | bool)
+
 - name: vmmd_service — install app outbound relay target (ADR-989)
   ansible.builtin.template:
     src: 99-faas-outbound-relay.conf.j2

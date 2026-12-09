@@ -573,6 +573,9 @@ var ErrRollbackDeclined = &errRollbackDeclined
 var FakeStripeLiveKey = &fakeStripeLiveKey
 var GithubActionDefaultSHA = &githubActionDefaultSHA
 var JsonOutput = &jsonOutput
+
+// CmdSandboxJobs is the `gregale sandbox job` dispatcher (JSON parity test).
+var CmdSandboxJobs = cmdSandboxJobs
 var SecretImportRunner = &secretImportRunner
 var LoopbackBindRegex = &loopbackBindRegex
 var McpNativeCheckWorkers = &mcpNativeCheckWorkers

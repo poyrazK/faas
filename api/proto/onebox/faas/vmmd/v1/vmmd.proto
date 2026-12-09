@@ -3767,6 +3767,10 @@ message RunSandboxStart {
   // dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
   // gregale-browser's start command.
   string browser_dialogs = 38;
+  // ADR-20261207161113 §3: guest-init starts a Docker Engine (docker_start)
+  // after the boot or restore, before the session is ready. A session
+  // restoring its own pause capture already runs it.
+  bool docker = 39;
 }
 
 // RunSandboxAction is one browser action on a live session
