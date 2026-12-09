@@ -39,6 +39,12 @@ var titles = map[string]string{
 	AcceptableUse: "Acceptable Use Policy",
 }
 
+var descriptions = map[string]string{
+	Terms:         "Gregale Terms of Service covering account eligibility, hosting plans, acceptable use, service changes, and liability.",
+	Privacy:       "Gregale Privacy Policy explaining what account, billing, and operational data we collect, how we use it, and your GDPR rights.",
+	AcceptableUse: "Gregale Acceptable Use Policy listing prohibited workloads, network abuse rules, and enforcement procedures.",
+}
+
 // Config holds the operator facts the documents quote.
 type Config struct {
 	// IndividualOperator is true while a person, not a company, runs the
@@ -141,12 +147,17 @@ func Load() (Config, error) {
 // Title returns a document's display title, or "" for an unknown name.
 func Title(doc string) string { return titles[doc] }
 
+// Description returns a document's meta description, or "" for an unknown name.
+func Description(doc string) string { return descriptions[doc] }
+
 type page struct {
-	Doc       string
-	Title     string
-	Nonce     string
-	C         Config
-	Documents []link
+	Doc         string
+	Title       string
+	Description string
+	Canonical   string
+	Nonce       string
+	C           Config
+	Documents   []link
 }
 
 type link struct{ Path, Title string }
@@ -163,7 +174,14 @@ func Render(c Config, doc, nonce string) ([]byte, error) {
 	if missing := c.Missing(); len(missing) > 0 {
 		return nil, fmt.Errorf("legal: unpublished, legal.json is missing %s", strings.Join(missing, ", "))
 	}
-	p := page{Doc: doc, Title: title, Nonce: nonce, C: c}
+	p := page{
+		Doc:         doc,
+		Title:       title,
+		Description: descriptions[doc],
+		Canonical:   "https://gregale.dev/" + doc,
+		Nonce:       nonce,
+		C:           c,
+	}
 	for _, d := range Documents {
 		p.Documents = append(p.Documents, link{Path: "/" + d, Title: titles[d]})
 	}

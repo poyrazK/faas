@@ -25519,6 +25519,39 @@
     "kind": "operational"
   },
   {
+    "table": "analytics_archive_days",
+    "columns": [
+      "account_id",
+      "archived_at",
+      "bytes",
+      "claim_id",
+      "claimed_at",
+      "day",
+      "environment_id",
+      "events",
+      "object_key",
+      "parts",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_daily",
+    "columns": [
+      "account_id",
+      "customers",
+      "day",
+      "environment_id",
+      "events",
+      "name",
+      "subject_events",
+      "subject_value_sum",
+      "subjects",
+      "value_sum"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "analytics_events",
     "columns": [
       "account_id",

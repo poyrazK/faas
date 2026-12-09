@@ -191,7 +191,7 @@ artifact contents.
 | Group | Fields |
 |---|---|
 | Ownership | `epoch` and `incarnation` of the vmmd that last wrote the block |
-| Kind | `app` (service, function or worker mode), `job`, `app_task`, `execution`, `builder` |
+| Kind | `app` (service, function or worker mode), `job`, `app_task`, `execution`, `builder`, `sandbox` (read and killed until the session amendment's step 2) |
 | Firecracker | exe path, device and inode, Firecracker version, launch method (cold boot or restore plus snapshot ID), vCPU count, memory MiB, API socket path |
 | Guest | drive0 base digest, guest-init protocol version, drive1 identity |
 | Instance | app, account and deployment IDs; plan, port, healthcheck path, execution mode, runtime, workload names, liveness and readiness probe JSON, startup deadline, quiet-pause-after, image-healthcheck flag; boot, ready and framework-ready times; startup CPU boost deadline |
@@ -626,6 +626,7 @@ records.
 | App task, execution | slice 3b | Verified kill and teardown at restart (`resolved = killed`). Their I/O streams through vmmd break regardless, and both run at most once, so the coordinator reports `execution_transport_failed`. They no longer force a drain. |
 | Builder | slice 3b | Verified kill and teardown (`resolved = killed`). builderd's export call ends with vmmd, so the in-flight build is lost, as without adoption. No regression, and no drain. |
 | Environment qualification | — | Native mode only; unchanged |
+| Sandbox session | 2026-12-09 (ADR-20261122132055 amendment "adoption across a vmmd restart") | Step 1: read and killed (`resolved = killed`), so the release that adopts sessions can roll back. Step 2, behind `FAAS_VMMD_ADOPT_SANDBOX_SESSIONS`: adopted, with its `sandbox` block, and kept for its owner's reattach. |
 | App instance on a claimed prepared network | 2026-10-22 | Adopted, like any app instance (§2 slice 2 note) |
 | Prepared spare | — | Not adopted (§2) |
 
