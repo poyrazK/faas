@@ -216,8 +216,10 @@ func convertAuthImport(provider, path, hashesPath string) ([]authImportConverted
 		return convertClerkImport(path)
 	case "cognito":
 		return convertCognitoImport(path)
+	case "supabase":
+		return convertSupabaseImport(path)
 	}
-	return nil, fmt.Errorf("--from must be auth0, clerk or cognito, not %q", provider)
+	return nil, fmt.Errorf("--from must be auth0, clerk, cognito or supabase, not %q", provider)
 }
 
 // auth0ExportUser is one row of Auth0's bulk user export (NDJSON).
