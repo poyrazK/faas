@@ -231,6 +231,7 @@ Create the session with `"docker": true` (CLI `gregale sandbox session create --
 - **Ports.** Publish a container port on the session (`docker run -p 3000:3000 …`) and expose 3000 like any other port. A port published to a container address only (`-p 172.30.0.2:3000:3000`) cannot be exposed.
 - **Network rules.** Containers leave through the session, so its network mode, egress policy and domain rules apply to them too.
 - **Privileges.** `--privileged` containers are allowed: the VM is the boundary, and they reach nothing the session's root cannot.
+- **Jobs.** A sandbox job takes `"docker": true` too (CLI `gregale sandbox job run --docker -- docker compose up --abort-on-container-exit`, MCP `gregale_start_sandbox_job` with `docker`). Docker is up before the checkout, a rerun and `sandbox job debug` keep it, and a daemon that does not start fails the job in `provisioning` with `sandbox_docker_unavailable` and the reason.
 
 ## Choose a network mode
 

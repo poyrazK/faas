@@ -945,6 +945,12 @@ to boot the latest ready build of an account-owned template. The receipt records
 rule covers that domain and its subdomains. Account deny rules still apply.
 The job receipt records the effective `network` at admission. The CLI accepts
 `--network` and repeatable `--allow-domain` and `--deny-domain` flags.
+Set `docker: true` (CLI `--docker`) to start a Docker Engine in the job's
+sandbox before the source is prepared, so `docker compose up` or a
+Testcontainers suite works as the command. The job needs at least 1024 MB, a
+rerun and `sandbox job debug` keep the flag, and a daemon that does not start
+fails the job in `provisioning` with `sandbox_docker_unavailable` and the
+reason.
 
 `gregale_check_sandbox_job` checks a proposed job using the same account scopes as
 submission. Pass its repository or snapshot ID, command, and any template,

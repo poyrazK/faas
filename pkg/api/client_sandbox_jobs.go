@@ -73,6 +73,10 @@ type CreateSandboxJobRequest struct {
 	Command        []string              `json:"command" jsonschema:"Program and arguments to run directly in the checkout"`
 	Artifact       string                `json:"artifact,omitempty" jsonschema:"Result directory relative to the checkout"`
 	TimeoutSeconds int                   `json:"timeout_seconds,omitempty" jsonschema:"Command timeout in seconds; defaults to the plan's limit"`
+	// Docker starts a Docker Engine in the job's session before the source
+	// is prepared (ADR-20261207161113 §8); the session needs
+	// SandboxDockerRAMMBMin.
+	Docker bool `json:"docker,omitempty" jsonschema:"Start a Docker Engine in the job's session before the command runs, for docker compose or Testcontainers"`
 }
 
 func (r CreateSandboxJobRequest) Validate() *Problem {
@@ -154,6 +158,8 @@ type SandboxJob struct {
 	RerunOf        string `json:"rerun_of,omitempty"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 	Template       string `json:"template,omitempty"`
+	// Docker says the job's session runs a Docker Engine.
+	Docker bool `json:"docker,omitempty"`
 	// Network is the effective egress policy at admission.
 	Network         *SandboxNetwork                  `json:"network,omitempty"`
 	Secrets         []SandboxJobSecretBinding        `json:"secrets,omitempty"`
