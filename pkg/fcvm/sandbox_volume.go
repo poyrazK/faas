@@ -208,6 +208,48 @@ func (v *SandboxVolumes) Remove(accountID, sandboxID string) error {
 	return nil
 }
 
+// RemovePrefixed deletes every account's volume file whose name starts with
+// prefix, and reports how many it removed. vmmd uses it at start for files
+// only a VM of the previous process could have used (ADR-20261209094558
+// §2.4).
+func (v *SandboxVolumes) RemovePrefixed(prefix string) (int, error) {
+	if v == nil || v.Root == "" {
+		return 0, nil
+	}
+	if !safeVolumeSegment(prefix) {
+		return 0, fmt.Errorf("fcvm: sandbox volume prefix %q: invalid", prefix)
+	}
+	// The volume files and their backup clones (<file>.backup-…), which
+	// outlive their volume if a crash came between the two removals.
+	matches, err := filepath.Glob(filepath.Join(v.Root, "*", prefix+"*.ext4*"))
+	if err != nil {
+		return 0, fmt.Errorf("fcvm: list sandbox volumes: %w", err)
+	}
+	removed := 0
+	var errs []error
+	for _, path := range matches {
+		if !safeVolumeSegment(filepath.Base(filepath.Dir(path))) {
+			continue
+		}
+		volume := strings.HasSuffix(path, ".ext4")
+		if volume {
+			unlock := v.lockVolume(path)
+			err = os.Remove(path)
+			unlock()
+		} else {
+			err = os.Remove(path)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+		if volume {
+			removed++
+		}
+	}
+	return removed, errors.Join(errs...)
+}
+
 // ext4FilesystemBytes reads an ext4 filesystem's size from `dumpe2fs -h`.
 func ext4FilesystemBytes(dumpe2fs []byte) (int64, error) {
 	var blocks, blockSize int64

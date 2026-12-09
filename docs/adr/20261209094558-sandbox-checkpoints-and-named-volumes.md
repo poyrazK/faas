@@ -258,7 +258,7 @@ Rollout steps 1 and 2 (§6) are built behind `FAAS_SANDBOX_CHECKPOINTS`. Where t
 Not built yet:
 
 - **Cold fallback without a volume (§1.4), built, metal run pending:** `WakeSandbox` gives a session-capture restore without a workspace volume `sandboxColdLayerKey`, the capture's drive key (`state.SnapshotDriveKey`), and `layerKeyForColdBoot` boots it in place of the layer or image drive. The cold boot resolves it through the same store and node cache as the restore (`probeRestoreLocalPath`, `materializeFromStorage`) and stages its own writable clone, so the capture object is never written. A session with a workspace volume cold boots its layer on the volume as before. A metal run must still show a forced restore failure (FC version mismatch) booting a checkpoint session with its installed packages.
-- Clients other than Go (step 6), and the metal run and journey (step 7).
+- The metal run and journey (step 7). The clients (step 6) are built: `gregale sandbox checkpoint …` and `gregale sandbox volume …`, `--checkpoint` and `--volume` on `sandbox session create`, the TS and Python E2B shims' `createCheckpoint`/`create_checkpoint` with `checkpoint` and `volumes` create options, and the MCP tools `gregale_{create,list,get,start,delete}_sandbox_checkpoint(s)`, `gregale_{create,list,get,delete}_sandbox_volume(s)` and `gregale_list_sandbox_volume_versions`.
 - The source's node copy of its workspace volume is not released while a checkpoint names its backup; the backup is what a start restores.
 
 ### Named volumes (slice 2)
@@ -277,13 +277,14 @@ Rollout steps 3–5 (§6) are built behind `FAAS_SANDBOX_NAMED_VOLUMES` (with `F
 - **Fork and checkpoint:** a session holding any named volume is refused (`sandbox_volume_rw_attached`), read-only ones included; carrying them over by version (§2.5) is not built.
 - **Mount paths:** at most 96 bytes (`api.SandboxVolumeMountPathMax`), with no spaces, commas, colons, quotes or backslashes, because they ride the kernel command line: `gregale.volumes=<drive>:<path>:<rw|ro>,…`. guest-init mounts only the drives listed there, and never treats a listed drive 2 as the workspace volume.
 - **Data path:**
-  - A writer's file and a reader's materialised version both live in the workspace volume store under their IDs: the volume's ID, or the version's (`empty-<volume>` for a volume without versions).
+  - A writer's file and a reader's materialised version both live in the workspace volume store: the writer's under the volume's ID, the reader's under `ro-<version>` (`ro-empty-<volume>` for a volume without versions).
   - A writer is prepared as a workspace volume is: from the node copy when that is newest, otherwise from the newest version.
-  - A version is materialised once per node, its journal replayed with `e2fsck -p -f`, and removed when its last reading VM on the node ends. It is not left to cache eviction.
+  - A version is materialised once per node, its journal replayed with `e2fsck -p -f`, and removed when its last reading VM on the node ends. It is not left to cache eviction. vmmd removes every `ro-` file and its backup clones as it starts (`RemoveStaleNamedVolumeReads`): a session with named volumes is ephemeral and never survives a restart.
+- **Session view:** `GET /v1/sandboxes/{id}` lists the session's attachments as `volumes` (volume ID, name, mount path, mode, pinned version) while the flag is on. The list and batch views leave them out.
 - **Versions:** the writer's vmmd backs up every `SandboxVolumeBackupSec` and once more on close (`final`), before the stream ends. agentd records each version under the writer's lease token, and the final one releases the lease. A writer that ends any other way gives the lease up in the sweep a minute later, losing at most one interval.
 - **Sweep:** deletes manifests of versions no longer kept (§2.6), every version of a deleted volume, and a deleted volume's node copy.
 - **Metering:** every stored version's data chunks are added to `sandbox_storage` volume bytes. Chunks shared between versions are not deduplicated.
-- **Not built:** pause and resume with named volumes, the version-on-request route, `from_version`, fork and checkpoint carry-over, cleanup of materialised files a vmmd restart leaves, and the session view listing its attachments. Booting a VM with the extra drives and guest mounts still needs a metal run.
+- **Not built:** pause and resume with named volumes, the version-on-request route, `from_version`, and fork and checkpoint carry-over. Booting a VM with the extra drives and guest mounts still needs a metal run.
 
 ## Consequences
 

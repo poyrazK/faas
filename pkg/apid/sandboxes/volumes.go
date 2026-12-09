@@ -31,6 +31,30 @@ type VolumeStore interface {
 	DeleteSandboxNamedVolume(ctx context.Context, accountID, ref string) (string, error)
 }
 
+// volumeAttachmentLister lists a session's named volumes; the caller has
+// already read the session for its account.
+type volumeAttachmentLister interface {
+	SandboxVolumeAttachments(ctx context.Context, sessionID string) ([]agentstore.SandboxVolumeAttachment, error)
+}
+
+// sessionVolumes is the session view's named volumes (ADR-20261209094558
+// §2.3), nil when the store keeps none or the session attached none.
+func (h *Handler) sessionVolumes(ctx context.Context, sessionID string) ([]api.SandboxVolumeAttachment, error) {
+	store, ok := h.Store.(volumeAttachmentLister)
+	if !ok || !h.namedVolumesOn() {
+		return nil, nil
+	}
+	rows, err := store.SandboxVolumeAttachments(ctx, sessionID)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	out := make([]api.SandboxVolumeAttachment, 0, len(rows))
+	for _, a := range rows {
+		out = append(out, api.SandboxVolumeAttachment{VolumeID: a.VolumeID, Name: a.Name, MountPath: a.MountPath, Mode: a.Mode, Version: a.VersionID})
+	}
+	return out, nil
+}
+
 // volumes returns the store when named volumes are on, or writes
 // sandbox_unsupported.
 func (h *Handler) volumes(w http.ResponseWriter) (VolumeStore, bool) {

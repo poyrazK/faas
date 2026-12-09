@@ -6,9 +6,10 @@ package vmmdgrpc
 // restored, otherwise a new, empty volume. It is backed up every
 // SandboxVolumeBackupSec and once more as the session closes; each backup
 // is a version, the last one final. A reader's version is materialised
-// once per node under the version's ID (an empty volume under
-// empty-<volume>), its journal replayed on the host, and attached read-only
-// to every VM on the node reading it; the last one to end removes it.
+// once per node under ro-<version> (an empty volume under
+// ro-empty-<volume>), its journal replayed on the host, and attached
+// read-only to every VM on the node reading it; the last one to end removes
+// it, and vmmd removes every one a previous process left as it starts.
 
 import (
 	"context"
@@ -25,6 +26,29 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 )
+
+// namedVolumeReadPrefix starts every materialised read copy's name in the
+// volume store, so a restart can tell them from writers' and workspace
+// volumes, which are named by bare IDs.
+const namedVolumeReadPrefix = "ro-"
+
+// RemoveStaleNamedVolumeReads deletes the read copies a previous vmmd left.
+// Call it before serving: a session with named volumes never survives a
+// restart (it is ephemeral, so it never detaches), so none is in use, and a
+// copy a leftover VM still holds open stays readable until it closes.
+func (s *Server) RemoveStaleNamedVolumeReads() {
+	if s.sandboxVolumes == nil {
+		return
+	}
+	n, err := s.sandboxVolumes.RemovePrefixed(namedVolumeReadPrefix)
+	if err != nil {
+		s.log.Warn("sandbox: remove stale named volume copies", "removed", n, "err", err)
+		return
+	}
+	if n > 0 {
+		s.log.Info("sandbox: removed stale named volume copies", "removed", n)
+	}
+}
 
 // namedVolumeWriter is a named volume a session writes.
 type namedVolumeWriter struct {
@@ -118,9 +142,9 @@ func (s *Server) prepareNamedVolumes(ctx context.Context, wake *fcvm.SandboxWake
 // materialise makes a reader's version a file on this node, once, and takes
 // a reference on it.
 func (s *Server) materialise(ctx context.Context, accountID string, v *vmmdpb.RunSandboxNamedVolume) (key, path string, err error) {
-	key = v.GetVersionId()
-	if key == "" {
-		key = "empty-" + v.GetVolumeId()
+	key = namedVolumeReadPrefix + v.GetVersionId()
+	if v.GetVersionId() == "" {
+		key = namedVolumeReadPrefix + "empty-" + v.GetVolumeId()
 	}
 	m := &s.namedVolumeReads
 	m.mu.Lock()
@@ -144,7 +168,7 @@ func (s *Server) materialise(ctx context.Context, accountID string, v *vmmdpb.Ru
 		default:
 			// Restored afresh: a copy a crash left is not trusted.
 			_ = vols.Remove(accountID, key)
-			if _, err = vols.RestoreBackupFrom(ctx, s.sandboxStorage, accountID, v.GetVolumeId(), key, key); err == nil {
+			if _, err = vols.RestoreBackupFrom(ctx, s.sandboxStorage, accountID, v.GetVolumeId(), key, v.GetVersionId()); err == nil {
 				err = vols.ReplayJournal(ctx, accountID, key)
 			}
 		}

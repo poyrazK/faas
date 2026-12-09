@@ -879,6 +879,9 @@ type Sandbox struct {
 	// CheckpointID is the checkpoint the session started from
 	// (ADR-20261209094558 §1.4).
 	CheckpointID string `json:"checkpoint_id,omitempty"`
+	// Volumes are the named volumes the session attached at create
+	// (ADR-20261209094558 §2.3), on GET /v1/sandboxes/{id} only.
+	Volumes []SandboxVolumeAttachment `json:"volumes,omitempty"`
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its workspace volume's newest backup (ADR-20261122132055 §8).
 	StoredBytes int64 `json:"stored_bytes,omitempty"`

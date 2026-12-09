@@ -423,7 +423,14 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 	if !ok {
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, h.view(acct, sb, true))
+	out := h.view(acct, sb, true)
+	volumes, err := h.sessionVolumes(r.Context(), sb.ID)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "sandbox.get", err))
+		return
+	}
+	out.Volumes = volumes
+	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
 // CanAccessLinkedApp reports whether the caller can read a personal app

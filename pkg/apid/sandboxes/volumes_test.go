@@ -7,6 +7,7 @@ package sandboxes_test
 // writer.
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -129,5 +130,43 @@ func TestSandboxVolumeMountPath(t *testing.T) {
 		if got := api.SandboxVolumeMountsNest(tc.a, tc.b); got != tc.nest {
 			t.Errorf("nest(%q, %q) = %v", tc.a, tc.b, got)
 		}
+	}
+}
+
+// attachStore adds a session's named volumes to the fake.
+type attachStore struct {
+	*fakeStore
+	attached []agentstore.SandboxVolumeAttachment
+}
+
+func (s *attachStore) SandboxVolumeAttachments(_ context.Context, _ string) ([]agentstore.SandboxVolumeAttachment, error) {
+	return s.attached, nil
+}
+
+// adr: 20261209094558 §2.3 — GET /v1/sandboxes/{id} lists the session's
+// named volumes once the flag is on.
+func TestGetListsNamedVolumes(t *testing.T) {
+	f := newFixture(t)
+	f.h.Persistent, f.h.NamedVolumes = true, true
+	var sb api.Sandbox
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", `{"preset":"codex"}`, "", &sb); code != http.StatusCreated {
+		t.Fatalf("create = %d", code)
+	}
+	f.h.Store = &attachStore{fakeStore: f.store, attached: []agentstore.SandboxVolumeAttachment{
+		{VolumeID: "vol-1", Name: "data", Mode: "rw", MountPath: "/data", Position: 2},
+		{VolumeID: "vol-2", Name: "weights", Mode: "ro", VersionID: "ver-1", MountPath: "/models", Position: 3},
+	}}
+	var got api.Sandbox
+	if code := f.call(t, f.h.Get, pro(), http.MethodGet, "", "", sb.ID, &got); code != http.StatusOK {
+		t.Fatalf("get = %d", code)
+	}
+	want := []api.SandboxVolumeAttachment{{VolumeID: "vol-1", Name: "data", MountPath: "/data", Mode: "rw"},
+		{VolumeID: "vol-2", Name: "weights", MountPath: "/models", Mode: "ro", Version: "ver-1"}}
+	if len(got.Volumes) != 2 || got.Volumes[0] != want[0] || got.Volumes[1] != want[1] {
+		t.Fatalf("volumes = %+v", got.Volumes)
+	}
+	f.h.NamedVolumes = false
+	if f.call(t, f.h.Get, pro(), http.MethodGet, "", "", sb.ID, &got); len(got.Volumes) != 0 {
+		t.Fatalf("flag off volumes = %+v", got.Volumes)
 	}
 }
