@@ -208,13 +208,17 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		req.Snapshot = nil
 	}
 	if len(req.NamedVolumes) > 0 {
-		if req.SessionCapture {
-			return nil, errors.New("fcvm: a session with named volumes never restores a capture")
-		}
 		if err := validNamedVolumeDrives(req.NamedVolumes); err != nil {
 			return nil, err
 		}
-		req.Snapshot = nil
+		// A fork or checkpoint restores its source's capture with the same
+		// read-only versions (ADR-20261209094558 §2.5); a writer always
+		// cold boots, and so does any other session with named volumes.
+		if !req.SessionCapture {
+			req.Snapshot = nil
+		} else if !allNamedVolumesReadOnly(req.NamedVolumes) {
+			return nil, errors.New("fcvm: a capture restores read-only named volumes only")
+		}
 	}
 	if req.Snapshot != nil && req.Snapshot.Networkless == networked {
 		return nil, fmt.Errorf("fcvm: a %s sandbox cannot restore this snapshot's network", req.Network)

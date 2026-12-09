@@ -35,7 +35,7 @@ const (
 	// session attaches it.
 	CodeSandboxVolumeInUse = "sandbox_volume_in_use"
 	// CodeSandboxVolumeRWAttached: a fork or checkpoint of a session holding
-	// named volumes.
+	// a named volume read-write, or reading one that had no version.
 	CodeSandboxVolumeRWAttached = "sandbox_volume_rw_attached"
 	// CodeSandboxVolumeCopying: the volume's copy of another volume's
 	// version (from_version) is not stored yet; retry shortly.
@@ -193,6 +193,13 @@ func ErrSandboxVolumeInUse(volume, writer string) *Problem {
 	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use", detail)
 }
 
+// ErrSandboxVolumeCheckpointed is a delete of a volume that live
+// checkpoints' sessions attach.
+func ErrSandboxVolumeCheckpointed(volume string, checkpoints int) *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use",
+		fmt.Sprintf("sandbox volume %q is attached by %d live sandbox checkpoint(s); delete them first", volume, checkpoints))
+}
+
 // ErrSandboxVolumeCopying is an attach of a volume whose from_version copy
 // is not stored yet.
 func ErrSandboxVolumeCopying() *Problem {
@@ -204,8 +211,9 @@ func ErrSandboxVolumeCopying() *Problem {
 }
 
 // ErrSandboxVolumeRWAttached is a fork or checkpoint of a session holding
-// named volumes.
+// a named volume read-write, or reading one that had no version: only
+// read-only versions carry over (ADR-20261209094558 §2.5).
 func ErrSandboxVolumeRWAttached() *Problem {
 	return NewProblem(http.StatusConflict, CodeSandboxVolumeRWAttached, "Sandbox holds named volumes",
-		"a session with named volumes attached cannot be forked or checkpointed yet")
+		"a fork or checkpoint carries read-only volume versions only; this session writes a named volume, or reads one that had no version")
 }

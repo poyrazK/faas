@@ -7,7 +7,8 @@ package fcvm
 // guest's writes. guest-init learns which drive mounts where from the boot
 // argument gregale.volumes=<drive>:<mount path>:<rw|ro>,...: it mounts no
 // drive it does not list there. A session with named volumes always cold
-// boots: no capture or warm snapshot has their drives.
+// boots, except a fork or checkpoint session restoring its source's capture
+// with the same read-only versions (§2.5).
 
 import (
 	"fmt"
@@ -48,6 +49,16 @@ func isNamedVolumeDrive(id string) bool { return strings.HasPrefix(id, DriveSand
 
 // namedVolumeImageName is a named volume's name inside the jail.
 func namedVolumeImageName(driveID string) string { return driveID + ".ext4" }
+
+// allNamedVolumesReadOnly reports drives a capture restore can carry.
+func allNamedVolumesReadOnly(vols []SandboxNamedVolumeDrive) bool {
+	for _, v := range vols {
+		if !v.ReadOnly {
+			return false
+		}
+	}
+	return true
+}
 
 // validNamedVolumeDrives checks the drives the boot argument carries: each
 // mount path absolute and short, without the argument's separators or

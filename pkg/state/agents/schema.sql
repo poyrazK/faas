@@ -429,6 +429,16 @@ CREATE TABLE sandbox_named_volume_versions (
  stored_at timestamptz,
  deleted_at timestamptz
 );
+CREATE TABLE sandbox_checkpoint_volumes (
+ checkpoint_id uuid NOT NULL,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ version_id uuid NOT NULL,
+ mount_path text NOT NULL,
+ position smallint NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (checkpoint_id, volume_id)
+);
 CREATE TABLE sandbox_session_volume_attachments (
  session_id uuid NOT NULL,
  volume_id uuid NOT NULL,

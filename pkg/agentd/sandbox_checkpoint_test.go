@@ -316,3 +316,107 @@ func TestSandboxCheckpointWithVolume(t *testing.T) {
 	}
 	<-done
 }
+
+// adr: 20261209094558 §2.5 — a fork or checkpoint of a session reading a
+// named volume version carries that version: its sessions restore the
+// capture with the same read-only drive. They are ephemeral, and a volume a
+// live checkpoint names is not deleted.
+func TestSandboxCheckpointCarriesReadOnlyVolumes(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	vol, err := store.CreateSandboxNamedVolume(ctx, agentstore.SandboxNamedVolumeCreate{AccountID: account, Name: "weights", SizeGB: 1, Max: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := "0b9e7c3e-5f0e-4d43-9a43-7d9b3c0e5a11"
+	if _, err := pool.Exec(ctx, `INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, node_id, reason, state, stored_at)
+		VALUES ($1, $2, $3, 'agents-1', 'end', 'stored', now())`, version, vol.ID, account); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_named_volumes SET latest_version_id=$1 WHERE id=$2`, version, vol.ID); err != nil {
+		t.Fatal(err)
+	}
+	src, err := store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: account, Kind: "ephemeral", Preset: "codex",
+		RAMMB: 1024, NetworkMode: "registries", IdleTimeoutSec: 600, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100,
+		Volumes: []agentstore.SandboxVolumeAttach{{Volume: "weights", MountPath: "/models", Mode: agentstore.SandboxVolumeRO}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
+	blobs := &memStore{blob: map[string][]byte{}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: blobs})
+	srcDone := holdSandbox(t, sbx)
+	waitFor(t, "ready", func() bool { return sandboxState(t, store, src.ID).State == agentstore.SandboxReady })
+
+	fork := agentstore.SandboxForkAdmission{AccountID: account, SourceID: src.ID, Count: 1, Kind: "persistent", QueuedMax: 100,
+		PersistentMax: 5, ExpiresAt: time.Now().Add(time.Hour)}
+	if _, err := store.ForkSandbox(ctx, fork); !errors.Is(err, agentstore.ErrSandboxVolumePersistent) {
+		t.Fatalf("a persistent fork carrying volumes: %v", err)
+	}
+	fork.Kind = "ephemeral"
+	forks, err := store.ForkSandbox(ctx, fork)
+	if err != nil || len(forks) != 1 {
+		t.Fatalf("fork: %v %v", forks, err)
+	}
+	if atts, _ := store.SandboxVolumeAttachments(ctx, forks[0].ID); len(atts) != 1 || atts[0].VersionID != version ||
+		atts[0].Mode != agentstore.SandboxVolumeRO || atts[0].MountPath != "/models" || atts[0].Position != 0 {
+		t.Fatalf("fork attachments = %+v", atts)
+	}
+
+	createCheckpoint(t, store, src.ID, "warm")
+	waitFor(t, "the checkpoint capture", func() bool { return checkpoint(t, store, "warm").CaptureID != "" })
+	captureID := checkpoint(t, store, "warm").CaptureID
+	mem := "snap/sandbox-session-" + account + "/captures/" + captureID + "/v2/mem"
+	snap := state.Snapshot{StorageKey: mem}
+	for _, key := range []string{mem, state.SnapshotVMStateKey(snap), state.SnapshotDriveKey(snap)} {
+		blobs.blob[key] = []byte("x")
+	}
+	waitFor(t, "the checkpoint ready", func() bool { return checkpoint(t, store, "warm").State == agentstore.SandboxCheckpointReady })
+	for _, id := range []string{src.ID, forks[0].ID} {
+		if _, err := store.CloseSandbox(ctx, account, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-srcDone
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='closed', closed_at=now() WHERE closed_at IS NULL AND id=$1`, forks[0].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// The checkpoint keeps the volume and its version.
+	var inUse *agentstore.NamedVolumeInUseError
+	if _, err := store.DeleteSandboxNamedVolume(ctx, account, "weights"); !errors.As(err, &inUse) || inUse.Checkpoints != 1 {
+		t.Fatalf("delete a volume a checkpoint names: %v", err)
+	}
+	if old, err := store.SupersededSandboxNamedVolumeVersions(ctx, 0, 10); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, v := range old {
+			if v.VersionID == version {
+				t.Fatal("the sweep would delete a version a checkpoint names")
+			}
+		}
+	}
+
+	if _, err := store.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: account, Ref: "warm", Count: 1,
+		Kind: "persistent", ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100, PersistentMax: 5}); !errors.Is(err, agentstore.ErrSandboxVolumePersistent) {
+		t.Fatalf("a persistent start carrying volumes: %v", err)
+	}
+	sessions, err := startCheckpoint(ctx, store, "warm", 1)
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("start: %v %v", sessions, err)
+	}
+	done := holdSandbox(t, sbx)
+	waitFor(t, "the session from the checkpoint ready", func() bool {
+		return sandboxState(t, store, sessions[0].ID).State == agentstore.SandboxReady
+	})
+	start := lastStart(t, fake, sessions[0].ID)
+	vols := start.GetNamedVolumes()
+	if r := start.GetResume(); r == nil || r.GetStorageKey() != mem || len(vols) != 1 || vols[0].GetMode() != "ro" ||
+		vols[0].GetVersionId() != version || vols[0].GetMountPath() != "/models" {
+		t.Fatalf("start from the checkpoint = %v", start)
+	}
+	if _, err := store.CloseSandbox(ctx, account, sessions[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+}

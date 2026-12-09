@@ -1327,7 +1327,8 @@ func (v *JailerVMM) resolveDriveImage(instance string) (string, error) {
 	}
 	var found string
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".ext4") || entry.Name() == buildkitSeedImageName || entry.Name() == sandboxVolumeImageName {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".ext4") || entry.Name() == buildkitSeedImageName || entry.Name() == sandboxVolumeImageName ||
+			isNamedVolumeDrive(entry.Name()) {
 			continue
 		}
 		if found != "" {
@@ -2387,6 +2388,16 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 		// is bound in again (ADR-20261122132055 §4).
 		if _, err := v.stageEphemeralWritableAsForOwner(ctx, stagingOwner, root, spec.SandboxVolume, sandboxVolumeImageName, l.UID, l.GID, l.Instance); err != nil {
 			return fmt.Errorf("vmm: stage sandbox volume: %w", err)
+		}
+	}
+	// A fork's or checkpoint's read-only named volumes: the same version,
+	// under the jail name its capture recorded (ADR-20261209094558 §2.5).
+	for i, nv := range spec.SandboxNamedVolumes {
+		if !nv.ReadOnly {
+			return fmt.Errorf("vmm: a capture restores read-only named volumes only (drive %d)", i)
+		}
+		if _, err := v.stageReadOnlyAsForOwner(ctx, stagingOwner, root, nv.Path, namedVolumeImageName(namedVolumeDriveID(i)), l.Instance); err != nil {
+			return fmt.Errorf("vmm: stage named volume %d: %w", i, err)
 		}
 	}
 	// PR-B: stage each sidecar drive as read-only (the upper/writable

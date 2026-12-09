@@ -175,6 +175,28 @@ func (q *Queries) AgentVersionPrivatePeak(ctx context.Context, db DBTX, arg Agen
 	return i, err
 }
 
+const attachSandboxCheckpointVolumes = `-- name: AttachSandboxCheckpointVolumes :execrows
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+SELECT $1::text::uuid, c.volume_id, c.account_id, 'ro', c.version_id, c.mount_path, c.position
+ FROM sandbox_checkpoint_volumes c JOIN sandbox_named_volumes v ON v.id=c.volume_id AND v.deleted_at IS NULL
+ WHERE c.checkpoint_id=$2::text::uuid
+`
+
+type AttachSandboxCheckpointVolumesParams struct {
+	SessionID    string
+	CheckpointID string
+}
+
+// A session started from a checkpoint attaches its versions, of volumes
+// still live.
+func (q *Queries) AttachSandboxCheckpointVolumes(ctx context.Context, db DBTX, arg AttachSandboxCheckpointVolumesParams) (int64, error) {
+	result, err := db.Exec(ctx, attachSandboxCheckpointVolumes, arg.SessionID, arg.CheckpointID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const beginSandboxSessionPause = `-- name: BeginSandboxSessionPause :execrows
 UPDATE sandbox_sessions SET state='pausing', resume_requested_at=NULL, updated_at=now()
  WHERE id=$1::text::uuid AND lease_token=$2::text
@@ -692,6 +714,27 @@ func (q *Queries) ConsumeSpentSandboxForkCaptures(ctx context.Context, db DBTX) 
 	return result.RowsAffected(), nil
 }
 
+const copySandboxSessionVolumeAttachments = `-- name: CopySandboxSessionVolumeAttachments :execrows
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+SELECT $1::text::uuid, a.volume_id, a.account_id, 'ro', a.version_id, a.mount_path, a.position
+ FROM sandbox_session_volume_attachments a
+ WHERE a.session_id=$2::text::uuid AND a.mode='ro' AND a.version_id IS NOT NULL
+`
+
+type CopySandboxSessionVolumeAttachmentsParams struct {
+	ToSessionID   string
+	FromSessionID string
+}
+
+// A fork attaches its source's read-only versions, in the same drives.
+func (q *Queries) CopySandboxSessionVolumeAttachments(ctx context.Context, db DBTX, arg CopySandboxSessionVolumeAttachmentsParams) (int64, error) {
+	result, err := db.Exec(ctx, copySandboxSessionVolumeAttachments, arg.ToSessionID, arg.FromSessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countAccountSandboxTCPPublicPorts = `-- name: CountAccountSandboxTCPPublicPorts :one
 SELECT count(*)::integer FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
  WHERE p.account_id=$1::text::uuid AND p.tcp_public_port IS NOT NULL
@@ -773,6 +816,19 @@ func (q *Queries) CountLiveAgentRuns(ctx context.Context, db DBTX, arg CountLive
 	return column_1, err
 }
 
+const countLiveSandboxCheckpointsOfVolume = `-- name: CountLiveSandboxCheckpointsOfVolume :one
+SELECT count(*)::bigint FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
+ WHERE c.volume_id=$1::text::uuid AND k.deleted_at IS NULL
+`
+
+// Live checkpoints whose sessions attach the volume.
+func (q *Queries) CountLiveSandboxCheckpointsOfVolume(ctx context.Context, db DBTX, volumeID string) (int64, error) {
+	row := db.QueryRow(ctx, countLiveSandboxCheckpointsOfVolume, volumeID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countLiveSandboxNamedVolumeAttachments = `-- name: CountLiveSandboxNamedVolumeAttachments :one
 SELECT count(*)::bigint FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
  WHERE a.volume_id=$1::text::uuid AND s.closed_at IS NULL
@@ -840,6 +896,17 @@ type CountSandboxBrowserProfilesParams struct {
 func (q *Queries) CountSandboxBrowserProfiles(ctx context.Context, db DBTX, arg CountSandboxBrowserProfilesParams) (int32, error) {
 	row := db.QueryRow(ctx, countSandboxBrowserProfiles, arg.AccountID, arg.Kind)
 	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSandboxCheckpointVolumes = `-- name: CountSandboxCheckpointVolumes :one
+SELECT count(*)::bigint FROM sandbox_checkpoint_volumes WHERE checkpoint_id=$1::text::uuid
+`
+
+func (q *Queries) CountSandboxCheckpointVolumes(ctx context.Context, db DBTX, checkpointID string) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxCheckpointVolumes, checkpointID)
+	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
@@ -3880,6 +3947,27 @@ func (q *Queries) InsertSandboxCheckpoint(ctx context.Context, db DBTX, arg Inse
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertSandboxCheckpointVolumes = `-- name: InsertSandboxCheckpointVolumes :execrows
+INSERT INTO sandbox_checkpoint_volumes (checkpoint_id, volume_id, account_id, version_id, mount_path, position)
+SELECT $1::text::uuid, a.volume_id, a.account_id, a.version_id, a.mount_path, a.position
+ FROM sandbox_session_volume_attachments a
+ WHERE a.session_id=$2::text::uuid AND a.mode='ro' AND a.version_id IS NOT NULL
+`
+
+type InsertSandboxCheckpointVolumesParams struct {
+	CheckpointID string
+	SessionID    string
+}
+
+// A checkpoint keeps its source's read-only versions.
+func (q *Queries) InsertSandboxCheckpointVolumes(ctx context.Context, db DBTX, arg InsertSandboxCheckpointVolumesParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxCheckpointVolumes, arg.CheckpointID, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertSandboxFork = `-- name: InsertSandboxFork :one
@@ -9527,17 +9615,25 @@ func (q *Queries) SandboxSessionBrowserProfile(ctx context.Context, db DBTX, ses
 	return i, err
 }
 
-const sandboxSessionHasVolumeAttachments = `-- name: SandboxSessionHasVolumeAttachments :one
-SELECT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments WHERE session_id=$1::text::uuid)::boolean
+const sandboxSessionVolumeCarry = `-- name: SandboxSessionVolumeCarry :one
+SELECT count(*)::bigint AS attached,
+  count(*) FILTER (WHERE mode <> 'ro' OR version_id IS NULL)::bigint AS uncarried
+ FROM sandbox_session_volume_attachments WHERE session_id=$1::text::uuid
 `
 
-// Whether a session attached named volumes, which its forks and
-// checkpoints cannot carry yet (ADR-20261209094558 §2.5).
-func (q *Queries) SandboxSessionHasVolumeAttachments(ctx context.Context, db DBTX, sessionID string) (bool, error) {
-	row := db.QueryRow(ctx, sandboxSessionHasVolumeAttachments, sessionID)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
+type SandboxSessionVolumeCarryRow struct {
+	Attached  int64
+	Uncarried int64
+}
+
+// What a fork or checkpoint of the session would carry (ADR-20261209094558
+// §2.5): its attachments, and those it cannot (a writer, or a reader of a
+// volume that had no version).
+func (q *Queries) SandboxSessionVolumeCarry(ctx context.Context, db DBTX, sessionID string) (SandboxSessionVolumeCarryRow, error) {
+	row := db.QueryRow(ctx, sandboxSessionVolumeCarry, sessionID)
+	var i SandboxSessionVolumeCarryRow
+	err := row.Scan(&i.Attached, &i.Uncarried)
+	return i, err
 }
 
 const sandboxSnapshotBytesUsed = `-- name: SandboxSnapshotBytesUsed :one
@@ -9988,6 +10084,8 @@ SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::t
     AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
                      WHERE a.version_id=x.id AND s.closed_at IS NULL)))
    AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
+                    WHERE c.version_id=x.id AND k.deleted_at IS NULL)
  ORDER BY x.created_at LIMIT $2::integer
 `
 

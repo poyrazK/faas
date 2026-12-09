@@ -113,7 +113,8 @@ func TestSandboxNamedVolumes(t *testing.T) {
 		t.Fatalf("grow = %+v, %v", got, err)
 	}
 
-	// A session holding named volumes is neither forked nor checkpointed.
+	// A session reading a volume that had no version is neither forked nor
+	// checkpointed: there is no version to carry.
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready', node_id='node', instance_id='instance',
 		lease_token='test', lease_expires_at=now()+interval '1 minute' WHERE id=$1`, reader.ID); err != nil {
 		t.Fatal(err)

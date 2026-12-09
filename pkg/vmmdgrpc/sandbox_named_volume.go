@@ -77,8 +77,8 @@ func namedVolumesFromProto(start *vmmdpb.RunSandboxStart) ([]*vmmdpb.RunSandboxN
 	switch {
 	case len(vols) > fcvm.SandboxNamedVolumesMax:
 		return nil, invalid(fmt.Sprintf("%d named volumes, at most %d", len(vols), fcvm.SandboxNamedVolumesMax))
-	case start.GetSessionCapture() || start.GetReattach():
-		return nil, invalid("a session with named volumes cold-boots: no capture restore or reattach")
+	case start.GetReattach():
+		return nil, invalid("a session with named volumes is never reattached")
 	case start.GetTask() != nil:
 		return nil, invalid("a sandbox task has no named volumes")
 	}
@@ -94,6 +94,10 @@ func namedVolumesFromProto(start *vmmdpb.RunSandboxStart) ([]*vmmdpb.RunSandboxN
 			return nil, invalid("a named volume's version_id is a UUID, and only a reader's")
 		case v.GetLatestVersionId() != "" && uuid.Validate(v.GetLatestVersionId()) != nil:
 			return nil, invalid("named volume latest_version_id must be a UUID")
+		case start.GetSessionCapture() && (v.GetMode() != "ro" || v.GetVersionId() == ""):
+			// A fork or checkpoint restores its source's capture with the
+			// same versions (ADR-20261209094558 §2.5).
+			return nil, invalid("a capture restore carries read-only named volume versions only")
 		}
 	}
 	return vols, nil

@@ -112,7 +112,10 @@ func (s *Store) insertCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCheckp
 	if src.IsTask || src.CloseRequested || (src.State != SandboxReady && src.State != SandboxFrozen) {
 		return "", ErrSandboxNotCheckpointable
 	}
-	if err := s.refuseAttachedVolumes(ctx, tx, a.SessionID); err != nil {
+	// The checkpoint's own kind is the source's; a start chooses its own,
+	// checked then.
+	carried, err := s.carriedVolumes(ctx, tx, a.SessionID, "")
+	if err != nil {
 		return "", err
 	}
 	n, err := s.q.CountSandboxCheckpoints(ctx, tx, a.AccountID)
@@ -129,6 +132,12 @@ func (s *Store) insertCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCheckp
 	}
 	if err != nil {
 		return "", fmt.Errorf("insert checkpoint: %w", err)
+	}
+	if carried {
+		if _, err := s.q.InsertSandboxCheckpointVolumes(ctx, tx, sqlc.InsertSandboxCheckpointVolumesParams{CheckpointID: id,
+			SessionID: a.SessionID}); err != nil {
+			return "", fmt.Errorf("keep checkpoint volumes: %w", err)
+		}
 	}
 	if _, err := s.q.RequestSandboxCheckpoint(ctx, tx, sqlc.RequestSandboxCheckpointParams{SessionID: a.SessionID,
 		AccountID: a.AccountID}); err != nil {
@@ -258,6 +267,13 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 		QueuedMax: a.QueuedMax, PersistentMax: a.PersistentMax}); err != nil {
 		return nil, err
 	}
+	vols, err := s.q.CountSandboxCheckpointVolumes(ctx, tx, k.ID)
+	if err != nil {
+		return nil, fmt.Errorf("count checkpoint volumes: %w", err)
+	}
+	if vols > 0 && a.Kind == SandboxPersistent {
+		return nil, ErrSandboxVolumePersistent
+	}
 	var idle pgtype.Int4
 	if a.IdleTimeoutSec > 0 {
 		idle = pgtype.Int4{Int32: int32(a.IdleTimeoutSec), Valid: true} //nolint:gosec // G115: bounded by the plan.
@@ -269,6 +285,16 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 			CheckpointID: k.ID, CaptureID: k.CaptureID, SourceID: k.SourceSessionID, AccountID: a.AccountID})
 		if err != nil {
 			return nil, fmt.Errorf("insert session from checkpoint: %w", err)
+		}
+		if vols > 0 {
+			n, err := s.q.AttachSandboxCheckpointVolumes(ctx, tx, sqlc.AttachSandboxCheckpointVolumesParams{SessionID: id,
+				CheckpointID: k.ID})
+			if err != nil {
+				return nil, fmt.Errorf("attach checkpoint volumes: %w", err)
+			}
+			if n != vols {
+				return nil, ErrSandboxCheckpointVolumeGone
+			}
 		}
 		ids = append(ids, id)
 	}

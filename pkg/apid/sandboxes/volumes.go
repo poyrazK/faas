@@ -316,6 +316,8 @@ func (h *Handler) volumeProblem(acct state.Account, operation, ref string, err e
 func namedVolumeStoreProblem(err error) *api.Problem {
 	var inUse *agentstore.NamedVolumeInUseError
 	switch {
+	case errors.As(err, &inUse) && inUse.Checkpoints > 0:
+		return api.ErrSandboxVolumeCheckpointed(inUse.Volume, inUse.Checkpoints)
 	case errors.As(err, &inUse):
 		return api.ErrSandboxVolumeInUse(inUse.Volume, inUse.Writer)
 	case errors.Is(err, agentstore.ErrNamedVolumeNotFound):
@@ -330,6 +332,11 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 		return api.ErrSandboxVolumeRWAttached()
 	case errors.Is(err, agentstore.ErrNamedVolumeCopying):
 		return api.ErrSandboxVolumeCopying()
+	case errors.Is(err, agentstore.ErrSandboxVolumePersistent):
+		return api.ErrSandboxUnsupported("volumes", "named volumes attach to ephemeral sessions only for now: start or fork this one with kind ephemeral")
+	case errors.Is(err, agentstore.ErrSandboxCheckpointVolumeGone):
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxVolumeNotFound, "Sandbox volume not found",
+			"a named volume this checkpoint's sessions attach was deleted; save a new checkpoint")
 	}
 	return nil
 }

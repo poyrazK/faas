@@ -2670,10 +2670,43 @@ SELECT count(*)::bigint FROM sandbox_session_volume_attachments a JOIN sandbox_s
 -- the sweep.
 UPDATE sandbox_named_volumes SET deleted_at=now(), updated_at=now() WHERE id=sqlc.arg(volume_id)::text::uuid;
 
--- name: SandboxSessionHasVolumeAttachments :one
--- Whether a session attached named volumes, which its forks and
--- checkpoints cannot carry yet (ADR-20261209094558 §2.5).
-SELECT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments WHERE session_id=sqlc.arg(session_id)::text::uuid)::boolean;
+-- name: SandboxSessionVolumeCarry :one
+-- What a fork or checkpoint of the session would carry (ADR-20261209094558
+-- §2.5): its attachments, and those it cannot (a writer, or a reader of a
+-- volume that had no version).
+SELECT count(*)::bigint AS attached,
+  count(*) FILTER (WHERE mode <> 'ro' OR version_id IS NULL)::bigint AS uncarried
+ FROM sandbox_session_volume_attachments WHERE session_id=sqlc.arg(session_id)::text::uuid;
+
+-- name: CopySandboxSessionVolumeAttachments :execrows
+-- A fork attaches its source's read-only versions, in the same drives.
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+SELECT sqlc.arg(to_session_id)::text::uuid, a.volume_id, a.account_id, 'ro', a.version_id, a.mount_path, a.position
+ FROM sandbox_session_volume_attachments a
+ WHERE a.session_id=sqlc.arg(from_session_id)::text::uuid AND a.mode='ro' AND a.version_id IS NOT NULL;
+
+-- name: InsertSandboxCheckpointVolumes :execrows
+-- A checkpoint keeps its source's read-only versions.
+INSERT INTO sandbox_checkpoint_volumes (checkpoint_id, volume_id, account_id, version_id, mount_path, position)
+SELECT sqlc.arg(checkpoint_id)::text::uuid, a.volume_id, a.account_id, a.version_id, a.mount_path, a.position
+ FROM sandbox_session_volume_attachments a
+ WHERE a.session_id=sqlc.arg(session_id)::text::uuid AND a.mode='ro' AND a.version_id IS NOT NULL;
+
+-- name: CountSandboxCheckpointVolumes :one
+SELECT count(*)::bigint FROM sandbox_checkpoint_volumes WHERE checkpoint_id=sqlc.arg(checkpoint_id)::text::uuid;
+
+-- name: AttachSandboxCheckpointVolumes :execrows
+-- A session started from a checkpoint attaches its versions, of volumes
+-- still live.
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+SELECT sqlc.arg(session_id)::text::uuid, c.volume_id, c.account_id, 'ro', c.version_id, c.mount_path, c.position
+ FROM sandbox_checkpoint_volumes c JOIN sandbox_named_volumes v ON v.id=c.volume_id AND v.deleted_at IS NULL
+ WHERE c.checkpoint_id=sqlc.arg(checkpoint_id)::text::uuid;
+
+-- name: CountLiveSandboxCheckpointsOfVolume :one
+-- Live checkpoints whose sessions attach the volume.
+SELECT count(*)::bigint FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
+ WHERE c.volume_id=sqlc.arg(volume_id)::text::uuid AND k.deleted_at IS NULL;
 
 -- name: RecordSandboxNamedVolumeVersion :one
 -- The writer's vmmd stored a version of its named volume: it is the
@@ -2735,6 +2768,8 @@ SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::t
     AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
                      WHERE a.version_id=x.id AND s.closed_at IS NULL)))
    AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
+                    WHERE c.version_id=x.id AND k.deleted_at IS NULL)
  ORDER BY x.created_at LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: MarkSandboxNamedVolumeVersionDeleted :exec

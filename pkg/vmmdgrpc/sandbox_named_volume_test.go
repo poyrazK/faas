@@ -43,8 +43,12 @@ func TestRunSandboxNamedVolumesAreCheckedBeforeTheBoot(t *testing.T) {
 		{"no size", namedVolume(func(v *vmmdpb.RunSandboxNamedVolume) { v.SizeGb = 0 })},
 		{"a writer's version", namedVolume(func(v *vmmdpb.RunSandboxNamedVolume) { v.VersionId = namedVolumeID })},
 		{"a version that is no UUID", namedVolume(func(v *vmmdpb.RunSandboxNamedVolume) { v.Mode, v.VersionId = "ro", "v1" })},
-		{"a capture restore", func(s *vmmdpb.RunSandboxStart) {
+		{"a capture restore of a writer", func(s *vmmdpb.RunSandboxStart) {
 			namedVolume(nil)(s)
+			s.SessionCapture = true
+		}},
+		{"a capture restore of an empty reader", func(s *vmmdpb.RunSandboxStart) {
+			namedVolume(func(v *vmmdpb.RunSandboxNamedVolume) { v.Mode = "ro" })(s)
 			s.SessionCapture = true
 		}},
 		{"a task", func(s *vmmdpb.RunSandboxStart) {

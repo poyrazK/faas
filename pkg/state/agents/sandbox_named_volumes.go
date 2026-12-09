@@ -43,9 +43,17 @@ var (
 	ErrNamedVolumeCopying = errors.New("agents: sandbox volume copy not stored yet")
 	// ErrNamedVolumeShrink: a grow asks for less than the volume's size.
 	ErrNamedVolumeShrink = errors.New("agents: a sandbox volume never shrinks")
-	// ErrSandboxVolumeAttached: a fork or checkpoint of a session holding
-	// named volumes (ADR-20261209094558 §2.5).
-	ErrSandboxVolumeAttached = errors.New("agents: sandbox session holds named volumes")
+	// ErrSandboxVolumeAttached: a fork or checkpoint of a session holding a
+	// named volume read-write, or reading one that had no version
+	// (ADR-20261209094558 §2.5).
+	ErrSandboxVolumeAttached = errors.New("agents: sandbox session holds named volumes a fork cannot carry")
+	// ErrSandboxVolumePersistent: a persistent fork, or a persistent start
+	// of a checkpoint, would carry named volumes; they attach to ephemeral
+	// sessions only.
+	ErrSandboxVolumePersistent = errors.New("agents: named volumes attach to ephemeral sessions only")
+	// ErrSandboxCheckpointVolumeGone: a volume a checkpoint's sessions
+	// attach was deleted.
+	ErrSandboxCheckpointVolumeGone = errors.New("agents: a sandbox checkpoint's named volume is gone")
 )
 
 // NamedVolumeInUseError is ErrNamedVolumeInUse with the session writing the
@@ -53,9 +61,14 @@ var (
 type NamedVolumeInUseError struct {
 	Volume string
 	Writer string
+	// Checkpoints counts the live checkpoints whose sessions attach it.
+	Checkpoints int
 }
 
 func (e *NamedVolumeInUseError) Error() string {
+	if e.Checkpoints > 0 {
+		return fmt.Sprintf("sandbox volume %s is attached by %d live checkpoint(s)", e.Volume, e.Checkpoints)
+	}
 	if e.Writer == "" {
 		return fmt.Sprintf("sandbox volume %s is attached by a live session", e.Volume)
 	}
@@ -312,6 +325,13 @@ func (s *Store) DeleteSandboxNamedVolume(ctx context.Context, accountID, ref str
 		if n > 0 {
 			return &NamedVolumeInUseError{Volume: vol.ID}
 		}
+		k, err := s.q.CountLiveSandboxCheckpointsOfVolume(ctx, tx, vol.ID)
+		if err != nil {
+			return fmt.Errorf("count sandbox volume checkpoints: %w", err)
+		}
+		if k > 0 {
+			return &NamedVolumeInUseError{Volume: vol.ID, Checkpoints: int(k)}
+		}
 		return s.q.DeleteSandboxNamedVolume(ctx, tx, vol.ID)
 	})
 	return id, err
@@ -399,17 +419,22 @@ func (s *Store) SandboxVolumeAttachments(ctx context.Context, sessionID string) 
 	return out, nil
 }
 
-// refuseAttachedVolumes refuses a fork or checkpoint of a session holding
-// named volumes (ADR-20261209094558 §2.5).
-func (s *Store) refuseAttachedVolumes(ctx context.Context, tx pgx.Tx, sessionID string) error {
-	attached, err := s.q.SandboxSessionHasVolumeAttachments(ctx, tx, sessionID)
+// carriedVolumes checks what a fork or checkpoint of the session carries
+// (ADR-20261209094558 §2.5): its read-only versions, which the copy mounts
+// as the capture's memory expects. A writer, or a reader of a volume that
+// had no version, is refused. It reports whether any are carried.
+func (s *Store) carriedVolumes(ctx context.Context, tx pgx.Tx, sessionID, kind string) (bool, error) {
+	c, err := s.q.SandboxSessionVolumeCarry(ctx, tx, sessionID)
 	if err != nil {
-		return fmt.Errorf("check sandbox volume attachments: %w", err)
+		return false, fmt.Errorf("check sandbox volume attachments: %w", err)
 	}
-	if attached {
-		return ErrSandboxVolumeAttached
+	switch {
+	case c.Uncarried > 0:
+		return false, ErrSandboxVolumeAttached
+	case c.Attached > 0 && kind == SandboxPersistent:
+		return false, ErrSandboxVolumePersistent
 	}
-	return nil
+	return c.Attached > 0, nil
 }
 
 // Named volume version reasons (ADR-20261209094558 §2.4).

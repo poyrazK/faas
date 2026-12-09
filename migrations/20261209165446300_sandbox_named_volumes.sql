@@ -78,14 +78,33 @@ CREATE TABLE IF NOT EXISTS sandbox_session_volume_attachments (
 CREATE INDEX IF NOT EXISTS sandbox_session_volume_attachments_volume ON sandbox_session_volume_attachments (volume_id);
 CREATE INDEX IF NOT EXISTS sandbox_session_volume_attachments_version ON sandbox_session_volume_attachments (version_id) WHERE version_id IS NOT NULL;
 
+CREATE TABLE IF NOT EXISTS sandbox_checkpoint_volumes (
+ checkpoint_id uuid NOT NULL REFERENCES sandbox_checkpoints(id) ON DELETE CASCADE,
+ volume_id uuid NOT NULL REFERENCES sandbox_named_volumes(id) ON DELETE CASCADE,
+ account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ -- The read-only version its source attached: a session the checkpoint
+ -- starts mounts the same one, as the capture's memory expects.
+ version_id uuid NOT NULL REFERENCES sandbox_named_volume_versions(id),
+ mount_path text NOT NULL CHECK (char_length(mount_path) BETWEEN 2 AND 255 AND mount_path ~ '^/'),
+ position smallint NOT NULL CHECK (position BETWEEN 0 AND 15),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (checkpoint_id, volume_id),
+ UNIQUE (checkpoint_id, position)
+);
+CREATE INDEX IF NOT EXISTS sandbox_checkpoint_volumes_volume ON sandbox_checkpoint_volumes (volume_id);
+CREATE INDEX IF NOT EXISTS sandbox_checkpoint_volumes_version ON sandbox_checkpoint_volumes (version_id);
+
 COMMENT ON TABLE sandbox_named_volumes IS
     'ADR-20261209094558 §2: an account''s sandbox volume apart from any session; one writer, many read-only versions.';
 COMMENT ON TABLE sandbox_named_volume_versions IS
     'ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.';
 COMMENT ON TABLE sandbox_session_volume_attachments IS
     'ADR-20261209094558 §2.3: the named volumes a session attached at create, read-write or a version read-only.';
+COMMENT ON TABLE sandbox_checkpoint_volumes IS
+    'ADR-20261209094558 §2.5: the read-only named volume versions a checkpoint''s sessions attach.';
 
 -- +goose Down
+DROP TABLE IF EXISTS sandbox_checkpoint_volumes;
 DROP TABLE IF EXISTS sandbox_session_volume_attachments;
 DROP TABLE IF EXISTS sandbox_named_volume_versions;
 DROP TABLE IF EXISTS sandbox_named_volumes;

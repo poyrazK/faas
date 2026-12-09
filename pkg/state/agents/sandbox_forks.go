@@ -80,7 +80,8 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 	if !forkable(src) {
 		return nil, ErrSandboxNotForkable
 	}
-	if err := s.refuseAttachedVolumes(ctx, tx, a.SourceID); err != nil {
+	carried, err := s.carriedVolumes(ctx, tx, a.SourceID, a.Kind)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.checkForkLimits(ctx, tx, a); err != nil {
@@ -104,6 +105,12 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 			SourceID: a.SourceID, AccountID: a.AccountID})
 		if err != nil {
 			return nil, fmt.Errorf("insert fork: %w", err)
+		}
+		if carried {
+			if _, err := s.q.CopySandboxSessionVolumeAttachments(ctx, tx, sqlc.CopySandboxSessionVolumeAttachmentsParams{
+				ToSessionID: id, FromSessionID: a.SourceID}); err != nil {
+				return nil, fmt.Errorf("attach fork volumes: %w", err)
+			}
 		}
 		ids = append(ids, id)
 	}

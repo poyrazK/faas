@@ -265,7 +265,7 @@ Not built yet:
 
 Rollout steps 3–5 (§6) are built behind `FAAS_SANDBOX_NAMED_VOLUMES` (with `FAAS_SANDBOX_PERSISTENT`). Where they differ from §2:
 
-- **Schema:** migration `20261209165446300` adds `sandbox_named_volumes` (the writer lease is `writer_session_id`, unique), `sandbox_named_volume_versions` and `sandbox_session_volume_attachments` (with each attachment's drive `position`). New tables only. `sandbox_checkpoint_volumes` is not built.
+- **Schema:** migration `20261209165446300` adds `sandbox_named_volumes` (the writer lease is `writer_session_id`, unique), `sandbox_named_volume_versions` and `sandbox_session_volume_attachments` (with each attachment's drive `position`). New tables only, `sandbox_checkpoint_volumes` (§2.5) among them.
 - **Routes:**
   - `POST|GET /v1/sandbox-volumes`;
   - `GET|PATCH|DELETE /v1/sandbox-volumes/{id}` (id or name);
@@ -276,8 +276,14 @@ Rollout steps 3–5 (§6) are built behind `FAAS_SANDBOX_NAMED_VOLUMES` (with `F
   - `from_version` on `POST /v1/sandbox-volumes` (below).
 - **Version on request:** `POST …/versions` stamps `sandbox_named_volumes.version_requested_at` and answers `202` with the volume view, `version_requested_at` set. It does not answer with a version, because the writer's vmmd names it when it takes it: the caller reads the volume until `version_requested_at` is gone and `latest_version` is the answer (`gregale sandbox volume publish` waits that way; `gregale_publish_sandbox_volume` says so). A volume without a writer answers `200` with its newest version. The request reaches the writer's node through its lease renewal (`volume_version_requested`, like `checkpoint_requested`), agentd sends a `volume_version` stream frame, and vmmd runs `sync` in the guest as root and then backs up every volume the session writes, after any backup already running, marking those versions `requested`. Recording one clears every request made before agentd asked; a final version clears any request. agentd asks again after two minutes without an answer, for a vmmd that ignores the frame.
 - **From a version:** `POST /v1/sandbox-volumes {name, from_version, size_gb?}` takes a stored version of another live volume of the account. `size_gb` defaults to the source volume's size, and a smaller one is refused (`ErrNamedVolumeShrink`). The new volume holds the version in `copy_from_version_id` (shown as `copy_from_version`) until agentd's sweep copies the source manifest under the new volume with a version ID derived from the pair, so a retry overwrites it, and records it as a `copy` version. The chunks are shared. Until then an attach is refused with the retryable `409 sandbox_volume_copying`, and the sweep keeps the source version even when its volume is deleted. `gregale sandbox volume create NAME --from-version V` waits for the copy; `gregale_create_sandbox_volume` takes `from_version`.
-- **Ephemeral sessions only:** a persistent session pauses, and a session with named volumes never restores a capture or warm snapshot (its drives are not in them), so apid refuses `volumes` with `kind: persistent`. vmmd refuses named volumes with a capture restore, a reattach or a task.
-- **Fork and checkpoint:** a session holding any named volume is refused (`sandbox_volume_rw_attached`), read-only ones included; carrying them over by version (§2.5) is not built.
+- **Ephemeral sessions only:** a persistent session pauses, and a pause capture would need its writer's drive restored with it, so apid refuses `volumes` with `kind: persistent`. A new session with named volumes cold boots, never from a warm snapshot. vmmd refuses named volumes with a reattach or a task, and on a capture restore anything but pinned read-only versions (fork and checkpoint, below).
+- **Fork and checkpoint:** read-only attachments carry over by version (§2.5).
+  - A fork copies its source's attachments, the same version, mount path and drive position.
+  - A checkpoint keeps them in `sandbox_checkpoint_volumes` (migration `…300`), and each session it starts attaches them.
+  - Those sessions restore the capture with the drives staged read-only under the jail names the capture recorded (`RestoreSpec.SandboxNamedVolumes`). vmmd accepts named volumes on a capture restore only when every one is a pinned read-only version. Any other session with named volumes still cold boots.
+  - Refused with `sandbox_volume_rw_attached`: a session that writes a named volume, or reads one that had no version, since there is no version to carry. A persistent fork, or a persistent start of a checkpoint that carries volumes, is refused as `sandbox_unsupported`.
+  - While a live checkpoint names a volume, the sweep keeps its version and the volume is not deleted (`409 sandbox_volume_in_use`). A start whose volume was deleted anyway is refused.
+  - The guest's memory holds the read-only filesystem as mounted from that version. The node's materialised file is the same version's data, with its journal replayed again. A metal run must show a fork reading the volume after restore.
 - **Mount paths:** at most 96 bytes (`api.SandboxVolumeMountPathMax`), with no spaces, commas, colons, quotes or backslashes, because they ride the kernel command line: `gregale.volumes=<drive>:<path>:<rw|ro>,…`. guest-init mounts only the drives listed there, and never treats a listed drive 2 as the workspace volume.
 - **Data path:**
   - A writer's file and a reader's materialised version both live in the workspace volume store: the writer's under the volume's ID, the reader's under `ro-<version>` (`ro-empty-<volume>` for a volume without versions).
@@ -287,7 +293,7 @@ Rollout steps 3–5 (§6) are built behind `FAAS_SANDBOX_NAMED_VOLUMES` (with `F
 - **Versions:** the writer's vmmd backs up every `SandboxVolumeBackupSec` and once more on close (`final`), before the stream ends. agentd records each version under the writer's lease token, and the final one releases the lease. A writer that ends any other way gives the lease up in the sweep a minute later, losing at most one interval.
 - **Sweep:** deletes manifests of versions no longer kept (§2.6), every version of a deleted volume, and a deleted volume's node copy.
 - **Metering:** every stored version's data chunks are added to `sandbox_storage` volume bytes. Chunks shared between versions are not deduplicated.
-- **Not built:** pause and resume with named volumes, and fork and checkpoint carry-over. Booting a VM with the extra drives and guest mounts still needs a metal run.
+- **Not built:** pause and resume with named volumes. Booting a VM with the extra drives and guest mounts still needs a metal run.
 
 ## Consequences
 
