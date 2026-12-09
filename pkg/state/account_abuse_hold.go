@@ -137,5 +137,3 @@ func validAbuseHoldReason(reason string) bool {
 	}
 	return false
 }
-
-// ci-measure: temporary touch for lint timing

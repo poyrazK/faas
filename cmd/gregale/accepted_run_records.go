@@ -203,5 +203,3 @@ func rememberAcceptedWorkflow(app, name string, run api.WorkflowRunResponse) {
 	}
 	rememberAcceptedRun(acceptedRunRecord{Kind: "workflow", App: app, AppID: run.AppID, Name: name, RunID: run.ID})
 }
-
-// ci-measure: temporary touch for lint timing
