@@ -9529,10 +9529,10 @@ var cliCommands = []cliCommand{
 				{Name: "delivery-status", Short: "filter runtime-start delivery; unknown includes missing or inconsistent current-version evidence", Value: "STATUS", ClosedSet: secretDeliveryFilterValues},
 				{Name: "app", Short: "app slug (defaults to linked project app)", Value: "slug"},
 				{Name: "scope", Short: "env scope filter (defaults to linked project environment)", Value: "SCOPE|__all__"},
-				{Name: "class", Short: "filter by snapshot-retention class", Value: "CLASS", ClosedSet: []string{api.SecretClassPersistent, api.SecretClassEphemeral}},
+				{Name: "class", Short: "filter by class (persistent, ephemeral or build)", Value: "CLASS", ClosedSet: secretClassValues},
 				{Name: "older-than", Short: "filter to secrets not updated within a duration (for example 90d or 2160h); unknown timestamps are excluded", Value: "DURATION"},
 			}},
-			{Name: "set", Short: "Set a sealed secret", Examples: []string{"gregale env set --file secrets.env --dry-run", "gregale env set --app my-api --interactive", "gregale env set --app my-api DATABASE_URL=\"$DATABASE_URL\"", "printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env set --app my-api --from-stdin", "gregale env set --app my-api DATABASE_URL=\"$DATABASE_URL\" --restart", "gregale env set --app my-api SESSION_TOKEN=\"$SESSION_TOKEN\" --class ephemeral"}, Positionals: []string{"[<slug>]", "[<KEY=VALUE>...]"}, Flags: []cliFlag{
+			{Name: "set", Short: "Set a sealed secret", Examples: []string{"gregale env set --file secrets.env --dry-run", "gregale env set --app my-api --interactive", "gregale env set --app my-api DATABASE_URL=\"$DATABASE_URL\"", "printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env set --app my-api --from-stdin", "gregale env set --app my-api DATABASE_URL=\"$DATABASE_URL\" --restart", "gregale env set --app my-api SESSION_TOKEN=\"$SESSION_TOKEN\" --class ephemeral", "gregale env set --app my-api NPM_TOKEN=\"$NPM_TOKEN\" --build-only"}, Positionals: []string{"[<slug>]", "[<KEY=VALUE>...]"}, Flags: []cliFlag{
 				{Name: "wait-for-ack", Short: "wait for application acknowledgements for all updated keys", Bool: true},
 				{Name: "timeout", Short: "restart and acknowledgement wait limit after saving (default 2m; requires --wait-for-ack)", Value: "DURATION"},
 				{Name: "dry-run", Short: "validate local input and preview keys and runtime options without API requests or changes", Bool: true},
@@ -9541,7 +9541,8 @@ var cliCommands = []cliCommand{
 				{Name: "from-stdin", Short: "read KEY=VALUE pairs from stdin"},
 				{Name: "file", Short: "read a private KEY=VALUE file; excludes stdin, interactive input, and positional pairs", Value: "PATH"},
 				{Name: "scope", Short: "env scope to write (defaults to linked project environment)", Value: "SCOPE"},
-				{Name: "class", Short: "retention: persistent by default; ephemeral values make every wake a slower cold start; omission keeps an existing class", Value: "CLASS", ClosedSet: []string{api.SecretClassPersistent, api.SecretClassEphemeral}},
+				{Name: "class", Short: "persistent by default; ephemeral values make every wake a slower cold start; build values reach builds only, never the app; omission keeps an existing class", Value: "CLASS", ClosedSet: secretClassValues},
+				{Name: "build-only", Short: "same as --class build: only builds read the secret (Compose build.secrets); the running app never receives it", Bool: true},
 				{Name: "restart", Short: "restart the app and apply updated secrets now"},
 				{Name: "no-guard", Short: "do not open a config guard for this change", Bool: true},
 				{Name: "plain", Short: "store KEY=VALUE as a readable, non-secret variable (shown by env list); refuses values that look like credentials", Bool: true},
@@ -9568,7 +9569,7 @@ var cliCommands = []cliCommand{
 			{Name: "list-all", Short: "List every secret across apps", Examples: []string{"gregale secrets list-all --class ephemeral", "gregale secrets list-all --older-than 90d"}, Flags: []cliFlag{
 				{Name: "before", Short: "pagination cursor from a previous call's next_before", Value: "slug|key"},
 				{Name: "limit", Short: "page size (1..100; server caps at 100)", Value: "N"},
-				{Name: "class", Short: "filter this page by snapshot-retention class", Value: "CLASS", ClosedSet: []string{api.SecretClassPersistent, api.SecretClassEphemeral}},
+				{Name: "class", Short: "filter this page by class (persistent, ephemeral or build)", Value: "CLASS", ClosedSet: secretClassValues},
 				{Name: "older-than", Short: "filter this page to secrets not updated within a duration; unknown timestamps are excluded", Value: "DURATION"},
 			}},
 			{Name: "audit", Short: "Audit secret value age without exposing values", Notes: []string{

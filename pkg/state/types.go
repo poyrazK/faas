@@ -7893,10 +7893,12 @@ type Session struct {
 const (
 	SecretClassPersistent = "persistent"
 	SecretClassEphemeral  = "ephemeral"
+	// SecretClassBuild is build-only: builds read it, runtime delivery skips it.
+	SecretClassBuild = "build"
 )
 
 func validSecretClass(value string) bool {
-	return value == SecretClassPersistent || value == SecretClassEphemeral
+	return value == SecretClassPersistent || value == SecretClassEphemeral || value == SecretClassBuild
 }
 
 type AppSecret struct {
