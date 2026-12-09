@@ -11,6 +11,19 @@
   when: not (forwardd_enabled | bool and forwardd_overlay_enabled | bool)
   notify: reload systemd for forwardd
 
+- name: forwardd — check the gateway preference
+  ansible.builtin.assert:
+    that:
+      - forwardd_gateway_prefer in ['', 'local', 'all']
+    fail_msg: forwardd_gateway_prefer must be "", "local" or "all".
+
+- name: forwardd — stop gatewayd-internal preferring forwardd
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-gatewayd-internal.service.d/zz-faas-prefer-forwardd.conf
+    state: absent
+  when: not (forwardd_enabled | bool) or forwardd_gateway_prefer == ''
+  notify: reload systemd for forwardd
+
 - name: forwardd — skip when off
   ansible.builtin.meta: end_role
   when: not (forwardd_enabled | bool)
@@ -97,6 +110,30 @@
       [Service]
       Environment=FAAS_FORWARD_TARGET_URL={{ forwardd_overlay_target_url }}
   when: forwardd_overlay_enabled | bool
+  notify: reload systemd for forwardd
+
+# gatewayd-internal reads it at its next restart; the role never restarts it.
+- name: forwardd — create gatewayd-internal's drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-gatewayd-internal.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: forwardd_gateway_prefer != ''
+
+- name: forwardd — make gatewayd-internal prefer forwardd
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/faas-gatewayd-internal.service.d/zz-faas-prefer-forwardd.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      # Connection-survival ADR §1, slice 7a (FAAS_GATEWAY_PREFER_FORWARDD).
+      [Service]
+      Environment=FAAS_GATEWAY_PREFER_FORWARDD={{ forwardd_gateway_prefer }}
+  when: forwardd_gateway_prefer != ''
   notify: reload systemd for forwardd
 
 - name: forwardd — check for the released binary

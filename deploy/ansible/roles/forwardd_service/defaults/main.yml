@@ -40,3 +40,11 @@ forwardd_overlay_target_url: >-
 forwardd_tls_issuer_host: "{{ groups['control_plane'] | default([]) | first | default('') }}"
 forwardd_tls_dir: /etc/faas/tls/forwardd
 forwardd_tls_ca_path: /etc/faas/tls/ca/ca.crt
+
+# Slice 7a: gatewayd-internal's FAAS_GATEWAY_PREFER_FORWARDD on this node:
+# "local" (its own node, on the unix socket), "all" (peers too, over mTLS,
+# once they admit forwardd_overlay_port) or "" (off). Only nodes that publish
+# a forward target are preferred, so this needs forwardd_overlay_enabled
+# somewhere. The drop-in takes effect at gatewayd-internal's next restart;
+# this role never restarts it.
+forwardd_gateway_prefer: ""

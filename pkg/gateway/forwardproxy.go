@@ -40,6 +40,7 @@ import (
 	"sync"
 	"time"
 
+	forwardpb "github.com/onebox-faas/faas/api/proto/onebox/faas/forward/v1"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	evts "github.com/onebox-faas/faas/pkg/events"
@@ -47,6 +48,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/egresssink"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"github.com/onebox-faas/faas/pkg/wire"
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -462,7 +464,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			"app_protocol", logsanitize.Field(protocol))
 	}
 
-	stream, err := cli.ForwardHTTPStream(grpcStreamContext{wire.ForwardContext(wire.WithRequestCorrelationOutgoing(ctx))}) //nolint:contextcheck // authenticated private-hop and correlation metadata; preserve cancellation and hide only grpc-timeout.
+	stream, err := cli.ForwardHTTPStream(grpcStreamContext{wire.ForwardContext(wire.WithRequestCorrelationOutgoing(withForwarddRoute(ctx, routingWake(t), len(edgeSecretHeadersFrom(r.Context())) > 0)))}) //nolint:contextcheck // authenticated private-hop and correlation metadata; preserve cancellation and hide only grpc-timeout.
 	if err != nil {
 		if handleForwardRequestCancellation(w, r, true) {
 			return
@@ -512,6 +514,8 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		ContentLengthKnown: r.ContentLength >= 0 && len(r.TransferEncoding) == 0,
 		// ADR-20261110210000 slice 3i: sealed rule headers vmmd adds.
 		EdgeSecretHeaders: edgeSecretHeadersFrom(r.Context()),
+		// forwardd resolves the instance's bridge by wake; vmmd ignores it.
+		WakeId: routingWake(t),
 	}
 	// The gRPC client handler propagates the current span to vmmd, but
 	// the guest request is a new HTTP carrier assembled from this init
@@ -1016,7 +1020,7 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		metrics.ObserveWSSessionDuration(string(plan), wsOutcome, time.Since(sessionStart))
 	}()
 
-	stream, err := cli.ForwardRawStream(grpcStreamContext{wire.ForwardContext(wire.WithRequestCorrelationOutgoing(ctx))}) //nolint:contextcheck // authenticated private-hop and correlation metadata; preserve cancellation and hide only grpc-timeout.
+	stream, err := cli.ForwardRawStream(grpcStreamContext{wire.ForwardContext(wire.WithRequestCorrelationOutgoing(withForwarddRoute(ctx, routingWake(t), len(edgeSecretHeadersFrom(r.Context())) > 0)))}) //nolint:contextcheck // authenticated private-hop and correlation metadata; preserve cancellation and hide only grpc-timeout.
 	if err != nil {
 		if handleForwardRequestCancellation(w, r, true) {
 			return
@@ -1053,6 +1057,8 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		// ADR-20261110210000 slice 3i: sealed rule headers vmmd adds to
 		// the request head below.
 		EdgeSecretHeaders: edgeSecretHeadersFrom(r.Context()),
+		// forwardd resolves the instance's bridge by wake; vmmd ignores it.
+		WakeId: routingWake(t),
 	}
 	if err := stream.Send(&vmmdpb.ForwardRawRequest{
 		Frame: &vmmdpb.ForwardRawRequest_Init{Init: init},
@@ -1748,6 +1754,12 @@ type NodeClientCache struct {
 	// restartNotices, when set, holds stream opens through a node's planned
 	// vmmd restart (vmmd_restart_hold.go).
 	restartNotices *restartNotices
+	// forwardTarget and dialForward, set by WithForwarders, give a node that
+	// runs forwardd a second connection its forwards prefer
+	// (forwardd_route.go).
+	forwardTarget func(ctx context.Context, nodeID string) (target, name string, ok bool)
+	dialForward   func(ctx context.Context, target, name string) (*grpc.ClientConn, error)
+	forwardRoutes *prometheus.CounterVec
 }
 
 // nodeConn is one dialed connection and the leases on it. Leases are counted
@@ -1757,7 +1769,9 @@ type NodeClientCache struct {
 // until an eviction closed it under live requests (bug hunt 2026-10-28 B17).
 // Guarded by NodeClientCache.mu.
 type nodeConn struct {
-	conn   *grpc.ClientConn
+	conn *grpc.ClientConn
+	// fwd is the node's forwardd connection, nil when it runs none.
+	fwd    *grpc.ClientConn
 	target string
 	refs   int
 	// retired is set once the conn left the cache; the last lease closes it.
@@ -1771,6 +1785,50 @@ func (c *NodeClientCache) WithRestartNotices(store RestartNoticeReader) *NodeCli
 		c.restartNotices = &restartNotices{store: store, now: time.Now}
 	}
 	return c
+}
+
+// WithForwarders makes forwards to a node that runs forwardd prefer it
+// (connection-survival ADR §1, slice 7). target resolves a node's forwardd
+// dial target and the name its leaf must carry; dial opens it. routes, if
+// set, counts each forward by the daemon that carried it. Startup only.
+func (c *NodeClientCache) WithForwarders(target func(ctx context.Context, nodeID string) (string, string, bool), dial func(ctx context.Context, target, name string) (*grpc.ClientConn, error), routes *prometheus.CounterVec) *NodeClientCache {
+	if c != nil && target != nil && dial != nil {
+		c.forwardTarget, c.dialForward, c.forwardRoutes = target, dial, routes
+	}
+	return c
+}
+
+// dialForwarder opens nodeID's forwardd connection, or returns nil when the
+// node runs none or the dial fails: its forwards then go to vmmd alone.
+func (c *NodeClientCache) dialForwarder(ctx context.Context, nodeID string) *grpc.ClientConn {
+	if c.forwardTarget == nil {
+		return nil
+	}
+	target, name, ok := c.forwardTarget(ctx, nodeID)
+	if !ok || target == "" {
+		return nil
+	}
+	conn, err := c.dialForward(ctx, target, name)
+	if err != nil {
+		if c.log != nil {
+			c.log.Warn("gateway: forwardd dial failed; forwarding through vmmd",
+				"node", nodeID, "target", target, "err", err.Error())
+		}
+		return nil
+	}
+	return conn
+}
+
+// close closes the node's connections.
+func (n *nodeConn) close() error {
+	var errs []error
+	if n.conn != nil {
+		errs = append(errs, n.conn.Close())
+	}
+	if n.fwd != nil {
+		errs = append(errs, n.fwd.Close())
+	}
+	return errors.Join(errs...)
 }
 
 // WithNodeBinding makes every dial name the node it is for: name resolves a
@@ -1802,19 +1860,22 @@ func (c *NodeClientCache) dialFor(ctx context.Context, nodeID, target string) (*
 	return c.dial(ctx, target)
 }
 
-// client is the VmmdClient a lease of conn hands out.
-func (c *NodeClientCache) client(nodeID string, conn *grpc.ClientConn) vmmdpb.VmmdClient {
-	cli := vmmdpb.NewVmmdClient(conn)
-	if c.restartNotices == nil {
-		return cli
+// client is the VmmdClient a lease of entry hands out.
+func (c *NodeClientCache) client(nodeID string, entry *nodeConn) vmmdpb.VmmdClient {
+	var cli vmmdpb.VmmdClient = vmmdpb.NewVmmdClient(entry.conn)
+	if c.restartNotices != nil {
+		cli = restartHoldClient{VmmdClient: cli, conn: entry.conn, node: nodeID, notices: c.restartNotices, log: c.log}
 	}
-	return restartHoldClient{VmmdClient: cli, conn: conn, node: nodeID, notices: c.restartNotices, log: c.log}
+	if entry.fwd != nil {
+		cli = forwarddClient{VmmdClient: cli, fwd: forwardpb.NewForwarderClient(entry.fwd), node: nodeID, routes: c.forwardRoutes, log: c.log}
+	}
+	return cli
 }
 
 // leaseLocked takes a lease on entry. Caller holds c.mu.
 func (c *NodeClientCache) leaseLocked(nodeID string, entry *nodeConn) (vmmdpb.VmmdClient, io.Closer) {
 	entry.refs++
-	return c.client(nodeID, entry.conn), &leaseCloser{c: c, entry: entry}
+	return c.client(nodeID, entry), &leaseCloser{c: c, entry: entry}
 }
 
 type nodeDialCall struct {
@@ -1886,11 +1947,11 @@ func (c *NodeClientCache) ClientFor(ctx context.Context, nodeID string) (vmmdpb.
 	// must not block hits for other nodes.
 	target, ok := c.resolveTarget(ctx, nodeID)
 	if !ok {
-		c.finishNodeDial(nodeID, call, nil, "")
+		c.finishNodeDial(nodeID, call, nil, nil, "")
 		return nil, nil, false
 	}
 	if c.dial == nil && c.dialNode == nil {
-		c.finishNodeDial(nodeID, call, nil, "")
+		c.finishNodeDial(nodeID, call, nil, nil, "")
 		return nil, nil, false
 	}
 	conn, err := c.dialFor(ctx, nodeID, target)
@@ -1899,17 +1960,16 @@ func (c *NodeClientCache) ClientFor(ctx context.Context, nodeID string) (vmmdpb.
 			c.log.Warn("gateway: vmmd dial failed",
 				"node", nodeID, "target", target, "err", err.Error())
 		}
-		c.finishNodeDial(nodeID, call, nil, "")
+		c.finishNodeDial(nodeID, call, nil, nil, "")
 		return nil, nil, false
 	}
-	cli, lease, ok := c.finishNodeDial(nodeID, call, conn, target)
+	fwd := c.dialForwarder(ctx, nodeID)
+	cli, lease, ok := c.finishNodeDial(nodeID, call, conn, fwd, target)
 	if !ok {
 		// The node was evicted or the cache was closed while the dial
 		// was in flight. The dial result was not published and is now
 		// owned by this caller.
-		if conn != nil {
-			_ = conn.Close()
-		}
+		_ = (&nodeConn{conn: conn, fwd: fwd}).close()
 		return nil, nil, false
 	}
 	return cli, lease, true
@@ -1918,7 +1978,7 @@ func (c *NodeClientCache) ClientFor(ctx context.Context, nodeID string) (vmmdpb.
 // finishNodeDial publishes a successful connection with the leader's lease
 // and wakes all waiters. It returns ok=false when an eviction/close
 // invalidated the in-flight dial.
-func (c *NodeClientCache) finishNodeDial(nodeID string, call *nodeDialCall, conn *grpc.ClientConn, target string) (vmmdpb.VmmdClient, io.Closer, bool) {
+func (c *NodeClientCache) finishNodeDial(nodeID string, call *nodeDialCall, conn, fwd *grpc.ClientConn, target string) (vmmdpb.VmmdClient, io.Closer, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.dialing != nil {
@@ -1931,7 +1991,7 @@ func (c *NodeClientCache) finishNodeDial(nodeID string, call *nodeDialCall, conn
 	if c.clients == nil {
 		c.clients = map[string]*nodeConn{}
 	}
-	entry := &nodeConn{conn: conn, target: target}
+	entry := &nodeConn{conn: conn, fwd: fwd, target: target}
 	c.clients[nodeID] = entry
 	cli, lease := c.leaseLocked(nodeID, entry)
 	close(call.done)
@@ -1985,8 +2045,8 @@ func (c *NodeClientCache) evict(nodeID string) bool {
 	entry.retired = true
 	idle := entry.refs == 0
 	c.mu.Unlock()
-	if idle && entry.conn != nil {
-		_ = entry.conn.Close()
+	if idle {
+		_ = entry.close()
 	}
 	return true
 }
@@ -2026,10 +2086,7 @@ func (c *NodeClientCache) Close() error {
 	c.mu.Unlock()
 	var errs []error
 	for _, entry := range entries {
-		if entry.conn == nil {
-			continue
-		}
-		if err := entry.conn.Close(); err != nil {
+		if err := entry.close(); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -2055,8 +2112,8 @@ func (l *leaseCloser) Close() error {
 	l.entry.refs--
 	closeConn := l.entry.retired && l.entry.refs == 0
 	l.c.mu.Unlock()
-	if closeConn && l.entry.conn != nil {
-		return l.entry.conn.Close()
+	if closeConn {
+		return l.entry.close()
 	}
 	return nil
 }

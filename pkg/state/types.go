@@ -6189,7 +6189,7 @@ type ComputeNode struct {
 	// writes it from its own configuration and its value wins on conflict,
 	// so a node turns forwardd forwarding on and off by itself; nil means
 	// callers forward through vmmd (connection-survival ADR §1). Only the
-	// vmmd registration path writes it; readers arrive with slice 7.
+	// vmmd registration path writes it; gateways prefer forwardd where set.
 	ForwardTargetURL   *string
 	VPCPUs             int
 	MemMB              int

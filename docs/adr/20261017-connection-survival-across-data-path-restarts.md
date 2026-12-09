@@ -1077,6 +1077,48 @@ its own.
       - A column left by a node whose forwardd later stopped is cleared
         only at vmmd's next restart, so callers must fall back to vmmd when
         forwardd is unreachable.
+  - Slice 7a, gatewayd-internal prefers forwardd (2026-12-09).
+    - **Per-forward fallback.** This amends "Per request" above: forwardd's
+      `NotFound` is not a stale target. The gateway sends the init to
+      forwardd and waits for forwardd's response headers. forwardd sends
+      them (`faas-forward-route`) once it has the bridge: after the registry
+      lookup for HTTP, after the bridge session opens for TCP, UDP and raw.
+      It answers a refusal as a status with no header and no response frame.
+      Until the headers arrive, no request byte past the init has left the
+      gateway. So on `NotFound`, `Unavailable`, `Unimplemented` or
+      `FailedPrecondition` the gateway opens the stream on vmmd and resends
+      the init, which keeps these working:
+      - instances on the process path, and wakes the registry does not list;
+      - sealed edge headers;
+      - a forwardd that stopped.
+
+      A frozen refusal passes through, as vmmd's would. After the headers
+      the stream stays on forwardd.
+    - **Eligibility.** A forward prefers forwardd only when it names its
+      wake: every init now carries `wake_id`, the target's routing lifetime,
+      which vmmd ignores. Forwards with sealed edge headers go to vmmd
+      directly.
+    - **Switch.** `FAAS_GATEWAY_PREFER_FORWARDD` on gatewayd-internal, off by
+      default:
+      - `local`: only the gateway's own node, on `/run/faas/forwardd.sock`.
+        gatewayd-internal is in group `faas`, which the socket admits.
+      - `all`: other nodes too, over mTLS. The handshake checks the name
+        `forwardd.faas`, because feature leaves carry no host addresses, and
+        the CN must be the node's `compute_nodes.name`.
+
+      Either way only nodes whose `forward_target_url` is set are preferred.
+      `all` needs peers to admit 50054 first: a dropped connect would hold
+      forwards for gRPC's connect timeout. Opening it by default would
+      change vmmd's firewall drop-in and restart vmmd on every node, so it
+      is left to `faas_compute_peer_ports` per host.
+    - **Reads.** Every compute-node read now returns `forward_target_url`.
+    - **Metric.** `gateway_forward_route_total{route,reason}` counts
+      forwards to forwardd-enabled nodes by the daemon that carried them.
+    - **Still open.** gatewayd-public's TCP and UDP ingress and the schedd
+      smoke test build their own node caches, which do not call
+      `WithForwarders` yet. The forwardd
+      HTTP path does not count a stream as vmmd-dispatched invocation
+      activity (5b gap).
 
   After P2, a vmmd restart cuts nothing, given vmmd adoption.
 - **P3 Generations.**

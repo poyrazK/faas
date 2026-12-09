@@ -25,7 +25,9 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	forwardpb "github.com/onebox-faas/faas/api/proto/onebox/faas/forward/v1"
@@ -161,6 +163,23 @@ func (s *Server) verifyPeer(uid int) func(net.Conn) error {
 	}
 }
 
+// RouteHeader is the response header forwardd sends once it has the
+// instance's bridge, before any response frame. Until it arrives a refusal
+// (NotFound, Unavailable, ...) leaves the gateway free to resend the init
+// to vmmd, since no request byte past the init has left it
+// (connection-survival ADR §1, slice 7). So a refusal is returned as a
+// status, never after a response frame.
+const RouteHeader = "faas-forward-route"
+
+// accept sends RouteHeader: from here on the gateway keeps the stream on
+// forwardd.
+func accept(stream grpc.ServerStream) error {
+	if err := stream.SendHeader(metadata.Pairs(RouteHeader, "forwardd")); err != nil {
+		return status.Errorf(codes.Canceled, "send route header: %v", err)
+	}
+	return nil
+}
+
 func isFrozen(err error) bool {
 	want := status.Convert(forwardstream.FrozenStatus())
 	got, ok := status.FromError(err)
@@ -180,12 +199,14 @@ func (s *Server) ForwardTCPStream(stream forwardstream.TCPStream) error {
 	ctx := stream.Context()
 	session, err := s.open(ctx, instancebridge.KindTCP, init.GetInstance(), init.GetWakeId(), init.GetPort())
 	if err != nil {
-		_ = stream.Send(&vmmdpb.ForwardTCPResponse{
-			Frame: &vmmdpb.ForwardTCPResponse_Init{Init: &vmmdpb.ForwardTCPResponseInit{Error: err.Error()}},
-		})
 		return err
 	}
 	defer session.Release()
+	if err := accept(stream); err != nil {
+		session.Kill()
+		_ = session.Wait()
+		return err
+	}
 	gauge := s.metrics.streams.WithLabelValues(instancebridge.KindTCP)
 	gauge.Inc()
 	defer gauge.Dec()
@@ -228,6 +249,9 @@ func (s *Server) ForwardUDPStream(stream forwardstream.UDPStream) error {
 		return err
 	}
 	defer func() { cancel(); session.Release(); _ = session.Wait() }()
+	if err := accept(stream); err != nil {
+		return err
+	}
 	gauge := s.metrics.streams.WithLabelValues(instancebridge.KindUDP)
 	gauge.Inc()
 	defer gauge.Dec()
@@ -261,6 +285,11 @@ func (s *Server) ForwardRawStream(stream forwardstream.RawStream) error {
 		return err
 	}
 	defer session.Release()
+	if err := accept(stream); err != nil {
+		session.Kill()
+		_ = session.Wait()
+		return err
+	}
 	gauge := s.metrics.streams.WithLabelValues(instancebridge.KindRaw)
 	gauge.Inc()
 	defer gauge.Dec()

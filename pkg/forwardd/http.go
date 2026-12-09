@@ -109,6 +109,11 @@ func (s *Server) ForwardHTTPStream(stream forwardstream.HTTPStream) error {
 	if err != nil {
 		return err
 	}
+	// The bridge is resolved: the exchange is forwardd's from here, and the
+	// gateway may start the body (RouteHeader).
+	if err := accept(stream); err != nil {
+		return err
+	}
 	port := init.GetPort()
 	if port == 0 {
 		port = entry.HTTPPort

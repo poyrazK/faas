@@ -72,6 +72,22 @@ func TestUpsertComputeNodeFromVmmd_ForwardTargetURL_PgStore(t *testing.T) {
 	if v := read(); v == nil || *v != "tcp://100.64.0.7:7443" {
 		t.Fatalf("stored forward_target_url = %v", v)
 	}
+	// Every compute-node read returns it (gatewayd-internal resolves by id).
+	byID, err := s.ComputeNodeByID(ctx, got.ID)
+	if err != nil || byID.ForwardTargetURL == nil || *byID.ForwardTargetURL != "tcp://100.64.0.7:7443" {
+		t.Fatalf("ComputeNodeByID forward_target_url = %v, %v", byID.ForwardTargetURL, err)
+	}
+	all, err := s.ListAllComputeNodes(ctx)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	listed := false
+	for _, n := range all {
+		listed = listed || (n.Name == name && n.ForwardTargetURL != nil)
+	}
+	if !listed {
+		t.Fatal("ListAllComputeNodes lost forward_target_url")
+	}
 
 	if _, err := s.UpsertComputeNodeFromOperator(ctx, forwardTargetNode(name, nil)); err != nil {
 		t.Fatalf("operator upsert: %v", err)
