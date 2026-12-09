@@ -9104,6 +9104,7 @@ type EdgeRuleJWTAction struct {
 	Algorithms                     []string               `json:"algorithms"`
 	RequiredClaims                 map[string]string      `json:"required_claims,omitempty"`
 	PlatformTenantExternalRefClaim string                 `json:"platform_tenant_external_ref_claim,omitempty"`
+	PlatformTenantUnresolved       string                 `json:"platform_tenant_unresolved,omitempty"`
 	MCP                            *api.MCPResourcePolicy `json:"mcp,omitempty"`
 	RequireExp                     bool                   `json:"require_exp,omitempty"`
 }

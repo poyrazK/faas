@@ -28,6 +28,11 @@ func (h *Handler) applyPlatformTenantJWTClaim(w http.ResponseWriter, r *http.Req
 	}
 	externalRef := claims.Custom[claimName]
 	if externalRef == "" {
+		// In pass mode a token that acts for no customer (a user in no
+		// organization) is still a verified caller.
+		if rule.PlatformTenantUnresolved == api.EdgeRuleTenantUnresolvedPass {
+			return false
+		}
 		return h.rejectPlatformTenantJWTIdentity(w, r, rule, "the verified token did not contain the configured customer claim")
 	}
 	if h.platformTenantExternalRefResolver == nil {
@@ -38,6 +43,14 @@ func (h *Handler) applyPlatformTenantJWTClaim(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		h.rejectUnavailableEdgeRule(w, r, "jwt", rule.ID, "platform_tenant_resolver_unavailable")
 		return true
+	}
+	if !found && rule.PlatformTenantUnresolved == api.EdgeRuleTenantUnresolvedPass {
+		// The customer's tenant is not linked yet (its Auth organization
+		// event is in flight): the signature was verified, so the request
+		// passes unattributed rather than failing a new customer's first
+		// request (ADR-20261209093623). A suspended tenant is still refused.
+		h.metrics.ObserveEdgeRuleMatch("jwt", "customer_link_pending")
+		return false
 	}
 	if !found || !identity.Active {
 		return h.rejectPlatformTenantJWTIdentity(w, r, rule, "the verified token does not resolve to an active platform customer")

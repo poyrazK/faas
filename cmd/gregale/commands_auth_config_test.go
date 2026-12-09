@@ -333,6 +333,27 @@ func TestAuthConfigLinkCustomers(t *testing.T) {
 	}
 }
 
+func TestApplyEdgeRuleCustomers(t *testing.T) {
+	claim, unresolved := "", ""
+	if err := main.ApplyEdgeRuleCustomers("auth-orgs", "shop-auth", &claim, &unresolved); err != nil || claim != "org_id" || unresolved != api.EdgeRuleTenantUnresolvedPass {
+		t.Fatalf("auth-orgs = %q %q %v", claim, unresolved, err)
+	}
+	for _, tt := range []struct{ mode, jwtAuth, claim string }{
+		{"auth-orgs", "", ""},
+		{"auth-orgs", "shop-auth", "customer"},
+		{"users", "shop-auth", ""},
+	} {
+		claim, unresolved := tt.claim, ""
+		if err := main.ApplyEdgeRuleCustomers(tt.mode, tt.jwtAuth, &claim, &unresolved); err == nil {
+			t.Errorf("%+v accepted", tt)
+		}
+	}
+	claim, unresolved = "customer", ""
+	if err := main.ApplyEdgeRuleCustomers("", "", &claim, &unresolved); err != nil || claim != "customer" {
+		t.Fatalf("no mode changed the rule: %q %v", claim, err)
+	}
+}
+
 func TestAuthCustomersSummary(t *testing.T) {
 	line, warnings := main.AuthCustomersSummary(api.AuthCustomersResponse{App: "shop-auth"})
 	if !strings.Contains(line, "--link-customers on") || warnings != nil {

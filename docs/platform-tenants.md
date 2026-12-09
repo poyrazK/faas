@@ -326,6 +326,23 @@ DELETE /v1/apps/shop-auth/auth-customers
 - A change that cannot be applied makes the event's publish fail with 503,
   so the Auth app retries it with the same key; nothing is half-applied.
 
+To attribute each request to the organization's tenant, require the Auth
+app's tokens on your app with `--customers auth-orgs` (it needs
+`gregale auth config shop-auth --org-claims on`, so tokens carry `org_id`):
+
+```sh
+gregale edge-rules create my-api --kind jwt --jwt-auth shop-auth --customers auth-orgs
+```
+
+This is `--jwt-platform-tenant-external-ref-claim org_id` with
+`--jwt-platform-tenant-unresolved pass`. A verified token whose organization
+has no tenant yet (its event is still on the way) passes **unattributed**
+instead of failing with `403 platform_tenant_identity_rejected`, and is
+counted as `gateway_edge_rule_match_total{kind="jwt",outcome="customer_link_pending"}`.
+So does a token that acts in no organization. A suspended tenant (a deleted
+organization) is still refused. Tenant prices and caps apply once the tenant
+exists. Rules without `pass` keep rejecting unknown customers.
+
 ## Consolidate usage across apps
 
 Set an optional customer-specific request price that applies across every app attributed to one platform tenant:

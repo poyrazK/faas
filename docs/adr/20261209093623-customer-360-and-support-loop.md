@@ -81,14 +81,18 @@ Owner decisions (2026-12-09):
   retries organizations that waited.
 - `gregale edge-rules create … --jwt-auth <auth-app> --customers auth-orgs`
   is shorthand for a JWT rule with `platform_tenant_external_ref_claim:
-  org_id`, so requests carry the active organization's tenant.
+  org_id` and `platform_tenant_unresolved: pass`, so requests carry the
+  active organization's tenant. `platform_tenant_unresolved` (`reject`, the
+  default, or `pass`) is the stored mode; an N-1 gateway ignores it and
+  rejects as before, which is safe.
 - In `auth-orgs` mode, a verified token whose organization is not linked yet
   (the event is still in flight) passes **unattributed** instead of the
   current `403 platform_tenant_identity_rejected`. The signature was already
   checked, and a new organization's first request must not fail. It is
-  counted as `customer_link_pending`. Tokens with no `org_id` (the user acts
-  in no organization) also pass unattributed. Rules not in this mode keep
-  today's rejection.
+  counted as `gateway_edge_rule_match_total{kind="jwt",outcome="customer_link_pending"}`.
+  Tokens with no `org_id` (the user acts in no organization) also pass
+  unattributed. A suspended tenant is refused in both modes. Rules not in
+  this mode keep today's rejection.
 
 ### 2. Users as digests
 
@@ -177,8 +181,8 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    console page.
 2. **Auth organization linking.** 2a (built): outbox events, the apid
    linker, backfill on enable, `--link-customers` and the status line on
-   `gregale auth status`. 2b: the `--customers auth-orgs` edge rule mode and
-   pass-unattributed.
+   `gregale auth status`. 2b (built): the `--customers auth-orgs` edge rule
+   mode and pass-unattributed.
 3. **User digests:** gateway telemetry column (expand), Issues `users`
    impact, user counts in health and 360.
 4. **Issue links and notice:** `issue_customer_links`, `issue link|unlink`,

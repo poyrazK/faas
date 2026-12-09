@@ -391,7 +391,11 @@ type ZeroConfigStubServer = zeroConfigStubServer
 const AuthBanForever = authBanForever
 const AuthEventsKeyName = authEventsKeyName
 
-var AuthCustomersSummary = authCustomersSummary
+var (
+	AuthCustomersSummary   = authCustomersSummary
+	ApplyEdgeRuleCustomers = applyEdgeRuleCustomers
+)
+
 const AuthJWTSecretName = authJWTSecretName
 const AuthSignerPrefix = authSignerPrefix
 const AuthSigningKeyPrefix = authSigningKeyPrefix

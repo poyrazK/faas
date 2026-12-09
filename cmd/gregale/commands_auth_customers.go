@@ -33,6 +33,28 @@ func authLinkCustomersFlag(given map[string]bool, value string, set map[string]s
 	return nil
 }
 
+// authOrgClaim is the claim Gregale Auth tokens carry the active
+// organization's ID in (with --org-claims on).
+const authOrgClaim = "org_id"
+
+// applyEdgeRuleCustomers expands `edge-rules create --customers auth-orgs`
+// (ADR-20261209093623): the Auth organization's tenant from org_id, and
+// tokens with no linked organization pass unattributed.
+func applyEdgeRuleCustomers(mode, jwtAuth string, claim, unresolved *string) error {
+	switch mode {
+	case "":
+		return nil
+	case "auth-orgs":
+	default:
+		return fmt.Errorf("--customers takes auth-orgs, not %q", mode)
+	}
+	if jwtAuth == "" || *claim != "" || *unresolved != "" {
+		return errors.New("--customers auth-orgs needs --jwt-auth and replaces --jwt-platform-tenant-external-ref-claim and --jwt-platform-tenant-unresolved")
+	}
+	*claim, *unresolved = authOrgClaim, api.EdgeRuleTenantUnresolvedPass
+	return nil
+}
+
 func setAuthCustomerLink(ctx context.Context, client *api.Client, slug string, on bool) error {
 	out, err := client.SetAuthCustomers(ctx, slug, on)
 	if err != nil {
