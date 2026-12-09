@@ -157,8 +157,8 @@ type SandboxLease struct {
 	// CheckpointRequested: apid recorded checkpoints of the running session
 	// and waits for their capture (ADR-20261209094558 §1.3).
 	CheckpointRequested bool
-	IdleTimeout           time.Duration
-	ExpiresAt             time.Time
+	IdleTimeout         time.Duration
+	ExpiresAt           time.Time
 }
 
 // ClaimSandbox moves the oldest claimable queued session to starting under

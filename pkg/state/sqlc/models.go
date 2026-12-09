@@ -19102,6 +19102,32 @@ type SandboxBrowserRecordingSegment struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+// ADR-20261209094558 §1: a running session captured (memory and disk) for many sessions to start from, until deleted.
+type SandboxCheckpoint struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	Name            string
+	SourceSessionID pgtype.UUID
+	CaptureID       pgtype.UUID
+	State           string
+	OutcomeCode     pgtype.Text
+	OutcomeMessage  pgtype.Text
+	Labels          []byte
+	Kind            string
+	Preset          string
+	RamMb           int32
+	Vcpu            pgtype.Int2
+	NetworkMode     string
+	VolumeGb        pgtype.Int4
+	Browser         bool
+	Docker          bool
+	ImageRef        pgtype.Text
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	ReadyAt         pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
+}
+
 type SandboxCliApp struct {
 	SandboxID              pgtype.UUID
 	AppID                  pgtype.UUID
@@ -19256,6 +19282,10 @@ type SandboxSession struct {
 	TemplateReadyCmd            pgtype.Text
 	TemplateReadyTimeoutS       pgtype.Int4
 	Docker                      bool
+	// ADR-20261209094558 §1.3: apid asked agentd for a checkpoint capture of this running session.
+	CheckpointRequestedAt pgtype.Timestamptz
+	// ADR-20261209094558 §1.4: the checkpoint this session started from.
+	CheckpointID pgtype.UUID
 }
 
 type SandboxSessionCapture struct {

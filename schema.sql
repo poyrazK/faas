@@ -71863,6 +71863,51 @@ COMMENT ON TABLE public.sandbox_browser_recordings IS 'ADR-20261201081510 browse
 
 
 --
+-- Name: sandbox_checkpoints; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_checkpoints (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    source_session_id uuid NOT NULL,
+    capture_id uuid,
+    state text DEFAULT 'saving'::text NOT NULL,
+    outcome_code text,
+    outcome_message text,
+    labels jsonb DEFAULT '{}'::jsonb NOT NULL,
+    kind text NOT NULL,
+    preset text NOT NULL,
+    ram_mb integer NOT NULL,
+    vcpu smallint,
+    network_mode text NOT NULL,
+    volume_gb integer,
+    browser boolean DEFAULT false NOT NULL,
+    docker boolean DEFAULT false NOT NULL,
+    image_ref text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    ready_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    CONSTRAINT sandbox_checkpoints_check CHECK (((state <> 'failed'::text) OR (outcome_code IS NOT NULL))),
+    CONSTRAINT sandbox_checkpoints_check1 CHECK (((state <> 'ready'::text) OR ((capture_id IS NOT NULL) AND (ready_at IS NOT NULL)))),
+    CONSTRAINT sandbox_checkpoints_kind_check CHECK ((kind = ANY (ARRAY['ephemeral'::text, 'persistent'::text]))),
+    CONSTRAINT sandbox_checkpoints_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT sandbox_checkpoints_outcome_code_check CHECK (((outcome_code IS NULL) OR ((char_length(outcome_code) >= 1) AND (char_length(outcome_code) <= 64)))),
+    CONSTRAINT sandbox_checkpoints_outcome_message_check CHECK (((outcome_message IS NULL) OR (char_length(outcome_message) <= 1024))),
+    CONSTRAINT sandbox_checkpoints_ram_mb_check CHECK ((ram_mb > 0)),
+    CONSTRAINT sandbox_checkpoints_state_check CHECK ((state = ANY (ARRAY['saving'::text, 'ready'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_checkpoints; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_checkpoints IS 'ADR-20261209094558 §1: a running session captured (memory and disk) for many sessions to start from, until deleted.';
+
+
+--
 -- Name: sandbox_cli_apps; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -72024,7 +72069,7 @@ CREATE TABLE public.sandbox_session_captures (
     CONSTRAINT sandbox_session_captures_check1 CHECK (((state = 'consumed'::text) OR ((fc_version <> ''::text) AND (mem_bytes > 0)))),
     CONSTRAINT sandbox_session_captures_mem_bytes_check CHECK ((mem_bytes >= 0)),
     CONSTRAINT sandbox_session_captures_node_id_check CHECK ((node_id <> ''::text)),
-    CONSTRAINT sandbox_session_captures_purpose_check CHECK ((purpose = ANY (ARRAY['pause'::text, 'fork'::text]))),
+    CONSTRAINT sandbox_session_captures_purpose_v2_check CHECK ((purpose = ANY (ARRAY['pause'::text, 'fork'::text, 'checkpoint'::text]))),
     CONSTRAINT sandbox_session_captures_state_check CHECK ((state = ANY (ARRAY['live'::text, 'consumed'::text]))),
     CONSTRAINT sandbox_session_captures_storage_key_check CHECK ((storage_key ~~ 'snap/sandbox-session-%/captures/%/v2/mem'::text)),
     CONSTRAINT sandbox_session_captures_vmstate_bytes_check CHECK ((vmstate_bytes >= 0)),
@@ -72188,6 +72233,8 @@ CREATE TABLE public.sandbox_sessions (
     template_ready_cmd text,
     template_ready_timeout_s integer,
     docker boolean DEFAULT false NOT NULL,
+    checkpoint_requested_at timestamp with time zone,
+    checkpoint_id uuid,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
@@ -72275,6 +72322,20 @@ COMMENT ON COLUMN public.sandbox_sessions.desktop_resolution IS 'ADR-20261124075
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.egress_proxy_id IS 'ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.checkpoint_requested_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.checkpoint_requested_at IS 'ADR-20261209094558 §1.3: apid asked agentd for a checkpoint capture of this running session.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.checkpoint_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.checkpoint_id IS 'ADR-20261209094558 §1.4: the checkpoint this session started from.';
 
 
 --
@@ -91310,6 +91371,14 @@ ALTER TABLE ONLY public.sandbox_browser_recordings
 
 
 --
+-- Name: sandbox_checkpoints sandbox_checkpoints_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoints
+    ADD CONSTRAINT sandbox_checkpoints_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_cli_apps sandbox_cli_apps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105696,6 +105765,27 @@ CREATE INDEX sandbox_browser_recordings_delete_idx ON public.sandbox_browser_rec
 --
 
 CREATE INDEX sandbox_browser_recordings_expires_idx ON public.sandbox_browser_recordings USING btree (expires_at) WHERE (expires_at IS NOT NULL);
+
+
+--
+-- Name: sandbox_checkpoints_capture; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_checkpoints_capture ON public.sandbox_checkpoints USING btree (capture_id) WHERE (capture_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_checkpoints_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_checkpoints_name ON public.sandbox_checkpoints USING btree (account_id, name) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: sandbox_checkpoints_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_checkpoints_source ON public.sandbox_checkpoints USING btree (source_session_id) WHERE (state = 'saving'::text);
 
 
 --
@@ -134526,6 +134616,22 @@ ALTER TABLE ONLY public.sandbox_browser_recording_segments
 
 ALTER TABLE ONLY public.sandbox_browser_recordings
     ADD CONSTRAINT sandbox_browser_recordings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_checkpoints sandbox_checkpoints_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoints
+    ADD CONSTRAINT sandbox_checkpoints_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_checkpoints sandbox_checkpoints_source_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoints
+    ADD CONSTRAINT sandbox_checkpoints_source_session_id_fkey FOREIGN KEY (source_session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

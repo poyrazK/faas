@@ -395,7 +395,7 @@ type CreateSandboxRequest struct {
 	// disk, and takes its source's shape, so the request names no preset,
 	// image, template, size, network or snapshot of its own.
 	Checkpoint string `json:"checkpoint,omitempty"`
-	Template string `json:"template,omitempty"`
+	Template   string `json:"template,omitempty"`
 	// Browser boots a preset session with the sandbox browser running and
 	// its DevTools protocol exposed privately on SandboxBrowserCDPPort
 	// (ADR-20261116182615 §1). It needs SandboxBrowserRAMMBMin.
