@@ -32,6 +32,10 @@ var layerRuntimeOnlyFields = []string{
 	"ServiceReplicas", "WorkerReplicas", "Favicon", "RobotsTxt", "HeadWakes", "CrawlerPolicy",
 	"PreAuthRateLimit", "HealthPath", "HealthPathWakes", "SessionAffinity", "VersionAffinityCookie",
 	"VersionAffinityManagedCookie", "RevisionPinTTLSeconds", "ReleasePolicy", "ReleaseProbePaths",
+	// guest-init applies Compose hostname/extra_hosts at boot (ADR-20261208090000).
+	"Hostname", "ExtraHosts",
+	// guest-init sets Compose ulimits on the app process (ADR-20261208170000).
+	"Ulimits",
 }
 
 // layerContentManifest keeps the fields of m that are layer content. Env

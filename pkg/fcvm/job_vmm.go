@@ -457,6 +457,40 @@ func sandboxManifest(startCmd, readyCmd string, readyTimeout time.Duration) ([]b
 	return json.Marshal(m)
 }
 
+// sandboxDockerBootPath is sandbox-docker.json in the optimized layout,
+// beside sandbox.json (ADR-20261207161113 §1). It is a file of its own, not
+// a sandbox.json key: a guest-init from before it decodes sandbox.json
+// strictly and would refuse the boot, where it ignores this file and later
+// refuses docker_start, which vmmd reports as sandbox_docker_unavailable.
+const sandboxDockerBootPath = "upper/etc/faas/sandbox-docker.json"
+
+// sandboxDockerBootFile asks guest-init to start Docker before a cold
+// boot's template commands, through the node's cache when RegistryMirror.
+type sandboxDockerBootFile struct {
+	RegistryMirror bool `json:"registry_mirror,omitempty"`
+}
+
+// sandboxDockerBoot encodes sandbox-docker.json for a docker session that
+// boots with template commands; "" when there is nothing to start first.
+func sandboxDockerBoot(docker, commands, mirror bool) (string, error) {
+	if !docker || !commands {
+		return "", nil
+	}
+	b, err := json.Marshal(sandboxDockerBootFile{RegistryMirror: mirror})
+	return string(b), err
+}
+
+// stageSandboxDockerBootForOwner writes sandbox-docker.json beside the
+// session's sandbox.json on its private drive1.
+func (v *JailerVMM) stageSandboxDockerBootForOwner(ctx context.Context, owner nativeLaunchRecord, instance string, body []byte) error {
+	if v.chrootBase == "" {
+		return fmt.Errorf("vmm: stageSandboxDockerBoot: chrootBase not configured")
+	}
+	drive1Img := filepath.Join(v.chrootRoot(instance), layerImageName)
+	return v.stageDriveFile(ctx, owner, instance, drive1Img, driveFile{what: "vmm: stageSandboxDockerBoot", path: sandboxDockerBootPath,
+		want: body, mode: 0o644})
+}
+
 // jobManifestPath is job.json in the optimized layout.
 const jobManifestPath = "upper/etc/faas/job.json"
 

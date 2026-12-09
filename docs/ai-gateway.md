@@ -5,9 +5,11 @@ integration. Your app uses the provider's own SDK with a Gregale base URL; the
 gateway holds the provider key, enforces token and cost caps before a call
 reaches the provider, and records usage and cost per app, model and end user.
 
-The AI gateway is in **preview** on Hobby, Pro and Scale. It is enabled per
-account during the preview; contact support to have it turned on for yours.
-`GET /v1/capabilities` shows whether it is available to your account.
+The AI gateway is in **beta** on Hobby, Pro and Scale. `gregale feature list`
+(or `GET /v1/capabilities`) shows whether it is on for your account. Managed
+prompts ([SDK helpers](#sdk-helpers)) and access tokens
+([Outside Gregale](#outside-gregale)) are still in preview and are enabled per
+account; contact support to have them turned on.
 
 ## What you get
 
@@ -41,7 +43,7 @@ account during the preview; contact support to have it turned on for yours.
 - **Fallback routes.** Try targets in order across providers. An
   OpenAI-format route translates chat completions, the Responses API and
   embeddings for Anthropic, Gemini, Bedrock and Vertex.
-- **Managed prompts.** Keep prompts on Gregale instead of in code: push a
+- **Managed prompts (preview).** Keep prompts on Gregale instead of in code: push a
   prompt file as an immutable version, call it by name with variables, and
   roll a new version out, canary it, evaluate it or roll it back without a
   deploy. Each version's calls, cost and feedback are counted apart.
@@ -54,7 +56,7 @@ account during the preview; contact support to have it turned on for yours.
 - **Evaluations.** Before a canary, replay your latest real calls on the new
   model and let a judge model compare its answers with the current ones. A
   passing evaluation can start the canary for you.
-- **Access tokens.** Call the gateway from your laptop, CI or a notebook as one
+- **Access tokens (preview).** Call the gateway from your laptop, CI or a notebook as one
   of your apps, with the same caps and usage, using an expiring token in place
   of the provider key.
 - **Batches.** OpenAI, Azure OpenAI and Anthropic batch jobs are capped before
@@ -164,6 +166,36 @@ To do the same through the API:
    ANTHROPIC_BASE_URL="$GREGALE_OUTBOUND_URL/i/$INTEGRATION_ID"   ANTHROPIC_API_KEY=unused
    ```
 
+### Gemini
+
+```sh
+GEMINI_API_KEY=... gregale add ai --app my-api --provider gemini
+```
+
+Gemini has no base-URL variable its SDK reads, so `gregale add ai` sets
+`GREGALE_AI_GEMINI_BASE_URL` and the app calls the Gemini REST API under it.
+Use that variable rather than `GREGALE_AI_BASE_URL`, which keeps pointing at
+another provider's AI integration when the app already has one. The app sends
+no key; the gateway adds the stored one:
+
+```js
+const base = process.env.GREGALE_AI_GEMINI_BASE_URL;
+const res = await fetch(`${base}/v1beta/models/gemini-3.5-flash-lite:generateContent`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    contents: [{ role: 'user', parts: [{ text: 'Say hello' }] }],
+    generationConfig: { maxOutputTokens: 64 },
+  }),
+});
+const answer = (await res.json()).candidates[0].content.parts.map((p) => p.text).join('');
+```
+
+Streaming works the same way on
+`/v1beta/models/<model>:streamGenerateContent?alt=sse`. Without
+`maxOutputTokens`, the gateway sets the largest output your caps allow and
+answers with `X-Gregale-AI-Output-Capped`.
+
 ### Timeouts
 
 The integration's request timeout bounds the wait for a response's headers,
@@ -223,7 +255,7 @@ usage by tag, and cap one tag's daily cost:
 ```sh
 gregale ai tags <id> --key feature
 gregale ai tag-limits <id> --set feature=search:20     # USD per UTC day
-gregale ai tags export <id> --from 2026-10-01 --to 2026-10-31 > ai-tags.csv
+gregale ai tags export <id> --since 2026-10-01 --until 2026-10-31 > ai-tags.csv
 ```
 
 Send `X-Gregale-AI-Trace: <task-id>` on every call of one agent task (or just
@@ -252,7 +284,7 @@ Score a sample of calls with a judge model of your choice, and get
 gregale ai policy <id> --request-log-content on --online-eval-percent 5 \
   --online-eval-judge <openai-id> --online-eval-model gpt-5-mini --quality-alerts on
 gregale ai usage <id>            # QUALITY and SCORE columns
-gregale ai quality-alerts <id>
+gregale ai quality-alert list <id>
 ```
 
 ### SDK helpers
@@ -282,7 +314,7 @@ ai_gateway_feedback(integration=id, call_id=call_id, rating="bad", label="wrong_
 `opaqueAIUserId` / `opaque_ai_user_id` turns an e-mail address into an
 end-user ID that is not personal data.
 
-`aiPrompt` / `ai_prompt` calls a managed prompt by name. The result carries
+`aiPrompt` / `ai_prompt` calls a managed prompt (preview) by name. The result carries
 the answer text, the version that served it and the call ID for feedback:
 
 ```ts
@@ -325,7 +357,7 @@ canary only if the new model does not do worse.
 ### By deployment
 
 Each call from one of your app's instances counts toward the deployment that
-instance runs (ADR 20261022153155). List the last 14 days by deployment:
+instance runs. List the last 14 days by deployment:
 
 ```bash
 gregale ai deployments --app my-api
@@ -343,7 +375,7 @@ back a release, whose error rate, flagged rate, cost per call or time to first
 byte rises past a bound over the previous release's:
 
 ```bash
-gregale release-gates add --app my-api --name ai-cost --ai cost_per_call --max-increase 30
+gregale release gate create --app my-api --name ai-cost --ai cost_per_call --max-increase 30
 ```
 
 ### In the dashboard
@@ -386,7 +418,7 @@ end user (`X-Gregale-AI-User`) has their own answers;
   `X-Gregale-AI-Cache: semantic` and `X-Gregale-AI-Similarity`. If the
   embedding call fails or takes longer than 1 second, the call goes to the
   provider.
-- Each outboundd node keeps its own index, in memory; a restart empties it.
+- The index is kept in memory; a gateway restart empties it.
 
 ## Limits and errors
 
@@ -433,9 +465,12 @@ The OpenAI and Anthropic SDKs retry a 429 twice by default. A refusal that canno
 
 A model with no price in the integration's list or the built-in catalog
 costs nothing in usage reports; under a cost cap it is refused (above).
-Request bodies a content policy must inspect are limited to 4 MiB. Usage,
-alerts, the request log and captures each have their own retention; see the
-[operator guide](ops/outbound-integrations.md) for the full reference.
+Request bodies a content policy must inspect are limited to 4 MiB.
+
+Retention: daily usage and budget alerts 90 days, per-end-user and per-tag
+usage and quality alerts 31 days, evaluations 30 days, usage by deployment 14
+days, the request log, traces and batches 7 days, captured content and replays
+3 days.
 
 ## Plans
 
@@ -455,7 +490,7 @@ your own price list can set them per model, for example
 `--price model=claude,input=3,output=15,cache-write-1h=6,long-context=200000:200:150`
 (above 200,000 input tokens, input costs 2x and output 1.5x).
 
-## Preview notes
+## Beta notes
 
 - Calls for one integration share its admission state, so very high call rates
   are better spread across integrations, up to the account's AI rate.

@@ -154,6 +154,7 @@ var routeExclude = map[string]bool{
 	"POST /dashboard/incidents/{id}/acknowledge": true,
 	"POST /dashboard/incidents/{id}/notes":       true,
 
+	"POST /v1/events":                                                        true, // ADR 20261205221000: ingest-key auth from customer backends and browsers, not the account Bearer Client.
 	"GET /v1/apps/{slug}/entities/connect":                                   true, // WebSocket frames require the durable-session transport, not Client.do.
 	"GET /v1/apps/{slug}/entities/session-connect":                           true, // Browser grant subprotocol and Origin authentication, not Bearer HTTP.
 	"GET /v1/apps/{slug}/product/billing/documents":                          true,
@@ -511,40 +512,42 @@ var routeExclude = map[string]bool{
 	// Mirror the exclusion across BOTH this list AND
 	// cmd/apid/spec_compliance_test.go::routeExclude; the two
 	// lists must move together.
-	"POST /v1/admin/instances/{id}/force-park":                true, // PR #1099 P2a — operator-only recovery primitive
-	"POST /v1/admin/apps/{slug}/force-cold-boot":              true, // PR #1099 P2b — operator-only recovery primitive
-	"POST /v1/admin/instances/{id}/force-restart":             true, // PR #1105 P2d — operator-only recovery primitive
-	"POST /v1/admin/builds/sweep-stuck":                       true, // PR #1099 P2c — operator-only recovery primitive
-	"GET /v1/admin/ops/jobs/runs":                             true, // operator-only active job-run projection
-	"GET /v1/admin/ops/data-repairs":                          true, // operator-only repair health projection
-	"GET /v1/admin/ops/jobs/runs/{id}":                        true, // operator-only job-run inspection
-	"POST /v1/admin/ops/jobs/runs/{id}/cancel":                true, // operator-only job-run cancellation
-	"GET /v1/admin/ops/deployments":                           true, // operator-only deployment incident projection
-	"GET /v1/admin/ops/deployments/{id}":                      true, // operator-only deployment inspection
-	"POST /v1/admin/ops/deployments/{id}/cancel":              true, // operator-only deployment cancellation
-	"POST /v1/admin/ops/deployments/{id}/retry":               true, // operator-only deployment retry
-	"GET /v1/admin/ops/github/recovery":                       true, // operator-only githubd queue projection
-	"POST /v1/admin/ops/github/deliveries/{id}/retry":         true, // operator-only githubd delivery recovery
-	"POST /v1/admin/ops/github/check-updates/{id}/retry":      true, // operator-only githubd Check Run recovery
-	"POST /v1/admin/ops/accounts/{id}/suspend":                true, // operator-only tenant lifecycle control
-	"POST /v1/admin/ops/accounts/{id}/restore":                true, // operator-only tenant lifecycle control
-	"POST /v1/admin/ops/accounts/{id}/revoke-sessions":        true, // operator-only tenant security control
-	"POST /v1/admin/ops/accounts/{id}/reset-mfa":              true, // operator-only account recovery
-	"POST /v1/admin/ops/accounts/{id}/object-storage-ceiling": true, // operator-only support grant (ADR-20261101214152)
-	"POST /v1/admin/ops/nodes/{name}/drain":                   true, // operator-only node lifecycle control
-	"POST /v1/admin/ops/nodes/{name}/force-drain":             true, // operator-only destructive node lifecycle control
-	"POST /v1/admin/ops/nodes/{name}/activate":                true, // operator-only node lifecycle control
-	"POST /v1/admin/ops/nodes/{name}/retire":                  true, // operator-only terminal node lifecycle control
-	"GET /v1/admin/operator-intents/{id}":                     true, // PR #1099 P2.3 — operator-only intent polling endpoint
-	"GET /v1/admin/config":                                    true, // operator-only runtime configuration catalog
-	"PATCH /v1/admin/config/{key}":                            true, // operator-only runtime configuration write
-	"GET /v1/admin/config-operations/{id}":                    true, // operator-only runtime configuration operation polling
-	"GET /v1/admin/config/{key}/revisions":                    true, // operator-only runtime configuration history
-	"GET /v1/admin/flags":                                     true, // ADR-1700 operator-only platform flag catalog
-	"GET /v1/admin/flags/{key}":                               true, // ADR-1700 operator-only platform flag detail
-	"GET /v1/admin/flags/{key}/decision":                      true, // ADR-1700 operator-only platform flag inspector
-	"GET /v1/admin/accounts/{id}/flags":                       true, // ADR-1700 operator-only per-account platform flags
-	"GET /v1/admin/managed-postgres/usage/{account_id}":       true, // operator-only COGS/capacity view; public SDK is customer-scoped
+	"POST /v1/admin/instances/{id}/force-park":                        true, // PR #1099 P2a — operator-only recovery primitive
+	"POST /v1/admin/apps/{slug}/force-cold-boot":                      true, // PR #1099 P2b — operator-only recovery primitive
+	"POST /v1/admin/instances/{id}/force-restart":                     true, // PR #1105 P2d — operator-only recovery primitive
+	"POST /v1/admin/builds/sweep-stuck":                               true, // PR #1099 P2c — operator-only recovery primitive
+	"GET /v1/admin/ops/jobs/runs":                                     true, // operator-only active job-run projection
+	"GET /v1/admin/ops/data-repairs":                                  true, // operator-only repair health projection
+	"GET /v1/admin/ops/jobs/runs/{id}":                                true, // operator-only job-run inspection
+	"POST /v1/admin/ops/jobs/runs/{id}/cancel":                        true, // operator-only job-run cancellation
+	"GET /v1/admin/ops/deployments":                                   true, // operator-only deployment incident projection
+	"GET /v1/admin/ops/deployments/{id}":                              true, // operator-only deployment inspection
+	"POST /v1/admin/ops/deployments/{id}/cancel":                      true, // operator-only deployment cancellation
+	"POST /v1/admin/ops/deployments/{id}/retry":                       true, // operator-only deployment retry
+	"GET /v1/admin/ops/github/recovery":                               true, // operator-only githubd queue projection
+	"POST /v1/admin/ops/github/deliveries/{id}/retry":                 true, // operator-only githubd delivery recovery
+	"POST /v1/admin/ops/github/check-updates/{id}/retry":              true, // operator-only githubd Check Run recovery
+	"GET /v1/admin/ops/object-storage/multipart-recovery":             true, // operator-only multipart recovery queue
+	"POST /v1/admin/ops/object-storage/multipart-recovery/{id}/retry": true, // operator-only multipart recovery retry
+	"POST /v1/admin/ops/accounts/{id}/suspend":                        true, // operator-only tenant lifecycle control
+	"POST /v1/admin/ops/accounts/{id}/restore":                        true, // operator-only tenant lifecycle control
+	"POST /v1/admin/ops/accounts/{id}/revoke-sessions":                true, // operator-only tenant security control
+	"POST /v1/admin/ops/accounts/{id}/reset-mfa":                      true, // operator-only account recovery
+	"POST /v1/admin/ops/accounts/{id}/object-storage-ceiling":         true, // operator-only support grant (ADR-20261101214152)
+	"POST /v1/admin/ops/nodes/{name}/drain":                           true, // operator-only node lifecycle control
+	"POST /v1/admin/ops/nodes/{name}/force-drain":                     true, // operator-only destructive node lifecycle control
+	"POST /v1/admin/ops/nodes/{name}/activate":                        true, // operator-only node lifecycle control
+	"POST /v1/admin/ops/nodes/{name}/retire":                          true, // operator-only terminal node lifecycle control
+	"GET /v1/admin/operator-intents/{id}":                             true, // PR #1099 P2.3 — operator-only intent polling endpoint
+	"GET /v1/admin/config":                                            true, // operator-only runtime configuration catalog
+	"PATCH /v1/admin/config/{key}":                                    true, // operator-only runtime configuration write
+	"GET /v1/admin/config-operations/{id}":                            true, // operator-only runtime configuration operation polling
+	"GET /v1/admin/config/{key}/revisions":                            true, // operator-only runtime configuration history
+	"GET /v1/admin/flags":                                             true, // ADR-1700 operator-only platform flag catalog
+	"GET /v1/admin/flags/{key}":                                       true, // ADR-1700 operator-only platform flag detail
+	"GET /v1/admin/flags/{key}/decision":                              true, // ADR-1700 operator-only platform flag inspector
+	"GET /v1/admin/accounts/{id}/flags":                               true, // ADR-1700 operator-only per-account platform flags
+	"GET /v1/admin/managed-postgres/usage/{account_id}":               true, // operator-only COGS/capacity view; public SDK is customer-scoped
 
 	// Dashboard auth (issue #165 PR #2, ADR-032). The SDK uses the
 	// device-code flow for programmatic auth; the dashboard cookie
@@ -673,6 +676,27 @@ var routeExclude = map[string]bool{
 	"PATCH /v1/uploads/{id}":       true, // issue #1182 §P1 PR-1
 	"POST /v1/uploads/{id}/commit": true, // issue #1182 §P1 PR-1
 	"DELETE /v1/uploads/{id}":      true, // issue #1182 §P1 PR-1
+
+	// Sandbox workflows remain under the internal agents capability.
+	"POST /v1/sandboxes/{id}/checkout":                             true,
+	"PUT /v1/sandbox-job-secrets/{project}/{environment}/{key}":    true,
+	"DELETE /v1/sandbox-job-secrets/{project}/{environment}/{key}": true,
+	"GET /v1/sandbox-jobs":                                         true,
+	"POST /v1/sandbox-jobs":                                        true,
+	"POST /v1/sandbox-jobs/check":                                  true,
+	"POST /v1/sandbox-jobs/replay-local-source":                    true,
+	"GET /v1/sandbox-jobs/{id}":                                    true,
+	"POST /v1/sandbox-jobs/{id}/cancel":                            true,
+	"POST /v1/sandbox-jobs/{id}/debug":                             true,
+	"GET /v1/sandbox-jobs/{id}/logs":                               true,
+	"GET /v1/sandbox-jobs/{id}/patch":                              true,
+	"POST /v1/sandbox-jobs/{id}/rerun":                             true,
+	"POST /v1/sandbox-jobs/{id}/rerun-workspace":                   true,
+	"POST /v1/sandbox-jobs/{id}/workspace-source":                  true,
+	"GET /v1/sandbox-snapshots/source/lookup":                      true,
+	"POST /v1/sandbox-snapshots/source":                            true,
+	"GET /v1/sandbox-snapshots/{id}/archive":                       true,
+	"POST /v1/sandbox-snapshots/{id}/archive-link":                 true,
 }
 
 // sdkMethodExclude lists methods on *Client that aren't a 1:1 wire
@@ -701,6 +725,43 @@ var sdkMethodExclude = map[string]bool{
 //
 // Key = "<METHOD> <path>"; value = SDK method name.
 var methodRouteMap = map[string]string{
+	// Release workflows use typed methods named for the operation.
+	"GET /v1/apps/{slug}/deployment-check-policy":                                                     "GetDeploymentCheckPolicy",
+	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission/patch-runs/{run_id}":    "GetPromotionRepairPatch",
+	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/replay-comparisons/{comparison}":          "GetProductionReplayComparison",
+	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/replays/{run}":                            "GetProductionReplay",
+	"GET /v1/apps/{slug}/github/pushes/{commit_sha}":                                                  "GetGitHubPushReleaseSelection",
+	"GET /v1/apps/{slug}/preview-fix-tracks/{preview}/{id}/{commit}":                                  "GetAppsSlugPreviewFixTracksPreviewIDCommit",
+	"GET /v1/apps/{slug}/release-automation":                                                          "GetReleaseAutomation",
+	"GET /v1/apps/{slug}/replay-comparisons/{comparison}/draft":                                       "GetProductionReplayDraft",
+	"GET /v1/apps/{slug}/replay-comparisons/{comparison}/repair":                                      "GetProductionReplayRepair",
+	"GET /v1/apps/{slug}/rollouts/active":                                                             "GetActiveProductionRollout",
+	"GET /v1/apps/{slug}/rollouts/history":                                                            "ListProductionRolloutOutcomes",
+	"GET /v1/deployments/{id}/check-retries/{retry_id}":                                               "GetDeploymentCheckRetry",
+	"GET /v1/deployments/{id}/rebuilds/{rebuild_id}":                                                  "GetDeploymentRebuild",
+	"GET /v1/preview/{slug}/browser-checks/{id}":                                                      "GetPreviewBrowserCheck",
+	"GET /v1/preview/{slug}/browser-checks/{id}/compare":                                              "ComparePreviewBrowserFix",
+	"GET /v1/preview/{slug}/browser-retries/{id}":                                                     "GetPreviewBrowserRetry",
+	"GET /v1/preview/{slug}/production":                                                               "GetPreviewProductionForVerificationPath",
+	"POST /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission/patch-runs":            "StartPromotionRepairPatch",
+	"POST /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission/patch-runs/revalidate": "RevalidatePromotionRepairPatch",
+	"POST /v1/apps/{slug}/deployment-promotions/{attempt_id}/verify":                                  "VerifyDeploymentPromotion",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/verify":                                               "VerifyRegressionRollback",
+	"POST /v1/apps/{slug}/webhooks/{id}/rollout-outcomes":                                             "SubscribeAppWebhookToRolloutOutcomes",
+	"POST /v1/deployments/{id}/check-retries":                                                         "PlanDeploymentCheckRetry",
+	"POST /v1/deployments/{id}/check-retries/{retry_id}/apply":                                        "ApplyDeploymentCheckRetry",
+	"POST /v1/deployments/{id}/rebuilds":                                                              "PlanDeploymentRebuild",
+	"POST /v1/deployments/{id}/rebuilds/{rebuild_id}/apply":                                           "ApplyDeploymentRebuild",
+	"POST /v1/preview/{slug}/browser-retries":                                                         "PlanPreviewBrowserRetry",
+	"POST /v1/preview/{slug}/browser-retries/{id}/apply":                                              "ApplyPreviewBrowserRetry",
+	"PUT /v1/apps/{slug}/deployment-check-policy":                                                     "SetDeploymentCheckPolicy",
+	"PUT /v1/apps/{slug}/deployment-promotions/{attempt_id}/replay-comparisons/{comparison}":          "StartProductionReplayComparison",
+	"PUT /v1/apps/{slug}/deployment-promotions/{attempt_id}/replays/{run}":                            "StartProductionReplay",
+	"PUT /v1/apps/{slug}/preview-fix-tracks/{preview}/{id}/{commit}":                                  "PutAppsSlugPreviewFixTracksPreviewIDCommit",
+	"PUT /v1/apps/{slug}/regression-incidents/{id}/repair":                                            "RegisterRegressionIncidentRepair",
+	"PUT /v1/apps/{slug}/release-automation":                                                          "SetReleaseAutomation",
+	"PUT /v1/apps/{slug}/replay-comparisons/{comparison}/draft":                                       "PrepareProductionReplayDraft",
+	"PUT /v1/apps/{slug}/replay-comparisons/{comparison}/draft/verification":                          "VerifyProductionReplayDraft",
 	// Secret groups (ADR-20261130214124): one client method serves the
 	// personal and organization routes; org selects the owner.
 	"GET /v1/secret-groups":                                                     "ListSecretGroups",
@@ -869,67 +930,86 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/orgs/{organization}/projects/_image-uploads": "CancelProjectImageUpload",
 
 	// Reviewed organization billing, project and PostgreSQL routes (ADRs 1348–1350).
-	"GET /v1/orgs/{slug}/billing/status":                                                                           "GetOrgBillingStatus",
-	"GET /v1/orgs/{slug}/usage":                                                                                    "GetOrgUsage",
-	"GET /v1/orgs/{slug}/invoices":                                                                                 "ListOrgInvoices",
-	"GET /v1/orgs/{slug}/billing/portal":                                                                           "GetOrgBillingPortal",
-	"PATCH /v1/orgs/{slug}/plan":                                                                                   "ChangeOrgPlan",
-	"GET /v1/orgs/{slug}/overage-cap":                                                                              "GetOrgOverageCap", // ADR-20261030093512
-	"POST /v1/orgs/{slug}/overage-cap":                                                                             "SetOrgOverageCap",
-	"GET /v1/orgs/{slug}/egress-overage":                                                                           "GetOrgEgressOverage", // ADR-20261104204500
-	"PUT /v1/orgs/{slug}/egress-overage":                                                                           "SetOrgEgressOverage",
-	"PUT /v1/orgs/{slug}/billing/email":                                                                            "SetOrgBillingEmail",   // ADR-20261103131742
-	"GET /v1/orgs/{slug}/billing/costs":                                                                            "GetOrgFinancialCosts", // ADR-20261031211500
-	"POST /v1/orgs/{slug}/billing/budgets/preview":                                                                 "PreviewOrgFinancialBudget",
-	"GET /v1/orgs/{slug}/billing/budgets":                                                                          "ListOrgFinancialBudgets",
-	"POST /v1/orgs/{slug}/billing/budgets":                                                                         "CreateOrgFinancialBudget",
-	"GET /v1/orgs/{slug}/billing/budgets/{id}":                                                                     "GetOrgFinancialBudget",
-	"PUT /v1/orgs/{slug}/billing/budgets/{id}":                                                                     "UpdateOrgFinancialBudget",
-	"DELETE /v1/orgs/{slug}/billing/budgets/{id}":                                                                  "DeleteOrgFinancialBudget",
-	"GET /v1/orgs/{slug}/billing/budgets/{id}/revisions":                                                           "ListOrgFinancialBudgetRevisions",
-	"GET /v1/orgs/{organization}/github/installations":                                                             "ListOrgGitHubInstallations",
-	"GET /v1/orgs/{organization}/projects":                                                                         "ListOrgProjects",
-	"GET /v1/orgs/{organization}/projects/{slug}":                                                                  "GetOrgProject",
-	"PATCH /v1/orgs/{organization}/projects/{slug}":                                                                "UpdateOrgProject",
-	"DELETE /v1/orgs/{organization}/projects/{slug}":                                                               "DeleteOrgProject",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments":                                                     "ListOrgProjectEnvironments",
-	"POST /v1/orgs/{organization}/projects/{slug}/environments":                                                    "CreateOrgProjectEnvironment",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                       "GetOrgProjectEnvironment",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes":                               "ListOrgEnvironmentChanges",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}":                          "GetOrgEnvironmentChange",
-	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/approve":                 "ApproveOrgEnvironmentChange",
-	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/reject":                  "RejectOrgEnvironmentChange",
-	"GET /v1/projects/{slug}/environments/{environment}/changes":                                                   "ListEnvironmentChanges",
-	"GET /v1/projects/{slug}/environments/{environment}/changes/{id}":                                              "GetEnvironmentChange",
-	"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/approve":                                     "ApproveEnvironmentChange",
-	"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/reject":                                      "RejectEnvironmentChange",
-	"PATCH /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                     "UpdateOrgProjectEnvironment",
-	"DELETE /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                    "DeleteOrgProjectEnvironment",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/releases":                              "GetOrgProjectEnvironmentReleases",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets":                          "ListOrgProjectReleaseSets",
-	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets":                         "PublishOrgProjectReleaseSet",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/active":                   "GetActiveOrgProjectReleaseSet",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/{release}":                "GetOrgProjectReleaseSet",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/activations":              "ListOrgProjectReleaseActivations",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/activations/{activation}": "GetOrgProjectReleaseActivationDiff",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/state":                                 "GetOrgProjectEnvironmentState",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/diff":                                  "GetOrgProjectEnvironmentDiff",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                                "GetOrgProjectEnvironmentConfig",
-	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                                "UpdateOrgProjectEnvironmentConfig",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/diff":                           "GetOrgProjectEnvironmentConfigDiff",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/versions":                       "ListOrgProjectEnvironmentConfigVersions",
-	"GET /v1/projects/{slug}/environments/{environment}/config/versions":                                           "ListProjectEnvironmentConfigVersions", // ADR-20261128195037 §1.6
-	"GET /v1/projects/{slug}/environments/{environment}/secrets":                                                   "ListProjectEnvironmentSecrets",
-	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                             "SetProjectEnvironmentSecret",
-	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate":                                     "RotateProjectEnvironmentSecret",
-	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                          "DeleteProjectEnvironmentSecret",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview":                     "GetOrgProjectEnvironmentPromotionPreview",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/approvals/{approval}":                  "GetOrgProjectEnvironmentApprovalStatus",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}":                "GetOrgProjectEnvironmentPromotionStatus",
-	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions":                            "ListOrgProjectEnvironmentPromotions",
-	"GET /v1/orgs/{organization}/projects/{slug}/delete-preview":                                                   "PreviewDeleteOrgProject",
-	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/workloads/{workload}/routes":           "UpdateOrgProjectEnvironmentRoutes",
-	"POST /v1/orgs/{organization}/projects/scan":                                                                   "ScanOrgProject",
+	"GET /v1/orgs/{slug}/billing/status":                                                                                  "GetOrgBillingStatus",
+	"GET /v1/orgs/{slug}/usage":                                                                                           "GetOrgUsage",
+	"GET /v1/orgs/{slug}/invoices":                                                                                        "ListOrgInvoices",
+	"GET /v1/orgs/{slug}/billing/portal":                                                                                  "GetOrgBillingPortal",
+	"PATCH /v1/orgs/{slug}/plan":                                                                                          "ChangeOrgPlan",
+	"GET /v1/orgs/{slug}/overage-cap":                                                                                     "GetOrgOverageCap", // ADR-20261030093512
+	"POST /v1/orgs/{slug}/overage-cap":                                                                                    "SetOrgOverageCap",
+	"GET /v1/orgs/{slug}/egress-overage":                                                                                  "GetOrgEgressOverage", // ADR-20261104204500
+	"PUT /v1/orgs/{slug}/egress-overage":                                                                                  "SetOrgEgressOverage",
+	"PUT /v1/orgs/{slug}/billing/email":                                                                                   "SetOrgBillingEmail",   // ADR-20261103131742
+	"GET /v1/orgs/{slug}/billing/costs":                                                                                   "GetOrgFinancialCosts", // ADR-20261031211500
+	"POST /v1/orgs/{slug}/billing/budgets/preview":                                                                        "PreviewOrgFinancialBudget",
+	"GET /v1/orgs/{slug}/billing/budgets":                                                                                 "ListOrgFinancialBudgets",
+	"POST /v1/orgs/{slug}/billing/budgets":                                                                                "CreateOrgFinancialBudget",
+	"GET /v1/orgs/{slug}/billing/budgets/{id}":                                                                            "GetOrgFinancialBudget",
+	"PUT /v1/orgs/{slug}/billing/budgets/{id}":                                                                            "UpdateOrgFinancialBudget",
+	"DELETE /v1/orgs/{slug}/billing/budgets/{id}":                                                                         "DeleteOrgFinancialBudget",
+	"GET /v1/orgs/{slug}/billing/budgets/{id}/revisions":                                                                  "ListOrgFinancialBudgetRevisions",
+	"GET /v1/orgs/{organization}/github/installations":                                                                    "ListOrgGitHubInstallations",
+	"GET /v1/orgs/{organization}/projects":                                                                                "ListOrgProjects",
+	"GET /v1/orgs/{organization}/projects/{slug}":                                                                         "GetOrgProject",
+	"PATCH /v1/orgs/{organization}/projects/{slug}":                                                                       "UpdateOrgProject",
+	"DELETE /v1/orgs/{organization}/projects/{slug}":                                                                      "DeleteOrgProject",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments":                                                            "ListOrgProjectEnvironments",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments":                                                           "CreateOrgProjectEnvironment",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                              "GetOrgProjectEnvironment",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes":                                      "ListOrgEnvironmentChanges",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}":                                 "GetOrgEnvironmentChange",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/approve":                        "ApproveOrgEnvironmentChange",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/reject":                         "RejectOrgEnvironmentChange",
+	"GET /v1/projects/{slug}/environments/{environment}/changes":                                                          "ListEnvironmentChanges",
+	"GET /v1/projects/{slug}/environments/{environment}/changes/{id}":                                                     "GetEnvironmentChange",
+	"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/approve":                                            "ApproveEnvironmentChange",
+	"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/reject":                                             "RejectEnvironmentChange",
+	"PATCH /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                            "UpdateOrgProjectEnvironment",
+	"DELETE /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                           "DeleteOrgProjectEnvironment",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/releases":                                     "GetOrgProjectEnvironmentReleases",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets":                                 "ListOrgProjectReleaseSets",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets":                                "PublishOrgProjectReleaseSet",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/active":                          "GetActiveOrgProjectReleaseSet",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/{release}":                       "GetOrgProjectReleaseSet",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/activations":                     "ListOrgProjectReleaseActivations",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/activations/{activation}":        "GetOrgProjectReleaseActivationDiff",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/state":                                        "GetOrgProjectEnvironmentState",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/diff":                                         "GetOrgProjectEnvironmentDiff",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                                       "GetOrgProjectEnvironmentConfig",
+	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                                       "UpdateOrgProjectEnvironmentConfig",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/diff":                                  "GetOrgProjectEnvironmentConfigDiff",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/versions":                              "ListOrgProjectEnvironmentConfigVersions",
+	"GET /v1/projects/{slug}/environments/{environment}/config/versions":                                                  "ListProjectEnvironmentConfigVersions", // ADR-20261128195037 §1.6
+	"GET /v1/projects/{slug}/environments/{environment}/secrets":                                                          "ListProjectEnvironmentSecrets",
+	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                                    "SetProjectEnvironmentSecret",
+	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate":                                            "RotateProjectEnvironmentSecret",
+	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                                 "DeleteProjectEnvironmentSecret",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview":                            "GetOrgProjectEnvironmentPromotionPreview",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/approvals/{approval}":                         "GetOrgProjectEnvironmentApprovalStatus",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}":                       "GetOrgProjectEnvironmentPromotionStatus",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions":                                   "ListOrgProjectEnvironmentPromotions",
+	"GET /v1/orgs/{organization}/projects/{slug}/delete-preview":                                                          "PreviewDeleteOrgProject",
+	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/workloads/{workload}/routes":                  "UpdateOrgProjectEnvironmentRoutes",
+	"POST /v1/orgs/{organization}/projects/scan":                                                                          "ScanOrgProject",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-check":                                 "GetOrgProjectEnvironmentBackupCheck",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-schedule-preview":                      "PreviewProjectEnvironmentBackupSchedule",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/postgres-query-capture":                       "GetOrgPostgresPromotionQueryCapturePolicy",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/postgres-query-capture/preview":               "PreviewOrgPostgresPromotionQueryAlert",
+	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/postgres-query-capture":                       "SetOrgPostgresPromotionQueryCapturePolicy",
+	"GET /v1/orgs/{organization}/projects/{slug}/backup-schedule-impact":                                                  "PreviewProjectBackupScheduleImpact",
+	"GET /v1/orgs/{organization}/projects/{slug}/backup-schedule-recommendations":                                         "RecommendProjectBackupSchedule",
+	"POST /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/plan":                                           "PlanProjectBackupScheduleChange",
+	"POST /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/apply":                                "ApplyProjectBackupScheduleChange",
+	"GET /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/first-run":                             "GetProjectBackupScheduleFirstRun",
+	"GET /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/recovery-preview":                      "PreviewProjectBackupScheduleRecovery",
+	"GET /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/recovery-status":                       "GetProjectBackupScheduleRecoveryStatus",
+	"POST /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/recovery/{operation_id}":              "StartProjectBackupScheduleRecovery",
+	"GET /v1/orgs/{organization}/projects/{slug}/backup-schedule-changes":                                                 "ListProjectBackupScheduleHistory",
+	"GET /v1/orgs/{organization}/projects/{slug}/backup-schedule-issues":                                                  "ListProjectBackupScheduleIssues",
+	"GET /v1/orgs/{organization}/projects/environments/backup-alerts":                                                     "ListProjectEnvironmentBackupAlerts",
+	"GET /v1/orgs/{organization}/projects/environments/backup-coverage":                                                   "ListProjectEnvironmentBackupCoverage",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-timeline":     "GetOrgPostgresPromotionTimeline",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-verification": "GetOrgPostgresPromotionVerification",
 	// Client.WithProjectOrganization sends these personal methods to the
 	// company forms.
 	"POST /v1/orgs/{organization}/projects/scan/source-ref":                                                            "ScanProjectSourceRef",
@@ -1007,6 +1087,7 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/orgs/{organization}/postgres/databases/{id}/errors":                                                       "SetManagedPostgresErrorHistory",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/query-insights":                                               "GetOrgManagedPostgresQueryInsights",
 	"PUT /v1/orgs/{organization}/postgres/databases/{id}/query-insights":                                               "SetOrgManagedPostgresQueryInsights",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/schema":                                                       "GetOrgManagedPostgresSchema",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/diagnostics":                                                  "GetOrgManagedPostgresDiagnostics",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/tables":                                                       "GetOrgManagedPostgresTableHealth",
 	"POST /v1/orgs/{organization}/postgres/databases/{id}/restore-drills":                                              "StartOrgManagedPostgresRestoreDrill",
@@ -1026,22 +1107,23 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/postgres/usage":                                                                       "GetOrgManagedPostgresUsage",
 
 	// Organization object storage (ADR-202610171907).
-	"GET /v1/orgs/{organization}/apps/{slug}/buckets":                                             "ListOrgObjectBuckets",
-	"POST /v1/orgs/{organization}/apps/{slug}/buckets":                                            "CreateOrgObjectBucket",
-	"DELETE /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}":                                 "DeleteOrgObjectBucket",
-	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity":                    "GetOrgObjectBucketUploadCapacity",
-	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/access-grants":                      "ListOrgObjectBucketAccessGrants",
-	"PUT /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/access-grants/{key}":                "SetOrgObjectBucketAccessGrant",
-	"DELETE /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/access-grants/{key}":             "DeleteOrgObjectBucketAccessGrant",
-	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/s3-credentials":                     "ListOrgObjectS3Credentials",
-	"POST /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/s3-credentials":                    "CreateOrgObjectS3Credential",
-	"DELETE /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/s3-credentials/{credential}":     "RevokeOrgObjectS3Credential",
-	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings":                   "ListOrgObjectStorageComputeBindings",
-	"POST /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings":                  "CreateOrgObjectStorageComputeBinding",
-	"DELETE /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}":      "DeleteOrgObjectStorageComputeBinding",
-	"POST /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/rotate": "RotateOrgObjectStorageComputeBinding",
-	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/objects":                            "ListOrgBucketObjects",
-	"GET /v1/orgs/{organization}/object-storage-usage":                                            "GetOrgObjectStorageUsage",
+	"GET /v1/orgs/{organization}/apps/{slug}/buckets":                                              "ListOrgObjectBuckets",
+	"POST /v1/orgs/{organization}/apps/{slug}/buckets":                                             "CreateOrgObjectBucket",
+	"DELETE /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}":                                  "DeleteOrgObjectBucket",
+	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity":                     "GetOrgObjectBucketUploadCapacity",
+	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/access-grants":                       "ListOrgObjectBucketAccessGrants",
+	"PUT /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/access-grants/{key}":                 "SetOrgObjectBucketAccessGrant",
+	"DELETE /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/access-grants/{key}":              "DeleteOrgObjectBucketAccessGrant",
+	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/s3-credentials":                      "ListOrgObjectS3Credentials",
+	"POST /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/s3-credentials":                     "CreateOrgObjectS3Credential",
+	"DELETE /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/s3-credentials/{credential}":      "RevokeOrgObjectS3Credential",
+	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings":                    "ListOrgObjectStorageComputeBindings",
+	"POST /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings":                   "CreateOrgObjectStorageComputeBinding",
+	"DELETE /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}":       "DeleteOrgObjectStorageComputeBinding",
+	"POST /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/rotate":  "RotateOrgObjectStorageComputeBinding",
+	"POST /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless": "ConvertOrgObjectStorageComputeBindingToKeyless",
+	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/objects":                             "ListOrgBucketObjects",
+	"GET /v1/orgs/{organization}/object-storage-usage":                                             "GetOrgObjectStorageUsage",
 
 	"PUT /v1/orgs/{slug}/application-standard-enrollments/{app}/local-intent":                   "SetApplicationStandardLocalIntent",
 	"POST /v1/orgs/{slug}/application-standard-enrollments/{app}/exceptions":                    "ApproveApplicationStandardException",
@@ -1371,11 +1453,21 @@ var methodRouteMap = map[string]string{
 	"POST /v1/projects/{slug}/environments/{environment}/insights/funnel":           "ProjectInsightFunnel",
 	"POST /v1/projects/{slug}/environments/{environment}/insights/retention":        "ProjectInsightRetention",
 	"GET /v1/projects/{slug}/environments/{environment}/insights/requests":          "ProjectInsightRequests",
-	"GET /v1/projects/{slug}/environments/{environment}/cohorts":                    "ListProjectInsightCohorts",
-	"POST /v1/projects/{slug}/environments/{environment}/cohorts":                   "CreateProjectInsightCohort",
-	"GET /v1/projects/{slug}/environments/{environment}/cohorts/{key}":              "GetProjectInsightCohort",
-	"DELETE /v1/projects/{slug}/environments/{environment}/cohorts/{key}":           "DeleteProjectInsightCohort",
-	"POST /v1/projects/{slug}/environments/{environment}/cohorts/{key}/refresh":     "RefreshProjectInsightCohort",
+	// Event sources and export (ADR 20261205221000).
+	"GET /v1/projects/{slug}/environments/{environment}/insights/keys":                          "ListProjectAnalyticsIngestKeys",
+	"POST /v1/projects/{slug}/environments/{environment}/insights/keys":                         "CreateProjectAnalyticsIngestKey",
+	"DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}":                  "RevokeProjectAnalyticsIngestKey",
+	"GET /v1/projects/{slug}/environments/{environment}/insights/settings":                      "GetProjectAnalyticsSettings",
+	"PATCH /v1/projects/{slug}/environments/{environment}/insights/settings":                    "UpdateProjectAnalyticsSettings",
+	"GET /v1/projects/{slug}/environments/{environment}/insights/export":                        "ExportProjectAnalyticsEvents",
+	"GET /v1/projects/{slug}/environments/{environment}/insights/export/destinations":           "ListProjectAnalyticsExportDestinations",
+	"POST /v1/projects/{slug}/environments/{environment}/insights/export/destinations":          "CreateProjectAnalyticsExportDestination",
+	"DELETE /v1/projects/{slug}/environments/{environment}/insights/export/destinations/{name}": "DeleteProjectAnalyticsExportDestination",
+	"GET /v1/projects/{slug}/environments/{environment}/cohorts":                                "ListProjectInsightCohorts",
+	"POST /v1/projects/{slug}/environments/{environment}/cohorts":                               "CreateProjectInsightCohort",
+	"GET /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                          "GetProjectInsightCohort",
+	"DELETE /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                       "DeleteProjectInsightCohort",
+	"POST /v1/projects/{slug}/environments/{environment}/cohorts/{key}/refresh":                 "RefreshProjectInsightCohort",
 	// Flag notifications (ADR-20261125085913).
 	"GET /v1/projects/{slug}/environments/{environment}/flags/notifications": "ProjectFlagNotifications",
 	"PUT /v1/projects/{slug}/environments/{environment}/flags/notifications": "SetProjectFlagNotifications",
@@ -1895,6 +1987,25 @@ var methodRouteMap = map[string]string{
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/activate":                           "ActivateCheckedProjectRelease",
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets":                                    "PublishProjectReleaseSet",
 	"GET /v1/projects/{slug}/environments/{environment}/state":                                            "GetProjectEnvironmentState",
+	"GET /v1/projects/{slug}/environments/{environment}/backup-check":                                     "GetProjectEnvironmentBackupCheck",
+	"GET /v1/projects/{slug}/environments/{environment}/backup-schedule-preview":                          "PreviewProjectEnvironmentBackupSchedule",
+	"GET /v1/projects/{slug}/environments/{environment}/postgres-query-capture":                           "GetPostgresPromotionQueryCapturePolicy",
+	"GET /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-timeline":         "GetPostgresPromotionTimeline",
+	"GET /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-verification":     "GetPostgresPromotionVerification",
+	"GET /v1/projects/{slug}/environments/{environment}/postgres-query-capture/preview":                   "PreviewPostgresPromotionQueryAlert",
+	"PUT /v1/projects/{slug}/environments/{environment}/postgres-query-capture":                           "SetPostgresPromotionQueryCapturePolicy",
+	"GET /v1/projects/{slug}/backup-schedule-impact":                                                      "PreviewProjectBackupScheduleImpact",
+	"GET /v1/projects/{slug}/backup-schedule-recommendations":                                             "RecommendProjectBackupSchedule",
+	"POST /v1/projects/{slug}/backup-schedule-changes/plan":                                               "PlanProjectBackupScheduleChange",
+	"POST /v1/projects/{slug}/backup-schedule-changes/{plan_id}/apply":                                    "ApplyProjectBackupScheduleChange",
+	"GET /v1/projects/{slug}/backup-schedule-changes/{plan_id}/first-run":                                 "GetProjectBackupScheduleFirstRun",
+	"GET /v1/projects/{slug}/backup-schedule-changes/{plan_id}/recovery-preview":                          "PreviewProjectBackupScheduleRecovery",
+	"GET /v1/projects/{slug}/backup-schedule-changes/{plan_id}/recovery-status":                           "GetProjectBackupScheduleRecoveryStatus",
+	"POST /v1/projects/{slug}/backup-schedule-changes/{plan_id}/recovery/{operation_id}":                  "StartProjectBackupScheduleRecovery",
+	"GET /v1/projects/{slug}/backup-schedule-changes":                                                     "ListProjectBackupScheduleHistory",
+	"GET /v1/projects/{slug}/backup-schedule-issues":                                                      "ListProjectBackupScheduleIssues",
+	"GET /v1/projects/environments/backup-alerts":                                                         "ListProjectEnvironmentBackupAlerts",
+	"GET /v1/projects/environments/backup-coverage":                                                       "ListProjectEnvironmentBackupCoverage",
 	"GET /v1/projects/{slug}/environments/{environment}/diff":                                             "GetProjectEnvironmentDiff",
 	"GET /v1/projects/{slug}/environments/{environment}/promotions":                                       "ListProjectEnvironmentPromotions",
 	"GET /v1/projects/{slug}/delete-preview":                                                              "PreviewDeleteProject",
@@ -1975,6 +2086,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/account/security-activity":              "SecurityActivity",
 	"DELETE /v1/account/sign-in-methods/{provider}":  "UnlinkSignInMethod",
 	"POST /v1/auth/verify-email/resend":              "ResendEmailVerification",
+	"POST /v1/auth/verify-email/confirm":             "ConfirmEmailVerification",
 	"POST /v1/orgs/{slug}/leave":                     "LeaveOrg",
 	"GET /v1/apps/{slug}/forks":                      "ListAppForks",
 	"POST /v1/apps/{slug}/forks":                     "CreateAppFork",
@@ -1995,149 +2107,178 @@ var methodRouteMap = map[string]string{
 	// underscore survives title-case), so the explicit map drops the
 	// underscore and aligns with the SDK's Get*EgressAllowlistExtra
 	// method names.
-	"GET /v1/account/egress_allowlist_extra":                                          "GetEgressAllowlistExtra",
-	"PATCH /v1/account/egress_allowlist_extra":                                        "SetEgressAllowlistExtra",
-	"GET /v1/account/managed-postgres-usage":                                          "GetManagedPostgresUsage",
-	"GET /v1/admin/managed-postgres/accounting/{account_id}":                          "ListManagedPostgresAccountingDiagnostics",
-	"POST /v1/admin/managed-postgres/accounting/{account_id}/usage-imports/preview":   "PreviewManagedPostgresUsageImport",
-	"POST /v1/admin/managed-postgres/accounting/{account_id}/usage-imports":           "ApplyManagedPostgresUsageImport",
-	"POST /v1/admin/managed-postgres/accounting/{account_id}/reconciliations/preview": "PreviewManagedPostgresAccountingReconciliation",
-	"POST /v1/admin/managed-postgres/accounting/{account_id}/reconciliations":         "ApplyManagedPostgresAccountingReconciliation",
-	"GET /v1/account/realtime-history-usage":                                          "GetManagedRealtimeHistoryUsage",
-	"GET /v1/account/usage":                                                           "AccountUsage",
-	"POST /v1/postgres/databases/{id}/compute-policy":                                 "ChangeManagedPostgresComputePolicy",
-	"PUT /v1/postgres/databases/{id}/suspend-timeout":                                 "SetManagedPostgresSuspendTimeout",
-	"PUT /v1/postgres/databases/{id}/wake-with-app":                                   "SetManagedPostgresWakeWithApp",
-	"GET /v1/postgres/databases/{id}/activity":                                        "GetManagedPostgresActivity",
-	"GET /v1/postgres/databases/{id}/compute-policy-changes/{change_id}":              "GetManagedPostgresComputePolicyChange",
-	"POST /v1/postgres/databases/{id}/resize":                                         "ResizeManagedPostgresDatabase",
-	"GET /v1/postgres/databases/{id}/resizes/{resize_id}":                             "GetManagedPostgresResize",
-	"GET /v1/postgres/capabilities":                                                   "GetManagedPostgresCapabilities",
-	"GET /v1/postgres/overage":                                                        "GetManagedPostgresOverage",
-	"PUT /v1/postgres/overage":                                                        "SetManagedPostgresOverage",
-	"GET /v1/postgres/databases":                                                      "ListManagedPostgresDatabases",
-	"POST /v1/data/connections":                                                       "CreateDataConnection",
-	"GET /v1/data/connections":                                                        "ListDataConnections",
-	"GET /v1/data/connections/{id}/check":                                             "GetDataConnectionCheck",
-	"POST /v1/data/connections/{id}/check":                                            "RequestDataConnectionCheck",
-	"PUT /v1/data/connections/{id}":                                                   "RotateDataConnection",
-	"DELETE /v1/data/connections/{id}":                                                "DeleteDataConnection",
-	"POST /v1/data/pipelines":                                                         "CreateDataPipeline",
-	"GET /v1/data/pipelines":                                                          "ListDataPipelines",
-	"GET /v1/data/pipelines/{id}":                                                     "GetDataPipeline",
-	"POST /v1/data/pipelines/{id}/control":                                            "ControlDataPipeline",
-	"POST /v1/data/pipelines/{id}/schema-approval":                                    "ApproveDataPipelineSchema",
-	"POST /v1/data/pipelines/{id}/operations":                                         "ConfigureDataPipelineOperations",
-	"POST /v1/data/pipelines/{id}/evolution":                                          "EvolveDataPipeline",
-	"POST /v1/data/pipelines/{id}/tenant-readers":                                     "ChangeDataPipelineTenantReaders",
-	"POST /v1/data/pipeline-setups/plan":                                              "PlanDataPipelineSetup",
-	"POST /v1/data/pipeline-setups":                                                   "CreateDataPipelineSetup",
-	"GET /v1/data/pipeline-setups":                                                    "ListDataPipelineSetups",
-	"GET /v1/data/pipeline-setups/{id}":                                               "GetDataPipelineSetup",
-	"POST /v1/data/pipeline-setups/{id}/control":                                      "ControlDataPipelineSetup",
-	"POST /v1/data/pipelines/{id}/freshness":                                          "ConfigureDataPipelineFreshness",
-	"POST /v1/data/pipelines/{id}/indexes":                                            "ChangeDataPipelineIndexes",
-	"POST /v1/postgres/databases":                                                     "CreateManagedPostgresDatabase",
-	"GET /v1/postgres/databases/{id}":                                                 "GetManagedPostgresDatabase",
-	"GET /v1/postgres/databases/{id}/status":                                          "GetManagedPostgresDatabaseStatus", // ADR-20261030151810
-	"POST /v1/postgres/databases/{id}/data-api-catalog-preview":                       "PreviewDataAPICatalog",
-	"POST /v1/apps/{slug}/data-api-inspections":                                       "CreateDataAPIInspection",
-	"GET /v1/apps/{slug}/data-api-inspections/{id}":                                   "GetDataAPIInspection",
-	"POST /v1/postgres/databases/{id}/query":                                          "QueryManagedPostgresDatabase", // ADR-20261117215858
-	"DELETE /v1/postgres/databases/{id}":                                              "DeleteManagedPostgresDatabase",
-	"PUT /v1/postgres/databases/{id}/recovery-region":                                 "SetManagedPostgresRecoveryRegion",
-	"POST /v1/postgres/databases/{id}/restore":                                        "RestoreManagedPostgresDatabase",
-	"POST /v1/postgres/databases/{id}/restore-drill-runs":                             "StartManagedPostgresRestoreDrillRun",
-	"GET /v1/postgres/databases/{id}/restore-drill-runs":                              "ListManagedPostgresRestoreDrills",
-	"GET /v1/postgres/databases/{id}/restore-drill-runs/{run_id}":                     "GetManagedPostgresRestoreDrillRun",
-	"GET /v1/postgres/databases/{id}/restore-drill-runs/check":                        "GetManagedPostgresRestoreDrillCheck",
-	"GET /v1/postgres/databases/{id}/restore-drill-runs/plan":                         "PlanManagedPostgresRestoreDrill",
-	"POST /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs":         "StartManagedPostgresRestoreDrillRun",
-	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs":          "ListManagedPostgresRestoreDrills",
-	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/{run_id}": "GetManagedPostgresRestoreDrillRun",
-	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/check":    "GetManagedPostgresRestoreDrillCheck",
-	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/plan":     "PlanManagedPostgresRestoreDrill",
-	"POST /v1/postgres/databases/{id}/masked-branches":                                "CreateManagedPostgresMaskedBranch",
-	"POST /v1/postgres/databases/{id}/migration-check":                                "CheckManagedPostgresMigration",
-	"POST /v1/postgres/databases/{id}/migration":                                      "StartManagedPostgresMigration",
-	"POST /v1/postgres/databases/{id}/migration/stop":                                 "StopManagedPostgresMigration",
-	"POST /v1/postgres/databases/{id}/migration/prepare":                              "PrepareManagedPostgresMigration",
-	"POST /v1/postgres/databases/{id}/migration/verify":                               "VerifyManagedPostgresMigration",
-	"GET /v1/postgres/databases/{id}/migration":                                       "GetManagedPostgresMigration",
-	"GET /v1/postgres/databases/{id}/extensions":                                      "ListManagedPostgresExtensions",
-	"PUT /v1/postgres/databases/{id}/extensions/{extension}":                          "EnableManagedPostgresExtension",
-	"GET /v1/postgres/databases/{id}/backup-schedule":                                 "GetManagedPostgresBackupSchedule",
-	"PUT /v1/postgres/databases/{id}/backup-schedule":                                 "SetManagedPostgresBackupSchedule",
-	"DELETE /v1/postgres/databases/{id}/backup-schedule":                              "DeleteManagedPostgresBackupSchedule",
-	"POST /v1/postgres/databases/{id}/exports":                                        "StartManagedPostgresExport",
-	"GET /v1/postgres/databases/{id}/exports/{export_id}":                             "GetManagedPostgresExport",
-	"GET /v1/postgres/databases/{id}/exports/{export_id}/download":                    "DownloadManagedPostgresExport",
-	"POST /v1/postgres/databases/{id}/imports/check":                                  "CheckManagedPostgresImport",
-	"POST /v1/postgres/databases/{id}/imports":                                        "StartManagedPostgresImport",
-	"POST /v1/postgres/databases/{id}/imports/{operation_id}/archive":                 "UploadManagedPostgresArchive",
-	"GET /v1/postgres/databases/{id}/imports/{operation_id}":                          "GetManagedPostgresImport",
-	"GET /v1/postgres/databases/{id}/sessions":                                        "ListManagedPostgresSessions",
-	"POST /v1/postgres/databases/{id}/cancel-query":                                   "CancelManagedPostgresQuery",
-	"GET /v1/postgres/databases/{id}/autovacuum":                                      "GetManagedPostgresAutovacuum",
-	"PUT /v1/postgres/databases/{id}/autovacuum":                                      "SetManagedPostgresAutovacuum",
-	"GET /v1/postgres/databases/{id}/errors":                                          "GetManagedPostgresErrorHistory",
-	"PUT /v1/postgres/databases/{id}/errors":                                          "SetManagedPostgresErrorHistory",
-	"GET /v1/postgres/databases/{id}/query-insights":                                  "GetManagedPostgresQueryInsights",
-	"PUT /v1/postgres/databases/{id}/query-insights":                                  "SetManagedPostgresQueryInsights",
-	"GET /v1/postgres/databases/{id}/diagnostics":                                     "GetManagedPostgresDiagnostics",
-	"GET /v1/postgres/databases/{id}/tables":                                          "GetManagedPostgresTableHealth",
-	"POST /v1/postgres/databases/{id}/restore-drills":                                 "StartManagedPostgresRestoreDrill",
-	"POST /v1/postgres/databases/{id}/upgrade-rehearsals":                             "StartManagedPostgresUpgradeRehearsal",
-	"GET /v1/postgres/databases/{id}/restore-drills/{drill_id}":                       "GetManagedPostgresRestoreDrill",
-	"GET /v1/postgres/databases/{id}/upgrade-rehearsals/{rehearsal_id}":               "GetManagedPostgresUpgradeRehearsal",
-	"GET /v1/postgres/databases/{id}/restore-check":                                   "CheckManagedPostgresRestore",
-	"PUT /v1/postgres/databases/{id}/auto-grow":                                       "SetManagedPostgresAutoGrow",
-	"PUT /v1/postgres/databases/{id}/maintenance-window":                              "SetManagedPostgresMaintenance",
-	"POST /v1/postgres/databases/{id}/undelete":                                       "UndeleteManagedPostgresDatabase",
-	"GET /v1/postgres/databases/{id}/bindings":                                        "ListManagedPostgresBindings",
-	"GET /v1/postgres/databases/{id}/roles":                                           "ListManagedPostgresCustomRoles",  // ADR-20261116213000
-	"PUT /v1/postgres/databases/{id}/roles/{name}":                                    "PutManagedPostgresCustomRole",    // ADR-20261116213000
-	"DELETE /v1/postgres/databases/{id}/roles/{name}":                                 "DeleteManagedPostgresCustomRole", // ADR-20261116213000
-	"POST /v1/postgres/databases/{id}/bindings":                                       "CreateManagedPostgresBinding",
-	"GET /v1/postgres/bindings/{id}":                                                  "GetManagedPostgresBinding",
-	"DELETE /v1/postgres/bindings/{id}":                                               "DeleteManagedPostgresBinding",
-	"GET /v1/postgres/bindings/{id}/timeouts":                                         "GetManagedPostgresBindingTimeouts",
-	"PUT /v1/postgres/bindings/{id}/timeouts":                                         "SetManagedPostgresBindingTimeouts",
-	"POST /v1/postgres/bindings/{id}/rotate":                                          "RotateManagedPostgresBinding",
-	"POST /v1/postgres/cutovers":                                                      "PrepareManagedPostgresCutover",
-	"GET /v1/postgres/cutovers/{id}":                                                  "GetManagedPostgresCutover",
-	"POST /v1/postgres/cutovers/{id}/preflight":                                       "RequestManagedPostgresCutoverPreflight",
-	"GET /v1/postgres/cutovers/{id}/preflight":                                        "GetManagedPostgresCutoverPreflight",
-	"GET /v1/postgres/databases/{id}/connection-budget":                               "GetManagedPostgresConnectionBudget",
-	"GET /v1/apps/{slug}/data-api/connection-budget":                                  "GetAppDataAPIConnectionBudgets",
-	"GET /v1/apps/{slug}/data-api/pool-evidence/{binding}":                            "GetDataAPIPoolEvidence",
-	"POST /v1/apps/{slug}/postgres/rehearsals":                                        "StartPostgresMigrationRehearsal",
-	"GET /v1/apps/{slug}/postgres/rehearsals/{run}":                                   "GetPostgresMigrationRehearsal",
-	"GET /v1/apps/{slug}/postgres/rehearsals/pull-requests/{number}":                  "GetPostgresMigrationPullRequest",
-	"GET /v1/apps/{slug}/data-api/usage":                                              "GetAppDataAPIUsage",
-	"POST /v1/apps/{slug}/data-api/contract-tasks":                                    "CreateDataAPIContractTask",
-	"GET /v1/apps/{slug}/data-api/contract-tasks/{id}":                                "GetDataAPIContractTask",
-	"GET /v1/apps/{slug}/data-api/runtime":                                            "GetDataAPIRuntime",
-	"GET /v1/apps/{slug}/data-api/status":                                             "GetDataAPIStatus",
-	"GET /v1/apps/{slug}/postgres-bindings":                                           "ListAppPostgresBindings",
-	"POST /v1/postgres/cutovers/{id}/verify":                                          "VerifyManagedPostgresCutover",
-	"POST /v1/postgres/cutovers/{id}/cancel":                                          "CancelManagedPostgresCutover",
-	"GET /v1/apps/{slug}/logs":                                                        "StreamAppLogs",
-	"GET /v1/deployments/{id}/logs":                                                   "StreamDeploymentLogs",
-	"GET /v1/deployments/{id}/scan":                                                   "GetDeploymentScan",                    // issue #464 / ADR-055; per-deploy grype CVE drill-down
-	"GET /v1/deployments/{id}/status":                                                 "GetDeploymentStatus",                  // ADR-20261030151810
-	"GET /v1/deployments/{id}/secret-scan":                                            "GetDeploymentSecretScan",              // PR-A / ADR-101; per-deploy image-layer secret-scan audit row
-	"GET /v1/deployments/{id}/runtime":                                                "GetDeploymentRuntime",                 // ADR-736
-	"GET /v1/deployments/{id}/runtime/upgrade-preview":                                "PreviewRuntimeUpgrade",                // ADR-736
-	"GET /v1/deployments/{id}/stages":                                                 "GetDeploymentStages",                  // ADR-117 follow-on; post-stream closed-stage summary for `gregale deploys show <id>`
-	"GET /v1/deployments/{id}/audit":                                                  "ListDeploymentAudit",                  // issue #976 / ADR-122 SAFE-RELEASES-E.2 + production-leveling Stream A; per-deployment audit timeline drill-down
-	"POST /v1/deployments/{id}/canary/advance":                                        "AdvanceCanary",                        // issue #976 / ADR-122; APID-owned atomic canary CAS + traffic + audit
-	"POST /v1/deployments/{id}/retry":                                                 "RetryDeploymentFromStage",             // ADR-117 §Production-ready follow-on C2; per-stage retry
-	"GET /v1/deployments/{id}/url":                                                    "GetDeploymentURL",                     // issue #976 / ADR-122 SAFE-RELEASES-C.2; per-deployment preview URL (deploy-N.slug.gregale.dev)
-	"GET /v1/apps/{slug}/deployments/{deployment}/openapi":                            "GetAppsDeploymentOpenAPIDoc",          // issue #975 item #1 / ADR-122 — captured OpenAPI doc per deployment
-	"GET /v1/apps/{slug}/deployments/{deployment}/route-policy":                       "GetAppsDeploymentRoutePolicySnapshot", // immutable gateway policy captured with a deployment
-	"PATCH /v1/apps/{slug}/deployments/{deployment}/openapi":                          "PatchAppsDeploymentOpenAPIDoc",        // manual upload; same store as cold-boot capture
-	"DELETE /v1/apps/{slug}/deployments/{deployment}/openapi":                         "DeleteAppsDeploymentOpenAPIDoc",       // wipe the captured doc; re-captures on next cold boot
+	"GET /v1/account/egress_allowlist_extra":                                                              "GetEgressAllowlistExtra",
+	"PATCH /v1/account/egress_allowlist_extra":                                                            "SetEgressAllowlistExtra",
+	"GET /v1/account/managed-postgres-usage":                                                              "GetManagedPostgresUsage",
+	"GET /v1/admin/managed-postgres/accounting/{account_id}":                                              "ListManagedPostgresAccountingDiagnostics",
+	"POST /v1/admin/managed-postgres/accounting/{account_id}/usage-imports/preview":                       "PreviewManagedPostgresUsageImport",
+	"POST /v1/admin/managed-postgres/accounting/{account_id}/usage-imports":                               "ApplyManagedPostgresUsageImport",
+	"POST /v1/admin/managed-postgres/accounting/{account_id}/reconciliations/preview":                     "PreviewManagedPostgresAccountingReconciliation",
+	"POST /v1/admin/managed-postgres/accounting/{account_id}/reconciliations":                             "ApplyManagedPostgresAccountingReconciliation",
+	"GET /v1/account/realtime-history-usage":                                                              "GetManagedRealtimeHistoryUsage",
+	"GET /v1/account/usage":                                                                               "AccountUsage",
+	"POST /v1/postgres/databases/{id}/compute-policy":                                                     "ChangeManagedPostgresComputePolicy",
+	"PUT /v1/postgres/databases/{id}/suspend-timeout":                                                     "SetManagedPostgresSuspendTimeout",
+	"PUT /v1/postgres/databases/{id}/wake-with-app":                                                       "SetManagedPostgresWakeWithApp",
+	"GET /v1/postgres/databases/{id}/activity":                                                            "GetManagedPostgresActivity",
+	"GET /v1/postgres/databases/{id}/compute-policy-changes/{change_id}":                                  "GetManagedPostgresComputePolicyChange",
+	"POST /v1/postgres/databases/{id}/resize":                                                             "ResizeManagedPostgresDatabase",
+	"GET /v1/postgres/databases/{id}/resizes/{resize_id}":                                                 "GetManagedPostgresResize",
+	"GET /v1/postgres/capabilities":                                                                       "GetManagedPostgresCapabilities",
+	"GET /v1/postgres/overage":                                                                            "GetManagedPostgresOverage",
+	"PUT /v1/postgres/overage":                                                                            "SetManagedPostgresOverage",
+	"GET /v1/postgres/databases":                                                                          "ListManagedPostgresDatabases",
+	"POST /v1/data/connections":                                                                           "CreateDataConnection",
+	"GET /v1/data/connections":                                                                            "ListDataConnections",
+	"GET /v1/data/connections/{id}/check":                                                                 "GetDataConnectionCheck",
+	"POST /v1/data/connections/{id}/check":                                                                "RequestDataConnectionCheck",
+	"PUT /v1/data/connections/{id}":                                                                       "RotateDataConnection",
+	"DELETE /v1/data/connections/{id}":                                                                    "DeleteDataConnection",
+	"POST /v1/data/pipelines":                                                                             "CreateDataPipeline",
+	"GET /v1/data/pipelines":                                                                              "ListDataPipelines",
+	"GET /v1/data/pipelines/{id}":                                                                         "GetDataPipeline",
+	"POST /v1/data/pipelines/{id}/control":                                                                "ControlDataPipeline",
+	"POST /v1/data/pipelines/{id}/schema-approval":                                                        "ApproveDataPipelineSchema",
+	"POST /v1/data/pipelines/{id}/operations":                                                             "ConfigureDataPipelineOperations",
+	"POST /v1/data/pipelines/{id}/evolution":                                                              "EvolveDataPipeline",
+	"POST /v1/data/pipelines/{id}/tenant-readers":                                                         "ChangeDataPipelineTenantReaders",
+	"POST /v1/data/pipeline-setups/plan":                                                                  "PlanDataPipelineSetup",
+	"POST /v1/data/pipeline-setups":                                                                       "CreateDataPipelineSetup",
+	"GET /v1/data/pipeline-setups":                                                                        "ListDataPipelineSetups",
+	"GET /v1/data/pipeline-setups/{id}":                                                                   "GetDataPipelineSetup",
+	"POST /v1/data/pipeline-setups/{id}/control":                                                          "ControlDataPipelineSetup",
+	"POST /v1/data/pipelines/{id}/freshness":                                                              "ConfigureDataPipelineFreshness",
+	"POST /v1/data/pipelines/{id}/indexes":                                                                "ChangeDataPipelineIndexes",
+	"POST /v1/postgres/databases":                                                                         "CreateManagedPostgresDatabase",
+	"GET /v1/postgres/databases/{id}":                                                                     "GetManagedPostgresDatabase",
+	"GET /v1/postgres/databases/{id}/status":                                                              "GetManagedPostgresDatabaseStatus", // ADR-20261030151810
+	"POST /v1/postgres/databases/{id}/data-api-catalog-preview":                                           "PreviewDataAPICatalog",
+	"POST /v1/apps/{slug}/data-api-inspections":                                                           "CreateDataAPIInspection",
+	"GET /v1/apps/{slug}/data-api-inspections/{id}":                                                       "GetDataAPIInspection",
+	"POST /v1/postgres/databases/{id}/query":                                                              "QueryManagedPostgresDatabase", // ADR-20261117215858
+	"DELETE /v1/postgres/databases/{id}":                                                                  "DeleteManagedPostgresDatabase",
+	"PUT /v1/postgres/databases/{id}/recovery-region":                                                     "SetManagedPostgresRecoveryRegion",
+	"POST /v1/postgres/databases/{id}/restore":                                                            "RestoreManagedPostgresDatabase",
+	"GET /v1/projects/{slug}/environments/{environment}/backup-refreshes/plan":                            "PlanProjectEnvironmentBackupBatch",
+	"GET /v1/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}":                      "GetProjectEnvironmentBackupBatch",
+	"POST /v1/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}":                     "AdvanceProjectEnvironmentBackupBatch",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-refreshes/plan":        "PlanProjectEnvironmentBackupBatch",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}":  "GetProjectEnvironmentBackupBatch",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}": "AdvanceProjectEnvironmentBackupBatch",
+	"GET /v1/postgres/databases/{id}/backup-refreshes/plan":                                               "PlanManagedPostgresBackupRefresh",
+	"POST /v1/postgres/databases/{id}/backup-refreshes/{operation_id}":                                    "StartManagedPostgresBackupRefresh",
+	"GET /v1/postgres/databases/{id}/backup-refreshes/{operation_id}":                                     "GetManagedPostgresBackupRefresh",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/backup-refreshes/plan":                           "PlanManagedPostgresBackupRefresh",
+	"POST /v1/orgs/{organization}/postgres/databases/{id}/backup-refreshes/{operation_id}":                "StartManagedPostgresBackupRefresh",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/backup-refreshes/{operation_id}":                 "GetManagedPostgresBackupRefresh",
+	"POST /v1/postgres/databases/{id}/backup-verifications":                                               "StartManagedPostgresBackupVerification",
+	"GET /v1/postgres/databases/{id}/backup-verifications":                                                "GetManagedPostgresBackupVerificationStatus",
+	"GET /v1/postgres/databases/{id}/backup-verifications/{run_id}":                                       "GetManagedPostgresBackupVerification",
+	"POST /v1/orgs/{organization}/postgres/databases/{id}/backup-verifications":                           "StartManagedPostgresBackupVerification",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/backup-verifications":                            "GetManagedPostgresBackupVerificationStatus",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/backup-verifications/{run_id}":                   "GetManagedPostgresBackupVerification",
+	"GET /v1/postgres/databases/{id}/backup-verifications/check":                                          "GetManagedPostgresBackupCheck",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/backup-verifications/check":                      "GetManagedPostgresBackupCheck",
+	"POST /v1/postgres/databases/{id}/restore-drill-runs":                                                 "StartManagedPostgresRestoreDrillRun",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs":                                                  "ListManagedPostgresRestoreDrills",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/{run_id}":                                         "GetManagedPostgresRestoreDrillRun",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/check":                                            "GetManagedPostgresRestoreDrillCheck",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/plan":                                             "PlanManagedPostgresRestoreDrill",
+	"POST /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs":                             "StartManagedPostgresRestoreDrillRun",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs":                              "ListManagedPostgresRestoreDrills",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/{run_id}":                     "GetManagedPostgresRestoreDrillRun",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/check":                        "GetManagedPostgresRestoreDrillCheck",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/plan":                         "PlanManagedPostgresRestoreDrill",
+
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/schedule":                        "GetManagedPostgresRestoreDrillSchedule",
+	"PUT /v1/postgres/databases/{id}/restore-drill-runs/schedule":                        "SetManagedPostgresRestoreDrillSchedule",
+	"DELETE /v1/postgres/databases/{id}/restore-drill-runs/schedule":                     "DisableManagedPostgresRestoreDrillSchedule",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule":    "GetManagedPostgresRestoreDrillSchedule",
+	"PUT /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule":    "SetManagedPostgresRestoreDrillSchedule",
+	"DELETE /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule": "DisableManagedPostgresRestoreDrillSchedule",
+
+	"POST /v1/postgres/databases/{id}/masked-branches":                  "CreateManagedPostgresMaskedBranch",
+	"POST /v1/postgres/databases/{id}/migration-check":                  "CheckManagedPostgresMigration",
+	"POST /v1/postgres/databases/{id}/migration":                        "StartManagedPostgresMigration",
+	"POST /v1/postgres/databases/{id}/migration/stop":                   "StopManagedPostgresMigration",
+	"POST /v1/postgres/databases/{id}/migration/prepare":                "PrepareManagedPostgresMigration",
+	"POST /v1/postgres/databases/{id}/migration/verify":                 "VerifyManagedPostgresMigration",
+	"GET /v1/postgres/databases/{id}/migration":                         "GetManagedPostgresMigration",
+	"GET /v1/postgres/databases/{id}/extensions":                        "ListManagedPostgresExtensions",
+	"PUT /v1/postgres/databases/{id}/extensions/{extension}":            "EnableManagedPostgresExtension",
+	"GET /v1/postgres/databases/{id}/backup-schedule":                   "GetManagedPostgresBackupSchedule",
+	"PUT /v1/postgres/databases/{id}/backup-schedule":                   "SetManagedPostgresBackupSchedule",
+	"DELETE /v1/postgres/databases/{id}/backup-schedule":                "DeleteManagedPostgresBackupSchedule",
+	"POST /v1/postgres/databases/{id}/exports":                          "StartManagedPostgresExport",
+	"GET /v1/postgres/databases/{id}/exports/{export_id}":               "GetManagedPostgresExport",
+	"GET /v1/postgres/databases/{id}/exports/{export_id}/download":      "DownloadManagedPostgresExport",
+	"POST /v1/postgres/databases/{id}/imports/check":                    "CheckManagedPostgresImport",
+	"POST /v1/postgres/databases/{id}/imports":                          "StartManagedPostgresImport",
+	"POST /v1/postgres/databases/{id}/imports/{operation_id}/archive":   "UploadManagedPostgresArchive",
+	"GET /v1/postgres/databases/{id}/imports/{operation_id}":            "GetManagedPostgresImport",
+	"GET /v1/postgres/databases/{id}/sessions":                          "ListManagedPostgresSessions",
+	"POST /v1/postgres/databases/{id}/cancel-query":                     "CancelManagedPostgresQuery",
+	"GET /v1/postgres/databases/{id}/autovacuum":                        "GetManagedPostgresAutovacuum",
+	"PUT /v1/postgres/databases/{id}/autovacuum":                        "SetManagedPostgresAutovacuum",
+	"GET /v1/postgres/databases/{id}/errors":                            "GetManagedPostgresErrorHistory",
+	"PUT /v1/postgres/databases/{id}/errors":                            "SetManagedPostgresErrorHistory",
+	"GET /v1/postgres/databases/{id}/query-insights":                    "GetManagedPostgresQueryInsights",
+	"PUT /v1/postgres/databases/{id}/query-insights":                    "SetManagedPostgresQueryInsights",
+	"GET /v1/postgres/databases/{id}/schema":                            "GetManagedPostgresSchema",
+	"GET /v1/postgres/databases/{id}/diagnostics":                       "GetManagedPostgresDiagnostics",
+	"GET /v1/postgres/databases/{id}/tables":                            "GetManagedPostgresTableHealth",
+	"POST /v1/postgres/databases/{id}/restore-drills":                   "StartManagedPostgresRestoreDrill",
+	"POST /v1/postgres/databases/{id}/upgrade-rehearsals":               "StartManagedPostgresUpgradeRehearsal",
+	"GET /v1/postgres/databases/{id}/restore-drills/{drill_id}":         "GetManagedPostgresRestoreDrill",
+	"GET /v1/postgres/databases/{id}/upgrade-rehearsals/{rehearsal_id}": "GetManagedPostgresUpgradeRehearsal",
+	"GET /v1/postgres/databases/{id}/restore-check":                     "CheckManagedPostgresRestore",
+	"PUT /v1/postgres/databases/{id}/auto-grow":                         "SetManagedPostgresAutoGrow",
+	"PUT /v1/postgres/databases/{id}/maintenance-window":                "SetManagedPostgresMaintenance",
+	"POST /v1/postgres/databases/{id}/undelete":                         "UndeleteManagedPostgresDatabase",
+	"GET /v1/postgres/databases/{id}/bindings":                          "ListManagedPostgresBindings",
+	"GET /v1/postgres/databases/{id}/roles":                             "ListManagedPostgresCustomRoles",  // ADR-20261116213000
+	"PUT /v1/postgres/databases/{id}/roles/{name}":                      "PutManagedPostgresCustomRole",    // ADR-20261116213000
+	"DELETE /v1/postgres/databases/{id}/roles/{name}":                   "DeleteManagedPostgresCustomRole", // ADR-20261116213000
+	"POST /v1/postgres/databases/{id}/bindings":                         "CreateManagedPostgresBinding",
+	"GET /v1/postgres/bindings/{id}":                                    "GetManagedPostgresBinding",
+	"DELETE /v1/postgres/bindings/{id}":                                 "DeleteManagedPostgresBinding",
+	"GET /v1/postgres/bindings/{id}/timeouts":                           "GetManagedPostgresBindingTimeouts",
+	"PUT /v1/postgres/bindings/{id}/timeouts":                           "SetManagedPostgresBindingTimeouts",
+	"POST /v1/postgres/bindings/{id}/rotate":                            "RotateManagedPostgresBinding",
+	"POST /v1/postgres/cutovers":                                        "PrepareManagedPostgresCutover",
+	"GET /v1/postgres/cutovers/{id}":                                    "GetManagedPostgresCutover",
+	"POST /v1/postgres/cutovers/{id}/preflight":                         "RequestManagedPostgresCutoverPreflight",
+	"GET /v1/postgres/cutovers/{id}/preflight":                          "GetManagedPostgresCutoverPreflight",
+	"GET /v1/postgres/databases/{id}/connection-budget":                 "GetManagedPostgresConnectionBudget",
+	"GET /v1/apps/{slug}/data-api/connection-budget":                    "GetAppDataAPIConnectionBudgets",
+	"GET /v1/apps/{slug}/data-api/pool-evidence/{binding}":              "GetDataAPIPoolEvidence",
+	"POST /v1/apps/{slug}/postgres/rehearsals":                          "StartPostgresMigrationRehearsal",
+	"GET /v1/apps/{slug}/postgres/rehearsals/{run}":                     "GetPostgresMigrationRehearsal",
+	"GET /v1/apps/{slug}/postgres/rehearsals/pull-requests/{number}":    "GetPostgresMigrationPullRequest",
+	"GET /v1/apps/{slug}/data-api/usage":                                "GetAppDataAPIUsage",
+	"POST /v1/apps/{slug}/data-api/contract-tasks":                      "CreateDataAPIContractTask",
+	"GET /v1/apps/{slug}/data-api/contract-tasks/{id}":                  "GetDataAPIContractTask",
+	"GET /v1/apps/{slug}/data-api/runtime":                              "GetDataAPIRuntime",
+	"GET /v1/apps/{slug}/data-api/status":                               "GetDataAPIStatus",
+	"GET /v1/apps/{slug}/postgres-bindings":                             "ListAppPostgresBindings",
+	"POST /v1/postgres/cutovers/{id}/verify":                            "VerifyManagedPostgresCutover",
+	"POST /v1/postgres/cutovers/{id}/cancel":                            "CancelManagedPostgresCutover",
+	"GET /v1/apps/{slug}/logs":                                          "StreamAppLogs",
+	"GET /v1/deployments/{id}/logs":                                     "StreamDeploymentLogs",
+	"GET /v1/deployments/{id}/scan":                                     "GetDeploymentScan",                    // issue #464 / ADR-055; per-deploy grype CVE drill-down
+	"GET /v1/deployments/{id}/status":                                   "GetDeploymentStatus",                  // ADR-20261030151810
+	"GET /v1/deployments/{id}/secret-scan":                              "GetDeploymentSecretScan",              // PR-A / ADR-101; per-deploy image-layer secret-scan audit row
+	"GET /v1/deployments/{id}/runtime":                                  "GetDeploymentRuntime",                 // ADR-736
+	"GET /v1/deployments/{id}/runtime/upgrade-preview":                  "PreviewRuntimeUpgrade",                // ADR-736
+	"GET /v1/deployments/{id}/stages":                                   "GetDeploymentStages",                  // ADR-117 follow-on; post-stream closed-stage summary for `gregale deploys show <id>`
+	"GET /v1/deployments/{id}/audit":                                    "ListDeploymentAudit",                  // issue #976 / ADR-122 SAFE-RELEASES-E.2 + production-leveling Stream A; per-deployment audit timeline drill-down
+	"POST /v1/deployments/{id}/canary/advance":                          "AdvanceCanary",                        // issue #976 / ADR-122; APID-owned atomic canary CAS + traffic + audit
+	"POST /v1/deployments/{id}/retry":                                   "RetryDeploymentFromStage",             // ADR-117 §Production-ready follow-on C2; per-stage retry
+	"GET /v1/deployments/{id}/url":                                      "GetDeploymentURL",                     // issue #976 / ADR-122 SAFE-RELEASES-C.2; per-deployment preview URL (deploy-N.slug.gregale.dev)
+	"GET /v1/apps/{slug}/deployments/{deployment}/openapi":              "GetAppsDeploymentOpenAPIDoc",          // issue #975 item #1 / ADR-122 — captured OpenAPI doc per deployment
+	"GET /v1/apps/{slug}/deployments/{deployment}/route-policy":         "GetAppsDeploymentRoutePolicySnapshot", // immutable gateway policy captured with a deployment
+	"PATCH /v1/apps/{slug}/deployments/{deployment}/openapi":            "PatchAppsDeploymentOpenAPIDoc",        // manual upload; same store as cold-boot capture
+	"DELETE /v1/apps/{slug}/deployments/{deployment}/openapi":           "DeleteAppsDeploymentOpenAPIDoc",       // wipe the captured doc; re-captures on next cold boot
 	// MCP admission evidence and independent catalog monitoring roles.
 	"GET /v1/mcp/admissions/{id}":                           "GetMCPAdmissionReceipt",
 	"GET /v1/deployments/{id}/mcp-admissions":               "ListMCPAdmissionHistory",
@@ -2169,6 +2310,11 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/openapi/diff":                                             "DiffAppOpenAPIContract",       // ADR-121 production contract gate preview
 	"GET /v1/apps/{slug}/github":                                                   "GetGitHubConnection",
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
+	"POST /v1/preview/{slug}/configuration/retry":                                  "RetryPreviewConfiguration",
+	"POST /v1/preview/{slug}/verify":                                               "VerifyPreview",
+	"POST /v1/preview/{slug}/request":                                              "RequestPreview",
+	"POST /v1/apps/{slug}/preview-request":                                         "InspectPreview",
+	"POST /v1/previews/request":                                                    "InspectPreviewURL",
 	"GET /v1/apps/{slug}/github/deployment-policy":                                 "GetGitHubDeploymentPolicy",
 	"PATCH /v1/apps/{slug}/github/deployment-policy":                               "PatchGitHubDeploymentPolicy",
 	"POST /v1/apps/{slug}/github/bind":                                             "BindGitHubConnection",
@@ -2637,6 +2783,15 @@ var methodRouteMap = map[string]string{
 	"GET /v1/consumer-signup/{slug}":                                                      "GetConsumerSignupForm",
 	"POST /v1/consumer-signup/{slug}":                                                     "CreateConsumerSignup",
 	"POST /v1/consumer-signup/{slug}/signups/{signup}/complete":                           "CompleteConsumerSignup",
+	"GET /v1/apps/{slug}/consumer-credential-fields":                                      "ListConsumerCredentialFields",
+	"PUT /v1/apps/{slug}/consumer-credential-fields/{name}":                               "PutConsumerCredentialField",
+	"DELETE /v1/apps/{slug}/consumer-credential-fields/{name}":                            "DeleteConsumerCredentialField",
+	"GET /v1/consumer-credentials/{slug}":                                                 "ConsumerCredentials",
+	"PUT /v1/consumer-credentials/{slug}/{name}":                                          "PutConsumerCredential",
+	"DELETE /v1/consumer-credentials/{slug}/{name}":                                       "DeleteConsumerCredential",
+	"GET /v1/consumer-signup/{slug}/credentials/state":                                    "ConsumerCredentialPageState",
+	"PUT /v1/consumer-signup/{slug}/credentials/{name}":                                   "PutConsumerCredentialFromPage",
+	"DELETE /v1/consumer-signup/{slug}/credentials/{name}":                                "DeleteConsumerCredentialFromPage",
 	"GET /v1/account/platform-tenants/{id}/webhooks":                                      "ListPlatformTenantWebhooks",
 	"POST /v1/account/platform-tenants/{id}/webhooks":                                     "CreatePlatformTenantWebhook",
 	"GET /v1/account/platform-tenants/{id}/webhooks/{webhook_id}":                         "GetPlatformTenantWebhook",
@@ -2776,10 +2931,16 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings":                                    "CreateObjectStorageComputeBinding",
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}":                        "DeleteObjectStorageComputeBinding",
 	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/rotate":                   "RotateObjectStorageComputeBinding",
+	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless":                  "ConvertObjectStorageComputeBindingToKeyless",
 	"GET /v1/apps/{slug}/buckets/{bucket}/access-grants":                                        "ListObjectBucketAccessGrants",
 	"PUT /v1/apps/{slug}/buckets/{bucket}/access-grants/{key}":                                  "SetObjectBucketAccessGrant",
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/access-grants/{key}":                               "DeleteObjectBucketAccessGrant",
 	"GET /v1/apps/{slug}/buckets/{bucket}/objects":                                              "ListBucketObjects",
+	"GET /v1/apps/{slug}/buckets/{bucket}/objects/checksum":                                     "GetBucketObjectSyncChecksum",
+	"POST /v1/apps/{slug}/buckets/{bucket}/objects/sync-head":                                   "BatchBucketObjectSyncHead",
+	"POST /v1/apps/{slug}/buckets/{bucket}/download-plan":                                       "PlanBucketObjectDownload",
+	"POST /v1/apps/{slug}/buckets/{bucket}/download-plan/parts":                                 "SignPlannedBucketObjectParts",
+	"POST /v1/apps/{slug}/buckets/{bucket}/download-plan/parts/release":                         "ReleasePlannedBucketObjectParts",
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/objects":                                           "DeleteBucketObject",
 	"GET /v1/apps/{slug}/buckets/{bucket}/objects/versions":                                     "ListObjectBucketVersions",
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/objects/versions":                                  "DeleteObjectBucketVersion",
@@ -2809,6 +2970,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/buckets/{bucket}/cors":                                                 "GetObjectBucketCORS",
 	"PUT /v1/apps/{slug}/buckets/{bucket}/cors":                                                 "PutObjectBucketCORS",
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/cors":                                              "DeleteObjectBucketCORS",
+	"GET /v1/apps/{slug}/buckets/{bucket}/derive-rules":                                         "ListObjectDeriveRules",
+	"PUT /v1/apps/{slug}/buckets/{bucket}/derive-rules":                                         "PutObjectDeriveRules",
+	"DELETE /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}":                               "DeleteObjectDeriveRule",
+	"POST /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}/purge":                           "PurgeObjectDeriveRule",
 	"GET /v1/apps/{slug}/buckets/{bucket}/versioning":                                           "GetObjectBucketVersioning",
 	"PUT /v1/apps/{slug}/buckets/{bucket}/versioning":                                           "PutObjectBucketVersioning",
 	"GET /v1/apps/{slug}/buckets/{bucket}/lifecycle":                                            "GetObjectBucketLifecycle",
@@ -3131,6 +3296,13 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback-attempts/{attempt_id}": "GetOrgEnvironmentRollbackReceipt",
 	"GET /v1/apps/{slug}/service-aborts/{attempt_id}":                                                                              "GetServiceAbortReceipt",
 	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}":                                                                       "GetDeploymentPromotionReceipt",
+	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair":                                                                "GetPromotionRepairDraft",
+	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission":                                                     "GetPromotionRepairSubmission",
+	"PUT /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission":                                                     "SavePromotionRepairSubmission",
+	"POST /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission/apply":                                              "ApplyPromotionRepairSubmission",
+	"POST /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission/recover":                                            "RecoverPromotionRepairSubmission",
+	"GET /v1/releases/rebuild-lookup":                                                                                              "ResolveReleaseRebuild",
+	"PUT /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair":                                                                "RegisterPromotionRepairDraft",
 	"GET /v1/apps/{slug}/deployment-submissions/{attempt_id}":                                                                      "GetDeploymentSubmission",
 	"GET /v1/project-submissions/{attempt_id}":                                                                                     "GetProjectSubmission",
 	"POST /v1/apps/{slug}/deployment-cron-staging":                                                                                 "ApplyDeploymentCronStaging",
@@ -3240,17 +3412,22 @@ var methodRouteMap = map[string]string{
 	// match the operationId on the spec side and the per-resource
 	// list family (ListAlertRules, ListEdgeRules, ListAppWebhooks)
 	// — drop the slug placeholder from the verb.
-	"GET /v1/apps/{slug}/debug/requests":                   "ListAppDebugRequests",
-	"GET /v1/apps/{slug}/debug/requests/export":            "ExportAppDebugRequests",
-	"GET /v1/apps/{slug}/debug/requests/route-discovery":   "GetAppDebugRouteDiscovery",
-	"GET /v1/apps/{slug}/debug/requests/route-recovery":    "GetAppDebugRouteRecovery",
-	"GET /v1/apps/{slug}/debug/requests/{req_id}":          "GetAppDebugRequest",
-	"GET /v1/apps/{slug}/debug/requests/{req_id}/evidence": "GetAppDebugRequestEvidence",
-	"GET /v1/apps/{slug}/debug/coverage":                   "GetAppDebugCoverage",
-	"GET /v1/apps/{slug}/debug/running":                    "GetAppDebugRunning",
-	"GET /v1/apps/{slug}/debug/critical-paths":             "GetAppDebugCriticalPaths",
-	"GET /v1/apps/{slug}/debug/rollout":                    "GetAppDebugRollout",
-	"GET /v1/apps/{slug}/debug/status":                     "GetAppDebugStatus",
+	"GET /v1/apps/{slug}/debug/requests":                      "ListAppDebugRequests",
+	"GET /v1/apps/{slug}/debug/requests/export":               "ExportAppDebugRequests",
+	"GET /v1/apps/{slug}/debug/requests/route-discovery":      "GetAppDebugRouteDiscovery",
+	"GET /v1/apps/{slug}/debug/requests/route-recovery":       "GetAppDebugRouteRecovery",
+	"GET /v1/apps/{slug}/debug/requests/{req_id}":             "GetAppDebugRequest",
+	"GET /v1/apps/{slug}/debug/requests/{req_id}/evidence":    "GetAppDebugRequestEvidence",
+	"GET /v1/apps/{slug}/debug/preview-requests/{request_id}": "GetPreviewRequestEvidence",
+	"GET /v1/previews/request-evidence":                       "GetPreviewRequestEvidenceByURL",
+	"GET /v1/previews/request-comparison":                     "GetPreviewRouteComparison",
+	"POST /v1/previews/request-comparison":                    "VerifyPreviewRoute",
+	"POST /v1/previews/request-comparison/staged":             "CheckStagedPreviewRoute",
+	"GET /v1/apps/{slug}/debug/coverage":                      "GetAppDebugCoverage",
+	"GET /v1/apps/{slug}/debug/running":                       "GetAppDebugRunning",
+	"GET /v1/apps/{slug}/debug/critical-paths":                "GetAppDebugCriticalPaths",
+	"GET /v1/apps/{slug}/debug/rollout":                       "GetAppDebugRollout",
+	"GET /v1/apps/{slug}/debug/status":                        "GetAppDebugStatus",
 
 	// ADR-127 / PR-B — production debugger consumer surface.
 	// Same rationale as the PR-A request list: drop the slug from
@@ -3562,8 +3739,18 @@ var methodRouteMap = map[string]string{
 
 	// Literal hyphen; follows operationIds issueDevPostgresLocalLogin and
 	// revokeDevPostgresLocalLogin (ADR-20261203140817).
-	"POST /v1/dev/sessions/{project}/postgres/local-logins":        "IssueDevPostgresLocalLogin",
-	"DELETE /v1/dev/sessions/{project}/postgres/local-logins/{id}": "RevokeDevPostgresLocalLogin",
+	"POST /v1/dev/sessions/{project}/postgres/local-logins":                                  "IssueDevPostgresLocalLogin",
+	"DELETE /v1/dev/sessions/{project}/postgres/local-logins/{id}":                           "RevokeDevPostgresLocalLogin",
+	"GET /v1/postgres/recovery":                                                              "GetManagedPostgresRecoveryReport",
+	"GET /v1/orgs/{organization}/postgres/recovery":                                          "GetManagedPostgresRecoveryReport",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/recovery-status":                     "GetManagedPostgresRecoveryStatus",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/recovery-status": "GetManagedPostgresRecoveryStatus",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/alerts":                              "GetManagedPostgresRecoveryAlerts",
+	"PUT /v1/postgres/databases/{id}/restore-drill-runs/alerts":                              "SetManagedPostgresRecoveryAlerts",
+	"DELETE /v1/postgres/databases/{id}/restore-drill-runs/alerts":                           "DisableManagedPostgresRecoveryAlerts",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/alerts":          "GetManagedPostgresRecoveryAlerts",
+	"PUT /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/alerts":          "SetManagedPostgresRecoveryAlerts",
+	"DELETE /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/alerts":       "DisableManagedPostgresRecoveryAlerts",
 }
 
 func main() {
@@ -3623,19 +3810,20 @@ func (r *reportT) print() {
 // Convenience aliases share a route with its checked path-shaped method.
 // An alias is accounted for only while that route still exists in the spec.
 var methodAliasRoutes = map[string]string{
-	"DeleteSecretGroupValuePurgingHistory": "DELETE /v1/secret-groups/{name}/values/{key}",
-	"ResumeProjectRollback":                "POST /v1/projects/{slug}/rollbacks/{operation}/resume",
-	"StreamExecutionPipeline":              "GET /v1/execution-pipelines/{id}/events",
-	"WatchExecutionPipeline":               "GET /v1/execution-pipelines/{id}/events",
-	"CancelDelegatedToolInvocation":        "POST /v1/delegated-tool-invocations/{id}/{action}",
-	"FinishDelegatedToolInvocation":        "POST /v1/delegated-tool-invocations/{id}/{action}",
-	"CancelToolInvocation":                 "POST /v1/tool-invocations/{id}/{action}",
-	"FinishToolInvocation":                 "POST /v1/tool-invocations/{id}/{action}",
-	"UpsertDevSession":                     "PUT /v1/dev/sessions/{project}",
-	"ListAppsSelected":                     "GET /v1/apps",
-	"ListManagedPostgresDatabasesSelected": "GET /v1/postgres/databases",
-	"ListCronsSelected":                    "GET /v1/crons",
-	"ListJobsSelected":                     "GET /v1/jobs",
+	"PatchDeploymentTrafficReviewedWithPreviewRoute": "PATCH /v1/deployments/{id}/traffic",
+	"DeleteSecretGroupValuePurgingHistory":           "DELETE /v1/secret-groups/{name}/values/{key}",
+	"ResumeProjectRollback":                          "POST /v1/projects/{slug}/rollbacks/{operation}/resume",
+	"StreamExecutionPipeline":                        "GET /v1/execution-pipelines/{id}/events",
+	"WatchExecutionPipeline":                         "GET /v1/execution-pipelines/{id}/events",
+	"CancelDelegatedToolInvocation":                  "POST /v1/delegated-tool-invocations/{id}/{action}",
+	"FinishDelegatedToolInvocation":                  "POST /v1/delegated-tool-invocations/{id}/{action}",
+	"CancelToolInvocation":                           "POST /v1/tool-invocations/{id}/{action}",
+	"FinishToolInvocation":                           "POST /v1/tool-invocations/{id}/{action}",
+	"UpsertDevSession":                               "PUT /v1/dev/sessions/{project}",
+	"ListAppsSelected":                               "GET /v1/apps",
+	"ListManagedPostgresDatabasesSelected":           "GET /v1/postgres/databases",
+	"ListCronsSelected":                              "GET /v1/crons",
+	"ListJobsSelected":                               "GET /v1/jobs",
 }
 
 func analyze(spec map[string]map[string]any, methods map[string]bool) reportT {

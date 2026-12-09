@@ -408,7 +408,7 @@ func (m *MemStore) FinishAlertChannelStandDown(_ context.Context, notice AlertCh
 			}
 			if episode.ID != "" {
 				delete(episode.unsettledPagerDutyFires, s.ChannelID)
-				m.alertEpisodes[episode.ID] = episode
+				m.putAlertEpisodeLocked(episode.ID, episode)
 			}
 		}
 		return nil

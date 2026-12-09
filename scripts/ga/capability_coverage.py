@@ -212,7 +212,7 @@ RULES = [
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|browser-recording|browserrecording|desktopscale|^agent|agents|^volbackup$", "Gregale Agents"),
+    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|^workspacearchive$|browser-recording|browserrecording|desktopscale|^agent|agents|^volbackup$", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -248,7 +248,7 @@ RULES = [
     (r"app-cost|cost-trend|costs-overview", "Per-app costs"),
     (r"wake-timeline|wakes$", "Wake timeline"),
     (r"app-health|/health$|health-reason|^health$", "App health assessment"),
-    (r"debugger|debug-telemetry|request-evidence|safe-replay|otel-spans|spans-writer", "Production debugger"),
+    (r"debugger|debug-telemetry|request-evidence|safe-replay|replay-comparisons|otel-spans|spans-writer", "Production debugger"),
     (r"debug|regression", "Debug:"),
     (r"change-timeline|/changes|^changes", "Change timeline"),
     (r"service-map|servicemap", "Service map"),
@@ -274,7 +274,7 @@ RULES = [
     (r"realtime", "Realtime channels"),
     (r"entit|durable-entity|__gregale/entities", "Durable entities"),
     (r"redis|valkey|^resp$", "Redis-compatible caches (Valkey)"),
-    (r"data-api|dataapi|postgres-pool|pgpool", "Data API"),
+    (r"data-api|dataapi|^datamove$|^dataimport$|postgres-pool|pgpool", "Data API"),
     (r"postgres|database|^pg-|^pgarchive$|^pgexport$|managedpostgres|managed-postgres|/databases|pgbouncer", "Managed Postgres"),
     (r"bucket|object|s3|upload-route|storage", "Object storage"),
     # --- async
@@ -365,7 +365,7 @@ RULES = [
     (r"release-gate|gate", "Release gates"),
     (r"preview", "Pull-request previews"),
     (r"alias", "Deployment aliases"),
-    (r"canary|rollout|progressive|safe-release|safedeploy|traffic-split|promotion|service-aborts|service-abort-attempts", "Progressive rollouts"),
+    (r"canary|rollout|progressive|safe-release|safedeploy|traffic-split|promotion|service-aborts|service-abort-attempts|^comparison(?:abort|advance)$", "Progressive rollouts"),
     (r"rollback", "Rollback to a named revision"),
     # --- deploy and build
     (r"queue-control|reorder|deploy-immediately|queued-deploy|cancel-ops|reorder-ops", "Deploy queue controls"),
@@ -404,6 +404,9 @@ PRIORITY_RULES = [
     (r"^/v1/sales(?:/|$)|^/dashboard/sales$|^sales(?:-|$)", "Sales workspace and lead management"),
     (r"^docs-and-trust$", "Docs site and trust pages"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
+    # ADR-20261208115402: managed prompts and access tokens stay preview while
+    # the AI gateway is beta, so they have their own inventory row.
+    (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
     (r"^security-headers$", "Edge rules (incl"),
     (r"^signed-urls$", "Object storage"),
     # ADR-20261121230052: these object-storage sub-features stay preview while

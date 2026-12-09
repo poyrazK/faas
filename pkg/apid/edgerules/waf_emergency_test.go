@@ -30,6 +30,10 @@ func TestWAFEmergencyEventLabels(t *testing.T) {
 	if e := out.Events[0]; e.RuleName != "Gregale emergency rule GM-0042" || e.RuleKind != string(state.EdgeRuleKindWAF) || e.RuleID != gm {
 		t.Errorf("emergency event = %+v", e)
 	}
+	// Its detail names the rule, not "CRS 10042 · score 0".
+	if got := out.Events[0].WAFSummary(); got != "Gregale emergency rule GM-0042" {
+		t.Errorf("emergency event detail = %q", got)
+	}
 	if e := out.Events[1]; e.RuleName != "" || e.RuleKind != "" {
 		t.Errorf("unknown rule event = %+v, want no name", e)
 	}
@@ -105,6 +109,9 @@ func TestWAFReviewEmergencyGroups(t *testing.T) {
 		t.Fatalf("review = %+v, %v", review.Groups, err)
 	}
 	g := review.Groups[0]
+	if g.Category != api.EdgeWAFEmergencyCategory || g.KnownFalsePositive != "" {
+		t.Errorf("group category = %q (known false positive %q), want %q", g.Category, g.KnownFalsePositive, api.EdgeWAFEmergencyCategory)
+	}
 	if g.Assessment == api.EdgeWAFReviewLikelyFalsePositive || strings.Contains(g.Reason, "waf update") ||
 		!strings.Contains(g.Reason, "gregale edge rule emergency disable GM-0042") {
 		t.Errorf("group = %s: %s, want the emergency disable command", g.Assessment, g.Reason)

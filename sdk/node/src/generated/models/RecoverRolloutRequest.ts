@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AppReleaseReview } from './AppReleaseReview.js';
+import type { ComparisonCanaryAbortGuard } from './ComparisonCanaryAbortGuard.js';
 /**
  * Body for POST /v1/apps/{slug}/rollouts/recover. Closed-set `action` ∈ {advance, promote, abort}; `reason` is the operator-supplied free-text captured into the deployment_audit row's data payload.
  */
@@ -28,5 +29,6 @@ export type RecoverRolloutRequest = {
    * For advance and promote: the canary step the caller observed. The recovery is refused with canary_step_conflict when the running canary is at another step, and with 404 when no canary is running. Not allowed with abort or deployment_id.
    */
   expected_step?: number;
+  comparison_abort?: ComparisonCanaryAbortGuard;
 };
 

@@ -2,8 +2,10 @@ package mcpmanagement
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -60,7 +62,7 @@ func listedNames(t *testing.T, ctx context.Context, cs *mcp.ClientSession) []str
 func TestFoundToolsBelongToTheirSession(t *testing.T) {
 	backend := httptest.NewServer(http.NotFoundHandler())
 	defer backend.Close()
-	sessions, ctx := connectSessions(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetAll}, MaxListedTools: 40}, 2, nil)
+	sessions, ctx := connectSessions(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetAll}, MaxListedTools: 48}, 2, nil)
 	alice, bob := sessions[0], sessions[1]
 	callTool(t, ctx, alice, findToolsName, map[string]any{"query": "postgres schema", "limit": 1}, false)
 	if !slices.Contains(listedNames(t, ctx, alice), "gregale_get_postgres_schema") {
@@ -71,6 +73,83 @@ func TestFoundToolsBelongToTheirSession(t *testing.T) {
 	}
 	// Unlisted is not unavailable: the backend 404s, the tool ran.
 	callTool(t, ctx, bob, "gregale_get_postgres_schema", map[string]any{"app": "alpha", "database": "main"}, true)
+}
+
+func TestHostedCatalogReservesDiscoverySlots(t *testing.T) {
+	const limit = 3
+	f := newRemoteFixtureWithOptions(t, false, HTTPOptions{
+		Hosted: true, Onboarding: "browser", Toolsets: []string{ToolsetCore}, MaxListedTools: limit,
+	})
+	connect := func() (*mcp.ClientSession, context.Context) {
+		t.Helper()
+		flow := f.begin(scopeRead)
+		start := f.submitConsent(flow, url.Values{
+			"request_id": {flow.requestID}, "csrf": {flow.csrf}, "decision": {"start-login"}, "toolsets": {ToolsetCore},
+		}, f.server.URL)
+		_ = start.Body.Close()
+		if start.StatusCode != http.StatusSeeOther {
+			t.Fatalf("native sign-in = %d", start.StatusCode)
+		}
+		approved := f.submitConsent(flow, url.Values{
+			"request_id": {flow.requestID}, "csrf": {browserReviewCSRF(t, f, flow)}, "decision": {"approve"},
+			"app_access": {"selected"}, "apps": {"alpha"}, "toolsets": {ToolsetCore},
+		}, f.server.URL)
+		_ = approved.Body.Close()
+		callback, err := url.Parse(approved.Header.Get("Location"))
+		if err != nil || approved.StatusCode != http.StatusSeeOther {
+			t.Fatalf("grant approval = %d (%v)", approved.StatusCode, err)
+		}
+		var token tokenResponse
+		decodeResponse(t, f.exchange(callback.Query().Get("code"), testVerifier, f.resource, f.clientID), &token) //nolint:bodyclose // decodeResponse closes the response body.
+		return f.connect(token, "2026-07-28")
+	}
+	first, ctx := connect()
+	second, otherCtx := connect()
+	initial := listedNames(t, ctx, first)
+	if len(initial) != 2 || !slices.Contains(initial, findToolsName) || !slices.Contains(initial, openReleaseTool) {
+		t.Fatalf("initial catalog did not reserve a slot alongside release inspection and discovery: %v", initial)
+	}
+
+	search := func(query string) findToolsResult {
+		t.Helper()
+		fields := callTool(t, ctx, first, findToolsName, findToolsArgs{Query: query, Limit: 1}, false)
+		var out findToolsResult
+		if err := json.Unmarshal(mustJSON(t, fields), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	health := search("health")
+	if len(health.Tools) != 1 || health.Tools[0].Name != "gregale_get_health" {
+		t.Fatalf("could not discover app health: %+v", health)
+	}
+	healthTool := health.Tools[0].Name
+	if listed := listedNames(t, ctx, first); len(listed) != limit || !slices.Contains(listed, healthTool) {
+		t.Fatalf("discovered health tool missing from the capped catalog: %v", listed)
+	}
+	app := callTool(t, ctx, first, healthTool, map[string]string{"app": "alpha"}, false)
+	if string(app["app_id"]) != `"alice-app"` {
+		t.Fatalf("tool returned the wrong app: %s", app)
+	}
+	if listed := listedNames(t, otherCtx, second); !slices.Equal(listed, initial) {
+		t.Fatalf("discovery changed another OAuth grant: %v", listed)
+	}
+
+	inventory := search("gregale_get_app")
+	if len(inventory.Tools) != 1 || inventory.Tools[0].Name != "gregale_get_app" || !slices.Equal(inventory.Removed, []string{healthTool}) {
+		t.Fatalf("search did not replace the oldest result: %+v", inventory)
+	}
+	if listed := listedNames(t, ctx, first); len(listed) != limit || slices.Contains(listed, healthTool) || !slices.Contains(listed, openReleaseTool) {
+		t.Fatalf("eviction changed the pinned tools or exceeded the cap: %v", listed)
+	}
+	const unconsented = "gregale_get_postgres_schema"
+	if out := search(unconsented); len(out.Tools) != 0 {
+		t.Fatalf("search disclosed a tool outside the grant: %+v", out)
+	}
+	result, err := first.CallTool(ctx, &mcp.CallToolParams{Name: unconsented, Arguments: map[string]string{"app": "alpha"}})
+	if err == nil && (result == nil || !result.IsError) {
+		t.Fatal("discovery allowed a call outside the grant")
+	}
 }
 
 // A capability released while a connection is open adds its tools on a later

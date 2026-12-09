@@ -1,0 +1,15 @@
+[Unit]
+Description=Export S3 follower status metrics
+
+[Service]
+Type=oneshot
+User={{ faas_object_storage_follower_user }}
+SupplementaryGroups=node_exporter
+ExecStart={{ faas_object_storage_follower_binary }} replica-metrics --status-file {{ faas_object_storage_follower_status_file }} --metrics-file /var/lib/node_exporter/textfile_collector/faas_s3_follower.prom
+TimeoutStartSec=20s
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/node_exporter/textfile_collector

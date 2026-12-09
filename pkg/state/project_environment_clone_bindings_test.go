@@ -238,6 +238,29 @@ func cloneBindingCatalogueCapturesObjectComputeBinding(t *testing.T, s cloneBind
 	}
 }
 
+// ADR-20261208152756: clones do not copy a keyless binding during its
+// preview, and capture says so rather than calling the catalogue incomplete.
+func TestMemCloneBindingCatalogueRefusesKeylessBinding(t *testing.T) {
+	s := state.NewMemStore()
+	ctx := context.Background()
+	a, p, app, op := cloneBindingFixture(t, s)
+	bucket := cloneBindingBucket(t, s, a, app, "compute", "production", true)
+	id := uuid.NewString()
+	req := state.ObjectS3ComputeBindingCreateRequest{Credential: state.ObjectS3Credential{ID: id, AccountID: a.ID, BucketID: bucket.ID,
+		AccessKeyID: "GRGACCCCCCCCCCCCCCCC", SecretSealed: []byte("sealed-compute-key"), KID: "test-kid", Label: "compute-reader", Permission: "read", Status: "active",
+		ManagedAppID: app.ID, ManagedScope: "production", ManagedPrefix: "ASSETS", Keyless: true}, MaxCredentialsPerBucket: 10, MaxSecretsPerApp: 20}
+	for _, suffix := range api.ObjectStorageKeylessBindingSuffixes {
+		req.Secrets = append(req.Secrets, state.AppSecret{AccountID: a.ID, AppID: app.ID, Scope: "production", Key: "ASSETS" + suffix,
+			Ciphertext: []byte("sealed-compute-value"), Kid: "test-kid", ValueHash: "123456789abcdef0", ManagedObjectStorageCredentialID: id})
+	}
+	if _, err := s.CreateObjectS3ComputeBinding(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CaptureProjectEnvironmentCloneWorkloads(ctx, a.ID, p.ID, op.ID, op.Revision); !errors.Is(err, state.ErrProjectEnvironmentCloneKeylessBinding) {
+		t.Fatalf("keyless binding capture: %v", err)
+	}
+}
+
 func cloneBindingCatalogueRejectsUnreadyBucket(t *testing.T, s cloneBindingTestStore) {
 	t.Helper()
 	ctx := context.Background()

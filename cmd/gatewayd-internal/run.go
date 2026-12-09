@@ -1317,6 +1317,9 @@ type runDeps struct {
 	accountTools gateway.MCPAccountToolAnswerer
 	// upgradeLinks adds apid's upgrade links to plan-limit refusals.
 	upgradeLinks gateway.ConsumerUpgradeLinker
+	// credentialLinks adds apid's credentials page to missing-credential
+	// refusals (ADR-20261206150000).
+	credentialLinks gateway.ConsumerCredentialLinker
 	// apiMonetization is the API monetization release gate
 	// (ADR-20261018090210), following the api_monetization_enabled runtime
 	// setting. Nil keeps monetization off.
@@ -2599,6 +2602,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// verified MCP OAuth caller as the app's consumer.
 	deps.oauthConsumers = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.upgradeLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
+	deps.credentialLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.oauthLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.accountTools = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	// Issue #560: per-deployment require_authn (pro/Scale opt-in).
@@ -3111,6 +3115,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if deps.pgStore != nil {
 		// Service calls record request metrics under the target's plan.
 		handler = handler.WithAppPlanResolver(newAppPlanResolver(deps.pgStore))
+		handler.WithPreviewBrowserAccess(deps.pgStore.AuthorizePreviewBrowserGrant)
+		handler.WithPreviewBrowserFailureRecorder(deps.pgStore.RecordPreviewBrowserRequestFailure)
 	}
 	// Scheduled and queued deliveries record like service calls.
 	deps.invocationObserver.set(handler.RecordServiceRequest)
@@ -3318,6 +3324,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if deps.accountTools != nil {
 		handler.WithMCPAccountTools(deps.accountTools)
+	}
+	// ADR-20261206150000: consumer credential references and refusals.
+	// Enforced whatever the release flag says: the flag gates declaring.
+	if creds := newConsumerCredentialStore(deps.pgStore); creds != nil {
+		handler.WithConsumerCredentials(creds, deps.credentialLinks)
+		if backend, ok := deps.backend.(*gateway.PGBackend); ok {
+			backend.SetConsumerCredentialInvalidator(handler.InvalidateConsumerCredentials)
+		}
 	}
 	handler.WithTenantRequestBudgetStore(newTenantRequestBudgetStore(deps.pgStore))
 	handler.WithAPIMonetization(deps.apiMonetization)
@@ -3818,6 +3832,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					LatencyMs:                            int32(row.LatencyMS),
 					ColdBoot:                             row.ColdBoot,
 					TraceId:                              row.TraceID,
+					PublicRequestId:                      row.PublicRequestID,
 					ReceivedAtUnixMs:                     row.ReceivedAt.UnixMilli(),
 					Count:                                int32(row.Count),
 					UaFamily:                             row.UAFamily,
@@ -4200,8 +4215,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	// ADR-20261027090013: sandbox session commands and files run in the
 	// session's VM, so they are compute-owned like attach.
-	if sandbox := newSandboxDataHandler(deps, deps.sandboxTokens, log); sandbox != nil {
-		apidHandler = sandboxDataCarveOut{sandbox: sandbox, next: apidHandler}
+	sandboxData := newSandboxDataHandler(deps, deps.sandboxTokens, log)
+	if sandboxData != nil {
+		apidHandler = sandboxDataCarveOut{sandbox: sandboxData, next: apidHandler}
 	}
 	if preview := newSandboxPreviewHandler(deps, log); preview != nil {
 		apidHandler = sandboxPreviewCarveOut{preview: preview, next: apidHandler}
@@ -4442,6 +4458,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	} else {
 		controlMux = gateway.ControlMux(handler.Metrics(), readyProbe.ReadyFunc(), deps.drain)
 	}
+	mountSandboxArchiveControl(controlMux, sandboxData)
 	// Test and operator cache reset for direct database repairs. The control
 	// listener is loopback-only; ordinary mutations still invalidate through
 	// the edge_rule_changed notification.
@@ -5123,6 +5140,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			apps = appsControl
 		}
 		privateMux := newPrivateControlMux(apps, http.HandlerFunc(responseChecker.Capabilities), realtimeControlProxy)
+		mountSandboxArchiveControl(privateMux, sandboxData)
 		privateListener, err := gateway.ListenControl(addr)
 		if err != nil {
 			return fmt.Errorf("gatewayd: private control listen %s: %w", addr, err)

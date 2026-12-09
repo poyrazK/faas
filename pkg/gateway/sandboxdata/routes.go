@@ -33,17 +33,8 @@ type execBody struct {
 	ReseedOnFork bool `json:"reseed_on_fork,omitempty"`
 }
 
-// ExecResponse answers a foreground command.
-type ExecResponse struct {
-	Stdout          string  `json:"stdout"`
-	Stderr          string  `json:"stderr"`
-	ExitCode        int     `json:"exit_code"`
-	Signal          int     `json:"signal,omitempty"`
-	TimedOut        bool    `json:"timed_out,omitempty"`
-	Killed          bool    `json:"killed,omitempty"`
-	OutputTruncated bool    `json:"output_truncated,omitempty"`
-	WallTimeSeconds float64 `json:"wall_time_s"`
-}
+// ExecResponse is the JSON result of a foreground sandbox command.
+type ExecResponse = api.SandboxForegroundExecResult
 
 func (h *Handler) exec(w http.ResponseWriter, r *http.Request) {
 	c, ok := h.claims(w, r)

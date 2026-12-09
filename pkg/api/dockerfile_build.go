@@ -14,8 +14,9 @@ import (
 
 // DockerfileBuildOptions are a source-built Compose service's build arguments
 // and target stage (ADR-20261019142544), build secrets (ADR-20261022185329)
-// SSH keys (ADR-20261207173000) and inline Dockerfile (ADR-20261207190000).
-// They apply only to Dockerfile builds.
+// SSH keys (ADR-20261207173000), inline Dockerfile (ADR-20261207190000) and
+// build-time options (ADR-20261208130000). They apply only to Dockerfile
+// builds.
 type DockerfileBuildOptions struct {
 	Args    map[string]string       `json:"args,omitempty"`
 	Target  string                  `json:"target,omitempty"`
@@ -24,7 +25,30 @@ type DockerfileBuildOptions struct {
 	// Inline is build.dockerfile_inline: the Dockerfile itself, used in
 	// place of a file in the source. The build context is unchanged.
 	Inline string `json:"inline,omitempty"`
+	// The rest are build-time options (ADR-20261208130000). CacheFrom are
+	// registry image references BuildKit imports cache from.
+	CacheFrom []string `json:"cache_from,omitempty"`
+	// Network is "" (the build network) or DockerfileBuildNetworkNone.
+	Network string `json:"network,omitempty"`
+	// ExtraHosts are added to the RUN steps' /etc/hosts.
+	ExtraHosts []HostEntry `json:"extra_hosts,omitempty"`
+	// ShmSizeMB sizes the RUN steps' /dev/shm; 0 keeps BuildKit's default.
+	ShmSizeMB int `json:"shm_size_mb,omitempty"`
+	// Ulimits are the RUN steps' resource limits, sorted by name.
+	Ulimits []DockerfileBuildUlimit `json:"ulimits,omitempty"`
+	// Labels are set on the built image.
+	Labels map[string]string `json:"labels,omitempty"`
+	// Contexts are build.additional_contexts (ADR-20261209090000): named
+	// contexts the Dockerfile reads with FROM or COPY --from, sorted by name.
+	Contexts []DockerfileBuildContext `json:"contexts,omitempty"`
 }
+
+// DockerfileBuildNetworkNone cuts a build's RUN steps off the network.
+const DockerfileBuildNetworkNone = "none"
+
+// DockerfileBuildUlimit is one build.ulimits entry; the runtime key shares
+// the type (ADR-20261208170000).
+type DockerfileBuildUlimit = Ulimit
 
 // DockerfileBuildSSH forwards the private key in app secret Secret to the
 // build as the BuildKit SSH id ID (RUN --mount=type=ssh,id=ID). It names the
@@ -76,12 +100,16 @@ func (o *DockerfileBuildOptions) Clone() *DockerfileBuildOptions {
 	if o == nil {
 		return nil
 	}
-	return &DockerfileBuildOptions{Args: maps.Clone(o.Args), Target: o.Target, Secrets: slices.Clone(o.Secrets), SSH: slices.Clone(o.SSH), Inline: o.Inline}
+	return &DockerfileBuildOptions{Args: maps.Clone(o.Args), Target: o.Target, Secrets: slices.Clone(o.Secrets), SSH: slices.Clone(o.SSH), Inline: o.Inline,
+		CacheFrom: slices.Clone(o.CacheFrom), Network: o.Network, ExtraHosts: CloneHostEntries(o.ExtraHosts), ShmSizeMB: o.ShmSizeMB,
+		Ulimits: slices.Clone(o.Ulimits), Labels: maps.Clone(o.Labels), Contexts: slices.Clone(o.Contexts)}
 }
 
 // IsZero reports options that change nothing about the build.
 func (o *DockerfileBuildOptions) IsZero() bool {
-	return o == nil || (len(o.Args) == 0 && o.Target == "" && len(o.Secrets) == 0 && len(o.SSH) == 0 && o.Inline == "")
+	return o == nil || (len(o.Args) == 0 && o.Target == "" && len(o.Secrets) == 0 && len(o.SSH) == 0 && o.Inline == "" &&
+		len(o.CacheFrom) == 0 && o.Network == "" && len(o.ExtraHosts) == 0 && o.ShmSizeMB == 0 && len(o.Ulimits) == 0 && len(o.Labels) == 0 &&
+		len(o.Contexts) == 0)
 }
 
 // InlineDockerfile returns the inline Dockerfile, or "" when the build reads
@@ -198,7 +226,10 @@ func (o *DockerfileBuildOptions) Validate() error {
 			return fmt.Errorf("build.ssh id %q names app secret %q: %s", key.ID, key.Secret, problem.Detail)
 		}
 	}
-	return nil
+	if err := validateDockerfileBuildContexts(o.Contexts); err != nil {
+		return err
+	}
+	return o.validateBuildTimeOptions()
 }
 
 // SHA256 binds the builder guest's acknowledgement and the artifact cache to

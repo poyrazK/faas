@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -71,6 +72,35 @@ type sandboxManifest struct {
 	StartCmd       string `json:"start_cmd,omitempty"`
 	ReadyCmd       string `json:"ready_cmd,omitempty"`
 	ReadyTimeoutMs int64  `json:"ready_timeout_ms,omitempty"`
+}
+
+// sandboxDockerBootRelativePath is sandbox-docker.json, staged beside
+// sandbox.json when a docker session cold-boots with template commands
+// (ADR-20261207161113 §1): Docker starts before them.
+const sandboxDockerBootRelativePath = "etc/faas/sandbox-docker.json"
+
+// sandboxDockerBoot is sandbox-docker.json.
+type sandboxDockerBoot struct {
+	RegistryMirror bool `json:"registry_mirror,omitempty"`
+}
+
+// readSandboxDockerBoot reads sandbox-docker.json under root; ok is false
+// when vmmd staged none. Unknown keys are ignored, so a newer vmmd can add
+// them without failing this guest's boot.
+func readSandboxDockerBoot(root string) (sandboxDockerBoot, bool, error) {
+	var b sandboxDockerBoot
+	//nolint:forbidigo // the platform-staged file at a fixed guest path
+	data, err := os.ReadFile(filepath.Join(root, sandboxDockerBootRelativePath))
+	if errors.Is(err, os.ErrNotExist) {
+		return b, false, nil
+	}
+	if err != nil {
+		return b, false, err
+	}
+	if err := json.Unmarshal(data, &b); err != nil {
+		return b, false, fmt.Errorf("decode %s: %w", sandboxDockerBootRelativePath, err)
+	}
+	return b, true, nil
 }
 
 func validateSandboxManifest(data []byte) error {
@@ -133,6 +163,9 @@ type sandboxServer struct {
 	forkedFrom string
 	// code is the code interpreter's driver (step 14).
 	code *codeDriver
+	// docker is the session's Docker Engine, which docker_start starts
+	// (ADR-20261207161113 §3).
+	docker *dockerEngine
 }
 
 func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, log *slog.Logger) *sandboxServer {
@@ -142,7 +175,7 @@ func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, l
 	s := &sandboxServer{workspace: workspace, home: home, profileArea: sandboxBrowserProfileArea, recordingArea: sandboxBrowserRecordingArea,
 		owner: owner, runner: runner, ops: make(chan struct{}, sandboxMaxOperations),
 		now: time.Now, log: log, startLog: sandboxStartLog,
-		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}}
+		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}, docker: newDockerEngine()}
 	s.commands = newSandboxCommands(runner, sandboxproto.MaxBackgroundCommands, s.now)
 	return s
 }
@@ -182,6 +215,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.forked(req.ForkedFrom), nil
 	case sandboxproto.OpGrowWorkspace:
 		return growSandboxLayer(ctx, s.log, req.DeviceBytes)
+	case sandboxproto.OpDockerStart:
+		return s.dockerStart(ctx, req)
 	case sandboxproto.OpCodeRun:
 		return s.codeRun(ctx, req, call)
 	case sandboxproto.OpCodeContext:
@@ -190,6 +225,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.archiveCreate(req, call)
 	case sandboxproto.OpArchiveExtract:
 		return s.archiveExtract(req, call)
+	case sandboxproto.OpArchiveInstall:
+		return s.archiveInstall(req, call)
 	case sandboxproto.OpPortConnect:
 		return portConnect(ctx, req, call)
 	case sandboxproto.OpTemplateStart:

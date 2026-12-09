@@ -1,0 +1,8 @@
+{
+  "name": "gregale-postgres-recovery-webhook-example",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "test": "node --test handoff.test.mjs" },
+  "dependencies": { "@gregale/sdk-node": "file:../../sdk/node" }
+}

@@ -350,6 +350,65 @@ func (m *MemStore) StageObjectS3CredentialRotation(ctx context.Context, req Obje
 	return cloneObjectS3Credential(c), nil
 }
 
+// ConvertObjectS3ComputeBindingToKeyless mirrors the Postgres conversion.
+func (m *MemStore) ConvertObjectS3ComputeBindingToKeyless(ctx context.Context, req ObjectS3KeylessConversionRequest) (ObjectS3Credential, error) {
+	if !validObjectS3KeylessConversionRequest(req) {
+		return ObjectS3Credential{}, ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return ObjectS3Credential{}, err
+	}
+	c, ok := m.objectS3Credentials[req.BindingID]
+	if !ok || c.AccountID != req.AccountID || c.BucketID != req.BucketID || c.Status != ObjectS3CredentialStatusActive || c.RotationParentID != "" || c.ManagedAppID == "" {
+		return ObjectS3Credential{}, ErrNotFound
+	}
+	if err := validateObjectS3KeylessConversionSecrets(req, c); err != nil {
+		return ObjectS3Credential{}, err
+	}
+	for _, existing := range m.objectS3Credentials {
+		if (existing.RotationParentID == req.BindingID && existing.Status == ObjectS3CredentialStatusActive) || existing.AccessKeyID == req.AccessKeyID {
+			return ObjectS3Credential{}, ErrConflict
+		}
+	}
+	removed := objectS3KeyedSecretKeys(c.ManagedPrefix)
+	for _, key := range removed {
+		row, ok := m.secrets[secretKey{AppID: c.ManagedAppID, Scope: c.ManagedScope, Key: key}]
+		if !ok || row.ManagedObjectStorageCredentialID != req.BindingID {
+			return ObjectS3Credential{}, ErrConflict
+		}
+	}
+	for _, secret := range req.Secrets {
+		if !m.secretEncryptionKeyAllowedLocked(secret.Kid) {
+			return ObjectS3Credential{}, ErrConflict
+		}
+		if _, exists := m.secrets[secretKey{AppID: secret.AppID, Scope: secret.Scope, Key: secret.Key}]; exists {
+			return ObjectS3Credential{}, ErrConflict
+		}
+	}
+	now := time.Now().UTC()
+	stage := cloneObjectS3Credential(c)
+	stage.ID = uuid.NewString()
+	stage.ManagedAppID, stage.ManagedScope, stage.ManagedPrefix = "", "", ""
+	stage.RotationParentID, stage.RotationWakeID = req.BindingID, req.WakeID
+	stage.CreatedAt, stage.LastUsedAt = now, nil
+	m.objectS3Credentials[stage.ID] = stage
+	c.AccessKeyID, c.SecretSealed, c.KID = req.AccessKeyID, append([]byte(nil), req.SecretSealed...), req.KID
+	c.LastUsedAt, c.Keyless = nil, true
+	m.objectS3Credentials[req.BindingID] = c
+	for _, key := range removed {
+		delete(m.secrets, secretKey{AppID: c.ManagedAppID, Scope: c.ManagedScope, Key: key})
+	}
+	for _, secret := range req.Secrets {
+		secret.Ciphertext = append([]byte(nil), secret.Ciphertext...)
+		secret.CreatedAt, secret.UpdatedAt = now, now
+		secret.DeliveryVersion, secret.DeliveryStatus = 1, SecretDeliveryPending
+		m.secrets[secretKey{AppID: secret.AppID, Scope: secret.Scope, Key: secret.Key}] = secret
+	}
+	return cloneObjectS3Credential(c), nil
+}
+
 func (m *MemStore) StampObjectS3CredentialRotation(ctx context.Context, appID, wakeID string) error {
 	if appID == "" || wakeID == "" {
 		return ErrInvalidArgument
@@ -419,7 +478,7 @@ func (m *MemStore) ResolveObjectS3Credential(ctx context.Context, accessKeyID st
 	}
 
 	for _, c := range m.objectS3Credentials {
-		if c.AccessKeyID != accessKeyID || c.Status != ObjectS3CredentialStatusActive || !m.objectURLCredentialLiveLocked(c) {
+		if c.AccessKeyID != accessKeyID || c.Status != ObjectS3CredentialStatusActive || c.Keyless || !m.objectURLCredentialLiveLocked(c) {
 			continue
 		}
 		bucket, ok := m.objectBuckets[c.BucketID]

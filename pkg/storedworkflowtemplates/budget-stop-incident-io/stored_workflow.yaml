@@ -1,0 +1,18 @@
+name: budget-stop-incident-io
+trigger:
+  type: event
+  source: gregale.budgets
+  event_type: budget.stopped
+steps:
+  - name: fire
+    outbound:
+      integration_id: 00000000-0000-0000-0000-000000000001
+      method: POST
+      path: /v2/alert_events/http/ALERT_SOURCE_CONFIG_ID
+      idempotency_supported: true
+    input:
+      title: "Gregale budget {{input.data.policy_id}} stopped work"
+      description: "The budget stopped work for the period starting {{input.data.period_start}}. Resume rule: {{input.data.resume_rule}}."
+      status: firing
+      deduplication_key: "{{input.data.policy_id}}:{{input.data.period_start}}:{{input.data.revision}}"
+    retry: {max_attempts: 3, backoff: exponential}

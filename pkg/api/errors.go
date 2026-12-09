@@ -91,19 +91,22 @@ func AsProblem(err error) *Problem {
 // §Conventions, UX spec §7). Every limit error carries the limit, the observed
 // value, and a docs URL so the surface never has to invent copy.
 type Problem struct {
-	EventLossPromotion *EventLossPromotionReport `json:"event_loss_promotion,omitempty"`
-	RunBudget          *RunBudgetRefusal         `json:"run_budget,omitempty"`
-	ConditionField     string                    `json:"condition_field,omitempty"`
-	ConditionIndex     *int                      `json:"condition_index,omitempty"`
-	FieldExists        *bool                     `json:"field_exists,omitempty"`
-	EntityKey          string                    `json:"entity_key,omitempty"`
-	ExpectedVersion    *int64                    `json:"expected_version,omitempty"`
-	CurrentVersion     *int64                    `json:"current_version,omitempty"`
-	EntityExists       *bool                     `json:"entity_exists,omitempty"`
-	MessageIndex       *int                      `json:"message_index,omitempty"`
-	ExpectedSequence   *int64                    `json:"expected_sequence,omitempty"`
-	CurrentSequence    *int64                    `json:"current_sequence,omitempty"`
-	BindingsCheck      *BindingCheckReport       `json:"bindings_check,omitempty"`
+	ConfigurationPreflight *SourceConfigurationPreflight              `json:"configuration_preflight,omitempty"`
+	EventLossPromotion     *EventLossPromotionReport                  `json:"event_loss_promotion,omitempty"`
+	RunBudget              *RunBudgetRefusal                          `json:"run_budget,omitempty"`
+	ConditionField         string                                     `json:"condition_field,omitempty"`
+	ConditionIndex         *int                                       `json:"condition_index,omitempty"`
+	FieldExists            *bool                                      `json:"field_exists,omitempty"`
+	EntityKey              string                                     `json:"entity_key,omitempty"`
+	ExpectedVersion        *int64                                     `json:"expected_version,omitempty"`
+	CurrentVersion         *int64                                     `json:"current_version,omitempty"`
+	EntityExists           *bool                                      `json:"entity_exists,omitempty"`
+	MessageIndex           *int                                       `json:"message_index,omitempty"`
+	ExpectedSequence       *int64                                     `json:"expected_sequence,omitempty"`
+	CurrentSequence        *int64                                     `json:"current_sequence,omitempty"`
+	BindingsCheck          *BindingCheckReport                        `json:"bindings_check,omitempty"`
+	PromotionBackupGate    *ProjectPromotionBackupGate                `json:"promotion_backup_gate,omitempty"`
+	PromotionSchemaCheck   *ProjectPromotionPostgresSchemaObservation `json:"promotion_schema_check,omitempty"`
 	// CrossedReleases and RestorePoints explain rollback_crosses_release
 	// (ADR-1448).
 	CrossedReleases []RollbackCrossedRelease `json:"crossed_releases,omitempty"`
@@ -158,6 +161,10 @@ type Problem struct {
 	// UpgradeURL opens the API's hosted upgrade page for the consumer that
 	// reached its plan's limit (ADR-20261124094745).
 	UpgradeURL string `json:"upgrade_url,omitempty"`
+	// SetupURL opens the hosted credentials page and Credential names the
+	// missing field, on consumer_credential_required (ADR-20261206150000).
+	SetupURL   string `json:"setup_url,omitempty"`
+	Credential string `json:"credential,omitempty"`
 	// BillingPortalURL is set on payment_required (CodePayment) errors
 	// when the customer must manage an existing subscription. It may be a
 	// provider-created session URL or an operator-controlled URL with the
@@ -490,6 +497,9 @@ func (p *Problem) HasHeader(key string) []string {
 const (
 	CodeProjectEnvironmentApprovalRequired = "project_environment_approval_required"
 	CodeProjectEnvironmentApprovalInvalid  = "project_environment_approval_invalid"
+	CodePromotionBackupRequired            = "promotion_backup_required"
+	CodePromotionBackupUnavailable         = "promotion_backup_evidence_unavailable"
+	CodePromotionBackupPolicyChanged       = "promotion_backup_policy_changed"
 	CodePlanLimitApps                      = "plan_limit_apps"
 	CodePlanLimitDeveloperApps             = "plan_limit_developer_apps"
 	CodePlanLimitDeveloperLease            = "plan_limit_developer_lease"
@@ -2060,6 +2070,11 @@ const (
 	// promoted (ADR-20261129075023). The hosting receipt lists the failed
 	// checks.
 	CodeMCPBehaviorFailed = "mcp_behavior_failed"
+	// CodeMCPProbeSecretMissing means a sold MCP server's listing names a
+	// probe secret (--probe-secret) that the production deployment's
+	// environment does not hold, so the tool contract gate could not list
+	// the candidate's tools and the candidate was not promoted.
+	CodeMCPProbeSecretMissing = "mcp_probe_secret_missing"
 	// CodePromotionRolledBack means an environment promotion was rolled back
 	// and this release, the first in its environment, had no earlier release
 	// to restore, so it was retired. The release itself did not fail.
@@ -2176,10 +2191,13 @@ const (
 	// consumed its verification link.
 	CodeEmailVerificationRequired = "email_verification_required"
 	CodeVerificationLinkInvalid   = "verification_link_invalid"
-	CodePasswordTooWeak           = "password_too_weak"
-	CodeResetTokenInvalid         = "reset_token_invalid"
-	CodeResetTokenExpired         = "reset_token_expired"
-	CodeAccountExists             = "account_exists"
+	// CodeVerificationLinkOtherServer refuses a verification link mailed
+	// by another Gregale (staging vs prod), without spending its token.
+	CodeVerificationLinkOtherServer = "verification_link_other_server"
+	CodePasswordTooWeak             = "password_too_weak"
+	CodeResetTokenInvalid           = "reset_token_invalid"
+	CodeResetTokenExpired           = "reset_token_expired"
+	CodeAccountExists               = "account_exists"
 
 	// CodeOAuthProviderUnavailable is the 503 returned by the
 	// /v1/auth/{google,github}{,/callback} handlers when the
@@ -2627,6 +2645,7 @@ func StatusForCode(code string) int {
 		CodeMCPContractBreaking,
 		CodeMCPToolScanBlocked,
 		CodeMCPBehaviorFailed,
+		CodeMCPProbeSecretMissing,
 		CodeReleaseCommandFailed,
 		CodeReleasePhaseUnavailable,
 		CodeReleaseOutcomeUncertain:
@@ -2874,6 +2893,8 @@ func StatusForCode(code string) int {
 		return http.StatusBadRequest
 	case CodeResetTokenInvalid, CodeResetTokenExpired, CodeVerificationLinkInvalid:
 		return http.StatusGone
+	case CodeVerificationLinkOtherServer:
+		return http.StatusConflict
 	// Organizations (issue #190 / IAM-6 / ADR-061). 404 for slug
 	// not-found matches the IDOR convention used by LoadApp
 	// (cross-tenant access returns 404, never 403). 422 for slug
@@ -7800,6 +7821,16 @@ func ErrVerificationLinkInvalid() *Problem {
 		"Verification link no longer valid",
 		"This verification link is invalid, expired, or has already been used.").
 		WithHint("Request a new verification email, then open the latest link.").
+		WithDocs(docsBase + "/auth#email-verification")
+}
+
+// ErrVerificationLinkOtherServer refuses a link whose host is not one this
+// server mails links from. The token is not spent.
+func ErrVerificationLinkOtherServer(linkHost, ownHost string) *Problem {
+	return NewProblem(http.StatusConflict, CodeVerificationLinkOtherServer,
+		"Verification link from another Gregale",
+		fmt.Sprintf("this link is from %s, but this server sends its links from %s", linkHost, ownHost)).
+		WithHint("Sign in to the Gregale that sent the email (or set GREGALE_API_URL), then run the command again.").
 		WithDocs(docsBase + "/auth#email-verification")
 }
 

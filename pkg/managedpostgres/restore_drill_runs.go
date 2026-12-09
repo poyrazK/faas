@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 )
 
 const restoreDrillCopyTTL = 2 * time.Hour
@@ -95,12 +97,7 @@ func (s *Service) StartRestoreDrill(ctx context.Context, accountID, sourceID str
 			return zero, false, err
 		}
 	}
-	run := restoreDrillRun{
-		ManagedPostgresRestoreDrillRun: api.ManagedPostgresRestoreDrillRun{RunID: req.RunID, SourceDatabaseID: source.ID, PointInTime: point, ExpectTable: req.ExpectTable},
-		account:                        source.AccountID, org: source.OrgID, policySubject: PolicySubject(ctx, source.AccountID),
-		targetID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("gregale-postgres-restore-drill:"+source.ID+":"+req.RunID)).String(),
-		backend:  source.BackendID, fingerprint: source.BackendFingerprint, sourceResource: databaseDataResource(source),
-	}
+	run := newRestoreDrillRun(source, PolicySubject(ctx, source.AccountID), req, point)
 	created, err := store.insertRestoreDrill(ctx, run, limit)
 	if err != nil {
 		return zero, false, err
@@ -116,6 +113,15 @@ func (s *Service) StartRestoreDrill(ctx context.Context, accountID, sourceID str
 		return replayRestoreDrill(existing, point, req.ExpectTable)
 	}
 	return existing.ManagedPostgresRestoreDrillRun, true, nil
+}
+
+func newRestoreDrillRun(source Database, subject string, req api.StartManagedPostgresRestoreDrillRequest, point time.Time) restoreDrillRun {
+	return restoreDrillRun{
+		ManagedPostgresRestoreDrillRun: api.ManagedPostgresRestoreDrillRun{RunID: req.RunID, SourceDatabaseID: source.ID, PointInTime: point, ExpectTable: req.ExpectTable},
+		account:                        source.AccountID, org: source.OrgID, policySubject: subject,
+		targetID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("gregale-postgres-restore-drill:"+source.ID+":"+req.RunID)).String(),
+		backend:  source.BackendID, fingerprint: source.BackendFingerprint, sourceResource: databaseDataResource(source),
+	}
 }
 
 // restoreDrillAdmission checks policy and capability without contacting the provider.
@@ -367,6 +373,9 @@ func (s *Service) checkRestoreDrillCopy(ctx context.Context, run *restoreDrillRu
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
+	if retryableRestoreDrillQuery(err) {
+		return true, nil
+	}
 	run.Step = "cleanup"
 	if err != nil {
 		run.Status, run.Code = "failed", "restore_drill_sql_check_failed"
@@ -375,6 +384,24 @@ func (s *Service) checkRestoreDrillCopy(ctx context.Context, run *restoreDrillRu
 	now := s.now().UTC()
 	run.Status, run.Code, run.CheckedAt = "passed", "restore_drill_sql_check_passed", &now
 	return false, nil
+}
+
+func retryableRestoreDrillQuery(err error) bool {
+	var queryErr *QueryError
+	switch {
+	case errors.Is(err, pgerrors.ErrAuthenticationFailed):
+		return false
+	case errors.Is(err, ErrUnavailable), errors.Is(err, ErrQueryBusy),
+		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return true
+	case errors.As(err, &queryErr):
+		switch queryErr.SQLState {
+		case pgerrcode.LockNotAvailable, pgerrcode.QueryCanceled, pgerrcode.AdminShutdown,
+			pgerrcode.CrashShutdown, pgerrcode.CannotConnectNow:
+			return true
+		}
+	}
+	return false
 }
 
 // ErrRestoreDrillQueueFull means the owner already has as many

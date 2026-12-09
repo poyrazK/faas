@@ -45,6 +45,18 @@ func (c *Client) CloseSandboxPort(ctx context.Context, id string, port int) erro
 	return c.do(ctx, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(id)+"/ports/"+strconv.Itoa(port), nil, nil)
 }
 
+// SandboxForegroundExecResult answers a foreground sandbox command.
+type SandboxForegroundExecResult struct {
+	Stdout          string  `json:"stdout"`
+	Stderr          string  `json:"stderr"`
+	ExitCode        int     `json:"exit_code"`
+	Signal          int     `json:"signal,omitempty"`
+	TimedOut        bool    `json:"timed_out,omitempty"`
+	Killed          bool    `json:"killed,omitempty"`
+	OutputTruncated bool    `json:"output_truncated,omitempty"`
+	WallTimeSeconds float64 `json:"wall_time_s"`
+}
+
 // SandboxData makes one JSON data-plane call on a session with its session
 // token: op is the path after /v1/sandboxes/{id} ("/exec", "/files:list").
 // The answer is the guest's result as sent.
@@ -52,7 +64,14 @@ func (c *Client) SandboxData(ctx context.Context, id, token, method, op string, 
 	if token == "" {
 		return nil, errors.New("api: sandbox session token is required")
 	}
-	session := c.sandboxSession(token)
+	client := c
+	if method == http.MethodPost && op == "/exec" && c.deployHTTP != nil {
+		// Foreground exec can wait for a result longer than ordinary JSON calls.
+		long := *c
+		long.http = c.deployHTTP
+		client = &long
+	}
+	session := client.sandboxSession(token)
 	path := sandboxDataPath(id, op, query)
 	var out json.RawMessage
 	return out, session.doWithoutIdempotencyKey(ctx, method, path, body, &out)
@@ -109,18 +128,22 @@ var sandboxDataTransport = sync.OnceValue(func() http.RoundTripper {
 // sandboxSession is the client with the session token as its credential.
 // Redirects are not followed, so the token never leaves the API origin.
 func (c *Client) sandboxSession(token string) *Client {
+	return c.sandboxSessionWithTimeout(token, SandboxDataTimeout, sandboxDataTransport)
+}
+
+func (c *Client) sandboxSessionWithTimeout(token string, timeout time.Duration, transport func() http.RoundTripper) *Client {
 	session := *c
 	session.token = token
 	session.cache = nil
 	cli := *c.http
 	cli.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if cli.Timeout != 0 && cli.Timeout < SandboxDataTimeout {
-		cli.Timeout = SandboxDataTimeout
+	if cli.Timeout != 0 && cli.Timeout < timeout {
+		cli.Timeout = timeout
 	}
 	// Only the default transport is swapped; a caller's own transport
 	// (tests, custom TLS) is kept as configured.
 	if _, ok := cli.Transport.(agentReasonTransport); ok {
-		cli.Transport = sandboxDataTransport()
+		cli.Transport = transport()
 	}
 	session.http = &cli
 	return &session

@@ -60,6 +60,10 @@ class AppBindingInventoryItem:
     """Sanitized durable evidence from the latest admitted service, PostgreSQL or object-storage task guest canary.
     Object-storage verification records bucket listing or explicitly requested permission-aware object operations
     and cleanup; inspect checks for coverage. Resident application adoption is not checked."""
+    restored_object_verification: BindingVerification | Unset = UNSET
+    """Sanitized durable evidence from the latest admitted service, PostgreSQL or object-storage task guest canary.
+    Object-storage verification records bucket listing or explicitly requested permission-aware object operations
+    and cleanup; inspect checks for coverage. Resident application adoption is not checked."""
     refresh: BindingRefresh | Unset = UNSET
     """Durable rolling restart handoff for a pending PostgreSQL or object-storage rotation. Completion does not
     imply fresh resident instances or successful verification. Not_queued means no retained outbox record was found;
@@ -78,6 +82,8 @@ class AppBindingInventoryItem:
     transport: str | Unset = UNSET
     credential_generation: int | Unset = UNSET
     rotation_pending: bool | Unset = UNSET
+    keyless: bool | Unset = UNSET
+    """An object storage binding without a stored key: the app gets credentials from its credentials URL (preview)."""
     consumer_state: str | Unset = UNSET
     consumer_state_reason: str | Unset = UNSET
     consumer_liveness: str | Unset = UNSET
@@ -128,6 +134,10 @@ class AppBindingInventoryItem:
         if not isinstance(self.verification, Unset):
             verification = self.verification.to_dict()
 
+        restored_object_verification: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.restored_object_verification, Unset):
+            restored_object_verification = self.restored_object_verification.to_dict()
+
         refresh: dict[str, Any] | Unset = UNSET
         if not isinstance(self.refresh, Unset):
             refresh = self.refresh.to_dict()
@@ -151,6 +161,8 @@ class AppBindingInventoryItem:
         credential_generation = self.credential_generation
 
         rotation_pending = self.rotation_pending
+
+        keyless = self.keyless
 
         consumer_state = self.consumer_state
 
@@ -200,6 +212,8 @@ class AppBindingInventoryItem:
             field_dict["queue_environment"] = queue_environment
         if verification is not UNSET:
             field_dict["verification"] = verification
+        if restored_object_verification is not UNSET:
+            field_dict["restored_object_verification"] = restored_object_verification
         if refresh is not UNSET:
             field_dict["refresh"] = refresh
         if application_adoption is not UNSET:
@@ -218,6 +232,8 @@ class AppBindingInventoryItem:
             field_dict["credential_generation"] = credential_generation
         if rotation_pending is not UNSET:
             field_dict["rotation_pending"] = rotation_pending
+        if keyless is not UNSET:
+            field_dict["keyless"] = keyless
         if consumer_state is not UNSET:
             field_dict["consumer_state"] = consumer_state
         if consumer_state_reason is not UNSET:
@@ -295,6 +311,13 @@ class AppBindingInventoryItem:
         else:
             verification = BindingVerification.from_dict(_verification)
 
+        _restored_object_verification = d.pop("restored_object_verification", UNSET)
+        restored_object_verification: BindingVerification | Unset
+        if isinstance(_restored_object_verification, Unset):
+            restored_object_verification = UNSET
+        else:
+            restored_object_verification = BindingVerification.from_dict(_restored_object_verification)
+
         _refresh = d.pop("refresh", UNSET)
         refresh: BindingRefresh | Unset
         if isinstance(_refresh, Unset):
@@ -327,6 +350,8 @@ class AppBindingInventoryItem:
         credential_generation = d.pop("credential_generation", UNSET)
 
         rotation_pending = d.pop("rotation_pending", UNSET)
+
+        keyless = d.pop("keyless", UNSET)
 
         consumer_state = d.pop("consumer_state", UNSET)
 
@@ -363,6 +388,7 @@ class AppBindingInventoryItem:
             queue_canary_reason=queue_canary_reason,
             queue_environment=queue_environment,
             verification=verification,
+            restored_object_verification=restored_object_verification,
             refresh=refresh,
             application_adoption=application_adoption,
             observed_at=observed_at,
@@ -372,6 +398,7 @@ class AppBindingInventoryItem:
             transport=transport,
             credential_generation=credential_generation,
             rotation_pending=rotation_pending,
+            keyless=keyless,
             consumer_state=consumer_state,
             consumer_state_reason=consumer_state_reason,
             consumer_liveness=consumer_liveness,

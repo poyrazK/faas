@@ -7,9 +7,42 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestWaitForApprovedComparisonAdvance(t *testing.T) {
+	var posts, polls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts.Add(1)
+			p := NewProblem(http.StatusPreconditionRequired, CodeApprovalRequired, "Approval required", "Approve the exact advance")
+			p.AgentApproval = &AgentApprovalPendingInfo{ID: "approval-1", ExpiresAt: time.Now().Add(time.Minute).UTC().Format(time.RFC3339)}
+			WriteProblem(w, p)
+			return
+		}
+		execution := ComparisonApprovalExecution{Status: ComparisonApprovalQueued}
+		switch polls.Add(1) {
+		case 2:
+			execution.Status = ComparisonApprovalApplying
+		case 3:
+			execution.Status, execution.AuditID = ComparisonApprovalApplied, "12"
+		}
+		_ = json.NewEncoder(w).Encode(AgentApprovalResponse{Status: AgentApprovalConsumed, ComparisonExecution: &execution})
+	}))
+	defer server.Close()
+	client := NewClient(server.URL, "agent-key").WaitForApproval(nil)
+	client.approvalPoll = time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := client.AdvanceComparisonCanary(ctx, "candidate", ComparisonCanaryAdvanceGuard{}); err != nil {
+		t.Fatal(err)
+	}
+	if posts.Load() != 1 || polls.Load() != 3 {
+		t.Fatalf("got %d writes and %d polls, want one write and three polls", posts.Load(), polls.Load())
+	}
+}
 
 // approvalServer gates POST /v1/apps/demo/park behind one approval request,
 // whose GET answers come from statuses in order (the last repeats).

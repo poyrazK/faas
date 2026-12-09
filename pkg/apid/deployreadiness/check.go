@@ -123,7 +123,7 @@ func sourceScan(req api.ProjectDeploymentCheckRequest) reposcan.Result {
 		scan.Workloads = append(scan.Workloads, reposcan.Workload{Name: w.Name, RootDir: w.RootDir, Image: w.Image, Dockerfile: w.Dockerfile, Class: reposcan.Class(w.Class), Command: w.Command, CommandShell: item.CommandShell,
 			ReleaseCommand: item.ReleaseCommand, ReleaseCommandShell: item.ReleaseCommandShell,
 			ImageHealthcheck: w.ImageHealthcheck, ReadinessCheck: item.ReadinessCheck, ImageProcess: w.ImageProcess, InternalPorts: item.InternalPorts,
-			GoCommand: w.GoCommand, SecretFiles: w.SecretFiles, ConfigFilesSHA256: w.ConfigFilesSHA256, Resources: w.Resources, Uses: w.Uses, DependsOn: w.DependsOn, DependsOnConditions: w.DependsOnConditions, EnvKeys: w.EnvKeys, Ports: w.Ports,
+			GoCommand: w.GoCommand, SecretFiles: w.SecretFiles, ConfigFilesSHA256: w.ConfigFilesSHA256, Hostname: w.Hostname, ExtraHosts: w.ExtraHosts, Ulimits: w.Ulimits, Resources: w.Resources, Uses: w.Uses, DependsOn: w.DependsOn, DependsOnConditions: w.DependsOnConditions, EnvKeys: w.EnvKeys, Ports: w.Ports,
 			ServiceBindingPolicy: reposcan.ServiceBindingPolicy(w.ServiceBindingPolicy), ServiceBindingTransport: reposcan.ServiceBindingTransport(w.ServiceBindingTransport), ServiceReliability: w.ServiceReliability,
 			PreviewServiceCallsPolicy: reposcan.PreviewServiceCallsPolicy(w.PreviewServiceCallsPolicy), AllowedServiceCallers: w.AllowedServiceCallers, AllowedServiceCallScopes: w.AllowedServiceCallScopes, PlatformTenantRequired: w.PlatformTenantRequired})
 	}

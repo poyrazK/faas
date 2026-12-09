@@ -320,7 +320,10 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 	if len(full) == len(s.Body) {
 		full = nil
 	}
-	estimate := estimateEmergency() + estimateEmergencyRawMsPerKiB*float64(len(full))/1024
+	// A body the gateway decoded is also scanned raw as sent, since the app
+	// may not decode it (amendment 9).
+	sent := s.SentBody[:min(len(s.SentBody), api.EdgeWAFEmergencyMaxBodyBytes)]
+	estimate := estimateEmergency() + estimateEmergencyRawMsPerKiB*float64(len(full)+len(sent))/1024
 	network := emergencyNetworkKey(s.AppID, s.ClientIP)
 	// A network over its share of the app's budget or, while every slot is
 	// busy, of the slots is refused, not waved through, while a block rule
@@ -354,10 +357,12 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 	defer i.emergencySlots.releaseFor(tenant, network)
 	checkStart := time.Now()
 	matches, err := e.Check(s, exclude)
-	if full != nil {
-		var rawErr error
-		matches, rawErr = e.CheckRawBody(s, full, exclude, matches)
-		err = errors.Join(err, rawErr)
+	for _, body := range [][]byte{full, sent} {
+		if len(body) > 0 {
+			var rawErr error
+			matches, rawErr = e.CheckRawBody(s, body, exclude, matches)
+			err = errors.Join(err, rawErr)
+		}
 	}
 	i.settleEmergency(s.AppID, adm, estimate, time.Since(checkStart))
 	res := emergencyResult(matches, err, time.Since(start).Seconds())

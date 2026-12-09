@@ -1271,6 +1271,22 @@ class Recording(unittest.TestCase):
         again = gd.Recorder(self.area, now=lambda: self.clock[0], human_control=lambda: False)
         self.assertEqual((again.open_frames, again.open_bytes), (1, 4))
 
+    def test_act_wait_settles_without_a_screenshot(self):
+        # A step of several in one call (amendment 23): the screen settles,
+        # no image is taken; without --wait a blind act does not wait.
+        waited = []
+        saved = gd.run, gd.settle, gd.screen_crc, gd.screen_size
+        gd.run, gd.screen_size = (lambda argv, capture=False: b""), (lambda: (1024, 768))
+        gd.settle = lambda bound, before=None, idle=None, **_: waited.append((bound, before, idle))
+        gd.screen_crc = lambda timeout: 7
+        try:
+            self.assertEqual(gd.main(["act", "--settle-ms", "400", "--wait", "--", "click", "1", "2"]), 0)
+            self.assertEqual(gd.main(["act", "--settle-ms", "400", "--", "key", "Return"]), 0)
+            self.assertEqual(gd.main(["act", "--settle-ms", "0", "--wait", "--", "key", "Return"]), 0)
+        finally:
+            gd.run, gd.settle, gd.screen_crc, gd.screen_size = saved
+        self.assertEqual(waited, [(0.4, 7, gd.SETTLE_POINTER_IDLE_S["click"])])
+
     def test_act_records_its_action(self):
         self.recorder(max_bytes=1 << 20)
         saved = gd.run

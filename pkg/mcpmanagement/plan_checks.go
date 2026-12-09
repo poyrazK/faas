@@ -10,15 +10,16 @@ import (
 
 // Advisory observations never reserve authority or persist a new baseline.
 type planCheck struct {
-	PlanID           string      `json:"plan_id"`
-	ObservedAt       time.Time   `json:"observed_at"`
-	ExpiresAt        time.Time   `json:"expires_at"`
-	ApplyEligibility string      `json:"apply_eligibility"`
-	BaselineCheck    string      `json:"baseline_check"`
-	Blockers         []string    `json:"blockers"`
-	Drift            []planDrift `json:"drift"`
-	NativeCompletion string      `json:"native_completion"`
-	Instruction      string      `json:"instruction"`
+	PlanID           string                            `json:"plan_id"`
+	ObservedAt       time.Time                         `json:"observed_at"`
+	ExpiresAt        time.Time                         `json:"expires_at"`
+	ApplyEligibility string                            `json:"apply_eligibility"`
+	BaselineCheck    string                            `json:"baseline_check"`
+	Blockers         []string                          `json:"blockers"`
+	Drift            []planDrift                       `json:"drift"`
+	NativeCompletion string                            `json:"native_completion"`
+	Instruction      string                            `json:"instruction"`
+	PostgresSchema   *environmentPlanSchemaObservation `json:"postgres_schema,omitempty"`
 }
 
 func newPlanCheck(id string, expires time.Time) *planCheck {
@@ -240,6 +241,11 @@ func (m *management) checkEnvironmentPlan(ctx context.Context, args getEnvironme
 			out.BaselineCheck = "not_verified"
 		}
 		out.observe(err)
+	} else if p.result == nil && p.schemaRefusal != nil && m.canReadPromotionSchema() {
+		out.PostgresSchema = p.schemaRefusal
+		out.ApplyEligibility = "blocked"
+		out.Blockers = append(out.Blockers, api.CodePromotionPostgresSchemaNeedsReview)
+		out.Instruction = "Native admission recorded a schema conflict. Review the affected databases against the approved baselines before creating a new plan."
 	}
 	guard.value = out
 	return guard, nil
@@ -249,13 +255,20 @@ func (m *management) checkEnvironmentBaseline(ctx context.Context, p *environmen
 	if p.Action == "environment_rollback" {
 		return m.checkEnvironmentRollbackBaseline(ctx, p, out)
 	}
-	preview, err := m.client.GetProjectEnvironmentPromotionPreview(ctx, p.Project, p.Environment, p.FromEnvironment)
+	preview, err := m.previewSavedEnvironmentPromotion(ctx, p)
 	if err != nil {
 		return err
 	}
-	if preview.ProjectSlug != p.Project || preview.FromEnvironment != p.FromEnvironment || preview.ToEnvironment != p.Environment {
+	if !environmentPromotionPreviewIdentityMatches(p, preview) {
 		out.hiddenDrift("promotion_identity", true)
 		return invalid("plan_stale", "environment preview identity changed")
+	}
+	out.PostgresSchema = projectEnvironmentPlanSchema(p.schemaManifest, preview.PostgresSchema, time.Now().UTC())
+	if gate, err := p.checkPromotionPostgres(preview); err != nil {
+		if promotionCheckHasCode(err, "plan_stale") || promotionCheckHasCode(err, api.CodePromotionPostgresSchemaNeedsReview) {
+			out.hiddenDrift(gate, true)
+		}
+		return err
 	}
 	out.hiddenDrift("promotion_baseline", preview.PromotionHash != p.PromotionHash)
 	addPlanDrift(out, "promotion_allowed", true, preview.CanPromote)

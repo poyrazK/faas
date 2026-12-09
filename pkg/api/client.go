@@ -734,7 +734,7 @@ func apiErrorFromResponse(resp *http.Response, data []byte) error {
 			p.RetryAfterSeconds = &seconds
 		}
 	}
-	for _, name := range []string{"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", EdgeRulesStateHeader} {
+	for _, name := range []string{"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", EdgeRulesStateHeader, SandboxWorkspaceCaptureOutcomeHeader} {
 		if value := resp.Header.Get(name); value != "" {
 			p = *p.WithHeader(name, value)
 		}
@@ -1220,6 +1220,67 @@ func (c *Client) GetAPIConsumerUsageStatementHandoff(ctx context.Context, slug, 
 func (c *Client) RevokeAPIConsumer(ctx context.Context, slug, consumerID string) (APIConsumerResponse, error) {
 	var out APIConsumerResponse
 	return out, c.do(ctx, "DELETE", "/v1/apps/"+slug+"/consumers/"+consumerID, nil, &out)
+}
+
+// ListConsumerCredentialFields lists the upstream credentials an app asks
+// its consumers for (ADR-20261206150000).
+func (c *Client) ListConsumerCredentialFields(ctx context.Context, slug string) (ConsumerCredentialFieldsResponse, error) {
+	var out ConsumerCredentialFieldsResponse
+	return out, c.do(ctx, "GET", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields", nil, &out)
+}
+
+// PutConsumerCredentialField declares or replaces one field.
+func (c *Client) PutConsumerCredentialField(ctx context.Context, slug, name string, req PutConsumerCredentialFieldRequest) (ConsumerCredentialField, error) {
+	var out ConsumerCredentialField
+	return out, c.do(ctx, "PUT", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields/"+url.PathEscape(name), req, &out)
+}
+
+// DeleteConsumerCredentialField removes a field and every consumer's value.
+func (c *Client) DeleteConsumerCredentialField(ctx context.Context, slug, name string) error {
+	return c.do(ctx, "DELETE", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields/"+url.PathEscape(name), nil, nil)
+}
+
+// ConsumerCredentials is a consumer's view of its credentials; the client's
+// token is the consumer key.
+func (c *Client) ConsumerCredentials(ctx context.Context, slug string) (ConsumerCredentialsResponse, error) {
+	var out ConsumerCredentialsResponse
+	return out, c.do(ctx, "GET", "/v1/consumer-credentials/"+url.PathEscape(slug), nil, &out)
+}
+
+// PutConsumerCredential stores the consumer's value for one field.
+func (c *Client) PutConsumerCredential(ctx context.Context, slug, name, value string) error {
+	return c.do(ctx, "PUT", "/v1/consumer-credentials/"+url.PathEscape(slug)+"/"+url.PathEscape(name), PutConsumerCredentialRequest{Value: value}, nil)
+}
+
+// DeleteConsumerCredential removes the consumer's value for one field.
+func (c *Client) DeleteConsumerCredential(ctx context.Context, slug, name string) error {
+	return c.do(ctx, "DELETE", "/v1/consumer-credentials/"+url.PathEscape(slug)+"/"+url.PathEscape(name), nil, nil)
+}
+
+// consumerCredentialPageRequest is a hosted-page write: the signed link
+// token and, for a put, the value.
+type consumerCredentialPageRequest struct {
+	Token string `json:"token"`
+	Value string `json:"value,omitempty"`
+}
+
+// ConsumerCredentialPageState reads the hosted credentials page's state with
+// its signed link token. It needs no other credential.
+func (c *Client) ConsumerCredentialPageState(ctx context.Context, slug, token string) (ConsumerCredentialsResponse, error) {
+	var out ConsumerCredentialsResponse
+	return out, c.do(ctx, "GET", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/state?token="+url.QueryEscape(token), nil, &out)
+}
+
+// PutConsumerCredentialFromPage stores a value with the hosted page's signed
+// link token.
+func (c *Client) PutConsumerCredentialFromPage(ctx context.Context, slug, name, token, value string) error {
+	return c.do(ctx, "PUT", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/"+url.PathEscape(name), consumerCredentialPageRequest{Token: token, Value: value}, nil)
+}
+
+// DeleteConsumerCredentialFromPage removes a value with the hosted page's
+// signed link token.
+func (c *Client) DeleteConsumerCredentialFromPage(ctx context.Context, slug, name, token string) error {
+	return c.do(ctx, "DELETE", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/"+url.PathEscape(name), consumerCredentialPageRequest{Token: token}, nil)
 }
 
 // ListConsumerKeys returns the credential metadata for an end-customer identity.
@@ -2626,21 +2687,93 @@ func (c *Client) GetProjectEnvironmentPromotionPreviewWithHealth(ctx context.Con
 // GetProjectEnvironmentPromotionPreviewWithMigration authorizes one backward-compatible
 // source release command against the destination runtime before health-gated cutover.
 func (c *Client) GetProjectEnvironmentPromotionPreviewWithMigration(ctx context.Context, projectSlug, targetEnvironment, sourceEnvironment string, syncConfig, verify, migrate bool, workers ...bool) (ProjectEnvironmentPromotionPreviewResponse, error) {
+	return c.GetProjectEnvironmentPromotionPreviewWithOptions(ctx, projectSlug, targetEnvironment, sourceEnvironment, ProjectEnvironmentPromotionPreviewOptions{
+		SyncConfig: syncConfig, Verify: verify, Migrate: migrate, Workers: len(workers) > 0 && workers[0],
+	})
+}
+
+type ProjectEnvironmentPromotionPreviewOptions struct {
+	SyncConfig, Verify, Migrate, Workers bool
+	BackupMaxAge                         time.Duration // Zero omits the advisory portable backup check.
+	PostgresSchemaBaselines              *ProjectPromotionPostgresSchemaManifest
+	PostgresWriterEvidence               *ProjectPromotionPostgresWriterEvidence
+	PostgresWriterSelection              *ProjectPromotionPostgresWriterSelection
+	PostgresWriterQualificationID        string // Request a verdict only, bound to this source qualification.
+}
+
+// GetProjectEnvironmentPromotionPreviewWithOptions returns a read-only preview
+// with optional backup, schema, and staged writer checks.
+func (c *Client) GetProjectEnvironmentPromotionPreviewWithOptions(ctx context.Context, projectSlug, targetEnvironment, sourceEnvironment string, opts ProjectEnvironmentPromotionPreviewOptions) (ProjectEnvironmentPromotionPreviewResponse, error) {
+	return c.getProjectEnvironmentPromotionPreview(ctx, "/v1/projects", projectSlug, targetEnvironment, sourceEnvironment, opts)
+}
+
+func (c *Client) getProjectEnvironmentPromotionPreview(ctx context.Context, prefix, projectSlug, targetEnvironment, sourceEnvironment string, opts ProjectEnvironmentPromotionPreviewOptions) (ProjectEnvironmentPromotionPreviewResponse, error) {
 	var out ProjectEnvironmentPromotionPreviewResponse
 	query := url.Values{"from": []string{sourceEnvironment}}
-	if len(workers) > 0 && workers[0] {
+	if opts.BackupMaxAge < 0 {
+		return out, ErrValidation("backup_max_age must be a positive duration such as 24h or 7d")
+	}
+	if opts.BackupMaxAge > 0 {
+		query.Set("backup_max_age", opts.BackupMaxAge.String())
+	}
+	if opts.PostgresSchemaBaselines != nil {
+		if !opts.PostgresSchemaBaselines.Valid() {
+			return out, ErrValidation("invalid postgres_schema_baselines manifest")
+		}
+		encoded, err := json.Marshal(opts.PostgresSchemaBaselines)
+		if err != nil {
+			return out, err
+		}
+		query.Set("postgres_schema_baselines", string(encoded))
+	}
+	if selection := opts.PostgresWriterSelection; selection != nil {
+		if opts.PostgresWriterEvidence != nil {
+			return out, ErrValidation("use postgres_writer_selection or postgres_writer_evidence")
+		}
+		if !selection.Valid() {
+			return out, ErrValidation("invalid postgres_writer_selection")
+		}
+		encoded, err := json.Marshal(selection)
+		if err != nil {
+			return out, err
+		}
+		if len(encoded) > MaxPromotionPostgresWriterEvidenceBytes {
+			return out, ErrValidation("postgres_writer_selection exceeds the size limit")
+		}
+		query.Set("postgres_writer_selection", string(encoded))
+	}
+	if opts.PostgresWriterEvidence != nil {
+		if !opts.PostgresWriterEvidence.Valid() {
+			return out, ErrValidation("invalid postgres_writer_evidence manifest")
+		}
+		encoded, err := json.Marshal(opts.PostgresWriterEvidence)
+		if err != nil {
+			return out, err
+		}
+		if len(encoded) > MaxPromotionPostgresWriterEvidenceBytes {
+			return out, ErrValidation("postgres_writer_evidence manifest exceeds the size limit")
+		}
+		query.Set("postgres_writer_evidence", string(encoded))
+	}
+	if opts.PostgresWriterQualificationID != "" {
+		if opts.PostgresWriterEvidence == nil || !ValidPromotionWriterQualificationID(opts.PostgresWriterQualificationID) {
+			return out, ErrValidation("postgres_writer_qualification must be a qualification UUID used with postgres_writer_evidence")
+		}
+		query.Set("postgres_writer_qualification", opts.PostgresWriterQualificationID)
+	}
+	if opts.Workers {
 		query.Set("workers", "true")
 	}
-	if migrate {
+	if opts.Migrate {
 		query.Set("migrate", "true")
 	}
-	if syncConfig {
+	if opts.SyncConfig {
 		query.Set("sync_config", "true")
 	}
-	if verify {
+	if opts.Verify {
 		query.Set("verify", "true")
 	}
-	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotion-preview?" + query.Encode()
+	path := prefix + "/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotion-preview?" + query.Encode()
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
@@ -2715,20 +2848,41 @@ func (c *Client) GetProjectEnvironmentPromotionStatus(ctx context.Context, proje
 // target environment. before is an opaque cursor from NextBefore; status and
 // sourceEnvironment are optional filters.
 func (c *Client) ListProjectEnvironmentPromotions(ctx context.Context, projectSlug, targetEnvironment, before string, limit int, sourceEnvironment, status string) (ProjectEnvironmentPromotionListResponse, error) {
+	return c.ListProjectEnvironmentPromotionsWithOptions(ctx, projectSlug, targetEnvironment,
+		ProjectEnvironmentPromotionHistoryOptions{Before: before, Limit: limit, SourceEnvironment: sourceEnvironment, Status: status})
+}
+
+// ProjectEnvironmentPromotionHistoryOptions selects a page of environment promotion history.
+type ProjectEnvironmentPromotionHistoryOptions struct {
+	Before            string
+	Limit             int
+	SourceEnvironment string
+	Status            string
+	IncludePostgres   bool
+}
+
+func (c *Client) ListProjectEnvironmentPromotionsWithOptions(ctx context.Context, projectSlug, targetEnvironment string, opts ProjectEnvironmentPromotionHistoryOptions) (ProjectEnvironmentPromotionListResponse, error) {
+	return c.listProjectEnvironmentPromotions(ctx, "/v1/projects", projectSlug, targetEnvironment, opts)
+}
+
+func (c *Client) listProjectEnvironmentPromotions(ctx context.Context, prefix, projectSlug, targetEnvironment string, opts ProjectEnvironmentPromotionHistoryOptions) (ProjectEnvironmentPromotionListResponse, error) {
 	var out ProjectEnvironmentPromotionListResponse
-	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions"
+	path := prefix + "/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions"
 	query := url.Values{}
-	if before != "" {
-		query.Set("before", before)
+	if opts.Before != "" {
+		query.Set("before", opts.Before)
 	}
-	if limit > 0 {
-		query.Set("limit", strconv.Itoa(limit))
+	if opts.Limit > 0 {
+		query.Set("limit", strconv.Itoa(opts.Limit))
 	}
-	if sourceEnvironment != "" {
-		query.Set("from", sourceEnvironment)
+	if opts.SourceEnvironment != "" {
+		query.Set("from", opts.SourceEnvironment)
 	}
-	if status != "" {
-		query.Set("status", status)
+	if opts.Status != "" {
+		query.Set("status", opts.Status)
+	}
+	if opts.IncludePostgres {
+		query.Set("postgres", "true")
 	}
 	if encoded := query.Encode(); encoded != "" {
 		path += "?" + encoded

@@ -79,6 +79,7 @@ var orgRoutesRequiringAuthorize = []struct {
 	{"GET", "/v1/orgs/example-slug/application-standard-publishers"},
 	{"POST", "/v1/orgs/example-slug/application-standard-publishers"},
 	{"GET", "/v1/orgs/example-slug/application-standard-publishers/00000000-0000-4000-8000-000000000001"},
+	{"GET", "/v1/orgs/example-slug/postgres/databases/00000000-0000-4000-8000-000000000001/schema"},
 
 	// Org-bound API keys (server.go:835-839, PR 6).
 	{"GET", "/v1/orgs/example-slug/keys"},

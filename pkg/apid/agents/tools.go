@@ -129,7 +129,11 @@ func (h *Handler) Toolset(w http.ResponseWriter, _ *http.Request) {
 	// gregale_desktop is listed once desktops are on (ADR-20261124075005
 	// amendment 4).
 	if h.DesktopOpen != nil {
-		manifest.Tools = append(manifest.Tools, desktopTool())
+		manifest.Tools = append(manifest.Tools, desktopTool(h.DesktopSteps))
+	}
+	// gregale_sandbox is listed once its switch is on (ADR-20261207200000).
+	if h.ExecOpen != nil {
+		manifest.Tools = append(manifest.Tools, sandboxTool())
 	}
 	if h.PipelineToolEnabled {
 		manifest.Tools = append(manifest.Tools, pipelineTool())
@@ -227,10 +231,15 @@ func (h *Handler) runTool(ctx context.Context, grant CallbackToken, inv rapInvoc
 		return h.startBrowser(ctx, grant, inv, caller)
 	case toolDesktop:
 		return h.startDesktop(ctx, grant, inv, caller)
+	case toolSandbox:
+		return h.startSandbox(ctx, grant, inv, caller)
 	}
 	tools := []string{toolSleep, toolRun, toolGitHubSubscribe, toolBrowse, toolBrowser}
 	if h.DesktopOpen != nil {
 		tools = append(tools, toolDesktop)
+	}
+	if h.ExecOpen != nil {
+		tools = append(tools, toolSandbox)
 	}
 	return h.answerTool(ctx, grant, inv, fmt.Sprintf("unknown operation %q; the gregale toolset has %s and %s", inv.Operation,
 		strings.Join(tools[:len(tools)-1], ", "), tools[len(tools)-1]))

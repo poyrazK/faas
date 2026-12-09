@@ -90,6 +90,18 @@
   register: faas_secretd_edge_identities
   when: faas_secretd_listen | length > 0
 
+# ADR-20261206150000: with the consumer identity staged here (CD's
+# SEAL_DOMAIN_CONSUMER_AGE_KEY), secretd opens API consumers' upstream
+# credentials for the instance's node. It is the only holder.
+- name: secretd_service — inspect the consumer domain identities
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/faas/secrets/domains/consumer.age
+    - /etc/faas/secrets/domains/consumer.age.previous
+  register: faas_secretd_consumer_identities
+  when: faas_secretd_listen | length > 0
+
 # ADR-20261110210000 slice 3g: the delivery identity the seal_domains role
 # already stages on the control plane (for its schedd) lets secretd open
 # broker trigger credentials for compute nodes.
@@ -188,6 +200,48 @@
     mode: "0755"
   when: faas_secretd_listen | length > 0
 
+# Each drop-in below hands apid a client leaf as a credential, and systemd
+# refuses to start apid while a LoadCredential= source is missing
+# (243/CREDENTIALS). The leaves come from the issue task above, which runs the
+# gregalectl already on this host: during a release converge that is the
+# previous release's, so a leaf the new release adds does not exist yet. On
+# 2026-12-08 (rc.399) the registry-check drop-in went in without its leaf and
+# apid was down ~10 minutes. Install each drop-in only once its leaf exists;
+# the next converge, with the new gregalectl active, issues it.
+- name: secretd_service — look for apid's secretd client leaves
+  ansible.builtin.stat:
+    path: "/etc/faas/tls/{{ item }}/apid.key"
+  loop: [secretd-verifier, secretd-developer-exec, secretd-registry-check]
+  register: faas_secretd_apid_leaves
+  when: faas_secretd_listen | length > 0
+
+- name: secretd_service — note which apid client leaves exist
+  ansible.builtin.set_fact:
+    faas_secretd_apid_leaf: >-
+      {{ faas_secretd_apid_leaf | default({})
+         | combine({item.item: ((item.stat | default({})).exists | default(false))}) }}
+  loop: "{{ faas_secretd_apid_leaves.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: faas_secretd_listen | length > 0
+
+- name: secretd_service — warn that an apid drop-in waits for its leaf
+  ansible.builtin.debug:
+    msg: >-
+      /etc/faas/tls/{{ item.dir }}/apid.key is missing, so {{ item.dropin }} stays
+      out of faas-apid.service.d until a converge with this release's gregalectl
+      issues it (apid would not start without it).
+  loop:
+    - {dir: secretd-verifier, dropin: 51-faas-postgres-verifier.conf, enabled: true}
+    - {dir: secretd-developer-exec, dropin: 52-faas-env-exec.conf, enabled: "{{ faas_env_exec_enabled | bool }}"}
+    - {dir: secretd-registry-check, dropin: 53-faas-registry-check.conf, enabled: "{{ faas_registry_check_enabled | bool }}"}
+  loop_control:
+    label: "{{ item.dropin }}"
+  when:
+    - faas_secretd_listen | length > 0
+    - item.enabled | bool
+    - not ((faas_secretd_apid_leaf | default({}))[item.dir] | default(false))
+
 - name: secretd_service — configure staged PostgreSQL verification
   ansible.builtin.template:
     src: 51-faas-postgres-verifier.conf.j2
@@ -195,14 +249,14 @@
     owner: root
     group: root
     mode: "0644"
-  when: faas_secretd_listen | length > 0
+  when: faas_secretd_listen | length > 0 and faas_secretd_apid_leaf['secretd-verifier']
   notify: restart faas-apid postgres verifier
 
-- name: secretd_service — remove apid verifier while secretd is off
+- name: secretd_service — remove apid verifier while secretd is off or its leaf is missing
   ansible.builtin.file:
     path: /etc/systemd/system/faas-apid.service.d/51-faas-postgres-verifier.conf
     state: absent
-  when: faas_secretd_listen | length == 0
+  when: faas_secretd_listen | length == 0 or not faas_secretd_apid_leaf['secretd-verifier']
   notify: restart faas-apid postgres verifier
 
 # ADR-20261128195037 §3: `gregale env exec` stays off until the operator sets
@@ -214,14 +268,16 @@
     owner: root
     group: root
     mode: "0644"
-  when: faas_secretd_listen | length > 0 and faas_env_exec_enabled | bool
+  when: faas_secretd_listen | length > 0 and faas_env_exec_enabled | bool and faas_secretd_apid_leaf['secretd-developer-exec']
   notify: restart faas-apid postgres verifier
 
-- name: secretd_service — remove env exec while it is off
+- name: secretd_service — remove env exec while it is off or its leaf is missing
   ansible.builtin.file:
     path: /etc/systemd/system/faas-apid.service.d/52-faas-env-exec.conf
     state: absent
-  when: faas_secretd_listen | length == 0 or not (faas_env_exec_enabled | bool)
+  when: >-
+    faas_secretd_listen | length == 0 or not (faas_env_exec_enabled | bool)
+    or not faas_secretd_apid_leaf['secretd-developer-exec']
   notify: restart faas-apid postgres verifier
 
 # ADR-20261205140000: a project deploy's registry image check runs in secretd;
@@ -233,14 +289,16 @@
     owner: root
     group: root
     mode: "0644"
-  when: faas_secretd_listen | length > 0 and faas_registry_check_enabled | bool
+  when: faas_secretd_listen | length > 0 and faas_registry_check_enabled | bool and faas_secretd_apid_leaf['secretd-registry-check']
   notify: restart faas-apid postgres verifier
 
-- name: secretd_service — remove the registry image check while it is off
+- name: secretd_service — remove the registry image check while it is off or its leaf is missing
   ansible.builtin.file:
     path: /etc/systemd/system/faas-apid.service.d/53-faas-registry-check.conf
     state: absent
-  when: faas_secretd_listen | length == 0 or not (faas_registry_check_enabled | bool)
+  when: >-
+    faas_secretd_listen | length == 0 or not (faas_registry_check_enabled | bool)
+    or not faas_secretd_apid_leaf['secretd-registry-check']
   notify: restart faas-apid postgres verifier
 
 # Without the drop-in the unit has no listener and no identity; CD's start

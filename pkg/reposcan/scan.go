@@ -149,6 +149,13 @@ type Workload struct {
 	// ConfigFilesSHA256 stands in for ConfigFiles when a workload is rebuilt
 	// from a plan, which carries only their digest.
 	ConfigFilesSHA256 string
+	// Hostname and ExtraHosts are the service's Compose hostname and
+	// extra_hosts, which its guest applies (ADR-20261208090000).
+	Hostname   string
+	ExtraHosts []api.HostEntry
+	// Ulimits are the service's Compose ulimits, which its guest sets on the
+	// app process (ADR-20261208170000).
+	Ulimits []api.Ulimit
 	// Resources are the service's Compose deploy.replicas and resource
 	// limits (ADR-20261023120000); nil declares none.
 	Resources *api.ComposeResources

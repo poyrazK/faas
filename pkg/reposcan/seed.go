@@ -129,6 +129,9 @@ type workloadSeed struct {
 	imageProcess        *api.ComposeProcess
 	secretFiles         []api.SecretFile
 	configFiles         []api.ConfigFile
+	hostname            string
+	extraHosts          []api.HostEntry
+	ulimits             []api.Ulimit
 	resources           *api.ComposeResources
 	imageSet            bool // explicit image strategy, including a Compose source build
 	command             []string

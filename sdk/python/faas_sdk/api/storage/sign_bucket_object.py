@@ -9,7 +9,7 @@ from ...client import AuthenticatedClient, Client
 from ...models.object_sign_request import ObjectSignRequest
 from ...models.object_signed_request import ObjectSignedRequest
 from ...models.problem import Problem
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
@@ -17,8 +17,11 @@ def _get_kwargs(
     bucket: UUID,
     *,
     body: ObjectSignRequest,
+    x_gregale_download_part_proof: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+    if not isinstance(x_gregale_download_part_proof, Unset):
+        headers["X-Gregale-Download-Part-Proof"] = x_gregale_download_part_proof
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -64,13 +67,14 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: ObjectSignRequest,
+    x_gregale_download_part_proof: str | Unset = UNSET,
 ) -> Response[ObjectSignedRequest | Problem]:
     """Issue a short-lived direct upload or download URL
 
      GET requires storage:read or admin; PUT requires storage:write or admin.
     Non-admin keys also require a matching per-bucket grant.
     PUT must declare size_bytes, enforced by signed length (or an empty-body
-    digest for zero bytes). These reusable bearer URLs expire within 15
+    digest for zero bytes). These bearer URLs expire within 15
     minutes and are not retained by the API idempotency cache. Send only
     returned headers to the URL, never Gregale credentials. In browsers,
     Content-Length is set by fetch from the File body, not manually.
@@ -78,6 +82,7 @@ def sync_detailed(
     Args:
         slug (str):
         bucket (UUID):
+        x_gregale_download_part_proof (str | Unset):
         body (ObjectSignRequest): Exact object operation to authorize at the branded S3 gateway.
             PUT binds one durable receipt and supports an explicit owned encryption selection.
 
@@ -93,6 +98,7 @@ def sync_detailed(
         slug=slug,
         bucket=bucket,
         body=body,
+        x_gregale_download_part_proof=x_gregale_download_part_proof,
     )
 
     response = client.get_httpx_client().request(
@@ -108,13 +114,14 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: ObjectSignRequest,
+    x_gregale_download_part_proof: str | Unset = UNSET,
 ) -> ObjectSignedRequest | Problem | None:
     """Issue a short-lived direct upload or download URL
 
      GET requires storage:read or admin; PUT requires storage:write or admin.
     Non-admin keys also require a matching per-bucket grant.
     PUT must declare size_bytes, enforced by signed length (or an empty-body
-    digest for zero bytes). These reusable bearer URLs expire within 15
+    digest for zero bytes). These bearer URLs expire within 15
     minutes and are not retained by the API idempotency cache. Send only
     returned headers to the URL, never Gregale credentials. In browsers,
     Content-Length is set by fetch from the File body, not manually.
@@ -122,6 +129,7 @@ def sync(
     Args:
         slug (str):
         bucket (UUID):
+        x_gregale_download_part_proof (str | Unset):
         body (ObjectSignRequest): Exact object operation to authorize at the branded S3 gateway.
             PUT binds one durable receipt and supports an explicit owned encryption selection.
 
@@ -138,6 +146,7 @@ def sync(
         bucket=bucket,
         client=client,
         body=body,
+        x_gregale_download_part_proof=x_gregale_download_part_proof,
     ).parsed
 
 
@@ -147,13 +156,14 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: ObjectSignRequest,
+    x_gregale_download_part_proof: str | Unset = UNSET,
 ) -> Response[ObjectSignedRequest | Problem]:
     """Issue a short-lived direct upload or download URL
 
      GET requires storage:read or admin; PUT requires storage:write or admin.
     Non-admin keys also require a matching per-bucket grant.
     PUT must declare size_bytes, enforced by signed length (or an empty-body
-    digest for zero bytes). These reusable bearer URLs expire within 15
+    digest for zero bytes). These bearer URLs expire within 15
     minutes and are not retained by the API idempotency cache. Send only
     returned headers to the URL, never Gregale credentials. In browsers,
     Content-Length is set by fetch from the File body, not manually.
@@ -161,6 +171,7 @@ async def asyncio_detailed(
     Args:
         slug (str):
         bucket (UUID):
+        x_gregale_download_part_proof (str | Unset):
         body (ObjectSignRequest): Exact object operation to authorize at the branded S3 gateway.
             PUT binds one durable receipt and supports an explicit owned encryption selection.
 
@@ -176,6 +187,7 @@ async def asyncio_detailed(
         slug=slug,
         bucket=bucket,
         body=body,
+        x_gregale_download_part_proof=x_gregale_download_part_proof,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -189,13 +201,14 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: ObjectSignRequest,
+    x_gregale_download_part_proof: str | Unset = UNSET,
 ) -> ObjectSignedRequest | Problem | None:
     """Issue a short-lived direct upload or download URL
 
      GET requires storage:read or admin; PUT requires storage:write or admin.
     Non-admin keys also require a matching per-bucket grant.
     PUT must declare size_bytes, enforced by signed length (or an empty-body
-    digest for zero bytes). These reusable bearer URLs expire within 15
+    digest for zero bytes). These bearer URLs expire within 15
     minutes and are not retained by the API idempotency cache. Send only
     returned headers to the URL, never Gregale credentials. In browsers,
     Content-Length is set by fetch from the File body, not manually.
@@ -203,6 +216,7 @@ async def asyncio(
     Args:
         slug (str):
         bucket (UUID):
+        x_gregale_download_part_proof (str | Unset):
         body (ObjectSignRequest): Exact object operation to authorize at the branded S3 gateway.
             PUT binds one durable receipt and supports an explicit owned encryption selection.
 
@@ -220,5 +234,6 @@ async def asyncio(
             bucket=bucket,
             client=client,
             body=body,
+            x_gregale_download_part_proof=x_gregale_download_part_proof,
         )
     ).parsed

@@ -40,7 +40,7 @@ func TestHasInlineDockerfile(t *testing.T) {
 			if got := hasInlineDockerfile(tc.app, tc.dep); got != tc.want {
 				t.Fatalf("hasInlineDockerfile = %v, want %v", got, tc.want)
 			}
-			options, _, err := selectDockerfileBuild(tc.app, tc.dep, false, FrameworkDocker)
+			options, _, _, err := selectDockerfileBuild(tc.app, tc.dep, false, FrameworkDocker, true)
 			if err != nil {
 				t.Fatal(err)
 			}

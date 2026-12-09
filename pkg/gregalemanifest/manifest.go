@@ -1520,17 +1520,24 @@ func (d DatabaseDependency) EffectiveAccess() string {
 // `create` (ADR-20261106105015 §1), so adding an entry without it cannot
 // create billable storage during CI.
 type BucketDependency struct {
-	Create     *BucketCreate                      `yaml:"create,omitempty"`
-	Triggers   *[]api.ObjectStorageComputeTrigger `yaml:"triggers,omitempty"`
-	Bucket     string                             `yaml:"bucket"`
-	App        string                             `yaml:"app,omitempty"`
-	Scope      string                             `yaml:"scope,omitempty"`
-	Permission string                             `yaml:"permission,omitempty"`
-	Label      string                             `yaml:"label,omitempty"`
-	Prefix     string                             `yaml:"prefix,omitempty"`
+	Create   *BucketCreate                      `yaml:"create,omitempty"`
+	Triggers *[]api.ObjectStorageComputeTrigger `yaml:"triggers,omitempty"`
+	// Derive renders missing objects of a public bucket through the app
+	// (ADR-20261207225454). Leaving it out keeps the current rules;
+	// `derive: []` removes the ones the manifest set.
+	Derive     *[]api.ObjectDeriveRule `yaml:"derive,omitempty"`
+	Bucket     string                  `yaml:"bucket"`
+	App        string                  `yaml:"app,omitempty"`
+	Scope      string                  `yaml:"scope,omitempty"`
+	Permission string                  `yaml:"permission,omitempty"`
+	Label      string                  `yaml:"label,omitempty"`
+	Prefix     string                  `yaml:"prefix,omitempty"`
 	// KeyPrefix limits the binding to object keys under it
 	// (ADR-20261106114500); empty binds the whole bucket.
 	KeyPrefix string `yaml:"key_prefix,omitempty"`
+	// Keyless binds without a stored key: the app trades its workload
+	// identity for 30-minute credentials (ADR-20261208152756). Preview.
+	Keyless bool `yaml:"keyless,omitempty"`
 }
 
 // EffectiveScope returns the scope used by the binding API when the manifest
@@ -2802,6 +2809,11 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 		if dependency.Triggers != nil {
 			if _, err := api.NormalizeObjectStorageComputeTriggers(*dependency.Triggers); err != nil {
 				return fmt.Errorf("bucket[%d]: triggers: %w", i, err)
+			}
+		}
+		if dependency.Derive != nil {
+			if err := api.ValidateObjectDeriveRules(*dependency.Derive); err != nil {
+				return fmt.Errorf("bucket[%d]: derive: %w", i, err)
 			}
 		}
 		if strings.TrimSpace(dependency.Bucket) == "" {

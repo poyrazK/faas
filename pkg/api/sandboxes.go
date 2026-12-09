@@ -48,10 +48,33 @@ var SandboxRegistryDomains = []string{
 	"github.com", "githubusercontent.com",
 	// OS package mirrors over HTTPS (§10).
 	"alpinelinux.org", "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
+	// Container registries for Docker sessions (ADR-20261207161113 §5),
+	// with the hosts their blob downloads redirect to. Docker Hub:
+	// registry-1/auth/index on docker.io and its Cloudflare CDN on
+	// docker.com. Its S3 bucket is in SandboxRegistryExactHosts.
+	"docker.io", "docker.com",
+	// GitHub (blobs on pkg-containers.githubusercontent.com, above), Quay
+	// (cdnNN.quay.io), Google (gcr.io, *.pkg.dev, mirror.gcr.io; blobs on
+	// the same hosts), Microsoft (blobs on *.data.mcr.microsoft.com) and
+	// AWS public (its CloudFront distribution is an exact host).
+	"ghcr.io", "quay.io", "gcr.io", "pkg.dev", "mcr.microsoft.com", "public.ecr.aws",
+}
+
+// SandboxRegistryExactHosts are registries-mode names matched exactly, never
+// with subdomains: hosts under a shared cloud domain where anyone can name a
+// subdomain. Any S3 bucket called "<x>.docker-images-prod" is served at
+// <x>.docker-images-prod.s3.dualstack.us-east-1.amazonaws.com, so a suffix
+// match would open a customer-owned bucket to a session.
+var SandboxRegistryExactHosts = []string{
+	// Docker Hub's blob bucket for US clients.
+	"docker-images-prod.s3.dualstack.us-east-1.amazonaws.com",
+	// AWS public ECR's blob CloudFront distribution.
+	"d2glxqk2uabbnd.cloudfront.net",
 }
 
 // SandboxRegistryHost reports whether a registries-mode session may resolve
-// name: one of SandboxRegistryDomains or a subdomain of one.
+// name: one of SandboxRegistryDomains or a subdomain of one, or exactly one
+// of SandboxRegistryExactHosts.
 func SandboxRegistryHost(name string) bool {
 	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
 	if name == "" {
@@ -62,7 +85,7 @@ func SandboxRegistryHost(name string) bool {
 			return true
 		}
 	}
-	return false
+	return slices.Contains(SandboxRegistryExactHosts, name)
 }
 
 // sandboxWebReservedTLDs are the last labels a web-mode session may not
@@ -225,13 +248,21 @@ const (
 	// CodeSandboxSnapshotNotFound: no such snapshot, or one not ready,
 	// expired or being deleted.
 	CodeSandboxSnapshotNotFound = "sandbox_snapshot_not_found"
+	// CodeSandboxArtifactInspectionTooLarge directs readers to download an
+	// archive whose verification would exceed the MCP request budget.
+	CodeSandboxArtifactInspectionTooLarge = "sandbox_job_artifact_inspection_too_large"
 	// CodeSandboxWorkspaceUnavailable: a session's persisted workspace could
 	// not be unpacked when it booted, or a persist could not be recorded.
 	CodeSandboxWorkspaceUnavailable = "sandbox_workspace_unavailable"
+	CodeSandboxWorkspaceCaptureBusy = "sandbox_workspace_capture_busy"
 	// CodeSandboxEgressProxyUnavailable: the node could not send a session
 	// through its customer egress proxy (ADR-20261202083459 §3); the session
 	// ends rather than waiting for a node that can.
 	CodeSandboxEgressProxyUnavailable = "egress_proxy_unavailable"
+	// CodeSandboxDockerUnavailable: a session that asked for Docker could
+	// not start its daemon (ADR-20261207161113 §1), for example an image
+	// without a Docker Engine; the session ends with the guest's reason.
+	CodeSandboxDockerUnavailable = "sandbox_docker_unavailable"
 
 	// Exposed ports (ADR-20261027090013 §11).
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
@@ -251,6 +282,8 @@ const (
 	CodeSandboxTemplateNotFound = "sandbox_template_not_found"
 	// CodeSandboxTemplateNotReady: the template has no finished build yet.
 	CodeSandboxTemplateNotReady = "sandbox_template_not_ready"
+	// CodeSandboxTemplateBuildUnavailable: a pinned build is no longer retained.
+	CodeSandboxTemplateBuildUnavailable = "sandbox_template_build_unavailable"
 )
 
 // SandboxTemplateRequest creates a template, or replaces an existing one's
@@ -308,6 +341,12 @@ func ErrSandboxTemplateNotFound(name string) *Problem {
 func ErrSandboxTemplateNotReady(name string) *Problem {
 	return NewProblem(http.StatusConflict, CodeSandboxTemplateNotReady, "Sandbox template not built",
 		fmt.Sprintf("sandbox template %q has no finished build; build it with gregale sandbox template publish", name))
+}
+
+// ErrSandboxTemplateBuildUnavailable is a job whose pinned build is gone.
+func ErrSandboxTemplateBuildUnavailable(name, buildID string) *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxTemplateBuildUnavailable, "Sandbox template build unavailable",
+		fmt.Sprintf("build %s of sandbox template %q is no longer available. Start a new job to use the latest build", buildID, name))
 }
 
 // ValidSandboxTemplateName reports a template name: 1-63 lowercase letters,
@@ -416,6 +455,10 @@ type CreateSandboxRequest struct {
 	// volume within SandboxVolumeMaxGB (SandboxVolumeDefaultGB when 0).
 	VCPU     int `json:"vcpu,omitempty"`
 	VolumeGB int `json:"volume_gb,omitempty"`
+	// Docker starts a Docker Engine in the session before it is ready
+	// (ADR-20261207161113 §1): images and containers live on the
+	// session's own disk, and the session needs SandboxDockerRAMMBMin.
+	Docker bool `json:"docker,omitempty"`
 }
 
 // SandboxImageSource is a seller image to cache for a session: the image,
@@ -515,9 +558,20 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // gregale-desktop command that vmmd runs under act with a screenshot after
 // it. desktop_screenshot runs no command. desktop_tree and desktop_element
 // read the accessibility tree and act on one of its elements (amendment 9).
+// desktop_steps runs several of the step kinds in order (amendment 23).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
 	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
-	"desktop_tree", "desktop_element"}
+	"desktop_tree", "desktop_element", SandboxDesktopActionSteps}
+
+// SandboxDesktopActionSteps is the desktop kind that runs a list of steps,
+// each one of SandboxDesktopStepKinds (ADR-20261124075005 amendment 23).
+const SandboxDesktopActionSteps = "desktop_steps"
+
+// SandboxDesktopStepKinds are the kinds a desktop_steps step takes: the
+// actions that change the screen; a screenshot, the window list, a tree and
+// steps itself are not steps.
+var SandboxDesktopStepKinds = []string{"desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down", "desktop_mouse_up",
+	"desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_element"}
 
 // SandboxDesktopTreeScopes are what a desktop tree reads (ADR-20261124075005
 // amendment 9): the focused program's active window, or every program's
@@ -832,6 +886,8 @@ type Sandbox struct {
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`
+	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
+	Docker bool `json:"docker,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a
@@ -841,7 +897,7 @@ type Sandbox struct {
 // the archive unpacked into /workspace.
 type SandboxSnapshot struct {
 	ID        string     `json:"id"`
-	SandboxID string     `json:"sandbox_id"`
+	SandboxID string     `json:"sandbox_id,omitempty"`
 	State     string     `json:"state"`
 	Bytes     int64      `json:"bytes,omitempty"`
 	SHA256    string     `json:"sha256,omitempty"`
@@ -864,11 +920,13 @@ type PersistSandboxWorkspaceRequest struct {
 
 // PersistSandboxWorkspaceResponse answers workspace:persist.
 type PersistSandboxWorkspaceResponse struct {
-	SnapshotID string    `json:"snapshot_id"`
-	Bytes      int64     `json:"bytes"`
-	SHA256     string    `json:"sha256"`
-	Entries    int64     `json:"entries"`
-	ExpiresAt  time.Time `json:"expires_at"`
+	SnapshotID string `json:"snapshot_id"`
+	Bytes      int64  `json:"bytes"`
+	SHA256     string `json:"sha256"`
+	Entries    int64  `json:"entries"`
+	// EntriesUnknown marks receipts recovered from snapshot metadata.
+	EntriesUnknown bool      `json:"entries_unknown,omitempty"`
+	ExpiresAt      time.Time `json:"expires_at"`
 }
 
 // HydrateSandboxWorkspaceResponse answers workspace:hydrate: the unpacked
@@ -878,7 +936,9 @@ type HydrateSandboxWorkspaceResponse struct {
 	Entries int64 `json:"entries"`
 }
 
-// SandboxOutcome says how a session ended.
+// SandboxOutcome says how a session ended. On a paused session it says why
+// its last resume did not start (code docker_unavailable: Docker did not
+// start, ADR-20261207161113 §1); it clears when the session resumes.
 type SandboxOutcome struct {
 	Code    string `json:"code"`
 	Message string `json:"message,omitempty"`
@@ -1125,7 +1185,12 @@ type SandboxActionResult struct {
 	State    string          `json:"state"`
 	ExitCode *int            `json:"exit_code,omitempty"`
 	Result   json.RawMessage `json:"result,omitempty"`
-	Output   string          `json:"output,omitempty"`
+	// Output is the command's standard output. For an action that failed
+	// (exit_code not 0) it is why: the reason it could not run or timed out
+	// (exit_code -1), or, when the command printed nothing on standard
+	// output, the error it printed on standard error (ADR-20261124075005
+	// amendment 24).
+	Output string `json:"output,omitempty"`
 	// ScreenshotURL serves the action's kept screenshot.
 	ScreenshotURL string `json:"screenshot_url,omitempty"`
 }

@@ -15,6 +15,7 @@ import (
 
 func TestGetPreviewEnvironmentStatus_CurrentHeadAndScope(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
+	(*e.S()).WithPlatformDomain("staging.gregale.test")
 	ctx := context.Background()
 	production := make(map[string]state.App)
 	for _, slug := range []string{"api", "worker"} {
@@ -35,12 +36,18 @@ func TestGetPreviewEnvironmentStatus_CurrentHeadAndScope(t *testing.T) {
 	if err := (*e.Store()).PutPRPreviewSet(ctx, set); err != nil {
 		t.Fatal(err)
 	}
-	create := func(appID, commit string, status state.DeploymentStatus, at time.Time) {
+	create := func(appID, commit string, status state.DeploymentStatus, at time.Time) state.Deployment {
 		t.Helper()
-		if _, err := (*e.Store()).CreateDeployment(ctx, state.Deployment{AppID: appID, Kind: state.DeploymentKindPreview,
-			ImageDigest: "sha256:" + strings.Repeat("b", 64), CommitSHA: commit, Status: status, CreatedAt: at}); err != nil {
+		deployment := state.Deployment{AppID: appID, Kind: state.DeploymentKindPreview,
+			ImageDigest: "sha256:" + strings.Repeat("b", 64), CommitSHA: commit, Status: status, CreatedAt: at}
+		if status == state.DeployFailed {
+			deployment.StageState = json.RawMessage(`{"current":"image_build","history":[{"name":"image_build","status":"failed","reason":"private failure text"}]}`)
+		}
+		created, err := (*e.Store()).CreateDeployment(ctx, deployment)
+		if err != nil {
 			t.Fatal(err)
 		}
+		return created
 	}
 	now := time.Now().UTC()
 	for _, slug := range []string{"api", "worker"} {
@@ -79,10 +86,21 @@ func TestGetPreviewEnvironmentStatus_CurrentHeadAndScope(t *testing.T) {
 	if !strings.Contains(strings.Join(rootResource.Changes.ConfigurationChangedGroups, ","), "runtime") {
 		t.Fatalf("root config change groups = %v, want runtime", rootResource.Changes.ConfigurationChangedGroups)
 	}
-	create(worker.ID, sha, state.DeployFailed, now.Add(time.Second))
+	failedWorker := create(worker.ID, sha, state.DeployFailed, now.Add(time.Second))
 	got = read()
 	if got.Ready || got.Phase != "failed" || !strings.Contains(got.Summary, "worker") {
 		t.Fatalf("failed sibling environment = %+v", got)
+	}
+	if got.Diagnosis == nil || got.Diagnosis.CommitSHA != sha || got.Diagnosis.VerificationStatus != "pending" ||
+		got.Diagnosis.Failure == nil || got.Diagnosis.Failure.ParentApp != "worker" || got.Diagnosis.Failure.Stage != "image_build" ||
+		got.Diagnosis.Failure.DeploymentID != failedWorker.ID || got.Diagnosis.Failure.CommitSHA != sha ||
+		!strings.HasPrefix(got.Diagnosis.Failure.LogsURL, "https://staging.gregale.test/") ||
+		!strings.Contains(got.Diagnosis.Failure.LogsURL, "deployment="+failedWorker.ID) || got.Diagnosis.NextAction == "" {
+		t.Fatalf("exact failed workload diagnosis = %+v", got.Diagnosis)
+	}
+	encoded, err := json.Marshal(got.Diagnosis)
+	if err != nil || strings.Contains(string(encoded), "private failure text") {
+		t.Fatalf("diagnosis exposed stored failure reason: %s (%v)", encoded, err)
 	}
 	// A newer deployment for the old head must not satisfy the new head.
 	set.CommitSHA = strings.Repeat("c", 40)
@@ -96,11 +114,44 @@ func TestGetPreviewEnvironmentStatus_CurrentHeadAndScope(t *testing.T) {
 	if got.Members[0].Changes == nil || got.Members[0].Changes.PreviewArtifact.DeploymentID != "" {
 		t.Fatalf("new head inherited an old preview artifact: %+v", got.Members[0].Changes)
 	}
-	create(root.ID, set.CommitSHA, state.DeployLive, now.Add(time.Second))
+	current := create(root.ID, set.CommitSHA, state.DeployLive, now.Add(time.Second))
 	create(worker.ID, set.CommitSHA, state.DeployLive, now.Add(time.Second))
 	got = read()
 	if !got.Ready || got.Phase != "live" || got.LiveWorkloads != 2 || got.Members[1].DeploymentID == "" {
 		t.Fatalf("all-live environment = %+v", got)
+	}
+	proof := api.PreviewVerificationResponse{RootSlug: root.Slug, CommitSHA: set.CommitSHA, DeploymentID: current.ID,
+		HTTPStatus: 503, Verified: false, CheckedAt: now}
+	if err := (*e.Store()).RecordPRPreviewVerification(ctx, (*e.Acct()).ID, set, proof); err != nil {
+		t.Fatal(err)
+	}
+	got = read()
+	if !got.Ready || got.Diagnosis.VerificationStatus != "failed" || got.Diagnosis.Verification == nil ||
+		got.Diagnosis.Verification.HTTPStatus != 503 || got.Diagnosis.Failure == nil ||
+		got.Diagnosis.Failure.Stage != "response_check" || got.Diagnosis.Failure.DeploymentID != current.ID {
+		t.Fatalf("readiness and application failure = %+v", got.Diagnosis)
+	}
+	proof.HTTPStatus, proof.Verified = 200, true
+	if err := (*e.Store()).RecordPRPreviewVerification(ctx, (*e.Acct()).ID, set, proof); err != nil {
+		t.Fatal(err)
+	}
+	if got = read(); got.Diagnosis.VerificationStatus != "verified" || got.Diagnosis.Failure != nil {
+		t.Fatalf("verified release diagnosis = %+v", got.Diagnosis)
+	}
+	replacement := create(root.ID, set.CommitSHA, state.DeployLive, now.Add(2*time.Second))
+	if got = read(); got.Members[0].DeploymentID != replacement.ID || got.Diagnosis.VerificationStatus != "pending" || got.Diagnosis.Verification != nil {
+		t.Fatalf("replacement deployment inherited old proof: %+v", got.Diagnosis)
+	}
+	proof.DeploymentID = replacement.ID
+	if err := (*e.Store()).RecordPRPreviewVerification(ctx, (*e.Acct()).ID, set, proof); err != nil {
+		t.Fatal(err)
+	}
+	set.CommitSHA = strings.Repeat("e", 40)
+	if err := (*e.Store()).PutPRPreviewSet(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	if got = read(); got.CommitSHA != set.CommitSHA || got.Diagnosis.VerificationStatus != "pending" || got.Diagnosis.Verification != nil {
+		t.Fatalf("new head inherited old proof: %+v", got.Diagnosis)
 	}
 	if err := (*e.Store()).ClosePRPreviewSet(ctx, 77, "octo/api", 42); err != nil {
 		t.Fatal(err)

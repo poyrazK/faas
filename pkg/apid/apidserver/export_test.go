@@ -19,8 +19,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
+	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"io"
 	"log/slog"
 	"net"
@@ -58,6 +60,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/oidcrepo"
 	"github.com/onebox-faas/faas/pkg/apid/operation"
 	"github.com/onebox-faas/faas/pkg/apid/product"
+	"github.com/onebox-faas/faas/pkg/apid/promotion"
 	"github.com/onebox-faas/faas/pkg/apid/statementinvoices"
 	"github.com/onebox-faas/faas/pkg/apid/tenantplans"
 	"github.com/onebox-faas/faas/pkg/billing"
@@ -78,6 +81,7 @@ import (
 	objruntime "github.com/onebox-faas/faas/pkg/rehearsalobj/runtime"
 	pgruntime "github.com/onebox-faas/faas/pkg/rehearsalpg/runtime"
 	"github.com/onebox-faas/faas/pkg/reposcan"
+	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/session"
 	"github.com/onebox-faas/faas/pkg/sessioncookie"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -88,6 +92,10 @@ import (
 )
 
 var ResolveAlertmanagerURL = resolveAlertmanagerURL
+
+var NarrowTarGz = narrowTarGz
+
+var StagedContextsOverLimit = stagedContextsOverLimit
 
 var DeploymentChangeSummary = deploymentChangeSummary
 
@@ -1145,6 +1153,23 @@ func (r *pgBackupPushedSampler) Run(p0 context.Context) { r.run(p0) }
 func (r *pgBackupPushedSampler) Tick()                  { r.tick() }
 
 // Members of pgHandlerEnv
+func (r pgHandlerEnv) EnableBackupRefreshForTest(t *testing.T, exports *postgresexport.Service, schedules *postgresexport.BackupSchedules, verifications *postgresexport.BackupVerifications) {
+	t.Helper()
+	if _, err := r.store.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: runtimeConfigS3, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: boolJSON(true), ApplyMode: state.RuntimeConfigApplyHot, Reason: "storage test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.runtimeConfig.reconcile(t.Context(), r.store); err != nil {
+		t.Fatal(err)
+	}
+	r.s.postgresExports = exports
+	r.s.postgresBackupSchedules = schedules
+	r.s.postgresBackupVerifications = verifications
+}
+
+func (r pgHandlerEnv) RunBackupBatchWorker(ctx context.Context) {
+	r.s.runEnvironmentBackupBatches(ctx, r.s.log)
+}
+
 func (r *pgHandlerEnv) Acct() *state.Account                           { return &r.acct }
 func (r *pgHandlerEnv) H() *http.Handler                               { return &r.h }
 func (r *pgHandlerEnv) Key() *string                                   { return &r.key }
@@ -2151,7 +2176,12 @@ func VerifyCandidateObjectStorageCredentialsForTest(ctx context.Context, intent 
 // with explicit host material and an injected bucket canary.
 func VerifyCandidateObjectStorageCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*age.X25519Identity,
 	hmacKey []byte, canary func(context.Context, string, string, func(string) string) api.ObjectStorageBindingProbeReport) error {
-	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, canary, c)
+	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, canary, nil, c)
+}
+
+func VerifyCandidateRestoredObjectCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*age.X25519Identity,
+	hmacKey []byte, read func(context.Context, objectreadprobe.Spec, func(string) string) api.ObjectStorageReadProbeReport) error {
+	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, nil, read, c)
 }
 
 // Members of cloneDatabaseDeadlineProvider
@@ -2266,6 +2296,12 @@ func DevPostgresSecretConflictKey(err error) (string, bool) {
 // the janitor and `gregale dev --stop` do.
 func (r *server) CleanupDevPostgresForTest(ctx context.Context, app state.App) error {
 	return r.cleanupDevPostgres(ctx, app)
+}
+
+// OrderDevPostgresBindingsForDelete is the order cleanupDevPostgres deletes a
+// developer database's bindings in.
+func OrderDevPostgresBindingsForDelete(bindings []managedpostgres.Binding) []managedpostgres.Binding {
+	return orderDevPostgresBindingsForDelete(bindings)
 }
 
 // RequestBillingMailOutboxesForTest selects the three webhook billing-mail
@@ -2534,6 +2570,19 @@ var MCPCodeScopesForTest = mcpCodeScopes
 var NewCLIAuthTestServerForTest = newCliAuthTestServer
 var RenderCLIAuthForTestAs = renderCliAuthForTestAs
 
+func (h *cliAuthTestServer) IssueBrowserSessionCookieForTest(t *testing.T, email string) *http.Cookie {
+	return &http.Cookie{Name: sessionCookie, Value: h.issueBrowserSessionForTest(t, email)}
+}
+
+func (h *cliAuthTestServer) SetRetainedPostgresWriterForTest(rollout managedpg.Rollout, read promotion.RetainedPostgresWriterReader) {
+	h.apid.SetPromotionWriterRehearsalForTest(new(managedpg.MigrationRehearsalStore), rollout)
+	h.apid.retainedPostgresWriter = read
+}
+
+func (h *cliAuthTestServer) SetManagedPostgresForTest(service *managedpostgres.Service, bindings *managedpostgres.BindingService) {
+	h.apid.WithManagedPostgres(service, nil, bindings, nil, nil, nil)
+}
+
 func (h *cliAuthTestServer) SessionCookieForTest(csrf string) *http.Cookie {
 	return &http.Cookie{Name: sessionCookie, Value: h.sessionCookies[csrf]}
 }
@@ -2562,6 +2611,9 @@ func (r *server) ResetSecurityMailLimiter() {
 	r.securityMail = newSecurityMailLimiter()
 	r.ageSharedMailSlots(-1)
 }
+
+// SetVerificationLinkOrigin sets the mail outbox's verification origin.
+func (r *server) SetVerificationLinkOrigin(origin string) { r.verificationLinkOrigin = origin }
 
 // SetVerificationClock moves the clock the email-verification grace reads.
 func (r *server) SetVerificationClock(now func() time.Time) { r.verificationClock = now }
@@ -2885,6 +2937,28 @@ var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProble
 var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
 
 var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
+
+// RunReleaseRouteCheckPass drives the normal verification workers with an
+// isolated serving probe for FastAPI integration tests.
+func (s *server) RunReleaseRouteCheckPass(ctx context.Context, probe func(context.Context, string, string, string) (routeprobe.ServingResult, error)) {
+	previous := s.servingPromotionProbe
+	s.servingPromotionProbe = probe
+	defer func() { s.servingPromotionProbe = previous }()
+	s.runPromotionCheckPass(ctx, s.store.(state.PromotionCheckStore))
+	s.runRollbackCheckPass(ctx, s.store.(state.RollbackCheckStore))
+}
+
+func (s *server) RunRolloutInvestigationPass(ctx context.Context) {
+	s.runRolloutInvestigationPass(ctx, s.store.(state.ComparisonRolloutInvestigationStore))
+}
+
+// SetPromotionWriterRehearsalForTest enables the real writer preview gate in HTTP tests.
+func (s *server) SetPromotionWriterRehearsalForTest(store *managedpg.MigrationRehearsalStore, rollout managedpg.Rollout) {
+	s.postgresRehearsals = store
+	s.postgresRehearsalRollout = rollout
+}
+
+var RequestEventsForTest = requestEvents
 
 // Redis exec task redaction for read-only keys (prod hunt 2026-12-05).
 var RedactRedisTaskForReader = redactRedisTaskForReader

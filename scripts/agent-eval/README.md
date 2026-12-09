@@ -17,6 +17,7 @@ Tasks live in `tasks.json`:
 |---|---|
 | `deploy-starter` | Deploy a project and confirm it serves |
 | `fix-failed-deploy` | Find why a deploy crashes (a missing import), fix it and redeploy |
+| `fix-private-preview` | Repair an isolated FastAPI PR preview from its failure link and return the exact comparison |
 | `rollback-bad-release` | Restore service after a release that returns 500, without editing files |
 | `diagnose-failure` | Name the root cause of a failed deploy, changing nothing |
 | `deploy-retail-store` | Deploy `aws-containers/retail-store-sample-app` (five services, Compose) from the owner's own words |
@@ -206,6 +207,31 @@ exact app/release/instance identity and actual application status.
 `first-hour-edit` starts with a private deployment and grades the changed source
 on a new release of the same app. Select these with `fix-failed-deploy` for the
 first-hour agent lane. See [the acceptance and baseline guide](../../docs/first-hour-acceptance.md).
+
+## Private preview repair
+
+`fix-private-preview` runs a fresh headless Codex session against the isolated
+FastAPI fixture. It gets the failed preview link, a checkout, and a short
+symptom report. It uses the CLI under test, with the local Git push routed
+to the fixture's PR. The grader checks that the agent reproduced the failure
+and verified the local fix using the failed deployment link. It reopens the
+comparison link after the fixture advances the PR. The evaluator uses the
+shipped CLI guide for discovery and disables connected apps and web search.
+The report records elapsed time, tool calls, guide use, and human follow-ups.
+
+Use an installed, authenticated Codex CLI, Git, and a Python environment with
+FastAPI and Uvicorn. Run from the repository root with a built Gregale CLI.
+
+```sh
+GREGALE_TEST_PREVIEW_AGENT_RUNNER="$PWD/scripts/agent-eval/agent_eval.py" \
+GREGALE_TEST_PREVIEW_AGENT_CLI="/absolute/path/to/gregale" \
+go test -v ./pkg/apid/apidserver -run '^TestPreviewFailedContractDiagnosisSurvivesNewHead$' -count=1
+```
+
+The Go fixture supplies an isolated loopback API and the temporary checkout to
+the harness's `preview-fix` subcommand. It deploys the agent's commit from the
+local fixture Git remote and checks the real FastAPI response. The ordinary
+`agent_eval.py run` task list uses deployed accounts and excludes this fixture.
 
 ## Desktop tasks
 

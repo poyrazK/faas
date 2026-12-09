@@ -39,6 +39,11 @@ const branchPreviewUnavailable = "branch previews are unavailable on this Gregal
 // (a branch limit, a branch the user made); a platform or account without
 // branches answers no reason.
 func (s *Service) branchPreview(ctx context.Context, ev PullRequestEvent, target pullRequestTarget) (result reconcile.Result, handled bool, fallback string, err error) {
+	if retry, ok := previewConfigurationRetry(ctx); ok {
+		// Configuration retry targets the recorded app preview, including an
+		// app that the project's branch policy originally fell back to.
+		return reconcile.Result{}, false, retry.branchFallback, nil
+	}
 	if target.parent.ProjectID == "" || target.policy.PreviewMode != state.PreviewModeBranch {
 		return reconcile.Result{}, false, "", nil
 	}

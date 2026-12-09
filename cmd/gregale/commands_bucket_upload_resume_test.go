@@ -314,13 +314,69 @@ func TestBucketUploadResumeFlags(t *testing.T) {
 	id := uuid.NewString()
 	base := []string{"upload", "demo", uuid.NewString(), "key", "source"}
 	o, err := parseBucketTransfer(append(base, "--resume="+id, "--content-type=text/plain"))
-	if err != nil || o.resumeID != id || !o.contentTypeSet {
+	if err != nil || o.resumeID != id || !o.contentTypeSet || o.parallel != 1 {
 		t.Fatal(o, err)
+	}
+	o, err = parseBucketTransfer(append(base, "--resume="+id, "--parallel=4", "--checksum=sha256"))
+	if err != nil || o.resumeID != id || o.parallel != 4 || o.checksumAlgorithm != bucketUploadSHA256 {
+		t.Fatal(o, err)
+	}
+	for _, algorithm := range []string{"", "crc32"} {
+		if _, err := parseBucketTransfer(append(base, "--checksum="+algorithm)); err == nil {
+			t.Fatal("invalid checksum algorithm accepted", algorithm)
+		}
+	}
+	for _, workers := range []string{"0", "17", "-1"} {
+		if _, err := parseBucketTransfer(append(base, "--parallel="+workers)); err == nil {
+			t.Fatal("invalid upload parallelism accepted", workers)
+		}
 	}
 	for _, id := range []string{"private-native-id", uuid.Nil.String(), strings.ToUpper(uuid.NewString())} {
 		if _, err := parseBucketTransfer(append(base, "--resume="+id)); err == nil {
 			t.Fatal("invalid resume ID accepted", id)
 		}
+	}
+}
+
+func TestBucketUploadChecksumRequiresSupportedMultipart(t *testing.T) {
+	for _, tc := range []struct{ source, message string }{
+		{"abc", "requires a multipart upload"},
+		{"abcdefg", "does not advertise SHA-256 multipart uploads"},
+	} {
+		file := filepath.Join(t.TempDir(), "source")
+		if err := os.WriteFile(file, []byte(tc.source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c := &transferFixture{}
+		o := bucketTransferOptions{action: "upload", app: "demo", bucket: uuid.NewString(), key: "key", path: file, checksumAlgorithm: bucketUploadSHA256}
+		result, err := runBucketTransfer(t.Context(), c, o)
+		if err == nil || !strings.Contains(err.Error(), tc.message) || result != (bucketTransferResult{}) || c.calls != 0 {
+			t.Fatal("checksum option admitted an unsupported write", result, err, c.calls)
+		}
+	}
+}
+
+func TestBucketUploadRejectsMismatchedCompletionChecksum(t *testing.T) {
+	const fingerprint = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	path := filepath.Join(t.TempDir(), "checkpoint.json")
+	cp := bucketUploadCheckpoint{
+		Version: bucketUploadCheckpointVersion, UploadID: uuid.NewString(), Key: "key", ContentType: "text/plain",
+		Size: 3, PartSize: 3, Phase: "completing", SHA256: fingerprint, ChecksumAlgorithm: bucketUploadSHA256,
+		Parts: []bucketUploadCheckpointPart{{SHA256: fingerprint, Attempted: true, ETag: `"part"`}},
+	}
+	if err := saveBucketUploadCheckpoint(path, cp); err != nil {
+		t.Fatal(err)
+	}
+	done := api.ObjectMultipartUpload{
+		ID: cp.UploadID, Key: cp.Key, SizeBytes: cp.Size, ChecksumAlgorithm: cp.ChecksumAlgorithm,
+		State: "completed", ETag: `"object"`, ChecksumSHA256: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=-1",
+	}
+	result, err := finishBucketMultipart(bucketTransferOptions{key: cp.Key}, done, path, cp)
+	if err == nil || !strings.Contains(err.Error(), "completion checksum differs") || result.Status != "pending" {
+		t.Fatal("completion reported success with an incorrect checksum", result, err)
+	}
+	if saved, err := loadBucketUploadCheckpoint(path); err != nil || saved.Phase != "completing" {
+		t.Fatal("unverified completion changed the checkpoint", saved, err)
 	}
 }
 

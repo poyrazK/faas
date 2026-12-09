@@ -1,0 +1,11 @@
+{
+  "id": "evt-sample",
+  "source": "gregale.product",
+  "type": "product.customer.trial_converted",
+  "data": {
+    "app_id": "app-42",
+    "tenant_id": "tenant-42",
+    "plan": "pro",
+    "previous_plan": "trial"
+  }
+}

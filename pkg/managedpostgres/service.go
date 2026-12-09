@@ -48,6 +48,10 @@ type ServiceOptions struct {
 	// FreePlan reports whether a usage subject is on the Free plan, for the
 	// fleet's paid reserve. Nil reserves nothing.
 	FreePlan func(context.Context, string) (bool, error)
+
+	// AdmitScheduledRestoreDrill checks the current billing subject and
+	// source spec when a recurring restore drill is configured or is due.
+	AdmitScheduledRestoreDrill func(context.Context, string, Database) error
 }
 
 type Service struct {
@@ -71,6 +75,8 @@ type Service struct {
 	maxDatabasesPerAccount func(context.Context, string) (int, error)
 	maxBranchesPerAccount  func(context.Context, string) (int, error)
 	freePlan               func(context.Context, string) (bool, error)
+
+	admitScheduledRestoreDrill func(context.Context, string, Database) error
 
 	// wakeStarter, when running, re-reads its app list after a database
 	// opts in here.
@@ -188,6 +194,8 @@ func NewService(registry *Registry, store Store, options ServiceOptions) (*Servi
 		maxDatabasesPerAccount: options.MaxDatabasesPerAccount,
 		maxBranchesPerAccount:  options.MaxBranchesPerAccount,
 		freePlan:               options.FreePlan,
+
+		admitScheduledRestoreDrill: options.AdmitScheduledRestoreDrill,
 	}, nil
 }
 

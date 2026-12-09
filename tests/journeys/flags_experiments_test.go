@@ -98,6 +98,9 @@ func TestFlagsAndExperiments(t *testing.T) {
 	s.check("kill_serves_fallback", j.kill)
 	s.check("product_analytics_events", j.analytics)
 	s.check("saved_insight_run_and_export", j.savedInsight)
+	s.check("funnel_and_retention", j.funnelAndRetention)
+	s.check("cohort_targets_rule", j.cohortTargetsRule)
+	s.check("ingest_key_and_export", j.ingestAndExport)
 }
 
 // skipFlagsUnreleased skips the journey when the account cannot use Flags.
@@ -311,10 +314,15 @@ func (j *flagsJourney) traffic(t *testing.T) {
 	for i, c := range j.customers {
 		path := "/checkout"
 		c.converted = i%2 == 0
+		assigned := func(d map[string]any) bool { return str(d, "variant") == "legacy" || str(d, "variant") == "new" }
 		if c.converted {
+			// Every customer views the checkout first (the funnel's first
+			// step); a buyer completes the order in a later request.
+			j.served(t, c, path, assigned)
+			time.Sleep(1100 * time.Millisecond)
 			path += "?convert=1"
 		}
-		doc := j.served(t, c, path, func(d map[string]any) bool { return str(d, "variant") == "legacy" || str(d, "variant") == "new" })
+		doc := j.served(t, c, path, assigned)
 		c.variant = str(doc, "variant")
 		if c.converted && field(doc, "tracked") != true {
 			t.Errorf("customer %s: track() was dropped (%s)", c.tenant, compact(doc))

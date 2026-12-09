@@ -90,15 +90,19 @@
         "/v1/sandbox-browser-challenge-channels",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
+        "/v1/sandbox-job-secrets",
+        "/v1/sandbox-jobs",
         "/v1/sandbox-snapshots",
         "/v1/sandbox-storage",
         "/v1/sandbox-templates",
-        "/v1/sandboxes"
+        "/v1/sandboxes",
+        "=/v1/sandboxes:batch_create"
       ],
       "cli": [
         "agents",
         "sandbox-browser",
         "sandbox-desktop",
+        "sandbox-jobs",
         "sandbox-sessions",
         "sandbox-templates"
       ],
@@ -132,7 +136,7 @@
       "name": "AI guardrails and redaction",
       "category": "data",
       "description": "Block, moderate and redact content in model calls.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -155,7 +159,7 @@
       "name": "AI gateway",
       "category": "data",
       "description": "Call LLM providers through managed outbound integrations with hard token and cost caps, per-app and per-end-user limits, guardrails and content redaction, cross-provider fallback routes, key pools, budget alerts, usage reports, opt-in request capture and replay.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -203,7 +207,7 @@
       "name": "AI request capture and replay",
       "category": "data",
       "description": "Capture model requests and replay them.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -225,7 +229,7 @@
       "name": "AI routes and fallbacks",
       "category": "data",
       "description": "Route model calls across providers with fallbacks, canaries and evaluations.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -247,7 +251,7 @@
       "name": "AI usage, prices and limits",
       "category": "data",
       "description": "Track AI usage and cost, set per-tag limits and alerts.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -392,7 +396,8 @@
         "/v1/keys",
         "/v1/orgs/{}/agent-connections",
         "/v1/orgs/{}/agent-policy",
-        "/v1/orgs/{}/keys"
+        "/v1/orgs/{}/keys",
+        "=/v1/account/agent-approvals"
       ],
       "cli": [
         "keys"
@@ -994,6 +999,9 @@
       ],
       "cli": [
         "build"
+      ],
+      "settings": [
+        "manifest.trace_dependencies"
       ]
     },
     {
@@ -1111,7 +1119,8 @@
       "acceptance_test": "pkg/oci/container_contract_test.go::TestContainerDeploymentContract",
       "routes": [
         "/dashboard/apps/{}/image-published",
-        "/v1/apps/{}/image-published"
+        "/v1/apps/{}/image-published",
+        "=/v1/apps/{}/image-base"
       ]
     },
     {
@@ -2446,7 +2455,8 @@
       "acceptance_test": "pkg/environmentsync/pgintegration/store_test.go::TestEnvironmentGitOpsApprovalAndScope",
       "routes": [
         "/v1/orgs/{}/projects/{}/environments",
-        "/v1/projects/{}/environments"
+        "/v1/projects/{}/environments",
+        "=/dashboard/changes/{}"
       ],
       "cli": [
         "diff",
@@ -3374,12 +3384,14 @@
         "/dashboard/postgres",
         "/v1/account/managed-postgres-usage",
         "/v1/apps/{}/postgres/rehearsals",
+        "/v1/orgs/{}/postgres/databases/{}/schema",
         "/v1/postgres/capabilities",
         "=/v1/postgres/databases",
         "=/v1/postgres/databases/{}",
         "/v1/postgres/databases/{}/activity",
         "/v1/postgres/databases/{}/connection-budget",
         "/v1/postgres/databases/{}/query",
+        "/v1/postgres/databases/{}/schema",
         "/v1/postgres/databases/{}/suspend-timeout",
         "/v1/postgres/databases/{}/undelete",
         "/v1/postgres/databases/{}/wake-with-app",
@@ -3408,10 +3420,14 @@
         "=/v1/redis/{}",
         "/v1/redis/{}/bindings",
         "/v1/redis/{}/restart",
-        "/v1/redis/{}/upgrade"
+        "/v1/redis/{}/upgrade",
+        "/v1/redis/{}/sessions"
       ],
       "cli": [
         "redis"
+      ],
+      "settings": [
+        "manifest.caches"
       ]
     },
     {
@@ -3732,7 +3748,30 @@
         "/v1/apps/{}/database-switches/migration/{}/cancel",
         "/v1/orgs/{}/postgres/bindings/{}/timeouts",
         "/v1/orgs/{}/postgres/databases/{}/autovacuum",
+        "/v1/orgs/{}/postgres/databases/{}/backup-refreshes",
         "/v1/orgs/{}/postgres/databases/{}/backup-schedule",
+        "/v1/orgs/{}/postgres/databases/{}/backup-verifications",
+        "/v1/orgs/{}/postgres/databases/{}/backup-verifications/{}",
+        "/v1/orgs/{}/projects/{}/environments/{}/backup-check",
+        "/v1/orgs/{}/projects/{}/environments/{}/postgres-query-capture",
+        "/v1/orgs/{}/projects/{}/environments/{}/postgres-query-capture/preview",
+        "/v1/orgs/{}/projects/{}/environments/{}/promotions/{}/postgres-timeline",
+        "/v1/orgs/{}/projects/{}/environments/{}/promotions/{}/postgres-verification",
+        "/v1/orgs/{}/projects/{}/environments/{}/backup-schedule-preview",
+        "/v1/orgs/{}/projects/{}/backup-schedule-changes/plan",
+        "/v1/orgs/{}/projects/{}/backup-schedule-changes/{}/apply",
+        "/v1/orgs/{}/projects/{}/backup-schedule-changes/{}/first-run",
+        "/v1/orgs/{}/projects/{}/backup-schedule-changes/{}/recovery-preview",
+        "/v1/orgs/{}/projects/{}/backup-schedule-changes/{}/recovery-status",
+        "/v1/orgs/{}/projects/{}/backup-schedule-changes/{}/recovery/{}",
+        "/v1/orgs/{}/projects/{}/backup-schedule-changes",
+        "/v1/orgs/{}/projects/{}/backup-schedule-issues",
+        "/v1/orgs/{}/projects/{}/backup-schedule-impact",
+        "/v1/orgs/{}/projects/{}/backup-schedule-recommendations",
+        "/v1/orgs/{}/projects/environments/backup-alerts",
+        "/v1/orgs/{}/projects/environments/backup-coverage",
+        "/v1/orgs/{}/projects/{}/environments/{}/backup-refreshes",
+        "/v1/orgs/{}/postgres/databases/{}/backup-verifications/check",
         "/v1/orgs/{}/postgres/databases/{}/cancel-query",
         "/v1/orgs/{}/postgres/databases/{}/diagnostics",
         "/v1/orgs/{}/postgres/databases/{}/errors",
@@ -3752,7 +3791,30 @@
         "/v1/postgres/bindings/{}/timeouts",
         "/v1/postgres/databases/{}/auto-grow",
         "/v1/postgres/databases/{}/autovacuum",
+        "/v1/postgres/databases/{}/backup-refreshes",
         "/v1/postgres/databases/{}/backup-schedule",
+        "/v1/postgres/databases/{}/backup-verifications",
+        "/v1/postgres/databases/{}/backup-verifications/{}",
+        "/v1/projects/{}/environments/{}/backup-check",
+        "/v1/projects/{}/environments/{}/postgres-query-capture",
+        "/v1/projects/{}/environments/{}/postgres-query-capture/preview",
+        "/v1/projects/{}/environments/{}/promotions/{}/postgres-timeline",
+        "/v1/projects/{}/environments/{}/promotions/{}/postgres-verification",
+        "/v1/projects/{}/environments/{}/backup-schedule-preview",
+        "/v1/projects/{}/backup-schedule-changes/plan",
+        "/v1/projects/{}/backup-schedule-changes/{}/apply",
+        "/v1/projects/{}/backup-schedule-changes/{}/first-run",
+        "/v1/projects/{}/backup-schedule-changes/{}/recovery-preview",
+        "/v1/projects/{}/backup-schedule-changes/{}/recovery-status",
+        "/v1/projects/{}/backup-schedule-changes/{}/recovery/{}",
+        "/v1/projects/{}/backup-schedule-changes",
+        "/v1/projects/{}/backup-schedule-issues",
+        "/v1/projects/{}/backup-schedule-impact",
+        "/v1/projects/{}/backup-schedule-recommendations",
+        "/v1/projects/environments/backup-alerts",
+        "/v1/projects/environments/backup-coverage",
+        "/v1/projects/{}/environments/{}/backup-refreshes",
+        "/v1/postgres/databases/{}/backup-verifications/check",
         "/v1/postgres/databases/{}/cancel-query",
         "/v1/postgres/databases/{}/diagnostics",
         "/v1/postgres/databases/{}/errors",
@@ -3772,9 +3834,15 @@
         "/v1/postgres/databases/{}/upgrade-rehearsals"
       ],
       "cli": [
+        "environment backup-alerts",
+        "environment backup-coverage",
+        "environment backup-check",
+        "environment backup-refresh",
         "postgres auto-grow",
         "postgres autovacuum",
+        "postgres backup",
         "postgres backup-schedule",
+        "postgres backup-schedule-recovery",
         "postgres bindings timeouts",
         "postgres branch masked",
         "postgres cancel-query",
@@ -3786,6 +3854,7 @@
         "postgres import-status",
         "postgres maintenance",
         "postgres migrate",
+        "postgres promotion-capture",
         "postgres queries",
         "postgres recovery-region",
         "postgres restore-drill",
@@ -3952,6 +4021,28 @@
       ]
     },
     {
+      "id": "object-storage-derive",
+      "name": "Derived objects",
+      "category": "data",
+      "description": "Render a missing object of a public bucket once through your app, such as a thumbnail size, and serve it from the bucket afterwards.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/object-storage",
+      "acceptance_test": "pkg/objectstorage/derive_test.go::TestDeriveRendersOnceThenServesFromTheBucket",
+      "parent": "object-storage",
+      "routes": [
+        "/v1/apps/{}/buckets/{}/derive-rules",
+        "/v1/orgs/{}/apps/{}/buckets/{}/derive-rules"
+      ],
+      "cli": [
+        "bucket derive"
+      ]
+    },
+    {
       "id": "object-storage-key-scopes",
       "name": "Key-scoped bucket bindings",
       "category": "data",
@@ -3966,6 +4057,28 @@
       "docs_url": "/docs/object-storage",
       "acceptance_test": "pkg/apid/object/key_scope_test.go::TestKeyScopedBindingsNeedTheCapability",
       "parent": "object-storage"
+    },
+    {
+      "id": "object-storage-keyless-bindings",
+      "name": "Keyless bucket bindings",
+      "category": "data",
+      "description": "Bind a bucket without a stored key: the app gets 30-minute credentials from its workload identity, in the environment it was bound in.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/object-storage",
+      "acceptance_test": "pkg/apid/apidserver/workload_object_credentials_keyless_test.go::TestKeylessBucketBindingIssuesInItsEnvironment",
+      "parent": "object-storage",
+      "routes": [
+        "/v1/apps/{}/buckets/{}/compute-bindings/{}/keyless",
+        "/v1/orgs/{}/apps/{}/buckets/{}/compute-bindings/{}/keyless"
+      ],
+      "cli": [
+        "bindings object-storage keyless"
+      ]
     },
     {
       "id": "object-versioning",
@@ -4323,7 +4436,10 @@
         "/v1/orgs/{}/leave",
         "/v1/orgs/{}/members",
         "/v1/orgs/{}/transfer_ownership",
-        "/v1/orgs/{}/security-policy"
+        "/v1/orgs/{}/security-policy",
+        "=/v1/orgs/{}/convert",
+        "=/v1/orgs/{}/moves",
+        "=/v1/orgs/{}/owners"
       ],
       "cli": [
         "orgs",
@@ -4376,7 +4492,8 @@
         "=/v1/apps/{}/webhooks/{}",
         "/v1/apps/{}/webhooks/{}/deliveries",
         "/v1/apps/{}/webhooks/{}/health",
-        "/v1/apps/{}/webhooks/{}/rotate-secret"
+        "/v1/apps/{}/webhooks/{}/rotate-secret",
+        "=/v1/apps/{}/webhooks/{}/data-change-test"
       ],
       "cli": [
         "webhooks"
@@ -4598,13 +4715,19 @@
       "parent": "managed-postgres",
       "routes": [
         "/v1/postgres/databases/{}/restore",
-        "/v1/postgres/databases/{}/restore-drill-runs"
+        "/v1/postgres/databases/{}/restore-drill-runs",
+        "/v1/postgres/recovery"
       ],
       "cli": [
+        "postgres recovery status",
+        "postgres recovery alerts",
         "postgres restore-drill-check",
         "postgres restore-drill-list",
         "postgres restore-drill-plan",
         "postgres restore-drill-run",
+        "postgres restore-drill-schedule set",
+        "postgres restore-drill-schedule status",
+        "postgres restore-drill-schedule disable",
         "postgres restore-drill-status"
       ]
     },
@@ -4626,13 +4749,21 @@
         "githubd"
       ],
       "routes": [
+        "/dashboard/apps/{}/deployments/{}/preview-fix-track",
         "/dashboard/apps/{}/preview",
         "/dashboard/apps/{}/previews",
         "/dashboard/previews",
+        "/v1/apps/{}/debug/preview-requests",
+        "/v1/apps/{}/preview-fix-tracks",
+        "/v1/apps/{}/preview-request",
         "/v1/apps/{}/previews",
         "/v1/orgs/{}/previews",
         "/v1/preview",
-        "/v1/previews"
+        "/v1/previews",
+        "/v1/previews/request",
+        "/v1/previews/request-evidence",
+        "/v1/previews/request-comparison",
+        "/v1/previews/request-comparison/staged"
       ],
       "cli": [
         "preview"
@@ -4876,7 +5007,11 @@
         "app.release_probe_paths",
         "app.revision_pin_ttl_seconds",
         "app.version_affinity_cookie",
-        "app.version_affinity_managed_cookie"
+        "app.version_affinity_managed_cookie",
+        "manifest.event_execution_watch",
+        "manifest.event_handler_check",
+        "manifest.event_loss_policy",
+        "manifest.event_loss_watch"
       ],
       "routes": [
         "/dashboard/apps/{}/release-safety",
@@ -4890,6 +5025,8 @@
         "/v1/deployments/{}/event-handler-check",
         "/v1/deployments/{}/event-recovery",
         "/v1/deployments/{}/event-recovery/executions",
+        "=/v1/deployments/{}/event-routing-incidents/{}/impact",
+        "/v1/deployments/{}/event-routing-incidents/{}/recovery",
         "/v1/deployments/{}/promote-with-prepared-cache",
         "/v1/deployments/{}/timeline",
         "/v1/deployments/{}/traffic"
@@ -5245,7 +5382,8 @@
       "acceptance_test": "pkg/apid/apidserver/handlers_job_registry_auth_test.go::TestJobRegistryCredentialsRoundTrip",
       "routes": [
         "/dashboard/apps/{}/registry-credentials",
-        "/v1/apps/{}/registry-credentials"
+        "/v1/apps/{}/registry-credentials",
+        "/v1/projects/{}/registry-credentials"
       ],
       "cli": [
         "registry"
@@ -5810,8 +5948,9 @@
       "name": "Scenario tests",
       "category": "delivery",
       "description": "Run test scenarios against expiring environments, with record, replay and fault injection.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"
@@ -5887,7 +6026,11 @@
         "/v1/apps/{}/secret-revocations",
         "/v1/apps/{}/secrets",
         "/v1/secret-groups",
-        "/v1/secrets"
+        "/v1/secrets",
+        "/v1/orgs/{}/secret-groups",
+        "/v1/orgs/{}/secret-rotation-policies",
+        "=/v1/orgs/{}/secrets/rotation",
+        "/v1/secret-rotation-policies"
       ],
       "cli": [
         "secret-group",
@@ -6087,6 +6230,9 @@
       "parent": "object-storage",
       "routes": [
         "/dashboard/apps/{}/storage/signed-url",
+        "/v1/apps/{}/buckets/{}/download-plan",
+        "/v1/apps/{}/buckets/{}/download-plan/parts",
+        "/v1/apps/{}/buckets/{}/download-plan/parts/release",
         "/v1/apps/{}/buckets/{}/signed-url",
         "/v1/apps/{}/upload-routes",
         "/v1/orgs/{}/apps/{}/buckets/{}/signed-url"

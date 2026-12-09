@@ -76,6 +76,22 @@ class SourceRefDeployRequest:
     event SHA from becoming stale during a long build. Omit for an
     explicit pinned deployment or a tag.
     """
+    stage_verification_path: str | Unset = UNSET
+    """App-relative GET path that must return HTTP 2xx from the exact candidate before it is ready. Requires
+    reviewed zero-traffic staging of the bound production branch."""
+    stage_github_check: str | Unset = UNSET
+    """Exact GitHub Actions workflow path and job display name in .github/workflows/FILE.yml:JOB format. Requires
+    stage_verification_path."""
+    stage_deployment_check: str | Unset = UNSET
+    """GitHub Actions workflow and job in .github/workflows/FILE.yml:JOB format. Binds the job's run and temporary
+    access to the staged deployment. Requires stage_verification_path and is mutually exclusive with
+    stage_github_check."""
+    stage_browser_check_spec: str | Unset = UNSET
+    """Repository-relative Playwright spec that must pass on the exact candidate before it takes traffic. Requires
+    stage_verification_path."""
+    stage_verification_workflow: bool | Unset = UNSET
+    """Opt in to a GitHub deployment status after this release passes exact production verification. Requires
+    stage_verification_path."""
     format_: SourceRefDeployRequestFormat | Unset = "tarball"
     """Forward-compat field. only supports `tarball`."""
     environment: str | Unset = UNSET
@@ -136,6 +152,16 @@ class SourceRefDeployRequest:
             healthcheck = self.healthcheck.to_dict()
 
         source_branch = self.source_branch
+
+        stage_verification_path = self.stage_verification_path
+
+        stage_github_check = self.stage_github_check
+
+        stage_deployment_check = self.stage_deployment_check
+
+        stage_browser_check_spec = self.stage_browser_check_spec
+
+        stage_verification_workflow = self.stage_verification_workflow
 
         format_: str | Unset = UNSET
         if not isinstance(self.format_, Unset):
@@ -209,6 +235,16 @@ class SourceRefDeployRequest:
             field_dict["healthcheck"] = healthcheck
         if source_branch is not UNSET:
             field_dict["source_branch"] = source_branch
+        if stage_verification_path is not UNSET:
+            field_dict["stage_verification_path"] = stage_verification_path
+        if stage_github_check is not UNSET:
+            field_dict["stage_github_check"] = stage_github_check
+        if stage_deployment_check is not UNSET:
+            field_dict["stage_deployment_check"] = stage_deployment_check
+        if stage_browser_check_spec is not UNSET:
+            field_dict["stage_browser_check_spec"] = stage_browser_check_spec
+        if stage_verification_workflow is not UNSET:
+            field_dict["stage_verification_workflow"] = stage_verification_workflow
         if format_ is not UNSET:
             field_dict["format"] = format_
         if environment is not UNSET:
@@ -275,6 +311,16 @@ class SourceRefDeployRequest:
             healthcheck = DeploymentHealthcheck.from_dict(_healthcheck)
 
         source_branch = d.pop("source_branch", UNSET)
+
+        stage_verification_path = d.pop("stage_verification_path", UNSET)
+
+        stage_github_check = d.pop("stage_github_check", UNSET)
+
+        stage_deployment_check = d.pop("stage_deployment_check", UNSET)
+
+        stage_browser_check_spec = d.pop("stage_browser_check_spec", UNSET)
+
+        stage_verification_workflow = d.pop("stage_verification_workflow", UNSET)
 
         _format_ = d.pop("format", UNSET)
         format_: SourceRefDeployRequestFormat | Unset
@@ -364,6 +410,11 @@ class SourceRefDeployRequest:
             expected_source=expected_source,
             healthcheck=healthcheck,
             source_branch=source_branch,
+            stage_verification_path=stage_verification_path,
+            stage_github_check=stage_github_check,
+            stage_deployment_check=stage_deployment_check,
+            stage_browser_check_spec=stage_browser_check_spec,
+            stage_verification_workflow=stage_verification_workflow,
             format_=format_,
             environment=environment,
             no_triggers=no_triggers,

@@ -9,6 +9,10 @@ import (
 )
 
 type ProjectPromotionAdmissionStore interface {
+	// ProjectEnvironmentPromotionAdmissionAvailable is a read-only snapshot.
+	// Dispatch checks availability again under the admission lock.
+	ProjectEnvironmentPromotionAdmissionAvailable(ctx context.Context, account, id string) (bool, error)
+
 	// Dispatch requires the current health lease and generation. It performs no
 	// external work; capacity and original-intent checks commit with activation.
 	DispatchProjectEnvironmentPromotion(context.Context, string, string, string, int64) (*api.ProjectPromotionHealth, error)
@@ -74,6 +78,12 @@ func queuedPromotionDecision(h *api.ProjectPromotionHealth, action string, now t
 		next.Admission.Reason = "validation_failed"
 	case !now.Before(h.Admission.WaitDeadline):
 		next.Phase, next.Message = "failed", "Promotion expired while waiting for capacity; no workloads were started."
+		switch h.Admission.Reason {
+		case "backup_not_ready":
+			next.Message = "Promotion expired while waiting for a fresh verified destination PostgreSQL backup. No workloads were started."
+		case "postgres_evidence_not_ready":
+			next.Message = "Promotion expired while waiting for PostgreSQL verification evidence. No workloads were started."
+		}
 		next.Admission.Reason = "queue_timeout"
 	default:
 		return h
