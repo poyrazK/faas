@@ -183,3 +183,69 @@ func TestSandboxNamedVolumeCopy(t *testing.T) {
 		t.Fatalf("copied manifest = %+v, %v", m, err)
 	}
 }
+
+// adr: 20261209094558 §2.5 — a persistent writer's pause versions its volume
+// as the VM left it and keeps the writer lease; its resume restores the
+// capture with that version as the volume's newest copy.
+func TestSandboxNamedVolumePauseAndResume(t *testing.T) {
+	_, store := openStore(t)
+	ctx := context.Background()
+	vol, err := store.CreateSandboxNamedVolume(ctx, agentstore.SandboxNamedVolumeCreate{AccountID: account, Name: "data", SizeGB: 2, Max: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: account, Kind: agentstore.SandboxPersistent,
+		Preset: "codex", RAMMB: 2048, VCPU: 2, VolumeGB: 10, NetworkMode: "registries", IdleTimeoutSec: 600,
+		ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100, PersistentMax: 10,
+		Volumes: []agentstore.SandboxVolumeAttach{{Volume: "data", MountPath: "/data", Mode: agentstore.SandboxVolumeRW}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeSandboxSchedd{}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: &memStore{blob: map[string][]byte{}}})
+	done := holdSandbox(t, sbx)
+	waitFor(t, "ready", func() bool { return sandboxState(t, store, sb.ID).State == agentstore.SandboxReady })
+	if _, err := store.PauseSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if got := sandboxState(t, store, sb.ID); got.State != agentstore.SandboxPaused {
+		t.Fatalf("paused session = %+v", got)
+	}
+	fake.mu.Lock()
+	versions := slices.Clone(fake.namedVersions)
+	fake.mu.Unlock()
+	pauseVersion := strings.TrimPrefix(versions[len(versions)-1], vol.ID+"/")
+	v, _ := store.SandboxNamedVolume(ctx, account, vol.ID)
+	if v.WriterSessionID != sb.ID || v.LatestVersion == nil || v.LatestVersion.ID != pauseVersion {
+		t.Fatalf("after the pause = %+v (want version %s)", v, pauseVersion)
+	}
+	if vs, _ := store.SandboxNamedVolumeVersions(ctx, account, vol.ID, 1); len(vs) != 1 || vs[0].Reason != agentstore.SandboxNamedVolumeVersionPause {
+		t.Fatalf("pause version = %+v", vs)
+	}
+	// The sweep does not release a paused writer's lease.
+	if err := sbx.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := store.SandboxNamedVolume(ctx, account, vol.ID); v.WriterSessionID != sb.ID {
+		t.Fatalf("a paused writer lost its lease: %+v", v)
+	}
+
+	if _, err := store.ResumeSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	done = holdSandbox(t, sbx)
+	waitFor(t, "resumed", func() bool { return sandboxState(t, store, sb.ID).State == agentstore.SandboxReady })
+	start := lastStart(t, fake, sb.ID)
+	vols := start.GetNamedVolumes()
+	if start.GetResume() == nil || len(vols) != 1 || vols[0].GetMode() != "rw" || vols[0].GetLatestVersionId() != pauseVersion {
+		t.Fatalf("resume start = %v", start)
+	}
+	if _, err := store.CloseSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if v, _ := store.SandboxNamedVolume(ctx, account, vol.ID); v.WriterSessionID != "" {
+		t.Fatalf("the close's final version kept the lease: %+v", v)
+	}
+}

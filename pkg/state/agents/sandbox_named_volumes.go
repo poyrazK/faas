@@ -47,10 +47,10 @@ var (
 	// named volume read-write, or reading one that had no version
 	// (ADR-20261209094558 §2.5).
 	ErrSandboxVolumeAttached = errors.New("agents: sandbox session holds named volumes a fork cannot carry")
-	// ErrSandboxVolumePersistent: a persistent fork, or a persistent start
-	// of a checkpoint, would carry named volumes; they attach to ephemeral
-	// sessions only.
-	ErrSandboxVolumePersistent = errors.New("agents: named volumes attach to ephemeral sessions only")
+	// ErrNamedVolumeNoVersion: a persistent session reads a volume that has
+	// no stored version. Its resume mounts what its pause left mounted, a
+	// version, never an empty volume made again (ADR-20261209094558 §2.5).
+	ErrNamedVolumeNoVersion = errors.New("agents: a persistent session reads a stored sandbox volume version")
 	// ErrSandboxCheckpointVolumeGone: a volume a checkpoint's sessions
 	// attach was deleted.
 	ErrSandboxCheckpointVolumeGone = errors.New("agents: a sandbox checkpoint's named volume is gone")
@@ -350,7 +350,7 @@ func (s *Store) lockNamedVolume(ctx context.Context, tx pgx.Tx, accountID, ref s
 
 // attachNamedVolumes attaches a new session's named volumes within its
 // admission: a writer takes the lease, a reader its version.
-func (s *Store) attachNamedVolumes(ctx context.Context, tx pgx.Tx, accountID, sessionID string, vols []SandboxVolumeAttach) error {
+func (s *Store) attachNamedVolumes(ctx context.Context, tx pgx.Tx, accountID, sessionID, kind string, vols []SandboxVolumeAttach) error {
 	for i, att := range vols {
 		vol, err := s.lockNamedVolume(ctx, tx, accountID, att.Volume)
 		if err != nil {
@@ -389,6 +389,9 @@ func (s *Store) attachNamedVolumes(ctx context.Context, tx pgx.Tx, accountID, se
 				}
 				version = att.Version
 			}
+			if version == "" && kind == SandboxPersistent {
+				return ErrNamedVolumeNoVersion
+			}
 		default:
 			return fmt.Errorf("attach sandbox volume: mode %q", att.Mode)
 		}
@@ -423,16 +426,13 @@ func (s *Store) SandboxVolumeAttachments(ctx context.Context, sessionID string) 
 // (ADR-20261209094558 §2.5): its read-only versions, which the copy mounts
 // as the capture's memory expects. A writer, or a reader of a volume that
 // had no version, is refused. It reports whether any are carried.
-func (s *Store) carriedVolumes(ctx context.Context, tx pgx.Tx, sessionID, kind string) (bool, error) {
+func (s *Store) carriedVolumes(ctx context.Context, tx pgx.Tx, sessionID string) (bool, error) {
 	c, err := s.q.SandboxSessionVolumeCarry(ctx, tx, sessionID)
 	if err != nil {
 		return false, fmt.Errorf("check sandbox volume attachments: %w", err)
 	}
-	switch {
-	case c.Uncarried > 0:
+	if c.Uncarried > 0 {
 		return false, ErrSandboxVolumeAttached
-	case c.Attached > 0 && kind == SandboxPersistent:
-		return false, ErrSandboxVolumePersistent
 	}
 	return c.Attached > 0, nil
 }
@@ -443,6 +443,8 @@ const (
 	SandboxNamedVolumeVersionEnd      = "end"
 	// SandboxNamedVolumeVersionRequested is a version apid asked for.
 	SandboxNamedVolumeVersionRequested = "requested"
+	// SandboxNamedVolumeVersionPause is the version a pause took.
+	SandboxNamedVolumeVersionPause = "pause"
 )
 
 // SandboxNamedVolumeVersionRecord is a version a writer's vmmd stored.
@@ -460,6 +462,8 @@ type SandboxNamedVolumeVersionRecord struct {
 	// asked vmmd for it, so it answers every request made until then.
 	Requested       bool
 	RequestedBefore time.Time
+	// Pause is the version a pause took: the writer keeps the lease.
+	Pause bool
 }
 
 // RecordSandboxNamedVolumeVersion records a stored version of a named
@@ -476,6 +480,8 @@ func (s *Store) RecordSandboxNamedVolumeVersion(ctx context.Context, sessionID, 
 		reason = SandboxNamedVolumeVersionEnd
 	case v.Requested:
 		reason, before = SandboxNamedVolumeVersionRequested, v.RequestedBefore
+	case v.Pause:
+		reason = SandboxNamedVolumeVersionPause
 	}
 	_, err := s.q.RecordSandboxNamedVolumeVersion(ctx, s.pool, sqlc.RecordSandboxNamedVolumeVersionParams{VersionID: v.VersionID,
 		NodeID: v.NodeID, Final: v.Final, VolumeID: v.VolumeID, SessionID: sessionID, LeaseToken: token, Reason: reason,

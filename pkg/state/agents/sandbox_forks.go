@@ -80,7 +80,7 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 	if !forkable(src) {
 		return nil, ErrSandboxNotForkable
 	}
-	carried, err := s.carriedVolumes(ctx, tx, a.SourceID, a.Kind)
+	carried, err := s.carriedVolumes(ctx, tx, a.SourceID)
 	if err != nil {
 		return nil, err
 	}

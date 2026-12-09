@@ -74,13 +74,21 @@ func TestCreateNamedVolumesRefused(t *testing.T) {
 	}
 }
 
-func TestNamedVolumesNotOnPersistentSessions(t *testing.T) {
+// adr: 20261209094558 §2.5 — a persistent session attaches named volumes,
+// but reads only a stored version: its resume mounts what its pause left.
+func TestNamedVolumesOnPersistentSessions(t *testing.T) {
 	f := newFixture(t)
 	f.h.Persistent, f.h.NamedVolumes = true, true
-	var p api.Problem
 	body := `{"preset":"codex","kind":"persistent","volumes":[{"volume":"data","mount_path":"/data"}]}`
-	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", body, "", &p); code < 400 || p.Code != api.CodeSandboxUnsupported {
-		t.Fatalf("persistent with volumes = %d %+v", code, p)
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", body, "", nil); code != http.StatusCreated {
+		t.Fatalf("persistent with volumes = %d", code)
+	}
+	f.store.err = agentstore.ErrNamedVolumeNoVersion
+	var p api.Problem
+	body = `{"preset":"codex","kind":"persistent","volumes":[{"volume":"data","mount_path":"/data","mode":"ro"}]}`
+	if code := f.call(t, f.h.Create, pro(), http.MethodPost, "/v1/sandboxes", body, "", &p); code != http.StatusConflict ||
+		p.Code != api.CodeSandboxVolumeVersionNotFound {
+		t.Fatalf("persistent reading a volume without a version = %d %+v", code, p)
 	}
 }
 

@@ -250,11 +250,6 @@ func (h *Handler) validVolumes(plan api.Plan, a *agentstore.SandboxAdmission, in
 	if !h.namedVolumesOn() {
 		return namedVolumesUnsupported()
 	}
-	if a.Kind == api.SandboxKindPersistent {
-		// A persistent session pauses, and a session with named volumes
-		// always cold-boots: no capture has their drives.
-		return api.ErrSandboxUnsupported("volumes", "named volumes attach to ephemeral sessions only for now")
-	}
 	if maxN := api.SandboxVolumeAttachMax[plan.PlanIndex()]; len(in) > maxN {
 		return api.ErrAgentLimit(plan, "SandboxVolumeAttachMax", maxN, len(in))
 	}
@@ -332,8 +327,9 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 		return api.ErrSandboxVolumeRWAttached()
 	case errors.Is(err, agentstore.ErrNamedVolumeCopying):
 		return api.ErrSandboxVolumeCopying()
-	case errors.Is(err, agentstore.ErrSandboxVolumePersistent):
-		return api.ErrSandboxUnsupported("volumes", "named volumes attach to ephemeral sessions only for now: start or fork this one with kind ephemeral")
+	case errors.Is(err, agentstore.ErrNamedVolumeNoVersion):
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxVolumeVersionNotFound, "Sandbox volume has no version",
+			"a persistent session reads a stored version, and this volume has none yet; attach it read-write, or publish a version first")
 	case errors.Is(err, agentstore.ErrSandboxCheckpointVolumeGone):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxVolumeNotFound, "Sandbox volume not found",
 			"a named volume this checkpoint's sessions attach was deleted; save a new checkpoint")

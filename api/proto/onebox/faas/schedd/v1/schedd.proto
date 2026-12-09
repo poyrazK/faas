@@ -1833,6 +1833,10 @@ message SandboxRunVolumeBackup {
   bool final = 8;
   // requested marks a version taken because volume_version asked for it.
   bool requested = 9;
+  // pause marks the version a pause took once the VM was captured and
+  // gone: the writer keeps the lease, and its resume restores this one
+  // (ADR-20261209094558 §2.5).
+  bool pause = 10;
 }
 
 message DeleteSandboxVolumeRequest {

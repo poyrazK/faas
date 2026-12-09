@@ -112,9 +112,7 @@ func (s *Store) insertCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCheckp
 	if src.IsTask || src.CloseRequested || (src.State != SandboxReady && src.State != SandboxFrozen) {
 		return "", ErrSandboxNotCheckpointable
 	}
-	// The checkpoint's own kind is the source's; a start chooses its own,
-	// checked then.
-	carried, err := s.carriedVolumes(ctx, tx, a.SessionID, "")
+	carried, err := s.carriedVolumes(ctx, tx, a.SessionID)
 	if err != nil {
 		return "", err
 	}
@@ -270,9 +268,6 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 	vols, err := s.q.CountSandboxCheckpointVolumes(ctx, tx, k.ID)
 	if err != nil {
 		return nil, fmt.Errorf("count checkpoint volumes: %w", err)
-	}
-	if vols > 0 && a.Kind == SandboxPersistent {
-		return nil, ErrSandboxVolumePersistent
 	}
 	var idle pgtype.Int4
 	if a.IdleTimeoutSec > 0 {

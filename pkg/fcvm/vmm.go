@@ -2390,13 +2390,18 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 			return fmt.Errorf("vmm: stage sandbox volume: %w", err)
 		}
 	}
-	// A fork's or checkpoint's read-only named volumes: the same version,
-	// under the jail name its capture recorded (ADR-20261209094558 §2.5).
+	// Named volumes, under the jail names the capture recorded
+	// (ADR-20261209094558 §2.5): a reader's version shared read-only, a
+	// resumed writer's file bound in as the workspace volume is.
 	for i, nv := range spec.SandboxNamedVolumes {
-		if !nv.ReadOnly {
-			return fmt.Errorf("vmm: a capture restores read-only named volumes only (drive %d)", i)
+		name := namedVolumeImageName(namedVolumeDriveID(i))
+		var err error
+		if nv.ReadOnly {
+			_, err = v.stageReadOnlyAsForOwner(ctx, stagingOwner, root, nv.Path, name, l.Instance)
+		} else {
+			_, err = v.stageEphemeralWritableAsForOwner(ctx, stagingOwner, root, nv.Path, name, l.UID, l.GID, l.Instance)
 		}
-		if _, err := v.stageReadOnlyAsForOwner(ctx, stagingOwner, root, nv.Path, namedVolumeImageName(namedVolumeDriveID(i)), l.Instance); err != nil {
+		if err != nil {
 			return fmt.Errorf("vmm: stage named volume %d: %w", i, err)
 		}
 	}

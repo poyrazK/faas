@@ -319,8 +319,8 @@ func TestSandboxCheckpointWithVolume(t *testing.T) {
 
 // adr: 20261209094558 §2.5 — a fork or checkpoint of a session reading a
 // named volume version carries that version: its sessions restore the
-// capture with the same read-only drive. They are ephemeral, and a volume a
-// live checkpoint names is not deleted.
+// capture with the same read-only drive. A volume a live checkpoint names is
+// not deleted.
 func TestSandboxCheckpointCarriesReadOnlyVolumes(t *testing.T) {
 	pool, store := openStore(t)
 	ctx := context.Background()
@@ -348,12 +348,8 @@ func TestSandboxCheckpointCarriesReadOnlyVolumes(t *testing.T) {
 	srcDone := holdSandbox(t, sbx)
 	waitFor(t, "ready", func() bool { return sandboxState(t, store, src.ID).State == agentstore.SandboxReady })
 
-	fork := agentstore.SandboxForkAdmission{AccountID: account, SourceID: src.ID, Count: 1, Kind: "persistent", QueuedMax: 100,
-		PersistentMax: 5, ExpiresAt: time.Now().Add(time.Hour)}
-	if _, err := store.ForkSandbox(ctx, fork); !errors.Is(err, agentstore.ErrSandboxVolumePersistent) {
-		t.Fatalf("a persistent fork carrying volumes: %v", err)
-	}
-	fork.Kind = "ephemeral"
+	fork := agentstore.SandboxForkAdmission{AccountID: account, SourceID: src.ID, Count: 1, Kind: "ephemeral", QueuedMax: 100,
+		ExpiresAt: time.Now().Add(time.Hour)}
 	forks, err := store.ForkSandbox(ctx, fork)
 	if err != nil || len(forks) != 1 {
 		t.Fatalf("fork: %v %v", forks, err)
@@ -397,10 +393,6 @@ func TestSandboxCheckpointCarriesReadOnlyVolumes(t *testing.T) {
 		}
 	}
 
-	if _, err := store.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: account, Ref: "warm", Count: 1,
-		Kind: "persistent", ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100, PersistentMax: 5}); !errors.Is(err, agentstore.ErrSandboxVolumePersistent) {
-		t.Fatalf("a persistent start carrying volumes: %v", err)
-	}
 	sessions, err := startCheckpoint(ctx, store, "warm", 1)
 	if err != nil || len(sessions) != 1 {
 		t.Fatalf("start: %v %v", sessions, err)

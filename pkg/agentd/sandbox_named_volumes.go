@@ -73,7 +73,8 @@ func (s *Sandboxes) askVolumeVersion(ss *session, now time.Time, send func(*sche
 // requested one answers every request apid took before agentd asked.
 func (s *Sandboxes) recordNamedVolumeVersion(ctx context.Context, ss *session, node string, b *scheddpb.SandboxRunVolumeBackup) {
 	rec := agentstore.SandboxNamedVolumeVersionRecord{VolumeID: b.GetNamedVolumeId(), VersionID: b.GetBackupId(), NodeID: node,
-		SizeBytes: b.GetSizeBytes(), DataChunks: int(b.GetDataChunks()), UploadedBytes: b.GetUploadedBytes(), Final: b.GetFinal()}
+		SizeBytes: b.GetSizeBytes(), DataChunks: int(b.GetDataChunks()), UploadedBytes: b.GetUploadedBytes(), Final: b.GetFinal(),
+		Pause: b.GetPause()}
 	if b.GetRequested() {
 		ss.mu.Lock()
 		rec.Requested, rec.RequestedBefore = true, ss.versionAsked

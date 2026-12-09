@@ -541,6 +541,9 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		}
 		// The final versions go out before the stream ends: recording one
 		// releases its writer lease (ADR-20261209094558 §2.4).
+		if err := s.awaitNamedBackups(ctx, act, stream); err != nil {
+			return err
+		}
 		for _, ev := range s.backupNamedVolumes(ctx, act, true, false) {
 			if err := stream.Send(ev); err != nil {
 				return err
@@ -600,6 +603,18 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				// The VM is gone: its last records, then paused, end the
 				// stream (ADR-20261122132055 §2).
 				act.gone.Store(true)
+				// The VM is gone, so each named volume is as the capture
+				// left it: its pause version is what the resume restores
+				// (ADR-20261209094558 §2.5).
+				if err := s.awaitNamedBackups(ctx, act, stream); err != nil {
+					return err
+				}
+				for _, ev := range s.backupNamedVolumes(ctx, act, false, false) {
+					ev.GetVolumeBackup().Pause = true
+					if err := stream.Send(ev); err != nil {
+						return err
+					}
+				}
 				if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 					return err
 				}

@@ -164,10 +164,12 @@ type SandboxVolumeBackup struct {
 	Incremental   bool
 	// NamedVolumeID marks a named volume's version (ADR-20261209094558
 	// §2.4); Final is the one taken as the session ended, Requested one
-	// taken because SandboxOpVolumeVersion asked.
+	// taken because SandboxOpVolumeVersion asked, Pause the one a pause
+	// took.
 	NamedVolumeID string
 	Final         bool
 	Requested     bool
+	Pause         bool
 }
 
 // SandboxNamedVolume is one named volume a session attaches
@@ -1102,7 +1104,8 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				b := event.GetVolumeBackup()
 				err = hooks.VolumeBackup(ctx, SandboxVolumeBackup{ID: b.GetBackupId(), SizeBytes: b.GetSizeBytes(),
 					DataChunks: int(b.GetDataChunks()), UploadedBytes: b.GetUploadedBytes(), BackupMs: b.GetBackupMs(),
-					Incremental: b.GetIncremental(), NamedVolumeID: b.GetNamedVolumeId(), Final: b.GetFinal(), Requested: b.GetRequested()})
+					Incremental: b.GetIncremental(), NamedVolumeID: b.GetNamedVolumeId(), Final: b.GetFinal(), Requested: b.GetRequested(),
+					Pause: b.GetPause()})
 			}
 		case event.GetPauseRefused() != nil:
 			if hooks.PauseRefused != nil {

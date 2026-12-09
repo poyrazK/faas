@@ -423,7 +423,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		}
 	}
 	if len(a.Volumes) > 0 {
-		if err := s.attachNamedVolumes(ctx, tx, a.AccountID, id, a.Volumes); err != nil {
+		if err := s.attachNamedVolumes(ctx, tx, a.AccountID, id, a.Kind, a.Volumes); err != nil {
 			return "", err
 		}
 	}

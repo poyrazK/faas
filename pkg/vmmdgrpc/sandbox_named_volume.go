@@ -94,10 +94,14 @@ func namedVolumesFromProto(start *vmmdpb.RunSandboxStart) ([]*vmmdpb.RunSandboxN
 			return nil, invalid("a named volume's version_id is a UUID, and only a reader's")
 		case v.GetLatestVersionId() != "" && uuid.Validate(v.GetLatestVersionId()) != nil:
 			return nil, invalid("named volume latest_version_id must be a UUID")
-		case start.GetSessionCapture() && (v.GetMode() != "ro" || v.GetVersionId() == ""):
+		case start.GetSessionCapture() && start.GetForkedFrom() != "" && (v.GetMode() != "ro" || v.GetVersionId() == ""):
 			// A fork or checkpoint restores its source's capture with the
 			// same versions (ADR-20261209094558 §2.5).
-			return nil, invalid("a capture restore carries read-only named volume versions only")
+			return nil, invalid("a fork's capture restore carries read-only named volume versions only")
+		case start.GetSessionCapture() && v.GetMode() == "ro" && v.GetVersionId() == "":
+			// A resume mounts what the pause left mounted: a version, never
+			// an empty volume made again.
+			return nil, invalid("a capture restore reads named volume versions only")
 		}
 	}
 	return vols, nil
@@ -259,6 +263,34 @@ func (s *Server) backupNamedVolumesInBackground(ctx context.Context, instance st
 			}
 		}
 	}()
+}
+
+// sandboxEventSender is the stream a session's events go out on.
+type sandboxEventSender interface {
+	Send(*vmmdpb.RunSandboxEvent) error
+}
+
+// awaitNamedBackups waits out a background named volume backup before the
+// final or pause versions, so two never read one volume at once. The
+// stream's loop is waiting here, so the backup's events are sent on from
+// the outbox meanwhile. No background backup starts after it: the session
+// is ending or its VM is gone.
+func (s *Server) awaitNamedBackups(ctx context.Context, act *sandboxActivity, stream sandboxEventSender) error {
+	if len(act.namedWriters) == 0 {
+		return nil
+	}
+	for !act.namedBackingUp.CompareAndSwap(false, true) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case ev := <-act.outbox:
+			if err := stream.Send(ev); err != nil {
+				return err
+			}
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	return nil
 }
 
 // sandboxGuestSyncer flushes a session guest's filesystems.

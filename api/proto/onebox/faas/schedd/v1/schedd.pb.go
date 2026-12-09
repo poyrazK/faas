@@ -6238,7 +6238,11 @@ type SandboxRunVolumeBackup struct {
 	NamedVolumeId string `protobuf:"bytes,7,opt,name=named_volume_id,json=namedVolumeId,proto3" json:"named_volume_id,omitempty"`
 	Final         bool   `protobuf:"varint,8,opt,name=final,proto3" json:"final,omitempty"`
 	// requested marks a version taken because volume_version asked for it.
-	Requested     bool `protobuf:"varint,9,opt,name=requested,proto3" json:"requested,omitempty"`
+	Requested bool `protobuf:"varint,9,opt,name=requested,proto3" json:"requested,omitempty"`
+	// pause marks the version a pause took once the VM was captured and
+	// gone: the writer keeps the lease, and its resume restores this one
+	// (ADR-20261209094558 §2.5).
+	Pause         bool `protobuf:"varint,10,opt,name=pause,proto3" json:"pause,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6332,6 +6336,13 @@ func (x *SandboxRunVolumeBackup) GetFinal() bool {
 func (x *SandboxRunVolumeBackup) GetRequested() bool {
 	if x != nil {
 		return x.Requested
+	}
+	return false
+}
+
+func (x *SandboxRunVolumeBackup) GetPause() bool {
+	if x != nil {
+		return x.Pause
 	}
 	return false
 }
@@ -13129,7 +13140,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x10volume_backup_id\x18\b \x01(\tR\x0evolumeBackupId\x12.\n" +
 	"\x13session_env_checked\x18\t \x01(\bR\x11sessionEnvChecked\"/\n" +
 	"\x15SandboxRunForkRefused\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xb7\x02\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xcd\x02\n" +
 	"\x16SandboxRunVolumeBackup\x12\x1b\n" +
 	"\tbackup_id\x18\x01 \x01(\tR\bbackupId\x12\x1d\n" +
 	"\n" +
@@ -13141,7 +13152,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\vincremental\x18\x06 \x01(\bR\vincremental\x12&\n" +
 	"\x0fnamed_volume_id\x18\a \x01(\tR\rnamedVolumeId\x12\x14\n" +
 	"\x05final\x18\b \x01(\bR\x05final\x12\x1c\n" +
-	"\trequested\x18\t \x01(\bR\trequested\"s\n" +
+	"\trequested\x18\t \x01(\bR\trequested\x12\x14\n" +
+	"\x05pause\x18\n" +
+	" \x01(\bR\x05pause\"s\n" +
 	"\x1aDeleteSandboxVolumeRequest\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
