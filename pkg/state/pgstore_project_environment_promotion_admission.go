@@ -14,6 +14,11 @@ func readPromotionAdmissionCountsDB(ctx context.Context, db sqlc.DBTX, account, 
 	r, err := sqlc.New().ReadPromotionAdmissionCounts(ctx, db, sqlc.ReadPromotionAdmissionCountsParams{AccountID: account, PromotionID: id})
 	return promotionAdmissionCounts{r.FleetActive, r.AccountActive, r.FleetQueued, r.AccountQueued, r.Older}, mapErr(err)
 }
+func (s *PgStore) ProjectEnvironmentPromotionAdmissionAvailable(ctx context.Context, account, id string) (bool, error) {
+	counts, err := readPromotionAdmissionCountsDB(ctx, s.pool, account, id)
+	return err == nil && counts.waitingReason() == "", err
+}
+
 func consumePromotionAdmissionApprovalDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironmentPromotion) (*ProjectEnvironmentApproval, error) {
 	var r sqlc.ConsumePromotionAdmissionApprovalRow
 	err := pgx.ErrNoRows
@@ -101,10 +106,10 @@ func validateQueuedPromotionDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironm
 			return mapErr(err)
 		}
 	}
-	return nil
+	return checkQueuedPromotionBackupPolicyDB(ctx, tx, p, captured)
 }
 func queueIntentConflict(err error) bool {
-	return errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidArgument) || errors.Is(err, ErrReleaseConfigurationTransferUnsupported) || errors.Is(err, ErrPromotionWorkerNotReady)
+	return errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidArgument) || errors.Is(err, ErrReleaseConfigurationTransferUnsupported) || errors.Is(err, ErrPromotionWorkerNotReady) || errors.Is(err, ErrProjectEnvironmentBackupPolicyChanged)
 }
 
 func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, account, id, token string, generation int64) (*api.ProjectPromotionHealth, error) {
@@ -151,11 +156,32 @@ func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, accou
 		if counts.waitingReason() != "" {
 			return clonePromotionHealth(h), nil
 		}
-		if err = validateQueuedPromotionDB(ctx, tx, promotionFromHealthOwner(row)); err != nil {
+		p := promotionFromHealthOwner(row)
+		p.WriterEvidence, err = readPromotionWriterEvidence(ctx, tx, p)
+		if err != nil {
+			return nil, err
+		}
+		writer, err := queuedPromotionWriterCheck(ctx, p, token, generation)
+		if err != nil {
+			return nil, err
+		}
+		err = validateQueuedPromotionDB(ctx, tx, p)
+		backupWaiting := errors.Is(err, ErrProjectEnvironmentBackupFreshnessRequired) ||
+			errors.Is(err, ErrProjectEnvironmentBackupGateUnavailable)
+		if err != nil && !backupWaiting {
 			if !queueIntentConflict(err) {
 				return nil, err
 			}
 			next = queuedPromotionDecision(h, "conflict", now)
+			if errors.Is(err, ErrProjectEnvironmentBackupPolicyChanged) {
+				next.Message = "Destination PostgreSQL backup policy changed. Preview and approve again."
+			} else if writer != nil {
+				conflict := writerSnapshotConflict(p.WriterEvidence.Receipt.Admission.Verdict, writer, now)
+				if err := savePromotionWriterDispatch(ctx, tx, id, conflict); err != nil {
+					return nil, err
+				}
+				next = queuedPromotionWriterConflict(h, now)
+			}
 		} else {
 			// Validation cannot extend either the queue wait or the claim ownership.
 			now = time.Now().UTC()
@@ -168,9 +194,51 @@ func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, accou
 				return nil, ErrConflict
 			}
 			if next.Generation == h.Generation {
-				next = startQueuedPromotion(h, now)
-				if err = q.AuthorizePromotionQueueDispatch(ctx, tx, sqlc.AuthorizePromotionQueueDispatchParams{PromotionID: id, Generation: generation, LeaseToken: token}); err != nil {
-					return nil, mapErr(err)
+				p.SchemaEvidence, err = readPromotionSchemaEvidence(ctx, tx, p)
+				if err != nil {
+					return nil, err
+				}
+				check, err := queuedPromotionSchemaCheck(ctx, p, token, generation)
+				if err != nil {
+					return nil, err
+				}
+				if check != nil {
+					if err := savePromotionSchemaDispatch(ctx, tx, id, *check); err != nil {
+						return nil, err
+					}
+				}
+				if err := savePromotionWriterDispatch(ctx, tx, id, writer); err != nil {
+					return nil, err
+				}
+				switch {
+				case writer != nil && writer.Verdict.Status != "passed" && !writer.Verdict.Retryable():
+					next = queuedPromotionWriterConflict(h, now)
+				case check != nil && check.Verdict.RequiresReview():
+					next = queuedPromotionSchemaConflict(h, now)
+				case backupWaiting:
+					if h.Admission.Reason != "backup_not_ready" {
+						next = clonePromotionHealth(h)
+						next.Admission.Reason = "backup_not_ready"
+						next.Message = "Waiting for a fresh verified destination PostgreSQL backup. No workloads have started."
+						next.Generation++
+					}
+				case (check != nil && check.Verdict.Status != "match") || (writer != nil && writer.Verdict.Status != "passed"):
+					if h.Admission.Reason == "backup_not_ready" {
+						next = clonePromotionHealth(h)
+						next.Admission.Reason = "postgres_evidence_not_ready"
+						next.Message = "Waiting for PostgreSQL verification evidence. No workloads have started."
+						next.Generation++
+					}
+				default:
+					next = startQueuedPromotion(h, now)
+					if writer != nil {
+						if err = q.AuthorizePromotionWriterDispatch(ctx, tx, sqlc.AuthorizePromotionWriterDispatchParams{PromotionID: id, Generation: generation, LeaseToken: token}); err != nil {
+							return nil, mapErr(err)
+						}
+					}
+					if err = q.AuthorizePromotionQueueDispatch(ctx, tx, sqlc.AuthorizePromotionQueueDispatchParams{PromotionID: id, Generation: generation, LeaseToken: token}); err != nil {
+						return nil, mapErr(err)
+					}
 				}
 			}
 		}
@@ -183,12 +251,14 @@ func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, accou
 		return nil, ErrConflict
 	}
 
-	if err = savePromotionHealthDB(ctx, tx, id, h.Generation, next); err != nil {
-		return nil, err
-	}
-	status, verification, message := promotionHealthResult(next)
-	if err = q.UpdatePromotionHealthResult(ctx, tx, sqlc.UpdatePromotionHealthResultParams{PromotionID: id, Status: status, VerificationStatus: verification, ErrorMessage: message}); err != nil {
-		return nil, mapErr(err)
+	if next.Generation != h.Generation {
+		if err = savePromotionHealthDB(ctx, tx, id, h.Generation, next); err != nil {
+			return nil, err
+		}
+		status, verification, message := promotionHealthResult(next)
+		if err = q.UpdatePromotionHealthResult(ctx, tx, sqlc.UpdatePromotionHealthResultParams{PromotionID: id, Status: status, VerificationStatus: verification, ErrorMessage: message}); err != nil {
+			return nil, mapErr(err)
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err

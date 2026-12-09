@@ -101,3 +101,45 @@ func TestPreflightNamedConsentAndRecreatedEnvironment(t *testing.T) {
 		t.Fatal("preflight mutated intent")
 	}
 }
+
+func TestPreflightCommittedConfiguration(t *testing.T) {
+	f, _, _ := newReleaseFixture(t, false)
+	sha := strings.Repeat("a", 40)
+	var calls int
+	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/apps/alpha/source-review" {
+			f.serveHTTP(w, r)
+			return
+		}
+		calls++
+		var request api.SourceReviewRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || r.Method != http.MethodPost ||
+			request != (api.SourceReviewRequest{Repo: "octo/shop", Ref: sha, CheckConfiguration: true}) {
+			t.Errorf("source review request = %+v, %v", request, err)
+		}
+		appID := f.app.ID
+		if calls == 2 {
+			appID = "replaced-app"
+		}
+		_ = json.NewEncoder(w).Encode(api.SourceReviewResponse{AppID: appID, Repo: "octo/shop", CommitSHA: sha,
+			ConfigurationPreflight: &api.SourceConfigurationPreflight{AppID: appID, App: "alpha", Scope: api.DefaultEnvScope, CommitSHA: sha,
+				Status: api.SourceConfigurationBlocked, Checks: []api.SourceConfigurationCheck{
+					{Kind: "managed_postgres", Key: "DATABASE_URL", Status: "missing", NextAction: "Bind the database in production."},
+				}}})
+	}))
+	defer b.Close()
+	session, ctx := connectConfiguredTestServer(t, b, Options{APIBase: b.URL, AllowedApps: map[string]string{"alpha": f.app.ID}}, "2026-07-28")
+	args := preflightArgs{App: "alpha", Repo: "octo/shop", CommitSHA: sha}
+	out := callTool(t, ctx, session, "gregale_preflight", args, false)
+	var configuration api.SourceConfigurationPreflight
+	if err := json.Unmarshal(out["configuration_preflight"], &configuration); err != nil ||
+		!configuration.Matches("alpha", f.app.ID, sha) || configuration.Status != api.SourceConfigurationBlocked ||
+		configuration.Checks[0].Key != "DATABASE_URL" {
+		t.Fatalf("configuration = %+v, %v", configuration, err)
+	}
+	out = callTool(t, ctx, session, "gregale_preflight", args, false)
+	if encoded := string(out["configuration_preflight"]); !strings.Contains(encoded, `"status":"unknown"`) ||
+		strings.Contains(encoded, "DATABASE_URL") || strings.Contains(encoded, "replaced-app") || f.writes != 0 {
+		t.Fatalf("preflight accepted a replaced app or mutated intent: %s", encoded)
+	}
+}

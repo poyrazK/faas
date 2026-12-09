@@ -11,30 +11,186 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const admitNativePostgresRefreshVerification = `-- name: AdmitNativePostgresRefreshVerification :execrows
+WITH candidate AS (
+    SELECT r.database_id, r.id, r.owner_id, r.org_id, r.policy_subject, r.configuration_id, r.plan_digest, r.bucket_account_id, r.bucket_app_id, r.bucket_id, r.archive_id, r.verification_id, r.state, r.created_at, r.delivered_at, r.archive_key, r.manifest_sha256, r.error_code, r.finished_at, r.batch_id FROM native_postgres_backup_refreshes r
+    JOIN managed_postgres_databases d ON d.id = r.database_id
+    WHERE r.state = 'awaiting_verification' AND d.state = 'ready'
+      AND r.delivered_at > statement_timestamp() - interval '3 hours'
+      AND d.account_id::text = r.owner_id AND COALESCE(d.org_id::text, '') = r.org_id
+      AND NOT EXISTS (
+          SELECT 1 FROM native_postgres_backup_verifications v
+          WHERE v.database_id = r.database_id AND v.finished_at IS NULL
+      )
+    ORDER BY r.delivered_at, r.database_id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
+), admitted AS (
+    INSERT INTO native_postgres_backup_verifications
+    (database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at)
+    SELECT database_id, verification_id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id,
+           bucket_id, archive_key, manifest_sha256, delivered_at
+    FROM candidate ON CONFLICT DO NOTHING RETURNING database_id, id
+)
+UPDATE native_postgres_backup_refreshes r SET state = 'verifying'
+FROM admitted WHERE (r.database_id, r.verification_id) = (admitted.database_id, admitted.id)
+`
+
+func (q *Queries) AdmitNativePostgresRefreshVerification(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, admitNativePostgresRefreshVerification)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const admitNativePostgresScheduledBackupVerification = `-- name: AdmitNativePostgresScheduledBackupVerification :execrows
+WITH candidate AS (
+    SELECT s.database_id, s.owner_id, s.org_id, s.bucket_account_id, s.bucket_app_id, s.bucket_id, s.utc_minute, s.next_run_at, s.retry_at, s.run_id, s.run_deadline, s.export_queued, s.lease_token, s.lease_until, s.last_success_at, s.last_archive_key, s.last_error_code, s.last_manifest_sha256, s.last_manifest_archive_key, s.verification_policy_subject, s.verification_pending, s.configuration_id, s.refresh_run, s.last_scheduled_archive_key, s.last_scheduled_at, s.last_scheduled_configuration_id FROM native_postgres_backup_schedules s
+    JOIN managed_postgres_databases d ON d.id = s.database_id
+    WHERE s.verification_pending AND s.verification_policy_subject <> ''
+      AND s.last_success_at IS NOT NULL AND s.last_archive_key = s.last_manifest_archive_key
+      AND s.last_manifest_sha256 IS NOT NULL
+      AND d.state = 'ready' AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+      AND NOT EXISTS (
+          SELECT 1 FROM native_postgres_backup_verifications v
+          WHERE v.database_id = s.database_id AND v.finished_at IS NULL
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM native_postgres_reviewed_backup_first_runs r
+          WHERE (r.database_id, r.configuration_id, r.scheduled_at, r.archive_key) =
+                (s.database_id, s.last_scheduled_configuration_id, s.last_scheduled_at, s.last_archive_key)
+            AND s.last_scheduled_archive_key = s.last_archive_key
+            AND r.state = 'awaiting_verification'
+            AND r.delivered_at <= statement_timestamp() - interval '3 hours'
+      )
+    ORDER BY s.last_success_at, s.database_id
+    LIMIT 1 FOR UPDATE OF s SKIP LOCKED
+), admitted AS (
+    INSERT INTO native_postgres_backup_verifications
+    (database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at,
+     scheduled_at, schedule_configuration_id)
+    SELECT database_id, $1, owner_id, org_id, verification_policy_subject, bucket_account_id, bucket_app_id,
+           bucket_id, last_archive_key, last_manifest_sha256, last_success_at,
+           CASE WHEN last_scheduled_archive_key = last_archive_key THEN last_scheduled_at END,
+           CASE WHEN last_scheduled_archive_key = last_archive_key THEN last_scheduled_configuration_id END
+    FROM candidate
+    ON CONFLICT DO NOTHING
+    RETURNING database_id
+)
+UPDATE native_postgres_backup_schedules s SET verification_pending = false
+FROM admitted WHERE s.database_id = admitted.database_id
+`
+
+func (q *Queries) AdmitNativePostgresScheduledBackupVerification(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, admitNativePostgresScheduledBackupVerification, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const advanceNativePostgresBackupVerification = `-- name: AdvanceNativePostgresBackupVerification :execrows
+UPDATE native_postgres_backup_verifications SET
+    state = $1, error_code = $2, cleanup_code = $3,
+    captured_at = COALESCE($4, captured_at),
+    checked_at = COALESCE($5, checked_at),
+    cleanup_started_at = CASE WHEN $1 = 'cleaning_up' THEN COALESCE(cleanup_started_at, clock_timestamp())
+        ELSE cleanup_started_at END,
+    finished_at = CASE WHEN $1 IN ('passed', 'failed') THEN clock_timestamp() END,
+    retry_at = clock_timestamp() + make_interval(secs => $6::double precision),
+    lease_token = NULL, lease_until = NULL
+WHERE database_id = $7 AND id = $8 AND lease_token = $9 AND lease_until > clock_timestamp()
+`
+
+type AdvanceNativePostgresBackupVerificationParams struct {
+	State        string
+	ErrorCode    string
+	CleanupCode  string
+	CapturedAt   pgtype.Timestamptz
+	CheckedAt    pgtype.Timestamptz
+	RetrySeconds float64
+	DatabaseID   pgtype.UUID
+	ID           pgtype.UUID
+	LeaseToken   pgtype.UUID
+}
+
+func (q *Queries) AdvanceNativePostgresBackupVerification(ctx context.Context, db DBTX, arg AdvanceNativePostgresBackupVerificationParams) (int64, error) {
+	result, err := db.Exec(ctx, advanceNativePostgresBackupVerification,
+		arg.State,
+		arg.ErrorCode,
+		arg.CleanupCode,
+		arg.CapturedAt,
+		arg.CheckedAt,
+		arg.RetrySeconds,
+		arg.DatabaseID,
+		arg.ID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const claimDueNativePostgresBackupRefreshBatch = `-- name: ClaimDueNativePostgresBackupRefreshBatch :one
+WITH candidate AS (
+    SELECT b.id FROM native_postgres_backup_refresh_batches b
+    WHERE b.finished_at IS NULL AND b.retry_at <= clock_timestamp()
+      AND NOT EXISTS (
+        SELECT 1 FROM native_postgres_backup_refreshes r
+        WHERE r.batch_id = b.id AND r.finished_at IS NULL
+      )
+    ORDER BY b.retry_at, b.id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE native_postgres_backup_refresh_batches b
+SET retry_at = clock_timestamp() + interval '30 seconds'
+FROM candidate WHERE b.id = candidate.id
+RETURNING b.id, b.environment_id, b.owner_id, b.org_id, b.plan_digest, b.scope_digest, b.plan, b.created_at, b.finished_at, b.error_code, b.retry_at
+`
+
+func (q *Queries) ClaimDueNativePostgresBackupRefreshBatch(ctx context.Context, db DBTX) (NativePostgresBackupRefreshBatch, error) {
+	row := db.QueryRow(ctx, claimDueNativePostgresBackupRefreshBatch)
+	var i NativePostgresBackupRefreshBatch
+	err := row.Scan(
+		&i.ID,
+		&i.EnvironmentID,
+		&i.OwnerID,
+		&i.OrgID,
+		&i.PlanDigest,
+		&i.ScopeDigest,
+		&i.Plan,
+		&i.CreatedAt,
+		&i.FinishedAt,
+		&i.ErrorCode,
+		&i.RetryAt,
+	)
+	return i, err
+}
+
 const claimNativePostgresBackupSchedule = `-- name: ClaimNativePostgresBackupSchedule :one
 UPDATE native_postgres_backup_schedules SET
     lease_token = $1,
-    lease_until = clock_timestamp() + interval '17 minutes',
-    run_id = COALESCE(run_id, $2),
+    lease_until = clock_timestamp() + make_interval(secs => $2::double precision),
+    run_id = COALESCE(run_id, $3),
     run_deadline = COALESCE(run_deadline, clock_timestamp() + interval '3 hours')
 WHERE database_id = (
     SELECT s.database_id FROM native_postgres_backup_schedules s
     JOIN managed_postgres_databases d ON d.id = s.database_id
     WHERE d.state = 'ready' AND d.account_id::text = s.owner_id AND coalesce(d.org_id::text, '') = s.org_id
-      AND s.next_run_at <= clock_timestamp() AND s.retry_at <= clock_timestamp()
+      AND (s.next_run_at <= clock_timestamp() OR s.refresh_run) AND s.retry_at <= clock_timestamp()
       AND (s.lease_until IS NULL OR s.lease_until <= clock_timestamp())
     ORDER BY s.retry_at, s.database_id LIMIT 1 FOR UPDATE OF s SKIP LOCKED
 )
-RETURNING database_id, owner_id, org_id, bucket_account_id, bucket_app_id, bucket_id, utc_minute, next_run_at, retry_at, run_id, run_deadline, export_queued, lease_token, lease_until, last_success_at, last_archive_key, last_error_code
+RETURNING database_id, owner_id, org_id, bucket_account_id, bucket_app_id, bucket_id, utc_minute, next_run_at, retry_at, run_id, run_deadline, export_queued, lease_token, lease_until, last_success_at, last_archive_key, last_error_code, last_manifest_sha256, last_manifest_archive_key, verification_policy_subject, verification_pending, configuration_id, refresh_run, last_scheduled_archive_key, last_scheduled_at, last_scheduled_configuration_id
 `
 
 type ClaimNativePostgresBackupScheduleParams struct {
-	LeaseToken pgtype.UUID
-	RunID      pgtype.UUID
+	LeaseToken   pgtype.UUID
+	LeaseSeconds float64
+	RunID        pgtype.UUID
 }
 
 func (q *Queries) ClaimNativePostgresBackupSchedule(ctx context.Context, db DBTX, arg ClaimNativePostgresBackupScheduleParams) (NativePostgresBackupSchedule, error) {
-	row := db.QueryRow(ctx, claimNativePostgresBackupSchedule, arg.LeaseToken, arg.RunID)
+	row := db.QueryRow(ctx, claimNativePostgresBackupSchedule, arg.LeaseToken, arg.LeaseSeconds, arg.RunID)
 	var i NativePostgresBackupSchedule
 	err := row.Scan(
 		&i.DatabaseID,
@@ -54,14 +210,97 @@ func (q *Queries) ClaimNativePostgresBackupSchedule(ctx context.Context, db DBTX
 		&i.LastSuccessAt,
 		&i.LastArchiveKey,
 		&i.LastErrorCode,
+		&i.LastManifestSha256,
+		&i.LastManifestArchiveKey,
+		&i.VerificationPolicySubject,
+		&i.VerificationPending,
+		&i.ConfigurationID,
+		&i.RefreshRun,
+		&i.LastScheduledArchiveKey,
+		&i.LastScheduledAt,
+		&i.LastScheduledConfigurationID,
 	)
 	return i, err
+}
+
+const claimNativePostgresBackupVerification = `-- name: ClaimNativePostgresBackupVerification :one
+UPDATE native_postgres_backup_verifications v SET
+    lease_token = $1,
+    lease_until = clock_timestamp() + make_interval(secs => $2::double precision),
+    started_at = COALESCE(v.started_at, CASE
+        WHEN v.state <> 'queued' OR v.lease_token IS NOT NULL THEN v.created_at
+        ELSE clock_timestamp()
+    END)
+WHERE (v.database_id, v.id) = (
+    SELECT pending.database_id, pending.id FROM native_postgres_backup_verifications pending
+    WHERE pending.finished_at IS NULL AND pending.retry_at <= clock_timestamp()
+      AND (pending.lease_until IS NULL OR pending.lease_until <= clock_timestamp())
+    ORDER BY pending.retry_at, pending.database_id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+RETURNING database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id, started_at
+`
+
+type ClaimNativePostgresBackupVerificationParams struct {
+	LeaseToken   pgtype.UUID
+	LeaseSeconds float64
+}
+
+func (q *Queries) ClaimNativePostgresBackupVerification(ctx context.Context, db DBTX, arg ClaimNativePostgresBackupVerificationParams) (NativePostgresBackupVerification, error) {
+	row := db.QueryRow(ctx, claimNativePostgresBackupVerification, arg.LeaseToken, arg.LeaseSeconds)
+	var i NativePostgresBackupVerification
+	err := row.Scan(
+		&i.DatabaseID,
+		&i.ID,
+		&i.OwnerID,
+		&i.OrgID,
+		&i.PolicySubject,
+		&i.BucketAccountID,
+		&i.BucketAppID,
+		&i.BucketID,
+		&i.ArchiveKey,
+		&i.ManifestSha256,
+		&i.DeliveredAt,
+		&i.CreatedAt,
+		&i.RetryAt,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.State,
+		&i.ErrorCode,
+		&i.CleanupCode,
+		&i.CapturedAt,
+		&i.CheckedAt,
+		&i.FinishedAt,
+		&i.CleanupStartedAt,
+		&i.ScheduledAt,
+		&i.ScheduleConfigurationID,
+		&i.StartedAt,
+	)
+	return i, err
+}
+
+const countNativePostgresRetainedExports = `-- name: CountNativePostgresRetainedExports :one
+SELECT count(*) FROM native_postgres_exports e
+LEFT JOIN native_postgres_backup_schedules s ON e.state = 'ready' AND s.database_id = e.database_id
+    AND s.run_id = e.id AND s.owner_id = e.owner_id AND s.org_id = e.org_id
+WHERE e.owner_id = $1 AND e.org_id = $2 AND greatest(e.expires_at, s.run_deadline) > clock_timestamp()
+`
+
+type CountNativePostgresRetainedExportsParams struct {
+	OwnerID string
+	OrgID   string
+}
+
+func (q *Queries) CountNativePostgresRetainedExports(ctx context.Context, db DBTX, arg CountNativePostgresRetainedExportsParams) (int64, error) {
+	row := db.QueryRow(ctx, countNativePostgresRetainedExports, arg.OwnerID, arg.OrgID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const deleteNativePostgresBackupSchedule = `-- name: DeleteNativePostgresBackupSchedule :execrows
 DELETE FROM native_postgres_backup_schedules
 WHERE database_id = $1 AND owner_id = $2 AND org_id = $3
-  AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+  AND NOT refresh_run AND (lease_until IS NULL OR lease_until <= clock_timestamp())
 `
 
 type DeleteNativePostgresBackupScheduleParams struct {
@@ -78,23 +317,197 @@ func (q *Queries) DeleteNativePostgresBackupSchedule(ctx context.Context, db DBT
 	return result.RowsAffected(), nil
 }
 
+const expireNativePostgresBackupRefreshBatchAdmission = `-- name: ExpireNativePostgresBackupRefreshBatchAdmission :execrows
+UPDATE native_postgres_backup_refresh_batches b
+SET finished_at = clock_timestamp(), error_code = COALESCE(NULLIF(b.error_code, ''), 'batch_admission_timeout')
+WHERE b.id = $1 AND b.finished_at IS NULL AND b.retry_at = $2
+  AND b.created_at <= statement_timestamp() - interval '3 hours'
+  AND NOT EXISTS (
+      SELECT 1 FROM native_postgres_backup_refreshes r
+      WHERE r.batch_id = b.id
+        AND (r.finished_at IS NULL OR r.finished_at > statement_timestamp() - interval '3 hours')
+  )
+`
+
+type ExpireNativePostgresBackupRefreshBatchAdmissionParams struct {
+	ID           pgtype.UUID
+	ClaimedUntil pgtype.Timestamptz
+}
+
+// Start the next item's admission window when the previous refresh finishes.
+func (q *Queries) ExpireNativePostgresBackupRefreshBatchAdmission(ctx context.Context, db DBTX, arg ExpireNativePostgresBackupRefreshBatchAdmissionParams) (int64, error) {
+	result, err := db.Exec(ctx, expireNativePostgresBackupRefreshBatchAdmission, arg.ID, arg.ClaimedUntil)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const expireReviewedBackupFirstRunVerificationWaits = `-- name: ExpireReviewedBackupFirstRunVerificationWaits :exec
+WITH expired AS (
+    SELECT s.database_id, r.plan_id,
+           CASE WHEN d.state = 'ready' AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+                THEN 'verification_admission_timeout' ELSE 'source_unavailable' END AS error_code
+    FROM native_postgres_backup_schedules s
+    JOIN managed_postgres_databases d ON d.id = s.database_id
+    JOIN native_postgres_reviewed_backup_first_runs r
+      ON (r.database_id, r.configuration_id, r.scheduled_at, r.archive_key) =
+         (s.database_id, s.last_scheduled_configuration_id, s.last_scheduled_at, s.last_archive_key)
+    WHERE r.state = 'awaiting_verification' AND s.verification_pending
+      AND s.last_scheduled_archive_key = s.last_archive_key
+      AND r.delivered_at <= statement_timestamp() - interval '3 hours'
+      AND d.state <> 'deleted'
+    ORDER BY r.delivered_at, r.plan_id LIMIT 100 FOR UPDATE OF s SKIP LOCKED
+), released AS (
+    UPDATE native_postgres_backup_schedules s SET verification_pending = false
+    FROM expired e WHERE s.database_id = e.database_id
+    RETURNING e.plan_id, e.error_code
+)
+UPDATE native_postgres_reviewed_backup_first_runs r
+SET state = 'verification_unavailable', completed_at = clock_timestamp(), error_code = e.error_code
+FROM released e WHERE r.plan_id = e.plan_id AND r.state = 'awaiting_verification'
+`
+
+// Serialize with scheduled verification admission on the schedule row.
+func (q *Queries) ExpireReviewedBackupFirstRunVerificationWaits(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, expireReviewedBackupFirstRunVerificationWaits)
+	return err
+}
+
+const expireUnavailableReviewedBackupFirstRunDeliveries = `-- name: ExpireUnavailableReviewedBackupFirstRunDeliveries :exec
+WITH expired AS (
+    SELECT s.database_id, date_trunc('day', statement_timestamp(), 'UTC') + make_interval(mins => s.utc_minute) AS utc_slot
+    FROM native_postgres_backup_schedules s
+    JOIN managed_postgres_databases d ON d.id = s.database_id
+    JOIN native_postgres_reviewed_backup_first_runs r
+      ON (r.database_id, r.configuration_id, r.scheduled_at, r.run_id) =
+         (s.database_id, s.configuration_id, s.next_run_at, s.run_id)
+    WHERE r.state = 'delivering' AND NOT s.refresh_run AND d.state NOT IN ('ready', 'deleted')
+      AND s.run_deadline <= statement_timestamp()
+      AND (s.lease_until IS NULL OR s.lease_until <= statement_timestamp())
+    ORDER BY s.run_deadline, s.database_id LIMIT 100 FOR UPDATE OF s SKIP LOCKED
+), next_slots AS (
+    SELECT database_id,
+        CASE WHEN utc_slot > statement_timestamp() THEN utc_slot ELSE utc_slot + interval '24 hours' END AS next_run_at
+    FROM expired
+)
+UPDATE native_postgres_backup_schedules s SET
+    run_id = NULL, run_deadline = NULL, export_queued = false, lease_token = NULL, lease_until = NULL,
+    next_run_at = n.next_run_at, retry_at = n.next_run_at, last_error_code = 'run_deadline_exceeded'
+FROM next_slots n WHERE s.database_id = n.database_id
+`
+
+// Lock the schedule first so the normal completion trigger settles its matching receipt.
+func (q *Queries) ExpireUnavailableReviewedBackupFirstRunDeliveries(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, expireUnavailableReviewedBackupFirstRunDeliveries)
+	return err
+}
+
+const finishNativePostgresBackupRefreshBatch = `-- name: FinishNativePostgresBackupRefreshBatch :exec
+UPDATE native_postgres_backup_refresh_batches
+SET finished_at = clock_timestamp(), error_code = $1
+WHERE id = $2 AND finished_at IS NULL
+`
+
+type FinishNativePostgresBackupRefreshBatchParams struct {
+	ErrorCode string
+	ID        pgtype.UUID
+}
+
+func (q *Queries) FinishNativePostgresBackupRefreshBatch(ctx context.Context, db DBTX, arg FinishNativePostgresBackupRefreshBatchParams) error {
+	_, err := db.Exec(ctx, finishNativePostgresBackupRefreshBatch, arg.ErrorCode, arg.ID)
+	return err
+}
+
+const finishNativePostgresBackupRefreshDelivery = `-- name: FinishNativePostgresBackupRefreshDelivery :execrows
+UPDATE native_postgres_backup_refreshes SET
+    state = CASE WHEN $1::text = '' THEN 'awaiting_verification' ELSE 'failed' END,
+    delivered_at = $2, archive_key = $3,
+    manifest_sha256 = $4, error_code = $1,
+    finished_at = CASE WHEN $1 <> '' THEN clock_timestamp() END
+WHERE database_id = $5 AND archive_id = $6 AND state = 'delivering'
+`
+
+type FinishNativePostgresBackupRefreshDeliveryParams struct {
+	ErrorCode      string
+	DeliveredAt    pgtype.Timestamptz
+	ArchiveKey     pgtype.Text
+	ManifestSha256 pgtype.Text
+	DatabaseID     pgtype.UUID
+	ArchiveID      pgtype.UUID
+}
+
+func (q *Queries) FinishNativePostgresBackupRefreshDelivery(ctx context.Context, db DBTX, arg FinishNativePostgresBackupRefreshDeliveryParams) (int64, error) {
+	result, err := db.Exec(ctx, finishNativePostgresBackupRefreshDelivery,
+		arg.ErrorCode,
+		arg.DeliveredAt,
+		arg.ArchiveKey,
+		arg.ManifestSha256,
+		arg.DatabaseID,
+		arg.ArchiveID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishNativePostgresBackupRefreshVerification = `-- name: FinishNativePostgresBackupRefreshVerification :exec
+UPDATE native_postgres_backup_refreshes SET
+    state = $1, finished_at = clock_timestamp(), error_code = $2
+WHERE database_id = $3 AND verification_id = $4 AND state = 'verifying'
+`
+
+type FinishNativePostgresBackupRefreshVerificationParams struct {
+	State          string
+	ErrorCode      string
+	DatabaseID     pgtype.UUID
+	VerificationID pgtype.UUID
+}
+
+func (q *Queries) FinishNativePostgresBackupRefreshVerification(ctx context.Context, db DBTX, arg FinishNativePostgresBackupRefreshVerificationParams) error {
+	_, err := db.Exec(ctx, finishNativePostgresBackupRefreshVerification,
+		arg.State,
+		arg.ErrorCode,
+		arg.DatabaseID,
+		arg.VerificationID,
+	)
+	return err
+}
+
 const finishNativePostgresBackupSchedule = `-- name: FinishNativePostgresBackupSchedule :execrows
 UPDATE native_postgres_backup_schedules SET
     lease_token = NULL, lease_until = NULL, run_id = NULL, run_deadline = NULL, export_queued = false,
-    next_run_at = $1, retry_at = $1,
+    refresh_run = false,
+    next_run_at = CASE WHEN refresh_run THEN next_run_at ELSE $1 END,
+    retry_at = CASE WHEN refresh_run THEN next_run_at ELSE $1 END,
     last_success_at = COALESCE($2, last_success_at),
     last_archive_key = COALESCE($3, last_archive_key),
-    last_error_code = NULLIF($4::text, '')
-WHERE database_id = $5 AND lease_token = $6 AND lease_until > clock_timestamp()
+    last_manifest_archive_key = COALESCE($3, last_manifest_archive_key),
+    last_manifest_sha256 = COALESCE($4, last_manifest_sha256),
+    last_scheduled_archive_key = CASE
+        WHEN $2::timestamptz IS NULL THEN last_scheduled_archive_key
+        WHEN NOT refresh_run AND verification_policy_subject <> '' THEN $3::text END,
+    last_scheduled_at = CASE
+        WHEN $2::timestamptz IS NULL THEN last_scheduled_at
+        WHEN NOT refresh_run AND verification_policy_subject <> '' THEN next_run_at END,
+    last_scheduled_configuration_id = CASE
+        WHEN $2::timestamptz IS NULL THEN last_scheduled_configuration_id
+        WHEN NOT refresh_run AND verification_policy_subject <> '' THEN configuration_id END,
+    verification_pending = CASE WHEN $2::timestamptz IS NULL THEN verification_pending
+        ELSE NOT refresh_run AND verification_policy_subject <> '' AND $3::text IS NOT NULL AND $4::text IS NOT NULL END,
+    last_error_code = NULLIF($5::text, '')
+WHERE database_id = $6 AND lease_token = $7 AND lease_until > clock_timestamp()
 `
 
 type FinishNativePostgresBackupScheduleParams struct {
-	NextRunAt  pgtype.Timestamptz
-	SuccessAt  pgtype.Timestamptz
-	ArchiveKey pgtype.Text
-	ErrorCode  string
-	DatabaseID pgtype.UUID
-	LeaseToken pgtype.UUID
+	NextRunAt      pgtype.Timestamptz
+	SuccessAt      pgtype.Timestamptz
+	ArchiveKey     pgtype.Text
+	ManifestSha256 pgtype.Text
+	ErrorCode      string
+	DatabaseID     pgtype.UUID
+	LeaseToken     pgtype.UUID
 }
 
 func (q *Queries) FinishNativePostgresBackupSchedule(ctx context.Context, db DBTX, arg FinishNativePostgresBackupScheduleParams) (int64, error) {
@@ -102,6 +515,7 @@ func (q *Queries) FinishNativePostgresBackupSchedule(ctx context.Context, db DBT
 		arg.NextRunAt,
 		arg.SuccessAt,
 		arg.ArchiveKey,
+		arg.ManifestSha256,
 		arg.ErrorCode,
 		arg.DatabaseID,
 		arg.LeaseToken,
@@ -112,8 +526,89 @@ func (q *Queries) FinishNativePostgresBackupSchedule(ctx context.Context, db DBT
 	return result.RowsAffected(), nil
 }
 
+const getNativePostgresBackupRefresh = `-- name: GetNativePostgresBackupRefresh :one
+SELECT database_id, id, owner_id, org_id, policy_subject, configuration_id, plan_digest, bucket_account_id, bucket_app_id, bucket_id, archive_id, verification_id, state, created_at, delivered_at, archive_key, manifest_sha256, error_code, finished_at, batch_id FROM native_postgres_backup_refreshes
+WHERE database_id = $1 AND owner_id = $2 AND org_id = $3 AND id = $4
+`
+
+type GetNativePostgresBackupRefreshParams struct {
+	DatabaseID pgtype.UUID
+	OwnerID    string
+	OrgID      string
+	ID         pgtype.UUID
+}
+
+func (q *Queries) GetNativePostgresBackupRefresh(ctx context.Context, db DBTX, arg GetNativePostgresBackupRefreshParams) (NativePostgresBackupRefresh, error) {
+	row := db.QueryRow(ctx, getNativePostgresBackupRefresh,
+		arg.DatabaseID,
+		arg.OwnerID,
+		arg.OrgID,
+		arg.ID,
+	)
+	var i NativePostgresBackupRefresh
+	err := row.Scan(
+		&i.DatabaseID,
+		&i.ID,
+		&i.OwnerID,
+		&i.OrgID,
+		&i.PolicySubject,
+		&i.ConfigurationID,
+		&i.PlanDigest,
+		&i.BucketAccountID,
+		&i.BucketAppID,
+		&i.BucketID,
+		&i.ArchiveID,
+		&i.VerificationID,
+		&i.State,
+		&i.CreatedAt,
+		&i.DeliveredAt,
+		&i.ArchiveKey,
+		&i.ManifestSha256,
+		&i.ErrorCode,
+		&i.FinishedAt,
+		&i.BatchID,
+	)
+	return i, err
+}
+
+const getNativePostgresBackupRefreshBatch = `-- name: GetNativePostgresBackupRefreshBatch :one
+SELECT id, environment_id, owner_id, org_id, plan_digest, scope_digest, plan, created_at, finished_at, error_code, retry_at FROM native_postgres_backup_refresh_batches
+WHERE id = $1 AND environment_id = $2 AND owner_id = $3 AND org_id = $4
+`
+
+type GetNativePostgresBackupRefreshBatchParams struct {
+	ID            pgtype.UUID
+	EnvironmentID pgtype.UUID
+	OwnerID       string
+	OrgID         string
+}
+
+func (q *Queries) GetNativePostgresBackupRefreshBatch(ctx context.Context, db DBTX, arg GetNativePostgresBackupRefreshBatchParams) (NativePostgresBackupRefreshBatch, error) {
+	row := db.QueryRow(ctx, getNativePostgresBackupRefreshBatch,
+		arg.ID,
+		arg.EnvironmentID,
+		arg.OwnerID,
+		arg.OrgID,
+	)
+	var i NativePostgresBackupRefreshBatch
+	err := row.Scan(
+		&i.ID,
+		&i.EnvironmentID,
+		&i.OwnerID,
+		&i.OrgID,
+		&i.PlanDigest,
+		&i.ScopeDigest,
+		&i.Plan,
+		&i.CreatedAt,
+		&i.FinishedAt,
+		&i.ErrorCode,
+		&i.RetryAt,
+	)
+	return i, err
+}
+
 const getNativePostgresBackupSchedule = `-- name: GetNativePostgresBackupSchedule :one
-SELECT database_id, owner_id, org_id, bucket_account_id, bucket_app_id, bucket_id, utc_minute, next_run_at, retry_at, run_id, run_deadline, export_queued, lease_token, lease_until, last_success_at, last_archive_key, last_error_code FROM native_postgres_backup_schedules
+SELECT database_id, owner_id, org_id, bucket_account_id, bucket_app_id, bucket_id, utc_minute, next_run_at, retry_at, run_id, run_deadline, export_queued, lease_token, lease_until, last_success_at, last_archive_key, last_error_code, last_manifest_sha256, last_manifest_archive_key, verification_policy_subject, verification_pending, configuration_id, refresh_run, last_scheduled_archive_key, last_scheduled_at, last_scheduled_configuration_id FROM native_postgres_backup_schedules
 WHERE database_id = $1 AND owner_id = $2 AND org_id = $3
 `
 
@@ -144,8 +639,969 @@ func (q *Queries) GetNativePostgresBackupSchedule(ctx context.Context, db DBTX, 
 		&i.LastSuccessAt,
 		&i.LastArchiveKey,
 		&i.LastErrorCode,
+		&i.LastManifestSha256,
+		&i.LastManifestArchiveKey,
+		&i.VerificationPolicySubject,
+		&i.VerificationPending,
+		&i.ConfigurationID,
+		&i.RefreshRun,
+		&i.LastScheduledArchiveKey,
+		&i.LastScheduledAt,
+		&i.LastScheduledConfigurationID,
 	)
 	return i, err
+}
+
+const getNativePostgresBackupVerification = `-- name: GetNativePostgresBackupVerification :one
+SELECT database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id, started_at FROM native_postgres_backup_verifications
+WHERE database_id = $1 AND owner_id = $2 AND org_id = $3 AND id = $4
+`
+
+type GetNativePostgresBackupVerificationParams struct {
+	DatabaseID pgtype.UUID
+	OwnerID    string
+	OrgID      string
+	ID         pgtype.UUID
+}
+
+func (q *Queries) GetNativePostgresBackupVerification(ctx context.Context, db DBTX, arg GetNativePostgresBackupVerificationParams) (NativePostgresBackupVerification, error) {
+	row := db.QueryRow(ctx, getNativePostgresBackupVerification,
+		arg.DatabaseID,
+		arg.OwnerID,
+		arg.OrgID,
+		arg.ID,
+	)
+	var i NativePostgresBackupVerification
+	err := row.Scan(
+		&i.DatabaseID,
+		&i.ID,
+		&i.OwnerID,
+		&i.OrgID,
+		&i.PolicySubject,
+		&i.BucketAccountID,
+		&i.BucketAppID,
+		&i.BucketID,
+		&i.ArchiveKey,
+		&i.ManifestSha256,
+		&i.DeliveredAt,
+		&i.CreatedAt,
+		&i.RetryAt,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.State,
+		&i.ErrorCode,
+		&i.CleanupCode,
+		&i.CapturedAt,
+		&i.CheckedAt,
+		&i.FinishedAt,
+		&i.CleanupStartedAt,
+		&i.ScheduledAt,
+		&i.ScheduleConfigurationID,
+		&i.StartedAt,
+	)
+	return i, err
+}
+
+const insertNativePostgresBackupRefresh = `-- name: InsertNativePostgresBackupRefresh :one
+INSERT INTO native_postgres_backup_refreshes
+(database_id, id, owner_id, org_id, policy_subject, configuration_id, plan_digest, bucket_account_id, bucket_app_id, bucket_id, batch_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT DO NOTHING RETURNING database_id, id, owner_id, org_id, policy_subject, configuration_id, plan_digest, bucket_account_id, bucket_app_id, bucket_id, archive_id, verification_id, state, created_at, delivered_at, archive_key, manifest_sha256, error_code, finished_at, batch_id
+`
+
+type InsertNativePostgresBackupRefreshParams struct {
+	DatabaseID      pgtype.UUID
+	ID              pgtype.UUID
+	OwnerID         string
+	OrgID           string
+	PolicySubject   string
+	ConfigurationID pgtype.UUID
+	PlanDigest      string
+	BucketAccountID pgtype.UUID
+	BucketAppID     pgtype.UUID
+	BucketID        pgtype.UUID
+	BatchID         pgtype.UUID
+}
+
+func (q *Queries) InsertNativePostgresBackupRefresh(ctx context.Context, db DBTX, arg InsertNativePostgresBackupRefreshParams) (NativePostgresBackupRefresh, error) {
+	row := db.QueryRow(ctx, insertNativePostgresBackupRefresh,
+		arg.DatabaseID,
+		arg.ID,
+		arg.OwnerID,
+		arg.OrgID,
+		arg.PolicySubject,
+		arg.ConfigurationID,
+		arg.PlanDigest,
+		arg.BucketAccountID,
+		arg.BucketAppID,
+		arg.BucketID,
+		arg.BatchID,
+	)
+	var i NativePostgresBackupRefresh
+	err := row.Scan(
+		&i.DatabaseID,
+		&i.ID,
+		&i.OwnerID,
+		&i.OrgID,
+		&i.PolicySubject,
+		&i.ConfigurationID,
+		&i.PlanDigest,
+		&i.BucketAccountID,
+		&i.BucketAppID,
+		&i.BucketID,
+		&i.ArchiveID,
+		&i.VerificationID,
+		&i.State,
+		&i.CreatedAt,
+		&i.DeliveredAt,
+		&i.ArchiveKey,
+		&i.ManifestSha256,
+		&i.ErrorCode,
+		&i.FinishedAt,
+		&i.BatchID,
+	)
+	return i, err
+}
+
+const insertNativePostgresBackupRefreshBatch = `-- name: InsertNativePostgresBackupRefreshBatch :execrows
+INSERT INTO native_postgres_backup_refresh_batches (id, environment_id, owner_id, org_id, plan_digest, scope_digest, plan, retry_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT DO NOTHING
+`
+
+type InsertNativePostgresBackupRefreshBatchParams struct {
+	ID            pgtype.UUID
+	EnvironmentID pgtype.UUID
+	OwnerID       string
+	OrgID         string
+	PlanDigest    string
+	ScopeDigest   string
+	Plan          []byte
+	RetryAt       pgtype.Timestamptz
+}
+
+func (q *Queries) InsertNativePostgresBackupRefreshBatch(ctx context.Context, db DBTX, arg InsertNativePostgresBackupRefreshBatchParams) (int64, error) {
+	result, err := db.Exec(ctx, insertNativePostgresBackupRefreshBatch,
+		arg.ID,
+		arg.EnvironmentID,
+		arg.OwnerID,
+		arg.OrgID,
+		arg.PlanDigest,
+		arg.ScopeDigest,
+		arg.Plan,
+		arg.RetryAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const latestNativePostgresBackupVerification = `-- name: LatestNativePostgresBackupVerification :one
+SELECT v.database_id, v.id, v.owner_id, v.org_id, v.policy_subject, v.bucket_account_id, v.bucket_app_id, v.bucket_id, v.archive_key, v.manifest_sha256, v.delivered_at, v.created_at, v.retry_at, v.lease_token, v.lease_until, v.state, v.error_code, v.cleanup_code, v.captured_at, v.checked_at, v.finished_at, v.cleanup_started_at, v.scheduled_at, v.schedule_configuration_id, v.started_at FROM native_postgres_backup_verifications v
+WHERE v.database_id = $1 AND v.owner_id = $2 AND v.org_id = $3
+  AND (NOT $4::boolean OR v.state = 'passed')
+  AND (NOT $5::boolean OR (
+      v.state IN ('passed', 'failed') AND EXISTS (
+          SELECT 1 FROM native_postgres_backup_schedules s
+          WHERE s.database_id = v.database_id AND s.owner_id = v.owner_id AND s.org_id = v.org_id
+            AND (v.archive_key, v.delivered_at, v.bucket_account_id, v.bucket_app_id, v.bucket_id)
+                = (s.last_archive_key, s.last_success_at, s.bucket_account_id, s.bucket_app_id, s.bucket_id)
+      )
+  ))
+ORDER BY v.created_at DESC, v.id DESC LIMIT 1
+`
+
+type LatestNativePostgresBackupVerificationParams struct {
+	DatabaseID      pgtype.UUID
+	OwnerID         string
+	OrgID           string
+	PassedOnly      bool
+	DeliveryVerdict bool
+}
+
+func (q *Queries) LatestNativePostgresBackupVerification(ctx context.Context, db DBTX, arg LatestNativePostgresBackupVerificationParams) (NativePostgresBackupVerification, error) {
+	row := db.QueryRow(ctx, latestNativePostgresBackupVerification,
+		arg.DatabaseID,
+		arg.OwnerID,
+		arg.OrgID,
+		arg.PassedOnly,
+		arg.DeliveryVerdict,
+	)
+	var i NativePostgresBackupVerification
+	err := row.Scan(
+		&i.DatabaseID,
+		&i.ID,
+		&i.OwnerID,
+		&i.OrgID,
+		&i.PolicySubject,
+		&i.BucketAccountID,
+		&i.BucketAppID,
+		&i.BucketID,
+		&i.ArchiveKey,
+		&i.ManifestSha256,
+		&i.DeliveredAt,
+		&i.CreatedAt,
+		&i.RetryAt,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.State,
+		&i.ErrorCode,
+		&i.CleanupCode,
+		&i.CapturedAt,
+		&i.CheckedAt,
+		&i.FinishedAt,
+		&i.CleanupStartedAt,
+		&i.ScheduledAt,
+		&i.ScheduleConfigurationID,
+		&i.StartedAt,
+	)
+	return i, err
+}
+
+const listNativePostgresBackupBatchRefreshes = `-- name: ListNativePostgresBackupBatchRefreshes :many
+SELECT r.database_id, r.id, r.owner_id, r.org_id, r.policy_subject, r.configuration_id, r.plan_digest, r.bucket_account_id, r.bucket_app_id, r.bucket_id, r.archive_id, r.verification_id, r.state, r.created_at, r.delivered_at, r.archive_key, r.manifest_sha256, r.error_code, r.finished_at, r.batch_id FROM native_postgres_backup_refreshes r
+WHERE r.batch_id = $1 ORDER BY r.database_id
+`
+
+func (q *Queries) ListNativePostgresBackupBatchRefreshes(ctx context.Context, db DBTX, batchID pgtype.UUID) ([]NativePostgresBackupRefresh, error) {
+	rows, err := db.Query(ctx, listNativePostgresBackupBatchRefreshes, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NativePostgresBackupRefresh{}
+	for rows.Next() {
+		var i NativePostgresBackupRefresh
+		if err := rows.Scan(
+			&i.DatabaseID,
+			&i.ID,
+			&i.OwnerID,
+			&i.OrgID,
+			&i.PolicySubject,
+			&i.ConfigurationID,
+			&i.PlanDigest,
+			&i.BucketAccountID,
+			&i.BucketAppID,
+			&i.BucketID,
+			&i.ArchiveID,
+			&i.VerificationID,
+			&i.State,
+			&i.CreatedAt,
+			&i.DeliveredAt,
+			&i.ArchiveKey,
+			&i.ManifestSha256,
+			&i.ErrorCode,
+			&i.FinishedAt,
+			&i.BatchID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockNativePostgresBackupRefreshBatch = `-- name: LockNativePostgresBackupRefreshBatch :one
+SELECT id, environment_id, owner_id, org_id, plan_digest, scope_digest, plan, created_at, finished_at, error_code, retry_at FROM native_postgres_backup_refresh_batches
+WHERE id = $1 AND environment_id = $2 AND owner_id = $3 AND org_id = $4
+FOR UPDATE
+`
+
+type LockNativePostgresBackupRefreshBatchParams struct {
+	ID            pgtype.UUID
+	EnvironmentID pgtype.UUID
+	OwnerID       string
+	OrgID         string
+}
+
+func (q *Queries) LockNativePostgresBackupRefreshBatch(ctx context.Context, db DBTX, arg LockNativePostgresBackupRefreshBatchParams) (NativePostgresBackupRefreshBatch, error) {
+	row := db.QueryRow(ctx, lockNativePostgresBackupRefreshBatch,
+		arg.ID,
+		arg.EnvironmentID,
+		arg.OwnerID,
+		arg.OrgID,
+	)
+	var i NativePostgresBackupRefreshBatch
+	err := row.Scan(
+		&i.ID,
+		&i.EnvironmentID,
+		&i.OwnerID,
+		&i.OrgID,
+		&i.PlanDigest,
+		&i.ScopeDigest,
+		&i.Plan,
+		&i.CreatedAt,
+		&i.FinishedAt,
+		&i.ErrorCode,
+		&i.RetryAt,
+	)
+	return i, err
+}
+
+const lockNativePostgresBackupRefreshSchedule = `-- name: LockNativePostgresBackupRefreshSchedule :one
+SELECT s.database_id, s.owner_id, s.org_id, s.bucket_account_id, s.bucket_app_id, s.bucket_id, s.utc_minute, s.next_run_at, s.retry_at, s.run_id, s.run_deadline, s.export_queued, s.lease_token, s.lease_until, s.last_success_at, s.last_archive_key, s.last_error_code, s.last_manifest_sha256, s.last_manifest_archive_key, s.verification_policy_subject, s.verification_pending, s.configuration_id, s.refresh_run, s.last_scheduled_archive_key, s.last_scheduled_at, s.last_scheduled_configuration_id FROM native_postgres_backup_schedules s
+JOIN managed_postgres_databases d ON d.id = s.database_id
+WHERE s.database_id = $1 AND s.owner_id = $2 AND s.org_id = $3
+  AND d.state = 'ready' AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+FOR UPDATE OF s
+`
+
+type LockNativePostgresBackupRefreshScheduleParams struct {
+	DatabaseID pgtype.UUID
+	OwnerID    string
+	OrgID      string
+}
+
+func (q *Queries) LockNativePostgresBackupRefreshSchedule(ctx context.Context, db DBTX, arg LockNativePostgresBackupRefreshScheduleParams) (NativePostgresBackupSchedule, error) {
+	row := db.QueryRow(ctx, lockNativePostgresBackupRefreshSchedule, arg.DatabaseID, arg.OwnerID, arg.OrgID)
+	var i NativePostgresBackupSchedule
+	err := row.Scan(
+		&i.DatabaseID,
+		&i.OwnerID,
+		&i.OrgID,
+		&i.BucketAccountID,
+		&i.BucketAppID,
+		&i.BucketID,
+		&i.UtcMinute,
+		&i.NextRunAt,
+		&i.RetryAt,
+		&i.RunID,
+		&i.RunDeadline,
+		&i.ExportQueued,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.LastSuccessAt,
+		&i.LastArchiveKey,
+		&i.LastErrorCode,
+		&i.LastManifestSha256,
+		&i.LastManifestArchiveKey,
+		&i.VerificationPolicySubject,
+		&i.VerificationPending,
+		&i.ConfigurationID,
+		&i.RefreshRun,
+		&i.LastScheduledArchiveKey,
+		&i.LastScheduledAt,
+		&i.LastScheduledConfigurationID,
+	)
+	return i, err
+}
+
+const pruneNativePostgresBackupRefreshBatches = `-- name: PruneNativePostgresBackupRefreshBatches :exec
+DELETE FROM native_postgres_backup_refresh_batches b
+WHERE b.id IN (
+    SELECT candidate.id FROM native_postgres_backup_refresh_batches candidate
+    WHERE candidate.finished_at < clock_timestamp() - interval '30 days'
+       OR (candidate.finished_at IS NULL AND candidate.retry_at IS NULL
+           AND candidate.created_at < clock_timestamp() - interval '30 days'
+           AND NOT EXISTS (
+               SELECT 1 FROM native_postgres_backup_refreshes r
+               WHERE r.batch_id = candidate.id AND r.finished_at IS NULL
+           ))
+    ORDER BY candidate.created_at LIMIT 100 FOR UPDATE SKIP LOCKED
+)
+`
+
+func (q *Queries) PruneNativePostgresBackupRefreshBatches(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, pruneNativePostgresBackupRefreshBatches)
+	return err
+}
+
+const pruneNativePostgresBackupRefreshes = `-- name: PruneNativePostgresBackupRefreshes :exec
+DELETE FROM native_postgres_backup_refreshes
+WHERE (database_id, id) IN (
+    SELECT f.database_id, f.id FROM native_postgres_backup_refreshes f
+    WHERE f.finished_at < clock_timestamp() - interval '30 days' AND f.batch_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM native_postgres_reviewed_backup_recoveries l
+                      WHERE (l.database_id, l.operation_id) = (f.database_id, f.id))
+    ORDER BY f.finished_at LIMIT 100
+)
+`
+
+func (q *Queries) PruneNativePostgresBackupRefreshes(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, pruneNativePostgresBackupRefreshes)
+	return err
+}
+
+const pruneNativePostgresBackupVerifications = `-- name: PruneNativePostgresBackupVerifications :exec
+DELETE FROM native_postgres_backup_verifications
+WHERE (database_id, id) IN (
+    SELECT database_id, id FROM native_postgres_backup_verifications
+    WHERE finished_at < clock_timestamp() - interval '30 days'
+    ORDER BY finished_at LIMIT 100
+)
+`
+
+func (q *Queries) PruneNativePostgresBackupVerifications(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, pruneNativePostgresBackupVerifications)
+	return err
+}
+
+const readEnvironmentPostgresBackupRefreshes = `-- name: ReadEnvironmentPostgresBackupRefreshes :many
+SELECT d.id AS database_id,
+       d.name AS database_name,
+       (d.state = 'ready' AND s.database_id IS NOT NULL AND s.run_id IS NULL) AS can_plan,
+       s.next_run_at,
+       COALESCE(s.verification_policy_subject <> '', false)::boolean AS verify_after_delivery,
+       COALESCE(d.state = 'ready' AND s.run_id IS NULL AND s.retry_at <= s.next_run_at, false)::boolean AS scheduled_start_known,
+       active.id AS active_refresh_id,
+       r.id AS operation_id,
+       CASE WHEN r.state = 'delivering' AND x.state IS DISTINCT FROM 'ready' THEN 'exporting'
+            WHEN r.state = 'verifying' AND v.state = 'cleaning_up' THEN 'cleaning_up'
+            ELSE COALESCE(r.state, '') END::text AS refresh_state,
+       CASE WHEN r.delivered_at IS NOT NULL THEN r.archive_id END::uuid AS archive_id,
+       COALESCE(r.error_code, '')::text AS error_code
+FROM managed_postgres_databases d
+LEFT JOIN native_postgres_backup_schedules s ON s.database_id = d.id
+    AND s.owner_id = d.account_id::text AND s.org_id = $1
+LEFT JOIN native_postgres_backup_refreshes active ON active.database_id = d.id
+    AND active.owner_id = d.account_id::text AND active.org_id = $1 AND active.finished_at IS NULL
+LEFT JOIN native_postgres_backup_refreshes r ON r.database_id = d.id
+    AND r.owner_id = d.account_id::text AND r.org_id = $1
+    AND r.id = CASE WHEN d.id = $2::uuid THEN $3::uuid
+                    ELSE active.id END
+LEFT JOIN native_postgres_exports x ON x.id = r.archive_id AND x.database_id = d.id
+    AND x.owner_id = r.owner_id AND x.org_id = r.org_id
+    AND (x.expires_at > clock_timestamp()
+         OR (x.state = 'ready' AND s.run_id = x.id AND s.run_deadline > clock_timestamp()))
+LEFT JOIN native_postgres_backup_verifications v ON v.database_id = d.id AND v.id = r.verification_id
+    AND v.owner_id = r.owner_id AND v.org_id = r.org_id
+WHERE d.id = ANY($4::uuid[]) AND COALESCE(d.org_id::text, '') = $1
+`
+
+type ReadEnvironmentPostgresBackupRefreshesParams struct {
+	OrgID             string
+	FollowDatabaseID  pgtype.UUID
+	FollowOperationID pgtype.UUID
+	DatabaseIds       []pgtype.UUID
+}
+
+type ReadEnvironmentPostgresBackupRefreshesRow struct {
+	DatabaseID          pgtype.UUID
+	DatabaseName        string
+	CanPlan             pgtype.Bool
+	NextRunAt           pgtype.Timestamptz
+	VerifyAfterDelivery bool
+	ScheduledStartKnown bool
+	ActiveRefreshID     pgtype.UUID
+	OperationID         pgtype.UUID
+	RefreshState        string
+	ArchiveID           pgtype.UUID
+	ErrorCode           string
+}
+
+func (q *Queries) ReadEnvironmentPostgresBackupRefreshes(ctx context.Context, db DBTX, arg ReadEnvironmentPostgresBackupRefreshesParams) ([]ReadEnvironmentPostgresBackupRefreshesRow, error) {
+	rows, err := db.Query(ctx, readEnvironmentPostgresBackupRefreshes,
+		arg.OrgID,
+		arg.FollowDatabaseID,
+		arg.FollowOperationID,
+		arg.DatabaseIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadEnvironmentPostgresBackupRefreshesRow{}
+	for rows.Next() {
+		var i ReadEnvironmentPostgresBackupRefreshesRow
+		if err := rows.Scan(
+			&i.DatabaseID,
+			&i.DatabaseName,
+			&i.CanPlan,
+			&i.NextRunAt,
+			&i.VerifyAfterDelivery,
+			&i.ScheduledStartKnown,
+			&i.ActiveRefreshID,
+			&i.OperationID,
+			&i.RefreshState,
+			&i.ArchiveID,
+			&i.ErrorCode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readNativePostgresBackupBatchTimings = `-- name: ReadNativePostgresBackupBatchTimings :many
+WITH targets AS (
+    SELECT unnest($1::uuid[]) AS database_id, unnest($2::uuid[]) AS operation_id,
+           unnest($3::text[]) AS plan_digest, unnest($4::boolean[]) AS after_delivery,
+           $5::timestamptz AS evaluated_at, $6::text AS org_id,
+           $7::uuid AS batch_id
+)
+SELECT d.id AS database_id,
+       child.created_at AS child_created_at, child.delivered_at AS child_delivered_at,
+       ARRAY(
+           SELECT EXTRACT(EPOCH FROM history.finished_at -
+               CASE WHEN target.after_delivery THEN history.delivered_at ELSE history.created_at END)::double precision
+           FROM native_postgres_backup_refreshes history
+           WHERE history.database_id = target.database_id AND history.owner_id = d.account_id::text
+             AND history.org_id = target.org_id AND history.plan_digest = target.plan_digest
+             AND history.id <> target.operation_id AND history.state = 'passed'
+             AND history.created_at <= history.delivered_at AND history.delivered_at < history.finished_at
+             AND history.created_at >= target.evaluated_at - interval '30 days'
+             AND history.finished_at <= target.evaluated_at
+           ORDER BY history.finished_at DESC, history.id DESC LIMIT 7
+       )::double precision[] AS duration_seconds
+FROM targets target
+JOIN managed_postgres_databases d ON d.id = target.database_id AND COALESCE(d.org_id::text, '') = target.org_id
+LEFT JOIN native_postgres_backup_refreshes child ON child.database_id = target.database_id
+    AND child.id = target.operation_id AND child.batch_id = target.batch_id
+    AND child.owner_id = d.account_id::text AND child.org_id = target.org_id AND child.plan_digest = target.plan_digest
+`
+
+type ReadNativePostgresBackupBatchTimingsParams struct {
+	DatabaseIds   []pgtype.UUID
+	OperationIds  []pgtype.UUID
+	PlanDigests   []string
+	AfterDelivery []bool
+	EvaluatedAt   pgtype.Timestamptz
+	OrgID         string
+	BatchID       pgtype.UUID
+}
+
+type ReadNativePostgresBackupBatchTimingsRow struct {
+	DatabaseID       pgtype.UUID
+	ChildCreatedAt   pgtype.Timestamptz
+	ChildDeliveredAt pgtype.Timestamptz
+	DurationSeconds  []float64
+}
+
+func (q *Queries) ReadNativePostgresBackupBatchTimings(ctx context.Context, db DBTX, arg ReadNativePostgresBackupBatchTimingsParams) ([]ReadNativePostgresBackupBatchTimingsRow, error) {
+	rows, err := db.Query(ctx, readNativePostgresBackupBatchTimings,
+		arg.DatabaseIds,
+		arg.OperationIds,
+		arg.PlanDigests,
+		arg.AfterDelivery,
+		arg.EvaluatedAt,
+		arg.OrgID,
+		arg.BatchID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadNativePostgresBackupBatchTimingsRow{}
+	for rows.Next() {
+		var i ReadNativePostgresBackupBatchTimingsRow
+		if err := rows.Scan(
+			&i.DatabaseID,
+			&i.ChildCreatedAt,
+			&i.ChildDeliveredAt,
+			&i.DurationSeconds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readNativePostgresRecoveryBackupDeliveries = `-- name: ReadNativePostgresRecoveryBackupDeliveries :many
+SELECT s.database_id, s.owner_id, s.org_id, s.bucket_account_id, s.bucket_app_id, s.bucket_id, s.utc_minute, s.next_run_at, s.retry_at, s.run_id, s.run_deadline, s.export_queued, s.lease_token, s.lease_until, s.last_success_at, s.last_archive_key, s.last_error_code, s.last_manifest_sha256, s.last_manifest_archive_key, s.verification_policy_subject, s.verification_pending, s.configuration_id, s.refresh_run, s.last_scheduled_archive_key, s.last_scheduled_at, s.last_scheduled_configuration_id, COALESCE(e.manifest, 'null'::jsonb) AS legacy_manifest
+FROM native_postgres_backup_schedules s
+JOIN managed_postgres_databases d ON d.id = s.database_id
+ AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+LEFT JOIN native_postgres_exports e ON e.database_id = s.database_id
+ AND e.owner_id = s.owner_id AND e.org_id = s.org_id
+ AND e.id = substring(s.last_archive_key from '/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[.]dump$')::uuid
+ AND e.state = 'ready' AND e.expires_at > clock_timestamp()
+ AND (s.last_manifest_sha256 IS NULL OR s.last_manifest_archive_key IS DISTINCT FROM s.last_archive_key)
+WHERE d.id = ANY($1::uuid[])
+`
+
+type ReadNativePostgresRecoveryBackupDeliveriesRow struct {
+	NativePostgresBackupSchedule NativePostgresBackupSchedule
+	LegacyManifest               []byte
+}
+
+func (q *Queries) ReadNativePostgresRecoveryBackupDeliveries(ctx context.Context, db DBTX, databaseIds []pgtype.UUID) ([]ReadNativePostgresRecoveryBackupDeliveriesRow, error) {
+	rows, err := db.Query(ctx, readNativePostgresRecoveryBackupDeliveries, databaseIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadNativePostgresRecoveryBackupDeliveriesRow{}
+	for rows.Next() {
+		var i ReadNativePostgresRecoveryBackupDeliveriesRow
+		if err := rows.Scan(
+			&i.NativePostgresBackupSchedule.DatabaseID,
+			&i.NativePostgresBackupSchedule.OwnerID,
+			&i.NativePostgresBackupSchedule.OrgID,
+			&i.NativePostgresBackupSchedule.BucketAccountID,
+			&i.NativePostgresBackupSchedule.BucketAppID,
+			&i.NativePostgresBackupSchedule.BucketID,
+			&i.NativePostgresBackupSchedule.UtcMinute,
+			&i.NativePostgresBackupSchedule.NextRunAt,
+			&i.NativePostgresBackupSchedule.RetryAt,
+			&i.NativePostgresBackupSchedule.RunID,
+			&i.NativePostgresBackupSchedule.RunDeadline,
+			&i.NativePostgresBackupSchedule.ExportQueued,
+			&i.NativePostgresBackupSchedule.LeaseToken,
+			&i.NativePostgresBackupSchedule.LeaseUntil,
+			&i.NativePostgresBackupSchedule.LastSuccessAt,
+			&i.NativePostgresBackupSchedule.LastArchiveKey,
+			&i.NativePostgresBackupSchedule.LastErrorCode,
+			&i.NativePostgresBackupSchedule.LastManifestSha256,
+			&i.NativePostgresBackupSchedule.LastManifestArchiveKey,
+			&i.NativePostgresBackupSchedule.VerificationPolicySubject,
+			&i.NativePostgresBackupSchedule.VerificationPending,
+			&i.NativePostgresBackupSchedule.ConfigurationID,
+			&i.NativePostgresBackupSchedule.RefreshRun,
+			&i.NativePostgresBackupSchedule.LastScheduledArchiveKey,
+			&i.NativePostgresBackupSchedule.LastScheduledAt,
+			&i.NativePostgresBackupSchedule.LastScheduledConfigurationID,
+			&i.LegacyManifest,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readNativePostgresRecoveryBackupRuns = `-- name: ReadNativePostgresRecoveryBackupRuns :many
+WITH requested AS (
+    SELECT false AS passed_only, false AS delivery_verdict
+    UNION ALL SELECT true, false
+    UNION ALL SELECT false, true
+)
+SELECT v.database_id, v.id, v.owner_id, v.org_id, v.policy_subject, v.bucket_account_id, v.bucket_app_id, v.bucket_id, v.archive_key, v.manifest_sha256, v.delivered_at, v.created_at, v.retry_at, v.lease_token, v.lease_until, v.state, v.error_code, v.cleanup_code, v.captured_at, v.checked_at, v.finished_at, v.cleanup_started_at, v.scheduled_at, v.schedule_configuration_id, v.started_at, requested.passed_only, requested.delivery_verdict
+FROM managed_postgres_databases d
+LEFT JOIN native_postgres_backup_schedules s ON s.database_id = d.id
+    AND s.owner_id = d.account_id::text AND s.org_id = COALESCE(d.org_id::text, '')
+CROSS JOIN requested
+CROSS JOIN LATERAL (
+    SELECT candidate.id
+    FROM native_postgres_backup_verifications candidate
+    WHERE candidate.database_id = d.id AND candidate.owner_id = d.account_id::text
+      AND candidate.org_id = COALESCE(d.org_id::text, '')
+      AND (NOT requested.passed_only OR candidate.state = 'passed')
+      AND (NOT requested.delivery_verdict OR (
+          candidate.state IN ('passed', 'failed')
+          AND (candidate.archive_key, candidate.delivered_at, candidate.bucket_account_id, candidate.bucket_app_id, candidate.bucket_id)
+              = (s.last_archive_key, s.last_success_at, s.bucket_account_id, s.bucket_app_id, s.bucket_id)
+      ))
+    ORDER BY candidate.created_at DESC, candidate.id DESC LIMIT 1
+) picked
+JOIN native_postgres_backup_verifications v ON v.database_id = d.id AND v.id = picked.id
+WHERE d.id = ANY($1::uuid[])
+`
+
+type ReadNativePostgresRecoveryBackupRunsRow struct {
+	NativePostgresBackupVerification NativePostgresBackupVerification
+	PassedOnly                       bool
+	DeliveryVerdict                  bool
+}
+
+func (q *Queries) ReadNativePostgresRecoveryBackupRuns(ctx context.Context, db DBTX, databaseIds []pgtype.UUID) ([]ReadNativePostgresRecoveryBackupRunsRow, error) {
+	rows, err := db.Query(ctx, readNativePostgresRecoveryBackupRuns, databaseIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadNativePostgresRecoveryBackupRunsRow{}
+	for rows.Next() {
+		var i ReadNativePostgresRecoveryBackupRunsRow
+		if err := rows.Scan(
+			&i.NativePostgresBackupVerification.DatabaseID,
+			&i.NativePostgresBackupVerification.ID,
+			&i.NativePostgresBackupVerification.OwnerID,
+			&i.NativePostgresBackupVerification.OrgID,
+			&i.NativePostgresBackupVerification.PolicySubject,
+			&i.NativePostgresBackupVerification.BucketAccountID,
+			&i.NativePostgresBackupVerification.BucketAppID,
+			&i.NativePostgresBackupVerification.BucketID,
+			&i.NativePostgresBackupVerification.ArchiveKey,
+			&i.NativePostgresBackupVerification.ManifestSha256,
+			&i.NativePostgresBackupVerification.DeliveredAt,
+			&i.NativePostgresBackupVerification.CreatedAt,
+			&i.NativePostgresBackupVerification.RetryAt,
+			&i.NativePostgresBackupVerification.LeaseToken,
+			&i.NativePostgresBackupVerification.LeaseUntil,
+			&i.NativePostgresBackupVerification.State,
+			&i.NativePostgresBackupVerification.ErrorCode,
+			&i.NativePostgresBackupVerification.CleanupCode,
+			&i.NativePostgresBackupVerification.CapturedAt,
+			&i.NativePostgresBackupVerification.CheckedAt,
+			&i.NativePostgresBackupVerification.FinishedAt,
+			&i.NativePostgresBackupVerification.CleanupStartedAt,
+			&i.NativePostgresBackupVerification.ScheduledAt,
+			&i.NativePostgresBackupVerification.ScheduleConfigurationID,
+			&i.NativePostgresBackupVerification.StartedAt,
+			&i.PassedOnly,
+			&i.DeliveryVerdict,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readNativePostgresReviewedBackupRefresh = `-- name: ReadNativePostgresReviewedBackupRefresh :one
+SELECT s.database_id, s.owner_id, s.org_id, s.bucket_account_id, s.bucket_app_id, s.bucket_id, s.utc_minute, s.next_run_at, s.retry_at, s.run_id, s.run_deadline, s.export_queued, s.lease_token, s.lease_until, s.last_success_at, s.last_archive_key, s.last_error_code, s.last_manifest_sha256, s.last_manifest_archive_key, s.verification_policy_subject, s.verification_pending, s.configuration_id, s.refresh_run, s.last_scheduled_archive_key, s.last_scheduled_at, s.last_scheduled_configuration_id, d.state AS database_state, EXISTS (
+    SELECT 1 FROM native_postgres_backup_refreshes active
+    WHERE active.database_id = s.database_id AND active.finished_at IS NULL
+)::boolean AS refresh_active
+FROM native_postgres_backup_schedules s
+JOIN managed_postgres_databases d ON d.id = s.database_id
+  AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+WHERE s.database_id = $1 AND s.owner_id = $2 AND s.org_id = $3
+`
+
+type ReadNativePostgresReviewedBackupRefreshParams struct {
+	DatabaseID pgtype.UUID
+	OwnerID    string
+	OrgID      string
+}
+
+type ReadNativePostgresReviewedBackupRefreshRow struct {
+	NativePostgresBackupSchedule NativePostgresBackupSchedule
+	DatabaseState                string
+	RefreshActive                bool
+}
+
+func (q *Queries) ReadNativePostgresReviewedBackupRefresh(ctx context.Context, db DBTX, arg ReadNativePostgresReviewedBackupRefreshParams) (ReadNativePostgresReviewedBackupRefreshRow, error) {
+	row := db.QueryRow(ctx, readNativePostgresReviewedBackupRefresh, arg.DatabaseID, arg.OwnerID, arg.OrgID)
+	var i ReadNativePostgresReviewedBackupRefreshRow
+	err := row.Scan(
+		&i.NativePostgresBackupSchedule.DatabaseID,
+		&i.NativePostgresBackupSchedule.OwnerID,
+		&i.NativePostgresBackupSchedule.OrgID,
+		&i.NativePostgresBackupSchedule.BucketAccountID,
+		&i.NativePostgresBackupSchedule.BucketAppID,
+		&i.NativePostgresBackupSchedule.BucketID,
+		&i.NativePostgresBackupSchedule.UtcMinute,
+		&i.NativePostgresBackupSchedule.NextRunAt,
+		&i.NativePostgresBackupSchedule.RetryAt,
+		&i.NativePostgresBackupSchedule.RunID,
+		&i.NativePostgresBackupSchedule.RunDeadline,
+		&i.NativePostgresBackupSchedule.ExportQueued,
+		&i.NativePostgresBackupSchedule.LeaseToken,
+		&i.NativePostgresBackupSchedule.LeaseUntil,
+		&i.NativePostgresBackupSchedule.LastSuccessAt,
+		&i.NativePostgresBackupSchedule.LastArchiveKey,
+		&i.NativePostgresBackupSchedule.LastErrorCode,
+		&i.NativePostgresBackupSchedule.LastManifestSha256,
+		&i.NativePostgresBackupSchedule.LastManifestArchiveKey,
+		&i.NativePostgresBackupSchedule.VerificationPolicySubject,
+		&i.NativePostgresBackupSchedule.VerificationPending,
+		&i.NativePostgresBackupSchedule.ConfigurationID,
+		&i.NativePostgresBackupSchedule.RefreshRun,
+		&i.NativePostgresBackupSchedule.LastScheduledArchiveKey,
+		&i.NativePostgresBackupSchedule.LastScheduledAt,
+		&i.NativePostgresBackupSchedule.LastScheduledConfigurationID,
+		&i.DatabaseState,
+		&i.RefreshActive,
+	)
+	return i, err
+}
+
+const readNativePostgresScheduledBackupTimings = `-- name: ReadNativePostgresScheduledBackupTimings :many
+SELECT s.database_id, ARRAY(
+    SELECT EXTRACT(EPOCH FROM v.finished_at - v.scheduled_at)::double precision
+    FROM native_postgres_backup_verifications v
+    WHERE v.database_id = s.database_id AND v.owner_id = s.owner_id AND v.org_id = s.org_id
+      AND v.schedule_configuration_id = s.configuration_id
+      AND (v.bucket_account_id, v.bucket_app_id, v.bucket_id) = (s.bucket_account_id, s.bucket_app_id, s.bucket_id)
+      AND v.state = 'passed' AND v.scheduled_at >= $1::timestamptz - interval '30 days'
+      AND v.finished_at <= $1::timestamptz
+      AND v.scheduled_at <= v.delivered_at AND v.delivered_at <= v.created_at AND v.created_at < v.finished_at
+      AND v.finished_at - v.scheduled_at < interval '24 hours'
+    ORDER BY v.finished_at DESC, v.id DESC LIMIT 7
+)::double precision[] AS duration_seconds
+FROM native_postgres_backup_schedules s
+JOIN managed_postgres_databases d ON d.id = s.database_id AND d.account_id::text = s.owner_id
+    AND COALESCE(d.org_id::text, '') = s.org_id
+WHERE s.database_id = ANY($2::uuid[]) AND s.org_id = $3
+`
+
+type ReadNativePostgresScheduledBackupTimingsParams struct {
+	EvaluatedAt pgtype.Timestamptz
+	DatabaseIds []pgtype.UUID
+	OrgID       string
+}
+
+type ReadNativePostgresScheduledBackupTimingsRow struct {
+	DatabaseID      pgtype.UUID
+	DurationSeconds []float64
+}
+
+// Measure from the due time through automatic verification and cleanup.
+func (q *Queries) ReadNativePostgresScheduledBackupTimings(ctx context.Context, db DBTX, arg ReadNativePostgresScheduledBackupTimingsParams) ([]ReadNativePostgresScheduledBackupTimingsRow, error) {
+	rows, err := db.Query(ctx, readNativePostgresScheduledBackupTimings, arg.EvaluatedAt, arg.DatabaseIds, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadNativePostgresScheduledBackupTimingsRow{}
+	for rows.Next() {
+		var i ReadNativePostgresScheduledBackupTimingsRow
+		if err := rows.Scan(&i.DatabaseID, &i.DurationSeconds); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reconcileNativePostgresBackupRefreshes = `-- name: ReconcileNativePostgresBackupRefreshes :exec
+WITH unavailable AS (
+    SELECT s.database_id, r.id
+    FROM native_postgres_backup_schedules s
+    JOIN managed_postgres_databases d ON d.id = s.database_id
+    JOIN native_postgres_backup_refreshes r ON r.database_id = s.database_id AND r.archive_id = s.run_id
+        AND r.owner_id = s.owner_id AND r.org_id = s.org_id
+    WHERE s.refresh_run AND r.state = 'delivering'
+      AND (s.lease_until IS NULL OR s.lease_until <= clock_timestamp())
+      AND (d.state = 'deleted' OR d.account_id::text <> s.owner_id OR COALESCE(d.org_id::text, '') <> s.org_id
+           OR (d.state <> 'ready' AND s.run_deadline <= clock_timestamp()))
+    ORDER BY r.created_at LIMIT 100 FOR UPDATE OF s SKIP LOCKED
+), released AS (
+    UPDATE native_postgres_backup_schedules s SET
+        run_id = NULL, run_deadline = NULL, refresh_run = false, export_queued = false,
+        lease_token = NULL, lease_until = NULL, retry_at = s.next_run_at, last_error_code = 'source_unavailable'
+    FROM unavailable u WHERE s.database_id = u.database_id
+    RETURNING u.database_id, u.id
+), stalled AS (
+    SELECT pending.database_id, pending.id,
+        CASE WHEN pending.state = 'awaiting_verification' AND d.state = 'ready'
+                  AND d.account_id::text = pending.owner_id AND COALESCE(d.org_id::text, '') = pending.org_id
+             THEN 'verification_admission_timeout' ELSE 'source_unavailable' END AS error_code
+    FROM native_postgres_backup_refreshes pending
+    JOIN managed_postgres_databases d ON d.id = pending.database_id
+    LEFT JOIN native_postgres_backup_schedules s ON s.database_id = pending.database_id
+    WHERE (pending.state = 'delivering' AND
+           (s.run_id IS DISTINCT FROM pending.archive_id OR NOT s.refresh_run
+            OR (s.owner_id, s.org_id) IS DISTINCT FROM (pending.owner_id, pending.org_id)))
+       OR (pending.state = 'awaiting_verification' AND
+           (d.state = 'deleted' OR pending.delivered_at <= statement_timestamp() - interval '3 hours'))
+    ORDER BY pending.created_at LIMIT 100 FOR UPDATE OF pending SKIP LOCKED
+), failed AS (
+    SELECT database_id, id, 'source_unavailable' AS error_code FROM released
+    UNION ALL
+    SELECT database_id, id, error_code FROM stalled
+)
+UPDATE native_postgres_backup_refreshes r SET
+    state = 'failed', finished_at = clock_timestamp(), error_code = failed.error_code
+FROM failed WHERE (r.database_id, r.id) = (failed.database_id, failed.id)
+`
+
+// Take the schedule lock before the refresh, as the delivery worker does.
+func (q *Queries) ReconcileNativePostgresBackupRefreshes(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, reconcileNativePostgresBackupRefreshes)
+	return err
+}
+
+const renewNativePostgresBackupScheduleLease = `-- name: RenewNativePostgresBackupScheduleLease :execrows
+UPDATE native_postgres_backup_schedules
+SET lease_until = clock_timestamp() + make_interval(secs => $1::double precision)
+WHERE database_id = $2 AND lease_token = $3 AND lease_until > clock_timestamp()
+`
+
+type RenewNativePostgresBackupScheduleLeaseParams struct {
+	LeaseSeconds float64
+	DatabaseID   pgtype.UUID
+	LeaseToken   pgtype.UUID
+}
+
+func (q *Queries) RenewNativePostgresBackupScheduleLease(ctx context.Context, db DBTX, arg RenewNativePostgresBackupScheduleLeaseParams) (int64, error) {
+	result, err := db.Exec(ctx, renewNativePostgresBackupScheduleLease, arg.LeaseSeconds, arg.DatabaseID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renewNativePostgresBackupVerificationLease = `-- name: RenewNativePostgresBackupVerificationLease :execrows
+UPDATE native_postgres_backup_verifications
+SET lease_until = clock_timestamp() + make_interval(secs => $1::double precision)
+WHERE database_id = $2 AND id = $3 AND lease_token = $4
+  AND finished_at IS NULL AND lease_until > clock_timestamp()
+`
+
+type RenewNativePostgresBackupVerificationLeaseParams struct {
+	LeaseSeconds float64
+	DatabaseID   pgtype.UUID
+	ID           pgtype.UUID
+	LeaseToken   pgtype.UUID
+}
+
+func (q *Queries) RenewNativePostgresBackupVerificationLease(ctx context.Context, db DBTX, arg RenewNativePostgresBackupVerificationLeaseParams) (int64, error) {
+	result, err := db.Exec(ctx, renewNativePostgresBackupVerificationLease,
+		arg.LeaseSeconds,
+		arg.DatabaseID,
+		arg.ID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const rescheduleNativePostgresBackupRefreshBatch = `-- name: RescheduleNativePostgresBackupRefreshBatch :exec
+UPDATE native_postgres_backup_refresh_batches
+SET retry_at = $1, error_code = $2
+WHERE id = $3 AND finished_at IS NULL AND retry_at = $4
+`
+
+type RescheduleNativePostgresBackupRefreshBatchParams struct {
+	NextAttemptAt pgtype.Timestamptz
+	Code          string
+	ID            pgtype.UUID
+	ClaimedUntil  pgtype.Timestamptz
+}
+
+func (q *Queries) RescheduleNativePostgresBackupRefreshBatch(ctx context.Context, db DBTX, arg RescheduleNativePostgresBackupRefreshBatchParams) error {
+	_, err := db.Exec(ctx, rescheduleNativePostgresBackupRefreshBatch,
+		arg.NextAttemptAt,
+		arg.Code,
+		arg.ID,
+		arg.ClaimedUntil,
+	)
+	return err
+}
+
+const reserveNativePostgresBackupRefreshSchedule = `-- name: ReserveNativePostgresBackupRefreshSchedule :execrows
+UPDATE native_postgres_backup_schedules SET
+    refresh_run = true, run_id = $1, run_deadline = clock_timestamp() + interval '3 hours', retry_at = clock_timestamp()
+WHERE database_id = $2 AND run_id IS NULL AND configuration_id = $3
+`
+
+type ReserveNativePostgresBackupRefreshScheduleParams struct {
+	ArchiveID       pgtype.UUID
+	DatabaseID      pgtype.UUID
+	ConfigurationID pgtype.UUID
+}
+
+func (q *Queries) ReserveNativePostgresBackupRefreshSchedule(ctx context.Context, db DBTX, arg ReserveNativePostgresBackupRefreshScheduleParams) (int64, error) {
+	result, err := db.Exec(ctx, reserveNativePostgresBackupRefreshSchedule, arg.ArchiveID, arg.DatabaseID, arg.ConfigurationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const retryNativePostgresBackupSchedule = `-- name: RetryNativePostgresBackupSchedule :execrows
@@ -153,22 +1609,28 @@ UPDATE native_postgres_backup_schedules SET
     lease_token = NULL, lease_until = NULL,
     retry_at = clock_timestamp() + make_interval(secs => $1::double precision),
     export_queued = $2,
-    last_error_code = NULLIF($3::text, '')
-WHERE database_id = $4 AND lease_token = $5 AND lease_until > clock_timestamp()
+    last_manifest_archive_key = COALESCE($3, last_manifest_archive_key),
+    last_manifest_sha256 = COALESCE($4, last_manifest_sha256),
+    last_error_code = NULLIF($5::text, '')
+WHERE database_id = $6 AND lease_token = $7 AND lease_until > clock_timestamp()
 `
 
 type RetryNativePostgresBackupScheduleParams struct {
-	RetrySeconds float64
-	ExportQueued bool
-	ErrorCode    string
-	DatabaseID   pgtype.UUID
-	LeaseToken   pgtype.UUID
+	RetrySeconds   float64
+	ExportQueued   bool
+	ArchiveKey     pgtype.Text
+	ManifestSha256 pgtype.Text
+	ErrorCode      string
+	DatabaseID     pgtype.UUID
+	LeaseToken     pgtype.UUID
 }
 
 func (q *Queries) RetryNativePostgresBackupSchedule(ctx context.Context, db DBTX, arg RetryNativePostgresBackupScheduleParams) (int64, error) {
 	result, err := db.Exec(ctx, retryNativePostgresBackupSchedule,
 		arg.RetrySeconds,
 		arg.ExportQueued,
+		arg.ArchiveKey,
+		arg.ManifestSha256,
 		arg.ErrorCode,
 		arg.DatabaseID,
 		arg.LeaseToken,
@@ -180,7 +1642,7 @@ func (q *Queries) RetryNativePostgresBackupSchedule(ctx context.Context, db DBTX
 }
 
 const saveNativePostgresBackupSchedule = `-- name: SaveNativePostgresBackupSchedule :one
-INSERT INTO native_postgres_backup_schedules
+INSERT INTO native_postgres_backup_schedules AS s
 (database_id, owner_id, org_id, bucket_account_id, bucket_app_id, bucket_id, utc_minute, next_run_at, retry_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
 ON CONFLICT (database_id) DO UPDATE SET
@@ -188,20 +1650,23 @@ ON CONFLICT (database_id) DO UPDATE SET
     bucket_app_id = EXCLUDED.bucket_app_id,
     bucket_id = EXCLUDED.bucket_id,
     utc_minute = EXCLUDED.utc_minute,
+    configuration_id = gen_random_uuid(),
     next_run_at = EXCLUDED.next_run_at,
     retry_at = EXCLUDED.retry_at,
     run_id = NULL, run_deadline = NULL, export_queued = false, lease_token = NULL, lease_until = NULL,
-    last_success_at = CASE WHEN native_postgres_backup_schedules.bucket_id = EXCLUDED.bucket_id THEN native_postgres_backup_schedules.last_success_at END,
-    last_archive_key = CASE WHEN native_postgres_backup_schedules.bucket_id = EXCLUDED.bucket_id THEN native_postgres_backup_schedules.last_archive_key END,
+    last_success_at = CASE WHEN (s.bucket_id, s.bucket_account_id, s.bucket_app_id) = (EXCLUDED.bucket_id, EXCLUDED.bucket_account_id, EXCLUDED.bucket_app_id) THEN s.last_success_at END,
+    last_archive_key = CASE WHEN (s.bucket_id, s.bucket_account_id, s.bucket_app_id) = (EXCLUDED.bucket_id, EXCLUDED.bucket_account_id, EXCLUDED.bucket_app_id) THEN s.last_archive_key END,
+    last_manifest_archive_key = CASE WHEN (s.bucket_id, s.bucket_account_id, s.bucket_app_id) = (EXCLUDED.bucket_id, EXCLUDED.bucket_account_id, EXCLUDED.bucket_app_id) THEN s.last_manifest_archive_key END,
+    last_manifest_sha256 = CASE WHEN (s.bucket_id, s.bucket_account_id, s.bucket_app_id) = (EXCLUDED.bucket_id, EXCLUDED.bucket_account_id, EXCLUDED.bucket_app_id) THEN s.last_manifest_sha256 END,
+    verification_pending = s.verification_pending AND
+        (s.bucket_id, s.bucket_account_id, s.bucket_app_id) = (EXCLUDED.bucket_id, EXCLUDED.bucket_account_id, EXCLUDED.bucket_app_id),
     last_error_code = NULL
-WHERE native_postgres_backup_schedules.owner_id = EXCLUDED.owner_id
-  AND native_postgres_backup_schedules.org_id = EXCLUDED.org_id
-  AND (native_postgres_backup_schedules.lease_until IS NULL OR native_postgres_backup_schedules.lease_until <= clock_timestamp())
-  AND (native_postgres_backup_schedules.bucket_id IS DISTINCT FROM EXCLUDED.bucket_id
-       OR native_postgres_backup_schedules.bucket_account_id IS DISTINCT FROM EXCLUDED.bucket_account_id
-       OR native_postgres_backup_schedules.bucket_app_id IS DISTINCT FROM EXCLUDED.bucket_app_id
-       OR native_postgres_backup_schedules.utc_minute IS DISTINCT FROM EXCLUDED.utc_minute)
-RETURNING database_id, owner_id, org_id, bucket_account_id, bucket_app_id, bucket_id, utc_minute, next_run_at, retry_at, run_id, run_deadline, export_queued, lease_token, lease_until, last_success_at, last_archive_key, last_error_code
+WHERE s.owner_id = EXCLUDED.owner_id
+  AND s.org_id = EXCLUDED.org_id AND NOT s.refresh_run
+  AND (s.lease_until IS NULL OR s.lease_until <= clock_timestamp())
+  AND (s.bucket_id, s.bucket_account_id, s.bucket_app_id, s.utc_minute)
+      IS DISTINCT FROM (EXCLUDED.bucket_id, EXCLUDED.bucket_account_id, EXCLUDED.bucket_app_id, EXCLUDED.utc_minute)
+RETURNING database_id, owner_id, org_id, bucket_account_id, bucket_app_id, bucket_id, utc_minute, next_run_at, retry_at, run_id, run_deadline, export_queued, lease_token, lease_until, last_success_at, last_archive_key, last_error_code, last_manifest_sha256, last_manifest_archive_key, verification_policy_subject, verification_pending, configuration_id, refresh_run, last_scheduled_archive_key, last_scheduled_at, last_scheduled_configuration_id
 `
 
 type SaveNativePostgresBackupScheduleParams struct {
@@ -245,6 +1710,209 @@ func (q *Queries) SaveNativePostgresBackupSchedule(ctx context.Context, db DBTX,
 		&i.LastSuccessAt,
 		&i.LastArchiveKey,
 		&i.LastErrorCode,
+		&i.LastManifestSha256,
+		&i.LastManifestArchiveKey,
+		&i.VerificationPolicySubject,
+		&i.VerificationPending,
+		&i.ConfigurationID,
+		&i.RefreshRun,
+		&i.LastScheduledArchiveKey,
+		&i.LastScheduledAt,
+		&i.LastScheduledConfigurationID,
+	)
+	return i, err
+}
+
+const setNativePostgresBackupVerificationPolicy = `-- name: SetNativePostgresBackupVerificationPolicy :one
+UPDATE native_postgres_backup_schedules SET
+    verification_policy_subject = $1,
+    configuration_id = CASE WHEN verification_policy_subject <> $1 THEN gen_random_uuid() ELSE configuration_id END,
+    verification_pending = verification_pending AND $1::text <> ''
+WHERE database_id = $2 AND owner_id = $3 AND org_id = $4
+  AND (NOT refresh_run OR verification_policy_subject = $1)
+RETURNING database_id, owner_id, org_id, bucket_account_id, bucket_app_id, bucket_id, utc_minute, next_run_at, retry_at, run_id, run_deadline, export_queued, lease_token, lease_until, last_success_at, last_archive_key, last_error_code, last_manifest_sha256, last_manifest_archive_key, verification_policy_subject, verification_pending, configuration_id, refresh_run, last_scheduled_archive_key, last_scheduled_at, last_scheduled_configuration_id
+`
+
+type SetNativePostgresBackupVerificationPolicyParams struct {
+	PolicySubject string
+	DatabaseID    pgtype.UUID
+	OwnerID       string
+	OrgID         string
+}
+
+func (q *Queries) SetNativePostgresBackupVerificationPolicy(ctx context.Context, db DBTX, arg SetNativePostgresBackupVerificationPolicyParams) (NativePostgresBackupSchedule, error) {
+	row := db.QueryRow(ctx, setNativePostgresBackupVerificationPolicy,
+		arg.PolicySubject,
+		arg.DatabaseID,
+		arg.OwnerID,
+		arg.OrgID,
+	)
+	var i NativePostgresBackupSchedule
+	err := row.Scan(
+		&i.DatabaseID,
+		&i.OwnerID,
+		&i.OrgID,
+		&i.BucketAccountID,
+		&i.BucketAppID,
+		&i.BucketID,
+		&i.UtcMinute,
+		&i.NextRunAt,
+		&i.RetryAt,
+		&i.RunID,
+		&i.RunDeadline,
+		&i.ExportQueued,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.LastSuccessAt,
+		&i.LastArchiveKey,
+		&i.LastErrorCode,
+		&i.LastManifestSha256,
+		&i.LastManifestArchiveKey,
+		&i.VerificationPolicySubject,
+		&i.VerificationPending,
+		&i.ConfigurationID,
+		&i.RefreshRun,
+		&i.LastScheduledArchiveKey,
+		&i.LastScheduledAt,
+		&i.LastScheduledConfigurationID,
+	)
+	return i, err
+}
+
+const settleDeletedSourceReviewedBackupFirstRuns = `-- name: SettleDeletedSourceReviewedBackupFirstRuns :exec
+WITH candidate AS (
+    SELECT r.plan_id
+    FROM native_postgres_reviewed_backup_first_runs r
+    JOIN managed_postgres_databases d ON d.id = r.database_id
+    WHERE d.state = 'deleted' AND r.state IN ('scheduled', 'delivering', 'awaiting_verification')
+    ORDER BY r.scheduled_at, r.plan_id LIMIT 100 FOR UPDATE OF r SKIP LOCKED
+)
+UPDATE native_postgres_reviewed_backup_first_runs r
+SET state = CASE WHEN r.state = 'awaiting_verification' THEN 'verification_unavailable' ELSE 'delivery_failed' END,
+    completed_at = clock_timestamp(), error_code = 'source_deleted'
+FROM candidate c WHERE r.plan_id = c.plan_id
+`
+
+func (q *Queries) SettleDeletedSourceReviewedBackupFirstRuns(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, settleDeletedSourceReviewedBackupFirstRuns)
+	return err
+}
+
+const startNativePostgresBackupVerification = `-- name: StartNativePostgresBackupVerification :one
+WITH admitted AS (
+    INSERT INTO native_postgres_backup_verifications
+    (database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at)
+    SELECT s.database_id, $1, s.owner_id, s.org_id, $2, s.bucket_account_id, s.bucket_app_id, s.bucket_id,
+           s.last_archive_key, COALESCE(CASE WHEN s.last_manifest_archive_key = s.last_archive_key THEN s.last_manifest_sha256 END, $3::text), s.last_success_at
+    FROM native_postgres_backup_schedules s
+    JOIN managed_postgres_databases d ON d.id = s.database_id
+    WHERE s.database_id = $4 AND s.owner_id = $5 AND s.org_id = $6
+      AND s.last_archive_key = $7 AND s.last_success_at = $8 AND s.bucket_id = $9
+      AND NOT s.verification_pending
+      AND NOT EXISTS (
+          SELECT 1 FROM native_postgres_backup_refreshes r
+          WHERE r.database_id = s.database_id AND r.finished_at IS NULL
+            AND (r.verification_id = $1 OR r.archive_key = s.last_archive_key)
+      )
+      AND d.state = 'ready' AND d.account_id::text = s.owner_id AND COALESCE(d.org_id::text, '') = s.org_id
+      AND NOT EXISTS (
+          SELECT 1 FROM native_postgres_backup_verifications v
+          WHERE v.database_id = s.database_id AND v.created_at > clock_timestamp() - interval '1 minute'
+      )
+    FOR UPDATE OF s
+    ON CONFLICT DO NOTHING
+    RETURNING database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id, started_at
+), pinned AS (
+    -- Keep legacy verification usable after the authenticated export expires.
+    UPDATE native_postgres_backup_schedules s
+    SET last_manifest_archive_key = a.archive_key, last_manifest_sha256 = a.manifest_sha256
+    FROM admitted a
+    WHERE s.database_id = a.database_id
+      AND (s.last_manifest_archive_key, s.last_manifest_sha256)
+          IS DISTINCT FROM (a.archive_key, a.manifest_sha256)
+)
+SELECT database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id, started_at FROM admitted
+`
+
+type StartNativePostgresBackupVerificationParams struct {
+	ID                   pgtype.UUID
+	PolicySubject        string
+	LegacyManifestSha256 string
+	DatabaseID           pgtype.UUID
+	OwnerID              string
+	OrgID                string
+	ArchiveKey           pgtype.Text
+	DeliveredAt          pgtype.Timestamptz
+	BucketID             pgtype.UUID
+}
+
+type StartNativePostgresBackupVerificationRow struct {
+	DatabaseID              pgtype.UUID
+	ID                      pgtype.UUID
+	OwnerID                 string
+	OrgID                   string
+	PolicySubject           string
+	BucketAccountID         pgtype.UUID
+	BucketAppID             pgtype.UUID
+	BucketID                pgtype.UUID
+	ArchiveKey              string
+	ManifestSha256          string
+	DeliveredAt             pgtype.Timestamptz
+	CreatedAt               pgtype.Timestamptz
+	RetryAt                 pgtype.Timestamptz
+	LeaseToken              pgtype.UUID
+	LeaseUntil              pgtype.Timestamptz
+	State                   string
+	ErrorCode               string
+	CleanupCode             string
+	CapturedAt              pgtype.Timestamptz
+	CheckedAt               pgtype.Timestamptz
+	FinishedAt              pgtype.Timestamptz
+	CleanupStartedAt        pgtype.Timestamptz
+	ScheduledAt             pgtype.Timestamptz
+	ScheduleConfigurationID pgtype.UUID
+	StartedAt               pgtype.Timestamptz
+}
+
+func (q *Queries) StartNativePostgresBackupVerification(ctx context.Context, db DBTX, arg StartNativePostgresBackupVerificationParams) (StartNativePostgresBackupVerificationRow, error) {
+	row := db.QueryRow(ctx, startNativePostgresBackupVerification,
+		arg.ID,
+		arg.PolicySubject,
+		arg.LegacyManifestSha256,
+		arg.DatabaseID,
+		arg.OwnerID,
+		arg.OrgID,
+		arg.ArchiveKey,
+		arg.DeliveredAt,
+		arg.BucketID,
+	)
+	var i StartNativePostgresBackupVerificationRow
+	err := row.Scan(
+		&i.DatabaseID,
+		&i.ID,
+		&i.OwnerID,
+		&i.OrgID,
+		&i.PolicySubject,
+		&i.BucketAccountID,
+		&i.BucketAppID,
+		&i.BucketID,
+		&i.ArchiveKey,
+		&i.ManifestSha256,
+		&i.DeliveredAt,
+		&i.CreatedAt,
+		&i.RetryAt,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.State,
+		&i.ErrorCode,
+		&i.CleanupCode,
+		&i.CapturedAt,
+		&i.CheckedAt,
+		&i.FinishedAt,
+		&i.CleanupStartedAt,
+		&i.ScheduledAt,
+		&i.ScheduleConfigurationID,
+		&i.StartedAt,
 	)
 	return i, err
 }

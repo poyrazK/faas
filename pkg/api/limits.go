@@ -1462,6 +1462,12 @@ const DeploymentResponseCheckPreflightTimeout = 5 * time.Second
 const OperationBusinessConditionsMax = 16
 const OperationBusinessConditionDescriptionMaxBytes = 1024
 
+// MaxPostgresMigrationTrafficProbes caps concurrent-workload probes per rehearsal.
+const MaxPostgresMigrationTrafficProbes = 4
+
+// MaxPostgresMigrationTrafficWorkloads bounds the disposable databases per run.
+const MaxPostgresMigrationTrafficWorkloads = 2
+
 // ManagedPostgresOverageCeilingMultiplier is how far past the plan's monthly
 // compute allowance a paid account with overage on may run its managed
 // PostgreSQL databases before the cap suspends them (ADR-20261025094915).
@@ -2146,6 +2152,35 @@ const (
 	// Usage minutes this far before the last check are not looked at for
 	// changes; a later write to an older minute waits for the reprice.
 	ConsumerSpendCapUsageLookback = time.Hour
+)
+
+// Per-consumer upstream credentials (ADR-20261206150000 §6). All plans.
+const (
+	// An app declares at most this many credential fields.
+	ConsumerCredentialFieldsMax = 8
+	// A stored value is at most this many bytes of a valid header value.
+	ConsumerCredentialValueMaxBytes = 4096
+	// A field's name is 1 to this many bytes of [a-z][a-z0-9_]*.
+	ConsumerCredentialNameMaxBytes    = 32
+	ConsumerCredentialLabelMaxBytes   = 80
+	ConsumerCredentialHelpURLMaxBytes = 512
+	// A field's optional RE2 pattern, checked on entry.
+	ConsumerCredentialPatternMaxBytes = 256
+	// The hosted credentials page's link token lives this long.
+	ConsumerCredentialLinkTTL = time.Hour
+	// The gateway reuses an app's fields and a consumer's set fields this
+	// long. A consumer missing a required field is looked up again on each
+	// call, so a value just entered takes effect at once.
+	ConsumerCredentialStateCacheTTL = time.Minute
+	// The gateway reuses a consumer's credentials page link this long.
+	ConsumerCredentialLinkCacheTTL = 10 * time.Minute
+	// A fetch-mode ticket (§5) redeems while its request is in flight, at
+	// most ConsumerCredentialTicketMaxLife, and this long after it ends.
+	ConsumerCredentialTicketTTL     = time.Minute
+	ConsumerCredentialTicketMaxLife = 15 * time.Minute
+	// One vmmd keeps at most this many live tickets; past it a forward
+	// that needs one is refused.
+	ConsumerCredentialTicketsMax = 65536
 )
 
 // Consumer self-service sign-up (ADR-20261021143000).
@@ -4655,6 +4690,7 @@ const (
 	MaxObjectUploadSpoolBytes                  int64 = 5 << 30
 	ObjectUploadSpoolMinFreeBytes              int64 = 1 << 30
 	ObjectTransferTimeout                            = 30 * time.Minute
+	ObjectPostgresBackupTransferTimeout              = 65 * time.Minute
 	ObjectMutationObservationTimeout                 = 5 * time.Second
 	MaxObjectTransferTimeout                         = 24 * time.Hour
 	DefaultObjectConcurrentUploads                   = 4
@@ -13087,6 +13123,30 @@ var (
 	// shape.
 	SandboxEphemeralRAMMBBound = 16_384
 	SandboxEphemeralVCPUBound  = 8
+	// SandboxDockerRAMMBMin is the least RAM a session with Docker gets
+	// (ADR-20261207161113 §1): dockerd and containerd share it with the
+	// containers. SandboxDockerReadyTimeoutSec bounds the daemon's start
+	// before the session is ready.
+	SandboxDockerRAMMBMin        = 1024
+	SandboxDockerReadyTimeoutSec = 30
+	// SandboxRegistryCacheGBDefault caps the node-local Docker Hub cache
+	// vmmd serves Docker sessions (ADR-20261207161113 §6) when the operator
+	// sets no FAAS_VMMD_SANDBOX_REGISTRY_CACHE_GB; it evicts the least
+	// recently used past the cap, and stores nothing that would take its
+	// filesystem below sandbox_node_min_free_disk_gb.
+	SandboxRegistryCacheGBDefault = 50
+	SandboxRegistryCacheGBMax     = 10_000
+	// SandboxRegistryCacheStreams bounds the Docker Hub cache's open
+	// streams on a node (ADR-20261207161113 §6), PerSession one session's
+	// (dockerd pulls three layers at a time, so 16 leaves room for
+	// manifests and a second pull) and PerAccount one account's across its
+	// sessions on the node (an eighth of the node's), so one tenant cannot
+	// hold the node's streams and push its neighbours to Docker Hub.
+	// SandboxRegistryCacheIdleSec closes a connection left idle.
+	SandboxRegistryCacheStreams           = 512
+	SandboxRegistryCacheStreamsPerSession = 16
+	SandboxRegistryCacheStreamsPerAccount = 64
+	SandboxRegistryCacheIdleSec           = 15
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
 	// (captures and volume backups) an account keeps free each month (§8).
 	SandboxPausedBytesFreePerAccount = [4]int64{0, 5 << 30, 25 << 30, 100 << 30}
@@ -21709,6 +21769,13 @@ const (
 	// DockerfileBuildLabelKeyMaxBytes and a value DockerfileBuildArgValueMaxBytes.
 	DockerfileBuildLabelsMax        = 64
 	DockerfileBuildLabelKeyMaxBytes = 256
+	// DockerfileBuildContextsMax caps build.additional_contexts
+	// (ADR-20261209090000). Local contexts are staged with the build source,
+	// whose archive stays within the plan's SourceTarballMaxMB.
+	DockerfileBuildContextsMax = 8
+	// DockerfileBuildContextURLMaxBytes caps one HTTPS context URL; a name and
+	// an image reference are capped by DockerfileBuildRefMaxBytes.
+	DockerfileBuildContextURLMaxBytes = 2048
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to
@@ -22545,6 +22612,23 @@ const (
 	PostgresSchemaRunMaxBytes              = 1 << 20
 	PostgresSchemaRunDefaultTimeoutSeconds = 600
 	PostgresSchemaRunMaxTimeoutSeconds     = 1800
+)
+
+// Database tasks (ADR-20261204214006): SQL on a database no app is bound to
+// runs in a task VM of PostgresDatabaseTaskRAMMB, on every plan that has
+// managed PostgreSQL. Each result keeps PostgresDatabaseTaskDefaultRows rows
+// unless the caller asks for up to PostgresDatabaseTaskMaxRows, and the
+// built-in prints at most PostgresDatabaseTaskMaxOutputBytes of result lines
+// and PostgresDatabaseTaskMaxNoticeBytes of server notices. Read mode runs
+// PostgresDatabaseTaskReadTimeoutSeconds unless the caller asks; write mode
+// uses the schema-run timeouts, and every script the schema-run size cap.
+const (
+	PostgresDatabaseTaskRAMMB              = 128
+	PostgresDatabaseTaskDefaultRows        = 500
+	PostgresDatabaseTaskMaxRows            = 10_000
+	PostgresDatabaseTaskMaxOutputBytes     = 16 << 20
+	PostgresDatabaseTaskMaxNoticeBytes     = 64 << 10
+	PostgresDatabaseTaskReadTimeoutSeconds = 30
 )
 
 // Sandbox MCP tool limits are constants so the tools compare them with

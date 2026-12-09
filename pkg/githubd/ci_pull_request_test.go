@@ -133,3 +133,25 @@ func TestCIPullRequestServiceOwnershipAndRecoveryDecorator(t *testing.T) {
 		t.Fatal("older service did not fail closed")
 	}
 }
+
+func TestCIPullRequestMergeCommitRequiresExplicitConfirmation(t *testing.T) {
+	merge := strings.Repeat("c", 40)
+	for _, tc := range []struct {
+		name, state, fields, want string
+	}{
+		{"squash merge", "closed", `"merged":true,"merge_commit_sha":"` + merge + `",`, merge},
+		{"open test merge", "open", `"merged":false,"merge_commit_sha":"` + merge + `",`, ""},
+		{"closed without merging", "closed", `"merged":false,"merge_commit_sha":"` + merge + `",`, ""},
+		{"missing merged flag", "closed", `"merge_commit_sha":"` + merge + `",`, ""},
+		{"missing commit", "closed", `"merged":true,"merge_commit_sha":null,`, ""},
+		{"invalid commit", "closed", `"merged":true,"merge_commit_sha":"abc",`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := strings.Replace(ciPullRequestJSON(), `"state":"open",`, `"state":"`+tc.state+`",`+tc.fields, 1)
+			pr, err := decodeCIPullRequest([]byte(raw), 42)
+			if err != nil || pr.MergeCommitSHA != tc.want || pr.HeadSHA != strings.Repeat("a", 40) {
+				t.Fatalf("pull request = %+v (%v), want merge commit %q", pr, err, tc.want)
+			}
+		})
+	}
+}

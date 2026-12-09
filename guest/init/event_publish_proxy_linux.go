@@ -60,6 +60,7 @@ func startEventPublishProxy(log *slog.Logger) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc(metadataEnvPath, metadataEnvHandler)
 	mux.HandleFunc(metadataSecretReloadAckPath, metadataSecretReloadAckHandler)
+	mux.HandleFunc(consumerCredentialsPathPrefix, consumerCredentialHandler)
 	mux.HandleFunc(crashCapturePath, crashCaptureHandler)
 	eventPublishVerdict.Store(bootArgSet(api.EventPublishVerdictBootArg))
 	mux.HandleFunc(eventPublishPath, func(w http.ResponseWriter, r *http.Request) {

@@ -36,6 +36,26 @@ func (f *fakePostgresChangesClient) CompletePostgresChangesInstall(_ context.Con
 	return nil
 }
 
+func TestPinnedPostgresChangesInstallRejectsChangedTargetBeforeConnecting(t *testing.T) {
+	const ownerEnv = "GREGALE_TEST_PINNED_POSTGRES_OWNER"
+	t.Setenv(ownerEnv, "intentionally invalid database URL")
+	target := postgresChangesInstallTarget{
+		deploymentID: "11111111-1111-4111-8111-111111111111",
+		captureID:    "22222222-2222-4222-8222-222222222222",
+	}
+	for _, pending := range []*api.PostgresChangesPendingInstall{
+		nil,
+		{DeploymentID: "33333333-3333-4333-8333-333333333333", CaptureID: target.captureID},
+		{DeploymentID: target.deploymentID, CaptureID: "44444444-4444-4444-8444-444444444444"},
+	} {
+		client := &fakePostgresChangesClient{response: api.PostgresChangesResponse{PendingInstall: pending}}
+		err := installPostgresChanges(t.Context(), client, "alpha", ownerEnv, target)
+		if err == nil || !strings.Contains(err.Error(), "no longer matches this deployment and capture") {
+			t.Fatalf("unexpected install result for %v: %v", pending, err)
+		}
+	}
+}
+
 func writePostgresChangesManifest(t *testing.T, block string) string {
 	t.Helper()
 	dir := t.TempDir()

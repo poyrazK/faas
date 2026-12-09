@@ -35,19 +35,13 @@ func cmdProjectsEnvironmentChanges(args []string) int {
 	}
 }
 
-// environmentChangeTarget checks the project and environment positionals,
-// and the change id when want is 3.
-func environmentChangeTarget(positional []string, want int, usage string) bool {
-	if len(positional) != want || !api.ValidProjectSlug(positional[0]) || !api.ValidProjectEnvironmentSlug(positional[1]) ||
-		want == 3 && strings.TrimSpace(positional[2]) == "" {
-		PrintUsage(os.Stderr, usage, "projects environments")
-		return false
-	}
-	return true
+func validEnvironmentChangeTarget(project, environment string) bool {
+	return api.ValidProjectSlug(project) && api.ValidProjectEnvironmentSlug(environment)
 }
 
 func cmdEnvironmentChangeList(args []string) int {
-	if !environmentChangeTarget(args, 2, "usage: gregale environment change list <project-slug> <environment-slug>") {
+	if len(args) != 2 || !validEnvironmentChangeTarget(args[0], args[1]) {
+		PrintUsage(os.Stderr, "usage: gregale environment change list <project-slug> <environment-slug>", "projects environments")
 		return 1
 	}
 	client, err := authedClient()
@@ -75,7 +69,8 @@ func cmdEnvironmentChangeList(args []string) int {
 }
 
 func cmdEnvironmentChangeGet(args []string) int {
-	if !environmentChangeTarget(args, 3, "usage: gregale environment change get <project-slug> <environment-slug> <change-id>") {
+	if len(args) != 3 || !validEnvironmentChangeTarget(args[0], args[1]) || strings.TrimSpace(args[2]) == "" {
+		PrintUsage(os.Stderr, "usage: gregale environment change get <project-slug> <environment-slug> <change-id>", "projects environments")
 		return 1
 	}
 	client, err := authedClient()
@@ -135,7 +130,11 @@ func cmdEnvironmentChangeDecide(args []string, approve bool) int {
 	if approve {
 		usage += " [--no-start]"
 	}
-	if err := fs.Parse(flags); err != nil || !environmentChangeTarget(positional, 3, usage) {
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if len(positional) != 3 || !validEnvironmentChangeTarget(positional[0], positional[1]) || strings.TrimSpace(positional[2]) == "" {
+		PrintUsage(os.Stderr, usage, "projects environments")
 		return 1
 	}
 	if !approve && strings.TrimSpace(*comment) == "" {

@@ -76,7 +76,7 @@ func (j SandboxJob) View() api.SandboxJob {
 	view := api.SandboxJob{ID: j.ID, SandboxID: j.SandboxID, State: j.State, CancelRequested: j.CancelRequested,
 		Phase: j.currentPhase(), Timeline: p.Timeline, Network: network,
 		Repository: j.Request.Repository, SourceSnapshot: j.Request.SourceSnapshot, Checkout: p.Checkout, ExitCode: p.ExitCode, Signal: p.Signal,
-		Archive: p.Archive, Failure: p.Failure, Problem: p.Problem, LogsTruncated: p.Logs.Truncated, RerunOf: j.Request.RerunOf, TimeoutSeconds: p.TimeoutSeconds,
+		Archive: p.Archive, Failure: p.Failure, Problem: p.Problem, LogsTruncated: p.Logs.Truncated, RerunOf: j.Request.RerunOf, TimeoutSeconds: p.TimeoutSeconds, Docker: j.Request.Docker,
 		CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, ExpiresAt: j.ExpiresAt}
 	view.Secrets = p.Secrets
 	if len(view.Secrets) == 0 {

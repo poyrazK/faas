@@ -583,6 +583,7 @@ type SandboxSession struct {
 	UserAgent                   pgtype.Text
 	BrowserCaptureBodies        bool
 	BrowserDialogs              pgtype.Text
+	Docker                      bool
 }
 
 type SandboxSessionCapture struct {

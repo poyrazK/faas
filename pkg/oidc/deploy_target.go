@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -14,6 +15,38 @@ import (
 // what a GitHub Actions identity may deploy (state.OIDCDeployTargetResolver).
 type DeployTargetLookup interface {
 	OIDCDeployTargetForSubject(ctx context.Context, accountID, issuerURL, subject, appSlug string) (state.OIDCDeployTarget, error)
+}
+
+type PreviewVerificationTargetLookup interface {
+	OIDCPreviewVerificationTarget(ctx context.Context, accountID, issuerURL, subject, parentSlug, parentID string, pr int) (string, error)
+}
+
+func (h Handler) previewVerificationTarget(ctx context.Context, accountID, issuerURL, subject, app string, claims *Claims) (string, *api.Problem) {
+	refuse := func(detail string) *api.Problem {
+		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Preview verification unavailable for this workflow", detail)
+	}
+	number, prefix := strings.CutPrefix(claims.Ref, "refs/pull/")
+	number, merge := strings.CutSuffix(number, "/merge")
+	pr, err := strconv.Atoi(number)
+	if claims.EventName != "pull_request" || !prefix || !merge || err != nil || pr <= 0 || strconv.Itoa(pr) != number {
+		return "", refuse("preview-verify requires a GitHub pull_request workflow for the selected preview")
+	}
+	parent, problem := h.repositoryTarget(ctx, accountID, issuerURL, subject, app, refuse)
+	if problem != nil {
+		return "", problem
+	}
+	lookup, ok := h.deps.Lookups.(PreviewVerificationTargetLookup)
+	if !ok {
+		return "", api.ErrCapacity("preview verification targets cannot be resolved")
+	}
+	id, err := lookup.OIDCPreviewVerificationTarget(ctx, accountID, issuerURL, subject, strings.TrimSpace(app), parent.AppID, pr)
+	if errors.Is(err, state.ErrNotFound) || err == nil && id == "" {
+		return "", api.NewProblem(http.StatusNotFound, "preview_environment_not_found", "Preview environment not found", "wait for this pull request's recorded preview and retry the exchange")
+	}
+	if err != nil {
+		return "", api.ErrCapacity("preview verification target lookup failed")
+	}
+	return id, nil
 }
 
 // releaseTagPrefix is the tag family the workflow `gregale github setup`

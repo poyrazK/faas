@@ -85,7 +85,7 @@ require (
 )
 
 require (
-	github.com/andybalholm/brotli v1.2.6
+	github.com/andybalholm/brotli v1.3.0
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
 )
 

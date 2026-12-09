@@ -6,6 +6,12 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.deployment_configuration_status_postgres_changes import (
+    DeploymentConfigurationStatusPostgresChanges,
+    check_deployment_configuration_status_postgres_changes,
+)
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.deployment_cron_activation_status import DeploymentCronActivationStatus
 
@@ -15,8 +21,8 @@ T = TypeVar("T", bound="DeploymentConfigurationStatus")
 
 @_attrs_define
 class DeploymentConfigurationStatus:
-    """Server-managed cron activation diagnostics. CLI-owned settings are additionally reflected in CLI receipt
-    configuration_complete. Reads never create builds or modify schedules.
+    """Cron activation and pending self-managed Postgres Changes for this deployment. CLI-owned settings are additionally
+    reflected in CLI receipts.
 
     """
 
@@ -25,12 +31,19 @@ class DeploymentConfigurationStatus:
     crons: DeploymentCronActivationStatus
     """The latest retained cron intent for this deployment. Activated records historical completion even after a
     later deployment changes schedules."""
+    postgres_changes: DeploymentConfigurationStatusPostgresChanges | Unset = UNSET
+    """Pending activation or local installation of a self-managed Postgres Changes feed for this deployment.
+    Omitted when no setup remains pending."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         complete = self.complete
 
         crons = self.crons.to_dict()
+
+        postgres_changes: str | Unset = UNSET
+        if not isinstance(self.postgres_changes, Unset):
+            postgres_changes = self.postgres_changes
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -40,6 +53,8 @@ class DeploymentConfigurationStatus:
                 "crons": crons,
             }
         )
+        if postgres_changes is not UNSET:
+            field_dict["postgres_changes"] = postgres_changes
 
         return field_dict
 
@@ -52,9 +67,17 @@ class DeploymentConfigurationStatus:
 
         crons = DeploymentCronActivationStatus.from_dict(d.pop("crons"))
 
+        _postgres_changes = d.pop("postgres_changes", UNSET)
+        postgres_changes: DeploymentConfigurationStatusPostgresChanges | Unset
+        if isinstance(_postgres_changes, Unset):
+            postgres_changes = UNSET
+        else:
+            postgres_changes = check_deployment_configuration_status_postgres_changes(_postgres_changes)
+
         deployment_configuration_status = cls(
             complete=complete,
             crons=crons,
+            postgres_changes=postgres_changes,
         )
 
         deployment_configuration_status.additional_properties = d

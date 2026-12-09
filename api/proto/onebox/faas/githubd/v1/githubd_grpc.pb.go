@@ -53,6 +53,8 @@ const (
 	Githubd_WritePostgresMigrationCheck_FullMethodName = "/onebox.faas.githubd.v1.Githubd/WritePostgresMigrationCheck"
 	Githubd_GetCIChangedFiles_FullMethodName           = "/onebox.faas.githubd.v1.Githubd/GetCIChangedFiles"
 	Githubd_GetProtectedBranchEvidence_FullMethodName  = "/onebox.faas.githubd.v1.Githubd/GetProtectedBranchEvidence"
+	Githubd_GetReleaseJob_FullMethodName               = "/onebox.faas.githubd.v1.Githubd/GetReleaseJob"
+	Githubd_GetPushWorkflowRun_FullMethodName          = "/onebox.faas.githubd.v1.Githubd/GetPushWorkflowRun"
 	Githubd_GetReviewedMergeEvidence_FullMethodName    = "/onebox.faas.githubd.v1.Githubd/GetReviewedMergeEvidence"
 	Githubd_ListRecoveryQueueItems_FullMethodName      = "/onebox.faas.githubd.v1.Githubd/ListRecoveryQueueItems"
 	Githubd_RetryWebhookDelivery_FullMethodName        = "/onebox.faas.githubd.v1.Githubd/RetryWebhookDelivery"
@@ -231,6 +233,11 @@ type GithubdClient interface {
 	// exact repository ID and current branch head. This is not approval of a
 	// merge or environment revision. Served on the local control-plane socket.
 	GetProtectedBranchEvidence(ctx context.Context, in *GetProtectedBranchEvidenceRequest, opts ...grpc.CallOption) (*GetProtectedBranchEvidenceResponse, error)
+	// GetReleaseJob inspects the newest matching Actions run for a staged release.
+	GetReleaseJob(ctx context.Context, in *GetReleaseJobRequest, opts ...grpc.CallOption) (*GetReleaseJobResponse, error)
+	// Reads the push workflow for one commit, or one exact GitHub run attempt.
+	// Served on the local control-plane socket.
+	GetPushWorkflowRun(ctx context.Context, in *GetPushWorkflowRunRequest, opts ...grpc.CallOption) (*GetPushWorkflowRunResponse, error)
 	// Proves the exact commit is a merged PR with sufficient eligible human
 	// approvals of its final head, before merge. Includes current policy evidence.
 	GetReviewedMergeEvidence(ctx context.Context, in *GetProtectedBranchEvidenceRequest, opts ...grpc.CallOption) (*GetReviewedMergeEvidenceResponse, error)
@@ -527,6 +534,26 @@ func (c *githubdClient) GetProtectedBranchEvidence(ctx context.Context, in *GetP
 	return out, nil
 }
 
+func (c *githubdClient) GetReleaseJob(ctx context.Context, in *GetReleaseJobRequest, opts ...grpc.CallOption) (*GetReleaseJobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetReleaseJobResponse)
+	err := c.cc.Invoke(ctx, Githubd_GetReleaseJob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *githubdClient) GetPushWorkflowRun(ctx context.Context, in *GetPushWorkflowRunRequest, opts ...grpc.CallOption) (*GetPushWorkflowRunResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPushWorkflowRunResponse)
+	err := c.cc.Invoke(ctx, Githubd_GetPushWorkflowRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *githubdClient) GetReviewedMergeEvidence(ctx context.Context, in *GetProtectedBranchEvidenceRequest, opts ...grpc.CallOption) (*GetReviewedMergeEvidenceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetReviewedMergeEvidenceResponse)
@@ -784,6 +811,11 @@ type GithubdServer interface {
 	// exact repository ID and current branch head. This is not approval of a
 	// merge or environment revision. Served on the local control-plane socket.
 	GetProtectedBranchEvidence(context.Context, *GetProtectedBranchEvidenceRequest) (*GetProtectedBranchEvidenceResponse, error)
+	// GetReleaseJob inspects the newest matching Actions run for a staged release.
+	GetReleaseJob(context.Context, *GetReleaseJobRequest) (*GetReleaseJobResponse, error)
+	// Reads the push workflow for one commit, or one exact GitHub run attempt.
+	// Served on the local control-plane socket.
+	GetPushWorkflowRun(context.Context, *GetPushWorkflowRunRequest) (*GetPushWorkflowRunResponse, error)
 	// Proves the exact commit is a merged PR with sufficient eligible human
 	// approvals of its final head, before merge. Includes current policy evidence.
 	GetReviewedMergeEvidence(context.Context, *GetProtectedBranchEvidenceRequest) (*GetReviewedMergeEvidenceResponse, error)
@@ -914,6 +946,12 @@ func (UnimplementedGithubdServer) GetCIChangedFiles(context.Context, *GetCIChang
 }
 func (UnimplementedGithubdServer) GetProtectedBranchEvidence(context.Context, *GetProtectedBranchEvidenceRequest) (*GetProtectedBranchEvidenceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetProtectedBranchEvidence not implemented")
+}
+func (UnimplementedGithubdServer) GetReleaseJob(context.Context, *GetReleaseJobRequest) (*GetReleaseJobResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetReleaseJob not implemented")
+}
+func (UnimplementedGithubdServer) GetPushWorkflowRun(context.Context, *GetPushWorkflowRunRequest) (*GetPushWorkflowRunResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPushWorkflowRun not implemented")
 }
 func (UnimplementedGithubdServer) GetReviewedMergeEvidence(context.Context, *GetProtectedBranchEvidenceRequest) (*GetReviewedMergeEvidenceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetReviewedMergeEvidence not implemented")
@@ -1327,6 +1365,42 @@ func _Githubd_GetProtectedBranchEvidence_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Githubd_GetReleaseJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetReleaseJobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).GetReleaseJob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_GetReleaseJob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).GetReleaseJob(ctx, req.(*GetReleaseJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Githubd_GetPushWorkflowRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPushWorkflowRunRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GithubdServer).GetPushWorkflowRun(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Githubd_GetPushWorkflowRun_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GithubdServer).GetPushWorkflowRun(ctx, req.(*GetPushWorkflowRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Githubd_GetReviewedMergeEvidence_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetProtectedBranchEvidenceRequest)
 	if err := dec(in); err != nil {
@@ -1571,6 +1645,14 @@ var Githubd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetProtectedBranchEvidence",
 			Handler:    _Githubd_GetProtectedBranchEvidence_Handler,
+		},
+		{
+			MethodName: "GetReleaseJob",
+			Handler:    _Githubd_GetReleaseJob_Handler,
+		},
+		{
+			MethodName: "GetPushWorkflowRun",
+			Handler:    _Githubd_GetPushWorkflowRun_Handler,
 		},
 		{
 			MethodName: "GetReviewedMergeEvidence",

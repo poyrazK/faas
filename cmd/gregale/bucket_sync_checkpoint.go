@@ -166,10 +166,10 @@ func startBucketSyncCheckpoint(path string, run bucketSyncCheckpoint, resume boo
 	}
 	if !resume {
 		if run.ReviewRollbackSHA256 != "" {
-			return errors.New("this review already has a rollback checkpoint. Rerun bucket sync rollback-review with --resume")
+			return errors.New("this review already has a rollback checkpoint. Rerun gregale bucket sync recovery rollback with --resume")
 		}
 		if run.ReviewApplySHA256 != "" {
-			return errors.New("this review already has a checkpoint. Rerun bucket sync apply-review with --resume")
+			return errors.New("this review already has a checkpoint. Rerun gregale bucket sync recovery apply with --resume")
 		}
 		return errors.New("this plan already has a checkpoint. Rerun bucket sync apply with --resume")
 	}

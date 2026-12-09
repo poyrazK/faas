@@ -13,7 +13,7 @@ type planWorkloadRolloutArgs struct {
 	Image                string `json:"image,omitempty" jsonschema:"Digest-pinned OCI image; select this or retained_deployment_id"`
 	RetainedDeploymentID string `json:"retained_deployment_id,omitempty" jsonschema:"Exact retained image or GitHub source deployment to redeploy/rebuild as a new generation for rollback"`
 	Reason               string `json:"reason" jsonschema:"Reviewable rollout reason, at most 280 characters"`
-	Project              string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
+	Project              string `json:"project,omitempty" jsonschema:"Required for named environments"`
 	Environment          string `json:"environment,omitempty" jsonschema:"Registered unprotected environment; omit for default"`
 }
 

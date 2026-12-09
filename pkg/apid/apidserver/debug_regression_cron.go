@@ -33,6 +33,7 @@ package apidserver
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -463,6 +464,22 @@ func (p *debugRegressionPass) evaluateRoute(ctx context.Context, route string, b
 	// An error-only regression names a failing dependency before a slow one.
 	params.Column8 = encodeSuspectedDependency(suspectedDependencyFor(
 		buildDebugDependencyComparisonBetween(p.dependencySpans(ctx), uuidFromPg(p.cur.DeploymentID), uuidFromPg(p.prev.DeploymentID), route, 0), !latency))
+	if errorsRegressed {
+		contextData := struct {
+			BaselineDeploymentID string    `json:"baseline_deployment_id"`
+			WindowStart          time.Time `json:"window_start"`
+			WindowEnd            time.Time `json:"window_end"`
+			RequestCount         int64     `json:"request_count"`
+			BaselineRequestCount int64     `json:"baseline_request_count"`
+			BaselineErrorCount   int64     `json:"baseline_error_count"`
+		}{uuidFromPg(p.prev.DeploymentID), p.curStart, p.curEnd, curErrors.Requests, baseErrors.Requests, baseErrors.Errors}
+		params.Column13, err = json.Marshal(contextData)
+		if err != nil {
+			p.log.Warn("regression_cron: build incident context failed", "app", p.appID.String(), "err", err)
+			p.failed = true
+			return
+		}
+	}
 	if !p.server.recordRegressionObservation(ctx, p.log, params) {
 		p.failed = true
 	}

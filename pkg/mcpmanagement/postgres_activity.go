@@ -14,8 +14,8 @@ import (
 
 type postgresActivityArgs struct {
 	App         string `json:"app" jsonschema:"App slug the database is bound to"`
-	Project     string `json:"project,omitempty" jsonschema:"Project slug for a named environment"`
-	Environment string `json:"environment,omitempty" jsonschema:"Named environment; omit for default"`
+	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
 	Database    string `json:"database" jsonschema:"Database ID or name from gregale_list_databases"`
 	Since       string `json:"since,omitempty" jsonschema:"Period: a duration such as 24h or 7d, or an RFC 3339 time; default 24h, at most 30 days"`
 }
