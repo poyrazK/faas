@@ -15,13 +15,14 @@ import (
 
 type CreationOptions struct {
 	// Nil uses the default bounded status read retry budget; zero disables extra reads.
-	StatusReadRetries  *int
-	OnProgress         func(Progress) error
-	RunID              string
-	TTLSeconds         int
-	MaxConcurrency     int
-	ObjectStorageWrite bool
-	QueuePublish       bool
+	StatusReadRetries   *int
+	OnProgress          func(Progress) error
+	RunID               string
+	TTLSeconds          int
+	MaxConcurrency      int
+	ObjectStorageWrite  bool
+	QueuePublish        bool
+	ObjectStorageProbes map[string]api.RestoredObjectProbe
 }
 
 // CreationError preserves the caller's identity and original cause. Attempted
@@ -99,6 +100,9 @@ func validateReview(r api.BindingVerificationReview, app string, o CreationOptio
 	return nil
 }
 func validateProjectReview(r api.ProjectBindingVerificationReview, p, env string, o CreationOptions) error {
+	if len(o.ObjectStorageProbes) != 0 {
+		return fmt.Errorf("restored-object probes require an app verification review")
+	}
 	if r.Project != p || r.Environment != env || p == "" || env == "" || r.Manifest.Project != p || r.Manifest.Environment != env || !r.Ready || len(r.Blockers) != 0 || !validDigest(r.ReviewDigest) || r.ReviewedAt.IsZero() || r.ReviewedAt.After(time.Now()) || r.ObjectStorageWrite != o.ObjectStorageWrite || r.QueuePublish != o.QueuePublish || r.ObjectStorageWriteRequired && !o.ObjectStorageWrite || r.QueuePublishRequired && !o.QueuePublish || len(r.Members) == 0 || len(r.Members) > api.ProjectReleaseSetMaxMembers || len(r.Members) != len(r.Manifest.Deployments) || len(r.ReviewDigests) != len(r.Members) {
 		return fmt.Errorf("graph review selection, readiness or explicit consent was not confirmed")
 	}
@@ -113,7 +117,11 @@ func validateProjectReview(r api.ProjectBindingVerificationReview, p, env string
 	return nil
 }
 func validCreated(r api.BindingVerificationRun, review api.BindingVerificationReview, o CreationOptions) bool {
-	if r.ID != o.RunID || r.App != review.App || canonicalDeploymentID(r.DeploymentID) != canonicalDeploymentID(review.DeploymentID) || r.Scope != review.Scope || r.ReviewDigest != review.ReviewDigest || r.ObjectStorageWrite != o.ObjectStorageWrite || r.QueuePublish != o.QueuePublish || api.BindingVerificationConcurrency(r.MaxConcurrency) != api.BindingVerificationConcurrency(o.MaxConcurrency) || r.Policy.Revision != review.Policy.Revision || !maps.Equal(r.Inventory.ServiceTargets, review.ServiceTargets) || r.CreatedAt.IsZero() || r.CreatedAt.After(time.Now()) || r.ExpiresAt.Sub(r.CreatedAt) != time.Duration(o.TTLSeconds)*time.Second || len(r.Steps) != len(review.Plan) {
+	expires := r.CreatedAt.Add(time.Duration(o.TTLSeconds) * time.Second)
+	if len(o.ObjectStorageProbes) > 0 {
+		expires = api.RestoredObjectRunDeadline(review.Policy, expires)
+	}
+	if r.ID != o.RunID || r.App != review.App || canonicalDeploymentID(r.DeploymentID) != canonicalDeploymentID(review.DeploymentID) || r.Scope != review.Scope || r.ReviewDigest != review.ReviewDigest || r.ObjectStorageWrite != o.ObjectStorageWrite || r.QueuePublish != o.QueuePublish || api.BindingVerificationConcurrency(r.MaxConcurrency) != api.BindingVerificationConcurrency(o.MaxConcurrency) || r.Policy.Revision != review.Policy.Revision || !maps.Equal(r.Inventory.ServiceTargets, review.ServiceTargets) || r.CreatedAt.IsZero() || r.CreatedAt.After(time.Now()) || !r.ExpiresAt.Equal(expires) || len(r.Steps) != len(review.Plan) {
 		return false
 	}
 	for i, s := range r.Steps {
@@ -167,7 +175,7 @@ func createApp(ctx context.Context, c CreationClient, app string, r api.BindingV
 	if read {
 		out, e = c.GetBindingVerificationRun(ctx, app, o.RunID)
 	} else {
-		out, e = c.CreateBindingVerificationRun(ctx, app, api.CreateBindingVerificationRunRequest{ID: o.RunID, DeploymentID: r.DeploymentID, ServiceTargets: maps.Clone(r.ServiceTargets), ReviewDigest: r.ReviewDigest, TTLSeconds: o.TTLSeconds, MaxConcurrency: o.MaxConcurrency, ObjectStorageWrite: o.ObjectStorageWrite, QueuePublish: o.QueuePublish})
+		out, e = c.CreateBindingVerificationRun(ctx, app, api.CreateBindingVerificationRunRequest{ID: o.RunID, DeploymentID: r.DeploymentID, ServiceTargets: maps.Clone(r.ServiceTargets), ReviewDigest: r.ReviewDigest, TTLSeconds: o.TTLSeconds, MaxConcurrency: o.MaxConcurrency, ObjectStorageWrite: o.ObjectStorageWrite, QueuePublish: o.QueuePublish, ObjectStorageProbes: maps.Clone(o.ObjectStorageProbes)})
 	}
 
 	if !read && e != nil && statusReadRetryable(e) {

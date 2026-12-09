@@ -15,7 +15,11 @@ import (
 // BuildVerificationReview uses public facts only. It never captures private
 // commands, creates a receipt, consumes capacity, or admits work.
 func BuildVerificationReview(i api.AppBindingInventory, p api.BindingReleasePolicy, now time.Time) api.BindingVerificationReview {
-	plan, blockers, observed, err := bindingcheck.VerificationPlan(i, p, now)
+	return buildVerificationReview(i, p, now, nil)
+}
+
+func buildVerificationReview(i api.AppBindingInventory, p api.BindingReleasePolicy, now time.Time, approved map[string]string) api.BindingVerificationReview {
+	plan, blockers, observed, err := bindingcheck.VerificationPlanWithRestoredObjects(i, p, now, approved)
 	out := api.BindingVerificationReview{App: i.App, DeploymentID: i.VerificationDeploymentID, Scope: p.Scope, ServiceTargets: maps.Clone(i.ServiceTargets), ReviewedAt: now, Inventory: i, Policy: p, Plan: plan, Blockers: blockers, Ready: err == nil}
 	if out.ServiceTargets == nil {
 		out.ServiceTargets = map[string]string{}
@@ -39,15 +43,15 @@ func BuildVerificationReview(i api.AppBindingInventory, p api.BindingReleasePoli
 	}
 	for _, step := range out.Plan {
 		out.QueuePublishRequired = out.QueuePublishRequired || step.Action == "queue-canary"
-		out.ObjectStorageWriteRequired = out.ObjectStorageWriteRequired || step.Action == "probe" && step.Type == api.BindingTypeObjectStorage && step.ProbeMode != "read"
+		out.ObjectStorageWriteRequired = out.ObjectStorageWriteRequired || verificationRunStepWritesStorage(step)
 	}
 	if out.Ready {
-		out.ReviewDigest = bindingcheck.VerificationReviewDigest(i, p)
+		out.ReviewDigest = durableVerificationDigest(i, p, approved)
 	}
 	return out
 }
 func (b VerificationRunBackend) Review(ctx context.Context, in api.ReviewBindingVerificationRequest) (api.BindingVerificationReview, error) {
-	if len(in.ServiceTargets) > api.ProjectReleaseSetMaxMembers {
+	if len(in.ServiceTargets) > api.ProjectReleaseSetMaxMembers || len(in.ObjectStorageProbes) > 0 && in.DeploymentID == "" {
 		return api.BindingVerificationReview{}, state.ErrInvalidArgument
 	}
 	if in.DeploymentID != "" {
@@ -69,10 +73,20 @@ func (b VerificationRunBackend) Review(ctx context.Context, in api.ReviewBinding
 	if !validVerificationRunInventory(i, p, b.App, b.AppID, i.VerificationDeploymentID) {
 		return api.BindingVerificationReview{}, state.ErrConflict
 	}
-	review := BuildVerificationReview(i, p, time.Now().UTC())
+	now := time.Now().UTC()
+	specs, err := approveRestoredObjects(p, in.ObjectStorageProbes, now)
+	if err != nil {
+		return api.BindingVerificationReview{}, err
+	}
+	approved, err := restoredObjectApprovals(p, specs)
+	if err != nil {
+		return api.BindingVerificationReview{}, err
+	}
+	review := buildVerificationReview(i, p, now, approved)
 	if b.TaskProbesEnabled != nil && !*b.TaskProbesEnabled {
 		for _, step := range review.Plan {
-			if step.Action == "probe" || step.Action == "wait" || step.Action == "reuse" && step.Type != api.BindingTypeQueue {
+			if step.Action == "probe" || step.Action == "wait" || step.Action == "reuse" &&
+				step.Type != api.BindingTypeQueue && (!restoredObjectRunStep(step) || approved[step.Prefix] != "") {
 				review.Ready = false
 				review.ReviewDigest = ""
 				review.Blockers = append(review.Blockers, api.BindingCheckFinding{Type: step.Type, Name: step.Name, Binding: step.Binding, Scope: step.Scope, Code: "task_probes_unavailable", Message: "The task API required to freeze this probe is unavailable."})

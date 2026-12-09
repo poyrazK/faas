@@ -1,0 +1,36 @@
+---
+- name: Initialize follower monitoring inventory
+  ansible.builtin.set_fact:
+    prom_object_storage_follower_targets: []
+
+- name: Collect the enrolled followers and their existing scrape labels
+  ansible.builtin.set_fact:
+    prom_object_storage_follower_targets: >-
+      {{ prom_object_storage_follower_targets + [{
+        'node_id': hostvars[item].faas_object_storage_follower_id | default(item),
+        'job': hostvars[item].faas_object_storage_follower_metrics_job | default(''),
+        'instance': hostvars[item].faas_object_storage_follower_metrics_instance | default('')
+      }] }}
+  loop: "{{ groups.get('object_storage_followers', []) | sort }}"
+  when: hostvars[item].faas_object_storage_follower_monitoring_enabled | default(true) | bool
+
+- name: Validate follower scrape labels
+  ansible.builtin.assert:
+    that:
+      - item.node_id is match('^[A-Za-z0-9_-]{1,64}$')
+      - item.job is match('^[A-Za-z0-9_.-]{1,64}$')
+      - item.instance is match('^([A-Za-z0-9_.-]+|\[[A-Fa-f0-9:.]+\]):[0-9]{1,5}$')
+      - item.instance.split(':')[-1] | int >= 1
+      - item.instance.split(':')[-1] | int <= 65535
+    fail_msg: >-
+      Each enrolled object storage follower needs an identifier and the job and
+      instance labels of its existing Prometheus node exporter scrape.
+  loop: "{{ prom_object_storage_follower_targets }}"
+  loop_control:
+    label: "{{ item.node_id }}"
+
+- name: Require unique follower identifiers and node exporter addresses
+  ansible.builtin.assert:
+    that:
+      - prom_object_storage_follower_targets | map(attribute='node_id') | unique | length == prom_object_storage_follower_targets | length
+      - prom_object_storage_follower_targets | map(attribute='instance') | unique | length == prom_object_storage_follower_targets | length

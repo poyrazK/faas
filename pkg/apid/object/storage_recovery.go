@@ -229,59 +229,10 @@ func (s *Service) ReconcileObjectBuckets(ctx context.Context, observe func(strin
 	return nil
 }
 
-func (s *Service) ReconcileObjectMultipartUploads(ctx context.Context, observe func(string, string)) error {
-	store, ok := s.Host.Store().(state.ObjectMultipartUploadStore)
-	if !ok || s.Host.ObjectStorage() == nil {
-		return nil
-	}
-	rows, err := store.DueObjectMultipartUploads(ctx, 20)
-	if err != nil {
-		return err
-	}
-	buckets, ok := s.Host.Store().(state.ObjectBucketStore)
-	if !ok {
-		return nil
-	}
-	for _, row := range rows {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		// A recent initiating intent pauses with the hot flag. Once it expires,
-		// ensure/recover its provider identity so the following sweep can abort
-		// it; cleanup must remain possible while new signing is disabled.
-		if row.State == state.ObjectMultipartInitiating && !s.ObjectStorageEnabled() && row.ExpiresAt.After(time.Now()) {
-			continue
-		}
-		operation := row.State
-		if row.State == state.ObjectMultipartActive {
-			operation = state.ObjectMultipartAborting
-		}
-		claimed, claimErr := store.ClaimObjectMultipartUpload(ctx, row.AccountID, row.AppID, row.BucketID, row.ID, uuid.NewString(), operation, row.Parts, true)
-		if errors.Is(claimErr, state.ErrConflict) || errors.Is(claimErr, state.ErrNotFound) {
-			continue
-		}
-		if claimErr != nil {
-			return claimErr
-		}
-		bucket, bucketErr := buckets.GetObjectBucket(ctx, row.AccountID, row.AppID, row.BucketID)
-		if bucketErr != nil {
-			return bucketErr
-		}
-		execErr := s.ExecuteObjectMultipartOperation(ctx, store, bucket, claimed)
-		outcome := "success"
-		if execErr != nil {
-			outcome = "deferred"
-		}
-		if observe != nil {
-			observe("multipart_"+operation, outcome)
-		}
-	}
-	return nil
-}
-
 func (s *Service) RunObjectStorageRecovery(ctx context.Context) {
 	attempts := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "faas_object_storage_recovery_attempts_total", Help: "Claimed object-storage recovery attempts by operation and outcome."}, []string{"operation", "outcome"})
 	settlements := newNodeSettlementMetrics()
+	multipartMetrics := newMultipartRecoveryMetrics(s.Host.ObjectStorage().Backends())
 	// While a provider refuses the credentials, stalled creates are skipped
 	// and the attempt counter stays flat, so the refusal needs its own signal
 	// (Hunt 14 H14-14 ran three weeks unnoticed).
@@ -292,17 +243,33 @@ func (s *Service) RunObjectStorageRecovery(ctx context.Context) {
 		return 0
 	})
 	if s.Host.Ops() != nil {
-		s.Host.Ops().Registry().MustRegister(attempts, settlements.backlog, settlements.oldest, refusing)
+		s.Host.Ops().Registry().MustRegister(attempts, settlements.backlog, settlements.oldest, refusing, multipartMetrics)
 	}
 	observe := func(operation, outcome string) { attempts.WithLabelValues(operation, outcome).Inc() }
+	multipartDone := make(chan struct{})
+	go func(ctx context.Context) {
+		defer close(multipartDone)
+		ticker := time.NewTicker(objectRecoveryInterval)
+		defer ticker.Stop()
+		_ = s.runMultipartRecovery(ctx, observe, ticker.C, multipartMetrics)
+	}(ctx)
+	defer func() { <-multipartDone }()
+	partDone := make(chan struct{})
+	go func() {
+		defer close(partDone)
+		s.runMultipartPartRecovery(ctx, observe)
+	}()
+	defer func() { <-partDone }()
 	ticker := time.NewTicker(objectRecoveryInterval)
 	defer ticker.Stop()
 	for {
 		if err := s.ReconcileObjectBuckets(ctx, observe); err != nil && ctx.Err() == nil {
 			s.Host.Logger().Warn("object storage recovery sweep failed", "err", logErr(err))
 		}
-		if err := s.ReconcileObjectMultipartUploads(ctx, observe); err != nil && ctx.Err() == nil {
-			s.Host.Logger().Warn("object storage multipart recovery sweep failed", "err", logErr(err))
+		if store, ok := s.Host.Store().(state.ObjectDownloadURLRecoveryStore); ok {
+			if err := store.PruneObjectDownloadBatchReceipts(ctx); err != nil && ctx.Err() == nil {
+				s.Host.Logger().Warn("object download batch receipt pruning failed", "err", logErr(err))
+			}
 		}
 		if err := s.pruneObjectUploadGrants(ctx); err != nil && ctx.Err() == nil {
 			s.Host.Logger().Warn("object upload grant pruning failed", "err", logErr(err))

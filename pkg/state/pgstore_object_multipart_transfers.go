@@ -23,6 +23,7 @@ type multipartCompletionPreparation struct {
 	parts           []api.ObjectMultipartCompletedPart
 	conditions      api.ObjectWriteConditions
 	upload          ObjectMultipartUpload
+	provisional     bool
 }
 
 func (s *PgStore) BeginObjectMultipartPart(ctx context.Context, account, bucket, id, token string, part int32, size, maxObject int64, p api.ObjectStoragePolicy) error {
@@ -44,10 +45,18 @@ func (s *PgStore) SettleObjectMultipartPart(ctx context.Context, account, id str
 }
 
 func (s *PgStore) PrepareObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload, token string, size int64, parts []api.ObjectMultipartCompletedPart, p api.ObjectStoragePolicy) (ObjectMultipartUpload, error) {
+	return s.prepareObjectMultipartCompletion(ctx, u, token, size, parts, p, false)
+}
+
+func (s *PgStore) PrepareOwnedObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload, token string, size int64, parts []api.ObjectMultipartCompletedPart, p api.ObjectStoragePolicy) (ObjectMultipartUpload, error) {
+	return s.prepareObjectMultipartCompletion(ctx, u, token, size, parts, p, true)
+}
+
+func (s *PgStore) prepareObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload, token string, size int64, parts []api.ObjectMultipartCompletedPart, p api.ObjectStoragePolicy, provisional bool) (ObjectMultipartUpload, error) {
 	if !validMultipartChecksumCompletion(u, parts, size) || !u.CompletionConditions.Valid() || token == "" || len(token) > 128 || len(parts) > api.MaxMultipartParts || size < 1 || size > api.MaxObjectUploadBytes || len(parts) == 0 {
 		return ObjectMultipartUpload{}, ErrConflict
 	}
-	prep := multipartCompletionPreparation{checksum: u.Checksum.Clone(), protection: u.Protection.Clone(), defaultRevision: u.EncryptionDefaultRevision, encryption: u.Encryption, token: token, revision: u.PartRevision, parts: parts, conditions: u.CompletionConditions}
+	prep := multipartCompletionPreparation{checksum: u.Checksum.Clone(), protection: u.Protection.Clone(), defaultRevision: u.EncryptionDefaultRevision, encryption: u.Encryption, token: token, revision: u.PartRevision, parts: parts, conditions: u.CompletionConditions, provisional: provisional}
 	err := s.admitMultipartCapacity(ctx, u.AccountID, u.BucketID, u.ID, u.Key, 0, size, 0, p, "", &prep, nil)
 	return prep.upload, err
 }

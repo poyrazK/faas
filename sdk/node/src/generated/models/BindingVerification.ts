@@ -18,9 +18,13 @@ export type BindingVerification = {
    */
   target_deployment_id?: string;
   /**
-   * Object operation level admitted for this stored verification; missing values denote a legacy listing canary and do not qualify required write operations.
+   * Object operation level admitted for this stored verification; missing values denote a legacy listing canary.
    */
-  object_storage_mode?: 'read' | 'write' | 'read_write';
+  object_storage_mode?: 'read' | 'write' | 'read_write' | 'restored';
+  /**
+   * Fingerprint of the destination, key and checksum bound to a restored-object read.
+   */
+  restored_object_fingerprint?: string;
   /**
    * Outcome of the recorded canary: passed, failed or unknown. May describe stale evidence.
    */

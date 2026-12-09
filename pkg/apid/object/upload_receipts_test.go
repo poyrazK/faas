@@ -277,19 +277,7 @@ func receiptRecoverySettlementFixture(t *testing.T, endpoint string, settlements
 	if len(maxBytes) != 0 {
 		policy.MaxAccountBytes, policy.MaxBucketBytes = maxBytes[0], maxBytes[0]
 	}
-	registry, err := objectstorage.NewRegistry(objectstorage.Config{Accounting: &policy, DefaultRegion: "us-east-1", Defaults: map[string]string{"us-east-1": "owned"}, Backends: []objectstorage.BackendConfig{{ID: "owned", Driver: "s3", Region: "us-east-1", S3Region: "us-east-1", Namespace: "test-node", Endpoint: endpoint, AllowHTTP: true, PathStyle: true, OwnedNodeReceipts: true, OwnedNodeSettlements: settlements, AccessKeyEnv: "KEY", SecretKeyEnv: "SECRET"}}}, func(name string) string {
-		switch name {
-		case "KEY":
-			return "node-key"
-		case "SECRET":
-			return "node-secret"
-		default:
-			return ""
-		}
-	}, map[string]objectstorage.Factory{"s3": objectstorage.NewS3})
-	if err != nil {
-		t.Fatal(err)
-	}
+	registry := receiptRecoveryRegistry(t, policy, receiptRecoveryBackend(endpoint, settlements))
 	backend, err := registry.Default("us-east-1")
 	if err != nil {
 		t.Fatal(err)
@@ -302,29 +290,61 @@ func receiptRecoverySettlementFixture(t *testing.T, endpoint string, settlements
 	if err != nil {
 		t.Fatal(err)
 	}
-	bucket, err := st.ReserveObjectBucket(t.Context(), state.ObjectBucket{ID: uuid.NewString(), AccountID: account.ID, AppID: app.ID, Name: "assets", Scope: "default", PhysicalName: "physical", BackendID: backend.ID, BackendFingerprint: backend.Fingerprint, Region: "us-east-1"}, 10)
+	bucket := receiptRecoveryBucket(t, st, backend, account.ID, app.ID, "assets", "physical")
+	subject := uuid.NewString()
+	if _, err = st.CreateObjectS3Credential(t.Context(), state.ObjectS3Credential{ID: subject, AccountID: account.ID, BucketID: bucket.ID, AccessKeyID: "GREGreceiptcustomer", SecretSealed: []byte("sealed"), KID: "test", Label: "test", Permission: state.ObjectBucketPermissionReadWrite, Status: state.ObjectS3CredentialStatusActive}, 10); err != nil {
+		t.Fatal(err)
+	}
+	return st, registry, bucket, subject
+}
+
+func receiptRecoveryBackend(endpoint string, settlements bool) objectstorage.BackendConfig {
+	return objectstorage.BackendConfig{ID: "owned", Driver: "s3", Region: "us-east-1", S3Region: "us-east-1", Namespace: "test-node", Endpoint: endpoint, AllowHTTP: true, PathStyle: true, OwnedNodeReceipts: true, OwnedNodeSettlements: settlements, AccessKeyEnv: "KEY", SecretKeyEnv: "SECRET"}
+}
+
+func receiptRecoveryRegistry(t *testing.T, policy api.ObjectStoragePolicy, backends ...objectstorage.BackendConfig) *objectstorage.Registry {
+	t.Helper()
+	registry, err := objectstorage.NewRegistry(objectstorage.Config{Accounting: &policy, DefaultRegion: "us-east-1", Defaults: map[string]string{"us-east-1": "owned"}, Backends: backends}, func(name string) string {
+		switch name {
+		case "KEY":
+			return "node-key"
+		case "SECRET":
+			return "node-secret"
+		default:
+			return ""
+		}
+	}, map[string]objectstorage.Factory{"s3": objectstorage.NewS3})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = st.ClaimObjectBucket(t.Context(), account.ID, app.ID, bucket.ID, "create", "provisioning"); err != nil {
+	return registry
+}
+
+func receiptRecoveryBucket(t *testing.T, st interface {
+	state.ObjectBucketStore
+	state.ObjectStorageAccountingStore
+}, backend objectstorage.Backend, accountID, appID, name, physical string) state.ObjectBucket {
+	t.Helper()
+	bucket, err := st.ReserveObjectBucket(t.Context(), state.ObjectBucket{ID: uuid.NewString(), AccountID: accountID, AppID: appID, Name: name, Scope: "default", PhysicalName: physical, BackendID: backend.ID, BackendFingerprint: backend.Fingerprint, Region: "us-east-1"}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.ClaimObjectBucket(t.Context(), accountID, appID, bucket.ID, "create", "provisioning"); err != nil {
 		t.Fatal(err)
 	}
 	if err = st.FinishObjectBucket(t.Context(), bucket.ID, "create", "ready"); err != nil {
 		t.Fatal(err)
 	}
 	bucket.State = "ready"
-	subject := uuid.NewString()
-	if _, err = st.CreateObjectS3Credential(t.Context(), state.ObjectS3Credential{ID: subject, AccountID: account.ID, BucketID: bucket.ID, AccessKeyID: "GREGreceiptcustomer", SecretSealed: []byte("sealed"), KID: "test", Label: "test", Permission: state.ObjectBucketPermissionReadWrite, Status: state.ObjectS3CredentialStatusActive}, 10); err != nil {
+	inventoryToken := uuid.NewString()
+	if err = st.ClaimObjectInventory(t.Context(), bucket.ID, inventoryToken); err != nil {
 		t.Fatal(err)
 	}
-	if err = st.ClaimObjectInventory(t.Context(), bucket.ID, "initial"); err != nil {
+	if err = st.FinishObjectInventory(t.Context(), bucket.ID, inventoryToken, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err = st.FinishObjectInventory(t.Context(), bucket.ID, "initial", 0, 0); err != nil {
+	if err = st.RecordObjectUsageReport(t.Context(), api.ObjectStorageUsageReport{AccountID: accountID, BackendID: backend.ID, BackendFingerprint: backend.Fingerprint, Source: "provider", PeriodStart: state.ObjectStoragePeriod(time.Now()), ObservedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err = st.RecordObjectUsageReport(t.Context(), api.ObjectStorageUsageReport{AccountID: account.ID, BackendID: backend.ID, BackendFingerprint: backend.Fingerprint, Source: "provider", PeriodStart: state.ObjectStoragePeriod(time.Now()), ObservedAt: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
-	return st, registry, bucket, subject
+	return bucket
 }
