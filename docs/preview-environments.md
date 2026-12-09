@@ -112,6 +112,13 @@ From the repository, configure an application check for each new PR head.
 gregale github setup shop-api --repo OWNER/REPO --verify-preview /healthz
 ```
 
+Setup prints the source root when known, how to check declared preview keys,
+and the repository's pull request page. Commit and push the generated workflow
+and open a ready-for-review PR. Watch **Gregale preview verification** for the
+response check. Use the printed `gregale preview get` command with the PR URL
+to inspect its current head, selected releases, and diagnostics. JSON output
+includes the same handoff under `first_preview`.
+
 The generated workflow waits for the exact PR head and checks the protected
 route with GitHub OIDC. The GitHub check and workflow summary record the checked
 SHA and HTTP status, with **Open verified deployment** on success and a link

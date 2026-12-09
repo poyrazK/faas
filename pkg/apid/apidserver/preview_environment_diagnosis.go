@@ -71,7 +71,7 @@ func (s *server) previewEnvironmentDiagnosis(ctx context.Context, rootID string,
 	}
 	manual := s.recordedPreviewResponse(ctx, rootID, response, environment, verificationPath)
 	manualSelected := verificationPath != "" && manual != nil
-	if proof, err := state.ReadNativePRPreviewVerification(ctx, s.store, environment.Set, environment.Members, s.platformHost()); err != nil {
+	if proof, err := state.ReadNativePRPreviewVerification(ctx, s.store, environment.Set, environment.Members, dashboardAPIHost(s.platformHost())); err != nil {
 		s.log.DebugContext(ctx, "read PR preview response", "app_id", rootID, "err", err)
 	} else if proof != nil && !manualSelected && (verificationPath == "" || proof.CheckedPath == verificationPath) {
 		s.applyPreviewResponseDiagnosis(diagnosis, environment.Members[0], proof)
@@ -155,7 +155,7 @@ func (s *server) previewDeploymentFailure(member previewset.Member, commit, stag
 		failure.DeploymentID = member.DeploymentID
 		failure.CommitSHA = commit
 		link := url.URL{
-			Scheme: "https", Host: s.platformHost(), Path: "/dashboard/apps/" + member.Slug,
+			Scheme: "https", Host: dashboardAPIHost(s.platformHost()), Path: "/dashboard/apps/" + member.Slug,
 			RawQuery: url.Values{"tab": {"Deployments"}, "deployment": {member.DeploymentID}}.Encode(),
 		}
 		failure.LogsURL = link.String()

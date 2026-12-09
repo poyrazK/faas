@@ -95,6 +95,7 @@ func TestGetPreviewEnvironmentStatus_CurrentHeadAndScope(t *testing.T) {
 		got.Diagnosis.Failure == nil || got.Diagnosis.Failure.ParentApp != "worker" || got.Diagnosis.Failure.Stage != "image_build" ||
 		got.Diagnosis.Failure.DeploymentID != failedWorker.ID || got.Diagnosis.Failure.CommitSHA != sha ||
 		!strings.HasPrefix(got.Diagnosis.Failure.LogsURL, "https://staging.gregale.test/") ||
+		!strings.HasPrefix(got.Diagnosis.Failure.LogsURL, "https://api.") ||
 		!strings.Contains(got.Diagnosis.Failure.LogsURL, "deployment="+failedWorker.ID) || got.Diagnosis.NextAction == "" {
 		t.Fatalf("exact failed workload diagnosis = %+v", got.Diagnosis)
 	}
