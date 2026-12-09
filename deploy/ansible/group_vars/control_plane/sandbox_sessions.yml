@@ -1,0 +1,3 @@
+# ADR-20261122132055. The apid deployment environment gates this production rollout.
+# The agents platform capability and plan limits still control account access.
+faas_sandbox_persistent: true
