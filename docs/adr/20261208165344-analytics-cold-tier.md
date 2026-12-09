@@ -15,7 +15,8 @@ Raw product analytics events live in `analytics_events` on the control
 plane's Postgres for the plan's analytics retention: Hobby 30 days, Pro 90,
 Scale 365. Measured on 1M synthetic events (2026-12-08), a row costs 437
 bytes with its indexes (heap 221, indexes 216); the same events as gzipped
-NDJSON cost 50 bytes. One Scale account that uses its 10M events a month for
+NDJSON cost 50 bytes. One Scale account that used its 10M events a month (5M
+since ADR 20261117084505 amendment 1) for
 a year holds ~52 GB in Postgres, more than ten times today's whole `faas`
 database (4.2 GB) on a control plane disk that is shared with everything
 else. A slimmer table only saves 18%.
