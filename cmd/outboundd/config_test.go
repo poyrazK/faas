@@ -279,7 +279,7 @@ func TestApplyRelayEnv(t *testing.T) {
 func TestApplyRelayEnvPublicListen(t *testing.T) {
 	for _, tc := range []struct {
 		name, toml, env, want string
-		wantErr                  bool
+		wantErr               bool
 	}{
 		{name: "unset keeps the TOML value", toml: "127.0.0.1:8097", want: "127.0.0.1:8097"},
 		{name: "override opens the host", env: "127.0.0.1:8097", want: "127.0.0.1:8097"},
