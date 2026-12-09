@@ -89,7 +89,16 @@ class ToolUseTest(unittest.TestCase):
                        {"sandbox_id": "s", "action": "type", "text": "hi"}, {"command": "ls"})]}
         use = de.tool_use(metrics)
         self.assertEqual(use, {"screenshots": 2, "tree_reads": 1, "actions": 3, "element_actions": 1, "pixel_actions": 1, "step_calls": 0,
-                               "other_tools": 1})
+                               "text_finds": 0, "text_clicks": 0, "other_tools": 1})
+
+    def test_counts_text_finds_and_clicks_by_text(self):
+        metrics = {"tool_calls": {de.TOOLS[0]: 1, de.TOOLS[1]: 1},
+                   "tool_inputs": [json.dumps(x) for x in (
+                       {"sandbox_id": "s", "find_text": "Save"},
+                       {"sandbox_id": "s", "action": "steps", "steps": [
+                           {"action": "click", "text": "Save"}, {"action": "click", "x": 1, "y": 2}]})]}
+        use = de.tool_use(metrics)
+        self.assertEqual((use["screenshots"], use["text_finds"], use["text_clicks"], use["pixel_actions"]), (1, 1, 1, 1))
 
     def test_action_steps_count_each_step(self):
         metrics = {"tool_calls": {de.TOOLS[1]: 1},
@@ -137,6 +146,10 @@ class CommandTest(unittest.TestCase):
             de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "tree-always", 2.0, None)
             config = json.loads((Path(d) / "mcp.json").read_text())
         self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-tree-always"])
+        with tempfile.TemporaryDirectory() as d:
+            de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "no-text", 2.0, None)
+            config = json.loads((Path(d) / "mcp.json").read_text())
+        self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-no-text"])
 
 
 class HostedTest(unittest.TestCase):

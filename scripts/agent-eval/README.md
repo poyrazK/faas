@@ -257,6 +257,8 @@ window's accessibility tree when the agent asks for it (`tree: true`);
 `pixels` leaves out `tree` and the element action; `tree-always` answers
 every screenshot with the tree unless the agent says `tree: false`
 (ADR-20261124075005 amendment 11, before amendment 13 made it opt-in again).
+`no-text` leaves out `find_text` and clicks by text (amendment 25); compare
+it with `tree` on an image built with `tesseract-ocr`.
 
 ```sh
 docker build -f images/sandbox-desktop.Dockerfile -t gregale/sandbox-desktop:eval .   # on the desktop host
@@ -266,4 +268,5 @@ python3 scripts/agent-eval/desktop_eval.py run --variants tree,pixels \
 
 Results go to `results.jsonl` and `summary.md` in `--out`: success and the
 checks, turns, cost, tokens, agent time, and the tool calls by kind
-(screenshots, tree reads, element and pixel actions).
+(screenshots, tree reads, element and pixel actions, text finds and clicks
+by text).
