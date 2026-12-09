@@ -302,14 +302,9 @@ func (e *runtimeExport) service(ctx context.Context, client runtimeExportClient,
 		parked, _ := time.Parse(time.RFC3339Nano, instance.ParkedAt)
 		isLive := liveLogStates[instance.State] || instance.Resident
 		forceArchive := afterErr != nil
-		// An asynchronously retired replica may still be uploading its
-		// final object. EOF on a previously shipped object doesn't confirm it.
-		parkedUpper := runtimeExportParkedUpper(parked)
-		retiring := !isLive && !parkedUpper.IsZero() && parkedUpper.After(now)
 		if before, wasListed := beforeByID[instance.ID]; afterErr == nil {
 			_, stillListed := afterByID[instance.ID]
 			wasLive := wasListed && (liveLogStates[before.State] || before.Resident)
-			retiring = retiring || (wasLive && stillListed && !isLive)
 			uncertain := !stillListed || (isLive && !wasLive)
 			if uncertain && runtimeExportOverlaps(start, parked, isLive, e.window.since, e.window.until) {
 				res.Gaps = append(res.Gaps, runtimeExportGap{Source: "history", Reason: "instance_changed_during_snapshot", Instance: instance.ID})
@@ -350,7 +345,7 @@ func (e *runtimeExport) service(ctx context.Context, client runtimeExportClient,
 			cancel()
 			if source.Reason != "" {
 				res.Gaps = append(res.Gaps, source)
-			} else if retiring && (parked.IsZero() || parked.Before(day.Add(24*time.Hour))) {
+			} else if runtimeExportArchiveFlushUnverified(isLive, day, today, live.Reason) {
 				source.Reason = "archive_flush_unverified"
 				res.Gaps = append(res.Gaps, source)
 			}
@@ -359,6 +354,20 @@ func (e *runtimeExport) service(ctx context.Context, client runtimeExportClient,
 	if live.Reason == "no_running_instance" && !archiveCandidate {
 		res.Gaps = append(res.Gaps, live)
 	}
+}
+
+// archive_complete attests to a successful object read, not a final
+// upload. Without a retirement receipt from storage, do not treat a parked
+// replica's archive as fully flushed. A queued batch may span UTC days, so
+// neither the instance's age nor its park date proves archive coverage.
+func runtimeExportArchiveFlushUnverified(isLive bool, day, today time.Time, liveReason string) bool {
+	if isLive {
+		// A still-live replica can be absent from the snapshot (for
+		// example while waking). Its current archive is not a substitute
+		// for the missing live read.
+		return day.Equal(today) && liveReason != ""
+	}
+	return true
 }
 
 func runtimeExportOverlaps(start, parked time.Time, isLive bool, from, to time.Time) bool {

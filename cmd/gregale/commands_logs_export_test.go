@@ -90,19 +90,19 @@ func TestRuntimeExportHalfOpenAcrossSelectedServices(t *testing.T) {
 		},
 		instances: map[string][]api.InstanceResponse{
 			"app-api":     {{ID: "ia", State: "running", StartedAt: day + "T11:00:00Z"}},
-			"app-billing": {{ID: "ib", State: "parked", StartedAt: day + "T11:00:00Z", ParkedAt: day + "T12:20:00Z"}},
+			"app-billing": {{ID: "ib", State: "parked", StartedAt: day + "T11:00:00Z", ParkedAt: "2026-12-09T00:02:00Z"}},
 		},
 	}
 	var artifact bytes.Buffer
 	partial, err := runRuntimeExport(t.Context(), &f, "shop", []string{"api", "billing"}, win, now, &artifact)
-	if err != nil || partial {
+	if err != nil || !partial {
 		t.Fatalf("partial=%t err=%v: %s", partial, err, &artifact)
 	}
 	res := artifact.String()
 	lines := strings.Split(strings.TrimSpace(res), "\n")
 	if len(lines) != 3 || strings.Count(res, "start-inclusive") != 1 ||
 		!strings.Contains(lines[0], "start-inclusive") || !strings.Contains(lines[1], "retained-billing") ||
-		strings.Contains(res, "end-exclusive") || strings.Contains(res, "before") || !strings.Contains(lines[2], "no_detected_gaps") ||
+		strings.Contains(res, "end-exclusive") || strings.Contains(res, "before") || !strings.Contains(lines[2], "archive_flush_unverified") ||
 		strings.Contains(strings.Join(f.reads, ","), "app-web") || f.liveSince != start {
 		t.Fatalf("unexpected artifact/read targets: %s %v", res, f.reads)
 	}
@@ -272,7 +272,7 @@ func TestRuntimeExportSkipsInstanceAndDayOutsideExactWindow(t *testing.T) {
 	}
 	var artifact bytes.Buffer
 	partial, err := runRuntimeExport(t.Context(), &f, "shop", []string{"api"}, win, now, &artifact)
-	if err != nil || partial || !strings.Contains(artifact.String(), "at-midnight-marker") ||
+	if err != nil || !partial || !strings.Contains(artifact.String(), "archive_flush_unverified") || !strings.Contains(artifact.String(), "at-midnight-marker") ||
 		strings.Join(f.reads, ",") != "app-api,app-api/serving/"+day+",app-api/next-day/"+next {
 		t.Fatalf("partial=%t err=%v reads=%v artifact=%s", partial, err, f.reads, &artifact)
 	}
@@ -336,7 +336,44 @@ func TestRuntimeExportIncludesLastFractionalSecondOfParkedReplica(t *testing.T) 
 	}
 	var artifact bytes.Buffer
 	partial, err := runRuntimeExport(t.Context(), &f, "shop", []string{"api"}, win, now, &artifact)
-	if err != nil || partial || !strings.Contains(artifact.String(), "fractional-marker") {
+	if err != nil || !partial || !strings.Contains(artifact.String(), "archive_flush_unverified") || !strings.Contains(artifact.String(), "fractional-marker") {
 		t.Fatalf("partial=%t err=%v artifact=%s", partial, err, &artifact)
+	}
+}
+
+func TestRuntimeExportDoesNotTrustOlderArchiveAfterReplicaParks(t *testing.T) {
+	const day = "2026-12-08"
+	start, stop := day+"T12:00:00Z", day+"T12:15:00Z"
+	for _, tc := range []struct {
+		name, now, live, parkedAt, state string
+	}{
+		{"parked before both history reads", day + "T12:15:09Z", "event: end\ndata: {}\n\n", day + "T12:15:06Z", "parked"},
+		{"retired across midnight without a receipt", "2026-12-09T12:00:00Z", "event: end\ndata: {}\n\n", "2026-12-09T00:01:06Z", "parked"},
+		{"retirement time unknown", day + "T12:15:09Z", "event: end\ndata: {}\n\n", "", "stopped"},
+		{"live replica absent from snapshot", day + "T12:15:09Z", "event: degraded\ndata: {\"code\":\"not_found\"}\n\nevent: end\ndata: {\"reason\":\"not_found\"}\n\n", "", "running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now, _ := time.Parse(time.RFC3339, tc.now)
+			win, err := parseRuntimeExportWindow(start, stop, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := runtimeExportFixture{
+				live: map[string]string{"app-api": tc.live},
+				archive: map[string]string{
+					"app-api/replica/" + day: runtimeExportTestFrame("replica", start, "already-archived-marker", 1) + "event: end\ndata: {\"reason\":\"archive_complete\"}\n\n",
+				},
+				instances: map[string][]api.InstanceResponse{
+					"app-api": {{ID: "replica", State: tc.state, StartedAt: start, ParkedAt: tc.parkedAt}},
+				},
+			}
+			var artifact bytes.Buffer
+			partial, err := runRuntimeExport(t.Context(), &f, "shop", []string{"api"}, win, now, &artifact)
+			got := artifact.String()
+			if err != nil || !partial || !strings.Contains(got, "already-archived-marker") ||
+				!strings.Contains(got, "archive_flush_unverified") || strings.Contains(got, "no_detected_gaps") {
+				t.Fatalf("partial=%t err=%v output=%s", partial, err, got)
+			}
+		})
 	}
 }

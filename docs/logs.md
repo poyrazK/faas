@@ -175,10 +175,12 @@ day). Check it before sharing or automating on the result. The command exits
 queried retained sources reported no gaps; it does not prove that every line
 ever emitted was retained or that an empty service emitted no logs. The CLI
 rechecks instance history after each live snapshot to look for replicas that
-parked during the read. A newly parked replica may still be uploading its
-last batch, so the export reports `archive_flush_unverified` even if the
-archive already returned some rows. A missing final summary is not a
-complete export.
+parked during the read. An archive ending normally proves it was readable,
+not that the replica uploaded its final batch. For archived rows from a
+parked or stopped replica, the export keeps the rows, reports
+`archive_flush_unverified`, and exits 3. This also applies when the current
+day's archive stands in for an unavailable live snapshot of a replica still
+listed as live. A missing final summary is not a complete export.
 
 The command caps the work at 64 archive reads, approximately 32 MiB of stream
 input, and 10,000 output rows. Updated gateways filter both runtime and
