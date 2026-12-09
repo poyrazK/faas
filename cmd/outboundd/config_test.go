@@ -261,7 +261,9 @@ func TestApplyRelayEnv(t *testing.T) {
 		"FAAS_OUTBOUNDD_RELAY_TLS_CA_PATH":           " ",
 		"FAAS_OUTBOUNDD_WORKLOAD_IDENTITY_JWKS_PATH": "/etc/faas/workload-identity.jwks.json",
 	}
-	c.ApplyRelayEnv(func(name string) string { return env[name] })
+	if err := c.ApplyRelayEnv(func(name string) string { return env[name] }); err != nil {
+		t.Fatal(err)
+	}
 	want := Config{
 		RelayListen:              "tcp://0.0.0.0:8096",
 		RelayTLSCertPath:         "/etc/faas/tls/outboundd/server.crt",
@@ -271,5 +273,34 @@ func TestApplyRelayEnv(t *testing.T) {
 	}
 	if c.RelayListen != want.RelayListen || c.RelayTLSCertPath != want.RelayTLSCertPath || c.RelayTLSKeyPath != want.RelayTLSKeyPath || c.RelayTLSCAPath != want.RelayTLSCAPath || c.WorkloadIdentityJWKSPath != want.WorkloadIdentityJWKSPath {
 		t.Fatalf("relay settings = %+v", c)
+	}
+}
+
+func TestApplyRelayEnvPublicListen(t *testing.T) {
+	for _, tc := range []struct {
+		name, toml, env, want string
+		wantErr                  bool
+	}{
+		{name: "unset keeps the TOML value", toml: "127.0.0.1:8097", want: "127.0.0.1:8097"},
+		{name: "override opens the host", env: "127.0.0.1:8097", want: "127.0.0.1:8097"},
+		{name: "override replaces the TOML value", toml: "127.0.0.1:8097", env: "[::1]:9000", want: "[::1]:9000"},
+		{name: "override off loopback is refused", env: "0.0.0.0:8097", wantErr: true},
+		{name: "override without a port is refused", env: "127.0.0.1", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Config{PublicListenAddr: tc.toml}
+			err := c.ApplyRelayEnv(func(name string) string {
+				if name == "FAAS_OUTBOUNDD_PUBLIC_LISTEN_ADDR" {
+					return tc.env
+				}
+				return ""
+			})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, want error %t", err, tc.wantErr)
+			}
+			if !tc.wantErr && c.PublicListenAddr != tc.want {
+				t.Fatalf("public listen = %q, want %q", c.PublicListenAddr, tc.want)
+			}
+		})
 	}
 }

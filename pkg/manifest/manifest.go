@@ -224,6 +224,10 @@ type Manifest struct {
 	// OutboundRelay turns on the ADR-989 app outbound relay
 	// (outbound_relay.go). Absent keeps GREGALE_OUTBOUND_URL closed in apps.
 	OutboundRelay OutboundRelay `yaml:"outbound_relay,omitempty"`
+
+	// AIGateway holds the AI gateway's deployment switches (ai_gateway.go).
+	// Absent keeps the AI access-token host closed.
+	AIGateway AIGateway `yaml:"ai_gateway,omitempty"`
 }
 
 // ObjectStorage is the s3-gatewayd deployment contract for the control plane.
@@ -1607,6 +1611,7 @@ func (m *Manifest) Validate() Errors {
 	errs = append(errs, m.ServingProbes.validate()...)
 	errs = append(errs, m.ArtifactSigner.validate()...)
 	errs = append(errs, m.WorkloadIdentity.validate()...)
+	errs = append(errs, m.AIGateway.validate(m.DNS)...)
 	if len(errs) > 0 {
 		return errs
 	}
