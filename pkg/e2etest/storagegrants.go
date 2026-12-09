@@ -235,7 +235,6 @@ func (h *Harness) checkStorageGrants(t *testing.T) {
 		t.Errorf("e2etest: storage grants were on but secretd issued none: the compute daemons did not use them")
 	}
 	t.Logf("e2etest: storage grants: %d grant requests, %d objects", grants, objects)
-	h.checkGrantedComputeSchedd(t)
 }
 
 // grantedComputeScheddNode is the compute_nodes row the compute-only schedd

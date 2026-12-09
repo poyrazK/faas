@@ -542,6 +542,11 @@ failure_report_dir = %q
 	h.requireDaemonsAlive(t)
 	booted = true
 	t.Cleanup(h.stop)
+	if h.grants != nil {
+		// Registered after stop, so it runs before it: the compute-only
+		// schedd must still be up when the test ends.
+		t.Cleanup(func() { h.checkGrantedComputeSchedd(t) })
+	}
 	return h
 }
 
