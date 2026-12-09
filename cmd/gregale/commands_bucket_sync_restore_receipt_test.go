@@ -35,7 +35,7 @@ func TestBucketSyncRestoreReceiptRequiresExactDownloadCoverage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "restore.receipt.json")
 			receipt := bucketSyncRestoreReceipt{Version: bucketSyncRestoreReceiptVersion, PlanSHA256: digest, Files: tc.files}
-			if err := writeSavedJSONPlan(path, receipt); err != nil {
+			if err := writeNewPrivateJSONFile(path, receipt); err != nil {
 				t.Fatal(err)
 			}
 			checksums, err := readBucketSyncRestoreReceipt(path, plan, digest)

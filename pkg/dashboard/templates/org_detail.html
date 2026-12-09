@@ -70,6 +70,10 @@
         </div>
       {{end}}
 
+      {{if $d.PostgresRecovery}}
+        <p><a href="/dashboard/orgs/{{$d.Org.Slug}}/postgres">PostgreSQL recovery inbox</a></p>
+      {{end}}
+
       <h2>Apps</h2>
       {{if $d.AppsError}}
         <p class="muted">Apps could not be loaded: {{$d.AppsError}}</p>

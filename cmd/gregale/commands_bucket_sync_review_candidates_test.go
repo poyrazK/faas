@@ -84,7 +84,7 @@ func TestBucketSyncReviewsStagedCandidatesOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	receipt.PlanSHA256 = digest
-	if err := writeSavedJSONPlan(receiptPath, receipt); err != nil {
+	if err := writeNewPrivateJSONFile(receiptPath, receipt); err != nil {
 		t.Fatal(err)
 	}
 	write := func(dir, key, body string) {

@@ -8458,6 +8458,7 @@ type ListDatabaseSessionsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	DatabaseId    string                 `protobuf:"bytes,1,opt,name=database_id,json=databaseId,proto3" json:"database_id,omitempty"`
 	DatabaseName  string                 `protobuf:"bytes,2,opt,name=database_name,json=databaseName,proto3" json:"database_name,omitempty"`
+	SessionPid    int32                  `protobuf:"varint,3,opt,name=session_pid,json=sessionPid,proto3" json:"session_pid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8504,6 +8505,13 @@ func (x *ListDatabaseSessionsRequest) GetDatabaseName() string {
 		return x.DatabaseName
 	}
 	return ""
+}
+
+func (x *ListDatabaseSessionsRequest) GetSessionPid() int32 {
+	if x != nil {
+		return x.SessionPid
+	}
+	return 0
 }
 
 type ListDatabaseSessionsResponse struct {
@@ -13094,11 +13102,13 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"inflightMs\"F\n" +
 	"\x14ReportSlowRequestAck\x12\x16\n" +
 	"\x06queued\x18\x01 \x01(\bR\x06queued\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"c\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x84\x01\n" +
 	"\x1bListDatabaseSessionsRequest\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12#\n" +
-	"\rdatabase_name\x18\x02 \x01(\tR\fdatabaseName\"x\n" +
+	"\rdatabase_name\x18\x02 \x01(\tR\fdatabaseName\x12\x1f\n" +
+	"\vsession_pid\x18\x03 \x01(\x05R\n" +
+	"sessionPid\"x\n" +
 	"\x1cListDatabaseSessionsResponse\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12B\n" +
 	"\x06sample\x18\x02 \x01(\v2*.onebox.faas.vmmd.v1.DatabaseSessionSampleR\x06sample\"Z\n" +

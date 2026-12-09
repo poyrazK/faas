@@ -233,7 +233,7 @@ func testBucketSyncPullRecoversVerifiedCheckpoint(t *testing.T, published bool) 
 	plan := bucketSyncPlan{Version: bucketSyncPullPlanVersion, Direction: "pull", APIBase: server.URL, App: "demo",
 		Bucket: uuid.NewString(), Directory: destination, Entries: []bucketSyncEntry{entry}}
 	filename := filepath.Join(t.TempDir(), "pull.json")
-	if err := writeSavedJSONPlan(filename, plan); err != nil {
+	if err := writeNewPrivateJSONFile(filename, plan); err != nil {
 		t.Fatal(err)
 	}
 	_, digest, err := readSavedBucketSyncPlan(filename)

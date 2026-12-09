@@ -4558,11 +4558,15 @@ const (
 	AppWebhookEventEnvironmentGitOpsChanged         AppWebhookEvent = "environment.gitops.changed"
 	// AppWebhookEventDataAPIChange is a Data API row change selected by a
 	// webhook's data_change rules (ADR-20261129210000).
-	AppWebhookEventDataAPIChange                  AppWebhookEvent = "data_api.change"
-	AppWebhookEventIssueTrackerSyncAttention      AppWebhookEvent = "issue.tracker_sync.attention"
-	AppWebhookEventIssueTrackerSyncRecovered      AppWebhookEvent = "issue.tracker_sync.recovered"
-	AppWebhookEventIssueFrequencyThresholdReached AppWebhookEvent = "issue.frequency_threshold_reached"
-	AppWebhookEventIssueCompoundThresholdReached  AppWebhookEvent = "issue.compound_threshold_reached"
+	AppWebhookEventDataAPIChange                    AppWebhookEvent = "data_api.change"
+	AppWebhookEventIssueTrackerSyncAttention        AppWebhookEvent = "issue.tracker_sync.attention"
+	AppWebhookEventIssueTrackerSyncRecovered        AppWebhookEvent = "issue.tracker_sync.recovered"
+	AppWebhookEventIssueFrequencyThresholdReached   AppWebhookEvent = "issue.frequency_threshold_reached"
+	AppWebhookEventIssueCompoundThresholdReached    AppWebhookEvent = "issue.compound_threshold_reached"
+	AppWebhookEventPostgresBackupFirstRun           AppWebhookEvent = api.PostgresBackupFirstRunWebhookEvent
+	AppWebhookEventPostgresBackupFirstRunOverdue    AppWebhookEvent = api.PostgresBackupFirstRunOverdueWebhookEvent
+	AppWebhookEventPostgresPromotionQueryRegression AppWebhookEvent = api.PostgresPromotionQueryRegressionWebhookEvent
+	AppWebhookEventPostgresBackupScheduleRecovery   AppWebhookEvent = api.PostgresBackupScheduleRecoveryWebhookEvent
 )
 
 // AllAppWebhookEvents is the canonical closed vocabulary shared by
@@ -4606,6 +4610,10 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventRolloutAborted,
 	AppWebhookEventErrorNew,
 	AppWebhookEventJobFinished,
+	AppWebhookEventPostgresBackupFirstRun,
+	AppWebhookEventPostgresBackupFirstRunOverdue,
+	AppWebhookEventPostgresPromotionQueryRegression,
+	AppWebhookEventPostgresBackupScheduleRecovery,
 	AppWebhookEventOperationFinished,
 	AppWebhookEventPreviewCreated,
 	AppWebhookEventBudgetThreshold,
@@ -8432,13 +8440,16 @@ type Project struct {
 // promotion step. The registry makes environment identity and protection
 // policy explicit without changing deploy or routing behavior.
 type ProjectEnvironment struct {
-	ID        string
-	AccountID string
-	ProjectID string
-	Slug      string
-	Protected bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	PromotionBackupWarnBeforeSeconds int64
+	PromotionBackupMaxAgeSeconds     int64
+	PromotionBackupPolicyRevision    int64
+	ID                               string
+	AccountID                        string
+	ProjectID                        string
+	Slug                             string
+	Protected                        bool
+	CreatedAt                        time.Time
+	UpdatedAt                        time.Time
 }
 
 // ProjectEnvironmentApproval binds a short-lived approval credential to the
@@ -8492,6 +8503,8 @@ var ErrProjectEnvironmentConfigChanged = errors.New("state: project environment 
 type ProjectEnvironmentPromotion struct {
 	Approval         *PromotionApprovalIntent
 	ConsumedApproval *ProjectEnvironmentApproval
+	WriterEvidence   *ProjectPromotionWriterEvidence
+	SchemaEvidence   *ProjectPromotionSchemaEvidence
 	// Admission-only policy. Durable progress belongs to the health store.
 	ReleaseSecrets               map[string]map[string]string
 	Workers                      bool

@@ -2099,6 +2099,7 @@ message ReportSlowRequestAck {
 message ListDatabaseSessionsRequest {
   string database_id = 1;
   string database_name = 2;
+  int32 session_pid = 3;
 }
 
 message ListDatabaseSessionsResponse {

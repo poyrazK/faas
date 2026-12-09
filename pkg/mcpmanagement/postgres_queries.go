@@ -62,6 +62,10 @@ func registerPostgresQueries(s *mcp.Server, m *management) {
 // boundDatabase resolves a database ID or name among the databases bound to
 // the app in the selected scope.
 func (m *management) boundDatabase(ctx context.Context, app, project, environment, database string) (string, error) {
+	return m.findBoundDatabase(ctx, app, project, environment, database, false)
+}
+
+func (m *management) findBoundDatabase(ctx context.Context, app, project, environment, database string, exactID bool) (string, error) {
 	if database == "" || len(database) > 128 {
 		return "", invalid("invalid_argument", "database must name a database bound to the app")
 	}
@@ -77,7 +81,7 @@ func (m *management) boundDatabase(ctx context.Context, app, project, environmen
 			if item.Binding != nil && item.Binding.DatabaseID != "" {
 				id = item.Binding.DatabaseID
 			}
-			if id == database || item.Name == database {
+			if id == database || (!exactID && item.Name == database) {
 				return id, nil
 			}
 		}

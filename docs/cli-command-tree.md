@@ -217,6 +217,12 @@ touch them. The tables below map each earlier name.
 | `gregale bucket protection legal-hold` | `gregale bucket protection legal-hold set` |
 | `gregale bucket reconcile status` | `gregale bucket inventory get` |
 | `gregale bucket reconcile` | `gregale bucket inventory` |
+| `gregale bucket sync apply-review` | `gregale bucket sync recovery apply` |
+| `gregale bucket sync preflight` | `gregale bucket sync check` |
+| `gregale bucket sync recovery-cleanup` | `gregale bucket sync recovery prune` |
+| `gregale bucket sync recovery-status` | `gregale bucket sync recovery status` |
+| `gregale bucket sync review-candidates` | `gregale bucket sync recovery review` |
+| `gregale bucket sync rollback-review` | `gregale bucket sync recovery rollback` |
 | `gregale bucket uploads abort` | `gregale bucket multipart cancel` |
 | `gregale bucket uploads status` | `gregale bucket multipart get` |
 | `gregale bucket uploads` | `gregale bucket multipart` |
@@ -610,6 +616,9 @@ touch them. The tables below map each earlier name.
 | `gregale platform-tenants trial-set` | `gregale api tenant trial set` |
 | `gregale platform-tenants trial` | `gregale api tenant trial get` |
 | `gregale postgres app-wake` | `gregale postgres app-wake set` |
+| `gregale postgres backup refresh-status` | `gregale postgres backup get` |
+| `gregale postgres backup-schedule-issues` | `gregale postgres backup schedule issues` |
+| `gregale postgres backup-schedule-recovery` | `gregale postgres backup schedule recover` |
 | `gregale postgres compute-policy-status` | `gregale postgres compute-policy status` |
 | `gregale postgres compute-policy` | `gregale postgres compute-policy set` |
 | `gregale postgres incident` | `gregale postgres incident get` |
@@ -617,16 +626,31 @@ touch them. The tables below map each earlier name.
 | `gregale postgres overage` | `gregale postgres overage get` |
 | `gregale postgres overage` | `gregale postgres overage set` |
 | `gregale postgres previews` | `gregale postgres previews set` |
+| `gregale postgres promotion-capture preview` | `gregale postgres promotion capture plan` |
+| `gregale postgres promotion-capture` | `gregale postgres promotion capture` |
+| `gregale postgres recovery-ci dispatch` | `gregale postgres recovery ci run` |
+| `gregale postgres recovery-ci issue-credential` | `gregale postgres recovery ci create` |
+| `gregale postgres recovery-ci preflight` | `gregale postgres recovery ci plan` |
+| `gregale postgres recovery-ci` | `gregale postgres recovery ci` |
+| `gregale postgres recovery-record` | `gregale postgres recovery export` |
 | `gregale postgres resize-status` | `gregale postgres resize status` |
 | `gregale postgres restore-drill-check` | `gregale postgres drill check` |
 | `gregale postgres restore-drill-list` | `gregale postgres drill list` |
 | `gregale postgres restore-drill-plan` | `gregale postgres drill plan` |
 | `gregale postgres restore-drill-run` | `gregale postgres drill run` |
+| `gregale postgres restore-drill-schedule` | `gregale postgres drill schedule` |
 | `gregale postgres restore-drill-status` | `gregale postgres drill status` |
+| `gregale postgres schema manifest` | `gregale postgres schema generate` |
+| `gregale postgres schema snapshot` | `gregale postgres schema capture` |
 | `gregale postgres suspend-timeout` | `gregale postgres suspend-timeout set` |
 | `gregale previews join` | `gregale feature join` |
 | `gregale previews leave` | `gregale feature leave` |
 | `gregale projects environments abort` | `gregale environment cancel` |
+| `gregale projects environments backup-alerts` | `gregale environment backup alerts` |
+| `gregale projects environments backup-check` | `gregale environment backup check` |
+| `gregale projects environments backup-coverage` | `gregale environment backup coverage` |
+| `gregale projects environments backup-policy` | `gregale environment backup policy` |
+| `gregale projects environments backup-refresh` | `gregale environment backup refresh` |
 | `gregale projects environments env history` | `gregale environment env history` |
 | `gregale projects environments env list` | `gregale environment env list` |
 | `gregale projects environments env push` | `gregale environment env push` |
@@ -647,6 +671,7 @@ touch them. The tables below map each earlier name.
 | `gregale projects environments release-sets stage-status` | `gregale environment release-sets stage status` |
 | `gregale projects environments release-sets stage` | `gregale environment release-sets stage create` |
 | `gregale projects environments release-sets verification-runs` | `gregale environment release-sets verification` |
+| `gregale projects environments writer-evidence` | `gregale environment writer evidence` |
 | `gregale projects environments` | `gregale environment` |
 | `gregale projects preview-secrets` | `gregale project preview secret` |
 | `gregale queue dead-letter` | `gregale queue dlq list` |

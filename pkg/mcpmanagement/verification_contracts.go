@@ -7,7 +7,8 @@ import (
 )
 
 func isApplyTool(name string) bool {
-	return strings.HasPrefix(name, "gregale_apply_") || name == "gregale_promote_deployment"
+	// Backup refresh carries its own durable verification receipt.
+	return name != applyPostgresBackupRefreshTool && name != applyEnvironmentBackupBatchTool && (strings.HasPrefix(name, "gregale_apply_") || name == "gregale_promote_deployment")
 }
 
 func verificationSchema() map[string]any {

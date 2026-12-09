@@ -26,6 +26,10 @@ class ManagedPostgresQueryInsights:
     since: datetime.datetime
     observed_seconds: int
     queries: list[ManagedPostgresQueryInsight]
+    until: datetime.datetime | Unset = UNSET
+    """Requested end for a fixed window."""
+    observed_boots: int | Unset = UNSET
+    """Number of database boots represented by complete intervals in a fixed window."""
     last_sample_at: datetime.datetime | Unset = UNSET
     observed_through: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -43,6 +47,12 @@ class ManagedPostgresQueryInsights:
         for queries_item_data in self.queries:
             queries_item = queries_item_data.to_dict()
             queries.append(queries_item)
+
+        until: str | Unset = UNSET
+        if not isinstance(self.until, Unset):
+            until = self.until.isoformat()
+
+        observed_boots = self.observed_boots
 
         last_sample_at: str | Unset = UNSET
         if not isinstance(self.last_sample_at, Unset):
@@ -63,6 +73,10 @@ class ManagedPostgresQueryInsights:
                 "queries": queries,
             }
         )
+        if until is not UNSET:
+            field_dict["until"] = until
+        if observed_boots is not UNSET:
+            field_dict["observed_boots"] = observed_boots
         if last_sample_at is not UNSET:
             field_dict["last_sample_at"] = last_sample_at
         if observed_through is not UNSET:
@@ -90,6 +104,15 @@ class ManagedPostgresQueryInsights:
 
             queries.append(queries_item)
 
+        _until = d.pop("until", UNSET)
+        until: datetime.datetime | Unset
+        if isinstance(_until, Unset):
+            until = UNSET
+        else:
+            until = datetime.datetime.fromisoformat(_until)
+
+        observed_boots = d.pop("observed_boots", UNSET)
+
         _last_sample_at = d.pop("last_sample_at", UNSET)
         last_sample_at: datetime.datetime | Unset
         if isinstance(_last_sample_at, Unset):
@@ -110,6 +133,8 @@ class ManagedPostgresQueryInsights:
             since=since,
             observed_seconds=observed_seconds,
             queries=queries,
+            until=until,
+            observed_boots=observed_boots,
             last_sample_at=last_sample_at,
             observed_through=observed_through,
         )

@@ -22,5 +22,9 @@ export type ManagedPostgresBackupSchedule = {
    * Stable code for the latest backup attempt failure.
    */
   last_error_code?: string;
+  /**
+   * Whether future deliveries are queued for automatic verification.
+   */
+  verify_after_delivery?: boolean;
 };
 

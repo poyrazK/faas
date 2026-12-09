@@ -59,6 +59,10 @@ func (m *management) authorizeToolArgs(ctx context.Context, args any, write bool
 		// ordinary deployment tools retain their environment authorization.
 		args = appArgs{App: diagnostic.App}
 	}
+	if writer, ok := args.(postgresWriterEvidenceArgs); ok {
+		// The handler checks the selected app in both environments without requiring whole-project consent.
+		args = appArgs{App: writer.App}
+	}
 	if m.opts.AllowedApps == nil && m.opts.Environments == nil {
 		return nil
 	}

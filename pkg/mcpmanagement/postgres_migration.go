@@ -25,7 +25,7 @@ func registerPostgresMigrationStatus(s *mcp.Server, m *management) {
 	register(s, m, getPostgresMigrationStatusTool, "Inspect the supplied PostgreSQL migration report for an exact run and optional commit pair. Returns the previous and candidate runtime results, failed step and schema changes. Read-only; accepts artifact contents from the caller.", inspectPostgresMigrationStatus)
 	if m.hasCapability(api.ScopeManagedPostgresRead) {
 		register(s, m, getManagedPostgresMigrationRunTool, "Read an app's managed PostgreSQL rehearsal by run ID, with its current step, smoke results and database cleanup status. Requires postgres:read and access to the app. Read-only.", m.getManagedMigrationRun)
-		register(s, m, getPostgresMigrationPullRequestTool, "Read the current managed PostgreSQL rehearsal for an app's GitHub pull request. Set require_pass with both expected commit SHAs to receive the same readiness verdict as the CLI gate. Requires postgres:read and access to the app. Read-only.", m.getPostgresMigrationPullRequest)
+		register(s, m, getPostgresMigrationPullRequestTool, "Read the current managed PostgreSQL rehearsal, lock advisories, lock probe, staged writer compatibility, and traffic setup, measurements, and budget for an app's GitHub pull request. Use both expected commit SHAs for a required gate. Use require_writer_pass and writer_migration together for the staged writer gate. Requires postgres:read and access to the app. Read-only.", m.getPostgresMigrationPullRequest)
 	}
 }
 
@@ -52,31 +52,55 @@ func (m *management) getManagedMigrationRun(ctx context.Context, args managedMig
 }
 
 type postgresMigrationPullRequestArgs struct {
-	App         string `json:"app" jsonschema:"App slug that owns the managed rehearsal"`
-	PR          int64  `json:"pr" jsonschema:"Positive GitHub pull request number"`
-	BaseSHA     string `json:"base_sha,omitempty" jsonschema:"Expected full base commit SHA, paired with head_sha"`
-	HeadSHA     string `json:"head_sha,omitempty" jsonschema:"Expected full candidate commit SHA, paired with base_sha"`
-	RequirePass bool   `json:"require_pass,omitempty" jsonschema:"Include readiness for the exact commit pair. Requires base_sha and head_sha"`
+	App                string `json:"app" jsonschema:"App slug that owns the managed rehearsal"`
+	PR                 int64  `json:"pr" jsonschema:"Positive GitHub pull request number"`
+	BaseSHA            string `json:"base_sha,omitempty" jsonschema:"Expected full base commit SHA, paired with head_sha"`
+	HeadSHA            string `json:"head_sha,omitempty" jsonschema:"Expected full candidate commit SHA, paired with base_sha"`
+	RequirePass        bool   `json:"require_pass,omitempty" jsonschema:"Include readiness for the exact commit pair. Requires base_sha and head_sha"`
+	RequireTrafficPass bool   `json:"require_traffic_pass,omitempty" jsonschema:"Require both a passing rehearsal and a passing traffic budget. Requires base_sha and head_sha"`
+	RequireWriterPass  bool   `json:"require_writer_pass,omitempty" jsonschema:"Require passing staged writer evidence. Requires writer_migration and both expected commit SHAs"`
+	WriterMigration    string `json:"writer_migration,omitempty" jsonschema:"Repository-relative migrations/*.sql file required by require_writer_pass"`
+}
+
+type postgresMigrationPullRequestResult struct {
+	api.PostgresMigrationPullRequest
+	Readiness      *postgresrehearsal.PullRequestReadiness    `json:"readiness,omitempty"`
+	FixSuggestions []postgresrehearsal.MigrationFixSuggestion `json:"fix_suggestions,omitempty"`
 }
 
 func (m *management) getPostgresMigrationPullRequest(ctx context.Context, args postgresMigrationPullRequestArgs) (any, error) {
 	if !api.ValidAppSlug(args.App) || args.PR <= 0 || (args.BaseSHA == "") != (args.HeadSHA == "") {
 		return nil, invalid("invalid_argument", "provide an app slug, a positive PR number, and both expected commits if either is supplied")
 	}
-	if args.RequirePass && !postgresrehearsal.ValidExpectedPair(args.BaseSHA, args.HeadSHA) {
-		return nil, invalid("invalid_argument", "require_pass needs both expected commits as full lowercase Git SHAs")
+	if args.RequireWriterPass && !api.ValidPostgresWriterMigrationPath(args.WriterMigration) || !args.RequireWriterPass && args.WriterMigration != "" {
+		return nil, invalid("invalid_argument", "use require_writer_pass with writer_migration set to a repository-relative migrations/*.sql file")
+	}
+	gated := args.RequirePass || args.RequireTrafficPass || args.RequireWriterPass
+	if gated && !postgresrehearsal.ValidExpectedPair(args.BaseSHA, args.HeadSHA) {
+		return nil, invalid("invalid_argument", "required gates need both expected commits as full lowercase Git SHAs")
 	}
 	result, err := m.client.GetPostgresMigrationPullRequest(ctx, args.App, args.PR)
 	if err != nil {
 		return nil, err
 	}
-	if !result.Matches(args.App, args.PR, "", "") || !args.RequirePass && !result.Matches(args.App, args.PR, args.BaseSHA, args.HeadSHA) {
+	if !result.Matches(args.App, args.PR, "", "") || !gated && !result.Matches(args.App, args.PR, args.BaseSHA, args.HeadSHA) {
 		return nil, invalid("rehearsal_mismatch", "the result does not match the requested pull request and commits")
 	}
-	if args.RequirePass {
-		return postgresrehearsal.AssessPullRequest(result, args.BaseSHA, args.HeadSHA), nil
+	out := postgresMigrationPullRequestResult{
+		PostgresMigrationPullRequest: result,
+		FixSuggestions:               postgresrehearsal.MigrationFixSuggestions(result, args.BaseSHA, args.HeadSHA),
 	}
-	return result, nil
+	if gated {
+		assessment := postgresrehearsal.AssessPullRequest(result, args.BaseSHA, args.HeadSHA)
+		if args.RequireTrafficPass {
+			assessment = assessment.RequireTrafficBudget()
+		}
+		if args.RequireWriterPass {
+			assessment = assessment.RequireWriterCompatibility(args.WriterMigration)
+		}
+		out.PostgresMigrationPullRequest, out.Readiness = assessment.PostgresMigrationPullRequest, &assessment.Readiness
+	}
+	return out, nil
 }
 
 func inspectPostgresMigrationStatus(_ context.Context, args postgresMigrationStatusArgs) (any, error) {
