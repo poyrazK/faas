@@ -125,7 +125,7 @@ func keylessAllRequested(args []string) bool {
 // cmdBindingsObjectStorageKeylessAll switches every stored-key binding of
 // one app, one rolling refresh each, after a confirmation.
 func cmdBindingsObjectStorageKeylessAll(args []string) int {
-	usage := "usage: gregale app binding object-storage keyless <app> --all [--yes] [--wait] [--wait-timeout DURATION] [--poll-interval DURATION]"
+	usage := "usage: gregale app binding object-storage convert <app> --all [--yes] [--wait] [--wait-timeout DURATION] [--poll-interval DURATION]"
 	fs := newFlagSet("bindings object-storage keyless", flag.ContinueOnError)
 	_ = fs.Bool("all", false, "switch every stored-key binding of the app")
 	yes := fs.Bool("yes", false, "switch without asking")
