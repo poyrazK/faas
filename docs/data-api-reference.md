@@ -135,6 +135,20 @@ needs a pool of at least two. A `DATA_API_USER_CONCURRENCY` above the pool
 acts as the pool. Upgrade the CLI before changing the pool: older CLIs
 report health from a runtime with another pool as inconsistent.
 
+### Scale-out
+
+Each request waits on a few round trips to the database, so one instance
+serves about as many requests as its pool, whatever its CPU. `data-api
+create` therefore sets the app's per-instance concurrency to the pool plus
+two (four by default): once that many requests are in flight on an instance,
+the platform wakes another, up to your plan's concurrent-instance limit,
+instead of answering `503 data_api_overloaded`. `configure --pool N` moves it
+to N + 2. A value the app already declared is kept on create and deploy;
+change it with `gregale app shop-data scale --per-instance-concurrency N` (a Data
+API takes 1 to 10). More instances under load bill more GB-hours, and each
+opens its own pool, which the connection budget in `data-api health`
+already counts.
+
 ### Server-key limits
 
 Server keys skip the per-user limits, so they have their own:

@@ -3757,3 +3757,9 @@ func RedactCommandOutput(line string) string { return redactCommandOutput(line) 
 func ReleaseOutputLines(stdout, stderr string, truncated bool) []string {
 	return releaseOutputLines(stdout, stderr, truncated)
 }
+
+var (
+	SetDataAPIScaleOut            = setDataAPIScaleOut
+	ReportDataAPIScaleOut         = reportDataAPIScaleOut
+	ErrDataAPIScaleOutUnavailable = errDataAPIScaleOutUnavailable
+)

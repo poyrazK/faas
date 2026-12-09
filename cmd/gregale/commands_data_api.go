@@ -432,6 +432,14 @@ func configureDataAPI(ctx context.Context, client *api.Client, app api.AppRespon
 			return err
 		}
 	}
+	// One instance serves only its engine pool's worth of requests (each
+	// waits on database round trips), so the API scales out past it instead
+	// of answering 503. A value the app already declares stays.
+	if _, scaleErr := setDataAPIScaleOut(ctx, client, app.Slug, 0, true); scaleErr != nil {
+		if err = reportDataAPIScaleOut(os.Stderr, app.Slug, scaleErr); err != nil {
+			return err
+		}
+	}
 	// --origins is optional: the runtime reads a missing
 	// DATA_API_ALLOWED_ORIGINS as "no browser origins". Writing it empty
 	// failed with "secret value must not be empty" after the app and its

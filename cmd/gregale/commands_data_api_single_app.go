@@ -327,6 +327,13 @@ func cmdDataAPIDeploy(args []string) int {
 	if _, err = client.UpdateApp(ctx, fs.Arg(0), update); err != nil {
 		return printErr("Could not set the Data API lifecycle hooks", err)
 	}
+	// APIs created before the scale-out default get it here too; a value
+	// already on the app stays.
+	if _, scaleErr := setDataAPIScaleOut(ctx, client, fs.Arg(0), 0, true); scaleErr != nil {
+		if err := reportDataAPIScaleOut(os.Stderr, fs.Arg(0), scaleErr); err != nil {
+			return printErr("Could not set the Data API's per-instance concurrency", err)
+		}
+	}
 	if *migrations == "" && !*runtimeOnly && dataAPILocalMigrationsDir(fs.Arg(0)) {
 		// A single-app API deployed from its project directory ships its
 		// migrations without a flag. Two-app APIs (no migration credential)
