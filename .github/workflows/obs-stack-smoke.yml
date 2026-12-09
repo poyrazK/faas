@@ -19,8 +19,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: obs-stack-smoke-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A literal name plus the event: when ci.yml calls this workflow,
+  # github.ref is the caller's ref, so a dispatch on main must not queue
+  # behind (or replace) the nightly call.
+  group: obs-stack-smoke-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   smoke:

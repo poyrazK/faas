@@ -114,6 +114,7 @@ jobs:
       bases: ${{ steps.changed.outputs.bases }}
       source: ${{ steps.changed.outputs.source }}
       templates: ${{ steps.changed.outputs.templates }}
+      guestinit: ${{ steps.changed.outputs.guestinit }}
     steps:
       # A full-history clone took ~2.5 of this job's ~2.7 minutes on every
       # pull request. Depth 2 is enough: a pull request checks out its merge
@@ -217,20 +218,6 @@ jobs:
             "$builder" "$bases" "$source" "$templates" "$guestinit" >> "$GITHUB_OUTPUT"
           echo "Image build decision: builder=$builder bases=$bases source=$source templates=$templates guestinit=$guestinit"
 
-      # A pull request that changes only the shared packages builder-base
-      # embeds still proves guest/init builds the way the image builds it.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        if: steps.changed.outputs.guestinit == 'true'
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: guest/init builds as builder-base builds it
-        if: steps.changed.outputs.guestinit == 'true'
-        run: |
-          set -euo pipefail
-          for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -tags linux -o /dev/null ./guest/init
-          done
 
       # imaged stages runner-node24 and runner-python312 as deltas over the
       # Debian parent (ADR-053). Every image builds and scans cleanly on its
@@ -241,6 +228,28 @@ jobs:
         run: |
           python3 scripts/ci/check_parent_base_chain_test.py
           python3 scripts/ci/check_parent_base_chain.py
+
+  guest-init-build:
+    # A pull request that changes only the shared packages builder-base
+    # embeds (pkg/api, ...) skips the image build; it still proves guest/init
+    # builds the way builder-base.Dockerfile builds it.
+    name: guest/init builds as builder-base builds it
+    needs: runtime-change
+    if: needs.runtime-change.outputs.guestinit == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: cross-compile guest/init (linux/amd64, linux/arm64)
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -tags linux -o /dev/null ./guest/init
+          done
 
   builder-base:
     name: builder-base (${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64 + linux/arm64' }})
@@ -952,7 +961,7 @@ jobs:
   runtime-contract-gate:
     name: runtime-contract-gate
     if: always()
-    needs: [runtime-change, runtime-source-contract, builder-base, runtime-bases, sandbox-templates]
+    needs: [runtime-change, runtime-source-contract, builder-base, runtime-bases, sandbox-templates, guest-init-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -972,6 +981,8 @@ jobs:
           BASES_RELEVANT: ${{ needs.runtime-change.outputs.bases }}
           BUILDER_RESULT: ${{ needs.builder-base.result }}
           BASES_RESULT: ${{ needs.runtime-bases.result }}
+          GUESTINIT_RELEVANT: ${{ needs.runtime-change.outputs.guestinit }}
+          GUESTINIT_RESULT: ${{ needs.guest-init-build.result }}
         shell: bash
         run: |
           set -euo pipefail
@@ -993,6 +1004,10 @@ jobs:
           fi
           if [[ "$BASES_RELEVANT" == true && "$BASES_RESULT" != success ]]; then
             echo "::error::runtime-base contract result: $BASES_RESULT"
+            exit 1
+          fi
+          if [[ "$GUESTINIT_RELEVANT" == true && "$GUESTINIT_RESULT" != success ]]; then
+            echo "::error::guest/init build (as builder-base builds it) result: $GUESTINIT_RESULT"
             exit 1
           fi
           if [[ "$BUILDER_RELEVANT" != true && "$BASES_RELEVANT" != true && "$TEMPLATES_RELEVANT" != true ]]; then
