@@ -32,7 +32,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22.10.0'
-          cache: npm
+          # npm cache saved only outside pull requests (10 GB repository limit).
+          cache: ${{ github.event_name != 'pull_request' && 'npm' || '' }}
           cache-dependency-path: sdk/node/package-lock.json
       - run: npm ci --ignore-scripts
         working-directory: sdk/node
@@ -82,7 +83,7 @@ jobs:
             ~/go/pkg/mod
           key: setup-go-${{ runner.os }}-x64-ubuntu24-go-pr-restore-only
           restore-keys: |
-            setup-go-${{ runner.os }}-x64-ubuntu24-go-
+            setup-go-${{ runner.os }}-x64-
             go-light-test-3-${{ runner.os }}-go1.26.11-
       - name: Verify generated durable entity protocol contracts
         run: |
