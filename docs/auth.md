@@ -38,6 +38,19 @@ permissions so an agent can follow its work. Existing `apps:read` keys retain
 Runs read access, and existing `deploy:write` keys retain submit/cancel access.
 Both scopes remain account-wide; they do not bind a key to an individual run.
 
+For an agent that only needs a sandbox, mint a key with `sandboxes:write`:
+
+```sh
+gregale key create sandbox-agent --scopes sandboxes:write
+```
+
+`sandboxes:write` creates, drives and closes sandbox sessions, runs
+disposable sandbox jobs, and manages their snapshots, browser and desktop profiles, recordings and egress proxies;
+it includes `sandboxes:read`. It cannot deploy, and a sandbox linked to an app
+still needs `apps:read`. Creating or deleting a sandbox template needs
+`deploy:write`. Existing `apps:read` and `deploy:write` keys keep their
+sandbox access.
+
 For an agent that uses Gregale's hosted MCP server without a browser, such as
 one in CI, mint an agent key:
 
@@ -124,6 +137,7 @@ can. Common scopes:
 | `env:read` / `env:write` | Read or change configuration variables. |
 | `usage:read` | Read usage and cost. |
 | `runs:read` / `runs:write` | Inspect, or submit and cancel, disposable runs. |
+| `sandboxes:read` / `sandboxes:write` | Inspect, or create, drive and close, sandbox sessions and their snapshots, profiles, recordings and egress proxies. |
 | `agent` | Open the hosted MCP server; see [headless agents](mcp.md#headless-agents-with-an-agent-key). |
 
 Scopes limit what a key can do through the Gregale API, not traffic to your
