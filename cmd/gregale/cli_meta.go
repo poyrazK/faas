@@ -6587,6 +6587,14 @@ var cliCommands = []cliCommand{
 			{Name: "date", Short: "UTC day for --archive: today, yesterday, or YYYY-MM-DD", Value: "DAY"},
 		},
 		Subcommands: []cliSub{
+			{Name: "export", Short: "Export retained project runtime logs for an exact time window", Examples: []string{
+				"gregale logs export --project shop --service api,billing --since 2026-12-08T12:00:00Z --until 2026-12-08T12:15:00Z",
+			}, Flags: []cliFlag{
+				{Name: "project", Short: "project slug", Value: "SLUG", Req: true},
+				{Name: "service", Short: "comma-separated service names", Value: "NAME,...", Req: true},
+				{Name: "since", Short: "inclusive RFC3339 timestamp", Value: "RFC3339", Req: true},
+				{Name: "until", Short: "exclusive RFC3339 timestamp", Value: "RFC3339", Req: true},
+			}},
 			{Name: "search", Short: "Search the app's log events by text, level, route and more", Notes: []string{
 				"Filters combine: text, level, route, HTTP status, release, request ID and trace ID.",
 			}, Positionals: []string{"[<slug>]"}, Examples: []string{

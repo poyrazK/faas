@@ -151,6 +151,34 @@ the command that reads its retained logs. `--since`, `--grep` and `--level`
 apply to every service; `--json` adds a `service` field to each line. To
 follow one request across services, use `--trace` on the app that received it.
 
+## Exporting a time range of project runtime logs
+
+Export runtime output from selected project services to a local NDJSON file:
+
+~~~sh
+gregale logs export --project shop --service api,billing \
+  --since 2026-12-08T12:00:00Z --until 2026-12-08T12:15:00Z > incident.ndjson
+~~~
+
+Both times must be RFC3339 timestamps with a timezone. The start is included;
+the end is excluded. Select up to 20 services and a window of at most 24
+hours. Each line records the service and app as well as the log timestamp and
+instance. The export uses the existing app log permissions, reads retained
+runtime logs only, and does not wake services. It does not export HTTP request
+metadata or build logs.
+
+The final NDJSON record has `type: summary` and reports counts and any
+detected gaps by service and source (live output or an instance's UTC archive
+day). Check it before sharing or automating on the result. The command exits
+3 for a partial export, keeping captured rows. `no_detected_gaps` means the
+queried retained sources reported no gaps; it does not prove that every line
+ever emitted was retained or that an empty service emitted no logs. A missing
+final summary is not a complete export.
+
+The command caps the work at 64 archive reads, approximately 32 MiB of stream
+input, and 10,000 output rows. If it hits a limit, use a smaller time range or
+fewer services. Treat the file as sensitive: it contains application output.
+
 ## Reading one archived day
 
 To read one instance's archived lines for one UTC day:
