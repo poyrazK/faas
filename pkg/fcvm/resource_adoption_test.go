@@ -225,6 +225,35 @@ func TestAdoptionRecordRoundTrip(t *testing.T) {
 	}
 }
 
+// ADR-20261122132055 amendment "adoption across a vmmd restart": the release
+// that adopts sandbox sessions writes kind sandbox with a session block whose
+// fields this release does not know. This release must reopen that journal,
+// or a rollback to it would leave vmmd unable to start.
+func TestSandboxAdoptionRecordReopensWithUnknownSessionFields(t *testing.T) {
+	f := newAdoptionFixture(t)
+	block := f.block()
+	block.Kind = adoptionKindSandbox
+	block.Sandbox = json.RawMessage(`{"sandbox_id":"s1","network":{"mode":"web","allow":["example.com"]},"usage_baseline":{"cpu_ms":12}}`)
+	f.must(f.journal.recordAdoption(f.lease, f.process, block))
+	f.must(f.journal.Close())
+
+	reopened := openTestResourceJournal(t, filepath.Join(f.root, "journal"))
+	r, ok, err := reopened.lookup(idLive)
+	if err != nil || !ok {
+		t.Fatalf("lookup after reopen: %v %v", ok, err)
+	}
+	if r.Adoption == nil || r.Adoption.Kind != adoptionKindSandbox {
+		t.Fatalf("reopened adoption block = %+v", r.Adoption)
+	}
+	if !json.Valid(r.Adoption.Sandbox) || !strings.Contains(string(r.Adoption.Sandbox), "usage_baseline") {
+		t.Fatalf("sandbox block lost across reopen: %s", r.Adoption.Sandbox)
+	}
+	resolved, _, ok := classifyRecord(r)
+	if !ok || resolved != AdoptionResolvedKilled {
+		t.Fatalf("classifyRecord(sandbox) = %q, %v; want killed", resolved, ok)
+	}
+}
+
 func TestAdoptionRecordRejectsInvalidBlocks(t *testing.T) {
 	f := newAdoptionFixture(t)
 	base := f.record()
@@ -235,6 +264,10 @@ func TestAdoptionRecordRejectsInvalidBlocks(t *testing.T) {
 		{"block on version 6", func(r *resourceJournalRecord) { r.Version = 6 }},
 		{"version 8", func(r *resourceJournalRecord) { r.Version = 8 }},
 		{"unknown kind", func(r *resourceJournalRecord) { r.Adoption.Kind = "database" }},
+		{"sandbox block on an app", func(r *resourceJournalRecord) { r.Adoption.Sandbox = json.RawMessage(`{"sandbox_id":"s1"}`) }},
+		{"sandbox block not JSON", func(r *resourceJournalRecord) {
+			r.Adoption.Kind, r.Adoption.Sandbox = adoptionKindSandbox, json.RawMessage(`{"sandbox_id":`)
+		}},
 		{"no ready time", func(r *resourceJournalRecord) { r.Adoption.ReadyAt = time.Time{} }},
 		{"no exe inode", func(r *resourceJournalRecord) { r.Adoption.Firecracker.Exe.Inode = 0 }},
 		{"bad method", func(r *resourceJournalRecord) { r.Adoption.Firecracker.Method = "teleport" }},
@@ -496,6 +529,12 @@ func TestAdoptionClassifier(t *testing.T) {
 			b.Lifecycle.Op = &resourceAdoptionOp{Kind: adoptionOpFreeze, Token: "t", Started: time.Now()}
 		}, wantResolved: AdoptionResolvedKilled},
 		{name: "builder is killed", mutate: func(_ *adoptionFixture, b *resourceAdoption) { b.Kind = adoptionKindBuilder }, wantResolved: AdoptionResolvedKilled},
+		// The release after this one writes sandbox session records; this
+		// one reads them and kills the VM, so a rollback to it starts.
+		{name: "sandbox session is killed", mutate: func(_ *adoptionFixture, b *resourceAdoption) {
+			b.Kind = adoptionKindSandbox
+			b.Sandbox = json.RawMessage(`{"sandbox_id":"s1","fields":"this release does not know"}`)
+		}, wantResolved: AdoptionResolvedKilled},
 		{name: "qualification kind", mutate: func(_ *adoptionFixture, b *resourceAdoption) { b.Kind = adoptionKindQualification }, wantReason: adoptionRefusedKind},
 		{name: "interrupted teardown", mutate: func(_ *adoptionFixture, b *resourceAdoption) { b.Lifecycle.State = adoptionStateStopping }, wantReason: adoptionRefusedStopping},
 		{name: "pipe console", mutate: func(_ *adoptionFixture, b *resourceAdoption) { b.Firecracker.ConsoleFile = false }, wantReason: adoptionRefusedConsolePipe},
