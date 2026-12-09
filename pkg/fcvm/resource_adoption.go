@@ -51,6 +51,11 @@ const (
 	adoptionKindExecution     = "execution"
 	adoptionKindQualification = "qualification"
 	adoptionKindBuilder       = "builder"
+	// adoptionKindSandbox is a sandbox session VM (ADR-20261122132055
+	// amendment "adoption across a vmmd restart"). This release only reads
+	// it and kills the VM, so the release that writes it can roll back to
+	// this one: the journal reader refuses an unknown kind.
+	adoptionKindSandbox = "sandbox"
 
 	adoptionStateReady    = "ready"
 	adoptionStateFrozen   = "frozen"
@@ -91,6 +96,11 @@ type resourceAdoption struct {
 	DriveBase string `json:"drive_base,omitempty"`
 	// Bridge is the instance's bridge unit run (instance_bridge.go).
 	Bridge *resourceAdoptionBridge `json:"bridge,omitempty"`
+	// Sandbox is a sandbox session's state, present only on kind sandbox.
+	// It is kept raw: this release never adopts a session, and a raw block
+	// accepts whatever fields the release that does writes into it, where
+	// the strict reader would refuse the record and vmmd would not start.
+	Sandbox json.RawMessage `json:"sandbox,omitempty"`
 }
 
 // resourceAdoptionFirecracker identifies the guest's Firecracker process.
@@ -171,6 +181,14 @@ type resourceAdoptionInstance struct {
 	// (api.CharacterizationReport.ObservedClass). A characterized worker
 	// has no HTTP liveness contract, so losing it would fail its probes.
 	ObservedClass string `json:"observed_class,omitempty"`
+	// SandboxDocker: the guest is a sandbox session running Docker whose
+	// lease gets the Docker Hub cache's vsock port (ADR-20261207161113 §6).
+	// The lease field is private and absent from JSON, so without this a
+	// successor re-opens the guest's channels without the port and dockerd
+	// pulls from Docker Hub directly until the session restarts. Records
+	// written before it carry none; an older vmmd refuses to adopt a guest
+	// that carries it, and that guest is replaced.
+	SandboxDocker bool `json:"sandbox_docker,omitempty"`
 	// Job is set for a job guest (kind job).
 	Job *resourceAdoptionJob `json:"job,omitempty"`
 }
@@ -367,9 +385,15 @@ func (r resourceJournalRecord) validateAdoption() error {
 		return errors.New("adoption block requires a launched guest")
 	}
 	switch a.Kind {
-	case adoptionKindApp, adoptionKindJob, adoptionKindAppTask, adoptionKindExecution, adoptionKindQualification, adoptionKindBuilder:
+	case adoptionKindApp, adoptionKindJob, adoptionKindAppTask, adoptionKindExecution, adoptionKindQualification, adoptionKindBuilder, adoptionKindSandbox:
 	default:
 		return fmt.Errorf("unknown adoption kind %q", a.Kind)
+	}
+	if len(a.Sandbox) != 0 && a.Kind != adoptionKindSandbox {
+		return fmt.Errorf("adoption kind %q carries a sandbox block", a.Kind)
+	}
+	if len(a.Sandbox) != 0 && !json.Valid(a.Sandbox) {
+		return errors.New("adoption sandbox block is not JSON")
 	}
 	f := a.Firecracker
 	if a.ReadyAt.IsZero() || f.Exe.Inode == 0 || f.Version == "" || !adoptionString(f.Version) ||
@@ -550,6 +574,7 @@ func (m *Manager) adoptionBlockFor(inst *Instance, now time.Time) resourceAdopti
 			Admitted:                 inst.runtimeAdmissionReceipt.Binding.ProtocolVersion != 0 || m.runtimeAdmissionFlights[inst.Lease.Instance] != nil,
 			MigrationPaused:          inst.migrationPaused,
 			ObservedClass:            inst.Characterization.ObservedClass,
+			SandboxDocker:            inst.Lease.sandboxDocker,
 		},
 		Network: resourceAdoptionNetwork{
 			AllowlistHandleV4:          inst.AllowlistHandleV4,

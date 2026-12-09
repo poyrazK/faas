@@ -175,15 +175,16 @@ func TestEnvPurgeHistoryWarnsAboutProjectEnvironment(t *testing.T) {
 	}
 }
 
-// --restart reaches only production, so an undo in another environment
-// refuses it before restoring anything.
-func TestEnvRotateUndoRefusesRestartOutsideProduction(t *testing.T) {
+// An undo in another environment restarts only that environment's
+// deployment: the restart names the scope, so production keeps running.
+func TestEnvRotateUndoRestartsOnlyItsEnvironment(t *testing.T) {
 	main.ResetJSONOut(t)
 	calls := secretHistoryServer(t)
-	if code, _ := runSecrets(t, "env", "rotate", "--undo", "STRIPE_KEY", "--app", "api", "--scope", "staging", "--restart"); code == 0 {
-		t.Fatal("undo --restart in staging succeeded")
+	if code, out := runSecrets(t, "env", "rotate", "--undo", "STRIPE_KEY", "--app", "api", "--scope", "staging", "--restart"); code != 0 {
+		t.Fatalf("undo --restart in staging exited %d: %s", code, out)
 	}
-	if len(*calls) != 0 {
-		t.Fatalf("requests %v, want none", *calls)
+	want := []string{"POST /v1/apps/api/secrets/STRIPE_KEY/undo?scope=staging", "POST /v1/apps/api/restart?fresh=true&scope=staging"}
+	if !slices.Equal(*calls, want) {
+		t.Fatalf("requests %v, want %v", *calls, want)
 	}
 }

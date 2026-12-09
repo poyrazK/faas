@@ -3751,3 +3751,11 @@ func ReleaseFailureOutputForTest(ctx context.Context, client testReleaseTaskClie
 }
 
 var ServeCompletedRestart = serveCompletedRestart
+
+// RedactCommandOutput exposes redactCommandOutput.
+func RedactCommandOutput(line string) string { return redactCommandOutput(line) }
+
+// ReleaseOutputLines exposes releaseOutputLines.
+func ReleaseOutputLines(stdout, stderr string, truncated bool) []string {
+	return releaseOutputLines(stdout, stderr, truncated)
+}
