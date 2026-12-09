@@ -49056,6 +49056,12 @@ components:
           items:
             $ref: '#/components/schemas/HostEntry'
           description: "Lines added to the guest's /etc/hosts, from the app's Compose service extra_hosts."
+        ulimits:
+          type: array
+          maxItems: 15
+          items:
+            $ref: '#/components/schemas/Ulimit'
+          description: "Resource limits guest-init sets on the app process before it runs, from the app's Compose service ulimits, sorted by name."
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -59952,6 +59958,25 @@ components:
         ip:
           type: string
           description: "The IPv4 or IPv6 address it resolves to."
+    Ulimit:
+      type: object
+      description: "A Compose ulimits entry: a process resource limit. -1 is unlimited."
+      required: [name, soft, hard]
+      properties:
+        name:
+          type: string
+          enum: [core, cpu, data, fsize, locks, memlock, msgqueue, nice, nofile, nproc, rss, rtprio, rttime, sigpending, stack]
+          description: "The limit's Docker name."
+        soft:
+          type: integer
+          format: int64
+          minimum: -1
+          description: "The soft limit."
+        hard:
+          type: integer
+          format: int64
+          minimum: -1
+          description: "The hard limit."
     ComposeResources:
       type: object
       description: "A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields are undeclared and keep the app's own settings."
@@ -60077,6 +60102,12 @@ components:
           items:
             $ref: '#/components/schemas/HostEntry'
           description: "The service's Compose extra_hosts, added to its guest's /etc/hosts."
+        ulimits:
+          type: array
+          maxItems: 15
+          items:
+            $ref: '#/components/schemas/Ulimit'
+          description: "The service's Compose ulimits, set on its app process."
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:

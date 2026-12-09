@@ -223,6 +223,8 @@ func applyAppLifecycle(manifest api.AppManifest, app state.App) api.AppManifest 
 	// (ADR-20261208090000).
 	manifest.Hostname = app.Manifest.ProjectHostname
 	manifest.ExtraHosts = api.CloneHostEntries(app.Manifest.ProjectExtraHosts)
+	// And the Compose ulimits it sets on the app process (ADR-20261208170000).
+	manifest.Ulimits = api.CloneUlimits(app.Manifest.ProjectUlimits)
 	manifest.AfterRestore = nil
 	if app.Manifest.AfterRestore != nil {
 		hook := *app.Manifest.AfterRestore

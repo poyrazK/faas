@@ -43,23 +43,9 @@ type DockerfileBuildOptions struct {
 // DockerfileBuildNetworkNone cuts a build's RUN steps off the network.
 const DockerfileBuildNetworkNone = "none"
 
-// DockerfileBuildUlimit is one build.ulimits entry; -1 is unlimited.
-type DockerfileBuildUlimit struct {
-	Name string `json:"name"`
-	Soft int64  `json:"soft"`
-	Hard int64  `json:"hard"`
-}
-
-// dockerfileBuildUlimitNames are the names Docker (go-units) accepts.
-var dockerfileBuildUlimitNames = []string{
-	"core", "cpu", "data", "fsize", "locks", "memlock", "msgqueue", "nice",
-	"nofile", "nproc", "rss", "rtprio", "rttime", "sigpending", "stack",
-}
-
-// DockerfileBuildUlimitName reports whether name is a ulimit Docker accepts.
-func DockerfileBuildUlimitName(name string) bool {
-	return slices.Contains(dockerfileBuildUlimitNames, name)
-}
+// DockerfileBuildUlimit is one build.ulimits entry; the runtime key shares
+// the type (ADR-20261208170000).
+type DockerfileBuildUlimit = Ulimit
 
 // DockerfileBuildSSH forwards the private key in app secret Secret to the
 // build as the BuildKit SSH id ID (RUN --mount=type=ssh,id=ID). It names the

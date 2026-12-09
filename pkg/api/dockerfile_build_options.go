@@ -57,25 +57,7 @@ func (o *DockerfileBuildOptions) validateBuildTimeOptions() error {
 }
 
 func validateDockerfileBuildUlimits(ulimits []DockerfileBuildUlimit) error {
-	for i, limit := range ulimits {
-		if !DockerfileBuildUlimitName(limit.Name) {
-			return fmt.Errorf("build.ulimits %q is not a ulimit; use one of %s", limit.Name, strings.Join(dockerfileBuildUlimitNames, ", "))
-		}
-		if i > 0 && ulimits[i-1].Name >= limit.Name {
-			return fmt.Errorf("build.ulimits must be sorted by name, each once")
-		}
-		if limit.Soft < -1 || limit.Hard < -1 {
-			return fmt.Errorf("build.ulimits.%s must be -1 (unlimited) or more", limit.Name)
-		}
-		if limit.Name == "nofile" && (limit.Soft == -1 || limit.Hard == -1) {
-			// The kernel caps RLIMIT_NOFILE at fs.nr_open; unlimited fails every RUN step.
-			return fmt.Errorf("build.ulimits.nofile cannot be unlimited (-1); give a number")
-		}
-		if limit.Hard != -1 && (limit.Soft == -1 || limit.Soft > limit.Hard) {
-			return fmt.Errorf("build.ulimits.%s soft limit %d is above its hard limit %d", limit.Name, limit.Soft, limit.Hard)
-		}
-	}
-	return nil
+	return ValidateUlimits("build.ulimits", ulimits)
 }
 
 func validateDockerfileBuildLabels(labels map[string]string) error {
