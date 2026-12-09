@@ -1,0 +1,253 @@
+# ADR-20261209094558 · Sandbox checkpoints and named volumes
+
+- **Status:** proposed (owner decisions, 2026-12-09)
+- **Date:** 2026-12-09
+- **Supersedes:** ADR-20261129160000 (save a running session as a template; unmerged, branch `feat/sandbox-session-template`). Its machinery is kept under the checkpoint name (§1.7); its routes never ship.
+- **Amends (when accepted):**
+  - ADR-20261122132055 §2 (a capture is used once: checkpoint captures are not), §3 (a fork-path restore may come from a checkpoint), §4 (a session may attach named volumes besides its workspace volume), §8 (checkpoints and named volumes are metered storage).
+  - ADR-20261027090013 §2 (create options `checkpoint` and `volumes`).
+- **Builds on:** ADR-005 (cold boot always works), ADR-159 (immutable captures), ADR-171 (a restore gets a new identity), ADR-733 (live capture of a running VM), ADR-20261110210000 (sealed, account-bound captures), the security rule "guests get block devices only, never host directories" (ADR-20261027090019).
+
+## Context
+
+Agents, evals and RL rollouts prepare an environment once (packages installed, a repo checked out, a model loaded, a dev server running) and then start many sandboxes from that point, again and again, over days. They also share data between sandboxes: a dataset, model weights, a dependency cache, or the output of one step read by the next.
+
+Main already has most of the machinery (ADR-20261122132055):
+
+- **Fork:** one live capture of memory and device state is restored into N new sessions, with a copy-on-write clone of the workspace volume.
+- **Workspace volumes:** an ext4 file per session on XFS, reflink clones, changed-block backups stored as content-addressed 4 MiB chunks per account with one complete manifest per backup.
+- **Cold resume:** a capture that cannot be restored boots the image on the volume (`resumed_cold`).
+
+Two things are missing:
+
+1. **Reuse.** A capture is used once. A fork capture is deleted once no fork in flight names it, so a prepared state cannot be started from tomorrow, or after its source ended.
+2. **Sharing.** A volume belongs to one session. Nothing can be read by several sessions, or handed from one session to the next.
+
+## Decision
+
+Owner's choices, 2026-12-09:
+
+- A checkpoint keeps **memory and disk**, and falls back to a cold boot that keeps the disk.
+- Checkpoints **extend the saved-templates work** (ADR-20261129160000) into one resource, not a second one beside it.
+- Shared storage this round is **named volumes only**: one read-write attach, or any number of read-only attaches of a point-in-time version. Several concurrent writers (a bucket mounted in the guest) is out of scope (§4).
+- A checkpoint **lives until it is deleted**, under a per-plan count cap, billed by GB-month.
+
+### 1. Checkpoints
+
+#### 1.1 API
+
+- `POST /v1/sandboxes/{id}/checkpoints {name, labels?}` answers `202` with the checkpoint, `state: "saving"`.
+  - The source must be `ready` or `frozen`: ephemeral or persistent, with or without a workspace volume.
+  - Refusals:
+    - `sandbox_not_checkpointable` (409): the session is paused, starting, closing, or a task.
+    - `sandbox_volume_rw_attached` (409): the session holds a named volume read-write (§2.5).
+    - `sandbox_checkpoint_exists` (409): the account has a checkpoint of that name.
+    - `agent_limit_exceeded` with `SandboxCheckpointsMax`.
+    - `sandbox_unsupported`: `FAAS_SANDBOX_CHECKPOINTS` is off.
+- `GET /v1/sandbox-checkpoints[/{id|name}]` returns `{id, name, state, error, source_sandbox_id, created_at, stored_bytes, labels, shape {preset, image, ram_mb, vcpu, network_mode, egress, browser, docker, volume_gb}, volumes [{volume_id, version_id, mount_path}]}`. `state` is one of `saving`, `ready` or `failed`.
+- `DELETE /v1/sandbox-checkpoints/{id|name}` deletes it. Sessions already started from it are not affected (§1.5).
+- **Start one:** `POST /v1/sandboxes {checkpoint: <id|name>, kind?, labels?, idle_timeout_sec?}`.
+- **Start many:** `POST /v1/sandbox-checkpoints/{id|name}/start {count, kind?, labels?}`.
+  - `count` is 1 to `SandboxForkMax`.
+  - Like a fork, it answers `{sessions: [{id, state, token}]}`, refused whole when a limit would be passed.
+- **Shape:** a session takes the checkpoint's shape.
+  - A create that names a different `ram_mb`, `vcpu`, network mode, `volume_gb`, `template` or `snapshot_id`, or asks for the browser or Docker when the source had none, is a validation error.
+  - `AgentRunRAMMBMax` still applies, so a downgraded account cannot start a checkpoint larger than its plan.
+- `kind` defaults to `ephemeral`. `persistent` needs the plan to allow it, as a fork's does.
+- A checkpoint still saving or failed is `sandbox_checkpoint_not_ready` (409).
+
+#### 1.2 Session env
+
+A checkpoint is restored into every session started from it, and it outlives its source. So, as in ADR-20261129160000 §2, vmmd refuses a capture while session env (`PUT …/env`) is set (`fork_refused{reason: "session_env_set"}` via the host-only guest op `session_state`). The checkpoint then fails with that code.
+
+Secrets written to files, or passed in one command's `env`, are part of the capture like any other memory or disk; the docs say so. Credential brokering (ADR for #8625) is the recommended way to give a session secrets without letting them reach its memory, so it is also the recommended way to keep them out of checkpoints.
+
+#### 1.3 Capture
+
+The fork path, with capture purpose `checkpoint`:
+
+1. apid inserts the `sandbox_checkpoints` row (`saving`, the source's shape) and sets `sandbox_sessions.checkpoint_requested_at`, then nudges agentd (`pg_notify`) as a fork request does.
+2. agentd sees it at the next lease renewal (a pending fork goes first) and sends `fork{require_no_session_env: true}`.
+3. vmmd checks the session env, takes the live capture (the VM pauses only while memory is written, node-first), and clones every writable volume while the guest is paused, so memory and disk agree. That is the workspace volume, plus drive1 for a session without one (§1.4).
+4. vmmd answers `forked{session_env_checked: true}`. agentd records the capture (purpose `checkpoint`) and the volume backup it names on the checkpoint.
+5. The checkpoint is `ready` once the shared store holds the whole capture and the volume backup manifest (agentd's upload watcher, or the sweep).
+
+Read-only named-volume attachments are recorded by version (§2.4) and need no copy.
+
+A `forked` answer without `session_env_checked` comes from a node of the previous release. agentd abandons that capture and fails the checkpoint with `unsupported_node`, as ADR-20261129160000 does.
+
+The sweep fails a checkpoint that was:
+
+- never captured before its source ended: `source_ended`;
+- not captured within `SandboxCheckpointCaptureSec` (600): `capture_timeout`;
+- not uploaded within `SandboxCheckpointUploadSec` (3600): `upload_timeout`.
+
+#### 1.4 Restore and cold fallback
+
+A session from a checkpoint is inserted with `fork_capture_id` set to the checkpoint's capture, `checkpoint_id` set, and `forked_from` NULL. The claim is the fork claim:
+
+- `SandboxRunResume{fork: true}` on any node, preferring a node that holds the capture in its cache.
+- The workspace volume comes from the checkpoint's backup (`volume_source_backup_id`, new): a reflink of a node-cached copy when there is one, otherwise a restore from the manifest.
+- The guest gets a new identity and reseeds as a fork does (invariant 5, the `GREGALE_FORKED_FROM` marker, the opt-in `SIGUSR2`).
+
+**Cold fallback keeps the disk.** A capture that cannot be restored (Firecracker upgrade, CPU mismatch, failed integrity check) boots cold, and the session reports `resumed_cold: true`:
+
+- With a workspace volume: the image boots on the restored volume, as a persistent cold resume does.
+- Without one: the capture's drive1 (the writable layer, already a capture object) boots as the rootfs layer without memory. This is the `fcvm.Manager.Wake` change ADR-20261129160000 §3 left open; it is in scope here, so packages installed into the root filesystem survive.
+
+Either way the running processes are lost. The docs tell callers to make their start command idempotent.
+
+#### 1.5 Lifetime
+
+- A checkpoint capture is never consumed by its source's end, pause, resume or grow, or by `ConsumeSpentSandboxForkCaptures`: those sites skip purpose `checkpoint`.
+- `DELETE` marks the checkpoint deleted. The capture sweep then deletes its objects once no `queued` or `starting` session still restores it. The volume backup manifest is deleted with it. Chunks are deleted only when no manifest of the account names them (the existing chunk GC).
+- A session started from a checkpoint copies what it needs at start (reflink or manifest restore), so it never pins the checkpoint after it is `ready`.
+
+#### 1.6 Limits and billing
+
+| | Free | Hobby | Pro | Scale |
+|---|---|---|---|---|
+| `SandboxCheckpointsMax` | 0 | 3 | 20 | 100 |
+
+- Failed checkpoints count until deleted, since they keep their name.
+- **Stored bytes** of a checkpoint are its compressed capture plus the chunks its manifest names that no other live checkpoint, paused session or named-volume version of the account already counts.
+- They add to `sandbox_storage_hours` (meter kind `sandbox_storage`) and share `SandboxPausedBytesFreePerAccount`. Above that they are billed per GB-month like paused sessions.
+
+#### 1.7 From saved templates
+
+`feat/sandbox-session-template` (cd0751b8d13) is merged into this work and renamed:
+
+| Saved templates | Checkpoints |
+|---|---|
+| `POST /v1/sandboxes/{id}/template` | `POST /v1/sandboxes/{id}/checkpoints` |
+| `kind: "saved"` rows in `sandbox_templates` (`app_id` made nullable) | own table `sandbox_checkpoints`; `sandbox_templates` keeps `app_id NOT NULL` |
+| `create {template: <saved>}` | `create {checkpoint}`; `template` names built templates only |
+| capture purpose `template` | `checkpoint` |
+| ephemeral sources without a volume only | any running source; volume included |
+| cold fallback boots the base image | cold fallback keeps the disk (§1.4) |
+| `SandboxSavedTemplatesMax` | `SandboxCheckpointsMax` |
+
+Kept as built: the `session_state` guest op and the env refusal, the old-node guard, the orphan sweep (`ConsumeOrphanedSandboxCheckpointCaptures`), the dashboard panel and the save deadlines.
+
+### 2. Named volumes
+
+#### 2.1 Model
+
+A **named volume** is an account-owned ext4 volume that exists apart from any session. It uses the same file format, backups and chunk store as a workspace volume (ADR-20261122132055 §4).
+
+- A **version** is a stored backup manifest of it: complete, immutable and point-in-time.
+- A volume has at most **one writer**: one session that attached it read-write. The writer's node holds the newest copy.
+- Any number of sessions attach a **version read-only**.
+
+Guests get block devices only, as the security rules require. Read-only is enforced by Firecracker (`is_read_only` drive), not by the guest.
+
+#### 2.2 API
+
+- `POST /v1/sandbox-volumes {name, size_gb, labels?}` creates an empty volume. `size_gb` must be within `SandboxVolumeMaxGB`. The volume has no node copy until its first writer.
+- `POST /v1/sandbox-volumes {name, from_version}` creates one from another volume's version (a manifest copy; the chunks are shared).
+- `GET /v1/sandbox-volumes[/{id|name}]` returns `{id, name, size_gb, writer_session_id, latest_version {id, created_at, size_bytes}, stored_bytes, labels}`.
+- `GET /v1/sandbox-volumes/{id}/versions` returns the newest first.
+- `POST /v1/sandbox-volumes/{id}/versions` asks the writer's vmmd for a backup now, so readers can take it without waiting for `SandboxVolumeBackupSec`. It answers `202` with the version, `state: "uploading"`. Without a writer the newest version already is the current state, and it is returned.
+- `PATCH /v1/sandbox-volumes/{id} {size_gb}` grows the volume while it has no writer, offline as a workspace volume grows. It never shrinks.
+- `DELETE /v1/sandbox-volumes/{id}` is refused while the volume is attached (`sandbox_volume_in_use`) or while a checkpoint names one of its versions (`sandbox_volume_referenced`, listing them).
+
+#### 2.3 Attach
+
+Volumes are attached at create time only. Firecracker has no block hot-plug, so attach and detach on a running session are out of scope.
+
+- On `POST /v1/sandboxes` and batch create: `volumes: [{volume: <id|name>, mount_path, mode: "rw" | "ro", version?}]`, at most `SandboxVolumeAttachMax`.
+- `mount_path` must be absolute and outside `/`, `/proc`, `/sys`, `/dev`, `/etc`, `/usr`, `/bin`, `/sbin`, `/lib*`, `/workspace` and `/tmp`. Two attachments may not nest.
+- **`rw`:** apid takes the writer lease (`sandbox_volumes_named.writer_session_id`) in the create's transaction. A volume with a writer refuses a second one with `sandbox_volume_in_use` (409), naming the holder.
+- **`ro`:** the session attaches `version` if given, otherwise the newest stored version at create time. A volume with no version yet attaches as empty.
+- Limits: `SandboxNamedVolumesMax` per account, `SandboxVolumeAttachMax` per session.
+
+#### 2.4 Data path (vmmd)
+
+**Writer:**
+
+- vmmd prepares the volume file as it prepares a workspace volume: its node copy when that is newest, otherwise a restore from the latest version. It attaches the file as a writable drive.
+- Backups run every `SandboxVolumeBackupSec`, at pause and at session end. Each stored backup becomes a version.
+- At session end the final backup is taken before the writer lease is released, so the next writer or reader sees every write.
+- A writer lost with its node loses at most `SandboxVolumeBackupSec` of writes, as for workspace volumes.
+
+**Reader:**
+
+- vmmd materialises a version once per node into `/srv/fc/sandbox-volume-versions/<account>/<version>.ext4`, checking every chunk's hash. It attaches that file to every reading VM on the node as a read-only drive.
+- The guest mounts it `ro,noload`.
+- The materialised file is pinned while a VM on the node uses it, then left to the snapshot cache's eviction.
+
+guest-init mounts each attachment at its `mount_path` from a drive table passed in the boot config. A volume that does not mount fails the boot, as a workspace volume does.
+
+Readers never see a writer's later writes. A version is a point in time, and taking a newer one means starting a new session. The docs show the pattern: the producer writes, calls `POST …/versions` (or ends), and consumers start with that version.
+
+#### 2.5 Pause, fork and checkpoint
+
+- **Pause:** a paused session keeps its attachments and its writer lease. A resume re-prepares a rw volume from its newest copy, as for a workspace volume.
+- **Fork and checkpoint:** read-only attachments carry over by version, so the same version is mounted. A session holding a named volume rw cannot be forked or checkpointed (`sandbox_volume_rw_attached`): its memory holds the filesystem mounted read-write, and a copy would either break the single-writer rule or present a read-write mount on a read-only device.
+- **Session end:** the session releases its writer lease after the final backup. A rw attachment never ends with the session's own workspace cleanup.
+
+#### 2.6 Limits and billing
+
+| | Free | Hobby | Pro | Scale |
+|---|---|---|---|---|
+| `SandboxNamedVolumesMax` | 0 | 5 | 20 | 100 |
+| `SandboxVolumeAttachMax` (per session) | 0 | 2 | 4 | 8 |
+
+- `size_gb` is bounded by `SandboxVolumeMaxGB`.
+- Stored bytes are the unique chunks of the volume's kept versions. Kept versions are the newest one, those a checkpoint or a live attachment names, and those younger than `SandboxVolumeVersionKeepHours` (24). They are metered as `sandbox_storage` beside checkpoints, deduplicated the same way.
+- A volume with a running writer is also counted at its allocated size, as a running workspace volume is.
+
+### 3. Security
+
+- Checkpoint captures and volume backups are sealed at the source and bound to the account (ADR-20261110210000). vmmd restores a checkpoint or materialises a version only into a session of the same account, checked against the session row.
+- The checkpoint and volume routes take the account's API key with `sandboxes:write` / `sandboxes:read` (ADR-20261208082038), never a session's data-plane token. A process inside a session cannot checkpoint it, attach volumes or read another session's volumes.
+- Read-only is a property of the Firecracker drive, so a compromised guest cannot write a version that other sessions read.
+
+### 4. Not in this ADR
+
+- **Several concurrent writers:** a bucket mounted in the guest over S3 with keyless bindings (#8616), or an NFS server in a sandbox on a private network.
+- Checkpointing a **paused** session (its pause capture is used once; it would need reference counting of capture objects). Callers resume first.
+- Hot attach and detach of named volumes.
+- Starting a checkpoint with a larger shape.
+
+### 5. Schema (expand only)
+
+- `sandbox_checkpoints`: `id`, `account_id`, `name` (unique per account among non-deleted), `source_session_id`, `capture_id`, `volume_backup_id`, `state`, `outcome_code`, `outcome_message`, the shape columns, `labels`, `created_at`, `ready_at`, `deleted_at`.
+- `sandbox_checkpoint_volumes`: `checkpoint_id`, `volume_id`, `version_id`, `mount_path`.
+- `sandbox_named_volumes`: `id`, `account_id`, `name`, `size_gb`, `node_id` (newest copy), `writer_session_id`, `latest_version_id`, `labels`, timestamps, `deleted_at`.
+- `sandbox_named_volume_versions`: as `sandbox_volume_backups`, with `volume_id` and `reason` in (`periodic`, `pause`, `end`, `requested`).
+- `sandbox_session_volume_attachments`: `session_id`, `volume_id`, `mode`, `version_id`, `mount_path`.
+- New `sandbox_sessions` columns: `checkpoint_requested_at`, `checkpoint_id`, `volume_source_backup_id`.
+- The capture purpose CHECK adds `checkpoint`, NOT VALID first, validated in a second migration.
+- The previous release never reads the new tables and never writes the new values.
+
+### 6. Rollout
+
+The flags are `FAAS_SANDBOX_CHECKPOINTS` and `FAAS_SANDBOX_NAMED_VOLUMES`. Both need `FAAS_SANDBOX_PERSISTENT` (production switch: #8508).
+
+1. Merge `feat/sandbox-session-template`, then rename it to checkpoints (§1.7), add volume capture and the disk-keeping cold fallback (§1.4).
+2. Add the start-many route and the checkpoint metering.
+3. Named volumes: the API, writer lease and writer backups.
+4. Read-only version attach: node materialisation and the guest-init drive table.
+5. Fork and checkpoint interplay (§2.5) and metering.
+6. Clients:
+   - CLI: `gregale sandbox checkpoint create|list|get|delete|start`, `gregale sandbox volume create|list|get|delete|grow|version`, `--volume name:/path[:ro]`;
+   - TS and Python SDKs and the E2B shims;
+   - MCP sandbox tools and the `gregale_sandbox` agent tool.
+7. Metal run, journey step (`TestSandboxes`: checkpoint → start 3 → check memory and files; writer → version → 2 readers → check isolation), docs.
+
+### Metrics
+
+- `sandbox_checkpoints_total{outcome}`: `captured`, `refused`, `failed`.
+- `sandbox_checkpoint_start_seconds{fallback}`.
+- `sandbox_named_volume_materialise_seconds`.
+- `sandbox_named_volume_versions_total{reason}`.
+- The vmmd operations `SandboxVolumeMaterialise` and `SandboxVolumeVersion`.
+
+## Consequences
+
+- An E2B- or Daytona-style "snapshot a prepared sandbox and start from it" works with memory, workspace and root filesystem kept, and fans out to N sessions per call.
+- Checkpoints cost storage for as long as they live. The count cap and GB-month billing bound it, and chunk dedup keeps a family of similar checkpoints cheap.
+- Named volumes give producer-to-consumer sharing and read-mostly sharing (datasets, weights, caches) without breaking the block-devices-only rule. Concurrent writers still need a bucket.
+- Read-only versions are cached once per node, so many readers on a node cost one copy of disk.
+- A session with a rw named volume can be neither forked nor checkpointed. That trade keeps the single-writer rule simple.
