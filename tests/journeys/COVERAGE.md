@@ -149,7 +149,16 @@ session (ADR-20261124075005) it checks the screen size, a PNG screenshot and a
 pointer move through `gregale-desktop`, and with previews on, the noVNC page on
 6080 and 6081 each with its own token and the view-only token refused on 6080;
 it skips when desktops are off (`sandbox_unsupported`) or the plan has none
-(`SandboxDesktopEnabled`). The OpenAI Agents SDK client
+(`SandboxDesktopEnabled`). Checkpoints and named volumes
+(ADR-20261209094558): it checkpoints a running session, deletes the source
+and starts two sessions from the checkpoint that each hold its file outside
+`/workspace` and its background process. A named volume's writer stores a
+version as it closes and a reader mounts it read-only and cannot write it; a
+version asked of a running writer reaches a new reader while the first keeps
+its pinned one; a volume made `from_version` holds the data once its copy is
+stored; a fork of a reader mounts the same version. Both skip when switched
+off (`sandbox_unsupported`) or the plan has none (`SandboxCheckpointsMax`,
+`SandboxNamedVolumesMax`). The OpenAI Agents SDK client
 and the E2B shim are not driven here yet. `TestSandboxBrowserAccess`
 (ADR-20261202083459, full tier) drives a browser session over Gregale MCP
 (`gregale_create_sandbox`, navigate, snapshot with refs, a JPEG screenshot)

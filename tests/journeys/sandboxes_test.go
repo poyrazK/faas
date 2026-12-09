@@ -39,6 +39,10 @@ import (
 //     published port through a preview URL, and keep pulled images across a
 //     persistent session's pause and resume (ADR-20261207161113; skipped
 //     where Docker is off);
+//   - checkpoint a running session and start two sessions from it with its
+//     memory and disk; share a named volume from one writer with readers,
+//     copy it from a version and fork a reader (ADR-20261209094558;
+//     skipped where checkpoints or named volumes are off);
 //   - close the session and see its data-plane token stop working.
 //
 // It skips when sandbox sessions are not released to the account or are
@@ -115,6 +119,8 @@ func TestSandboxes(t *testing.T) {
 	s.check("desktop_actions_and_live_view", j.keepingMainAlive(j.desktop))
 	s.check("docker_run_and_port", j.keepingMainAlive(j.docker))
 	s.check("docker_persistent_images", j.keepingMainAlive(j.dockerPersistent))
+	s.check("checkpoint_and_start", j.keepingMainAlive(j.checkpoints))
+	s.check("named_volumes", j.keepingMainAlive(j.namedVolumes))
 	s.step("close_session", j.close)
 }
 
