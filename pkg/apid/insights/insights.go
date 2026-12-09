@@ -27,6 +27,31 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 }
 
+// ErrArchived marks a query that reaches before the hot window (ADR
+// 20261208165344) in a shape day summaries cannot answer; its message is
+// safe to show.
+var ErrArchived = errors.New("analytics range archived")
+
+func archived(what string) error {
+	return fmt.Errorf("%w: %s reads the last %d days of raw events; older days are archived. "+
+		"Narrow from, or download them with gregale insight export", ErrArchived, what, api.AnalyticsHotDays)
+}
+
+// RequireHot refuses a range that starts before the hot window, for
+// queries that read raw events only (funnels, retention).
+func RequireHot(r Range, now time.Time, what string) error {
+	if r.From.Before(api.AnalyticsHotStart(now)) {
+		return archived(what)
+	}
+	return nil
+}
+
+// Archive reads the cold tier's day summaries.
+type Archive interface {
+	AnalyticsArchiveDays(ctx context.Context, environmentID string, from, until, archivedBefore time.Time) ([]state.AnalyticsArchivedDay, error)
+	AnalyticsDailySeries(ctx context.Context, environmentID, name string, from, until time.Time) ([]state.AnalyticsDailyRow, error)
+}
+
 var propertyKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 // ValidPropertyKey reports whether key names an event property.
@@ -191,9 +216,15 @@ type SeriesQuery struct {
 	Unit          string
 	By            string
 	Range         Range
+	// Now places the hot window; Archive answers archived days before it.
+	// A nil Archive reads raw events only.
+	Now     time.Time
+	Archive Archive
 }
 
-// Series returns an event's counts per day or hour.
+// Series returns an event's counts per day or hour. A range that starts
+// before the hot window is day-aligned, takes no breakdown or filter, and
+// reads archived days from their summaries.
 func Series(ctx context.Context, store Store, q SeriesQuery) (api.InsightEventSeries, error) {
 	if err := validStep(api.InsightStepRequest{Event: q.Event, Where: q.Where}); err != nil {
 		return api.InsightEventSeries{}, err
@@ -218,11 +249,30 @@ func Series(ctx context.Context, store Store, q SeriesQuery) (api.InsightEventSe
 	default:
 		return api.InsightEventSeries{}, invalid("interval is day or hour")
 	}
+	cold := !q.Now.IsZero() && q.Range.From.Before(api.AnalyticsHotStart(q.Now))
+	if cold {
+		if q.Interval != "day" || by.Kind != "" || len(q.Where) > 0 {
+			return api.InsightEventSeries{}, archived("an hourly, filtered or broken-down series")
+		}
+		// Round up to a whole day, so the range never reaches past the
+		// retention and query bounds ResolveRange applied.
+		if day := state.AnalyticsDay(q.Range.From); !day.Equal(q.Range.From) {
+			q.Range.From = day.AddDate(0, 0, 1)
+		}
+		if !q.Range.From.Before(q.Range.Until) {
+			return api.InsightEventSeries{}, invalid("a series before the last %d days covers whole UTC days", api.AnalyticsHotDays)
+		}
+	}
 	rows, err := store.AnalyticsEventSeries(ctx, state.AnalyticsSeriesQuery{
 		AnalyticsMatch: state.AnalyticsMatch{EnvironmentID: q.EnvironmentID, Name: q.Event, From: q.Range.From, Until: q.Range.Until, Properties: q.Where},
 		Bucket:         bucket, ByKind: by.Kind, ByKey: by.Key, Unit: unit})
 	if err != nil {
 		return api.InsightEventSeries{}, err
+	}
+	if cold && q.Archive != nil {
+		if rows, err = withArchivedDays(ctx, q.Archive, q, unit, rows); err != nil {
+			return api.InsightEventSeries{}, err
+		}
 	}
 	weight := map[string]int64{}
 	for _, r := range rows {
@@ -258,5 +308,39 @@ func Series(ctx context.Context, store Store, q SeriesQuery) (api.InsightEventSe
 		}
 		return strings.Compare(a.Breakdown, b.Breakdown)
 	})
+	return out, nil
+}
+
+// withArchivedDays replaces the raw rows of archived days, which may still
+// be part-deleted, with the days' summaries.
+func withArchivedDays(ctx context.Context, archive Archive, q SeriesQuery, unit string, rows []state.AnalyticsSeriesRow) ([]state.AnalyticsSeriesRow, error) {
+	// Every done day counts here: summaries never go stale.
+	days, err := archive.AnalyticsArchiveDays(ctx, q.EnvironmentID, q.Range.From, q.Range.Until, q.Now.AddDate(1, 0, 0))
+	if err != nil || len(days) == 0 {
+		return rows, err
+	}
+	archivedDay := map[time.Time]bool{}
+	for _, d := range days {
+		archivedDay[d.Day] = true
+	}
+	out := make([]state.AnalyticsSeriesRow, 0, len(rows)+len(days))
+	for _, r := range rows {
+		if !archivedDay[state.AnalyticsDay(r.BucketStart)] {
+			out = append(out, r)
+		}
+	}
+	summaries, err := archive.AnalyticsDailySeries(ctx, q.EnvironmentID, q.Event, q.Range.From, q.Range.Until)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range summaries {
+		row := state.AnalyticsSeriesRow{BucketStart: d.Day, Events: d.Events, Units: d.Customers, ValueSum: d.Values}
+		if unit == state.AnalyticsUnitSubject {
+			// A subject series counts only events that carry a subject,
+			// as the raw query does.
+			row.Events, row.Units, row.ValueSum = d.SubjectEvents, d.Subjects, d.SubjectValues
+		}
+		out = append(out, row)
+	}
 	return out, nil
 }

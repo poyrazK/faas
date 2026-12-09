@@ -51,6 +51,11 @@ const (
 	adoptionKindExecution     = "execution"
 	adoptionKindQualification = "qualification"
 	adoptionKindBuilder       = "builder"
+	// adoptionKindSandbox is a sandbox session VM (ADR-20261122132055
+	// amendment "adoption across a vmmd restart"). This release only reads
+	// it and kills the VM, so the release that writes it can roll back to
+	// this one: the journal reader refuses an unknown kind.
+	adoptionKindSandbox = "sandbox"
 
 	adoptionStateReady    = "ready"
 	adoptionStateFrozen   = "frozen"
@@ -91,6 +96,11 @@ type resourceAdoption struct {
 	DriveBase string `json:"drive_base,omitempty"`
 	// Bridge is the instance's bridge unit run (instance_bridge.go).
 	Bridge *resourceAdoptionBridge `json:"bridge,omitempty"`
+	// Sandbox is a sandbox session's state, present only on kind sandbox.
+	// It is kept raw: this release never adopts a session, and a raw block
+	// accepts whatever fields the release that does writes into it, where
+	// the strict reader would refuse the record and vmmd would not start.
+	Sandbox json.RawMessage `json:"sandbox,omitempty"`
 }
 
 // resourceAdoptionFirecracker identifies the guest's Firecracker process.
@@ -367,9 +377,15 @@ func (r resourceJournalRecord) validateAdoption() error {
 		return errors.New("adoption block requires a launched guest")
 	}
 	switch a.Kind {
-	case adoptionKindApp, adoptionKindJob, adoptionKindAppTask, adoptionKindExecution, adoptionKindQualification, adoptionKindBuilder:
+	case adoptionKindApp, adoptionKindJob, adoptionKindAppTask, adoptionKindExecution, adoptionKindQualification, adoptionKindBuilder, adoptionKindSandbox:
 	default:
 		return fmt.Errorf("unknown adoption kind %q", a.Kind)
+	}
+	if len(a.Sandbox) != 0 && a.Kind != adoptionKindSandbox {
+		return fmt.Errorf("adoption kind %q carries a sandbox block", a.Kind)
+	}
+	if len(a.Sandbox) != 0 && !json.Valid(a.Sandbox) {
+		return errors.New("adoption sandbox block is not JSON")
 	}
 	f := a.Firecracker
 	if a.ReadyAt.IsZero() || f.Exe.Inode == 0 || f.Version == "" || !adoptionString(f.Version) ||
