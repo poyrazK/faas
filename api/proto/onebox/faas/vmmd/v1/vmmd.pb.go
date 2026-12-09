@@ -8868,9 +8868,16 @@ type EdgeSecretHeader struct {
 	// secret_app_id is the app whose headers rule holds the value.
 	SecretAppId string `protobuf:"bytes,3,opt,name=secret_app_id,json=secretAppId,proto3" json:"secret_app_id,omitempty"`
 	// secret_id is the edge_rule_header_secrets row.
-	SecretId      string `protobuf:"bytes,4,opt,name=secret_id,json=secretId,proto3" json:"secret_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SecretId string `protobuf:"bytes,4,opt,name=secret_id,json=secretId,proto3" json:"secret_id,omitempty"`
+	// consumer_id and credential_name (ADR-20261206150000) name a consumer's
+	// upstream credential instead: secret_app_id is the instance's app and
+	// secret_id is empty, so a vmmd that predates them refuses the reference
+	// and the request fails closed. vmmd opens it with secretd's
+	// OpenConsumerCredential.
+	ConsumerId     string `protobuf:"bytes,5,opt,name=consumer_id,json=consumerId,proto3" json:"consumer_id,omitempty"`
+	CredentialName string `protobuf:"bytes,6,opt,name=credential_name,json=credentialName,proto3" json:"credential_name,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *EdgeSecretHeader) Reset() {
@@ -8927,6 +8934,20 @@ func (x *EdgeSecretHeader) GetSecretAppId() string {
 func (x *EdgeSecretHeader) GetSecretId() string {
 	if x != nil {
 		return x.SecretId
+	}
+	return ""
+}
+
+func (x *EdgeSecretHeader) GetConsumerId() string {
+	if x != nil {
+		return x.ConsumerId
+	}
+	return ""
+}
+
+func (x *EdgeSecretHeader) GetCredentialName() string {
+	if x != nil {
+		return x.CredentialName
 	}
 	return ""
 }
@@ -28194,12 +28215,15 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x0econtent_length\x18\b \x01(\x03R\rcontentLength\x120\n" +
 	"\x14content_length_known\x18\t \x01(\bR\x12contentLengthKnown\x12U\n" +
 	"\x13edge_secret_headers\x18\n" +
-	" \x03(\v2%.onebox.faas.vmmd.v1.EdgeSecretHeaderR\x11edgeSecretHeaders\"\x7f\n" +
+	" \x03(\v2%.onebox.faas.vmmd.v1.EdgeSecretHeaderR\x11edgeSecretHeaders\"\xc9\x01\n" +
 	"\x10EdgeSecretHeader\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06action\x18\x02 \x01(\tR\x06action\x12\"\n" +
 	"\rsecret_app_id\x18\x03 \x01(\tR\vsecretAppId\x12\x1b\n" +
-	"\tsecret_id\x18\x04 \x01(\tR\bsecretId\"\x89\x01\n" +
+	"\tsecret_id\x18\x04 \x01(\tR\bsecretId\x12\x1f\n" +
+	"\vconsumer_id\x18\x05 \x01(\tR\n" +
+	"consumerId\x12'\n" +
+	"\x0fcredential_name\x18\x06 \x01(\tR\x0ecredentialName\"\x89\x01\n" +
 	"\x19ForwardHTTPStreamResponse\x12B\n" +
 	"\x04init\x18\x01 \x01(\v2,.onebox.faas.vmmd.v1.ForwardHTTPResponseInitH\x00R\x04init\x12\x1f\n" +
 	"\n" +

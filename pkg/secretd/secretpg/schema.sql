@@ -82,6 +82,26 @@ CREATE TABLE edge_rules (
     action jsonb NOT NULL
 );
 
+-- Projections of consumer_credentials and api_consumers: a consumer's
+-- sealed upstream credential, opened per call for the node running the app
+-- (ADR-20261206150000 §3).
+CREATE TABLE consumer_credentials (
+    account_id   uuid  NOT NULL,
+    app_id       uuid  NOT NULL,
+    consumer_id  uuid  NOT NULL,
+    name         text  NOT NULL,
+    sealed_value bytea NOT NULL,
+    PRIMARY KEY (consumer_id, name)
+);
+
+CREATE TABLE api_consumers (
+    id         uuid NOT NULL PRIMARY KEY,
+    account_id uuid NOT NULL,
+    app_id     uuid NOT NULL,
+    status     text NOT NULL,
+    revoked_at timestamptz
+);
+
 -- Projection of app_registry_credentials: the sealed password RegistryFetch
 -- opens on the control plane (ADR-20261110210000 slice 3j).
 CREATE TABLE app_registry_credentials (

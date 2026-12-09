@@ -51,11 +51,18 @@ consumer linked to the issuer and subject (`sign_in_becomes_customer`), the
 account tools in `tools/list` (`account_tools_listed`), the cap refused in MCP
 terms with `consumer_plan_limit_exceeded` while other tools still answer
 (`tool_cap_refuses`), seller stats showing the OAuth sign-up and the tool's
-units (`seller_stats`), a revoked customer refused (`revoked_customer_refused`)
-and unpublishing (`listing_unpublished`). Not covered: paid plans, card
-checkout and upgrades (need a connected Stripe test account), the URL
-elicitation form of the refusal, oauth-proxy sign-in through Gregale Auth, and
-the management MCP tool for seller stats.
+units (`seller_stats`), per-customer upstream credentials (ADR-20261206150000,
+skipped without the `mcp_consumer_credentials` flag: a required field declared
+(`credential_declared`), a tool call refused before wake with `-32042` and the
+customer's hosted page (`credential_required_elicits`), the value set on the
+page whose state never echoes it (`credential_set_on_page`), the app receiving
+`Gregale-Credential-github-token`, proved by a hash the patched starter reports
+(`tool_sees_credential`), and the field removed (`credential_removed`)), a
+revoked customer refused (`revoked_customer_refused`) and unpublishing
+(`listing_unpublished`). Not covered: paid plans, card checkout and upgrades
+(need a connected Stripe test account), the URL elicitation form of the plan
+refusal, fetch-mode credential tickets, oauth-proxy sign-in through Gregale
+Auth, and the management MCP tool for seller stats.
 
 Static egress IPs (inventory row 71, preview, behind the `static_egress_ip`
 flag, ADR-20261128090000) are covered by `TestStaticEgressIP` (full tier). It

@@ -10254,6 +10254,203 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/consumer-credentials/{slug}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose credentials your consumer key reads.
+        schema: { type: string }
+    get:
+      tags: [consumers]
+      operationId: listConsumerCredentials
+      summary: List which upstream credentials you have set, with your consumer key.
+      description: |
+        For an app's customers. Values are never returned. setup_url is a
+        short-lived signed link to the hosted page where the credentials can
+        be set in a browser.
+      security:
+        - consumerKey: []
+      responses:
+        '200':
+          description: Your credential fields, whether each is set, and a hosted page link.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsumerCredentialsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: Too many credential reads with this consumer key (`consumer_credentials_rate_limited`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/consumer-credentials/{slug}/{name}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose credential your consumer key changes.
+        schema: { type: string }
+      - name: name
+        in: path
+        required: true
+        description: The credential field to set or remove.
+        schema: { type: string }
+    put:
+      tags: [consumers]
+      operationId: putConsumerCredential
+      summary: Set one of your upstream credentials, with your consumer key.
+      description: |
+        The value is sealed at rest and sent to the app only on your own
+        requests. It applies to your next request.
+      security:
+        - consumerKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutConsumerCredentialRequest' }
+      responses:
+        '204': { description: The credential was sealed and saved. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: The value is empty, too long or fails the field's pattern, or the field is unknown (`consumer_credential_invalid`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: Too many credential writes with this consumer key (`consumer_credentials_rate_limited`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: Credential sealing is not configured on this platform (`consumer_credentials_unavailable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      tags: [consumers]
+      operationId: deleteConsumerCredential
+      summary: Remove one of your upstream credentials, with your consumer key.
+      security:
+        - consumerKey: []
+      responses:
+        '204': { description: Your credential was removed. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: Too many credential removals with this consumer key (`consumer_credentials_rate_limited`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/consumer-signup/{slug}/credentials/state:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app the hosted credentials page belongs to.
+        schema: { type: string }
+    get:
+      tags: [consumers]
+      operationId: getConsumerCredentialPageState
+      summary: Read the hosted credentials page's state with its signed link token.
+      security: []
+      parameters:
+        - name: token
+          in: query
+          required: true
+          description: The signed link token from the hosted page's URL.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The fields the link's consumer can set and whether each is set.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsumerCredentialsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: Too many page reads from this address (`consumer_credentials_rate_limited`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/consumer-signup/{slug}/credentials/{name}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose hosted page saves the credential.
+        schema: { type: string }
+      - name: name
+        in: path
+        required: true
+        description: The credential field the hosted page sets or removes.
+        schema: { type: string }
+    put:
+      tags: [consumers]
+      operationId: putConsumerCredentialFromPage
+      summary: Set a credential from the hosted page with its signed link token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, value]
+              properties:
+                token: { type: string, description: The signed link token that names the consumer. }
+                value: { type: string, maxLength: 4096, description: The credential value to seal. }
+      responses:
+        '204': { description: The hosted page saved the credential. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: The page sent an empty or too long value, one that fails the field's pattern, or an unknown field (`consumer_credential_invalid`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: Too many page writes from this address (`consumer_credentials_rate_limited`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: The platform cannot seal credentials right now (`consumer_credentials_unavailable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      tags: [consumers]
+      operationId: deleteConsumerCredentialFromPage
+      summary: Remove a credential from the hosted page with its signed link token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, description: The signed link token of the consumer whose credential to remove. }
+      responses:
+        '204': { description: The hosted page removed the credential. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: Too many page removals from this address (`consumer_credentials_rate_limited`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/consumer-signup/{slug}/listing:
     parameters:
       - name: slug
@@ -26893,6 +27090,72 @@ paths:
       summary: Turn sign-up off; pending sign-ups can no longer complete.
       responses:
         '204': { description: Sign-up was turned off. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/apps/{slug}/consumer-credential-fields:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [consumers]
+      operationId: listConsumerCredentialFields
+      summary: List the upstream credentials the app's consumers supply.
+      responses:
+        '200':
+          description: The app's credential fields with how many consumers set each.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsumerCredentialFieldsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/apps/{slug}/consumer-credential-fields/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: name
+        in: path
+        required: true
+        description: The credential field to declare, change or remove.
+        schema: { type: string }
+    put:
+      tags: [consumers]
+      operationId: putConsumerCredentialField
+      summary: Declare or change an upstream credential the app's consumers supply.
+      description: |
+        Each consumer sets their own value. The gateway sends it on that
+        consumer's requests only (header delivery) or the app reads it with
+        the request's ticket (fetch delivery). A required field the consumer
+        has not set is refused before the app wakes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutConsumerCredentialFieldRequest' }
+      responses:
+        '200':
+          description: The stored credential field.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsumerCredentialField' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Consumer credentials are not released to this account (`capability_not_released`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: An invalid name, label, URL or pattern, or the app already has the most fields (`consumer_credential_field_limit_exceeded`, limit 8).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      tags: [consumers]
+      operationId: deleteConsumerCredentialField
+      summary: Remove a credential field and every consumer's value for it.
+      responses:
+        '204': { description: The field and every consumer's value for it were removed. }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -161246,6 +161509,18 @@ components:
             change: true for rate limits, a Retry-After and transient
             platform errors; false when the request or the app must
             change. Absent when unknown.
+        setup_url:
+          type: string
+          format: uri
+          description: |
+            The hosted page where the consumer saves the missing upstream
+            credential. Set on 428 `consumer_credential_required` when the
+            gateway could link one.
+        credential:
+          type: string
+          description: |
+            The credential field the request is missing. Set on 428
+            `consumer_credential_required`.
 
     LogExcerpt:
       type: object
@@ -163865,6 +164140,78 @@ components:
           items: { $ref: '#/components/schemas/StatementInvoiceExportResponse' }
         next_cursor: { type: string, description: "Pass as cursor for the next invoice page; absent on the last page." }
 
+    ConsumerCredentialField:
+      type: object
+      description: An upstream credential an app's consumers supply.
+      required: [name, label, required, delivery]
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9_]{0,31}$'
+          description: Field name; also the header suffix (Gregale-Credential-<Name>) in header delivery. `ticket` is reserved.
+        label: { type: string, maxLength: 80, description: What the hosted page shows the consumer for this field. }
+        help_url: { type: string, format: uri, description: An https link explaining where a consumer gets the value. }
+        pattern: { type: string, maxLength: 256, description: An optional RE2 pattern every value must match. }
+        required:
+          type: boolean
+          description: Whether the gateway refuses a call before waking the app when the consumer has not set it.
+        delivery:
+          type: string
+          enum: [header, fetch]
+          description: header sends the value as a request header; fetch lets the app read it from the in-VM endpoint with the request's ticket.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        set_count: { type: integer, description: How many consumers have set a value for the field. }
+    ConsumerCredentialFieldsResponse:
+      type: object
+      description: The upstream credential fields an app asks its consumers for.
+      required: [fields]
+      properties:
+        fields:
+          type: array
+          items: { $ref: '#/components/schemas/ConsumerCredentialField' }
+    PutConsumerCredentialFieldRequest:
+      type: object
+      description: Declares or changes one upstream credential field.
+      required: [label]
+      properties:
+        label: { type: string, maxLength: 80 }
+        help_url: { type: string, format: uri }
+        pattern: { type: string, maxLength: 256 }
+        required: { type: boolean, description: Whether consumers must set the field; defaults to true. }
+        delivery: { type: string, enum: [header, fetch], description: How the app receives the value; defaults to header. }
+    ConsumerCredentialStatus:
+      type: object
+      description: Whether a consumer has set one credential. The value is never returned.
+      required: [name, label, required, set]
+      properties:
+        name: { type: string }
+        label: { type: string }
+        help_url: { type: string, format: uri }
+        required: { type: boolean }
+        set: { type: boolean }
+        updated_at: { type: string, format: date-time }
+    ConsumerCredentialsResponse:
+      type: object
+      description: A consumer's credential fields and whether each is set.
+      required: [credentials]
+      properties:
+        credentials:
+          type: array
+          items: { $ref: '#/components/schemas/ConsumerCredentialStatus' }
+        setup_url:
+          type: string
+          format: uri
+          description: A short-lived signed link to the hosted page. Only on the consumer-key read.
+    PutConsumerCredentialRequest:
+      type: object
+      description: Sets a consumer's value for one credential field.
+      required: [value]
+      properties:
+        value:
+          type: string
+          maxLength: 4096
+          description: The credential value; sealed at rest and never returned.
     ConsumerBillingPlan:
       description: "The consumer's current plan and its monthly unit cap."
       type: object
