@@ -662,6 +662,10 @@ HTTP 422 Unprocessable Entity · CORS preset too large
 
 See [Plans and pricing](plans.md).
 
+### `credential_broker_unsupported`
+
+HTTP 409 Conflict · Credential broker unavailable
+
 ### `cron_fire_now_busy`
 
 HTTP 429 Too Many Requests · Cron run already pending
@@ -4433,6 +4437,10 @@ HTTP 409 Conflict · Secret group is linked
 ### `secret_group_ownership_required`
 
 HTTP 409 Conflict · Organization billing adoption required
+
+### `secret_group_value_not_found`
+
+HTTP 404 Not Found · Secret group value not found
 
 ### `secret_invalid_key`
 
