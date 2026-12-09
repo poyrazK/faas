@@ -113,8 +113,9 @@ def sync_detailed(
         slug (str):
         environment (str):
         body (UpdateProjectEnvironmentRequest): Protection update for a project environment:
-            whether it is protected, how long its held changes wait for a decision, and which channels
-            hear about them. Omitted fields stay as they are; at least one is required.
+            whether it is protected, its promotion backup policy, how long its held changes wait for a
+            decision, and which channels hear about them. Omitted fields stay as they are; at least
+            one is required.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -153,8 +154,9 @@ def sync(
         slug (str):
         environment (str):
         body (UpdateProjectEnvironmentRequest): Protection update for a project environment:
-            whether it is protected, how long its held changes wait for a decision, and which channels
-            hear about them. Omitted fields stay as they are; at least one is required.
+            whether it is protected, its promotion backup policy, how long its held changes wait for a
+            decision, and which channels hear about them. Omitted fields stay as they are; at least
+            one is required.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,8 +190,9 @@ async def asyncio_detailed(
         slug (str):
         environment (str):
         body (UpdateProjectEnvironmentRequest): Protection update for a project environment:
-            whether it is protected, how long its held changes wait for a decision, and which channels
-            hear about them. Omitted fields stay as they are; at least one is required.
+            whether it is protected, its promotion backup policy, how long its held changes wait for a
+            decision, and which channels hear about them. Omitted fields stay as they are; at least
+            one is required.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -226,8 +229,9 @@ async def asyncio(
         slug (str):
         environment (str):
         body (UpdateProjectEnvironmentRequest): Protection update for a project environment:
-            whether it is protected, how long its held changes wait for a decision, and which channels
-            hear about them. Omitted fields stay as they are; at least one is required.
+            whether it is protected, its promotion backup policy, how long its held changes wait for a
+            decision, and which channels hear about them. Omitted fields stay as they are; at least
+            one is required.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
