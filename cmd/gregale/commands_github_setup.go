@@ -615,7 +615,7 @@ func cmdGithubSetup(args []string) int {
 	if policyPatch != nil {
 		policy, err := client.PatchGitHubDeploymentPolicy(ctx, positional[0], *policyPatch)
 		if err == nil && nativePreviewSet && (policy.NativePreviewRequired == nil || *policy.NativePreviewRequired != *nativePreview) {
-			err = errors.New("Gregale did not confirm the native preview requirement")
+			err = errors.New("the API did not confirm the native preview requirement")
 		}
 		if err != nil {
 			if changed {

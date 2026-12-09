@@ -1,8 +1,9 @@
 from typing import Literal
 
-PutAppSecretRequestSecretClass = Literal["ephemeral", "persistent"]
+PutAppSecretRequestSecretClass = Literal["build", "ephemeral", "persistent"]
 
 PUT_APP_SECRET_REQUEST_SECRET_CLASS_VALUES: set[PutAppSecretRequestSecretClass] = {
+    "build",
     "ephemeral",
     "persistent",
 }

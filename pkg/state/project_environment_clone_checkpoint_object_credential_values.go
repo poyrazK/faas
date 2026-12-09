@@ -53,7 +53,7 @@ func validateCheckpointObjectCredentialValues(in ProjectEnvironmentCloneCheckpoi
 			m := r.Members[n]
 			c := p.Credential
 			n++
-			if p.OperationID != in.OperationID || p.AppID != b.AppID || p.SourceBucketID != b.Source.ID || p.SourceCredentialID != slot.SourceCredentialID || c.ID != m.TargetCredentialID || c.AccountID != r.Inputs.AccountID || c.BucketID != b.Target.TargetBucketID || c.Label != slot.Label || c.Permission != slot.Permission || c.ManagedAppID != slot.ManagedAppID || c.ManagedScope != slot.TargetScope || c.ManagedPrefix != slot.ManagedPrefix || !validObjectS3Credential(c) || !checkpointObjectAccessKeyRE.MatchString(c.AccessKeyID) || accessKeys[c.AccessKeyID] || !c.CreatedAt.IsZero() || c.LastUsedAt != nil || c.RevokedAt != nil || c.RotationParentID != "" || c.RotationWakeID != "" || c.RotationStampedAt != nil {
+			if p.OperationID != in.OperationID || p.AppID != b.AppID || p.SourceBucketID != b.Source.ID || p.SourceCredentialID != slot.SourceCredentialID || c.ID != m.TargetCredentialID || c.AccountID != r.Inputs.AccountID || c.BucketID != b.Target.TargetBucketID || c.Label != slot.Label || c.Permission != slot.Permission || c.ManagedAppID != slot.ManagedAppID || c.ManagedScope != slot.TargetScope || c.ManagedPrefix != slot.ManagedPrefix || c.KeyPrefix != slot.KeyPrefix || c.Keyless != slot.Keyless || !validObjectS3Credential(c) || !checkpointObjectAccessKeyRE.MatchString(c.AccessKeyID) || accessKeys[c.AccessKeyID] || !c.CreatedAt.IsZero() || c.LastUsedAt != nil || c.RevokedAt != nil || c.RotationParentID != "" || c.RotationWakeID != "" || c.RotationStampedAt != nil {
 				return ErrConflict
 			}
 			accessKeys[c.AccessKeyID] = true
