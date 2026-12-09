@@ -20,6 +20,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
+	"github.com/onebox-faas/faas/pkg/postgressetup"
 )
 
 const (
@@ -413,9 +414,12 @@ func cmdAddPostgres(args []string) int {
 	if *withMigrations || *dryRun {
 		app.Slug = appName
 		return runAddPostgresSetup(ctx, client, app, addPostgresSetupOptions{
-			scope: strings.TrimSpace(*scope), runtimeKey: strings.TrimSpace(*environmentKey),
-			access: *access, reference: reference, existingOnly: strings.TrimSpace(*databaseRef) != "",
-			create: create, withMigrations: *withMigrations, dryRun: *dryRun, wait: *waitTimeout,
+			Options: postgressetup.Options{
+				Scope: strings.TrimSpace(*scope), RuntimeKey: strings.TrimSpace(*environmentKey),
+				Access: *access, Reference: reference, ExistingOnly: strings.TrimSpace(*databaseRef) != "",
+				Create: create, WithMigrations: *withMigrations,
+			},
+			dryRun: *dryRun, wait: *waitTimeout,
 		})
 	}
 
@@ -423,7 +427,7 @@ func cmdAddPostgres(args []string) int {
 	if err != nil {
 		return printErr("Could not list managed PostgreSQL databases", err)
 	}
-	database, found, err := findAddPostgresDatabase(catalog.Items, reference)
+	database, found, err := postgressetup.FindDatabase(catalog.Items, reference)
 	if err != nil {
 		return printErr("Could not resolve managed PostgreSQL database", err)
 	}
@@ -500,7 +504,7 @@ func createAddPostgresDatabase(ctx context.Context, client interface {
 		return database, nil
 	}
 	adopted, ok := adoptPostgresAfterUncertainError(ctx, client, err, func(items []api.ManagedPostgresDatabase) (api.ManagedPostgresDatabase, bool) {
-		found, ok, findErr := findAddPostgresDatabase(items, request.Name)
+		found, ok, findErr := postgressetup.FindDatabase(items, request.Name)
 		return found, ok && findErr == nil
 	})
 	if ok {
@@ -556,21 +560,6 @@ func defaultManagedPostgresName(appSlug string) string {
 		name = name[:63]
 	}
 	return strings.Trim(name, "-")
-}
-
-func findAddPostgresDatabase(items []api.ManagedPostgresDatabase, reference string) (api.ManagedPostgresDatabase, bool, error) {
-	reference = strings.TrimSpace(reference)
-	var match api.ManagedPostgresDatabase
-	for _, candidate := range items {
-		if candidate.State == "deleted" || (candidate.ID != reference && candidate.Name != reference) {
-			continue
-		}
-		if match.ID != "" && candidate.ID != match.ID {
-			return api.ManagedPostgresDatabase{}, false, fmt.Errorf("database reference %q is ambiguous; use its ID", reference)
-		}
-		match = candidate
-	}
-	return match, match.ID != "", nil
 }
 
 func waitForManagedPostgresDatabase(ctx context.Context, client interface {

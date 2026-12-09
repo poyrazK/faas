@@ -88,7 +88,7 @@ func cmdBucketSyncVerify(args []string) int {
 		receipt := bucketSyncRestoreReceipt{
 			Version: bucketSyncRestoreReceiptVersion, PlanSHA256: digest, Files: report.receiptFiles,
 		}
-		if err := writeSavedJSONPlan(*exportPath, receipt); err != nil {
+		if err := writeNewPrivateJSONFile(*exportPath, receipt); err != nil {
 			return printErr("Could not export bucket sync restore receipt", err)
 		}
 	}

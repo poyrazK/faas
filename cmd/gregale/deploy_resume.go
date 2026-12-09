@@ -18,9 +18,17 @@ func cmdDeployResume(ctx context.Context, args []string) int {
 	fs := newFlagSet("deploy resume", flag.ContinueOnError)
 	app := fs.String("app", "", "resume the most recent saved deploy for an app")
 	timeout := fs.Int("timeout", int(defaultDeployWaitTimeout/time.Second), "maximum wait seconds")
+	firstDeployAttempt := fs.String("first-deploy-attempt", "", "reconcile saved settings for an accepted hosted first deployment")
 	flagArgs, positionals := splitArgsForFlags(args)
 	if err := fs.Parse(flagArgs); err != nil {
 		return 1
+	}
+	if *firstDeployAttempt != "" {
+		if !api.ValidDeploymentAttemptID(*firstDeployAttempt) || !api.ValidAppSlug(*app) ||
+			len(positionals) != 1 || !api.ValidDeploymentResponseCheckID(positionals[0]) {
+			return printErr("Invalid first-deploy settings recovery", errors.New("provide the exact accepted first-deploy attempt, app, and deployment"))
+		}
+		return cmdResumeFirstDeploySettings(ctx, *app, *firstDeployAttempt, positionals[0])
 	}
 	if (*app == "" && len(positionals) != 1) || (*app != "" && len(positionals) != 0 && len(positionals) != 1) || *timeout <= 0 || (*app != "" && !api.ValidAppSlug(*app)) {
 		return printErr("Invalid deploy resume arguments", errors.New("usage: gregale release resume SESSION_ID [--timeout SECONDS] or gregale release resume --app SLUG"))

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // PRPreviewMemberPinStore pins preview members a PR push did not rebuild to
@@ -71,16 +72,34 @@ func (s *PgStore) PinPRPreviewMembers(ctx context.Context, head PRPreviewHead, p
 	if err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `update pr_preview_sets
+	// Record the exact selected deployment even if the head never runs an HTTP check.
+	var updated bool
+	err = s.pool.QueryRow(ctx, `with pinned as (
+		update pr_preview_sets
 		set member_pins = $5::jsonb, member_pins_head = $4, updated_at = now()
 		where installation_id = $1 and repo_full_name = $2 and pr_number = $3
 		  and commit_sha = $4 and closed_at is null and member_app_ids @> $6::text[]
-		  and root_app_id = $7::uuid`,
-		head.InstallationID, head.RepoFullName, head.PRNumber, head.CommitSHA, raw, ids, set.RootAppID)
+		  and root_app_id = $7::uuid
+		returning pr_number, commit_sha, member_pins
+	), retained as (
+		insert into pr_preview_reused_releases (deployment_id, pr_head_sha)
+		select latest.id, p.commit_sha
+		from pinned p
+		cross join lateral jsonb_each_text(p.member_pins) pin(app_id, build_sha)
+		join lateral (
+			select id, status, deleted_at, scope, pr_number from deployments
+			where app_id = pin.app_id::uuid and kind = 'preview' and commit_sha = pin.build_sha
+			order by created_at desc, id desc limit 1
+		) latest on latest.status = 'live' and latest.deleted_at is null
+		  and latest.scope = 'default' and latest.pr_number = p.pr_number
+		on conflict do nothing
+	)
+	select exists (select 1 from pinned)`,
+		head.InstallationID, head.RepoFullName, head.PRNumber, head.CommitSHA, raw, ids, set.RootAppID).Scan(&updated)
 	if err != nil {
 		return fmt.Errorf("state: pin PR preview members: %w", err)
 	}
-	if tag.RowsAffected() != 1 {
+	if !updated {
 		return ErrNotFound
 	}
 	return nil
@@ -109,5 +128,18 @@ func (m *MemStore) PinPRPreviewMembers(ctx context.Context, head PRPreviewHead, 
 	}
 	set.MemberCommitSHAs, set.pinnedHead = copied, head.CommitSHA
 	m.previewSets[key] = set
+	for id, commit := range copied {
+		dep := m.previewDeploymentForCommitLocked(id, commit)
+		if dep.Status != DeployLive || dep.DeletedAt != nil || dep.Scope != api.DefaultEnvScope || dep.PRNumber != set.PRNumber {
+			continue
+		}
+		if m.previewReusedHeads == nil {
+			m.previewReusedHeads = make(map[string]map[string]struct{})
+		}
+		if m.previewReusedHeads[dep.ID] == nil {
+			m.previewReusedHeads[dep.ID] = make(map[string]struct{})
+		}
+		m.previewReusedHeads[dep.ID][head.CommitSHA] = struct{}{}
+	}
 	return nil
 }

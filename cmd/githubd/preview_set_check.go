@@ -10,7 +10,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/githubscope"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/githubd"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/previewrepro"
 	"github.com/onebox-faas/faas/pkg/previewset"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -18,12 +21,18 @@ import (
 type previewMemberStatus = previewset.Member
 
 type previewSetCheck struct {
-	Phase          githubdgrpc.CheckPhase
-	Summary        string
-	CommentSummary string
-	RootSlug       string
-	RootParentSlug string
-	CurrentHead    bool
+	Phase                githubdgrpc.CheckPhase
+	Summary              string
+	CommentSummary       string
+	BrowserSummary       string
+	WorkloadSummary      string
+	RepairSummary        string
+	RootSlug             string
+	RootParentSlug       string
+	CurrentHead          bool
+	Verified             bool
+	FeedbackDeploymentID string
+	FixPublications      []previewFixPublication
 	// ClosedHead marks the recorded head of a closed PR: Phase and Summary
 	// are its environment's result, members in their close grace counting
 	// as serving.
@@ -41,7 +50,8 @@ type previewPRResult struct {
 // Old-head notifications and pre-migration previews are no-ops: neither may
 // update the shared check from one app's deployment state alone.
 func loadPRPreviewSetCheck(ctx context.Context, pool *pgxpool.Pool, installationID int64, repo string, prNumber int, commitSHA string) (previewSetCheck, error) {
-	set, err := state.NewPgStore(pool).GetPRPreviewSet(ctx, installationID, repo, prNumber)
+	store := state.NewPgStore(pool)
+	set, err := store.GetPRPreviewSet(ctx, installationID, repo, prNumber)
 	if errors.Is(err, state.ErrNotFound) {
 		return previewSetCheck{}, nil
 	}
@@ -55,20 +65,29 @@ func loadPRPreviewSetCheck(ctx context.Context, pool *pgxpool.Pool, installation
 	// name, not PR number. Two PRs can point at the same commit, so that check
 	// must represent every open preview set for the commit. The PR comment
 	// still reports only its own environment.
-	setRows, err := pool.Query(ctx, `select pr_number, root_app_id::text, member_app_ids, coalesce(setup_error, ''),
-		       case when member_pins_head = commit_sha then member_pins end, coalesce(branch_fallback, '')
-		from pr_preview_sets where installation_id = $1 and repo_full_name = $2
-		  and commit_sha = $3 and closed_at is null and ($4='' or account_id::text=$4) order by pr_number`, installationID, repo, commitSHA, githubscope.Account(ctx))
+	setRows, err := pool.Query(ctx, `select p.pr_number, p.root_app_id::text, p.member_app_ids, coalesce(p.setup_error, ''),
+		       case when p.member_pins_head = p.commit_sha then p.member_pins end, coalesce(p.branch_fallback, ''), p.response_verification,
+             coalesce(policy.preview_browser_spec, ''), coalesce(policy.preview_browser_advisory, false), coalesce(policy.preview_browser_generation, '')
+		from pr_preview_sets p left join apps root on root.id = p.root_app_id
+        left join github_deploy_policies policy on policy.project_id = root.project_id and policy.account_id = root.account_id
+        where p.installation_id = $1 and p.repo_full_name = $2
+		  and p.commit_sha = $3 and p.closed_at is null and ($4='' or p.account_id::text=$4) order by p.pr_number`, installationID, repo, commitSHA, githubscope.Account(ctx))
 	if err != nil {
 		return previewSetCheck{}, fmt.Errorf("githubd: load preview sets for commit: %w", err)
 	}
 	var sets []state.PRPreviewSet
 	for setRows.Next() {
-		var candidate state.PRPreviewSet
-		var pins []byte
-		if err := setRows.Scan(&candidate.PRNumber, &candidate.RootAppID, &candidate.MemberAppIDs, &candidate.SetupError, &pins, &candidate.BranchFallback); err != nil {
+		candidate := state.PRPreviewSet{CommitSHA: commitSHA, RepoFullName: repo, InstallationID: installationID}
+		var pins, verification []byte
+		if err := setRows.Scan(&candidate.PRNumber, &candidate.RootAppID, &candidate.MemberAppIDs, &candidate.SetupError, &pins, &candidate.BranchFallback, &verification, &candidate.BrowserSpec, &candidate.BrowserAdvisory, &candidate.BrowserGeneration); err != nil {
 			setRows.Close()
 			return previewSetCheck{}, fmt.Errorf("githubd: scan preview set for commit: %w", err)
+		}
+		if len(verification) > 0 {
+			if err := json.Unmarshal(verification, &candidate.ResponseVerification); err != nil {
+				setRows.Close()
+				return previewSetCheck{}, fmt.Errorf("githubd: decode preview verification: %w", err)
+			}
 		}
 		if len(pins) > 0 {
 			if err := json.Unmarshal(pins, &candidate.MemberCommitSHAs); err != nil {
@@ -89,10 +108,173 @@ func loadPRPreviewSetCheck(ctx context.Context, pool *pgxpool.Pool, installation
 		if err != nil {
 			return previewSetCheck{}, err
 		}
-		results = append(results, previewPRResult{PRNumber: candidate.PRNumber,
-			Check: withBranchFallback(aggregatePRPreviewMembers(candidate.PRNumber, candidate.RootAppID, members, candidate.SetupError), candidate.BranchFallback)})
+		workloadChecks, err := state.ReadNativePRPreviewWorkloadVerifications(ctx, store, candidate, members, githubd.PlatformDomain())
+		if err != nil {
+			return previewSetCheck{}, fmt.Errorf("githubd: load preview workload responses: %w", err)
+		}
+		result := previewset.EvaluateSet(candidate.PRNumber, candidate.RootAppID, members, candidate.SetupError)
+		check := previewCheckFromResult(state.ApplyPRPreviewWorkloadVerifications(result, candidate.PRNumber, workloadChecks))
+		if candidate.BranchFallback == "" && len(members) == 1 && members[0].AppID == candidate.RootAppID {
+			check.FeedbackDeploymentID = members[0].DeploymentID
+		}
+		proof, err := state.ReadNativePRPreviewVerification(ctx, store, candidate, members, githubd.PlatformDomain())
+		if err != nil {
+			return previewSetCheck{}, fmt.Errorf("githubd: load preview response: %w", err)
+		}
+		if len(workloadChecks) > 0 {
+			check = withPreviewWorkloadVerifications(check, workloadChecks)
+		} else if proof != nil {
+			check = withPreviewVerification(check, candidate.RootAppID, commitSHA, members, *proof)
+		} else if check.Phase == githubdgrpc.CheckPhaseLive {
+			check = withPreviewVerification(check, candidate.RootAppID, commitSHA, members, candidate.ResponseVerification)
+		}
+		if check.Phase == githubdgrpc.CheckPhaseLive && candidate.BrowserSpec != "" {
+			ready := state.ApplyPRPreviewWorkloadVerifications(result, candidate.PRNumber, workloadChecks)
+			gated, browser, err := state.ReadPreviewEnvironmentBrowserCheck(ctx, store, candidate, members, ready)
+			if err != nil {
+				return previewSetCheck{}, fmt.Errorf("githubd: load preview browser check: %w", err)
+			}
+			if gated.Phase != ready.Phase {
+				check.Phase = previewCheckFromResult(gated).Phase
+				check.Verified = false
+				check.Summary += " " + gated.Summary
+			}
+			if browser != nil {
+				check.BrowserSummary = previewBrowserCheckSummary(*browser, repo)
+				if candidate.BrowserAdvisory {
+					check.BrowserSummary = "Advisory. " + check.BrowserSummary
+				}
+				if link := browser.FailureDiagnosticsURL(githubd.PlatformDomain(), check.RootSlug); link != "" {
+					check.BrowserSummary += fmt.Sprintf(" `%s` returned HTTP %d. [Diagnose failed request](%s).",
+						browser.FailedRequest.WorkloadApp, browser.FailedRequest.HTTPStatus, link)
+				}
+				if link := previewrepro.BrowserRepairURL(githubd.PlatformDomain(), check.RootSlug, *browser); link != "" {
+					check.BrowserSummary += " [Reproduce locally](" + link + ")."
+				}
+				if browser.Outcome != api.PreviewBrowserCheckRunning {
+					previous, err := store.PreviousFailedPreviewBrowserCheck(ctx, candidate.RootAppID, browser.ID)
+					if err != nil {
+						return previewSetCheck{}, fmt.Errorf("githubd: read previous failed browser check: %w", err)
+					}
+					if previous != nil {
+						link := api.PreviewBrowserFixReviewURL(githubd.PlatformDomain(), check.RootSlug, *previous, *browser)
+						if link != "" {
+							check.BrowserSummary += " [Compare with previous failed browser check](" + link + ")."
+						}
+					}
+				}
+			}
+		}
+		if candidate.BranchFallback == "" {
+			check.RepairSummary, check.FixPublications, err = previewWorkloadRepairs(ctx, pool, store, candidate, members, repo, check.Verified)
+			if err != nil {
+				return previewSetCheck{}, err
+			}
+			if id := check.FeedbackDeploymentID; id != "" && members[0].DeploymentStatus == "live" {
+				repair, err := previewProductionRepairSummary(ctx, store, candidate, members[0])
+				if err != nil {
+					return previewSetCheck{}, err
+				}
+				check.RepairSummary += repair
+			}
+		}
+		if candidate.BrowserSpec == "" && check.Phase == githubdgrpc.CheckPhaseLive && check.FeedbackDeploymentID != "" {
+			browser, err := store.PreviewBrowserCheck(ctx, check.FeedbackDeploymentID)
+			if err != nil {
+				return previewSetCheck{}, fmt.Errorf("githubd: load browser check: %w", err)
+			}
+			if browser != nil && browser.CommitSHA == commitSHA {
+				check.BrowserSummary = previewBrowserCheckSummary(*browser, repo)
+			}
+		}
+		results = append(results, previewPRResult{PRNumber: candidate.PRNumber, Check: withBranchFallback(check, candidate.BranchFallback)})
 	}
 	return combinePreviewSetChecks(prNumber, results), nil
+}
+
+func previewProductionRepairSummary(ctx context.Context, store *state.PgStore, set state.PRPreviewSet, member previewMemberStatus) (string, error) {
+	deployment, err := store.DeploymentByID(ctx, member.DeploymentID)
+	if errors.Is(err, state.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if deployment.AppID != set.RootAppID || deployment.PRNumber != set.PRNumber {
+		return "", nil
+	}
+	proof := deployment.PromotionRepairPreviewProof()
+	if proof == nil || proof.App != member.PreviewOfSlug ||
+		!proof.Response.Matches(member.Slug, set.CommitSHA, member.DeploymentID) {
+		return "", nil
+	}
+	return githubd.PreviewProductionRepairSummary(githubd.PlatformDomain(), set.PRNumber, *proof), nil
+}
+
+func previewWorkloadRepairs(ctx context.Context, pool *pgxpool.Pool, store *state.PgStore, set state.PRPreviewSet,
+	members []previewMemberStatus, repo string, verified bool) (string, []previewFixPublication, error) {
+	var repairs strings.Builder
+	live := make([]string, 0, len(members))
+	for _, member := range members {
+		if member.DeploymentID == "" {
+			continue
+		}
+		switch member.DeploymentStatus {
+		case "failed":
+			dep, err := store.DeploymentByID(ctx, member.DeploymentID)
+			if err != nil && !errors.Is(err, state.ErrNotFound) {
+				return "", nil, err
+			}
+			link, err := previewBuildRepairSummary(ctx, store, dep, repo, set.CommitSHA, set.PRNumber)
+			if err != nil {
+				return "", nil, err
+			}
+			repairs.WriteString(link)
+		case "live":
+			live = append(live, member.DeploymentID)
+		}
+	}
+	if len(live) == 0 || set.SetupError != "" {
+		return repairs.String(), nil, nil
+	}
+	rows, err := pool.Query(ctx, `select id::text from deployments
+		where id = any(($1::text[])::uuid[]) and stage_state ?| array['preview_fix_failed_deployment_id','preview_route_publications']`, live)
+	if err != nil {
+		return "", nil, err
+	}
+	defer rows.Close()
+	approved := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return "", nil, err
+		}
+		approved[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return "", nil, err
+	}
+	var fixes []previewFixPublication
+	for _, member := range members {
+		if approved[member.DeploymentID] {
+			deployment, err := store.DeploymentByID(ctx, member.DeploymentID)
+			if errors.Is(err, state.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return "", nil, err
+			}
+			fix, err := loadPreviewFixPublication(ctx, store, set, member, deployment, verified)
+			if err != nil {
+				return "", nil, err
+			}
+			if fix != nil {
+				fixes = append(fixes, *fix)
+			}
+			fixes = append(fixes, previewRoutePublications(deployment, set)...)
+		}
+	}
+	return repairs.String(), fixes, nil
 }
 
 // inactivePreviewSetCheck describes a commit that is no longer an open PR's
@@ -139,15 +321,31 @@ func commitHeadsOtherOpenPR(ctx context.Context, pool *pgxpool.Pool, installatio
 func combinePreviewSetChecks(prNumber int, results []previewPRResult) previewSetCheck {
 	check := previewSetCheck{Phase: githubdgrpc.CheckPhaseLive}
 	readySets := 0
+	verifiedSets := 0
 	waitingPR := 0
 	failedSummary := ""
+	var browserSummaries strings.Builder
+	var workloadSummaries strings.Builder
+	var repairs strings.Builder
 	for _, result := range results {
 		part := result.Check
+		check.FixPublications = append(check.FixPublications, part.FixPublications...)
+		repairs.WriteString(part.RepairSummary)
+		if part.BrowserSummary != "" {
+			fmt.Fprintf(&browserSummaries, "\n\nPR #%d — %s", result.PRNumber, strings.TrimSpace(part.BrowserSummary))
+		}
+		if part.WorkloadSummary != "" {
+			fmt.Fprintf(&workloadSummaries, "\n\nPR #%d%s", result.PRNumber, part.WorkloadSummary)
+		}
+		if part.Verified {
+			verifiedSets++
+		}
 		if result.PRNumber == prNumber {
 			check.CurrentHead = true
 			check.RootSlug = part.RootSlug
 			check.RootParentSlug = part.RootParentSlug
-			check.CommentSummary = part.Summary
+			check.CommentSummary = part.Summary + part.WorkloadSummary + part.BrowserSummary
+			check.FeedbackDeploymentID = part.FeedbackDeploymentID
 		}
 		switch part.Phase {
 		case githubdgrpc.CheckPhaseLive:
@@ -165,8 +363,9 @@ func combinePreviewSetChecks(prNumber int, results []previewPRResult) previewSet
 	if !check.CurrentHead {
 		return previewSetCheck{} // PR closed while this projection was loading
 	}
+	check.Verified = verifiedSets == len(results)
 	if len(results) == 1 {
-		check.Summary = check.CommentSummary
+		check.Summary = check.CommentSummary + repairs.String()
 		if failedSummary != "" {
 			check.Phase = githubdgrpc.CheckPhaseFailed
 		} else if readySets == 0 {
@@ -179,11 +378,68 @@ func combinePreviewSetChecks(prNumber int, results []previewPRResult) previewSet
 		check.Phase = githubdgrpc.CheckPhaseFailed
 		check.Summary = fmt.Sprintf("Shared preview commit failed: %s", failedSummary)
 	case readySets == len(results):
-		check.Summary = fmt.Sprintf("Shared preview commit live: all %d PR environments ready.", len(results))
+		check.Summary = fmt.Sprintf("Shared preview commit live: all %d PR environments ready. Application response verified for %d/%d PR previews.", len(results), verifiedSets, len(results))
 	default:
 		check.Phase = githubdgrpc.CheckPhaseBuilding
 		check.Summary = fmt.Sprintf("Shared preview commit building: %d/%d PR environments ready; waiting for PR #%d.", readySets, len(results), waitingPR)
 	}
+	check.Summary += workloadSummaries.String() + browserSummaries.String() + repairs.String()
+	return check
+}
+
+func withPreviewVerification(check previewSetCheck, rootAppID, head string, members []previewMemberStatus, proof api.PreviewVerificationResponse) previewSetCheck {
+	if check.Phase != githubdgrpc.CheckPhaseLive && (check.Phase != githubdgrpc.CheckPhaseFailed || proof.Verified) {
+		return check
+	}
+	for _, member := range members {
+		if member.AppID != rootAppID || !proof.Matches(check.RootSlug, head, member.DeploymentID) {
+			continue
+		}
+		check.Verified = proof.Verified
+		if check.Verified {
+			check.Summary += fmt.Sprintf("\n\nApplication response verified (HTTP %d).", proof.HTTPStatus)
+			if reviewURL := api.PreviewDeploymentReviewURL(githubd.PlatformDomain(), proof.RootSlug, proof.DeploymentID); reviewURL != "" {
+				check.Summary += " [Open verified deployment](" + reviewURL + ")."
+			}
+		} else {
+			check.Summary += fmt.Sprintf("\n\nApplication response check returned HTTP %d.", proof.HTTPStatus)
+			if proof.Diagnostics != nil {
+				if link := api.PreviewFailureDiagnosticsURL(githubd.PlatformDomain(), proof.RootSlug, proof.DeploymentID); link != "" {
+					check.Summary += " [Diagnose failed request](" + link + ")."
+				}
+			}
+		}
+		check.Summary += fmt.Sprintf(" [Deployment and logs](%s) for commit `%s`.",
+			githubd.DashboardDeploymentURL(proof.RootSlug, proof.DeploymentID), head)
+		return check
+	}
+	if check.Phase == githubdgrpc.CheckPhaseLive {
+		check.Summary += "\n\nApplication response verification pending."
+	}
+	return check
+}
+
+func withPreviewWorkloadVerifications(check previewSetCheck, workloads []api.PreviewWorkloadVerification) previewSetCheck {
+	check.Verified = check.Phase == githubdgrpc.CheckPhaseLive &&
+		api.PreviewWorkloadVerificationStatus(workloads) == api.PreviewVerificationVerified
+	var lines strings.Builder
+	for _, workload := range workloads {
+		fmt.Fprintf(&lines, "\n\n`%s` · Application response verification %s", workload.ParentApp, workload.Status)
+		if proof := workload.Result; proof != nil {
+			fmt.Fprintf(&lines, " (HTTP %d).", proof.HTTPStatus)
+			switch {
+			case proof.Verified && proof.ReviewURL != "":
+				fmt.Fprintf(&lines, " [Open verified deployment](%s).", proof.ReviewURL)
+			case proof.Diagnostics != nil:
+				fmt.Fprintf(&lines, " [Diagnose failed request](%s).", proof.Diagnostics.URL)
+			default:
+				fmt.Fprintf(&lines, " [Deployment and logs](%s).", githubd.DashboardDeploymentURL(workload.Preview, workload.DeploymentID))
+			}
+		} else {
+			lines.WriteString(".")
+		}
+	}
+	check.WorkloadSummary = lines.String()
 	return check
 }
 
@@ -202,7 +458,7 @@ func loadPRPreviewMembers(ctx context.Context, pool *pgxpool.Pool, rootAppID str
 		       coalesce(a.slug, ''), coalesce(a.preview_of_slug, ''),
 		       coalesce(nullif(a.workload_name, ''), a.slug, expected.app_id),
 		       coalesce(a.status, 'missing'), coalesce(a.preview_pr_state, ''),
-		       coalesce(d.id::text, ''), coalesce(d.status, 'missing')
+		       coalesce(d.id::text, ''), coalesce(d.status, 'missing'), coalesce(d.response_contract, '')
 		from unnest($1::text[]) with ordinality as expected(app_id, ordinal)
 		left join apps root on root.id = $3::uuid
 		left join apps a on a.id = expected.app_id::uuid
@@ -210,7 +466,7 @@ func loadPRPreviewMembers(ctx context.Context, pool *pgxpool.Pool, rootAppID str
 		  and a.project_id is not distinct from root.project_id
 		  and a.preview_pr_number = $4
 		left join lateral (
-			select id, status from deployments
+			select id, status, stage_state->>'preview_response_contract_sha256' as response_contract from deployments
 			where app_id = a.id and kind = 'preview'
 			  and commit_sha = coalesce($5::jsonb ->> expected.app_id, $2)
 			order by created_at desc, id desc limit 1
@@ -224,7 +480,7 @@ func loadPRPreviewMembers(ctx context.Context, pool *pgxpool.Pool, rootAppID str
 	for rows.Next() {
 		var member previewMemberStatus
 		if err := rows.Scan(&member.AppID, &member.Slug, &member.PreviewOfSlug, &member.WorkloadName,
-			&member.AppStatus, &member.PreviewState, &member.DeploymentID, &member.DeploymentStatus); err != nil {
+			&member.AppStatus, &member.PreviewState, &member.DeploymentID, &member.DeploymentStatus, &member.ResponseContractSHA); err != nil {
 			return nil, fmt.Errorf("githubd: scan PR preview member: %w", err)
 		}
 		members = append(members, member)
@@ -250,7 +506,10 @@ func withBranchFallback(check previewSetCheck, reason string) previewSetCheck {
 }
 
 func aggregatePRPreviewMembers(prNumber int, rootAppID string, members []previewMemberStatus, setupError string) previewSetCheck {
-	result := previewset.EvaluateSet(prNumber, rootAppID, members, setupError)
+	return previewCheckFromResult(previewset.EvaluateSet(prNumber, rootAppID, members, setupError))
+}
+
+func previewCheckFromResult(result previewset.Result) previewSetCheck {
 	check := previewSetCheck{Summary: result.Summary, RootSlug: result.RootSlug, RootParentSlug: result.RootParentSlug}
 	switch result.Phase {
 	case previewset.PhaseLive:
@@ -261,4 +520,22 @@ func aggregatePRPreviewMembers(prNumber int, rootAppID string, members []preview
 		check.Phase = githubdgrpc.CheckPhaseBuilding
 	}
 	return check
+}
+
+func previewBrowserCheckSummary(check api.PreviewBrowserCheck, repo string) string {
+	summary := fmt.Sprintf("\n\nBrowser check %s for deployment `%s` at commit `%s`.",
+		check.Outcome, check.DeploymentID, check.CommitSHA)
+	if len(check.Workloads) != 0 {
+		summary = fmt.Sprintf("\n\nRequired browser check %s at commit `%s`.", check.Outcome, check.CommitSHA)
+		for _, workload := range check.Workloads {
+			summary += fmt.Sprintf(" `%s` (`%s`).", workload.ParentApp, workload.DeploymentID)
+		}
+	}
+	if api.ValidPreviewBrowserCheckTitle(check.FirstFailure) {
+		summary += " First failure: `" + check.FirstFailure + "`."
+	}
+	if link := check.WorkflowURL(repo); link != "" {
+		summary += " [GitHub Actions run](" + link + ")."
+	}
+	return summary
 }

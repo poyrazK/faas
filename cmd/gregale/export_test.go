@@ -30,6 +30,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/datamove"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/oci"
+	"github.com/onebox-faas/faas/pkg/postgressetup"
 	"github.com/onebox-faas/faas/pkg/rediscli"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 )
@@ -573,6 +574,9 @@ var ErrRollbackDeclined = &errRollbackDeclined
 var FakeStripeLiveKey = &fakeStripeLiveKey
 var GithubActionDefaultSHA = &githubActionDefaultSHA
 var JsonOutput = &jsonOutput
+
+// CmdSandboxJobs is the `gregale sandbox job` dispatcher (JSON parity test).
+var CmdSandboxJobs = cmdSandboxJobs
 var SecretImportRunner = &secretImportRunner
 var LoopbackBindRegex = &loopbackBindRegex
 var McpNativeCheckWorkers = &mcpNativeCheckWorkers
@@ -1427,7 +1431,7 @@ var FilterAppSecretListByAge = filterAppSecretListByAge
 var FilterAppSecretListByClass = filterAppSecretListByClass
 var FinalizeLogin = finalizeLogin
 var FinancialMoney = financialMoney
-var FindAddPostgresDatabase = findAddPostgresDatabase
+var FindAddPostgresDatabase = postgressetup.FindDatabase
 var FindLatestFailedDeployment = findLatestFailedDeployment
 var FindPreviewReportRoute = findPreviewReportRoute
 var FindProjectContext = findProjectContext
@@ -1466,7 +1470,12 @@ var GeneratedTestCIRunCommand = generatedTestCIRunCommand
 var GeneratedTestCIVMConfigCommand = generatedTestCIVMConfigCommand
 var GeneratedTestCIVMRunCommand = generatedTestCIVMRunCommand
 var GitArchiveHEAD = gitArchiveHEAD
-var GithubSetupCheckWaitFor = githubSetupCheckWaitFor
+
+func GithubSetupCheckWaitFor(root, generated, waitFor string, branches []string) error {
+	_, err := resolveGithubSetupCIWorkflow(root, generated, waitFor, branches)
+	return err
+}
+
 var GithubTarballURL = githubTarballURL
 var GroupDigits = groupDigits
 var HostingLocalConfig = hostingLocalConfig
@@ -1877,7 +1886,11 @@ var RenderEnvDiffCell = renderEnvDiffCell
 var RenderEnvDiffTable = renderEnvDiffTable
 var RenderFireNowStatus = renderFireNowStatus
 var RenderFishCommand = renderFishCommand
-var RenderGithubSetupWorkflow = renderGithubSetupWorkflow
+
+func RenderGithubSetupWorkflow(app, repo, branch, rollout string, branches map[string]string, pin string, versionComment bool, waitFor string) string {
+	return renderGithubSetupWorkflow(app, repo, branch, rollout, branches, pin, versionComment, waitFor, githubSetupPreviewVerification{})
+}
+
 var RenderGithubSnippet = renderGithubSnippet
 var RenderHTTPLogQueryPageWarnings = renderHTTPLogQueryPageWarnings
 var RenderInspectErrorsHuman = renderInspectErrorsHuman

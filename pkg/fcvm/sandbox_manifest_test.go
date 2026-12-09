@@ -23,3 +23,23 @@ func TestSandboxManifest(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261207161113 §1 — a docker session's cold boot with commands
+// starts Docker first, from its own file: sandbox.json keeps the keys an
+// older guest-init decodes.
+func TestSandboxDockerBoot(t *testing.T) {
+	for _, tc := range []struct {
+		docker, commands, mirror bool
+		want                     string
+	}{
+		{false, true, true, ""},
+		{true, false, true, ""},
+		{true, true, false, `{}`},
+		{true, true, true, `{"registry_mirror":true}`},
+	} {
+		got, err := sandboxDockerBoot(tc.docker, tc.commands, tc.mirror)
+		if err != nil || got != tc.want {
+			t.Errorf("sandboxDockerBoot(%v, %v, %v) = %q, %v; want %q", tc.docker, tc.commands, tc.mirror, got, err, tc.want)
+		}
+	}
+}

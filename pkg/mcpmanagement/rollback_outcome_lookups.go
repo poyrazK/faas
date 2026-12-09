@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/promotionrollback"
 )
 
 const rollbackOutcomeNamespace = "rollback-outcome-lookups/"
@@ -23,7 +24,8 @@ type rollbackOutcomeSnapshot struct {
 }
 
 func rollbackRequest(p *releasePlan) api.RollbackRequest {
-	return api.RollbackRequest{TargetDeploymentID: &p.TargetDeploymentID, ExpectedCurrentDeploymentID: &p.ExpectedCurrentID, Reason: p.Reason}
+	return promotionrollback.Selection{PromotionAttemptID: p.PromotionAttemptID, Path: p.RollbackPath, ComparisonID: p.RollbackComparisonID,
+		TargetID: p.TargetDeploymentID, CurrentID: p.ExpectedCurrentID, Reason: p.Reason, RestoreLastPassing: p.RollbackPassing != nil}.Request()
 }
 func validRollbackOutcomeLookup(ref rollbackOutcomeLookup) bool {
 	return api.ValidDeploymentAttemptID(ref.AttemptID) && validOutcomeHash(ref.RequestHash) && validOutcomeHash(ref.Binding) && validateSegment(ref.TargetID, "deployment_id") == nil && validateSegment(ref.CurrentID, "deployment_id") == nil && ref.TargetID != ref.CurrentID
@@ -47,19 +49,30 @@ func (m *management) prepareRollbackOutcome(ctx context.Context, p *releasePlan)
 		return nil, invalid("invalid_plan", "ambiguous rollback outcome namespace")
 	}
 	ref, found := m.rollbackOutcomes[p.ID]
-	hash := api.RollbackRequestHash(p.AppID, rollbackRequest(p))
+	request := rollbackRequest(p)
+	hash := api.RollbackRequestHash(p.AppID, request)
+	attempt := ""
+	if p.RollbackComparisonID != "" {
+		attempt = api.ComparisonRollbackAttemptID(p.AppID, p.RollbackComparisonID, p.PromotionAttemptID)
+	} else if p.RegressionIncidentID != "" {
+		attempt = api.RegressionRollbackAttemptID(p.RegressionIncidentID, p.AppID, request)
+	}
 	if !found {
 		if p.attempted {
 			return ctx, nil
 		}
-		var raw [16]byte
-		if _, err := rand.Read(raw[:]); err != nil {
-			return nil, err
+		if attempt == "" {
+			var raw [16]byte
+			if _, err := rand.Read(raw[:]); err != nil {
+				return nil, err
+			}
+			attempt = hex.EncodeToString(raw[:])
 		}
-		ref = rollbackOutcomeLookup{AttemptID: hex.EncodeToString(raw[:]), RequestHash: hash, Binding: deploymentOutcomeBinding(recordAction(p)), TargetID: p.TargetDeploymentID, CurrentID: p.ExpectedCurrentID}
+		ref = rollbackOutcomeLookup{AttemptID: attempt, RequestHash: hash, Binding: deploymentOutcomeBinding(recordAction(p)), TargetID: p.TargetDeploymentID, CurrentID: p.ExpectedCurrentID}
 		m.rollbackOutcomes[p.ID] = ref
 	}
-	if !validRollbackOutcomeLookup(ref) || ref.Binding != deploymentOutcomeBinding(recordAction(p)) || ref.RequestHash != hash || ref.TargetID != p.TargetDeploymentID || ref.CurrentID != p.ExpectedCurrentID {
+	if !validRollbackOutcomeLookup(ref) || (attempt != "" && ref.AttemptID != attempt) ||
+		ref.Binding != deploymentOutcomeBinding(recordAction(p)) || ref.RequestHash != hash || ref.TargetID != p.TargetDeploymentID || ref.CurrentID != p.ExpectedCurrentID {
 		return nil, invalid("invalid_plan", "original rollback attempt binding changed")
 	}
 	return api.ContextWithRollbackAttempt(ctx, ref.AttemptID), nil
@@ -114,8 +127,7 @@ func (m *management) readRollbackOutcome(ctx context.Context, entry actionRecord
 		out.Reason = "receipt_unavailable"
 		return
 	}
-	request := api.RollbackRequest{TargetDeploymentID: &r.TargetDeploymentID, ExpectedCurrentDeploymentID: &r.CurrentDeploymentID, Reason: r.Reason}
-	if r.ID != operationID || r.AppID != entry.AppID || r.Scope != api.DefaultEnvScope || r.Service || r.Trigger != "" || r.CreatedAt.IsZero() || !promotionServingMatches(r.TargetDeploymentID, ref.TargetID) || !promotionServingMatches(r.CurrentDeploymentID, ref.CurrentID) || api.RollbackRequestHash(r.AppID, request) != ref.RequestHash {
+	if r.ID != operationID || r.AppID != entry.AppID || r.Scope != api.DefaultEnvScope || r.Service || r.Trigger != "" || r.CreatedAt.IsZero() || !promotionServingMatches(r.TargetDeploymentID, ref.TargetID) || !promotionServingMatches(r.CurrentDeploymentID, ref.CurrentID) || api.RollbackRequestHash(r.AppID, r.CheckedRequest()) != ref.RequestHash {
 		out.Reason = "receipt_unverified"
 		return
 	}

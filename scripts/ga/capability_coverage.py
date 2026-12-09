@@ -248,7 +248,7 @@ RULES = [
     (r"app-cost|cost-trend|costs-overview", "Per-app costs"),
     (r"wake-timeline|wakes$", "Wake timeline"),
     (r"app-health|/health$|health-reason|^health$", "App health assessment"),
-    (r"debugger|debug-telemetry|request-evidence|safe-replay|otel-spans|spans-writer", "Production debugger"),
+    (r"debugger|debug-telemetry|request-evidence|safe-replay|replay-comparisons|otel-spans|spans-writer", "Production debugger"),
     (r"debug|regression", "Debug:"),
     (r"change-timeline|/changes|^changes", "Change timeline"),
     (r"service-map|servicemap", "Service map"),
@@ -365,7 +365,7 @@ RULES = [
     (r"release-gate|gate", "Release gates"),
     (r"preview", "Pull-request previews"),
     (r"alias", "Deployment aliases"),
-    (r"canary|rollout|progressive|safe-release|safedeploy|traffic-split|promotion|service-aborts|service-abort-attempts", "Progressive rollouts"),
+    (r"canary|rollout|progressive|safe-release|safedeploy|traffic-split|promotion|service-aborts|service-abort-attempts|^comparison(?:abort|advance)$", "Progressive rollouts"),
     (r"rollback", "Rollback to a named revision"),
     # --- deploy and build
     (r"queue-control|reorder|deploy-immediately|queued-deploy|cancel-ops|reorder-ops", "Deploy queue controls"),
