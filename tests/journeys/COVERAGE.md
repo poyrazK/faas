@@ -190,6 +190,19 @@ slots, so the journey takes one app slot (for the probe app). The beta flip
 Many back-to-back handoffs under write load stay with the metal soak
 `TestManagedRedisHandoffSoakMetal` (`FAAS_E2E_REDIS_SOAK=1`).
 
+Keyless bucket bindings (ADR-20261208152756) are a preview behind the
+`object-storage-keyless-bindings` capability, so they are not a GA row either.
+`TestKeylessBucketBinding` skips while `add bucket --keyless` answers
+`object_storage_keyless_unavailable`. It deploys `testdata/keyless-bucket`, an
+app whose `@aws-sdk/client-s3` client sets only path-style addressing, binds a
+bucket with `gregale add bucket --keyless` (no access key in the result, AWS
+SDK defaults set), checks no stored key reaches the app, writes and reads an
+object through the SDK's own default credential chain with a `GRGW` workload
+credential, and checks that revoking the binding stops the app's access.
+Switching a keyed binding in place (`app binding object-storage keyless`),
+gregale.yaml `keyless: true`, staging bindings and the 30-minute credential
+expiry are not run.
+
 Verification contracts (ADR-20261122220000, row 177) are a preview behind the
 `verification-contracts` capability, so they are not a GA row either.
 `TestVerificationContracts` runs when the account's capabilities do not report
