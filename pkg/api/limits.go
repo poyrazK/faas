@@ -390,7 +390,7 @@ const (
 // ObsCPStatementQueryMaxChars) and up to ObsCPRowsMax pools, hubs and
 // backend groups, read under ObsCPPrometheusBudget.
 const (
-	ObsCPConnectionsWarnPercent         = 75     // FaasPostgresConnectionsHigh
+	ObsCPConnectionsWarnPercent         = 85     // FaasPostgresConnectionsHigh
 	ObsCPConnectionsCriticalPercent     = 90     // FaasPostgresConnectionsCritical
 	ObsCPOldestTransactionWarnSeconds   = 600    // FaasPostgresLongTransaction
 	ObsCPIdleInTransactionWarnSeconds   = 300    // FaasPostgresIdleInTransaction

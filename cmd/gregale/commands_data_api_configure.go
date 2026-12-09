@@ -342,7 +342,7 @@ func cmdDataAPIConfigure(args []string) int {
 	}
 	printDataAPIMCPNote(mcp, app, receipt.Restarted || receipt.Parked)
 	if *aggregates == "on" {
-		_, _ = fmt.Fprintln(osStdout, "Aggregates require the SQL deadline functions; install them first (docs: https://gregale.dev/docs/data-api#sql-deadlines-across-transaction-retries).")
+		_, _ = fmt.Fprintln(osStdout, "Aggregates require the SQL deadline functions; install them first (docs: https://gregale.dev/docs/data-api-reference#sql-deadlines-across-transaction-retries).")
 	}
 	if !receipt.Restarted && !receipt.Parked {
 		_, _ = fmt.Fprintf(osStdout, "Run gregale data-api refresh %s to apply the settings.\n", app)
