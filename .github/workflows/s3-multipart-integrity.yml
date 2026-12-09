@@ -1,23 +1,8 @@
 name: S3 multipart integrity
 
 on:
-  pull_request:
-    # Keep pull-request triggers specific to storage and its signed URL fixtures.
-    # ci.yml runs the suite nightly and on dispatch for shared dependencies.
-    paths:
-      - 'pkg/objectchecksum/**'
-      - 'pkg/objectstorage/**'
-      - 'pkg/apid/object/**'
-      - 'pkg/apid/apidserver/object_signed_url_test.go'
-      - 'pkg/apid/apidserver/object_encryption_journal_test.go'
-      - 'pkg/api/object_storage.go'
-      - 'pkg/s3gateway/**'
-      - 'pkg/state/*multipart*'
-      - 'pkg/state/*object_url_capabilities.go'
-      - 'migrations/*object_*download*.sql'
-      - 'scripts/ops/s3_download_qualification.py'
-      - 'scripts/ci/test_s3_download_qualification.py'
-      - '.github/workflows/s3-multipart-integrity.yml'
+  # Not on pull requests: 0 unique catches in the week to 2026-12-08.
+  # For a branch: gh workflow run s3-multipart-integrity.yml --ref <branch>
   # Nightly and on dispatch: ci.yml calls this workflow.
   workflow_call:
   workflow_dispatch:

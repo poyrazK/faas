@@ -173,7 +173,17 @@ jobs:
           # the binary even when guest/init itself is untouched. The native
           # builder acceptance fixture also needs a publisher run at its
           # source commit.
-          if grep -Eq '^(images/(builder-base\.Dockerfile|buildkit-frontend-startup\.patch|buildkit-session-health\.patch|builder-resolv\.conf|Dockerfile\.lock)$|guest/(init|executor)/|pkg/(api|executionprofiles|executionproto|profileproto|reqbudget|sourcecontext|statefuldenylist)/|go\.(mod|sum)$|pkg/fcvm/builder_acceptance_metal_test\.go$|scripts/ci/(install-grype|update-grype-db|scan-oci-image)\.sh$|\.github/workflows/images\.yml$)' <<<"$changed"; then
+          #
+          # Pull requests skip the shared pkg/* entries: pkg/api changes in
+          # most PRs, which rebuilt builder-base (~8 runner minutes) on ~40%
+          # of pushes, and nothing consumes a PR's builder image (release.yml
+          # and builder-native wait for main's publish). ci-light compiles
+          # guest/init whenever an exported name it uses changes
+          # (select_importers.py); pushes and merge groups still rebuild.
+          builder_shared='^pkg/(api|executionprofiles|executionproto|profileproto|reqbudget|sourcecontext|statefuldenylist)/'
+          if grep -Eq '^(images/(builder-base\.Dockerfile|buildkit-frontend-startup\.patch|buildkit-session-health\.patch|builder-resolv\.conf|Dockerfile\.lock)$|guest/(init|executor)/|go\.(mod|sum)$|pkg/fcvm/builder_acceptance_metal_test\.go$|scripts/ci/(install-grype|update-grype-db|scan-oci-image)\.sh$|\.github/workflows/images\.yml$)' <<<"$changed"; then
+            builder=true
+          elif [[ "$EVENT_NAME" != pull_request ]] && grep -Eq "$builder_shared" <<<"$changed"; then
             builder=true
           fi
 

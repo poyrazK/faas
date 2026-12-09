@@ -9,11 +9,11 @@ name: ci-light
 #
 #   ci-light.yml (this file)  golangci-lint (govet included) of changed
 #                             packages and `go vet` of the importers that use
-#                             a changed exported name; -race tests of changed
-#                             packages and the §6.2 invariants; for
+#                             a changed exported name; tests (no -race) of
+#                             changed packages and the §6.2 invariants; for
 #                             cmd/gregale, pkg/sched, pkg/state and
 #                             pkg/apid/apidserver only the tests related to
-#                             the change, without -race
+#                             the change
 #                             (scripts/ci/select_package_tests.py);
 #                             boot-contract, generated-code drift, policy
 #                             gates, version-skew (N±1) checks and migration
@@ -585,11 +585,13 @@ jobs:
     name: "light: tests (shard ${{ matrix.shard }})"
     # Ubuntu 24.04 ships the PostgreSQL 16 clients used by the fixtures.
     runs-on: ubuntu-24.04
-    # Changed packages run in full with -race. Each shard also runs related
-    # tests of its large packages (cmd/gregale; pkg/sched and pkg/state;
-    # pkg/apid/apidserver; see SELECTIVE_SHARD in affected_packages.py),
-    # without -race. The mega tier (ci.yml) runs every suite in full with
-    # -race nightly and before every release. Main pushes also warm the
+    # Changed packages run in full, without -race. Each shard also runs
+    # related tests of its large packages (cmd/gregale; pkg/sched and
+    # pkg/state; pkg/apid/apidserver; see SELECTIVE_SHARD in
+    # affected_packages.py). The mega tier (ci.yml) runs every suite in full
+    # with -race nightly. In the week to 2026-12-08, 60 failed light test
+    # shards held 0 data-race reports: the race build roughly doubled the
+    # shards' time for no PR-time signal. Main pushes also warm the
     # large-package builds for PRs.
     # Cold native fixtures and large-package builds can exceed 20 minutes.
     # Use main's budget on PRs too; the Go test deadlines below stay bounded.
@@ -806,13 +808,13 @@ jobs:
       # shard 2b) nightly.
       # Two kinds of package per shard:
       #   - changed packages (and the §6.2 invariants in tests/property when
-      #     anything in their import tree changed) run in full with -race;
+      #     anything in their import tree changed) run in full;
       #   - the shard's pinned large packages (cmd/gregale; pkg/sched and
       #     pkg/state; pkg/apid/apidserver), when changed, run only the tests
-      #     scripts/ci/select_package_tests.py relates to the change, capped,
-      #     without -race. The mega tier runs those suites in full with -race.
-      # The race build of cmd/apid can exhaust hosted-runner memory, so race
-      # test binaries compile first under the mega pg shard 1 bounds.
+      #     scripts/ci/select_package_tests.py relates to the change, capped.
+      # Neither uses -race (see the job comment); the mega tier runs every
+      # suite in full with -race nightly. Test binaries compile first under
+      # bounded memory so the per-package deadlines cover only the tests.
       - name: tests (changed packages, invariants and related large-suite tests)
         env:
           GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1" "-gcflags=github.com/onebox-faas/faas/cmd/gregale=-dwarf=false -c=1"'
@@ -829,36 +831,29 @@ jobs:
           fi
           status=0
           if [[ -n "$PKGS" ]]; then
-            echo "::group::compile race test binaries (bounded memory)"
-            # Serial compilation uses a larger GC target to avoid spending
-            # the test allowance on compiler churn. Actual tests keep 2 GiB.
+            echo "::group::compile test binaries (bounded memory)"
             # shellcheck disable=SC2086 # space-separated package list
-            GOMEMLIMIT=5GiB GOGC=50 GOMAXPROCS=2 go test -race -p 1 -count=1 -run '^$' $PKGS
+            GOMEMLIMIT=5GiB GOGC=50 GOMAXPROCS=4 go test -p 2 -count=1 -run '^$' $PKGS
             echo "::endgroup::"
-            echo "testing with -race: $PKGS"
-            # The complete GitOps PostgreSQL suite exceeds 18m with GOGC=10
-            # beside other packages. Keep all tests and its 18m deadline,
-            # but run it alone with less GC churn under the same 2 GiB bound.
-            race_pkgs=()
+            echo "testing: $PKGS"
+            # The complete GitOps PostgreSQL suite is the longest single
+            # package; run it alone with its own deadline.
+            other_pkgs=()
             for pkg in $PKGS; do
               if [[ "$pkg" == ./pkg/environmentsync/pgintegration ]]; then
-                GOMEMLIMIT=2GiB GOGC=50 GOMAXPROCS=2 go test -race -count=1 -p 1 -timeout=18m "$pkg" || status=1
+                GOMEMLIMIT=2GiB GOGC=50 GOMAXPROCS=2 go test -count=1 -p 1 -timeout=18m "$pkg" || status=1
               else
-                race_pkgs+=("$pkg")
+                other_pkgs+=("$pkg")
               fi
             done
-            # cmd/gatewayd-internal reached its 754th test at the 18m
-            # deadline on a light runner. Give its full race suite 24m while
-            # retaining a 50m job limit and running every test.
-            # mcpmanagement's full protocol suite also exceeds 10m under
-            # this shard's 2 GiB / GOGC=10 race-test bounds. financialfixture
-            # builds a non-race meterd inside the test; the race-only cache
-            # makes that a cold build of ~8m before its scenarios start.
+            # Deadlines sized under -race (gatewayd-internal reached its 754th
+            # test at 18m; mcpmanagement's protocol suite and financialfixture's
+            # in-test meterd build exceeded 10m). Kept as upper bounds.
             package_timeout=10m
             if [[ " $PKGS " == *" ./pkg/mcpmanagement "* || " $PKGS " == *" ./pkg/e2etest/financialfixture "* ]]; then package_timeout=18m; fi
             if [[ " $PKGS " == *" ./cmd/gatewayd-internal "* ]]; then package_timeout=24m; fi
-            if (( ${#race_pkgs[@]} )); then
-              GOMEMLIMIT=2GiB GOGC=10 GOMAXPROCS=2 go test -race -count=1 -p 4 -timeout="$package_timeout" "${race_pkgs[@]}" || status=1
+            if (( ${#other_pkgs[@]} )); then
+              GOMEMLIMIT=2GiB GOGC=50 GOMAXPROCS=2 go test -count=1 -p 4 -timeout="$package_timeout" "${other_pkgs[@]}" || status=1
             fi
           fi
           for pkg in $LARGE; do
@@ -935,9 +930,41 @@ jobs:
       FAAS_SKIP_PG_TESTS: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The merge commit's first parent is the diff base for the gate.
+          fetch-depth: 2
+      # Pull requests boot the daemons only when their startup surface
+      # changed: the apid/imaged entrypoints, apidserver's main/server/config
+      # files, the config renderer and deploy inputs it renders, the test
+      # itself or the module graph. In the week to 2026-12-08 this job failed on 3 PR commits, each
+      # alongside other light failures (0 unique catches), for ~8 runner
+      # minutes on every push. The check keeps its required name and passes
+      # when gated off; main pushes, merge groups and the nightly mega tier
+      # (with -race) always run it.
+      - name: select (startup surface changed?)
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          base="$(scripts/ci/light_diff_base.sh)"
+          surface='^(cmd/(apid|imaged)/|cmd/e2e/boot_contract|pkg/apid/apidserver/(main|server|config)[^/]*\.go$|pkg/renderer/|deploy/(ansible|etc|manifest|statuspage|systemd)/|go\.(mod|sum)$|\.github/workflows/ci-light\.yml$)'
+          if git diff --name-only "$base" HEAD | grep -qE "$surface"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No daemon startup surface changed; boot contract runs on main and nightly."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
       - id: cache-date
+        if: steps.gate.outputs.run == 'true'
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - name: restore Go build + test cache
+        if: steps.gate.outputs.run == 'true'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -949,10 +976,12 @@ jobs:
             go-light-boot-${{ runner.os }}-
             go-e2e-${{ runner.os }}-
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        if: steps.gate.outputs.run == 'true'
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
       - name: boot-contract tests
+        if: steps.gate.outputs.run == 'true'
         # GitHub-hosted runners retain CAP_SYS_ADMIN in CapBnd even though the
         # unprivileged runner user has no effective capabilities. Production
         # faas-imaged.service removes it from CapabilityBoundingSet and refuses

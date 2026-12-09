@@ -7,35 +7,12 @@ name: Observability stack smoke
 # (ADR-20261023124955 §7 smoke) found four bugs no unit test could catch.
 
 on:
-  pull_request:
-    # The roles the stack is built from, the gregalectl code the converge and
-    # checks call, and this smoke.
-    paths:
-      - 'deploy/ansible/roles/systemd_slices/**'
-      - 'deploy/ansible/roles/node_exporter/**'
-      - 'deploy/ansible/roles/platform_logs_pki/**'
-      - 'deploy/ansible/roles/prometheus/**'
-      - 'deploy/ansible/roles/alertmanager/**'
-      - 'deploy/ansible/roles/grafana/**'
-      - 'deploy/ansible/roles/loki/**'
-      - 'deploy/ansible/roles/alloy/**'
-      - 'deploy/ansible/roles/cgroup_metrics/**'
-      - 'deploy/ansible/requirements.yml'
-      - 'deploy/ansible/tests/obs_stack_smoke.yml'
-      - 'pkg/apid/operatorobs/**'
-      - 'pkg/apid/apidserver/*obs*.go'
-      - 'pkg/apid/apidserver/export_test.go'
-      - 'pkg/apid/apidserver/main.go'
-      - 'pkg/apid/apidserver/server.go'
-      - 'pkg/promql/**'
-      - 'pkg/wire/metrics.go'
-      - 'pkg/pki/**'
-      - 'pkg/promqlrules/data_placement.yaml'
-      - 'cmd/gregalectl/commands_obs_logs*.go'
-      - 'cmd/gregalectl/commands_pki*.go'
-      - 'scripts/ci/obs_stack_smoke*'
-      - 'scripts/ci/ensure-ansible-toolchain.sh'
-      - '.github/workflows/obs-stack-smoke.yml'
+  # Not on pull requests: 2 unique catches in the week to 2026-12-08 for
+  # ~5.5 runner minutes on every push (its paths include apidserver's main.go
+  # and server.go). Runs nightly from ci.yml; for a branch:
+  #   gh workflow run obs-stack-smoke.yml --ref <branch>
+  # Nightly and on dispatch: ci.yml calls this workflow.
+  workflow_call:
   workflow_dispatch:
 
 permissions:

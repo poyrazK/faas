@@ -148,6 +148,11 @@ jobs:
     uses: ./.github/workflows/s3-multipart-integrity.yml
     permissions:
       contents: read
+  # No pull-request trigger: nightly and on dispatch only.
+  obs-stack-smoke:
+    uses: ./.github/workflows/obs-stack-smoke.yml
+    permissions:
+      contents: read
   service-binding-contract:
     uses: ./.github/workflows/service-binding-contract.yml
     permissions:
