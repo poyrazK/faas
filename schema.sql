@@ -71863,6 +71863,30 @@ COMMENT ON TABLE public.sandbox_browser_recordings IS 'ADR-20261201081510 browse
 
 
 --
+-- Name: sandbox_checkpoint_volumes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_checkpoint_volumes (
+    checkpoint_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    version_id uuid NOT NULL,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_checkpoint_volumes_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT sandbox_checkpoint_volumes_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE sandbox_checkpoint_volumes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_checkpoint_volumes IS 'ADR-20261209094558 §2.5: the read-only named volume versions a checkpoint''s sessions attach.';
+
+
+--
 -- Name: sandbox_checkpoints; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -91465,6 +91489,22 @@ ALTER TABLE ONLY public.sandbox_browser_recordings
 
 
 --
+-- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_checkpoint_id_position_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoint_volumes
+    ADD CONSTRAINT sandbox_checkpoint_volumes_checkpoint_id_position_key UNIQUE (checkpoint_id, "position");
+
+
+--
+-- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoint_volumes
+    ADD CONSTRAINT sandbox_checkpoint_volumes_pkey PRIMARY KEY (checkpoint_id, volume_id);
+
+
+--
 -- Name: sandbox_checkpoints sandbox_checkpoints_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105899,6 +105939,20 @@ CREATE INDEX sandbox_browser_recordings_delete_idx ON public.sandbox_browser_rec
 --
 
 CREATE INDEX sandbox_browser_recordings_expires_idx ON public.sandbox_browser_recordings USING btree (expires_at) WHERE (expires_at IS NOT NULL);
+
+
+--
+-- Name: sandbox_checkpoint_volumes_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_checkpoint_volumes_version ON public.sandbox_checkpoint_volumes USING btree (version_id);
+
+
+--
+-- Name: sandbox_checkpoint_volumes_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_checkpoint_volumes_volume ON public.sandbox_checkpoint_volumes USING btree (volume_id);
 
 
 --
@@ -134785,6 +134839,38 @@ ALTER TABLE ONLY public.sandbox_browser_recording_segments
 
 ALTER TABLE ONLY public.sandbox_browser_recordings
     ADD CONSTRAINT sandbox_browser_recordings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoint_volumes
+    ADD CONSTRAINT sandbox_checkpoint_volumes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_checkpoint_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoint_volumes
+    ADD CONSTRAINT sandbox_checkpoint_volumes_checkpoint_id_fkey FOREIGN KEY (checkpoint_id) REFERENCES public.sandbox_checkpoints(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoint_volumes
+    ADD CONSTRAINT sandbox_checkpoint_volumes_version_id_fkey FOREIGN KEY (version_id) REFERENCES public.sandbox_named_volume_versions(id);
+
+
+--
+-- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoint_volumes
+    ADD CONSTRAINT sandbox_checkpoint_volumes_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
 
 
 --

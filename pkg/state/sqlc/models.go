@@ -19128,6 +19128,17 @@ type SandboxCheckpoint struct {
 	DeletedAt       pgtype.Timestamptz
 }
 
+// ADR-20261209094558 §2.5: the read-only named volume versions a checkpoint's sessions attach.
+type SandboxCheckpointVolume struct {
+	CheckpointID pgtype.UUID
+	VolumeID     pgtype.UUID
+	AccountID    pgtype.UUID
+	VersionID    pgtype.UUID
+	MountPath    string
+	Position     int16
+	CreatedAt    pgtype.Timestamptz
+}
+
 type SandboxCliApp struct {
 	SandboxID              pgtype.UUID
 	AppID                  pgtype.UUID
