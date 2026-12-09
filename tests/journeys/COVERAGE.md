@@ -173,8 +173,13 @@ Managed Redis (ADR-20261116192126, row 174) is a preview behind the
 runs when the account's capabilities do not report `managed-redis` hidden, and
 skips otherwise. It creates a 64 MB cache, binds it to a probe app
 (`testdata/redis-probe`, which speaks RESP to `REDIS_URL`), writes through the
-app's public URL, and checks the data is kept across the cache parking and
+app's public URL, reads through `redis connect --read-only` (a write there
+answers `NOPERM`), and checks the data is kept across the cache parking and
 waking, `redis restart`, and `redis resize` to 96 MB (the replication handoff).
+Last, `redis export` writes an RDB file, and `redis import --replace` brings
+back exactly that data. The cache counts in its own pool, not the plan's app
+slots, so the journey takes one app slot (for the probe app). The beta flip
+(ADR-20261208222405) waits for this journey to pass on production.
 Many back-to-back handoffs under write load stay with the metal soak
 `TestManagedRedisHandoffSoakMetal` (`FAAS_E2E_REDIS_SOAK=1`).
 
