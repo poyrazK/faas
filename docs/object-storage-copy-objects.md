@@ -39,14 +39,14 @@ curl https://api.gregale.dev/v1/apps/my-api/buckets/DEST_BUCKET_ID/s3-credential
 ### 2. Grant the source
 
 ```sh
-gregale bucket copy-sources grant my-api DEST_BUCKET_ID CREDENTIAL_ID SOURCE_BUCKET_ID
+gregale bucket copy-source grant my-api DEST_BUCKET_ID CREDENTIAL_ID SOURCE_BUCKET_ID
 ```
 
 Add a prefix as the last argument to allow copies from one folder of the
 source only:
 
 ```sh
-gregale bucket copy-sources grant my-api DEST_BUCKET_ID CREDENTIAL_ID SOURCE_BUCKET_ID exports/
+gregale bucket copy-source grant my-api DEST_BUCKET_ID CREDENTIAL_ID SOURCE_BUCKET_ID exports/
 ```
 
 The grant only allows copying from the source. The credential cannot read,
@@ -69,8 +69,8 @@ exists.
 ### Manage grants
 
 ```sh
-gregale bucket copy-sources list my-api DEST_BUCKET_ID CREDENTIAL_ID
-gregale bucket copy-sources revoke my-api DEST_BUCKET_ID CREDENTIAL_ID SOURCE_BUCKET_ID
+gregale bucket copy-source list my-api DEST_BUCKET_ID CREDENTIAL_ID
+gregale bucket copy-source revoke my-api DEST_BUCKET_ID CREDENTIAL_ID SOURCE_BUCKET_ID
 ```
 
 Revoking stops new copies from that source. A credential can hold grants on

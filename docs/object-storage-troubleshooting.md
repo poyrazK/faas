@@ -70,7 +70,7 @@ or expires, up to 15 minutes. Signing the same key again meanwhile is
 refused. Use the URL you already have, wait for it to expire, or sign a
 different key. Do not retry signing calls automatically. An unfinished
 multipart upload to the key holds it the same way; abort it
-(`gregale bucket uploads list my-api BUCKET_ID` lists them).
+(`gregale bucket multipart list my-api BUCKET_ID` lists them).
 
 ## `409 OperationAborted` on a signed upload URL
 

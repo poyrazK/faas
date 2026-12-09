@@ -40,7 +40,7 @@ gregale bucket upload my-api BUCKET_ID exports/data.parquet ./data.parquet --res
 
 The CLI checks which parts storage has confirmed and sends only the rest.
 You can pick a different `--parallel` value when resuming. Unfinished
-uploads expire after 24 hours; `gregale bucket uploads list my-api BUCKET_ID`
+uploads expire after 24 hours; `gregale bucket multipart list my-api BUCKET_ID`
 shows the open ones.
 
 ### Create-only and replace-only uploads

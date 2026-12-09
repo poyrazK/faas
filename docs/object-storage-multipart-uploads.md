@@ -108,7 +108,7 @@ Abort it when you give up:
 DELETE /v1/apps/my-api/buckets/BUCKET_ID/multipart-uploads/UPLOAD_ID
 ```
 
-From the CLI, `gregale bucket uploads list my-api BUCKET_ID` shows open
+From the CLI, `gregale bucket multipart list my-api BUCKET_ID` shows open
 sessions.
 
 ## Verify with SHA-256
