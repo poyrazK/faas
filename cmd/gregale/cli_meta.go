@@ -1075,7 +1075,7 @@ var cliCommands = []cliCommand{
 						{Name: "wait", Short: "wait for the old key to retire"},
 						{Name: "wait-timeout", Short: "maximum time to wait for the switch (default 5m)", Value: "DURATION"},
 						{Name: "poll-interval", Short: "status polling interval while waiting (default 1s)", Value: "DURATION"},
-					}, Examples: []string{"gregale app binding object-storage keyless my-api assets BINDING_ID --wait"}},
+					}, Examples: []string{"gregale app binding object-storage convert my-api assets BINDING_ID --wait"}},
 					{Name: "revoke", Short: "Revoke a binding credential", Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Examples: []string{"gregale app binding object-storage revoke my-api assets BINDING_ID"}},
 				},
 			},
