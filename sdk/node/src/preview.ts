@@ -630,6 +630,7 @@ export type { BindingVerificationRun } from './generated/models/BindingVerificat
 export type { BindingVerificationRunStep } from './generated/models/BindingVerificationRunStep.js';
 export type { BindingVerificationPlanStep } from './generated/models/BindingVerificationPlanStep.js';
 export type { CreateBindingVerificationRunRequest } from './generated/models/CreateBindingVerificationRunRequest.js';
+export type { RestoredObjectProbe } from './generated/models/RestoredObjectProbe.js';
 
 export type { ProjectBindingVerificationRun } from './generated/models/ProjectBindingVerificationRun.js';
 export type { CreateProjectBindingVerificationRunRequest } from './generated/models/CreateProjectBindingVerificationRunRequest.js';

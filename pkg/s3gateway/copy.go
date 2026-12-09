@@ -82,5 +82,5 @@ func writeGatewayCopyResult(w http.ResponseWriter, requestID string, result obje
 	if !result.LastModified.IsZero() {
 		lastModified = result.LastModified.UTC().Format(time.RFC3339Nano)
 	}
-	writeS3XML(w, http.StatusOK, requestID, copyObjectResult{XMLNS: s3XMLNamespace, LastModified: lastModified, ETag: result.ETag})
+	writeS3XML(w, http.StatusOK, requestID, copyObjectResult{checksumXML: checksumXMLFor(result.Checksum), XMLNS: s3XMLNamespace, LastModified: lastModified, ETag: result.ETag})
 }

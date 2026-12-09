@@ -111,7 +111,7 @@ func (p *S3) GetObjectAttributes(ctx context.Context, bucket string, r ObjectAtt
 		last := r.PartNumberMarker
 		for _, item := range x.Parts {
 			part := ObjectAttributePart{Number: aws.ToInt32(item.PartNumber), Size: aws.ToInt64(item.Size), Checksums: ObjectChecksums{CRC32: aws.ToString(item.ChecksumCRC32), CRC32C: aws.ToString(item.ChecksumCRC32C), CRC64NVME: aws.ToString(item.ChecksumCRC64NVME), SHA1: aws.ToString(item.ChecksumSHA1), SHA256: aws.ToString(item.ChecksumSHA256)}}
-			if item.Size == nil || part.Size < 1 || part.Size > api.MaxObjectSinglePutBytes || part.Number <= last || part.Number > api.MaxMultipartParts || !ValidateObjectChecksums(part.Checksums, true) {
+			if item.Size == nil || part.Size < 0 || part.Size > api.MaxObjectSinglePutBytes || part.Number <= last || part.Number > api.MaxMultipartParts || !ValidateObjectChecksums(part.Checksums, true) {
 				return ObjectAttributes{}, ErrUnavailable
 			}
 			last = part.Number

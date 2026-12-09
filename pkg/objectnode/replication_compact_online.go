@@ -67,6 +67,7 @@ type onlinePrunePlan struct {
 type onlinePruneRecord struct {
 	sequence, size int64
 	digest         string
+	path           string
 	proof          scrubFingerprint
 }
 

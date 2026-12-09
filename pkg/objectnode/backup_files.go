@@ -35,55 +35,67 @@ func openBackupFile(path string) (*os.File, error) {
 // Copy exactly the declared length with a fixed buffer. A second stat also
 // detects a file replacement or ordinary writes while it was being hashed.
 func copyBackupFile(ctx context.Context, source, destination string, size int64, buffer []byte) (string, error) {
-	return copyBackupFileBudget(ctx, source, destination, size, buffer, nil)
+	digest, _, err := copyBackupFileWithReader(ctx, source, destination, size, buffer, nil)
+	return digest, err
 }
 
 func copyBackupFileBudget(ctx context.Context, source, destination string, size int64, buffer []byte, work *replicaWorkBudget) (string, error) {
+	if work == nil {
+		return copyBackupFile(ctx, source, destination, size, buffer)
+	}
+	digest, _, err := copyBackupFileWithReader(ctx, source, destination, size, buffer, func(reader io.Reader) io.Reader {
+		return pacedReplicaReader{ctx: ctx, reader: reader, burst: work.bytes.Burst(), wait: work.waitBytes}
+	})
+	return digest, err
+}
+
+func copyBackupFileWithReader(ctx context.Context, source, destination string, size int64, buffer []byte, wrap func(io.Reader) io.Reader) (string, scrubFingerprint, error) {
 	f, err := openBackupFile(source)
 	if err != nil {
-		return "", err
+		return "", scrubFingerprint{}, err
 	}
 	defer func() { _ = f.Close() }()
 	before, err := f.Stat()
 	if err != nil || before.Size() != size || size < 0 || size > api.MaxObjectUploadBytes {
-		return "", ErrCorrupt
+		return "", scrubFingerprint{}, ErrCorrupt
 	}
+	fingerprint := scrubFileFingerprint(before)
 	var output *os.File
 	h := sha256.New()
 	var writer io.Writer = h
 	if destination != "" {
 		if err = backupSpace(filepath.Dir(destination), size); err != nil {
-			return "", err
+			return "", scrubFingerprint{}, err
 		}
 		output, err = os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			return "", err
+			return "", scrubFingerprint{}, err
 		}
 		defer func() { _ = output.Close() }()
 		writer = io.MultiWriter(output, h)
 	}
 	var reader io.Reader = f
-	if work != nil {
-		reader = pacedReplicaReader{ctx: ctx, reader: f, work: work}
+	if wrap != nil {
+		reader = wrap(reader)
 	}
 	n, err := io.CopyBuffer(writer, io.LimitReader(contextReader{ctx, reader}, size+1), buffer)
 	if err != nil {
-		return "", err
+		return "", scrubFingerprint{}, err
 	}
 	after, statErr := f.Stat()
 	live, liveErr := os.Lstat(source)
-	if n != size || statErr != nil || liveErr != nil || !live.Mode().IsRegular() || scrubFileFingerprint(before) != scrubFileFingerprint(after) || scrubFileFingerprint(after) != scrubFileFingerprint(live) {
-		return "", ErrCorrupt
+	if n != size || statErr != nil || liveErr != nil || !live.Mode().IsRegular() || fingerprint != scrubFileFingerprint(after) || fingerprint != scrubFileFingerprint(live) {
+		return "", scrubFingerprint{}, ErrCorrupt
 	}
 	if output != nil {
 		if err = output.Sync(); err != nil {
-			return "", err
+			return "", scrubFingerprint{}, err
 		}
 		if err = output.Close(); err != nil {
-			return "", err
+			return "", scrubFingerprint{}, err
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil)), ctx.Err()
+	return hex.EncodeToString(h.Sum(nil)), fingerprint, ctx.Err()
 }
 
 // The encoded format is canonical JSON. Comparing the decoded value's encoding
@@ -181,10 +193,13 @@ func (s *Store) validateBackupObjectReceipt(bucketHash string, o Object) error {
 // Read-only validation is used on immutable backup data as well as the source
 // after startup recovery. Receipt history need not have a surviving object blob.
 func (s *Store) validateBackupCatalog(ctx context.Context) error {
-	return s.validateCatalog(ctx, false)
+	return s.validateCatalog(ctx, false, visitDirectory, nil)
 }
 
-func (s *Store) validateCatalog(ctx context.Context, allowFollower bool) error {
+// catalogPayloadCheck receives the relative path and size from validated metadata.
+type catalogPayloadCheck func(path string, size int64) error
+
+func (s *Store) validateCatalog(ctx context.Context, allowFollower bool, visit directoryVisitor, checkPayload catalogPayloadCheck) error {
 	version, err := nodeFormatVersion(s.root)
 	if err != nil {
 		return err
@@ -193,21 +208,25 @@ func (s *Store) validateCatalog(ctx context.Context, allowFollower bool) error {
 		return err
 	}
 	if version >= 4 {
-		if err = s.validateReplicationCatalog(ctx, allowFollower); err != nil {
+		if err = s.validateReplicationCatalog(ctx, allowFollower, visit, checkPayload); err != nil {
 			return err
 		}
 	}
 	for _, dir := range []string{"buckets", "receipts", "multipart", "staging", "trash", "scrub", "scrub/findings"} {
 		info, err := os.Lstat(filepath.Join(s.root, dir))
 		if err != nil || !info.IsDir() {
-			return ErrCorrupt
+			return &os.PathError{Op: "validate catalog directory", Path: dir, Err: ErrCorrupt}
 		}
 	}
-	u, err := s.usage(ctx, false)
+	u, err := s.inspectUsage(ctx, false, visit, checkPayload)
 	if err != nil {
 		return err
 	}
 	if !u.CatalogHealthy || u.Warnings != 0 {
+		if len(u.Issues) > 0 {
+			issue := u.Issues[0]
+			return &os.PathError{Op: "validate catalog (" + issue.Code + ")", Path: issue.Path, Err: ErrCorrupt}
+		}
 		return ErrCorrupt
 	}
 	p, err := s.readScrubState()
@@ -220,25 +239,28 @@ func (s *Store) validateCatalog(ctx context.Context, allowFollower bool) error {
 			return ErrCorrupt
 		}
 	}
-	if err = visitDirectory(s.scrubPath("findings"), func(e os.DirEntry) error {
+	if err = visit(s.scrubPath("findings"), func(e os.DirEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		_, err := s.readScrubFinding(strings.TrimSuffix(e.Name(), ".json"))
-		return err
+		if _, err := s.readScrubFinding(strings.TrimSuffix(e.Name(), ".json")); err != nil {
+			return &os.PathError{Op: "validate scrub finding", Path: "scrub/findings/" + e.Name(), Err: err}
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
-	return visitDirectory(filepath.Join(s.root, "receipts"), func(e os.DirEntry) error {
+	return visit(filepath.Join(s.root, "receipts"), func(e os.DirEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		path := filepath.ToSlash(filepath.Join("receipts", e.Name()))
 		r, err := s.readReceipt(strings.TrimSuffix(e.Name(), ".json"))
 		if err != nil {
-			return err
+			return &os.PathError{Op: "validate receipt", Path: path, Err: err}
 		}
 		if r.Status == receiptCommitting {
-			return errors.New("object backup: unresolved write intent")
+			return &os.PathError{Op: "validate receipt", Path: path, Err: errors.New("unresolved write intent")}
 		}
 		if r.Kind == "multipart" {
 			u, err := s.readMultipart(objectmultipart.NativeUploadID(r.ID))
@@ -247,7 +269,7 @@ func (s *Store) validateCatalog(ctx context.Context, allowFollower bool) error {
 				status = multipartRejected
 			}
 			if err != nil || u.Status != status || u.Bucket != r.Bucket || u.Generation != r.Generation || u.Key != r.Object.Key || u.Completion == nil || u.Completion.Hash() != r.ManifestHash {
-				return ErrCorrupt
+				return &os.PathError{Op: "validate multipart receipt", Path: path, Err: ErrCorrupt}
 			}
 		}
 		return nil

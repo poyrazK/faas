@@ -58,6 +58,18 @@ func TestReplicationCommands(t *testing.T) {
 	t.Setenv("FAAS_OBJECT_NODE_ACCESS_KEY_ID", "replication-cli-test")
 	t.Setenv("FAAS_OBJECT_NODE_SECRET_ACCESS_KEY", "replication-cli-test")
 	var output bytes.Buffer
+	preflight := func(reason string, wantError bool, flags ...string) objectnode.ReplicaPreflightReport {
+		t.Helper()
+		var out bytes.Buffer
+		args := append([]string{"replica-preflight", "--data-dir", follower, "--source", server.URL}, flags...)
+		err := run(t.Context(), args, &out)
+		var report objectnode.ReplicaPreflightReport
+		if decodeErr := json.Unmarshal(out.Bytes(), &report); decodeErr != nil || report.Reason != reason || (err != nil) != wantError {
+			t.Fatalf("wanted %s, got %s, command error %v, JSON error %v", reason, out.String(), err, decodeErr)
+		}
+		return report
+	}
+	preflight("catch_up_required", true)
 	if err = run(t.Context(), []string{"replica-catch-up", "--data-dir", follower, "--source", server.URL}, &output); err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +84,73 @@ func TestReplicationCommands(t *testing.T) {
 	var status objectnode.ReplicationStatus
 	if err = json.Unmarshal(output.Bytes(), &status); err != nil || status.AppliedSequence != 1 {
 		t.Fatal(output.String(), err)
+	}
+	output.Reset()
+	if err := run(t.Context(), []string{"replica-scrub", "--data-dir", follower, "--max-bytes", "8"}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var scrub objectnode.ReplicaScrubReport
+	if err := json.Unmarshal(output.Bytes(), &scrub); err != nil || scrub.Status.State != "complete" ||
+		scrub.Status.Verified != 2 || scrub.Current.NodeID != status.NodeID || scrub.Status.Replica == nil {
+		t.Fatal(output.String(), err)
+	}
+	beforeFence := preflight(objectnode.ReplicaPreflightFenceRequired, false)
+	if beforeFence.Source == nil || beforeFence.Source.Role != "primary" || beforeFence.Scrub == nil || beforeFence.Scrub.Coverage != "current_position" || beforeFence.Verification != nil {
+		t.Fatal(beforeFence)
+	}
+	verified := preflight(objectnode.ReplicaPreflightFenceRequired, false, "--verify-data", "--verify-max-issues=32")
+	if verified.Verification == nil || verified.Verification.State != "verified" || verified.Verification.ScanStatus != "complete" ||
+		len(verified.Verification.Issues) != 0 || verified.Verification.FilesVerified == 0 || verified.Verification.BytesVerified < 8 {
+		t.Fatal("CLI omitted full preflight verification", verified)
+	}
+	checkpointPath := filepath.Join(t.TempDir(), "verification.db")
+	initial := preflight(objectnode.ReplicaPreflightFenceRequired, false, "--verify-data", "--verify-checkpoint", checkpointPath)
+	reused := preflight(objectnode.ReplicaPreflightFenceRequired, false, "--verify-data", "--verify-checkpoint", checkpointPath)
+	if initial.Verification == nil || initial.Verification.BytesReused != 0 || reused.Verification == nil ||
+		reused.Verification.State != "verified" || reused.Verification.BytesReused != verified.Verification.BytesVerified ||
+		reused.Verification.FilesReused != verified.Verification.FilesVerified {
+		t.Fatal("CLI did not resume a completed verification", initial.Verification, reused.Verification)
+	}
+	var pacedOutput, diagnostics bytes.Buffer
+	paceArgs := []string{"replica-preflight", "--data-dir", follower, "--source", server.URL,
+		"--verify-data", "--verify-progress", "--verify-workers=4", "--verify-bytes-per-second=10485760"}
+	if err := runReplication(t.Context(), paceArgs, &pacedOutput, &diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	var paced objectnode.ReplicaPreflightReport
+	if err := json.Unmarshal(pacedOutput.Bytes(), &paced); err != nil || paced.Reason != verified.Reason ||
+		paced.Verification == nil || paced.Verification.State != "verified" || paced.Verification.BytesVerified != verified.Verification.BytesVerified {
+		t.Fatal("stdout did not contain a single compatible final report", pacedOutput.String(), err)
+	}
+	phases := map[string]bool{}
+	var lastRead int64
+	progressJSON := json.NewDecoder(&diagnostics)
+	for {
+		var event struct {
+			Event string `json:"event"`
+			objectnode.ReplicaVerificationProgress
+		}
+		err := progressJSON.Decode(&event)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil || event.Event != "replica_verification_progress" || event.BytesRead < lastRead {
+			t.Fatal("invalid verification progress frame", event, err)
+		}
+		phases[event.Phase], lastRead = true, event.BytesRead
+	}
+	if !phases["paths"] || !phases["catalog"] || !phases["payloads"] || lastRead != paced.Verification.BytesVerified {
+		t.Fatal("stderr omitted verification phases or the final byte count", phases, lastRead)
+	}
+	statusPath := filepath.Join(t.TempDir(), "follow-status.json")
+	statusCtx, cancelStatus := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelStatus()
+	output.Reset()
+	if err := run(statusCtx, []string{"replica-catch-up", "--data-dir", follower, "--source", server.URL, "--follow", "--compact=false", "--status-file", statusPath}, cancelProgressWriter{writer: &output, cancel: cancelStatus}); err != nil {
+		t.Fatal(err)
+	}
+	if live := readLiveStatusCLI(t, t.Context(), statusPath, replicaStatusStopped, true); live.Progress == nil || !live.Progress.CaughtUp {
+		t.Fatal("CLI did not publish its final live status", live)
 	}
 	// A continuous worker keeps its lock, retries a temporary outage, and closes
 	// cleanly when interrupted after the next successful progress report.
@@ -105,6 +184,12 @@ func TestReplicationCommands(t *testing.T) {
 	}
 	var grant objectnode.PrimaryHandoff
 	for _, command := range []string{"primary-fence", "primary-fence", "replica-catch-up", "replica-promote", "replica-promote"} {
+		if command == "replica-catch-up" {
+			matched := preflight(objectnode.ReplicaPreflightHandoffMatched, false)
+			if matched.Source == nil || matched.Source.Handoff == nil || *matched.Source.Handoff != grant || matched.Local == nil || matched.Local.Role != "follower" {
+				t.Fatal(matched)
+			}
+		}
 		output.Reset()
 		if err = run(t.Context(), []string{command, "--data-dir", follower, "--source", server.URL}, &output); err != nil {
 			t.Fatal(command, err)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -26,9 +27,19 @@ func (s *PgStore) PendingEnvironmentQualificationObjectStorageChecks(ctx context
 		if err := json.Unmarshal(row.Secrets, &secrets); err != nil {
 			return nil, err
 		}
-		checks = append(checks, EnvironmentQualificationObjectStorageCheck{RequestID: row.RequestID, Attempt: row.Attempt,
+		check := EnvironmentQualificationObjectStorageCheck{RequestID: row.RequestID, Attempt: row.Attempt,
 			AccountID: row.AccountID, AppID: row.AppID, Scope: row.Scope, CredentialID: row.CredentialID, Prefix: row.Prefix,
-			Permission: row.Permission, Mode: candidateObjectStorageProbeMode(row.Required, row.Permission), Secrets: secrets})
+			Permission: row.Permission, Mode: candidateObjectStorageProbeMode(row.Required, row.Permission), Secrets: secrets}
+		if _, _, restored := api.ParseRestoredObjectPolicy(row.Required); restored {
+			check.RestoredObjectRequirement = row.Required
+			if err := json.Unmarshal(row.RestoredObjectProbe, &check.RestoredObjectProbe); err != nil {
+				return nil, err
+			}
+			if check.RestoredObjectProbe == nil {
+				return nil, ErrConflict
+			}
+		}
+		checks = append(checks, check)
 	}
 	return checks, nil
 }
@@ -45,7 +56,7 @@ func (s *PgStore) RecordEnvironmentQualificationObjectStorageReceipt(ctx context
 	// change maps to ErrBindingPromotionChanged and records nothing.
 	return mapErr(sqlc.New().RecordEnvironmentQualificationObjectStorageReceipt(ctx, s.pool, sqlc.RecordEnvironmentQualificationObjectStorageReceiptParams{
 		RequestID: mustPgUUID(c.RequestID), Attempt: c.Attempt, CredentialID: mustPgUUID(c.CredentialID), Prefix: c.Prefix,
-		Permission: c.Permission, Mode: c.Mode, Deliveries: deliveries}))
+		Permission: c.Permission, Mode: c.Mode, Deliveries: deliveries, RestoredObjectRequirement: c.RestoredObjectRequirement}))
 }
 
 // candidateObjectStorageDeadlineTx evaluates environment_binding_object_storage_deadline,

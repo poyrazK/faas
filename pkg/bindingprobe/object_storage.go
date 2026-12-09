@@ -92,15 +92,7 @@ func objectStorage(ctx context.Context, prefix string, getenv func(string) strin
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	defer transport.CloseIdleConnections()
 	observation := &objectStorageTransport{base: transport}
-	client := s3.New(s3.Options{
-		Region: values[1], BaseEndpoint: aws.String(values[0]), UsePathStyle: true,
-		Credentials: credentials.NewStaticCredentialsProvider(values[3], values[4], ""),
-		HTTPClient: &http.Client{Transport: observation, Timeout: objectStorageAttemptTimeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		RetryMaxAttempts:           1,
-		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
-		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
-	})
+	client := objectStorageProbeClient(values[0], values[1], values[3], values[4], observation)
 	if mode != "" {
 		return objectStorageWrite(probeContext, client, observation, values[2], report)
 	}
@@ -127,6 +119,18 @@ func objectStorage(ctx context.Context, prefix string, getenv func(string) strin
 		report.Error = "read-only object-storage bucket listing failed"
 	}
 	return report
+}
+
+func objectStorageProbeClient(endpoint, region, accessKey, secretKey string, transport http.RoundTripper) *s3.Client {
+	return s3.New(s3.Options{
+		Region: region, BaseEndpoint: aws.String(endpoint), UsePathStyle: true,
+		Credentials: credentials.NewStaticCredentialsProvider(accessKey, secretKey, ""),
+		HTTPClient: &http.Client{Transport: transport, Timeout: objectStorageAttemptTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		RetryMaxAttempts:           1,
+		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
+		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
+	})
 }
 
 type objectStorageTransport struct {
