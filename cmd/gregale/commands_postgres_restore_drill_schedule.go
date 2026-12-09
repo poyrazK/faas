@@ -13,7 +13,7 @@ import (
 func cmdPostgresRestoreDrillSchedule(args []string) int {
 	const command = "postgres restore-drill-schedule"
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale "+command+" <set|status|disable> DATABASE", command)
+		PrintUsage(os.Stderr, "usage: gregale "+command+" <set|status|disable> DATABASE", "postgres")
 		return 1
 	}
 	fs := newFlagSet(command+" "+args[0], flag.ContinueOnError)
@@ -25,14 +25,14 @@ func cmdPostgresRestoreDrillSchedule(args []string) int {
 		table = fs.String("expect-table", "", "optional schema.table to check")
 	case "status", "disable":
 	default:
-		PrintUsage(os.Stderr, "usage: gregale "+command+" <set|status|disable> DATABASE", command)
+		PrintUsage(os.Stderr, "usage: gregale "+command+" <set|status|disable> DATABASE", "postgres")
 		return 1
 	}
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
 	if fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale "+command+" "+args[0]+" DATABASE", command)
+		PrintUsage(os.Stderr, "usage: gregale "+command+" "+args[0]+" DATABASE", "postgres")
 		return 1
 	}
 	if args[0] == "set" {
