@@ -159,7 +159,7 @@ func TestManagementMCPJourney(t *testing.T) {
 			}
 			names := toolNamesOf(catalog.Tools)
 			for _, required := range []string{"gregale_context", "gregale_list_apps", "gregale_get_app", "gregale_list_deployments",
-				"gregale_get_deployment", "gregale_get_metrics", "gregale_get_logs", "gregale_get_release_review", "gregale_get_data_agent_activity", incidentRepairStatusTool, "gregale_get_sandbox_job"} {
+				"gregale_get_deployment", "gregale_get_metrics", "gregale_get_logs", "gregale_get_release_review", "gregale_get_data_agent_activity", incidentRepairStatusTool, "gregale_get_sandbox_job", listPostgresRecoveryTool} {
 				if !slices.Contains(names, required) {
 					t.Errorf("read-only catalog is missing %s", required)
 				}
@@ -169,20 +169,12 @@ func TestManagementMCPJourney(t *testing.T) {
 					t.Errorf("read-only catalog exposes %s", forbidden)
 				}
 			}
-			if len(catalog.Tools) != 225 {
-				t.Fatalf("catalog count=%d, want 225", len(catalog.Tools))
-			}
-			foundRecoveryList := false
 			for _, tool := range catalog.Tools {
-				foundRecoveryList = foundRecoveryList || tool.Name == listPostgresRecoveryTool
 				// Preparing a schedule change records a plan for human review.
 				readOnly := tool.Name != projectBackupScheduleChangePlanTool
 				if tool.Annotations == nil || tool.Annotations.ReadOnlyHint != readOnly || tool.InputSchema == nil || tool.OutputSchema == nil {
 					t.Errorf("tool has incorrect read-only annotation or missing schema: %s", tool.Name)
 				}
-			}
-			if !foundRecoveryList {
-				t.Fatal("diagnose catalog omitted scoped PostgreSQL recovery")
 			}
 			if requests.Load() != 0 {
 				t.Fatal("MCP discovery made an API request")

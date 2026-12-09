@@ -28,7 +28,7 @@ type deploymentCheckRetryReceiptArgs struct {
 }
 
 func registerDeploymentCheckRetries(s *mcp.Server, m *management) {
-	register(s, m, getDeploymentCheckRetryTool, "Resume a deployment check retry by receipt ID and observe the exact GitHub attempt. May read GitHub status.", m.getDeploymentCheckRetry)
+	register(s, m, getDeploymentCheckRetryTool, "Watch the exact GitHub check retry by receipt ID.", m.getDeploymentCheckRetry)
 	if m.opts.AllowWrites {
 		register(s, m, planDeploymentCheckRetryTool, "Review one failed job on the current staged deployment. Returns the deployment, policy revision, job, attempt, and retry ID for consent. GitHub also reruns dependent jobs.", m.planDeploymentCheckRetry)
 		registerTool(s, m, applyDeploymentCheckRetryTool, "Apply a reviewed deployment check retry with user consent. Reusing the same receipt observes its status. GitHub may rerun dependent jobs.", false, m.applyDeploymentCheckRetry)

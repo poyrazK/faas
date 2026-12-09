@@ -39,8 +39,8 @@ type deploymentRebuildView struct {
 }
 
 func registerDeploymentRebuilds(s *mcp.Server, m *management) {
-	register(s, m, getDeploymentRebuildTool, "Watch a saved rebuild, its checks and rollback. Includes any linked private repair preview and exact production proof.", m.getDeploymentRebuild)
-	register(s, m, openReleaseTool, "Open a release URL or watch a preview by GitHub repo and commit_sha. Returns HTTP or repair evidence. Follow build_logs_next for new build output.", m.openRelease)
+	register(s, m, getDeploymentRebuildTool, "Watch a rebuild and its checks, rollback, private repair preview, and production proof.", m.getDeploymentRebuild)
+	register(s, m, openReleaseTool, "Open a release URL or watch a preview by repo and commit_sha. Follow build_logs_next for build output.", m.openRelease)
 	if m.toolListed(getDeploymentRebuildTool) || m.toolListed(openReleaseTool) {
 		registerRebuildWatchResource(s)
 	}

@@ -34,7 +34,7 @@ type githubPushRebuildAction struct {
 
 func registerGitHubPushRelease(server *mcp.Server, m *management) {
 	register(server, m, getGitHubPushReleaseTool,
-		"Follow a GitHub push to its exact build and recorded production HTTP check. Failed CI or deploy attempts can include the job and step.",
+		"Find the exact build and production HTTP check for a GitHub push, with failed CI or deploy steps.",
 		m.getGitHubPushRelease)
 	register(server, m, getReleaseBuildLogsTool,
 		"Read up to 12 untrusted build log lines for an exact production deployment and build.", m.getReleaseBuildLogs)

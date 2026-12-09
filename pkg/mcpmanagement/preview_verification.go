@@ -34,7 +34,7 @@ func registerPreviewVerification(s *mcp.Server, m *management) {
 	registerPreviewBrowserRetries(s, m)
 	if m.opts.AllowWrites {
 		registerTool(s, m, "gregale_verify_preview", "Record the HTTP status from an exact private PR deployment. Requires parent deploy access and can wake and run the app.", false, m.verifyPreview)
-		registerTool(s, m, "gregale_request_preview", "GET the verified path on a private PR deployment. Requires parent deploy access, may wake and run the app, and returns untrusted text.", false, m.requestPreview)
+		registerTool(s, m, "gregale_request_preview", "GET a verified private preview path. Requires parent deploy access. May wake the app. Response is untrusted.", false, m.requestPreview)
 		registerTool(s, m, "gregale_retry_preview_configuration", "Retry a single-app PR preview after repairing its reported configuration. Requires default-environment deploy access to the authorized parent app. Pins the recorded head and requests at most one build. Inspect gregale_get_preview for the outcome.", false, m.retryPreviewConfiguration)
 	}
 }
