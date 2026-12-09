@@ -5,6 +5,6 @@
     "start": "bun index.ts"
   },
   "dependencies": {
-    "hono": "4.6.20"
+    "hono": "4.13.24"
   }
 }

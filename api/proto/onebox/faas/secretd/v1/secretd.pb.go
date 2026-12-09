@@ -1559,6 +1559,110 @@ func (x *OpenEdgeHeaderSecretResponse) GetValue() string {
 	return ""
 }
 
+type OpenConsumerCredentialRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AppId         string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	ConsumerId    string                 `protobuf:"bytes,2,opt,name=consumer_id,json=consumerId,proto3" json:"consumer_id,omitempty"`
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenConsumerCredentialRequest) Reset() {
+	*x = OpenConsumerCredentialRequest{}
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenConsumerCredentialRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenConsumerCredentialRequest) ProtoMessage() {}
+
+func (x *OpenConsumerCredentialRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenConsumerCredentialRequest.ProtoReflect.Descriptor instead.
+func (*OpenConsumerCredentialRequest) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *OpenConsumerCredentialRequest) GetAppId() string {
+	if x != nil {
+		return x.AppId
+	}
+	return ""
+}
+
+func (x *OpenConsumerCredentialRequest) GetConsumerId() string {
+	if x != nil {
+		return x.ConsumerId
+	}
+	return ""
+}
+
+func (x *OpenConsumerCredentialRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type OpenConsumerCredentialResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Value         string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenConsumerCredentialResponse) Reset() {
+	*x = OpenConsumerCredentialResponse{}
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenConsumerCredentialResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenConsumerCredentialResponse) ProtoMessage() {}
+
+func (x *OpenConsumerCredentialResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenConsumerCredentialResponse.ProtoReflect.Descriptor instead.
+func (*OpenConsumerCredentialResponse) Descriptor() ([]byte, []int) {
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *OpenConsumerCredentialResponse) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
 type OpenTriggerConfigRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AppId         string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
@@ -1569,7 +1673,7 @@ type OpenTriggerConfigRequest struct {
 
 func (x *OpenTriggerConfigRequest) Reset() {
 	*x = OpenTriggerConfigRequest{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[23]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1581,7 +1685,7 @@ func (x *OpenTriggerConfigRequest) String() string {
 func (*OpenTriggerConfigRequest) ProtoMessage() {}
 
 func (x *OpenTriggerConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[23]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1594,7 +1698,7 @@ func (x *OpenTriggerConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenTriggerConfigRequest.ProtoReflect.Descriptor instead.
 func (*OpenTriggerConfigRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{23}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *OpenTriggerConfigRequest) GetAppId() string {
@@ -1621,7 +1725,7 @@ type OpenTriggerConfigResponse struct {
 
 func (x *OpenTriggerConfigResponse) Reset() {
 	*x = OpenTriggerConfigResponse{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[24]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1633,7 +1737,7 @@ func (x *OpenTriggerConfigResponse) String() string {
 func (*OpenTriggerConfigResponse) ProtoMessage() {}
 
 func (x *OpenTriggerConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[24]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1646,7 +1750,7 @@ func (x *OpenTriggerConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenTriggerConfigResponse.ProtoReflect.Descriptor instead.
 func (*OpenTriggerConfigResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{24}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *OpenTriggerConfigResponse) GetConfigJson() []byte {
@@ -1666,7 +1770,7 @@ type OpenLogDrainHeaderRequest struct {
 
 func (x *OpenLogDrainHeaderRequest) Reset() {
 	*x = OpenLogDrainHeaderRequest{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[25]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1678,7 +1782,7 @@ func (x *OpenLogDrainHeaderRequest) String() string {
 func (*OpenLogDrainHeaderRequest) ProtoMessage() {}
 
 func (x *OpenLogDrainHeaderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[25]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1691,7 +1795,7 @@ func (x *OpenLogDrainHeaderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenLogDrainHeaderRequest.ProtoReflect.Descriptor instead.
 func (*OpenLogDrainHeaderRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{25}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *OpenLogDrainHeaderRequest) GetAppId() string {
@@ -1717,7 +1821,7 @@ type OpenLogDrainHeaderResponse struct {
 
 func (x *OpenLogDrainHeaderResponse) Reset() {
 	*x = OpenLogDrainHeaderResponse{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[26]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1729,7 +1833,7 @@ func (x *OpenLogDrainHeaderResponse) String() string {
 func (*OpenLogDrainHeaderResponse) ProtoMessage() {}
 
 func (x *OpenLogDrainHeaderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[26]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1742,7 +1846,7 @@ func (x *OpenLogDrainHeaderResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenLogDrainHeaderResponse.ProtoReflect.Descriptor instead.
 func (*OpenLogDrainHeaderResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{26}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *OpenLogDrainHeaderResponse) GetHeader() string {
@@ -1763,7 +1867,7 @@ type OpenSidecarEnvRequest struct {
 
 func (x *OpenSidecarEnvRequest) Reset() {
 	*x = OpenSidecarEnvRequest{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[27]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1775,7 +1879,7 @@ func (x *OpenSidecarEnvRequest) String() string {
 func (*OpenSidecarEnvRequest) ProtoMessage() {}
 
 func (x *OpenSidecarEnvRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[27]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1788,7 +1892,7 @@ func (x *OpenSidecarEnvRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenSidecarEnvRequest.ProtoReflect.Descriptor instead.
 func (*OpenSidecarEnvRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{27}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *OpenSidecarEnvRequest) GetAppId() string {
@@ -1821,7 +1925,7 @@ type OpenSidecarEnvResponse struct {
 
 func (x *OpenSidecarEnvResponse) Reset() {
 	*x = OpenSidecarEnvResponse{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[28]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1833,7 +1937,7 @@ func (x *OpenSidecarEnvResponse) String() string {
 func (*OpenSidecarEnvResponse) ProtoMessage() {}
 
 func (x *OpenSidecarEnvResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[28]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1846,7 +1950,7 @@ func (x *OpenSidecarEnvResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenSidecarEnvResponse.ProtoReflect.Descriptor instead.
 func (*OpenSidecarEnvResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{28}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *OpenSidecarEnvResponse) GetValues() map[string]string {
@@ -1866,7 +1970,7 @@ type OpenCaptureKeyRequest struct {
 
 func (x *OpenCaptureKeyRequest) Reset() {
 	*x = OpenCaptureKeyRequest{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[29]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1878,7 +1982,7 @@ func (x *OpenCaptureKeyRequest) String() string {
 func (*OpenCaptureKeyRequest) ProtoMessage() {}
 
 func (x *OpenCaptureKeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[29]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1891,7 +1995,7 @@ func (x *OpenCaptureKeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenCaptureKeyRequest.ProtoReflect.Descriptor instead.
 func (*OpenCaptureKeyRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{29}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *OpenCaptureKeyRequest) GetAppId() string {
@@ -1918,7 +2022,7 @@ type OpenCaptureKeyResponse struct {
 
 func (x *OpenCaptureKeyResponse) Reset() {
 	*x = OpenCaptureKeyResponse{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[30]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1930,7 +2034,7 @@ func (x *OpenCaptureKeyResponse) String() string {
 func (*OpenCaptureKeyResponse) ProtoMessage() {}
 
 func (x *OpenCaptureKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[30]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1943,7 +2047,7 @@ func (x *OpenCaptureKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenCaptureKeyResponse.ProtoReflect.Descriptor instead.
 func (*OpenCaptureKeyResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{30}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *OpenCaptureKeyResponse) GetIdentity() string {
@@ -1970,7 +2074,7 @@ type SealedEntry struct {
 
 func (x *SealedEntry) Reset() {
 	*x = SealedEntry{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[31]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1982,7 +2086,7 @@ func (x *SealedEntry) String() string {
 func (*SealedEntry) ProtoMessage() {}
 
 func (x *SealedEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[31]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1995,7 +2099,7 @@ func (x *SealedEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SealedEntry.ProtoReflect.Descriptor instead.
 func (*SealedEntry) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{31}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SealedEntry) GetKey() string {
@@ -2036,7 +2140,7 @@ type OpenAppSecretsRequest struct {
 
 func (x *OpenAppSecretsRequest) Reset() {
 	*x = OpenAppSecretsRequest{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[32]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2048,7 +2152,7 @@ func (x *OpenAppSecretsRequest) String() string {
 func (*OpenAppSecretsRequest) ProtoMessage() {}
 
 func (x *OpenAppSecretsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[32]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2061,7 +2165,7 @@ func (x *OpenAppSecretsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenAppSecretsRequest.ProtoReflect.Descriptor instead.
 func (*OpenAppSecretsRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{32}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *OpenAppSecretsRequest) GetAppId() string {
@@ -2087,7 +2191,7 @@ type OpenAppSecretsResponse struct {
 
 func (x *OpenAppSecretsResponse) Reset() {
 	*x = OpenAppSecretsResponse{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[33]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2099,7 +2203,7 @@ func (x *OpenAppSecretsResponse) String() string {
 func (*OpenAppSecretsResponse) ProtoMessage() {}
 
 func (x *OpenAppSecretsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[33]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2112,7 +2216,7 @@ func (x *OpenAppSecretsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenAppSecretsResponse.ProtoReflect.Descriptor instead.
 func (*OpenAppSecretsResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{33}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *OpenAppSecretsResponse) GetValues() map[string]string {
@@ -2133,7 +2237,7 @@ type GrantPeerRequest struct {
 
 func (x *GrantPeerRequest) Reset() {
 	*x = GrantPeerRequest{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[34]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2145,7 +2249,7 @@ func (x *GrantPeerRequest) String() string {
 func (*GrantPeerRequest) ProtoMessage() {}
 
 func (x *GrantPeerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[34]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2158,7 +2262,7 @@ func (x *GrantPeerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrantPeerRequest.ProtoReflect.Descriptor instead.
 func (*GrantPeerRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{34}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GrantPeerRequest) GetAppId() string {
@@ -2192,7 +2296,7 @@ type GrantPeerResponse struct {
 
 func (x *GrantPeerResponse) Reset() {
 	*x = GrantPeerResponse{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[35]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2204,7 +2308,7 @@ func (x *GrantPeerResponse) String() string {
 func (*GrantPeerResponse) ProtoMessage() {}
 
 func (x *GrantPeerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[35]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2217,7 +2321,7 @@ func (x *GrantPeerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrantPeerResponse.ProtoReflect.Descriptor instead.
 func (*GrantPeerResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{35}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *GrantPeerResponse) GetExpiresAt() string {
@@ -2238,7 +2342,7 @@ type OpenVerificationSecretsRequest struct {
 
 func (x *OpenVerificationSecretsRequest) Reset() {
 	*x = OpenVerificationSecretsRequest{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[36]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2250,7 +2354,7 @@ func (x *OpenVerificationSecretsRequest) String() string {
 func (*OpenVerificationSecretsRequest) ProtoMessage() {}
 
 func (x *OpenVerificationSecretsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[36]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2263,7 +2367,7 @@ func (x *OpenVerificationSecretsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenVerificationSecretsRequest.ProtoReflect.Descriptor instead.
 func (*OpenVerificationSecretsRequest) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{36}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *OpenVerificationSecretsRequest) GetAppId() string {
@@ -2297,7 +2401,7 @@ type OpenVerificationSecretsResponse struct {
 
 func (x *OpenVerificationSecretsResponse) Reset() {
 	*x = OpenVerificationSecretsResponse{}
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[37]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2309,7 +2413,7 @@ func (x *OpenVerificationSecretsResponse) String() string {
 func (*OpenVerificationSecretsResponse) ProtoMessage() {}
 
 func (x *OpenVerificationSecretsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[37]
+	mi := &file_onebox_faas_secretd_v1_secretd_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2322,7 +2426,7 @@ func (x *OpenVerificationSecretsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenVerificationSecretsResponse.ProtoReflect.Descriptor instead.
 func (*OpenVerificationSecretsResponse) Descriptor() ([]byte, []int) {
-	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{37}
+	return file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *OpenVerificationSecretsResponse) GetValues() map[string]string {
@@ -2468,6 +2572,13 @@ const file_onebox_faas_secretd_v1_secretd_proto_rawDesc = "" +
 	"\rsecret_app_id\x18\x02 \x01(\tR\vsecretAppId\x12\x1b\n" +
 	"\tsecret_id\x18\x03 \x01(\tR\bsecretId\"4\n" +
 	"\x1cOpenEdgeHeaderSecretResponse\x12\x14\n" +
+	"\x05value\x18\x01 \x01(\tR\x05value\"k\n" +
+	"\x1dOpenConsumerCredentialRequest\x12\x15\n" +
+	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x1f\n" +
+	"\vconsumer_id\x18\x02 \x01(\tR\n" +
+	"consumerId\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"6\n" +
+	"\x1eOpenConsumerCredentialResponse\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\"P\n" +
 	"\x18OpenTriggerConfigRequest\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x1d\n" +
@@ -2535,7 +2646,7 @@ const file_onebox_faas_secretd_v1_secretd_proto_rawDesc = "" +
 	"\x1eREGISTRY_IMAGE_STATUS_PULLABLE\x10\x01\x12!\n" +
 	"\x1dREGISTRY_IMAGE_STATUS_REFUSED\x10\x02\x12#\n" +
 	"\x1fREGISTRY_IMAGE_STATUS_NOT_FOUND\x10\x03\x12!\n" +
-	"\x1dREGISTRY_IMAGE_STATUS_UNKNOWN\x10\x042\xe7\x0e\n" +
+	"\x1dREGISTRY_IMAGE_STATUS_UNKNOWN\x10\x042\xf1\x0f\n" +
 	"\aSecretd\x12\x84\x01\n" +
 	"\x15VerifyPostgresCutover\x124.onebox.faas.secretd.v1.VerifyPostgresCutoverRequest\x1a5.onebox.faas.secretd.v1.VerifyPostgresCutoverResponse\x12o\n" +
 	"\x0eOpenAppSecrets\x12-.onebox.faas.secretd.v1.OpenAppSecretsRequest\x1a..onebox.faas.secretd.v1.OpenAppSecretsResponse\x12`\n" +
@@ -2544,7 +2655,8 @@ const file_onebox_faas_secretd_v1_secretd_proto_rawDesc = "" +
 	"\x0eOpenSidecarEnv\x12-.onebox.faas.secretd.v1.OpenSidecarEnvRequest\x1a..onebox.faas.secretd.v1.OpenSidecarEnvResponse\x12{\n" +
 	"\x12OpenLogDrainHeader\x121.onebox.faas.secretd.v1.OpenLogDrainHeaderRequest\x1a2.onebox.faas.secretd.v1.OpenLogDrainHeaderResponse\x12x\n" +
 	"\x11OpenTriggerConfig\x120.onebox.faas.secretd.v1.OpenTriggerConfigRequest\x1a1.onebox.faas.secretd.v1.OpenTriggerConfigResponse\x12\x81\x01\n" +
-	"\x14OpenEdgeHeaderSecret\x123.onebox.faas.secretd.v1.OpenEdgeHeaderSecretRequest\x1a4.onebox.faas.secretd.v1.OpenEdgeHeaderSecretResponse\x12n\n" +
+	"\x14OpenEdgeHeaderSecret\x123.onebox.faas.secretd.v1.OpenEdgeHeaderSecretRequest\x1a4.onebox.faas.secretd.v1.OpenEdgeHeaderSecretResponse\x12\x87\x01\n" +
+	"\x16OpenConsumerCredential\x125.onebox.faas.secretd.v1.OpenConsumerCredentialRequest\x1a6.onebox.faas.secretd.v1.OpenConsumerCredentialResponse\x12n\n" +
 	"\rRegistryFetch\x12,.onebox.faas.secretd.v1.RegistryFetchRequest\x1a-.onebox.faas.secretd.v1.RegistryFetchResponse0\x01\x12\x8d\x01\n" +
 	"\x18MintInternalServiceToken\x127.onebox.faas.secretd.v1.MintInternalServiceTokenRequest\x1a8.onebox.faas.secretd.v1.MintInternalServiceTokenResponse\x12\x81\x01\n" +
 	"\x14MintWorkflowIdentity\x123.onebox.faas.secretd.v1.MintWorkflowIdentityRequest\x1a4.onebox.faas.secretd.v1.MintWorkflowIdentityResponse\x12~\n" +
@@ -2566,7 +2678,7 @@ func file_onebox_faas_secretd_v1_secretd_proto_rawDescGZIP() []byte {
 }
 
 var file_onebox_faas_secretd_v1_secretd_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_onebox_faas_secretd_v1_secretd_proto_msgTypes = make([]protoimpl.MessageInfo, 45)
+var file_onebox_faas_secretd_v1_secretd_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
 var file_onebox_faas_secretd_v1_secretd_proto_goTypes = []any{
 	(RegistryImageStatus)(0),                   // 0: onebox.faas.secretd.v1.RegistryImageStatus
 	(*CheckRegistryImagesRequest)(nil),         // 1: onebox.faas.secretd.v1.CheckRegistryImagesRequest
@@ -2592,79 +2704,83 @@ var file_onebox_faas_secretd_v1_secretd_proto_goTypes = []any{
 	(*RegistryFetchResponse)(nil),              // 21: onebox.faas.secretd.v1.RegistryFetchResponse
 	(*OpenEdgeHeaderSecretRequest)(nil),        // 22: onebox.faas.secretd.v1.OpenEdgeHeaderSecretRequest
 	(*OpenEdgeHeaderSecretResponse)(nil),       // 23: onebox.faas.secretd.v1.OpenEdgeHeaderSecretResponse
-	(*OpenTriggerConfigRequest)(nil),           // 24: onebox.faas.secretd.v1.OpenTriggerConfigRequest
-	(*OpenTriggerConfigResponse)(nil),          // 25: onebox.faas.secretd.v1.OpenTriggerConfigResponse
-	(*OpenLogDrainHeaderRequest)(nil),          // 26: onebox.faas.secretd.v1.OpenLogDrainHeaderRequest
-	(*OpenLogDrainHeaderResponse)(nil),         // 27: onebox.faas.secretd.v1.OpenLogDrainHeaderResponse
-	(*OpenSidecarEnvRequest)(nil),              // 28: onebox.faas.secretd.v1.OpenSidecarEnvRequest
-	(*OpenSidecarEnvResponse)(nil),             // 29: onebox.faas.secretd.v1.OpenSidecarEnvResponse
-	(*OpenCaptureKeyRequest)(nil),              // 30: onebox.faas.secretd.v1.OpenCaptureKeyRequest
-	(*OpenCaptureKeyResponse)(nil),             // 31: onebox.faas.secretd.v1.OpenCaptureKeyResponse
-	(*SealedEntry)(nil),                        // 32: onebox.faas.secretd.v1.SealedEntry
-	(*OpenAppSecretsRequest)(nil),              // 33: onebox.faas.secretd.v1.OpenAppSecretsRequest
-	(*OpenAppSecretsResponse)(nil),             // 34: onebox.faas.secretd.v1.OpenAppSecretsResponse
-	(*GrantPeerRequest)(nil),                   // 35: onebox.faas.secretd.v1.GrantPeerRequest
-	(*GrantPeerResponse)(nil),                  // 36: onebox.faas.secretd.v1.GrantPeerResponse
-	(*OpenVerificationSecretsRequest)(nil),     // 37: onebox.faas.secretd.v1.OpenVerificationSecretsRequest
-	(*OpenVerificationSecretsResponse)(nil),    // 38: onebox.faas.secretd.v1.OpenVerificationSecretsResponse
-	nil,                                        // 39: onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse.ValuesEntry
-	nil,                                        // 40: onebox.faas.secretd.v1.StorageObjectRequest.MetadataEntry
-	nil,                                        // 41: onebox.faas.secretd.v1.StorageObjectGrant.HeadersEntry
-	nil,                                        // 42: onebox.faas.secretd.v1.MintWorkflowIdentityRequest.QueryTemplateEntry
-	nil,                                        // 43: onebox.faas.secretd.v1.OpenSidecarEnvResponse.ValuesEntry
-	nil,                                        // 44: onebox.faas.secretd.v1.OpenAppSecretsResponse.ValuesEntry
-	nil,                                        // 45: onebox.faas.secretd.v1.OpenVerificationSecretsResponse.ValuesEntry
+	(*OpenConsumerCredentialRequest)(nil),      // 24: onebox.faas.secretd.v1.OpenConsumerCredentialRequest
+	(*OpenConsumerCredentialResponse)(nil),     // 25: onebox.faas.secretd.v1.OpenConsumerCredentialResponse
+	(*OpenTriggerConfigRequest)(nil),           // 26: onebox.faas.secretd.v1.OpenTriggerConfigRequest
+	(*OpenTriggerConfigResponse)(nil),          // 27: onebox.faas.secretd.v1.OpenTriggerConfigResponse
+	(*OpenLogDrainHeaderRequest)(nil),          // 28: onebox.faas.secretd.v1.OpenLogDrainHeaderRequest
+	(*OpenLogDrainHeaderResponse)(nil),         // 29: onebox.faas.secretd.v1.OpenLogDrainHeaderResponse
+	(*OpenSidecarEnvRequest)(nil),              // 30: onebox.faas.secretd.v1.OpenSidecarEnvRequest
+	(*OpenSidecarEnvResponse)(nil),             // 31: onebox.faas.secretd.v1.OpenSidecarEnvResponse
+	(*OpenCaptureKeyRequest)(nil),              // 32: onebox.faas.secretd.v1.OpenCaptureKeyRequest
+	(*OpenCaptureKeyResponse)(nil),             // 33: onebox.faas.secretd.v1.OpenCaptureKeyResponse
+	(*SealedEntry)(nil),                        // 34: onebox.faas.secretd.v1.SealedEntry
+	(*OpenAppSecretsRequest)(nil),              // 35: onebox.faas.secretd.v1.OpenAppSecretsRequest
+	(*OpenAppSecretsResponse)(nil),             // 36: onebox.faas.secretd.v1.OpenAppSecretsResponse
+	(*GrantPeerRequest)(nil),                   // 37: onebox.faas.secretd.v1.GrantPeerRequest
+	(*GrantPeerResponse)(nil),                  // 38: onebox.faas.secretd.v1.GrantPeerResponse
+	(*OpenVerificationSecretsRequest)(nil),     // 39: onebox.faas.secretd.v1.OpenVerificationSecretsRequest
+	(*OpenVerificationSecretsResponse)(nil),    // 40: onebox.faas.secretd.v1.OpenVerificationSecretsResponse
+	nil,                                        // 41: onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse.ValuesEntry
+	nil,                                        // 42: onebox.faas.secretd.v1.StorageObjectRequest.MetadataEntry
+	nil,                                        // 43: onebox.faas.secretd.v1.StorageObjectGrant.HeadersEntry
+	nil,                                        // 44: onebox.faas.secretd.v1.MintWorkflowIdentityRequest.QueryTemplateEntry
+	nil,                                        // 45: onebox.faas.secretd.v1.OpenSidecarEnvResponse.ValuesEntry
+	nil,                                        // 46: onebox.faas.secretd.v1.OpenAppSecretsResponse.ValuesEntry
+	nil,                                        // 47: onebox.faas.secretd.v1.OpenVerificationSecretsResponse.ValuesEntry
 }
 var file_onebox_faas_secretd_v1_secretd_proto_depIdxs = []int32{
 	2,  // 0: onebox.faas.secretd.v1.CheckRegistryImagesRequest.images:type_name -> onebox.faas.secretd.v1.RegistryImageCheck
 	3,  // 1: onebox.faas.secretd.v1.CheckRegistryImagesRequest.credentials:type_name -> onebox.faas.secretd.v1.RegistryCheckCredential
 	5,  // 2: onebox.faas.secretd.v1.CheckRegistryImagesResponse.results:type_name -> onebox.faas.secretd.v1.RegistryImageResult
 	0,  // 3: onebox.faas.secretd.v1.RegistryImageResult.status:type_name -> onebox.faas.secretd.v1.RegistryImageStatus
-	39, // 4: onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse.values:type_name -> onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse.ValuesEntry
-	40, // 5: onebox.faas.secretd.v1.StorageObjectRequest.metadata:type_name -> onebox.faas.secretd.v1.StorageObjectRequest.MetadataEntry
+	41, // 4: onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse.values:type_name -> onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse.ValuesEntry
+	42, // 5: onebox.faas.secretd.v1.StorageObjectRequest.metadata:type_name -> onebox.faas.secretd.v1.StorageObjectRequest.MetadataEntry
 	8,  // 6: onebox.faas.secretd.v1.GrantStorageObjectsRequest.objects:type_name -> onebox.faas.secretd.v1.StorageObjectRequest
-	41, // 7: onebox.faas.secretd.v1.StorageObjectGrant.headers:type_name -> onebox.faas.secretd.v1.StorageObjectGrant.HeadersEntry
+	43, // 7: onebox.faas.secretd.v1.StorageObjectGrant.headers:type_name -> onebox.faas.secretd.v1.StorageObjectGrant.HeadersEntry
 	10, // 8: onebox.faas.secretd.v1.GrantStorageObjectsResponse.grants:type_name -> onebox.faas.secretd.v1.StorageObjectGrant
-	42, // 9: onebox.faas.secretd.v1.MintWorkflowIdentityRequest.query_template:type_name -> onebox.faas.secretd.v1.MintWorkflowIdentityRequest.QueryTemplateEntry
+	44, // 9: onebox.faas.secretd.v1.MintWorkflowIdentityRequest.query_template:type_name -> onebox.faas.secretd.v1.MintWorkflowIdentityRequest.QueryTemplateEntry
 	18, // 10: onebox.faas.secretd.v1.RegistryFetchRequest.headers:type_name -> onebox.faas.secretd.v1.RegistryHeader
 	18, // 11: onebox.faas.secretd.v1.RegistryFetchHead.headers:type_name -> onebox.faas.secretd.v1.RegistryHeader
 	20, // 12: onebox.faas.secretd.v1.RegistryFetchResponse.head:type_name -> onebox.faas.secretd.v1.RegistryFetchHead
-	43, // 13: onebox.faas.secretd.v1.OpenSidecarEnvResponse.values:type_name -> onebox.faas.secretd.v1.OpenSidecarEnvResponse.ValuesEntry
-	32, // 14: onebox.faas.secretd.v1.OpenAppSecretsRequest.entries:type_name -> onebox.faas.secretd.v1.SealedEntry
-	44, // 15: onebox.faas.secretd.v1.OpenAppSecretsResponse.values:type_name -> onebox.faas.secretd.v1.OpenAppSecretsResponse.ValuesEntry
-	45, // 16: onebox.faas.secretd.v1.OpenVerificationSecretsResponse.values:type_name -> onebox.faas.secretd.v1.OpenVerificationSecretsResponse.ValuesEntry
+	45, // 13: onebox.faas.secretd.v1.OpenSidecarEnvResponse.values:type_name -> onebox.faas.secretd.v1.OpenSidecarEnvResponse.ValuesEntry
+	34, // 14: onebox.faas.secretd.v1.OpenAppSecretsRequest.entries:type_name -> onebox.faas.secretd.v1.SealedEntry
+	46, // 15: onebox.faas.secretd.v1.OpenAppSecretsResponse.values:type_name -> onebox.faas.secretd.v1.OpenAppSecretsResponse.ValuesEntry
+	47, // 16: onebox.faas.secretd.v1.OpenVerificationSecretsResponse.values:type_name -> onebox.faas.secretd.v1.OpenVerificationSecretsResponse.ValuesEntry
 	16, // 17: onebox.faas.secretd.v1.Secretd.VerifyPostgresCutover:input_type -> onebox.faas.secretd.v1.VerifyPostgresCutoverRequest
-	33, // 18: onebox.faas.secretd.v1.Secretd.OpenAppSecrets:input_type -> onebox.faas.secretd.v1.OpenAppSecretsRequest
-	35, // 19: onebox.faas.secretd.v1.Secretd.GrantPeer:input_type -> onebox.faas.secretd.v1.GrantPeerRequest
-	30, // 20: onebox.faas.secretd.v1.Secretd.OpenCaptureKey:input_type -> onebox.faas.secretd.v1.OpenCaptureKeyRequest
-	28, // 21: onebox.faas.secretd.v1.Secretd.OpenSidecarEnv:input_type -> onebox.faas.secretd.v1.OpenSidecarEnvRequest
-	26, // 22: onebox.faas.secretd.v1.Secretd.OpenLogDrainHeader:input_type -> onebox.faas.secretd.v1.OpenLogDrainHeaderRequest
-	24, // 23: onebox.faas.secretd.v1.Secretd.OpenTriggerConfig:input_type -> onebox.faas.secretd.v1.OpenTriggerConfigRequest
+	35, // 18: onebox.faas.secretd.v1.Secretd.OpenAppSecrets:input_type -> onebox.faas.secretd.v1.OpenAppSecretsRequest
+	37, // 19: onebox.faas.secretd.v1.Secretd.GrantPeer:input_type -> onebox.faas.secretd.v1.GrantPeerRequest
+	32, // 20: onebox.faas.secretd.v1.Secretd.OpenCaptureKey:input_type -> onebox.faas.secretd.v1.OpenCaptureKeyRequest
+	30, // 21: onebox.faas.secretd.v1.Secretd.OpenSidecarEnv:input_type -> onebox.faas.secretd.v1.OpenSidecarEnvRequest
+	28, // 22: onebox.faas.secretd.v1.Secretd.OpenLogDrainHeader:input_type -> onebox.faas.secretd.v1.OpenLogDrainHeaderRequest
+	26, // 23: onebox.faas.secretd.v1.Secretd.OpenTriggerConfig:input_type -> onebox.faas.secretd.v1.OpenTriggerConfigRequest
 	22, // 24: onebox.faas.secretd.v1.Secretd.OpenEdgeHeaderSecret:input_type -> onebox.faas.secretd.v1.OpenEdgeHeaderSecretRequest
-	19, // 25: onebox.faas.secretd.v1.Secretd.RegistryFetch:input_type -> onebox.faas.secretd.v1.RegistryFetchRequest
-	14, // 26: onebox.faas.secretd.v1.Secretd.MintInternalServiceToken:input_type -> onebox.faas.secretd.v1.MintInternalServiceTokenRequest
-	12, // 27: onebox.faas.secretd.v1.Secretd.MintWorkflowIdentity:input_type -> onebox.faas.secretd.v1.MintWorkflowIdentityRequest
-	9,  // 28: onebox.faas.secretd.v1.Secretd.GrantStorageObjects:input_type -> onebox.faas.secretd.v1.GrantStorageObjectsRequest
-	37, // 29: onebox.faas.secretd.v1.Secretd.OpenVerificationSecrets:input_type -> onebox.faas.secretd.v1.OpenVerificationSecretsRequest
-	6,  // 30: onebox.faas.secretd.v1.Secretd.OpenAppSecretsForDeveloper:input_type -> onebox.faas.secretd.v1.OpenAppSecretsForDeveloperRequest
-	1,  // 31: onebox.faas.secretd.v1.Secretd.CheckRegistryImages:input_type -> onebox.faas.secretd.v1.CheckRegistryImagesRequest
-	17, // 32: onebox.faas.secretd.v1.Secretd.VerifyPostgresCutover:output_type -> onebox.faas.secretd.v1.VerifyPostgresCutoverResponse
-	34, // 33: onebox.faas.secretd.v1.Secretd.OpenAppSecrets:output_type -> onebox.faas.secretd.v1.OpenAppSecretsResponse
-	36, // 34: onebox.faas.secretd.v1.Secretd.GrantPeer:output_type -> onebox.faas.secretd.v1.GrantPeerResponse
-	31, // 35: onebox.faas.secretd.v1.Secretd.OpenCaptureKey:output_type -> onebox.faas.secretd.v1.OpenCaptureKeyResponse
-	29, // 36: onebox.faas.secretd.v1.Secretd.OpenSidecarEnv:output_type -> onebox.faas.secretd.v1.OpenSidecarEnvResponse
-	27, // 37: onebox.faas.secretd.v1.Secretd.OpenLogDrainHeader:output_type -> onebox.faas.secretd.v1.OpenLogDrainHeaderResponse
-	25, // 38: onebox.faas.secretd.v1.Secretd.OpenTriggerConfig:output_type -> onebox.faas.secretd.v1.OpenTriggerConfigResponse
-	23, // 39: onebox.faas.secretd.v1.Secretd.OpenEdgeHeaderSecret:output_type -> onebox.faas.secretd.v1.OpenEdgeHeaderSecretResponse
-	21, // 40: onebox.faas.secretd.v1.Secretd.RegistryFetch:output_type -> onebox.faas.secretd.v1.RegistryFetchResponse
-	15, // 41: onebox.faas.secretd.v1.Secretd.MintInternalServiceToken:output_type -> onebox.faas.secretd.v1.MintInternalServiceTokenResponse
-	13, // 42: onebox.faas.secretd.v1.Secretd.MintWorkflowIdentity:output_type -> onebox.faas.secretd.v1.MintWorkflowIdentityResponse
-	11, // 43: onebox.faas.secretd.v1.Secretd.GrantStorageObjects:output_type -> onebox.faas.secretd.v1.GrantStorageObjectsResponse
-	38, // 44: onebox.faas.secretd.v1.Secretd.OpenVerificationSecrets:output_type -> onebox.faas.secretd.v1.OpenVerificationSecretsResponse
-	7,  // 45: onebox.faas.secretd.v1.Secretd.OpenAppSecretsForDeveloper:output_type -> onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse
-	4,  // 46: onebox.faas.secretd.v1.Secretd.CheckRegistryImages:output_type -> onebox.faas.secretd.v1.CheckRegistryImagesResponse
-	32, // [32:47] is the sub-list for method output_type
-	17, // [17:32] is the sub-list for method input_type
+	24, // 25: onebox.faas.secretd.v1.Secretd.OpenConsumerCredential:input_type -> onebox.faas.secretd.v1.OpenConsumerCredentialRequest
+	19, // 26: onebox.faas.secretd.v1.Secretd.RegistryFetch:input_type -> onebox.faas.secretd.v1.RegistryFetchRequest
+	14, // 27: onebox.faas.secretd.v1.Secretd.MintInternalServiceToken:input_type -> onebox.faas.secretd.v1.MintInternalServiceTokenRequest
+	12, // 28: onebox.faas.secretd.v1.Secretd.MintWorkflowIdentity:input_type -> onebox.faas.secretd.v1.MintWorkflowIdentityRequest
+	9,  // 29: onebox.faas.secretd.v1.Secretd.GrantStorageObjects:input_type -> onebox.faas.secretd.v1.GrantStorageObjectsRequest
+	39, // 30: onebox.faas.secretd.v1.Secretd.OpenVerificationSecrets:input_type -> onebox.faas.secretd.v1.OpenVerificationSecretsRequest
+	6,  // 31: onebox.faas.secretd.v1.Secretd.OpenAppSecretsForDeveloper:input_type -> onebox.faas.secretd.v1.OpenAppSecretsForDeveloperRequest
+	1,  // 32: onebox.faas.secretd.v1.Secretd.CheckRegistryImages:input_type -> onebox.faas.secretd.v1.CheckRegistryImagesRequest
+	17, // 33: onebox.faas.secretd.v1.Secretd.VerifyPostgresCutover:output_type -> onebox.faas.secretd.v1.VerifyPostgresCutoverResponse
+	36, // 34: onebox.faas.secretd.v1.Secretd.OpenAppSecrets:output_type -> onebox.faas.secretd.v1.OpenAppSecretsResponse
+	38, // 35: onebox.faas.secretd.v1.Secretd.GrantPeer:output_type -> onebox.faas.secretd.v1.GrantPeerResponse
+	33, // 36: onebox.faas.secretd.v1.Secretd.OpenCaptureKey:output_type -> onebox.faas.secretd.v1.OpenCaptureKeyResponse
+	31, // 37: onebox.faas.secretd.v1.Secretd.OpenSidecarEnv:output_type -> onebox.faas.secretd.v1.OpenSidecarEnvResponse
+	29, // 38: onebox.faas.secretd.v1.Secretd.OpenLogDrainHeader:output_type -> onebox.faas.secretd.v1.OpenLogDrainHeaderResponse
+	27, // 39: onebox.faas.secretd.v1.Secretd.OpenTriggerConfig:output_type -> onebox.faas.secretd.v1.OpenTriggerConfigResponse
+	23, // 40: onebox.faas.secretd.v1.Secretd.OpenEdgeHeaderSecret:output_type -> onebox.faas.secretd.v1.OpenEdgeHeaderSecretResponse
+	25, // 41: onebox.faas.secretd.v1.Secretd.OpenConsumerCredential:output_type -> onebox.faas.secretd.v1.OpenConsumerCredentialResponse
+	21, // 42: onebox.faas.secretd.v1.Secretd.RegistryFetch:output_type -> onebox.faas.secretd.v1.RegistryFetchResponse
+	15, // 43: onebox.faas.secretd.v1.Secretd.MintInternalServiceToken:output_type -> onebox.faas.secretd.v1.MintInternalServiceTokenResponse
+	13, // 44: onebox.faas.secretd.v1.Secretd.MintWorkflowIdentity:output_type -> onebox.faas.secretd.v1.MintWorkflowIdentityResponse
+	11, // 45: onebox.faas.secretd.v1.Secretd.GrantStorageObjects:output_type -> onebox.faas.secretd.v1.GrantStorageObjectsResponse
+	40, // 46: onebox.faas.secretd.v1.Secretd.OpenVerificationSecrets:output_type -> onebox.faas.secretd.v1.OpenVerificationSecretsResponse
+	7,  // 47: onebox.faas.secretd.v1.Secretd.OpenAppSecretsForDeveloper:output_type -> onebox.faas.secretd.v1.OpenAppSecretsForDeveloperResponse
+	4,  // 48: onebox.faas.secretd.v1.Secretd.CheckRegistryImages:output_type -> onebox.faas.secretd.v1.CheckRegistryImagesResponse
+	33, // [33:49] is the sub-list for method output_type
+	17, // [17:33] is the sub-list for method input_type
 	17, // [17:17] is the sub-list for extension type_name
 	17, // [17:17] is the sub-list for extension extendee
 	0,  // [0:17] is the sub-list for field type_name
@@ -2685,7 +2801,7 @@ func file_onebox_faas_secretd_v1_secretd_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_onebox_faas_secretd_v1_secretd_proto_rawDesc), len(file_onebox_faas_secretd_v1_secretd_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   45,
+			NumMessages:   47,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
