@@ -101,6 +101,26 @@ func TestAgentKeysOpenTheServerByTheirScopes(t *testing.T) {
 	}
 }
 
+// An agent key's sandboxes:write lists the sandbox write tools and nothing
+// else that writes; deploy:write still lists both (ADR-20261208082038 §4).
+func TestAgentKeySandboxScopeGrantsOnlySandboxWrites(t *testing.T) {
+	r := &remoteServer{opts: HTTPOptions{AllowWrites: true}}
+	for name, tc := range map[string]struct {
+		scopes          []string
+		writes, sandbox bool
+	}{
+		"sandboxes:write": {[]string{api.ScopeAgent, api.ScopeAppsRead, api.ScopeSandboxesWrite}, false, true},
+		"deploy:write":    {[]string{api.ScopeAgent, api.ScopeAppsRead, api.ScopeDeployWrite}, true, false},
+		"read only":       {[]string{api.ScopeAgent, api.ScopeAppsRead}, false, false},
+	} {
+		o := r.keyOptions(&keyConnection{scopes: tc.scopes, client: &api.Client{}})
+		m := &management{opts: o}
+		if o.AllowWrites != tc.writes || o.SandboxWrites != tc.sandbox || m.sandboxWrites() != (tc.writes || tc.sandbox) {
+			t.Errorf("%s: writes %v, sandbox %v", name, o.AllowWrites, o.SandboxWrites)
+		}
+	}
+}
+
 // Only agent keys open the server: a deploy key, an admin key and an agent key
 // that is also admin are refused with a pointer to agent keys; an unknown key
 // gets the OAuth challenge.
