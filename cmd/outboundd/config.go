@@ -83,16 +83,22 @@ var relayEnv = []struct {
 	{"FAAS_OUTBOUNDD_RELAY_TLS_KEY_PATH", func(c *Config) *string { return &c.RelayTLSKeyPath }},
 	{"FAAS_OUTBOUNDD_RELAY_TLS_CA_PATH", func(c *Config) *string { return &c.RelayTLSCAPath }},
 	{"FAAS_OUTBOUNDD_WORKLOAD_IDENTITY_JWKS_PATH", func(c *Config) *string { return &c.WorkloadIdentityJWKSPath }},
+	// The AI gateway's public host (ADR-1431): control_plane_service sets it
+	// when the manifest's ai_gateway.public_host is on, so opening the host
+	// needs no edit to outboundd.toml either.
+	{"FAAS_OUTBOUNDD_PUBLIC_LISTEN_ADDR", func(c *Config) *string { return &c.PublicListenAddr }},
 }
 
 // ApplyRelayEnv replaces each relay setting whose environment override is
-// set; an unset or empty variable keeps the TOML value.
-func (c *Config) ApplyRelayEnv(getenv func(string) string) {
+// set; an unset or empty variable keeps the TOML value. It refuses a public
+// listener the override moved off loopback, as LoadConfig does for the TOML.
+func (c *Config) ApplyRelayEnv(getenv func(string) string) error {
 	for _, env := range relayEnv {
 		if value := strings.TrimSpace(getenv(env.name)); value != "" {
 			*env.setting(c) = value
 		}
 	}
+	return c.validatePublicListen()
 }
 
 // AIGatewayRollout resolves the staged rollout from the TOML setting and the
