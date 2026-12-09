@@ -245,3 +245,13 @@ func (c AgeCodec) VerifyFingerprint(resource string, plain, fingerprint []byte) 
 func encryptionRoute(path string) bool {
 	return path == EncryptionPath || strings.HasPrefix(path, EncryptionPath+"/")
 }
+
+// forNamespace returns a codec for another namespace. The read keys are
+// immutable and shared; the active selection starts at the legacy key and is
+// loaded from that namespace's durable state before any write.
+func (c *KeyringCodec) forNamespace(namespace string) (*KeyringCodec, error) {
+	if c == nil || !validNamespace(namespace) {
+		return nil, ErrInvalid
+	}
+	return &KeyringCodec{namespace: namespace, legacyID: c.legacyID, keys: c.keys, activeID: c.legacyID}, nil
+}

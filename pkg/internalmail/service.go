@@ -85,6 +85,15 @@ type Service struct {
 	ManagedPostgresPlanExcessOutboxEnabled  func() bool
 	ManagedPostgresAwakeOutboxEnabled       func() bool
 	SecretRotationDueOutboxEnabled          func() bool
+
+	// Customer tenant namespaces (ADR-20261209094951).
+	TenantsEnabled   func() bool
+	TenantToken      string
+	TenantDailyLimit int
+	// DeliveryWorkers is how many concurrent delivery loops RunWorkers
+	// starts; zero means one.
+	DeliveryWorkers int
+	tenants         *tenantCache
 }
 
 func (s *Service) enabled() bool { return s != nil && s.Enabled != nil && s.Enabled() }
@@ -414,66 +423,73 @@ func validateReport(r Report) error {
 // DeliverOne owns one bounded attempt. A disabled flag means no claim, no
 // message decryption and no SMTP connection. Re-check immediately before DATA.
 func (s *Service) DeliverOne(ctx context.Context) error {
+	_, err := s.deliverNext(ctx)
+	return err
+}
+
+// deliverNext reports whether it claimed and settled a recipient, so a worker
+// with more due mail can go again without waiting.
+func (s *Service) deliverNext(ctx context.Context) (bool, error) {
 	if !s.enabled() {
-		return nil
+		return false, nil
 	}
 	if err := s.checkRecovery(ctx); err != nil {
 		if errors.Is(err, ErrRecoveryHeld) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	if !s.deliveryEnabled() {
 		if s.reputationEnabled() {
 			store, ok := s.Store.(reputationStore)
 			if !ok {
-				return ErrInvalid
+				return false, ErrInvalid
 			}
 			if err := store.refreshReputation(ctx); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if s.backpressureEnabled() {
 			store, ok := s.Store.(backpressureStore)
 			if !ok {
-				return ErrInvalid
+				return false, ErrInvalid
 			}
 			if _, err := store.refreshRelay(ctx); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if s.schedulingEnabled() || s.backpressureEnabled() || s.reputationEnabled() {
 			store, ok := s.Store.(timingStore)
 			if !ok {
-				return ErrInvalid
+				return false, ErrInvalid
 			}
-			return store.expireTimed(ctx)
+			return false, store.expireTimed(ctx)
 		}
-		return nil
+		return false, nil
 	}
 	if s.reputationEnabled() && !s.feedbackEnabled() {
-		return ErrFeedbackUnavailable
+		return false, ErrFeedbackUnavailable
 	}
 	if s.suppressionControlsEnabled() {
 		if _, ok := s.Store.(suppressionSafetyStore); !ok {
-			return ErrInvalid
+			return false, ErrInvalid
 		}
 	}
 	if codec, ok := s.Codec.(*KeyringCodec); ok {
 		store, supported := s.Store.(encryptionStore)
 		if !supported {
-			return ErrInvalid
+			return false, ErrInvalid
 		}
 		if err := store.refreshEncryptionSelection(ctx, codec); err != nil {
-			return err
+			return false, err
 		}
 	}
 	r, err := s.claimMail(ctx)
 	if errors.Is(err, ErrNotFound) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	state, code := s.prepareAndSubmit(ctx, r)
 	next := s.now()
@@ -482,7 +498,7 @@ func (s *Service) DeliverOne(ctx context.Context) error {
 	}
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return s.settleMail(settleCtx, r, state, code, next)
+	return true, s.settleMail(settleCtx, r, state, code, next)
 }
 
 func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (string, string) {

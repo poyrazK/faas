@@ -202,3 +202,10 @@ SELECT 'outcome',status,count(*)::bigint,0::float8,0::float8 FROM internal_mail_
 WHERE namespace=$1 AND updated_at>=now()-interval '24 hours' AND status IN ('accepted','bounced','failed','complained') GROUP BY status
 UNION ALL
 SELECT 'suppression','all',count(*)::bigint,0::float8,0::float8 FROM internal_mail_suppressions WHERE namespace=$1;
+
+-- name: DueTenantNamespaces :many
+SELECT DISTINCT r.namespace FROM internal_mail_recipients r
+WHERE r.namespace LIKE sqlc.arg(prefix)::text
+  AND ((r.status IN ('queued','deferred') AND r.next_attempt_at<=clock_timestamp())
+    OR (r.status='claimed' AND r.lease_until<clock_timestamp()))
+LIMIT sqlc.arg('limit');

@@ -21,6 +21,9 @@ type PGStore struct {
 	namespace  string
 	queries    *q.Queries
 	dailyLimit int
+	// maxPending is the namespace's ceiling on undelivered recipients. Zero
+	// means the platform pilot ceiling.
+	maxPending int
 }
 
 func (s *PGStore) Ready(ctx context.Context) error {
@@ -245,7 +248,11 @@ func (s *PGStore) checkAdmission(ctx context.Context, tx pgx.Tx, m Message, coun
 	if err != nil {
 		return err
 	}
-	if usage.Daily+int64(count) > int64(s.dailyLimit) || usage.Pending+int64(count) > api.InternalMailMaxPending {
+	maxPending := int64(api.InternalMailMaxPending)
+	if s.maxPending > 0 {
+		maxPending = int64(s.maxPending)
+	}
+	if usage.Daily+int64(count) > int64(s.dailyLimit) || usage.Pending+int64(count) > maxPending {
 		return ErrQuota
 	}
 	return nil

@@ -390,6 +390,39 @@ func (q *Queries) DomainByName(ctx context.Context, db DBTX, arg DomainByNamePar
 	return i, err
 }
 
+const dueTenantNamespaces = `-- name: DueTenantNamespaces :many
+SELECT DISTINCT r.namespace FROM internal_mail_recipients r
+WHERE r.namespace LIKE $1::text
+  AND ((r.status IN ('queued','deferred') AND r.next_attempt_at<=clock_timestamp())
+    OR (r.status='claimed' AND r.lease_until<clock_timestamp()))
+LIMIT $2
+`
+
+type DueTenantNamespacesParams struct {
+	Prefix string
+	Limit  int32
+}
+
+func (q *Queries) DueTenantNamespaces(ctx context.Context, db DBTX, arg DueTenantNamespacesParams) ([]string, error) {
+	rows, err := db.Query(ctx, dueTenantNamespaces, arg.Prefix, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var namespace string
+		if err := rows.Scan(&namespace); err != nil {
+			return nil, err
+		}
+		items = append(items, namespace)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const event = `-- name: Event :one
 SELECT id, namespace, recipient_id, kind, code, created_at FROM internal_mail_events WHERE namespace=$1 AND id=$2
 `

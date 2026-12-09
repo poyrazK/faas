@@ -220,3 +220,19 @@ const (
 	InternalMailSecretRotationDueTTL      = 48 * time.Hour
 	InternalMailSecretRotationDueMaxBytes = 3400
 )
+
+// Customer email on maild (ADR-20261209094951). Tenant namespaces hold one
+// customer's mail each. apid enforces plan allowances and trust limits; these
+// are maild's own ceilings per tenant namespace.
+const (
+	CustomerMailDefaultDailyRecipients = 10_000
+	CustomerMailMaxDailyRecipients     = 1_000_000
+	CustomerMailMaxPending             = 10_000
+	// InternalMailMaxDeliveryWorkers bounds the concurrent delivery loops in
+	// one maild process. Claims use FOR UPDATE SKIP LOCKED, so workers never
+	// take the same recipient.
+	InternalMailMaxDeliveryWorkers = 64
+	// CustomerMailDueTenantBatch is how many tenant namespaces with due mail a
+	// worker pass visits.
+	CustomerMailDueTenantBatch = 256
+)

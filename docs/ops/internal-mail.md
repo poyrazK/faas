@@ -70,6 +70,36 @@ controls, not customer plans. Opt only one chosen Gregale notification caller
 into a private internal transport for the initial pilot. Use the scoped producer
 transport below when enrolling additional notification callers.
 
+## Customer tenant namespaces
+
+Customer email (ADR-20261209094951) runs in this same maild process. Each
+customer's mail lives in its own tenant namespace, `t-` followed by the 32
+hex characters of the account or org UUID. Every per-namespace control
+above and below applies to each tenant unchanged: suppression, budgets,
+pacing, holds, encryption fences, recovery and retention.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `FAAS_INTERNAL_MAIL_TENANTS_ENABLED` | off | Exact `1`, together with the master gate, serves the private tenant routes and delivers tenant mail. |
+| `FAAS_INTERNAL_MAIL_TENANT_TOKEN` | none | Required with tenants on. At least 32 bytes and different from every other maild credential. It authorizes only tenant routes, and the service token never authorizes them. |
+| `FAAS_INTERNAL_MAIL_TENANT_DAILY_LIMIT` | 10000 | maild's own per-tenant daily ceiling (1 to 1,000,000). apid enforces plan allowances and trust limits below it. Each tenant may also hold up to 10,000 undelivered recipients. |
+| `FAAS_INTERNAL_MAIL_DELIVERY_WORKERS` | 1 | Concurrent delivery loops (1 to 64), for the platform and tenant namespaces alike. |
+
+The tenant routes are `POST|GET …/tenants/{namespace}/domains[/{id}]`,
+`POST …/domains/{id}/verify|disable`, `POST …/tenants/{namespace}/messages`
+and `GET …/messages/{id}[/events]` under `/internal/v1/mail`. They take the
+same bodies as the platform routes. The platform pilot allowlist does not
+apply to tenants; with tenants on, platform delivery no longer requires it
+(an empty allowlist then means platform mail is never dispatched).
+
+Each worker pass serves the platform namespace, then every tenant with due
+mail, starting at a different tenant per worker. A worker that delivered
+something goes again at once; an idle one waits one second.
+
+Bounce and relay reports are still matched in the platform namespace only.
+Tenant reports arrive with the inbound bounce MX in a later slice, so keep
+tenant delivery to test domains until then.
+
 ## Prepare Gregale's SMTP relay
 
 Run a maintained Postfix installation with persistent spool storage. The

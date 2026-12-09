@@ -51,6 +51,11 @@ func Handler(s *Service, token string) (http.Handler, error) {
 			return nil, err
 		}
 	}
+	if s.tenantsEnabled() {
+		if err := validateTenantToken(s.TenantToken, token, s.ReportToken, s.OperationsToken, s.FeedbackSources, s.Producers); err != nil {
+			return nil, err
+		}
+	}
 	mux := http.NewServeMux()
 	if s.Metrics != nil {
 		mux.Handle("GET /metrics", s.Metrics)
@@ -85,6 +90,7 @@ func Handler(s *Service, token string) (http.Handler, error) {
 	mux.HandleFunc("POST "+RetentionPath, s.postRetention)
 	s.registerOperations(mux)
 	s.registerProducers(mux)
+	s.registerTenants(mux)
 	if s.Monitoring != nil {
 		mux.Handle("GET "+MonitoringPath, s.Monitoring)
 	}
@@ -146,6 +152,14 @@ func Handler(s *Service, token string) (http.Handler, error) {
 			return
 		}
 		credential := expected
+		// The tenant token authorizes only tenant routes, and only it does.
+		if tenantRoute(r.URL.Path) {
+			if !s.tenantsEnabled() || !validToken(s.TenantToken) {
+				http.NotFound(w, r)
+				return
+			}
+			credential = sha256.Sum256([]byte("Bearer " + s.TenantToken))
+		}
 		if r.URL.Path == OperationsPath || strings.HasPrefix(r.URL.Path, OperationsPath+"/") {
 			if !s.operationsEnabled() || !validToken(s.OperationsToken) {
 				http.NotFound(w, r)

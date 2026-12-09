@@ -14,6 +14,7 @@ import (
 const (
 	EnableEnv                         = "FAAS_INTERNAL_MAIL_ENABLED"
 	DeliveryEnableEnv                 = "FAAS_INTERNAL_MAIL_DELIVERY_ENABLED"
+	TenantsEnableEnv                  = "FAAS_INTERNAL_MAIL_TENANTS_ENABLED"
 	ReportsEnableEnv                  = "FAAS_INTERNAL_MAIL_REPORTS_ENABLED"
 	FeedbackEnableEnv                 = "FAAS_INTERNAL_MAIL_FEEDBACK_ENABLED"
 	RetentionEnableEnv                = "FAAS_INTERNAL_MAIL_RETENTION_ENABLED"
@@ -168,6 +169,11 @@ func MFARecoveryAlertOutboxEnabled(getenv func(string) string) bool {
 	return getenv(MFARecoveryAlertOutboxEnableEnv) == "1" && ProducerOutboxEnabled(getenv)
 }
 
+// TenantsEnabled gates customer tenant namespaces (ADR-20261209094951).
+func TenantsEnabled(getenv func(string) string) bool {
+	return Enabled(getenv) && getenv(TenantsEnableEnv) == "1"
+}
+
 func RecoveryEnabled(getenv func(string) string) bool {
 	return Enabled(getenv) && getenv(RecoveryEnableEnv) == "1"
 }
@@ -192,6 +198,10 @@ type Config struct {
 	OperationsToken     string
 	AllowedRecipients   map[string]struct{}
 	DailyRecipientLimit int
+	Tenants             bool
+	TenantToken         string
+	TenantDailyLimit    int
+	DeliveryWorkers     int
 	Producers           map[string]Producer
 	PacingPolicy        PacingPolicy
 }
@@ -281,7 +291,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if !validToken(c.Token) {
 		return Config{}, errors.New("internal mail: a service token of at least 32 bytes is required")
 	}
-	if !validNamespace(c.Namespace) {
+	if !validNamespace(c.Namespace) || strings.HasPrefix(c.Namespace, tenantNamespacePrefix) {
 		return Config{}, errors.New("internal mail: invalid namespace")
 	}
 	if c.IdentityPath == "" && c.KeyringPath == "" {
@@ -306,7 +316,30 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			return Config{}, errors.New("internal mail: daily recipient limit must be between 1 and the internal maximum")
 		}
 	}
-	if c.Delivery && len(c.AllowedRecipients) == 0 {
+	c.DeliveryWorkers = 1
+	if value := getenv("FAAS_INTERNAL_MAIL_DELIVERY_WORKERS"); value != "" {
+		c.DeliveryWorkers, err = strconv.Atoi(value)
+		if err != nil || c.DeliveryWorkers < 1 || c.DeliveryWorkers > api.InternalMailMaxDeliveryWorkers {
+			return Config{}, errors.New("internal mail: delivery workers must be between 1 and the internal maximum")
+		}
+	}
+	c.Tenants = TenantsEnabled(getenv)
+	if c.Tenants {
+		c.TenantToken = getenv("FAAS_INTERNAL_MAIL_TENANT_TOKEN")
+		if err := validateTenantToken(c.TenantToken, c.Token, c.ReportToken, c.OperationsToken, c.FeedbackSources, c.Producers); err != nil {
+			return Config{}, err
+		}
+		c.TenantDailyLimit = api.CustomerMailDefaultDailyRecipients
+		if value := getenv("FAAS_INTERNAL_MAIL_TENANT_DAILY_LIMIT"); value != "" {
+			c.TenantDailyLimit, err = strconv.Atoi(value)
+			if err != nil || c.TenantDailyLimit < 1 || c.TenantDailyLimit > api.CustomerMailMaxDailyRecipients {
+				return Config{}, errors.New("internal mail: tenant daily limit must be between 1 and the customer maximum")
+			}
+		}
+	}
+	// The pilot allowlist guards the platform namespace. With tenants on, an
+	// empty allowlist only means platform mail is never dispatched.
+	if c.Delivery && len(c.AllowedRecipients) == 0 && !c.Tenants {
 		return Config{}, errors.New("internal mail: delivery requires an explicit pilot recipient allowlist")
 	}
 	return c, nil

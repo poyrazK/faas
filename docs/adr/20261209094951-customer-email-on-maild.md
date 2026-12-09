@@ -138,7 +138,7 @@ maild changes from one configured namespace to a namespace per request:
 ### 6. Interfaces (all in the first release)
 
 - **HTTP API, SDK and CLI.** `POST /v1/email/send` (one message, with
-  idempotency key, up to 50 recipients), `POST /v1/email/batch`,
+  idempotency key, up to 10 recipients, maild's existing per-message limit), `POST /v1/email/batch`,
   domain routes (`/v1/email/domains`: add, show records, verify, remove),
   suppression routes, and a message log (`/v1/email/messages`, status per
   recipient). `gregale email send|domains|suppressions|messages`. Go,

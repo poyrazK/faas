@@ -200,6 +200,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 		ManagedPostgresPlanExcessOutboxEnabled:  func() bool { return internalmail.ManagedPostgresPlanExcessOutboxEnabled(os.Getenv) },
 		ManagedPostgresAwakeOutboxEnabled:       func() bool { return internalmail.ManagedPostgresAwakeOutboxEnabled(os.Getenv) },
 		SecretRotationDueOutboxEnabled:          func() bool { return internalmail.SecretRotationDueOutboxEnabled(os.Getenv) },
+
+		TenantsEnabled:   func() bool { return internalmail.TenantsEnabled(os.Getenv) },
+		TenantToken:      cfg.TenantToken,
+		TenantDailyLimit: cfg.TenantDailyLimit,
+		DeliveryWorkers:  cfg.DeliveryWorkers,
 	}
 	monitor := internalmail.NewMonitor(store, service.Enabled, service.DeliveryEnabled, service.ReportsEnabled, service.FeedbackEnabled)
 	retentionMonitor := internalmail.NewRetentionMonitor(store, func() bool { return internalmail.RetentionEnabled(os.Getenv) }, cfg.RetentionPolicy)
@@ -281,7 +286,7 @@ func serve(ctx context.Context, log *slog.Logger, server *http.Server, listener 
 	workerDone := make(chan struct{})
 	var workers sync.WaitGroup
 	workers.Go(func() {
-		service.Run(workerCtx, func(error) { log.Error("maild delivery state update failed") })
+		service.RunWorkers(workerCtx, service.DeliveryWorkers, func(error) { log.Error("maild delivery state update failed") })
 	})
 	workers.Go(func() {
 		service.RunRetention(workerCtx, func(error) { log.Error("maild retention pass failed") })
