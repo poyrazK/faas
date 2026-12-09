@@ -240,6 +240,19 @@ func TestSandboxToolsAreTheirOwnToolsetForAccountConnections(t *testing.T) {
 		t.Fatalf("read-only catalog = %v", names)
 	}
 
+	// ADR-20261208082038 §4: sandboxes:write lists the sandbox write tools
+	// without app writes.
+	cs, ctx = connectSandboxClient(t, f, Options{SandboxWrites: true, Toolsets: []string{ToolsetAll}}, nil)
+	names = listedTools(t, ctx, cs)
+	for _, name := range sandboxTools {
+		if !names[name] {
+			t.Fatalf("a sandboxes:write connection misses %s", name)
+		}
+	}
+	if names["gregale_apply_deploy"] || names["gregale_apply_env_change"] {
+		t.Fatal("a sandboxes:write connection lists app writes")
+	}
+
 	for name, opts := range map[string]Options{
 		"app consent":          {AllowWrites: true, Toolsets: []string{ToolsetAll}, AllowedApps: map[string]string{"alpha": "app-1"}},
 		"organization":         {AllowWrites: true, Toolsets: []string{ToolsetAll}, Org: "acme"},

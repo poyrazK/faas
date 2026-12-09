@@ -734,3 +734,53 @@ func TestMCPConnectCursorHeadlessKeyRef(t *testing.T) {
 		t.Fatalf("Cursor Authorization header = %q, want Bearer ${GREGALE_AGENT_KEY}", got)
 	}
 }
+
+// ADR-20261208082038 §5: an agent that lists only the sandbox toolset gets a
+// key with sandboxes:write and no deploy access, headless and in CI; any
+// other toolset keeps deploy:write, and --scopes still overrides in CI.
+func TestMCPConnectSandboxToolsetNarrowsTheKey(t *testing.T) {
+	f := newMCPConnectFixture(t, "cursor")
+	if code, out, errOut := f.run(t, "--client", "cursor", "--headless", "--toolsets", "sandbox"); code != 0 {
+		t.Fatalf("headless exit %d\n%s\n%s", code, out, errOut)
+	}
+	if got := strings.Join(f.keyRequest.Scopes, ","); got != "agent,sandboxes:write" {
+		t.Fatalf("headless sandbox key scopes = %s", got)
+	}
+	if code, out, errOut := f.run(t, "--client", "cursor", "--headless", "--toolsets", "sandbox,core", "--force"); code != 0 {
+		t.Fatalf("headless mixed exit %d\n%s\n%s", code, out, errOut)
+	}
+	if got := strings.Join(f.keyRequest.Scopes, ","); got != "agent,deploy:write" {
+		t.Fatalf("headless mixed key scopes = %s", got)
+	}
+
+	gh := &ghFake{}
+	f.withGH(t, gh)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if code, out, errOut := f.run(t, "--ci", "--toolsets", "sandbox"); code != 0 {
+		t.Fatalf("ci exit %d\n%s\n%s", code, out, errOut)
+	}
+	if got := strings.Join(f.keyRequest.Scopes, ","); got != "agent,sandboxes:write" {
+		t.Fatalf("ci sandbox key scopes = %s", got)
+	}
+	workflow, err := os.ReadFile(filepath.Join(dir, ".github", "workflows", "gregale-agent.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(workflow), `"Gregale-MCP-Toolsets": "sandbox"`) {
+		t.Fatalf("workflow does not send the toolsets:\n%s", workflow)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal(workflow, &parsed); err != nil {
+		t.Fatalf("the workflow is not valid YAML: %v", err)
+	}
+	if code, out, errOut := f.run(t, "--ci", "--toolsets", "sandbox", "--scopes", "agent,deploy:write", "--force"); code != 0 {
+		t.Fatalf("ci override exit %d\n%s\n%s", code, out, errOut)
+	}
+	if got := strings.Join(f.keyRequest.Scopes, ","); got != "agent,deploy:write" {
+		t.Fatalf("--scopes did not override: %s", got)
+	}
+	if code, _, errOut := f.run(t, "--ci", "--toolsets", "bogus", "--force"); code == 0 || !strings.Contains(errOut, "unknown toolset") {
+		t.Fatalf("bogus toolsets: exit %d %s", code, errOut)
+	}
+}
