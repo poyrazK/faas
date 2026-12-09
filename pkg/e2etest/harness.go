@@ -465,6 +465,10 @@ failure_report_dir = %q
 		// socket (/run/faas/schedd.sock). Re-point the row at the
 		// per-test socket so synth dispatch can find schedd.
 		setDefaultLocalScheddTarget(t, pool, sockPath, h.VMMDSock)
+		if h.grants != nil {
+			// A compute node's schedd also holds no store key after slice 5.
+			h.startGrantedComputeSchedd(t, bin, tmp, dbURL, signPubPath)
+		}
 	}
 
 	if which&Gatewayd != 0 {
