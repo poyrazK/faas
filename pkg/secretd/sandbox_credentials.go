@@ -95,8 +95,11 @@ func (s *Server) SealSandboxCredential(ctx context.Context, req *secretdpb.SealS
 	}
 	plain := []byte(value)
 	defer clear(plain)
-	if len(plain) == 0 || len(plain) > api.SandboxCredentialValueMaxBytes {
-		return refuse(ReasonNotAuthorized, codes.FailedPrecondition, "the value is empty or over a sandbox credential's size limit")
+	if !api.ValidSandboxCredentialValue(value) {
+		// The proxy could not put it in a request: refuse it before the
+		// session is admitted, not at its boot.
+		return refuse(ReasonNotAuthorized, codes.FailedPrecondition,
+			"a sandbox credential's value is 1 to 4096 bytes of printable ASCII, without line breaks")
 	}
 	sealed, err := secretbox.SealBytes(s.sandboxRecipient, api.SandboxCredentialsNamespace(set), plain, api.SandboxCredentialValueMaxBytes)
 	if err != nil {

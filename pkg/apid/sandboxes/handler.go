@@ -246,9 +246,6 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	httpkit.WriteJSON(w, http.StatusCreated, h.view(acct, sb, true))
 }
 
-// sessionCreator names who creates a session for secretd's record of a
-// group credential open (ADR-20261208174206 §4): the API key, else the
-// account.
 // groupCredentialAccess is what using a secret group in a session needs
 // (ADR-20261208174206 §4): what linking a group needs, the secrets:write
 // scope (a dashboard session acts as admin). An organization's or an app's
@@ -270,6 +267,9 @@ func groupCredentialAccess(r *http.Request) *api.Problem {
 	return nil
 }
 
+// sessionCreator names who creates a session for secretd's record of a
+// group credential open (ADR-20261208174206 §4): the API key, else the
+// account.
 func sessionCreator(r *http.Request, acct state.Account) string {
 	if _, key, _ := middleware.AccountFromContext(r); key != nil {
 		return "key:" + key.ID
@@ -288,9 +288,6 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 		return agentstore.SandboxAdmission{}, prob
 	}
 	admission, prob := h.admission(ctx, acct, *body)
-	if prob == nil {
-		prob = h.credentials(ctx, acct, body.Credentials, credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}, &admission)
-	}
 	admission.AppReadAllowed = CanAccessLinkedApp(r, acct)
 	if prob == nil && body.CLIApp != "" {
 		if admission.TenantID != "" || !admission.AppReadAllowed {
@@ -307,6 +304,11 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 		if _, key, _ := middleware.AccountFromContext(r); key != nil {
 			admission.CLIAppIssuerKeyID = key.ID
 		}
+	}
+	// Credentials after the other checks: secretd records each group value
+	// it seals, which a request refused later should not leave behind.
+	if prob == nil {
+		prob = h.credentials(ctx, acct, body.Credentials, credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}, &admission)
 	}
 	if prob == nil && body.Image != "" {
 		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)

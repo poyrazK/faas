@@ -12985,6 +12985,14 @@ var (
 	// SandboxCredentialCAValidityDays is how long a session's broker CA is
 	// valid (ADR-20261208174206 §5).
 	SandboxCredentialCAValidityDays = 400
+	// SandboxCredentialLeafValidityHours is how long a host certificate the
+	// proxy issues from a session's CA is valid; it is reissued an hour
+	// before (ADR-20261208174206 §5).
+	SandboxCredentialLeafValidityHours = 24
+	// AgentEgressBrokerLeavesMax bounds the host certificates agentproxyd
+	// keeps per brokered registration: a *. host would otherwise let a
+	// guest mint one per made-up name.
+	AgentEgressBrokerLeavesMax = 64
 	// SandboxEgressProxiesMax bounds the customer egress proxies an account
 	// registers (ADR-20261202083459 §1). Free registers none.
 	SandboxEgressProxiesMax = [4]int{0, 2, 5, 20}

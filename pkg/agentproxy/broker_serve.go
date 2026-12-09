@@ -48,6 +48,12 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 
 	var outcome atomic.Value
 	outcome.Store(OutcomeAccepted)
+	// The transport dials on its own goroutines, some after this returns:
+	// the status goes into rec only once the server is closed.
+	var proxyStatus atomic.Int64
+	if reg.Upstream != nil {
+		rec.Via = reg.Upstream.Display()
+	}
 	transport := &http.Transport{
 		ForceAttemptHTTP2:   true,
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: p.UpstreamRoots},
@@ -57,7 +63,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			if reg.Upstream != nil {
 				c, o, status := p.dialUpstream(ctx, rec.Egress, reg.Upstream, net.JoinHostPort(host, strconv.Itoa(int(dst.Port()))))
-				rec.ProxyStatus = status
+				proxyStatus.Store(int64(status))
 				if o != "" {
 					outcome.Store(o)
 					return nil, errors.New(o)
@@ -107,6 +113,9 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 			r = r.WithContext(context.WithValue(r.Context(), brokerUsedKey{}, used))
 		}
 		rp.ServeHTTP(w, r)
+		// Trailers arrive after the body, into w's header map: scrub them
+		// before the server sends them.
+		scrubResponse(w.Header(), used)
 	})
 
 	srv := &http.Server{
@@ -130,6 +139,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 	}
 	_ = srv.Close()
 	rec.Swaps = swaps.Load()
+	rec.ProxyStatus = int(proxyStatus.Load())
 	rec.BytesUp, rec.BytesDown = counted.read.Load(), counted.written.Load()
 	return outcome.Load().(string)
 }

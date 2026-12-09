@@ -36,7 +36,7 @@ The per-session domain allowlist the owner also asked for exists: `network.allow
 - `hosts` are where the value may go: 1 to `SandboxCredentialHostsMax` (10) lowercase DNS names of at least two labels. A name matches itself only. `*.example.com` matches every name below `example.com`, not `example.com` itself.
 - The value comes from **exactly one** of:
   - `secret: {group, key}`, a value in one of the account's secret groups (§4);
-  - `value`, given inline, 1 to `SandboxCredentialValueMaxBytes` (4,096) bytes, no NUL, CR or LF.
+  - `value`, given inline, 1 to `SandboxCredentialValueMaxBytes` (4,096) bytes of printable ASCII (0x20–0x7E), for an inline value and a secret group value alike (secretd refuses another before the session is admitted). That also bounds a value's JSON at twice its length, which the registration body cap counts on.
 - Where the value may be put (§3): always the `Authorization` header; also the header names in `headers` and the query parameters in `query` (at most 8 each).
 - The session's `network.mode` must be `web` or `registries`. A `none` session has nowhere to send a credential, so it is refused.
 
@@ -84,7 +84,7 @@ The politeness caps, the blocklist and the connection log apply as they do to a 
 ### 5. The session CA
 
 - At admission apid makes one ECDSA P-256 CA per session:
-  - subject `Gregale sandbox egress <session id>`;
+  - subject `Gregale sandbox egress <credential set>`: apid draws the CA before the session row exists, and a fork keeps its source's set (`sandbox_sessions.credentials_set`);
   - **name-constrained** to the session's credential hosts (`permittedDNSDomains`; a `*.` host permits its parent's subtree);
   - valid from one hour before creation for `SandboxCredentialCAValidity` (400 days, the longest a persistent session's lifetime cap allows).
 - The private key is sealed with the values (§6). The certificate is stored in the clear.
@@ -154,7 +154,8 @@ The first release (owner) carries credentials everywhere a session is made:
 | `SandboxCredentialValueMaxBytes` | 4,096 |
 | `SandboxCredentialFieldsMax` | 8 headers and 8 query names per credential |
 | `SandboxCredentialCAValidity` | 400 days |
-| `SandboxCredentialLeafValidity` | 24 hours |
+| `SandboxCredentialLeafValidityHours` | 24 |
+| `AgentEgressBrokerLeavesMax` (host certificates agentproxyd caches per brokered registration; one key signs them all) | 64 |
 
 ## Rollout
 

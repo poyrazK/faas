@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -21,6 +22,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
@@ -57,6 +60,8 @@ func TestNewBrokerRefusesWhatVmmdShouldNeverSend(t *testing.T) {
 		"repeated placeholder": func(s *BrokerSpec) { s.Credentials[1].Placeholder = testPlaceholder },
 		"value with CRLF":      func(s *BrokerSpec) { s.Credentials[0].Value = "a\r\nX-Evil: 1" },
 		"empty value":          func(s *BrokerSpec) { s.Credentials[0].Value = "" },
+		"value with a tab":     func(s *BrokerSpec) { s.Credentials[0].Value = "a\tb" },
+		"non-ASCII value":      func(s *BrokerSpec) { s.Credentials[0].Value = "tökén" },
 		"no hosts":             func(s *BrokerSpec) { s.Credentials[0].Hosts = nil },
 		"single label host":    func(s *BrokerSpec) { s.Credentials[0].Hosts = []string{"localhost"} },
 		"address host":         func(s *BrokerSpec) { s.Credentials[0].Hosts = []string{"10.0.0.1"} },
@@ -149,8 +154,11 @@ func brokerHarness(t *testing.T) (client func(trustSession, trustUpstream bool) 
 	}
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Echo", r.Header.Get("Authorization"))
+		w.Header().Set("Trailer", "X-Echo-Trailer")
 		_ = json.NewEncoder(w).Encode(map[string]any{"host": r.Host, "auth": r.Header.Get("Authorization"),
 			"api_key": r.Header.Get("X-Api-Key"), "query": r.URL.RawQuery, "proto": r.Proto})
+		// A trailer echoes it too, after the body.
+		w.Header().Set("X-Echo-Trailer", r.Header.Get("Authorization"))
 	}))
 	upstream.EnableHTTP2 = true
 	upstream.TLS = &tls.Config{GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) { return upCA.leaf(h.ServerName) }}
@@ -251,6 +259,9 @@ func TestBrokeredConnectionSwapsOnTheWayOut(t *testing.T) {
 	if echo := resp.Header.Get("X-Echo"); echo != "Bearer "+testPlaceholder {
 		t.Errorf("the response header echoed the value: %q", echo)
 	}
+	if echo := resp.Trailer.Get("X-Echo-Trailer"); echo != "Bearer "+testPlaceholder {
+		t.Errorf("the response trailer echoed the value: %q", echo)
+	}
 
 	// Domain fronting: Host names another host than the SNI.
 	req, _ = http.NewRequest(http.MethodGet, "https://api.example.com/", nil)
@@ -321,6 +332,31 @@ func TestBrokeredBasicAuthAndWildcardHosts(t *testing.T) {
 	// Only the credential for this host is swapped.
 	if got["auth"] != "Bearer "+testValue2+" "+testPlaceholder {
 		t.Errorf("wildcard = %q", got["auth"])
+	}
+}
+
+// A *. host must not let a guest grow the proxy's certificates without
+// bound: one key signs every leaf, and the cache keeps at most
+// AgentEgressBrokerLeavesMax of them.
+func TestBrokerLeafCacheIsBounded(t *testing.T) {
+	b, err := NewBroker(testBrokerSpec(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key any
+	for i := range api.AgentEgressBrokerLeavesMax * 3 {
+		c, err := b.leaf(fmt.Sprintf("n%d.svc.example.net", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if key == nil {
+			key = c.PrivateKey
+		} else if c.PrivateKey != key {
+			t.Fatal("a leaf has its own key")
+		}
+	}
+	if n := len(b.leaves); n > api.AgentEgressBrokerLeavesMax {
+		t.Fatalf("%d cached leaves, want at most %d", n, api.AgentEgressBrokerLeavesMax)
 	}
 }
 

@@ -25,15 +25,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// Broker limits; pkg/api/limits.go holds the same values for apid.
-const (
-	BrokerCredentialsMax  = 20
-	BrokerHostsMax        = 10
-	BrokerValueMaxBytes   = 4096
-	BrokerFieldsMax       = 8
-	brokerLeafValidity    = 24 * time.Hour
+// Broker limits are pkg/api/limits.go's (ADR-20261208174206 §1, §5).
+var (
+	BrokerCredentialsMax  = api.SandboxCredentialsMax
+	BrokerHostsMax        = api.SandboxCredentialHostsMax
+	BrokerValueMaxBytes   = api.SandboxCredentialValueMaxBytes
+	BrokerFieldsMax       = api.SandboxCredentialFieldsMax
+	brokerLeafValidity    = time.Duration(api.SandboxCredentialLeafValidityHours) * time.Hour
 	brokerLeafRenewBefore = time.Hour
 )
 
@@ -76,6 +78,9 @@ type Broker struct {
 
 	mu     sync.Mutex
 	leaves map[string]*tls.Certificate
+	// leafKey is every leaf's key: a host certificate costs one signature,
+	// not a key generation too.
+	leafKey *ecdsa.PrivateKey
 }
 
 // ErrBadBroker refuses a broker spec vmmd should never send.
@@ -96,8 +101,8 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 			return nil, fmt.Errorf("%w: credential %d: bad or repeated placeholder", ErrBadBroker, i)
 		}
 		seen[c.Placeholder] = true
-		if c.Value == "" || len(c.Value) > BrokerValueMaxBytes || strings.ContainsAny(c.Value, "\x00\r\n") {
-			return nil, fmt.Errorf("%w: credential %d: a value is 1 to %d bytes without NUL, CR or LF", ErrBadBroker, i, BrokerValueMaxBytes)
+		if !api.ValidSandboxCredentialValue(c.Value) {
+			return nil, fmt.Errorf("%w: credential %d: a value is 1 to %d bytes of printable ASCII", ErrBadBroker, i, BrokerValueMaxBytes)
 		}
 		if len(c.Hosts) == 0 || len(c.Hosts) > BrokerHostsMax {
 			return nil, fmt.Errorf("%w: credential %d: 1 to %d hosts", ErrBadBroker, i, BrokerHostsMax)
@@ -203,10 +208,14 @@ func (b *Broker) leaf(host string) (*tls.Certificate, error) {
 	if c, ok := b.leaves[host]; ok && now.Add(brokerLeafRenewBefore).Before(c.Leaf.NotAfter) {
 		return c, nil
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, err
+	if b.leafKey == nil {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		b.leafKey = key
 	}
+	key := b.leafKey
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
 	if err != nil {
 		return nil, err
@@ -233,6 +242,14 @@ func (b *Broker) leaf(host string) (*tls.Certificate, error) {
 		return nil, err
 	}
 	c := &tls.Certificate{Certificate: [][]byte{der, b.ca.Raw}, PrivateKey: key, Leaf: leaf}
+	if len(b.leaves) >= api.AgentEgressBrokerLeavesMax {
+		// A full cache drops one certificate; a name that comes back costs
+		// one signature.
+		for h := range b.leaves {
+			delete(b.leaves, h)
+			break
+		}
+	}
 	b.leaves[host] = c
 	return c, nil
 }

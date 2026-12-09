@@ -52,10 +52,15 @@ var ErrBrokerIgnored = errors.New("agent proxy registered the VM without its cre
 // Register adds or renews addr's registration. With an upstream or a
 // broker, the gateway must echo it, or the registration fails closed.
 func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *BrokerSpec) error {
-	body, err := json.Marshal(RegistrationRequest{AccountID: accountID, SandboxID: sandboxID, Upstream: upstream, Broker: broker})
-	if err != nil {
+	// Unescaped, a value's encoding is at most twice its length
+	// (registrationBodyMax).
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(RegistrationRequest{AccountID: accountID, SandboxID: sandboxID, Upstream: upstream, Broker: broker}); err != nil {
 		return fmt.Errorf("encode registration: %w", err)
 	}
+	body := buf.Bytes()
 	resp, err := c.do(ctx, http.MethodPut, addr, body, http.StatusOK)
 	if err != nil || (upstream == "" && broker == nil) {
 		return err

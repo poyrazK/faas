@@ -7,6 +7,7 @@ package sandboxes
 // them; the guest sees placeholders.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base32"
@@ -126,10 +127,13 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		sealed.Credentials = append(sealed.Credentials, sc)
 		views = append(views, view)
 	}
-	plain, err := json.Marshal(sealed)
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(sealed); err != nil {
 		return api.ErrCapacity("could not encode the credentials")
 	}
+	plain := buf.Bytes()
 	if len(plain) > SandboxCredentialsPlainMax {
 		return api.ErrValidation("the credentials are too large together")
 	}

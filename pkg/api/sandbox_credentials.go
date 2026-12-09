@@ -121,6 +121,22 @@ var sandboxCredentialReservedEnv = map[string]bool{
 	"DENO_CERT": true, "GREGALE_FORKED_FROM": true,
 }
 
+// ValidSandboxCredentialValue is a value the proxy can put in a header or
+// a query: 1 to SandboxCredentialValueMaxBytes of printable ASCII. It also
+// bounds the value's JSON encoding at twice its length (ADR-20261208174206
+// §6), which the registration's size cap counts on.
+func ValidSandboxCredentialValue(v string) bool {
+	if v == "" || len(v) > SandboxCredentialValueMaxBytes {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x20 || v[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidateSandboxCredentials checks a create request's credentials and
 // answers the first problem, nil when they are all good.
 func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
@@ -152,8 +168,8 @@ func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
 		if c.Secret != nil && (strings.TrimSpace(c.Secret.Group) == "" || strings.TrimSpace(c.Secret.Key) == "") {
 			return ErrValidation(at + ".secret needs a group and a key")
 		}
-		if c.Value != "" && (len(c.Value) > SandboxCredentialValueMaxBytes || strings.ContainsAny(c.Value, "\x00\r\n")) {
-			return ErrValidation(fmt.Sprintf("%s.value must be 1 to %d bytes without NUL, CR or LF", at, SandboxCredentialValueMaxBytes))
+		if c.Value != "" && !ValidSandboxCredentialValue(c.Value) {
+			return ErrValidation(fmt.Sprintf("%s.value must be 1 to %d bytes of printable ASCII", at, SandboxCredentialValueMaxBytes))
 		}
 		if len(c.Headers) > SandboxCredentialFieldsMax || len(c.Query) > SandboxCredentialFieldsMax {
 			return ErrValidation(fmt.Sprintf("%s takes at most %d headers and %d query names", at, SandboxCredentialFieldsMax, SandboxCredentialFieldsMax))

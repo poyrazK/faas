@@ -24,8 +24,10 @@ type RegistrationRequest struct {
 }
 
 // registrationBodyMax bounds a registration: a broker carries a CA and up
-// to BrokerCredentialsMax values of BrokerValueMaxBytes.
-const registrationBodyMax = 128 << 10
+// to BrokerCredentialsMax values of BrokerValueMaxBytes printable ASCII,
+// which vmmd encodes without HTML escaping, so at most twice their length
+// (160 KiB), with their hosts and field names.
+const registrationBodyMax = 256 << 10
 
 // RegistrationResponse is a stored registration.
 type RegistrationResponse struct {

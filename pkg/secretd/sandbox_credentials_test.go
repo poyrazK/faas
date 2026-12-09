@@ -57,6 +57,9 @@ func TestSealSandboxCredential(t *testing.T) {
 		sandboxAccount + "/ci/GITHUB_TOKEN": f.seal(t, sandboxAccount, secretbox.Envelope{"GITHUB_TOKEN": "ghp_secret"}),
 		// A row whose envelope another account sealed.
 		sandboxAccount + "/ci/STOLEN": f.seal(t, otherAccount, secretbox.Envelope{"STOLEN": "x"}),
+		// A PEM: the proxy could not put it in a header, so it is refused
+		// at admission, not at the session's boot.
+		sandboxAccount + "/ci/PEM": f.seal(t, sandboxAccount, secretbox.Envelope{"PEM": "-----BEGIN KEY-----\nabc\n-----END KEY-----"}),
 	}}
 	server := secretd.NewServer(store, []*age.X25519Identity{f.id}, 0, slog.New(slog.NewTextHandler(io.Discard, nil))).
 		WithPeerNode(func(context.Context) (string, error) { return f.caller, nil }).
@@ -91,6 +94,7 @@ func TestSealSandboxCredential(t *testing.T) {
 	}{
 		"missing value":        {"ci", "NOPE", codes.NotFound},
 		"another account's":    {"ci", "STOLEN", codes.FailedPrecondition},
+		"a multi-line value":   {"ci", "PEM", codes.FailedPrecondition},
 		"malformed group name": {"CI!", "GITHUB_TOKEN", codes.InvalidArgument},
 	} {
 		if _, code := seal(tc.group, tc.key); code != tc.want {
