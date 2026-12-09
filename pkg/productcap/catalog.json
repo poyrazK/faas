@@ -185,7 +185,7 @@
       "name": "AI managed prompts",
       "category": "data",
       "description": "Version prompts apps call by name, with canaries, rollback and evaluations.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
