@@ -150,7 +150,7 @@ func cmdLogsExport(args []string) int {
 		return 130
 	}
 	if partial {
-		fmt.Fprintln(osStderr, "Runtime log export is partial; see the final NDJSON summary for affected services and sources.")
+		_, _ = fmt.Fprintln(osStderr, "Runtime log export is partial; see the final NDJSON summary for affected services and sources.")
 		return 3
 	}
 	return 0
@@ -407,7 +407,7 @@ func (e *runtimeExport) limitReason(ctx context.Context) string {
 }
 
 func (e *runtimeExport) read(ctx context.Context, res *runtimeExportService, source runtimeExportGap, body io.ReadCloser) runtimeExportGap {
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	maxRead := min(int64(runtimeExportStreamLimit), runtimeExportInputLimit-e.bytes)
 	raw, err := io.ReadAll(io.LimitReader(body, maxRead+1))
 	e.bytes += int64(len(raw))

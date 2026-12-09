@@ -24,7 +24,7 @@ func (f *fakeAppTaskReader) GetAppTask(_ context.Context, slug, id string) (api.
 func TestFailedDeployPrintsReleaseCommandOutput(t *testing.T) {
 	reader := &fakeAppTaskReader{task: api.AppTaskResponse{
 		StdoutTail: "about to fail\n",
-		StderrTail: "MIGRATION_BOOM: column foo does not exist\n",
+		StderrTail: "connecting to postgres://app_user:s3cret-pw@db.internal:5432/app\nMIGRATION_BOOM: column foo does not exist\n",
 	}}
 	d := api.DeploymentResponse{Error: "release task 2f466e08-24ed-445e-8699-49567888210e ended with status failed: command_failed: command exited unsuccessfully (exit code 4; ...)"}
 	var out bytes.Buffer
@@ -32,10 +32,15 @@ func TestFailedDeployPrintsReleaseCommandOutput(t *testing.T) {
 	if reader.slug != "bh2-svc" || reader.id != "2f466e08-24ed-445e-8699-49567888210e" {
 		t.Fatalf("read task %s/%s", reader.slug, reader.id)
 	}
-	for _, want := range []string{"output from your release command", "stdout: about to fail", "stderr: MIGRATION_BOOM: column foo does not exist"} {
+	for _, want := range []string{"output from your release command", "stdout: about to fail", "stderr: MIGRATION_BOOM: column foo does not exist", "postgres://app_user:[redacted]@db.internal:5432/app"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output %q lacks %q", out.String(), want)
 		}
+	}
+	// Deploys print this unasked, so it reaches CI logs: a connection
+	// string's password never does.
+	if strings.Contains(out.String(), "s3cret-pw") {
+		t.Fatalf("output leaks the URL password: %q", out.String())
 	}
 }
 
