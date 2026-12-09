@@ -7715,9 +7715,9 @@ type Limits struct {
 	DebugTelemetryRetentionDays int
 	// FlagEventsPerMonth is the monthly quota of flag conversion events
 	// (ADR 20261115163113 §4): Free 0 (request telemetry is off), Hobby
-	// 100,000, Pro 1,000,000, Scale 10,000,000. Events over quota are dropped
-	// and counted, never billed. Provisional until the financial model
-	// carries it.
+	// 100,000, Pro 1,000,000, Scale 5,000,000 (ADR 20261117084505 am. 1).
+	// Events over quota are dropped and counted, never billed. Provisional
+	// until the financial model carries it.
 	FlagEventsPerMonth int64
 	// AnalyticsRetentionDays is how long raw product analytics events are
 	// kept (ADR 20261117084505 §2): Free 0 (off), Hobby 30, Pro 90, Scale
@@ -9687,7 +9687,7 @@ var planLimits = map[Plan]Limits{
 		// would blow up Prometheus cardinality).
 		DebugTelemetryEnabled:           true,
 		DebugTelemetryRetentionDays:     14,
-		FlagEventsPerMonth:              10_000_000,
+		FlagEventsPerMonth:              5_000_000,
 		AnalyticsRetentionDays:          365,
 		AnalyticsCohortMaxMembers:       100_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 14, UploadsPerMinute: 600, CaptureStorageBytes: 4 << 30},
