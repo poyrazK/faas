@@ -1503,6 +1503,19 @@ type ApiSandboxWebhookPartner struct {
 	OutcomeAt           pgtype.Timestamptz
 }
 
+type ApiStatusHour struct {
+	AppID          pgtype.UUID
+	AccountID      pgtype.UUID
+	HourStart      pgtype.Timestamptz
+	Calls          int64
+	AppErrors      int64
+	PlatformErrors int64
+	Refusals       int64
+	LatencyHist    []int64
+	LatencyMaxMs   int32
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type App struct {
 	ID                     pgtype.UUID
 	AccountID              pgtype.UUID

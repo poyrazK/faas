@@ -39935,6 +39935,28 @@ CREATE TABLE public.api_sandbox_webhook_partners (
 
 
 --
+-- Name: api_status_hours; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_status_hours (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    hour_start timestamp with time zone NOT NULL,
+    calls bigint DEFAULT 0 NOT NULL,
+    app_errors bigint DEFAULT 0 NOT NULL,
+    platform_errors bigint DEFAULT 0 NOT NULL,
+    refusals bigint DEFAULT 0 NOT NULL,
+    latency_hist bigint[] NOT NULL,
+    latency_max_ms integer DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT api_status_hours_counts_chk CHECK (((calls >= 0) AND (app_errors >= 0) AND (platform_errors >= 0) AND (refusals >= 0) AND (((app_errors + platform_errors) + refusals) <= calls))),
+    CONSTRAINT api_status_hours_hist_chk CHECK (((cardinality(latency_hist) = 45) AND (array_ndims(latency_hist) = 1) AND (0 <= ALL (latency_hist)))),
+    CONSTRAINT api_status_hours_hour_chk CHECK ((isfinite(hour_start) AND (hour_start = date_bin('01:00:00'::interval, hour_start, '2000-01-01 00:00:00+00'::timestamp with time zone)))),
+    CONSTRAINT api_status_hours_latency_max_chk CHECK (((latency_max_ms >= 0) AND (latency_max_ms <= 86400000)))
+);
+
+
+--
 -- Name: app_api_routes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -77094,6 +77116,14 @@ ALTER TABLE ONLY public.api_sandbox_webhook_partners
 
 
 --
+-- Name: api_status_hours api_status_hours_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_status_hours
+    ADD CONSTRAINT api_status_hours_pkey PRIMARY KEY (app_id, hour_start);
+
+
+--
 -- Name: app_api_routes app_api_routes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -94305,6 +94335,13 @@ CREATE INDEX api_sandbox_webhook_partners_expiry ON public.api_sandbox_webhook_p
 --
 
 CREATE INDEX api_sandbox_webhook_partners_source ON public.api_sandbox_webhook_partners USING btree (source_deployment_id);
+
+
+--
+-- Name: api_status_hours_hour_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_status_hours_hour_idx ON public.api_status_hours USING btree (hour_start);
 
 
 --
@@ -118057,6 +118094,22 @@ ALTER TABLE ONLY public.api_sandbox_suites
 
 ALTER TABLE ONLY public.api_sandbox_webhook_partners
     ADD CONSTRAINT api_sandbox_webhook_partners_source_deployment_id_fkey FOREIGN KEY (source_deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_status_hours api_status_hours_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_status_hours
+    ADD CONSTRAINT api_status_hours_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_status_hours api_status_hours_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_status_hours
+    ADD CONSTRAINT api_status_hours_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
