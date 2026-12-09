@@ -20,6 +20,8 @@ type runtimeExportFixture struct {
 	instances     map[string][]api.InstanceResponse
 	reads         []string
 	liveSince     string
+	after         map[string][]api.InstanceResponse
+	liveRead      map[string]bool
 }
 
 func (f *runtimeExportFixture) GetProject(context.Context, string) (api.ProjectResponse, error) {
@@ -35,6 +37,9 @@ func (f *runtimeExportFixture) ListInstancesWithHistory(_ context.Context, slug 
 	if !history {
 		return nil, fmt.Errorf("expected history")
 	}
+	if later, ok := f.after[slug]; ok && f.liveRead[slug] {
+		return later, nil
+	}
 	return f.instances[slug], nil
 }
 
@@ -42,6 +47,10 @@ func (f *runtimeExportFixture) StreamAppLogs(_ context.Context, slug, deployment
 	if follow || deployment != "" {
 		return nil, fmt.Errorf("expected one snapshot")
 	}
+	if f.liveRead == nil {
+		f.liveRead = make(map[string]bool)
+	}
+	f.liveRead[slug] = true
 	f.liveSince = filter.Since
 	f.reads = append(f.reads, slug)
 	return io.NopCloser(strings.NewReader(f.live[slug])), nil
@@ -67,7 +76,7 @@ func TestRuntimeExportHalfOpenAcrossSelectedServices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parked := "event: degraded\ndata: {\"code\":\"not_found\"}\n\n"
+	parked := "event: degraded\ndata: {\"code\":\"not_found\"}\n\nevent: end\ndata: {\"reason\":\"not_found\"}\n\n"
 	f := runtimeExportFixture{
 		live: map[string]string{
 			"app-api": runtimeExportTestFrame("ia", day+"T11:59:59Z", "before", 1) +
@@ -189,5 +198,92 @@ func TestRuntimeExportCLIUsesReadOnlySnapshots(t *testing.T) {
 	if code != 0 || strings.Count(out.String(), "synthetic-runtime-marker") != 1 ||
 		!strings.Contains(out.String(), "no_detected_gaps") {
 		t.Fatalf("code=%d output=%s", code, out.String())
+	}
+}
+
+func TestRuntimeExportRechecksReplicaThatParksDuringSnapshot(t *testing.T) {
+	const day = "2026-12-08"
+	start, stop := day+"T12:00:00Z", day+"T12:15:00Z"
+	now, _ := time.Parse(time.RFC3339, day+"T13:00:00Z")
+	win, err := parseRuntimeExportWindow(start, stop, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := api.InstanceResponse{ID: "parks", State: "running", StartedAt: start, Resident: true}
+	sibling := api.InstanceResponse{ID: "sibling", State: "running", StartedAt: start, Resident: true}
+	parked := old
+	parked.State, parked.Resident, parked.ParkedAt = "parked", false, day+"T12:20:00Z"
+	for _, tc := range []struct {
+		name     string
+		after    []api.InstanceResponse
+		archive  string
+		wantGap  string
+		wantLine bool
+	}{
+		{"retained", []api.InstanceResponse{parked, sibling}, runtimeExportTestFrame(old.ID, start, "archived-replica-marker", 2) + "event: end\ndata: {\"reason\":\"archive_complete\"}\n\n", "", true},
+		{"archive unavailable", []api.InstanceResponse{parked, sibling}, "event: end\ndata: {\"reason\":\"archive_missing\"}\n\n", "archive_missing", false},
+		{"history lost replica", []api.InstanceResponse{sibling}, runtimeExportTestFrame(old.ID, start, "archived-replica-marker", 2) + "event: end\ndata: {\"reason\":\"archive_complete\"}\n\n", "instance_changed_during_snapshot", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := runtimeExportFixture{
+				live:      map[string]string{"app-api": runtimeExportTestFrame(sibling.ID, start, "live-replica-marker", 1) + "event: end\ndata: {}\n\n"},
+				archive:   map[string]string{"app-api/parks/" + day: tc.archive},
+				instances: map[string][]api.InstanceResponse{"app-api": {old, sibling}},
+				after:     map[string][]api.InstanceResponse{"app-api": tc.after},
+			}
+			var artifact bytes.Buffer
+			partial, err := runRuntimeExport(t.Context(), &f, "shop", []string{"api"}, win, now, &artifact)
+			got := artifact.String()
+			if err != nil || partial != (tc.wantGap != "") || !strings.Contains(got, tc.wantGap) ||
+				!strings.Contains(got, "live-replica-marker") || strings.Contains(got, "archived-replica-marker") != tc.wantLine ||
+				strings.Join(f.reads, ",") != "app-api,app-api/parks/"+day {
+				t.Fatalf("partial=%t err=%v reads=%v artifact=%s", partial, err, f.reads, got)
+			}
+		})
+	}
+}
+
+func TestRuntimeExportSkipsInstanceAndDayOutsideExactWindow(t *testing.T) {
+	const day = "2026-12-08"
+	const next = "2026-12-09"
+	start, stop := day+"T23:45:00Z", next+"T00:15:00Z"
+	now, _ := time.Parse(time.RFC3339, next+"T13:00:00Z")
+	win, err := parseRuntimeExportWindow(start, stop, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := runtimeExportFixture{
+		live: map[string]string{"app-api": runtimeExportTestFrame("serving", start, "ok-marker", 1) + "event: end\ndata: {}\n\n"},
+		archive: map[string]string{
+			"app-api/serving/" + day:   "event: end\ndata: {\"reason\":\"archive_complete\"}\n\n",
+			"app-api/next-day/" + next: runtimeExportTestFrame("next-day", next+"T00:01:00Z", "at-midnight-marker", 1) + "event: end\ndata: {\"reason\":\"archive_complete\"}\n\n",
+		},
+		instances: map[string][]api.InstanceResponse{"app-api": {
+			{ID: "serving", State: "running", StartedAt: start},
+			{ID: "next-day", State: "parked", StartedAt: next + "T00:00:00Z", ParkedAt: next + "T00:02:00Z"},
+			{ID: "after-window", State: "parked", StartedAt: stop, ParkedAt: next + "T00:20:00Z"},
+		}},
+	}
+	var artifact bytes.Buffer
+	partial, err := runRuntimeExport(t.Context(), &f, "shop", []string{"api"}, win, now, &artifact)
+	if err != nil || partial || !strings.Contains(artifact.String(), "at-midnight-marker") ||
+		strings.Join(f.reads, ",") != "app-api,app-api/serving/"+day+",app-api/next-day/"+next {
+		t.Fatalf("partial=%t err=%v reads=%v artifact=%s", partial, err, f.reads, &artifact)
+	}
+}
+
+func TestRuntimeExportParkedSignalStillNeedsMatchingTerminal(t *testing.T) {
+	for _, tc := range []struct{ trailer, reason string }{
+		{"", "missing_terminal_frame"},
+		{"event: end\ndata: {}\n\n", "incomplete_terminal_frame"},
+		{"event: end\ndata: {\"reason\":\"not_found\"}\n\n", "no_running_instance"},
+	} {
+		e := runtimeExport{}
+		res := runtimeExportService{}
+		stream := "event: degraded\ndata: {\"error\":\"no running instance\",\"code\":\"not_found\"}\n\n" + tc.trailer
+		gap := e.read(t.Context(), &res, runtimeExportGap{Source: "live"}, io.NopCloser(strings.NewReader(stream)))
+		if gap.Reason != tc.reason {
+			t.Errorf("trailer %q: gap reason %q, want %q", tc.trailer, gap.Reason, tc.reason)
+		}
 	}
 }

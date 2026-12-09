@@ -205,7 +205,7 @@ func (e *runtimeExport) service(ctx context.Context, client runtimeExportClient,
 	if err != nil {
 		res.Gaps = append(res.Gaps, runtimeExportGap{Source: "history", Reason: "history_unavailable"})
 	}
-	if len(inst) >= 100 || e.window.since.Before(now.AddDate(0, 0, -30)) {
+	if len(inst) >= api.DefaultInstanceHistoryLimit || e.window.since.Before(now.AddDate(0, 0, -30)) {
 		res.Gaps = append(res.Gaps, runtimeExportGap{Source: "history", Reason: "history_limit"})
 	}
 	live := runtimeExportGap{Source: "live"}
@@ -226,26 +226,77 @@ func (e *runtimeExport) service(ctx context.Context, client runtimeExportClient,
 		}
 	}
 	cancel()
-	if live.Reason != "" && (live.Reason != "no_running_instance" || len(inst) == 0) {
+	// The live snapshot attaches to a fresh set of replicas. Re-read history
+	// so a replica that parked while a sibling kept serving isn't mistaken
+	// for a replica covered by the successful live snapshot.
+	historyCtx, stopHistory = context.WithTimeout(ctx, 12*time.Second)
+	after, afterErr := client.ListInstancesWithHistory(historyCtx, res.App, true)
+	stopHistory()
+	if afterErr != nil {
+		res.Gaps = append(res.Gaps, runtimeExportGap{Source: "history", Reason: "history_recheck_unavailable"})
+	} else if len(after) >= api.DefaultInstanceHistoryLimit && len(inst) < api.DefaultInstanceHistoryLimit {
+		res.Gaps = append(res.Gaps, runtimeExportGap{Source: "history", Reason: "history_limit"})
+	}
+	beforeByID := make(map[string]api.InstanceResponse, len(inst))
+	afterByID := make(map[string]api.InstanceResponse, len(after))
+	for _, instance := range inst {
+		beforeByID[instance.ID] = instance
+	}
+	for _, instance := range after {
+		afterByID[instance.ID] = instance
+	}
+	// Keep the original order for bounded reads, replace stale state with
+	// current state, and retain IDs no longer returned by the history API.
+	members := make([]api.InstanceResponse, 0, len(inst)+len(after))
+	for _, instance := range inst {
+		if latest, ok := afterByID[instance.ID]; ok {
+			instance = latest
+		}
+		members = append(members, instance)
+	}
+	for _, instance := range after {
+		if _, ok := beforeByID[instance.ID]; !ok {
+			members = append(members, instance)
+		}
+	}
+
+	today := now.UTC().Truncate(24 * time.Hour)
+	archiveCandidate := false
+	if live.Reason != "" && live.Reason != "no_running_instance" {
 		res.Gaps = append(res.Gaps, live)
 	}
-	today := now.UTC().Truncate(24 * time.Hour)
-	for _, instance := range inst {
+	for _, instance := range members {
 		if instance.ID == "" {
 			res.Gaps = append(res.Gaps, runtimeExportGap{Source: "history", Reason: "invalid_instance"})
 			continue
 		}
 		start, _ := time.Parse(time.RFC3339Nano, instance.StartedAt)
 		parked, _ := time.Parse(time.RFC3339Nano, instance.ParkedAt)
-		isLive := liveLogStates[instance.State]
-		mustReadArchive := !isLive || live.Reason != ""
+		isLive := liveLogStates[instance.State] || instance.Resident
+		forceArchive := afterErr != nil
+		if before, wasListed := beforeByID[instance.ID]; afterErr == nil {
+			_, stillListed := afterByID[instance.ID]
+			wasLive := wasListed && (liveLogStates[before.State] || before.Resident)
+			uncertain := !stillListed || (isLive && !wasLive)
+			if uncertain && runtimeExportOverlaps(start, parked, isLive, e.window.since, e.window.until) {
+				res.Gaps = append(res.Gaps, runtimeExportGap{Source: "history", Reason: "instance_changed_during_snapshot", Instance: instance.ID})
+				forceArchive = true
+			}
+		}
+		mustReadArchive := !isLive || live.Reason != "" || forceArchive
 		for day := e.window.since.Truncate(24 * time.Hour); day.Before(e.window.until); day = day.Add(24 * time.Hour) {
-			if (!mustReadArchive && day.Equal(today)) ||
-				(!isLive && !parked.IsZero() && parked.Before(e.window.since)) ||
-				(!start.IsZero() && start.UTC().Truncate(24*time.Hour).After(day.Add(24*time.Hour))) ||
-				(!isLive && !parked.IsZero() && !day.Before(parked.UTC().Truncate(24*time.Hour).Add(24*time.Hour))) {
+			from := day
+			if from.Before(e.window.since) {
+				from = e.window.since
+			}
+			to := day.Add(24 * time.Hour)
+			if to.After(e.window.until) {
+				to = e.window.until
+			}
+			if (!mustReadArchive && day.Equal(today)) || !runtimeExportOverlaps(start, parked, isLive, from, to) {
 				continue
 			}
+			archiveCandidate = true
 			source := runtimeExportGap{Source: "archive", Instance: instance.ID, Day: day.Format("2006-01-02")}
 			if e.archives >= runtimeExportArchiveLimit || !e.canRead() || ctx.Err() != nil {
 				source.Reason = e.limitReason(ctx)
@@ -266,6 +317,16 @@ func (e *runtimeExport) service(ctx context.Context, client runtimeExportClient,
 			}
 		}
 	}
+	if live.Reason == "no_running_instance" && !archiveCandidate {
+		res.Gaps = append(res.Gaps, live)
+	}
+}
+
+func runtimeExportOverlaps(start, parked time.Time, isLive bool, from, to time.Time) bool {
+	// Unknown endpoints are not a reason to skip a potential source.
+	return (start.IsZero() || start.Before(to)) &&
+		(isLive || parked.IsZero() || !parked.Before(from))
+
 }
 
 func (e *runtimeExport) canRead() bool {
@@ -299,6 +360,8 @@ func (e *runtimeExport) read(ctx context.Context, res *runtimeExportService, sou
 	dec := api.NewDecoder(bytes.NewReader(raw))
 	ended := false
 	noRunning := false
+	logFrameSeen := false
+	parkedEnd := false
 	setReason := func(reason string) {
 		if source.Reason == "" {
 			source.Reason = reason
@@ -311,6 +374,7 @@ func (e *runtimeExport) read(ctx context.Context, res *runtimeExportService, sou
 		}
 		switch event.Event {
 		case "log":
+			logFrameSeen = true
 			var line api.LogEvent
 			err := json.Unmarshal([]byte(event.Data), &line)
 			at, atErr := time.Parse(time.RFC3339Nano, line.WrittenAt)
@@ -359,6 +423,8 @@ func (e *runtimeExport) read(ctx context.Context, res *runtimeExportService, sou
 			}
 			if json.Unmarshal([]byte(event.Data), &terminal) != nil {
 				setReason("invalid_terminal_frame")
+			} else if source.Source == "live" && terminal.Reason == "not_found" && noRunning && !logFrameSeen {
+				parkedEnd = true
 			} else if source.Source == "archive" && terminal.Reason == "archive_missing" {
 				setReason("archive_missing")
 			} else if (source.Source == "archive" && terminal.Reason != "archive_complete") ||
@@ -370,10 +436,12 @@ func (e *runtimeExport) read(ctx context.Context, res *runtimeExportService, sou
 	if err := <-dec.Errors(); err != nil && !errors.Is(err, io.EOF) {
 		setReason("invalid_stream")
 	}
-	if noRunning {
-		setReason("no_running_instance")
-	} else if !ended {
+	if !ended {
 		setReason("missing_terminal_frame")
+	} else if parkedEnd {
+		setReason("no_running_instance")
+	} else if noRunning {
+		setReason("incomplete_terminal_frame")
 	}
 	return source
 }

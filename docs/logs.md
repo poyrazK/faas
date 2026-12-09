@@ -172,8 +172,10 @@ detected gaps by service and source (live output or an instance's UTC archive
 day). Check it before sharing or automating on the result. The command exits
 3 for a partial export, keeping captured rows. `no_detected_gaps` means the
 queried retained sources reported no gaps; it does not prove that every line
-ever emitted was retained or that an empty service emitted no logs. A missing
-final summary is not a complete export.
+ever emitted was retained or that an empty service emitted no logs. The CLI
+rechecks instance history after each live snapshot to look for replicas that
+parked during the read. It reports uncertainty if it cannot reconcile the
+instance history. A missing final summary is not a complete export.
 
 The command caps the work at 64 archive reads, approximately 32 MiB of stream
 input, and 10,000 output rows. If it hits a limit, use a smaller time range or
