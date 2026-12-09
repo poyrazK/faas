@@ -676,8 +676,8 @@ coverage: ## Aggregate coverage/cover-shard*.out and print a sorted table per pa
 
 
 .PHONY: migrations-check
-migrations-check: ## Static legacy-contiguity + timestamp-ID checks (no Postgres needed)
-	$(GO) test -tags no_pg -race -count=1 -run 'TestMigrations' ./migrations/...
+migrations-check: ## Static legacy-contiguity + timestamp-ID checks (no Postgres needed; no -race: static checks have no concurrency)
+	$(GO) test -tags no_pg -count=1 -run 'TestMigrations' ./migrations/...
 
 RNG_ADDON_ZIG_VERSION := 0.16.0
 RNG_ADDON_FLAGS := -target x86_64-linux-gnu -shared -fPIC -nostdlib -fno-stack-protector -O2 -Wl,--build-id=none -s

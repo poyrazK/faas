@@ -132,7 +132,8 @@ def sync_detailed(
             immediately, plaintext discarded after seal). secret_class is optional; omission preserves
             an existing class and defaults new rows to persistent. Ephemeral values prevent future
             init/warm captures for the app scope; older artifacts age out under normal snapshot
-            garbage collection.
+            garbage collection. Build values reach builds only (Compose build.secrets), never the
+            running app.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -185,7 +186,8 @@ def sync(
             immediately, plaintext discarded after seal). secret_class is optional; omission preserves
             an existing class and defaults new rows to persistent. Ephemeral values prevent future
             init/warm captures for the app scope; older artifacts age out under normal snapshot
-            garbage collection.
+            garbage collection. Build values reach builds only (Compose build.secrets), never the
+            running app.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -233,7 +235,8 @@ async def asyncio_detailed(
             immediately, plaintext discarded after seal). secret_class is optional; omission preserves
             an existing class and defaults new rows to persistent. Ephemeral values prevent future
             init/warm captures for the app scope; older artifacts age out under normal snapshot
-            garbage collection.
+            garbage collection. Build values reach builds only (Compose build.secrets), never the
+            running app.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -284,7 +287,8 @@ async def asyncio(
             immediately, plaintext discarded after seal). secret_class is optional; omission preserves
             an existing class and defaults new rows to persistent. Ephemeral values prevent future
             init/warm captures for the app scope; older artifacts age out under normal snapshot
-            garbage collection.
+            garbage collection. Build values reach builds only (Compose build.secrets), never the
+            running app.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
