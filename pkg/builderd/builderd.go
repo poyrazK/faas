@@ -1078,7 +1078,11 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	}
 	dockerfileBuild, buildOptionsIgnored, buildTimeDeferred, buildOptionsErr := selectDockerfileBuild(app, dep, frozen != nil && frozen.Source != nil, fw, b.composeBuildOptions)
 	if buildOptionsErr != nil {
-		b.markFailed(ctx, build, state.FailureUserError, "invalid Compose build options: "+buildOptionsErr.Error(), buildStart)
+		reason := "invalid Compose build options: " + buildOptionsErr.Error()
+		if errors.Is(buildOptionsErr, errBuildContextsUnavailable) {
+			reason = buildOptionsErr.Error()
+		}
+		b.markFailed(ctx, build, state.FailureUserError, reason, buildStart)
 		return BuildResult{}, buildOptionsErr
 	}
 	if buildOptionsIgnored {

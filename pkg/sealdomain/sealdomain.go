@@ -41,6 +41,10 @@ const (
 	// neond seals and opens them on the control plane; apid, which asks
 	// neond to call Neon, never holds the identity.
 	Neon Domain = "neon"
+	// Consumer holds API consumers' upstream credentials for sold MCP
+	// servers (ADR-20261206150000). apid seals with the recipient alone;
+	// only secretd on the control plane opens a value, per call.
+	Consumer Domain = "consumer"
 
 	// Dedicated identities that predate the registry (ADR-1737, ADR
 	// 20261016151947, ADR-1591). They are listed so every sealed column has
@@ -199,6 +203,11 @@ var registry = []Spec{
 	// there is no fleet copy.
 	{Domain: Neon, Readers: []string{"neond"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("neon_project_keys", "sealed_key"),
+	)},
+	// Consumer upstream credentials (ADR-20261206150000 §2). secretd is the
+	// only reader; the table is new, so there is no fleet copy.
+	{Domain: Consumer, Readers: []string{"secretd"}, Roles: cpOnly, Wired: true, Columns: join(
+		cols("consumer_credentials", "sealed_value"),
 	)},
 	{Domain: Storage, Readers: []string{"s3-gatewayd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("object_storage_s3_credentials", "secret_sealed"),

@@ -74,7 +74,7 @@ var composeServiceKeyReasons = map[string]string{
 var composeAppliedBuildKeys = map[string]bool{
 	"context": true, "dockerfile": true, "dockerfile_inline": true, "args": true, "target": true,
 	"secrets": true, "ssh": true, "cache_from": true, "network": true, "extra_hosts": true,
-	"shm_size": true, "ulimits": true, "labels": true,
+	"shm_size": true, "ulimits": true, "labels": true, "additional_contexts": true,
 }
 
 // composeServiceKeyWarnings reports the keys of one service that the scan
