@@ -2,7 +2,7 @@
 
 Code written for Supabase runs against a Gregale Data API with only a new URL
 and key. `supabase-js`, including its auth and storage clients, and
-`postgrest-js` work unchanged (ADR-20261208120000). The Data API acceptance
+`postgrest-js` work unchanged. The Data API acceptance
 job runs pinned versions (2.120.0) of both libraries against the runtime,
 PostgREST 14.3 and PostgreSQL on every runtime change, so a release that
 breaks them does not ship.
@@ -46,7 +46,7 @@ const supabase = createClient('https://shop-data.gregale.app', 'gpk_…')
 - **Server-side code** uses a server key (`gregale data-api server-key
   create`) in place of Supabase's service-role key:
   `createClient(URL, 'gdsk_…')`. Unlike service_role, a server key does not
-  bypass RLS (see [Server keys](data-api.md#server-keys-for-trusted-backends)).
+  bypass RLS (see [Server keys](data-api-reference.md#server-keys-for-trusted-backends)).
 - **Schema.** supabase-js asks for the `public` schema by default. When
   `public` is not exposed, the API serves its default schema (`api` for
   `data-api create`) instead, so no `db.schema` option is needed. Any other
@@ -77,7 +77,7 @@ session in its own storage.
 ## Storage (`supabase.storage`)
 
 Files live in buckets bound to the app (`gregale data-api storage enable
-NAME --bucket BUCKET`; see [File storage](data-api.md#file-storage)). The rows in
+NAME --bucket BUCKET`; see [File storage](data-api-reference.md#file-storage)). The rows in
 `storage_objects` and their RLS policies decide every upload, download, list
 and removal, as on Supabase.
 
@@ -106,10 +106,10 @@ stable code for the same error is in `gregale_code`.
 ## Not covered here
 
 - Realtime (`supabase.channel`) uses its own endpoint; see
-  [Live reads](data-api.md#live-reads).
+  [Live reads](data-api-reference.md#live-reads).
 - Edge Functions run as Gregale functions or apps, not under `/functions/v1`.
 - Moving an existing Supabase database, with its policies, is
   `gregale data-api move supabase`; see
-  [Move from Supabase or another Postgres](data-api.md#move-from-supabase-or-another-postgres).
+  [Move from Supabase or another Postgres](data-api-reference.md#move-from-supabase-or-another-postgres).
   Its Auth users import with `gregale auth import --from supabase`, and its
   Storage files copy with `--storage`.

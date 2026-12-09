@@ -284,7 +284,7 @@ overlap before adding demand. The snapshot covers the whole database and
 represents planning or reservations. Live session occupancy and lock waits
 require their own observations. An expired snapshot keeps its timestamps
 and removes its numbers from the assessment. See the
-[connection budget model](data-api.md#runtime-admission-and-overload).
+[connection budget model](data-api-reference.md#runtime-admission-and-overload).
 
 Agents can use the same report through
 [`gregale_get_postgres_incident`](mcp.md#query-postgresql).
