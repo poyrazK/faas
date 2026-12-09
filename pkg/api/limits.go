@@ -25,14 +25,14 @@ import (
 )
 
 // Cross-app capability bindings (ADR-20261122191423). A workload S3
-// credential lives an hour; guest-init caches it until five minutes before
+// credential lives 30 minutes (ADR-20261208152756 §4); guest-init caches it until five minutes before
 // expiry, so a well-behaved instance holds one or two per bucket and the
 // per-instance cap only bounds rows a looping workload can create.
 // CapabilityGrantsPerKindMax is pkg/capgrant's cap on each `uses:` list;
 // capgrant keeps it as its own constant because it stays stdlib-only, so
 // the manifest parser can validate `uses:` without importing this package.
 const (
-	WorkloadObjectCredentialTTL                = time.Hour
+	WorkloadObjectCredentialTTL                = 30 * time.Minute
 	WorkloadObjectCredentialsPerInstanceBucket = 8
 	CapabilityGrantsPerKindMax                 = capgrant.MaxGrantsPerKind
 )
@@ -19417,6 +19417,50 @@ const (
 	DataAPIInsightsMinLookback     = time.Minute
 	DataAPIInsightsMaxLookback     = 7 * 24 * time.Hour
 	DataAPIIndexesMaxTables        = 500
+
+	// A Data API created with --auth forwards /auth/v1 to its Auth app for
+	// supabase-js (ADR-20261208120000): a forwarded request body is at most
+	// DataAPIAuthProxyMaxBodyBytes and the Auth app answers within
+	// DataAPIAuthProxyTimeout.
+	DataAPIAuthProxyMaxBodyBytes = 64 << 10
+	DataAPIAuthProxyTimeout      = 30 * time.Second
+	// The Data API signs the client address it forwards to the Auth app;
+	// the Auth app trusts a signature AuthForwardedClientMaxAgeSeconds either
+	// side of its clock.
+	AuthForwardedClientMaxAgeSeconds = 60
+
+	// storage-js routes (ADR-20261208120000): one bulk remove or bulk signed
+	// URL request names at most DataAPIStorageBatchMaxNames files, and a
+	// FormData upload's form fields add at most
+	// DataAPIStorageMultipartOverheadBytes around the file.
+	DataAPIStorageBatchMaxNames          = 1000
+	DataAPIStorageMultipartOverheadBytes = 64 << 10
+
+	// `data-api import` (ADR-20261208120000). The owner path commits COPY
+	// batches of at most DataAPIImportBatchRows rows and about
+	// DataAPIImportBatchBytes; the --as path sends batches within
+	// DataAPIMaxRows and DataAPIImportRESTBatchBytes (under
+	// DataAPIMaxRequestBytes, leaving room for JSON framing). A dry run
+	// reports at most DataAPIImportMaxFailures refused rows.
+	// One NDJSON line holds at most DataAPIImportMaxLineBytes.
+	DataAPIImportBatchRows      = 5000
+	DataAPIImportBatchBytes     = 8 << 20
+	DataAPIImportRESTBatchBytes = 896 << 10
+	DataAPIImportMaxFailures    = 100
+	DataAPIImportMaxLineBytes   = 16 << 20
+	// Each `import --as` request to the Data API ends within
+	// DataAPIImportRequestTimeout.
+	DataAPIImportRequestTimeout = 2 * time.Minute
+	// `data-api move supabase --verify --project` replays an anonymous read
+	// of each moved table's first DataAPIMoveReadSampleRows rows against
+	// both APIs, each request within DataAPIMoveReadTimeout.
+	DataAPIMoveReadSampleRows = 20
+	DataAPIMoveReadTimeout    = 30 * time.Second
+	// `data-api move supabase --storage` grants server keys storage writes
+	// through policies that expire DataAPIMoveStorageGrantWindow ahead and
+	// are renewed as the copy runs, so a copy that dies cannot leave the
+	// grant open.
+	DataAPIMoveStorageGrantWindow = 15 * time.Minute
 
 	DataAPIMaxRelations = 1000
 	DataAPIMaxColumns   = 10000

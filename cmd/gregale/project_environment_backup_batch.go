@@ -17,7 +17,7 @@ func cmdProjectsEnvironmentBackupBatch(args []string) int {
 	const command = "environment backup-refresh"
 	usage := "usage: gregale " + command + " plan PROJECT ENVIRONMENT [--include-at-risk] | apply PROJECT ENVIRONMENT BATCH_ID --plan-digest DIGEST [--include-at-risk] [--yes] [--wait] | status PROJECT ENVIRONMENT BATCH_ID"
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, usage, command)
+		PrintUsage(os.Stderr, usage, "projects environments")
 		return 1
 	}
 	mode := args[0]
@@ -45,13 +45,13 @@ func cmdProjectsEnvironmentBackupBatch(args []string) int {
 	if fs.NArg() != want || !api.ValidProjectSlug(fs.Arg(0)) || !api.ValidProjectEnvironmentSlug(fs.Arg(1)) ||
 		(want == 3 && !validPostgresRestoreDrillRunID(fs.Arg(2))) ||
 		(mode != "plan" && mode != "apply" && mode != "status") {
-		PrintUsage(os.Stderr, usage, command)
+		PrintUsage(os.Stderr, usage, "projects environments")
 		return 1
 	}
 	if mode == "apply" {
 		raw, err := hex.DecodeString(digest)
 		if err != nil || len(raw) != 32 || hex.EncodeToString(raw) != digest || timeout <= 0 {
-			PrintUsage(os.Stderr, usage, command)
+			PrintUsage(os.Stderr, usage, "projects environments")
 			return 1
 		}
 		if !yes {

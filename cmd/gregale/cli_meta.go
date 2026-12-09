@@ -772,6 +772,7 @@ var cliCommands = []cliCommand{
 				{Name: "label", Short: "bucket-scoped compute credential label", Value: "LABEL"},
 				{Name: "prefix", Short: "injected storage secret prefix", Value: "PREFIX"},
 				{Name: "key-prefix", Short: "limit the binding to object keys under this prefix", Value: "KEYS/"},
+				{Name: "keyless", Short: "bind without a stored key; 30-minute workload credentials (preview)"},
 				{Name: "wait-timeout", Short: "readiness timeout", Value: "DURATION"},
 			}},
 			{Name: "redis", Short: "Declare a Redis-compatible cache in gregale.yaml and bind it to the app", Positionals: []string{"[name]"}, Notes: []string{
@@ -1070,6 +1071,11 @@ var cliCommands = []cliCommand{
 						{Name: "wait-timeout", Short: "maximum time to wait for rotation (default 5m)", Value: "DURATION"},
 						{Name: "poll-interval", Short: "status polling interval while waiting (default 1s)", Value: "DURATION"},
 					}, Examples: []string{"gregale app binding object-storage rotate my-api assets BINDING_ID --wait"}},
+					{Name: "keyless", Short: "Switch a binding from a stored key to workload-identity credentials", Notes: []string{"Preview. The app's instances roll onto the keyless variables; the old key stops when the refresh finishes. Switching back means binding again without --keyless."}, Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Flags: []cliFlag{
+						{Name: "wait", Short: "wait for the old key to retire"},
+						{Name: "wait-timeout", Short: "maximum time to wait for the switch (default 5m)", Value: "DURATION"},
+						{Name: "poll-interval", Short: "status polling interval while waiting (default 1s)", Value: "DURATION"},
+					}, Examples: []string{"gregale app binding object-storage keyless my-api assets BINDING_ID --wait"}},
 					{Name: "revoke", Short: "Revoke a binding credential", Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Examples: []string{"gregale app binding object-storage revoke my-api assets BINDING_ID"}},
 				},
 			},
@@ -7222,9 +7228,9 @@ var cliCommands = []cliCommand{
 					{Name: "subject", Value: "TEXT", Short: "the subject line; placeholders such as {{app}} are filled in"}, {Name: "body", Value: "TEXT", Short: "the body text; separate paragraphs with a blank line"}, {Name: "body-file", Value: "FILE", Short: "read the body text from this file"}, {Name: "send-to", Value: "EMAIL", Short: "also send the preview to this address through your email provider"}, {Name: "html", Value: "FILE", Short: "write the preview's HTML version to this file"}, {Name: "admin-key-stdin", Short: "read the admin key from stdin (prompted on a terminal)"},
 				}},
 			}, Examples: []string{"gregale auth emails set shop-auth signup --subject 'Welcome to {{app}}' --body-file signup.txt", "gregale auth emails preview shop-auth signup --send-to me@example.com"}},
-			{Name: "import", Short: "Import users with their password hashes from a JSON file or an Auth0, Clerk or Cognito export", Positionals: []string{"<name>"}, Flags: []cliFlag{
+			{Name: "import", Short: "Import users with password hashes from a file or a provider's export", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "file", Value: "FILE", Req: true, Short: "JSON array or JSON Lines file of users, or the --from provider's export"},
-				{Name: "from", Value: "auth0|clerk|cognito", Short: "read a provider's export: auth0 (bulk export), clerk (dashboard CSV) or cognito (list-users JSON)"},
+				{Name: "from", Value: "auth0|clerk|cognito|supabase", Short: "read a provider's export: auth0 (bulk export), clerk (dashboard CSV), cognito (list-users JSON) or supabase (auth.users rows, as data-api move writes them)"},
 				{Name: "hashes", Value: "FILE", Short: "Auth0's password hash export, with --from auth0"},
 				{Name: "map-out", Value: "FILE", Short: "write the old ID to new ID mapping CSV here (default FILE.gregale-ids.csv)"},
 				{Name: "dry-run", Short: "validate the file without importing"},
@@ -7696,6 +7702,48 @@ var cliCommands = []cliCommand{
 				{Name: "status", Short: "Show what live reads need and the WebSocket URL", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "scope", Value: "SCOPE", Short: "environment scope of the Data API's database binding"},
 				}},
+			}},
+			{Name: "import", Short: "Load a CSV, JSON or NDJSON file into a table", Positionals: []string{"<name>", "<[schema.]table>", "<file>"}, Notes: []string{
+				"By default rows go in with COPY through the API's migration binding: any size, RLS not applied, one transaction per batch. A refused row stops the import at its line; fix the file and rerun with --resume.",
+				"--as SUBJECT sends rows through the Data API with the server key in --server-key-env, so the table's policies decide each row.",
+				"An empty CSV field and a missing JSON key are NULL; a quoted empty CSV field is an empty string.",
+			}, Examples: []string{"gregale data-api import shop-data orders orders.csv --dry-run", "gregale data-api import shop-data orders orders.csv --upsert-on id", "gregale data-api import shop-data notes notes.ndjson --as user_123"}, Flags: []cliFlag{
+				{Name: "format", Value: "csv|json|ndjson", Short: "input format (default: from the file extension)", ClosedSet: []string{"csv", "json", "ndjson"}},
+				{Name: "dry-run", Short: "load in a transaction that rolls back and list every refused row"},
+				{Name: "upsert-on", Value: "COL[,...]", Short: "unique columns to merge on; without it a duplicate fails"},
+				{Name: "resume", Short: "continue after the last committed line"},
+				{Name: "as", Value: "SUBJECT", Short: "import under RLS as this subject through the Data API"},
+				{Name: "server-key-env", Value: "ENV", Short: "variable holding the server key for --as (default GREGALE_DATA_API_SERVER_KEY)"},
+				{Name: "migration-app", Value: "APP", Short: "app holding the migration binding, when not the Data API app"},
+				{Name: "scope", Value: "SCOPE", Short: "environment scope"},
+				{Name: "wait-timeout", Value: "DURATION", Short: "maximum time to wait for the tunnel to start"},
+			}},
+			{Name: "move", Short: "Copy a Supabase project's database or any Postgres into a Data API", Positionals: []string{"<supabase|postgres>", "<name>"}, Notes: []string{
+				"Runs on your machine with pg_dump and pg_restore: the source URL (from --db-url-env) never reaches Gregale.",
+				"Copies schema, data and sequences under one snapshot in one transaction; public lands in api. Supabase policies get auth.uid(), auth.jwt() and auth.role() that read Data API claims, and service_role keeps full access.",
+				"Anything it cannot carry over exactly (a policy for another role, a foreign key to auth.users) is listed, not guessed.",
+				"Then --verify compares every table; --since STATE merges source writes made after the copy before you switch traffic.",
+			}, Examples: []string{"GREGALE_MOVE_SOURCE_URL=postgres://... gregale data-api move supabase shop-data", "gregale data-api move supabase shop-data --storage --project abcdefghijklmnopqrst", "gregale data-api move supabase shop-data --verify", "gregale data-api move supabase shop-data --since gregale-move-shop-data-default.json"}, Flags: []cliFlag{
+				{Name: "db-url-env", Value: "ENV", Short: "variable holding the source's postgres:// URL (default GREGALE_MOVE_SOURCE_URL)"},
+				{Name: "verify", Short: "compare row counts and checksums with the source"},
+				{Name: "since", Value: "STATE", Short: "merge source writes made since the copy this state file records"},
+				{Name: "state", Value: "FILE", Short: "state file the copy writes (default gregale-move-NAME-SCOPE.json)"},
+				{Name: "users-file", Value: "FILE", Short: "where a Supabase move writes Auth users for auth import"},
+				{Name: "storage", Short: "copy Supabase Storage files into the Data API's file storage"},
+				{Name: "project", Value: "REF|URL", Short: "Supabase project ref or API URL (with --storage)"},
+				{Name: "service-key-env", Value: "ENV", Short: "variable holding the Supabase service-role key (default SUPABASE_SERVICE_ROLE_KEY)"},
+				{Name: "server-key-env", Value: "ENV", Short: "variable holding a Data API server key (default GREGALE_DATA_API_SERVER_KEY)"},
+				{Name: "anon-key-env", Value: "ENV", Short: "variable holding the Supabase anon key; --verify with --project compares reads"},
+				{Name: "pg-bin", Value: "DIR", Short: "directory holding pg_dump and pg_restore"},
+				{Name: "migration-app", Value: "APP", Short: "app holding the migration binding, when not the Data API app"},
+				{Name: "scope", Value: "SCOPE", Short: "environment scope"},
+				{Name: "wait-timeout", Value: "DURATION", Short: "maximum time to wait for the tunnel to start"},
+			}},
+			{Name: "keys", Short: "Show the URL and publishable key supabase-js needs", Positionals: []string{"<name>"}, Notes: []string{"The publishable key is not a secret: it grants what a request without a token gets. createClient(URL, KEY) works unchanged; sign-in goes through URL/auth/v1 when an Auth app is set."}, Examples: []string{"gregale data-api keys shop-data", "gregale data-api keys shop-data --rotate", "gregale data-api keys shop-data --auth shop-auth"}, Flags: []cliFlag{
+				{Name: "rotate", Short: "create the publishable key, or replace it"},
+				{Name: "auth", Value: "APP", Short: "serve this Gregale Auth app at URL/auth/v1 for supabase-js"},
+				{Name: "scope", Value: "SCOPE", Short: "environment scope"},
+				{Name: "no-restart", Short: "store settings without a fresh restart"},
 			}},
 			{Name: "server-key", Short: "Manage server keys for trusted backends (RLS still applies)", Subcommands: []cliSub{
 				{Name: "create", Short: "Generate a key, store its hash in a free slot and show the key once", Positionals: []string{"<name>"}, Flags: []cliFlag{

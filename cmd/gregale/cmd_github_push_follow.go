@@ -56,7 +56,7 @@ func cmdGitHubPushFollow(args []string) int {
 	}
 	if fs.NArg() != 0 || *timeout <= 0 || *branch != "" && !api.ValidGitHubPushBranch(*branch) ||
 		*pin != "" && !api.ValidDeploymentResponseCheckID(*pin) || !selection.Valid() {
-		PrintUsage(os.Stderr, "usage: gregale release follow [--preview [--repo REPO] [--logs [--build-id ID --after-seq SEQ]]] [--app SLUG] [--commit SHA] [--branch BRANCH] [--release ID] [--run-id ID --run-attempt N [--deploy-run-id ID --deploy-run-attempt N]] [--no-wait] [--timeout DURATION]", "release follow")
+		PrintUsage(os.Stderr, "usage: gregale release follow [--preview [--repo REPO] [--logs [--build-id ID --after-seq SEQ]]] [--app SLUG] [--commit SHA] [--branch BRANCH] [--release ID] [--run-id ID --run-attempt N [--deploy-run-id ID --deploy-run-attempt N]] [--no-wait] [--timeout DURATION]", "release-follow")
 		return 1
 	}
 	if *preview {

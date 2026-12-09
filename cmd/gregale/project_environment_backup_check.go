@@ -26,7 +26,7 @@ func cmdProjectsEnvironmentBackupCheck(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 2 || !api.ValidProjectSlug(fs.Arg(0)) || !api.ValidProjectEnvironmentSlug(fs.Arg(1)) {
-		PrintUsage(os.Stderr, "usage: gregale "+command+" <project> <environment> [--max-age DURATION] [--database-id UUID --refresh-id UUID] [--json]", "projects environments backup-check")
+		PrintUsage(os.Stderr, "usage: gregale "+command+" <project> <environment> [--max-age DURATION] [--database-id UUID --refresh-id UUID] [--json]", "projects environments")
 		return 1
 	}
 	follow, err := api.ParseProjectEnvironmentBackupRefreshRef(*database, *operation)

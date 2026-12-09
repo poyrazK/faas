@@ -416,6 +416,8 @@ HTTP 501 Not Implemented · Billing provider not initialised; State store not in
 
 HTTP 403 Forbidden · Binding not granted
 
+Bind the bucket keyless in this environment: gregale add bucket BUCKET --app APP --env ENV --keyless.
+
 ### `binding_verification_budget_full`
 
 HTTP 429 Too Many Requests · Verification budget full
