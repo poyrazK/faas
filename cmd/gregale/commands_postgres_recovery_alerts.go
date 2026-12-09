@@ -14,7 +14,7 @@ import (
 func cmdPostgresRecoveryAlerts(args []string) int {
 	const command = "postgres recovery alerts"
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale "+command+" <set|status|disable> DATABASE", command)
+		PrintUsage(os.Stderr, "usage: gregale "+command+" <set|status|disable> DATABASE", "postgres")
 		return 1
 	}
 	verb := args[0]
@@ -27,14 +27,14 @@ func cmdPostgresRecoveryAlerts(args []string) int {
 		backupGrace = fs.String("backup-grace", "", "enable portable backup alerts with a grace period, or turn them off with off")
 	case "status", "disable":
 	default:
-		PrintUsage(os.Stderr, "usage: gregale "+command+" <set|status|disable> DATABASE", command)
+		PrintUsage(os.Stderr, "usage: gregale "+command+" <set|status|disable> DATABASE", "postgres")
 		return 1
 	}
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
 	if fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale "+command+" "+verb+" DATABASE", command)
+		PrintUsage(os.Stderr, "usage: gregale "+command+" "+verb+" DATABASE", "postgres")
 		return 1
 	}
 	var policy api.ManagedPostgresRecoveryAlertPolicy

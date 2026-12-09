@@ -22,13 +22,15 @@ import { createUserConcurrency, admitUserConcurrency, createServerKeyConcurrency
 import { qualifiedConnectionEngine, startConnectionReporter } from './connection-observations.mjs'
 import { createPoolObservation } from './pool.mjs'
 import { createUsage, addResponseBytes, accessReport } from './usage.mjs'
-import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAllows, checkStorageTable, storageActor } from './storage.mjs'
+import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAllows, checkStorageTable, storageActor, isSignedObjectRequest, serveSignedObject, objectURL } from './storage.mjs'
+import { supabaseError } from './storage-compat.mjs'
 import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
-import { publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
+import { normalizeCredentials, normalizeProfile, publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
 import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, reportNoEmbeddings, EmbeddingError } from './embeddings.mjs'
 import { createJobs, jobRequest } from './jobs.mjs'
 import { uploadTable } from './storage-sessions.mjs'
+import { isAuthProxyRequest, proxyAuth } from './auth-proxy.mjs'
 
 export function createServer(config, verify, upstreamPort = 3000, readyPort = 3001, log) {
   const servingFingerprint = config.fingerprint
@@ -59,10 +61,12 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     const guarded = /^\/__gregale\/contract\/([a-f0-9]{64})(\/rest\/v1\/.*)$/.exec(req.url)
     if (guarded) req.url = guarded[2]
     traceRequest(req, res, log)
+    normalizeCredentials(req, config.publishableKey); normalizeProfile(req, config.schemas)
     const origin = req.headers.origin
-    if (config.publicReadMaxAge && req.headers.authorization === undefined && req.method !== 'OPTIONS') {
+    if (config.publicReadMaxAge && req.headers.authorization === undefined && req.method !== 'OPTIONS' && !isAuthProxyRequest(req.url)) {
       // Edge-cached public reads are shared across origins, so they cannot vary
       // on Origin. They carry no credentials; any origin may read public rows.
+      // Sign-in is not a public read: it keeps the origin allowlist.
       res.setHeader('Access-Control-Allow-Origin', '*')
       res.setHeader('Access-Control-Expose-Headers', 'Content-Range,Preference-Applied,X-Request-Id,Retry-After,X-Gregale-Storage-Version')
     } else if (origin && config.origins.includes(origin)) {
@@ -72,7 +76,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     }
     if (req.method === 'OPTIONS') {
       if (!origin || !config.origins.includes(origin)) return problem(res, 403, 'origin_not_allowed')
-      res.writeHead(204, { 'Access-Control-Allow-Methods': config.storage ? 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS' : 'GET,HEAD,POST,PATCH,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization,Content-Type,Prefer,Range,Range-Unit,Accept-Profile,Content-Profile,X-Content-Sha256', 'Access-Control-Max-Age': '600' })
+      res.writeHead(204, { 'Access-Control-Allow-Methods': config.storage || config.authProxy ? 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS' : 'GET,HEAD,POST,PATCH,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization,Content-Type,Prefer,Range,Range-Unit,Accept-Profile,Content-Profile,X-Content-Sha256,Apikey,X-Client-Info,X-Supabase-Api-Version,X-Upsert,Cache-Control', 'Access-Control-Max-Age': '600' })
       return res.end()
     }
     if (req.url === '/livez' && req.method === 'GET') return healthResponse(res, 200, { version: 1, live: true })
@@ -123,8 +127,16 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
         return problem(res, answer.status, code, extra)
       })
     }
+    // Sign-in on the Data API's URL for supabase-js (ADR-20261208120000):
+    // forwarded to the bound Auth app, not Data API usage.
+    if (isAuthProxyRequest(req.url)) {
+      if (!config.authProxy) return problem(res, 404, 'not_found')
+      return proxyAuth(req, res, config.authProxy, problem, fetch, config.authForwardSecret)
+    }
     // Health checks and preflights are not usage.
     const counted = usage?.start(res)
+    // A storage-js signed URL carries its own authority to the bucket.
+    if (!config.storageUnavailable && isSignedObjectRequest(req, config.storage)) return serveSignedObject(req, res, config.storage, problem, objectURL)
     // Keep the access gate current with the owner's migrations (amendment 1).
     config.accessSafety?.maybeRefresh()
     // File storage (ADR-20261021101510) shares REST's credentials and admission.
@@ -137,7 +149,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       // A missing or unsafe storage_objects table disables storage, not the API.
       if (config.storageUnavailable) return problem(res, 503, 'storage_unavailable')
       storage = storageRoute(req, config.storage)
-      if (storage.code) return problem(res, storage.status, storage.code)
+      if (storage.code) { const { code: _, ...fields } = supabaseError(storage.status, storage.code); return problem(res, storage.status, storage.code, storage.compat ? { ...supabaseError(storage.status, storage.code), gregale_code: storage.code } : fields) }
     } else if (!hooksOperation && !indexes && !req.url.startsWith('/rest/v1/') && !['/openapi.json', '/openapi-3.1.json', '/__gregale/schema'].includes(req.url)) return problem(res, 404, 'not_found')
     const writes = storage ? storage.write : !['GET', 'HEAD'].includes(req.method)
     // A committed write may have recorded changes: publish them promptly.
@@ -206,7 +218,8 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       // The bucket stores exactly the size the owner's policy approved.
       if (req.headers['content-length'] === undefined || req.headers['transfer-encoding'] !== undefined) return problem(res, 411, 'storage_length_required')
       if (!Number.isSafeInteger(declared) || declared < 0) return problem(res, 400, 'storage_invalid_length')
-      const maxBytes = storage.action === 'sessionPart' ? limits.storageChunkBytes : config.storage.maxObjectBytes
+      // A storage-js FormData upload carries its form fields around the file.
+      const maxBytes = storage.action === 'sessionPart' ? limits.storageChunkBytes : config.storage.maxObjectBytes + (storage.multipart ? limits.storageMultipartOverheadBytes : 0)
       if (declared > maxBytes) return problem(res, 413, 'storage_object_too_large', { limit: maxBytes, observed: declared })
     } else if (!Number.isSafeInteger(declared) || declared < 0 || declared > limits.bodyBytes) return problem(res, 413, 'request_too_large')
     // A server-key lease spans admission's queue too, and settles even when
