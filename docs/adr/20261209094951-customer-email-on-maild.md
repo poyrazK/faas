@@ -1,7 +1,6 @@
 # ADR-20261209094951: Customer email on maild
 
-- **Status:** proposed (owner decisions 2026-12-09). The Hobby, Pro and
-  Scale allowance numbers are still open (see the end of this ADR).
+- **Status:** accepted (owner decisions 2026-12-09).
 - **Date:** 2026-12-09
 - **Amends:** ADR-1737 (internal mail service). maild was built as an
   operator-only pilot for Gregale's own mail. Its purpose is now customer
@@ -192,8 +191,8 @@ outbound webhooks, queues or functions like any other platform event.
 ### 9. Billing
 
 Email is a paid-plan feature: Free accounts get no email, including the
-test domain. Hobby, Pro and Scale include a monthly allowance of emails sent
-(one recipient is one email). Above it, meterd bills overage at $0.40 per
+test domain. Each month Hobby includes 5,000 emails, Pro 50,000 and Scale
+250,000 (one recipient is one email). Above it, meterd bills overage at $0.40 per
 1,000 emails, subject to the account's budgets and spend caps. Test-domain
 mail counts against a separate small daily limit and is not billed. The product joins
 `pkg/productcap/catalog.json` as `email` at `preview` maturity.
@@ -282,7 +281,3 @@ passes about 1 million emails a day.
   reputation, suppression and events that maild already has.
 - **Dedicated IPs at launch.** Needs per-IP warm-up tooling and enough
   volume per customer to keep the IP warm. Deferred.
-
-## Open questions
-
-- Monthly allowance for Hobby, Pro and Scale.
