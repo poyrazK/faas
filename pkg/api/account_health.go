@@ -99,3 +99,5 @@ type AccountHealthRequest struct {
 	RequestID  string    `json:"request_id,omitempty"`
 	TraceID    string    `json:"trace_id,omitempty"`
 }
+
+// ci-measure: temporary touch for lint timing

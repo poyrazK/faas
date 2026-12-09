@@ -37,3 +37,5 @@ func (s *server) noticeCredentialCreated(r *http.Request, acct state.Account, wh
 	subject, body := mailpkg.CredentialCreatedBody(acct.Email, what, label, ip, ua, time.Now())
 	s.sendSecurityNotice(r.Context(), acct, credentialNoticeKind, subject, body)
 }
+
+// ci-measure: temporary touch for lint timing
