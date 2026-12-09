@@ -3759,3 +3759,11 @@ func SandboxCredentialFlags(groups, inline []string, getenv func(string) (string
 func SandboxJobSecretRefs(items []string) ([]api.SandboxJobSecretRef, error) {
 	return sandboxJobSecretRefs(items)
 }
+
+// RedactCommandOutput exposes redactCommandOutput.
+func RedactCommandOutput(line string) string { return redactCommandOutput(line) }
+
+// ReleaseOutputLines exposes releaseOutputLines.
+func ReleaseOutputLines(stdout, stderr string, truncated bool) []string {
+	return releaseOutputLines(stdout, stderr, truncated)
+}
