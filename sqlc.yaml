@@ -573,6 +573,7 @@ sql:
       - "pkg/state/analytics_queries.sql"
       - "pkg/state/analytics_source_queries.sql"
       - "pkg/state/analytics_cohort_queries.sql"
+      - "pkg/state/analytics_archive_queries.sql"
       - "pkg/state/route_resource_queries.sql"
       - "pkg/state/unclaimed_account_queries.sql"
       - "pkg/state/saved_insight_queries.sql"

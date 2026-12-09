@@ -1,4 +1,4 @@
--- filename: 20261209132758200_environment_change_notices_validate.sql
+-- filename: 20261209181342200_environment_change_notices_validate.sql
 -- migration-compat: expand
 
 -- Validates the previous migration's checks. The widened event check accepts
