@@ -68,15 +68,10 @@ func TestPGDatalessFullCloneCopiesStoredWorkflowsDisabled(t *testing.T) {
 
 	op := d.admitted("stage", "workflows")
 	current := d.step(op.OperationID)
-	if current.Status != state.CloneOperationCopying {
-		t.Fatalf("capture and copy: %+v", current)
-	}
-	for _, view := range d.targets(op.OperationID) {
-		if err := store.MarkDeploymentLiveDark(ctx, view.TargetDeploymentID); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for range 3 {
+		if current.Status == state.CloneOperationReady {
+			break
+		}
 		if current = d.step(op.OperationID); current.Status == state.CloneOperationReady {
 			break
 		}

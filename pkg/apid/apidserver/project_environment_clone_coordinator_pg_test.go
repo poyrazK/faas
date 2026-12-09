@@ -306,8 +306,10 @@ func TestPGCloneCoordinatorResumesPreparationAcrossCommitFailure(t *testing.T) {
 		}
 	}
 	f.retryNow(t)
-	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err != nil {
-		t.Fatal(err)
+	// Preparation makes every workload live dark in this pass; publication
+	// still waits for the independent data proofs.
+	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); !errors.Is(err, state.ErrProjectEnvironmentCloneResourcePublicationProof) {
+		t.Fatalf("missing data-publication gate after preparation: %v", err)
 	}
 	after, err := f.store.ProjectEnvironmentBySlug(t.Context(), op.AccountID, op.ProjectID, op.TargetEnvironment)
 	if err != nil || after.ID != env.ID {
