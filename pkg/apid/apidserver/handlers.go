@@ -59,7 +59,11 @@ func (s *server) whoami(w http.ResponseWriter, r *http.Request, acct state.Accou
 			return
 		}
 		if api.IsAppLogsOnlyScope(p.Key.Scopes) {
-			writeJSON(w, http.StatusOK, api.AccountResponse{ID: acct.ID, KeyScopes: p.Key.Scopes, KeyApp: &api.AppAgentBinding{ID: app.ID, Slug: app.Slug}})
+			writeJSON(w, http.StatusOK, struct {
+				ID        string              `json:"id"`
+				KeyScopes []string            `json:"key_scopes"`
+				KeyApp    api.AppAgentBinding `json:"key_app"`
+			}{acct.ID, p.Key.Scopes, api.AppAgentBinding{ID: app.ID, Slug: app.Slug}})
 			return
 		}
 		limits := s.accountResponse(r.Context(), acct, r).Limits

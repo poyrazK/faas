@@ -183,7 +183,8 @@ Use the token as the bearer for hosted management MCP. The only tool is
 reads a bounded runtime snapshot and can use one server-selected archive day
 when the app is parked. The token cannot inspect app inventory, deployments,
 configuration or secrets, read build logs, invoke an app, or change anything.
-It does not protect secrets your app writes to its logs.
+It does not protect secrets your app writes to its logs. Manage or revoke it
+using the app’s deploy-token commands, even though it cannot deploy.
 
 ### See and revoke connected agents
 
