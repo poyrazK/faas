@@ -110,6 +110,13 @@ func (s *server) recordedPreviewResponse(ctx context.Context, rootID string, res
 	proof := environment.Set.ResponseVerification
 	if proof.Matches(response.RootSlug, environment.Set.CommitSHA, member.DeploymentID) &&
 		(path == "" || proof.CheckedPath == path) {
+		if proof.Verified {
+			host := dashboardAPIHost(s.platformHost())
+			proof.ReviewURL = api.PreviewDeploymentReviewURL(host, proof.RootSlug, proof.DeploymentID)
+			if environment.Set.MemberCommit(rootID) != proof.CommitSHA {
+				proof.ReviewURL = api.PreviewVerificationReviewURL(host, proof.RootSlug, proof.DeploymentID, proof.CommitSHA)
+			}
+		}
 		return &proof
 	}
 	return nil

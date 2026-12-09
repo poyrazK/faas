@@ -34,7 +34,10 @@ func githubSetupPreviewHandoff(receipt githubSetupReceipt) *githubSetupFirstPrev
 		InspectCommand:     configuredPreviewRepairCommand(fmt.Sprintf(`gregale preview get "$PR_URL" --app %s`, receipt.App)),
 	}
 	if receipt.Policy != nil {
-		next.SourceRoot = receipt.Policy.RootDir
+		next.SourceRoot = receipt.Policy.WorkloadRootDir
+		if next.SourceRoot == "" {
+			next.SourceRoot = receipt.Policy.RootDir
+		}
 		next.WorkloadSelection = "root_only"
 		if receipt.Policy.ProjectID != "" {
 			next.WorkloadSelection = "project_preview_set"
