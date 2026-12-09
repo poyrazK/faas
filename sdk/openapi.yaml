@@ -38338,6 +38338,7 @@ components:
         transport: {type: string}
         credential_generation: {type: integer, format: int64}
         rotation_pending: {type: boolean}
+        keyless: {type: boolean, description: 'An object storage binding without a stored key: the app gets credentials from its credentials URL (preview).'}
         consumer_state: {type: string}
         consumer_state_reason: {type: string}
         consumer_liveness: {type: string}
