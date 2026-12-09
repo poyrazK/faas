@@ -68,7 +68,7 @@ func (m *MemStore) objectURLCredentialLiveLocked(c ObjectS3Credential) bool {
 	if !ok || b.AccountID != c.AccountID || b.State != "ready" || !m.cloneBucketAccessibleLocked(b) {
 		return false
 	}
-	if c.Status != ObjectS3CredentialStatusActive || !c.URL.ExpiresAt.After(m.clock()) {
+	if c.Status != ObjectS3CredentialStatusActive || !c.URL.ExpiresAt.After(m.clock()) || !c.URL.downloadClaimUntil.IsZero() {
 		return false
 	}
 	if c.URL.APIKeyID == "" {
@@ -147,6 +147,7 @@ func (m *MemStore) insertObjectURLCredentialLocked(ctx context.Context, c Object
 		return ObjectS3Credential{}, err
 	}
 	active := 0
+	now := m.clock()
 	for id, old := range m.objectS3Credentials {
 		if old.ID == c.ID || old.AccessKeyID == c.AccessKeyID {
 			return ObjectS3Credential{}, ErrConflict
@@ -154,10 +155,12 @@ func (m *MemStore) insertObjectURLCredentialLocked(ctx context.Context, c Object
 		if old.BucketID != c.BucketID || old.URL == nil {
 			continue
 		}
-		if old.Status == ObjectS3CredentialStatusActive && old.URL.ExpiresAt.After(m.clock()) {
+		slotUntil := old.URL.slotUntil()
+		if old.Status == ObjectS3CredentialStatusActive && slotUntil.After(now) {
 			active++
 		}
-		if !old.URL.ExpiresAt.After(m.clock()) && (old.URL.ReceiptID == "" || m.objectUploadCompletions[old.URL.ReceiptID].WritePhase == ObjectUploadSettled) {
+		if !old.URL.ExpiresAt.After(now) && !slotUntil.After(now) &&
+			(old.URL.ReceiptID == "" || m.objectUploadCompletions[old.URL.ReceiptID].WritePhase == ObjectUploadSettled) {
 			delete(m.objectS3Credentials, id)
 		}
 	}

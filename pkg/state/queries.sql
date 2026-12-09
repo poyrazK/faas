@@ -7169,11 +7169,113 @@ retry_at=now()+($4::int * interval '1 second'),updated_at=now()
 WHERE id=$1 AND lease_token=$2 AND state IN ('initiating','completing','completing_conditional','aborting');
 
 -- name: ObjectMultipartDue :many
-SELECT * FROM object_storage_multipart_uploads
-WHERE (((state IN ('initiating','completing','completing_conditional','aborting')) AND retry_at<=now())
-  OR (state='active' AND expires_at<=now()))
-AND (lease_until IS NULL OR lease_until<now())
-ORDER BY retry_at,id LIMIT sqlc.arg(batch_limit)::int;
+SELECT sqlc.embed(u),b.backend_id FROM object_storage_multipart_uploads u
+JOIN object_buckets b ON b.id=u.bucket_id
+WHERE ((u.state IN ('initiating','completing','completing_conditional','aborting') AND u.retry_at<=now())
+  OR (u.state='active' AND u.expires_at<=now()))
+AND (u.lease_until IS NULL OR u.lease_until<now())
+AND (NOT sqlc.arg(pause_initiation)::boolean OR u.state<>'initiating' OR u.expires_at<=now())
+AND (NOT sqlc.arg(free_backend_only)::boolean OR NOT EXISTS (
+  SELECT 1 FROM object_multipart_recovery_slots s WHERE s.backend_id=b.backend_id AND s.lease_until>now()
+))
+AND NOT (b.backend_id=ANY(COALESCE(sqlc.arg(excluded_backends)::text[], '{}'::text[])))
+AND NOT (u.id=ANY(COALESCE(sqlc.arg(skipped_uploads)::uuid[], '{}'::uuid[])))
+ORDER BY u.retry_at,u.id LIMIT sqlc.arg(batch_limit)::int;
+
+-- name: ObjectMultipartRecoveryBacklog :many
+WITH due AS (
+  SELECT b.backend_id, count(*) AS due_uploads,
+    min(greatest(u.lease_until,CASE WHEN u.state='active' THEN u.expires_at ELSE u.retry_at END)) AS oldest_due_at
+  FROM object_storage_multipart_uploads u
+  JOIN object_buckets b ON b.id=u.bucket_id
+  WHERE ((u.state IN ('initiating','completing','completing_conditional','aborting') AND u.retry_at<=now())
+    OR (u.state='active' AND u.expires_at<=now()))
+  AND (u.lease_until IS NULL OR u.lease_until<now())
+  AND (NOT sqlc.arg(pause_initiation)::boolean OR u.state<>'initiating' OR u.expires_at<=now())
+  GROUP BY b.backend_id
+), busy AS (
+  SELECT backend_id FROM object_multipart_recovery_slots
+  WHERE lease_until>now() AND (cooldown_until IS NULL OR cooldown_until<=now())
+), failures AS (
+  SELECT b.backend_id,u.state AS operation,u.last_error_code AS error_code,
+    coalesce(u.recovery_first_failed_at,CASE WHEN u.retry_at>u.updated_at THEN u.updated_at END) AS first_failed_at
+  FROM object_storage_multipart_uploads u
+  JOIN object_buckets b ON b.id=u.bucket_id
+  WHERE u.state IN ('initiating','completing','completing_conditional','aborting')
+    AND u.last_error_code<>'' AND (u.recovery_first_failed_at IS NOT NULL OR u.retry_at>u.updated_at)
+), oldest_failure AS (
+  SELECT DISTINCT ON (backend_id) backend_id,operation,error_code,first_failed_at
+  FROM failures ORDER BY backend_id,first_failed_at,operation COLLATE "C",error_code COLLATE "C"
+)
+SELECT backend_id::text, coalesce(due.due_uploads,0)::bigint AS due_uploads,
+  due.oldest_due_at::timestamptz AS oldest_due_at, (busy.backend_id IS NOT NULL)::boolean AS slot_busy,
+  oldest_failure.first_failed_at::timestamptz AS first_failed_at,
+  coalesce(oldest_failure.operation,'')::text AS failed_operation, coalesce(oldest_failure.error_code,'')::text AS failure_code
+FROM due FULL JOIN busy USING (backend_id) FULL JOIN oldest_failure USING (backend_id);
+
+-- name: ObjectMultipartAcquireRecoverySlot :execrows
+INSERT INTO object_multipart_recovery_slots (backend_id,lease_token,lease_until)
+SELECT b.backend_id,sqlc.arg(lease_token)::text,sqlc.arg(lease_until)::timestamptz
+FROM object_buckets b
+WHERE b.id=sqlc.arg(bucket_id)::uuid AND b.backend_id=sqlc.arg(backend_id)::text
+ON CONFLICT (backend_id) DO UPDATE
+SET lease_token=excluded.lease_token,lease_until=excluded.lease_until,cooldown_until=NULL
+WHERE object_multipart_recovery_slots.lease_until<=clock_timestamp();
+
+-- name: ObjectMultipartDeferRecoverySlot :execrows
+-- Replace the worker token so a stale release cannot remove the cooldown.
+WITH deadline AS (SELECT clock_timestamp() + sqlc.arg(delay_seconds)::int * interval '1 second' AS until)
+UPDATE object_multipart_recovery_slots s
+SET lease_token=sqlc.arg(cooldown_token),lease_until=deadline.until,cooldown_until=deadline.until
+FROM deadline
+WHERE s.backend_id=sqlc.arg(backend_id) AND s.lease_token=sqlc.arg(lease_token) AND s.lease_until>clock_timestamp();
+
+-- name: OperatorObjectMultipartRecoveryCooldown :one
+SELECT cooldown_until FROM object_multipart_recovery_slots
+WHERE backend_id=$1 AND cooldown_until>now();
+
+-- name: OperatorObjectMultipartRecoveryList :many
+WITH queue AS (
+  SELECT u.id,u.account_id,u.app_id,u.bucket_id,
+    CASE WHEN u.state='active' THEN 'aborting' ELSE u.state END::text AS operation,
+    CASE WHEN u.last_error_code<>'' AND u.state<>'active' THEN
+      coalesce(u.recovery_first_failed_at,CASE WHEN u.retry_at>u.updated_at THEN u.updated_at END)
+    END::timestamptz AS first_failed_at,
+    u.last_error_code,
+    CASE WHEN u.state='active' THEN u.expires_at ELSE u.retry_at END::timestamptz AS retry_at,
+    coalesce(u.lease_until>now(),false)::boolean AS lease_active
+  FROM object_storage_multipart_uploads u
+  JOIN object_buckets b ON b.id=u.bucket_id
+  WHERE b.backend_id=sqlc.arg(backend_id)::text
+    AND (u.state IN ('initiating','completing','completing_conditional','aborting')
+      OR (u.state='active' AND u.expires_at<=now()))
+)
+SELECT * FROM queue
+ORDER BY coalesce(first_failed_at,retry_at),id
+LIMIT sqlc.arg(page_size)::int OFFSET sqlc.arg(page_offset)::int;
+
+-- name: OperatorObjectMultipartRetry :one
+-- Only move the scheduled retry. The worker still claims its lease, checks
+-- provider evidence and settles the original operation.
+UPDATE object_storage_multipart_uploads u SET retry_at=clock_timestamp()
+FROM object_buckets b
+WHERE u.id=sqlc.arg(upload_id) AND b.id=u.bucket_id
+  AND u.state=sqlc.arg(operation) AND u.state IN ('initiating','completing','completing_conditional','aborting')
+  AND u.retry_at=sqlc.arg(expected_retry_at) AND u.retry_at>clock_timestamp()
+  AND (u.lease_until IS NULL OR u.lease_until<=clock_timestamp())
+  AND (NOT sqlc.arg(pause_initiation)::boolean OR u.state<>'initiating' OR u.expires_at<=clock_timestamp())
+  AND u.last_error_code IN ('configuration','temporary')
+  AND (u.part_url_unsafe_until IS NULL OR u.part_url_unsafe_until<=clock_timestamp())
+  AND NOT EXISTS (
+    SELECT 1 FROM object_storage_multipart_part_grants g
+    WHERE g.upload_id=u.id AND g.transfer_token IS NOT NULL AND g.unsafe_until>clock_timestamp()
+    UNION ALL
+    SELECT 1 FROM object_multipart_part_writers d WHERE d.upload_id=u.id AND d.dispatched AND NOT d.settled
+  )
+RETURNING u.account_id,u.app_id,u.bucket_id,b.backend_id,u.retry_at;
+
+-- name: ObjectMultipartReleaseRecoverySlot :exec
+DELETE FROM object_multipart_recovery_slots WHERE backend_id=$1 AND lease_token=$2;
 
 -- name: ObjectMultipartResultLock :one
 SELECT * FROM object_storage_multipart_uploads WHERE id=$1 AND account_id=$2 AND app_id=$3 AND bucket_id=$4 FOR UPDATE;
@@ -7181,6 +7283,13 @@ SELECT * FROM object_storage_multipart_uploads WHERE id=$1 AND account_id=$2 AND
 -- name: ObjectMultipartDispatch :execrows
 UPDATE object_storage_multipart_uploads SET completion_dispatched=true,updated_at=now()
 WHERE id=$1 AND lease_token=$2 AND state IN ('completing','completing_conditional');
+
+-- name: ObjectMultipartReleaseUnstarted :execrows
+UPDATE object_storage_multipart_uploads u
+SET state='active',size_bytes=0,completion_parts='[]',completion_if_match='',completion_if_none_match='',
+ checksum_snapshot=checksum_snapshot - ARRAY['value','parts'],lease_token=NULL,lease_until=NULL,
+ attempt_count=0,last_error_code='',retry_at=now(),updated_at=now()
+WHERE id=$1 AND lease_token=$2 AND object_multipart_can_release_completion(u.id,u.lease_token);
 
 -- name: ObjectMultipartFinishResult :one
 UPDATE object_storage_multipart_uploads SET state='completed',checksum_verified=sqlc.arg(checksum_verified)::boolean,encryption_verified=sqlc.arg(encryption_verified)::boolean,protection_verified=sqlc.arg(protection_verified)::boolean,completion_etag=sqlc.arg(etag),completion_version_id=sqlc.arg(version_id),
@@ -7367,6 +7476,7 @@ WHERE c.access_key_id=$1 AND c.status='active' AND b.state='ready' AND object_st
         AND clone_owner.target_environment = b.scope AND clone_owner.status = 'ready'
   ))
 
+ AND c.url_download_claim_until IS NULL
  AND (c.url_request IS NULL OR object_url_issuer_live(c.account_id,c.bucket_id,c.url_api_key_id,c.permission,c.url_expires_at));
 
 -- name: ObjectS3CredentialTouch :execrows
@@ -16129,6 +16239,30 @@ SELECT EXISTS(SELECT 1 FROM object_storage_write_admissions w
 INSERT INTO object_storage_write_admissions(id,bucket_id,key_hash,kind,multipart_upload_id,route_receipt,native_version,native_bytes)
 VALUES($1,$2,$3,$4,$5,$6,sqlc.arg(native_version)::boolean,sqlc.arg(native_bytes)::bigint);
 
+-- name: ObjectMultipartSetCompletionHold :execrows
+UPDATE object_storage_write_admissions
+SET multipart_hold_lease=sqlc.arg(lease_token),multipart_hold_bytes=sqlc.arg(hold_bytes),multipart_hold_keys=sqlc.arg(hold_keys)
+WHERE id=$1 AND kind='multipart' AND state='pending' AND multipart_hold_lease='';
+
+-- name: ObjectMultipartCompletionHold :one
+SELECT id,bucket_id,key_hash,native_version,multipart_hold_lease,multipart_hold_bytes,multipart_hold_keys
+FROM object_storage_write_admissions
+WHERE multipart_upload_id=$1 AND state='pending' AND multipart_hold_lease<>''
+FOR UPDATE;
+
+-- name: ObjectMultipartClearCompletionHold :execrows
+UPDATE object_storage_write_admissions
+SET multipart_hold_lease='',multipart_hold_bytes=0,multipart_hold_keys=0
+WHERE id=$1 AND state='pending' AND multipart_hold_lease=$2;
+
+-- name: ObjectMultipartDropCompletionHold :execrows
+DELETE FROM object_storage_write_admissions WHERE id=$1 AND state='pending' AND multipart_hold_lease=$2;
+
+-- name: ObjectMultipartReleaseCompletionCapacity :execrows
+UPDATE object_storage_bucket_usage
+SET granted_bytes=granted_bytes-sqlc.arg(hold_bytes)::bigint,granted_keys=granted_keys-sqlc.arg(hold_keys)::bigint
+WHERE bucket_id=$1 AND granted_bytes>=sqlc.arg(hold_bytes) AND granted_keys>=sqlc.arg(hold_keys);
+
 -- name: ObjectWriteSettle :execrows
 UPDATE object_storage_write_admissions w SET state='settled',settled_at=coalesce(settled_at,now())
 WHERE w.id=$1 AND w.bucket_id=$2 AND w.kind='proxy' AND NOT w.route_receipt
@@ -16625,7 +16759,33 @@ WHERE id=$1 AND state='active';
 
 
 -- name: ObjectURLCredentialCount :one
-SELECT count(*) FROM object_storage_s3_credentials WHERE bucket_id=$1 AND url_request IS NOT NULL AND status='active' AND url_expires_at>clock_timestamp();
+SELECT count(*) FROM object_storage_s3_credentials
+WHERE bucket_id=$1 AND url_request IS NOT NULL AND status='active'
+ AND coalesce(url_download_claim_until,url_expires_at)>clock_timestamp();
+
+-- name: LockObjectURLDownloadBucket :one
+SELECT b.id FROM object_buckets b JOIN object_storage_s3_credentials c
+ ON c.bucket_id=b.id AND c.account_id=b.account_id
+WHERE c.id=$1 AND c.url_request->'single_use_download'='true'::jsonb
+FOR NO KEY UPDATE OF b;
+
+-- name: ClaimObjectURLDownload :execrows
+UPDATE object_storage_s3_credentials c
+SET url_download_claim_until=clock_timestamp()+(sqlc.arg(lease_ms)::bigint * interval '1 millisecond')
+WHERE c.id=sqlc.arg(id)::uuid AND c.status='active'
+ AND c.url_download_claim_until IS NULL AND c.url_request->'single_use_download'='true'::jsonb
+ AND object_storage_credential_live(c.id)
+ AND object_url_issuer_live(c.account_id,c.bucket_id,c.url_api_key_id,c.permission,c.url_expires_at)
+ AND EXISTS(SELECT 1 FROM object_buckets b WHERE b.id=c.bucket_id AND b.account_id=c.account_id AND b.state='ready'
+   AND (b.environment_clone_operation_id IS NULL OR EXISTS (
+     SELECT 1 FROM project_environment_clone_operations clone_owner
+     WHERE clone_owner.id=b.environment_clone_operation_id AND clone_owner.account_id=b.account_id
+       AND clone_owner.target_environment=b.scope AND clone_owner.status='ready'
+   )));
+
+-- name: FinishObjectURLDownload :exec
+DELETE FROM object_storage_s3_credentials c
+WHERE c.id=$1 AND c.url_download_claim_until IS NOT NULL AND c.url_request->'single_use_download'='true'::jsonb;
 
 -- name: ObjectURLCredentialForReceipt :one
 SELECT id FROM object_storage_s3_credentials
@@ -16658,17 +16818,98 @@ ON CONFLICT (upload_id,part_number) DO UPDATE SET
 max_bytes=0,cleanup_tracked=true,transfer_token=EXCLUDED.transfer_token,unsafe_until=EXCLUDED.unsafe_until,url_credential_id=EXCLUDED.url_credential_id;
 
 -- name: ObjectURLCredentialCleanup :exec
-DELETE FROM object_storage_s3_credentials WHERE id IN (
+DELETE FROM object_storage_s3_credentials target WHERE target.id IN (
  SELECT c.id FROM object_storage_s3_credentials c
  WHERE c.bucket_id=$1 AND c.url_request IS NOT NULL AND c.url_expires_at<=clock_timestamp()
+ AND (c.url_download_claim_until IS NULL OR c.url_download_claim_until<=clock_timestamp())
  AND (c.url_receipt_id IS NULL OR EXISTS(SELECT 1 FROM object_upload_completions w WHERE w.id=c.url_receipt_id AND w.write_phase='settled'))
  ORDER BY c.url_expires_at,c.id LIMIT sqlc.arg(batch_limit)::int
-);
+) AND (target.url_download_claim_until IS NULL OR target.url_download_claim_until<=clock_timestamp());
 
 -- name: ObjectURLCredentialInsert :one
 INSERT INTO object_storage_s3_credentials
 (id,account_id,bucket_id,access_key_id,secret_sealed,kid,label,permission,url_request,url_api_key_id,url_expires_at,url_receipt_id,issuer_account_id,issuer_access_revision)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,sqlc.arg(url_request)::jsonb,sqlc.narg(url_api_key_id)::uuid,sqlc.arg(url_expires_at)::timestamptz,sqlc.narg(url_receipt_id)::uuid,sqlc.narg(issuer_account_id)::uuid,sqlc.narg(issuer_access_revision)::bigint) RETURNING *;
+
+-- name: ObjectDownloadURLCredentialsInsert :execrows
+INSERT INTO object_storage_s3_credentials
+(id, account_id, bucket_id, access_key_id, secret_sealed, kid, label, permission,
+ url_request, url_api_key_id, url_expires_at, issuer_account_id, issuer_access_revision)
+SELECT part.id, sqlc.arg(account_id)::uuid, sqlc.arg(bucket_id)::uuid, part.access_key_id,
+       part.secret_sealed, part.kid, sqlc.arg(label)::text, 'read', part.url_request,
+       sqlc.narg(url_api_key_id)::uuid, part.expires_at,
+       sqlc.narg(issuer_account_id)::uuid, sqlc.narg(issuer_access_revision)::bigint
+FROM (
+ SELECT unnest(sqlc.arg(ids)::uuid[]) AS id, unnest(sqlc.arg(access_keys)::text[]) AS access_key_id,
+        unnest(sqlc.arg(sealed_secrets)::bytea[]) AS secret_sealed, unnest(sqlc.arg(kids)::text[]) AS kid,
+        unnest(sqlc.arg(requests)::jsonb[]) AS url_request, unnest(sqlc.arg(expiries)::timestamptz[]) AS expires_at
+) AS part;
+
+-- name: ObjectDownloadBatchReceiptGet :one
+SELECT r.fingerprint, r.sealed_parts, coalesce(cardinality(r.grant_ids),0)::integer AS grants,
+       (SELECT count(*) FROM object_storage_s3_credentials c
+        WHERE c.id = ANY(r.grant_ids) AND c.bucket_id = b.id
+          AND c.account_id = sqlc.arg(account_id)::uuid AND c.status = 'active'
+          AND c.url_download_claim_until IS NULL AND c.url_request->'single_use_download' = 'true'::jsonb
+          AND object_storage_credential_live(c.id)
+          AND object_url_issuer_live(c.account_id, c.bucket_id, c.url_api_key_id, c.permission, c.url_expires_at)) AS unclaimed,
+       coalesce(r.expires_at > clock_timestamp(),false)::boolean AS live,
+       (l.request_id IS NOT NULL)::boolean AS released
+FROM object_buckets b
+LEFT JOIN object_download_batch_receipts r ON r.bucket_id=b.id AND r.request_id=sqlc.arg(request_id)::bytea
+LEFT JOIN object_download_batch_releases l ON l.bucket_id=b.id AND l.request_id=sqlc.arg(request_id)::bytea
+WHERE b.id=sqlc.arg(bucket_id)::uuid AND b.account_id=sqlc.arg(account_id)::uuid AND b.state='ready'
+  AND (r.request_id IS NOT NULL OR l.request_id IS NOT NULL);
+
+-- name: ObjectDownloadBatchReceiptInsert :exec
+INSERT INTO object_download_batch_receipts (bucket_id, request_id, fingerprint, grant_ids, sealed_parts, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: ObjectDownloadBatchReceiptClearExpired :exec
+WITH expired AS (
+    SELECT bucket_id, request_id FROM object_download_batch_receipts
+    WHERE expires_at <= clock_timestamp() AND sealed_parts IS NOT NULL
+    ORDER BY expires_at LIMIT sqlc.arg(batch_limit)::int FOR UPDATE SKIP LOCKED
+)
+UPDATE object_download_batch_receipts r SET sealed_parts = NULL
+FROM expired e WHERE (r.bucket_id, r.request_id) = (e.bucket_id, e.request_id);
+
+-- name: ObjectDownloadBatchReceiptPrune :exec
+WITH expired AS (
+    SELECT bucket_id, request_id FROM object_download_batch_receipts
+    WHERE expires_at <= clock_timestamp() - interval '15 minutes'
+    ORDER BY expires_at LIMIT sqlc.arg(batch_limit)::int FOR UPDATE SKIP LOCKED
+)
+DELETE FROM object_download_batch_receipts r
+USING expired e WHERE (r.bucket_id, r.request_id) = (e.bucket_id, e.request_id);
+
+-- name: ObjectDownloadBatchRelease :one
+WITH released AS (
+    INSERT INTO object_download_batch_releases (bucket_id, request_id, expires_at)
+    VALUES (sqlc.arg(bucket_id)::uuid, sqlc.arg(request_id)::bytea, clock_timestamp() + interval '15 minutes')
+    ON CONFLICT (bucket_id, request_id) DO NOTHING
+), cleared AS (
+    UPDATE object_download_batch_receipts r SET sealed_parts = NULL
+    WHERE r.bucket_id=sqlc.arg(bucket_id)::uuid AND r.request_id=sqlc.arg(request_id)::bytea AND r.sealed_parts IS NOT NULL
+), freed AS (
+    DELETE FROM object_storage_s3_credentials c
+    USING object_download_batch_receipts r
+    WHERE r.bucket_id=sqlc.arg(bucket_id)::uuid AND r.request_id=sqlc.arg(request_id)::bytea
+      AND c.id=ANY(r.grant_ids) AND c.bucket_id=r.bucket_id AND c.account_id=sqlc.arg(account_id)::uuid
+      AND c.url_download_claim_until IS NULL AND c.url_request->'single_use_download'='true'::jsonb
+      AND c.status='active' AND c.url_expires_at>clock_timestamp()
+    RETURNING c.id
+)
+SELECT count(*) FROM freed;
+
+-- name: ObjectDownloadBatchReleasePrune :exec
+WITH expired AS (
+    SELECT bucket_id, request_id FROM object_download_batch_releases
+    WHERE expires_at <= clock_timestamp()
+    ORDER BY expires_at LIMIT sqlc.arg(batch_limit)::int FOR UPDATE SKIP LOCKED
+)
+DELETE FROM object_download_batch_releases l
+USING expired e WHERE (l.bucket_id, l.request_id) = (e.bucket_id, e.request_id);
 
 -- name: ObjectUploadRoutesList :many
 SELECT * FROM object_upload_routes WHERE account_id=$1 AND app_id=$2 ORDER BY name;
@@ -20994,7 +21235,7 @@ SELECT DISTINCT ON (binding_verification->>'type', binding_verification->>'bindi
  id, binding_verification, deployment_id, deployment_scope, status,
  CASE WHEN octet_length(stdout_tail) <= 4096 THEN stdout_tail ELSE '' END AS stdout,
  (output_truncated OR octet_length(stdout_tail) > 4096) AS truncated,
- exit_code, created_at, finished_at
+ exit_code, created_at, finished_at, start_deadline_at
 FROM app_tasks
 WHERE account_id = sqlc.arg(account_id) AND app_id = sqlc.arg(app_id)
  AND binding_verification IS NOT NULL
@@ -23246,18 +23487,19 @@ FROM apps a LEFT JOIN app_binding_release_policies p ON p.app_id=a.id AND p.scop
 WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted';
 
 -- name: WriteBindingReleasePolicy :one
-INSERT INTO app_binding_release_policies(app_id,scope,mode,revision,max_age_seconds,require_application_ack,reason,object_storage_requirements,queue_requirements)
-SELECT a.id,sqlc.arg(scope),sqlc.arg(mode),sqlc.arg(expected_revision)::bigint+1,sqlc.arg(max_age_seconds),sqlc.arg(require_application_ack),sqlc.arg(reason),sqlc.arg(object_storage_requirements)::jsonb,sqlc.arg(queue_requirements)::jsonb
+INSERT INTO app_binding_release_policies(app_id,scope,mode,revision,max_age_seconds,require_application_ack,reason,object_storage_requirements,queue_requirements,environment_object_storage_probes)
+SELECT a.id,sqlc.arg(scope),sqlc.arg(mode),sqlc.arg(expected_revision)::bigint+1,sqlc.arg(max_age_seconds),sqlc.arg(require_application_ack),sqlc.arg(reason),sqlc.arg(object_storage_requirements)::jsonb,sqlc.arg(queue_requirements)::jsonb,sqlc.arg(environment_object_storage_probes)::jsonb
 FROM apps a WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
  AND sqlc.arg(expected_revision)::bigint=0
 ON CONFLICT(app_id,scope) DO UPDATE SET mode=EXCLUDED.mode,revision=app_binding_release_policies.revision+1,
- max_age_seconds=EXCLUDED.max_age_seconds,require_application_ack=EXCLUDED.require_application_ack,reason=EXCLUDED.reason,object_storage_requirements=EXCLUDED.object_storage_requirements,queue_requirements=EXCLUDED.queue_requirements,updated_at=clock_timestamp()
+ max_age_seconds=EXCLUDED.max_age_seconds,require_application_ack=EXCLUDED.require_application_ack,reason=EXCLUDED.reason,object_storage_requirements=EXCLUDED.object_storage_requirements,queue_requirements=EXCLUDED.queue_requirements,environment_object_storage_probes=EXCLUDED.environment_object_storage_probes,updated_at=clock_timestamp()
 WHERE app_binding_release_policies.revision=sqlc.arg(expected_revision)::bigint
 RETURNING to_jsonb(app_binding_release_policies)::jsonb AS policy;
 
 -- name: UpdateBindingReleasePolicy :one
 UPDATE app_binding_release_policies p SET mode=sqlc.arg(mode),revision=p.revision+1,max_age_seconds=sqlc.arg(max_age_seconds),
- require_application_ack=sqlc.arg(require_application_ack),reason=sqlc.arg(reason),object_storage_requirements=sqlc.arg(object_storage_requirements)::jsonb,queue_requirements=sqlc.arg(queue_requirements)::jsonb,updated_at=clock_timestamp()
+ require_application_ack=sqlc.arg(require_application_ack),reason=sqlc.arg(reason),object_storage_requirements=sqlc.arg(object_storage_requirements)::jsonb,queue_requirements=sqlc.arg(queue_requirements)::jsonb,
+ environment_object_storage_probes=sqlc.arg(environment_object_storage_probes)::jsonb,updated_at=clock_timestamp()
 FROM apps a WHERE p.app_id=a.id AND a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
  AND p.scope=sqlc.arg(scope) AND p.revision=sqlc.arg(expected_revision)
 RETURNING to_jsonb(p)::jsonb AS policy;
@@ -24588,6 +24830,18 @@ WHERE multipart_upload_id=sqlc.arg(multipart_upload_id) AND NOT dispatched;
 UPDATE object_multipart_initiation_dispatches SET provider_upload_id=sqlc.arg(provider_upload_id)
 WHERE multipart_upload_id=sqlc.arg(multipart_upload_id) AND dispatched AND dispatch_token=sqlc.arg(dispatch_token) AND provider_upload_id='';
 
+-- name: ObjectMultipartInitiationRecover :execrows
+UPDATE object_multipart_initiation_dispatches AS d
+SET recovery_token=sqlc.arg(recovery_token),provider_upload_id=sqlc.arg(provider_upload_id)
+WHERE d.multipart_upload_id=sqlc.arg(multipart_upload_id) AND dispatched AND dispatch_token=sqlc.arg(dispatch_token) AND provider_upload_id=''
+AND (NOT sqlc.arg(require_expired)::boolean OR EXISTS (
+  SELECT 1 FROM object_storage_multipart_uploads u WHERE u.id=d.multipart_upload_id AND u.expires_at<=clock_timestamp()
+));
+
+-- name: ObjectMultipartInitiationExpireRecovered :execrows
+UPDATE object_storage_multipart_uploads SET expires_at=LEAST(expires_at,clock_timestamp())
+WHERE id=sqlc.arg(id) AND state='initiating' AND lease_token=sqlc.arg(recovery_token)::text AND lease_until>clock_timestamp();
+
 -- name: ObjectMultipartPartWriterDispatch :one
 UPDATE object_multipart_part_writers d SET dispatched=true,copy_intent=sqlc.narg(copy_intent),put_intent=sqlc.narg(put_intent)
 FROM object_storage_multipart_uploads u
@@ -24602,7 +24856,25 @@ UPDATE object_multipart_part_writers d SET settled=true
 FROM object_storage_multipart_uploads u
 WHERE d.id=sqlc.arg(id) AND d.upload_id=u.id AND u.account_id=sqlc.arg(account_id) AND u.app_id=sqlc.arg(app_id)
 AND d.bucket_id=sqlc.arg(bucket_id) AND d.backend_id=sqlc.arg(backend_id) AND d.backend_fingerprint=sqlc.arg(backend_fingerprint) AND d.physical_name=sqlc.arg(physical_name)
-AND d.managed AND d.dispatched AND NOT d.settled;
+AND d.managed AND d.dispatched AND NOT d.settled
+AND (NOT sqlc.arg(require_expired)::boolean OR (
+  ((d.copy_intent IS NULL AND d.put_intent @> '{"owned_node_proof":true}'::jsonb)
+   OR COALESCE(d.copy_intent->>'owned_source_id','')<>'') AND EXISTS (
+    SELECT 1 FROM object_storage_multipart_part_grants g
+    WHERE g.upload_id=d.upload_id AND g.part_number=d.part_number AND g.transfer_token=d.transfer_token
+    AND g.unsafe_until<=clock_timestamp()
+  )
+));
+
+-- name: ObjectMultipartPartOwnedWriterSettled :one
+SELECT EXISTS (
+  SELECT 1 FROM object_multipart_part_writers d JOIN object_storage_multipart_uploads u ON u.id=d.upload_id
+  WHERE d.id=sqlc.arg(id) AND d.bucket_id=sqlc.arg(bucket_id) AND u.account_id=sqlc.arg(account_id) AND u.app_id=sqlc.arg(app_id)
+  AND d.backend_id=sqlc.arg(backend_id) AND d.backend_fingerprint=sqlc.arg(backend_fingerprint) AND d.physical_name=sqlc.arg(physical_name)
+  AND d.managed AND d.dispatched AND d.settled
+  AND ((d.copy_intent IS NULL AND d.put_intent @> '{"owned_node_proof":true}'::jsonb AND d.body_sha256<>'')
+       OR COALESCE(d.copy_intent->>'owned_source_id','')<>'')
+) AS settled;
 
 -- name: ObjectMultipartPartCopyIntentRead :one
 SELECT d.copy_intent FROM object_multipart_part_writers d
@@ -24630,6 +24902,21 @@ FROM object_storage_multipart_uploads u
 WHERE d.id=sqlc.arg(id) AND d.upload_id=u.id AND u.account_id=sqlc.arg(account_id) AND u.app_id=sqlc.arg(app_id)
 AND d.bucket_id=sqlc.arg(bucket_id) AND d.backend_id=sqlc.arg(backend_id) AND d.backend_fingerprint=sqlc.arg(backend_fingerprint) AND d.physical_name=sqlc.arg(physical_name)
 AND d.managed AND d.dispatched AND NOT d.settled AND d.put_intent IS NOT NULL AND (d.body_sha256='' OR d.body_sha256=sqlc.arg(body_sha256));
+
+-- name: ListObjectMultipartPartRecovery :many
+SELECT d.id,d.upload_id,d.part_number,d.transfer_token,g.unsafe_until,(d.copy_intent IS NOT NULL)::boolean AS copy_attempt,sqlc.embed(b)
+FROM object_multipart_part_writers d
+JOIN object_storage_multipart_uploads u ON u.id=d.upload_id
+JOIN object_storage_multipart_part_grants g ON g.upload_id=d.upload_id AND g.part_number=d.part_number AND g.transfer_token=d.transfer_token
+JOIN object_bucket_mutations m ON m.id=d.id AND m.multipart_part_writer_id=d.id AND m.bucket_id=d.bucket_id AND m.kind='request'
+JOIN object_buckets b ON b.id=d.bucket_id AND b.id=u.bucket_id AND b.account_id=u.account_id AND b.app_id=u.app_id
+WHERE d.id>sqlc.arg(after_id) AND d.managed AND d.dispatched AND NOT d.settled
+AND ((d.copy_intent IS NULL AND d.put_intent @> '{"owned_node_proof":true}'::jsonb)
+     OR COALESCE(d.copy_intent->>'owned_source_id','')<>'')
+AND g.unsafe_until IS NOT NULL AND (d.copy_intent IS NOT NULL OR d.body_sha256<>'' OR g.unsafe_until<=clock_timestamp())
+AND u.state='active' AND u.expires_at>clock_timestamp() AND b.state='ready'
+AND b.backend_id=d.backend_id AND b.backend_fingerprint=d.backend_fingerprint AND b.physical_name=d.physical_name
+ORDER BY d.id LIMIT sqlc.arg(batch_limit);
 
 -- name: ListRollbackOn5xxCandidates :many
 -- ADR-625: completed live releases that opted into first-wake 5xx
@@ -31336,6 +31623,7 @@ ON CONFLICT DO NOTHING;
 SELECT q.id::text AS request_id, q.attempt, c.account_id::text AS account_id, q.app_id::text AS app_id, e.slug AS scope,
  c.id::text AS credential_id, c.managed_prefix::text AS prefix, c.permission,
  coalesce(p.object_storage_requirements->>c.managed_prefix,'')::text AS required,
+ (q.binding_context->'environment_object_storage_probes'->c.managed_prefix)::jsonb AS restored_object_probe,
  (SELECT jsonb_agg(jsonb_build_object('key',s.key,'delivery_version',s.delivery_version,'ciphertext',encode(s.ciphertext,'base64'),
    'kid',coalesce(s.kid,''),'value_hash',coalesce(s.value_hash,'')) ORDER BY s.key)
   FROM app_secrets s WHERE s.managed_object_storage_credential_id=c.id AND s.app_id=q.app_id AND s.scope=e.slug)::jsonb AS secrets
@@ -31347,14 +31635,20 @@ LEFT JOIN app_binding_release_policies p ON p.app_id=q.app_id AND p.scope=e.slug
 WHERE q.graph_id=sqlc.arg(graph_id)::uuid AND q.binding_context IS NOT NULL AND q.lease_until>clock_timestamp()
  AND NOT EXISTS(SELECT 1 FROM object_storage_s3_credentials stage WHERE stage.rotation_parent_id=c.id AND stage.status='active')
  AND environment_binding_object_storage_deliveries(c.id,q.app_id,e.slug) IS NOT NULL
- AND environment_object_storage_mode_covers(c.permission,p.object_storage_requirements->>c.managed_prefix)
+ AND ((environment_restored_object_deadline(q.binding_context->'policy'->'object_storage_requirements'->>c.managed_prefix) IS NULL
+    AND environment_object_storage_mode_covers(c.permission,p.object_storage_requirements->>c.managed_prefix))
+   OR (environment_restored_object_deadline(p.object_storage_requirements->>c.managed_prefix)>clock_timestamp()
+    AND environment_object_storage_mode_covers(c.permission,'read')
+    AND p.mode='enforce' AND p.revision::text=q.binding_context->'policy'->>'revision'
+    AND p.object_storage_requirements=q.binding_context->'policy'->'object_storage_requirements'
+    AND jsonb_typeof(q.binding_context->'environment_object_storage_probes'->c.managed_prefix)='object'))
  AND NOT EXISTS(SELECT 1 FROM environment_qualification_object_storage_receipts r WHERE r.request_id=q.id AND r.attempt=q.attempt AND r.credential_id=c.id)
 ORDER BY q.id, c.id;
 
 -- name: RecordEnvironmentQualificationObjectStorageReceipt :exec
-INSERT INTO environment_qualification_object_storage_receipts(request_id,attempt,credential_id,prefix,permission,mode,deliveries)
+INSERT INTO environment_qualification_object_storage_receipts(request_id,attempt,credential_id,prefix,permission,mode,deliveries,restored_object_requirement)
 VALUES(sqlc.arg(request_id)::uuid,sqlc.arg(attempt)::bigint,sqlc.arg(credential_id)::uuid,sqlc.arg(prefix)::text,
- sqlc.arg(permission)::text,sqlc.arg(mode)::text,sqlc.arg(deliveries)::jsonb)
+ sqlc.arg(permission)::text,sqlc.arg(mode)::text,sqlc.arg(deliveries)::jsonb,sqlc.arg(restored_object_requirement)::text)
 ON CONFLICT DO NOTHING;
 
 -- name: EnvironmentQualificationObjectStorageDeadline :one

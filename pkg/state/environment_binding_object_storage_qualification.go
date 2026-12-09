@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // EnvironmentQualificationObjectStorageSecret is one of a managed S3
@@ -23,16 +24,18 @@ type EnvironmentQualificationObjectStorageSecret struct {
 // credential an enforced qualification candidate receives. Mode is the probe
 // the policy requirement and permission select.
 type EnvironmentQualificationObjectStorageCheck struct {
-	RequestID    string
-	Attempt      int64
-	AccountID    string
-	AppID        string
-	Scope        string
-	CredentialID string
-	Prefix       string
-	Permission   string
-	Mode         string
-	Secrets      []EnvironmentQualificationObjectStorageSecret
+	RequestID                 string
+	Attempt                   int64
+	AccountID                 string
+	AppID                     string
+	Scope                     string
+	CredentialID              string
+	Prefix                    string
+	Permission                string
+	Mode                      string
+	RestoredObjectRequirement string
+	RestoredObjectProbe       *api.RestoredObjectProbe
+	Secrets                   []EnvironmentQualificationObjectStorageSecret
 }
 
 // Deliveries returns the scoped delivery versions the receipt pins.
@@ -53,12 +56,15 @@ type EnvironmentQualificationObjectStorageStore interface {
 }
 
 func objectStorageModeCovers(have, need string) bool {
-	return need == "" || have == need || have == "read_write"
+	return need == "" || (need == "read" || need == "write" || need == "read_write") && (have == need || have == "read_write")
 }
 
 // candidateObjectStorageProbeMode follows the policy requirement; without one
 // a write-only credential cannot list, so it uses the write canary.
 func candidateObjectStorageProbeMode(required, permission string) string {
+	if _, _, restored := api.ParseRestoredObjectPolicy(required); restored {
+		return "read"
+	}
 	if required != "" {
 		return required
 	}
@@ -75,6 +81,14 @@ func validObjectStorageQualificationCheck(c EnvironmentQualificationObjectStorag
 		!objectStorageModeCovers(c.Permission, c.Mode) || c.Mode != "read" && c.Mode != "write" && c.Mode != "read_write" {
 		return false
 	}
+	if c.RestoredObjectRequirement != "" {
+		if c.Mode != "read" || c.RestoredObjectProbe == nil {
+			return false
+		}
+		if _, ok := c.RestoredObjectProbe.Match(c.Prefix, c.RestoredObjectRequirement, time.Now()); !ok {
+			return false
+		}
+	}
 	for _, s := range c.Secrets {
 		if s.Key == "" || s.DeliveryVersion < 1 {
 			return false
@@ -84,11 +98,12 @@ func validObjectStorageQualificationCheck(c EnvironmentQualificationObjectStorag
 }
 
 type candidateObjectStorageReceipt struct {
-	Prefix     string
-	Permission string
-	Mode       string
-	Deliveries map[string]int64
-	RecordedAt time.Time
+	RestoredObjectRequirement string
+	Prefix                    string
+	Permission                string
+	Mode                      string
+	Deliveries                map[string]int64
+	RecordedAt                time.Time
 }
 
 func qualificationObjectStorageReceiptKey(requestID string, attempt int64, credentialID string) string {
@@ -124,8 +139,18 @@ func candidateObjectStorageEvidenceDeadline(request EnvironmentWorkloadQualifica
 		required := requirements[d.Prefix]
 		r, ok := receipts[qualificationObjectStorageReceiptKey(request.ID, request.Attempt, d.CredentialID)]
 		if d.Rotating || len(d.Deliveries) != 6 || !ok || r.RecordedAt.IsZero() || r.RecordedAt.After(now) || r.Prefix != d.Prefix ||
-			r.Permission != d.Permission || !maps.Equal(r.Deliveries, d.Deliveries) || !objectStorageModeCovers(r.Mode, required) ||
-			!objectStorageModeCovers(d.Permission, required) {
+			r.Permission != d.Permission || !maps.Equal(r.Deliveries, d.Deliveries) {
+			return time.Time{}, ErrBindingReleaseRequired
+		}
+		if _, expires, restored := api.ParseRestoredObjectPolicy(required); restored {
+			if r.Mode != "read" || r.RestoredObjectRequirement != required || !objectStorageModeCovers(d.Permission, "read") ||
+				!expires.After(now) {
+				return time.Time{}, ErrBindingReleaseRequired
+			}
+			if until.IsZero() || expires.Before(until) {
+				until = expires
+			}
+		} else if r.RestoredObjectRequirement != "" || !objectStorageModeCovers(r.Mode, required) || !objectStorageModeCovers(d.Permission, required) {
 			return time.Time{}, ErrBindingReleaseRequired
 		}
 		for ref, version := range d.Deliveries {

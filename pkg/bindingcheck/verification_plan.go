@@ -11,6 +11,12 @@ import (
 // Use the release evaluator for freshness, stage coverage and scope decisions.
 // The plan never manufactures evidence or interprets task output independently.
 func VerificationPlan(inventory api.AppBindingInventory, stored api.BindingReleasePolicy, now time.Time) ([]api.BindingVerificationPlanStep, []Finding, *Report, error) {
+	return VerificationPlanWithRestoredObjects(inventory, stored, now, nil)
+}
+
+// VerificationPlanWithRestoredObjects accepts policy tokens independently
+// matched to the probe inputs by the durable runner.
+func VerificationPlanWithRestoredObjects(inventory api.AppBindingInventory, stored api.BindingReleasePolicy, now time.Time, approved map[string]string) ([]api.BindingVerificationPlanStep, []Finding, *Report, error) {
 	plan := []api.BindingVerificationPlanStep{}
 	if stored.Mode != "enforce" {
 		return plan, nil, nil, fmt.Errorf("an enforced release policy is required")
@@ -26,13 +32,20 @@ func VerificationPlan(inventory api.AppBindingInventory, stored api.BindingRelea
 	}
 	blockers := []Finding{}
 	for _, finding := range report.Blockers {
-		if bindingPolicyPlanBlocker(finding.Code) {
+		token := approved[finding.Binding]
+		hasApprovedRestore := finding.Type == api.BindingTypeObjectStorage && finding.Code == "restored_object_evidence_missing" &&
+			token != "" && token == stored.ObjectStorageRequirements[finding.Binding]
+		if bindingPolicyPlanBlocker(finding.Code) && !hasApprovedRestore {
 			blockers = append(blockers, finding)
 		}
 	}
 	selected := map[string]int{}
 	for _, item := range inventory.Bindings {
-		step := bindingPolicyPlanItem(item, stored, report)
+		approvedRead := approved[item.Binding] != "" && approved[item.Binding] == stored.ObjectStorageRequirements[item.Binding]
+		step := bindingPolicyPlanItem(item, stored, report, approvedRead)
+		if step.Reason == "restored_object_probe_required" {
+			blockers = append(blockers, bindingFinding(item, step.Reason, "Run bindings verify with the approved --probe-file before retrying this plan."))
+		}
 		if step.Action != "skip" {
 			key := bindingPolicySelectionKey(step)
 			selected[key]++
@@ -56,7 +69,7 @@ func VerificationPlan(inventory api.AppBindingInventory, stored api.BindingRelea
 	return plan, blockers, &report, nil
 }
 
-func bindingPolicyPlanItem(item api.AppBindingInventoryItem, stored api.BindingReleasePolicy, report Report) api.BindingVerificationPlanStep {
+func bindingPolicyPlanItem(item api.AppBindingInventoryItem, stored api.BindingReleasePolicy, report Report, approvedRead bool) api.BindingVerificationPlanStep {
 	step := api.BindingVerificationPlanStep{TargetDeploymentID: item.ServiceTargetDeploymentID, Type: item.Type, Name: item.Name, Binding: item.Binding, Scope: item.Scope, QueueEnvironment: item.QueueEnvironment, Action: "reuse", Reason: "evidence_current"}
 	for _, result := range report.Bindings {
 		if result.Type == item.Type && result.Name == item.Name && result.Binding == item.Binding && result.Scope == item.Scope && result.Status == "skipped" {
@@ -66,6 +79,38 @@ func bindingPolicyPlanItem(item api.AppBindingInventoryItem, stored api.BindingR
 	}
 	if item.Type == api.BindingTypeObjectStorage {
 		step.Prefix, step.RequiredMode, step.ProbeMode, step.Operations = item.Binding, stored.ObjectStorageRequirements[item.Binding], "read", []string{"list"}
+		if fingerprint, _, restored := api.ParseRestoredObjectPolicy(step.RequiredMode); restored {
+			step.RequiredMode, step.ProbeMode, step.Operations = api.ObjectStorageRestoredMode, api.ObjectStorageRestoredMode, []string{api.RestoredObjectCheck}
+			proof := item.RestoredObjectVerification
+			if proof != nil {
+				step.CheckedAt = proof.CheckedAt
+			}
+			for _, finding := range report.Blockers {
+				if finding.Type != item.Type || finding.Name != item.Name || finding.Binding != item.Binding || finding.Scope != item.Scope {
+					continue
+				}
+				if finding.Code == "restored_object_evidence_missing" || bindingPolicyEvidenceBlocker(finding.Code) {
+					if approvedRead {
+						step.Action, step.Reason = "probe", finding.Code
+						continue
+					}
+					step.Action, step.Reason = "blocked", "restored_object_probe_required"
+					return step
+				}
+				if bindingPolicyPlanBlocker(finding.Code) {
+					step.Action, step.Reason = "blocked", finding.Code
+					return step
+				}
+			}
+			if step.Action == "probe" && proof != nil && proof.TaskID != "" &&
+				proof.ObjectStorageMode == api.ObjectStorageRestoredMode && proof.RestoredObjectFingerprint == fingerprint {
+				item.Verification, item.VerificationStatus = proof, proof.Result
+				if bindingPolicyPendingProbeCovers(item, step, report) {
+					step.Action, step.Reason = "wait", "probe_pending"
+				}
+			}
+			return step
+		}
 		if step.RequiredMode == "write" || step.RequiredMode == "read_write" || item.Access == "write" {
 			step.ProbeMode, step.Operations = item.Access, []string{"upload", "cleanup"}
 			if item.Access == "read_write" {
@@ -178,7 +223,7 @@ func bindingPolicyPlanBlocker(code string) bool {
 	switch code {
 	case api.ManagedServiceVerificationUnsupported:
 		return true
-	case "queue_canary_context_unavailable", "queue_handler_unsupported", "queue_canary_scope_unsupported", "queue_canary_unsupported", "binding_not_ready", "binding_type_unknown", "verification_unsupported", "verification_unavailable", "rotation_unknown", "rotation_pending", "object_storage_permission_insufficient", "object_storage_binding_missing", "object_storage_binding_ambiguous", "queue_binding_missing", "queue_binding_ambiguous", "queue_scope_unconfirmed", "queue_readiness_unsupported", "queue_consumer_missing", "queue_consumer_paused", "queue_consumer_degraded", "queue_consumer_unknown", "queue_consumer_time_future":
+	case "queue_canary_context_unavailable", "queue_handler_unsupported", "queue_canary_scope_unsupported", "queue_canary_unsupported", "binding_not_ready", "binding_type_unknown", "verification_unsupported", "verification_unavailable", "rotation_unknown", "rotation_pending", "object_storage_permission_insufficient", "object_storage_binding_missing", "object_storage_binding_ambiguous", "queue_binding_missing", "queue_binding_ambiguous", "queue_scope_unconfirmed", "queue_readiness_unsupported", "queue_consumer_missing", "queue_consumer_paused", "queue_consumer_degraded", "queue_consumer_unknown", "queue_consumer_time_future", "restored_object_evidence_missing", "restored_object_policy_expired":
 		return true
 	}
 	return false

@@ -25,6 +25,8 @@ var publicHiddenPathPrefixes = []string{
 	"/v1/traces/{trace_id}",
 	// Scale previews use this evidence through their CLI and MCP surfaces.
 	"/v1/apps/{slug}/data-api/pool-evidence",
+	// The sync planner negotiates checksum metadata through the CLI.
+	"/v1/apps/{slug}/buckets/{bucket}/objects/checksum",
 	// SQL migration rehearsal remains an account-enrolled pilot.
 	"/v1/apps/{slug}/postgres/rehearsals",
 	"/dashboard/apps/{slug}/postgres/rehearsals",

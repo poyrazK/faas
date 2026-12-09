@@ -298,6 +298,7 @@ type MemStore struct {
 	alertHistoricalClaims                map[string]string
 	recoveryPredecessors                 map[string]string
 	bindingReleasePolicies               map[bindingReleasePolicyKey]api.BindingReleasePolicy
+	bindingReleaseEnvironmentProbes      map[bindingReleasePolicyKey]map[string]api.RestoredObjectProbe
 	bindingReleasePolicyHistory          []api.BindingReleasePolicy
 	operationData                        *operationMemory
 	operationCodePins                    map[string]time.Time
@@ -571,9 +572,12 @@ type MemStore struct {
 	objectGatewayStorage          map[string]*memGatewayStorage
 	objectAccessGrants            map[string]ObjectBucketAccessGrant
 	objectS3Credentials           map[string]ObjectS3Credential
+	objectDownloadBatchReceipts   map[memDownloadBatchID]memDownloadBatchReceipt
+	objectDownloadBatchReleases   map[memDownloadBatchID]time.Time
 	objectWorkloadCredentials     map[string]ObjectWorkloadCredential
 	objectS3CopySources           map[string]ObjectS3CopySource
 	objectMultipartUploads        map[string]ObjectMultipartUpload
+	objectMultipartRecoverySlots  map[string]objectMultipartRecoverySlot
 	objectMultipartInitiations    map[string]ObjectMultipartInitiation
 	objectMultipartPartWriters    map[multipartPartWriterKey]multipartPartWriter
 	objectMultipartPartGrants     map[string]map[int32]int64

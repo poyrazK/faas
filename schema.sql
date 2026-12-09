@@ -7295,7 +7295,7 @@ BEGIN
  END IF;
  PERFORM bump_binding_promotion_revision(NEW.app_id);
  INSERT INTO app_binding_release_policy_history(app_id,scope,revision,policy)
- VALUES(NEW.app_id,NEW.scope,NEW.revision,to_jsonb(NEW));
+ VALUES(NEW.app_id,NEW.scope,NEW.revision,to_jsonb(NEW)-'environment_object_storage_probes');
  RETURN NEW;
 END $$;
 
@@ -11736,7 +11736,7 @@ CREATE FUNCTION public.environment_binding_object_storage_deadline(q public.envi
     LANGUAGE plpgsql STABLE
     AS $$
 DECLARE c object_storage_s3_credentials%ROWTYPE; receipt environment_qualification_object_storage_receipts%ROWTYPE;
- captured jsonb; restored jsonb; current_deliveries jsonb; required text; until_at timestamptz:='infinity';
+ captured jsonb; restored jsonb; current_deliveries jsonb; required text; restored_until timestamptz; until_at timestamptz:='infinity';
 BEGIN
  SELECT inputs->'secret_versions' INTO captured FROM environment_qualification_snapshot_receipts WHERE instance_id=q.reserved_instance_id;
  SELECT runtime_inputs->'secret_versions' INTO restored FROM environment_qualification_restore_receipts
@@ -11751,8 +11751,16 @@ BEGIN
   IF current_deliveries IS NULL OR receipt.request_id IS NULL OR receipt.recorded_at>clock_timestamp() OR
    receipt.prefix IS DISTINCT FROM c.managed_prefix OR receipt.permission IS DISTINCT FROM c.permission OR
    receipt.deliveries IS DISTINCT FROM current_deliveries OR NOT coalesce(captured,'{}'::jsonb) @> current_deliveries OR
-   NOT coalesce(restored,'{}'::jsonb) @> current_deliveries OR NOT environment_object_storage_mode_covers(receipt.mode,required) OR
-   NOT environment_object_storage_mode_covers(c.permission,required) THEN RETURN NULL; END IF;
+   NOT coalesce(restored,'{}'::jsonb) @> current_deliveries THEN RETURN NULL; END IF;
+  restored_until:=environment_restored_object_deadline(required);
+  IF restored_until IS NOT NULL THEN
+   IF receipt.restored_object_requirement IS DISTINCT FROM required OR receipt.mode<>'read' OR
+    NOT environment_object_storage_mode_covers(c.permission,'read') OR restored_until<=clock_timestamp()
+    THEN RETURN NULL; END IF;
+   until_at:=least(until_at,restored_until);
+  ELSIF receipt.restored_object_requirement<>'' OR NOT environment_object_storage_mode_covers(receipt.mode,required) OR
+   NOT environment_object_storage_mode_covers(c.permission,required) THEN RETURN NULL;
+  END IF;
   until_at:=least(until_at,receipt.recorded_at+max_age_seconds*interval '1 second');
  END LOOP;
  RETURN until_at;
@@ -12349,7 +12357,7 @@ $$;
 CREATE FUNCTION public.environment_object_storage_mode_covers(have text, need text) RETURNS boolean
     LANGUAGE sql IMMUTABLE
     AS $$
- SELECT coalesce(need,'')='' OR have=need OR have='read_write';
+ SELECT coalesce(need,'')='' OR (need IN ('read','write','read_write') AND (have=need OR have='read_write'));
 $$;
 
 
@@ -12635,6 +12643,18 @@ BEGIN
  END IF;
  RETURN NEW;
 END $_$;
+
+
+--
+-- Name: environment_restored_object_deadline(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.environment_restored_object_deadline(requirement text) RETURNS timestamp with time zone
+    LANGUAGE sql IMMUTABLE
+    AS $_$
+ SELECT CASE WHEN requirement ~ '^restored:[0-9a-f]{64}:[1-9][0-9]{0,11}$'
+   THEN to_timestamp(split_part(requirement,':',3)::double precision) END;
+$_$;
 
 
 --
@@ -15727,7 +15747,7 @@ END $$;
 CREATE FUNCTION public.fence_object_capacity_write() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE bid uuid;
+DECLARE bid uuid; materializing boolean:=false;
 BEGIN
  IF TG_TABLE_NAME='object_buckets' THEN
   IF NEW.state<>'deleting' OR OLD.state='deleting' THEN RETURN NEW; END IF;
@@ -15735,7 +15755,12 @@ BEGIN
  ELSE bid:=NEW.bucket_id;
  END IF;
  IF EXISTS(SELECT 1 FROM object_bucket_versioning WHERE bucket_id=bid AND state<>'ready') OR EXISTS (SELECT 1 FROM object_storage_capacity_reconciliations WHERE bucket_id=bid AND state IN ('waiting','scanning')) THEN
-  RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_capacity_write_fenced',MESSAGE='Object capacity reconciliation fences new writes';
+  IF TG_TABLE_NAME='object_storage_key_grants' THEN
+   materializing:=object_multipart_materializing_grant(bid,NEW.key_hash,NEW.last_write_id,NEW.max_bytes);
+  END IF;
+  IF NOT materializing THEN
+   RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_capacity_write_fenced',MESSAGE='Object capacity reconciliation fences new writes';
+  END IF;
  END IF;
  IF TG_TABLE_NAME='object_storage_key_grants' THEN
   IF NEW.last_write_id IS NULL OR (TG_OP='UPDATE' AND NEW.last_write_id IS NOT DISTINCT FROM OLD.last_write_id) THEN
@@ -15976,6 +16001,9 @@ BEGIN
    WHERE m.id=NEW.multipart_upload_id AND m.bucket_id=bid AND m.state NOT IN ('completed','aborted')) THEN RETURN NEW; END IF;
  END IF;
  IF EXISTS(SELECT 1 FROM object_bucket_object_lock WHERE bucket_id=bid AND state<>'ready') THEN
+  IF TG_TABLE_NAME='object_storage_key_grants' THEN
+   IF object_multipart_materializing_grant(bid,NEW.key_hash,NEW.last_write_id,NEW.max_bytes) THEN RETURN NEW; END IF;
+  END IF;
   RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_lock_admission_fenced',MESSAGE='Unresolved Object Lock configuration fences new writes and bucket deletion';
  END IF;
  RETURN NEW;
@@ -16007,7 +16035,9 @@ CREATE FUNCTION public.fence_object_multipart_completion_conditions() RETURNS tr
     AS $$
 BEGIN
     IF OLD.state<>'active' AND (NEW.completion_if_match IS DISTINCT FROM OLD.completion_if_match
-        OR NEW.completion_if_none_match IS DISTINCT FROM OLD.completion_if_none_match) THEN
+        OR NEW.completion_if_none_match IS DISTINCT FROM OLD.completion_if_none_match)
+        AND NOT (NEW.state='active' AND NEW.lease_token IS NULL AND object_multipart_can_release_completion(OLD.id,OLD.lease_token)
+         AND NEW.completion_if_match='' AND NEW.completion_if_none_match='') THEN
         RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Multipart completion conditions are immutable';
     END IF;
     IF OLD.completion_error_code<>'' AND NEW.completion_error_code IS DISTINCT FROM OLD.completion_error_code THEN
@@ -16029,6 +16059,9 @@ DECLARE mode text; bid uuid;
 BEGIN
  bid:=NEW.bucket_id;
  IF EXISTS(SELECT 1 FROM object_bucket_versioning WHERE bucket_id=bid AND state<>'ready') OR EXISTS(SELECT 1 FROM object_storage_capacity_reconciliations WHERE bucket_id=bid AND state IN ('waiting','scanning')) THEN
+  IF TG_TABLE_NAME='object_storage_key_grants' THEN
+   IF object_multipart_materializing_grant(bid,NEW.key_hash,NEW.last_write_id,NEW.max_bytes) THEN RETURN NEW; END IF;
+  END IF;
   RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Capacity inventory fences new writes';
  END IF;
  SELECT inventory_scope INTO mode FROM object_storage_bucket_usage WHERE bucket_id=bid;
@@ -16043,7 +16076,10 @@ BEGIN
    IF NEW.native_version THEN RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Version inventory is required before version admission'; END IF;
   END IF;
   IF (EXISTS(SELECT 1 FROM object_upload_completions WHERE bucket_id=bid AND recovery_versions_observed) OR EXISTS(SELECT 1 FROM object_version_references WHERE bucket_id=bid AND versions_observed) OR EXISTS(SELECT 1 FROM object_storage_multipart_uploads WHERE bucket_id=bid AND completion_versions_observed) OR EXISTS(SELECT 1 FROM object_bucket_versioning WHERE bucket_id=bid AND versions_required)) THEN
-  RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Version inventory is required before new writes';
+   IF TG_TABLE_NAME='object_storage_key_grants' THEN
+    IF object_multipart_materializing_grant(bid,NEW.key_hash,NEW.last_write_id,NEW.max_bytes) THEN RETURN NEW; END IF;
+   END IF;
+   RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Version inventory is required before new writes';
   END IF;
  END IF;
  RETURN NEW;
@@ -18208,6 +18244,15 @@ BEGIN
   WHERE q.id=NEW.request_id AND q.attempt=NEW.attempt AND q.binding_context IS NOT NULL AND q.lease_until>clock_timestamp()
    AND c.status='active' AND c.rotation_parent_id IS NULL AND c.managed_prefix=NEW.prefix AND c.permission=NEW.permission
    AND environment_object_storage_mode_covers(c.permission,NEW.mode)
+   AND CASE WHEN NEW.restored_object_requirement='' THEN
+     environment_restored_object_deadline(q.binding_context->'policy'->'object_storage_requirements'->>NEW.prefix) IS NULL
+    ELSE NEW.mode='read' AND environment_restored_object_deadline(NEW.restored_object_requirement)>clock_timestamp()
+     AND q.binding_context->'policy'->'object_storage_requirements'->>NEW.prefix=NEW.restored_object_requirement
+     AND jsonb_typeof(q.binding_context->'environment_object_storage_probes'->NEW.prefix)='object'
+     AND EXISTS(SELECT 1 FROM app_binding_release_policies p WHERE p.app_id=q.app_id AND p.scope=e.slug AND p.mode='enforce'
+      AND p.revision::text=q.binding_context->'policy'->>'revision'
+      AND p.object_storage_requirements=q.binding_context->'policy'->'object_storage_requirements')
+    END
    AND NOT EXISTS(SELECT 1 FROM object_storage_s3_credentials stage WHERE stage.rotation_parent_id=c.id AND stage.status='active')
    AND environment_binding_object_storage_deliveries(c.id,q.app_id,e.slug)=NEW.deliveries) THEN
   RAISE EXCEPTION 'candidate object storage receipt requires the current qualification lease and credential delivery' USING ERRCODE='23514',CONSTRAINT='binding_release_changed';
@@ -20932,7 +20977,7 @@ END $$;
 
 CREATE FUNCTION public.guard_object_multipart_initiation_dispatch() RETURNS trigger
     LANGUAGE plpgsql
-    AS $$
+    AS $_$
 DECLARE u object_storage_multipart_uploads%ROWTYPE;
 BEGIN
  IF TG_OP='DELETE' THEN
@@ -20956,17 +21001,20 @@ BEGIN
   RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_multipart_initiation_original',MESSAGE='Initiation requires the original session receipt and placement';
  END IF;
  IF TG_OP='INSERT' THEN
-  IF NEW.dispatched OR NEW.dispatch_token<>'' OR NEW.provider_upload_id<>'' OR u.lease_token IS NOT NULL THEN
+  IF NEW.dispatched OR NEW.dispatch_token<>'' OR NEW.provider_upload_id<>'' OR NEW.recovery_token<>'' OR u.lease_token IS NOT NULL THEN
    RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_multipart_initiation_reserved',MESSAGE='Initialize dispatch evidence only with a new reservation';
   END IF;
- ELSIF NEW.multipart_upload_id<>OLD.multipart_upload_id OR u.lease_token IS NULL OR u.lease_token='' OR u.lease_until IS NULL OR u.lease_until<=clock_timestamp() OR NOT (
-  (NOT OLD.dispatched AND NEW.dispatched AND NEW.dispatch_token=u.lease_token AND NEW.provider_upload_id='') OR
-  (OLD.dispatched AND NEW.dispatched AND OLD.dispatch_token=u.lease_token AND NEW.dispatch_token=OLD.dispatch_token AND OLD.provider_upload_id='' AND btrim(NEW.provider_upload_id)<>'' AND NEW.provider_upload_id !~ '[[:cntrl:]]')
+ ELSIF NEW.multipart_upload_id<>OLD.multipart_upload_id OR u.lease_token IS NULL OR u.lease_token='' OR u.lease_until IS NULL OR u.lease_until<=clock_timestamp() OR OLD.recovery_token<>'' OR NOT (
+  (NOT OLD.dispatched AND NEW.dispatched AND NEW.dispatch_token=u.lease_token AND NEW.provider_upload_id='' AND NEW.recovery_token='') OR
+  (OLD.dispatched AND NEW.dispatched AND NEW.dispatch_token=OLD.dispatch_token AND OLD.provider_upload_id='' AND (
+   (NEW.recovery_token='' AND OLD.dispatch_token=u.lease_token AND btrim(NEW.provider_upload_id)<>'' AND NEW.provider_upload_id !~ '[[:cntrl:]]') OR
+   (NEW.recovery_token=u.lease_token AND OLD.dispatch_token<>'' AND NEW.provider_upload_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+  ))
  ) THEN
-  RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_multipart_initiation_immutable',MESSAGE='Dispatch is once-only and only its live owner may record a positive reply';
+  RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_multipart_initiation_immutable',MESSAGE='Dispatch is once-only and positive replies require a live lease with original dispatch or owned recovery evidence';
  END IF;
  RETURN NEW;
-END $$;
+END $_$;
 
 
 --
@@ -21061,6 +21109,35 @@ BEGIN
   AND (NEW.put_intent->>'expected_sha256'='' OR NEW.put_intent->>'expected_sha256' ~ '^[0-9a-f]{64}$')
  ),false) THEN
   RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_multipart_part_writer_conflict',MESSAGE='PUT intent requires its original destination and admitted size';
+ END IF;
+ RETURN NEW;
+END $_$;
+
+
+--
+-- Name: guard_object_multipart_part_writer_source_authority(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_object_multipart_part_writer_source_authority() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $_$
+DECLARE g object_storage_multipart_part_grants%ROWTYPE; a uuid;
+BEGIN
+ IF OLD.dispatched OR NOT NEW.dispatched THEN
+  RETURN NEW;
+ END IF;
+ SELECT * INTO g FROM object_storage_multipart_part_grants
+  WHERE upload_id=NEW.upload_id AND part_number=NEW.part_number AND transfer_token=NEW.transfer_token;
+ IF g.source_bucket_id IS NOT NULL THEN
+  SELECT account_id INTO a FROM object_storage_multipart_uploads WHERE id=NEW.upload_id;
+  PERFORM assert_object_copy_source_authority(a,NEW.bucket_id,g.source_subject_id,
+    g.source_bucket_id,g.source_key,g.source_copy_grant_id);
+  IF COALESCE(NEW.copy_intent->>'owned_source_id','')<>'' AND NOT COALESCE(
+   NEW.copy_intent->>'owned_source_generation' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+   AND NEW.copy_intent->>'owned_destination_generation' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',false) THEN
+   RAISE EXCEPTION USING ERRCODE='23514',CONSTRAINT='object_multipart_part_writer_conflict',
+    MESSAGE='Owned cross-bucket part copies require both bucket generations';
+  END IF;
  END IF;
  RETURN NEW;
 END $_$;
@@ -25940,6 +26017,25 @@ $$;
 
 
 --
+-- Name: object_multipart_can_release_completion(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.object_multipart_can_release_completion(upload_id uuid, token text) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT EXISTS (
+  SELECT 1 FROM object_storage_multipart_uploads m
+  JOIN object_storage_write_admissions w ON w.multipart_upload_id=m.id
+  WHERE m.id=upload_id AND m.lease_token=token AND m.lease_until>now() AND m.attempt_count=1
+   AND m.state IN ('completing','completing_conditional') AND m.part_count=0 AND NOT m.fixed_admission
+   AND NOT m.completion_dispatched AND NOT m.completion_versions_observed
+   AND m.completion_etag='' AND m.completion_version_id='' AND m.completion_error_code='' AND m.completion_recovery_cursor=''
+   AND w.bucket_id=m.bucket_id AND w.state='pending' AND w.multipart_hold_lease=m.lease_token
+ );
+$$;
+
+
+--
 -- Name: object_multipart_checksum_guard(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -25959,7 +26055,9 @@ BEGIN
        (NEW.checksum_snapshot->>'algorithm',NEW.checksum_snapshot->>'type')
        OR OLD.checksum_verified AND NOT NEW.checksum_verified
        OR OLD.state IN ('completing','completing_conditional','completed','aborting','aborted')
-          AND OLD.checksum_snapshot <> NEW.checksum_snapshot THEN
+          AND OLD.checksum_snapshot <> NEW.checksum_snapshot
+          AND NOT (NEW.state='active' AND NEW.lease_token IS NULL AND object_multipart_can_release_completion(OLD.id,OLD.lease_token)
+           AND NEW.checksum_snapshot=OLD.checksum_snapshot - ARRAY['value','parts']) THEN
       RAISE EXCEPTION 'immutable multipart checksum intent' USING ERRCODE='23514';
     END IF;
   END IF;
@@ -26006,6 +26104,27 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
+$_$;
+
+
+--
+-- Name: object_multipart_materializing_grant(uuid, text, uuid, bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.object_multipart_materializing_grant(bucket uuid, hash text, write_id uuid, size_bytes bigint) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+ SELECT EXISTS (
+  SELECT 1 FROM object_storage_write_admissions w
+  JOIN object_storage_multipart_uploads m ON m.id=w.multipart_upload_id AND m.bucket_id=w.bucket_id
+  JOIN object_storage_bucket_usage b ON b.bucket_id=w.bucket_id
+  LEFT JOIN object_storage_key_grants g ON g.bucket_id=w.bucket_id AND g.key_hash=w.key_hash
+  WHERE w.id=write_id AND w.bucket_id=bucket AND w.key_hash=hash AND w.state='pending'
+   AND w.multipart_hold_lease<>'' AND NOT w.native_version AND b.inventory_scope<>'all_versions'
+   AND m.state IN ('completing','completing_conditional') AND m.lease_until>now() AND NOT m.completion_dispatched
+   AND m.part_count=0 AND NOT m.fixed_admission AND m.size_bytes>0
+   AND $4 IN (m.size_bytes, greatest(m.size_bytes,g.max_bytes))
+ );
 $_$;
 
 
@@ -26088,21 +26207,51 @@ CREATE FUNCTION public.valid_object_conditional_url_request(r jsonb) RETURNS boo
     AS $_$
 DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
         resume jsonb;
-        job_artifact jsonb;
+        part jsonb;
+        part_resume jsonb := r->'part_resume_range';
+        single_use boolean := r->'single_use_download' IS NOT DISTINCT FROM 'true'::jsonb;
+        part_offset bigint;
+        part_size bigint;
+        object_size bigint;
 BEGIN
  IF octet_length(r::text)>32768 THEN RETURN false; END IF;
- -- Job proofs are exact-key, whole-object reads, not client checksum or
- -- multipart capabilities. Retain the existing validation for the request.
- IF r ? 'job_artifact' THEN
-  job_artifact:=r->'job_artifact';
-  IF r->>'method' IS DISTINCT FROM 'GET' OR r ?| ARRAY['multipart','checksum_mode','verify_multipart','resume_range'] OR
-   jsonb_typeof(job_artifact) IS DISTINCT FROM 'object' OR job_artifact-ARRAY['size_bytes','sha256']<>'{}'::jsonb OR
-   jsonb_typeof(job_artifact->'size_bytes') IS DISTINCT FROM 'number' OR
-   (job_artifact->>'size_bytes') COLLATE "C" !~ '^(0|[1-9][0-9]{0,7})$' OR
-   (job_artifact->>'size_bytes')::bigint>67108864 OR
-   jsonb_typeof(job_artifact->'sha256') IS DISTINCT FROM 'string' OR
-   (job_artifact->>'sha256') COLLATE "C" !~ '^[0-9a-f]{64}$' THEN RETURN false; END IF;
-  r:=r-'job_artifact';
+ IF r ? 'job_artifact' THEN RETURN valid_object_job_artifact_url_request(r); END IF;
+ IF r ? 'single_use_download' THEN
+  IF r->'single_use_download' IS DISTINCT FROM 'true'::jsonb OR
+   NOT (r ?& ARRAY['part_number','download_part']) OR
+   coalesce(r #>> '{download_part,size_bytes}', '0') = '0' THEN RETURN false; END IF;
+  r:=r-'single_use_download';
+ END IF;
+ IF r ? 'part_number' OR r ? 'download_part' OR part_resume IS NOT NULL THEN
+  part:=r->'download_part';
+  IF r->>'method' IS DISTINCT FROM 'GET' OR
+   r ?| ARRAY['if_none_match','multipart','checksum_sha256','verify_multipart','resume_range'] OR
+   (r ? 'checksum_mode' AND r->>'checksum_mode' IS DISTINCT FROM 'ENABLED') OR
+   ((r ? 'version_id') AND (r ? 'if_match')) OR
+   (NOT (r ? 'version_id') AND (
+    jsonb_typeof(r->'if_match') IS DISTINCT FROM 'string' OR octet_length(r->>'if_match')>256 OR
+    (r->>'if_match') COLLATE "C" !~ '^"[!#-~]+"$')) OR
+   jsonb_typeof(r->'part_number') IS DISTINCT FROM 'number' OR (r->>'part_number') !~ '^[1-9][0-9]{0,4}$' OR
+   (r->>'part_number')::integer>10000 OR
+   jsonb_typeof(part) IS DISTINCT FROM 'object' OR part-ARRAY['offset','size_bytes','object_size_bytes','parts_count']<>'{}' OR
+   jsonb_typeof(part->'offset') IS DISTINCT FROM 'number' OR (part->>'offset') !~ '^(0|[1-9][0-9]{0,12})$' OR
+   jsonb_typeof(part->'size_bytes') IS DISTINCT FROM 'number' OR (part->>'size_bytes') !~ '^(0|[1-9][0-9]{0,9})$' OR
+   jsonb_typeof(part->'object_size_bytes') IS DISTINCT FROM 'number' OR (part->>'object_size_bytes') !~ '^(0|[1-9][0-9]{0,12})$' OR
+   jsonb_typeof(part->'parts_count') IS DISTINCT FROM 'number' OR (part->>'parts_count') !~ '^[1-9][0-9]{0,4}$' OR
+   (part->>'parts_count')::integer>10000 THEN RETURN false; END IF;
+  part_offset:=(part->>'offset')::bigint;
+  part_size:=(part->>'size_bytes')::bigint;
+  object_size:=(part->>'object_size_bytes')::bigint;
+  IF part_size>5368709120 OR object_size>5497558138880 OR part_offset+part_size>object_size OR
+   (part_size=0 AND (part_offset<>0 OR object_size<>0)) THEN RETURN false; END IF;
+  IF part_resume IS NOT NULL AND (
+   NOT single_use OR r ? 'checksum_mode' OR (r->>'part_number')::integer > (part->>'parts_count')::integer OR
+   jsonb_typeof(part_resume) IS DISTINCT FROM 'object' OR part_resume-ARRAY['start','end']<>'{}' OR
+   jsonb_typeof(part_resume->'start') IS DISTINCT FROM 'number' OR (part_resume->>'start') !~ '^[1-9][0-9]{0,12}$' OR
+   jsonb_typeof(part_resume->'end') IS DISTINCT FROM 'number' OR (part_resume->>'end') !~ '^[1-9][0-9]{0,12}$' OR
+   (part_resume->>'start')::bigint <= part_offset OR (part_resume->>'start')::bigint > (part_resume->>'end')::bigint OR
+   (part_resume->>'end')::bigint <> part_offset+part_size-1) THEN RETURN false; END IF;
+  RETURN coalesce(valid_object_versioned_url_request(r-ARRAY['part_number','download_part','if_match','checksum_mode','part_resume_range']),false);
  END IF;
  IF r ? 'resume_range' THEN
   resume:=r->'resume_range';
@@ -26282,6 +26431,7 @@ CREATE TABLE public.object_storage_multipart_uploads (
     protection_verified boolean DEFAULT false NOT NULL,
     checksum_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
     checksum_verified boolean DEFAULT false NOT NULL,
+    recovery_first_failed_at timestamp with time zone,
     CONSTRAINT object_multipart_completion_conditions_v2 CHECK (((octet_length(completion_if_match) <= 256) AND (completion_if_match !~ '[[:cntrl:]]'::text) AND (completion_if_none_match = ANY (ARRAY[''::text, '*'::text])) AND ((completion_if_match = ''::text) OR (completion_if_none_match = ''::text)) AND ((state <> ALL (ARRAY['initiating'::text, 'active'::text, 'completing'::text])) OR ((completion_if_match = ''::text) AND (completion_if_none_match = ''::text))) AND ((state <> 'completing_conditional'::text) OR (((part_count = 0) OR fixed_admission) AND ((completion_if_match <> ''::text) OR (completion_if_none_match <> ''::text)))) AND ((NOT fixed_admission) OR ((state = ANY (ARRAY['initiating'::text, 'active'::text, 'aborting'::text, 'aborted'::text])) AND (completion_if_match = ''::text) AND (completion_if_none_match = ''::text)) OR ((completion_if_match = COALESCE((object_metadata ->> 'if_match'::text), ''::text)) AND (completion_if_none_match = COALESCE((object_metadata ->> 'if_none_match'::text), ''::text)))))),
     CONSTRAINT object_multipart_completion_error CHECK (((completion_error_code = ANY (ARRAY[''::text, 'precondition_failed'::text, 'conditional_conflict'::text, 'conditional_not_found'::text])) AND ((completion_error_code = ''::text) OR ((state = ANY (ARRAY['aborting'::text, 'aborted'::text])) AND ((completion_if_match <> ''::text) OR (completion_if_none_match <> ''::text)))))),
     CONSTRAINT object_multipart_encryption_phase CHECK ((((encryption_lease_token = ''::text) OR ((encryption_snapshot <> '{}'::jsonb) AND (lease_token IS NOT NULL) AND (encryption_lease_token = lease_token))) AND ((NOT encryption_verified) OR ((encryption_snapshot <> '{}'::jsonb) AND (state = 'completed'::text) AND completion_dispatched)) AND ((encryption_snapshot = '{}'::jsonb) OR (state <> 'completed'::text) OR encryption_verified))),
@@ -26347,6 +26497,7 @@ CREATE TABLE public.object_storage_s3_credentials (
     issuer_account_id uuid,
     issuer_access_revision bigint,
     key_prefix text,
+    url_download_claim_until timestamp with time zone,
     CONSTRAINT object_s3_conditional_url_request CHECK (((url_request IS NULL) OR public.valid_object_conditional_url_request(url_request))),
     CONSTRAINT object_s3_issuer_pair CHECK ((((issuer_account_id IS NULL) AND (issuer_access_revision IS NULL)) OR ((issuer_account_id IS NOT NULL) AND (issuer_access_revision IS NOT NULL) AND (issuer_access_revision > 0)))),
     CONSTRAINT object_storage_s3_credentials_access_key_id_check CHECK ((access_key_id ~ '^GRGA[A-Z2-7]{16}$'::text)),
@@ -28334,6 +28485,26 @@ END $$;
 
 
 --
+-- Name: protect_object_download_batch_release(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.protect_object_download_batch_release() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM object_download_batch_releases
+        WHERE bucket_id = NEW.bucket_id AND request_id = NEW.request_id
+    ) THEN
+        RAISE EXCEPTION USING ERRCODE = '23514', CONSTRAINT = 'object_download_batch_released',
+            MESSAGE = 'The download signing batch has been released';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+
+--
 -- Name: protect_object_event_hold_baseline(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28572,6 +28743,11 @@ BEGIN
    RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Multipart result requires a dispatched completion';
   END IF;
   RETURN NEW;
+ END IF;
+ IF OLD.state IN ('completing','completing_conditional') AND NEW.state='active'
+  AND NOT (NEW.lease_token IS NULL AND object_multipart_can_release_completion(OLD.id,OLD.lease_token)
+   AND NEW.lease_until IS NULL AND NEW.size_bytes=0 AND NEW.completion_parts='[]') THEN
+  RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Multipart completion requires its unstarted reservation to reopen';
  END IF;
  IF OLD.completion_dispatched AND NOT NEW.completion_dispatched THEN
   RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='Multipart dispatch cannot be forgotten';
@@ -35583,6 +35759,30 @@ $$;
 
 
 --
+-- Name: track_object_multipart_recovery_failure(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.track_object_multipart_recovery_failure() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.state<>OLD.state OR NEW.last_error_code='' THEN
+        NEW.recovery_first_failed_at := NULL;
+    ELSE
+        -- Adopt the last known failure time of a legacy row still in backoff.
+        -- A claim resets retry_at and updated_at but keeps the failure timestamp.
+        NEW.recovery_first_failed_at := coalesce(
+            OLD.recovery_first_failed_at,
+            CASE WHEN OLD.last_error_code<>'' AND OLD.retry_at>OLD.updated_at THEN OLD.updated_at END,
+            CASE WHEN NEW.retry_at>NEW.updated_at THEN NEW.updated_at END
+        );
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: traffic_binding_capture(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -35832,6 +36032,27 @@ END $$;
 
 
 --
+-- Name: valid_object_job_artifact_url_request(jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.valid_object_job_artifact_url_request(r jsonb) RETURNS boolean
+    LANGUAGE plpgsql IMMUTABLE STRICT
+    AS $_$
+DECLARE job_artifact jsonb := r->'job_artifact';
+BEGIN
+ IF r->>'method' IS DISTINCT FROM 'GET' OR
+   jsonb_typeof(job_artifact) IS DISTINCT FROM 'object' OR job_artifact-ARRAY['size_bytes','sha256']<>'{}'::jsonb OR
+   jsonb_typeof(job_artifact->'size_bytes') IS DISTINCT FROM 'number' OR
+   (job_artifact->>'size_bytes') COLLATE "C" !~ '^(0|[1-9][0-9]{0,7})$' OR
+   (job_artifact->>'size_bytes')::bigint>67108864 OR
+   jsonb_typeof(job_artifact->'sha256') IS DISTINCT FROM 'string' OR
+   (job_artifact->>'sha256') COLLATE "C" !~ '^[0-9a-f]{64}$' THEN RETURN false; END IF;
+ RETURN coalesce(valid_object_versioned_url_request(r-'job_artifact'),false);
+EXCEPTION WHEN OTHERS THEN RETURN false;
+END $_$;
+
+
+--
 -- Name: valid_object_lock_configuration(jsonb); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -35921,7 +36142,8 @@ BEGIN
  FOR entry IN SELECT key,value FROM jsonb_each(requirements) LOOP
   count:=count+1;
   IF count>32 OR entry.key !~ '^[A-Z][A-Z0-9_]{0,47}$'
-   OR jsonb_typeof(entry.value)<>'string' OR entry.value #>> '{}' NOT IN ('read','write','read_write') THEN RETURN false; END IF;
+   OR jsonb_typeof(entry.value)<>'string' OR (entry.value #>> '{}' NOT IN ('read','write','read_write')
+   AND entry.value #>> '{}' !~ '^restored:[0-9a-f]{64}:[1-9][0-9]{0,11}$') THEN RETURN false; END IF;
  END LOOP;
  RETURN true;
 END $_$;
@@ -39245,6 +39467,7 @@ CREATE TABLE public.app_binding_release_policies (
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     object_storage_requirements jsonb DEFAULT '{}'::jsonb NOT NULL,
     queue_requirements jsonb DEFAULT '{}'::jsonb NOT NULL,
+    environment_object_storage_probes jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT app_binding_release_policies_max_age_seconds_check CHECK (((max_age_seconds >= 1) AND (max_age_seconds <= 86400))),
     CONSTRAINT app_binding_release_policies_mode_check CHECK ((mode = ANY (ARRAY['off'::text, 'enforce'::text]))),
     CONSTRAINT app_binding_release_policies_reason_check CHECK (((octet_length(reason) <= 256) AND (reason !~ '[[:cntrl:]]'::text))),
@@ -40703,25 +40926,29 @@ CREATE TABLE public.app_tasks (
     capacity_wait_started_at timestamp with time zone,
     run_limit integer,
     CONSTRAINT app_tasks_artifact_key_chk CHECK (((octet_length(artifact_key) >= 1) AND (octet_length(artifact_key) <= 2048))),
-    CONSTRAINT app_tasks_binding_verification_check CHECK ((((binding_verification IS NULL) OR COALESCE(((jsonb_typeof(binding_verification) = 'object'::text) AND (binding_verification ?& ARRAY['type'::text, 'binding'::text, 'revision'::text]) AND ((binding_verification ->> 'type'::text) = ANY (ARRAY['service'::text, 'postgres'::text, 'object_storage'::text, 'outbound'::text])) AND ((NOT (binding_verification ? 'object_storage_mode'::text)) OR ((binding_verification ->> 'object_storage_mode'::text) = ''::text) OR (((binding_verification ->> 'type'::text) = 'object_storage'::text) AND ((binding_verification ->> 'object_storage_mode'::text) = ANY (ARRAY['write'::text, 'read_write'::text])) AND ((binding_verification ->> 'object_storage_mode'::text) = command[3]))) AND ((binding_verification ->> 'binding'::text) = command[2]) AND ((binding_verification ->> 'revision'::text) ~ '^[a-f0-9]{64}$'::text) AND (cardinality(command) =
+    CONSTRAINT app_tasks_binding_verification_check_v2 CHECK (
 CASE
-    WHEN (((binding_verification ->> 'type'::text) = 'outbound'::text) OR ((binding_verification ->> 'object_storage_mode'::text) = ANY (ARRAY['write'::text, 'read_write'::text])) OR (COALESCE((binding_verification ->> 'target_deployment_id'::text), ''::text) <> ''::text)) THEN 3
-    ELSE 2
-END) AND (NOT command_shell) AND (kind = 'manual'::text) AND (command[1] =
-CASE (binding_verification ->> 'type'::text)
-    WHEN 'service'::text THEN
+    WHEN ((binding_verification ->> 'type'::text) = 'object_storage_restore'::text) THEN COALESCE(((jsonb_typeof(binding_verification) = 'object'::text) AND ((binding_verification ->> 'binding'::text) = command[2]) AND ((binding_verification ->> 'binding'::text) ~ '^[A-Z][A-Z0-9_]{0,47}$'::text) AND ((binding_verification ->> 'revision'::text) ~ '^[a-f0-9]{64}$'::text) AND ((binding_verification ->> 'restored_object_fingerprint'::text) ~ '^[a-f0-9]{64}$'::text) AND ((binding_verification ->> 'restored_object_sha256'::text) = command[7]) AND ((binding_verification ->> 'restored_object_sha256'::text) ~ '^[A-Za-z0-9+/]{43}=$'::text) AND (NOT (binding_verification ?| ARRAY['managed_service'::text, 'target_deployment_id'::text, 'outbound_probe'::text, 'object_storage_mode'::text])) AND (cardinality(command) = 7) AND (command[1] = '__gregale_object_storage_binding_probe_v1__'::text) AND (NOT command_shell) AND (kind = 'manual'::text)), false)
+    ELSE (((binding_verification IS NULL) OR COALESCE(((jsonb_typeof(binding_verification) = 'object'::text) AND (binding_verification ?& ARRAY['type'::text, 'binding'::text, 'revision'::text]) AND ((binding_verification ->> 'type'::text) = ANY (ARRAY['service'::text, 'postgres'::text, 'object_storage'::text, 'outbound'::text])) AND ((NOT (binding_verification ? 'object_storage_mode'::text)) OR ((binding_verification ->> 'object_storage_mode'::text) = ''::text) OR (((binding_verification ->> 'type'::text) = 'object_storage'::text) AND ((binding_verification ->> 'object_storage_mode'::text) = ANY (ARRAY['write'::text, 'read_write'::text])) AND ((binding_verification ->> 'object_storage_mode'::text) = command[3]))) AND ((binding_verification ->> 'binding'::text) = command[2]) AND ((binding_verification ->> 'revision'::text) ~ '^[a-f0-9]{64}$'::text) AND (cardinality(command) =
     CASE
-        WHEN (COALESCE((binding_verification ->> 'target_deployment_id'::text), ''::text) <> ''::text) THEN '__gregale_service_binding_probe_v2__'::text
-        ELSE '__gregale_service_binding_probe_v1__'::text
-    END
-    WHEN 'postgres'::text THEN '__gregale_postgres_binding_probe_v1__'::text
-    WHEN 'object_storage'::text THEN
-    CASE
-        WHEN ((binding_verification ->> 'object_storage_mode'::text) = ANY (ARRAY['write'::text, 'read_write'::text])) THEN '__gregale_object_storage_binding_probe_v2__'::text
-        ELSE '__gregale_object_storage_binding_probe_v1__'::text
-    END
-    ELSE '__gregale_outbound_binding_probe_v1__'::text
-END)), false)) AND ((binding_verification IS NULL) OR (COALESCE((binding_verification ->> 'target_deployment_id'::text), ''::text) = ''::text) OR COALESCE((((binding_verification ->> 'type'::text) = 'service'::text) AND ((binding_verification ->> 'target_deployment_id'::text) ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'::text) AND ((binding_verification ->> 'target_deployment_id'::text) = command[3])), false)))),
+        WHEN (((binding_verification ->> 'type'::text) = 'outbound'::text) OR ((binding_verification ->> 'object_storage_mode'::text) = ANY (ARRAY['write'::text, 'read_write'::text])) OR (COALESCE((binding_verification ->> 'target_deployment_id'::text), ''::text) <> ''::text)) THEN 3
+        ELSE 2
+    END) AND (NOT command_shell) AND (kind = 'manual'::text) AND (command[1] =
+    CASE (binding_verification ->> 'type'::text)
+        WHEN 'service'::text THEN
+        CASE
+            WHEN (COALESCE((binding_verification ->> 'target_deployment_id'::text), ''::text) <> ''::text) THEN '__gregale_service_binding_probe_v2__'::text
+            ELSE '__gregale_service_binding_probe_v1__'::text
+        END
+        WHEN 'postgres'::text THEN '__gregale_postgres_binding_probe_v1__'::text
+        WHEN 'object_storage'::text THEN
+        CASE
+            WHEN ((binding_verification ->> 'object_storage_mode'::text) = ANY (ARRAY['write'::text, 'read_write'::text])) THEN '__gregale_object_storage_binding_probe_v2__'::text
+            ELSE '__gregale_object_storage_binding_probe_v1__'::text
+        END
+        ELSE '__gregale_outbound_binding_probe_v1__'::text
+    END)), false)) AND ((binding_verification IS NULL) OR (COALESCE((binding_verification ->> 'target_deployment_id'::text), ''::text) = ''::text) OR COALESCE((((binding_verification ->> 'type'::text) = 'service'::text) AND ((binding_verification ->> 'target_deployment_id'::text) ~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'::text) AND ((binding_verification ->> 'target_deployment_id'::text) = command[3])), false)))
+END),
     CONSTRAINT app_tasks_command_chk CHECK ((((cardinality(command) >= 1) AND (cardinality(command) <= 64)) AND (array_position(command, NULL::text) IS NULL) AND ((octet_length(command[1]) >= 1) AND (octet_length(command[1]) <= 4096)) AND ((octet_length(array_to_string(command, ''::text)) >= 1) AND (octet_length(array_to_string(command, ''::text)) <= 16384)) AND ((NOT command_shell) OR (cardinality(command) = 1)))),
     CONSTRAINT app_tasks_exclusive_generation_check CHECK ((((exclusive_operation_id IS NULL) AND (exclusive_generation IS NULL)) OR ((exclusive_operation_id IS NOT NULL) AND (exclusive_generation > 0)))),
     CONSTRAINT app_tasks_exit_code_chk CHECK (((exit_code IS NULL) OR ((exit_code >= 0) AND (exit_code <= 255)))),
@@ -47802,6 +48029,7 @@ CREATE TABLE public.environment_qualification_object_storage_receipts (
     mode text NOT NULL,
     deliveries jsonb NOT NULL,
     recorded_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    restored_object_requirement text DEFAULT ''::text NOT NULL,
     CONSTRAINT environment_qualification_object_storage_recei_deliveries_check CHECK ((jsonb_typeof(deliveries) = 'object'::text)),
     CONSTRAINT environment_qualification_object_storage_recei_permission_check CHECK ((permission = ANY (ARRAY['read'::text, 'write'::text, 'read_write'::text]))),
     CONSTRAINT environment_qualification_object_storage_receipts_attempt_check CHECK ((attempt > 0)),
@@ -59101,6 +59329,36 @@ CREATE TABLE public.object_derive_rules (
 
 
 --
+-- Name: object_download_batch_receipts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.object_download_batch_receipts (
+    bucket_id uuid NOT NULL,
+    request_id bytea NOT NULL,
+    fingerprint bytea NOT NULL,
+    grant_ids uuid[] NOT NULL,
+    sealed_parts bytea[],
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT object_download_batch_receipts_check CHECK (((sealed_parts IS NULL) OR (cardinality(sealed_parts) = cardinality(grant_ids)))),
+    CONSTRAINT object_download_batch_receipts_fingerprint_check CHECK ((octet_length(fingerprint) = 32)),
+    CONSTRAINT object_download_batch_receipts_grant_ids_check CHECK (((cardinality(grant_ids) >= 1) AND (cardinality(grant_ids) <= 16))),
+    CONSTRAINT object_download_batch_receipts_request_id_check CHECK ((octet_length(request_id) = 32))
+);
+
+
+--
+-- Name: object_download_batch_releases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.object_download_batch_releases (
+    bucket_id uuid NOT NULL,
+    request_id bytea NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT object_download_batch_releases_request_id_check CHECK ((octet_length(request_id) = 32))
+);
+
+
+--
 -- Name: object_inventory_schedule; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -59186,6 +59444,7 @@ CREATE TABLE public.object_multipart_initiation_dispatches (
     dispatched boolean DEFAULT false NOT NULL,
     dispatch_token text DEFAULT ''::text NOT NULL,
     provider_upload_id text DEFAULT ''::text NOT NULL,
+    recovery_token text DEFAULT ''::text NOT NULL,
     CONSTRAINT object_multipart_initiation_dispatches_check CHECK ((dispatched OR ((dispatch_token = ''::text) AND (provider_upload_id = ''::text)))),
     CONSTRAINT object_multipart_initiation_dispatches_dispatch_token_check CHECK ((octet_length(dispatch_token) <= 128)),
     CONSTRAINT object_multipart_initiation_dispatches_provider_upload_id_check CHECK ((octet_length(provider_upload_id) <= 4096))
@@ -59217,6 +59476,20 @@ CREATE TABLE public.object_multipart_part_writers (
     CONSTRAINT object_multipart_part_writers_check3 CHECK (((body_sha256 = ''::text) OR ((put_intent IS NOT NULL) AND (body_sha256 ~ '^[0-9a-f]{64}$'::text)))),
     CONSTRAINT object_multipart_part_writers_part_number_check CHECK (((part_number >= 1) AND (part_number <= 10000))),
     CONSTRAINT object_multipart_part_writers_transfer_token_check CHECK (((octet_length(transfer_token) >= 1) AND (octet_length(transfer_token) <= 128)))
+);
+
+
+--
+-- Name: object_multipart_recovery_slots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.object_multipart_recovery_slots (
+    backend_id text NOT NULL,
+    lease_token text NOT NULL,
+    lease_until timestamp with time zone NOT NULL,
+    cooldown_until timestamp with time zone,
+    CONSTRAINT object_multipart_recovery_slots_backend_id_check CHECK ((backend_id <> ''::text)),
+    CONSTRAINT object_multipart_recovery_slots_lease_token_check CHECK (((octet_length(lease_token) >= 1) AND (octet_length(lease_token) <= 128)))
 );
 
 
@@ -59862,6 +60135,9 @@ CREATE TABLE public.object_storage_write_admissions (
     route_receipt boolean DEFAULT false NOT NULL,
     native_version boolean DEFAULT false NOT NULL,
     native_bytes bigint DEFAULT 0 NOT NULL,
+    multipart_hold_lease text DEFAULT ''::text NOT NULL,
+    multipart_hold_bytes bigint DEFAULT 0 NOT NULL,
+    multipart_hold_keys bigint DEFAULT 0 NOT NULL,
     CONSTRAINT object_storage_write_admissions_check CHECK (((kind = 'multipart'::text) = (multipart_upload_id IS NOT NULL))),
     CONSTRAINT object_storage_write_admissions_check1 CHECK (((state = 'settled'::text) = (settled_at IS NOT NULL))),
     CONSTRAINT object_storage_write_admissions_check2 CHECK ((native_version OR (native_bytes = 0))),
@@ -59869,6 +60145,7 @@ CREATE TABLE public.object_storage_write_admissions (
     CONSTRAINT object_storage_write_admissions_kind_check CHECK ((kind = ANY (ARRAY['proxy'::text, 'multipart'::text]))),
     CONSTRAINT object_storage_write_admissions_native_bytes_check CHECK ((native_bytes >= 0)),
     CONSTRAINT object_storage_write_admissions_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'settled'::text]))),
+    CONSTRAINT object_write_multipart_hold_check CHECK (((multipart_hold_bytes >= 0) AND (multipart_hold_keys = ANY (ARRAY[(0)::bigint, (1)::bigint])) AND (((multipart_hold_lease = ''::text) AND (multipart_hold_bytes = 0) AND (multipart_hold_keys = 0)) OR (((length(multipart_hold_lease) >= 1) AND (length(multipart_hold_lease) <= 128)) AND (kind = 'multipart'::text) AND (state = 'pending'::text))))),
     CONSTRAINT object_write_route_proxy CHECK (((NOT route_receipt) OR (kind = 'proxy'::text)))
 );
 
@@ -84751,6 +85028,22 @@ ALTER TABLE ONLY public.object_derive_rules
 
 
 --
+-- Name: object_download_batch_receipts object_download_batch_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_download_batch_receipts
+    ADD CONSTRAINT object_download_batch_receipts_pkey PRIMARY KEY (bucket_id, request_id);
+
+
+--
+-- Name: object_download_batch_releases object_download_batch_releases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_download_batch_releases
+    ADD CONSTRAINT object_download_batch_releases_pkey PRIMARY KEY (bucket_id, request_id);
+
+
+--
 -- Name: object_inventory_schedule object_inventory_schedule_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -84804,6 +85097,14 @@ ALTER TABLE ONLY public.object_multipart_part_writers
 
 ALTER TABLE ONLY public.object_multipart_part_writers
     ADD CONSTRAINT object_multipart_part_writers_upload_id_part_number_transfe_key UNIQUE (upload_id, part_number, transfer_token);
+
+
+--
+-- Name: object_multipart_recovery_slots object_multipart_recovery_slots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_multipart_recovery_slots
+    ADD CONSTRAINT object_multipart_recovery_slots_pkey PRIMARY KEY (backend_id);
 
 
 --
@@ -100098,6 +100399,20 @@ CREATE INDEX object_derive_rules_app_idx ON public.object_derive_rules USING btr
 
 
 --
+-- Name: object_download_batch_receipts_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_download_batch_receipts_expiry ON public.object_download_batch_receipts USING btree (expires_at);
+
+
+--
+-- Name: object_download_batch_releases_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_download_batch_releases_expiry ON public.object_download_batch_releases USING btree (expires_at);
+
+
+--
 -- Name: object_inventory_schedule_activated; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -100165,6 +100480,13 @@ CREATE INDEX object_lifecycle_scan_due ON public.object_lifecycle_scans USING bt
 --
 
 CREATE INDEX object_lifecycle_scan_history ON public.object_lifecycle_scans USING btree (bucket_id, created_at DESC, id DESC);
+
+
+--
+-- Name: object_multipart_part_proof_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_multipart_part_proof_idx ON public.object_multipart_part_writers USING btree (id) WHERE (managed AND dispatched AND (NOT settled) AND (((copy_intent IS NULL) AND (put_intent @> '{"owned_node_proof": true}'::jsonb)) OR (COALESCE((copy_intent ->> 'owned_source_id'::text), ''::text) <> ''::text)));
 
 
 --
@@ -100431,6 +100753,13 @@ CREATE INDEX object_version_references_observed_idx ON public.object_version_ref
 --
 
 CREATE INDEX object_write_admissions_bucket_idx ON public.object_storage_write_admissions USING btree (bucket_id);
+
+
+--
+-- Name: object_write_multipart_hold_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX object_write_multipart_hold_idx ON public.object_storage_write_admissions USING btree (multipart_upload_id) WHERE (multipart_hold_lease <> ''::text);
 
 
 --
@@ -111396,6 +111725,13 @@ CREATE TRIGGER object_deletion_write_fence BEFORE INSERT ON public.object_storag
 
 
 --
+-- Name: object_download_batch_receipts object_download_batch_release_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER object_download_batch_release_guard BEFORE INSERT ON public.object_download_batch_receipts FOR EACH ROW EXECUTE FUNCTION public.protect_object_download_batch_release();
+
+
+--
 -- Name: object_version_protection object_event_hold_baseline_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -111701,6 +112037,13 @@ CREATE TRIGGER object_multipart_part_writer_composition AFTER UPDATE ON public.o
 --
 
 CREATE TRIGGER object_multipart_part_writer_guard BEFORE INSERT OR DELETE OR UPDATE ON public.object_multipart_part_writers FOR EACH ROW EXECUTE FUNCTION public.guard_object_multipart_part_writer();
+
+
+--
+-- Name: object_multipart_part_writers object_multipart_part_writer_source_authority; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER object_multipart_part_writer_source_authority BEFORE UPDATE OF dispatched ON public.object_multipart_part_writers FOR EACH ROW EXECUTE FUNCTION public.guard_object_multipart_part_writer_source_authority();
 
 
 --
@@ -114445,6 +114788,13 @@ CREATE TRIGGER zz_environment_secret_reference_shadow BEFORE INSERT OR UPDATE ON
 --
 
 CREATE TRIGGER zz_function_migration_instance_capacity_guard BEFORE INSERT OR UPDATE OF node_id, state, capacity_ram_mb, capacity_cpu_millicores, capacity_vcpu ON public.instances FOR EACH ROW EXECUTE FUNCTION public.function_migration_instance_capacity_guard();
+
+
+--
+-- Name: object_storage_multipart_uploads zz_object_multipart_recovery_failure; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER zz_object_multipart_recovery_failure BEFORE UPDATE OF state, last_error_code, retry_at ON public.object_storage_multipart_uploads FOR EACH ROW EXECUTE FUNCTION public.track_object_multipart_recovery_failure();
 
 
 --
@@ -126230,6 +126580,22 @@ ALTER TABLE ONLY public.object_derive_rules
 
 ALTER TABLE ONLY public.object_derive_rules
     ADD CONSTRAINT object_derive_rules_bucket_id_fkey FOREIGN KEY (bucket_id) REFERENCES public.object_buckets(id) ON DELETE CASCADE;
+
+
+--
+-- Name: object_download_batch_receipts object_download_batch_receipts_bucket_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_download_batch_receipts
+    ADD CONSTRAINT object_download_batch_receipts_bucket_id_fkey FOREIGN KEY (bucket_id) REFERENCES public.object_buckets(id) ON DELETE CASCADE;
+
+
+--
+-- Name: object_download_batch_releases object_download_batch_releases_bucket_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_download_batch_releases
+    ADD CONSTRAINT object_download_batch_releases_bucket_id_fkey FOREIGN KEY (bucket_id) REFERENCES public.object_buckets(id) ON DELETE CASCADE;
 
 
 --
