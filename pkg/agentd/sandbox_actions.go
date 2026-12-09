@@ -213,6 +213,10 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 		// ADR-20261124075005 amendment 23: the steps run as one action.
 		timeout = time.Duration(api.SandboxDesktopStepsTimeoutSec) * time.Second
 	}
+	if api.SandboxDesktopReadsText(a.Kind, a.Args.Text, a.Args.X != nil) {
+		// Amendment 25: reading the screen's text has its own time.
+		timeout = max(timeout, time.Duration(api.SandboxDesktopTextTimeoutSec)*time.Second)
+	}
 	started, err := store.StartSandboxAction(ctx, a.ID, as.ss.claim.LeaseToken)
 	if err != nil || !started {
 		if err != nil {
@@ -262,7 +266,7 @@ func execFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunExecAction {
 // desktopReadOnlyKinds are the desktop actions that change nothing on the
 // screen; their settle wait defaults to none (ADR-20261124075005 amendment
 // 15), as the guest would wait its whole bound for a change.
-var desktopReadOnlyKinds = []string{"desktop_screenshot", "desktop_windows", "desktop_tree"}
+var desktopReadOnlyKinds = []string{"desktop_screenshot", "desktop_windows", "desktop_tree", api.SandboxDesktopActionFindText}
 
 // desktopActionFrame is a desktop_ action's fields on the stream, or nil
 // for a browser action. A point is sent when the action has one; the

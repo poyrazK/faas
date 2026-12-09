@@ -222,7 +222,7 @@ A session created with `"browser": true` runs Chromium. Besides its DevTools por
 
 ## Run Docker in a session
 
-Create the session with `"docker": true` (CLI `gregale sandbox session create --docker`, Agents SDK `docker: true`, E2B shims `Sandbox.create('base', { docker: true })` or Python `docker=True`, MCP `gregale_create_sandbox` with `docker`). The session is ready once Docker Engine answers, so `docker build`, `docker run`, `docker compose up` and Testcontainers work at once. The `app` user is in the `docker` group, so `docker ps` needs no `sudo` (ADR-20261207161113).
+Create the session with `"docker": true` (CLI `gregale sandbox session create --docker`, Agents SDK `docker: true`, E2B shims `Sandbox.create('base', { docker: true })` or Python `docker=True`, MCP `gregale_create_sandbox` with `docker`). The session is ready once Docker Engine answers, so `docker build`, `docker run`, `docker compose up` and Testcontainers work at once. The `app` user is in the `docker` group, so `docker ps` needs no `sudo` (ADR-20261207161113). For compose, ports, Testcontainers and persistent images step by step, see [Run Docker in a sandbox](sandbox-docker.md).
 
 - **RAM.** Docker needs at least 1024 MB. A session left at its default RAM is raised to that; a smaller `ram_mb` is refused. The daemon and its containers share the session's RAM.
 - **Images.** Agent and Ubuntu sessions ship Docker Engine with compose and buildx. An image or template session needs its own `dockerd` on `PATH` (build `FROM` a Gregale base, or install docker-ce); without one the session ends `failed` with `sandbox_docker_unavailable` and the reason. The desktop and code-interpreter images have no Docker.
