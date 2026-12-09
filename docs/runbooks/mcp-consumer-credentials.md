@@ -58,9 +58,21 @@ needing a credential fail closed (503). Values already stored stay sealed.
 one as `consumer.age`, and update `SEAL_DOMAIN_CONSUMER_AGE_RECIPIENT`. CD
 stages both; secretd loads the previous one beside the new
 (`faas_seal_domain_consumer_previous`) and opens values sealed to either, and
-apid seals new values to the new recipient. There is no re-seal pass for
-consumer values yet, so keep the previous identity staged until every value
-sealed to it was replaced or deleted (`consumer_credentials.key_id`).
+apid seals new values to the new recipient. Once every secretd reports
+`faas_seal_domain_loaded{domain="consumer"} 1` after that converge, re-seal
+the stored values on a control-plane node that holds both identities:
+
+```
+gregalectl seal-domain verify --domain consumer --publish
+gregalectl seal-domain migrate --domain consumer --readers-verified
+gregalectl seal-domain migrate --domain consumer --check   # fails while consumer.age.previous still opens a value
+```
+
+The pass compares each envelope before it writes, so a value a consumer
+replaces meanwhile wins and is counted as changed; run it again until the
+check passes, then remove `consumer.age.previous` from the escrow and
+converge. A value counted as failed opens with neither identity: its
+consumer must set it again.
 
 ## Symptoms
 
