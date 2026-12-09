@@ -82,8 +82,11 @@ jobs:
           key: setup-go-${{ runner.os }}-x64-ubuntu24-go-pr-restore-only
           # Any image: ubuntu-latest is 26.04 now, so an ubuntu24 prefix never
           # matched the nightly run's saved cache.
+          # This job's Go version on either runner image (setup-go keys carry
+          # both); a broader prefix restores ~0.9 GB of unusable entries.
           restore-keys: |
-            setup-go-${{ runner.os }}-x64-
+            setup-go-${{ runner.os }}-x64-ubuntu26-go-1.26.11-
+            setup-go-${{ runner.os }}-x64-ubuntu24-go-1.26.11-
       - name: Verify generated durable entity protocol contracts
         run: |
           python3 scripts/gen-durable-entity-contract.py

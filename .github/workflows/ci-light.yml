@@ -432,7 +432,7 @@ jobs:
       # pkg/daemonunitspec and the deploy config. The literal scan is fast and
       # always runs; the Go test (~2 min, mostly compile) runs only when that
       # contract can have changed: a diff line naming FAAS_, a renamed or
-      # deleted Go file, or the contract package, platform flags, deploy
+      # deleted Go file (cmd, guest, internal, pkg), or the contract package, platform flags, deploy
       # config, its doc, the script or the module.
       - name: daemon environment contract
         run: |
@@ -446,7 +446,7 @@ jobs:
           git diff --name-status -M "$LIGHT_DIFF_BASE" HEAD > "$RUNNER_TEMP/env-status.txt"
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]] \
             || grep -qE '^(pkg/daemonunitspec/|pkg/platformflags/|deploy/|docs/ops/env-contract\.md$|scripts/ci/check_env_contract\.sh$|Makefile$|go\.(mod|sum)$)' "$RUNNER_TEMP/env-names.txt" \
-            || grep -qE '^(R[0-9]*|D)[[:space:]]+(cmd|guest|pkg)/' "$RUNNER_TEMP/env-status.txt" \
+            || grep -qE '^(R[0-9]*|D)[[:space:]]+(cmd|guest|internal|pkg)/' "$RUNNER_TEMP/env-status.txt" \
             || grep -qE '^[-+].*FAAS_' "$RUNNER_TEMP/env-diff.txt"; then
             make env-contract-check
           else
@@ -570,18 +570,8 @@ jobs:
       # hostnames and paths; handlers log the error instead.
       - name: problem detail check
         run: go run ./scripts/ci/problemdetailcheck
-      # Static checks of migrations/ (~2 min, a -race test build): on pull
-      # requests only when migrations/, the module or the Makefile change.
       - name: migrations check (static)
-        run: |
-          set -euo pipefail
-          git diff --name-only "$LIGHT_DIFF_BASE" HEAD > "$RUNNER_TEMP/migration-names.txt"
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] \
-            || grep -qE '^(migrations/|Makefile$|go\.(mod|sum)$)' "$RUNNER_TEMP/migration-names.txt"; then
-            make migrations-check
-          else
-            echo "no migrations change"
-          fi
+        run: make migrations-check
       - name: select migration changes
         id: migrations
         run: |
@@ -874,7 +864,7 @@ jobs:
             # apidserver) take several GB each beside two PostgreSQL services
             # on a 16 GB runner.
             # shellcheck disable=SC2086 # space-separated package list
-            GOMEMLIMIT=5GiB GOGC=50 GOMAXPROCS=4 go test -p 1 -count=1 -run '^$' $PKGS
+            GOMEMLIMIT=5GiB GOGC=50 GOMAXPROCS=2 go test -p 1 -count=1 -run '^$' $PKGS
             echo "::endgroup::"
             echo "testing: $PKGS"
             # The complete GitOps PostgreSQL suite is the longest single

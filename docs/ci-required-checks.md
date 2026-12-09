@@ -21,13 +21,13 @@ push:
 
 | Tier | Workflow | Runs on | Contents |
 |---|---|---|---|
-| Light | `ci-light.yml` | every pull request push, every merge to `main` | about 10 minutes per job: golangci-lint (govet included; generated sqlc/protobuf-only packages skipped on pull requests) and tests without `-race` for changed packages (`scripts/ci/affected_packages.py`), the §6.2 invariant property tests when anything in their import tree changes, for `cmd/gregale`, `pkg/sched`, `pkg/state` and `pkg/apid/apidserver` only the tests related to the change, capped (`scripts/ci/select_package_tests.py`), boot-contract, generated-code drift, policy gates, version-skew checks against the previous release and the migration expand/contract lint ([release-compatibility.md](release-compatibility.md)), migration ID hygiene plus static checks and apply/replay when migrations change, the daemon env-contract test when a `FAAS_*` line or its inputs change |
+| Light | `ci-light.yml` | every pull request push, every merge to `main` | about 10 minutes per job: golangci-lint (govet included; generated sqlc/protobuf-only packages skipped on pull requests) and tests without `-race` for changed packages (`scripts/ci/affected_packages.py`), the §6.2 invariant property tests when anything in their import tree changes, for `cmd/gregale`, `pkg/sched`, `pkg/state` and `pkg/apid/apidserver` only the tests related to the change, capped (`scripts/ci/select_package_tests.py`), boot-contract, generated-code drift, policy gates, version-skew checks against the previous release and the migration expand/contract lint ([release-compatibility.md](release-compatibility.md)), migration ID hygiene and static checks, plus apply/replay when migrations change, the daemon env-contract test when a `FAAS_*` line or its inputs change |
 | Mega | `ci.yml` | nightly on `main`, `workflow_dispatch`, and from `release.yml` | the complete suite: every unit shard, e2e, migration history, container/UDP contracts, flags, load, SDK acceptance, ops/infra gates |
 
 `release.yml` calls `ci.yml` (`full-ci`) and every build/publish job depends
 on it, so no release tag publishes unless the full suite passed on the tagged
 commit. What the light tier deliberately skips (importers' compilation and tests, the
-full `cmd/gregale`/`pkg/state`/`pkg/apid/apidserver` suites and every `-race` run, e2e,
+full `cmd/gregale`/`pkg/state`/`pkg/apid/apidserver` suites and `-race` runs of changed packages (a few fixture and migration-walk steps still use `-race`), e2e,
 migration history, container/UDP contracts, flags, load, SDK acceptance) is
 caught by the nightly run or, at the latest, the release gate.
 

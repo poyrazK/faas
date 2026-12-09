@@ -13,8 +13,10 @@ permissions:
 concurrency:
   # A literal name: when ci.yml calls this workflow, github.workflow is the
   # caller's name, which the other called suites would share.
-  group: s3-multipart-integrity-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # The event too: a dispatch on main must not share the nightly ci.yml
+  # call's group (github.ref is the caller's ref under workflow_call).
+  group: s3-multipart-integrity-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   integrity:
