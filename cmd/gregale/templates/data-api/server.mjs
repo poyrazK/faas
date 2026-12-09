@@ -211,7 +211,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     if (cap) {
       counted.capped = true
       res.setHeader('Retry-After', String(cap.retryAfter))
-      return problem(res, 429, 'data_api_monthly_cap_reached', { cap: cap.name, limit: cap.limit, observed: cap.observed, docs: 'https://gregale.dev/docs/data-api#usage-and-monthly-caps' })
+      return problem(res, 429, 'data_api_monthly_cap_reached', { cap: cap.name, limit: cap.limit, observed: cap.observed, docs: 'https://gregale.dev/docs/data-api-reference#usage-and-monthly-caps' })
     }
     const declared = Number(req.headers['content-length'] ?? 0)
     if (storage?.action === 'upload' || storage?.action === 'sessionPart') {
@@ -272,7 +272,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
             if(!deadline.check())return
             if(refusal){
               if(refusal.retry)res.setHeader('Retry-After',String(refusal.retry))
-              return problem(res,refusal.status,refusal.code,{reason:'shared_tenant',...(refusal.status===429?{limit:{requests:config.sharedBudget.requests,window_seconds:config.sharedBudget.window_seconds},observed:{available_requests:0},docs:'https://gregale.dev/docs/data-api#shared-request-budgets'}:{})})
+              return problem(res,refusal.status,refusal.code,{reason:'shared_tenant',...(refusal.status===429?{limit:{requests:config.sharedBudget.requests,window_seconds:config.sharedBudget.window_seconds},observed:{available_requests:0},docs:'https://gregale.dev/docs/data-api-reference#shared-request-budgets'}:{})})
             }
           }
           if ((config.readOnly === true || payload.gregale_read_only === true) && writes) return problem(res, 403, 'read_only_identity')
