@@ -15,20 +15,21 @@ func ObjectStoragePattern(pattern string) bool {
 }
 
 var objectStorageActions = map[string]OrgAction{
-	"GET /v1/apps/{slug}/buckets":                                             ReadObjectStorage,
-	"POST /v1/apps/{slug}/buckets":                                            ManageObjectStorage,
-	"DELETE /v1/apps/{slug}/buckets/{bucket}":                                 ManageObjectStorage,
-	"GET /v1/apps/{slug}/buckets/{bucket}/objects":                            ReadObjectStorage,
-	"GET /v1/apps/{slug}/buckets/{bucket}/s3-credentials":                     ManageObjectStorage,
-	"POST /v1/apps/{slug}/buckets/{bucket}/s3-credentials":                    ManageObjectStorage,
-	"DELETE /v1/apps/{slug}/buckets/{bucket}/s3-credentials/{credential}":     ManageObjectStorage,
-	"GET /v1/apps/{slug}/buckets/{bucket}/access-grants":                      ManageObjectStorage,
-	"PUT /v1/apps/{slug}/buckets/{bucket}/access-grants/{key}":                ManageObjectStorage,
-	"DELETE /v1/apps/{slug}/buckets/{bucket}/access-grants/{key}":             ManageObjectStorage,
-	"GET /v1/apps/{slug}/buckets/{bucket}/compute-bindings":                   ReadObjectStorage,
-	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings":                  BindObjectStorage,
-	"DELETE /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}":      BindObjectStorage,
-	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/rotate": ManageObjectStorage,
+	"GET /v1/apps/{slug}/buckets":                                              ReadObjectStorage,
+	"POST /v1/apps/{slug}/buckets":                                             ManageObjectStorage,
+	"DELETE /v1/apps/{slug}/buckets/{bucket}":                                  ManageObjectStorage,
+	"GET /v1/apps/{slug}/buckets/{bucket}/objects":                             ReadObjectStorage,
+	"GET /v1/apps/{slug}/buckets/{bucket}/s3-credentials":                      ManageObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/s3-credentials":                     ManageObjectStorage,
+	"DELETE /v1/apps/{slug}/buckets/{bucket}/s3-credentials/{credential}":      ManageObjectStorage,
+	"GET /v1/apps/{slug}/buckets/{bucket}/access-grants":                       ManageObjectStorage,
+	"PUT /v1/apps/{slug}/buckets/{bucket}/access-grants/{key}":                 ManageObjectStorage,
+	"DELETE /v1/apps/{slug}/buckets/{bucket}/access-grants/{key}":              ManageObjectStorage,
+	"GET /v1/apps/{slug}/buckets/{bucket}/compute-bindings":                    ReadObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings":                   BindObjectStorage,
+	"DELETE /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}":       BindObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/rotate":  ManageObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless": ManageObjectStorage,
 	// Reviewed in bug hunt 37: these were in neither map, so a company app's
 	// members, owners included, were refused them. Configuration reads take
 	// ReadObjectStorage; writes, signed URLs, deletions, uploads and anything

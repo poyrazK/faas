@@ -1,4 +1,4 @@
--- filename: 20261209120745100_environment_change_notices.sql
+-- filename: 20261209132758100_environment_change_notices.sql
 -- migration-compat: expand
 
 -- Protected environment approvals, slice 1b: an environment's own expiry for

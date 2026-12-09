@@ -1535,6 +1535,9 @@ type BucketDependency struct {
 	// KeyPrefix limits the binding to object keys under it
 	// (ADR-20261106114500); empty binds the whole bucket.
 	KeyPrefix string `yaml:"key_prefix,omitempty"`
+	// Keyless binds without a stored key: the app trades its workload
+	// identity for 30-minute credentials (ADR-20261208152756). Preview.
+	Keyless bool `yaml:"keyless,omitempty"`
 }
 
 // EffectiveScope returns the scope used by the binding API when the manifest
