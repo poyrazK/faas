@@ -72,16 +72,13 @@ func TestPgCloneAdmissionInventoryNamesOnlyTablesTheSourceUses(t *testing.T) {
 	if op, err := admit("stage"); err != nil || op.Status != state.CloneOperationPending {
 		t.Fatalf("a source using only cloneable tables is admitted: %+v, %v", op, err)
 	}
-	// Stored workflows and their revisions are copied disabled; failure and
+	// Stored workflows are copied disabled; failure and
 	// publish policies and the project's GitHub deploy settings stay with
 	// production (ADR-20261104120000 amendment 2026-12-09).
-	saved, err := s.MutateStoredWorkflow(ctx, app.ID, "nightly", state.StoredWorkflowMutation{Action: "save",
-		Draft: state.StoredWorkflowDraft("nightly", "/nightly", "")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO stored_workflow_revisions(app_id, name, version, definition, published_by_account_id)
-		VALUES($1, 'nightly', $2, '{"name":"nightly"}', $3)`, app.ID, saved.Version, account.ID); err != nil {
+	// A published workflow with its revision is admitted end to end in
+	// apidserver's TestPGDatalessFullCloneCopiesStoredWorkflowsDisabled.
+	if _, err := s.MutateStoredWorkflow(ctx, app.ID, "nightly", state.StoredWorkflowMutation{Action: "save",
+		Draft: state.StoredWorkflowDraft("nightly", "/nightly", "")}); err != nil {
 		t.Fatal(err)
 	}
 	for _, stmt := range []string{
