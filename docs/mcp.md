@@ -184,7 +184,8 @@ reads a bounded runtime snapshot and can use one server-selected archive day
 when the app is parked. The token cannot inspect app inventory, deployments,
 configuration or secrets, read build logs, invoke an app, or change anything.
 It does not protect secrets your app writes to its logs. Manage or revoke it
-using the app’s deploy-token commands, even though it cannot deploy.
+using Connected Agents or the app’s deploy-token commands, even though it
+cannot deploy. A snapshot whose stream ended early is marked truncated.
 
 ### See and revoke connected agents
 

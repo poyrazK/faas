@@ -12,7 +12,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -135,7 +134,12 @@ func cmdDeployTokensAdd(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(token))
 	}
-	PrintOK(osStdout, "New deploy token for %s (shown ONCE; store it in your CI secrets):\n  %s", slug, token.Plaintext)
+	logsOnly := api.IsAppLogsOnlyScope(token.Scopes)
+	if logsOnly {
+		PrintOK(osStdout, "New logs-only credential for %s (shown ONCE; store it securely):\n  %s", slug, token.Plaintext)
+	} else {
+		PrintOK(osStdout, "New deploy token for %s (shown ONCE; store it in your CI secrets):\n  %s", slug, token.Plaintext)
+	}
 	PrintProgress(osStdout, "  id:      %s", token.ID)
 	// The list's column says "expires <time>"; under an "expires:" label it
 	// read "expires: expires 2027-…" (prod hunt r26).
@@ -144,7 +148,7 @@ func cmdDeployTokensAdd(args []string) int {
 		expiresAt = "never"
 	}
 	PrintProgress(osStdout, "  expires: %s", expiresAt)
-	if slices.Equal(req.Scopes, []string{api.ScopeLogsRead}) {
+	if logsOnly {
 		PrintProgress(osStdout, "Use this token as a hosted MCP bearer for runtime logs only; it cannot deploy.")
 		return 0
 	}

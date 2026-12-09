@@ -71,6 +71,10 @@ func (m *management) readBoundRuntimeLogs(ctx context.Context, slug string, args
 	if errors.Is(err, errNoRunningInstance) {
 		return m.readBoundArchivedLogs(ctx, slug, args, limit)
 	}
+	if err == nil && (!result.ended || result.endReason == "timeout") {
+		result.Truncated = true
+		result.Note = "The runtime log stream did not complete; this snapshot is partial."
+	}
 	return result, err
 }
 
@@ -90,12 +94,17 @@ func (m *management) readBoundArchivedLogs(ctx context.Context, slug string, arg
 	switch result.endReason {
 	case "archive_missing":
 		return logSnapshot{}, invalid("runtime_logs_unavailable", "No retained logs for the most recent runtime day; retry while the app is serving or after the archive has flushed")
-	case "", "archive_complete":
+	case "archive_complete":
+	case "":
+		result.Truncated = true
+		result.Note = "The archive stream did not complete; this snapshot is partial."
 	default:
 		return logSnapshot{}, invalid("logs_unavailable", "The log archive is temporarily unavailable; retry shortly")
 	}
 	result.Source = "archive"
-	result.Note = "This is a snapshot from the latest retained runtime day, not a full history."
+	if result.Note == "" {
+		result.Note = "This is a snapshot from the latest retained runtime day, not a full history."
+	}
 	return result, nil
 }
 

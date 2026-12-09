@@ -45,7 +45,7 @@ type Deps struct {
 // labelled that way, as for TouchKeyLastUsed.
 func Kind(k state.APIKey) string {
 	switch {
-	case k.AppID != "" && slices.Contains(k.Scopes, api.ScopeAgent):
+	case k.AppID != "" && isAppAgent(k.Scopes):
 		return api.AgentConnectionAppAgent
 	case k.Label == api.MCPLoginKeyLabel && !slices.Contains(k.Scopes, api.ScopeAdmin):
 		return api.AgentConnectionHostedMCP
@@ -53,6 +53,10 @@ func Kind(k state.APIKey) string {
 		return api.AgentConnectionAgentKey
 	}
 	return ""
+}
+
+func isAppAgent(scopes []string) bool {
+	return slices.Contains(scopes, api.ScopeAgent) || api.IsAppLogsOnlyScope(scopes)
 }
 
 func usable(k state.APIKey, now time.Time) bool {
@@ -218,7 +222,7 @@ func appAgentKeys(ctx context.Context, store state.Store, account string) ([]sta
 			return nil, err
 		}
 		for _, t := range rows {
-			if slices.Contains(t.Scopes, api.ScopeAgent) {
+			if isAppAgent(t.Scopes) {
 				out = append(out, state.APIKey{ID: t.ID, AccountID: t.AccountID, AppID: t.AppID, Label: t.Label, Scopes: t.Scopes, Status: t.Status, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, LastUsedAt: t.LastUsedAt})
 			}
 		}
