@@ -1101,6 +1101,12 @@ type Handler struct {
 	// (ADR-20261124094745); nil leaves it out.
 	upgradeLinks     ConsumerUpgradeLinker
 	upgradeLinkCache *upgradeLinkCache
+	// consumerCredentials stamps consumer credential references and
+	// refuses calls missing a required one (ADR-20261206150000); nil
+	// leaves requests as they are.
+	consumerCredentials     ConsumerCredentialSource
+	credentialLinks         ConsumerCredentialLinker
+	consumerCredentialCache *consumerCredentialCache
 	// mcpSessions remembers MCP sessions whose client declared URL
 	// elicitation (ADR-20261125230541).
 	mcpSessions mcpSessionCapabilities
@@ -6421,6 +6427,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Header.Del(trafficdeadline.Header)
 	// Only an MCP resource policy that admitted the request sets this.
 	r.Header.Del(api.MCPGatewayAuthorizedHeader)
+	// Consumer identity and credential headers are the gateway's and vmmd's
+	// alone (ADR-20261206150000 §3).
+	stripReservedConsumerHeaders(r.Header)
 	// The public edge's nonce for a not-dispatched marker lives in the
 	// request context from here on (ADR-20261022184531 step 5).
 	r = takeDispatchNonce(r)

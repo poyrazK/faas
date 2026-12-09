@@ -678,17 +678,19 @@ type MemStore struct {
 	// stable customer identity independent from rotatable credentials.
 	apiConsumers                         map[string]APIConsumer
 	apiConsumerStripeLinks               map[string]map[stripeConsumerScope]string
-	apiConsumerTrials                    map[string]APIConsumerTrial               // ADR-1314
-	apiConsumerSignupSettings            map[string]APIConsumerSignupSettings      // ADR-20261021143000, by app ID
-	apiConsumerIdentities                map[string]APIConsumerIdentity            // ADR-20261124094745, by identity ID
-	apiConsumerSignups                   map[string]APIConsumerSignup              // ADR-20261021143000
-	apiConsumerMeterUsage                map[string]APIConsumerMeterUsageBucket    // ADR-1318
-	platformTenantMeterUsage             map[string]PlatformTenantMeterUsageBucket // ADR-1319
-	platformTenantTrials                 map[string]PlatformTenantTrial            // ADR-1322, by tenant
-	platformTenantBillingPolicies        map[string]PlatformTenantBillingPolicy    // ADR-1324, by account
-	platformTenantOverdueHolds           map[string]PlatformTenantOverdueHold      // ADR-1324, by tenant
-	apiConsumerBillingPolicies           map[string]APIConsumerBillingPolicy       // ADR-1315, by app
-	apiConsumerOverdueHolds              map[string]APIConsumerOverdueHold         // ADR-1315, by consumer
+	apiConsumerTrials                    map[string]APIConsumerTrial                   // ADR-1314
+	apiConsumerSignupSettings            map[string]APIConsumerSignupSettings          // ADR-20261021143000, by app ID
+	apiConsumerIdentities                map[string]APIConsumerIdentity                // ADR-20261124094745, by identity ID
+	consumerCredentialFields             map[string]map[string]ConsumerCredentialField // ADR-20261206150000, by app ID then name
+	consumerCredentials                  map[string]map[string]ConsumerCredential      // ADR-20261206150000, by consumer ID then name
+	apiConsumerSignups                   map[string]APIConsumerSignup                  // ADR-20261021143000
+	apiConsumerMeterUsage                map[string]APIConsumerMeterUsageBucket        // ADR-1318
+	platformTenantMeterUsage             map[string]PlatformTenantMeterUsageBucket     // ADR-1319
+	platformTenantTrials                 map[string]PlatformTenantTrial                // ADR-1322, by tenant
+	platformTenantBillingPolicies        map[string]PlatformTenantBillingPolicy        // ADR-1324, by account
+	platformTenantOverdueHolds           map[string]PlatformTenantOverdueHold          // ADR-1324, by tenant
+	apiConsumerBillingPolicies           map[string]APIConsumerBillingPolicy           // ADR-1315, by app
+	apiConsumerOverdueHolds              map[string]APIConsumerOverdueHold             // ADR-1315, by consumer
 	platformTenants                      map[string]PlatformTenant
 	flagEvents                           *memFlagEvents                      // ADR 20261115163113, lazily made
 	savedInsights                        map[string]*memSavedInsightRow      // ADR-20261122190000, by ID, lazily made
