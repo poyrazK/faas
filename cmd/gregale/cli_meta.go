@@ -772,6 +772,7 @@ var cliCommands = []cliCommand{
 				{Name: "label", Short: "bucket-scoped compute credential label", Value: "LABEL"},
 				{Name: "prefix", Short: "injected storage secret prefix", Value: "PREFIX"},
 				{Name: "key-prefix", Short: "limit the binding to object keys under this prefix", Value: "KEYS/"},
+				{Name: "keyless", Short: "bind without a stored key; 30-minute workload credentials (preview)"},
 				{Name: "wait-timeout", Short: "readiness timeout", Value: "DURATION"},
 			}},
 			{Name: "redis", Short: "Declare a Redis-compatible cache in gregale.yaml and bind it to the app", Positionals: []string{"[name]"}, Notes: []string{
@@ -1070,6 +1071,11 @@ var cliCommands = []cliCommand{
 						{Name: "wait-timeout", Short: "maximum time to wait for rotation (default 5m)", Value: "DURATION"},
 						{Name: "poll-interval", Short: "status polling interval while waiting (default 1s)", Value: "DURATION"},
 					}, Examples: []string{"gregale app binding object-storage rotate my-api assets BINDING_ID --wait"}},
+					{Name: "keyless", Short: "Switch a binding from a stored key to workload-identity credentials", Notes: []string{"Preview. The app's instances roll onto the keyless variables; the old key stops when the refresh finishes. Switching back means binding again without --keyless."}, Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Flags: []cliFlag{
+						{Name: "wait", Short: "wait for the old key to retire"},
+						{Name: "wait-timeout", Short: "maximum time to wait for the switch (default 5m)", Value: "DURATION"},
+						{Name: "poll-interval", Short: "status polling interval while waiting (default 1s)", Value: "DURATION"},
+					}, Examples: []string{"gregale app binding object-storage keyless my-api assets BINDING_ID --wait"}},
 					{Name: "revoke", Short: "Revoke a binding credential", Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Examples: []string{"gregale app binding object-storage revoke my-api assets BINDING_ID"}},
 				},
 			},

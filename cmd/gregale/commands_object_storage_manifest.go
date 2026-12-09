@@ -239,6 +239,12 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 			if existing.KeyPrefix != plan.dependency.KeyPrefix {
 				return fmt.Errorf("bucket dependency %d (%q): existing binding %q has key_prefix %q, manifest requests %q; delete the binding and redeploy", i+1, plan.dependency.Bucket, existing.ID, existing.KeyPrefix, plan.dependency.KeyPrefix)
 			}
+			if existing.Keyless != plan.dependency.Keyless {
+				if plan.dependency.Keyless {
+					return fmt.Errorf("bucket dependency %d (%q): existing binding %q has a stored key, manifest requests keyless; switch it with `gregale app binding object-storage keyless %s %s %s`", i+1, plan.dependency.Bucket, existing.ID, slug, plan.bucket.Name, existing.ID)
+				}
+				return fmt.Errorf("bucket dependency %d (%q): existing binding %q is keyless, manifest requests a stored key; add `keyless: true` to the bucket's entry in gregale.yaml, or delete the binding and redeploy to bind it with a key", i+1, plan.dependency.Bucket, existing.ID)
+			}
 			if !jsonOutput {
 				_, _ = fmt.Fprintf(osStdout, "  ✓ %s: bucket %s attached as %s\n", slug, plan.bucket.Name, plan.prefix)
 			}
@@ -248,10 +254,14 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 			continue
 		}
 
-		bindingCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("manifest-bucket-binding", bucketBindingKeyParts(slug, plan.bucket.ID, plan.scope, plan.prefix, plan.dependency.KeyPrefix)...))
+		keyParts := bucketBindingKeyParts(slug, plan.bucket.ID, plan.scope, plan.prefix, plan.dependency.KeyPrefix)
+		if plan.dependency.Keyless {
+			keyParts = append(keyParts, "keyless")
+		}
+		bindingCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("manifest-bucket-binding", keyParts...))
 		binding, err := client.CreateObjectStorageComputeBinding(bindingCtx, slug, plan.bucket.ID, api.CreateObjectStorageComputeBindingRequest{
 			Label: strings.TrimSpace(plan.dependency.EffectiveLabel()), Permission: plan.permission, Prefix: plan.prefix,
-			KeyPrefix: plan.dependency.KeyPrefix,
+			KeyPrefix: plan.dependency.KeyPrefix, Keyless: plan.dependency.Keyless,
 		})
 		if err != nil {
 			return fmt.Errorf("bucket dependency %d (%q): create compute binding: %w", i+1, plan.dependency.Bucket, err)
