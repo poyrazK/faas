@@ -1,10 +1,17 @@
 # PostgreSQL connection capacity
 
 `FaasPostgresConnectionsHigh` warns when daemon sessions consume more than
-75% of PostgreSQL's ordinary-client slots for 10 minutes.
+85% of PostgreSQL's ordinary-client slots for 10 minutes.
 `FaasPostgresConnectionsCritical` pages after five minutes above 90%.
 The denominator excludes `superuser_reserved_connections`, so the alert fires
 before ordinary daemons consume the operator and recovery reserve.
+
+A fleet whose pools are all full sits near 75% by design:
+`postgres_capacity` sizes the ordinary-client ceiling at 4/3 of the steady
+pool budget (or more, when one overlapping rollout node plus operator
+headroom needs it). Pools reach their maximum under ordinary load, so 75% is
+normal. The warning starts at 85%, where sessions have outgrown the plan.
+Until 2026-12-09 it started at 75% and fired whenever the pools filled.
 
 ## Confirm the signal
 
@@ -52,8 +59,9 @@ Do not increase `max_connections` as the first response. More backends raise
 PostgreSQL memory use and hide a pool-budget regression. The public-beta
 configuration is the reviewed exception: `postgres_capacity` derives the
 postmaster ceiling from the complete compute inventory after the daemon pools
-have been explicitly bounded and attributed. It budgets 40 control-plane
-sessions, 34 sessions per compute node, one overlapping rollout node, operator
+have been explicitly bounded and attributed. It budgets 61 control-plane
+sessions, 34 sessions per compute node (plus 3 with the app edge and 6 with
+the object gateway on compute nodes), one overlapping rollout node, operator
 headroom, and five superuser-reserved slots. It also refuses admission when
 the database host lacks RAM for the derived ceiling.
 
@@ -65,8 +73,8 @@ rollout-overlap capacity suite.
 
 ## Verify recovery
 
-The warning clears after utilization remains at or below 75%. Verify that new
+The warning clears after utilization remains at or below 85%. Verify that new
 connections carry an application name, the exported ordinary capacity matches
-the inventory-derived ceiling, the steady fleet stays below 75% of ordinary
-capacity, and one overlapping compute generation still leaves the configured
-operator headroom.
+the inventory-derived ceiling, the steady fleet stays near or below 75% of
+ordinary capacity, and one overlapping compute generation still leaves the
+configured operator headroom.
