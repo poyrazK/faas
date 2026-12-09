@@ -80,8 +80,12 @@ type SandboxVolume struct {
 	Name   string `json:"name"`
 	SizeGB int    `json:"size_gb"`
 	// WriterSandboxID is the session attaching it read-write, if any.
-	WriterSandboxID string                `json:"writer_sandbox_id,omitempty"`
-	LatestVersion   *SandboxVolumeVersion `json:"latest_version,omitempty"`
+	WriterSandboxID string `json:"writer_sandbox_id,omitempty"`
+	// VersionRequestedAt is when a version was asked of the writer
+	// (POST /v1/sandbox-volumes/{id}/versions) and not yet stored; the
+	// version that answers it is the first newer than it.
+	VersionRequestedAt *time.Time            `json:"version_requested_at,omitempty"`
+	LatestVersion      *SandboxVolumeVersion `json:"latest_version,omitempty"`
 	// StoredBytes is what its stored versions keep, billed as sandbox
 	// storage.
 	StoredBytes int64             `json:"stored_bytes"`

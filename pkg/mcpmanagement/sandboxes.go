@@ -75,7 +75,7 @@ var sandboxTools = []string{
 	"gregale_create_sandbox_checkpoint", "gregale_list_sandbox_checkpoints", "gregale_get_sandbox_checkpoint",
 	"gregale_start_sandbox_checkpoint", "gregale_delete_sandbox_checkpoint",
 	"gregale_create_sandbox_volume", "gregale_list_sandbox_volumes", "gregale_get_sandbox_volume",
-	"gregale_list_sandbox_volume_versions", "gregale_delete_sandbox_volume",
+	"gregale_list_sandbox_volume_versions", "gregale_publish_sandbox_volume", "gregale_delete_sandbox_volume",
 	"gregale_run_sandbox_command", "gregale_list_sandbox_commands", "gregale_get_sandbox_command", "gregale_kill_sandbox_command",
 	"gregale_run_sandbox_code",
 	"gregale_read_sandbox_file", "gregale_create_sandbox_archive_link", "gregale_write_sandbox_file", "gregale_list_sandbox_files", "gregale_remove_sandbox_file",

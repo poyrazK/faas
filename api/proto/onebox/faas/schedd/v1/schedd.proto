@@ -1385,8 +1385,14 @@ message SandboxRunRequest {
     // fork captures the running session without ending it
     // (ADR-20261122132055 §3); see vmmd's RunSandboxFork.
     SandboxRunFork fork = 9;
+    // volume_version asks for a version of every named volume the session
+    // writes now (ADR-20261209094558 §2.3); see vmmd's
+    // RunSandboxVolumeVersion. An older schedd ignores it.
+    SandboxRunVolumeVersion volume_version = 10;
   }
 }
+
+message SandboxRunVolumeVersion {}
 
 message SandboxRunFork {
   string capture_id = 1;
@@ -1825,6 +1831,8 @@ message SandboxRunVolumeBackup {
   // as the session ended, after which the writer lease is released.
   string named_volume_id = 7;
   bool final = 8;
+  // requested marks a version taken because volume_version asked for it.
+  bool requested = 9;
 }
 
 message DeleteSandboxVolumeRequest {

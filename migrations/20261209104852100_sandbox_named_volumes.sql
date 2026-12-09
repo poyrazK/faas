@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS sandbox_named_volumes (
  -- writer_session_id is the writer lease: the session that attached the
  -- volume read-write, until its final backup is stored.
  writer_session_id uuid REFERENCES sandbox_sessions(id) ON DELETE SET NULL,
+ -- version_requested_at: apid asked the writer for a version now
+ -- (POST /v1/sandbox-volumes/{id}/versions); the requested version clears it.
+ version_requested_at timestamptz,
  latest_version_id uuid,
  labels jsonb NOT NULL DEFAULT '{}',
  created_at timestamptz NOT NULL DEFAULT now(),

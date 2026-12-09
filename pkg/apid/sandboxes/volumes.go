@@ -29,6 +29,7 @@ type VolumeStore interface {
 	SandboxNamedVolumeVersions(ctx context.Context, accountID, ref string, limit int) ([]agentstore.SandboxNamedVolumeVersion, error)
 	GrowSandboxNamedVolume(ctx context.Context, accountID, ref string, sizeGB int) (agentstore.SandboxNamedVolume, error)
 	DeleteSandboxNamedVolume(ctx context.Context, accountID, ref string) (string, error)
+	RequestSandboxNamedVolumeVersion(ctx context.Context, accountID, ref string) (agentstore.SandboxNamedVolume, bool, error)
 }
 
 // volumeAttachmentLister lists a session's named volumes; the caller has
@@ -194,6 +195,31 @@ func (h *Handler) GrowVolume(w http.ResponseWriter, r *http.Request, acct state.
 	httpkit.WriteJSON(w, http.StatusOK, volumeView(v))
 }
 
+// RequestVolumeVersion handles POST /v1/sandbox-volumes/{id}/versions
+// (ADR-20261209094558 §2.3): the writer's node syncs the guest and stores a
+// version now, so readers can start on it without waiting for the next
+// periodic one. 202 with version_requested_at set; poll the volume until
+// latest_version is newer. Without a writer the newest version already is
+// the volume's state: 200.
+func (h *Handler) RequestVolumeVersion(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := h.volumes(w)
+	if !ok {
+		return
+	}
+	ref := r.PathValue("id")
+	v, requested, err := store.RequestSandboxNamedVolumeVersion(r.Context(), acct.ID, ref)
+	if err != nil {
+		api.WriteProblem(w, h.volumeProblem(acct, "sandbox.volume.version", ref, err))
+		return
+	}
+	if !requested {
+		httpkit.WriteJSON(w, http.StatusOK, volumeView(v))
+		return
+	}
+	h.auditVolume(r.Context(), "sandbox.volume.version_requested", v)
+	httpkit.WriteJSON(w, http.StatusAccepted, volumeView(v))
+}
+
 // DeleteVolume handles DELETE /v1/sandbox-volumes/{id}, refused while a
 // live session attaches the volume.
 func (h *Handler) DeleteVolume(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -307,7 +333,7 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 
 func volumeView(v agentstore.SandboxNamedVolume) api.SandboxVolume {
 	out := api.SandboxVolume{ID: v.ID, Name: v.Name, SizeGB: v.SizeGB, WriterSandboxID: v.WriterSessionID,
-		StoredBytes: v.StoredBytes, Labels: v.Labels, CreatedAt: v.CreatedAt}
+		VersionRequestedAt: v.VersionRequestedAt, StoredBytes: v.StoredBytes, Labels: v.Labels, CreatedAt: v.CreatedAt}
 	if v.LatestVersion != nil {
 		lv := versionView(*v.LatestVersion)
 		out.LatestVersion = &lv

@@ -202,8 +202,9 @@ func (s *Server) releaseMaterialised(accountID, key string) {
 }
 
 // backupNamedVolumes backs up each volume the session writes and reports
-// every stored one as a version; final marks the close's.
-func (s *Server) backupNamedVolumes(ctx context.Context, act *sandboxActivity, final bool) []*vmmdpb.RunSandboxEvent {
+// every stored one as a version; final marks the close's, requested one
+// agentd asked for.
+func (s *Server) backupNamedVolumes(ctx context.Context, act *sandboxActivity, final, requested bool) []*vmmdpb.RunSandboxEvent {
 	if len(act.namedWriters) == 0 || s.sandboxVolumes == nil || s.sandboxStorage == nil {
 		return nil
 	}
@@ -219,29 +220,59 @@ func (s *Server) backupNamedVolumes(ctx context.Context, act *sandboxActivity, f
 			continue
 		}
 		e := volumeBackupEvent(b, time.Since(started))
-		e.NamedVolumeId, e.Final = w.volumeID, final
+		e.NamedVolumeId, e.Final, e.Requested = w.volumeID, final, requested
 		out = append(out, &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_VolumeBackup{VolumeBackup: e}})
 	}
 	return out
 }
 
-// backupNamedVolumesInBackground runs a periodic backup unless one runs.
-func (s *Server) backupNamedVolumesInBackground(ctx context.Context, act *sandboxActivity) {
+// backupNamedVolumesInBackground runs a backup unless one runs. A version
+// asked for while one runs is taken once it ends, so it always starts after
+// the request: the guest's filesystems are synced first, and the versions
+// are marked requested.
+func (s *Server) backupNamedVolumesInBackground(ctx context.Context, instance string, act *sandboxActivity) {
 	if len(act.namedWriters) == 0 || !act.namedBackingUp.CompareAndSwap(false, true) {
 		return
 	}
 	go func() {
 		defer act.namedBackingUp.Store(false)
-		for _, ev := range s.backupNamedVolumes(ctx, act, false) {
-			select {
-			case act.outbox <- ev:
-			case <-act.done:
-				return
-			case <-ctx.Done():
+		for {
+			requested := act.namedVersionWanted.Swap(false)
+			if requested {
+				s.syncSandboxGuest(ctx, instance)
+			}
+			for _, ev := range s.backupNamedVolumes(ctx, act, false, requested) {
+				select {
+				case act.outbox <- ev:
+				case <-act.done:
+					return
+				case <-ctx.Done():
+					return
+				}
+			}
+			if !act.namedVersionWanted.Load() {
 				return
 			}
 		}
 	}()
+}
+
+// sandboxGuestSyncer flushes a session guest's filesystems.
+type sandboxGuestSyncer interface {
+	SyncSandbox(ctx context.Context, instance string) error
+}
+
+// syncSandboxGuest flushes the guest's page cache to its drives, so a
+// requested version holds what the session wrote before it asked. A guest
+// that cannot be synced is backed up as it is, as a periodic version is.
+func (s *Server) syncSandboxGuest(ctx context.Context, instance string) {
+	syncer, ok := s.vmm.(sandboxGuestSyncer)
+	if !ok {
+		return
+	}
+	if err := syncer.SyncSandbox(ctx, instance); err != nil {
+		s.log.Warn("sandbox: guest sync before a named volume version failed", "instance", instance, "err", err)
+	}
 }
 
 // writesNamedVolume reports whether a running session writes the volume.

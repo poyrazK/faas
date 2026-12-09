@@ -119,6 +119,10 @@ type sandboxActivity struct {
 	// periodic backup at a time.
 	namedWriters   []namedVolumeWriter
 	namedBackingUp atomic.Bool
+	// namedVersionWanted: agentd asked for a version now
+	// (RunSandboxVolumeVersion); the background backup takes one more,
+	// marked requested, once any backup already running ends.
+	namedVersionWanted atomic.Bool
 	// forking runs one fork capture at a time (ADR-20261122132055 §3).
 	forking atomic.Bool
 	// gone: a pause captured and destroyed the VM; detached: its stream
@@ -537,7 +541,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		}
 		// The final versions go out before the stream ends: recording one
 		// releases its writer lease (ADR-20261209094558 §2.4).
-		for _, ev := range s.backupNamedVolumes(ctx, act, true) {
+		for _, ev := range s.backupNamedVolumes(ctx, act, true, false) {
 			if err := stream.Send(ev); err != nil {
 				return err
 			}
@@ -611,6 +615,9 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				return stream.Send(paused)
 			case msg.GetFork() != nil:
 				ev = s.forkSandbox(ctx, instance, act, msg.GetFork())
+			case msg.GetVolumeVersion() != nil:
+				act.namedVersionWanted.Store(true)
+				s.backupNamedVolumesInBackground(ctx, instance, act)
 			case msg.GetPersistGrant() != nil:
 				act.persists.deliver(msg.GetPersistGrant().GetRequestId(), msg)
 			case msg.GetPersistRecorded() != nil:
@@ -635,7 +642,7 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		case <-volumeTick:
 			s.backupSandboxVolume(ctx, act)
 		case <-namedTick:
-			s.backupNamedVolumesInBackground(ctx, act)
+			s.backupNamedVolumesInBackground(ctx, instance, act)
 		case <-squeezeTick:
 			// Synchronous, so it never races this loop's freeze; a close
 			// saving its profile needs the guest's memory as it is.

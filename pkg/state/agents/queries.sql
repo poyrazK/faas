@@ -719,7 +719,9 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
   (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
-  (checkpoint_requested_at IS NOT NULL)::boolean AS checkpoint_requested;
+  (checkpoint_requested_at IS NOT NULL)::boolean AS checkpoint_requested,
+  EXISTS (SELECT 1 FROM sandbox_named_volumes v WHERE v.writer_session_id=sandbox_sessions.id
+           AND v.version_requested_at IS NOT NULL AND v.deleted_at IS NULL)::boolean AS volume_version_requested;
 
 -- name: MarkSandboxSessionResumed :execrows
 -- A resumed session is ready again (ADR-20261122132055 §2): its capture is
@@ -2563,7 +2565,7 @@ RETURNING id::text AS id;
 -- An account's named volumes, newest first; ref narrows to one by id or
 -- name. stored_bytes is the data of the versions kept (§2.6).
 SELECT v.id::text AS id, v.account_id::text AS account_id, v.name, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
-  coalesce(v.writer_session_id::text, '')::text AS writer_session_id, v.labels, v.created_at, v.updated_at,
+  coalesce(v.writer_session_id::text, '')::text AS writer_session_id, v.version_requested_at, v.labels, v.created_at, v.updated_at,
   coalesce(lv.id::text, '')::text AS latest_version_id, lv.stored_at AS latest_version_at,
   coalesce(lv.size_bytes, 0)::bigint AS latest_version_bytes,
   (coalesce((SELECT sum(x.data_chunks)::bigint FROM sandbox_named_volume_versions x
@@ -2655,15 +2657,28 @@ WITH holder AS (
   RETURNING volume_id
 )
 UPDATE sandbox_named_volumes v SET latest_version_id=sqlc.arg(version_id)::text::uuid, node_id=sqlc.arg(node_id)::text,
-  writer_session_id=CASE WHEN sqlc.arg(final)::boolean THEN NULL ELSE v.writer_session_id END, updated_at=now()
+  writer_session_id=CASE WHEN sqlc.arg(final)::boolean THEN NULL ELSE v.writer_session_id END,
+  -- A requested version answers every request made before agentd asked for
+  -- it; a final one ends the writer, and with it any request.
+  version_requested_at=CASE WHEN sqlc.arg(final)::boolean THEN NULL
+    WHEN v.version_requested_at <= sqlc.arg(requested_before)::timestamptz THEN NULL ELSE v.version_requested_at END,
+  updated_at=now()
  FROM version x WHERE v.id=x.volume_id
 RETURNING v.id::text AS id;
+
+-- name: RequestSandboxNamedVolumeVersion :one
+-- apid asks the volume's writer for a version now (ADR-20261209094558 §2.3):
+-- the writer's lease renewal reports it to agentd. No row: no writer.
+UPDATE sandbox_named_volumes SET version_requested_at=coalesce(version_requested_at, now()), updated_at=now()
+ WHERE id=sqlc.arg(volume_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+   AND deleted_at IS NULL AND writer_session_id IS NOT NULL
+RETURNING version_requested_at;
 
 -- name: ReleaseEndedSandboxNamedVolumeWriters :many
 -- A writer that ended without a final version (its node was lost, or the
 -- backup failed) gives the lease up after a minute; the next writer starts
 -- from the newest stored version.
-UPDATE sandbox_named_volumes v SET writer_session_id=NULL, updated_at=now()
+UPDATE sandbox_named_volumes v SET writer_session_id=NULL, version_requested_at=NULL, updated_at=now()
   FROM sandbox_sessions s
  WHERE s.id=v.writer_session_id AND s.closed_at IS NOT NULL AND s.closed_at < now() - interval '1 minute'
 RETURNING v.id::text AS id, v.account_id::text AS account_id;

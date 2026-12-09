@@ -405,6 +405,7 @@ CREATE TABLE sandbox_named_volumes (
  size_gb integer NOT NULL,
  node_id text,
  writer_session_id uuid,
+ version_requested_at timestamptz,
  latest_version_id uuid,
  labels jsonb NOT NULL DEFAULT '{}',
  created_at timestamptz NOT NULL DEFAULT now(),

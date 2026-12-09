@@ -37,6 +37,15 @@ func (c *Client) GrowSandboxVolume(ctx context.Context, ref string, sizeGB int) 
 	return out, c.do(ctx, "PATCH", "/v1/sandbox-volumes/"+url.PathEscape(ref), GrowSandboxVolumeRequest{SizeGB: sizeGB}, &out)
 }
 
+// PublishSandboxVolume asks a named volume's writer for a version now. The
+// answer's VersionRequestedAt is set while the version is being taken; it is
+// nil when the volume has no writer, whose newest version already is its
+// state.
+func (c *Client) PublishSandboxVolume(ctx context.Context, ref string) (SandboxVolume, error) {
+	var out SandboxVolume
+	return out, c.do(ctx, "POST", "/v1/sandbox-volumes/"+url.PathEscape(ref)+"/versions", nil, &out)
+}
+
 // DeleteSandboxVolume deletes a named volume no live session attaches.
 func (c *Client) DeleteSandboxVolume(ctx context.Context, ref string) error {
 	return c.do(ctx, "DELETE", "/v1/sandbox-volumes/"+url.PathEscape(ref), nil, nil)

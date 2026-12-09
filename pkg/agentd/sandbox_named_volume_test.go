@@ -100,3 +100,43 @@ func TestSandboxNamedVolumes(t *testing.T) {
 		t.Fatalf("stored versions of a deleted volume = %d, %v", stored, err)
 	}
 }
+
+// adr: 20261209094558 §2.3 — a version apid asks of the writer reaches vmmd
+// through the writer's lease renewal, and the requested version it stores
+// answers the request.
+func TestSandboxNamedVolumeVersionOnRequest(t *testing.T) {
+	_, store := openStore(t)
+	ctx := context.Background()
+	data, err := store.CreateSandboxNamedVolume(ctx, agentstore.SandboxNamedVolumeCreate{AccountID: account, Name: "data", SizeGB: 2, Max: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: account, Kind: "ephemeral", Preset: "codex",
+		RAMMB: 1024, NetworkMode: "registries", IdleTimeoutSec: 600, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100,
+		Volumes: []agentstore.SandboxVolumeAttach{{Volume: "data", MountPath: "/data", Mode: agentstore.SandboxVolumeRW}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: &memStore{blob: map[string][]byte{}}})
+	done := holdSandbox(t, sbx)
+	waitFor(t, "a periodic version", func() bool {
+		v, _ := store.SandboxNamedVolume(ctx, account, data.ID)
+		return v.LatestVersion != nil
+	})
+	if _, requested, err := store.RequestSandboxNamedVolumeVersion(ctx, account, "data"); err != nil || !requested {
+		t.Fatalf("request = %v, %v", requested, err)
+	}
+	waitFor(t, "the requested version", func() bool {
+		v, _ := store.SandboxNamedVolume(ctx, account, data.ID)
+		return v.VersionRequestedAt == nil
+	})
+	vs, err := store.SandboxNamedVolumeVersions(ctx, account, data.ID, 10)
+	if err != nil || len(vs) != 2 || vs[0].Reason != agentstore.SandboxNamedVolumeVersionRequested {
+		t.Fatalf("versions = %+v, %v", vs, err)
+	}
+	if _, err := store.CloseSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+}

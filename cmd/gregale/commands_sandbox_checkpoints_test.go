@@ -20,6 +20,7 @@ type fakeCheckpointAPI struct {
 	calls   []string
 	bodies  map[string]json.RawMessage
 	polls   int
+	vpolls  int
 	failure *api.SandboxCheckpointError
 }
 
@@ -62,6 +63,21 @@ func (f *fakeCheckpointAPI) serve(t *testing.T) *httptest.Server {
 		case "PATCH /v1/sandbox-volumes/data":
 			vol.SizeGB = 20
 			_ = json.NewEncoder(w).Encode(vol)
+		case "POST /v1/sandbox-volumes/data/versions":
+			at := time.Unix(1_800_000_000, 0).UTC()
+			vol.WriterSandboxID, vol.VersionRequestedAt = "sbx-1", &at
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(vol)
+		case "GET /v1/sandbox-volumes/data":
+			f.vpolls++
+			if f.vpolls < 2 {
+				at := time.Unix(1_800_000_000, 0).UTC()
+				vol.VersionRequestedAt = &at
+			} else {
+				vol.LatestVersion = &api.SandboxVolumeVersion{ID: "ver-9", State: "stored", Reason: "requested"}
+			}
+			vol.WriterSandboxID = "sbx-1"
+			_ = json.NewEncoder(w).Encode(vol)
 		case "GET /v1/sandbox-volumes":
 			_ = json.NewEncoder(w).Encode(api.SandboxVolumeList{Items: []api.SandboxVolume{vol}})
 		case "POST /v1/sandboxes":
@@ -78,6 +94,9 @@ func (f *fakeCheckpointAPI) serve(t *testing.T) *httptest.Server {
 func runCheckpointCLI(t *testing.T, srv *httptest.Server, args ...string) (int, string) {
 	t.Helper()
 	main.ResetJSONOut(t)
+	oldVolume := *main.SandboxVolumePoll
+	*main.SandboxVolumePoll = time.Millisecond
+	t.Cleanup(func() { *main.SandboxVolumePoll = oldVolume })
 	old := *main.SandboxCheckpointPoll
 	*main.SandboxCheckpointPoll = time.Millisecond
 	t.Cleanup(func() { *main.SandboxCheckpointPoll = old })
@@ -217,5 +236,18 @@ func TestSandboxSessionCreateVolumesAndCheckpoint(t *testing.T) {
 				t.Fatalf("preset = %q, want none with a checkpoint", req.Preset)
 			}
 		})
+	}
+}
+
+// adr: 20261209094558 §2.3 — publish asks the writer for a version and
+// waits until the volume no longer waits for it.
+func TestSandboxVolumePublishWaits(t *testing.T) {
+	f := &fakeCheckpointAPI{}
+	code, out := runCheckpointCLI(t, f.serve(t), "sandbox", "volume", "publish", "data")
+	if code != 0 || !strings.Contains(out, "ver-9") {
+		t.Fatalf("publish: code %d out %q", code, out)
+	}
+	if f.vpolls < 2 {
+		t.Fatalf("polls = %d, want the CLI to wait", f.vpolls)
 	}
 }

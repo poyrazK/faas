@@ -38,11 +38,49 @@ func (s *Sandboxes) sessionNamedVolumes(ctx context.Context, sessionID string) (
 	return out, nil
 }
 
-// recordNamedVolumeVersion records a version a writer's vmmd stored.
+// sandboxVolumeVersionRetry is how long agentd waits for the versions it
+// asked for before asking again: a vmmd from before RunSandboxVolumeVersion
+// ignores the frame.
+const sandboxVolumeVersionRetry = 2 * time.Minute
+
+// volumeVersionDue reports whether apid asked for a version of a named
+// volume the running session writes and agentd has not asked vmmd for it
+// yet, or asked too long ago.
+func (s *Sandboxes) volumeVersionDue(ss *session, now time.Time) bool {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	return ss.lease.VolumeVersionRequested && ss.ready && ss.end == nil && !ss.pausing && !ss.paused &&
+		(!ss.versionPending || now.Sub(ss.versionAsked) > sandboxVolumeVersionRetry)
+}
+
+// askVolumeVersion asks vmmd for a version of every named volume the
+// session writes.
+func (s *Sandboxes) askVolumeVersion(ss *session, now time.Time, send func(*scheddpb.SandboxRunRequest) error) {
+	ss.mu.Lock()
+	ss.versionAsked, ss.versionPending = now, true
+	ss.mu.Unlock()
+	s.log.Info("agentd: asking for named volume versions", "sandbox_id", ss.claim.ID)
+	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_VolumeVersion{VolumeVersion: &scheddpb.SandboxRunVolumeVersion{}}}); err != nil {
+		ss.mu.Lock()
+		ss.versionPending = false
+		ss.mu.Unlock()
+	}
+}
+
+// recordNamedVolumeVersion records a version a writer's vmmd stored. A
+// requested one answers every request apid took before agentd asked.
 func (s *Sandboxes) recordNamedVolumeVersion(ctx context.Context, ss *session, node string, b *scheddpb.SandboxRunVolumeBackup) {
-	recorded, err := s.store.RecordSandboxNamedVolumeVersion(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxNamedVolumeVersionRecord{
-		VolumeID: b.GetNamedVolumeId(), VersionID: b.GetBackupId(), NodeID: node, SizeBytes: b.GetSizeBytes(),
-		DataChunks: int(b.GetDataChunks()), UploadedBytes: b.GetUploadedBytes(), Final: b.GetFinal()})
+	rec := agentstore.SandboxNamedVolumeVersionRecord{VolumeID: b.GetNamedVolumeId(), VersionID: b.GetBackupId(), NodeID: node,
+		SizeBytes: b.GetSizeBytes(), DataChunks: int(b.GetDataChunks()), UploadedBytes: b.GetUploadedBytes(), Final: b.GetFinal()}
+	if b.GetRequested() {
+		ss.mu.Lock()
+		rec.Requested, rec.RequestedBefore = true, ss.versionAsked
+		ss.versionPending = false
+		// The renewal that asked is stale until the next one.
+		ss.lease.VolumeVersionRequested = false
+		ss.mu.Unlock()
+	}
+	recorded, err := s.store.RecordSandboxNamedVolumeVersion(ctx, ss.claim.ID, ss.claim.LeaseToken, rec)
 	if err != nil {
 		s.log.Warn("agentd: record sandbox named volume version", "sandbox_id", ss.claim.ID, "volume_id", b.GetNamedVolumeId(), "err", err)
 		return

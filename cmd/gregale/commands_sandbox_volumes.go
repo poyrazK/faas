@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	sandboxVolumesUsage      = "usage: gregale sandbox volume <create|list|get|versions|resize|rm> [args]"
-	sandboxVolumeCreateUsage = "usage: gregale sandbox volume create <name> --size-gb N [--label K=V]..."
-	sandboxVolumeGrowUsage   = "usage: gregale sandbox volume resize <name> --size-gb N"
+	sandboxVolumesUsage       = "usage: gregale sandbox volume <create|list|get|versions|publish|resize|rm> [args]"
+	sandboxVolumePublishUsage = "usage: gregale sandbox volume publish <name> [--no-wait] [--wait-timeout D]"
+	sandboxVolumeCreateUsage  = "usage: gregale sandbox volume create <name> --size-gb N [--label K=V]..."
+	sandboxVolumeGrowUsage    = "usage: gregale sandbox volume resize <name> --size-gb N"
 )
 
 func cmdSandboxVolumes(args []string) int {
@@ -39,6 +40,8 @@ func cmdSandboxVolumes(args []string) int {
 		return cmdSandboxVolumeVersions(args[1:])
 	case "resize":
 		return cmdSandboxVolumeGrow(args[1:])
+	case "publish":
+		return cmdSandboxVolumePublish(args[1:])
 	case subRm:
 		return cmdSandboxVolumeRm(args[1:])
 	}
@@ -182,6 +185,46 @@ func cmdSandboxVolumeGrow(args []string) int {
 	v, err := client.GrowSandboxVolume(context.Background(), positional[0], *sizeGB)
 	if err != nil {
 		return printErr("Could not grow the sandbox volume", err)
+	}
+	return printSandboxVolume(v)
+}
+
+// sandboxVolumePoll is how often publish waits; tests shorten it.
+var sandboxVolumePoll = 2 * time.Second
+
+// cmdSandboxVolumePublish asks the volume's writer for a version now and,
+// unless --no-wait, waits until it is stored, so readers can start on it.
+func cmdSandboxVolumePublish(args []string) int {
+	flags, positional := splitArgsForFlags(args, "no-wait")
+	fs := newFlagSet("sandbox volume publish", flag.ContinueOnError)
+	noWait := fs.Bool("no-wait", false, "ask and return without waiting for the version")
+	waitTimeout := fs.Duration("wait-timeout", 5*time.Minute, "maximum time to wait")
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 {
+		PrintUsage(os.Stderr, sandboxVolumePublishUsage, "sandbox-volumes")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), *waitTimeout)
+	defer cancel()
+	v, err := client.PublishSandboxVolume(ctx, positional[0])
+	if err != nil {
+		return printErr("Could not publish the sandbox volume", err)
+	}
+	for !*noWait && v.VersionRequestedAt != nil {
+		select {
+		case <-ctx.Done():
+			return printErr("The version is not stored yet", fmt.Errorf("still taking it after %s; read it later with gregale sandbox volume get %s", *waitTimeout, positional[0]))
+		case <-time.After(sandboxVolumePoll):
+		}
+		if v, err = client.GetSandboxVolume(ctx, positional[0]); err != nil {
+			return printErr("Could not read the sandbox volume", err)
+		}
 	}
 	return printSandboxVolume(v)
 }

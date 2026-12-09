@@ -529,6 +529,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-volumes":                                true,
 	"GET /v1/sandbox-volumes/{id}":                           true,
 	"GET /v1/sandbox-volumes/{id}/versions":                  true,
+	"POST /v1/sandbox-volumes/{id}/versions":                 true,
 	"PATCH /v1/sandbox-volumes/{id}":                         true,
 	"DELETE /v1/sandbox-volumes/{id}":                        true,
 	"GET /v1/sandbox-storage":                                true,

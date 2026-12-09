@@ -5953,6 +5953,10 @@ var cliCommands = []cliCommand{
 			{Name: subList, Short: "List named volumes, newest first"},
 			{Name: subGet, Short: "Show one named volume", Positionals: []string{"<name>"}},
 			{Name: "versions", Short: "List a volume's stored versions, newest first", Positionals: []string{"<name>"}},
+			{Name: "publish", Short: "Have the volume's writer store a version now, for readers to start on", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "no-wait", Short: "ask and return without waiting for the version", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox volume publish data"}},
 			{Name: "resize", Short: "Grow a volume no session writes; it never shrinks", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "size-gb", Short: "the new size in GB", Value: "N", Req: true},
 			}},

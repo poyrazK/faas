@@ -5415,7 +5415,7 @@ func (q *Queries) ListSandboxNamedVolumeVersions(ctx context.Context, db DBTX, a
 
 const listSandboxNamedVolumes = `-- name: ListSandboxNamedVolumes :many
 SELECT v.id::text AS id, v.account_id::text AS account_id, v.name, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
-  coalesce(v.writer_session_id::text, '')::text AS writer_session_id, v.labels, v.created_at, v.updated_at,
+  coalesce(v.writer_session_id::text, '')::text AS writer_session_id, v.version_requested_at, v.labels, v.created_at, v.updated_at,
   coalesce(lv.id::text, '')::text AS latest_version_id, lv.stored_at AS latest_version_at,
   coalesce(lv.size_bytes, 0)::bigint AS latest_version_bytes,
   (coalesce((SELECT sum(x.data_chunks)::bigint FROM sandbox_named_volume_versions x
@@ -5440,6 +5440,7 @@ type ListSandboxNamedVolumesRow struct {
 	SizeGb             int32
 	NodeID             string
 	WriterSessionID    string
+	VersionRequestedAt pgtype.Timestamptz
 	Labels             []byte
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
@@ -5467,6 +5468,7 @@ func (q *Queries) ListSandboxNamedVolumes(ctx context.Context, db DBTX, arg List
 			&i.SizeGb,
 			&i.NodeID,
 			&i.WriterSessionID,
+			&i.VersionRequestedAt,
 			&i.Labels,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -7862,35 +7864,41 @@ func (q *Queries) RecordSandboxCheckpointCapture(ctx context.Context, db DBTX, a
 const recordSandboxNamedVolumeVersion = `-- name: RecordSandboxNamedVolumeVersion :one
 WITH holder AS (
   SELECT v.id, v.account_id FROM sandbox_named_volumes v JOIN sandbox_sessions s ON s.id=v.writer_session_id
-   WHERE v.id=$4::text::uuid AND s.id=$5::text::uuid
-     AND s.lease_token=$6::text AND v.deleted_at IS NULL
+   WHERE v.id=$5::text::uuid AND s.id=$6::text::uuid
+     AND s.lease_token=$7::text AND v.deleted_at IS NULL
 ), version AS (
   INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, session_id, node_id, reason, state, size_bytes,
     data_chunks, uploaded_bytes, stored_at)
-  SELECT $1::text::uuid, h.id, h.account_id, $5::text::uuid, $2::text,
-    $7::text, 'stored', $8::bigint, $9::integer,
-    $10::bigint, now()
+  SELECT $1::text::uuid, h.id, h.account_id, $6::text::uuid, $2::text,
+    $8::text, 'stored', $9::bigint, $10::integer,
+    $11::bigint, now()
   FROM holder h
   ON CONFLICT (id) DO NOTHING
   RETURNING volume_id
 )
 UPDATE sandbox_named_volumes v SET latest_version_id=$1::text::uuid, node_id=$2::text,
-  writer_session_id=CASE WHEN $3::boolean THEN NULL ELSE v.writer_session_id END, updated_at=now()
+  writer_session_id=CASE WHEN $3::boolean THEN NULL ELSE v.writer_session_id END,
+  -- A requested version answers every request made before agentd asked for
+  -- it; a final one ends the writer, and with it any request.
+  version_requested_at=CASE WHEN $3::boolean THEN NULL
+    WHEN v.version_requested_at <= $4::timestamptz THEN NULL ELSE v.version_requested_at END,
+  updated_at=now()
  FROM version x WHERE v.id=x.volume_id
 RETURNING v.id::text AS id
 `
 
 type RecordSandboxNamedVolumeVersionParams struct {
-	VersionID     string
-	NodeID        string
-	Final         bool
-	VolumeID      string
-	SessionID     string
-	LeaseToken    string
-	Reason        string
-	SizeBytes     int64
-	DataChunks    int32
-	UploadedBytes int64
+	VersionID       string
+	NodeID          string
+	Final           bool
+	RequestedBefore pgtype.Timestamptz
+	VolumeID        string
+	SessionID       string
+	LeaseToken      string
+	Reason          string
+	SizeBytes       int64
+	DataChunks      int32
+	UploadedBytes   int64
 }
 
 // The writer's vmmd stored a version of its named volume: it is the
@@ -7902,6 +7910,7 @@ func (q *Queries) RecordSandboxNamedVolumeVersion(ctx context.Context, db DBTX, 
 		arg.VersionID,
 		arg.NodeID,
 		arg.Final,
+		arg.RequestedBefore,
 		arg.VolumeID,
 		arg.SessionID,
 		arg.LeaseToken,
@@ -8249,7 +8258,7 @@ func (q *Queries) RecordSandboxVolumeBackup(ctx context.Context, db DBTX, arg Re
 }
 
 const releaseEndedSandboxNamedVolumeWriters = `-- name: ReleaseEndedSandboxNamedVolumeWriters :many
-UPDATE sandbox_named_volumes v SET writer_session_id=NULL, updated_at=now()
+UPDATE sandbox_named_volumes v SET writer_session_id=NULL, version_requested_at=NULL, updated_at=now()
   FROM sandbox_sessions s
  WHERE s.id=v.writer_session_id AND s.closed_at IS NOT NULL AND s.closed_at < now() - interval '1 minute'
 RETURNING v.id::text AS id, v.account_id::text AS account_id
@@ -8360,7 +8369,9 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>$1::doubl
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
   (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
-  (checkpoint_requested_at IS NOT NULL)::boolean AS checkpoint_requested
+  (checkpoint_requested_at IS NOT NULL)::boolean AS checkpoint_requested,
+  EXISTS (SELECT 1 FROM sandbox_named_volumes v WHERE v.writer_session_id=sandbox_sessions.id
+           AND v.version_requested_at IS NOT NULL AND v.deleted_at IS NULL)::boolean AS volume_version_requested
 `
 
 type RenewSandboxSessionLeaseParams struct {
@@ -8371,12 +8382,13 @@ type RenewSandboxSessionLeaseParams struct {
 }
 
 type RenewSandboxSessionLeaseRow struct {
-	CloseRequested      bool
-	IdleTimeoutSec      int32
-	ExpiresAt           pgtype.Timestamptz
-	PauseRequested      bool
-	ForkRequested       bool
-	CheckpointRequested bool
+	CloseRequested         bool
+	IdleTimeoutSec         int32
+	ExpiresAt              pgtype.Timestamptz
+	PauseRequested         bool
+	ForkRequested          bool
+	CheckpointRequested    bool
+	VolumeVersionRequested bool
 }
 
 // Renewing also records the last call agentd has seen, so last_activity_at
@@ -8396,6 +8408,7 @@ func (q *Queries) RenewSandboxSessionLease(ctx context.Context, db DBTX, arg Ren
 		&i.PauseRequested,
 		&i.ForkRequested,
 		&i.CheckpointRequested,
+		&i.VolumeVersionRequested,
 	)
 	return i, err
 }
@@ -8513,6 +8526,27 @@ func (q *Queries) RequestSandboxCheckpoint(ctx context.Context, db DBTX, arg Req
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const requestSandboxNamedVolumeVersion = `-- name: RequestSandboxNamedVolumeVersion :one
+UPDATE sandbox_named_volumes SET version_requested_at=coalesce(version_requested_at, now()), updated_at=now()
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+   AND deleted_at IS NULL AND writer_session_id IS NOT NULL
+RETURNING version_requested_at
+`
+
+type RequestSandboxNamedVolumeVersionParams struct {
+	VolumeID  string
+	AccountID string
+}
+
+// apid asks the volume's writer for a version now (ADR-20261209094558 §2.3):
+// the writer's lease renewal reports it to agentd. No row: no writer.
+func (q *Queries) RequestSandboxNamedVolumeVersion(ctx context.Context, db DBTX, arg RequestSandboxNamedVolumeVersionParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, requestSandboxNamedVolumeVersion, arg.VolumeID, arg.AccountID)
+	var version_requested_at pgtype.Timestamptz
+	err := row.Scan(&version_requested_at)
+	return version_requested_at, err
 }
 
 const requestSandboxSessionClose = `-- name: RequestSandboxSessionClose :execrows

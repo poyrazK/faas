@@ -481,6 +481,33 @@ func prewarmSandboxDesktop(ctx context.Context, dialer SandboxDialer, instance s
 // restore benchmark can compare both captures.
 var desktopPrewarmDropCaches = true
 
+// SyncSandbox flushes a running session guest's filesystems to its drives
+// as root, so a host-side backup of a drive holds what the guest wrote
+// (ADR-20261209094558 §2.3).
+func (m *Manager) SyncSandbox(ctx context.Context, instance string) error {
+	dialer, ok := m.vmm.(SandboxDialer)
+	if !ok {
+		return errors.New("fcvm: the vmm cannot dial sandbox sessions")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	conn, err := dialer.DialSandbox(ctx, instance)
+	if err != nil {
+		return fmt.Errorf("fcvm: sandbox %s sync: %w", instance, err)
+	}
+	defer func() { _ = conn.Close() }()
+	var res sandboxproto.ExecResult
+	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"/bin/sh", "-c", "sync"}, RunAs: sandboxproto.RunAsRoot,
+		TimeoutMillis: 25_000, MaxOutputBytes: 4096}
+	if err := sandboxproto.Do(ctx, conn, op, func(uint32, []byte) error { return nil }, &res); err != nil {
+		return fmt.Errorf("fcvm: sandbox %s sync: %w", instance, err)
+	}
+	if res.ExitCode != 0 || res.TimedOut {
+		return fmt.Errorf("fcvm: sandbox %s sync exited %d (timed out %v)", instance, res.ExitCode, res.TimedOut)
+	}
+	return nil
+}
+
 // dropSandboxCaches syncs and drops the guest's clean page cache as root.
 func dropSandboxCaches(ctx context.Context, dialer SandboxDialer, instance string) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

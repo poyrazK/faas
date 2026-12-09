@@ -150,7 +150,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		VolumeBackup: func(_ context.Context, b sched.SandboxVolumeBackup) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_VolumeBackup{VolumeBackup: &scheddpb.SandboxRunVolumeBackup{
 				BackupId: b.ID, SizeBytes: b.SizeBytes, DataChunks: int32(b.DataChunks), UploadedBytes: b.UploadedBytes, //nolint:gosec // G115: a volume's chunk count.
-				BackupMs: b.BackupMs, Incremental: b.Incremental, NamedVolumeId: b.NamedVolumeID, Final: b.Final}}})
+				BackupMs: b.BackupMs, Incremental: b.Incremental, NamedVolumeId: b.NamedVolumeID, Final: b.Final, Requested: b.Requested}}})
 		},
 		PauseRefused: func(_ context.Context, reason string) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PauseRefused{PauseRefused: &scheddpb.SandboxRunPauseRefused{Reason: reason}}})
@@ -234,6 +234,8 @@ func watchSandboxFrames(ctx context.Context, stream scheddpb.Schedd_RunSandboxSe
 			case frame.GetFork() != nil:
 				req = sched.SandboxControl{Op: sched.SandboxOpFork, CaptureID: frame.GetFork().GetCaptureId(),
 					RequireNoSessionEnv: frame.GetFork().GetRequireNoSessionEnv()}
+			case frame.GetVolumeVersion() != nil:
+				req = sched.SandboxControl{Op: sched.SandboxOpVolumeVersion}
 			default:
 				continue
 			}

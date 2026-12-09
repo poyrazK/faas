@@ -157,8 +157,11 @@ type SandboxLease struct {
 	// CheckpointRequested: apid recorded checkpoints of the running session
 	// and waits for their capture (ADR-20261209094558 §1.3).
 	CheckpointRequested bool
-	IdleTimeout         time.Duration
-	ExpiresAt           time.Time
+	// VolumeVersionRequested: apid asked for a version of a named volume the
+	// session writes (ADR-20261209094558 §2.3).
+	VolumeVersionRequested bool
+	IdleTimeout            time.Duration
+	ExpiresAt              time.Time
 }
 
 // ClaimSandbox moves the oldest claimable queued session to starting under
@@ -291,7 +294,8 @@ func (s *Store) RenewSandbox(ctx context.Context, id, token string, ttl time.Dur
 		return SandboxLease{}, fmt.Errorf("renew session lease: %w", err)
 	}
 	return SandboxLease{CloseRequested: row.CloseRequested, PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
-		CheckpointRequested: row.CheckpointRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC()}, nil
+		CheckpointRequested: row.CheckpointRequested, VolumeVersionRequested: row.VolumeVersionRequested,
+		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC()}, nil
 }
 
 // MarkSandboxResumed moves a resumed session to ready on its new VM

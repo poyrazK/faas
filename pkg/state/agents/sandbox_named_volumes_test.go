@@ -236,3 +236,70 @@ func TestSandboxNamedVolumeVersions(t *testing.T) {
 		t.Fatalf("lease kept: %+v", got)
 	}
 }
+
+// adr: 20261209094558 §2.3 — a version asked of a volume's writer shows on
+// the writer's lease renewal until a requested version taken after the ask
+// is recorded; a volume without a writer answers with its newest version.
+func TestSandboxNamedVolumeVersionRequest(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	vol, err := s.CreateSandboxNamedVolume(ctx, agents.SandboxNamedVolumeCreate{AccountID: account, Name: "data", SizeGB: 2, Max: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, requested, err := s.RequestSandboxNamedVolumeVersion(ctx, account, "data"); err != nil || requested {
+		t.Fatalf("no writer: requested %v, %v", requested, err)
+	}
+	writer := admitSandbox(t, s, agents.SandboxAdmission{Volumes: []agents.SandboxVolumeAttach{
+		{Volume: "data", MountPath: "/data", Mode: agents.SandboxVolumeRW},
+	}})
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready', node_id='node-a', instance_id='i',
+		lease_token='tok', lease_expires_at=now()+interval '1 minute' WHERE id=$1`, writer.ID); err != nil {
+		t.Fatal(err)
+	}
+	renew := func() bool {
+		t.Helper()
+		lease, err := s.RenewSandbox(ctx, writer.ID, "tok", time.Minute, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lease.VolumeVersionRequested
+	}
+	if renew() {
+		t.Fatal("a version was requested before any request")
+	}
+	got, requested, err := s.RequestSandboxNamedVolumeVersion(ctx, account, vol.ID)
+	if err != nil || !requested || got.VersionRequestedAt == nil {
+		t.Fatalf("request = %+v %v %v", got, requested, err)
+	}
+	if !renew() {
+		t.Fatal("the writer's renewal does not report the request")
+	}
+	record := func(requested bool, before time.Time) {
+		t.Helper()
+		ok, err := s.RecordSandboxNamedVolumeVersion(ctx, writer.ID, "tok", agents.SandboxNamedVolumeVersionRecord{VolumeID: vol.ID,
+			VersionID: uuid.NewString(), NodeID: "node-a", SizeBytes: 2 << 30, DataChunks: 1, Requested: requested, RequestedBefore: before})
+		if err != nil || !ok {
+			t.Fatalf("record = %v, %v", ok, err)
+		}
+	}
+	// A periodic version answers no request, nor a requested one asked for
+	// before the request was made.
+	record(false, time.Time{})
+	record(true, got.VersionRequestedAt.Add(-time.Second))
+	if !renew() {
+		t.Fatal("a version taken before the request answered it")
+	}
+	record(true, time.Now().Add(time.Second))
+	if renew() {
+		t.Fatal("the requested version did not answer the request")
+	}
+	if v, _ := s.SandboxNamedVolume(ctx, account, vol.ID); v.VersionRequestedAt != nil || v.LatestVersion == nil {
+		t.Fatalf("after the requested version = %+v", v)
+	}
+	vs, _ := s.SandboxNamedVolumeVersions(ctx, account, vol.ID, 10)
+	if len(vs) != 3 || vs[0].Reason != agents.SandboxNamedVolumeVersionRequested {
+		t.Fatalf("versions = %+v", vs)
+	}
+}

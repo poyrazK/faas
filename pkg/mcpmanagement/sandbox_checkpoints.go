@@ -58,6 +58,7 @@ func registerSandboxCheckpoints(s *mcp.Server, m *management) {
 	registerTool(s, m, "gregale_start_sandbox_checkpoint", "Start sessions from a ready sandbox checkpoint, each from its memory and disk. All or none start; each bills as a session.", false, m.startSandboxCheckpoint)
 	registerTool(s, m, "gregale_delete_sandbox_checkpoint", "Delete a sandbox checkpoint and its stored memory and disk. Sessions started from it keep running.", false, m.deleteSandboxCheckpoint)
 	registerTool(s, m, "gregale_create_sandbox_volume", "Create an empty named sandbox volume. Attach it with volumes in gregale_create_sandbox: one session writes it at a time, any number read a stored version.", false, m.createSandboxVolume)
+	registerTool(s, m, "gregale_publish_sandbox_volume", "Have a named sandbox volume's writer session sync and store a version now, so readers can start on it without waiting for the next periodic one. While version_requested_at is set the version is being taken: read the volume with gregale_get_sandbox_volume until it is gone. A volume without a writer answers with its newest version.", false, m.publishSandboxVolume)
 	registerTool(s, m, "gregale_delete_sandbox_volume", "Delete a named sandbox volume and every stored version. Refused while a live session attaches it.", false, m.deleteSandboxVolume)
 }
 
@@ -143,6 +144,13 @@ func (m *management) listSandboxVolumeVersions(ctx context.Context, a sandboxVol
 		return nil, err
 	}
 	return m.client.ListSandboxVolumeVersions(ctx, a.Name)
+}
+
+func (m *management) publishSandboxVolume(ctx context.Context, a sandboxVolumeArgs) (any, error) {
+	if err := validateSegment(a.Name, "name"); err != nil {
+		return nil, err
+	}
+	return m.client.PublishSandboxVolume(ctx, a.Name)
 }
 
 func (m *management) deleteSandboxVolume(ctx context.Context, a sandboxVolumeArgs) (any, error) {

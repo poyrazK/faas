@@ -522,17 +522,18 @@ type SandboxJobSecret struct {
 }
 
 type SandboxNamedVolume struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	Name            string
-	SizeGb          int32
-	NodeID          pgtype.Text
-	WriterSessionID pgtype.UUID
-	LatestVersionID pgtype.UUID
-	Labels          []byte
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	DeletedAt       pgtype.Timestamptz
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	Name               string
+	SizeGb             int32
+	NodeID             pgtype.Text
+	WriterSessionID    pgtype.UUID
+	VersionRequestedAt pgtype.Timestamptz
+	LatestVersionID    pgtype.UUID
+	Labels             []byte
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	DeletedAt          pgtype.Timestamptz
 }
 
 type SandboxNamedVolumeVersion struct {

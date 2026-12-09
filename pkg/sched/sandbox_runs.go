@@ -163,9 +163,11 @@ type SandboxVolumeBackup struct {
 	BackupMs      int64
 	Incremental   bool
 	// NamedVolumeID marks a named volume's version (ADR-20261209094558
-	// §2.4); Final is the one taken as the session ended.
+	// §2.4); Final is the one taken as the session ended, Requested one
+	// taken because SandboxOpVolumeVersion asked.
 	NamedVolumeID string
 	Final         bool
+	Requested     bool
 }
 
 // SandboxNamedVolume is one named volume a session attaches
@@ -467,6 +469,9 @@ const (
 	// SandboxOpFork takes a fork capture CaptureID of the running session
 	// (ADR-20261122132055 §3).
 	SandboxOpFork
+	// SandboxOpVolumeVersion asks for a version of every named volume the
+	// session writes now (ADR-20261209094558 §2.3).
+	SandboxOpVolumeVersion
 )
 
 // SandboxFreeze and SandboxClose are the controls without a payload.
@@ -1097,7 +1102,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				b := event.GetVolumeBackup()
 				err = hooks.VolumeBackup(ctx, SandboxVolumeBackup{ID: b.GetBackupId(), SizeBytes: b.GetSizeBytes(),
 					DataChunks: int(b.GetDataChunks()), UploadedBytes: b.GetUploadedBytes(), BackupMs: b.GetBackupMs(),
-					Incremental: b.GetIncremental(), NamedVolumeID: b.GetNamedVolumeId(), Final: b.GetFinal()})
+					Incremental: b.GetIncremental(), NamedVolumeID: b.GetNamedVolumeId(), Final: b.GetFinal(), Requested: b.GetRequested()})
 			}
 		case event.GetPauseRefused() != nil:
 			if hooks.PauseRefused != nil {
@@ -1157,6 +1162,8 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Fork{Fork: &vmmdpb.RunSandboxFork{CaptureId: req.CaptureID,
 				RequireNoSessionEnv: req.RequireNoSessionEnv}}}
 		}
+	case SandboxOpVolumeVersion:
+		return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_VolumeVersion{VolumeVersion: &vmmdpb.RunSandboxVolumeVersion{}}}
 	case SandboxOpAction:
 		if a := req.Action; a != nil {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Action{Action: &vmmdpb.RunSandboxAction{

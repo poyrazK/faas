@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
@@ -71,7 +72,10 @@ type SandboxNamedVolume struct {
 	NodeID string
 	// WriterSessionID is the session attaching it read-write, if any.
 	WriterSessionID string
-	Labels          map[string]string
+	// VersionRequestedAt is when a version was asked of the writer and not
+	// yet taken (POST /v1/sandbox-volumes/{id}/versions).
+	VersionRequestedAt *time.Time
+	Labels             map[string]string
 	// LatestVersion is the newest stored version, if any.
 	LatestVersion *SandboxNamedVolumeVersion
 	// StoredBytes is the data of the stored versions (§2.6).
@@ -191,7 +195,8 @@ func (s *Store) listNamedVolumes(ctx context.Context, accountID, ref string, lim
 	out := make([]SandboxNamedVolume, 0, len(rows))
 	for _, r := range rows {
 		v := SandboxNamedVolume{ID: r.ID, AccountID: r.AccountID, Name: r.Name, SizeGB: int(r.SizeGb), NodeID: r.NodeID,
-			WriterSessionID: r.WriterSessionID, StoredBytes: r.StoredBytes, CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time}
+			WriterSessionID: r.WriterSessionID, VersionRequestedAt: optTime(r.VersionRequestedAt), StoredBytes: r.StoredBytes,
+			CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time}
 		if err := json.Unmarshal(r.Labels, &v.Labels); err != nil {
 			return nil, fmt.Errorf("decode sandbox volume labels: %w", err)
 		}
@@ -377,6 +382,8 @@ func (s *Store) refuseAttachedVolumes(ctx context.Context, tx pgx.Tx, sessionID 
 const (
 	SandboxNamedVolumeVersionPeriodic = "periodic"
 	SandboxNamedVolumeVersionEnd      = "end"
+	// SandboxNamedVolumeVersionRequested is a version apid asked for.
+	SandboxNamedVolumeVersionRequested = "requested"
 )
 
 // SandboxNamedVolumeVersionRecord is a version a writer's vmmd stored.
@@ -390,6 +397,10 @@ type SandboxNamedVolumeVersionRecord struct {
 	// Final is the version taken as the session ended: it releases the
 	// writer lease.
 	Final bool
+	// Requested is a version apid asked for; RequestedBefore is when agentd
+	// asked vmmd for it, so it answers every request made until then.
+	Requested       bool
+	RequestedBefore time.Time
 }
 
 // RecordSandboxNamedVolumeVersion records a stored version of a named
@@ -400,13 +411,17 @@ func (s *Store) RecordSandboxNamedVolumeVersion(ctx context.Context, sessionID, 
 	if !isUUID(sessionID) || !isUUID(v.VolumeID) || !isUUID(v.VersionID) {
 		return false, nil
 	}
-	reason := SandboxNamedVolumeVersionPeriodic
-	if v.Final {
+	reason, before := SandboxNamedVolumeVersionPeriodic, time.Unix(0, 0)
+	switch {
+	case v.Final:
 		reason = SandboxNamedVolumeVersionEnd
+	case v.Requested:
+		reason, before = SandboxNamedVolumeVersionRequested, v.RequestedBefore
 	}
 	_, err := s.q.RecordSandboxNamedVolumeVersion(ctx, s.pool, sqlc.RecordSandboxNamedVolumeVersionParams{VersionID: v.VersionID,
 		NodeID: v.NodeID, Final: v.Final, VolumeID: v.VolumeID, SessionID: sessionID, LeaseToken: token, Reason: reason,
-		SizeBytes: v.SizeBytes, DataChunks: int32(v.DataChunks), UploadedBytes: v.UploadedBytes}) //nolint:gosec // G115: a volume's chunk count.
+		RequestedBefore: pgtype.Timestamptz{Time: before, Valid: true},
+		SizeBytes:       v.SizeBytes, DataChunks: int32(v.DataChunks), UploadedBytes: v.UploadedBytes}) //nolint:gosec // G115: a volume's chunk count.
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -414,6 +429,27 @@ func (s *Store) RecordSandboxNamedVolumeVersion(ctx context.Context, sessionID, 
 		return false, fmt.Errorf("record sandbox volume version: %w", err)
 	}
 	return true, nil
+}
+
+// RequestSandboxNamedVolumeVersion asks the volume's writer for a version
+// now. requested is false when the volume has no writer: its newest version
+// is then its current state, and v says which that is.
+func (s *Store) RequestSandboxNamedVolumeVersion(ctx context.Context, accountID, ref string) (v SandboxNamedVolume, requested bool, err error) {
+	v, err = s.SandboxNamedVolume(ctx, accountID, ref)
+	if err != nil || v.WriterSessionID == "" {
+		return v, false, err
+	}
+	at, err := s.q.RequestSandboxNamedVolumeVersion(ctx, s.pool, sqlc.RequestSandboxNamedVolumeVersionParams{VolumeID: v.ID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// The writer released the volume meanwhile: read what it left.
+		v, err = s.SandboxNamedVolume(ctx, accountID, ref)
+		return v, false, err
+	}
+	if err != nil {
+		return v, false, fmt.Errorf("request sandbox volume version: %w", err)
+	}
+	v.VersionRequestedAt = optTime(at)
+	return v, true, nil
 }
 
 // ReleaseEndedSandboxNamedVolumeWriters gives up the writer leases of

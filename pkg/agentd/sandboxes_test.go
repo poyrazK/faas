@@ -58,7 +58,7 @@ type fakeSandboxSchedd struct {
 
 // sendNamedVersions reports a version of each named volume the session
 // writes (ADR-20261209094558 §2.4).
-func (f *fakeSandboxSchedd) sendNamedVersions(stream scheddpb.Schedd_RunSandboxServer, start *scheddpb.SandboxRunStart, final bool) error {
+func (f *fakeSandboxSchedd) sendNamedVersions(stream scheddpb.Schedd_RunSandboxServer, start *scheddpb.SandboxRunStart, final, requested bool) error {
 	for _, v := range start.GetNamedVolumes() {
 		if v.GetMode() != "rw" {
 			continue
@@ -69,7 +69,7 @@ func (f *fakeSandboxSchedd) sendNamedVersions(stream scheddpb.Schedd_RunSandboxS
 		f.mu.Unlock()
 		if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_VolumeBackup{VolumeBackup: &scheddpb.SandboxRunVolumeBackup{
 			BackupId: id, SizeBytes: 1 << 30, DataChunks: 2, UploadedBytes: 100, BackupMs: 10, NamedVolumeId: v.GetVolumeId(),
-			Final: final}}}); err != nil {
+			Final: final, Requested: requested}}}); err != nil {
 			return err
 		}
 	}
@@ -201,7 +201,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			return err
 		}
 	}
-	if err := f.sendNamedVersions(stream, start, false); err != nil {
+	if err := f.sendNamedVersions(stream, start, false, false); err != nil {
 		return err
 	}
 	if script == "evacuate" && start.GetResume() == nil {
@@ -293,6 +293,12 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
 				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
 				MemBytes: 2 << 30, VmstateBytes: 40_000, PauseMs: 900, VolumeBackupId: volumeBackup}}})
+		case frame.GetVolumeVersion() != nil:
+			// vmmd stores a version of each volume the session writes now
+			// (ADR-20261209094558 §2.3).
+			if err := f.sendNamedVersions(stream, start, false, true); err != nil {
+				return err
+			}
 		case frame.GetFork() != nil:
 			// vmmd takes a fork capture and the VM runs on
 			// (ADR-20261122132055 §3).
@@ -328,7 +334,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			f.mu.Lock()
 			f.closes++
 			f.mu.Unlock()
-			if err := f.sendNamedVersions(stream, start, true); err != nil {
+			if err := f.sendNamedVersions(stream, start, true, false); err != nil {
 				return err
 			}
 			return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Usage{Usage: &scheddpb.AgentRunUsage{

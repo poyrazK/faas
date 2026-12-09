@@ -3607,8 +3607,16 @@ message RunSandboxRequest {
     // session keeps running either way. An older vmmd ignores it; agentd
     // sends one only once booted.
     RunSandboxFork fork = 8;
+    // volume_version asks for a version of every named volume the session
+    // writes now (ADR-20261209094558 §2.3): vmmd syncs the guest's
+    // filesystems, backs each one up after any backup already running, and
+    // answers volume_backup events with requested set. An older vmmd ignores
+    // it.
+    RunSandboxVolumeVersion volume_version = 9;
   }
 }
+
+message RunSandboxVolumeVersion {}
 
 // RunSandboxFork names a fork's capture, a UUID agentd chose, kept under
 // storagekey.SandboxSessionSnapshotNamespace(account) like a pause's.
@@ -4107,6 +4115,8 @@ message RunSandboxVolumeBackup {
   // as the session ended, after which the writer lease is released.
   string named_volume_id = 7;
   bool final = 8;
+  // requested marks a version taken because volume_version asked for it.
+  bool requested = 9;
 }
 
 message DeleteSandboxVolumeRequest {

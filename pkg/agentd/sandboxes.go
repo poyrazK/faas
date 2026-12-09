@@ -394,6 +394,11 @@ type session struct {
 	forkID      string
 	forkAsked   time.Time
 	forkRetryAt time.Time
+	// versionAsked is when agentd last asked vmmd for named volume versions
+	// apid requested (ADR-20261209094558 §2.3); versionPending holds until
+	// a requested version is recorded.
+	versionAsked   time.Time
+	versionPending bool
 	// forkCheckpoint: the capture being taken is a checkpoint's
 	// (ADR-20261209094558).
 	forkCheckpoint bool
@@ -902,6 +907,9 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 			s.fork(ctx, ss, send)
 		} else if s.checkpointDue(ss, now) {
 			s.checkpoint(ctx, ss, send)
+		}
+		if s.volumeVersionDue(ss, now) {
+			s.askVolumeVersion(ss, now, send)
 		}
 		sendFreeze := func() {
 			ss.mu.Lock()
