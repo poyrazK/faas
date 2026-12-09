@@ -255,6 +255,11 @@ func (s *PGStore) checkAdmission(ctx context.Context, tx pgx.Tx, m Message, coun
 	if s.maxPending > 0 {
 		maxPending = int64(s.maxPending)
 	}
+	if validTenantNamespace(s.namespace) {
+		if err := s.tenantAdmission(ctx, tx, usage.Daily, count); err != nil {
+			return err
+		}
+	}
 	if usage.Daily+int64(count) > int64(s.dailyLimit) || usage.Pending+int64(count) > maxPending {
 		return ErrQuota
 	}

@@ -14,7 +14,11 @@ func TestCustomerEmailPolicyParse(t *testing.T) {
 		p.Warmup.FirstDayPerIP != 200 || p.Warmup.MaxPerIP != 50_000 || len(p.Pools) != 0 {
 		t.Fatal(p, err)
 	}
-	if def, err := ParseCustomerEmailPolicy(CustomerEmailPolicyDefaultJSON()); err != nil || def.Trust != p.Trust || def.Warmup != p.Warmup {
+	if a := p.Abuse; a.WindowRecipients != 1000 || a.WindowDays != 7 || a.WarnBounceBP != 400 || a.WarnComplaintBP != 8 ||
+		a.PauseBounceBP != 800 || a.PauseComplaintBP != 30 || p.Ramp.FirstDay != 100 {
+		t.Fatal("abuse defaults are not ADR §7's", p.Abuse, p.Ramp)
+	}
+	if def, err := ParseCustomerEmailPolicy(CustomerEmailPolicyDefaultJSON()); err != nil || def.Trust != p.Trust || def.Warmup != p.Warmup || def.Abuse != p.Abuse || def.Ramp != p.Ramp {
 		t.Fatal("catalog default does not parse to the defaults", def, err)
 	}
 	p, err = ParseCustomerEmailPolicy(json.RawMessage(`{"trust":{"min_age_days":7},"pools":{"new":{"ips":2,"warmup_started_on":"2026-12-15"}}}`))
@@ -25,6 +29,8 @@ func TestCustomerEmailPolicyParse(t *testing.T) {
 		`{"unknown":1}`, `{"trust":{"min_age_days":-1}}`, `{"trust":{"max_bounce_bp":0}}`,
 		`{"warmup":{"first_day_per_ip":500,"max_per_ip":100}}`, `{"pools":{"dedicated":{"ips":1}}}`,
 		`{"pools":{"new":{"ips":0}}}`, `{"pools":{"new":{"ips":1,"warmup_started_on":"15/12/2026"}}}`, `[]`,
+		`{"abuse":{"warn_bounce_bp":900}}`, `{"abuse":{"pause_complaint_bp":5}}`, `{"abuse":{"min_recipients":2000}}`,
+		`{"abuse":{"window_days":0}}`, `{"ramp":{"first_day":0}}`,
 	} {
 		if _, err := ParseCustomerEmailPolicy(json.RawMessage(bad)); err == nil {
 			t.Fatal("accepted", bad)

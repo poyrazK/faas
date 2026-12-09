@@ -8875,6 +8875,23 @@ type InternalMailSuppressionState struct {
 	UpdatedAt         pgtype.Timestamptz
 }
 
+type InternalMailTenantRamp struct {
+	Namespace string
+	Day       pgtype.Date
+	DayCap    int64
+}
+
+type InternalMailTenantStanding struct {
+	Namespace  string
+	State      string
+	Reason     string
+	Samples    int64
+	Bounces    int64
+	Complaints int64
+	Revision   int64
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type Invocation struct {
 	ID                       pgtype.UUID
 	AppID                    pgtype.UUID

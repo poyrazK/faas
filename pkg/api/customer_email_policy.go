@@ -34,6 +34,31 @@ const (
 	CustomerEmailWarmupMaxPerIP      = 50_000
 	// CustomerEmailMaxPoolIPs bounds a pool's configured IP count.
 	CustomerEmailMaxPoolIPs = 64
+
+	// Abuse thresholds (ADR-20261209094951 §7): rates over a customer's
+	// last AbuseWindowRecipients sends within AbuseWindowDays.
+	CustomerEmailAbuseWindowRecipients = 1_000
+	CustomerEmailAbuseWindowDays       = 7
+	// CustomerEmailAbuseMinRecipients is the fewest sends a rate is judged on.
+	CustomerEmailAbuseMinRecipients  = 100
+	CustomerEmailAbuseWarnBounceBP   = 400 // 4%
+	CustomerEmailAbuseWarnComplaint  = 8   // 0.08%
+	CustomerEmailAbusePauseBounceBP  = 800 // 8%
+	CustomerEmailAbusePauseComplaint = 30  // 0.3%
+	// CustomerEmailRampFirstDay is a new sender's first-day recipient cap;
+	// it doubles on each later sending day while the customer is not warned.
+	CustomerEmailRampFirstDay = 100
+)
+
+// Customer email standing states. A customer with no standing row is in
+// good standing. warned is informational; paused (automatic), suspended
+// (operator kill switch) and held (account abuse signal) refuse new sends
+// and hold queued mail until an operator resumes the customer.
+const (
+	CustomerEmailStandingWarned    = "warned"
+	CustomerEmailStandingPaused    = "paused"
+	CustomerEmailStandingSuspended = "suspended"
+	CustomerEmailStandingHeld      = "held"
 )
 
 // CustomerEmailPolicy is the customer_email_policy value.
@@ -41,6 +66,28 @@ type CustomerEmailPolicy struct {
 	Trust  CustomerEmailTrust           `json:"trust"`
 	Warmup CustomerEmailWarmup          `json:"warmup"`
 	Pools  map[string]CustomerEmailPool `json:"pools,omitempty"`
+	Abuse  CustomerEmailAbuse           `json:"abuse"`
+	Ramp   CustomerEmailRamp            `json:"ramp"`
+}
+
+// CustomerEmailAbuse is when a customer is warned or paused: hard bounce
+// and complaint rates (basis points) over the last WindowRecipients sends
+// within WindowDays, judged once at least MinRecipients were sent.
+type CustomerEmailAbuse struct {
+	WindowRecipients int `json:"window_recipients"`
+	WindowDays       int `json:"window_days"`
+	MinRecipients    int `json:"min_recipients"`
+	WarnBounceBP     int `json:"warn_bounce_bp"`
+	WarnComplaintBP  int `json:"warn_complaint_bp"`
+	PauseBounceBP    int `json:"pause_bounce_bp"`
+	PauseComplaintBP int `json:"pause_complaint_bp"`
+}
+
+// CustomerEmailRamp is a new sender's daily cap: FirstDay on its first
+// sending day, doubling on each later sending day up to the tenant daily
+// limit. A warned customer's cap stops doubling.
+type CustomerEmailRamp struct {
+	FirstDay int `json:"first_day"`
 }
 
 // CustomerEmailTrust is when an account moves to the established pool: at
@@ -75,6 +122,10 @@ func DefaultCustomerEmailPolicy() CustomerEmailPolicy {
 		Trust: CustomerEmailTrust{MinAgeDays: CustomerEmailEstablishedMinAgeDays, MinDelivered: CustomerEmailEstablishedMinDelivered,
 			MaxBounceBP: CustomerEmailEstablishedMaxBounceBP, MaxComplaintBP: CustomerEmailEstablishedMaxComplaintBP},
 		Warmup: CustomerEmailWarmup{FirstDayPerIP: CustomerEmailWarmupFirstDayPerIP, MaxPerIP: CustomerEmailWarmupMaxPerIP},
+		Abuse: CustomerEmailAbuse{WindowRecipients: CustomerEmailAbuseWindowRecipients, WindowDays: CustomerEmailAbuseWindowDays,
+			MinRecipients: CustomerEmailAbuseMinRecipients, WarnBounceBP: CustomerEmailAbuseWarnBounceBP, WarnComplaintBP: CustomerEmailAbuseWarnComplaint,
+			PauseBounceBP: CustomerEmailAbusePauseBounceBP, PauseComplaintBP: CustomerEmailAbusePauseComplaint},
+		Ramp: CustomerEmailRamp{FirstDay: CustomerEmailRampFirstDay},
 	}
 }
 
@@ -100,8 +151,17 @@ func ParseCustomerEmailPolicy(raw json.RawMessage) (CustomerEmailPolicy, error) 
 }
 
 func (p CustomerEmailPolicy) validate() error {
-	t, w := p.Trust, p.Warmup
+	t, w, a := p.Trust, p.Warmup, p.Abuse
 	switch {
+	case a.WindowRecipients < 1 || a.WindowRecipients > 1_000_000 || a.WindowDays < 1 || a.WindowDays > 90:
+		return errors.New("customer email policy: abuse.window_recipients must be 1..1000000 and window_days 1..90")
+	case a.MinRecipients < 1 || a.MinRecipients > a.WindowRecipients:
+		return errors.New("customer email policy: abuse.min_recipients must be 1..window_recipients")
+	case a.WarnBounceBP < 1 || a.PauseBounceBP < a.WarnBounceBP || a.PauseBounceBP > 10_000 ||
+		a.WarnComplaintBP < 1 || a.PauseComplaintBP < a.WarnComplaintBP || a.PauseComplaintBP > 10_000:
+		return errors.New("customer email policy: abuse needs 1 <= warn_*_bp <= pause_*_bp <= 10000")
+	case p.Ramp.FirstDay < 1 || p.Ramp.FirstDay > CustomerMailMaxDailyRecipients:
+		return fmt.Errorf("customer email policy: ramp.first_day must be 1..%d", CustomerMailMaxDailyRecipients)
 	case t.MinAgeDays < 0 || t.MinAgeDays > 365:
 		return errors.New("customer email policy: trust.min_age_days must be 0..365")
 	case t.MinDelivered < 0 || t.MinDelivered > 10_000_000:
@@ -156,4 +216,27 @@ func (t CustomerEmailTrust) Established(age time.Duration, sent, bounced, compla
 		return false
 	}
 	return bounced*10_000 < sent*int64(t.MaxBounceBP) && complained*10_000 < sent*int64(t.MaxComplaintBP)
+}
+
+// Standing judges a customer's recent sending record: samples sends, of
+// which bounces hard-bounced and complaints drew a complaint. It returns
+// CustomerEmailStandingPaused or CustomerEmailStandingWarned with the
+// reason (bounce_rate or complaint_rate), or "" when the record is clean or
+// too small to judge.
+func (a CustomerEmailAbuse) Standing(samples, bounces, complaints int64) (state, reason string) {
+	if samples == 0 || samples < int64(a.MinRecipients) {
+		return "", ""
+	}
+	over := func(n int64, bp int) bool { return n*10_000 >= samples*int64(bp) }
+	switch {
+	case over(complaints, a.PauseComplaintBP):
+		return CustomerEmailStandingPaused, "complaint_rate"
+	case over(bounces, a.PauseBounceBP):
+		return CustomerEmailStandingPaused, "bounce_rate"
+	case over(complaints, a.WarnComplaintBP):
+		return CustomerEmailStandingWarned, "complaint_rate"
+	case over(bounces, a.WarnBounceBP):
+		return CustomerEmailStandingWarned, "bounce_rate"
+	}
+	return "", ""
 }

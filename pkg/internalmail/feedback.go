@@ -63,9 +63,15 @@ func (s *Service) IngestFeedback(ctx context.Context, sourceID string, raw []byt
 		if !ok {
 			return ErrInvalid
 		}
-		return store.reportFeedback(ctx, parsed.report, func() bool { return s.feedbackEnabled() && s.reputationEnabled() })
+		if err := store.reportFeedback(ctx, parsed.report, func() bool { return s.feedbackEnabled() && s.reputationEnabled() }); err != nil {
+			return err
+		}
+		return target.judgeAfterReport(ctx, parsed.report)
 	}
-	return target.Store.Report(ctx, parsed.report)
+	if err := target.Store.Report(ctx, parsed.report); err != nil {
+		return err
+	}
+	return target.judgeAfterReport(ctx, parsed.report)
 }
 
 func (s *Service) authenticateFeedback(ctx context.Context, source FeedbackSource, from string, raw []byte) error {

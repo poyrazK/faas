@@ -9952,6 +9952,29 @@
     "kind": "operational"
   },
   {
+    "table": "internal_mail_tenant_ramp",
+    "columns": [
+      "day",
+      "day_cap",
+      "namespace"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "internal_mail_tenant_standing",
+    "columns": [
+      "bounces",
+      "complaints",
+      "namespace",
+      "reason",
+      "revision",
+      "samples",
+      "state",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "internal_mail_producer_access",
     "columns": [
       "active_credential_id",

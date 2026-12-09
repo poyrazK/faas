@@ -207,6 +207,23 @@ maild changes from one configured namespace to a namespace per request:
   executable types. Content scanning beyond that is out of scope for the
   first release.
 
+Decided for slice 4 (2026-12-09):
+
+- The new-sender limit starts at 100 recipients on the first sending day and
+  doubles on each later sending day up to the account's daily limit. While
+  the customer is warned it does not grow. `customer_email_policy.ramp`.
+- Rates count hard bounces (5.x.x) and complaints; at least 100 sends are
+  needed before a customer is judged. `customer_email_policy.abuse`.
+- At the warn level maild records a `warned` standing; apid emails the owner
+  through Gregale's own mail (Resend) and shows the standing in
+  `/v1/email/usage`. maild never mails customers about their own sending.
+- Any active CPU-abuse strike or held account makes apid hold the customer's
+  namespace (`held`): sends are refused (`email_held`) and queued mail waits
+  until an operator resumes it.
+- The kill switch is `mailctl tenants suspend`; paused, suspended and held
+  customers resume only through `mailctl tenants resume` at the reviewed
+  revision.
+
 ### 8. Delivery events
 
 maild's event feed publishes customer-facing events on the platform event

@@ -81,6 +81,7 @@ func Handler(s *Service, token string) (http.Handler, error) {
 	mux.HandleFunc("POST "+APIPath+"/reports", s.postReport)
 	mux.HandleFunc("POST "+PostfixReportPath, s.postPostfixReport)
 	mux.HandleFunc("POST "+InboundReportPath, s.postInboundReport)
+	s.registerTenantStanding(mux)
 	s.registerRelayHealth(mux)
 	s.registerReputation(mux)
 	s.registerEventFeed(mux)
@@ -417,6 +418,12 @@ func respond(w http.ResponseWriter, value any, err error, status int) {
 		writeProblem(w, http.StatusTooManyRequests, "test_domain_limit")
 	case errors.Is(err, ErrMonthlyLimit):
 		writeProblem(w, http.StatusTooManyRequests, "monthly_limit")
+	case errors.Is(err, ErrTenantPaused):
+		writeProblem(w, http.StatusForbidden, "tenant_paused")
+	case errors.Is(err, ErrRampLimit):
+		writeProblem(w, http.StatusTooManyRequests, "ramp_limit")
+	case errors.Is(err, ErrStandingRevision):
+		writeProblem(w, http.StatusConflict, "standing_revision_changed")
 	case errors.Is(err, ErrQuota):
 		writeProblem(w, http.StatusTooManyRequests, "internal_safeguard")
 	default:

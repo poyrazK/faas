@@ -106,4 +106,22 @@ type EmailUsage struct {
 	Month     int64 `json:"month"`
 	Today     int64 `json:"today"`
 	Pending   int64 `json:"pending"`
+	// DailyLimit is today's send cap: a new sender's ramp, or the account
+	// daily limit once the ramp has reached it.
+	DailyLimit int64         `json:"daily_limit"`
+	Standing   EmailStanding `json:"standing"`
+}
+
+// EmailStanding is the account's sending standing (ADR-20261209094951 §7).
+// State is ok, warned (bounce or complaint rate past the warn level),
+// paused (past the pause level), suspended (by Gregale) or held (account
+// review). Paused, suspended and held accounts cannot send until Gregale
+// reviews them. Samples, Bounces and Complaints are the recent sends the
+// rates were judged on.
+type EmailStanding struct {
+	State      string `json:"state"`
+	Reason     string `json:"reason,omitempty"`
+	Samples    int64  `json:"samples,omitempty"`
+	Bounces    int64  `json:"bounces,omitempty"`
+	Complaints int64  `json:"complaints,omitempty"`
 }

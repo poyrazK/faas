@@ -42,5 +42,18 @@ func (s *Service) recordReport(ctx context.Context, report Report) error {
 	if err != nil {
 		return err
 	}
-	return target.Store.Report(ctx, report)
+	if err := target.Store.Report(ctx, report); err != nil {
+		return err
+	}
+	return target.judgeAfterReport(ctx, report)
+}
+
+// judgeAfterReport re-evaluates a tenant's standing after a bounce or
+// complaint was recorded in it (ADR-20261209094951 §7). A failed
+// evaluation fails the report, whose retry is idempotent and judges again.
+func (s *Service) judgeAfterReport(ctx context.Context, report Report) error {
+	if s.tenantNamespace == "" || report.Kind != "bounced" && report.Kind != "complained" {
+		return nil
+	}
+	return s.judgeStanding(ctx)
 }

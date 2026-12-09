@@ -386,6 +386,7 @@ func (s *Service) submitMessage(ctx context.Context, key string, request SendReq
 		if pool, err = s.tenantPool(ctx, d); err != nil {
 			return MessageResponse{}, err
 		}
+		ctx = withRamp(ctx, s.Policy.Load().Ramp.FirstDay)
 	}
 	id := uuid.NewString()
 	raw, err := json.Marshal(request)

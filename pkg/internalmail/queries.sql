@@ -208,6 +208,7 @@ SELECT DISTINCT r.namespace FROM internal_mail_recipients r
 WHERE r.namespace LIKE sqlc.arg(prefix)::text
   AND ((r.status IN ('queued','deferred') AND r.next_attempt_at<=clock_timestamp())
     OR (r.status='claimed' AND r.lease_until<clock_timestamp()))
+  AND NOT EXISTS (SELECT 1 FROM internal_mail_tenant_standing st WHERE st.namespace=r.namespace AND st.state IN ('paused','suspended','held'))
 LIMIT sqlc.arg('limit');
 
 -- name: TenantMonthRecipients :one
@@ -235,3 +236,68 @@ INSERT INTO internal_mail_pool_days(pool,day,reserved) VALUES (sqlc.arg(pool)::t
 ON CONFLICT (pool,day) DO UPDATE SET reserved=internal_mail_pool_days.reserved+1
 WHERE internal_mail_pool_days.reserved < sqlc.arg(cap)::bigint
 RETURNING reserved;
+
+-- name: TenantAbuseWindow :one
+WITH recent AS (
+  SELECT r.status, r.code FROM internal_mail_recipients r
+  JOIN internal_mail_messages m ON m.id=r.message_id AND m.namespace=r.namespace
+  WHERE r.namespace=$1 AND r.status IN ('submitted','accepted','bounced','complained')
+    AND m.created_at >= now() - make_interval(days => sqlc.arg(window_days)::int)
+  ORDER BY m.created_at DESC
+  LIMIT sqlc.arg(window_recipients)::int
+)
+SELECT count(*)::bigint AS samples,
+       count(*) FILTER (WHERE status='bounced' AND code LIKE 'dsn_5.%')::bigint AS bounces,
+       count(*) FILTER (WHERE status='complained')::bigint AS complaints
+FROM recent;
+
+-- name: TenantStanding :one
+SELECT * FROM internal_mail_tenant_standing WHERE namespace=$1;
+
+-- name: TenantStandingForUpdate :one
+SELECT * FROM internal_mail_tenant_standing WHERE namespace=$1 FOR UPDATE;
+
+-- name: EscalateTenantStanding :one
+-- Automatic evaluation only raises a tenant to warned or paused; it never
+-- lowers paused, suspended or held. A repeat warning refreshes the counts.
+INSERT INTO internal_mail_tenant_standing(namespace,state,reason,samples,bounces,complaints)
+VALUES ($1, sqlc.arg(state)::text, sqlc.arg(reason)::text, sqlc.arg(samples)::bigint, sqlc.arg(bounces)::bigint, sqlc.arg(complaints)::bigint)
+ON CONFLICT (namespace) DO UPDATE SET state=EXCLUDED.state, reason=EXCLUDED.reason, samples=EXCLUDED.samples,
+  bounces=EXCLUDED.bounces, complaints=EXCLUDED.complaints,
+  revision=internal_mail_tenant_standing.revision + CASE WHEN internal_mail_tenant_standing.state=EXCLUDED.state THEN 0 ELSE 1 END,
+  updated_at=now()
+WHERE internal_mail_tenant_standing.state='warned'
+RETURNING *;
+
+-- name: ClearTenantWarning :exec
+DELETE FROM internal_mail_tenant_standing WHERE namespace=$1 AND state='warned';
+
+-- name: HoldTenantStanding :one
+-- An operator suspension or an account abuse hold replaces any standing.
+INSERT INTO internal_mail_tenant_standing(namespace,state,reason)
+VALUES ($1, sqlc.arg(state)::text, sqlc.arg(reason)::text)
+ON CONFLICT (namespace) DO UPDATE SET state=EXCLUDED.state, reason=EXCLUDED.reason,
+  revision=internal_mail_tenant_standing.revision+1, updated_at=now()
+WHERE internal_mail_tenant_standing.state IS DISTINCT FROM EXCLUDED.state OR internal_mail_tenant_standing.reason IS DISTINCT FROM EXCLUDED.reason
+RETURNING *;
+
+-- name: ResumeTenantStanding :execrows
+DELETE FROM internal_mail_tenant_standing WHERE namespace=$1 AND revision=sqlc.arg(revision)::bigint;
+
+-- name: TenantStandings :many
+SELECT * FROM internal_mail_tenant_standing
+WHERE namespace > sqlc.arg(after)::text AND state <> 'warned'
+ORDER BY namespace LIMIT sqlc.arg('limit');
+
+-- name: TenantRampDay :one
+-- The tenant's cap for today. The first send of a new UTC day doubles the
+-- last sending day's cap (up to max_cap) unless grow is false.
+INSERT INTO internal_mail_tenant_ramp(namespace,day,day_cap)
+VALUES ($1, (now() AT TIME ZONE 'UTC')::date, sqlc.arg(first_day)::bigint)
+ON CONFLICT (namespace) DO UPDATE SET day=EXCLUDED.day,
+  day_cap=CASE WHEN internal_mail_tenant_ramp.day >= EXCLUDED.day OR NOT sqlc.arg(grow)::boolean THEN internal_mail_tenant_ramp.day_cap
+               ELSE least(internal_mail_tenant_ramp.day_cap*2, sqlc.arg(max_cap)::bigint) END
+RETURNING day_cap;
+
+-- name: TenantRamp :one
+SELECT * FROM internal_mail_tenant_ramp WHERE namespace=$1;

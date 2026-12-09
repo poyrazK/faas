@@ -53412,6 +53412,42 @@ CREATE TABLE public.internal_mail_suppressions (
 
 
 --
+-- Name: internal_mail_tenant_ramp; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.internal_mail_tenant_ramp (
+    namespace text NOT NULL,
+    day date NOT NULL,
+    day_cap bigint NOT NULL,
+    CONSTRAINT internal_mail_tenant_ramp_day_cap_check CHECK ((day_cap >= 1)),
+    CONSTRAINT internal_mail_tenant_ramp_namespace_check CHECK ((namespace ~ '^t-[0-9a-f]{32}$'::text))
+);
+
+
+--
+-- Name: internal_mail_tenant_standing; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.internal_mail_tenant_standing (
+    namespace text NOT NULL,
+    state text NOT NULL,
+    reason text NOT NULL,
+    samples bigint DEFAULT 0 NOT NULL,
+    bounces bigint DEFAULT 0 NOT NULL,
+    complaints bigint DEFAULT 0 NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT internal_mail_tenant_standing_bounces_check CHECK ((bounces >= 0)),
+    CONSTRAINT internal_mail_tenant_standing_complaints_check CHECK ((complaints >= 0)),
+    CONSTRAINT internal_mail_tenant_standing_namespace_check CHECK ((namespace ~ '^t-[0-9a-f]{32}$'::text)),
+    CONSTRAINT internal_mail_tenant_standing_reason_check CHECK ((reason = ANY (ARRAY['bounce_rate'::text, 'complaint_rate'::text, 'operator'::text, 'account_abuse'::text]))),
+    CONSTRAINT internal_mail_tenant_standing_revision_check CHECK ((revision >= 1)),
+    CONSTRAINT internal_mail_tenant_standing_samples_check CHECK ((samples >= 0)),
+    CONSTRAINT internal_mail_tenant_standing_state_check CHECK ((state = ANY (ARRAY['warned'::text, 'paused'::text, 'suspended'::text, 'held'::text])))
+);
+
+
+--
 -- Name: invocation_attempt_history; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -83410,6 +83446,22 @@ ALTER TABLE ONLY public.internal_mail_suppression_state
 
 ALTER TABLE ONLY public.internal_mail_suppressions
     ADD CONSTRAINT internal_mail_suppressions_pkey PRIMARY KEY (namespace, address);
+
+
+--
+-- Name: internal_mail_tenant_ramp internal_mail_tenant_ramp_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.internal_mail_tenant_ramp
+    ADD CONSTRAINT internal_mail_tenant_ramp_pkey PRIMARY KEY (namespace);
+
+
+--
+-- Name: internal_mail_tenant_standing internal_mail_tenant_standing_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.internal_mail_tenant_standing
+    ADD CONSTRAINT internal_mail_tenant_standing_pkey PRIMARY KEY (namespace);
 
 
 --

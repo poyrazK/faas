@@ -181,6 +181,41 @@ the very recipient the envelope names. Suppressions it creates show source
 and Postfix drops it; a re-delivered bounce is recorded once. Open TCP 25
 inbound on the customer-mail IPs only.
 
+### Customer abuse controls
+
+Each tenant has a standing (`internal_mail_tenant_standing`; no row means
+good standing). After every bounce or complaint recorded in a tenant, maild
+judges its hard bounces (`dsn_5.*`) and complaints over its last
+`abuse.window_recipients` sends within `abuse.window_days`, once at least
+`abuse.min_recipients` were sent (`customer_email_policy`, defaults 1,000 /
+7 days / 100):
+
+- past `warn_bounce_bp` (4%) or `warn_complaint_bp` (0.08%) the tenant is
+  `warned`: it still sends, its ramp stops doubling, and apid tells the owner;
+  a later clean evaluation clears the warning;
+- past `pause_bounce_bp` (8%) or `pause_complaint_bp` (0.3%) it is `paused`.
+
+`paused`, `suspended` (operator kill switch) and `held` (apid account abuse
+hold) refuse new sends (`tenant_paused`) and leave queued mail waiting; the
+worker does not visit the tenant. Automatic evaluation never lowers them.
+
+```
+mailctl tenants list
+mailctl tenants standing --namespace t-<hex>
+mailctl tenants suspend  --namespace t-<hex> (audit flags)
+mailctl tenants resume   --namespace t-<hex> --expected-revision N --confirmed-reviewed (audit flags)
+```
+
+Suspend and resume are audited in the platform namespace as
+`producer_suspend` / `producer_resume` on resource `tenant:<namespace>`.
+Resume names the revision from `tenants standing`, so a tenant re-paused
+since the review stays paused. Queued mail past its expiry still expires.
+
+New senders ramp: a tenant's first sending day allows `ramp.first_day`
+(100) recipients, and each later sending day doubles the previous day's cap
+up to the tenant daily limit (`internal_mail_tenant_ramp`). While warned the
+cap does not grow. Past the cap a send is refused with `ramp_limit`.
+
 ## Prepare Gregale's SMTP relay
 
 Run a maintained Postfix installation with persistent spool storage. The

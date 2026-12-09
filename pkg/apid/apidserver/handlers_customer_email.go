@@ -72,6 +72,12 @@ func writeCustomerEmailProblem(w http.ResponseWriter, err error) {
 	case errors.As(err, &refused) && refused.Code == "monthly_limit":
 		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "email_allowance_reached", "Monthly email allowance reached",
 			"This send would pass the plan's monthly email allowance. Upgrade the plan or wait for the next month"))
+	case errors.As(err, &refused) && refused.Code == "tenant_paused":
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, "email_paused", "Email sending paused",
+			"Sending is paused for this account, after high bounce or complaint rates or an account review. Queued email waits; contact support to have it reviewed. See GET /v1/email/usage for the standing"))
+	case errors.As(err, &refused) && refused.Code == "ramp_limit":
+		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "email_daily_ramp", "New sender daily limit reached",
+			"New senders start with a low daily limit that doubles on each sending day while bounce and complaint rates stay low. See daily_limit in GET /v1/email/usage; retry tomorrow"))
 	case errors.As(err, &refused) && refused.Status == http.StatusTooManyRequests:
 		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "email_rate_limited", "Email limit reached",
 			"The daily or pending email limit for this account is reached; retry later"))
@@ -281,5 +287,7 @@ func (s *server) getEmailUsage(w http.ResponseWriter, r *http.Request, acct stat
 		writeCustomerEmailProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, api.EmailUsage{Plan: acct.Plan, Allowance: api.CustomerEmailMonthlyAllowance(acct.Plan), Month: usage.Month, Today: usage.Today, Pending: usage.Pending})
+	st := usage.Standing
+	writeJSON(w, http.StatusOK, api.EmailUsage{Plan: acct.Plan, Allowance: api.CustomerEmailMonthlyAllowance(acct.Plan), Month: usage.Month, Today: usage.Today, Pending: usage.Pending,
+		DailyLimit: usage.DailyLimit, Standing: api.EmailStanding{State: st.State, Reason: st.Reason, Samples: st.Samples, Bounces: st.Bounces, Complaints: st.Complaints}})
 }

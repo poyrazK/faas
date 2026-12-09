@@ -45,6 +45,9 @@ func validTenantNamespace(v string) bool {
 	return true
 }
 
+// ValidTenantNamespace reports whether v is a tenant namespace.
+func ValidTenantNamespace(v string) bool { return validTenantNamespace(v) }
+
 // TenantNamespace returns the tenant namespace for an account or org UUID.
 func TenantNamespace(ownerID string) (string, bool) {
 	ns := tenantNamespacePrefix + strings.ReplaceAll(strings.ToLower(ownerID), "-", "")
@@ -194,6 +197,9 @@ type TenantUsage struct {
 	Month   int64 `json:"month"`
 	Today   int64 `json:"today"`
 	Pending int64 `json:"pending"`
+	// DailyLimit is today's cap: the new-sender ramp or the tenant limit.
+	DailyLimit int64          `json:"daily_limit"`
+	Standing   TenantStanding `json:"standing"`
 }
 
 func (s *Service) getTenantDomains(w http.ResponseWriter, r *http.Request) {
@@ -249,7 +255,18 @@ func (s *Service) getTenantUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	usage, err := store.queries.Quota(r.Context(), store.pool, store.namespace)
-	respond(w, TenantUsage{Month: month, Today: usage.Daily, Pending: usage.Pending}, err, http.StatusOK)
+	if err != nil {
+		respond(w, nil, err, 0)
+		return
+	}
+	standing, err := store.standing(r.Context(), store.pool, store.namespace)
+	if err != nil {
+		respond(w, nil, err, 0)
+		return
+	}
+	standing.Namespace = ""
+	limit, err := store.rampCap(r.Context(), s.Policy.Load().Ramp.FirstDay, standing.State == api.CustomerEmailStandingWarned)
+	respond(w, TenantUsage{Month: month, Today: usage.Daily, Pending: usage.Pending, DailyLimit: limit, Standing: standing}, err, http.StatusOK)
 }
 
 func tenantRoute(path string) bool { return strings.HasPrefix(path, TenantPath+"/") }

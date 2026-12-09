@@ -100,6 +100,28 @@ the preview a send past the allowance is refused with
 `429 email_allowance_reached`. Extra emails at $0.40 per 1,000 come with
 billing for email.
 
+## New senders and sending standing
+
+New senders start with a daily limit of 100 emails. It doubles on each
+later day you send, up to the account's normal daily limit, as long as your
+bounce and complaint rates stay low. `daily_limit` in `GET /v1/email/usage`
+shows today's limit.
+
+Gregale watches hard bounces and spam complaints over your last 1,000 emails
+(or 7 days, whichever is fewer, once at least 100 were sent). `standing` in
+`GET /v1/email/usage` shows the result:
+
+| `standing.state` | When | Effect |
+|---|---|---|
+| `ok` | Rates are low. | None. |
+| `warned` | 4% hard bounces or 0.08% complaints. | Gregale emails the account owner; the daily limit stops growing. |
+| `paused` | 8% hard bounces or 0.3% complaints. | New sends are refused and queued email waits until Gregale reviews the account. |
+| `suspended`, `held` | Gregale stopped sending, or the account is under review. | As `paused`. |
+
+To recover from a warning, remove addresses that bounce, send only to people
+who asked for your email, and include a working unsubscribe link where it
+applies. Contact support to have a paused account reviewed.
+
 ## Limits and errors
 
 | Status | Code | Meaning |
@@ -107,5 +129,7 @@ billing for email.
 | 402 | `plan_feature_gated` | The Free plan doesn't include email. |
 | 429 | `email_allowance_reached` | This send would pass the month's allowance. |
 | 429 | `email_rate_limited` | The daily or pending limit is reached; retry later. |
+| 429 | `email_daily_ramp` | A new sender's daily limit is reached; retry tomorrow. |
+| 403 | `email_paused` | Sending is paused for this account; see `standing` in the usage. |
 | 400 | `email_refused` | The request was invalid, for example a `from` address on an unverified domain. |
 | 503 | `email_unavailable` | Email is not available right now; retry later. |
