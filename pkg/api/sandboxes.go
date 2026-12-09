@@ -867,6 +867,9 @@ type Sandbox struct {
 	Durability        string     `json:"durability,omitempty"`
 	ResumedCold       bool       `json:"resumed_cold,omitempty"`
 	ForkedFrom        string     `json:"forked_from,omitempty"`
+	// CreatedByKeyID is the API key that created the session; absent for a
+	// sign-in (ADR-20261209153953 §1).
+	CreatedByKeyID string `json:"created_by_key_id,omitempty"`
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its workspace volume's newest backup (ADR-20261122132055 §8).
 	StoredBytes int64 `json:"stored_bytes,omitempty"`

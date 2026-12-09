@@ -881,6 +881,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// ADR 20261110120000: never-verified accounts that hold nothing
 		// are scheduled for deletion 60 days after signup.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runUnverifiedAccountExpiry(ctx) })
+		// ADR-20261209153953: dead or over-budget keys' sandboxes close.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runSandboxKeyGuard(ctx) })
 		// ADR-061 amendment 1: a deleted shared organization's slug is
 		// released 30 days after deletion.
 		if purge, ok := srv.store.(state.DeletedOrgPurgeStore); ok {

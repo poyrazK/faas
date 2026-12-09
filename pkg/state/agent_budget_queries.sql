@@ -51,3 +51,9 @@ SET standing_millicents = agent_budget_standing.standing_millicents + EXCLUDED.s
     updated_at = now()
 WHERE agent_budget_standing.standing_millicents + EXCLUDED.standing_millicents <= sqlc.arg(limit_millicents)::bigint
 RETURNING standing_millicents;
+
+-- name: GetAgentSandboxSpend :one
+-- ADR-20261209153953 §3: the key's measured sandbox use in month, counted
+-- with its standing cost against its monthly budget.
+SELECT coalesce((SELECT spent_millicents FROM agent_sandbox_spend
+  WHERE key_id = sqlc.arg(key_id)::uuid AND month = sqlc.arg(month)::date), 0)::bigint AS spent_millicents;

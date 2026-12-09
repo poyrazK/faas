@@ -839,6 +839,14 @@ each workload's floor in the source environment. A branch keeps no
 `min_instances` floor, but its services and workers still run their
 replicas.
 
+Sandbox sessions count by measured use instead: what an agent's sessions
+run is priced at $0.05 per GB-hour of their billed memory time and added to
+the budget about every 30 seconds. This part resets on the 1st (UTC). Once
+the agent's spend reaches its budget, its new sessions are refused with
+`403` and its running ones are closed (outcome `budget_exhausted`). Sessions
+can run past the budget by what they use before they stop. Raise the budget
+to let the agent start sessions again.
+
 Managed Postgres is priced only when a database never scales to zero: its
 service class's smallest compute (0.25 compute units for development and
 burstable, 1 for production) running all month at the Postgres overage

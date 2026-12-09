@@ -102,6 +102,25 @@ func (q *Queries) GetAgentKeyBudget(ctx context.Context, db DBTX, keyID pgtype.U
 	return monthly_cents, err
 }
 
+const getAgentSandboxSpend = `-- name: GetAgentSandboxSpend :one
+SELECT coalesce((SELECT spent_millicents FROM agent_sandbox_spend
+  WHERE key_id = $1::uuid AND month = $2::date), 0)::bigint AS spent_millicents
+`
+
+type GetAgentSandboxSpendParams struct {
+	KeyID pgtype.UUID
+	Month pgtype.Date
+}
+
+// ADR-20261209153953 §3: the key's measured sandbox use in month, counted
+// with its standing cost against its monthly budget.
+func (q *Queries) GetAgentSandboxSpend(ctx context.Context, db DBTX, arg GetAgentSandboxSpendParams) (int64, error) {
+	row := db.QueryRow(ctx, getAgentSandboxSpend, arg.KeyID, arg.Month)
+	var spent_millicents int64
+	err := row.Scan(&spent_millicents)
+	return spent_millicents, err
+}
+
 const reserveAgentBudgetStanding = `-- name: ReserveAgentBudgetStanding :many
 INSERT INTO agent_budget_standing (key_id, standing_millicents, updated_at)
 SELECT $1::uuid, $2::bigint, now()

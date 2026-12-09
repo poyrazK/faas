@@ -584,6 +584,14 @@ type AgentRunUsage struct {
 	RecordedAt          pgtype.Timestamptz
 }
 
+// ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.
+type AgentSandboxSpend struct {
+	KeyID           pgtype.UUID
+	Month           pgtype.Date
+	SpentMillicents int64
+	UpdatedAt       pgtype.Timestamptz
+}
+
 // ADR-20261116182615 gregale_browse links written by apid: the thread and tool call a finished sandbox task answers.
 type AgentSandboxTaskCall struct {
 	SandboxID   pgtype.UUID
@@ -19284,6 +19292,16 @@ type SandboxSession struct {
 	TemplateReadyCmd            pgtype.Text
 	TemplateReadyTimeoutS       pgtype.Int4
 	Docker                      bool
+	// ADR-20261209153953 §1: the API key that created the session; NULL for a console or CLI sign-in and agent tool sessions. apid writes it at insert.
+	CreatedByKeyID pgtype.UUID
+}
+
+// ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.
+type SandboxSessionBudgetCharge struct {
+	SandboxID         pgtype.UUID
+	KeyID             pgtype.UUID
+	ChargedMillicents int64
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type SandboxSessionCapture struct {

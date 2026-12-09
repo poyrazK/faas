@@ -1,0 +1,170 @@
+package apidserver
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// ADR-20261209153953: a sandbox session remembers the API key that created
+// it. Revoking or expiring that key closes its sessions, and an agent key's
+// measured sandbox use counts against its monthly budget: at the budget its
+// new sessions are refused and its running ones closed.
+
+const (
+	// sandboxKeyGuardInterval is how often apid charges measured sandbox
+	// use and closes the sessions of dead or over-budget keys.
+	sandboxKeyGuardInterval = 30 * time.Second
+	// sandboxKeyGuardBatch bounds the dead keys one pass closes.
+	sandboxKeyGuardBatch = 100
+
+	sandboxKeyRevokedMessage = "the API key that created this sandbox was revoked or expired"
+	sandboxBudgetMessage     = "the agent key that created this sandbox reached its monthly budget"
+)
+
+// sandboxKeyGuardStore is the sandbox store's part this file uses.
+type sandboxKeyGuardStore interface {
+	CloseSandboxesCreatedByKey(ctx context.Context, keyID, code, message string) ([]agentstore.SandboxRef, error)
+	DeadKeysWithOpenSandboxes(ctx context.Context, limit int) ([]string, error)
+	ChargeSandboxBudgets(ctx context.Context, rateMillicents int64, agentScope, loginLabel string) ([]agentstore.SandboxBudgetCharge, error)
+}
+
+func (s *server) sandboxKeyGuard() sandboxKeyGuardStore {
+	if s.sandboxAPI == nil {
+		return nil
+	}
+	st, _ := s.sandboxAPI.Store.(sandboxKeyGuardStore)
+	return st
+}
+
+// runSandboxKeyGuard charges sandbox budgets and closes dead keys' sessions
+// every sandboxKeyGuardInterval until ctx ends. Several apids may run it:
+// charging takes a lock, and closing is idempotent.
+func (s *server) runSandboxKeyGuard(ctx context.Context) {
+	t := time.NewTicker(sandboxKeyGuardInterval)
+	defer t.Stop()
+	for {
+		s.guardSandboxKeys(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (s *server) guardSandboxKeys(ctx context.Context) {
+	st := s.sandboxKeyGuard()
+	if st == nil {
+		return
+	}
+	dead, err := st.DeadKeysWithOpenSandboxes(ctx, sandboxKeyGuardBatch)
+	if err != nil {
+		s.log.Warn("sandbox_key_guard.dead_keys", "err", err)
+	}
+	for _, keyID := range dead {
+		s.closeKeySandboxes(ctx, st, keyID, agentstore.SandboxOutcomeKeyRevoked, sandboxKeyRevokedMessage)
+	}
+	charges, err := st.ChargeSandboxBudgets(ctx, api.OverageMillicentsPerGBHour, api.ScopeAgent, api.MCPLoginKeyLabel)
+	if err != nil {
+		s.log.Warn("sandbox_key_guard.charge", "err", err)
+		return
+	}
+	for _, c := range charges {
+		s.enforceSandboxBudget(ctx, st, c)
+	}
+}
+
+// enforceSandboxBudget closes a charged key's sessions once its spend has
+// reached its monthly budget.
+func (s *server) enforceSandboxBudget(ctx context.Context, st sandboxKeyGuardStore, c agentstore.SandboxBudgetCharge) {
+	over, err := s.agentKeyAtBudget(ctx, c.AccountID, c.KeyID)
+	if err != nil {
+		s.log.Warn("sandbox_key_guard.budget", "key_id", c.KeyID, "err", err)
+		return
+	}
+	if over {
+		s.closeKeySandboxes(ctx, st, c.KeyID, agentstore.SandboxOutcomeBudgetExceeded, sandboxBudgetMessage)
+	}
+}
+
+// agentKeyAtBudget reports whether an agent key's spend this month has
+// reached a limited budget.
+func (s *server) agentKeyAtBudget(ctx context.Context, accountID, keyID string) (bool, error) {
+	acct, err := s.store.AccountByID(ctx, accountID)
+	if err != nil {
+		return false, err
+	}
+	key, err := s.store.GetAPIKey(ctx, accountID, keyID)
+	if err != nil {
+		return false, err
+	}
+	view, spent, err := s.agentBudgetState(ctx, acct.Plan, key)
+	if err != nil || !view.Limited {
+		return false, err
+	}
+	return spent >= view.Cents*api.MillicentsPerCent, nil
+}
+
+// agentBudgetState is an agent key's budget and its spend this month.
+func (s *server) agentBudgetState(ctx context.Context, plan api.Plan, key state.APIKey) (state.AgentBudgetView, int64, error) {
+	view, err := state.AgentBudgetFor(ctx, s.store, plan, key)
+	if err != nil || !view.Limited {
+		return view, 0, err
+	}
+	budgets, ok := s.store.(state.AgentBudgetStore)
+	if !ok {
+		return state.AgentBudgetView{}, 0, nil
+	}
+	spent, err := budgets.AgentBudgetSpent(ctx, key.ID, time.Now())
+	return view, spent, err
+}
+
+// closeKeySandboxes closes the sessions keyID created and records each.
+func (s *server) closeKeySandboxes(ctx context.Context, st sandboxKeyGuardStore, keyID, code, message string) {
+	refs, err := st.CloseSandboxesCreatedByKey(ctx, keyID, code, message)
+	if err != nil {
+		s.log.Warn("sandbox_key_guard.close", "key_id", keyID, "reason", code, "err", err)
+		return
+	}
+	for _, ref := range refs {
+		s.audit.Emit(ctx, "sandbox.closed", &ref.AccountID, map[string]any{
+			"sandbox_id": ref.ID, "key_id": keyID, "reason": code,
+		})
+	}
+	if len(refs) > 0 {
+		s.log.Info("sandbox_key_guard.closed", "key_id", keyID, "reason", code, "count", len(refs))
+	}
+}
+
+// sandboxBudgetExhausted refuses a new session for a calling agent key whose
+// spend this month has reached its budget (ADR-20261209153953 §4).
+func (s *server) sandboxBudgetExhausted(ctx context.Context, acct state.Account) *api.Problem {
+	_, key, ok := authmw.AccountFromCtx(ctx)
+	if !ok || key == nil || !authmw.ProjectLimitable(*key) {
+		return nil
+	}
+	view, spent, err := s.agentBudgetState(ctx, acct.Plan, *key)
+	if err != nil {
+		s.log.Warn("sandbox_key_guard.budget", "key_id", key.ID, "err", err)
+		return api.ErrCapacity("could not load the agent's budget; retry shortly").WithHeader("Retry-After", "1")
+	}
+	if !view.Limited || spent < view.Cents*api.MillicentsPerCent {
+		return nil
+	}
+	return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Over the agent's budget",
+		fmt.Sprintf("this agent has used %s of its %s monthly budget, so it cannot start a sandbox; ask a person to raise it",
+			usdCents(api.CentsCeil(spent)), usdCents(view.Cents))).
+		WithLimit(view.Cents, api.CentsCeil(spent))
+}
+
+// usdCents formats cents as dollars.
+func usdCents(cents int64) string {
+	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
+}

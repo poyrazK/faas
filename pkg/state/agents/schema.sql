@@ -21,6 +21,7 @@ CREATE TABLE api_keys (
  account_id uuid NOT NULL,
  org_id uuid NOT NULL,
  scopes text[] NOT NULL,
+ label text,
  status text NOT NULL,
  expires_at timestamptz
 );
@@ -326,7 +327,23 @@ CREATE TABLE sandbox_sessions (
  user_agent text,
  browser_capture_bodies boolean NOT NULL DEFAULT false,
  browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave')),
- docker boolean NOT NULL DEFAULT false
+ docker boolean NOT NULL DEFAULT false,
+ created_by_key_id uuid
+);
+
+CREATE TABLE sandbox_session_budget_charges (
+ sandbox_id uuid PRIMARY KEY,
+ key_id uuid NOT NULL,
+ charged_millicents bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE agent_sandbox_spend (
+ key_id uuid NOT NULL,
+ month date NOT NULL,
+ spent_millicents bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (key_id, month)
 );
 
 CREATE TABLE sandbox_session_captures (

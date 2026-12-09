@@ -47,6 +47,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 	if api.SandboxMaxLifetimeSec[idx] == 0 {
 		return agentstore.SandboxAdmission{}, api.ErrAgentLimit(acct.Plan, "SandboxMaxLifetimeSec", 0, 1)
 	}
+	if prob := h.budgetGate(ctx, acct); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
 	for _, f := range notYet {
 		if raw := f.get(body); len(raw) > 0 && string(raw) != "null" {
 			return agentstore.SandboxAdmission{}, api.ErrSandboxUnsupported(f.field, f.detail)
@@ -57,7 +60,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		return agentstore.SandboxAdmission{}, api.ErrValidation("the label is reserved for Gregale")
 	}
 	a := agentstore.SandboxAdmission{AccountID: acct.ID, Kind: in.Kind, Preset: in.Preset, Labels: in.Labels,
-		QueuedMax: api.AgentRunQueuedPerAccount[idx]}
+		QueuedMax: api.AgentRunQueuedPerAccount[idx], CreatedByKeyID: creatorKeyID(ctx)}
 	if in.SnapshotID != "" {
 		id, err := uuid.Parse(in.SnapshotID)
 		if err != nil {

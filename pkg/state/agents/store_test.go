@@ -41,7 +41,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
 			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false);
 		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
-			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz);
+			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz, label text);
 		CREATE TABLE runtime_config_entries (config_key text NOT NULL, scope text NOT NULL, scope_id text NOT NULL,
 			effective_value jsonb, PRIMARY KEY (config_key,scope,scope_id));
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
@@ -136,7 +136,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261124075005 amendment 23: desktop_steps (kind CHECK v8).
 		"20261208100512100_sandbox_desktop_steps.sql", "20261208100512200_sandbox_desktop_steps_validate.sql",
 		// ADR-20261207161113 §1: docker on sandbox sessions.
-		"20261208163339100_sandbox_docker.sql"} {
+		"20261208163339100_sandbox_docker.sql",
+		// ADR-20261209153953: creator key, budget charges.
+		"20261209153953100_sandbox_session_creator_key.sql", "20261209153953200_sandbox_session_creator_key_index.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

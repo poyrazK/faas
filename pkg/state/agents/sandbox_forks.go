@@ -29,7 +29,10 @@ var ErrSandboxNotForkable = errors.New("sandbox session cannot be forked")
 // PersistentMax are the plan's, checked under the account's agent lock for
 // the whole request.
 type SandboxForkAdmission struct {
-	AccountID     string
+	AccountID string
+	// CreatedByKeyID is the API key forking, recorded on each fork as its
+	// creator (ADR-20261209153953 §1).
+	CreatedByKeyID string
 	SourceID      string
 	Count         int
 	Kind          string
@@ -98,7 +101,7 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 	for range a.Count {
 		id, err := s.q.InsertSandboxFork(ctx, tx, sqlc.InsertSandboxForkParams{Kind: a.Kind,
 			ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels, ForkCaptureID: capture,
-			SourceID: a.SourceID, AccountID: a.AccountID})
+			SourceID: a.SourceID, AccountID: a.AccountID, CreatedByKeyID: optText(a.CreatedByKeyID)})
 		if err != nil {
 			return nil, fmt.Errorf("insert fork: %w", err)
 		}
