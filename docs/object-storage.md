@@ -424,8 +424,10 @@ Preflight compares ETags, sizes, and any pinned version IDs. Gregale checks
 up to 50 revisions per API request using metered provider HEAD requests.
 Older servers and environment branch buckets use individual signed HEAD
 requests through the gateway. Preflight reports `ready` for matching
-revisions, `missing` for unavailable revisions, `changed` for different
-metadata, and `unverified` when the check cannot confirm a revision.
+revisions, `missing` for unavailable revisions, and `changed` for different
+metadata. A matching current object is `read_unsupported` if its bucket
+lacks the checksum-enabled reads required to restore it. `unverified`
+means the check could not confirm the revision or the required read capability.
 Preflight uses metadata only and leaves restore files and checkpoints
 untouched. Apply checks the planned revisions again at transfer time.
 

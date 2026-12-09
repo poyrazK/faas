@@ -259,12 +259,15 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 			}
 		}
 	}
-	for i := range report.Entries {
-		row := &report.Entries[i]
+	for _, row := range pending {
 		if row.Status == "ready" && row.plannerFailure != "" {
 			row.Status, row.Detail = "unverified", row.plannerFailure
 		}
-		report.Ready = report.Ready && (row.Status == "ready" || row.Status == "already_restored")
+	}
+	checkBucketSyncReadCapability(ctx, client, plan, pending)
+	for i := range report.Entries {
+		status := report.Entries[i].Status
+		report.Ready = report.Ready && (status == "ready" || status == "already_restored")
 	}
 	return report, ctx.Err()
 }
@@ -658,6 +661,39 @@ func compareBucketSyncRemote(row *bucketSyncPreflightEntry, observed *bucketSync
 		row.Status, row.Detail = "changed", "size differs from the plan"
 	default:
 		row.Status = "ready"
+	}
+}
+
+// Current-object restores need a checksum-enabled, ETag-bound read. The
+// multipart planner also requires this capability. Version-pinned reads use
+// their own selector, and verified local stages bypass remote checks.
+func checkBucketSyncReadCapability(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, rows []*bucketSyncPreflightEntry) {
+	needsVerifiedRead := func(row *bucketSyncPreflightEntry) bool {
+		return row.Status == "ready" && row.Expected.VersionID == ""
+	}
+	if !slices.ContainsFunc(rows, needsVerifiedRead) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, bucketSyncPreflightTimeout)
+	defer cancel()
+
+	catalog, err := client.ListObjectBuckets(ctx, plan.App)
+	status, detail := "unverified", "could not check the bucket's verified read capability"
+	if err == nil {
+		index := slices.IndexFunc(catalog.Items, func(bucket api.ObjectBucket) bool { return bucket.ID == plan.Bucket })
+		switch {
+		case index < 0:
+			detail = "the planned bucket was not found in the app's bucket catalog; verified read capability is unknown"
+		case catalog.Items[index].VerifiedDownloadSHA256:
+			return
+		default:
+			status, detail = "read_unsupported", "the planned bucket does not support the checksum-enabled reads required to restore this object"
+		}
+	}
+	for _, row := range rows {
+		if needsVerifiedRead(row) {
+			row.Status, row.Detail = status, detail
+		}
 	}
 }
 

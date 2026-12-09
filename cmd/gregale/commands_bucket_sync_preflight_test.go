@@ -18,6 +18,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+func writeBucketSyncVerifiedCatalog(w http.ResponseWriter, bucket string) {
+	_ = json.NewEncoder(w).Encode(api.ObjectBucketList{Items: []api.ObjectBucket{{ID: bucket, VerifiedDownloadSHA256: true}}})
+}
+
 func TestBucketSyncPreflight(t *testing.T) {
 	type remoteResponse struct {
 		key, etag, size, status string
@@ -86,6 +90,8 @@ func TestBucketSyncPreflight(t *testing.T) {
 			var heads, signs, batches atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
+				case !scenario.historical && r.Method == http.MethodGet && r.URL.Path == "/v1/apps/demo/buckets":
+					writeBucketSyncVerifiedCatalog(w, bucket)
 				case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/demo/buckets/"+bucket+"/objects/sync-head":
 					batches.Add(1)
 					problem := api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such API route")
@@ -183,6 +189,92 @@ func TestBucketSyncPreflight(t *testing.T) {
 			}
 			if batches.Load() != 1 || signs.Load() != int32(len(fixtures)) || heads.Load() != int32(wantHeads) {
 				t.Errorf("unexpected request counts, batches %d signs %d HEADs %d", batches.Load(), signs.Load(), heads.Load())
+			}
+		})
+	}
+}
+
+func TestBucketSyncPreflightReadCapability(t *testing.T) {
+	const etag = "\"planned\""
+	for _, tc := range []struct {
+		name, want string
+		verified   bool
+		catalog    int
+	}{
+		{name: "verified reads available", verified: true, want: "ready"},
+		{name: "matching metadata on unsupported bucket", want: "read_unsupported"},
+		{name: "catalog unavailable", catalog: http.StatusServiceUnavailable, want: "unverified"},
+		{name: "bucket absent from catalog", catalog: http.StatusNotFound, want: "unverified"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bucket := uuid.NewString()
+			plan := bucketSyncPlan{App: "demo", Bucket: bucket, Direction: "pull", Directory: t.TempDir()}
+			for _, key := range []string{"first", "second"} {
+				plan.Entries = append(plan.Entries, bucketSyncEntry{
+					Key: key, Path: key, Action: "would_download", Remote: &bucketSyncRemoteObject{ETag: etag, SizeBytes: 7},
+				})
+			}
+			var catalogs, heads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/demo/buckets":
+					catalogs.Add(1)
+					if tc.catalog == http.StatusServiceUnavailable {
+						api.WriteProblem(w, api.NewProblem(tc.catalog, "object_storage_unavailable", "", ""))
+						return
+					}
+					// A different bucket's capabilities never authorize this restore.
+					items := []api.ObjectBucket{{ID: uuid.NewString(), VerifiedDownloadSHA256: true}}
+					if tc.catalog != http.StatusNotFound {
+						items = append(items, api.ObjectBucket{ID: bucket, VerifiedDownloadSHA256: tc.verified})
+					}
+					_ = json.NewEncoder(w).Encode(api.ObjectBucketList{Items: items})
+				case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/demo/buckets/"+bucket+"/objects/sync-head":
+					heads.Add(1)
+					var request api.ObjectSyncHeadBatchRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					size := int64(7)
+					response := api.ObjectSyncHeadBatch{}
+					for _, target := range request.Entries {
+						response.Entries = append(response.Entries, api.ObjectSyncHeadResult{
+							ObjectSyncHeadTarget: target, Status: api.ObjectSyncHeadObserved, ETag: etag, SizeBytes: &size,
+						})
+					}
+					_ = json.NewEncoder(w).Encode(response)
+				default:
+					t.Errorf("unexpected preflight request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			out, stderr := captureBucketSyncPullCLI(t, server.URL)
+			filename := filepath.Join(t.TempDir(), "restore.json")
+			if err := saveBucketSyncPlan(t.Context(), server.URL, filename, &plan); err != nil {
+				t.Fatal(err)
+			}
+			wantExit := 1
+			if tc.want == "ready" {
+				wantExit = 0
+			}
+			if code := run([]string{"bucket", "sync", "preflight", filename, "--json"}); code != wantExit {
+				t.Fatalf("preflight exited %d, want %d. stdout %s, stderr %s", code, wantExit, out, stderr)
+			}
+			var report bucketSyncPreflightReport
+			if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Ready != (wantExit == 0) ||
+				len(report.Entries) != len(plan.Entries) {
+				t.Fatalf("unexpected preflight report %s (%v)", out, err)
+			}
+			for _, row := range report.Entries {
+				if row.Status != tc.want || row.Observed == nil || wantExit == 1 && row.Detail == "" {
+					t.Errorf("unexpected result %+v", row)
+				}
+			}
+			if catalogs.Load() != 1 || heads.Load() != 1 {
+				t.Errorf("unexpected request count: catalog %d, metadata %d", catalogs.Load(), heads.Load())
 			}
 		})
 	}
