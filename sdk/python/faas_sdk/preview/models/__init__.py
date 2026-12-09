@@ -527,6 +527,7 @@ from .app_response_status import AppResponseStatus
 from .app_response_type import AppResponseType
 from .app_response_visibility import AppResponseVisibility
 from .app_response_workload_class import AppResponseWorkloadClass
+from .app_restart_not_running_response import AppRestartNotRunningResponse
 from .app_restart_response import AppRestartResponse
 from .app_routes_response import AppRoutesResponse
 from .app_routes_response_source import AppRoutesResponseSource
@@ -1081,6 +1082,11 @@ from .consumer_billing_statement import ConsumerBillingStatement
 from .consumer_billing_statements_response import ConsumerBillingStatementsResponse
 from .consumer_billing_summary_response import ConsumerBillingSummaryResponse
 from .consumer_billing_usage_response import ConsumerBillingUsageResponse
+from .consumer_credential_field import ConsumerCredentialField
+from .consumer_credential_field_delivery import ConsumerCredentialFieldDelivery
+from .consumer_credential_fields_response import ConsumerCredentialFieldsResponse
+from .consumer_credential_status import ConsumerCredentialStatus
+from .consumer_credentials_response import ConsumerCredentialsResponse
 from .consumer_credit_pack import ConsumerCreditPack
 from .consumer_credit_pack_settings import ConsumerCreditPackSettings
 from .consumer_credit_packs_response import ConsumerCreditPacksResponse
@@ -1735,6 +1741,7 @@ from .delayed_task_response import DelayedTaskResponse
 from .delayed_task_response_state import DelayedTaskResponseState
 from .delegated_tool_invocation_intent import DelegatedToolInvocationIntent
 from .delete_account_session_body import DeleteAccountSessionBody
+from .delete_consumer_credential_from_page_body import DeleteConsumerCredentialFromPageBody
 from .delete_deployment_scope_exclusion_response_200 import DeleteDeploymentScopeExclusionResponse200
 from .delete_exclusive_operation_trigger_binding_source import DeleteExclusiveOperationTriggerBindingSource
 from .delete_execution_environment_response_202 import DeleteExecutionEnvironmentResponse202
@@ -6706,6 +6713,10 @@ from .put_billing_connection_request import PutBillingConnectionRequest
 from .put_billing_connection_request_collection import PutBillingConnectionRequestCollection
 from .put_billing_run_schedule_request import PutBillingRunScheduleRequest
 from .put_commit_source_connection_body import PutCommitSourceConnectionBody
+from .put_consumer_credential_field_request import PutConsumerCredentialFieldRequest
+from .put_consumer_credential_field_request_delivery import PutConsumerCredentialFieldRequestDelivery
+from .put_consumer_credential_from_page_body import PutConsumerCredentialFromPageBody
+from .put_consumer_credential_request import PutConsumerCredentialRequest
 from .put_consumer_signup_request import PutConsumerSignupRequest
 from .put_consumer_signup_request_key_scopes_item import PutConsumerSignupRequestKeyScopesItem
 from .put_consumer_signup_request_provider import PutConsumerSignupRequestProvider
@@ -8450,6 +8461,8 @@ from .trigger_work_binding import TriggerWorkBinding
 from .trusted_signer import TrustedSigner
 from .udp_listener_response import UDPListenerResponse
 from .udp_listener_response_protocol import UDPListenerResponseProtocol
+from .ulimit import Ulimit
+from .ulimit_name import UlimitName
 from .unclaimed_limits import UnclaimedLimits
 from .unlink_account_sign_in_method_provider import UnlinkAccountSignInMethodProvider
 from .unregister_managed_realtime_push_device_response_200 import UnregisterManagedRealtimePushDeviceResponse200
@@ -9513,6 +9526,7 @@ __all__ = (
     "AppResponseType",
     "AppResponseVisibility",
     "AppResponseWorkloadClass",
+    "AppRestartNotRunningResponse",
     "AppRestartResponse",
     "AppRoutesResponse",
     "AppRoutesResponseSource",
@@ -9958,6 +9972,11 @@ __all__ = (
     "ConsumerBillingStatementsResponse",
     "ConsumerBillingSummaryResponse",
     "ConsumerBillingUsageResponse",
+    "ConsumerCredentialField",
+    "ConsumerCredentialFieldDelivery",
+    "ConsumerCredentialFieldsResponse",
+    "ConsumerCredentialsResponse",
+    "ConsumerCredentialStatus",
     "ConsumerCreditPack",
     "ConsumerCreditPackSettings",
     "ConsumerCreditPacksResponse",
@@ -10588,6 +10607,7 @@ __all__ = (
     "DelayedTaskResponseState",
     "DelegatedToolInvocationIntent",
     "DeleteAccountSessionBody",
+    "DeleteConsumerCredentialFromPageBody",
     "DeletedAppListResponse",
     "DeletedAppPurgeResponse",
     "DeletedAppPurgeResponsePendingReason",
@@ -15261,6 +15281,10 @@ __all__ = (
     "PutBillingConnectionRequestCollection",
     "PutBillingRunScheduleRequest",
     "PutCommitSourceConnectionBody",
+    "PutConsumerCredentialFieldRequest",
+    "PutConsumerCredentialFieldRequestDelivery",
+    "PutConsumerCredentialFromPageBody",
+    "PutConsumerCredentialRequest",
     "PutConsumerSignupRequest",
     "PutConsumerSignupRequestKeyScopesItem",
     "PutConsumerSignupRequestProvider",
@@ -16935,6 +16959,8 @@ __all__ = (
     "TrustedSigner",
     "UDPListenerResponse",
     "UDPListenerResponseProtocol",
+    "Ulimit",
+    "UlimitName",
     "UnclaimedLimits",
     "UnlinkAccountSignInMethodProvider",
     "UnregisterManagedRealtimePushDeviceResponse200",

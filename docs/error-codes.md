@@ -84,6 +84,10 @@ HTTP 400 Bad Request · Invalid alert rule
 
 See [Alerts](alerts.md).
 
+### `analytics_archive_unavailable`
+
+HTTP 503 Service Unavailable · Analytics archive unavailable
+
 ### `analytics_cohort_limit`
 
 HTTP 409 Conflict · Cohort limit reached
@@ -95,6 +99,10 @@ HTTP 409 Conflict · Export destination limit reached
 ### `analytics_ingest_key_limit`
 
 HTTP 409 Conflict · Ingest key limit reached
+
+### `analytics_range_archived`
+
+HTTP 422 Unprocessable Entity · Analytics range archived
 
 ### `another_canary_active`
 
@@ -415,6 +423,8 @@ HTTP 501 Not Implemented · Billing provider not initialised; State store not in
 ### `binding_not_granted`
 
 HTTP 403 Forbidden · Binding not granted
+
+Bind the bucket keyless in this environment: gregale add bucket BUCKET --app APP --env ENV --keyless.
 
 ### `binding_verification_budget_full`
 
@@ -3991,6 +4001,8 @@ HTTP 409 Conflict · Cache not bound
 HTTP 409 Conflict · Read-only sessions not available
 
 Connect without --read-only using a key with deploy:write.
+
+See [Redis-compatible caches (Valkey)](redis.md).
 
 ### `registry_credential_not_found`
 

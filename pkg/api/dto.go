@@ -2562,6 +2562,13 @@ type AppRestartResponse struct {
 	WakeID string `json:"wake_id"`
 }
 
+// AppRestartNotRunningResponse is the 200 answer to a restart scoped to one
+// environment that found no instance of it running: nothing restarted, and
+// the environment's next wake boots with the current configuration.
+type AppRestartNotRunningResponse struct {
+	NotRunning bool `json:"not_running"`
+}
+
 // RuntimeConfigRestartStatusResponse reports the durable outbox outcome for
 // an accepted fresh app restart. FailureReason is a stable actionable code,
 // not the scheduler's internal error string.
@@ -8115,6 +8122,8 @@ type PlanWorkload struct {
 	// extra_hosts, which its guest applies (ADR-20261208090000).
 	Hostname   string      `json:"hostname,omitempty"`
 	ExtraHosts []HostEntry `json:"extra_hosts,omitempty"`
+	// Ulimits are the service's Compose ulimits (ADR-20261208170000).
+	Ulimits []Ulimit `json:"ulimits,omitempty"`
 	// Resources are the Compose deploy.replicas and resource limits the
 	// service declares (ADR-20261023120000).
 	Resources           *ComposeResources `json:"resources,omitempty"`

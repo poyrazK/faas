@@ -325,7 +325,8 @@ The process starts in the environment a container runtime provides:
 | `HOME` | The image or deployment value; else the user's passwd home when the user can write there; else `/tmp` | The image value, else the passwd home |
 | `PATH` | The image or deployment value, else `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` | Same |
 | Working directory | `WORKDIR`, created for the process user when missing | Same |
-| Open files (`ulimit -n`) | 65,536 soft, 1,048,576 hard | Varies by host; Kubernetes gives 1,048,576 |
+| Open files (`ulimit -n`) | 65,536 soft, 1,048,576 hard, unless the Compose `ulimits` set it | Varies by host; Kubernetes gives 1,048,576 |
+| Other limits (`ulimit`) | The kernel defaults, or the Compose `ulimits` | The daemon defaults, or `ulimits` |
 | Hostname | The Compose `hostname`, else `gregale` | The `hostname`, else the container ID |
 | `/etc/hosts` | The image's file, plus `127.0.0.1 localhost` and `10.0.0.2 <hostname>` when it lacks them, then the Compose `extra_hosts` | Generated, with `extra_hosts`; image entries ignored |
 | `/tmp` | RAM-backed tmpfs, up to half the instance's RAM, starting with the image's `/tmp` files | The image's directory on the container disk |
@@ -826,6 +827,35 @@ services:
 `cache_to` is left out with a warning: Gregale keeps its own build cache, and
 builds do not push to your registry.
 
+### Named build contexts
+
+`build.additional_contexts` gives a Dockerfile build more named contexts,
+which `FROM <name>` and `COPY --from=<name>` read, as `docker compose build`
+does:
+
+```yaml
+services:
+  web:
+    build:
+      context: ./web
+      additional_contexts:
+        shared: ../libs/shared                          # a directory of the source
+        base: docker-image://ghcr.io/acme/base:1.4      # a registry image
+        docs: https://github.com/acme/docs.git#v2:site  # an HTTPS Git repository or tarball
+```
+
+The list form (`- shared=../libs/shared`) works too.
+
+| Source | Applied as | Notes |
+|---|---|---|
+| A directory | Staged with the service's build context | Relative to the build context. It must be inside the uploaded project or the connected repository; a path outside it is left out with a warning. Together with the build context it must fit the plan's source upload limit (100 MB, 250 MB on Pro and Scale). |
+| `docker-image://<image>` | BuildKit pulls the image | Pulled with the app's registry credential, like `FROM` images. |
+| `https://…` | BuildKit fetches the Git repository or tarball | Public sources only: a URL with credentials is left out with a warning, and `git@` (SSH) URLs are not supported. Pin a tag or commit (`#v2`), since an unchanged source does not refetch a moved branch. |
+
+`service:<name>` (another service's image) is left out with a warning for now.
+At most 8 contexts per build (`DockerfileBuildContextsMax`). Names are
+lowercase image names, such as `shared` or `alpine:3.20`.
+
 ### Hostname and extra hosts
 
 `hostname` names the service's guest, and each `extra_hosts` entry becomes a
@@ -849,6 +879,28 @@ names only resolve; the address must still be one the service may reach,
 and private and link-local ranges stay blocked for egress. Snapshots carry
 both, and changing either deploys the service again. At most 64 entries
 (`ExtraHostsMax`); a hostname is at most 64 characters.
+
+### Process limits (ulimits)
+
+A service's `ulimits` are set on its app process before it starts, as under
+Docker:
+
+```yaml
+services:
+  search:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+    ulimits:
+      memlock: -1                       # soft and hard; -1 is unlimited
+      nofile: {soft: 65536, hard: 65536}
+```
+
+Names are Docker's (`memlock`, `nofile`, `nproc`, `stack`, `core`, …); a
+number sets soft and hard, `{soft, hard}` sets each, and `-1` is unlimited.
+Without `ulimits`, an app already gets 65,536 open files (1,048,576 hard).
+`nofile` can be at most 1,048,576 and never unlimited, which the kernel
+refuses. A value that cannot be applied is reported as a warning and left out.
+The limits apply to the service's main process and what it starts, not to
+sidecars, jobs or `gregale app exec` sessions.
 
 ### Secret files at runtime
 
@@ -990,14 +1042,14 @@ The scan reports every other Compose key instead of dropping it silently:
 
 | Keys | Result |
 |---|---|
-| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`, `cache_from`, `network`, `extra_hosts`, `shm_size`, `ulimits`, `labels`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
+| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`, `cache_from`, `network`, `extra_hosts`, `shm_size`, `ulimits`, `labels`, `additional_contexts`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `ulimits`, `user`, `working_dir`, `x-gregale-*` | Applied. |
 | `environment`, `env_file` | Names applied: the plan lists each one without a value under **Needs a value**. Plain `environment:` values are imported only with `x-gregale-env-import: true`, on a reviewed deploy; `env_file` values are never imported. See above. |
 | `container_name`, `init`, `stdin_open`, `tty`, `platform: linux/amd64`, `x-*` extensions | Ignored without a warning; they have no effect on a microVM service. |
 | `volumes`, `tmpfs` | Warning: no persistent volumes or bind mounts; each start gets a fresh filesystem. |
 | Other `deploy` keys (`restart_policy`, `placement`, `update_config`, `resources.reservations`, …), `cpu_shares`, `cpu_quota`, `cpuset`, `mem_reservation`, `memswap_limit` | Warning, with the reason for each. |
 | `restart` | Warning: the platform starts, parks and restarts services. |
 | `networks`, `network_mode`, `links`, `external_links` | Warning: services reach each other through `depends_on` service bindings. |
-| `cap_add`, `privileged`, `devices`, `security_opt`, `ulimits` and other kernel controls | Warning: each service runs in its own microVM. |
+| `cap_add`, `privileged`, `devices`, `security_opt`, `sysctls` and other kernel controls | Warning: each service runs in its own microVM. |
 | `dns`, `dns_search`, `domainname`, `mac_address` and other guest networking keys | Warning: guest networking is managed by the platform. |
 | `extra_hosts: name:host-gateway` | Warning: left out; a service has no host machine to reach. |
 | `labels`, `logging`, `pull_policy`, any other `platform` | Warning. |

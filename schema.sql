@@ -26888,6 +26888,7 @@ CREATE TABLE public.object_storage_s3_credentials (
     issuer_access_revision bigint,
     key_prefix text,
     url_download_claim_until timestamp with time zone,
+    keyless boolean DEFAULT false NOT NULL,
     CONSTRAINT object_s3_conditional_url_request CHECK (((url_request IS NULL) OR public.valid_object_conditional_url_request(url_request))),
     CONSTRAINT object_s3_issuer_pair CHECK ((((issuer_account_id IS NULL) AND (issuer_access_revision IS NULL)) OR ((issuer_account_id IS NOT NULL) AND (issuer_access_revision IS NOT NULL) AND (issuer_access_revision > 0)))),
     CONSTRAINT object_storage_s3_credentials_access_key_id_check CHECK ((access_key_id ~ '^GRGA[A-Z2-7]{16}$'::text)),
@@ -38677,6 +38678,26 @@ CREATE TABLE public.alert_webhook_stand_downs (
 
 
 --
+-- Name: analytics_archive_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_archive_days (
+    account_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    day date NOT NULL,
+    object_key text NOT NULL,
+    parts integer DEFAULT 0 NOT NULL,
+    events bigint NOT NULL,
+    bytes bigint NOT NULL,
+    archived_at timestamp with time zone DEFAULT now() NOT NULL,
+    state text DEFAULT 'claimed'::text NOT NULL,
+    claim_id uuid NOT NULL,
+    claimed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT analytics_archive_days_chk CHECK (((state = ANY (ARRAY['claimed'::text, 'done'::text])) AND (parts >= 0) AND (events >= 0) AND (bytes >= 0) AND (object_key ~~ 'faas-analytics/%'::text)))
+);
+
+
+--
 -- Name: analytics_cohort_members; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -38704,6 +38725,25 @@ CREATE TABLE public.analytics_cohorts (
     created_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT analytics_cohorts_chk CHECK (((key ~ '^[a-z][a-z0-9_-]{0,63}$'::text) AND (jsonb_typeof(definition) = 'object'::text) AND ((definition ->> 'kind'::text) = ANY (ARRAY['did'::text, 'did_not'::text, 'funnel'::text])) AND (members >= 0) AND (length(refresh_error) <= 512) AND ((length(created_by) >= 1) AND (length(created_by) <= 256))))
+);
+
+
+--
+-- Name: analytics_daily; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_daily (
+    environment_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    day date NOT NULL,
+    events bigint NOT NULL,
+    customers bigint NOT NULL,
+    subjects bigint NOT NULL,
+    value_sum bigint NOT NULL,
+    subject_events bigint NOT NULL,
+    subject_value_sum bigint NOT NULL,
+    CONSTRAINT analytics_daily_chk CHECK (((name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND (events >= 0) AND (customers >= 0) AND (subjects >= 0)))
 );
 
 
@@ -39643,7 +39683,7 @@ CREATE TABLE public.api_keys (
     org_role_chosen boolean DEFAULT false NOT NULL,
     CONSTRAINT api_keys_display_prefix_chk CHECK (((display_prefix IS NULL) OR (display_prefix ~ '^fp_[a-z]+_[0-9a-f]{8}$'::text))),
     CONSTRAINT api_keys_org_role_check CHECK (((org_role IS NULL) OR (org_role = ANY (ARRAY['owner'::text, 'admin'::text, 'developer'::text, 'viewer'::text, 'billing'::text])))),
-    CONSTRAINT api_keys_scopes_vocab_v7_chk CHECK (((scopes <@ ARRAY['admin'::text, 'apps:read'::text, 'deploy:write'::text, 'secrets:read'::text, 'secrets:write'::text, 'secrets:request'::text, 'usage:read'::text, 'env:read'::text, 'env:write'::text, 'registry_credentials:read'::text, 'registry_credentials:write'::text, 'upstreams:write'::text, 'metrics:write'::text, 'delayed_tasks:read'::text, 'delayed_tasks:write'::text, 'events:publish'::text, 'queues:send'::text, 'queues:consume'::text, 'storage:manage'::text, 'storage:read'::text, 'storage:write'::text, 'postgres:manage'::text, 'postgres:read'::text, 'data:read'::text, 'apps:invoke'::text, 'github:manage'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'protected_environments:direct'::text, 'runs:read'::text, 'runs:write'::text, 'agent'::text]) AND (cardinality(scopes) > 0))),
+    CONSTRAINT api_keys_scopes_vocab_v8_chk CHECK (((scopes <@ ARRAY['admin'::text, 'apps:read'::text, 'deploy:write'::text, 'secrets:read'::text, 'secrets:write'::text, 'secrets:request'::text, 'usage:read'::text, 'env:read'::text, 'env:write'::text, 'registry_credentials:read'::text, 'registry_credentials:write'::text, 'upstreams:write'::text, 'metrics:write'::text, 'delayed_tasks:read'::text, 'delayed_tasks:write'::text, 'events:publish'::text, 'queues:send'::text, 'queues:consume'::text, 'storage:manage'::text, 'storage:read'::text, 'storage:write'::text, 'postgres:manage'::text, 'postgres:read'::text, 'data:read'::text, 'apps:invoke'::text, 'github:manage'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'protected_environments:direct'::text, 'runs:read'::text, 'runs:write'::text, 'sandboxes:read'::text, 'sandboxes:write'::text, 'agent'::text]) AND (cardinality(scopes) > 0))),
     CONSTRAINT api_keys_status_check CHECK ((status = ANY (ARRAY['active'::text, 'grace'::text, 'revoked'::text])))
 );
 
@@ -44141,6 +44181,61 @@ COMMENT ON COLUMN public.compute_nodes.cpu_model IS 'Host CPU signature <class>/
 --
 
 COMMENT ON COLUMN public.compute_nodes.edge_listener_heartbeat_at IS 'Last time this node''s gatewayd-internal edge-rule listener reported alive (database clock); NULL before its first report (ADR-091).';
+
+
+--
+-- Name: consumer_credential_fields; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.consumer_credential_fields (
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    name text NOT NULL,
+    label text NOT NULL,
+    help_url text DEFAULT ''::text NOT NULL,
+    pattern text DEFAULT ''::text NOT NULL,
+    required boolean DEFAULT true NOT NULL,
+    delivery text DEFAULT 'header'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT consumer_credential_fields_delivery_chk CHECK ((delivery = ANY (ARRAY['header'::text, 'fetch'::text]))),
+    CONSTRAINT consumer_credential_fields_help_url_chk CHECK (((help_url = ''::text) OR ((help_url ~~ 'https://%'::text) AND (octet_length(help_url) <= 512)))),
+    CONSTRAINT consumer_credential_fields_label_chk CHECK (((char_length(label) >= 1) AND (char_length(label) <= 80))),
+    CONSTRAINT consumer_credential_fields_name_chk CHECK ((name ~ '^[a-z][a-z0-9_]{0,31}$'::text)),
+    CONSTRAINT consumer_credential_fields_pattern_chk CHECK ((octet_length(pattern) <= 256))
+);
+
+
+--
+-- Name: TABLE consumer_credential_fields; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.consumer_credential_fields IS 'Upstream credentials an app''s API consumers supply, declared by the seller (ADR-20261206150000).';
+
+
+--
+-- Name: consumer_credentials; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.consumer_credentials (
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    name text NOT NULL,
+    sealed_value bytea NOT NULL,
+    key_id text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT consumer_credentials_key_id_chk CHECK ((char_length(key_id) <= 128)),
+    CONSTRAINT consumer_credentials_sealed_chk CHECK (((octet_length(sealed_value) >= 1) AND (octet_length(sealed_value) <= 16384)))
+);
+
+
+--
+-- Name: TABLE consumer_credentials; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.consumer_credentials IS 'A consumer''s upstream credential values, sealed to the consumer seal domain; only secretd opens them (ADR-20261206150000).';
 
 
 --
@@ -60785,6 +60880,7 @@ CREATE TABLE public.object_storage_workload_credentials (
     key_prefix text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    binding_id uuid,
     CONSTRAINT object_storage_workload_credentials_access_key_id_check CHECK ((access_key_id ~ '^GRGW[A-Z2-7]{16}$'::text)),
     CONSTRAINT object_storage_workload_credentials_check CHECK (((expires_at > created_at) AND (expires_at <= (created_at + '01:05:00'::interval)))),
     CONSTRAINT object_storage_workload_credentials_instance_id_check CHECK (((octet_length(instance_id) >= 1) AND (octet_length(instance_id) <= 128))),
@@ -76406,6 +76502,14 @@ ALTER TABLE ONLY public.alert_webhook_stand_downs
 
 
 --
+-- Name: analytics_archive_days analytics_archive_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_archive_days
+    ADD CONSTRAINT analytics_archive_days_pkey PRIMARY KEY (environment_id, day);
+
+
+--
 -- Name: analytics_cohort_members analytics_cohort_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -76427,6 +76531,14 @@ ALTER TABLE ONLY public.analytics_cohorts
 
 ALTER TABLE ONLY public.analytics_cohorts
     ADD CONSTRAINT analytics_cohorts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: analytics_daily analytics_daily_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_daily
+    ADD CONSTRAINT analytics_daily_pkey PRIMARY KEY (environment_id, name, day);
 
 
 --
@@ -79211,6 +79323,22 @@ ALTER TABLE public.compute_nodes
 
 ALTER TABLE public.compute_nodes
     ADD CONSTRAINT compute_nodes_vmmd_predecessor_incarnation_check CHECK ((vmmd_predecessor_incarnation <> '00000000-0000-0000-0000-000000000000'::uuid)) NOT VALID;
+
+
+--
+-- Name: consumer_credential_fields consumer_credential_fields_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credential_fields
+    ADD CONSTRAINT consumer_credential_fields_pkey PRIMARY KEY (app_id, name);
+
+
+--
+-- Name: consumer_credentials consumer_credentials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credentials
+    ADD CONSTRAINT consumer_credentials_pkey PRIMARY KEY (consumer_id, name);
 
 
 --
@@ -93788,6 +93916,20 @@ CREATE INDEX alert_webhook_stand_downs_rule_idx ON public.alert_webhook_stand_do
 
 
 --
+-- Name: analytics_archive_days_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_archive_days_account_idx ON public.analytics_archive_days USING btree (account_id);
+
+
+--
+-- Name: analytics_archive_days_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_archive_days_day_idx ON public.analytics_archive_days USING btree (day);
+
+
+--
 -- Name: analytics_cohort_members_customer_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -93799,6 +93941,13 @@ CREATE INDEX analytics_cohort_members_customer_idx ON public.analytics_cohort_me
 --
 
 CREATE INDEX analytics_cohorts_refresh_idx ON public.analytics_cohorts USING btree (refresh_requested_at);
+
+
+--
+-- Name: analytics_daily_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_daily_day_idx ON public.analytics_daily USING btree (day);
 
 
 --
@@ -95791,6 +95940,13 @@ CREATE INDEX compute_nodes_lifecycle_idx ON public.compute_nodes USING btree (na
 --
 
 CREATE INDEX compute_nodes_region_zone_idx ON public.compute_nodes USING btree (region, zone) WHERE active;
+
+
+--
+-- Name: consumer_credentials_app_name_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX consumer_credentials_app_name_idx ON public.consumer_credentials USING btree (app_id, name);
 
 
 --
@@ -102014,6 +102170,13 @@ CREATE UNIQUE INDEX object_storage_s3_credentials_rotation_parent_idx ON public.
 --
 
 CREATE INDEX object_storage_upload_grants_expiry_idx ON public.object_storage_upload_grants USING btree (expires_at, id);
+
+
+--
+-- Name: object_storage_workload_credentials_binding_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_storage_workload_credentials_binding_idx ON public.object_storage_workload_credentials USING btree (binding_id) WHERE (binding_id IS NOT NULL);
 
 
 --
@@ -117041,6 +117204,14 @@ ALTER TABLE ONLY public.alert_webhook_stand_downs
 
 
 --
+-- Name: analytics_archive_days analytics_archive_days_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_archive_days
+    ADD CONSTRAINT analytics_archive_days_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: analytics_cohort_members analytics_cohort_members_cohort_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -117070,6 +117241,22 @@ ALTER TABLE ONLY public.analytics_cohorts
 
 ALTER TABLE ONLY public.analytics_cohorts
     ADD CONSTRAINT analytics_cohorts_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_daily analytics_daily_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_daily
+    ADD CONSTRAINT analytics_daily_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_daily analytics_daily_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_daily
+    ADD CONSTRAINT analytics_daily_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
 
 
 --
@@ -120406,6 +120593,46 @@ ALTER TABLE ONLY public.compute_node_heartbeats
 
 ALTER TABLE ONLY public.compute_node_keys
     ADD CONSTRAINT compute_node_keys_compute_node_id_fkey FOREIGN KEY (compute_node_id) REFERENCES public.compute_nodes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: consumer_credential_fields consumer_credential_fields_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credential_fields
+    ADD CONSTRAINT consumer_credential_fields_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: consumer_credential_fields consumer_credential_fields_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credential_fields
+    ADD CONSTRAINT consumer_credential_fields_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: consumer_credentials consumer_credentials_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credentials
+    ADD CONSTRAINT consumer_credentials_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: consumer_credentials consumer_credentials_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credentials
+    ADD CONSTRAINT consumer_credentials_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: consumer_credentials consumer_credentials_field_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consumer_credentials
+    ADD CONSTRAINT consumer_credentials_field_fk FOREIGN KEY (app_id, name) REFERENCES public.consumer_credential_fields(app_id, name) ON DELETE CASCADE;
 
 
 --
@@ -128574,6 +128801,14 @@ ALTER TABLE ONLY public.object_storage_version_inventory_cursors
 
 ALTER TABLE ONLY public.object_storage_version_inventory_entries
     ADD CONSTRAINT object_storage_version_inventory_entries_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.object_storage_capacity_reconciliations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: object_storage_workload_credentials object_storage_workload_credentials_binding_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_storage_workload_credentials
+    ADD CONSTRAINT object_storage_workload_credentials_binding_id_fkey FOREIGN KEY (binding_id) REFERENCES public.object_storage_s3_credentials(id) ON DELETE CASCADE;
 
 
 --

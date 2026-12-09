@@ -297,6 +297,7 @@ from .app_response_status import AppResponseStatus
 from .app_response_type import AppResponseType
 from .app_response_visibility import AppResponseVisibility
 from .app_response_workload_class import AppResponseWorkloadClass
+from .app_restart_not_running_response import AppRestartNotRunningResponse
 from .app_restart_response import AppRestartResponse
 from .app_scaling_receipt import AppScalingReceipt
 from .app_scaling_settings import AppScalingSettings
@@ -576,6 +577,11 @@ from .connection_budget_inventory import ConnectionBudgetInventory
 from .connection_budget_runtime_observations import ConnectionBudgetRuntimeObservations
 from .connection_budget_runtime_observations_source import ConnectionBudgetRuntimeObservationsSource
 from .connection_budget_runtime_observations_state import ConnectionBudgetRuntimeObservationsState
+from .consumer_credential_field import ConsumerCredentialField
+from .consumer_credential_field_delivery import ConsumerCredentialFieldDelivery
+from .consumer_credential_fields_response import ConsumerCredentialFieldsResponse
+from .consumer_credential_status import ConsumerCredentialStatus
+from .consumer_credentials_response import ConsumerCredentialsResponse
 from .consumer_identity import ConsumerIdentity
 from .consumer_identity_list_response import ConsumerIdentityListResponse
 from .control_project_release_action import ControlProjectReleaseAction
@@ -3015,6 +3021,9 @@ from .put_app_registry_credential_request import PutAppRegistryCredentialRequest
 from .put_app_secret_reference_request import PutAppSecretReferenceRequest
 from .put_app_secret_request import PutAppSecretRequest
 from .put_app_secret_request_secret_class import PutAppSecretRequestSecretClass
+from .put_consumer_credential_field_request import PutConsumerCredentialFieldRequest
+from .put_consumer_credential_field_request_delivery import PutConsumerCredentialFieldRequestDelivery
+from .put_consumer_credential_request import PutConsumerCredentialRequest
 from .put_job_registry_credential_request import PutJobRegistryCredentialRequest
 from .put_managed_postgres_custom_role_request import PutManagedPostgresCustomRoleRequest
 from .put_managed_postgres_custom_role_request_default_for_item import PutManagedPostgresCustomRoleRequestDefaultForItem
@@ -3896,6 +3905,8 @@ from .traffic_runtime_status_scope import TrafficRuntimeStatusScope
 from .traffic_runtime_status_state import TrafficRuntimeStatusState
 from .transfer_ownership_request import TransferOwnershipRequest
 from .trigger_kind import TriggerKind
+from .ulimit import Ulimit
+from .ulimit_name import UlimitName
 from .unlink_account_sign_in_method_provider import UnlinkAccountSignInMethodProvider
 from .update_account_billing_info_request import UpdateAccountBillingInfoRequest
 from .update_account_release_webhook_request import UpdateAccountReleaseWebhookRequest
@@ -4557,6 +4568,7 @@ __all__ = (
     "AppResponseType",
     "AppResponseVisibility",
     "AppResponseWorkloadClass",
+    "AppRestartNotRunningResponse",
     "AppRestartResponse",
     "AppScalingReceipt",
     "AppScalingSettings",
@@ -4828,6 +4840,11 @@ __all__ = (
     "ConnectionBudgetRuntimeObservations",
     "ConnectionBudgetRuntimeObservationsSource",
     "ConnectionBudgetRuntimeObservationsState",
+    "ConsumerCredentialField",
+    "ConsumerCredentialFieldDelivery",
+    "ConsumerCredentialFieldsResponse",
+    "ConsumerCredentialsResponse",
+    "ConsumerCredentialStatus",
     "ConsumerIdentity",
     "ConsumerIdentityListResponse",
     "ControlProjectReleaseAction",
@@ -7095,6 +7112,9 @@ __all__ = (
     "PutAppSecretReferenceRequest",
     "PutAppSecretRequest",
     "PutAppSecretRequestSecretClass",
+    "PutConsumerCredentialFieldRequest",
+    "PutConsumerCredentialFieldRequestDelivery",
+    "PutConsumerCredentialRequest",
     "PutJobRegistryCredentialRequest",
     "PutManagedPostgresCustomRoleRequest",
     "PutManagedPostgresCustomRoleRequestDefaultForItem",
@@ -7926,6 +7946,8 @@ __all__ = (
     "TrafficRuntimeStatusState",
     "TransferOwnershipRequest",
     "TriggerKind",
+    "Ulimit",
+    "UlimitName",
     "UnlinkAccountSignInMethodProvider",
     "UpdateAccountBillingInfoRequest",
     "UpdateAccountReleaseWebhookRequest",

@@ -9,7 +9,7 @@ import (
 
 // sandboxJobSessionFailure translates known session outcomes. Session messages
 // can include runtime details, so job diagnostics use customer-facing wording.
-func sandboxJobSessionFailure(job *agentstore.SandboxJob, outcome string) *api.SandboxJobFailure {
+func sandboxJobSessionFailure(job *agentstore.SandboxJob, outcome, message string) *api.SandboxJobFailure {
 	failure := &api.SandboxJobFailure{Phase: job.View().Phase}
 	switch outcome {
 	case "workspace_unavailable":
@@ -27,6 +27,15 @@ func sandboxJobSessionFailure(job *agentstore.SandboxJob, outcome string) *api.S
 		failure.Code = api.SandboxJobFailureNodeEvacuated
 		failure.Message = "The sandbox node was taken out of service."
 		failure.NextAction = sandboxJobRetryAction(job)
+	case "docker_unavailable":
+		// The guest's reason names the customer's own image or dockerd.log,
+		// so the job shows it (ADR-20261207161113 §8).
+		failure.Code = api.CodeSandboxDockerUnavailable
+		failure.Message = "Docker did not start in the job's sandbox."
+		if message != "" {
+			failure.Message += " " + message
+		}
+		failure.NextAction = "Start from a Gregale base or a template that installs docker-ce, or run the job without docker."
 	case "idle", "lifetime":
 		failure.Code = api.SandboxJobFailureSessionExpired
 		failure.Message = "The sandbox session expired before the job completed."

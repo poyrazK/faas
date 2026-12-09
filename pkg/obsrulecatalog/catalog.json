@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "76947f8996a5b59064169710b3f740035ed42560ce44d43da94c9f498188aef0",
+      "revision": "8c583af388ec78bc69cc6a2eca1d2132568513b239a0d69239a4dc2a9365a833",
       "files": [
         "faas.rules.yml"
       ],
@@ -1684,6 +1684,19 @@
             "for_seconds": 60,
             "keep_firing_for_seconds": 0,
             "fingerprint": "57a165f886ffbe999d3626ead1abb9ce489fe00ecf8ea656e0823474791f366c"
+          }
+        },
+        {
+          "id": "344525800b0d35ae3524fcc6a9bd533f0cfafccbd71d958e21ace55d9b0c8bd3",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_object_storage",
+          "rule_name": "FaasObjectStorageMultipartRecoveryObservationStale",
+          "definition": {
+            "expression_hash": "2e5683a13862423a51c7ba888f12bafb79599b7e8ca7000a5028bb32795131d6",
+            "labels_hash": "0ace63790655153ccbb75cf6c11ec87887258af6b419183d05826e2494241f58",
+            "for_seconds": 120,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "ba9da9ac02e46a3e1f9905a5ee25af7d4385e49c1d8c486e7fdc6f05141f0164"
           }
         },
         {
@@ -3806,6 +3819,19 @@
           }
         },
         {
+          "id": "7a198b37495938160df1d3f7a076ee331858f991caf41e7577a2bdbfc51cf524",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_object_storage",
+          "rule_name": "FaasObjectStorageMultipartRecoveryRetryStalled",
+          "definition": {
+            "expression_hash": "c60a1c5a74c38d22a7245375387447c88225a99f1c588734a5e26574661d18cd",
+            "labels_hash": "0ace63790655153ccbb75cf6c11ec87887258af6b419183d05826e2494241f58",
+            "for_seconds": 120,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "89df19d9966cf0381d92cdbf69a875c16ec22a0b5f23808fb5ec13dd60f935b3"
+          }
+        },
+        {
           "id": "7b68a2c0ed3511a7e9468dfac83287f071721c34a9dc38613125e28194a79d38",
           "file_name": "faas.rules.yml",
           "group_name": "faas_stale_deployments",
@@ -4409,11 +4435,11 @@
           "group_name": "postgres_capacity",
           "rule_name": "FaasPostgresConnectionsHigh",
           "definition": {
-            "expression_hash": "8d9e4d6fe17af3a7f59b9b8b9ec4bfd6f23ae0ea6e2b273015d42a052ae987de",
+            "expression_hash": "227bf62883eee9825a276897eb64608ae1f22c7a25b152f0b9666453d82124ad",
             "labels_hash": "afb98c8c7552e032f7edb9e4f94c609f980e163c7fade7ada0dcd8729b576728",
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "ff33c0a8bd9beed5080a6cc83e82e1de1f242f5c2b99ebc18092930b91847eca"
+            "fingerprint": "3ef752db527cd0d8ec1e6a0414cb7f747745721f17b9c3974098678c6b4cf257"
           }
         },
         {
@@ -6562,6 +6588,19 @@
           }
         },
         {
+          "id": "da77b697ccab0c97fc91acbb1d7ada9ea1649c6e5d2225a5112ccb49771b698c",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_object_storage",
+          "rule_name": "FaasObjectStorageMultipartRecoveryBacklog",
+          "definition": {
+            "expression_hash": "b9c7971ba23fc3123e183b3c2d78fb37b4fcb72a90b936bf2c602fff6528c964",
+            "labels_hash": "0ace63790655153ccbb75cf6c11ec87887258af6b419183d05826e2494241f58",
+            "for_seconds": 300,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "0ba88d573714c347f316ec305a9a6803100cc838c3b9b03b0a85c7579d654c2a"
+          }
+        },
+        {
           "id": "dad1382c12a02f0f0ef805049f0df212fedaaa60b1ac8a520b00809d927b8d30",
           "file_name": "faas.rules.yml",
           "group_name": "faas_spec12_operator_signals",
@@ -7670,7 +7709,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "5f991523eef11d0e503c58eb08b03b601aae4134ee69470c63b2d4b1abcb0c39",
+      "revision": "c95fb078a2a21b07aa4393026051ced665828218f3a6afdbdb28a45c2a60901e",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -9432,6 +9471,19 @@
             "for_seconds": 60,
             "keep_firing_for_seconds": 0,
             "fingerprint": "57a165f886ffbe999d3626ead1abb9ce489fe00ecf8ea656e0823474791f366c"
+          }
+        },
+        {
+          "id": "344525800b0d35ae3524fcc6a9bd533f0cfafccbd71d958e21ace55d9b0c8bd3",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_object_storage",
+          "rule_name": "FaasObjectStorageMultipartRecoveryObservationStale",
+          "definition": {
+            "expression_hash": "2e5683a13862423a51c7ba888f12bafb79599b7e8ca7000a5028bb32795131d6",
+            "labels_hash": "0ace63790655153ccbb75cf6c11ec87887258af6b419183d05826e2494241f58",
+            "for_seconds": 120,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "ba9da9ac02e46a3e1f9905a5ee25af7d4385e49c1d8c486e7fdc6f05141f0164"
           }
         },
         {
@@ -11619,6 +11671,19 @@
           }
         },
         {
+          "id": "7a198b37495938160df1d3f7a076ee331858f991caf41e7577a2bdbfc51cf524",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_object_storage",
+          "rule_name": "FaasObjectStorageMultipartRecoveryRetryStalled",
+          "definition": {
+            "expression_hash": "c60a1c5a74c38d22a7245375387447c88225a99f1c588734a5e26574661d18cd",
+            "labels_hash": "0ace63790655153ccbb75cf6c11ec87887258af6b419183d05826e2494241f58",
+            "for_seconds": 120,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "89df19d9966cf0381d92cdbf69a875c16ec22a0b5f23808fb5ec13dd60f935b3"
+          }
+        },
+        {
           "id": "7a6280853582bf5c3ad9bb16e2cad9046c3920ce5442b7e37660499c87379e2a",
           "file_name": "data_placement.yaml",
           "group_name": "faas_data_placement",
@@ -12287,11 +12352,11 @@
           "group_name": "postgres_capacity",
           "rule_name": "FaasPostgresConnectionsHigh",
           "definition": {
-            "expression_hash": "8d9e4d6fe17af3a7f59b9b8b9ec4bfd6f23ae0ea6e2b273015d42a052ae987de",
+            "expression_hash": "227bf62883eee9825a276897eb64608ae1f22c7a25b152f0b9666453d82124ad",
             "labels_hash": "afb98c8c7552e032f7edb9e4f94c609f980e163c7fade7ada0dcd8729b576728",
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "ff33c0a8bd9beed5080a6cc83e82e1de1f242f5c2b99ebc18092930b91847eca"
+            "fingerprint": "3ef752db527cd0d8ec1e6a0414cb7f747745721f17b9c3974098678c6b4cf257"
           }
         },
         {
@@ -14515,6 +14580,19 @@
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
             "fingerprint": "f6353d951cfb12dfba143640e625f02b00c433d61ccece6a286935d511711584"
+          }
+        },
+        {
+          "id": "da77b697ccab0c97fc91acbb1d7ada9ea1649c6e5d2225a5112ccb49771b698c",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_object_storage",
+          "rule_name": "FaasObjectStorageMultipartRecoveryBacklog",
+          "definition": {
+            "expression_hash": "b9c7971ba23fc3123e183b3c2d78fb37b4fcb72a90b936bf2c602fff6528c964",
+            "labels_hash": "0ace63790655153ccbb75cf6c11ec87887258af6b419183d05826e2494241f58",
+            "for_seconds": 300,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "0ba88d573714c347f316ec305a9a6803100cc838c3b9b03b0a85c7579d654c2a"
           }
         },
         {

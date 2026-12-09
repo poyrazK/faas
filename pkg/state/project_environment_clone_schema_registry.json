@@ -6186,12 +6186,22 @@
   {
     "table": "canary_event_loss_observations",
     "kind": "operational",
-    "columns": ["account_id", "active_matchers", "app_id", "deployment_id", "progress", "stale_reason"]
+    "columns": [
+      "account_id",
+      "active_matchers",
+      "app_id",
+      "deployment_id",
+      "progress",
+      "stale_reason"
+    ]
   },
   {
     "table": "canary_event_loss_pending",
     "kind": "operational",
-    "columns": ["deployment_id", "outbox_id"]
+    "columns": [
+      "deployment_id",
+      "outbox_id"
+    ]
   },
   {
     "table": "deployment_event_subscription_intents",
@@ -14982,6 +14992,7 @@
       "issuer_access_revision",
       "issuer_account_id",
       "key_prefix",
+      "keyless",
       "kid",
       "label",
       "last_used_at",
@@ -25507,6 +25518,39 @@
     "kind": "operational"
   },
   {
+    "table": "analytics_archive_days",
+    "columns": [
+      "account_id",
+      "archived_at",
+      "bytes",
+      "claim_id",
+      "claimed_at",
+      "day",
+      "environment_id",
+      "events",
+      "object_key",
+      "parts",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_daily",
+    "columns": [
+      "account_id",
+      "customers",
+      "day",
+      "environment_id",
+      "events",
+      "name",
+      "subject_events",
+      "subject_value_sum",
+      "subjects",
+      "value_sum"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "analytics_events",
     "columns": [
       "account_id",
@@ -25805,6 +25849,7 @@
     "columns": [
       "access_key_id",
       "account_id",
+      "binding_id",
       "bucket_id",
       "caller_app_id",
       "created_at",
@@ -26576,5 +26621,39 @@
       "rollout_state"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "consumer_credential_fields",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "delivery",
+      "help_url",
+      "label",
+      "name",
+      "pattern",
+      "required",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
+    "table": "consumer_credentials",
+    "columns": [
+      "account_id",
+      "app_id",
+      "consumer_id",
+      "created_at",
+      "key_id",
+      "name",
+      "sealed_value",
+      "updated_at"
+    ],
+    "kind": "account_identity"
   }
 ]

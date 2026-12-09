@@ -345,6 +345,7 @@ export type { AppResourceInventoryBinding } from './models/AppResourceInventoryB
 export type { AppResourceInventoryItem } from './models/AppResourceInventoryItem.js';
 export type { AppResourceInventoryResponse } from './models/AppResourceInventoryResponse.js';
 export type { AppResponse } from './models/AppResponse.js';
+export type { AppRestartNotRunningResponse } from './models/AppRestartNotRunningResponse.js';
 export type { AppRestartResponse } from './models/AppRestartResponse.js';
 export type { AppRoutesResponse } from './models/AppRoutesResponse.js';
 export type { ApproveApplicationStandardExceptionRequest } from './models/ApproveApplicationStandardExceptionRequest.js';
@@ -600,6 +601,10 @@ export type { ConsumerBillingStatement } from './models/ConsumerBillingStatement
 export type { ConsumerBillingStatementsResponse } from './models/ConsumerBillingStatementsResponse.js';
 export type { ConsumerBillingSummaryResponse } from './models/ConsumerBillingSummaryResponse.js';
 export type { ConsumerBillingUsageResponse } from './models/ConsumerBillingUsageResponse.js';
+export type { ConsumerCredentialField } from './models/ConsumerCredentialField.js';
+export type { ConsumerCredentialFieldsResponse } from './models/ConsumerCredentialFieldsResponse.js';
+export type { ConsumerCredentialsResponse } from './models/ConsumerCredentialsResponse.js';
+export type { ConsumerCredentialStatus } from './models/ConsumerCredentialStatus.js';
 export type { ConsumerCreditPack } from './models/ConsumerCreditPack.js';
 export type { ConsumerCreditPackSettings } from './models/ConsumerCreditPackSettings.js';
 export type { ConsumerCreditPacksResponse } from './models/ConsumerCreditPacksResponse.js';
@@ -3618,6 +3623,8 @@ export type { PutAppSecretReferenceRequest } from './models/PutAppSecretReferenc
 export type { PutAppSecretRequest } from './models/PutAppSecretRequest.js';
 export type { PutBillingConnectionRequest } from './models/PutBillingConnectionRequest.js';
 export type { PutBillingRunScheduleRequest } from './models/PutBillingRunScheduleRequest.js';
+export type { PutConsumerCredentialFieldRequest } from './models/PutConsumerCredentialFieldRequest.js';
+export type { PutConsumerCredentialRequest } from './models/PutConsumerCredentialRequest.js';
 export type { PutConsumerSignupRequest } from './models/PutConsumerSignupRequest.js';
 export type { PutDataUpstreamRequest } from './models/PutDataUpstreamRequest.js';
 export type { PutDraftBillingRunScheduleRequest } from './models/PutDraftBillingRunScheduleRequest.js';
@@ -4583,6 +4590,7 @@ export type { TriggerRoutedTo } from './models/TriggerRoutedTo.js';
 export type { TriggerWorkBinding } from './models/TriggerWorkBinding.js';
 export type { TrustedSigner } from './models/TrustedSigner.js';
 export type { UDPListenerResponse } from './models/UDPListenerResponse.js';
+export type { Ulimit } from './models/Ulimit.js';
 export type { UnclaimedLimits } from './models/UnclaimedLimits.js';
 export type { UpdateAccountBillingInfoRequest } from './models/UpdateAccountBillingInfoRequest.js';
 export type { UpdateAccountReleaseWebhookRequest } from './models/UpdateAccountReleaseWebhookRequest.js';

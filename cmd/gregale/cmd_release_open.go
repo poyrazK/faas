@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"os"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -17,6 +18,10 @@ func cmdReleaseOpen(args []string) int {
 	watch := fs.Bool("watch", false, "keep watching the selected release")
 	timeout := fs.Duration("timeout", 10*time.Minute, "maximum watch duration")
 	if err := parseInterspersed(fs, args); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 {
+		PrintUsage(os.Stderr, "usage: gregale release open URL [--rebuild ID] [--watch [--timeout DURATION]]", "release-open")
 		return 1
 	}
 	if fs.NArg() != 1 || (*rebuild != "" && !api.ValidDeploymentResponseCheckID(*rebuild)) || (*watch && *timeout <= 0) {

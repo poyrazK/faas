@@ -23,7 +23,7 @@ func cmdPostgresBackup(args []string) int {
 		return cmdPostgresBackupCheck(args[1:])
 	}
 	if len(args) == 0 || args[0] != "verify" && args[0] != "status" {
-		PrintUsage(os.Stderr, "usage: gregale "+command+" <verify|status|check|refresh|refresh-status> DATABASE", command)
+		PrintUsage(os.Stderr, "usage: gregale "+command+" <verify|status|check|refresh|refresh-status> DATABASE", "postgres")
 		return 1
 	}
 	start := args[0] == "verify"
@@ -40,7 +40,7 @@ func cmdPostgresBackup(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 1 || start && (!latest || timeout <= 0) || *runID != "" && !validPostgresRestoreDrillRunID(*runID) {
-		PrintUsage(os.Stderr, "usage: gregale "+command+" verify DATABASE --latest [--run-id UUID] [--wait] | status DATABASE [--run-id UUID]", command)
+		PrintUsage(os.Stderr, "usage: gregale "+command+" verify DATABASE --latest [--run-id UUID] [--wait] | status DATABASE [--run-id UUID]", "postgres")
 		return 1
 	}
 	client, err := authedClient()
