@@ -1,7 +1,8 @@
 # Serve static files from a public bucket
 
-A public bucket serves its objects at a path on your app's hostname, to
-anyone, without a signed URL and without waking your app. Use it for
+A public bucket puts its files on your app's hostname, under a path you
+choose. Anyone can fetch them with no signed URL, and serving them never
+wakes your app. Use it for
 images, CSS and JavaScript bundles, downloads, or a whole static site.
 
 ## Create one
@@ -44,31 +45,32 @@ downloads (`If-Range`) work.
 
 ## Limits
 
-- Anonymous reads may use at most 75% of your account's monthly request and
-  egress allowances.
-- Each bucket serves at most 100 reads per second, bursting to 200, and one
-  client address at most 10 per second per bucket, bursting to 50. Past a
-  limit, readers get `429`.
-- A read of a key that does not exist answers `404` and is not counted.
-- Objects served from the CDN's cache do not count toward your egress.
+- Anonymous traffic can spend up to 75% of the requests and egress your plan
+  includes each month.
+- Per bucket: 100 reads a second, with bursts to 200. Per visitor IP
+  address: 10 a second on each bucket, with bursts to 50. Requests over
+  either limit get `429`.
+- Requests for missing keys get `404` and are not counted.
+- Responses the CDN serves from its cache don't use your egress.
 
 ## Security
 
-A public bucket serves each object as its stored type on your app's own
-hostname, so an HTML file runs as a page of your app. That is what a static
-site needs, and also why only you and your app should write to it:
+Files in a public bucket go out with their stored content type on your app's
+hostname, so an HTML file there behaves as one of your app's pages. A static
+site depends on that, and it is the reason only you and your app should
+write to the bucket:
 
-- Keep files your users upload in a **private** bucket, and hand them out
-  with [signed URLs](object-storage-signed-urls.md), which always serve HTML
-  and SVG as attachments.
-- [Upload routes](object-storage-upload-routes.md) that write to a public
-  bucket refuse HTML, SVG, XML and JavaScript.
-- SVG and XML objects are served with `Content-Security-Policy: sandbox`,
-  so opening one directly cannot run script on your hostname.
+- Store what your users upload in a **private** bucket and share it with
+  [signed URLs](object-storage-signed-urls.md), which deliver HTML and SVG as
+  downloads.
+- [Upload routes](object-storage-upload-routes.md) that target a public
+  bucket reject HTML, SVG, XML and JavaScript.
+- SVG and XML are sent with `Content-Security-Policy: sandbox`, so opening
+  one in a browser cannot run script on your hostname.
 
-Reads of a public mount are served before your app's edge rules and access
-control: IP, JWT, geo and rate-limit rules, and Basic or bearer auth on the
-app, do not apply to them. Put anything that needs those behind your app.
+Public-mount reads never reach your app's edge rules or access control. IP,
+JWT, geo and rate-limit rules, and Basic or bearer auth on the app, do not
+see them, so keep anything that needs those behind your app.
 
 ## Several mounts
 

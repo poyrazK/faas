@@ -16,7 +16,7 @@ uploads.
 
 ## Create the client on Gregale
 
-Bind the bucket to your app:
+Give the app a bucket first:
 
 ```sh
 gregale add bucket uploads --app my-api
@@ -62,13 +62,14 @@ const s3 = new S3Client({
 
 ## Settings that matter
 
-- `forcePathStyle: true`. Without it the SDK sends requests to
-  `uploads.s3.gregale.dev`, which does not exist, and fails with a DNS error.
-- `requestChecksumCalculation: "WHEN_REQUIRED"`. Recent v3 releases sign a
-  CRC32 checksum into every presigned PUT and upload-part URL. When you
-  presign before you have the file, that is the checksum of an empty body,
-  and Gregale refuses the browser's upload of the real file because it
-  checks signed checksums. Direct uploads from the SDK work either way.
+- `forcePathStyle: true` keeps the bucket name in the path. Leave it out and
+  the SDK calls `uploads.s3.gregale.dev`, a host that does not exist, so
+  every request fails to resolve.
+- `requestChecksumCalculation: "WHEN_REQUIRED"` stops newer v3 versions from
+  adding a CRC32 checksum to presigned PUT and upload-part URLs. A URL you
+  presign before the file exists would carry the checksum of zero bytes, and
+  Gregale, which enforces signed checksums, would reject the real upload.
+  Uploads the SDK sends itself are unaffected.
 
 ## Upload and download
 
@@ -106,8 +107,9 @@ await new Upload({
 }).done();
 ```
 
-Keep `queueSize` at 4, its default. The endpoint runs a few uploads per
-account at once and answers `503 SlowDown` when more wait too long.
+Leave `queueSize` at its default of 4: the endpoint accepts only a few
+concurrent uploads per account, and parts that queue too long come back as
+`503 SlowDown`.
 
 ## Presigned URLs
 
@@ -133,10 +135,10 @@ Sign with the client that has `requestChecksumCalculation: "WHEN_REQUIRED"`,
 or the upload is refused (see above). Presigned POST (`createPresignedPost`)
 is not supported; use a PUT URL.
 
-A web page on your own domain is a cross-origin caller of `s3.gregale.dev`,
-so the browser checks CORS first. Bucket CORS rules are not generally
-available yet, so for uploads from your own site's pages, send the file to
-your app and write it from there.
+Pages on your own domain call `s3.gregale.dev` cross-origin, so the browser
+asks for CORS permission first, and per-bucket CORS rules are still in
+preview. From those pages, post the file to your app and let the app write
+it to the bucket.
 
 To skip the S3 SDK in your backend, ask Gregale for the URL instead; see
 [Share and upload single objects with signed URLs](object-storage-signed-urls.md).
