@@ -42,6 +42,10 @@ investigation there.
 - `gregale_list_error_groups`: which errors recur, and since when.
 - `gregale_get_logs`: the app's output, filtered by severity, deployment or
   text.
+  For a Compose project, if `gregale_list_project_services` is available, use it
+  with the project slug, then call `gregale_get_logs` with `project` and one
+  `service` instead of `app`. Keep the exact deployment ID when required by
+  the connection.
 - `gregale_get_metrics`: the app's recent metrics. Check its `source`
   field: zero values alone do not mean the app is healthy.
 

@@ -16,7 +16,9 @@ import (
 )
 
 type logsArgs struct {
-	App          string `json:"app" jsonschema:"App slug"`
+	App          string `json:"app,omitempty" jsonschema:"App slug; omit when using project and service"`
+	Project      string `json:"project,omitempty" jsonschema:"Project slug; pass with service instead of app"`
+	Service      string `json:"service,omitempty" jsonschema:"One Compose service name; discover with gregale_list_project_services"`
 	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Requires deployment log access"`
 	Limit        int    `json:"limit,omitempty" jsonschema:"1 to 100 (default 20)"`
 	Level        string `json:"level,omitempty" jsonschema:"info, warn, or error"`
@@ -52,6 +54,10 @@ func validateLogs(args logsArgs) error {
 	if err := validateSegment(args.App, "app"); err != nil {
 		return err
 	}
+	return validateLogFilters(args)
+}
+
+func validateLogFilters(args logsArgs) error {
 	if args.DeploymentID != "" {
 		if err := validateSegment(args.DeploymentID, "deployment_id"); err != nil {
 			return err
@@ -74,6 +80,9 @@ func validateLogs(args logsArgs) error {
 func (m *management) getLogs(ctx context.Context, args logsArgs) (any, error) {
 	if m.opts.Environments != nil && args.DeploymentID == "" {
 		return nil, invalid("deployment_required", "environment-restricted connections require an exact consented deployment ID for logs")
+	}
+	if args.Project != "" || args.Service != "" {
+		return m.getProjectServiceLogs(ctx, args)
 	}
 	if err := validateLogs(args); err != nil {
 		return nil, err
