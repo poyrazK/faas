@@ -808,6 +808,13 @@ func TestCmdSecretsSetBuildOnly(t *testing.T) {
 	if code := main.CmdSecrets([]string{"set", "--app", "x", "NPM_TOKEN=value", "--build-only", "--class", api.SecretClassEphemeral}); code != 1 {
 		t.Fatalf("--build-only with --class ephemeral exit = %d, want 1", code)
 	}
+	// No workload acknowledges a build-only secret, so waiting would only time out.
+	if code := main.CmdSecrets([]string{"set", "--app", "x", "NPM_TOKEN=value", "--build-only", "--wait-for-ack"}); code != 1 {
+		t.Fatalf("--build-only with --wait-for-ack exit = %d, want 1", code)
+	}
+	if got := main.SecretDeliveryRowLabel(main.SecretClassDeliveryStatus(api.SecretClassBuild, "pending"), true, nil); got != "builds only, never delivered to the app" {
+		t.Fatalf("build-only delivery label = %q", got)
+	}
 }
 
 func TestCmdSecretsSetRestartUsesFreshRestartAfterWrites(t *testing.T) {

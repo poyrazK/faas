@@ -9501,7 +9501,7 @@ var cliCommands = []cliCommand{
 				{Name: "delivery-status", Short: "filter runtime-start delivery; unknown includes missing or inconsistent current-version evidence", Value: "STATUS", ClosedSet: secretDeliveryFilterValues},
 				{Name: "app", Short: "app slug (defaults to linked project app)", Value: "slug"},
 				{Name: "scope", Short: "env scope filter (defaults to linked project environment)", Value: "SCOPE|__all__"},
-				{Name: "class", Short: "filter by class (persistent, ephemeral or build-only)", Value: "CLASS", ClosedSet: secretClassValues},
+				{Name: "class", Short: "filter by class (persistent, ephemeral or build)", Value: "CLASS", ClosedSet: secretClassValues},
 				{Name: "older-than", Short: "filter to secrets not updated within a duration (for example 90d or 2160h); unknown timestamps are excluded", Value: "DURATION"},
 			}},
 			{Name: "set", Short: "Set a sealed secret", Examples: []string{"gregale env set --file secrets.env --dry-run", "gregale env set --app my-api --interactive", "gregale env set --app my-api DATABASE_URL=\"$DATABASE_URL\"", "printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env set --app my-api --from-stdin", "gregale env set --app my-api DATABASE_URL=\"$DATABASE_URL\" --restart", "gregale env set --app my-api SESSION_TOKEN=\"$SESSION_TOKEN\" --class ephemeral", "gregale env set --app my-api NPM_TOKEN=\"$NPM_TOKEN\" --build-only"}, Positionals: []string{"[<slug>]", "[<KEY=VALUE>...]"}, Flags: []cliFlag{
@@ -9541,7 +9541,7 @@ var cliCommands = []cliCommand{
 			{Name: "list-all", Short: "List every secret across apps", Examples: []string{"gregale secrets list-all --class ephemeral", "gregale secrets list-all --older-than 90d"}, Flags: []cliFlag{
 				{Name: "before", Short: "pagination cursor from a previous call's next_before", Value: "slug|key"},
 				{Name: "limit", Short: "page size (1..100; server caps at 100)", Value: "N"},
-				{Name: "class", Short: "filter this page by class (persistent, ephemeral or build-only)", Value: "CLASS", ClosedSet: secretClassValues},
+				{Name: "class", Short: "filter this page by class (persistent, ephemeral or build)", Value: "CLASS", ClosedSet: secretClassValues},
 				{Name: "older-than", Short: "filter this page to secrets not updated within a duration; unknown timestamps are excluded", Value: "DURATION"},
 			}},
 			{Name: "audit", Short: "Audit secret value age without exposing values", Notes: []string{

@@ -105,8 +105,8 @@ func secretsList(args []string) int {
 	fs := newFlagSet("secrets list", flag.ContinueOnError)
 	app := fs.String("app", "", "app slug (defaults to linked project app)")
 	scope := fs.String(secretsCmdScopeFlag, "", "env scope filter (defaults to linked project environment; '__all__' returns nested secrets_by_scope)")
-	secretClass := fs.String("class", "", "filter by snapshot-retention class (persistent or ephemeral)")
-	deliveryStatus := fs.String("delivery-status", "", "filter runtime-start delivery: delivered, pending, failed, or unknown (includes unconfirmed versions)")
+	secretClass := fs.String("class", "", "filter by class (persistent, ephemeral or build)")
+	deliveryStatus := fs.String("delivery-status", "", "filter runtime-start delivery: delivered, pending, failed, unknown (includes unconfirmed versions), or build-only")
 	olderThan := fs.String("older-than", "", "filter secrets not updated within a duration (for example 90d or 2160h)")
 	var keys []string
 	fs.Func("key", "include an exact secret key name (repeatable)", func(key string) error {
@@ -239,7 +239,7 @@ func renderSecretsByScope(w io.Writer, app string, resp *api.AppSecretListRespon
 	for _, s := range scopes {
 		for _, row := range resp.SecretsByScope[s] {
 			_, _ = fmt.Fprintf(w, "  %-48s %-10s · %s · %s%s\n", s+"/"+row.Key, secretClassLabel(row.SecretClass),
-				secretDeliveryRowLabel(row.DeliveryStatus, row.RuntimeReloadTargetsComplete, row.RuntimeReloadObservations), secretRuntimeReloadLabel(row.DeliveryVersion,
+				secretDeliveryRowLabel(secretClassDeliveryStatus(row.SecretClass, row.DeliveryStatus), row.RuntimeReloadTargetsComplete, row.RuntimeReloadObservations), secretRuntimeReloadLabel(row.DeliveryVersion,
 					row.LastRuntimeReloadVersion, row.LastRuntimeReloadProjection, row.LastRuntimeReloadSignal, row.LastRuntimeReloadInstanceID,
 					row.RuntimeReloadObservations, row.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(row.UpdatedAt)+secretValueAgeSuffix(row.ValueChangedAt, time.Now()))
 		}
@@ -271,7 +271,7 @@ func renderFlatSecrets(w io.Writer, app string, resp *api.AppSecretListResponse)
 	_, _ = fmt.Fprintf(w, "%s: %d/%d secrets%s\n", app, resp.Count, resp.Quota, uncountedSecretsNote(len(resp.Secrets), resp.Count))
 	for _, s := range resp.Secrets {
 		_, _ = fmt.Fprintf(w, "  %-48s %-10s · %s · %s%s\n", scopeOrDefault(s.Scope)+"/"+s.Key, secretClassLabel(s.SecretClass),
-			secretDeliveryRowLabel(s.DeliveryStatus, s.RuntimeReloadTargetsComplete, s.RuntimeReloadObservations), secretRuntimeReloadLabel(s.DeliveryVersion,
+			secretDeliveryRowLabel(secretClassDeliveryStatus(s.SecretClass, s.DeliveryStatus), s.RuntimeReloadTargetsComplete, s.RuntimeReloadObservations), secretRuntimeReloadLabel(s.DeliveryVersion,
 				s.LastRuntimeReloadVersion, s.LastRuntimeReloadProjection, s.LastRuntimeReloadSignal, s.LastRuntimeReloadInstanceID,
 				s.RuntimeReloadObservations, s.RuntimeReloadTargetsComplete), secretUpdatedAtSuffix(s.UpdatedAt)+secretValueAgeSuffix(s.ValueChangedAt, time.Now()))
 	}
@@ -446,8 +446,11 @@ func secretFailedWithoutInstance(status string, targetsComplete bool, targets []
 }
 
 func secretDeliveryLabel(status string) string {
-	if status == "" {
+	switch status {
+	case "":
 		return "delivery unknown"
+	case secretDeliveryBuildOnly:
+		return "builds only, never delivered to the app"
 	}
 	return "delivery " + status
 }
@@ -644,7 +647,7 @@ func secretsSet(args []string) int {
 	}
 	if *plain {
 		if *fromStdin || *interactive || fileSpecified || *secretClass != "" || *buildOnly || *waitForAck || *restart || *dryRun || rotateDays > 0 {
-			return printErr("Invalid --plain", errors.New("--plain takes KEY=VALUE arguments only; it cannot be combined with --file, --from-stdin, --interactive, --class, --wait-for-ack, --restart, --rotate-every or --dry-run"))
+			return printErr("Invalid --plain", errors.New("--plain takes KEY=VALUE arguments only; it cannot be combined with --file, --from-stdin, --interactive, --class, --build-only, --wait-for-ack, --restart, --rotate-every or --dry-run"))
 		}
 		return setPlainVariables(*app, *scope, positionals)
 	}
@@ -657,6 +660,10 @@ func secretsSet(args []string) int {
 	}
 	if !validSecretClass(*secretClass) {
 		return printErr("Invalid secret class", errors.New("--class must be "+secretClassChoices))
+	}
+	if *secretClass == api.SecretClassBuild && *waitForAck {
+		// No workload receives a build-only secret, so none acknowledges it.
+		return printErr("Invalid secret wait options", errors.New("--wait-for-ack does not apply to build-only secrets: the app never receives them"))
 	}
 	if *interactive {
 		if *fromStdin || len(positionals) != 0 || *restart || *dryRun || *waitForAck || timeoutSpecified || rotateDays > 0 {
@@ -750,14 +757,7 @@ func secretsSet(args []string) int {
 	}
 
 	printMutationTarget(*app, *scope, appSource, scopeSource)
-	var becomingBuildOnly []string
-	if *secretClass == api.SecretClassBuild {
-		becomingBuildOnly = secretsBecomingBuildOnly(context.Background(), client, *app, *scope, pairs)
-	}
 	code := writeSecretsPairs(context.Background(), client, *app, pairs, *scope, *secretClass, *restart, secretSetWaitOptions{enabled: *waitForAck, timeout: *timeout})
-	if code == 0 && *secretClass == api.SecretClassBuild {
-		warnBuildOnlySecrets(pairs, becomingBuildOnly)
-	}
 	if code != 0 || rotateDays == 0 {
 		return code
 	}
@@ -818,6 +818,10 @@ func warnPlatformOwnedEnvKey(key string) {
 }
 
 func writeSecretsPairs(ctx context.Context, client *Client, app string, pairs []secretsPair, scope, secretClass string, restart bool, waitOptions ...secretSetWaitOptions) int {
+	var becomingBuildOnly []string
+	if secretClass == api.SecretClassBuild {
+		becomingBuildOnly = secretsBecomingBuildOnly(ctx, client, app, scope, pairs)
+	}
 	keys := make([]string, 0, len(pairs))
 	for _, p := range pairs {
 		if err := client.SetSecretWithScopeAndClass(ctx, app, p.Key, p.Value, scope, secretClass); err != nil {
@@ -831,6 +835,9 @@ func writeSecretsPairs(ctx context.Context, client *Client, app string, pairs []
 			PrintOK(osStdout, "%s set (scope=%s)", p.Key, scopeOrDefault(scope))
 			warnPlatformOwnedEnvKey(p.Key)
 		}
+	}
+	if secretClass == api.SecretClassBuild {
+		warnBuildOnlySecrets(pairs, becomingBuildOnly)
 	}
 	printConfigGuardNotice(ctx, client, app, scope)
 	if len(waitOptions) > 0 && waitOptions[0].enabled {

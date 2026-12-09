@@ -9875,10 +9875,22 @@ func sealedEnvDeliveryFromRowsWithIntent(rows []state.AppSecret, accountID, appI
 			return sealedEnvDelivery{}, fmt.Errorf("secret %q is restricted to release tasks", source)
 		}
 	}
+	var withheld []string
 	for envKey, ref := range refs {
-		if !allowed[strings.TrimPrefix(ref, api.SecretRefPrefix)] {
+		source := strings.TrimPrefix(ref, api.SecretRefPrefix)
+		if !allowed[source] {
+			if _, explicit := requestedSources[source]; explicit && index[source].SecretClass == state.SecretClassBuild {
+				withheld = append(withheld, envKey)
+			}
 			delete(refs, envKey)
 		}
+	}
+	if len(withheld) > 0 {
+		// Names only: a reference to a build-only secret leaves its key unset,
+		// and this is the trail from a missing variable back to the class.
+		sort.Strings(withheld)
+		slog.Default().Info("sched: build-only secrets withheld from workload",
+			"app_id", appID, "scope", scope, "env_keys", strings.Join(withheld, ","))
 	}
 	if release {
 		for _, row := range eligible {

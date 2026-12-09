@@ -4665,10 +4665,10 @@ List sealed secrets
 | `--follow` | follow metadata changes; JSON emits snapshot/change/unavailable events (also --watch) |  |
 | `--interval <DURATION>` | watch poll interval (1s to 1h; default 5s) |  |
 | `--timeout <DURATION>` | watch duration (zero until interrupted); expiry exits 124 |  |
-| `--delivery-status <STATUS>` | filter runtime-start delivery; unknown includes missing or inconsistent current-version evidence | one of `delivered` · `pending` · `failed` · `unknown` |
+| `--delivery-status <STATUS>` | filter runtime-start delivery; unknown includes missing or inconsistent current-version evidence | one of `delivered` · `pending` · `failed` · `unknown` · `build-only` |
 | `--app <slug>` | app slug (defaults to linked project app) |  |
 | `--env <SCOPE|__all__>` | env scope filter (defaults to linked project environment) (also --scope) |  |
-| `--class <CLASS>` | filter by class (persistent, ephemeral or build-only) | one of `persistent` · `ephemeral` · `build` |
+| `--class <CLASS>` | filter by class (persistent, ephemeral or build) | one of `persistent` · `ephemeral` · `build` |
 | `--older-than <DURATION>` | filter to secrets not updated within a duration (for example 90d or 2160h); unknown timestamps are excluded |  |
 
 Examples:

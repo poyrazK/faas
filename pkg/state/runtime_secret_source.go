@@ -65,7 +65,11 @@ func ResolveRuntimeSecretSources(snapshot RuntimeAppValuesSnapshot, intent AppEn
 		if row, ok := index[key]; ok && row.SecretClass == SecretClassBuild && len(row.Ciphertext) > 0 {
 			if _, mapped := refs[key]; !mapped {
 				// A build-only secret is no serving grant: builds read it by
-				// its own key even when the deployment grants others.
+				// its own key even when the deployment grants others. The
+				// release-only rule still applies.
+				if err := CheckBuildSecretSource(row, key, api.SecretRefPrefix+key); err != nil {
+					return nil, nil, fmt.Errorf("%w: environment key %q: %w", ErrRuntimeSecretReleaseOnly, key, err)
+				}
 				sources = append(sources, RuntimeSecretSource{Key: key, Ciphertext: append([]byte(nil), row.Ciphertext...)})
 				continue
 			}
