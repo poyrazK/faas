@@ -82,7 +82,7 @@ const SandboxCredentialPlaceholderPrefix = "gregale_ph_"
 
 var (
 	sandboxCredentialEnvPattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
-	sandboxCredentialHeaderPattern = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$")
+	sandboxCredentialHeaderPattern = regexp.MustCompile(fmt.Sprintf("^[!#$%%&'*+.^_`|~0-9A-Za-z-]{1,%d}$", SandboxCredentialFieldNameMaxBytes))
 	sandboxCredentialPlaceholderRE = regexp.MustCompile(`^gregale_ph_[a-z2-7]{32}$`)
 )
 
@@ -190,7 +190,7 @@ func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
 			}
 		}
 		for _, q := range c.Query {
-			if q == "" || len(q) > 64 || strings.ContainsAny(q, "&=#\x00") {
+			if q == "" || len(q) > SandboxCredentialFieldNameMaxBytes || strings.ContainsAny(q, "&=#\x00") {
 				return ErrValidation(fmt.Sprintf("%s.query: %q is not a query parameter name", at, q))
 			}
 		}

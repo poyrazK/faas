@@ -69,7 +69,7 @@ func TestJobSecretsBrokeredIntoTheSession(t *testing.T) {
 
 	admission := agentstore.SandboxAdmission{AccountID: account, NetworkMode: api.SandboxNetworkWeb}
 	r := httptest.NewRequest(http.MethodPost, "/v1/sandbox-jobs", nil)
-	if prob := f.h.JobCredentials(r, pro(), &input, &admission); prob != nil {
+	if prob := f.h.JobCredentials(r, pro(), &input, &admission, false); prob != nil {
 		t.Fatalf("job credentials: %+v", prob)
 	}
 	if len(admission.Credentials) != 1 || admission.Credentials[0].Env != "GITHUB_TOKEN" || admission.Credentials[0].Hosts[0] != "api.github.com" {
@@ -93,8 +93,22 @@ func TestJobSecretsBrokeredIntoTheSession(t *testing.T) {
 
 	// A session without a network has nowhere to send a brokered value.
 	none := agentstore.SandboxAdmission{AccountID: account, NetworkMode: api.SandboxNetworkNone}
-	if prob := f.h.JobCredentials(r, pro(), &input, &none); prob == nil {
+	if prob := f.h.JobCredentials(r, pro(), &input, &none, false); prob == nil {
 		t.Fatal("a job without a network admitted a brokered secret")
+	}
+
+	// A dry run validates the bindings but opens and seals nothing.
+	opened := false
+	f.h.JobSecrets.Open = func(c []byte) (string, []byte, error) { opened = true; return jobSecretOpen(c) }
+	checked := agentstore.SandboxAdmission{AccountID: account, NetworkMode: api.SandboxNetworkWeb}
+	if prob := f.h.JobCredentials(r, pro(), &input, &checked, true); prob != nil {
+		t.Fatalf("check: %+v", prob)
+	}
+	if opened || checked.CredentialsSealed != nil || checked.CredentialsSet != "" {
+		t.Fatalf("check opened %v or sealed %+v", opened, checked)
+	}
+	if prob := f.h.JobCredentials(r, pro(), &input, &none, true); prob == nil {
+		t.Fatal("a check without a network admitted a brokered secret")
 	}
 }
 

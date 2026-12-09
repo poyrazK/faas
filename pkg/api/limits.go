@@ -12997,6 +12997,16 @@ var (
 	// keeps per brokered registration: a *. host would otherwise let a
 	// guest mint one per made-up name.
 	AgentEgressBrokerLeavesMax = 64
+	// AgentEgressBrokerUpstreamConnsMax bounds the upstream connections one
+	// brokered VM connection opens: HTTP/2 multiplexes many requests on one
+	// VM connection, and each could otherwise dial its own.
+	AgentEgressBrokerUpstreamConnsMax = 4
+	// AgentEgressBrokerStreamsMax bounds the concurrent HTTP/2 streams on one
+	// brokered VM connection.
+	AgentEgressBrokerStreamsMax = 64
+	// SandboxCredentialFieldNameMaxBytes bounds a credential's header or
+	// query parameter name.
+	SandboxCredentialFieldNameMaxBytes = 64
 	// SandboxCredentialsSealedPlainMaxBytes bounds a session's sealed
 	// credentials blob before sealing: apid refuses a larger set and vmmd a
 	// larger blob (ADR-20261208174206 §6).

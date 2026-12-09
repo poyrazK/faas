@@ -32,7 +32,7 @@ func (h *Handler) CheckJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 		check.SnapshotID = id.String()
 	}
 	req := agentstore.SandboxJobInput{CreateSandboxJobRequest: check.CreateSandboxJobRequest}
-	admission, timeout, err := h.prepareJob(r, acct, &req, check.LocalSourceBytes)
+	admission, timeout, err := h.prepareJob(r, acct, &req, check.LocalSourceBytes, true)
 	if err != nil {
 		api.WriteProblem(w, h.sandboxJobProblem(acct, err))
 		return

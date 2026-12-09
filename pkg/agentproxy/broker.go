@@ -51,7 +51,7 @@ const OutcomeBrokerTLS = "broker_tls"
 var placeholderPattern = regexp.MustCompile(`^gregale_ph_[a-z2-7]{32}$`)
 
 // headerNamePattern is an HTTP field name (RFC 9110 token).
-var headerNamePattern = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$")
+var headerNamePattern = regexp.MustCompile(fmt.Sprintf("^[!#$%%&'*+.^_`|~0-9A-Za-z-]{1,%d}$", api.SandboxCredentialFieldNameMaxBytes))
 
 // BrokerCredential is one credential as vmmd registers it.
 type BrokerCredential struct {
@@ -115,7 +115,8 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 		}
 		seen[c.Placeholder] = true
 		if !api.ValidSandboxCredentialValue(c.Value) {
-			return nil, fmt.Errorf("%w: credential %d: a value is 1 to %d bytes of printable ASCII", ErrBadBroker, i, BrokerValueMaxBytes)
+			return nil, fmt.Errorf("%w: credential %d: a value is %d to %d bytes of printable ASCII", ErrBadBroker, i,
+				api.SandboxCredentialValueMinBytes, BrokerValueMaxBytes)
 		}
 		if len(c.Hosts) == 0 || len(c.Hosts) > BrokerHostsMax {
 			return nil, fmt.Errorf("%w: credential %d: 1 to %d hosts", ErrBadBroker, i, BrokerHostsMax)
@@ -138,7 +139,7 @@ func NewBroker(spec BrokerSpec, now func() time.Time) (*Broker, error) {
 			headers = append(headers, http.CanonicalHeaderKey(h))
 		}
 		for _, q := range c.Query {
-			if q == "" || len(q) > 64 || strings.ContainsAny(q, "&=#\x00") {
+			if q == "" || len(q) > api.SandboxCredentialFieldNameMaxBytes || strings.ContainsAny(q, "&=#\x00") {
 				return nil, fmt.Errorf("%w: credential %d: bad query name %q", ErrBadBroker, i, q)
 			}
 		}

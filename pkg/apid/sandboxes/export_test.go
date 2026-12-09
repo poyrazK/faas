@@ -10,8 +10,8 @@ import (
 )
 
 // JobCredentials exposes jobCredentials to sandboxes_test.
-func (h *Handler) JobCredentials(r *http.Request, acct state.Account, req *agentstore.SandboxJobInput, a *agentstore.SandboxAdmission) *api.Problem {
-	return h.jobCredentials(r, acct, req, a)
+func (h *Handler) JobCredentials(r *http.Request, acct state.Account, req *agentstore.SandboxJobInput, a *agentstore.SandboxAdmission, check bool) *api.Problem {
+	return h.jobCredentials(r, acct, req, a, check)
 }
 
 // CommandEnv exposes commandEnv to sandboxes_test.

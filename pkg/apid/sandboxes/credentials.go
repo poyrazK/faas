@@ -46,6 +46,8 @@ type credentialCaller struct {
 	// Groups refuses secret group sources when the caller may not use the
 	// account's groups (§4); nil allows them.
 	Groups *api.Problem
+	// Check validates only: a dry run makes no CA and seals nothing.
+	Check bool
 }
 
 var placeholderEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -105,6 +107,9 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	}
 	if prob := h.credentialHostsAllowed(ctx, acct, hosts, modelChosen, a); prob != nil {
 		return prob
+	}
+	if caller.Check {
+		return nil
 	}
 	set := uuid.NewString()
 	namespace := api.SandboxCredentialsNamespace(set)

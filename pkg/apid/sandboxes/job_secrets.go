@@ -234,8 +234,10 @@ func (s *SandboxJobSecretService) open(ctx context.Context, account, bindingID s
 }
 
 // jobCredentials makes a job's brokered secrets credentials of its session
-// (ADR-20261208174206 §8), once bind has resolved their bindings.
-func (h *Handler) jobCredentials(r *http.Request, acct state.Account, req *agentstore.SandboxJobInput, a *agentstore.SandboxAdmission) *api.Problem {
+// (ADR-20261208174206 §8), once bind has resolved their bindings. A check
+// opens no secret: it validates the bindings with a stand-in value.
+func (h *Handler) jobCredentials(r *http.Request, acct state.Account, req *agentstore.SandboxJobInput, a *agentstore.SandboxAdmission,
+	check bool) *api.Problem {
 	var creds []api.SandboxCredential
 	defer func() {
 		for i := range creds {
@@ -250,6 +252,10 @@ func (h *Handler) jobCredentials(r *http.Request, acct state.Account, req *agent
 		if s == nil || s.Vault == nil || s.Open == nil {
 			return api.ErrSandboxJobSecretUnavailable()
 		}
+		if check {
+			creds = append(creds, *binding.SandboxCredential(strings.Repeat("x", api.SandboxCredentialValueMinBytes)))
+			continue
+		}
 		value, _, prob := s.open(r.Context(), acct.ID, binding.BindingID)
 		if prob != nil {
 			return prob
@@ -260,7 +266,7 @@ func (h *Handler) jobCredentials(r *http.Request, acct state.Account, req *agent
 	if len(creds) == 0 {
 		return nil
 	}
-	return h.credentials(r.Context(), acct, creds, credentialCaller{By: sessionCreator(r, acct)}, a)
+	return h.credentials(r.Context(), acct, creds, credentialCaller{By: sessionCreator(r, acct), Check: check}, a)
 }
 
 func (h *Handler) sandboxJobUsesSecrets(ctx context.Context, account, sandbox string) (bool, error) {

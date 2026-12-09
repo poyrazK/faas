@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // brokerHandshakeTimeout bounds the VM's TLS handshake with the proxy.
@@ -60,6 +62,9 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		TLSHandshakeTimeout: 10 * time.Second,
 		IdleConnTimeout:     90 * time.Second,
 		MaxIdleConnsPerHost: 4,
+		// One VM connection carries many HTTP/2 streams: it gets at most
+		// this many upstream connections, and further requests wait.
+		MaxConnsPerHost: api.AgentEgressBrokerUpstreamConnsMax,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			if reg.Upstream != nil {
 				c, o, status := p.dialUpstream(ctx, rec.Egress, reg.Upstream, net.JoinHostPort(host, strconv.Itoa(int(dst.Port()))))
@@ -127,6 +132,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          log.New(io.Discard, "", 0),
+		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: api.AgentEgressBrokerStreamsMax},
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	// The server must see the *tls.Conn itself to negotiate HTTP/2; done

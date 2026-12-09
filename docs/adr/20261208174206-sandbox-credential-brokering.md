@@ -83,7 +83,7 @@ The politeness caps, the blocklist and the connection log apply as they do to a 
 
 ### 5. The session CA
 
-- At admission apid makes one ECDSA P-256 CA per session:
+- At admission apid makes one ECDSA P-256 CA per credential set: one session's, or one batch's, whose sessions share the set:
   - subject `Gregale sandbox egress <credential set>`: apid draws the CA before the session row exists, and a fork keeps its source's set (`sandbox_sessions.credentials_set`);
   - **name-constrained** to the session's credential hosts (`permittedDNSDomains`; a `*.` host permits its parent's subtree);
   - valid from one hour before creation for `SandboxCredentialCAValidity` (400 days, the longest a persistent session's lifetime cap allows).

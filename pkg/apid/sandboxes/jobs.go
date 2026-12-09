@@ -116,7 +116,7 @@ func (h *Handler) ReplayJobLocalSource(w http.ResponseWriter, r *http.Request, a
 }
 
 func (h *Handler) admitJob(r *http.Request, acct state.Account, key string, req agentstore.SandboxJobInput) (agentstore.SandboxJob, error) {
-	admission, _, err := h.prepareJob(r, acct, &req, 0)
+	admission, _, err := h.prepareJob(r, acct, &req, 0, false)
 	if err != nil {
 		return agentstore.SandboxJob{}, err
 	}
@@ -129,8 +129,10 @@ func (h *Handler) admitJob(r *http.Request, acct state.Account, key string, req 
 }
 
 // prepareJob resolves admission metadata without reserving resources or
-// opening a checkout. localSourceBytes is only set for a pending CLI upload.
-func (h *Handler) prepareJob(r *http.Request, acct state.Account, req *agentstore.SandboxJobInput, localSourceBytes int64) (agentstore.SandboxAdmission, int, error) {
+// opening a checkout. localSourceBytes is only set for a pending CLI upload;
+// check marks a dry run, which opens and seals no credential.
+func (h *Handler) prepareJob(r *http.Request, acct state.Account, req *agentstore.SandboxJobInput, localSourceBytes int64,
+	check bool) (agentstore.SandboxAdmission, int, error) {
 	var admission agentstore.SandboxAdmission
 	if prob := h.JobSecrets.bind(r, acct.ID, req); prob != nil {
 		return admission, 0, prob
@@ -166,7 +168,7 @@ func (h *Handler) prepareJob(r *http.Request, acct state.Account, req *agentstor
 	if prob != nil {
 		return admission, 0, prob
 	}
-	if prob := h.jobCredentials(r, acct, req, &admission); prob != nil {
+	if prob := h.jobCredentials(r, acct, req, &admission, check); prob != nil {
 		return admission, 0, prob
 	}
 	// An explicit allow rule fully covered by a deny rule cannot reach even

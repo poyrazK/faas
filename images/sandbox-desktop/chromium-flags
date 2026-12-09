@@ -8,7 +8,9 @@ if [ -r /etc/gregale/egress-ca.spki ]; then
   GREGALE_EGRESS_SPKI=$(tr -d '\n' < /etc/gregale/egress-ca.spki)
   case "$GREGALE_EGRESS_SPKI" in
     *[!A-Za-z0-9+/=]*|'') ;;
-    *) export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --ignore-certificate-errors-spki-list=$GREGALE_EGRESS_SPKI" ;;
+    # Chromium honours the SPKI list only with an explicit --user-data-dir;
+    # this one is its default profile, so nothing else changes.
+    *) export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --user-data-dir=${XDG_CONFIG_HOME:-$HOME/.config}/chromium --ignore-certificate-errors-spki-list=$GREGALE_EGRESS_SPKI" ;;
   esac
   unset GREGALE_EGRESS_SPKI
 fi
