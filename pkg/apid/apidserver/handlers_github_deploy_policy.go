@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -128,6 +130,10 @@ func (s *server) getGitHubDeployPolicy(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	if app.ProjectID == "" {
+		if problem := s.checkStandalonePreviewRoot(r, app); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
 		policy, problem := s.appGitHubDeployPolicy(r.Context(), app, acct)
 		if problem != nil {
 			api.WriteProblem(w, problem)
@@ -142,6 +148,50 @@ func (s *server) getGitHubDeployPolicy(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	writeJSON(w, http.StatusOK, githubDeployPolicyDTO(policy, app))
+}
+
+// The proposed app will have previews enabled. githubd makes the eligible
+// app with the lowest ID on the same installation, repository and branch
+// the root, and the response-check endpoint currently accepts only that root.
+func (s *server) checkStandalonePreviewRoot(r *http.Request, app state.App) *api.Problem {
+	query := r.URL.Query()
+	repo := query.Get("preview_repository")
+	if repo == "" {
+		return nil
+	}
+	branch := query.Get("preview_branch")
+	installation, err := strconv.ParseInt(query.Get("preview_installation"), 10, 64)
+	if err != nil || installation <= 0 || branch == "" {
+		return api.ErrValidation("preview root preflight needs a repository, branch and installation")
+	}
+	bindings, err := s.store.ListGithubInstallBindingsForAccount(r.Context(), app.AccountID)
+	if err != nil {
+		return api.ErrCapacity("could not resolve the repository preview root")
+	}
+	for id, candidate := range bindings {
+		candidateBranch := candidate.ProductionBranch
+		if candidateBranch == "" {
+			candidateBranch = "main"
+		}
+		if id >= app.ID || candidate.PreviewsOff || candidate.InstallID != installation ||
+			candidateBranch != branch || !strings.EqualFold(candidate.RepoFullName, repo) {
+			continue
+		}
+		sibling, err := s.store.AppByID(r.Context(), id)
+		if errors.Is(err, state.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return api.ErrCapacity("could not resolve the repository preview root")
+		}
+		if sibling.ProjectID == "" && sibling.PreviewOfSlug == "" &&
+			(sibling.Status == state.AppActive || sibling.Status == state.AppEvictedCold) {
+			return api.NewProblem(http.StatusConflict, "preview_verification_requires_root",
+				"GitHub Actions verification requires the preview root",
+				"Run setup for the root app of this repository and branch, or use native verification for this workload.")
+		}
+	}
+	return nil
 }
 
 func (s *server) patchGitHubDeployPolicy(w http.ResponseWriter, r *http.Request, acct state.Account) {

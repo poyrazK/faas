@@ -409,6 +409,11 @@ func cmdGithubSetup(args []string) int {
 	if !validGithubSetupBranch(branch) {
 		return printErr("Invalid production branch", errors.New("the bound or requested branch contains an unsupported character"))
 	}
+	if verification.Path != "" && currentPolicy.ProjectID == "" && bindInstallation > 0 {
+		if err := client.CheckGitHubPreviewRoot(ctx, positional[0], repoName, branch, bindInstallation); err != nil {
+			return printErr("Could not prepare GitHub Actions preview verification", err)
+		}
+	}
 	workflowBranches := parsedBranches
 	if workflowBranches == nil {
 		workflowBranches = status.DeployBranches

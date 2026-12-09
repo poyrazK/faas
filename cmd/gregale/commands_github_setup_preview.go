@@ -38,7 +38,7 @@ func githubSetupPreviewHandoff(receipt githubSetupReceipt) *githubSetupFirstPrev
 		if next.SourceRoot == "" {
 			next.SourceRoot = receipt.Policy.RootDir
 		}
-		next.WorkloadSelection = "root_only"
+		next.WorkloadSelection = "repository_preview_set"
 		if receipt.Policy.ProjectID != "" {
 			next.WorkloadSelection = "project_preview_set"
 		}
@@ -57,8 +57,8 @@ func (next githubSetupFirstPreview) write(receipt githubSetupReceipt) {
 		_, _ = fmt.Fprintf(osStdout, "  Source root: %s\n", next.SourceRoot)
 	}
 	switch next.WorkloadSelection {
-	case "root_only":
-		_, _ = fmt.Fprintf(osStdout, "  Workload: %s\n", receipt.App)
+	case "repository_preview_set":
+		_, _ = fmt.Fprintf(osStdout, "  Root workload: %s. Other apps bound to this repository and branch can share the preview.\n", receipt.App)
 	case "project_preview_set":
 		_, _ = fmt.Fprintf(osStdout, "  Root workload: %s. The preview check lists the selected project workloads.\n", receipt.App)
 	}
