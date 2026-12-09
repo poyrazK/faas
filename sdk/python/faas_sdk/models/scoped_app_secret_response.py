@@ -55,7 +55,8 @@ class ScopedAppSecretResponse:
     scope: str
     key: str
     secret_class: ScopedAppSecretResponseSecretClass
-    """Retention class applied to the named secret in this scope; ephemeral disables init and warm captures."""
+    """Class applied to the named secret in this scope; ephemeral disables init and warm captures, build keeps it
+    out of the running app."""
     created_at: datetime.datetime
     updated_at: datetime.datetime
     delivery_version: int
