@@ -130,7 +130,7 @@ func (h *Handler) stepJob(ctx context.Context, job *agentstore.SandboxJob) error
 	if errors.Is(err, agentstore.ErrNotFound) || err == nil && (agentstore.SandboxTerminal(sb.State) || sb.CloseRequestedAt != nil) {
 		problem := api.ErrCapacity("the sandbox ended before the job completed")
 		if err == nil {
-			job.Progress.Failure = sandboxJobSessionFailure(job, sb.OutcomeCode)
+			job.Progress.Failure = sandboxJobSessionFailure(job, sb.OutcomeCode, sb.OutcomeMessage)
 			if build := job.Request.TemplateBuild; build != nil && sb.OutcomeCode == api.CodeSandboxTemplateBuildUnavailable {
 				problem = api.ErrSandboxTemplateBuildUnavailable(job.Request.Template, build.BuildID)
 			}
