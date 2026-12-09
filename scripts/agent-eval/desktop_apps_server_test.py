@@ -1,4 +1,4 @@
-"""The harder desktop tasks' web apps: each one's happy path, driven over HTTP,
+"""The harder and the text desktop tasks' web apps: each one's happy path, driven over HTTP,
 passes the task's own check, and the traps (the validation error, the failed
 first save, the login) are there."""
 
@@ -19,7 +19,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import desktop_eval  # noqa: E402
 
-TASKS = {t["id"]: t for t in desktop_eval.load_tasks(HERE / "desktop_tasks_hard.json")}
+TASKS = {t["id"]: t for f in ("desktop_tasks_hard.json", "desktop_tasks_text.json")
+         for t in desktop_eval.load_tasks(HERE / f)}
 
 
 def free_port():
@@ -128,6 +129,35 @@ class Apps(unittest.TestCase):
         self.assertFalse(a.check("flaky-save")[0])
         a.post("/", {"title": "Q4 plan", "body": "Ship the desktop eval."})
         self.assertEqual(a.check("flaky-save")[0], True)
+
+    def test_tiles_record_the_picked_label(self):
+        a = self.app("tiles")
+        _, body = a.get("/")
+        self.assertIn("<canvas", body)
+        self.assertNotIn(">Orion-71<", body)  # drawn, not in the page's text
+        a.post("/", body={"tile": "Orion-1"})
+        self.assertFalse(a.check("canvas-tile")[0])
+        a.post("/", body={"tile": "Orion-71"})
+        self.assertEqual(a.check("canvas-tile")[0], True)
+
+    def test_roster_approves_by_request(self):
+        a = self.app("roster")
+        _, body = a.get("/")
+        self.assertEqual(body.count("<button>Approve</button>"), 300)
+        a.post("/", {"id": "AR-1037"})
+        self.assertFalse(a.check("roster-approve")[0])
+        a.post("/", {"id": "AR-1213"})
+        self.assertEqual(a.check("roster-approve")[0], True)
+
+    def test_prefs_count_other_changes(self):
+        a = self.app("prefs")
+        _, body = a.get("/")
+        self.assertIn("name=digest checked", body)
+        kept = {f"p{i}": "on" for i in range(60) if i % 3 == 0 and i not in (44, 51)}
+        a.post("/", {**kept, "signin": "on"})
+        self.assertEqual(a.check("prefs-long")[0], True)
+        a.post("/", {**kept, "signin": "on", "p1": "on"})
+        self.assertFalse(a.check("prefs-long")[0])
 
 
 if __name__ == "__main__":

@@ -259,6 +259,9 @@ every screenshot with the tree unless the agent says `tree: false`
 (ADR-20261124075005 amendment 11, before amendment 13 made it opt-in again).
 `no-text` leaves out `find_text` and clicks by text (amendment 25); compare
 it with `tree` on an image built with `tesseract-ocr`.
+`desktop_tasks_text.json` (`--task-file`) holds targets that are hard to see,
+where text answers should matter: labels drawn on a canvas, one row's button
+far down 300 rows of small type, and two checkboxes among 60.
 
 ```sh
 docker build -f images/sandbox-desktop.Dockerfile -t gregale/sandbox-desktop:eval .   # on the desktop host
