@@ -42,6 +42,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`build`](#build) | Inspect builds, their provenance and SBOMs |
 | [`github`](#github) | Connect GitHub and bind apps to repositories |
 | [`registry`](#registry) | Manage registry credentials, signing keys and published images |
+| [`test`](#test) | Run scenario suites, lifecycle checks, load tests and chaos |
 | [`app`](#app) | Inspect, change, scale and operate apps |
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
@@ -3201,6 +3202,337 @@ Remove a registry credential
 | `--app <slug>` | app slug (or --project) |  |
 | `--project <slug>` | project slug |  |
 | `--registry <host>` | registry host | required |
+
+
+## test
+
+Run scenario suites, lifecycle checks, load tests and chaos
+
+`gregale test [<subcommand>] [--scenario <NAME>] [--suite <NAME>] [--fail-fast] [--validate] [--preflight] [--engine <ENGINE>] [--base-url <URL>] [--data <PATH>] [--load] [--vus <N>] [--rate <N>] [--iterations <N>] [--duration <DURATION>] [--pacing <DURATION>] [--progress] [--baseline <PATH>] [--sweep-baseline <PATH>] [--recovery-baseline <PATH>] [--profile <PROFILE>] [--repeat <N>] [--max-workload-minutes <N>] [--manifest <PATH>] [--report <PATH>] [--junit <PATH>] [--html <PATH>] [--verbose]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--scenario <NAME>` | scenario declared in gregale-test.yaml |  |
+| `--suite <NAME>` | named suite; run members sequentially in declaration order |  |
+| `--fail-fast` | stop after the first failed run and cleanup; report remaining runs as skipped |  |
+| `--validate` | validate local scenario sources without a platform login |  |
+| `--preflight` | check account entitlements and developer app capacity |  |
+| `--engine <ENGINE>` | execution engine (default real-vm) | one of `real-vm` · `local` · `simulated` |
+| `--base-url <URL>` | loopback origin or https://&lt;app&gt;.gregale.dev (optional with local.command) |  |
+| `--data <PATH>` | JSON or CSV case data, one run per row (real-vm rows share one deploy per profile) |  |
+| `--load` | repeat native HTTP journeys concurrently with the local engine |  |
+| `--vus <N>` | concurrent users or arrival-rate concurrency cap (1..50, default 1) |  |
+| `--rate <N>` | target journeys per second with --load and duration (1..1000) |  |
+| `--iterations <N>` | total journeys for --load (1..10000, default 100) |  |
+| `--duration <DURATION>` | schedule journeys for this duration with --load (1s..5m) |  |
+| `--pacing <DURATION>` | pause between each user&#39;s load journeys (0s..1m) |  |
+| `--progress` | print live load progress to stderr |  |
+| `--baseline <PATH>` | compare local load with a saved successful JSON report; apply regression budgets |  |
+| `--sweep-baseline <PATH>` | compare resilience sweeps with a saved JSON report |  |
+| `--recovery-baseline <PATH>` | compare resilience recovery with a saved successful JSON report |  |
+| `--profile <PROFILE>` | required lifecycle (default all) | one of `warm` · `cold` · `restored` · `all` |
+| `--repeat <N>` | runs per lifecycle profile or local case (1..20) |  |
+| `--max-workload-minutes <N>` | abort if the estimated VM workload-minute ceiling exceeds N |  |
+| `--manifest <PATH>` | scenario manifest path |  |
+| `--report <PATH>` | write a JSON report |  |
+| `--junit <PATH>` | write a JUnit XML report |  |
+| `--html <PATH>` | write a standalone HTML report |  |
+| `--verbose` | stream each test workload&#39;s full deploy output |  |
+
+Examples:
+
+```sh
+gregale test init --from openapi.yaml --project my-api
+gregale test import --from collection.json --project my-api
+gregale test --validate
+gregale test --suite smoke --engine local --fail-fast --junit test-results.xml
+gregale test --suite smoke --engine local --report test-results.json --junit test-results.xml --html test-results.html
+gregale test compare baseline.json current.json --budget test-budget.yaml --html comparison.html
+gregale test --suite regression --validate
+gregale test --scenario customer-export --preflight
+gregale test --scenario customer-export --profile restored --repeat 3 --max-workload-minutes 135 --report test-results.json --junit test-results.xml
+gregale test --scenario api-smoke --engine local
+gregale test --scenario api-smoke --engine local --load --baseline baseline.json --report current.json --junit current.xml
+gregale test --scenario customer-export --engine local --base-url http://localhost:3000 --data cases.json
+gregale test --scenario api-smoke --engine local --base-url http://localhost:3000 --load --vus 5 --duration 30s --pacing 100ms --progress
+gregale test --scenario api-smoke --engine local --load --rate 20 --duration 30s --vus 10 --progress
+gregale test --scenario customer-export --engine simulated
+```
+
+### test chaos
+
+Run one scenario profile with a scoped service fault
+
+`gregale test chaos --scenario <NAME> [--manifest <PATH>] --target <SERVICE> [--from <SERVICE>] [--latency <DURATION>] [--error <CODE>] [--tcp-port <PORT>] [--direction <DIRECTION>] [--bandwidth <N>] [--timeout] [--reset] [--reset-after <DURATION>] [--connect-timeout] [--connect-refused] [--dns-latency <DURATION>] [--dns-timeout] [--dns-servfail] [--dns-nxdomain] [--percent <N>] [--duration <DURATION>] [--profile <PROFILE>] [--seed <N>] [--validate]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--scenario <NAME>` | scenario declared in gregale-test.yaml | required |
+| `--manifest <PATH>` | scenario manifest path |  |
+| `--target <SERVICE>` | scenario service workload to affect | required |
+| `--from <SERVICE>` | only affect calls from this workload |  |
+| `--latency <DURATION>` | add this delay to selected requests, such as 1500ms |  |
+| `--error <CODE>` | return this synthetic HTTP 5xx status |  |
+| `--tcp-port <PORT>` | target TCP port; selects TCP latency |  |
+| `--direction <DIRECTION>` | TCP traffic direction | one of `upstream` · `downstream` · `both` |
+| `--bandwidth <N>` | TCP throughput cap in KiB/s |  |
+| `--timeout` | stall TCP traffic until the lease expires |  |
+| `--reset` | reset selected TCP connections |  |
+| `--reset-after <DURATION>` | delay before a TCP reset |  |
+| `--connect-timeout` | hold new service connections until timeout or fault clear |  |
+| `--connect-refused` | reset new service connections before reaching the target |  |
+| `--dns-latency <DURATION>` | delay private service-name DNS responses |  |
+| `--dns-timeout` | drop private service-name DNS queries |  |
+| `--dns-servfail` | return SERVFAIL for private service-name DNS queries |  |
+| `--dns-nxdomain` | return NXDOMAIN for private service-name DNS queries |  |
+| `--percent <N>` | fraction of matching requests, DNS queries, or TCP connections affected (1..100) |  |
+| `--duration <DURATION>` | maximum fault lease duration (1s..5m) |  |
+| `--profile <PROFILE>` | real-VM lifecycle profile | one of `warm` · `cold` · `restored` |
+| `--seed <N>` | deterministic fault-selection seed |  |
+| `--validate` | check the manifest and chaos plan without deploying |  |
+
+Examples:
+
+```sh
+gregale test chaos --scenario cache-resilience --target cache --tcp-port 6379 --bandwidth 64 --direction downstream
+gregale test chaos --scenario customer-export --target inventory --error 503 --percent 10 --duration 5m
+gregale test chaos --scenario customer-export --target payment --latency 1500ms --percent 20 --from worker --profile restored
+gregale test chaos --scenario customer-export --target inventory --dns-nxdomain --percent 100
+gregale test chaos --scenario cache-resilience --target cache --tcp-port 6379 --connect-timeout --duration 8s
+gregale test chaos --scenario cache-resilience --target cache --tcp-port 6379 --connect-refused
+```
+
+### test coverage
+
+Render offline campaign coverage trends from ordered reports
+
+#### test coverage report
+
+Render offline campaign coverage trends from ordered reports
+
+`gregale test coverage report [--manifest <PATH>] --scenario <NAME> --config <PATH> --html <PATH>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest <PATH>` | campaign scenario manifest |  |
+| `--scenario <NAME>` | campaign scenario name | required |
+| `--config <PATH>` | ordered report inputs and tolerances YAML | required |
+| `--html <PATH>` | standalone HTML trend output | required |
+
+### test recovery
+
+Render recovery performance trends from campaign reports
+
+#### test recovery report
+
+Render recovery performance trends from campaign reports
+
+`gregale test recovery report [--manifest <PATH>] --scenario <NAME> --config <PATH> --html <PATH>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest <PATH>` | campaign scenario manifest |  |
+| `--scenario <NAME>` | campaign scenario name | required |
+| `--config <PATH>` | ordered reports and recovery tolerances YAML | required |
+| `--html <PATH>` | standalone HTML recovery trend output | required |
+
+Works offline on ordered reports.
+
+### test rehearse
+
+Compare two pinned Git revisions with one trusted behavior scenario
+
+`gregale test rehearse [--repo <DIR>] --base <REF> --candidate <REF> [--manifest <PATH>] --scenario <NAME> [--engine <ENGINE>] [--profile <PROFILE>] [--repeat <N>] [--max-workload-minutes <N>] [--efficiency] [--efficiency-idle-gap <DURATION>] [--efficiency-compute-budget <PERCENT>] [--validate] [--report <PATH>] [--html <PATH>] [--markdown <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--repo <DIR>` | local Git checkout containing both revisions and trusted inputs |  |
+| `--base <REF>` | baseline revision resolved once to a commit | required |
+| `--candidate <REF>` | candidate revision resolved once to a commit | required |
+| `--manifest <PATH>` | trusted manifest from the invoking checkout |  |
+| `--scenario <NAME>` | scenario with declared behavior observations | required |
+| `--engine <ENGINE>` | execution engine (default real-vm) | one of `real-vm` · `local` · `simulated` |
+| `--profile <PROFILE>` | real-vm lifecycle profile (default warm) | one of `warm` · `cold` · `restored` · `all` |
+| `--repeat <N>` | fresh runs per revision and profile (1..20; default 1) |  |
+| `--max-workload-minutes <N>` | required total real-vm workload-minute limit across both revisions |  |
+| `--efficiency` | measure steady and burst HTTP efficiency on both pinned revisions |  |
+| `--efficiency-idle-gap <DURATION>` | idle time between the two bursts (default 75s) |  |
+| `--efficiency-compute-budget <PERCENT>` | advisory compute increase budget with same-build calibration (requires at least 3 repeats) |  |
+| `--validate` | validate both snapshots without execution or platform access |  |
+| `--report <PATH>` | required combined JSON receipt for execution; new file |  |
+| `--html <PATH>` | standalone comparison HTML; new file |  |
+| `--markdown <PATH>` | comparison Markdown; new file |  |
+
+Examples:
+
+```sh
+gregale test rehearse --base main --candidate HEAD --scenario customer-export --engine simulated --report rehearsal.json --html rehearsal.html
+gregale test rehearse --base main --candidate HEAD --scenario customer-export --profile restored --max-workload-minutes 90 --report rehearsal.json
+```
+
+### test init
+
+Create public GET smoke checks from a local OpenAPI document
+
+`gregale test init --from <PATH> --project <SLUG> [--source <DIR>] [--scenario <NAME>] [--output <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <PATH>` | local OpenAPI 3.0 or 3.1 document | required |
+| `--project <SLUG>` | Gregale project slug | required |
+| `--source <DIR>` | application source directory, relative to the manifest (default: the workload holding --from; at a Compose root, the one service publishing ports; else .) |  |
+| `--scenario <NAME>` | scenario name |  |
+| `--output <PATH>` | new manifest path |  |
+
+Examples:
+
+```sh
+gregale test init --from openapi.yaml --project my-api --source .
+```
+
+### test replay
+
+Replay a failure, configuration or sweep run from a saved report
+
+`gregale test replay --from <PATH> --run-id <ID> [--manifest <PATH>] [--validate] [--report <PATH>] [--junit <PATH>] [--html <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <PATH>` | saved JSON report containing the failed run | required |
+| `--run-id <ID>` | replayable isolated run ID | required |
+| `--manifest <PATH>` | original scenario manifest |  |
+| `--validate` | validate replay without provisioning |  |
+| `--report <PATH>` | write replay JSON report |  |
+| `--junit <PATH>` | write replay JUnit report |  |
+| `--html <PATH>` | write replay HTML report |  |
+
+Examples:
+
+```sh
+gregale test replay --from failed.json --run-id RUN_ID --manifest gregale-test.yaml --validate
+gregale test replay --from failed.json --run-id RUN_ID --manifest gregale-test.yaml --report replay.json
+```
+
+Covers real-VM failures and passing recovery or duration configurations.
+
+### test minimize
+
+Minimize faults, outages, stability checks or recovery deadlines
+
+`gregale test minimize --from <PATH> --run-id <ID> --assertion <TARGET> [--mode <MODE>] [--rule-index <N>] [--resolution <DURATION>] [--max-rate-kib-per-second <N>] [--rate-resolution-kib-per-second <N>] [--percent-resolution <N>] [--max-recovery-within <DURATION>] [--duration-resolution <DURATION>] [--stability-resolution <DURATION>] [--recovery-resolution <DURATION>] [--manifest <PATH>] [--max-runs <N>] --max-workload-minutes <N> [--validate] [--report <PATH>] [--junit <PATH>] [--html <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <PATH>` | saved JSON report containing the original failure | required |
+| `--run-id <ID>` | original replayable isolated run ID | required |
+| `--assertion <TARGET>` | recovery assertion: STEP/PHASE or STEP/PHASE/REQUEST | required |
+| `--mode <MODE>` | minimize rules (default), latency, bandwidth, percent, recovery, stability, or duration | one of `rules` · `latency` · `bandwidth` · `percent` · `recovery` · `stability` · `duration` |
+| `--rule-index <N>` | required original zero-based rule index in severity modes |  |
+| `--resolution <DURATION>` | latency search resolution (default 25ms; whole milliseconds) |  |
+| `--max-rate-kib-per-second <N>` | required bandwidth search ceiling (1..1000000 KiB/s) |  |
+| `--rate-resolution-kib-per-second <N>` | bandwidth search resolution (default 1 KiB/s) |  |
+| `--percent-resolution <N>` | percentage search resolution (default 1; 1..100 percentage points) |  |
+| `--max-recovery-within <DURATION>` | required recovery deadline ceiling fitting the existing phase |  |
+| `--duration-resolution <DURATION>` | fault duration search resolution (default 100ms; whole milliseconds) |  |
+| `--stability-resolution <DURATION>` | stability observation search resolution (default 25ms; whole milliseconds) |  |
+| `--recovery-resolution <DURATION>` | recovery deadline search resolution (default 25ms; whole milliseconds) |  |
+| `--manifest <PATH>` | original scenario manifest |  |
+| `--max-runs <N>` | maximum fresh runs including confirmations (2..20; default 10) |  |
+| `--max-workload-minutes <N>` | required maximum estimated VM workload-minutes | required |
+| `--validate` | validate selection and budgets without provisioning |  |
+| `--report <PATH>` | required JSON output for execution |  |
+| `--junit <PATH>` | write minimization JUnit report |  |
+| `--html <PATH>` | write minimization HTML report |  |
+
+Examples:
+
+```sh
+gregale test minimize --from failed.json --run-id RUN_ID --assertion load/recovery --mode duration --duration-resolution 100ms --max-runs 20 --max-workload-minutes 180 --report duration.json
+gregale test minimize --from failed.json --run-id RUN_ID --assertion load/recovery --max-runs 10 --max-workload-minutes 180 --validate
+gregale test minimize --from failed.json --run-id RUN_ID --assertion load/recovery/checkout --max-runs 10 --max-workload-minutes 180 --report minimized.json --html minimized.html
+gregale test minimize --from failed.json --run-id RUN_ID --assertion load/recovery --mode stability --stability-resolution 100ms --max-runs 20 --max-workload-minutes 180 --report stability.json
+gregale test minimize --from failed.json --run-id RUN_ID --assertion load/recovery --mode recovery --max-recovery-within 10s --recovery-resolution 100ms --max-runs 20 --max-workload-minutes 180 --report deadline.json
+```
+
+### test compare
+
+Compare saved JSON run reports, enforce budgets, and write summaries
+
+`gregale test compare [--budget <PATH>] [--html <PATH>] [--markdown <PATH>] [--github-summary] <before.json> <after.json>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--budget <PATH>` | apply comparison budgets from a YAML file; fail if a check fails or is inconclusive |  |
+| `--html <PATH>` | write a standalone HTML comparison report |  |
+| `--markdown <PATH>` | write a Markdown comparison summary |  |
+| `--github-summary` | append a Markdown summary to GITHUB_STEP_SUMMARY |  |
+
+Examples:
+
+```sh
+gregale test compare baseline.json current.json
+gregale test compare baseline.json current.json --budget test-budget.yaml --markdown comparison.md
+gregale test compare baseline.json current.json --budget test-budget.yaml --github-summary
+```
+
+### test ci
+
+Set up GitHub Actions for scenario tests
+
+#### test ci init
+
+Generate GitHub Actions for scenario tests
+
+`gregale test ci init [--manifest <PATH>] [--suite <NAME>] [--engine <ENGINE>] [--load] [--repeat <N>] [--profiles <LIST>] [--max-workload-minutes <N>] [--env <NAME>] [--branch <NAME>] [--baseline-max-age-days <N>] [--workflow <PATH>] [--budget <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest <PATH>` | scenario manifest path |  |
+| `--suite <NAME>` | suite from the manifest (inferred when exactly one exists) |  |
+| `--engine <ENGINE>` | override suite engine for CI | one of `local` · `simulated` · `real-vm` |
+| `--load` | include local HTTP load execution |  |
+| `--repeat <N>` | runs per scenario (default 1; default 3 with --load) |  |
+| `--profiles <LIST>` | real-VM lifecycle profiles (all or comma-separated) |  |
+| `--max-workload-minutes <N>` | required real-VM workload-minute limit per profile job |  |
+| `--env <NAME>` | GitHub environment containing real-VM credentials (also --environment) |  |
+| `--branch <NAME>` | baseline branch for local and simulated workflows |  |
+| `--baseline-max-age-days <N>` | maximum baseline artifact age (default 30; 0 disables age check) |  |
+| `--workflow <PATH>` | new GitHub Actions workflow path |  |
+| `--budget <PATH>` | comparison budget path for local and simulated workflows |  |
+
+Examples:
+
+```sh
+gregale test ci init --manifest gregale-test.yaml --suite smoke
+gregale test ci init --manifest gregale-test.yaml --suite smoke --baseline-max-age-days 14
+gregale test ci init --manifest tests/scenario-acceptance/gregale-test.yaml --suite real-vm --engine real-vm --profiles warm,cold,restored --max-workload-minutes 135
+```
+
+Supports local, simulated and real-VM tests.
+
+### test import
+
+Create draft requests from a Postman Collection v2.1 export
+
+`gregale test import --from <PATH> --project <SLUG> [--source <DIR>] [--scenario <NAME>] [--output <PATH>] [--requests-only] [--skip-unsupported] [--status <CODE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <PATH>` | local Postman Collection v2.1 JSON export | required |
+| `--project <SLUG>` | Gregale project slug | required |
+| `--source <DIR>` | command working directory |  |
+| `--scenario <NAME>` | scenario name (default api-collection) |  |
+| `--output <PATH>` | new manifest path |  |
+| `--requests-only` | explicitly omit Postman scripts; add their assertions and setup as native steps |  |
+| `--skip-unsupported` | leave out requests that cannot be converted and list them |  |
+| `--status <CODE>` | fallback expected status without a unique saved response (default 200) |  |
+
+Examples:
+
+```sh
+gregale test import --from collection.json --project my-api
+gregale test import --from collection.json --project my-api --requests-only --status 202
+```
 
 
 ## app
