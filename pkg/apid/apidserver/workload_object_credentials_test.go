@@ -20,7 +20,7 @@ import (
 )
 
 // A service granted a sibling's bucket in gregale.yaml trades its
-// gregale:bindings token for a one-hour, prefix-scoped S3 credential the
+// gregale:bindings token for a 30-minute, prefix-scoped S3 credential the
 // gateway resolves like a compute key (ADR-20261122191423 slice 2).
 func TestWorkloadObjectCredentialsFollowBucketGrants(t *testing.T) {
 	t.Cleanup(apidserver.WithTestRecipient(t))
@@ -87,14 +87,17 @@ func TestWorkloadObjectCredentialsFollowBucketGrants(t *testing.T) {
 		return rec.Code, resp, problem
 	}
 
-	if code, _, _ := issue(""); code != http.StatusNotFound {
-		t.Fatalf("flag off: %d", code)
+	// With the flag off only keyless bindings answer (released here: the test
+	// server has no capability gate), and the app holds none.
+	if code, _, problem := issue(""); code != http.StatusForbidden || problem.Code != apidserver.CodeBindingNotGranted {
+		t.Fatalf("flag off: %d %+v", code, problem)
 	}
 	(*e.S()).EnablePlatformFlagForAll(platformflags.CrossAppBindings)
 
 	code, resp, problem := issue("")
 	if code != http.StatusOK || !strings.HasPrefix(resp.AccessKeyID, state.ObjectWorkloadCredentialAccessKeyPrefix) || resp.SecretAccessKey == "" ||
-		resp.Bucket != "assets" || resp.KeyPrefix != "rooms/" || time.Until(resp.Expiration) > time.Hour || time.Until(resp.Expiration) < 59*time.Minute {
+		resp.Bucket != "assets" || resp.KeyPrefix != "rooms/" || time.Until(resp.Expiration) > api.WorkloadObjectCredentialTTL ||
+		time.Until(resp.Expiration) < api.WorkloadObjectCredentialTTL-time.Minute {
 		t.Fatalf("issue: %d %+v %+v", code, resp, problem)
 	}
 	credential, resolved, err := store.ResolveObjectS3Credential(ctx, resp.AccessKeyID)

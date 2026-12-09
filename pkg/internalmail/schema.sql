@@ -552,9 +552,12 @@ ALTER TABLE internal_mail_operations ADD CONSTRAINT internal_mail_operations_act
 -- records the pool chosen at admission; platform mail keeps ''. The CHECK is
 -- added NOT VALID so the column add never scans existing rows.
 ALTER TABLE internal_mail_messages ADD COLUMN IF NOT EXISTS pool text NOT NULL DEFAULT '';
-ALTER TABLE internal_mail_messages DROP CONSTRAINT IF EXISTS internal_mail_messages_pool_check;
-ALTER TABLE internal_mail_messages ADD CONSTRAINT internal_mail_messages_pool_check
-    CHECK (pool IN ('','new','established')) NOT VALID;
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='internal_mail_messages_pool_check' AND conrelid='internal_mail_messages'::regclass) THEN
+  ALTER TABLE internal_mail_messages ADD CONSTRAINT internal_mail_messages_pool_check
+      CHECK (pool IN ('','new','established')) NOT VALID;
+ END IF;
+END $$;
 -- Recipients reserved for submission per pool and UTC day, against the
 -- warm-up cap of customer_email_policy.
 CREATE TABLE IF NOT EXISTS internal_mail_pool_days (

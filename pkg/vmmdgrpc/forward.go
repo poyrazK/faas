@@ -288,6 +288,7 @@ func (s *Server) ForwardHTTPStream(stream grpc.BidiStreamingServer[vmmdpb.Forwar
 	if err != nil {
 		return err
 	}
+	defer s.consumerTickets.finish(edgeSecretTickets(added))
 	reqInit.Headers = withEdgeSecretHeaders(reqInit.GetHeaders(), added)
 	reqInit.EdgeSecretHeaders = nil
 
@@ -820,6 +821,7 @@ func (s *Server) ForwardRawStream(stream grpc.BidiStreamingServer[vmmdpb.Forward
 	if err != nil {
 		return err
 	}
+	defer s.consumerTickets.finish(edgeSecretTickets(added))
 	if len(added) > 0 {
 		stream = &edgeSecretHeadStream{BidiStreamingServer: stream, add: added}
 	}

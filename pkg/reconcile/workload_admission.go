@@ -147,6 +147,9 @@ func WorkloadAdmissionReasonsWithManaged(workloads []reposcan.Workload, managed 
 		if err := api.ValidateHostEntries(workload.ExtraHosts); err != nil {
 			reasons = append(reasons, fmt.Sprintf("workload %q has invalid extra_hosts: %s", workload.Name, err))
 		}
+		if err := api.ValidateUlimits("ulimits", workload.Ulimits); err != nil {
+			reasons = append(reasons, fmt.Sprintf("workload %q has invalid ulimits: %s", workload.Name, err))
+		}
 		if workload.Image != "" && !workload.DockerfileBuild.IsZero() {
 			reasons = append(reasons, fmt.Sprintf("workload %q is a prebuilt image; build options apply only to Dockerfile builds", workload.Name))
 		}

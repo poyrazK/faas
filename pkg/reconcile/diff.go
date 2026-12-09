@@ -350,6 +350,9 @@ func diffFieldsChanged(a state.App, w reposcan.Workload, startCmd string, availa
 	if !api.EqualHostEntries(a.Manifest.ProjectExtraHosts, imageManifest.ProjectExtraHosts) {
 		changed = append(changed, "extra_hosts")
 	}
+	if !slices.Equal(a.Manifest.ProjectUlimits, imageManifest.ProjectUlimits) {
+		changed = append(changed, "ulimits")
+	}
 	if !slices.Equal(a.Manifest.ProjectReleaseCommand, imageManifest.ProjectReleaseCommand) ||
 		a.Manifest.ProjectReleaseCommandShell != imageManifest.ProjectReleaseCommandShell {
 		changed = append(changed, "release_command")

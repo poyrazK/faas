@@ -6186,12 +6186,22 @@
   {
     "table": "canary_event_loss_observations",
     "kind": "operational",
-    "columns": ["account_id", "active_matchers", "app_id", "deployment_id", "progress", "stale_reason"]
+    "columns": [
+      "account_id",
+      "active_matchers",
+      "app_id",
+      "deployment_id",
+      "progress",
+      "stale_reason"
+    ]
   },
   {
     "table": "canary_event_loss_pending",
     "kind": "operational",
-    "columns": ["deployment_id", "outbox_id"]
+    "columns": [
+      "deployment_id",
+      "outbox_id"
+    ]
   },
   {
     "table": "deployment_event_subscription_intents",
@@ -9908,6 +9918,7 @@
       "namespace",
       "payload_fingerprint",
       "payload_pruned_at",
+      "pool",
       "producer_id",
       "sealed_payload",
       "send_at",
@@ -9928,6 +9939,15 @@
       "request_hash",
       "resource",
       "result"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "internal_mail_pool_days",
+    "columns": [
+      "day",
+      "pool",
+      "reserved"
     ],
     "kind": "operational"
   },
@@ -14982,6 +15002,7 @@
       "issuer_access_revision",
       "issuer_account_id",
       "key_prefix",
+      "keyless",
       "kid",
       "label",
       "last_used_at",
@@ -25805,6 +25826,7 @@
     "columns": [
       "access_key_id",
       "account_id",
+      "binding_id",
       "bucket_id",
       "caller_app_id",
       "created_at",
@@ -26576,5 +26598,39 @@
       "rollout_state"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "consumer_credential_fields",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "delivery",
+      "help_url",
+      "label",
+      "name",
+      "pattern",
+      "required",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
+    "table": "consumer_credentials",
+    "columns": [
+      "account_id",
+      "app_id",
+      "consumer_id",
+      "created_at",
+      "key_id",
+      "name",
+      "sealed_value",
+      "updated_at"
+    ],
+    "kind": "account_identity"
   }
 ]

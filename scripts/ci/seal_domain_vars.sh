@@ -11,6 +11,8 @@
 #   control-plane  identities of the domains read there (outbound, source,
 #                  alerting, storage, control, delivery, account, neon)
 #                  and the recipient of every domain (apid seals to it);
+#                  consumer's identity and recipient (secretd opens API
+#                  consumers' upstream credentials, ADR-20261206150000);
 #                  runtime's identity too when secretd opens runtime
 #                  secrets there (SEAL_DOMAIN_RUNTIME_ON_CONTROL_PLANE=true,
 #                  ADR-20261110210000 §3)
@@ -152,7 +154,7 @@ case "${SEAL_DOMAIN_CONTROL_RETIRED_ON_COMPUTE:-}" in
     ;;
 esac
 
-domains=(outbound source alerting storage control delivery account runtime build edge edge_tls neon)
+domains=(outbound source alerting storage control delivery account runtime build edge edge_tls neon consumer)
 
 source_kind=${SEAL_DOMAIN_KEY_SOURCE:-secrets}
 case "$source_kind" in
@@ -212,6 +214,10 @@ staged() { # ROLE DOMAIN
       if ! $build_retired; then echo identity; fi ;;
     compute/control)
       if ! $control_retired; then echo identity; fi ;;
+    control-plane/consumer)
+      # ADR-20261206150000: secretd alone opens consumer credentials, on the
+      # control plane; apid seals to the recipient. Compute never gets it.
+      echo both ;;
     compute/edge_tls | control-plane/control | control-plane/account | control-plane/neon)
       echo identity ;;
     compute/storage)

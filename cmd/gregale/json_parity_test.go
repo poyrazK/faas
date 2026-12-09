@@ -92,6 +92,14 @@ func topLevelDispatcher(leaf string) string {
 	if leaf == "cmdAgentConnections" {
 		return "cmdMcp" // gregale mcp connections list|revoke
 	}
+	switch leaf {
+	case "cmdFirstDeploy":
+		return topLevelDispatcher("cmdStart") // gregale start (first deploy)
+	case "cmdBrowserRepairCheckout":
+		return topLevelDispatcher("cmdPreview") // gregale preview checkout --browser-check
+	case "cmdHostedProductionFix":
+		return topLevelDispatcher("cmdDeployment") // gregale deployment submit-fix
+	}
 	if strings.HasPrefix(leaf, "cmdReleaseEvent") {
 		// gregale deployment recovery|handler-check (cmdDeployment leaves)
 		return topLevelDispatcher("cmdDeployment")
@@ -331,7 +339,7 @@ func isStringSlice(expr ast.Expr) bool {
 }
 
 func markJSONCommandVector(tested map[string]bool, args []ast.Expr) {
-	for _, arg := range args {
+	for index, arg := range args {
 		literal, ok := arg.(*ast.BasicLit)
 		if !ok || literal.Kind != token.STRING {
 			return
@@ -342,6 +350,18 @@ func markJSONCommandVector(tested map[string]bool, args []ast.Expr) {
 		}
 		if _, known := main.LookupCliCommand(value); known {
 			tested[topLevelDispatcher("cmd"+value)] = true
+		}
+		// A two-word command (`release automation` is release-automation)
+		// has its own dispatcher.
+		if index+1 < len(args) {
+			if next, ok := args[index+1].(*ast.BasicLit); ok && next.Kind == token.STRING {
+				word, _ := strconv.Unquote(next.Value)
+				for _, name := range []string{value + "-" + word, value + "-" + word + "s"} {
+					if _, known := main.LookupCliCommand(name); known {
+						tested[topLevelDispatcher("cmd"+name)] = true
+					}
+				}
+			}
 		}
 		return
 	}
