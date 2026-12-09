@@ -9869,8 +9869,9 @@ func sealedEnvDeliveryFromRowsWithIntent(rows []state.AppSecret, accountID, appI
 	}
 	// Implicit legacy all-secrets delivery omits migration credentials, while
 	// explicit Git aliases cannot bypass the release-task privilege boundary.
+	// A build-only secret is skipped, not refused (ADR-20261209114649).
 	for source := range requestedSources {
-		if !allowed[source] {
+		if !allowed[source] && index[source].SecretClass != state.SecretClassBuild {
 			return sealedEnvDelivery{}, fmt.Errorf("secret %q is restricted to release tasks", source)
 		}
 	}

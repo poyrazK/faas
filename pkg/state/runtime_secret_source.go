@@ -30,7 +30,8 @@ type RuntimeSecretSource struct {
 // app does not set (ADR-1139). Release-task credentials are refused, as for
 // any serving process. Keys with no source are returned in missing, in order.
 // Builds use it so a build secret reads what the app reads at runtime
-// (ADR-20261024140000).
+// (ADR-20261024140000), plus the build-only secrets the app never receives
+// (ADR-20261209114649), which resolve by their own key outside the grants.
 func ResolveRuntimeSecretSources(snapshot RuntimeAppValuesSnapshot, intent AppEnvironmentSecretIntent, keys []string) ([]RuntimeSecretSource, []string, error) {
 	refs, err := DeploymentSecretReferences(snapshot.SecretGrants.OverrideEnvSecrets)
 	if err != nil {
@@ -61,6 +62,14 @@ func ResolveRuntimeSecretSources(snapshot RuntimeAppValuesSnapshot, intent AppEn
 			continue
 		}
 		seen[key] = true
+		if row, ok := index[key]; ok && row.SecretClass == SecretClassBuild && len(row.Ciphertext) > 0 {
+			if _, mapped := refs[key]; !mapped {
+				// A build-only secret is no serving grant: builds read it by
+				// its own key even when the deployment grants others.
+				sources = append(sources, RuntimeSecretSource{Key: key, Ciphertext: append([]byte(nil), row.Ciphertext...)})
+				continue
+			}
+		}
 		if ref, ok := refs[key]; ok {
 			if !ValidSecretReference(ref) {
 				return nil, nil, fmt.Errorf("invalid secret reference for environment key %q", key)
@@ -71,7 +80,7 @@ func ResolveRuntimeSecretSources(snapshot RuntimeAppValuesSnapshot, intent AppEn
 				missing = append(missing, key)
 				continue
 			}
-			if _, err := SelectAppSecretsForDelivery([]AppSecret{row}, map[string]string{source: ref}, false); err != nil {
+			if err := CheckBuildSecretSource(row, source, ref); err != nil {
 				return nil, nil, fmt.Errorf("%w: environment key %q reads %q: %w", ErrRuntimeSecretReleaseOnly, key, source, err)
 			}
 			resolved := RuntimeSecretSource{Key: key, Ciphertext: append([]byte(nil), row.Ciphertext...)}

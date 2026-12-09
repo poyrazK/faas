@@ -130,7 +130,7 @@ func secretsList(args []string) int {
 		return printErr("Invalid secret watch options", err)
 	}
 	if !validSecretClass(*secretClass) {
-		return printErr("Invalid --class", fmt.Errorf("must be %q or %q; got %q", api.SecretClassPersistent, api.SecretClassEphemeral, *secretClass))
+		return printErr("Invalid --class", fmt.Errorf("must be %s; got %q", secretClassChoices, *secretClass))
 	}
 	if !validSecretDeliveryFilter(*deliveryStatus) {
 		return printErr("Invalid --delivery-status", errors.New("must be delivered, pending, failed, or unknown"))
@@ -384,8 +384,13 @@ func filterAccountSecretListByAge(resp *api.ListSecretsForAccountResponse, cutof
 	resp.Secrets = filtered
 }
 
+// secretClassValues are the classes --class accepts.
+var secretClassValues = []string{api.SecretClassPersistent, api.SecretClassEphemeral, api.SecretClassBuild}
+
+const secretClassChoices = "persistent, ephemeral or build"
+
 func validSecretClass(class string) bool {
-	return class == "" || class == api.SecretClassPersistent || class == api.SecretClassEphemeral
+	return class == "" || api.ValidSecretClass(class)
 }
 
 func secretClassLabel(class string) string {
@@ -586,7 +591,8 @@ func secretsSet(args []string) int {
 	fromStdin := fs.Bool("from-stdin", false, "read KEY=VALUE pairs from stdin (one per line)")
 	file := fs.String("file", "", "read KEY=VALUE pairs from a private file")
 	scope := fs.String(secretsCmdScopeFlag, "", "env scope to write into (defaults to linked project environment)")
-	secretClass := fs.String("class", "", "snapshot retention (persistent or ephemeral; omitted updates preserve the class)")
+	secretClass := fs.String("class", "", "delivery class (persistent, ephemeral or build; omitted updates preserve the class)")
+	buildOnly := fs.Bool("build-only", false, "same as --class build: only builds read the secret; the running app never receives it")
 	waitForAck := fs.Bool("wait-for-ack", false, "wait for application acknowledgements for every updated key")
 	timeout := fs.Duration("timeout", 2*time.Minute, "with --wait-for-ack: maximum restart and acknowledgement wait after saving values")
 	restart := fs.Bool("restart", false, "restart app with the updated secrets")
@@ -637,14 +643,20 @@ func secretsSet(args []string) int {
 		return printErr("Invalid --rotate-every", rotateErr)
 	}
 	if *plain {
-		if *fromStdin || *interactive || fileSpecified || *secretClass != "" || *waitForAck || *restart || *dryRun || rotateDays > 0 {
+		if *fromStdin || *interactive || fileSpecified || *secretClass != "" || *buildOnly || *waitForAck || *restart || *dryRun || rotateDays > 0 {
 			return printErr("Invalid --plain", errors.New("--plain takes KEY=VALUE arguments only; it cannot be combined with --file, --from-stdin, --interactive, --class, --wait-for-ack, --restart, --rotate-every or --dry-run"))
 		}
 		return setPlainVariables(*app, *scope, positionals)
 	}
 
-	if *secretClass != "" && *secretClass != api.SecretClassPersistent && *secretClass != api.SecretClassEphemeral {
-		return printErr("Invalid secret class", errors.New("--class must be persistent or ephemeral"))
+	if *buildOnly {
+		if *secretClass != "" && *secretClass != api.SecretClassBuild {
+			return printErr("Invalid secret class", errors.New("--build-only cannot be combined with --class "+*secretClass))
+		}
+		*secretClass = api.SecretClassBuild
+	}
+	if !validSecretClass(*secretClass) {
+		return printErr("Invalid secret class", errors.New("--class must be "+secretClassChoices))
 	}
 	if *interactive {
 		if *fromStdin || len(positionals) != 0 || *restart || *dryRun || *waitForAck || timeoutSpecified || rotateDays > 0 {
@@ -738,7 +750,14 @@ func secretsSet(args []string) int {
 	}
 
 	printMutationTarget(*app, *scope, appSource, scopeSource)
+	var becomingBuildOnly []string
+	if *secretClass == api.SecretClassBuild {
+		becomingBuildOnly = secretsBecomingBuildOnly(context.Background(), client, *app, *scope, pairs)
+	}
 	code := writeSecretsPairs(context.Background(), client, *app, pairs, *scope, *secretClass, *restart, secretSetWaitOptions{enabled: *waitForAck, timeout: *timeout})
+	if code == 0 && *secretClass == api.SecretClassBuild {
+		warnBuildOnlySecrets(pairs, becomingBuildOnly)
+	}
 	if code != 0 || rotateDays == 0 {
 		return code
 	}
@@ -747,6 +766,42 @@ func secretsSet(args []string) int {
 		keys[i] = pair.Key
 	}
 	return setRotationPolicies(context.Background(), client, "", api.SecretRotationTarget{App: *app, Scope: *scope}, keys, rotateDays)
+}
+
+// secretsBecomingBuildOnly names the keys being set build-only that the app
+// receives today. It is advisory: a failed lookup names none.
+func secretsBecomingBuildOnly(ctx context.Context, client *Client, app, scope string, pairs []secretsPair) []string {
+	resp, err := client.ListSecretsWithScope(ctx, app, scope)
+	if err != nil {
+		return nil
+	}
+	delivered := map[string]bool{}
+	for _, secret := range resp.Secrets {
+		if secret.Scope == scopeOrDefault(scope) && secretClassLabel(secret.SecretClass) != api.SecretClassBuild {
+			delivered[secret.Key] = true
+		}
+	}
+	var keys []string
+	for _, pair := range pairs {
+		if delivered[pair.Key] {
+			keys = append(keys, pair.Key)
+		}
+	}
+	return keys
+}
+
+// warnBuildOnlySecrets says what build-only means, and when a secret the app
+// receives stops reaching it (ADR-20261209114649): the change applies on the
+// next deploy or restart, it does not block.
+func warnBuildOnlySecrets(pairs []secretsPair, becoming []string) {
+	if len(becoming) > 0 {
+		PrintWarn(osStderr, "now build-only: %s; running instances keep the value until they restart (next cold wake, deploy or --restart), then the app stops receiving it", strings.Join(becoming, ", "))
+	}
+	keys := make([]string, len(pairs))
+	for i, pair := range pairs {
+		keys[i] = pair.Key
+	}
+	_, _ = fmt.Fprintf(osStderr, "Build-only: builds read %s through Compose build.secrets; the app never receives it.\n", strings.Join(keys, ", "))
 }
 
 // warnPlatformOwnedEnvKey says when a saved key never reaches the app as
@@ -1486,7 +1541,7 @@ func secretsListAll(args []string) int {
 	fs := newFlagSet("secrets list-all", flag.ContinueOnError)
 	before := fs.String("before", "", "pagination cursor from a previous call's next_before (slug|key)")
 	limit := fs.Int("limit", api.SecretsListPageMax, "page size (1..100; server caps at 100)")
-	secretClass := fs.String("class", "", "filter this page by snapshot-retention class (persistent or ephemeral)")
+	secretClass := fs.String("class", "", "filter this page by class (persistent, ephemeral or build)")
 	olderThan := fs.String("older-than", "", "filter this page to secrets not updated within a duration (for example 90d or 2160h)")
 	if err := fs.Parse(args); err != nil {
 		return 1
@@ -1495,7 +1550,7 @@ func secretsListAll(args []string) int {
 		return 1
 	}
 	if !validSecretClass(*secretClass) {
-		return printErr("Invalid --class", fmt.Errorf("must be %q or %q; got %q", api.SecretClassPersistent, api.SecretClassEphemeral, *secretClass))
+		return printErr("Invalid --class", fmt.Errorf("must be %s; got %q", secretClassChoices, *secretClass))
 	}
 	age, err := parseSecretAge(*olderThan)
 	if err != nil {

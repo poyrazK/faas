@@ -4589,7 +4589,7 @@ Set, list and sync an app&#39;s sealed variables
 
 Set a sealed secret
 
-`gregale env set [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--interactive] [--from-stdin] [--file <PATH>] [--env <SCOPE>] [--class <CLASS>] [--restart] [--no-guard] [--plain] [--rotate-every <INTERVAL>] [<slug>] [<KEY=VALUE>...]`
+`gregale env set [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--interactive] [--from-stdin] [--file <PATH>] [--env <SCOPE>] [--class <CLASS>] [--build-only] [--restart] [--no-guard] [--plain] [--rotate-every <INTERVAL>] [<slug>] [<KEY=VALUE>...]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -4601,7 +4601,8 @@ Set a sealed secret
 | `--from-stdin` | read KEY=VALUE pairs from stdin |  |
 | `--file <PATH>` | read a private KEY=VALUE file; excludes stdin, interactive input, and positional pairs |  |
 | `--env <SCOPE>` | env scope to write (defaults to linked project environment) (also --scope) |  |
-| `--class <CLASS>` | retention: persistent by default; ephemeral values make every wake a slower cold start; omission keeps an existing class | one of `persistent` · `ephemeral` |
+| `--class <CLASS>` | persistent by default; ephemeral values make every wake a slower cold start; build values reach builds only, never the app; omission keeps an existing class | one of `persistent` · `ephemeral` · `build` |
+| `--build-only` | same as --class build: only builds read the secret (Compose build.secrets); the running app never receives it |  |
 | `--restart` | restart the app and apply updated secrets now |  |
 | `--no-guard` | do not open a config guard for this change |  |
 | `--plain` | store KEY=VALUE as a readable, non-secret variable (shown by env list); refuses values that look like credentials |  |
@@ -4616,6 +4617,7 @@ gregale env set --app my-api DATABASE_URL="$DATABASE_URL"
 printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env set --app my-api --from-stdin
 gregale env set --app my-api DATABASE_URL="$DATABASE_URL" --restart
 gregale env set --app my-api SESSION_TOKEN="$SESSION_TOKEN" --class ephemeral
+gregale env set --app my-api NPM_TOKEN="$NPM_TOKEN" --build-only
 ```
 
 ### env unset
@@ -4665,7 +4667,7 @@ List sealed secrets
 | `--delivery-status <STATUS>` | filter runtime-start delivery; unknown includes missing or inconsistent current-version evidence | one of `delivered` · `pending` · `failed` · `unknown` |
 | `--app <slug>` | app slug (defaults to linked project app) |  |
 | `--env <SCOPE|__all__>` | env scope filter (defaults to linked project environment) (also --scope) |  |
-| `--class <CLASS>` | filter by snapshot-retention class | one of `persistent` · `ephemeral` |
+| `--class <CLASS>` | filter by class (persistent, ephemeral or build-only) | one of `persistent` · `ephemeral` · `build` |
 | `--older-than <DURATION>` | filter to secrets not updated within a duration (for example 90d or 2160h); unknown timestamps are excluded |  |
 
 Examples:
