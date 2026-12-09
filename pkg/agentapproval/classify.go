@@ -37,6 +37,8 @@ const (
 
 // Rule is the classification of one route.
 type Rule struct {
+	// Required asks for approval independently of configurable categories.
+	Required bool
 	Category string
 	Target   Target
 	// Window, when positive, lets one approval cover the key's same request
@@ -100,6 +102,7 @@ var destructivePosts = map[string]bool{
 // maintenance, rewrite or async rule moves or stops a production app's
 // traffic as surely as a rollback, and a gate edit opens or closes it.
 var production = map[string]Target{
+	"POST /v1/apps/{}/deployment-promotions/{}/repair-submission/apply": TargetApp,
 	// A tenant hostname exposes traffic, under a prefix Safe passes.
 	"POST /v1/platform-tenant-self/hostnames":              TargetNone,
 	"POST /v1/apps/{}/deployments":                         TargetApp,
@@ -466,6 +469,9 @@ func Effective(s Settings) map[string]bool {
 // undo, production or delete: it may change a production app, and it
 // deletes what the agent created.
 func Asks(categories map[string]bool, rule Rule) bool {
+	if rule.Required {
+		return true
+	}
 	if rule.Category == api.AgentApprovalUndo {
 		return categories[api.AgentApprovalUndo] || categories[api.AgentApprovalProduction] || categories[api.AgentApprovalDelete]
 	}

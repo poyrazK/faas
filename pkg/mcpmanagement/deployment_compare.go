@@ -62,19 +62,23 @@ func (m *management) compareDeployments(ctx context.Context, args compareDeploym
 	if err != nil {
 		return nil, err
 	}
+	return m.compareSelectedDeployments(ctx, app, req, limit)
+}
+
+func (m *management) compareSelectedDeployments(ctx context.Context, app api.AppResponse, req api.DebugCompareRequest, limit int) (any, error) {
 	scopes := map[string]string{}
 	for _, id := range []string{req.Source, req.Mirror} {
 		if err := m.pinRequestDeployment(ctx, id, app.ID, scopes); err != nil {
 			return nil, err
 		}
 	}
-	native, err := m.client.CompareAppDebugDeployments(ctx, args.App, req.Source, req.Mirror, req.Route, req.Since, req.Until)
+	native, err := m.client.CompareAppDebugDeployments(ctx, app.Slug, req.Source, req.Mirror, req.Route, req.Since, req.Until)
 	if err != nil {
 		return nil, err
 	}
-	view, err := m.projectDeploymentComparison(args.App, app.ID, req, native, scopes, limit)
+	view, err := m.projectDeploymentComparison(app.Slug, app.ID, req, native, scopes, limit)
 	if err != nil {
 		return nil, err
 	}
-	return &guardedRead{value: view, check: func(ctx context.Context) error { return m.recheckRequestPage(ctx, args.App, app.ID, scopes) }}, nil
+	return &guardedRead{value: view, check: func(ctx context.Context) error { return m.recheckRequestPage(ctx, app.Slug, app.ID, scopes) }}, nil
 }

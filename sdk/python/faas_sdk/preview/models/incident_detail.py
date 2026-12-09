@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.incident_fire import IncidentFire
     from ..models.incident_note import IncidentNote
     from ..models.incident_update import IncidentUpdate
+    from ..models.regression_incident import RegressionIncident
 
 
 T = TypeVar("T", bound="IncidentDetail")
@@ -25,7 +26,7 @@ class IncidentDetail:
     """An incident with the evidence the platform has for it and the account's notes."""
 
     incident: Incident
-    """An alert rule's firing period, a route monitor incident, or a platform incident."""
+    """An alert rule's firing period, a route monitor incident, a platform incident, or a recorded 5xx regression."""
     notes: list[IncidentNote]
     """The account's acknowledgement and notes, oldest first."""
     unavailable_sources: list[str]
@@ -35,6 +36,8 @@ class IncidentDetail:
     updates: list[IncidentUpdate] | Unset = UNSET
     changes: list[AppChangeEvent] | Unset = UNSET
     changes_truncated: bool | Unset = UNSET
+    regression: RegressionIncident | Unset = UNSET
+    """The deployment comparison recorded when the 5xx regression was detected."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -74,6 +77,10 @@ class IncidentDetail:
 
         changes_truncated = self.changes_truncated
 
+        regression: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.regression, Unset):
+            regression = self.regression.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -93,6 +100,8 @@ class IncidentDetail:
             field_dict["changes"] = changes
         if changes_truncated is not UNSET:
             field_dict["changes_truncated"] = changes_truncated
+        if regression is not UNSET:
+            field_dict["regression"] = regression
 
         return field_dict
 
@@ -104,6 +113,7 @@ class IncidentDetail:
         from ..models.incident_fire import IncidentFire
         from ..models.incident_note import IncidentNote
         from ..models.incident_update import IncidentUpdate
+        from ..models.regression_incident import RegressionIncident
 
         d = dict(src_dict)
         incident = Incident.from_dict(d.pop("incident"))
@@ -153,6 +163,13 @@ class IncidentDetail:
 
         changes_truncated = d.pop("changes_truncated", UNSET)
 
+        _regression = d.pop("regression", UNSET)
+        regression: RegressionIncident | Unset
+        if isinstance(_regression, Unset):
+            regression = UNSET
+        else:
+            regression = RegressionIncident.from_dict(_regression)
+
         incident_detail = cls(
             incident=incident,
             notes=notes,
@@ -162,6 +179,7 @@ class IncidentDetail:
             updates=updates,
             changes=changes,
             changes_truncated=changes_truncated,
+            regression=regression,
         )
 
         incident_detail.additional_properties = d

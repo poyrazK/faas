@@ -1,0 +1,170 @@
+---
+- name: Render and validate managed follower monitoring without changing system services
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_hostname: follower-monitoring-test
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    prom_targets:
+      - {job: node, host: 127.0.0.1, port: 9100}
+    follower_role: "{{ playbook_dir }}/../roles/object_storage_follower_monitoring"
+    prom_role: "{{ playbook_dir }}/../roles/prometheus"
+    faas_object_storage_follower_user: s3follower
+  tasks:
+    - name: Create a temporary render directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: gregale-follower-monitoring-
+      register: follower_render
+
+    - name: Exercise the templates and inventory
+      block:
+        - name: Validate the unprivileged worker configuration with production defaults
+          ansible.builtin.include_role:
+            name: "{{ follower_role }}"
+            tasks_from: validate
+            public: true
+
+        - name: Render the service and timer
+          ansible.builtin.template:
+            src: "{{ follower_role }}/templates/{{ item }}.j2"
+            dest: "{{ follower_render.path }}/{{ item }}"
+            mode: "0644"
+          loop: &units
+            - faas-s3-follower-metrics.service
+            - faas-s3-follower-metrics.timer
+          register: first_units
+
+        - name: Render the same service and timer a second time
+          ansible.builtin.template:
+            src: "{{ follower_role }}/templates/{{ item }}.j2"
+            dest: "{{ follower_render.path }}/{{ item }}"
+            mode: "0644"
+          loop: *units
+          register: repeated_units
+
+        - name: Check timer cadence and private status access
+          ansible.builtin.assert:
+            that:
+              - first_units.changed
+              - not repeated_units.changed
+              - "'User=s3follower' in service"
+              - "'SupplementaryGroups=node_exporter' in service"
+              - "'--status-file /srv/gregale/follower-status/status.json' in service"
+              - "'--metrics-file /var/lib/node_exporter/textfile_collector/faas_s3_follower.prom' in service"
+              - "'PrivateNetwork=yes' in service"
+              - "'ProtectSystem=strict' in service"
+              - "'OnCalendar=*-*-* *:*:00,30' in timer"
+          vars:
+            service: "{{ lookup('ansible.builtin.file', follower_render.path ~ '/faas-s3-follower-metrics.service') }}"
+            timer: "{{ lookup('ansible.builtin.file', follower_render.path ~ '/faas-s3-follower-metrics.timer') }}"
+
+        - name: Collect the initially empty follower inventory
+          ansible.builtin.include_role:
+            name: "{{ prom_role }}"
+            tasks_from: object_storage_followers
+            public: true
+
+        - name: Keep unconfigured Prometheus without follower rule entries
+          ansible.builtin.assert:
+            that:
+              - prom_object_storage_follower_targets == []
+              - "'/etc/prometheus/object_node_follower.yaml' not in config"
+              - "'/etc/prometheus/object_node_follower_inventory.yml' not in config"
+          vars:
+            config: "{{ lookup('ansible.builtin.template', prom_role ~ '/templates/prometheus.yml.j2') }}"
+
+        - name: Enroll one follower
+          ansible.builtin.add_host:
+            name: enrolled-follower
+            groups: object_storage_followers
+            faas_object_storage_follower_metrics_job: node-compute
+            faas_object_storage_follower_metrics_instance: "192.0.2.30:9100"
+
+        - name: Add a disabled inventory member
+          ansible.builtin.add_host:
+            name: disabled-follower
+            groups: object_storage_followers
+            faas_object_storage_follower_monitoring_enabled: false
+
+        - name: Collect the opted-in scrape inventory
+          ansible.builtin.include_role:
+            name: "{{ prom_role }}"
+            tasks_from: object_storage_followers
+            public: true
+
+        - name: Check that enrollment uses existing scrape labels and excludes disabled hosts
+          ansible.builtin.assert:
+            that:
+              - >-
+                prom_object_storage_follower_targets == [{'node_id': 'enrolled-follower', 'job': 'node-compute', 'instance': '192.0.2.30:9100'}]
+              - "'/etc/prometheus/object_node_follower.yaml' in config"
+              - "'/etc/prometheus/object_node_follower_inventory.yml' in config"
+          vars:
+            config: "{{ lookup('ansible.builtin.template', prom_role ~ '/templates/prometheus.yml.j2') }}"
+
+        - name: Render the expected follower rules
+          ansible.builtin.template:
+            src: "{{ prom_role }}/templates/object_node_follower_inventory.yml.j2"
+            dest: "{{ follower_render.path }}/expected.yml"
+            mode: "0644"
+
+        - name: Render the expected follower rules again
+          ansible.builtin.template:
+            src: "{{ prom_role }}/templates/object_node_follower_inventory.yml.j2"
+            dest: "{{ follower_render.path }}/expected.yml"
+            mode: "0644"
+          register: repeated_inventory
+
+        - name: Check the independent enrollment record before the first scrape
+          ansible.builtin.assert:
+            that:
+              - not repeated_inventory.changed
+              - inventory_rules.groups[0].rules[0].record == 'faas_object_node_follower:inventory_configured'
+              - inventory_rules.groups[0].rules[1].record == 'faas_object_node_follower:expected'
+              - inventory_rules.groups[0].rules[1].expr == 'vector(1)'
+              - inventory_rules.groups[0].rules[1].labels == prom_object_storage_follower_targets[0]
+          vars:
+            inventory_rules: "{{ lookup('ansible.builtin.file', follower_render.path ~ '/expected.yml') | from_yaml }}"
+
+        - name: Validate the generated enrollment rules with promtool
+          ansible.builtin.command:
+            argv: [promtool, check, rules, "{{ follower_render.path }}/expected.yml"]
+          changed_when: false
+
+        - name: Render the enrolled Prometheus configuration
+          ansible.builtin.template:
+            src: "{{ prom_role }}/templates/prometheus.yml.j2"
+            dest: "{{ follower_render.path }}/prometheus.yml"
+            mode: "0644"
+
+        - name: Validate the enrolled scrape configuration
+          ansible.builtin.command:
+            argv: [promtool, check, config, --syntax-only, "{{ follower_render.path }}/prometheus.yml"]
+          changed_when: false
+
+        - name: Disable the previously enrolled follower
+          ansible.builtin.add_host:
+            name: enrolled-follower
+            faas_object_storage_follower_monitoring_enabled: false
+
+        - name: Reconcile the inventory after disablement
+          ansible.builtin.include_role:
+            name: "{{ prom_role }}"
+            tasks_from: object_storage_followers
+            public: true
+
+        - name: Drop follower rule entries when the last enrolled host is disabled
+          ansible.builtin.assert:
+            that:
+              - prom_object_storage_follower_targets == []
+              - "'/etc/prometheus/object_node_follower.yaml' not in config"
+              - "'/etc/prometheus/object_node_follower_inventory.yml' not in config"
+          vars:
+            config: "{{ lookup('ansible.builtin.template', prom_role ~ '/templates/prometheus.yml.j2') }}"
+      always:
+        - name: Remove temporary rendered files
+          ansible.builtin.file:
+            path: "{{ follower_render.path }}"
+            state: absent

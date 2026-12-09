@@ -1,0 +1,79 @@
+name: Gregale PostgreSQL migration check
+description: Gate a pull request on the hosted rehearsal for its exact base and head commits
+author: Gregale
+
+inputs:
+  app:
+    description: Gregale app slug that owns the migration rehearsal
+    required: true
+  root:
+    description: App source directory relative to the repository root
+    required: false
+    default: '.'
+  api-key:
+    description: Gregale API key with postgres:read and access to this app
+    required: false
+  require-traffic-pass:
+    description: Require both a passing rehearsal and a passing synthetic traffic budget
+    required: false
+    default: 'false'
+  require-writer-pass:
+    description: Require passing staged writer evidence for the selected migration and exact commit pair
+    required: false
+    default: 'false'
+  writer-migration:
+    description: Repository-relative migrations/*.sql file required by require-writer-pass
+    required: false
+  timeout:
+    description: Maximum wait for hosted evidence, as a Go duration
+    required: false
+    default: '5m'
+
+outputs:
+  status:
+    description: Decision for this PR and commit pair
+    value: ${{ steps.gate.outputs.status || steps.preflight.outputs.status }}
+  code:
+    description: Machine-readable reason for the decision
+    value: ${{ steps.gate.outputs.code || steps.preflight.outputs.code }}
+  next_action:
+    description: What to do after this decision
+    value: ${{ steps.gate.outputs.next_action || steps.preflight.outputs.next_action }}
+  run_id:
+    description: Managed rehearsal run ID for the event's commit pair, when available
+    value: ${{ steps.gate.outputs.run_id }}
+  replay_args:
+    description: JSON array of Gregale CLI arguments to replay an eligible failure
+    value: ${{ steps.gate.outputs.replay_args }}
+  fix_suggestions:
+    description: JSON array of reviewable fixes with commit-pinned local preview and verification arguments.
+    value: ${{ steps.gate.outputs.fix_suggestions || steps.preflight.outputs.fix_suggestions }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: '22'
+        package-manager-cache: false
+    - id: preflight
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_APP: ${{ inputs.app }}
+        INPUT_ROOT: ${{ inputs.root }}
+        INPUT_REQUIRE_TRAFFIC_PASS: ${{ inputs.require-traffic-pass }}
+        INPUT_REQUIRE_WRITER_PASS: ${{ inputs.require-writer-pass }}
+        INPUT_WRITER_MIGRATION: ${{ inputs.writer-migration }}
+      run: node "$ACTION_PATH/src/check.mjs" preflight
+    - id: gate
+      if: steps.preflight.outputs.status == 'ready'
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_APP: ${{ inputs.app }}
+        INPUT_REQUIRE_TRAFFIC_PASS: ${{ inputs.require-traffic-pass }}
+        INPUT_REQUIRE_WRITER_PASS: ${{ inputs.require-writer-pass }}
+        INPUT_WRITER_MIGRATION: ${{ inputs.writer-migration }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+        INPUT_API_KEY: ${{ inputs.api-key }}
+      run: node "$ACTION_PATH/src/check.mjs" gate

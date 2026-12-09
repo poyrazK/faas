@@ -64,7 +64,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Persistent: start.GetPersistent(), Base: start.GetBase(),
 		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(),
 		Locale: sandboxLocaleFromProto(start.GetLocale()), Device: sandboxDeviceFromProto(start.GetDevice()),
-		CaptureBodies: start.GetBrowserCaptureBodies(), Dialogs: start.GetBrowserDialogs(),
+		CaptureBodies: start.GetBrowserCaptureBodies(), Dialogs: start.GetBrowserDialogs(), Docker: start.GetDocker(),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),

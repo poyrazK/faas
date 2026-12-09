@@ -30,17 +30,25 @@ func RequiredNames(fsys fs.FS, root string) ([]string, error) {
 		}
 		body, err := io.ReadAll(io.LimitReader(file, 65537))
 		_ = file.Close()
-		var names []string
-		if err != nil || len(body) > 65536 || json.Unmarshal(body, &names) != nil || names == nil {
+		if err != nil {
 			return nil, fmt.Errorf("required-secret declaration must be a JSON array of names within 64 KiB")
 		}
-		for _, key := range names {
-			if api.ValidateSecretKey(key) != nil {
-				return nil, fmt.Errorf("required-secret declaration contains an invalid key name")
-			}
-		}
-		slices.Sort(names)
-		return slices.Compact(names), nil
+		return ParseRequiredNames(body)
 	}
 	return nil, nil
+}
+
+// ParseRequiredNames validates the same declaration from a source archive.
+func ParseRequiredNames(body []byte) ([]string, error) {
+	var names []string
+	if len(body) > 65536 || json.Unmarshal(body, &names) != nil || names == nil {
+		return nil, fmt.Errorf("required-secret declaration must be a JSON array of names within 64 KiB")
+	}
+	for _, key := range names {
+		if api.ValidateSecretKey(key) != nil {
+			return nil, fmt.Errorf("required-secret declaration contains an invalid key name")
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
 }

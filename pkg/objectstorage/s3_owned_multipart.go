@@ -8,9 +8,36 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/onebox-faas/faas/pkg/objectmultipart"
 )
+
+// OwnedNodeMultipartAttemptHeader binds a pre-freeze rejection to one request.
+const OwnedNodeMultipartAttemptHeader = "X-Gregale-Multipart-Attempt"
+
+// ErrOwnedNodeMultipartNotStarted carries a verified pre-freeze capacity rejection.
+var ErrOwnedNodeMultipartNotStarted = errors.New("owned node rejected multipart assembly before freezing")
+
+// MultipartPreFreezeRejectionProvider can prove an owned completion was never frozen.
+type MultipartPreFreezeRejectionProvider interface {
+	MultipartResultCompleter
+	SupportsMultipartPreFreezeRejection() bool
+}
+
+func (p *S3) SupportsMultipartPreFreezeRejection() bool { return p.ownedNodeReceipts }
+
+func isOwnedMultipartPreFreezeRejection(err error, attempt, manifest string) bool {
+	var response *smithyhttp.ResponseError
+	var service smithy.APIError
+	if attempt == "" || !errors.As(err, &response) || response.HTTPResponse() == nil ||
+		response.HTTPStatusCode() != http.StatusServiceUnavailable || !errors.As(err, &service) || service.ErrorCode() != "SlowDown" {
+		return false
+	}
+	headers := response.HTTPResponse().Header
+	return len(headers.Values(OwnedNodeMultipartAttemptHeader)) == 1 && headers.Get(OwnedNodeMultipartAttemptHeader) == attempt &&
+		len(headers.Values(OwnedNodeMultipartManifestHeader)) == 1 && headers.Get(OwnedNodeMultipartManifestHeader) == manifest
+}
 
 func ownedMultipartManifest(r MultipartCompleteRequest, c ObjectWriteConditions) objectmultipart.Manifest {
 	m := objectmultipart.Manifest{UploadID: r.ProviderUploadID, Size: r.SizeBytes, IfMatch: c.IfMatch, IfNoneMatch: c.IfNoneMatch, Checksum: r.Checksum.Digest}

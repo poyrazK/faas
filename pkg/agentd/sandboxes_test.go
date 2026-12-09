@@ -101,6 +101,10 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		// egress proxy (ADR-20261202083459 §3).
 		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable, "Egress proxy unavailable", "no gateway"))
 	}
+	if script == "docker-refused" && start.GetResume() != nil {
+		// Docker did not start on the resumed VM (ADR-20261207161113 §1).
+		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", "dockerd exited before it was ready"))
+	}
 	if script == "capture-node-busy" && start.GetResume() != nil {
 		return status.Error(codes.Unavailable, "the capture's node cannot take it now")
 	}

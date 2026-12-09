@@ -1,0 +1,8 @@
+---
+- name: Install monitoring on enrolled object storage followers
+  ansible.builtin.include_tasks: install.yml
+  when: faas_object_storage_follower_monitoring_enabled | bool
+
+- name: Withdraw monitoring on a disabled object storage follower
+  ansible.builtin.include_tasks: disable.yml
+  when: not (faas_object_storage_follower_monitoring_enabled | bool)

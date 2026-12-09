@@ -4,17 +4,30 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
+	"github.com/onebox-faas/faas/pkg/routeprobe"
 )
 
 type deploymentSmokeResponseKey struct{}
+type servingProbeTokenKey struct{}
 
-type deploymentSmokeResponse struct{ deploymentID, proof string }
+type deploymentSmokeResponse struct {
+	deploymentID, proof string
+	requestEvidence     string
+	exposeDeployment    bool
+}
 
-// Only the handler's authorized smoke branch installs this context. Inbound
-// and guest headers cannot manufacture candidate-response evidence.
+// Inbound and guest headers cannot manufacture response evidence.
 func withDeploymentSmokeResponse(ctx context.Context, deploymentID, token string) context.Context {
-	return context.WithValue(ctx, deploymentSmokeResponseKey{}, deploymentSmokeResponse{deploymentID, apihostingreceipt.CandidateResponseProof(deploymentID, token)})
+	return context.WithValue(ctx, deploymentSmokeResponseKey{}, deploymentSmokeResponse{deploymentID: deploymentID, proof: apihostingreceipt.CandidateResponseProof(deploymentID, token)})
+}
+
+func withServingProbeResponse(ctx context.Context, deploymentID, requestID, token string) context.Context {
+	return context.WithValue(ctx, deploymentSmokeResponseKey{}, deploymentSmokeResponse{
+		deploymentID: deploymentID, proof: apihostingreceipt.CandidateResponseProof(deploymentID, token), exposeDeployment: true,
+		requestEvidence: routeprobe.ServingRequestEvidence(deploymentID, requestID, token),
+	})
 }
 
 // Called only after the bridge or reverse proxy receives upstream headers.
@@ -22,6 +35,14 @@ func withDeploymentSmokeResponse(ctx context.Context, deploymentID, token string
 func stampDeploymentSmokeResponse(ctx context.Context, headers http.Header) {
 	if evidence, ok := ctx.Value(deploymentSmokeResponseKey{}).(deploymentSmokeResponse); ok && evidence.deploymentID != "" {
 		headers.Set(apihostingreceipt.ServedResponseHeader, evidence.proof)
+		if evidence.exposeDeployment {
+			headers.Set(api.DeploymentIDHeader, evidence.deploymentID)
+			headers.Set(routeprobe.ServingRequestHeader, evidence.requestEvidence)
+			if comparison := comparisonProbeResponse(ctx); comparison != nil {
+				headers.Set("Cache-Control", "private, no-store")
+				comparison.served.Store(true)
+			}
+		}
 	}
 }
 

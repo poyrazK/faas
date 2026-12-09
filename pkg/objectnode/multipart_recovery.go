@@ -1,6 +1,7 @@
 package objectnode
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 
 // Receipts recover first, so a completion's assembled blob becomes current
 // before any abandoned assembly, part or object bytes can be reclaimed.
-func (s *Store) recoverMultipart() error {
+func (s *Store) recoverMultipart(ctx context.Context) error {
 	directory := filepath.Join(s.root, "multipart")
 	err := visitDirectory(directory, func(e os.DirEntry) error {
 		if !validReceiptID(e.Name()) || !e.IsDir() {
@@ -44,7 +45,7 @@ func (s *Store) recoverMultipart() error {
 		if err != nil || b.Generation != u.Generation {
 			return ErrCorrupt
 		}
-		if err = s.recoverParts(u); err != nil {
+		if err = s.recoverParts(ctx, u); err != nil {
 			return err
 		}
 		if !time.Now().Before(u.ExpiresAt) {
@@ -62,9 +63,9 @@ func (s *Store) recoverMultipart() error {
 	return syncDirectory(directory)
 }
 
-func (s *Store) recoverParts(u MultipartUpload) error {
+func (s *Store) recoverParts(ctx context.Context, u MultipartUpload) error {
 	if u.Completion != nil {
-		m, _, err := s.completionManifest(u, MultipartCompletion{Parts: u.Completion.Parts, IfMatch: u.Completion.IfMatch, IfNoneMatch: u.Completion.IfNoneMatch})
+		m, _, err := s.completionManifest(ctx, u, MultipartCompletion{Parts: u.Completion.Parts, IfMatch: u.Completion.IfMatch, IfNoneMatch: u.Completion.IfNoneMatch})
 		if err != nil || m.Hash() != u.Completion.Hash() {
 			return ErrCorrupt
 		}

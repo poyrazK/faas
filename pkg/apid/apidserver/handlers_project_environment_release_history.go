@@ -11,7 +11,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/postgresaccess"
 	"github.com/onebox-faas/faas/pkg/cursor"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -90,6 +92,16 @@ func (s *server) getProjectEnvironmentReleases(w http.ResponseWriter, r *http.Re
 }
 
 func (s *server) listProjectEnvironmentPromotions(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	withPostgres, problem := postgresPromotionHistoryRequested(r)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if withPostgres && !s.canReadPostgresPromotionCapture(r) {
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Account-wide PostgreSQL access required",
+			"promotion capture history covers every app using the selected database"))
+		return
+	}
 	project, ok := s.loadProject(w, r, acct)
 	if !ok {
 		return
@@ -149,7 +161,61 @@ func (s *server) listProjectEnvironmentPromotions(w http.ResponseWriter, r *http
 		last := rows[limit-1]
 		response.NextBefore = cursor.Encode(cursor.Key{CreatedAt: last.CreatedAt, ID: last.ID})
 	}
+	if withPostgres {
+		if problem := s.attachPostgresPromotionHistory(r.Context(), acct, environment.ID, response.Items); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func postgresPromotionHistoryRequested(r *http.Request) (bool, *api.Problem) {
+	values, present := r.URL.Query()["postgres"]
+	switch {
+	case !present || len(values) == 1 && values[0] == "false":
+		return false, nil
+	case len(values) == 1 && values[0] == "true":
+		return true, nil
+	default:
+		return false, api.ErrValidation("postgres must be true or false")
+	}
+}
+
+func (s *server) attachPostgresPromotionHistory(ctx context.Context, acct state.Account, environmentID string, items []api.ProjectEnvironmentPromotionSummaryResponse) *api.Problem {
+	if len(items) == 0 {
+		return nil
+	}
+	reader, ok := s.store.(state.PostgresPromotionCaptureHistoryReader)
+	if !ok {
+		return api.ErrCapacity("PostgreSQL promotion capture history is unavailable")
+	}
+	ctx, err := postgresaccess.PersonalContext(ctx, s.store, acct.ID)
+	if err != nil || managedpostgres.Organization(ctx) == "" {
+		return api.ErrCapacity("could not resolve PostgreSQL ownership")
+	}
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.PromotionID)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	captures, err := reader.PostgresPromotionCaptureHistory(ctx, environmentID, managedpostgres.Organization(ctx), ids, time.Now().UTC())
+	if err != nil {
+		return api.ErrCapacity("could not read PostgreSQL promotion capture history")
+	}
+	for i := range items {
+		item, ok := captures[items[i].PromotionID]
+		if !ok {
+			item = api.PostgresPromotionCaptureHistoryNotRecorded()
+			item.SavedTimeline = &api.PostgresPromotionCaptureTimeline{
+				Snapshot: api.PostgresPromotionTimelineSnapshot{Status: "not_recorded", Code: "timeline_not_recorded"},
+			}
+		}
+		items[i].PostgresCapture = &item
+	}
+	return nil
 }
 
 func parseProjectEnvironmentPromotionHistoryLimit(w http.ResponseWriter, r *http.Request) (int, bool) {

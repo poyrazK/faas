@@ -837,6 +837,20 @@ func renderAPIError(w io.Writer, e *APIError) {
 	if id := problemRequestID(p); id != "" {
 		_, _ = fmt.Fprintf(w, "  Request ID: %s\n", id)
 	}
+	if gate := p.PromotionBackupGate; gate != nil {
+		for _, blocker := range gate.Blockers {
+			_, _ = fmt.Fprintf(w, "  PostgreSQL %s: %s [%s]\n", blocker.DatabaseID, blocker.Status, blocker.Code)
+			for _, binding := range blocker.Bindings {
+				_, _ = fmt.Fprintf(w, "    %s / %s\n", binding.WorkloadSlug, binding.EnvironmentKey)
+			}
+			if blocker.Action != nil {
+				_, _ = fmt.Fprintf(w, "    %s\n", strings.Join(blocker.Action.CommandArgs, " "))
+			}
+		}
+	}
+	if check := p.PromotionSchemaCheck; check != nil {
+		renderPromotionSchemaObservation(w, "at admission", *check, true)
+	}
 	if p.BindingsCheck != nil {
 		for _, blocker := range p.BindingsCheck.Blockers {
 			_, _ = fmt.Fprintf(w, "  %s: %s", blocker.Code, blocker.Message)

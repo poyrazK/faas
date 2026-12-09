@@ -308,8 +308,19 @@ var PlaintextSecretColumns = []Column{
 	{Table: "github_webhook_secrets", Name: "secret_value"},
 }
 
+// CallerKeyEncryptedColumns hold ciphertext encrypted by the service with a
+// key derived from a caller-supplied secret that is never persisted.
+var CallerKeyEncryptedColumns = []Column{
+	{Table: "object_download_batch_receipts", Name: "sealed_parts"},
+}
+
 // NonSecretColumns hold binary data that does not require a seal domain.
 var NonSecretColumns = []Column{
+	// These lookup IDs and fingerprints are domain-separated HMAC digests.
+	// The recovery token used to derive them is never persisted.
+	{Table: "object_download_batch_receipts", Name: "fingerprint"},
+	{Table: "object_download_batch_receipts", Name: "request_id"},
+	{Table: "object_download_batch_releases", Name: "request_id"},
 	// Only a SHA-256 digest of the short-lived grant is persisted.
 	{Table: "response_cache_check_grants", Name: "digest"},
 	// These payloads contain anonymous, cache-eligible public responses.

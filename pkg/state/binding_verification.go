@@ -9,20 +9,24 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
+	"github.com/onebox-faas/faas/pkg/workpolicy"
 )
 
 // BindingVerificationPin is server-selected metadata atomically admitted with
 // a reserved platform canary. Revision hashes binding configuration, private
 // credential revision facts and the runtime configuration change stamp.
 type BindingVerificationPin struct {
-	ManagedService       *api.ManagedServiceProbeSpec  `json:"managed_service,omitempty"`
-	TargetDeploymentID   string                        `json:"target_deployment_id,omitempty"`
-	Type                 string                        `json:"type"`
-	Binding              string                        `json:"binding"`
-	Revision             string                        `json:"revision"`
-	CredentialGeneration *int64                        `json:"credential_generation,omitempty"`
-	OutboundProbe        *api.OutboundBindingProbeSpec `json:"outbound_probe,omitempty"`
-	ObjectStorageMode    string                        `json:"object_storage_mode,omitempty"`
+	ManagedService            *api.ManagedServiceProbeSpec  `json:"managed_service,omitempty"`
+	TargetDeploymentID        string                        `json:"target_deployment_id,omitempty"`
+	Type                      string                        `json:"type"`
+	Binding                   string                        `json:"binding"`
+	Revision                  string                        `json:"revision"`
+	CredentialGeneration      *int64                        `json:"credential_generation,omitempty"`
+	OutboundProbe             *api.OutboundBindingProbeSpec `json:"outbound_probe,omitempty"`
+	ObjectStorageMode         string                        `json:"object_storage_mode,omitempty"`
+	RestoredObjectFingerprint string                        `json:"restored_object_fingerprint,omitempty"`
+	RestoredObjectSHA256      string                        `json:"restored_object_sha256,omitempty"`
 }
 
 type BindingVerificationTask struct {
@@ -31,8 +35,13 @@ type BindingVerificationTask struct {
 	DeploymentID, Scope, Status, Stdout string
 	CreatedAt                           time.Time
 	FinishedAt                          *time.Time
+	StartDeadlineAt                     *time.Time
 	OutputTruncated                     bool
 	ExitCode                            *int
+}
+
+func (t BindingVerificationTask) StartDeadlineMissed(now time.Time) bool {
+	return (t.Status == string(AppTaskQueued) || t.Status == string(AppTaskRestoring)) && workpolicy.DeadlineMissed(t.StartDeadlineAt, now)
 }
 
 type BindingVerificationStore interface {
@@ -69,10 +78,15 @@ var bindingRevisionPattern = lazyregexp.New(`^[a-f0-9]{64}$`)
 
 func validateBindingVerificationPin(params CreateAppTaskParams) error {
 	pin := params.BindingVerification
+	objectRead := api.IsObjectStorageReadProbeCommand(params.Command, params.CommandShell)
+	if objectRead && (!params.RequireLiveDeployment || pin == nil || pin.Type != api.BindingTypeRestoredObject) {
+		return fmt.Errorf("%w: restored-object check requires an exact deployment and verification pin", ErrAppTaskInvalid)
+	}
 	if pin == nil {
 		_, migration := api.ParseMigrationDependenciesCommand(params.Command, params.CommandShell)
-		if params.RequireLiveDeployment && (params.Kind != AppTaskKindManual || params.ExclusiveOperationID != "" || params.FailureRules != nil || params.OccurrenceID != "" || params.StartDeadlineAt != nil || (!api.IsServiceBindingSmokeCommand(params.Command, params.CommandShell) && !migration)) {
-			return fmt.Errorf("%w: explicit deployment selection requires a verification pin or a reserved service smoke command", ErrAppTaskInvalid)
+		smoke := api.IsServiceBindingSmokeCommand(params.Command, params.CommandShell)
+		if params.RequireLiveDeployment && (params.Kind != AppTaskKindManual || params.ExclusiveOperationID != "" || params.FailureRules != nil || params.OccurrenceID != "" || params.StartDeadlineAt != nil || (!smoke && !migration)) {
+			return fmt.Errorf("%w: explicit deployment selection requires a verification pin or a reserved binding smoke command", ErrAppTaskInvalid)
 		}
 		return nil
 	}
@@ -86,6 +100,16 @@ func validateBindingVerificationPin(params CreateAppTaskParams) error {
 		command = api.AppTaskOutboundBindingProbeCommand
 	}
 	commandLen := 2
+	if pin.Type == api.BindingTypeRestoredObject {
+		spec, _ := objectreadprobe.Parse(params.Command, params.CommandShell)
+		if !objectRead || pin.RestoredObjectFingerprint != spec.Fingerprint() || pin.RestoredObjectSHA256 != spec.SHA256 ||
+			pin.ObjectStorageMode != "" || pin.ManagedService != nil {
+			return fmt.Errorf("%w: invalid restored-object verification pin", ErrAppTaskInvalid)
+		}
+		command, commandLen = objectreadprobe.Command, len(spec.Args())
+	} else if pin.RestoredObjectFingerprint != "" || pin.RestoredObjectSHA256 != "" {
+		return fmt.Errorf("%w: unexpected restored-object verification facts", ErrAppTaskInvalid)
+	}
 	if pin.ObjectStorageMode != "" {
 		if pin.Type != api.BindingTypeObjectStorage || !api.IsObjectStorageWriteProbeCommand(params.Command, params.CommandShell) || params.Command[2] != pin.ObjectStorageMode {
 			return fmt.Errorf("%w: invalid object-storage verification mode", ErrAppTaskInvalid)
@@ -110,7 +134,7 @@ func validateBindingVerificationPin(params CreateAppTaskParams) error {
 	if pin.ManagedService != nil && (!pin.ManagedService.Valid() || pin.Type != api.BindingTypeService || pin.ManagedService.Service != pin.Binding || pin.ManagedService.CallerDeploymentID != params.DeploymentID || pin.ManagedService.TargetDeploymentID != pin.TargetDeploymentID || pin.ManagedService.ContextRevision != pin.Revision || pin.CredentialGeneration != nil || pin.ObjectStorageMode != "") {
 		return fmt.Errorf("%w: invalid managed service verification context", ErrAppTaskInvalid)
 	}
-	if (pin.Type != api.BindingTypeService && pin.Type != api.BindingTypePostgres && pin.Type != api.BindingTypeObjectStorage && pin.Type != api.BindingTypeOutbound) ||
+	if (pin.Type != api.BindingTypeService && pin.Type != api.BindingTypePostgres && pin.Type != api.BindingTypeObjectStorage && pin.Type != api.BindingTypeOutbound && pin.Type != api.BindingTypeRestoredObject) ||
 		pin.Binding == "" || !bindingRevisionPattern.MatchString(pin.Revision) ||
 		params.Kind != AppTaskKindManual || params.ExclusiveOperationID != "" || params.FailureRules != nil || params.OccurrenceID != "" || params.StartDeadlineAt != nil || params.CommandShell || len(params.Command) != commandLen ||
 		params.Command[0] != command || params.Command[1] != pin.Binding ||

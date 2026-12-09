@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     from ..models.app_release_review import AppReleaseReview
     from ..models.event_loss_promotion_policy import EventLossPromotionPolicy
     from ..models.mcp_readiness_expectation import MCPReadinessExpectation
+    from ..models.production_repair_verification_target import ProductionRepairVerificationTarget
+    from ..models.staged_preview_promotion import StagedPreviewPromotion
     from ..models.update_deployment_traffic_request_expected_mcp_access_policy import (
         UpdateDeploymentTrafficRequestExpectedMcpAccessPolicy,
     )
@@ -32,6 +34,8 @@ class UpdateDeploymentTrafficRequest:
 
     traffic_percent: int
     """Per-deployment traffic-split weight. 0 = no traffic (used during rollback). 100 = sole live deployment."""
+    staged_preview_route: StagedPreviewPromotion | Unset = UNSET
+    """Preview comparison evidence that a staged promotion must match."""
     event_loss_policy: EventLossPromotionPolicy | Unset = UNSET
     """Opt-in retained-event check at the production traffic write. The proposed subscription set comes from the
     target deployment."""
@@ -55,10 +59,23 @@ class UpdateDeploymentTrafficRequest:
     transaction also requires the unchanged account revision and fresh replay from every currently registered
     serving gateway. Gateway evidence is a database snapshot at admission, not runtime authorization or a lease on
     fleet membership."""
+    incident_repair: ProductionRepairVerificationTarget | Unset = UNSET
+    """Check the original GET against the promoted merge of the exact repair PR. Supply one of from_promotion,
+    from_incident, or from_comparison."""
+    comparison_repair: ProductionRepairVerificationTarget | Unset = UNSET
+    """Check the original GET against the promoted merge of the exact repair PR. Supply one of from_promotion,
+    from_incident, or from_comparison."""
+    promotion_repair: ProductionRepairVerificationTarget | Unset = UNSET
+    """Check the original GET against the promoted merge of the exact repair PR. Supply one of from_promotion,
+    from_incident, or from_comparison."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         traffic_percent = self.traffic_percent
+
+        staged_preview_route: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.staged_preview_route, Unset):
+            staged_preview_route = self.staged_preview_route.to_dict()
 
         event_loss_policy: dict[str, Any] | Unset = UNSET
         if not isinstance(self.event_loss_policy, Unset):
@@ -82,6 +99,18 @@ class UpdateDeploymentTrafficRequest:
         if not isinstance(self.expected_mcp_access_policy, Unset):
             expected_mcp_access_policy = self.expected_mcp_access_policy.to_dict()
 
+        incident_repair: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.incident_repair, Unset):
+            incident_repair = self.incident_repair.to_dict()
+
+        comparison_repair: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.comparison_repair, Unset):
+            comparison_repair = self.comparison_repair.to_dict()
+
+        promotion_repair: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.promotion_repair, Unset):
+            promotion_repair = self.promotion_repair.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -89,6 +118,8 @@ class UpdateDeploymentTrafficRequest:
                 "traffic_percent": traffic_percent,
             }
         )
+        if staged_preview_route is not UNSET:
+            field_dict["staged_preview_route"] = staged_preview_route
         if event_loss_policy is not UNSET:
             field_dict["event_loss_policy"] = event_loss_policy
         if expected_review is not UNSET:
@@ -101,6 +132,12 @@ class UpdateDeploymentTrafficRequest:
             field_dict["expected_mcp_readiness"] = expected_mcp_readiness
         if expected_mcp_access_policy is not UNSET:
             field_dict["expected_mcp_access_policy"] = expected_mcp_access_policy
+        if incident_repair is not UNSET:
+            field_dict["incident_repair"] = incident_repair
+        if comparison_repair is not UNSET:
+            field_dict["comparison_repair"] = comparison_repair
+        if promotion_repair is not UNSET:
+            field_dict["promotion_repair"] = promotion_repair
 
         return field_dict
 
@@ -109,6 +146,8 @@ class UpdateDeploymentTrafficRequest:
         from ..models.app_release_review import AppReleaseReview
         from ..models.event_loss_promotion_policy import EventLossPromotionPolicy
         from ..models.mcp_readiness_expectation import MCPReadinessExpectation
+        from ..models.production_repair_verification_target import ProductionRepairVerificationTarget
+        from ..models.staged_preview_promotion import StagedPreviewPromotion
         from ..models.update_deployment_traffic_request_expected_mcp_access_policy import (
             UpdateDeploymentTrafficRequestExpectedMcpAccessPolicy,
         )
@@ -118,6 +157,13 @@ class UpdateDeploymentTrafficRequest:
 
         d = dict(src_dict)
         traffic_percent = d.pop("traffic_percent")
+
+        _staged_preview_route = d.pop("staged_preview_route", UNSET)
+        staged_preview_route: StagedPreviewPromotion | Unset
+        if isinstance(_staged_preview_route, Unset):
+            staged_preview_route = UNSET
+        else:
+            staged_preview_route = StagedPreviewPromotion.from_dict(_staged_preview_route)
 
         _event_loss_policy = d.pop("event_loss_policy", UNSET)
         event_loss_policy: EventLossPromotionPolicy | Unset
@@ -158,14 +204,39 @@ class UpdateDeploymentTrafficRequest:
                 _expected_mcp_access_policy
             )
 
+        _incident_repair = d.pop("incident_repair", UNSET)
+        incident_repair: ProductionRepairVerificationTarget | Unset
+        if isinstance(_incident_repair, Unset):
+            incident_repair = UNSET
+        else:
+            incident_repair = ProductionRepairVerificationTarget.from_dict(_incident_repair)
+
+        _comparison_repair = d.pop("comparison_repair", UNSET)
+        comparison_repair: ProductionRepairVerificationTarget | Unset
+        if isinstance(_comparison_repair, Unset):
+            comparison_repair = UNSET
+        else:
+            comparison_repair = ProductionRepairVerificationTarget.from_dict(_comparison_repair)
+
+        _promotion_repair = d.pop("promotion_repair", UNSET)
+        promotion_repair: ProductionRepairVerificationTarget | Unset
+        if isinstance(_promotion_repair, Unset):
+            promotion_repair = UNSET
+        else:
+            promotion_repair = ProductionRepairVerificationTarget.from_dict(_promotion_repair)
+
         update_deployment_traffic_request = cls(
             traffic_percent=traffic_percent,
+            staged_preview_route=staged_preview_route,
             event_loss_policy=event_loss_policy,
             expected_review=expected_review,
             expected_serving_deployment_id=expected_serving_deployment_id,
             expected_traffic=expected_traffic,
             expected_mcp_readiness=expected_mcp_readiness,
             expected_mcp_access_policy=expected_mcp_access_policy,
+            incident_repair=incident_repair,
+            comparison_repair=comparison_repair,
+            promotion_repair=promotion_repair,
         )
 
         update_deployment_traffic_request.additional_properties = d

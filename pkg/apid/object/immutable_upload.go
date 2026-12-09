@@ -8,12 +8,28 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+// SetBackupGatewayAddress configures the colocated S3 gateway for managed
+// backup transfers. A blank address keeps the registered public endpoint.
+func (s *Service) SetBackupGatewayAddress(address string) error {
+	if address = strings.TrimSpace(address); address == "" {
+		s.backupGateway = netip.AddrPort{}
+		return nil
+	}
+	gateway, err := netip.ParseAddrPort(address)
+	if err != nil || !gateway.Addr().IsLoopback() || gateway.Port() == 0 {
+		return objectstorage.ErrConfiguration
+	}
+	s.backupGateway = gateway
+	return nil
+}
 
 // CheckPrivateBackupBucket validates the current placement before the caller
 // queues a dump. Each upload uses the bucket's current protection and quota.
@@ -34,22 +50,35 @@ func (s *Service) CheckPrivateBackupBucket(b state.ObjectBucket) error {
 // PutImmutableBackupObject streams an archive or manifest through Object
 // Storage's signed gateway write path. Its create-only condition makes replay
 // safe even if a provider committed a previous request whose response was lost.
-func (s *Service) PutImmutableBackupObject(ctx context.Context, b state.ObjectBucket, key, mediaType, digest string, size int64, body io.Reader) error {
+// The upload body opens only after an existing archive has been ruled out.
+func (s *Service) PutImmutableBackupObject(ctx context.Context, b state.ObjectBucket, key, mediaType, digest string, size int64, openBody func() (io.ReadCloser, error)) error {
 	if err := s.CheckPrivateBackupBucket(b); err != nil {
 		return err
 	}
 	if size <= 0 || !strings.HasPrefix(key, "postgres-backups/") {
 		return objectstorage.ErrInvalid
 	}
+	if strings.HasSuffix(key, ".dump") {
+		// A previous attempt may have committed the dump before manifest
+		// delivery or settlement failed. Verify it before staging another PUT.
+		if err := s.verifyExistingBackupObject(ctx, b, key, digest, size); !errors.Is(err, objectstorage.ErrNotFound) {
+			return err
+		}
+	}
 	if limit := s.Host.ObjectStorage().MaxSinglePutBytes; size > limit {
 		return &state.ObjectStorageLimitError{Kind: "backup_single_put_bytes", Limit: limit, Observed: size, Cause: objectstorage.ErrInvalid}
 	}
+	body, err := openBody()
+	if err != nil {
+		return err
+	}
+	defer body.Close() //nolint:errcheck
 	reader := &verifiedBackupBody{body: body, digest: digest, remaining: size, sum: sha256.New()}
 	req := objectstorage.SignRequest{
 		Method: http.MethodPut, Key: key, ContentType: mediaType, SizeBytes: &size,
 		IfNoneMatch: "*", Metadata: map[string]string{"sha256": digest},
 	}
-	err := s.putBackupObject(ctx, b, req, reader)
+	err = s.putBackupObject(ctx, b, req, reader)
 	if err == nil {
 		return nil
 	}
@@ -114,8 +143,14 @@ func (s *Service) verifyExistingBackupObject(ctx context.Context, b state.Object
 		return err
 	}
 	defer resp.Body.Close() //nolint:errcheck
-	if resp.StatusCode != http.StatusOK || resp.ContentLength >= 0 && resp.ContentLength != size {
+	if resp.StatusCode == http.StatusNotFound {
 		return objectstorage.ErrNotFound
+	}
+	if resp.StatusCode != http.StatusOK {
+		return objectstorage.ErrUnavailable
+	}
+	if resp.ContentLength >= 0 && resp.ContentLength != size {
+		return errBackupIntegrity
 	}
 	sum := sha256.New()
 	read, err := io.Copy(sum, io.LimitReader(resp.Body, size+1))
@@ -126,19 +161,37 @@ func (s *Service) verifyExistingBackupObject(ctx context.Context, b state.Object
 }
 
 func (s *Service) backupObjectRequest(ctx context.Context, b state.ObjectBucket, sign objectstorage.SignRequest, permission string, body io.Reader) (*http.Response, error) {
-	capability, err := s.issueBucketObjectCapability((&http.Request{}).WithContext(ctx), b, sign, permission, nil)
+	credential, receipt, secret, err := s.prepareObjectURLCredential((&http.Request{}).WithContext(ctx), b, sign, permission)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, sign.Method, capability.URL, body)
+	if strings.HasSuffix(sign.Key, ".dump") {
+		credential.Label = state.ObjectPostgresBackupURLLabel
+	}
+	capability, err := s.issuePreparedObjectURL(ctx, b, credential, receipt, secret)
+	if err != nil {
+		return nil, err
+	}
+	return s.sendBackupObjectRequest(ctx, capability, sign.SizeBytes, body)
+}
+
+func (s *Service) sendBackupObjectRequest(ctx context.Context, signed objectstorage.SignedRequest, size *int64, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, signed.Method, signed.URL, body)
 	if err != nil {
 		return nil, objectstorage.ErrConfiguration
 	}
-	for name, value := range capability.Headers {
+	if s.backupGateway.IsValid() {
+		// Only change the connection address. The gateway still verifies
+		// the original signed Host, path, and query.
+		req.Host = req.URL.Host
+		req.URL.Host = s.backupGateway.String()
+		req.URL.Scheme = "http"
+	}
+	for name, value := range signed.Headers {
 		req.Header.Set(name, value)
 	}
-	if sign.SizeBytes != nil {
-		req.ContentLength = *sign.SizeBytes
+	if size != nil {
+		req.ContentLength = *size
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -148,4 +201,28 @@ func (s *Service) backupObjectRequest(ctx context.Context, b state.ObjectBucket,
 		return nil, objectstorage.ErrUnavailable
 	}
 	return resp, nil
+}
+
+// OpenBackupObject reads a scheduled backup through the same private bucket
+// gateway as delivery. The verification worker supplies a pinned key.
+func (s *Service) OpenBackupObject(ctx context.Context, b state.ObjectBucket, key string) (io.ReadCloser, error) {
+	if err := s.CheckPrivateBackupBucket(b); err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(key, "postgres-backups/") {
+		return nil, objectstorage.ErrInvalid
+	}
+	sign := objectstorage.SignRequest{Method: http.MethodGet, Key: key}
+	resp, err := s.backupObjectRequest(ctx, b, sign, state.ObjectBucketPermissionRead, nil)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusOK {
+		return resp.Body, nil
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, objectstorage.ErrNotFound
+	}
+	return nil, objectstorage.ErrUnavailable
 }
