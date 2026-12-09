@@ -42,6 +42,11 @@ operation with an argv, never shell text:
                                                  set_text or one of the
                                                  element's actions
                                                  (amendment 9)
+  find-text -- TEXT                              where TEXT is on the screen
+                                                 (Tesseract), one JSON line
+                                                 (amendment 25)
+  click-text [--button B] [--double|--triple] -- TEXT
+                                                 clicks the one place TEXT is
   clipboard get / clipboard set -- TEXT          the desktop's clipboard
   view --listen PORT --vnc PORT [--view-only]    one live view port's server
                                                  (amendment 8), run by start
@@ -122,10 +127,10 @@ SETTLE_BEFORE_TIMEOUT_S = 0.2
 # scroll at a page's end): the probe saw pointer redraws start within 220 ms,
 # and every action but a launch draw within 450 ms. A click or drag can start
 # something slower (a menu, a dialog, a page), so it gets the longer wait.
-SETTLE_POINTER_IDLE_S = {"click": 0.45, "drag": 0.45, "move": 0.25, "down": 0.25, "up": 0.25, "scroll": 0.25}
+SETTLE_POINTER_IDLE_S = {"click": 0.45, "click-text": 0.45, "drag": 0.45, "move": 0.25, "down": 0.25, "up": 0.25, "scroll": 0.25}
 ACT_JPEG_QUALITY = 70
 ACT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key",
-                "launch", "open", "windows", "window", "cursor", "tree", "element"}
+                "launch", "open", "windows", "window", "cursor", "tree", "element", "find-text", "click-text"}
 # x11vnc serves VNC on loopback; `view`, websockify's proxy, serves the page
 # and noVNC and bridges to it.
 # 6080 takes input, 6081 is view only (ADR-20261124075005 §5).
@@ -2141,7 +2146,7 @@ class Parser(argparse.ArgumentParser):
 # command itself, as before.
 SERVER_SOCKET = "gregale-desktop.sock"
 SERVED_COMMANDS = {"act", "screenshot", "click", "move", "down", "up", "drag", "scroll", "type", "key", "cursor",
-                   "size", "launch", "open", "windows", "window", "tree", "element", "clipboard"}
+                   "size", "launch", "open", "windows", "window", "tree", "element", "clipboard", "find-text", "click-text"}
 SERVER_REQUEST_MAX = 1 << 20
 SERVER_REQUEST_TIMEOUT_S = 2.0
 
@@ -2413,6 +2418,14 @@ def parser():
     s.add_argument("ref")
     s.add_argument("action")
     s.add_argument("text", nargs=argparse.REMAINDER)
+    s = sub.add_parser("find-text")
+    s.add_argument("text", nargs=argparse.REMAINDER)
+    s = sub.add_parser("click-text")
+    s.add_argument("--button", choices=sorted(BUTTONS), default="left")
+    clicks = s.add_mutually_exclusive_group()
+    clicks.add_argument("--double", action="store_true")
+    clicks.add_argument("--triple", action="store_true")
+    s.add_argument("text", nargs=argparse.REMAINDER)
     s = sub.add_parser("clipboard")
     s.add_argument("action", choices=["get", "set"])
     s.add_argument("text", nargs="?")
@@ -2639,13 +2652,216 @@ def act_run(args, inner):
         os.replace(tmp, args.screenshot)
 
 
+# Text on the screen (amendment 25): Tesseract reads the screen, upscaled
+# OCR_SCALE times in grey so small UI fonts read, as sparse text (page
+# segmentation mode 11: labels, buttons and menus rather than paragraphs).
+# Words are joined into phrases by row and gap, and a query matches a run of
+# a phrase's words. The bounds match pkg/api/limits.go
+# SandboxDesktopFindTextMaxChars and SandboxDesktopFindTextMaxMatches.
+OCR_SCALE = 2
+OCR_TIMEOUT_S = 20
+OCR_MIN_CONFIDENCE = 30
+FIND_TEXT_MAX_CHARS = 200
+FIND_TEXT_MAX_MATCHES = 20
+
+
+def normalize_text(s):
+    """s compared as the agent means it: case-folded, with runs of space as
+    one, and the quotes and dashes OCR varies turned plain."""
+    s = s.casefold().translate(str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"',
+                                               "–": "-", "—": "-", "…": "..."}))
+    return " ".join(s.split())
+
+
+def query_text(words):
+    """The query from argv (`-- TEXT...`), checked."""
+    if words and words[0] == "--":
+        words = words[1:]
+    q = " ".join(words).strip()
+    if not q:
+        raise UsageError("find-text needs the text to find")
+    if len(q) > FIND_TEXT_MAX_CHARS or any(ord(c) < 32 for c in q):
+        raise UsageError(f"the text to find is one line of at most {FIND_TEXT_MAX_CHARS} characters")
+    return q
+
+
+def ocr_image():
+    """The screen as an image file's bytes and its ImageMagick format: from
+    the X server directly, or with import when that cannot be read, as
+    screen_size falls back."""
+    try:
+        scr = x_screen()
+    except OSError:
+        scr = None
+    if scr is not None:
+        try:
+            if scr.xrgb:
+                rgb = xrgb_to_rgb(x_capture_raw(scr, deadline=time.monotonic() + 10), scr.width * scr.height)
+                return b"P6 %d %d 255\n" % (scr.width, scr.height) + bytes(rgb), "ppm"
+        except OSError:
+            pass
+        finally:
+            scr.sock.close()
+    return run(["import", "-silent", "-window", "root", "png:-"], capture=True), "png"
+
+
+def ocr_words(image=None, fmt="ppm", ocr=None):
+    """The words Tesseract reads on the screen: dicts of text, x, y, width,
+    height (screen pixels) and confidence. ocr is the TSV for tests."""
+    if ocr is None:
+        if image is None:
+            image, fmt = ocr_image()
+        ocr = ocr_tsv(image, fmt)
+    words = []
+    for line in ocr.splitlines()[1:]:
+        cols = line.split("\t")
+        if len(cols) < 12 or cols[0] != "5" or not cols[11].strip():
+            continue
+        try:
+            left, top, width, height, conf = (int(cols[6]), int(cols[7]), int(cols[8]), int(cols[9]), float(cols[10]))
+        except ValueError:
+            continue
+        if conf < OCR_MIN_CONFIDENCE:
+            continue
+        words.append({"text": cols[11].strip(), "x": left // OCR_SCALE, "y": top // OCR_SCALE,
+                      "width": max(width // OCR_SCALE, 1), "height": max(height // OCR_SCALE, 1), "confidence": conf})
+    return words
+
+
+def ocr_tsv(image, fmt, run_ocr=subprocess.run):
+    """Tesseract's TSV for an image, grey and scaled up OCR_SCALE times;
+    the two together within OCR_TIMEOUT_S, one line of error past it."""
+    deadline = time.monotonic() + OCR_TIMEOUT_S
+    try:
+        grey = run_ocr(["convert", f"{fmt}:-", "-colorspace", "Gray", "-resize", f"{OCR_SCALE * 100}%", "pgm:-"],
+                       input=image, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=OCR_TIMEOUT_S, check=False)
+        if grey.returncode != 0:
+            raise RuntimeError(f"convert: {grey.stderr.decode(errors='replace').strip() or grey.returncode}")
+        env = dict(os.environ, OMP_THREAD_LIMIT="2")
+        out = run_ocr(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11", "tsv"], input=grey.stdout,
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                      timeout=max(deadline - time.monotonic(), 1), check=False)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"reading the screen's text took over {OCR_TIMEOUT_S} s") from None
+    if out.returncode != 0:
+        raise RuntimeError(f"tesseract: {out.stderr.decode(errors='replace').strip() or out.returncode}")
+    return out.stdout.decode(errors="replace")
+
+
+def text_phrases(words):
+    """words joined into phrases: words on one row (their middles within
+    half a word's height) and close together (a gap under their height),
+    each phrase its words left to right."""
+    rows = []
+    for w in sorted(words, key=lambda w: (w["y"] + w["height"] / 2, w["x"])):
+        mid = w["y"] + w["height"] / 2
+        for row in rows:
+            if abs(row["mid"] - mid) <= max(row["height"], w["height"]) / 2:
+                row["words"].append(w)
+                break
+        else:
+            rows.append({"mid": mid, "height": w["height"], "words": [w]})
+    phrases = []
+    for row in rows:
+        phrase = []
+        for w in sorted(row["words"], key=lambda w: w["x"]):
+            if phrase:
+                last = phrase[-1]
+                if w["x"] - (last["x"] + last["width"]) > max(last["height"], w["height"]) * 1.2:
+                    phrases.append(phrase)
+                    phrase = []
+            phrase.append(w)
+        phrases.append(phrase)
+    return phrases
+
+
+def find_text(query, words):
+    """The places query is on the screen, best first: a run of a phrase's
+    words whose text contains it. A match is exact when the run's text is
+    the query itself and the whole phrase, not a part of a longer label."""
+    q = normalize_text(query)
+    found = []
+    for phrase in text_phrases(words):
+        norm = [normalize_text(w["text"]) for w in phrase]
+        for i in range(len(phrase)):
+            for j in range(i + 1, len(phrase) + 1):
+                text = " ".join(norm[i:j])
+                if q not in text:
+                    continue
+                # The shortest run that contains the query: no shorter one
+                # inside it starting later or ending earlier contains it.
+                if (j - i > 1) and (q in " ".join(norm[i + 1:j]) or q in " ".join(norm[i:j - 1])):
+                    continue
+                run_words = phrase[i:j]
+                x1 = min(w["x"] for w in run_words)
+                y1 = min(w["y"] for w in run_words)
+                x2 = max(w["x"] + w["width"] for w in run_words)
+                y2 = max(w["y"] + w["height"] for w in run_words)
+                found.append({"text": " ".join(w["text"] for w in run_words), "x": x1, "y": y1, "width": x2 - x1,
+                              "height": y2 - y1, "center_x": (x1 + x2) // 2, "center_y": (y1 + y2) // 2,
+                              "confidence": round(sum(w["confidence"] for w in run_words) / len(run_words)),
+                              "exact": text == q and i == 0 and j == len(phrase)})
+    found.sort(key=lambda m: (not m["exact"], -m["confidence"], m["y"], m["x"]))
+    return found
+
+
+def cmd_find_text(args, words=None):
+    """Prints one JSON line: the screen's size and where the text is on it,
+    at most FIND_TEXT_MAX_MATCHES places, best first."""
+    q = query_text(args.text)
+    found = find_text(q, ocr_words() if words is None else words)
+    width, height = screen_size() if words is None else (0, 0)
+    out = {"query": q, "screen": f"{width}x{height}", "matches": found[:FIND_TEXT_MAX_MATCHES]}
+    if len(found) > FIND_TEXT_MAX_MATCHES:
+        out["more"] = len(found) - FIND_TEXT_MAX_MATCHES
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def whole_words(text, q):
+    """Whether text is q as whole words: the same once case, spacing and
+    the punctuation at either end are set aside ("Save:" is Save, "Unsaved"
+    is not)."""
+    def edge(s):
+        return re.sub(r"^[^\w]+|[^\w]+$", "", normalize_text(s))
+    return edge(text) == edge(q)
+
+
+def click_target(q, found):
+    """The one place a click by text goes: the only exact match, or else the
+    only match of q as whole words. None, more than one, or q only inside
+    longer words ("OK" in "Token") fails naming what it found, so the agent
+    clicks one by its point instead of a guess clicking the wrong control."""
+    def places(ms):
+        return "; ".join(f"{m['text']!r} at ({m['center_x']}, {m['center_y']})" for m in ms[:5])
+    pick = [m for m in found if m["exact"]] or [m for m in found if whole_words(m["text"], q)]
+    if len(pick) == 1:
+        return pick[0]
+    if pick:
+        raise RuntimeError(f"{q!r} is on the screen {len(pick)} times: {places(pick)}; click one by its x and y")
+    if found:
+        raise RuntimeError(f"{q!r} is on the screen only inside other words: {places(found)}; click one by its x and y")
+    raise RuntimeError(f"no text {q!r} on the screen")
+
+
+def cmd_click_text(args, words=None, xdo=run):
+    """Clicks the middle of the one place the text is (click_target) and
+    prints it as one JSON line."""
+    q = query_text(args.text)
+    m = click_target(q, find_text(q, ocr_words() if words is None else words))
+    click = argparse.Namespace(x=str(m["center_x"]), y=str(m["center_y"]), button=args.button,
+                               double=args.double, triple=args.triple)
+    xdo(xdotool_argv("click", click, (WIDTH_MAX, HEIGHT_MAX)))
+    width, height = screen_size() if words is None else (0, 0)
+    print(json.dumps({"query": q, "screen": f"{width}x{height}", "clicked": m}, ensure_ascii=False))
+
+
 INPUT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key"}
 COMMANDS = {
     "start": cmd_start, "wait": cmd_wait, "prewarm": cmd_prewarm, "screenshot": cmd_screenshot, "cursor": cmd_cursor,
     "size": cmd_size, "launch": cmd_launch, "open": cmd_open, "windows": cmd_windows, "window": cmd_window,
     "act": cmd_act, "record-on": cmd_record_on, "recording-take": cmd_recording_take,
     "recording-ack": cmd_recording_ack, "record-loop": cmd_record_loop, "clipboard": cmd_clipboard,
-    "view": cmd_view, "tree": cmd_tree, "element": cmd_element,
+    "view": cmd_view, "tree": cmd_tree, "element": cmd_element, "find-text": cmd_find_text, "click-text": cmd_click_text,
     "profile-save": cmd_profile_save, "profile-save-clear": cmd_profile_save_clear,
     "profile-load": cmd_profile_load, "profile-handback": cmd_profile_handback, "serve": cmd_serve,
 }
