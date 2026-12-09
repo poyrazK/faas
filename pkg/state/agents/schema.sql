@@ -398,6 +398,46 @@ CREATE TABLE sandbox_volume_backups (
  deleted_at timestamptz
 );
 
+CREATE TABLE sandbox_named_volumes (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ size_gb integer NOT NULL,
+ node_id text,
+ writer_session_id uuid,
+ latest_version_id uuid,
+ labels jsonb NOT NULL DEFAULT '{}',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ deleted_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_named_volumes_name ON sandbox_named_volumes (account_id, name) WHERE deleted_at IS NULL;
+CREATE TABLE sandbox_named_volume_versions (
+ id uuid PRIMARY KEY,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ session_id uuid,
+ node_id text NOT NULL,
+ reason text NOT NULL,
+ state text NOT NULL,
+ size_bytes bigint NOT NULL DEFAULT 0,
+ data_chunks integer NOT NULL DEFAULT 0,
+ uploaded_bytes bigint NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ stored_at timestamptz,
+ deleted_at timestamptz
+);
+CREATE TABLE sandbox_session_volume_attachments (
+ session_id uuid NOT NULL,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ mode text NOT NULL,
+ version_id uuid,
+ mount_path text NOT NULL,
+ position smallint NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (session_id, volume_id)
+);
 CREATE TABLE sandbox_storage_hours (
  account_id uuid NOT NULL,
  hour timestamptz NOT NULL,

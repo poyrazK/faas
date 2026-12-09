@@ -80,6 +80,9 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 	if !forkable(src) {
 		return nil, ErrSandboxNotForkable
 	}
+	if err := s.refuseAttachedVolumes(ctx, tx, a.SourceID); err != nil {
+		return nil, err
+	}
 	if err := s.checkForkLimits(ctx, tx, a); err != nil {
 		return nil, err
 	}

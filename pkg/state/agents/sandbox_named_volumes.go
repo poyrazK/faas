@@ -1,0 +1,371 @@
+package agents
+
+// Named sandbox volumes (ADR-20261209094558 §2). A named volume is an
+// account's volume apart from any session, kept in the workspace volume
+// chunk store. A version is one stored backup of it. A session attaches
+// volumes at create only: read-write takes the writer lease
+// (writer_session_id), at most one per volume; read-only attaches a stored
+// version, fixed at create, which any number of sessions share.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+// Named volume attachment modes.
+const (
+	SandboxVolumeRW = "rw"
+	SandboxVolumeRO = "ro"
+)
+
+var (
+	// ErrNamedVolumeExists: the account has a live volume of that name.
+	ErrNamedVolumeExists = errors.New("agents: sandbox volume exists")
+	// ErrNamedVolumeInUse: a session writes the volume, or a live session
+	// attaches it. NamedVolumeInUseError names the writer.
+	ErrNamedVolumeInUse = errors.New("agents: sandbox volume in use")
+	// ErrNamedVolumeVersionNotFound: a read-only attachment names a version
+	// the volume has not stored.
+	ErrNamedVolumeVersionNotFound = errors.New("agents: sandbox volume version not found")
+	// ErrNamedVolumeShrink: a grow asks for less than the volume's size.
+	ErrNamedVolumeShrink = errors.New("agents: a sandbox volume never shrinks")
+	// ErrSandboxVolumeAttached: a fork or checkpoint of a session holding
+	// named volumes (ADR-20261209094558 §2.5).
+	ErrSandboxVolumeAttached = errors.New("agents: sandbox session holds named volumes")
+)
+
+// NamedVolumeInUseError is ErrNamedVolumeInUse with the session writing the
+// volume, when one does.
+type NamedVolumeInUseError struct {
+	Volume string
+	Writer string
+}
+
+func (e *NamedVolumeInUseError) Error() string {
+	if e.Writer == "" {
+		return fmt.Sprintf("sandbox volume %s is attached by a live session", e.Volume)
+	}
+	return fmt.Sprintf("sandbox volume %s is written by session %s", e.Volume, e.Writer)
+}
+
+// Is matches ErrNamedVolumeInUse.
+func (e *NamedVolumeInUseError) Is(target error) bool { return target == ErrNamedVolumeInUse }
+
+// SandboxNamedVolume is one named volume.
+type SandboxNamedVolume struct {
+	ID        string
+	AccountID string
+	Name      string
+	SizeGB    int
+	// NodeID holds the newest copy; "" before the first writer.
+	NodeID string
+	// WriterSessionID is the session attaching it read-write, if any.
+	WriterSessionID string
+	Labels          map[string]string
+	// LatestVersion is the newest stored version, if any.
+	LatestVersion *SandboxNamedVolumeVersion
+	// StoredBytes is the data of the stored versions (§2.6).
+	StoredBytes int64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// SandboxNamedVolumeVersion is one backup of a named volume.
+type SandboxNamedVolumeVersion struct {
+	ID        string
+	VolumeID  string
+	SessionID string
+	Reason    string
+	State     string
+	SizeBytes int64
+	CreatedAt time.Time
+	StoredAt  *time.Time
+}
+
+// SandboxNamedVolumeCreate asks for an empty named volume.
+type SandboxNamedVolumeCreate struct {
+	AccountID string
+	Name      string
+	SizeGB    int
+	Labels    map[string]string
+	// Max is the plan's SandboxNamedVolumesMax, checked under the account's
+	// agent lock.
+	Max int
+}
+
+// SandboxVolumeAttach is one named volume a new session attaches.
+type SandboxVolumeAttach struct {
+	// Volume is the volume's ID or name.
+	Volume    string
+	MountPath string
+	Mode      string
+	// Version pins a read-only attachment; "" is the newest stored version
+	// at create, or the empty volume when it has none.
+	Version string
+}
+
+// SandboxVolumeAttachment is one named volume a session attached.
+type SandboxVolumeAttachment struct {
+	VolumeID  string
+	Name      string
+	Mode      string
+	VersionID string
+	MountPath string
+	Position  int
+	SizeGB    int
+	// LatestVersionID is the newest stored version, which a writer
+	// prepares the volume from when its node's copy is older.
+	LatestVersionID string
+}
+
+// CreateSandboxNamedVolume inserts an empty named volume.
+func (s *Store) CreateSandboxNamedVolume(ctx context.Context, a SandboxNamedVolumeCreate) (SandboxNamedVolume, error) {
+	labels, err := json.Marshal(nonNilLabels(a.Labels))
+	if err != nil {
+		return SandboxNamedVolume{}, fmt.Errorf("encode labels: %w", err)
+	}
+	var id string
+	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
+		n, err := s.q.CountSandboxNamedVolumes(ctx, tx, a.AccountID)
+		if err != nil {
+			return fmt.Errorf("count sandbox volumes: %w", err)
+		}
+		if int(n) >= a.Max {
+			return &LimitError{Limit: "SandboxNamedVolumesMax", Max: a.Max, Observed: int(n) + 1}
+		}
+		id, err = s.q.InsertSandboxNamedVolume(ctx, tx, sqlc.InsertSandboxNamedVolumeParams{AccountID: a.AccountID,
+			Name: a.Name, SizeGb: int32(a.SizeGB), Labels: labels}) //nolint:gosec // G115: apid bounds size_gb.
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNamedVolumeExists
+		}
+		if err != nil {
+			return fmt.Errorf("insert sandbox volume: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return SandboxNamedVolume{}, err
+	}
+	return s.SandboxNamedVolume(ctx, a.AccountID, id)
+}
+
+// SandboxNamedVolume reads one named volume by ID or name.
+func (s *Store) SandboxNamedVolume(ctx context.Context, accountID, ref string) (SandboxNamedVolume, error) {
+	if ref == "" {
+		return SandboxNamedVolume{}, ErrNotFound
+	}
+	vols, err := s.listNamedVolumes(ctx, accountID, ref, 1)
+	if err != nil {
+		return SandboxNamedVolume{}, err
+	}
+	if len(vols) == 0 {
+		return SandboxNamedVolume{}, ErrNotFound
+	}
+	return vols[0], nil
+}
+
+// SandboxNamedVolumes lists an account's named volumes, newest first.
+func (s *Store) SandboxNamedVolumes(ctx context.Context, accountID string, limit int) ([]SandboxNamedVolume, error) {
+	return s.listNamedVolumes(ctx, accountID, "", limit)
+}
+
+func (s *Store) listNamedVolumes(ctx context.Context, accountID, ref string, limit int) ([]SandboxNamedVolume, error) {
+	if !isUUID(accountID) {
+		return nil, ErrNotFound
+	}
+	rows, err := s.q.ListSandboxNamedVolumes(ctx, s.pool, sqlc.ListSandboxNamedVolumesParams{AccountID: accountID, Ref: ref,
+		MaxRows: int32(max(limit, 1))}) //nolint:gosec // G115: callers bound limit.
+	if err != nil {
+		return nil, fmt.Errorf("list sandbox volumes: %w", err)
+	}
+	out := make([]SandboxNamedVolume, 0, len(rows))
+	for _, r := range rows {
+		v := SandboxNamedVolume{ID: r.ID, AccountID: r.AccountID, Name: r.Name, SizeGB: int(r.SizeGb), NodeID: r.NodeID,
+			WriterSessionID: r.WriterSessionID, StoredBytes: r.StoredBytes, CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time}
+		if err := json.Unmarshal(r.Labels, &v.Labels); err != nil {
+			return nil, fmt.Errorf("decode sandbox volume labels: %w", err)
+		}
+		if r.LatestVersionID != "" {
+			v.LatestVersion = &SandboxNamedVolumeVersion{ID: r.LatestVersionID, VolumeID: r.ID, State: "stored",
+				SizeBytes: r.LatestVersionBytes, StoredAt: optTime(r.LatestVersionAt)}
+			if r.LatestVersionAt.Valid {
+				v.LatestVersion.CreatedAt = r.LatestVersionAt.Time
+			}
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// SandboxNamedVolumeVersions lists a volume's versions, newest first.
+func (s *Store) SandboxNamedVolumeVersions(ctx context.Context, accountID, ref string, limit int) ([]SandboxNamedVolumeVersion, error) {
+	vol, err := s.SandboxNamedVolume(ctx, accountID, ref)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.ListSandboxNamedVolumeVersions(ctx, s.pool, sqlc.ListSandboxNamedVolumeVersionsParams{AccountID: accountID,
+		VolumeID: vol.ID, MaxRows: int32(max(limit, 1))}) //nolint:gosec // G115: callers bound limit.
+	if err != nil {
+		return nil, fmt.Errorf("list sandbox volume versions: %w", err)
+	}
+	out := make([]SandboxNamedVolumeVersion, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SandboxNamedVolumeVersion{ID: r.ID, VolumeID: r.VolumeID, SessionID: r.SessionID, Reason: r.Reason,
+			State: r.State, SizeBytes: r.SizeBytes, CreatedAt: r.CreatedAt.Time, StoredAt: optTime(r.StoredAt)})
+	}
+	return out, nil
+}
+
+// GrowSandboxNamedVolume sets a volume's size while no session writes it.
+func (s *Store) GrowSandboxNamedVolume(ctx context.Context, accountID, ref string, sizeGB int) (SandboxNamedVolume, error) {
+	if !isUUID(accountID) {
+		return SandboxNamedVolume{}, ErrNotFound
+	}
+	var id string
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		vol, err := s.lockNamedVolume(ctx, tx, accountID, ref)
+		if err != nil {
+			return err
+		}
+		id = vol.ID
+		if vol.WriterSessionID != "" {
+			return &NamedVolumeInUseError{Volume: vol.ID, Writer: vol.WriterSessionID}
+		}
+		if sizeGB < int(vol.SizeGb) {
+			return ErrNamedVolumeShrink
+		}
+		_, err = s.q.GrowSandboxNamedVolume(ctx, tx, sqlc.GrowSandboxNamedVolumeParams{VolumeID: vol.ID,
+			SizeGb: int32(sizeGB)}) //nolint:gosec // G115: apid bounds size_gb.
+		return err
+	})
+	if err != nil {
+		return SandboxNamedVolume{}, err
+	}
+	return s.SandboxNamedVolume(ctx, accountID, id)
+}
+
+// DeleteSandboxNamedVolume deletes a volume no live session attaches.
+func (s *Store) DeleteSandboxNamedVolume(ctx context.Context, accountID, ref string) (string, error) {
+	if !isUUID(accountID) {
+		return "", ErrNotFound
+	}
+	var id string
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		vol, err := s.lockNamedVolume(ctx, tx, accountID, ref)
+		if err != nil {
+			return err
+		}
+		id = vol.ID
+		if vol.WriterSessionID != "" {
+			return &NamedVolumeInUseError{Volume: vol.ID, Writer: vol.WriterSessionID}
+		}
+		n, err := s.q.CountLiveSandboxNamedVolumeAttachments(ctx, tx, vol.ID)
+		if err != nil {
+			return fmt.Errorf("count sandbox volume attachments: %w", err)
+		}
+		if n > 0 {
+			return &NamedVolumeInUseError{Volume: vol.ID}
+		}
+		return s.q.DeleteSandboxNamedVolume(ctx, tx, vol.ID)
+	})
+	return id, err
+}
+
+func (s *Store) lockNamedVolume(ctx context.Context, tx pgx.Tx, accountID, ref string) (sqlc.LockSandboxNamedVolumeRow, error) {
+	vol, err := s.q.LockSandboxNamedVolume(ctx, tx, sqlc.LockSandboxNamedVolumeParams{AccountID: accountID, Ref: ref})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return vol, ErrNotFound
+	}
+	if err != nil {
+		return vol, fmt.Errorf("lock sandbox volume: %w", err)
+	}
+	return vol, nil
+}
+
+// attachNamedVolumes attaches a new session's named volumes within its
+// admission: a writer takes the lease, a reader its version.
+func (s *Store) attachNamedVolumes(ctx context.Context, tx pgx.Tx, accountID, sessionID string, vols []SandboxVolumeAttach) error {
+	for i, att := range vols {
+		vol, err := s.lockNamedVolume(ctx, tx, accountID, att.Volume)
+		if err != nil {
+			return err
+		}
+		version := ""
+		switch att.Mode {
+		case SandboxVolumeRW:
+			if att.Version != "" {
+				return fmt.Errorf("attach sandbox volume: a writer attaches the newest copy, not version %s", att.Version)
+			}
+			n, err := s.q.TakeSandboxNamedVolumeWriter(ctx, tx, sqlc.TakeSandboxNamedVolumeWriterParams{VolumeID: vol.ID,
+				SessionID: sessionID})
+			if err != nil {
+				return fmt.Errorf("take sandbox volume writer: %w", err)
+			}
+			if n == 0 {
+				return &NamedVolumeInUseError{Volume: vol.ID, Writer: vol.WriterSessionID}
+			}
+		case SandboxVolumeRO:
+			version = vol.LatestVersionID
+			if att.Version != "" {
+				if !isUUID(att.Version) {
+					return ErrNamedVolumeVersionNotFound
+				}
+				ok, err := s.q.StoredSandboxNamedVolumeVersion(ctx, tx, sqlc.StoredSandboxNamedVolumeVersionParams{
+					VersionID: att.Version, VolumeID: vol.ID})
+				if err != nil {
+					return fmt.Errorf("check sandbox volume version: %w", err)
+				}
+				if !ok {
+					return ErrNamedVolumeVersionNotFound
+				}
+				version = att.Version
+			}
+		default:
+			return fmt.Errorf("attach sandbox volume: mode %q", att.Mode)
+		}
+		if err := s.q.InsertSandboxSessionVolumeAttachment(ctx, tx, sqlc.InsertSandboxSessionVolumeAttachmentParams{
+			SessionID: sessionID, VolumeID: vol.ID, AccountID: accountID, Mode: att.Mode, VersionID: version,
+			MountPath: att.MountPath, Position: int16(i), //nolint:gosec // G115: apid bounds the attachments.
+		}); err != nil {
+			return fmt.Errorf("attach sandbox volume: %w", err)
+		}
+	}
+	return nil
+}
+
+// SandboxVolumeAttachments lists a session's named volumes in drive order.
+func (s *Store) SandboxVolumeAttachments(ctx context.Context, sessionID string) ([]SandboxVolumeAttachment, error) {
+	if !isUUID(sessionID) {
+		return nil, nil
+	}
+	rows, err := s.q.ListSandboxSessionVolumeAttachments(ctx, s.pool, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list sandbox volume attachments: %w", err)
+	}
+	out := make([]SandboxVolumeAttachment, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SandboxVolumeAttachment{VolumeID: r.VolumeID, Name: r.Name, Mode: r.Mode, VersionID: r.VersionID,
+			MountPath: r.MountPath, Position: int(r.Position), SizeGB: int(r.SizeGb), LatestVersionID: r.LatestVersionID})
+	}
+	return out, nil
+}
+
+// refuseAttachedVolumes refuses a fork or checkpoint of a session holding
+// named volumes (ADR-20261209094558 §2.5).
+func (s *Store) refuseAttachedVolumes(ctx context.Context, tx pgx.Tx, sessionID string) error {
+	attached, err := s.q.SandboxSessionHasVolumeAttachments(ctx, tx, sessionID)
+	if err != nil {
+		return fmt.Errorf("check sandbox volume attachments: %w", err)
+	}
+	if attached {
+		return ErrSandboxVolumeAttached
+	}
+	return nil
+}

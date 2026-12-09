@@ -203,6 +203,9 @@ type SandboxAdmission struct {
 	BrowserProfile *BrowserProfileClaim
 	// Record records the session's browser (ADR-20261201081510 §2).
 	Record bool
+	// Volumes are the named volumes the session attaches
+	// (ADR-20261209094558 §2.3), in drive order.
+	Volumes []SandboxVolumeAttach
 }
 
 // SandboxTemplatePin identifies the build and commands approved at admission.
@@ -416,6 +419,11 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	}
 	if a.BrowserProfile != nil {
 		if err := s.holdBrowserProfile(ctx, tx, a, id, requiresAppRead); err != nil {
+			return "", err
+		}
+	}
+	if len(a.Volumes) > 0 {
+		if err := s.attachNamedVolumes(ctx, tx, a.AccountID, id, a.Volumes); err != nil {
 			return "", err
 		}
 	}

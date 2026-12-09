@@ -763,6 +763,19 @@ func (q *Queries) CountLiveAgentRuns(ctx context.Context, db DBTX, arg CountLive
 	return column_1, err
 }
 
+const countLiveSandboxNamedVolumeAttachments = `-- name: CountLiveSandboxNamedVolumeAttachments :one
+SELECT count(*)::bigint FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
+ WHERE a.volume_id=$1::text::uuid AND s.closed_at IS NULL
+`
+
+// Live sessions that attach the volume, either way.
+func (q *Queries) CountLiveSandboxNamedVolumeAttachments(ctx context.Context, db DBTX, volumeID string) (int64, error) {
+	row := db.QueryRow(ctx, countLiveSandboxNamedVolumeAttachments, volumeID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countPersistentSandboxSessions = `-- name: CountPersistentSandboxSessions :one
 SELECT count(*)::bigint FROM sandbox_sessions
  WHERE account_id=$1::text::uuid AND kind='persistent'
@@ -858,6 +871,18 @@ type CountSandboxJobSecretsParams struct {
 func (q *Queries) CountSandboxJobSecrets(ctx context.Context, db DBTX, arg CountSandboxJobSecretsParams) (int32, error) {
 	row := db.QueryRow(ctx, countSandboxJobSecrets, arg.AccountID, arg.EnvironmentID)
 	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSandboxNamedVolumes = `-- name: CountSandboxNamedVolumes :one
+SELECT count(*)::bigint FROM sandbox_named_volumes WHERE account_id=$1::text::uuid AND deleted_at IS NULL
+`
+
+// An account's named volumes (SandboxNamedVolumesMax, ADR-20261209094558 §2.6).
+func (q *Queries) CountSandboxNamedVolumes(ctx context.Context, db DBTX, accountID string) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxNamedVolumes, accountID)
+	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
@@ -1094,6 +1119,17 @@ func (q *Queries) DeleteSandboxEgressProxy(ctx context.Context, db DBTX, arg Del
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteSandboxNamedVolume = `-- name: DeleteSandboxNamedVolume :exec
+UPDATE sandbox_named_volumes SET deleted_at=now(), updated_at=now() WHERE id=$1::text::uuid
+`
+
+// A deleted volume frees its name; its versions' manifests are deleted by
+// the sweep.
+func (q *Queries) DeleteSandboxNamedVolume(ctx context.Context, db DBTX, volumeID string) error {
+	_, err := db.Exec(ctx, deleteSandboxNamedVolume, volumeID)
+	return err
 }
 
 const deleteSandboxPort = `-- name: DeleteSandboxPort :execrows
@@ -3092,6 +3128,25 @@ func (q *Queries) GrowPausedSandboxVolume(ctx context.Context, db DBTX, arg Grow
 	return id, err
 }
 
+const growSandboxNamedVolume = `-- name: GrowSandboxNamedVolume :execrows
+UPDATE sandbox_named_volumes SET size_gb=$1::integer, updated_at=now()
+ WHERE id=$2::text::uuid AND writer_session_id IS NULL AND size_gb <= $1::integer
+`
+
+type GrowSandboxNamedVolumeParams struct {
+	SizeGb   int32
+	VolumeID string
+}
+
+// A volume grows only while no session writes it, and never shrinks.
+func (q *Queries) GrowSandboxNamedVolume(ctx context.Context, db DBTX, arg GrowSandboxNamedVolumeParams) (int64, error) {
+	result, err := db.Exec(ctx, growSandboxNamedVolume, arg.SizeGb, arg.VolumeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const holdSandboxBrowserProfile = `-- name: HoldSandboxBrowserProfile :exec
 UPDATE sandbox_browser_profiles SET last_used_at=now(), updated_at=now(),
   writer_session_id=CASE WHEN $1::text='read_write' THEN $2::text::uuid ELSE writer_session_id END
@@ -3875,6 +3930,33 @@ func (q *Queries) InsertSandboxJob(ctx context.Context, db DBTX, arg InsertSandb
 	return i, err
 }
 
+const insertSandboxNamedVolume = `-- name: InsertSandboxNamedVolume :one
+INSERT INTO sandbox_named_volumes (account_id, name, size_gb, labels)
+VALUES ($1::text::uuid, $2::text, $3::integer, $4::jsonb)
+ON CONFLICT (account_id, name) WHERE deleted_at IS NULL DO NOTHING
+RETURNING id::text AS id
+`
+
+type InsertSandboxNamedVolumeParams struct {
+	AccountID string
+	Name      string
+	SizeGb    int32
+	Labels    []byte
+}
+
+// A new, empty named volume; a live volume's name refuses it (no row).
+func (q *Queries) InsertSandboxNamedVolume(ctx context.Context, db DBTX, arg InsertSandboxNamedVolumeParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxNamedVolume,
+		arg.AccountID,
+		arg.Name,
+		arg.SizeGb,
+		arg.Labels,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
@@ -4003,6 +4085,35 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertSandboxSessionVolumeAttachment = `-- name: InsertSandboxSessionVolumeAttachment :exec
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid,
+  $4::text, NULLIF($5::text, '')::uuid, $6::text, $7::smallint)
+`
+
+type InsertSandboxSessionVolumeAttachmentParams struct {
+	SessionID string
+	VolumeID  string
+	AccountID string
+	Mode      string
+	VersionID string
+	MountPath string
+	Position  int16
+}
+
+func (q *Queries) InsertSandboxSessionVolumeAttachment(ctx context.Context, db DBTX, arg InsertSandboxSessionVolumeAttachmentParams) error {
+	_, err := db.Exec(ctx, insertSandboxSessionVolumeAttachment,
+		arg.SessionID,
+		arg.VolumeID,
+		arg.AccountID,
+		arg.Mode,
+		arg.VersionID,
+		arg.MountPath,
+		arg.Position,
+	)
+	return err
 }
 
 const insertSandboxSnapshot = `-- name: InsertSandboxSnapshot :exec
@@ -5201,6 +5312,135 @@ func (q *Queries) ListSandboxJobHistory(ctx context.Context, db DBTX, arg ListSa
 	return items, nil
 }
 
+const listSandboxNamedVolumeVersions = `-- name: ListSandboxNamedVolumeVersions :many
+SELECT x.id::text AS id, x.volume_id::text AS volume_id, coalesce(x.session_id::text, '')::text AS session_id,
+  x.reason, x.state, x.size_bytes, x.data_chunks, x.created_at, x.stored_at
+ FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+ WHERE v.account_id=$1::text::uuid AND v.id=$2::text::uuid AND x.state <> 'deleted'
+ ORDER BY x.created_at DESC, x.id DESC LIMIT $3::integer
+`
+
+type ListSandboxNamedVolumeVersionsParams struct {
+	AccountID string
+	VolumeID  string
+	MaxRows   int32
+}
+
+type ListSandboxNamedVolumeVersionsRow struct {
+	ID         string
+	VolumeID   string
+	SessionID  string
+	Reason     string
+	State      string
+	SizeBytes  int64
+	DataChunks int32
+	CreatedAt  pgtype.Timestamptz
+	StoredAt   pgtype.Timestamptz
+}
+
+// A named volume's versions, newest first.
+func (q *Queries) ListSandboxNamedVolumeVersions(ctx context.Context, db DBTX, arg ListSandboxNamedVolumeVersionsParams) ([]ListSandboxNamedVolumeVersionsRow, error) {
+	rows, err := db.Query(ctx, listSandboxNamedVolumeVersions, arg.AccountID, arg.VolumeID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxNamedVolumeVersionsRow{}
+	for rows.Next() {
+		var i ListSandboxNamedVolumeVersionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.VolumeID,
+			&i.SessionID,
+			&i.Reason,
+			&i.State,
+			&i.SizeBytes,
+			&i.DataChunks,
+			&i.CreatedAt,
+			&i.StoredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxNamedVolumes = `-- name: ListSandboxNamedVolumes :many
+SELECT v.id::text AS id, v.account_id::text AS account_id, v.name, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
+  coalesce(v.writer_session_id::text, '')::text AS writer_session_id, v.labels, v.created_at, v.updated_at,
+  coalesce(lv.id::text, '')::text AS latest_version_id, lv.stored_at AS latest_version_at,
+  coalesce(lv.size_bytes, 0)::bigint AS latest_version_bytes,
+  (coalesce((SELECT sum(x.data_chunks)::bigint FROM sandbox_named_volume_versions x
+             WHERE x.volume_id=v.id AND x.state='stored'), 0) * 4194304)::bigint AS stored_bytes
+ FROM sandbox_named_volumes v
+ LEFT JOIN sandbox_named_volume_versions lv ON lv.id=v.latest_version_id AND lv.state='stored'
+ WHERE v.account_id=$1::text::uuid AND v.deleted_at IS NULL
+   AND ($2::text = '' OR v.name=$2::text OR v.id::text=$2::text)
+ ORDER BY v.created_at DESC, v.id DESC LIMIT $3::integer
+`
+
+type ListSandboxNamedVolumesParams struct {
+	AccountID string
+	Ref       string
+	MaxRows   int32
+}
+
+type ListSandboxNamedVolumesRow struct {
+	ID                 string
+	AccountID          string
+	Name               string
+	SizeGb             int32
+	NodeID             string
+	WriterSessionID    string
+	Labels             []byte
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	LatestVersionID    string
+	LatestVersionAt    pgtype.Timestamptz
+	LatestVersionBytes int64
+	StoredBytes        int64
+}
+
+// An account's named volumes, newest first; ref narrows to one by id or
+// name. stored_bytes is the data of the versions kept (§2.6).
+func (q *Queries) ListSandboxNamedVolumes(ctx context.Context, db DBTX, arg ListSandboxNamedVolumesParams) ([]ListSandboxNamedVolumesRow, error) {
+	rows, err := db.Query(ctx, listSandboxNamedVolumes, arg.AccountID, arg.Ref, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxNamedVolumesRow{}
+	for rows.Next() {
+		var i ListSandboxNamedVolumesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Name,
+			&i.SizeGb,
+			&i.NodeID,
+			&i.WriterSessionID,
+			&i.Labels,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LatestVersionID,
+			&i.LatestVersionAt,
+			&i.LatestVersionBytes,
+			&i.StoredBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxPorts = `-- name: ListSandboxPorts :many
 SELECT p.port, CASE WHEN controls.private THEN 'private' ELSE p.visibility END::text AS visibility,
  p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port
@@ -5283,6 +5523,56 @@ func (q *Queries) ListSandboxSessionDomains(ctx context.Context, db DBTX, arg Li
 	for rows.Next() {
 		var i ListSandboxSessionDomainsRow
 		if err := rows.Scan(&i.Domain, &i.Refused, &i.FirstSeen); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxSessionVolumeAttachments = `-- name: ListSandboxSessionVolumeAttachments :many
+SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::text, '')::text AS version_id, a.mount_path,
+  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id
+ FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
+ WHERE a.session_id=$1::text::uuid
+ ORDER BY a.position
+`
+
+type ListSandboxSessionVolumeAttachmentsRow struct {
+	VolumeID        string
+	Name            string
+	Mode            string
+	VersionID       string
+	MountPath       string
+	Position        int16
+	SizeGb          int32
+	LatestVersionID string
+}
+
+// A session's named volumes in drive order, with what vmmd needs to
+// prepare them: the size, and the newest version a writer starts from.
+func (q *Queries) ListSandboxSessionVolumeAttachments(ctx context.Context, db DBTX, sessionID string) ([]ListSandboxSessionVolumeAttachmentsRow, error) {
+	rows, err := db.Query(ctx, listSandboxSessionVolumeAttachments, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxSessionVolumeAttachmentsRow{}
+	for rows.Next() {
+		var i ListSandboxSessionVolumeAttachmentsRow
+		if err := rows.Scan(
+			&i.VolumeID,
+			&i.Name,
+			&i.Mode,
+			&i.VersionID,
+			&i.MountPath,
+			&i.Position,
+			&i.SizeGb,
+			&i.LatestVersionID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -6471,6 +6761,40 @@ func (q *Queries) LockSandboxBrowserRecording(ctx context.Context, db DBTX, sand
 		&i.MaxBytes,
 		&i.Bytes,
 		&i.DeleteRequested,
+	)
+	return i, err
+}
+
+const lockSandboxNamedVolume = `-- name: LockSandboxNamedVolume :one
+SELECT v.id::text AS id, v.size_gb, coalesce(v.writer_session_id::text, '')::text AS writer_session_id,
+  coalesce(v.latest_version_id::text, '')::text AS latest_version_id
+ FROM sandbox_named_volumes v
+ WHERE v.account_id=$1::text::uuid AND v.deleted_at IS NULL
+   AND (v.name=$2::text OR v.id::text=$2::text)
+ FOR UPDATE
+`
+
+type LockSandboxNamedVolumeParams struct {
+	AccountID string
+	Ref       string
+}
+
+type LockSandboxNamedVolumeRow struct {
+	ID              string
+	SizeGb          int32
+	WriterSessionID string
+	LatestVersionID string
+}
+
+// A live named volume locked for an attach, a grow or a delete.
+func (q *Queries) LockSandboxNamedVolume(ctx context.Context, db DBTX, arg LockSandboxNamedVolumeParams) (LockSandboxNamedVolumeRow, error) {
+	row := db.QueryRow(ctx, lockSandboxNamedVolume, arg.AccountID, arg.Ref)
+	var i LockSandboxNamedVolumeRow
+	err := row.Scan(
+		&i.ID,
+		&i.SizeGb,
+		&i.WriterSessionID,
+		&i.LatestVersionID,
 	)
 	return i, err
 }
@@ -8891,6 +9215,19 @@ func (q *Queries) SandboxSessionBrowserProfile(ctx context.Context, db DBTX, ses
 	return i, err
 }
 
+const sandboxSessionHasVolumeAttachments = `-- name: SandboxSessionHasVolumeAttachments :one
+SELECT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments WHERE session_id=$1::text::uuid)::boolean
+`
+
+// Whether a session attached named volumes, which its forks and
+// checkpoints cannot carry yet (ADR-20261209094558 §2.5).
+func (q *Queries) SandboxSessionHasVolumeAttachments(ctx context.Context, db DBTX, sessionID string) (bool, error) {
+	row := db.QueryRow(ctx, sandboxSessionHasVolumeAttachments, sessionID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const sandboxSnapshotBytesUsed = `-- name: SandboxSnapshotBytesUsed :one
 SELECT coalesce(sum(coalesce(bytes, reserved_bytes)), 0)::bigint FROM sandbox_workspace_snapshots
  WHERE account_id=$1::text::uuid
@@ -9244,6 +9581,24 @@ func (q *Queries) StartSandboxSession(ctx context.Context, db DBTX, arg StartSan
 	return result.RowsAffected(), nil
 }
 
+const storedSandboxNamedVolumeVersion = `-- name: StoredSandboxNamedVolumeVersion :one
+SELECT EXISTS (SELECT 1 FROM sandbox_named_volume_versions
+ WHERE id=$1::text::uuid AND volume_id=$2::text::uuid AND state='stored')::boolean
+`
+
+type StoredSandboxNamedVolumeVersionParams struct {
+	VersionID string
+	VolumeID  string
+}
+
+// Whether version is a stored version of the volume.
+func (q *Queries) StoredSandboxNamedVolumeVersion(ctx context.Context, db DBTX, arg StoredSandboxNamedVolumeVersionParams) (bool, error) {
+	row := db.QueryRow(ctx, storedSandboxNamedVolumeVersion, arg.VersionID, arg.VolumeID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const summarizeAgentRunDeliveries = `-- name: SummarizeAgentRunDeliveries :one
 SELECT count(*) FILTER (WHERE state IN ('pending','sending','reconciling'))::integer AS open,
   count(*) FILTER (WHERE state='failed')::integer AS failed,
@@ -9309,6 +9664,25 @@ func (q *Queries) SupersedeAgentDeliveries(ctx context.Context, db DBTX) ([]Supe
 		return nil, err
 	}
 	return items, nil
+}
+
+const takeSandboxNamedVolumeWriter = `-- name: TakeSandboxNamedVolumeWriter :execrows
+UPDATE sandbox_named_volumes SET writer_session_id=$1::text::uuid, updated_at=now()
+ WHERE id=$2::text::uuid AND writer_session_id IS NULL
+`
+
+type TakeSandboxNamedVolumeWriterParams struct {
+	SessionID string
+	VolumeID  string
+}
+
+// The writer lease: a volume with no writer takes the session.
+func (q *Queries) TakeSandboxNamedVolumeWriter(ctx context.Context, db DBTX, arg TakeSandboxNamedVolumeWriterParams) (int64, error) {
+	result, err := db.Exec(ctx, takeSandboxNamedVolumeWriter, arg.SessionID, arg.VolumeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const touchSandboxSessionCaptures = `-- name: TouchSandboxSessionCaptures :exec

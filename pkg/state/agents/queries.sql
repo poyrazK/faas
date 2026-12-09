@@ -2538,3 +2538,90 @@ SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key
  FROM sandbox_sessions src WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
 RETURNING id::text AS id;
+
+-- name: CountSandboxNamedVolumes :one
+-- An account's named volumes (SandboxNamedVolumesMax, ADR-20261209094558 §2.6).
+SELECT count(*)::bigint FROM sandbox_named_volumes WHERE account_id=sqlc.arg(account_id)::text::uuid AND deleted_at IS NULL;
+
+-- name: InsertSandboxNamedVolume :one
+-- A new, empty named volume; a live volume's name refuses it (no row).
+INSERT INTO sandbox_named_volumes (account_id, name, size_gb, labels)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(size_gb)::integer, sqlc.arg(labels)::jsonb)
+ON CONFLICT (account_id, name) WHERE deleted_at IS NULL DO NOTHING
+RETURNING id::text AS id;
+
+-- name: ListSandboxNamedVolumes :many
+-- An account's named volumes, newest first; ref narrows to one by id or
+-- name. stored_bytes is the data of the versions kept (§2.6).
+SELECT v.id::text AS id, v.account_id::text AS account_id, v.name, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
+  coalesce(v.writer_session_id::text, '')::text AS writer_session_id, v.labels, v.created_at, v.updated_at,
+  coalesce(lv.id::text, '')::text AS latest_version_id, lv.stored_at AS latest_version_at,
+  coalesce(lv.size_bytes, 0)::bigint AS latest_version_bytes,
+  (coalesce((SELECT sum(x.data_chunks)::bigint FROM sandbox_named_volume_versions x
+             WHERE x.volume_id=v.id AND x.state='stored'), 0) * 4194304)::bigint AS stored_bytes
+ FROM sandbox_named_volumes v
+ LEFT JOIN sandbox_named_volume_versions lv ON lv.id=v.latest_version_id AND lv.state='stored'
+ WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.deleted_at IS NULL
+   AND (sqlc.arg(ref)::text = '' OR v.name=sqlc.arg(ref)::text OR v.id::text=sqlc.arg(ref)::text)
+ ORDER BY v.created_at DESC, v.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListSandboxNamedVolumeVersions :many
+-- A named volume's versions, newest first.
+SELECT x.id::text AS id, x.volume_id::text AS volume_id, coalesce(x.session_id::text, '')::text AS session_id,
+  x.reason, x.state, x.size_bytes, x.data_chunks, x.created_at, x.stored_at
+ FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+ WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.id=sqlc.arg(volume_id)::text::uuid AND x.state <> 'deleted'
+ ORDER BY x.created_at DESC, x.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: LockSandboxNamedVolume :one
+-- A live named volume locked for an attach, a grow or a delete.
+SELECT v.id::text AS id, v.size_gb, coalesce(v.writer_session_id::text, '')::text AS writer_session_id,
+  coalesce(v.latest_version_id::text, '')::text AS latest_version_id
+ FROM sandbox_named_volumes v
+ WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.deleted_at IS NULL
+   AND (v.name=sqlc.arg(ref)::text OR v.id::text=sqlc.arg(ref)::text)
+ FOR UPDATE;
+
+-- name: StoredSandboxNamedVolumeVersion :one
+-- Whether version is a stored version of the volume.
+SELECT EXISTS (SELECT 1 FROM sandbox_named_volume_versions
+ WHERE id=sqlc.arg(version_id)::text::uuid AND volume_id=sqlc.arg(volume_id)::text::uuid AND state='stored')::boolean;
+
+-- name: TakeSandboxNamedVolumeWriter :execrows
+-- The writer lease: a volume with no writer takes the session.
+UPDATE sandbox_named_volumes SET writer_session_id=sqlc.arg(session_id)::text::uuid, updated_at=now()
+ WHERE id=sqlc.arg(volume_id)::text::uuid AND writer_session_id IS NULL;
+
+-- name: InsertSandboxSessionVolumeAttachment :exec
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(volume_id)::text::uuid, sqlc.arg(account_id)::text::uuid,
+  sqlc.arg(mode)::text, NULLIF(sqlc.arg(version_id)::text, '')::uuid, sqlc.arg(mount_path)::text, sqlc.arg(position)::smallint);
+
+-- name: ListSandboxSessionVolumeAttachments :many
+-- A session's named volumes in drive order, with what vmmd needs to
+-- prepare them: the size, and the newest version a writer starts from.
+SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::text, '')::text AS version_id, a.mount_path,
+  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id
+ FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
+ WHERE a.session_id=sqlc.arg(session_id)::text::uuid
+ ORDER BY a.position;
+
+-- name: GrowSandboxNamedVolume :execrows
+-- A volume grows only while no session writes it, and never shrinks.
+UPDATE sandbox_named_volumes SET size_gb=sqlc.arg(size_gb)::integer, updated_at=now()
+ WHERE id=sqlc.arg(volume_id)::text::uuid AND writer_session_id IS NULL AND size_gb <= sqlc.arg(size_gb)::integer;
+
+-- name: CountLiveSandboxNamedVolumeAttachments :one
+-- Live sessions that attach the volume, either way.
+SELECT count(*)::bigint FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
+ WHERE a.volume_id=sqlc.arg(volume_id)::text::uuid AND s.closed_at IS NULL;
+
+-- name: DeleteSandboxNamedVolume :exec
+-- A deleted volume frees its name; its versions' manifests are deleted by
+-- the sweep.
+UPDATE sandbox_named_volumes SET deleted_at=now(), updated_at=now() WHERE id=sqlc.arg(volume_id)::text::uuid;
+
+-- name: SandboxSessionHasVolumeAttachments :one
+-- Whether a session attached named volumes, which its forks and
+-- checkpoints cannot carry yet (ADR-20261209094558 §2.5).
+SELECT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments WHERE session_id=sqlc.arg(session_id)::text::uuid)::boolean;

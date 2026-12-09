@@ -112,6 +112,9 @@ func (s *Store) insertCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCheckp
 	if src.IsTask || src.CloseRequested || (src.State != SandboxReady && src.State != SandboxFrozen) {
 		return "", ErrSandboxNotCheckpointable
 	}
+	if err := s.refuseAttachedVolumes(ctx, tx, a.SessionID); err != nil {
+		return "", err
+	}
 	n, err := s.q.CountSandboxCheckpoints(ctx, tx, a.AccountID)
 	if err != nil {
 		return "", fmt.Errorf("count checkpoints: %w", err)

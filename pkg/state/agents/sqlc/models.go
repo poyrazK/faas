@@ -521,6 +521,36 @@ type SandboxJobSecret struct {
 	Version       int64
 }
 
+type SandboxNamedVolume struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	Name            string
+	SizeGb          int32
+	NodeID          pgtype.Text
+	WriterSessionID pgtype.UUID
+	LatestVersionID pgtype.UUID
+	Labels          []byte
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
+}
+
+type SandboxNamedVolumeVersion struct {
+	ID            pgtype.UUID
+	VolumeID      pgtype.UUID
+	AccountID     pgtype.UUID
+	SessionID     pgtype.UUID
+	NodeID        string
+	Reason        string
+	State         string
+	SizeBytes     int64
+	DataChunks    int32
+	UploadedBytes int64
+	CreatedAt     pgtype.Timestamptz
+	StoredAt      pgtype.Timestamptz
+	DeletedAt     pgtype.Timestamptz
+}
+
 type SandboxPort struct {
 	SandboxID     pgtype.UUID
 	AccountID     pgtype.UUID
@@ -666,6 +696,17 @@ type SandboxSessionUsage struct {
 	BasePrivateMbMs         int64
 	BaseUnpausedPrivateMbMs int64
 	BaseBillableMbMs        int64
+}
+
+type SandboxSessionVolumeAttachment struct {
+	SessionID pgtype.UUID
+	VolumeID  pgtype.UUID
+	AccountID pgtype.UUID
+	Mode      string
+	VersionID pgtype.UUID
+	MountPath string
+	Position  int16
+	CreatedAt pgtype.Timestamptz
 }
 
 type SandboxStorageHour struct {
