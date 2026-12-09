@@ -21,9 +21,9 @@ func TestNodeJoinRendersTheAgentBaseRef(t *testing.T) {
 		t.Fatalf("agent base drop-in task = %v", task)
 	}
 	content, _ := copyArgs["content"].(string)
-	want := "Environment=FAAS_AGENT_BASE_REF={{ imaged_agent_base_ref | default('') }}"
+	want := "Environment=FAAS_AGENT_BASE_REF={{ (faas_join_agent_base_ref | default('')) or (imaged_agent_base_ref | default('')) }}"
 	if !strings.Contains(content, want) {
-		t.Fatalf("drop-in does not render FAAS_AGENT_BASE_REF from imaged_agent_base_ref:\n%s", content)
+		t.Fatalf("drop-in does not render FAAS_AGENT_BASE_REF from the release's ref, falling back to imaged_agent_base_ref:\n%s", content)
 	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "ansible", "group_vars", "compute_nodes", "agent_base.yml"))
 	if err != nil {
