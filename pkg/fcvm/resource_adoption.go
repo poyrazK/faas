@@ -171,6 +171,14 @@ type resourceAdoptionInstance struct {
 	// (api.CharacterizationReport.ObservedClass). A characterized worker
 	// has no HTTP liveness contract, so losing it would fail its probes.
 	ObservedClass string `json:"observed_class,omitempty"`
+	// SandboxDocker: the guest is a sandbox session running Docker whose
+	// lease gets the Docker Hub cache's vsock port (ADR-20261207161113 §6).
+	// The lease field is private and absent from JSON, so without this a
+	// successor re-opens the guest's channels without the port and dockerd
+	// pulls from Docker Hub directly until the session restarts. Records
+	// written before it carry none; an older vmmd refuses to adopt a guest
+	// that carries it, and that guest is replaced.
+	SandboxDocker bool `json:"sandbox_docker,omitempty"`
 	// Job is set for a job guest (kind job).
 	Job *resourceAdoptionJob `json:"job,omitempty"`
 }
@@ -550,6 +558,7 @@ func (m *Manager) adoptionBlockFor(inst *Instance, now time.Time) resourceAdopti
 			Admitted:                 inst.runtimeAdmissionReceipt.Binding.ProtocolVersion != 0 || m.runtimeAdmissionFlights[inst.Lease.Instance] != nil,
 			MigrationPaused:          inst.migrationPaused,
 			ObservedClass:            inst.Characterization.ObservedClass,
+			SandboxDocker:            inst.Lease.sandboxDocker,
 		},
 		Network: resourceAdoptionNetwork{
 			AllowlistHandleV4:          inst.AllowlistHandleV4,
