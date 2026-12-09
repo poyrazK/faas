@@ -702,7 +702,7 @@ flag decides who sees what, and the results are not trustworthy. Customers who
 saw more than one variant (because the rule changed) are left out and counted.
 
 Limits (`pkg/api/limits.go`): conversion events per month by plan, Free 0,
-Hobby 100,000, Pro 1,000,000, Scale 10,000,000; events over the quota are
+Hobby 100,000, Pro 1,000,000, Scale 5,000,000; events over the quota are
 dropped and counted, never billed. Daily event rows are kept as long as the
 plan keeps request telemetry (Hobby 3 days, Pro 7, Scale 14); each running
 experiment keeps its own per-customer record for its whole lifetime, so

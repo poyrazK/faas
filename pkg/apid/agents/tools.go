@@ -129,7 +129,7 @@ func (h *Handler) Toolset(w http.ResponseWriter, _ *http.Request) {
 	// gregale_desktop is listed once desktops are on (ADR-20261124075005
 	// amendment 4).
 	if h.DesktopOpen != nil {
-		manifest.Tools = append(manifest.Tools, desktopTool(h.DesktopSteps))
+		manifest.Tools = append(manifest.Tools, desktopTool(h.desktopToolOptions()))
 	}
 	// gregale_sandbox is listed once its switch is on (ADR-20261207200000).
 	if h.ExecOpen != nil {
