@@ -33,8 +33,8 @@ class AccountAppSecretResponse:
     key: str
     scope: str
     secret_class: AccountAppSecretResponseSecretClass
-    """Retention treatment for this envelope: persistent values may be present in VM state, while ephemeral values
-    prohibit init and warm snapshot publication for the app scope."""
+    """Retention treatment for this envelope: persistent values may be present in VM state, ephemeral values
+    prohibit init and warm snapshot publication for the app scope, and build values reach builds only."""
     ciphertext: str
     """base64 age-sealed envelope. Plaintext NEVER appears on this wire."""
     created_at: datetime.datetime

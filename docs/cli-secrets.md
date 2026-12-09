@@ -9,8 +9,9 @@ so missing ones are caught before a deploy. Start with the
 
 Run `gregale env set --app my-api --interactive` to enter secret names
 and hidden, single-line values directly. Choose a scope (the linked environment
-is the default) and retention: preserve existing classes, persistent, or
-ephemeral. Ephemeral secrets disable VM snapshots for their scope.
+is the default) and class: preserve existing classes, persistent, ephemeral,
+or build. Ephemeral secrets disable VM snapshots for their scope; build
+secrets reach builds only, never the running app.
 
 Review the app, scope, retention, and names before confirming. Values are kept
 out of the review and shell arguments. Empty names finish entry; Ctrl-C or
