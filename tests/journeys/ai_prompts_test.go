@@ -19,13 +19,12 @@ type aiPromptsJourney struct {
 }
 
 // TestAIManagedPrompts is a customer's managed prompt journey (ADR
-// 20261114180740, preview): create an OpenAI AI integration, push a prompt
+// 20261114180740, beta since ADR-20261209135431): create an OpenAI AI integration, push a prompt
 // file with the CLI, push it again unchanged, push a second version, diff
 // and render versions, promote and roll back, and delete the prompt. It
 // calls no model, so it needs no provider key. Like TestOutboundIntegrations,
-// it does not skip while the AI gateway is unavailable: `prompts_enabled` is
-// a known failure until the e2e account is released, and the steps after it
-// report blocked.
+// it does not skip while managed prompts are unavailable: `prompts_enabled`
+// fails and the steps after it report blocked.
 func TestAIManagedPrompts(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
