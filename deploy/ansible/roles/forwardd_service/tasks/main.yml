@@ -17,10 +17,11 @@
       - forwardd_gateway_prefer in ['', 'local', 'all']
     fail_msg: forwardd_gateway_prefer must be "", "local" or "all".
 
-- name: forwardd — stop gatewayd-internal preferring forwardd
+- name: forwardd — stop the gateways preferring forwardd
   ansible.builtin.file:
-    path: /etc/systemd/system/faas-gatewayd-internal.service.d/zz-faas-prefer-forwardd.conf
+    path: "/etc/systemd/system/{{ item }}.service.d/zz-faas-prefer-forwardd.conf"
     state: absent
+  loop: "{{ forwardd_gateway_units }}"
   when: not (forwardd_enabled | bool) or forwardd_gateway_prefer == ''
   notify: reload systemd for forwardd
 
@@ -112,27 +113,29 @@
   when: forwardd_overlay_enabled | bool
   notify: reload systemd for forwardd
 
-# gatewayd-internal reads it at its next restart; the role never restarts it.
-- name: forwardd — create gatewayd-internal's drop-in directory
+# The gateways read it at their next restart; the role never restarts them.
+- name: forwardd — create the gateways' drop-in directories
   ansible.builtin.file:
-    path: /etc/systemd/system/faas-gatewayd-internal.service.d
+    path: "/etc/systemd/system/{{ item }}.service.d"
     state: directory
     owner: root
     group: root
     mode: "0755"
+  loop: "{{ forwardd_gateway_units }}"
   when: forwardd_gateway_prefer != ''
 
-- name: forwardd — make gatewayd-internal prefer forwardd
+- name: forwardd — make the gateways prefer forwardd
   ansible.builtin.copy:
-    dest: /etc/systemd/system/faas-gatewayd-internal.service.d/zz-faas-prefer-forwardd.conf
+    dest: "/etc/systemd/system/{{ item }}.service.d/zz-faas-prefer-forwardd.conf"
     owner: root
     group: root
     mode: "0644"
     content: |
       # {{ ansible_managed }}
-      # Connection-survival ADR §1, slice 7a (FAAS_GATEWAY_PREFER_FORWARDD).
+      # Connection-survival ADR §1, slice 7 (FAAS_GATEWAY_PREFER_FORWARDD).
       [Service]
       Environment=FAAS_GATEWAY_PREFER_FORWARDD={{ forwardd_gateway_prefer }}
+  loop: "{{ forwardd_gateway_units }}"
   when: forwardd_gateway_prefer != ''
   notify: reload systemd for forwardd
 

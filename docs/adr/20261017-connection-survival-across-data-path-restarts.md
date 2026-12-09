@@ -1114,11 +1114,26 @@ its own.
     - **Reads.** Every compute-node read now returns `forward_target_url`.
     - **Metric.** `gateway_forward_route_total{route,reason}` counts
       forwards to forwardd-enabled nodes by the daemon that carried them.
-    - **Still open.** gatewayd-public's TCP and UDP ingress and the schedd
-      smoke test build their own node caches, which do not call
-      `WithForwarders` yet. The forwardd
-      HTTP path does not count a stream as vmmd-dispatched invocation
-      activity (5b gap).
+    - **Still open.** The forwardd HTTP path does not count a stream as
+      vmmd-dispatched invocation activity (5b gap).
+  - Slice 7b, gatewayd-public's ingress prefers forwardd (2026-12-09).
+    - **Shared routing.** The routing moved from gatewayd-internal into
+      `pkg/gateway` (`ForwarddRouting`, `NodeClientCache.PreferForwardd`).
+      gatewayd-public's tcpd and udpd node caches call it with the same
+      `FAAS_GATEWAY_PREFER_FORWARDD` and `FAAS_NODE_NAME`, so raw TCP and
+      UDP flows to a forwardd node survive a vmmd restart too.
+      gatewayd-public is in group `faas`, which the local socket admits.
+      `all` uses tcpd's and udpd's vmmd client leaf, so it needs that
+      leaf's CN among `forwardd.Callers`; with no leaf configured, routing
+      stays local.
+    - **Rollout.** `forwardd_service` writes the drop-in for both gateways
+      (`forwardd_gateway_units`) and restarts neither.
+    - **Metric.** gatewayd-public keeps its TCP and UDP metrics in
+      unexported registries, so its `gateway_forward_route_total` is not
+      scraped yet. gatewayd-internal's is.
+    - **Not routed.** schedd's environment-qualification probes stay on
+      vmmd. They are one-shot requests through schedd's own vmmd client,
+      and a restart only fails the probe, which reruns.
 
   After P2, a vmmd restart cuts nothing, given vmmd adoption.
 - **P3 Generations.**

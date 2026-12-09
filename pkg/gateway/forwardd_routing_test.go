@@ -1,12 +1,29 @@
-package main
+package gateway_test
 
 import (
 	"context"
 	"crypto/tls"
+	"log/slog"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+func TestPreferForwarddModes(t *testing.T) {
+	lookup := func(context.Context, string) (state.ComputeNode, error) {
+		return state.ComputeNode{}, state.ErrNotFound
+	}
+	for mode, want := range map[string]bool{"": false, "off": false, "LOCAL": false, "local": true, " all ": true} {
+		cache := gateway.NewNodeClientCache(nil, slog.New(slog.DiscardHandler))
+		if got := cache.PreferForwardd(mode, lookup, nil, "bhs-2.faas", nil); got != want {
+			t.Errorf("PreferForwardd(%q) = %v, want %v", mode, got, want)
+		}
+	}
+	if (*gateway.NodeClientCache)(nil).PreferForwardd("local", lookup, nil, "", nil) {
+		t.Error("a nil cache took forwardd routing")
+	}
+}
 
 func TestForwarddRoutingTarget(t *testing.T) {
 	remote := "tcp://10.0.0.7:50054"
@@ -41,11 +58,11 @@ func TestForwarddRoutingTarget(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := forwarddRouting{node: lookup, localNode: "bhs-2.faas", socket: localForwarddSocket, serving: func(string) bool { return tc.serving }}
+			r := gateway.ForwarddRouting{Node: lookup, LocalNode: "bhs-2.faas", Socket: gateway.LocalForwarddSocket, Serving: func(string) bool { return tc.serving }}
 			if tc.mtls {
-				r.tls = &tls.Config{MinVersion: tls.VersionTLS13}
+				r.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 			}
-			target, name, ok := r.target(context.Background(), tc.node)
+			target, name, ok := r.Target(context.Background(), tc.node)
 			if target != tc.wantTarget || ok != (tc.wantTarget != "") {
 				t.Fatalf("target = %q, %v; want %q", target, ok, tc.wantTarget)
 			}

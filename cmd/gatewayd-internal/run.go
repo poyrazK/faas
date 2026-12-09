@@ -2496,7 +2496,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	eventsPlatform := events.NewPlatform("gatewayd", pgStore, log, gatewayOps, nil)
 	deps.nodeCache = newNodeCache(pgStore, vmmdTLS, log, deps.metrics, newLocalVmmd(osGetenv(localVmmdEnv) == "1", cfg.NodeName)).
 		WithEvents(eventsPlatform).WithActivityTracker(runtimeActivity).
-		WithForwardd(osGetenv(preferForwarddEnv), pgStore, vmmdTLS, cfg.NodeName, deps.metrics.Registry())
+		WithForwardd(osGetenv(gateway.PreferForwarddEnv), pgStore, vmmdTLS, cfg.NodeName, deps.metrics.Registry())
 	// Synthetic invocations share the same per-node HTTP→vmmd bridge as
 	// public requests. This assignment happens after nodeCache creation so
 	// the cache has its production mTLS/overlay wiring before schedd can
