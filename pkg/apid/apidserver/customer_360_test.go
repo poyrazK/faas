@@ -40,8 +40,8 @@ func TestCustomer360Overview(t *testing.T) {
 	}
 	tenantJSON[api.Problem](t, e, http.MethodGet, "/v1/account/customers/ref:nobody", nil, http.StatusNotFound)
 	tenantJSON[api.Problem](t, e, http.MethodGet, "/v1/account/customers/not-a-uuid", nil, http.StatusNotFound)
-	tenantJSON[api.Problem](t, e, http.MethodGet, "/v1/account/customers/"+tenant.ID+"?month=2999-01", nil, http.StatusUnprocessableEntity)
-	tenantJSON[api.Problem](t, e, http.MethodGet, "/v1/account/customers/"+tenant.ID+"?since=24h", nil, http.StatusUnprocessableEntity)
+	tenantJSON[api.Problem](t, e, http.MethodGet, "/v1/account/customers/"+tenant.ID+"?month=2999-01", nil, http.StatusBadRequest)
+	tenantJSON[api.Problem](t, e, http.MethodGet, "/v1/account/customers/"+tenant.ID+"?since=24h", nil, http.StatusBadRequest)
 
 	past := tenantJSON[api.Customer360Response](t, e, http.MethodGet, "/v1/account/customers/"+tenant.ID+"?month=2026-01", nil, http.StatusOK)
 	if past.PeriodStart.Format("2006-01") != "2026-01" || past.PeriodEnd.Format("2006-01") != "2026-02" {
