@@ -21,8 +21,8 @@ const maxDatabasePages = 5
 
 type postgresQueryArgs struct {
 	App         string `json:"app" jsonschema:"App slug the database is bound to"`
-	Project     string `json:"project,omitempty" jsonschema:"Project slug for a named environment"`
-	Environment string `json:"environment,omitempty" jsonschema:"Named environment; omit for default"`
+	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
 	Database    string `json:"database" jsonschema:"Database ID or name from gregale_list_databases"`
 	SQL         string `json:"sql" jsonschema:"One read-only statement (SELECT, WITH, EXPLAIN, ...); at most 64 KiB"`
 	MaxRows     int    `json:"max_rows,omitempty" jsonschema:"1 to 1000; default 100"`
@@ -30,8 +30,8 @@ type postgresQueryArgs struct {
 
 type postgresSchemaArgs struct {
 	App         string   `json:"app" jsonschema:"App slug the database is bound to"`
-	Project     string   `json:"project,omitempty" jsonschema:"Project slug for a named environment"`
-	Environment string   `json:"environment,omitempty" jsonschema:"Named environment; omit for default"`
+	Project     string   `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string   `json:"environment,omitempty" jsonschema:"Omit for default"`
 	Database    string   `json:"database" jsonschema:"Database ID or name from gregale_list_databases"`
 	Schema      string   `json:"schema,omitempty" jsonschema:"Schema name; default public"`
 	Tables      []string `json:"tables,omitempty" jsonschema:"Up to 20 table or view names to describe in full; omit for every table, which a large schema lists by name only"`

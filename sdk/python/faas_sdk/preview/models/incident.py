@@ -17,7 +17,7 @@ T = TypeVar("T", bound="Incident")
 
 @_attrs_define
 class Incident:
-    """An alert rule's firing period, a route monitor incident, or a platform incident."""
+    """An alert rule's firing period, a route monitor incident, a platform incident, or a recorded 5xx regression."""
 
     id: str
     source: IncidentSource
@@ -32,7 +32,7 @@ class Incident:
     metric: str | Unset = UNSET
     """An alert incident's rule metric."""
     deployment_id: UUID | Unset = UNSET
-    """The deployment a route monitor incident watched."""
+    """The deployment affected by a route monitor incident or regression."""
     impact: str | Unset = UNSET
     """A platform incident's status page impact."""
     acknowledged_at: datetime.datetime | Unset = UNSET

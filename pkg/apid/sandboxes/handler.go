@@ -377,7 +377,7 @@ func (h *Handler) listPage(ctx context.Context, acct state.Account, f agentstore
 		}
 		for i := range rows {
 			scanned++
-			if !selector.Matches(rows[i].Labels) {
+			if RepairSession(rows[i]) || !selector.Matches(rows[i].Labels) {
 				continue
 			}
 			if len(out.Items) == limit {

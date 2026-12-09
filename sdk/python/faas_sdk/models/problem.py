@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from ..models.rollback_crossed_release import RollbackCrossedRelease
     from ..models.run_budget_refusal import RunBudgetRefusal
     from ..models.secret_finding import SecretFinding
+    from ..models.source_configuration_preflight import SourceConfigurationPreflight
 
 
 T = TypeVar("T", bound="Problem")
@@ -60,6 +61,8 @@ class Problem:
     status: int
     code: str
     """Stable machine-readable error code. See StatusForCode."""
+    configuration_preflight: SourceConfigurationPreflight | Unset = UNSET
+    """Metadata-only configuration checks for the exact production source and app."""
     promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset = UNSET
     """PostgreSQL schema verdict and observation time for one promotion check."""
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
@@ -71,9 +74,8 @@ class Problem:
     current_sequence: int | Unset = UNSET
     """Observed channel head on realtime_sequence_conflict."""
     agent_approval: AgentApprovalPendingInfo | Unset = UNSET
-    """The approval request behind an approval_required, approval_denied or approval_expired problem. On
-    approval_required a person opens review_url to decide, then the agent repeats the same request once; on the
-    other two the agent should stop repeating it."""
+    """The request behind an approval_required, approval_denied or approval_expired problem. Open review_url to
+    decide and read the approval status for the next action."""
     condition_field: str | Unset = UNSET
     condition_index: int | Unset = UNSET
     field_exists: bool | Unset = UNSET
@@ -212,6 +214,10 @@ class Problem:
         status = self.status
 
         code = self.code
+
+        configuration_preflight: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.configuration_preflight, Unset):
+            configuration_preflight = self.configuration_preflight.to_dict()
 
         promotion_schema_check: dict[str, Any] | Unset = UNSET
         if not isinstance(self.promotion_schema_check, Unset):
@@ -379,6 +385,8 @@ class Problem:
                 "code": code,
             }
         )
+        if configuration_preflight is not UNSET:
+            field_dict["configuration_preflight"] = configuration_preflight
         if promotion_schema_check is not UNSET:
             field_dict["promotion_schema_check"] = promotion_schema_check
         if event_loss_promotion is not UNSET:
@@ -487,6 +495,7 @@ class Problem:
         from ..models.rollback_crossed_release import RollbackCrossedRelease
         from ..models.run_budget_refusal import RunBudgetRefusal
         from ..models.secret_finding import SecretFinding
+        from ..models.source_configuration_preflight import SourceConfigurationPreflight
 
         d = dict(src_dict)
         title = d.pop("title")
@@ -494,6 +503,13 @@ class Problem:
         status = d.pop("status")
 
         code = d.pop("code")
+
+        _configuration_preflight = d.pop("configuration_preflight", UNSET)
+        configuration_preflight: SourceConfigurationPreflight | Unset
+        if isinstance(_configuration_preflight, Unset):
+            configuration_preflight = UNSET
+        else:
+            configuration_preflight = SourceConfigurationPreflight.from_dict(_configuration_preflight)
 
         _promotion_schema_check = d.pop("promotion_schema_check", UNSET)
         promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset
@@ -701,6 +717,7 @@ class Problem:
             title=title,
             status=status,
             code=code,
+            configuration_preflight=configuration_preflight,
             promotion_schema_check=promotion_schema_check,
             event_loss_promotion=event_loss_promotion,
             active_operation_id=active_operation_id,

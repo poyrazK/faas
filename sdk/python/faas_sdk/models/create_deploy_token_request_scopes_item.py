@@ -1,7 +1,14 @@
 from typing import Literal
 
 CreateDeployTokenRequestScopesItem = Literal[
-    "agent", "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read"
+    "agent",
+    "apps:read",
+    "deploy:write",
+    "env:write",
+    "previews:request",
+    "secrets:request",
+    "storage:manage",
+    "usage:read",
 ]
 
 CREATE_DEPLOY_TOKEN_REQUEST_SCOPES_ITEM_VALUES: set[CreateDeployTokenRequestScopesItem] = {
@@ -9,6 +16,7 @@ CREATE_DEPLOY_TOKEN_REQUEST_SCOPES_ITEM_VALUES: set[CreateDeployTokenRequestScop
     "apps:read",
     "deploy:write",
     "env:write",
+    "previews:request",
     "secrets:request",
     "storage:manage",
     "usage:read",

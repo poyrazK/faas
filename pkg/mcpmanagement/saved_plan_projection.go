@@ -28,6 +28,16 @@ func (m *management) projectSavedAppPlan(p *releasePlan) (map[string]any, error)
 		if policy := p.RolloutPolicy; policy != nil {
 			out["rollout_policy"] = m.savedRolloutPolicy(policy)
 		}
+	case comparisonAdvanceAction:
+		if !validComparisonAdvancePlan(p) {
+			return nil, invalid("invalid_plan", "saved comparison canary advance review is missing")
+		}
+		out["comparison_advance"] = p.ComparisonAdvance
+	case comparisonAbortAction:
+		if !validComparisonAbortPlan(p) {
+			return nil, invalid("invalid_plan", "saved comparison canary abort review is missing")
+		}
+		out["comparison_abort"] = p.ComparisonAbort
 	case "local_deploy":
 		if !isFirstDeployProposal(p) {
 			return nil, invalid("invalid_plan", "saved plan action is unsupported")

@@ -129,7 +129,12 @@ touch them. The tables below map each earlier name.
 | `gregale profile` | `gregale config profile` |
 | `gregale projects` | `gregale project` |
 | `gregale ps` | `gregale app instances` |
+| `gregale release-automation` | `gregale release automation` |
+| `gregale release-checks` | `gregale release checks` |
+| `gregale release-follow` | `gregale release follow` |
 | `gregale release-gates` | `gregale release gate` |
+| `gregale release-open` | `gregale release open` |
+| `gregale release-rebuild` | `gregale release rebuild` |
 | `gregale route-resources` | `gregale metric resources` |
 | `gregale routes` | `gregale api route` |
 | `gregale runs` | `gregale sandbox` |
@@ -305,15 +310,19 @@ touch them. The tables below map each earlier name.
 | `gregale deploy resume` | `gregale release resume` |
 | `gregale deploy retry` | `gregale release attempt retry` |
 | `gregale deploy status` | `gregale release attempt get` |
+| `gregale deployment diagnose` | `gregale release diagnose` |
 | `gregale deployment diff` | `gregale release diff` |
 | `gregale deployment event-check` | `gregale release event check` |
 | `gregale deployment event-recovery preview` | `gregale release event-recovery list` |
 | `gregale deployment event-recovery` | `gregale release event-recovery` |
+| `gregale deployment repair` | `gregale release repair` |
 | `gregale deployment resolve` | `gregale release resolve` |
 | `gregale deployment runtime` | `gregale release runtime` |
 | `gregale deployment status` | `gregale release status` |
+| `gregale deployment submit-fix` | `gregale release fix submit` |
 | `gregale deployment summary` | `gregale release summary` |
 | `gregale deployment timeline` | `gregale release timeline` |
+| `gregale deployment verify-fix` | `gregale release fix verify` |
 | `gregale deployment verify` | `gregale release verify` |
 | `gregale deployment wait` | `gregale release wait` |
 | `gregale deployments alias` | `gregale release alias` |
@@ -643,6 +652,13 @@ touch them. The tables below map each earlier name.
 | `gregale postgres schema manifest` | `gregale postgres schema generate` |
 | `gregale postgres schema snapshot` | `gregale postgres schema capture` |
 | `gregale postgres suspend-timeout` | `gregale postgres suspend-timeout set` |
+| `gregale preview check-build` | `gregale preview build check` |
+| `gregale preview compare-route` | `gregale preview route compare` |
+| `gregale preview require-browser-check` | `gregale preview browser require` |
+| `gregale preview retry-browser-check` | `gregale preview browser retry` |
+| `gregale preview submit-fix` | `gregale preview fix submit` |
+| `gregale preview track-fix` | `gregale preview fix track` |
+| `gregale preview verify-fix` | `gregale preview fix verify` |
 | `gregale previews join` | `gregale feature join` |
 | `gregale previews leave` | `gregale feature leave` |
 | `gregale projects environments abort` | `gregale environment cancel` |

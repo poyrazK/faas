@@ -17,9 +17,10 @@ import (
 // Above the cap the server lists core plus gregale_find_tools, and a search
 // adds its matches to the listing.
 func TestFindToolsAddsDeferredTools(t *testing.T) {
+	const limit = 48
 	backend := httptest.NewServer(http.NotFoundHandler())
 	defer backend.Close()
-	cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetAll}, MaxListedTools: 40}, "2026-07-28")
+	cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetAll}, MaxListedTools: limit}, "2026-07-28")
 	names := func() []string {
 		catalog, err := cs.ListTools(ctx, nil)
 		if err != nil {
@@ -28,7 +29,8 @@ func TestFindToolsAddsDeferredTools(t *testing.T) {
 		return toolNamesOf(catalog.Tools)
 	}
 	listed := names()
-	if len(listed) > 40 || !slices.Contains(listed, findToolsName) || !slices.Contains(listed, "gregale_plan_promotion") || slices.Contains(listed, "gregale_get_postgres_schema") {
+	if len(listed) > limit || !slices.Contains(listed, findToolsName) || !slices.Contains(listed, "gregale_plan_promotion") ||
+		!slices.Contains(listed, previewReviewTool) || slices.Contains(listed, "gregale_get_postgres_schema") {
 		t.Fatalf("deferred catalog=%v", listed)
 	}
 	out := callTool(t, ctx, cs, findToolsName, map[string]any{"query": "postgres schema", "limit": 3}, false)
@@ -46,7 +48,7 @@ func TestFindToolsAddsDeferredTools(t *testing.T) {
 	for _, q := range []string{"cron", "domain", "bucket", "rollout", "flag", "budget", "experiment", "schema", "worker", "trace"} {
 		callTool(t, ctx, cs, findToolsName, map[string]any{"query": q, "limit": 20}, false)
 	}
-	if got := names(); len(got) > 40 {
+	if got := names(); len(got) > limit {
 		t.Fatalf("listing grew past the cap: %d", len(got))
 	}
 	out = callTool(t, ctx, cs, findToolsName, map[string]any{"query": "zzzz-nothing"}, false)
@@ -58,12 +60,18 @@ func TestFindToolsAddsDeferredTools(t *testing.T) {
 func TestSmallCatalogListsEverything(t *testing.T) {
 	backend := httptest.NewServer(http.NotFoundHandler())
 	defer backend.Close()
-	cs, ctx := connectSelectedTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, MaxListedTools: DefaultMaxListedTools}, "2026-07-28")
-	catalog, err := cs.ListTools(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
+	list := func(limit int) []string {
+		opts := Options{APIBase: backend.URL, Token: testToken, MaxListedTools: limit}
+		cs, ctx := connectSelectedTestServer(t, backend, opts, "2026-07-28")
+		catalog, err := cs.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return toolNamesOf(catalog.Tools)
 	}
-	if names := toolNamesOf(catalog.Tools); slices.Contains(names, findToolsName) || len(names) != 30 {
+	names := list(DefaultMaxListedTools)
+	if slices.Contains(names, findToolsName) || !slices.Contains(names, "gregale_get_request_evidence") || !slices.Contains(names, previewReviewTool) ||
+		!slices.Contains(names, incidentRepairStatusTool) || !slices.Equal(names, list(0)) {
 		t.Fatalf("core catalog=%v", names)
 	}
 }

@@ -116,7 +116,7 @@ func plannerFor(p *releasePlan) string {
 		return "gregale_plan_upload_deploy"
 	case "rollback":
 		return "gregale_plan_rollback"
-	case "workload_rollout", "service_abort", "route_budgets", "regression_action":
+	case "workload_rollout", "service_abort", "route_budgets", "regression_action", comparisonAbortAction, comparisonAdvanceAction:
 		return "gregale_plan_" + p.Action
 	}
 	return ""
@@ -159,6 +159,10 @@ func applyToolFor(p *releasePlan) string {
 		return "gregale_apply_workload_rollout"
 	case "service_abort":
 		return "gregale_apply_service_abort"
+	case comparisonAbortAction:
+		return applyCanaryAbortTool
+	case comparisonAdvanceAction:
+		return applyCanaryAdvanceTool
 	}
 	return ""
 }
@@ -173,7 +177,7 @@ func safePlanRetry(p *releasePlan, tool string) bool {
 	if p.Operation != nil {
 		return p.Operation.Kind != "config_rollback" && p.Operation.Kind != "config_rollback_guarded" && p.Operation.Kind != "cron_update" && p.Operation.Kind != "cron_delete"
 	}
-	return p.Action == "deploy" && p.Source == nil && tool == "gregale_apply_deploy"
+	return p.Action == "deploy" && p.Source == nil && tool == "gregale_apply_deploy" || p.Action == comparisonAbortAction && tool == applyCanaryAbortTool || p.Action == comparisonAdvanceAction && tool == applyCanaryAdvanceTool
 }
 
 // Caller holds m.mu. A known refusal is terminal for this reviewed plan;
@@ -341,7 +345,14 @@ func (m *management) toolErrorForCall(name string, args any, err error) *mcp.Cal
 				p.Recovery = Recovery{Action: "replan", ReuseInputs: true}
 			}
 		}
-		if p.Recovery.Action == "replan" && plan != nil {
+		if name == "gregale_promote_deployment" && plan != nil && plan.AsyncRepairVerification &&
+			plan.RepairVerification != nil && plan.RepairVerification.FromPromotion != "" &&
+			(p.Recovery.Action == "replan" || p.Code == api.CodeReleaseReviewChanged || p.Code == api.CodeTrafficServingChanged) {
+			p.Recovery = m.recoveryTool(Recovery{Action: "replan"}, "gregale_plan_promotion", map[string]any{
+				"app": plan.App, "repair_promotion_attempt_id": plan.RepairVerification.FromPromotion,
+				"reason": "Review the saved repair against current production traffic",
+			})
+		} else if p.Recovery.Action == "replan" && plan != nil {
 			p.Recovery.ReuseInputs = true
 			p.Recovery = m.recoveryTool(p.Recovery, plannerFor(plan), nil)
 		} else if p.Recovery.Action != "request_access" && p.Recovery.Action != "replan" {

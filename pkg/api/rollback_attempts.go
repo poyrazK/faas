@@ -29,6 +29,18 @@ func rollbackAttemptHeaders(ctx context.Context) http.Header {
 	return h
 }
 
+// ComparisonRollbackAttemptID identifies the single rollback operation for
+// one accepted comparison repair promotion, including across client restarts.
+func ComparisonRollbackAttemptID(appID, comparisonID, promotionAttemptID string) string {
+	sum := sha256.Sum256([]byte("gregale/rollback-from-comparison/v1/" + appID + "/" + comparisonID + "/" + promotionAttemptID))
+	return hex.EncodeToString(sum[:16])
+}
+
+// ComparisonRollbackReason is the default review reason shared by clients.
+func ComparisonRollbackReason(comparisonID string) string {
+	return "Restore the predecessor of comparison " + comparisonID
+}
+
 // RollbackRequestHash binds an exact checked pair and reason. UUID spelling is
 // canonicalized because APID accepts compact and dashed deployment identities.
 func RollbackRequestHash(appID string, req RollbackRequest) string {

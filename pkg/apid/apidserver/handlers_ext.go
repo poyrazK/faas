@@ -2479,6 +2479,74 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, promotionProblem)
 		return
 	}
+	_, supportsBackgroundCheck := s.store.(state.PromotionCheckStore)
+	percent := req.TrafficPercent
+	if (req.ComparisonRepair != nil && req.ComparisonRepair.Rollout == api.ReleaseAutomationBalanced) ||
+		(req.StagedPreviewRoute != nil && req.StagedPreviewRoute.Rollout == api.ReleaseAutomationBalanced) {
+		_, supported := s.store.(state.ComparisonCanaryStore)
+		_, probes := s.routeProbes.(routeProbeStatusSender)
+		if !supported || !probes || s.notif == nil || !s.canaryWorkerReady(r.Context()) {
+			api.WriteProblem(w, automaticStagedCanaryWorkerProblem())
+			return
+		}
+		percent = state.BalancedStagedRollout().FirstPercent
+	}
+	if !req.ValidQueuedRepair() {
+		api.WriteProblem(w, api.ErrValidation("select one valid incident, comparison, or failed-promotion repair"))
+		return
+	}
+	if repair := req.QueuedRepair(); repair != nil {
+		if promotionID == "" || req.ExpectedReview == nil ||
+			deploymentScope(d.Scope) != api.DefaultEnvScope || !supportsReleaseAutomation(app) {
+			api.WriteProblem(w, api.ErrValidation("repair verification requires a reviewed default production promotion"))
+			return
+		}
+		if !supportsBackgroundCheck {
+			api.WriteProblem(w, api.ErrCapacity("durable repair verification is unavailable"))
+			return
+		}
+		if repair.FromComparison != "" {
+			check, problem := s.comparisonRepairPromotionCheck(r, acct, app, d.ID, *repair, *req.ExpectedReview)
+			if problem != nil {
+				api.WriteProblem(w, problem)
+				return
+			}
+			guardCtx = state.ContextWithComparisonRepairCheck(guardCtx, check)
+		} else if repair.FromPromotion != "" {
+			check, _, problem := s.promotionRepairCheck(guardCtx, app, d, *repair)
+			if problem != nil {
+				api.WriteProblem(w, problem)
+				return
+			}
+			guardCtx = state.ContextWithPromotionRepairCheck(guardCtx, check)
+		} else if _, problem := s.regressionIncidentLimits(r, acct, app); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
+
+	checkPath := d.StagedResponsePath()
+	if promotionID != "" && req.QueuedRepair() == nil && checkPath != "" && !api.ValidStagedProductionVerificationPath(checkPath) {
+		api.WriteProblem(w, api.ErrValidation("stage this release with a concrete app-relative GET path without a query or fragment before verified promotion"))
+		return
+	}
+	queueProductionCheck := supportsBackgroundCheck && req.QueuedRepair() == nil && promotionID != "" &&
+		req.ExpectedReview != nil && deploymentScope(d.Scope) == api.DefaultEnvScope &&
+		d.Kind == state.DeploymentKindGitHub && supportsReleaseAutomation(app) && api.ValidStagedProductionVerificationPath(checkPath)
+	if selection := req.StagedPreviewRoute; selection != nil {
+		if !queueProductionCheck || !selection.Valid() {
+			api.WriteProblem(w, api.ErrValidation("a saved preview route requires a reviewed production promotion and the original GET path"))
+			return
+		}
+		if problem := s.authorizeStagedPreviewPromotion(r, acct, app, d, *selection); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		checkPath = selection.Path
+	}
+	if queueProductionCheck {
+		guardCtx = state.ContextWithReviewedProductionCheck(guardCtx, checkPath)
+	}
 	if promotionID != "" {
 		guardCtx = state.ContextWithDeploymentPromotion(guardCtx, promotionID, req)
 	}
@@ -2501,9 +2569,17 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 
 	prev := d.TrafficPercent
 	var updated state.Deployment
-	if req.ExpectedReview != nil && (req.TrafficPercent != 100 || req.ExpectedServingDeploymentID == nil || req.ExpectedReview.AppID != app.ID || req.ExpectedReview.Scope != d.Scope || req.ExpectedReview.EnvironmentID == "") {
-		api.WriteProblem(w, api.ErrValidation("reviewed promotion requires the exact named environment at 100% traffic and a serving guard"))
-		return
+	if review := req.ExpectedReview; review != nil {
+		scope := deploymentScope(d.Scope)
+		if req.TrafficPercent != 100 || req.ExpectedServingDeploymentID == nil || review.AppID != app.ID ||
+			review.Scope != scope || (review.EnvironmentID == "") != (scope == api.DefaultEnvScope) {
+			api.WriteProblem(w, api.ErrValidation("reviewed promotion requires the exact app and environment at 100% traffic and a serving guard"))
+			return
+		}
+		if scope == api.DefaultEnvScope && (promotionID == "" || !sameReleaseEvidenceID(review.LatestDeploymentID, d.ID)) {
+			api.WriteProblem(w, api.ErrValidation("reviewed default production promotion requires an attempt ID and the reviewed candidate"))
+			return
+		}
 	}
 	guardCtx, eventLoss, problem := releaseevents.PrepareLossPromotion(guardCtx, s.store, acct.ID, d, req.TrafficPercent, req.EventLossPolicy)
 	if problem != nil {
@@ -2515,7 +2591,7 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 	// could not run whole.
 	releaseLimit := api.TrafficSplitMaxReleases(app.MaxConcurrency, acct.Plan)
 	var gateProblem *api.Problem
-	gateProblem, err = s.withBindingReleaseTraffic(r, acct, app, d, req.TrafficPercent, func(ctx context.Context) error {
+	gateProblem, err = s.withBindingReleaseTraffic(r, acct, app, d, percent, func(ctx context.Context) error {
 		ctx = state.WithTrafficSplitReleaseLimit(ctx, releaseLimit)
 		ctx = state.WithExpectedTrafficWeights(ctx, req.ExpectedTraffic)
 		var writeErr error
@@ -2524,7 +2600,7 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			if !ok {
 				return state.ErrReleaseReviewChanged
 			}
-			updated, writeErr = store.UpdateDeploymentTrafficReviewed(ctx, id, req.TrafficPercent, *req.ExpectedServingDeploymentID, *req.ExpectedReview)
+			updated, writeErr = store.UpdateDeploymentTrafficReviewed(ctx, id, percent, *req.ExpectedServingDeploymentID, *req.ExpectedReview)
 		} else if req.ExpectedServingDeploymentID != nil {
 			updated, writeErr = s.store.UpdateDeploymentTraffic(ctx, id, req.TrafficPercent, *req.ExpectedServingDeploymentID)
 		} else {
@@ -2569,6 +2645,8 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			// for target=0 on a sole live row (legitimate Σ=0 —
 			// pinned by TestPg_UpdateDeploymentTraffic_SoleLiveRow).
 			api.WriteProblem(w, api.ErrTrafficPercentSumInvalid(0))
+		case errors.Is(err, state.ErrSafeReleaseLeaseUnavailable):
+			api.WriteProblem(w, automaticStagedCanaryWorkerProblem())
 		case trafficguard.PromotionProblem(err) != nil:
 			api.WriteProblem(w, trafficguard.PromotionProblem(err))
 		case promotionAttemptProblem(err) != nil:
@@ -2577,6 +2655,14 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			api.WriteProblem(w, api.ErrTrafficSplitChanged())
 		case errors.Is(err, state.ErrTrafficServingChanged):
 			api.WriteProblem(w, api.ErrTrafficServingChanged())
+		case errors.Is(err, state.ErrStagedGitHubCheckRequired):
+			api.WriteProblem(w, stagedGitHubCheckProblem("Refresh the release and retry promotion after its required job passes."))
+		case errors.Is(err, state.ErrDeploymentCheckPolicyChanged):
+			api.WriteProblem(w, deploymentCheckPolicyChangedProblem())
+		case errors.Is(err, state.ErrStagedPreviewRouteRequired):
+			api.WriteProblem(w, stagedPreviewRouteProblem("The saved preview route must pass on this exact staged release before it receives traffic."))
+		case errors.Is(err, state.ErrStagedBrowserCheckRequired):
+			api.WriteProblem(w, stagedBrowserGateProblem("The exact staged deployment must pass its browser check before it receives traffic."))
 		case errors.Is(err, state.ErrTrafficChangeDuringCanary):
 			api.WriteProblem(w, s.trafficChangeDuringCanaryProblem(guardCtx, app))
 		case errors.As(err, &limitErr):
@@ -2600,7 +2686,8 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			"prev":            prev,
 		})
 	}
-	// Notify the gateway so PR-B's refresh subscriber reloads
+	// Background checks publish the routing notification with the receipt.
+	// For other requests, notify the gateway so the refresh subscriber reloads
 	// weights within ~1s. Pre-PR-C (issue #556 PR-A) the handler
 	// emitted no notify and `faas traffic set` was silently a no-op
 	// for the running gateway until an unrelated `deployment_changed`
@@ -2610,7 +2697,7 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 	// the existing subscriber ignores the field, so this is purely
 	// additive. Failure is logged-and-continued — same contract as
 	// the audit emit above.
-	if s.notif != nil {
+	if s.notif != nil && req.QueuedRepair() == nil && !queueProductionCheck {
 		if err := s.notif.Notify(guardCtx, db.NotifyDeploymentChanged,
 			fmt.Sprintf(`{"kind":"traffic","app_id":"%s","deployment_id":"%s","traffic_percent":%d}`,
 				app.ID, updated.ID, req.TrafficPercent)); err != nil {
@@ -2662,6 +2749,23 @@ func (s *server) rollbackApp(w http.ResponseWriter, r *http.Request, acct state.
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
+	}
+	if req.PromotionAttemptID != "" || req.RestoreLastPassing {
+		mode := app.Manifest.ExecutionMode
+		if !api.ValidDeploymentAttemptID(req.PromotionAttemptID) || attempt == "" ||
+			(mode != "" && mode != api.ExecutionModeRequest) || !supportsReleaseAutomation(app) {
+			api.WriteProblem(w, api.ErrValidation("rollback verification requires an exact checked rollback from a failed public HTTP promotion"))
+			return
+		}
+		if _, ok := s.store.(state.RollbackCheckStore); !ok {
+			api.WriteProblem(w, api.ErrCapacity("durable rollback verification is unavailable"))
+			return
+		}
+		if req.ComparisonID != "" {
+			r = r.WithContext(state.ContextWithComparisonRollbackVerification(r.Context(), req.PromotionAttemptID, req.ComparisonID))
+		} else {
+			r = r.WithContext(state.ContextWithRollbackVerification(r.Context(), req.PromotionAttemptID, req.RestoreLastPassing))
+		}
 	}
 	if req.RestoreDatabases {
 		// The switch belongs to database-rollbacks (ADR-20261023181931, split
@@ -6946,7 +7050,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		RolloutAbortedAt:     d.RolloutAbortedAt,
 		RolloutAbortedReason: d.RolloutAbortedReason,
 		RolloutDecision:      release.DecodeDecision(d.RolloutDecision),
-		APIHostingReceipt:    d.APIHostingReceipt,
+		APIHostingReceipt:    deploymentHostingReceipt(d),
 	}
 	if d.ServiceRolloutHandoff.Action != "" {
 		h := d.ServiceRolloutHandoff
@@ -8272,6 +8376,10 @@ func (s *server) streamDeploymentLogs(w http.ResponseWriter, r *http.Request, ac
 			}
 			limit = n
 		}
+	}
+	if buildID := r.URL.Query().Get("build_id"); buildID != "" {
+		s.streamExactBuildLogs(w, r, d.ID, buildID, beforeSeq, limit)
+		return
 	}
 	follow := r.URL.Query().Get("follow") != "0"
 

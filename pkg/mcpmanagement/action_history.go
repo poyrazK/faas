@@ -16,18 +16,18 @@ import (
 )
 
 type listActionsArgs struct {
-	App         string `json:"app" jsonschema:"Existing Gregale app slug"`
-	Project     string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
-	Limit       int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 50; default 20"`
-	Before      string `json:"before,omitempty" jsonschema:"Opaque next_before cursor from the same connection and app/environment"`
+	App         string `json:"app" jsonschema:"App slug"`
+	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
+	Limit       int    `json:"limit,omitempty" jsonschema:"1 to 50 (default 20)"`
+	Before      string `json:"before,omitempty" jsonschema:"next_before for this app and scope"`
 }
 
 type getActionArgs struct {
-	App         string `json:"app" jsonschema:"Existing Gregale app slug"`
-	Project     string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
-	PlanID      string `json:"plan_id" jsonschema:"Exact plan_id from this connection's action history"`
+	App         string `json:"app" jsonschema:"App slug"`
+	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
+	PlanID      string `json:"plan_id" jsonschema:"ID from this connection"`
 }
 
 type actionView struct {
@@ -70,8 +70,8 @@ type actionCursor struct {
 }
 
 func registerActionHistory(s *mcp.Server, m *management) {
-	register(s, m, "gregale_list_actions", "List bounded, redacted deploy, rollback, rollout, service abort, configuration, scaling, cron, route-budget and regression-triage history for one app/environment. Receipts do not prove runtime completion or grant retry authority. Regression records require diagnostic consent.", m.listActions)
-	register(s, m, "gregale_get_action", "Inspect one connection-local plan's recorded attempts and receipts, including after plan expiry. Lost responses remain outcome_unknown in recorded history; eligible attempts expose independent native acceptance lookups. Never substitute a new plan for an ambiguous expired attempt.", m.getAction)
+	register(s, m, "gregale_list_actions", "Read redacted app or environment change receipts. Check runtime status separately. Regression history requires diagnostic consent.", m.listActions)
+	register(s, m, "gregale_get_action", "Read a plan's recorded attempts after expiry. Follow the original native lookup when an outcome is unknown.", m.getAction)
 }
 
 func (m *management) actionTarget(ctx context.Context, args appArgs) (actionRecord, error) {

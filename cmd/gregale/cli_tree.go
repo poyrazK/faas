@@ -114,6 +114,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release recover", "deploy recover"},
 	{"release diff", "deployment diff"},
 	{"release timeline", "deployment timeline"},
+	{"release diagnose", "deployment diagnose"},
+	{"release repair", "deployment repair"},
+	{"release fix submit", "deployment submit-fix"},
+	{"release fix verify", "deployment verify-fix"},
 	{"release event check", "deployment event-check"},
 	{"release event-recovery", "deployment event-recovery"},
 	{"release event-recovery list", "deployment event-recovery preview"},
@@ -128,6 +132,11 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release contract resolve", "deploy resolve-contract"},
 	{"release canary", "canary"},
 	{"release traffic", "traffic"},
+	{"release automation", "release-automation"},
+	{"release checks", "release-checks"},
+	{"release open", "release-open"},
+	{"release rebuild", "release-rebuild"},
+	{"release follow", "release-follow"},
 	{"release approval", "approvals"},
 	{"release approve", "approvals approve"},
 	{"release reject", "approvals reject"},
@@ -137,6 +146,13 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release schedule", "scheduled-releases"},
 	{"release mirror", "mirror"},
 	{"preview", "preview"},
+	{"preview build check", "preview check-build"},
+	{"preview route compare", "preview compare-route"},
+	{"preview browser require", "preview require-browser-check"},
+	{"preview browser retry", "preview retry-browser-check"},
+	{"preview fix submit", "preview submit-fix"},
+	{"preview fix track", "preview track-fix"},
+	{"preview fix verify", "preview verify-fix"},
 	{"environment migration recover", "projects environments recover-migration"},
 	{"environment", "projects environments"},
 	// #6612 added `projects preview-secrets`; the tree takes no hyphenated
@@ -1000,6 +1016,10 @@ var cliTreeAliasIndex = sync.OnceValue(func() map[string]cliTreeAlias {
 			index[alias.New] = alias
 		}
 	}
+	// Keep the original release shortcuts runnable. The command tree and
+	// help use the canonical fix subcommands.
+	index["release submit-fix"] = index["release fix submit"]
+	index["release verify-fix"] = index["release fix verify"]
 	return index
 })
 
