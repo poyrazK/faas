@@ -7236,9 +7236,22 @@ Check whether a saved pull plan is ready
 
 #### bucket sync recovery
 
-apply · get · prune
+review · apply · rollback · get · prune
 
-`gregale bucket sync recovery <apply|get|prune>`
+`gregale bucket sync recovery <review|apply|rollback|get|prune>`
+
+##### bucket sync recovery review
+
+Review staged recovery candidates offline
+
+`gregale bucket sync recovery review <plan.json> --receipt <PATH> [--directory <PATH>] --candidates <PATH> [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--receipt <PATH>` | check candidates against an exported restore receipt | required |
+| `--directory <PATH>` | inspect a copied restore directory |  |
+| `--candidates <PATH>` | directory containing staged recovery candidates | required |
+| `--out <PATH>` | save a new recovery review |  |
 
 ##### bucket sync recovery apply
 
@@ -7253,6 +7266,21 @@ Apply reviewed recovery candidates and preserve displaced files
 | `--review <PATH>` | apply a saved recovery review | required |
 | `--backup-directory <PATH>` | keep displaced files in a separate backup directory | required |
 | `--resume` | continue the saved recovery apply run |  |
+
+##### bucket sync recovery rollback
+
+Roll back completed recovery replacements and preserve displaced files
+
+`gregale bucket sync recovery rollback <plan.json> --confirm --receipt <PATH> --review <PATH> --backup-directory <PATH> --preserve-directory <PATH> [--resume]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | roll back completed reviewed replacements | required |
+| `--receipt <PATH>` | check installed files against the original restore receipt | required |
+| `--review <PATH>` | use the saved recovery review from apply-review | required |
+| `--backup-directory <PATH>` | read the original files saved by apply-review | required |
+| `--preserve-directory <PATH>` | keep displaced replacements in a separate directory | required |
+| `--resume` | continue the saved recovery rollback run |  |
 
 ##### bucket sync recovery get
 
@@ -7334,34 +7362,6 @@ Check restored files against local checkpoints or a receipt
 | `--export-receipt <PATH>` | save a new receipt after verifying the restore |  |
 | `--receipt <PATH>` | verify against an exported restore receipt |  |
 | `--directory <PATH>` | verify a copied restore directory with --receipt |  |
-
-#### bucket sync review-candidates
-
-Review staged recovery candidates offline
-
-`gregale bucket sync review-candidates <plan.json> --receipt <PATH> [--directory <PATH>] --candidates <PATH> [--out <PATH>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--receipt <PATH>` | check candidates against an exported restore receipt | required |
-| `--directory <PATH>` | inspect a copied restore directory |  |
-| `--candidates <PATH>` | directory containing staged recovery candidates | required |
-| `--out <PATH>` | save a new recovery review |  |
-
-#### bucket sync rollback-review
-
-Roll back completed recovery replacements and preserve displaced files
-
-`gregale bucket sync rollback-review <plan.json> --confirm --receipt <PATH> --review <PATH> --backup-directory <PATH> --preserve-directory <PATH> [--resume]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--confirm` | roll back completed reviewed replacements | required |
-| `--receipt <PATH>` | check installed files against the original restore receipt | required |
-| `--review <PATH>` | use the saved recovery review from apply-review | required |
-| `--backup-directory <PATH>` | read the original files saved by apply-review | required |
-| `--preserve-directory <PATH>` | keep displaced replacements in a separate directory | required |
-| `--resume` | continue the saved recovery rollback run |  |
 
 ### bucket copy-source
 

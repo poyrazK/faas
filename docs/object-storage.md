@@ -417,7 +417,7 @@ Verification requests metadata only.
 Run preflight before apply to check the remote objects selected for download.
 
 ```sh
-gregale bucket sync preflight restore.json --json
+gregale bucket sync check restore.json --json
 ```
 
 Preflight compares ETags, sizes, and any pinned version IDs. Gregale checks
@@ -433,7 +433,7 @@ For an interrupted restore, use the same saved plan and CLI state directory
 as apply.
 
 ```sh
-gregale bucket sync preflight restore.json --resume --json
+gregale bucket sync check restore.json --resume --json
 ```
 
 Resume preflight uses the checkpoint SHA-256 to verify completed files and
@@ -455,7 +455,7 @@ Add `--check-destination` to inspect pending download paths before checking
 their remote revisions. It works for a fresh plan and with `--resume`.
 
 ```sh
-gregale bucket sync preflight restore.json --check-destination --json
+gregale bucket sync check restore.json --check-destination --json
 ```
 
 Occupied destinations, unsafe parent paths, and permissions that prevent
@@ -469,7 +469,7 @@ Use `--check-space` to check destination paths and estimate space for the
 remaining downloads.
 
 ```sh
-gregale bucket sync preflight restore.json --check-space --json
+gregale bucket sync check restore.json --check-space --json
 ```
 
 Preflight sums the bytes still needed by filesystem and uses the nearest
@@ -498,7 +498,7 @@ Set `--min-free-bytes` to include the same free-space floor you plan to use
 with apply. This also enables the destination and space checks.
 
 ```sh
-gregale bucket sync preflight restore.json --resume --min-free-bytes 2GiB --json
+gregale bucket sync check restore.json --resume --min-free-bytes 2GiB --json
 ```
 
 The JSON `filesystems` list reports `required_bytes` and `available_bytes`.
@@ -580,7 +580,7 @@ Use the original saved pull plan and its local checkpoint to finish
 publishing files whose downloads already passed verification.
 
 ```sh
-gregale bucket sync preflight restore.json --resume --publish-only --json
+gregale bucket sync check restore.json --resume --publish-only --json
 ```
 
 The offline preview checks local paths and staged SHA-256 digests without
@@ -742,7 +742,7 @@ Review the paths covered by a saved pull plan and receipt without an API
 connection or CLI state.
 
 ```sh
-gregale bucket sync review-candidates restore.json \
+gregale bucket sync recovery review restore.json \
   --receipt restore.receipt.json --directory ./copied-restore \
   --candidates ./restore-candidates --out recovery-review.json
 ```
@@ -766,7 +766,7 @@ Apply the `ready` candidates offline with the saved pull plan, receipt,
 and recovery review.
 
 ```sh
-gregale bucket sync apply-review restore.json --confirm \
+gregale bucket sync recovery apply restore.json --confirm \
   --receipt restore.receipt.json --review recovery-review.json \
   --backup-directory ./restore-backup
 ```
@@ -790,7 +790,7 @@ directory as `apply-review`. Rollback runs offline and uses the apply
 journal to select completed replacements.
 
 ```sh
-gregale bucket sync rollback-review restore.json --confirm \
+gregale bucket sync recovery rollback restore.json --confirm \
   --receipt restore.receipt.json --review recovery-review.json \
   --backup-directory ./restore-backup \
   --preserve-directory ./rolled-back-files
@@ -814,7 +814,7 @@ Use the saved plan, receipt, review, directories, and the same CLI state
 directory as the recovery operation.
 
 ```sh
-gregale bucket sync recovery-status restore.json \
+gregale bucket sync recovery get restore.json \
   --receipt restore.receipt.json --review recovery-review.json \
   --backup-directory ./restore-backup \
   --preserve-directory ./rolled-back-files --json
@@ -841,7 +841,7 @@ staging directory behind. Preview cleanup using the saved inputs and the
 same CLI state directory as the recovery.
 
 ```sh
-gregale bucket sync recovery-cleanup restore.json \
+gregale bucket sync recovery prune restore.json \
   --receipt restore.receipt.json --review recovery-review.json \
   --backup-directory ./restore-backup \
   --preserve-directory ./rolled-back-files --json

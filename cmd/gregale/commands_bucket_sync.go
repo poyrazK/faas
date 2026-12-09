@@ -22,14 +22,14 @@ import (
 
 const bucketSyncUsage = "usage: gregale bucket sync plan <app> <bucket-id> <directory> [--direction DIRECTION] [--prefix PREFIX] [--as-of TIME] [--verify] [--out PLAN.json] [--json]" +
 	" | gregale bucket sync diff <before.json> <after.json> [--json]" +
-	" | gregale bucket sync preflight <plan.json> [--resume] [--publish-only] [--check-destination] [--check-space] [--min-free-bytes SIZE] [--json]" +
+	" | gregale bucket sync check <plan.json> [--resume] [--publish-only] [--check-destination] [--check-space] [--min-free-bytes SIZE] [--json]" +
 	" | gregale bucket sync apply <plan.json> --confirm [--plan-sha256 SHA256] [--resume] [--publish-only] [--repair-missing | --stage-changed PATH] [--receipt PATH [--directory PATH]] [--parallel N] [--max-staging-bytes SIZE] [--min-free-bytes SIZE] [--stream-multipart] [--progress MODE] [--json]" +
 	" | gregale bucket sync verify <plan.json> [--export-receipt PATH | --receipt PATH [--directory PATH]] [--json]" +
-	" | gregale bucket sync review-candidates <plan.json> --receipt PATH --candidates PATH [--directory PATH] [--out PATH] [--json]" +
-	" | gregale bucket sync apply-review <plan.json> --confirm --receipt PATH --review PATH --backup-directory PATH [--resume] [--json]" +
-	" | gregale bucket sync rollback-review <plan.json> --confirm --receipt PATH --review PATH --backup-directory PATH --preserve-directory PATH [--resume] [--json]" +
-	" | gregale bucket sync recovery-status <plan.json> --receipt PATH --review PATH --backup-directory PATH [--preserve-directory PATH] [--json]" +
-	" | gregale bucket sync recovery-cleanup <plan.json> --receipt PATH --review PATH --backup-directory PATH [--preserve-directory PATH] [--confirm] [--json]"
+	" | gregale bucket sync recovery review <plan.json> --receipt PATH --candidates PATH [--directory PATH] [--out PATH] [--json]" +
+	" | gregale bucket sync recovery apply <plan.json> --confirm --receipt PATH --review PATH --backup-directory PATH [--resume] [--json]" +
+	" | gregale bucket sync recovery rollback <plan.json> --confirm --receipt PATH --review PATH --backup-directory PATH --preserve-directory PATH [--resume] [--json]" +
+	" | gregale bucket sync recovery get <plan.json> --receipt PATH --review PATH --backup-directory PATH [--preserve-directory PATH] [--json]" +
+	" | gregale bucket sync recovery prune <plan.json> --receipt PATH --review PATH --backup-directory PATH [--preserve-directory PATH] [--confirm] [--json]"
 
 type bucketSyncOptions struct {
 	app, bucket, directory, prefix string
