@@ -232,7 +232,8 @@ func (s *server) sendEmail(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if key == "" {
 		key = uuid.NewString()
 	}
-	m, err := s.customerEmailClient.Send(r.Context(), ns, key, api.CustomerEmailMonthlyAllowance(acct.Plan), acct.Email, req)
+	m, err := s.customerEmailClient.Send(r.Context(), ns, customeremail.SendOptions{IdempotencyKey: key,
+		MonthlyLimit: api.CustomerEmailMonthlyAllowance(acct.Plan), OwnAddress: acct.Email, AccountCreated: acct.CreatedAt}, req)
 	if err != nil {
 		writeCustomerEmailProblem(w, err)
 		return

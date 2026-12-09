@@ -150,6 +150,7 @@ type InternalMailMessage struct {
 	SenderAddress      string
 	SendAt             pgtype.Timestamptz
 	ExpiresAt          pgtype.Timestamptz
+	Pool               string
 }
 
 type InternalMailOperation struct {
@@ -163,6 +164,12 @@ type InternalMailOperation struct {
 	RequestHash []byte
 	Result      []byte
 	CreatedAt   pgtype.Timestamptz
+}
+
+type InternalMailPoolDay struct {
+	Pool     string
+	Day      pgtype.Date
+	Reserved int64
 }
 
 type InternalMailProducerAccess struct {

@@ -131,6 +131,7 @@ func (s *Service) Tenant(ctx context.Context, namespace string) (*Service, error
 	t.RecipientAllowed = tenantRecipientAllowed
 	t.tenantDomains = s.TenantDomains
 	t.tenantNamespace = namespace
+	t.trust = &trustCache{}
 	if codec, ok := s.Codec.(*KeyringCodec); ok {
 		scoped, err := codec.forNamespace(namespace)
 		if err != nil {
@@ -224,6 +225,14 @@ func (s *Service) postTenantSend(w http.ResponseWriter, r *http.Request) {
 	ctx := withMonthlyLimit(r.Context(), limit)
 	if values := r.Header.Values(TenantTestRecipientHeader); len(values) == 1 {
 		ctx = withTestRecipient(ctx, values[0])
+	}
+	if values := r.Header.Values(TenantAccountCreatedHeader); len(values) == 1 {
+		created, err := time.Parse(time.RFC3339, values[0])
+		if err != nil {
+			respond(w, nil, ErrInvalid, 0)
+			return
+		}
+		ctx = withAccountCreated(ctx, created)
 	}
 	s.postMessage(w, r.WithContext(ctx))
 }

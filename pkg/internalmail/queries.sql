@@ -27,8 +27,8 @@ FROM internal_mail_recipients r JOIN internal_mail_messages m ON m.id=r.message_
 WHERE r.namespace=$1;
 
 -- name: CreateMessage :one
-INSERT INTO internal_mail_messages(id,namespace,domain_id,idempotency_key,sealed_payload,payload_fingerprint,producer_id,sender_address,send_at,expires_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *;
+INSERT INTO internal_mail_messages(id,namespace,domain_id,idempotency_key,sealed_payload,payload_fingerprint,producer_id,sender_address,send_at,expires_at,pool)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *;
 
 -- name: CreateRecipient :exec
 INSERT INTO internal_mail_recipients(id,namespace,message_id,address,next_attempt_at,recovery_id,suppression_revision)
@@ -161,7 +161,7 @@ WHERE r.namespace=$1 AND r.id=$2 AND r.lease_id=$3 AND r.status='claimed' AND r.
 
 -- name: Settle :execrows
 UPDATE internal_mail_recipients SET status=$4,code=$5,next_attempt_at=$6,lease_id=NULL,lease_until=NULL,updated_at=now()
-    ,attempts=CASE WHEN status='claimed' AND $4='queued' AND $5 IN ('recovery_held','delivery_paused','producer_unavailable','scheduling_disabled','message_not_due','relay_backpressure','reputation_held','producer_throttled','producer_suspended','encryption_key_unavailable') THEN greatest(0,attempts-1) ELSE attempts END
+    ,attempts=CASE WHEN status='claimed' AND $4='queued' AND $5 IN ('recovery_held','delivery_paused','producer_unavailable','scheduling_disabled','message_not_due','relay_backpressure','reputation_held','producer_throttled','producer_suspended','encryption_key_unavailable','pool_warmup') THEN greatest(0,attempts-1) ELSE attempts END
 WHERE namespace=$1 AND id=$2 AND lease_id=$3 AND status IN ('claimed','submitting') AND lease_until>now();
 
 -- name: Suppressed :one
@@ -222,3 +222,16 @@ WHERE r.namespace=$1 AND m.domain_id=$2 AND m.created_at >= date_trunc('day', no
 
 -- name: RecipientTenantNamespace :one
 SELECT namespace FROM internal_mail_recipients WHERE id=$1 AND namespace LIKE sqlc.arg(prefix)::text;
+
+-- name: TenantTrustStats :one
+SELECT count(*) FILTER (WHERE r.status IN ('submitted','accepted','bounced','complained'))::bigint AS sent,
+       count(*) FILTER (WHERE r.status='bounced')::bigint AS bounced,
+       count(*) FILTER (WHERE r.status='complained')::bigint AS complained
+FROM internal_mail_recipients r JOIN internal_mail_messages m ON m.id=r.message_id AND m.namespace=r.namespace
+WHERE r.namespace=$1 AND m.created_at >= now() - make_interval(days => sqlc.arg(window_days)::int);
+
+-- name: ReservePoolDay :one
+INSERT INTO internal_mail_pool_days(pool,day,reserved) VALUES (sqlc.arg(pool)::text, (now() AT TIME ZONE 'UTC')::date, 1)
+ON CONFLICT (pool,day) DO UPDATE SET reserved=internal_mail_pool_days.reserved+1
+WHERE internal_mail_pool_days.reserved < sqlc.arg(cap)::bigint
+RETURNING reserved;

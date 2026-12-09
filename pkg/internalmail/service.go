@@ -96,6 +96,12 @@ type Service struct {
 	tenantDomains *TenantDomainPolicy
 	// tenantNamespace is set only on tenant-scoped copies.
 	tenantNamespace string
+	// Policy is the live customer_email_policy (pools and warm-up); nil
+	// serves the defaults. PoolTransports sends each pool's mail to its own
+	// relay listener; a pool without one uses Transport.
+	Policy         *PolicyValue
+	PoolTransports map[string]Transport
+	trust          *trustCache
 	// DeliveryWorkers is how many concurrent delivery loops RunWorkers
 	// starts; zero means one.
 	DeliveryWorkers int
@@ -375,6 +381,12 @@ func (s *Service) submitMessage(ctx context.Context, key string, request SendReq
 	if s.isTestDomain(d) && !testRecipientsAllowed(ctx, request.To) {
 		return MessageResponse{}, ErrTestRecipient
 	}
+	var pool string
+	if s.tenantNamespace != "" {
+		if pool, err = s.tenantPool(ctx, d); err != nil {
+			return MessageResponse{}, err
+		}
+	}
 	id := uuid.NewString()
 	raw, err := json.Marshal(request)
 	if err != nil {
@@ -395,7 +407,7 @@ func (s *Service) submitMessage(ctx context.Context, key string, request SendReq
 	if !s.enabled() {
 		return MessageResponse{}, ErrDisabled
 	}
-	m, created, err := s.enqueueMail(ctx, Message{ID: id, DomainID: d.ID, ProducerID: producerID, SenderAddress: senderAddress, IdempotencyKey: key, SealedPayload: sealed, PayloadFingerprint: fingerprint, MessageTiming: request.MessageTiming}, recipients)
+	m, created, err := s.enqueueMail(ctx, Message{ID: id, DomainID: d.ID, ProducerID: producerID, SenderAddress: senderAddress, IdempotencyKey: key, SealedPayload: sealed, PayloadFingerprint: fingerprint, Pool: pool, MessageTiming: request.MessageTiming}, recipients)
 	if err != nil {
 		return MessageResponse{}, err
 	}
@@ -517,6 +529,9 @@ func (s *Service) deliverNext(ctx context.Context) (bool, error) {
 	next := s.now()
 	if state == "deferred" {
 		next = next.Add(retryDelay(r.Attempts))
+	}
+	if code == poolWarmupCode {
+		next = nextUTCDay(next)
 	}
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -676,6 +691,11 @@ func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (string, st
 		}
 		return "deferred", "submission_not_started"
 	}
+	if held, err := s.poolWarmupHeld(ctx, m.Message); err != nil {
+		return "deferred", "pool_unavailable"
+	} else if held {
+		return "queued", poolWarmupCode
+	}
 	if err := s.beginMailSubmission(submissionCtx, r, d.Selector); err != nil {
 		if errors.Is(err, errDeploymentFailedObsolete) {
 			return "cancelled", "account_changed"
@@ -760,7 +780,7 @@ func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (string, st
 		submitCtx, expireCancel = context.WithDeadline(submitCtx, *expires)
 		defer expireCancel()
 	}
-	return s.Transport.Submit(submitCtx, Envelope{From: "bounce+" + r.ID + "@" + s.envelopeDomain(d), To: r.Address, Data: data, RecipientID: r.ID, ExpiresAt: expires})
+	return s.transportFor(m.Message).Submit(submitCtx, Envelope{From: "bounce+" + r.ID + "@" + s.envelopeDomain(d), To: r.Address, Data: data, RecipientID: r.ID, ExpiresAt: expires})
 }
 
 func retryDelay(attempt int32) time.Duration {

@@ -547,3 +547,24 @@ ALTER TABLE internal_mail_operations ADD CONSTRAINT internal_mail_operations_act
                       'delivery_pause','delivery_resume','delivery_drain','message_cancel','recipient_cancel','reputation_release','event_feed_replay',
                       'producer_rotate','producer_revoke','producer_suspend','producer_resume',
                       'encryption_activate','encryption_rewrap','encryption_retire','suppression_add','suppression_release','recovery_start','recovery_review','recovery_release'));
+
+-- Customer email sending pools (ADR-20261209094951 §4). A tenant message
+-- records the pool chosen at admission; platform mail keeps ''. The CHECK is
+-- added NOT VALID so the column add never scans existing rows.
+ALTER TABLE internal_mail_messages ADD COLUMN IF NOT EXISTS pool text NOT NULL DEFAULT '';
+ALTER TABLE internal_mail_messages DROP CONSTRAINT IF EXISTS internal_mail_messages_pool_check;
+ALTER TABLE internal_mail_messages ADD CONSTRAINT internal_mail_messages_pool_check
+    CHECK (pool IN ('','new','established')) NOT VALID;
+-- Recipients reserved for submission per pool and UTC day, against the
+-- warm-up cap of customer_email_policy.
+CREATE TABLE IF NOT EXISTS internal_mail_pool_days (
+    pool text NOT NULL CHECK (pool IN ('new','established')),
+    day date NOT NULL,
+    reserved bigint NOT NULL CHECK (reserved >= 0),
+    PRIMARY KEY (pool, day)
+);
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='faas_runtime') THEN
+  GRANT SELECT, INSERT, UPDATE, DELETE ON internal_mail_pool_days TO faas_runtime;
+ END IF;
+END $$;

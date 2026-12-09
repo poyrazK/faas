@@ -123,6 +123,29 @@ the same admission transaction as the daily and pending limits. apid
 apply to tenants; with tenants on, platform delivery no longer requires it
 (an empty allowlist then means platform mail is never dispatched).
 
+### Sending pools and warm-up
+
+Each tenant message is admitted into the `new` or `established` pool
+(ADR-20261209094951 §4). apid sends the account's creation time with every
+send; an account is established once it is old enough and its sending
+record over the last 30 days (delivered count, bounce and complaint rates)
+is clean. Test-domain mail always uses `new`. The decision is cached per
+tenant for 10 minutes.
+
+`FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS` (`new=127.0.0.1:2526,established=127.0.0.1:2527`)
+sends each pool to its own loopback Postfix listener, whose transport binds
+that pool's IPs with `smtp_bind_address`. A pool without a listener uses
+`FAAS_INTERNAL_MAIL_SMTP_ADDR`.
+
+The thresholds and the warm-up schedule are the hot runtime setting
+`customer_email_policy` (`gregalectl config set customer_email_policy ...`),
+which maild watches. A pool with `warmup_started_on` submits at most
+`first_day_per_ip` × `ips` recipients on that UTC day, doubling daily up to
+`max_per_ip` × `ips`, counted across all tenants in
+`internal_mail_pool_days`. Recipients past the cap stay `queued` with code
+`pool_warmup` until the next UTC day (no attempt is counted) and expire with
+their message as usual.
+
 Bounces, delay notices and complaints for tenant mail arrive on the same
 private report routes as platform mail (`/reports`, the Postfix DSN pipe and
 provider feedback). Recipient IDs are globally unique, so maild records each

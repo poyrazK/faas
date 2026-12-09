@@ -202,6 +202,9 @@ type Config struct {
 	TenantToken         string
 	TenantDailyLimit    int
 	TenantDomains       *TenantDomainPolicy
+	// PoolSMTPAddrs are the loopback relay listeners of customer email
+	// pools; a pool without one uses SMTPAddr.
+	PoolSMTPAddrs map[string]string
 	DeliveryWorkers     int
 	Producers           map[string]Producer
 	PacingPolicy        PacingPolicy
@@ -346,6 +349,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		if keys := c.TenantDomains.Keys.(*CloudflareKeys); keys.ZoneID == "" || !validToken(keys.Token) {
 			return Config{}, errors.New("internal mail: tenants require a Cloudflare zone ID and DNS token for the DKIM key zone")
 		}
+		if c.PoolSMTPAddrs, err = parsePoolSMTPAddrs(getenv("FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS")); err != nil {
+			return Config{}, err
+		}
 		c.TenantDailyLimit = api.CustomerMailDefaultDailyRecipients
 		if value := getenv("FAAS_INTERNAL_MAIL_TENANT_DAILY_LIMIT"); value != "" {
 			c.TenantDailyLimit, err = strconv.Atoi(value)
@@ -486,4 +492,25 @@ func DeploymentFailedOutboxEnabled(getenv func(string) string) bool {
 // account's own address (ADR-20261027090010 §8).
 func AgentRunDeliveredOutboxEnabled(getenv func(string) string) bool {
 	return getenv(AgentRunDeliveredOutboxEnableEnv) == "1" && ProducerOutboxEnabled(getenv)
+}
+
+// parsePoolSMTPAddrs reads "new=127.0.0.1:2526,established=127.0.0.1:2527":
+// each customer email pool's own loopback Postfix listener, whose transport
+// binds that pool's sending IPs (ADR-20261209094951 §4).
+func parsePoolSMTPAddrs(value string) (map[string]string, error) {
+	out := map[string]string{}
+	if strings.TrimSpace(value) == "" {
+		return out, nil
+	}
+	for _, item := range strings.Split(value, ",") {
+		pool, addr, ok := strings.Cut(strings.TrimSpace(item), "=")
+		if !ok || pool != api.CustomerEmailPoolNew && pool != api.CustomerEmailPoolEstablished || !LoopbackSMTP(addr) {
+			return nil, errors.New("internal mail: FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS must be new=<loopback host:port>,established=<loopback host:port>")
+		}
+		if _, dup := out[pool]; dup {
+			return nil, errors.New("internal mail: FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS names a pool twice")
+		}
+		out[pool] = addr
+	}
+	return out, nil
 }

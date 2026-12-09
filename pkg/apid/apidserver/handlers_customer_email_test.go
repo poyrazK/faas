@@ -28,6 +28,7 @@ type fakeMaild struct {
 	refuse   string
 	tokenBad bool
 	owners   []string
+	created  []string
 }
 
 // startFakeMaild serves maild's tenant routes on a Unix socket with a short
@@ -68,6 +69,7 @@ func startFakeMaild(t *testing.T) (*fakeMaild, string) {
 			f.limits = append(f.limits, r.Header.Get(internalmail.TenantMonthlyLimitHeader))
 			f.keys = append(f.keys, r.Header.Get("Idempotency-Key"))
 			f.owners = append(f.owners, r.Header.Get(internalmail.TenantTestRecipientHeader))
+			f.created = append(f.created, r.Header.Get(internalmail.TenantAccountCreatedHeader))
 			if f.refuse == "test_domain_recipient" {
 				w.WriteHeader(http.StatusForbidden)
 				_ = json.NewEncoder(w).Encode(map[string]any{"code": f.refuse})
@@ -170,6 +172,15 @@ func TestCustomerEmailSendAndAllowance(t *testing.T) {
 	for _, owner := range f.owners {
 		if owner != e.acct.Email || owner == "" {
 			t.Fatalf("sends carried test recipient %q, want the account's own address", owner)
+		}
+	}
+	wantCreated := ""
+	if !e.acct.CreatedAt.IsZero() {
+		wantCreated = e.acct.CreatedAt.UTC().Format(time.RFC3339)
+	}
+	for _, created := range f.created {
+		if created != wantCreated {
+			t.Fatalf("sends carried account created %q, want %q", created, wantCreated)
 		}
 	}
 	if len(f.limits) != 3 || f.limits[0] != "50000" {

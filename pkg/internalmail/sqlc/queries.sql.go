@@ -245,8 +245,8 @@ func (q *Queries) CreateDomain(ctx context.Context, db DBTX, arg CreateDomainPar
 }
 
 const createMessage = `-- name: CreateMessage :one
-INSERT INTO internal_mail_messages(id,namespace,domain_id,idempotency_key,sealed_payload,payload_fingerprint,producer_id,sender_address,send_at,expires_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, namespace, domain_id, idempotency_key, sealed_payload, created_at, payload_fingerprint, payload_pruned_at, producer_id, sender_address, send_at, expires_at
+INSERT INTO internal_mail_messages(id,namespace,domain_id,idempotency_key,sealed_payload,payload_fingerprint,producer_id,sender_address,send_at,expires_at,pool)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, namespace, domain_id, idempotency_key, sealed_payload, created_at, payload_fingerprint, payload_pruned_at, producer_id, sender_address, send_at, expires_at, pool
 `
 
 type CreateMessageParams struct {
@@ -260,6 +260,7 @@ type CreateMessageParams struct {
 	SenderAddress      string
 	SendAt             pgtype.Timestamptz
 	ExpiresAt          pgtype.Timestamptz
+	Pool               string
 }
 
 func (q *Queries) CreateMessage(ctx context.Context, db DBTX, arg CreateMessageParams) (InternalMailMessage, error) {
@@ -274,6 +275,7 @@ func (q *Queries) CreateMessage(ctx context.Context, db DBTX, arg CreateMessageP
 		arg.SenderAddress,
 		arg.SendAt,
 		arg.ExpiresAt,
+		arg.Pool,
 	)
 	var i InternalMailMessage
 	err := row.Scan(
@@ -289,6 +291,7 @@ func (q *Queries) CreateMessage(ctx context.Context, db DBTX, arg CreateMessageP
 		&i.SenderAddress,
 		&i.SendAt,
 		&i.ExpiresAt,
+		&i.Pool,
 	)
 	return i, err
 }
@@ -607,7 +610,7 @@ func (q *Queries) LockRecipient(ctx context.Context, db DBTX, arg LockRecipientP
 }
 
 const message = `-- name: Message :one
-SELECT id, namespace, domain_id, idempotency_key, sealed_payload, created_at, payload_fingerprint, payload_pruned_at, producer_id, sender_address, send_at, expires_at FROM internal_mail_messages WHERE namespace=$1 AND id=$2
+SELECT id, namespace, domain_id, idempotency_key, sealed_payload, created_at, payload_fingerprint, payload_pruned_at, producer_id, sender_address, send_at, expires_at, pool FROM internal_mail_messages WHERE namespace=$1 AND id=$2
 `
 
 type MessageParams struct {
@@ -631,12 +634,13 @@ func (q *Queries) Message(ctx context.Context, db DBTX, arg MessageParams) (Inte
 		&i.SenderAddress,
 		&i.SendAt,
 		&i.ExpiresAt,
+		&i.Pool,
 	)
 	return i, err
 }
 
 const messageByKey = `-- name: MessageByKey :one
-SELECT id, namespace, domain_id, idempotency_key, sealed_payload, created_at, payload_fingerprint, payload_pruned_at, producer_id, sender_address, send_at, expires_at FROM internal_mail_messages WHERE namespace=$1 AND producer_id=$2 AND idempotency_key=$3
+SELECT id, namespace, domain_id, idempotency_key, sealed_payload, created_at, payload_fingerprint, payload_pruned_at, producer_id, sender_address, send_at, expires_at, pool FROM internal_mail_messages WHERE namespace=$1 AND producer_id=$2 AND idempotency_key=$3
 `
 
 type MessageByKeyParams struct {
@@ -661,6 +665,7 @@ func (q *Queries) MessageByKey(ctx context.Context, db DBTX, arg MessageByKeyPar
 		&i.SenderAddress,
 		&i.SendAt,
 		&i.ExpiresAt,
+		&i.Pool,
 	)
 	return i, err
 }
@@ -866,6 +871,25 @@ func (q *Queries) ReportStatus(ctx context.Context, db DBTX, arg ReportStatusPar
 	return err
 }
 
+const reservePoolDay = `-- name: ReservePoolDay :one
+INSERT INTO internal_mail_pool_days(pool,day,reserved) VALUES ($1::text, (now() AT TIME ZONE 'UTC')::date, 1)
+ON CONFLICT (pool,day) DO UPDATE SET reserved=internal_mail_pool_days.reserved+1
+WHERE internal_mail_pool_days.reserved < $2::bigint
+RETURNING reserved
+`
+
+type ReservePoolDayParams struct {
+	Pool string
+	Cap  int64
+}
+
+func (q *Queries) ReservePoolDay(ctx context.Context, db DBTX, arg ReservePoolDayParams) (int64, error) {
+	row := db.QueryRow(ctx, reservePoolDay, arg.Pool, arg.Cap)
+	var reserved int64
+	err := row.Scan(&reserved)
+	return reserved, err
+}
+
 const setDomainStatus = `-- name: SetDomainStatus :execrows
 UPDATE internal_mail_domains SET status=$3 WHERE namespace=$1 AND id=$2
 `
@@ -886,7 +910,7 @@ func (q *Queries) SetDomainStatus(ctx context.Context, db DBTX, arg SetDomainSta
 
 const settle = `-- name: Settle :execrows
 UPDATE internal_mail_recipients SET status=$4,code=$5,next_attempt_at=$6,lease_id=NULL,lease_until=NULL,updated_at=now()
-    ,attempts=CASE WHEN status='claimed' AND $4='queued' AND $5 IN ('recovery_held','delivery_paused','producer_unavailable','scheduling_disabled','message_not_due','relay_backpressure','reputation_held','producer_throttled','producer_suspended','encryption_key_unavailable') THEN greatest(0,attempts-1) ELSE attempts END
+    ,attempts=CASE WHEN status='claimed' AND $4='queued' AND $5 IN ('recovery_held','delivery_paused','producer_unavailable','scheduling_disabled','message_not_due','relay_backpressure','reputation_held','producer_throttled','producer_suspended','encryption_key_unavailable','pool_warmup') THEN greatest(0,attempts-1) ELSE attempts END
 WHERE namespace=$1 AND id=$2 AND lease_id=$3 AND status IN ('claimed','submitting') AND lease_until>now()
 `
 
@@ -957,4 +981,30 @@ func (q *Queries) TenantMonthRecipients(ctx context.Context, db DBTX, namespace 
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const tenantTrustStats = `-- name: TenantTrustStats :one
+SELECT count(*) FILTER (WHERE r.status IN ('submitted','accepted','bounced','complained'))::bigint AS sent,
+       count(*) FILTER (WHERE r.status='bounced')::bigint AS bounced,
+       count(*) FILTER (WHERE r.status='complained')::bigint AS complained
+FROM internal_mail_recipients r JOIN internal_mail_messages m ON m.id=r.message_id AND m.namespace=r.namespace
+WHERE r.namespace=$1 AND m.created_at >= now() - make_interval(days => $2::int)
+`
+
+type TenantTrustStatsParams struct {
+	Namespace  string
+	WindowDays int32
+}
+
+type TenantTrustStatsRow struct {
+	Sent       int64
+	Bounced    int64
+	Complained int64
+}
+
+func (q *Queries) TenantTrustStats(ctx context.Context, db DBTX, arg TenantTrustStatsParams) (TenantTrustStatsRow, error) {
+	row := db.QueryRow(ctx, tenantTrustStats, arg.Namespace, arg.WindowDays)
+	var i TenantTrustStatsRow
+	err := row.Scan(&i.Sent, &i.Bounced, &i.Complained)
+	return i, err
 }

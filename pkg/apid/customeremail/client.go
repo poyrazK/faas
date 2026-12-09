@@ -174,15 +174,28 @@ func (c *Client) TestDomain(ctx context.Context, ns string) (internalmail.Domain
 	return out, err
 }
 
-// Send admits a message under the account's monthly limit. ownAddress is
-// the account's verified address, the only recipient the test domain
-// accepts.
-func (c *Client) Send(ctx context.Context, ns, idempotencyKey string, monthlyLimit int64, ownAddress string, req api.SendEmailRequest) (internalmail.MessageResponse, error) {
+// SendOptions is what apid knows about the account on a send.
+type SendOptions struct {
+	IdempotencyKey string
+	// MonthlyLimit is the plan's monthly allowance, checked at admission.
+	MonthlyLimit int64
+	// OwnAddress is the account's verified address, the only recipient the
+	// test domain accepts.
+	OwnAddress string
+	// AccountCreated feeds the trust rule that picks the sending pool.
+	AccountCreated time.Time
+}
+
+// Send admits a message under the account's monthly limit.
+func (c *Client) Send(ctx context.Context, ns string, opts SendOptions, req api.SendEmailRequest) (internalmail.MessageResponse, error) {
 	header := http.Header{}
-	header.Set("Idempotency-Key", idempotencyKey)
-	header.Set(internalmail.TenantMonthlyLimitHeader, strconv.FormatInt(monthlyLimit, 10))
-	if ownAddress != "" {
-		header.Set(internalmail.TenantTestRecipientHeader, ownAddress)
+	header.Set("Idempotency-Key", opts.IdempotencyKey)
+	header.Set(internalmail.TenantMonthlyLimitHeader, strconv.FormatInt(opts.MonthlyLimit, 10))
+	if opts.OwnAddress != "" {
+		header.Set(internalmail.TenantTestRecipientHeader, opts.OwnAddress)
+	}
+	if !opts.AccountCreated.IsZero() {
+		header.Set(internalmail.TenantAccountCreatedHeader, opts.AccountCreated.UTC().Format(time.RFC3339))
 	}
 	send := internalmail.SendRequest{From: req.From, To: req.To, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Headers: req.Headers}
 	var out internalmail.MessageResponse

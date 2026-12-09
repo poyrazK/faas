@@ -84,6 +84,8 @@ type Message struct {
 	PayloadFingerprint []byte     `json:"-"`
 	PayloadPrunedAt    *time.Time `json:"payload_pruned_at,omitempty"`
 	CreatedAt          time.Time  `json:"created_at"`
+	// Pool is a tenant message's sending pool; empty for platform mail.
+	Pool string `json:"pool,omitempty"`
 	MessageTiming
 }
 
