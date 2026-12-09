@@ -108,7 +108,10 @@ func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmm
 	act.dirty = true
 	act.mu.Unlock()
 	err := s.serveSandbox(ctx, stream, instance, act)
-	if err != nil {
+	switch {
+	case act.handedOff.Load():
+		detached = true // The successor adopts the VM.
+	case err != nil:
 		detached = s.detachSandbox(d.wake, act, d.vmm, d.method)
 	}
 	return err
@@ -134,9 +137,10 @@ func (s *Server) destroyDetached(ctx context.Context, d *detachedSandbox) {
 	}
 }
 
-// StopDetachingSandboxes is called when vmmd stops: sessions are not
-// adopted, so no VM is kept for a reattach from here on, and those kept
-// already are destroyed. It returns how many it destroyed.
+// StopDetachingSandboxes is called when vmmd stops: no VM is kept for a
+// reattach from here on, and those kept already are destroyed, except the
+// ones HandOffSandboxes gave to the successor. It returns how many it
+// destroyed.
 func (s *Server) StopDetachingSandboxes(ctx context.Context) int {
 	s.sandboxDetachMu.Lock()
 	s.sandboxStopping = true

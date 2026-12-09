@@ -126,6 +126,13 @@ type sandboxActivity struct {
 	usageStopped bool
 	// owner is the VM's claim on the instance's activity tracker entry.
 	owner *sandboxActivityOwner
+	// adopt is the session's adoption state while the successor of a
+	// stopping vmmd may adopt it, nil otherwise (sandbox_adopt.go).
+	adopt *sandboxAdoptState
+	// handoff closes when a stopping vmmd hands the session to its
+	// successor: the stream ends Unavailable and the VM keeps running.
+	handoff   chan struct{}
+	handedOff atomic.Bool
 }
 
 // sandboxActivityOwner is one session VM's claim on its instance's activity
@@ -159,7 +166,7 @@ func (s *Server) forgetSandboxActivity(instance string, owner *sandboxActivityOw
 
 func newSandboxActivity(sandboxID string, plan api.Plan) *sandboxActivity {
 	return &sandboxActivity{sandboxID: sandboxID, plan: plan, thawed: make(chan struct{}, 1), actionLock: make(chan struct{}, 1),
-		outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{})}
+		outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{}), handoff: make(chan struct{})}
 }
 
 // lockActions waits for the session's action lock until ctx ends: a save
@@ -411,7 +418,18 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	if task != nil {
 		go runSandboxTask(ctx, runner, wake, *task, act)
 	}
+	// A session that a restarted vmmd could reattach is recorded for
+	// adoption (ADR-20261122132055 amendment "adoption across a vmmd
+	// restart"): detachable, no task, no egress proxy, recorder or saved
+	// profile, whose state is not journaled.
+	if first.GetStart().GetDetachable() && task == nil && wake.EgressProxyID == "" && recording == nil && act.saveProfile == nil {
+		s.markSandboxAdoptable(wake, act, wakeMethodFrom(inst.Method))
+	}
 	opErr = s.serveSandbox(ctx, stream, wake.Instance, act)
+	if act.handedOff.Load() {
+		detached = true // The successor adopts the VM.
+		return opErr
+	}
 	// A persistent session's VM outlives a lost stream for a reattach
 	// (ADR-20261122132055 §7).
 	if first.GetStart().GetDetachable() && task == nil && opErr != nil {
@@ -530,6 +548,8 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			return err
 		case <-closeSaved:
 			return finishClose()
+		case <-act.handoff:
+			return s.endForHandoff(stream, instance, act)
 		case msg := <-frames:
 			switch {
 			case msg.GetClose() != nil:

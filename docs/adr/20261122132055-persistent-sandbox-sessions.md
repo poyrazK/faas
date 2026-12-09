@@ -344,6 +344,14 @@ gateway holds no database credentials and signs nothing, so it asks apid.
 - **Adopted.** The successor restores the session id, the mode's egress (fixed ports, DNS gating, guest MAC), the domain sets and the owner's state, and checks that the surviving namespace is DNS-gated. A quiet-paused session is resumed. No probe loops start: `Wake` starts none for a session. `AdoptedSandboxes` lists the adopted sessions for the owner.
 - **Metal.** `TestMetalAdoptionKinds/sandbox_session_adopted_running`: a session writes a file, its vmmd is SIGKILLed, the successor adopts it running, lists it with its state, and reads the file back; then a leakcheck.
 
+**Step 2, owner side as built (`pkg/vmmdgrpc`, `cmd/vmmd`, dark).**
+
+- **Switch.** vmmd's `adopt_sandbox_sessions` (`FAAS_VMMD_ADOPT_SANDBOX_SESSIONS`), off by default; needs `adopt_running_vms`. Ansible does not render it yet (step 4).
+- **Marked.** A booted session is marked adoptable when its start is detachable and it has no task, no egress proxy, no recording and no read-write profile; the recorder's and the profile's state is not journaled, so those are evacuated as before. The owner state is the start request with its commands, sealed proxy and snapshot cleared, the boot method, the volume backup interval, the domain log flag and a usage baseline.
+- **Stop.** Before evacuating, a stopping vmmd hands each marked session over: it records the usage reported so far, sends the domain log and a usage frame, and ends the stream `Unavailable` without destroying the VM. A marked session already detached is handed over too. Evacuation and the destroy of detached VMs then skip them.
+- **Start.** After adopting, before serving, vmmd rebuilds each adopted session's activity (actions, volume backups, domain log, a meter that continues the recorded usage) and keeps it detached for `SandboxReattachGraceSec`. agentd's reattach takes it over as after a lost stream. A state it cannot read (another version, an unknown field, another session) destroys the VM.
+- **Not yet:** ephemeral sessions (step 3: agentd marks them detachable); after a crash (no handover) the successor's meter continues from the last recorded baseline, zero for a session never handed over, so the store ignores its records until they pass the total reported before the crash.
+
 ## Open questions
 
 1. **Prices:** GB-month for stored bytes and the free allowance, alongside `k` and the 256 MB floor.

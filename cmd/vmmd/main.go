@@ -1391,7 +1391,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			}
 			if cfg.AdoptRunningVMs {
 				jailer.WithListenerStore(fdStore)
-				mgr.WithAdoptAdmittedRuntimes(cfg.AdoptAdmittedRuntimes)
+				mgr.WithAdoptAdmittedRuntimes(cfg.AdoptAdmittedRuntimes).WithSandboxAdoption(cfg.AdoptSandboxSessions)
 			}
 			mgr.WithAdoptionDriveBase(cfg.AdoptionDriveBase)
 			adoptionReport, err = startAdoption(ctx, mgr, cfg.AdoptionRecord, cfg.AdoptRunningVMs, claimEpoch, newAdoptionMetrics(ops.Registry()), log)
@@ -2245,6 +2245,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithAgentRuns(strings.TrimSpace(os.Getenv("FAAS_VMMD_AGENT_RUNS")) == "1").
 		// ADR-20261205174347 §5: squeeze and compress idle sandbox sessions.
 		WithSandboxFreezeReclaim(cfg.SandboxFreezeReclaim).
+		WithSandboxAdoption(cfg.AdoptRunningVMs && cfg.AdoptSandboxSessions).
 		// ADR-20261027090013 step 7: sandbox workspaces persist to, and
 		// sessions start from, this node's artifact store.
 		WithExecutionFileStorage(storageBackend).
@@ -2293,6 +2294,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if cfg.AdoptRunningVMs {
 		impl.WithAdoptionReport(adoptionReport)
+		// Before serving: an adopted session waits detached for its owner's
+		// reattach, which its first stream to this vmmd is.
+		impl.AdoptSandboxes(ctx)
 	}
 	// Bridge units (connection-survival ADR 1c): keep the adopted instances'
 	// proven ones, stop the rest; leave them running at a planned stop
@@ -2724,6 +2728,10 @@ heartbeat:
 		// The caller ctx is already done; the notice is shutdown work.
 		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
 	}
+	// Adoptable sessions go to the successor; only the others are evacuated
+	// (ADR-20261122132055 amendment "adoption across a vmmd restart").
+	//nolint:contextcheck // the caller ctx is already done; the handoff is shutdown work.
+	impl.HandOffSandboxes(context.WithoutCancel(ctx))
 	evacuateStarted := time.Now()
 	//nolint:contextcheck // the caller ctx is already done; evacuation is shutdown work.
 	impl.EvacuateSandboxes(context.WithoutCancel(ctx), vmmdgrpc.SandboxEvacuateWait, log)
