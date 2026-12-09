@@ -695,3 +695,26 @@ workflows without renaming them.
   or rename the stage's workflow first.
 - A cloned stage has production's workflows ready to enable; owners turn
   on the manual and schedule ones they want to run there.
+
+## Amendment 2026-12-09: clone inventory for stored workflows and GitHub deploy settings
+
+Status: accepted.
+
+A read-only run of the clone inventory over production found the 2026-11-29
+copies unreachable: the clone schema registry still declared no capabilities
+for `stored_workflows` and `stored_workflow_revisions`, so admission refused
+every source holding a workflow (`clone_strategy_unavailable`). One other
+project was refused for `github_deploy_policies`, which had no strategy.
+
+- `stored_workflows` and `stored_workflow_revisions` declare capture and
+  materialize: the clone copies them as the 2026-11-29 amendment describes.
+  While `stage_workflow_name_reuse_enabled` is off the capture records none,
+  so the stage starts without workflows, as for a production-only setting.
+- `stored_workflow_failure_policies` and `stored_workflow_publish_policies`
+  are `production_only`. They are app-wide, keyed by app and name, and govern
+  production's workflow; the stage starts without them.
+- The project's GitHub deploy settings (`github_deploy_policies`,
+  `github_deploy_branches`) are `production_only`: they decide which pushes
+  deploy where, which a stage copy must not duplicate.
+- Workflow webhook bindings and recovery policies keep no strategy; a source
+  using them is still refused.

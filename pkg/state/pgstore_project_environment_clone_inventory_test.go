@@ -72,6 +72,31 @@ func TestPgCloneAdmissionInventoryNamesOnlyTablesTheSourceUses(t *testing.T) {
 	if op, err := admit("stage"); err != nil || op.Status != state.CloneOperationPending {
 		t.Fatalf("a source using only cloneable tables is admitted: %+v, %v", op, err)
 	}
+	// Stored workflows and their revisions are copied disabled; failure and
+	// publish policies and the project's GitHub deploy settings stay with
+	// production (ADR-20261104120000 amendment 2026-12-09).
+	saved, err := s.MutateStoredWorkflow(ctx, app.ID, "nightly", state.StoredWorkflowMutation{Action: "save",
+		Draft: state.StoredWorkflowDraft("nightly", "/nightly", "")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO stored_workflow_revisions(app_id, name, version, definition, published_by_account_id)
+		VALUES($1, 'nightly', $2, '{"name":"nightly"}', $3)`, app.ID, saved.Version, account.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO stored_workflow_failure_policies(app_id, name, version, enabled, failure_threshold, min_completed_runs, window_seconds) VALUES($1, 'nightly', 1, true, 3, 3, 3600)`,
+		`INSERT INTO stored_workflow_publish_policies(app_id, mode, version) VALUES($1, 'optional', 1)`,
+		`INSERT INTO github_deploy_policies(project_id, account_id) SELECT project_id, account_id FROM apps WHERE id = $1`,
+		`INSERT INTO github_deploy_branches(project_id, branch, scope) SELECT project_id, 'main', 'production' FROM apps WHERE id = $1`,
+	} {
+		if _, err := pool.Exec(ctx, stmt, app.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := admit("workflow-stage"); err != nil {
+		t.Fatalf("a source with stored workflows and GitHub deploy settings is admitted: %v", err)
+	}
 	operations := func() int {
 		var n int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM project_environment_clone_operations WHERE project_id = $1`, app.ProjectID).Scan(&n); err != nil {
@@ -183,7 +208,7 @@ func TestPgCloneAdmissionInventoryNamesOnlyTablesTheSourceUses(t *testing.T) {
 		t.Fatal(err)
 	}
 	qualified = nil
-	if n := operations(); n != 3 {
+	if n := operations(); n != 4 {
 		t.Fatalf("a refused admission must not create an operation; have %d", n)
 	}
 	// A bucket scoped to another environment is not the source's, and a
