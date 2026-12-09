@@ -25,10 +25,16 @@ func dataAPIAppParked(ctx context.Context, client *Client, slug string) bool {
 // restartDataAPISettings applies Data API settings stored as secrets with a
 // fresh restart. Storing a secret invalidates the app's snapshots, so a
 // parked app's next wake boots with it: parked is reported, not an error.
+//
+// It returns once the restart has completed, like `env set --restart`: the
+// old instance keeps serving until then without the new settings. Returning
+// at acceptance let `configure --mcp on` hand agents a key the running
+// instance refused (401 token_invalid) or that no instance could serve yet
+// (429 app_concurrency_reached) on the 2026-12-09 production journey.
 func restartDataAPISettings(ctx context.Context, client *Client, slug string) (api.AppRestartResponse, bool, error) {
 	out, err := client.RestartAppFresh(ctx, slug)
 	if err == nil {
-		return out, false, nil
+		return out, false, waitSecretRestart(ctx, client, slug, out.WakeID)
 	}
 	if dataAPIAppParked(ctx, client, slug) {
 		return api.AppRestartResponse{}, true, nil
