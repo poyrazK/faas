@@ -61,7 +61,9 @@ func TestMetalAgentDesktopProfile(t *testing.T) {
 	env := append(ageKeyEnv(t), "FAAS_STORAGE_BACKEND=local", "FAAS_STORAGE_ROOT="+root, "FAAS_SESSION_KEY="+hex.EncodeToString(key),
 		"FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local", "FAAS_VMMD_AGENT_RUNS=1",
 		"FAAS_SCHEDD_SANDBOXES=1", "FAAS_SCHEDD_SANDBOX_BASES=desktop", "FAAS_SCHEDD_SANDBOX_BASE_NODES=default-local",
-		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_SANDBOX_DESKTOP_PROFILES=1")
+		// agentd keeps saved profiles in the workspace store; without it
+		// every save is refused and the profile stays empty.
+		"FAAS_AGENTD_SANDBOXES=1", "FAAS_AGENTD_SANDBOX_WORKSPACES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_SANDBOX_DESKTOP_PROFILES=1")
 	pool := pgtest.OpenMigrated(t)
 	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd|e2etest.VMMD|e2etest.GatewaySynthStub|e2etest.Agentd, env...)
 	defer func() {
@@ -82,18 +84,20 @@ func TestMetalAgentDesktopProfile(t *testing.T) {
 	visitProfilePage(t, ctx, d, first)
 	seen := d.mustExec(t, ctx, first, []string{"cat", "/tmp/cookie-seen"})
 	t.Logf("first session's requests:\n%s", seen)
-	// Chromium writes cookies to disk in the background; stopping it
-	// writes them now, so the save at close has them.
-	stopChromium(t, ctx, d, first)
-	// Chromium 96 and later keep cookies in Default/Network/Cookies.
-	if got := d.mustExec(t, ctx, first, []string{"sh", "-c", "cat /home/app/.config/chromium/Default/Network/Cookies* /home/app/.config/chromium/Default/Cookies* 2>/dev/null | grep -a -c gregale_login || true"}); strings.TrimSpace(got) == "0" {
-		t.Fatalf("Chromium kept no login cookie in the first session")
+	// Chromium writes cookies to disk in the background, about every 30 s
+	// (Chromium 96 and later in Default/Network/Cookies); the save at close
+	// copies what is on disk, so wait for it there, then stop Chromium.
+	onDisk := "for i in $(seq 120); do cat /home/app/.config/chromium/Default/Network/Cookies* /home/app/.config/chromium/Default/Cookies* 2>/dev/null | grep -a -q gregale_login && exit 0; sleep 0.5; done; exit 1"
+	if got, err := d.exec(ctx, first, []string{"sh", "-c", onDisk}, false, false, 90*time.Second); err != nil || got.ExitCode != 0 {
+		files, _ := d.exec(ctx, first, []string{"sh", "-c", "pgrep -a chromium | head -3; ls -la /home/app/.config/chromium/Default /home/app/.config/chromium/Default/Network"}, false, false, 20*time.Second)
+		t.Fatalf("Chromium wrote no login cookie to disk in the first session: %v %+v\n%s", err, got, files.Stdout)
 	}
+	stopChromium(t, ctx, d, first)
 	closed := time.Now()
 	if _, err := d.http(ctx, http.MethodDelete, "/v1/sandboxes/"+first, nil, http.StatusOK); err != nil {
 		t.Fatalf("close the first session: %v", err)
 	}
-	profile := waitProfileSaved(t, ctx, d, 5*time.Minute)
+	profile := waitProfileSaved(t, ctx, d, 1, 5*time.Minute)
 	t.Logf("profile %s saved %d bytes (generation %d) %s after close", profile.Name, profile.Bytes, profile.Generation, time.Since(closed).Round(time.Millisecond))
 
 	// The second session loads it: the file is there, and Chromium sends
@@ -109,9 +113,13 @@ func TestMetalAgentDesktopProfile(t *testing.T) {
 	if !strings.Contains(firstLine, "gregale_login=metal-ok") {
 		t.Fatalf("Chromium did not send the saved login cookie in the second session: %q", firstLine)
 	}
+	// A session on a loaded profile saves it back too.
+	closed = time.Now()
 	if _, err := d.http(ctx, http.MethodDelete, "/v1/sandboxes/"+second, nil, http.StatusOK); err != nil {
 		t.Fatalf("close the second session: %v", err)
 	}
+	profile = waitProfileSaved(t, ctx, d, 2, 5*time.Minute)
+	t.Logf("profile %s saved again %d bytes (generation %d) %s after close", profile.Name, profile.Bytes, profile.Generation, time.Since(closed).Round(time.Millisecond))
 }
 
 // openProfileDesktop starts a desktop session on the test's profile and
@@ -168,9 +176,9 @@ func stopChromium(t *testing.T, ctx context.Context, d *desktopTool, session str
 	d.mustExec(t, ctx, session, []string{"sh", "-c", "pkill -TERM -x chromium; for i in $(seq 100); do pgrep -x chromium >/dev/null || exit 0; sleep 0.2; done; exit 1"})
 }
 
-// waitProfileSaved waits for the closed session's save: the profile has a
-// generation and no session holds it.
-func waitProfileSaved(t *testing.T, ctx context.Context, d *desktopTool, within time.Duration) api.SandboxBrowserProfile {
+// waitProfileSaved waits for the closed session's save: the profile has
+// reached generation and no session holds it.
+func waitProfileSaved(t *testing.T, ctx context.Context, d *desktopTool, generation int, within time.Duration) api.SandboxBrowserProfile {
 	t.Helper()
 	deadline := time.Now().Add(within)
 	var last string
@@ -181,7 +189,7 @@ func waitProfileSaved(t *testing.T, ctx context.Context, d *desktopTool, within 
 			var list api.SandboxDesktopProfileList
 			if json.Unmarshal(raw, &list) == nil {
 				for _, p := range list.Items {
-					if p.Name == desktopProfileName && p.Generation > 0 && p.Bytes > 0 && p.InUseBy == "" {
+					if p.Name == desktopProfileName && p.Generation >= generation && p.Bytes > 0 && p.InUseBy == "" {
 						return p
 					}
 				}
