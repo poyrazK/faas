@@ -35,6 +35,11 @@ func (s *Service) workspace(r *http.Request, scope Scope) (dashboard.StoredWorkf
 		{Name: "webhook-enrichment", Description: "Enrich an incoming event and save it to your app.", Setup: "Deploy lookup and record handlers, then configure a verified webhook."},
 		{Name: "approval-flow", Description: "Wait for approval, fulfill the request, or expire it.", Setup: "Deploy the approval handlers and connect an authorized approval event source."},
 		{Name: "contact-sync", Description: "Read a provider contact and synchronize your app.", Setup: "Connect a managed integration, replace its placeholder ID, and deploy the sync handler."},
+		{Name: "deploy-failed-slack", Description: "Post to Slack when a production deployment fails.", Setup: "Connect a Slack integration, replace its placeholder ID, and set the channel."},
+		{Name: "deploy-failed-github-issue", Description: "Open a GitHub issue when a production deployment fails.", Setup: "Connect a GitHub integration, replace its placeholder ID, and set the repository path."},
+		{Name: "alert-incident-io", Description: "Fire and resolve an incident.io alert with your Gregale alerts.", Setup: "Connect an incident.io integration, replace its placeholder ID, and set the alert source."},
+		{Name: "budget-stop-incident-io", Description: "Page through incident.io when a budget stops work.", Setup: "Connect an incident.io integration, replace its placeholder ID, and set the alert source."},
+		{Name: "customer-lifecycle-slack", Description: "Post Product Control customer changes to Slack.", Setup: "Connect a Slack integration, replace its placeholder ID, and set the channel."},
 	} {
 		item.URL = "/dashboard/apps/" + url.PathEscape(scope.Slug) + "/workflows/stored?template=" + url.QueryEscape(item.Name)
 		data.Starters = append(data.Starters, item)

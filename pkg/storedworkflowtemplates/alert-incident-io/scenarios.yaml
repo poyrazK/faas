@@ -1,0 +1,16 @@
+definition: stored_workflow.yaml
+scenarios:
+  - name: alert-opened
+    input_file: sample-input.json
+    mock_outputs_file: mock-outputs.json
+    mock_attempts_file: mock-attempts.json
+    expect:
+      fire: {state: mocked}
+      resolve: {state: skipped}
+  - name: alert-resolved
+    input_file: sample-resolved.json
+    mock_outputs_file: mock-resolved-outputs.json
+    mock_attempts_file: mock-attempts.json
+    expect:
+      fire: {state: skipped}
+      resolve: {state: mocked}
