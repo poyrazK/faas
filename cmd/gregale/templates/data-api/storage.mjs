@@ -466,7 +466,7 @@ async function readSignOptions(ctx) {
   return { expires, download }
 }
 
-const signDocs = 'https://gregale.dev/docs/data-api#file-storage'
+const signDocs = 'https://gregale.dev/docs/data-api-reference#file-storage'
 
 // downloadName accepts a name a browser may save a file as: 1–255 bytes, no
 // control characters, quotes, slashes or backslashes.
