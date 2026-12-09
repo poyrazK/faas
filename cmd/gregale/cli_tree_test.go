@@ -31,7 +31,7 @@ var cliTreeVerbs = []string{
 	"resize", "resync", "retire", "revoke", "review", "scan", "split", "start", "stop", "subscribe",
 	"unsubscribe", "suggest", "suspend", "test", "track", "use", "validate", "override", "advise",
 	"reset", "pull", "push", "signal", "generate", "void", "draft", "handoff", "end",
-	"open", "fail", "move",
+	"open", "fail", "move", "repair", "rebuild", "follow", "checkout", "request",
 	// `bucket sign` mints a signed URL (ADR-20261106114500).
 	"sign",
 	// `org convert` turns an organization into its owner's personal account
@@ -67,7 +67,7 @@ var cliTreeReadNouns = []string{
 	"results", "retention", "routes", "runs", "running", "sbom", "stats", "steps", "storage",
 	"summary", "tables", "tags", "tasks", "executions", "milestones", "timeline", "teams", "tickets", "tokens", "traces", "types", "usage",
 	"users", "views", "signups", "statements", "switches", "recipes", "repos", "resumes", "state",
-	"stages",
+	"stages", "regression",
 }
 
 // Rule 6: hyphens only inside these compound words.
@@ -358,8 +358,8 @@ func TestCliTreeHelpForTodaysCommands(t *testing.T) {
 			}
 		}
 	}
-	if _, stdout, _ := runCLI(t, "preview", "--help"); !strings.Contains(stdout, "gregale preview <create|") {
-		t.Errorf("preview --help must keep today's help:\n%s", stdout)
+	if code, stdout, stderr := runCLI(t, "preview", "--help"); code != 0 || !listsCommand(stdout, "create") || !listsCommand(stdout, "fix") || !listsCommand(stdout, "browser") {
+		t.Errorf("preview help should list the preview commands: %d %s\n%s", code, stderr, stdout)
 	}
 	if _, stdout, _ := runCLI(t, "app", "--help", "--all"); !strings.Contains(stdout, "Access and security:") {
 		t.Errorf("app --help --all must list every option of today's app command:\n%s", stdout)

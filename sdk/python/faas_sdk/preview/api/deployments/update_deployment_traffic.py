@@ -133,6 +133,10 @@ def sync_detailed(
     Promoting a candidate to 100% also returns 409
     `mcp_task_compatibility_gate_blocked` when it lacks a live worker for
     an outstanding MCP task handler version.
+    A default production expected_review also pins the latest deployment
+    and configuration under the write lock. It requires the original
+    serving deployment ID and a Deployment-Promotion-Attempt-ID. A changed
+    release review returns 409 `release_review_changed`.
 
     Args:
         id (str):
@@ -193,6 +197,10 @@ def sync(
     Promoting a candidate to 100% also returns 409
     `mcp_task_compatibility_gate_blocked` when it lacks a live worker for
     an outstanding MCP task handler version.
+    A default production expected_review also pins the latest deployment
+    and configuration under the write lock. It requires the original
+    serving deployment ID and a Deployment-Promotion-Attempt-ID. A changed
+    release review returns 409 `release_review_changed`.
 
     Args:
         id (str):
@@ -248,6 +256,10 @@ async def asyncio_detailed(
     Promoting a candidate to 100% also returns 409
     `mcp_task_compatibility_gate_blocked` when it lacks a live worker for
     an outstanding MCP task handler version.
+    A default production expected_review also pins the latest deployment
+    and configuration under the write lock. It requires the original
+    serving deployment ID and a Deployment-Promotion-Attempt-ID. A changed
+    release review returns 409 `release_review_changed`.
 
     Args:
         id (str):
@@ -306,6 +318,10 @@ async def asyncio(
     Promoting a candidate to 100% also returns 409
     `mcp_task_compatibility_gate_blocked` when it lacks a live worker for
     an outstanding MCP task handler version.
+    A default production expected_review also pins the latest deployment
+    and configuration under the write lock. It requires the original
+    serving deployment ID and a Deployment-Promotion-Attempt-ID. A changed
+    release review returns 409 `release_review_changed`.
 
     Args:
         id (str):

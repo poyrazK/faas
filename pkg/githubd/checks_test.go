@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -161,6 +162,64 @@ func TestChecksAPI_WriteGitHubDeploymentStatus_IsStableAcrossRetries(t *testing.
 	}
 	if len(statusBodies) != 2 || statusBodies[1]["state"] != "success" {
 		t.Fatalf("retry status bodies = %#v", statusBodies)
+	}
+}
+
+func TestChecksAPI_StagedCheckPublishesOneReadyStatus(t *testing.T) {
+	var payload map[string]string
+	var saved []githubDeploymentStatusRequest
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/deployments"):
+			_, _ = io.WriteString(w, "[]")
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/deployments"):
+			var create githubDeploymentRequest
+			if err := json.NewDecoder(r.Body).Decode(&create); err != nil {
+				t.Error(err)
+			}
+			payload = create.Payload
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":209}`)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/209/statuses"):
+			_ = json.NewEncoder(w).Encode(saved)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/209/statuses"):
+			var status githubDeploymentStatusRequest
+			if err := json.NewDecoder(r.Body).Decode(&status); err != nil {
+				t.Error(err)
+			}
+			saved = append(saved, status)
+			w.WriteHeader(http.StatusCreated)
+		default:
+			t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer remote.Close()
+	tokens := NewTokenCache(fakeFetcher(func(context.Context, int64) (string, time.Time, error) {
+		return "fixture", time.Now().Add(time.Hour), nil
+	}), time.Minute)
+	checks, err := NewChecksAPI(tokens, &singleHostClient{base: remote.Client(), api: remote.URL}, &fakeBindings{id: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks.WithGitHubDeploymentStore(&fakeGitHubDeploymentStore{})
+	update := GitHubDeploymentUpdate{LocalDeploymentID: "candidate", InstallationID: 7, RepoFullName: "octo/shop",
+		CommitSHA: strings.Repeat("a", 40), Environment: "production/shop", Status: "building",
+		StagedCheckApp: "shop", StagedCheckSelector: ".github/workflows/staged.yml:Tests"}
+	if err := checks.WriteGitHubDeploymentStatus(t.Context(), update); err != nil {
+		t.Fatal(err)
+	}
+	update.Status, update.StagedCheckReady = "live", true
+	for range 2 {
+		if err := checks.WriteGitHubDeploymentStatus(t.Context(), update); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if payload["gregale_deployment_id"] != "candidate" || payload["gregale_check_app"] != "shop" ||
+		payload["gregale_check_selector"] != update.StagedCheckSelector || len(saved) != 2 ||
+		saved[0].Description == api.StagedDeploymentCheckReady || saved[1].Description != api.StagedDeploymentCheckReady ||
+		saved[1].State != "success" || saved[1].AutoInactive {
+		t.Fatalf("wrong staged job event or duplicate status: %+v %+v", payload, saved)
 	}
 }
 

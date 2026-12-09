@@ -9,30 +9,32 @@ import (
 )
 
 type actionOutcome struct {
-	RolloutObservation *savedPlanReference `json:"rollout_observation,omitempty"`
-	HealthObservation  *savedPlanReference `json:"health_observation,omitempty"`
-	Phase              string              `json:"phase"`
-	Observation        *savedPlanReference `json:"observation,omitempty"`
-	PlanID             string              `json:"plan_id"`
-	Action             string              `json:"action"`
-	ObservedAt         time.Time           `json:"observed_at"`
-	Outcome            string              `json:"outcome"`
-	Reason             string              `json:"reason,omitempty"`
-	Receipt            *actionReceipt      `json:"receipt,omitempty"`
-	NativeCompletion   string              `json:"native_completion"`
-	Instruction        string              `json:"instruction"`
-	RestartRequested   *bool               `json:"restart_requested,omitempty"`
-	RestartStatus      string              `json:"restart_status,omitempty"`
-	ConfigChanged      *bool               `json:"config_changed,omitempty"`
+	ServingVerification          *api.PromotionServingVerifications `json:"serving_verification,omitempty"`
+	ResumeProductionVerification *savedPlanReference                `json:"resume_production_verification,omitempty"`
+	RolloutObservation           *savedPlanReference                `json:"rollout_observation,omitempty"`
+	HealthObservation            *savedPlanReference                `json:"health_observation,omitempty"`
+	Phase                        string                             `json:"phase"`
+	Observation                  *savedPlanReference                `json:"observation,omitempty"`
+	PlanID                       string                             `json:"plan_id"`
+	Action                       string                             `json:"action"`
+	ObservedAt                   time.Time                          `json:"observed_at"`
+	Outcome                      string                             `json:"outcome"`
+	Reason                       string                             `json:"reason,omitempty"`
+	Receipt                      *actionReceipt                     `json:"receipt,omitempty"`
+	NativeCompletion             string                             `json:"native_completion"`
+	Instruction                  string                             `json:"instruction"`
+	RestartRequested             *bool                              `json:"restart_requested,omitempty"`
+	RestartStatus                string                             `json:"restart_status,omitempty"`
+	ConfigChanged                *bool                              `json:"config_changed,omitempty"`
 }
 
 type actionOutcomeArgs struct {
 	getActionArgs
-	Phase string `json:"phase,omitempty" jsonschema:"Original phase: apply (default) or promotion"`
+	Phase string `json:"phase,omitempty" jsonschema:"apply (default) or promotion"`
 }
 
 func registerActionOutcomes(s *mcp.Server, m *management) {
-	register(s, m, "gregale_get_action_outcome", "Read native receipts for retained configuration, scaling, route-budget, deployment, rollout, request rollback, default-scope service rollback, service abort and explicit promotion attempts, including after plan expiry. Requires current immutable target and read consent. Receipts verify historical commit or acceptance, not current configuration, restart, health or completion. Missing evidence stays unresolved. Never replays writes or renews expiry. Service rollback acceptance supplies separate rollout and health observation calls for handoff/drain and readiness evidence.", m.getPhasedActionOutcome)
+	register(s, m, "gregale_get_action_outcome", "Read native acceptance with current consent, even after plan expiry. Follow observation for rollout and health.", m.getPhasedActionOutcome)
 }
 
 func (m *management) getActionOutcome(ctx context.Context, args getActionArgs) (any, error) {

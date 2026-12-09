@@ -124,6 +124,12 @@ var previewFields = map[string]map[string]bool{
 // /dashboard/account/set-password into the public spec — the
 // dashboard auth surface is now real auth, not a backstop fallback.
 var routeExclude = map[string]bool{
+	// Browser-only views and the session form for the deployment-check policy.
+	"GET /dashboard/apps/{slug}/preview-production/{id}":                                      true,
+	"GET /dashboard/apps/{slug}/preview-request-comparisons/{before_request}/{after_request}": true,
+	"GET /dashboard/apps/{slug}/preview-requests/{request_id}":                                true,
+	"POST /dashboard/apps/{slug}/deployment-check-policy":                                     true,
+
 	// ADR-20261122194324: fixed empty key set for old gateways' fail-closed api-key MCP policies.
 	"GET /v1/mcp/consumer-key-jwks.json":                      true,
 	"GET /v1/referrals/checkout":                              true, // private browser checkout hint; mounted in sales.go
@@ -925,6 +931,19 @@ func init() {
 // they cross the apid/CLI boundary — but they belong to non-public surfaces
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
+	"DeploymentRebuildSource":           true, // Inline in DeploymentStageState and embedded in DeploymentRebuild.
+	"GitHubPushRunSelection":            true, // Client-side query options.
+	"PreviewBrowserFixRequest":          true, // Path and query parameters of the browser comparison.
+	"PreviewBuildLogCursor":             true, // Client-side query options.
+	"PreviewReleaseSelector":            true, // Client-side query options.
+	"PreviewRequestURLLookup":           true, // Client-side query options.
+	"PreviewRouteComparisonLookup":      true, // Embedded request selectors.
+	"ProductionRolloutHistoryOptions":   true, // Client-side query options.
+	"RolloutInvestigationEvidence":      true, // Inline in ProductionRolloutInvestigation.
+	"RolloutInvestigationRepairArgs":    true, // Inline in RolloutInvestigationReadyWebhookPayload.
+	"RolloutInvestigationRepairLookup":  true, // Inline in RolloutInvestigationReadyWebhookPayload.
+	"RolloutOutcomeWebhookVerification": true, // Inline in RolloutOutcomeWebhookPayload.
+
 	// Outbound webhook event data lives outside the management API schemas.
 	"PostgresBackupFirstRunOverdueWebhookPayload":  true,
 	"PostgresBackupFirstRunWebhookPayload":         true,
@@ -2006,6 +2025,47 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "debug_route_discovery.go"),
 		filepath.Join(root, "pkg", "api", "deployment_failure.go"),
 		filepath.Join(root, "pkg", "api", "deployment_response_check.go"),
+		filepath.Join(root, "pkg", "api", "active_production_rollout.go"),
+		filepath.Join(root, "pkg", "api", "comparison_canary_abort.go"),
+		filepath.Join(root, "pkg", "api", "comparison_canary_advance.go"),
+		filepath.Join(root, "pkg", "api", "deployment_check_policy.go"),
+		filepath.Join(root, "pkg", "api", "deployment_check_retry.go"),
+		filepath.Join(root, "pkg", "api", "deployment_rebuild.go"),
+		filepath.Join(root, "pkg", "api", "github_ci_gate.go"),
+		filepath.Join(root, "pkg", "api", "github_push_release.go"),
+		filepath.Join(root, "pkg", "api", "github_release_check.go"),
+		filepath.Join(root, "pkg", "api", "preview_browser_check.go"),
+		filepath.Join(root, "pkg", "api", "preview_browser_fix.go"),
+		filepath.Join(root, "pkg", "api", "preview_browser_retry.go"),
+		filepath.Join(root, "pkg", "api", "preview_browser_setup.go"),
+		filepath.Join(root, "pkg", "api", "preview_build_logs.go"),
+		filepath.Join(root, "pkg", "api", "preview_feedback.go"),
+		filepath.Join(root, "pkg", "api", "preview_inspection.go"),
+		filepath.Join(root, "pkg", "api", "preview_production.go"),
+		filepath.Join(root, "pkg", "api", "preview_release_lookup.go"),
+		filepath.Join(root, "pkg", "api", "preview_request_evidence.go"),
+		filepath.Join(root, "pkg", "api", "preview_route_comparison.go"),
+		filepath.Join(root, "pkg", "api", "preview_route_production.go"),
+		filepath.Join(root, "pkg", "api", "preview_url_inspection.go"),
+		filepath.Join(root, "pkg", "api", "production_replay.go"),
+		filepath.Join(root, "pkg", "api", "production_replay_comparison.go"),
+		filepath.Join(root, "pkg", "api", "production_replay_draft.go"),
+		filepath.Join(root, "pkg", "api", "production_replay_repair.go"),
+		filepath.Join(root, "pkg", "api", "production_rollout_history.go"),
+		filepath.Join(root, "pkg", "api", "promotion_repair_patch.go"),
+		filepath.Join(root, "pkg", "api", "promotion_repair_submission.go"),
+		filepath.Join(root, "pkg", "api", "promotion_serving_verification.go"),
+		filepath.Join(root, "pkg", "api", "regression_incident.go"),
+		filepath.Join(root, "pkg", "api", "release_automation.go"),
+		filepath.Join(root, "pkg", "api", "release_evidence.go"),
+		filepath.Join(root, "pkg", "api", "release_github_production_check.go"),
+		filepath.Join(root, "pkg", "api", "release_open.go"),
+		filepath.Join(root, "pkg", "api", "rollout_outcome_webhook.go"),
+		filepath.Join(root, "pkg", "api", "preview_configuration.go"),
+		filepath.Join(root, "pkg", "api", "preview_fix_tracking.go"),
+		filepath.Join(root, "pkg", "api", "preview_reproduction.go"),
+		filepath.Join(root, "pkg", "api", "preview_request.go"),
+		filepath.Join(root, "pkg", "api", "preview_verification.go"),
 		filepath.Join(root, "pkg", "api", "route_recovery.go"),
 		filepath.Join(root, "pkg", "api", devBucketsFile),
 		filepath.Join(root, "pkg", "api", "mcp_policy.go"),
@@ -2829,6 +2889,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		dtos[schemaName] = dtos[goName]
 		delete(dtos, goName)
 	}
+
+	// The abort guard uses the same wire shape as the captured comparison stage.
+	dtos["ComparisonCanaryAbortGuard"] = dtos["ComparisonCanaryStage"]
+	delete(dtos, "ComparisonCanaryStage")
 
 	var missingInSpec []string
 	for name := range dtos {

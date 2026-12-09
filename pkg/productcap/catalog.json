@@ -4727,13 +4727,21 @@
         "githubd"
       ],
       "routes": [
+        "/dashboard/apps/{}/deployments/{}/preview-fix-track",
         "/dashboard/apps/{}/preview",
         "/dashboard/apps/{}/previews",
         "/dashboard/previews",
+        "/v1/apps/{}/debug/preview-requests",
+        "/v1/apps/{}/preview-fix-tracks",
+        "/v1/apps/{}/preview-request",
         "/v1/apps/{}/previews",
         "/v1/orgs/{}/previews",
         "/v1/preview",
-        "/v1/previews"
+        "/v1/previews",
+        "/v1/previews/request",
+        "/v1/previews/request-evidence",
+        "/v1/previews/request-comparison",
+        "/v1/previews/request-comparison/staged"
       ],
       "cli": [
         "preview"

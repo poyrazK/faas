@@ -27,7 +27,7 @@ type saveWorkflowDraftArgs struct {
 type planWorkflowPublishArgs struct {
 	App      string `json:"app" jsonschema:"App slug"`
 	Workflow string `json:"workflow" jsonschema:"Saved workflow name"`
-	Reason   string `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason   string `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type workflowPublishRequest struct {

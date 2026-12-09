@@ -44,6 +44,8 @@ func secretsCheck(args []string) int {
 	file := fs.String("required-file", "", "JSON array of required secret key names; no values")
 	template := fs.String("missing-template", "", "create a new private dotenv file containing missing required keys only")
 	environments := fs.String("environments", "", "compare required names across comma-separated secret scopes")
+	repo := fs.String("repo", "", "connected GitHub repository for checking committed production configuration")
+	commit := fs.String("commit", "", "full GitHub commit SHA for checking committed production configuration")
 	var required []string
 	fs.Func("required", "required secret key (repeatable)", func(key string) error {
 		if problem := api.ValidateSecretKey(key); problem != nil {
@@ -57,6 +59,23 @@ func secretsCheck(args []string) int {
 	}
 	if rejectUnexpectedFlagArgs(fs) {
 		return 1
+	}
+	sourceCheck := false
+	incompatible := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "repo", "commit":
+			sourceCheck = true
+		case "app":
+		default:
+			incompatible = true
+		}
+	})
+	if sourceCheck {
+		if incompatible || *repo == "" || !api.ValidSourceConfigurationCommit(*commit) {
+			return printErr("Invalid source configuration check", errors.New("use --repo OWNER/REPO and --commit SHA, with optional --app, to check production configuration"))
+		}
+		return checkCommittedProductionConfiguration(*app, *repo, *commit)
 	}
 	fileSet, keysSet, templateSet, environmentsSet, scopeSet := false, false, false, false, false
 	fs.Visit(func(f *flag.Flag) {
@@ -214,6 +233,52 @@ func secretsCheck(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+func checkCommittedProductionConfiguration(app, repo, commit string) int {
+	slug, err := resolveSecretApp(app)
+	if err != nil {
+		return printErr("Could not resolve app", err)
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	report, err := client.ReviewSourceConfiguration(ctx, slug, repo, commit)
+	if err != nil {
+		return printErr("Could not check committed configuration", err)
+	}
+	if jsonOutput {
+		if code := jsonOut(writeJSON(report)); code != 0 {
+			return code
+		}
+	} else {
+		_, _ = fmt.Fprintf(osStdout, "%s production configuration for %s is %s.\n", report.App, report.CommitSHA, report.Status)
+		for _, check := range report.Checks {
+			item := check.Key
+			if item == "" {
+				item = check.Kind
+			}
+			if check.Database != "" {
+				item += " (" + check.Database + ", " + check.Access + ")"
+			}
+			_, _ = fmt.Fprintf(osStdout, "  %s  %s", item, check.Status)
+			if check.NextAction != "" {
+				_, _ = fmt.Fprintf(osStdout, "  %s", check.NextAction)
+			}
+			_, _ = fmt.Fprintln(osStdout)
+		}
+	}
+	switch report.Status {
+	case api.SourceConfigurationReady:
+		return 0
+	case api.SourceConfigurationBlocked:
+		return 2
+	default:
+		return 1
+	}
 }
 
 func readRequiredSecretKeys(path string) ([]string, error) {

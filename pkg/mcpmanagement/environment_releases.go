@@ -68,7 +68,7 @@ type planEnvironmentRollbackArgs struct {
 	Project     string `json:"project" jsonschema:"Gregale project slug"`
 	Environment string `json:"environment" jsonschema:"Target environment to restore"`
 	PromotionID string `json:"promotion_id" jsonschema:"Exact durable promotion ID to roll back"`
-	Reason      string `json:"reason" jsonschema:"Reviewable rollback reason; at most 280 characters"`
+	Reason      string `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type applyEnvironmentPromotionArgs struct {
@@ -571,8 +571,9 @@ func (m *management) restoreEnvironmentPlans() error {
 }
 
 func (m *management) pruneReleasePlans() {
+	now := time.Now()
 	for id, p := range m.plans {
-		if !p.localInFlight && time.Now().After(p.ExpiresAt) {
+		if !p.localInFlight && now.After(p.ExpiresAt) && !p.firstDeployRecoveryActive(now) {
 			if work := m.provisions[id]; work != nil && work.status == "running" {
 				continue
 			}

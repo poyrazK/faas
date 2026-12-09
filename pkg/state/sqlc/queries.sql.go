@@ -2449,7 +2449,7 @@ RETURNING app_id, deployment_id, route,
           p95_ms, p95_base_ms, affected_count,
           regression_factor, first_detected_at, last_detected_at,
           state, acknowledged_at, dismissed_until, resolved_at, suspected_dependency,
-          kind, error_rate_pct, error_rate_base_pct, error_count, review_version
+          kind, error_rate_pct, error_rate_base_pct, error_count, review_version, incident_context
 `
 
 type ApplyRegressionActionParams struct {
@@ -2495,6 +2495,7 @@ func (q *Queries) ApplyRegressionAction(ctx context.Context, db DBTX, arg ApplyR
 		&i.ErrorRateBasePct,
 		&i.ErrorCount,
 		&i.ReviewVersion,
+		&i.IncidentContext,
 	)
 	return i, err
 }
@@ -27829,7 +27830,7 @@ func (q *Queries) GetApplicationStandardAssignmentInventory(ctx context.Context,
 const getApplicationStandardConsumerRoster = `-- name: GetApplicationStandardConsumerRoster :one
 WITH read_clock AS MATERIALIZED (SELECT clock_timestamp() AS read_at),
  app_scope AS MATERIALIZED (
- SELECT a.id, a.account_id, a.slug, a.type, a.runtime, a.ram_mb, a.idle_timeout_s, a.max_concurrency, a.status, a.created_at, a.manifest, a.github_install_id, a.github_repo_full_name, a.github_production_branch, a.min_instances, a.egress_allowlist, a.autoscale_target_rps, a.autoscale_target_cpu_pct, a.github_install_binding_id, a.github_install_account_id, a.github_install_linked_at, a.project_id, a.root_dir, a.workload_name, a.workload_class, a.start_command, a.streaming_enabled, a.scaling_policy, a.last_scale_out_at, a.last_scale_in_at, a.require_signed, a.node_id, a.reassigned_at, a.org_id, a.migrated_at, a.warm_snapshot_enabled, a.warm_snapshot_min_requests, a.warm_snapshot_min_ms, a.eviction_priority, a.require_authn, a.public_auth_mode, a.public_auth_basic, a.websocket_enabled, a.auth_default_flipped_at, a.overflow_node, a.route_metrics_enabled, a.preview_of_slug, a.preview_pr_number, a.preview_pr_state, a.preview_expires_at, a.cors_default_enabled, a.cors_default_origins, a.maintenance_mode, a.public_auth_ip_allowlist, a.static_egress_ip, a.static_egress_ip_set_at, a.preview_destroy_commented_at, a.app_protocol, a.cpu_millicores, a.last_deploy_failed_email_at, a.deleted_at, a.delete_grace_until, a.consumer_auth_mode, a.only_declared_routes, a.declared_routes, a.purge_claimed_at, a.visibility, a.retry_policy, a.warm_pool_size, a.security_policy, a.egress_allowlist_revision, a.scaling_policy_revision, a.app_cpu_policy_revision, a.request_rate_limit_rps, a.request_rate_limit_burst, a.github_owner_id, a.github_repo_id, a.park_transition_id, a.wake_transition_id, a.egress_ports, a.platform_tenant_required, a.managed_postgres_admission_cutover_id, a.managed_postgres_admission_fenced_at, a.service_address_index, a.deployment_policy_revision, a.deployment_policy_owner, a.deployment_policy_fingerprint, a.deployment_cron_revision, a.deployment_cron_owner, a.deployment_cron_fingerprint, a.deployment_cron_before, a.deployment_mail_revision, a.labels, a.github_production_trigger, a.github_preview_enabled, a.scaling_revision, a.sandbox_template, a.owner_home_node_id, a.route_of_app_id,e.desired_revision,e.persisted_revision,e.effective_hash,e.state AS enrollment_state
+ SELECT a.id, a.account_id, a.slug, a.type, a.runtime, a.ram_mb, a.idle_timeout_s, a.max_concurrency, a.status, a.created_at, a.manifest, a.github_install_id, a.github_repo_full_name, a.github_production_branch, a.min_instances, a.egress_allowlist, a.autoscale_target_rps, a.autoscale_target_cpu_pct, a.github_install_binding_id, a.github_install_account_id, a.github_install_linked_at, a.project_id, a.root_dir, a.workload_name, a.workload_class, a.start_command, a.streaming_enabled, a.scaling_policy, a.last_scale_out_at, a.last_scale_in_at, a.require_signed, a.node_id, a.reassigned_at, a.org_id, a.migrated_at, a.warm_snapshot_enabled, a.warm_snapshot_min_requests, a.warm_snapshot_min_ms, a.eviction_priority, a.require_authn, a.public_auth_mode, a.public_auth_basic, a.websocket_enabled, a.auth_default_flipped_at, a.overflow_node, a.route_metrics_enabled, a.preview_of_slug, a.preview_pr_number, a.preview_pr_state, a.preview_expires_at, a.cors_default_enabled, a.cors_default_origins, a.maintenance_mode, a.public_auth_ip_allowlist, a.static_egress_ip, a.static_egress_ip_set_at, a.preview_destroy_commented_at, a.app_protocol, a.cpu_millicores, a.last_deploy_failed_email_at, a.deleted_at, a.delete_grace_until, a.consumer_auth_mode, a.only_declared_routes, a.declared_routes, a.purge_claimed_at, a.visibility, a.retry_policy, a.warm_pool_size, a.security_policy, a.egress_allowlist_revision, a.scaling_policy_revision, a.app_cpu_policy_revision, a.request_rate_limit_rps, a.request_rate_limit_burst, a.github_owner_id, a.github_repo_id, a.park_transition_id, a.wake_transition_id, a.egress_ports, a.platform_tenant_required, a.managed_postgres_admission_cutover_id, a.managed_postgres_admission_fenced_at, a.service_address_index, a.deployment_policy_revision, a.deployment_policy_owner, a.deployment_policy_fingerprint, a.deployment_cron_revision, a.deployment_cron_owner, a.deployment_cron_fingerprint, a.deployment_cron_before, a.deployment_mail_revision, a.labels, a.github_production_trigger, a.github_preview_enabled, a.scaling_revision, a.sandbox_template, a.owner_home_node_id, a.route_of_app_id, a.github_ci_gate,e.desired_revision,e.persisted_revision,e.effective_hash,e.state AS enrollment_state
  FROM apps a LEFT JOIN app_application_standards e ON e.app_id=a.id
  WHERE a.id=$1::uuid AND a.org_id=$2::uuid AND a.status<>'deleted'
  ), live AS MATERIALIZED (
@@ -31193,24 +31194,25 @@ func (q *Queries) GetNotificationChannel(ctx context.Context, db DBTX, arg GetNo
 const getOIDCExchangedTokenByHash = `-- name: GetOIDCExchangedTokenByHash :one
 select id, account_id, token_hash, expires_at, issuer_url, subject,
        audience, coalesce(jti, '') as jti, scopes, created_at,
-       coalesce(app_id::text, '')::text as app_id
+       coalesce(app_id::text, '')::text as app_id, github_push
 from oidc_exchanged_tokens
 where token_hash = $1
   and expires_at > now()
 `
 
 type GetOIDCExchangedTokenByHashRow struct {
-	ID        pgtype.UUID
-	AccountID pgtype.UUID
-	TokenHash []byte
-	ExpiresAt pgtype.Timestamptz
-	IssuerUrl string
-	Subject   string
-	Audience  []string
-	Jti       string
-	Scopes    []string
-	CreatedAt pgtype.Timestamptz
-	AppID     string
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	TokenHash  []byte
+	ExpiresAt  pgtype.Timestamptz
+	IssuerUrl  string
+	Subject    string
+	Audience   []string
+	Jti        string
+	Scopes     []string
+	CreatedAt  pgtype.Timestamptz
+	AppID      string
+	GithubPush []byte
 }
 
 // Bearer hot-path lookup. Filters past-TTL rows out at the SQL
@@ -31231,6 +31233,7 @@ func (q *Queries) GetOIDCExchangedTokenByHash(ctx context.Context, db DBTX, toke
 		&i.Scopes,
 		&i.CreatedAt,
 		&i.AppID,
+		&i.GithubPush,
 	)
 	return i, err
 }
@@ -31513,7 +31516,7 @@ SELECT app_id, deployment_id, route,
        p95_ms, p95_base_ms, affected_count,
        regression_factor, first_detected_at, last_detected_at,
        state, acknowledged_at, dismissed_until, resolved_at, suspected_dependency,
-       kind, error_rate_pct, error_rate_base_pct, error_count, review_version
+       kind, error_rate_pct, error_rate_base_pct, error_count, review_version, incident_context
 FROM debug_regression_observations
 WHERE app_id = $1
   AND deployment_id = $2
@@ -31551,6 +31554,7 @@ func (q *Queries) GetRegressionObservation(ctx context.Context, db DBTX, arg Get
 		&i.ErrorRateBasePct,
 		&i.ErrorCount,
 		&i.ReviewVersion,
+		&i.IncidentContext,
 	)
 	return i, err
 }
@@ -33447,6 +33451,22 @@ func (q *Queries) InheritedDeploymentReleaseSecrets(ctx context.Context, db DBTX
 	var values_json []byte
 	err := row.Scan(&values_json)
 	return values_json, err
+}
+
+const initComparisonCanaryCheck = `-- name: InitComparisonCanaryCheck :exec
+UPDATE deployment_promotion_receipts
+SET serving_verification = jsonb_set(serving_verification, '{comparison_canary}', '{"status":"pending"}'::jsonb)
+WHERE app_id = $1::uuid AND attempt_id = $2
+`
+
+type InitComparisonCanaryCheckParams struct {
+	AppID     pgtype.UUID
+	AttemptID string
+}
+
+func (q *Queries) InitComparisonCanaryCheck(ctx context.Context, db DBTX, arg InitComparisonCanaryCheckParams) error {
+	_, err := db.Exec(ctx, initComparisonCanaryCheck, arg.AppID, arg.AttemptID)
+	return err
 }
 
 const initializeWorkflowForEach = `-- name: InitializeWorkflowForEach :exec
@@ -36748,9 +36768,9 @@ func (q *Queries) InsertDeploymentEventSubscriptionIntent(ctx context.Context, d
 
 const insertDeploymentPromotionReceipt = `-- name: InsertDeploymentPromotionReceipt :exec
 INSERT INTO deployment_promotion_receipts(app_id,attempt_id,request_hash,deployment_id,
- expected_serving_deployment_id,scope,project_id,environment_id)
+ expected_serving_deployment_id,scope,project_id,environment_id,automatic)
 VALUES($1::text::uuid,$2,$3,
- $4::text::uuid,$5,$6,$7,$8)
+ $4::text::uuid,$5,$6,$7,$8,$9)
 `
 
 type InsertDeploymentPromotionReceiptParams struct {
@@ -36762,6 +36782,7 @@ type InsertDeploymentPromotionReceiptParams struct {
 	Scope                       string
 	ProjectID                   string
 	EnvironmentID               string
+	Automatic                   bool
 }
 
 func (q *Queries) InsertDeploymentPromotionReceipt(ctx context.Context, db DBTX, arg InsertDeploymentPromotionReceiptParams) error {
@@ -36774,6 +36795,7 @@ func (q *Queries) InsertDeploymentPromotionReceipt(ctx context.Context, db DBTX,
 		arg.Scope,
 		arg.ProjectID,
 		arg.EnvironmentID,
+		arg.Automatic,
 	)
 	return err
 }
@@ -38694,23 +38716,24 @@ func (q *Queries) InsertNotificationChannel(ctx context.Context, db DBTX, arg In
 const insertOIDCExchangedToken = `-- name: InsertOIDCExchangedToken :one
 insert into oidc_exchanged_tokens
     (id, account_id, token_hash, expires_at, issuer_url, subject,
-     audience, jti, scopes, app_id)
-values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9::uuid)
+     audience, jti, scopes, app_id, github_push)
+values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10::jsonb)
 returning id, account_id, token_hash, expires_at, issuer_url,
           subject, audience, coalesce(jti, '') as jti, scopes,
           created_at
 `
 
 type InsertOIDCExchangedTokenParams struct {
-	AccountID pgtype.UUID
-	TokenHash []byte
-	ExpiresAt pgtype.Timestamptz
-	IssuerUrl string
-	Subject   string
-	Audience  []string
-	Jti       pgtype.Text
-	Scopes    []string
-	AppID     pgtype.UUID
+	AccountID  pgtype.UUID
+	TokenHash  []byte
+	ExpiresAt  pgtype.Timestamptz
+	IssuerUrl  string
+	Subject    string
+	Audience   []string
+	Jti        pgtype.Text
+	Scopes     []string
+	AppID      pgtype.UUID
+	GithubPush []byte
 }
 
 type InsertOIDCExchangedTokenRow struct {
@@ -38739,6 +38762,7 @@ func (q *Queries) InsertOIDCExchangedToken(ctx context.Context, db DBTX, arg Ins
 		arg.Jti,
 		arg.Scopes,
 		arg.AppID,
+		arg.GithubPush,
 	)
 	var i InsertOIDCExchangedTokenRow
 	err := row.Scan(
@@ -45853,6 +45877,25 @@ func (q *Queries) LatchStoredWorkflowFailurePause(ctx context.Context, db DBTX, 
 		arg.PolicyVersion,
 	)
 	return err
+}
+
+const latestDefaultDeploymentPromotionAttempt = `-- name: LatestDefaultDeploymentPromotionAttempt :one
+SELECT attempt_id FROM deployment_promotion_receipts
+WHERE deployment_id = $1::text::uuid
+  AND app_id = $2::text::uuid AND scope = 'default'
+ORDER BY accepted_at DESC, attempt_id DESC LIMIT 1
+`
+
+type LatestDefaultDeploymentPromotionAttemptParams struct {
+	DeploymentID string
+	AppID        string
+}
+
+func (q *Queries) LatestDefaultDeploymentPromotionAttempt(ctx context.Context, db DBTX, arg LatestDefaultDeploymentPromotionAttemptParams) (string, error) {
+	row := db.QueryRow(ctx, latestDefaultDeploymentPromotionAttempt, arg.DeploymentID, arg.AppID)
+	var attempt_id string
+	err := row.Scan(&attempt_id)
+	return attempt_id, err
 }
 
 const latestDeployment = `-- name: LatestDeployment :one
@@ -64303,6 +64346,40 @@ func (q *Queries) LockCloneWorkloadCleanupSpecs(ctx context.Context, db DBTX, en
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockComparisonCanaryAbortTraffic = `-- name: LockComparisonCanaryAbortTraffic :many
+SELECT id::text AS deployment_id, traffic_percent
+FROM deployments
+WHERE app_id = $1::uuid AND scope = 'default'
+  AND status = 'live' AND traffic_percent > 0
+ORDER BY id
+FOR UPDATE
+`
+
+type LockComparisonCanaryAbortTrafficRow struct {
+	DeploymentID   string
+	TrafficPercent int32
+}
+
+func (q *Queries) LockComparisonCanaryAbortTraffic(ctx context.Context, db DBTX, appID pgtype.UUID) ([]LockComparisonCanaryAbortTrafficRow, error) {
+	rows, err := db.Query(ctx, lockComparisonCanaryAbortTraffic, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockComparisonCanaryAbortTrafficRow{}
+	for rows.Next() {
+		var i LockComparisonCanaryAbortTrafficRow
+		if err := rows.Scan(&i.DeploymentID, &i.TrafficPercent); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -91608,6 +91685,42 @@ SELECT (jsonb_build_object(
     -- Verification leases (ADR-20261122220000 amendment 2) hold a deployment
     -- only while unexpired; an expired one opens no secrets.
     'deployment_verification_leases_deployment_id_fkey', (SELECT count(*) FROM deployment_verification_leases WHERE deployment_id = $1::uuid AND expires_at > now())
+) || jsonb_build_object(
+    'api_sandbox_release_admissions_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_release_admissions WHERE deployment_id = $1::uuid),
+    'api_sandbox_runs_source_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_runs WHERE source_deployment_id = $1::uuid),
+    'api_sandbox_scenarios_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_scenarios WHERE deployment_id = $1::uuid),
+    'api_sandbox_suite_auto_requests_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_suite_auto_requests WHERE deployment_id = $1::uuid),
+    'api_sandbox_suite_runs_candidate_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_suite_runs WHERE candidate_deployment_id = $1::uuid),
+    'api_sandbox_webhook_partners_source_deployment_id_fkey', (SELECT count(*) FROM api_sandbox_webhook_partners WHERE source_deployment_id = $1::uuid),
+    'canary_cache_preflights_deployment_id_fkey', (SELECT count(*) FROM canary_cache_preflights WHERE deployment_id = $1::uuid),
+    'canary_cache_preparations_deployment_id_fkey', (SELECT count(*) FROM canary_cache_preparations WHERE deployment_id = $1::uuid),
+    'deployment_browser_checks_deployment_id_fkey', (SELECT count(*) FROM deployment_browser_checks WHERE deployment_id = $1::uuid),
+    'deployment_first_traffic_deployment_id_fkey', (SELECT count(*) FROM deployment_first_traffic WHERE deployment_id = $1::uuid),
+    'deployment_layer_uploads_deployment_id_fkey', (SELECT count(*) FROM deployment_layer_uploads WHERE deployment_id = $1::uuid),
+    'deployment_rebuilds_deployment_id_fkey', (SELECT count(*) FROM deployment_rebuilds WHERE deployment_id = $1::uuid),
+    'deployment_release_postgres_evidence_deployment_id_fkey', (SELECT count(*) FROM deployment_release_postgres_evidence WHERE deployment_id = $1::uuid),
+    'deployment_runtime_config_evidence_deployment_id_fkey', (SELECT count(*) FROM deployment_runtime_config_evidence WHERE deployment_id = $1::uuid),
+    'environment_changes_deployment_id_fkey', (SELECT count(*) FROM environment_changes WHERE deployment_id = $1::uuid),
+    'github_production_smoke_attempts_deployment_id_fkey', (SELECT count(*) FROM github_production_smoke_attempts WHERE deployment_id = $1::uuid),
+    'mcp_contract_checks_deployment_id_fkey', (SELECT count(*) FROM mcp_contract_checks WHERE deployment_id = $1::uuid),
+    'mcp_contract_overrides_deployment_id_fkey', (SELECT count(*) FROM mcp_contract_overrides WHERE deployment_id = $1::uuid),
+    'pr_preview_browser_grants_deployment_id_fkey', (SELECT count(*) FROM pr_preview_browser_grants WHERE deployment_id = $1::uuid),
+    'pr_preview_environment_browser_check_trigger_deployment_id_fkey', (SELECT count(*) FROM pr_preview_environment_browser_checks WHERE trigger_deployment_id = $1::uuid),
+    'pr_preview_environment_browser_grants_deployment_id_fkey', (SELECT count(*) FROM pr_preview_environment_browser_grants WHERE deployment_id = $1::uuid),
+    'pr_preview_fix_tracks_failed_deployment_id_fkey', (SELECT count(*) FROM pr_preview_fix_tracks WHERE failed_deployment_id = $1::uuid),
+    'pr_preview_reused_releases_deployment_id_fkey', (SELECT count(*) FROM pr_preview_reused_releases WHERE deployment_id = $1::uuid),
+    'pr_preview_review_links_deployment_id_fkey', (SELECT count(*) FROM pr_preview_review_links WHERE deployment_id = $1::uuid),
+    'project_release_activation_receipts_deployment_id_fkey', (SELECT count(*) FROM project_release_activation_receipts WHERE deployment_id = $1::uuid),
+    'release_event_handler_check_subscrib_sandbox_deployment_id_fkey', (SELECT count(*) FROM release_event_handler_check_subscribers WHERE sandbox_deployment_id = $1::uuid),
+    'release_event_handler_checks_deployment_id_fkey', (SELECT count(*) FROM release_event_handler_checks WHERE deployment_id = $1::uuid),
+    'release_event_handler_checks_sandbox_deployment_id_fkey', (SELECT count(*) FROM release_event_handler_checks WHERE sandbox_deployment_id = $1::uuid),
+    'release_event_windows_deployment_id_fkey', (SELECT count(*) FROM release_event_windows WHERE deployment_id = $1::uuid),
+    'response_cache_preparations_deployment_id_fkey', (SELECT count(*) FROM response_cache_preparations WHERE deployment_id = $1::uuid),
+    'route_release_review_snapshots_candidate_deployment_id_fkey', (SELECT count(*) FROM route_release_review_snapshots WHERE candidate_deployment_id = $1::uuid),
+    'route_release_verdict_snapshots_candidate_deployment_id_fkey', (SELECT count(*) FROM route_release_verdict_snapshots WHERE candidate_deployment_id = $1::uuid),
+    'staged_deployment_check_grants_deployment_id_fkey', (SELECT count(*) FROM staged_deployment_check_grants WHERE deployment_id = $1::uuid),
+    'staged_deployment_check_retries_deployment_id_fkey', (SELECT count(*) FROM staged_deployment_check_retries WHERE deployment_id = $1::uuid),
+    'staged_deployment_policy_grants_deployment_id_fkey', (SELECT count(*) FROM staged_deployment_policy_grants WHERE deployment_id = $1::uuid)
 ))::jsonb AS borrowers
 `
 
@@ -91707,6 +91820,32 @@ SELECT (jsonb_build_object(
  -- A route split (#8100) records its route app's deployment without a
  -- foreign key.
  'route_splits.target_deployment_id', (SELECT count(*) FROM route_splits WHERE target_deployment_id=$1::uuid)
+) || jsonb_build_object(
+ 'api_sandbox_provisioning.deployment_id', (SELECT count(*) FROM api_sandbox_provisioning WHERE deployment_id=$1::uuid),
+ 'api_sandbox_runs.sandbox_deployment_id', (SELECT count(*) FROM api_sandbox_runs WHERE sandbox_deployment_id=$1::uuid),
+ 'api_sandbox_suite_runs.baseline_deployment_id', (SELECT count(*) FROM api_sandbox_suite_runs WHERE baseline_deployment_id=$1::uuid),
+ 'canary_event_loss_observations.deployment_id', (SELECT count(*) FROM canary_event_loss_observations WHERE deployment_id=$1::uuid),
+ 'canary_event_loss_pending.deployment_id', (SELECT count(*) FROM canary_event_loss_pending WHERE deployment_id=$1::uuid),
+ 'debug_regression_incidents.deployment_id', (SELECT count(*) FROM debug_regression_incidents WHERE deployment_id=$1::uuid),
+ 'deployment_full_traffic_intervals.deployment_id', (SELECT count(*) FROM deployment_full_traffic_intervals WHERE deployment_id=$1::uuid),
+ 'deployment_promotion_receipts.repair_preview_verified_deployment_id', (SELECT count(*) FROM deployment_promotion_receipts WHERE repair_preview_verified_deployment_id=$1::uuid),
+ 'invocation_attempt_history.answered_by_deployment_id', (SELECT count(*) FROM invocation_attempt_history WHERE answered_by_deployment_id=$1::uuid),
+ 'managed_valkey_cache_samples.deployment_id', (SELECT count(*) FROM managed_valkey_cache_samples WHERE deployment_id=$1::uuid::text),
+ 'pr_preview_fix_tracks.fix_deployment_id', (SELECT count(*) FROM pr_preview_fix_tracks WHERE fix_deployment_id=$1::uuid),
+ 'pr_preview_production_reviews.candidate_deployment_id', (SELECT count(*) FROM pr_preview_production_reviews WHERE candidate_deployment_id=$1::uuid),
+ 'pr_preview_production_reviews.preview_deployment_id', (SELECT count(*) FROM pr_preview_production_reviews WHERE preview_deployment_id=$1::uuid),
+ 'project_release_activation_receipts.previous_deployment_id', (SELECT count(*) FROM project_release_activation_receipts WHERE previous_deployment_id=$1::uuid),
+ 'release_automation.deployment_id', (SELECT count(*) FROM release_automation WHERE deployment_id=$1::uuid),
+ 'release_event_handler_check_fixtures.deployment_id', (SELECT count(*) FROM release_event_handler_check_fixtures WHERE deployment_id=$1::uuid),
+ 'release_event_handler_check_subscribers.deployment_id', (SELECT count(*) FROM release_event_handler_check_subscribers WHERE deployment_id=$1::uuid),
+ 'release_event_handler_check_subscribers.source_deployment_id', (SELECT count(*) FROM release_event_handler_check_subscribers WHERE source_deployment_id=$1::uuid),
+ 'release_event_routing_handler_retry_selections.target_deployment_id', (SELECT count(*) FROM release_event_routing_handler_retry_selections WHERE target_deployment_id=$1::uuid),
+ 'release_event_windows.previous_deployment_id', (SELECT count(*) FROM release_event_windows WHERE previous_deployment_id=$1::uuid),
+ 'release_event_windows.replacement_deployment_id', (SELECT count(*) FROM release_event_windows WHERE replacement_deployment_id=$1::uuid),
+ 'release_performance_snapshots.baseline_deployment_id', (SELECT count(*) FROM release_performance_snapshots WHERE baseline_deployment_id=$1::uuid),
+ 'release_performance_snapshots.target_deployment_id', (SELECT count(*) FROM release_performance_snapshots WHERE target_deployment_id=$1::uuid),
+ 'response_cache_publications.target_deployment_id', (SELECT count(*) FROM response_cache_publications WHERE target_deployment_id=$1::uuid),
+ 'stage_workflow_schedule_cursors.deployment_id', (SELECT count(*) FROM stage_workflow_schedule_cursors WHERE deployment_id=$1::uuid)
 ))::jsonb AS borrowers
 `
 
@@ -92714,6 +92853,25 @@ func (q *Queries) ReadCustomerOperationWorkflowTarget(ctx context.Context, db DB
 	return i, err
 }
 
+const readDebugRegressionIncident = `-- name: ReadDebugRegressionIncident :one
+SELECT id, app_id, deployment_id, route, detected_at, resolved_at, evidence FROM debug_regression_incidents WHERE id = $1
+`
+
+func (q *Queries) ReadDebugRegressionIncident(ctx context.Context, db DBTX, id pgtype.UUID) (DebugRegressionIncident, error) {
+	row := db.QueryRow(ctx, readDebugRegressionIncident, id)
+	var i DebugRegressionIncident
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.DeploymentID,
+		&i.Route,
+		&i.DetectedAt,
+		&i.ResolvedAt,
+		&i.Evidence,
+	)
+	return i, err
+}
+
 const readDeploySettingsLatest = `-- name: ReadDeploySettingsLatest :one
 SELECT id::text AS id, status FROM deployments
 WHERE app_id = $1::text::uuid
@@ -92737,7 +92895,16 @@ SELECT d.id::text AS deployment_id,d.app_id::text AS app_id,d.status AS release_
  coalesce(o.session_id,'')::text AS session_id,coalesce(o.revision,0)::bigint AS revision,coalesce(o.status,'')::text AS activation_status,coalesce(o.reason,'')::text AS reason,
  coalesce((SELECT n.id::text FROM deployments n WHERE n.app_id=d.app_id AND coalesce(nullif(n.scope,''),'default')=coalesce(nullif(d.scope,''),'default')
  AND NOT(n.traffic_percent_explicit AND n.traffic_percent=0 AND n.canary_total_steps=0) ORDER BY n.created_at DESC,n.id DESC LIMIT 1),'')::text AS latest_id,
- EXISTS(SELECT 1 FROM deployments n WHERE n.app_id=d.app_id AND n.id<>d.id AND n.status='live' AND coalesce(nullif(n.scope,''),'default')=coalesce(nullif(d.scope,''),'default') AND n.traffic_percent>0) AS competing_traffic
+ EXISTS(SELECT 1 FROM deployments n WHERE n.app_id=d.app_id AND n.id<>d.id AND n.status='live' AND coalesce(nullif(n.scope,''),'default')=coalesce(nullif(d.scope,''),'default') AND n.traffic_percent>0) AS competing_traffic,
+ (CASE WHEN jsonb_typeof(d.commit_changes_intent)='object' AND d.commit_changes_intent ? 'feeds'
+        AND nullif(d.commit_changes_intent->>'database','') IS NULL
+        AND d.status IN ('pending','building','imaging','snapshotting','live')
+   THEN CASE
+     WHEN d.commit_changes_reconciled_at IS NULL THEN 'pending'
+     WHEN EXISTS (SELECT 1 FROM commit_sources c WHERE c.app_id=d.app_id AND c.account_id=a.account_id
+       AND c.changes_pending_install->>'deployment_id'=d.id::text) THEN 'pending_install'
+     ELSE '' END
+   ELSE '' END)::text AS postgres_changes
 FROM deployments d JOIN apps a ON a.id=d.app_id
 LEFT JOIN LATERAL (
  SELECT x.status,x.reason,x.session_id,x.revision FROM (
@@ -92772,6 +92939,7 @@ type ReadDeploymentConfigurationRow struct {
 	Reason                 string
 	LatestID               string
 	CompetingTraffic       bool
+	PostgresChanges        string
 }
 
 func (q *Queries) ReadDeploymentConfiguration(ctx context.Context, db DBTX, arg ReadDeploymentConfigurationParams) (ReadDeploymentConfigurationRow, error) {
@@ -92792,6 +92960,7 @@ func (q *Queries) ReadDeploymentConfiguration(ctx context.Context, db DBTX, arg 
 		&i.Reason,
 		&i.LatestID,
 		&i.CompetingTraffic,
+		&i.PostgresChanges,
 	)
 	return i, err
 }
@@ -92946,7 +93115,7 @@ func (q *Queries) ReadDeploymentPolicyState(ctx context.Context, db DBTX, appID 
 
 const readDeploymentPromotionReceipt = `-- name: ReadDeploymentPromotionReceipt :one
 SELECT r.attempt_id, r.request_hash, r.deployment_id::text AS deployment_id,
- r.expected_serving_deployment_id, r.scope, r.project_id, r.environment_id, r.accepted_at
+ r.expected_serving_deployment_id, r.scope, r.project_id, r.environment_id, r.accepted_at, r.serving_verification, r.automatic
 FROM deployment_promotion_receipts r JOIN apps a ON a.id=r.app_id
 WHERE r.app_id=$1::text::uuid AND r.attempt_id=$2
  AND a.status <> 'deleted'
@@ -92969,6 +93138,8 @@ type ReadDeploymentPromotionReceiptRow struct {
 	ProjectID                   string
 	EnvironmentID               string
 	AcceptedAt                  pgtype.Timestamptz
+	ServingVerification         []byte
+	Automatic                   bool
 }
 
 func (q *Queries) ReadDeploymentPromotionReceipt(ctx context.Context, db DBTX, arg ReadDeploymentPromotionReceiptParams) (ReadDeploymentPromotionReceiptRow, error) {
@@ -92983,6 +93154,8 @@ func (q *Queries) ReadDeploymentPromotionReceipt(ctx context.Context, db DBTX, a
 		&i.ProjectID,
 		&i.EnvironmentID,
 		&i.AcceptedAt,
+		&i.ServingVerification,
+		&i.Automatic,
 	)
 	return i, err
 }
@@ -93518,6 +93691,134 @@ func (q *Queries) ReadGatewayTrafficRuntimeEpoch(ctx context.Context, db DBTX, n
 	row := db.QueryRow(ctx, readGatewayTrafficRuntimeEpoch, nodeName)
 	var i ReadGatewayTrafficRuntimeEpochRow
 	err := row.Scan(&i.Generation, &i.BootID)
+	return i, err
+}
+
+const readGitHubProductionCheckSnapshot = `-- name: ReadGitHubProductionCheckSnapshot :one
+select d.app_id::text AS app_id, a.account_id::text AS account_id, a.slug, a.github_repo_full_name, d.github_installation_id,
+       d.commit_sha, d.revision, d.status, d.rollout_state, d.canary_step, d.canary_total_steps, d.traffic_percent,
+       d.rollout_decision, d.rollout_completed_at, d.rollout_aborted_at,
+       coalesce(d.stage_state->>'staged_predecessor_deployment_id', '')::text AS staged_predecessor_id,
+       coalesce((select live.id::text from deployments live
+                 where live.app_id=d.app_id and live.scope=d.scope and live.status='live' and live.traffic_percent=100
+                 limit 1), '')::text AS serving_deployment_id,
+       exists (select 1 from deployments other
+               where other.app_id=d.app_id and other.scope=d.scope and other.revision>d.revision) AS newer_exists,
+       receipt.accepted_at, (receipt.serving_verification->'production')::jsonb AS production_proof, receipt.serving_verification, receipt.incident_repair_check,
+       coalesce(receipt.expected_serving_deployment_id, '') AS accepted_predecessor_id, coalesce(run.check_run_id, 0) AS check_run_id,
+       coalesce(receipt.attempt_id, '') AS attempt_id, saved.finished_at AS saved_preview_aborted_at,
+       coalesce(receipt.production_check_path, '')::text AS production_check_path,
+       coalesce(d.stage_state->'staged_verification_workflow' = 'true'::jsonb, false)::boolean AS workflow_opted_in,
+       coalesce(outbox.status, '') AS outbox_status, outbox.production_workflow_delivered_at,
+       coalesce(outbox.production_workflow_run_id, 0) AS workflow_run_id, smoke.attempts
+from deployments d
+join apps a on a.id=d.app_id
+join github_installations i on i.account_id=a.account_id and i.installation_id=d.github_installation_id
+left join lateral (
+    select r.attempt_id, r.accepted_at, r.serving_verification, r.incident_repair_check,
+           r.expected_serving_deployment_id, r.production_check_path from deployment_promotion_receipts r
+    where r.app_id=d.app_id and r.deployment_id=d.id and r.scope=d.scope
+    order by r.accepted_at desc, r.attempt_id desc limit 1
+) receipt on true
+left join saved_preview_rollout_transitions saved on saved.app_id=d.app_id
+    and saved.attempt_id=receipt.attempt_id and saved.rollout_state='aborted'
+left join github_check_runs run on run.repo_full_name=a.github_repo_full_name
+    and run.commit_sha=d.commit_sha and run.check_name=$1
+left join github_check_updates outbox on outbox.deployment_id=d.id
+left join lateral (
+    select jsonb_agg(jsonb_build_object('status', s.status, 'run_attempt', s.run_attempt,
+               'job_id', s.job_id::text, 'updated_at', s.updated_at) order by s.run_attempt desc) attempts
+    from (select status, run_attempt, job_id, updated_at
+          from github_production_smoke_attempts where deployment_id=d.id
+          order by run_attempt desc limit 20) s
+) smoke on outbox.production_workflow_run_id is not null
+where d.id=$2::uuid and d.scope='default' and d.kind='github'
+  and coalesce(d.stage_state->>'staged_response_path','')<>''
+  and d.github_installation_id=a.github_install_id
+  and d.github_source_ref=a.github_production_branch
+  and lower(d.source_url)=lower('github://' || a.github_repo_full_name || '@' || d.commit_sha)
+  and a.status<>'deleted' and coalesce(a.preview_of_slug,'')='' and a.type='app'
+  and a.visibility='public' and a.app_protocol<>'grpc' and a.workload_class not in ('worker','job')
+  and coalesce(a.manifest->>'execution_mode','') not in ('worker','job')
+`
+
+type ReadGitHubProductionCheckSnapshotParams struct {
+	CheckName    string
+	DeploymentID pgtype.UUID
+}
+
+type ReadGitHubProductionCheckSnapshotRow struct {
+	AppID                         string
+	AccountID                     string
+	Slug                          string
+	GithubRepoFullName            pgtype.Text
+	GithubInstallationID          pgtype.Int8
+	CommitSha                     pgtype.Text
+	Revision                      int32
+	Status                        string
+	RolloutState                  string
+	CanaryStep                    int32
+	CanaryTotalSteps              int32
+	TrafficPercent                int32
+	RolloutDecision               []byte
+	RolloutCompletedAt            pgtype.Timestamptz
+	RolloutAbortedAt              pgtype.Timestamptz
+	StagedPredecessorID           string
+	ServingDeploymentID           string
+	NewerExists                   bool
+	AcceptedAt                    pgtype.Timestamptz
+	ProductionProof               []byte
+	ServingVerification           []byte
+	IncidentRepairCheck           []byte
+	AcceptedPredecessorID         string
+	CheckRunID                    int64
+	AttemptID                     string
+	SavedPreviewAbortedAt         pgtype.Timestamptz
+	ProductionCheckPath           string
+	WorkflowOptedIn               bool
+	OutboxStatus                  string
+	ProductionWorkflowDeliveredAt pgtype.Timestamptz
+	WorkflowRunID                 int64
+	Attempts                      []byte
+}
+
+func (q *Queries) ReadGitHubProductionCheckSnapshot(ctx context.Context, db DBTX, arg ReadGitHubProductionCheckSnapshotParams) (ReadGitHubProductionCheckSnapshotRow, error) {
+	row := db.QueryRow(ctx, readGitHubProductionCheckSnapshot, arg.CheckName, arg.DeploymentID)
+	var i ReadGitHubProductionCheckSnapshotRow
+	err := row.Scan(
+		&i.AppID,
+		&i.AccountID,
+		&i.Slug,
+		&i.GithubRepoFullName,
+		&i.GithubInstallationID,
+		&i.CommitSha,
+		&i.Revision,
+		&i.Status,
+		&i.RolloutState,
+		&i.CanaryStep,
+		&i.CanaryTotalSteps,
+		&i.TrafficPercent,
+		&i.RolloutDecision,
+		&i.RolloutCompletedAt,
+		&i.RolloutAbortedAt,
+		&i.StagedPredecessorID,
+		&i.ServingDeploymentID,
+		&i.NewerExists,
+		&i.AcceptedAt,
+		&i.ProductionProof,
+		&i.ServingVerification,
+		&i.IncidentRepairCheck,
+		&i.AcceptedPredecessorID,
+		&i.CheckRunID,
+		&i.AttemptID,
+		&i.SavedPreviewAbortedAt,
+		&i.ProductionCheckPath,
+		&i.WorkflowOptedIn,
+		&i.OutboxStatus,
+		&i.ProductionWorkflowDeliveredAt,
+		&i.WorkflowRunID,
+		&i.Attempts,
+	)
 	return i, err
 }
 
@@ -99862,13 +100163,24 @@ SELECT CASE WHEN octet_length(doc::text) <= $1::integer THEN doc
     ELSE NULL::jsonb END::jsonb AS doc,
     (octet_length(doc::text) > $1::integer)::boolean AS oversized
 FROM app_openapi_docs
-WHERE app_id = $2::uuid AND account_id = $3::uuid
+WHERE account_id = $2::uuid
+  AND app_id IN (
+    SELECT $3::uuid
+    UNION ALL
+    SELECT parent.id FROM apps preview
+    JOIN apps parent ON parent.account_id = preview.account_id
+      AND parent.slug = preview.preview_of_slug
+      AND parent.preview_of_slug IS NULL AND parent.status <> 'deleted'
+    WHERE preview.id = $3::uuid AND preview.account_id = $2::uuid
+  )
+ORDER BY (app_id = $3::uuid) DESC
+LIMIT 1
 `
 
 type ReadPublicHostOpenAPIDocParams struct {
 	MaxBytes  int32
-	AppID     pgtype.UUID
 	AccountID pgtype.UUID
+	AppID     pgtype.UUID
 }
 
 type ReadPublicHostOpenAPIDocRow struct {
@@ -99877,7 +100189,7 @@ type ReadPublicHostOpenAPIDocRow struct {
 }
 
 func (q *Queries) ReadPublicHostOpenAPIDoc(ctx context.Context, db DBTX, arg ReadPublicHostOpenAPIDocParams) (ReadPublicHostOpenAPIDocRow, error) {
-	row := db.QueryRow(ctx, readPublicHostOpenAPIDoc, arg.MaxBytes, arg.AppID, arg.AccountID)
+	row := db.QueryRow(ctx, readPublicHostOpenAPIDoc, arg.MaxBytes, arg.AccountID, arg.AppID)
 	var i ReadPublicHostOpenAPIDocRow
 	err := row.Scan(&i.Doc, &i.Oversized)
 	return i, err
@@ -101580,6 +101892,8 @@ func (q *Queries) ReadRuntimeUpgradeDrainDeployments(ctx context.Context, db DBT
 const readRuntimeUpgradeEligibleFailureFallback = `-- name: ReadRuntimeUpgradeEligibleFailureFallback :one
 SELECT d.id FROM deployments d WHERE d.app_id=$1::uuid AND d.id<>$2::uuid
  AND d.scope=$3::text AND d.status='live' AND d.deleted_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM jsonb_each(coalesce(d.stage_state->'staged_preview_route_checks', '{}'::jsonb)) c
+  WHERE c.value->'result'->>'status' IS DISTINCT FROM 'passed')
  AND (NOT EXISTS(SELECT 1 FROM deployment_runtime_upgrade_targets t WHERE t.deployment_id=d.id)
   OR EXISTS(SELECT 1 FROM deployment_runtime_upgrade_cutovers c JOIN deployment_runtime_upgrade_acceptances a ON a.deployment_id=c.deployment_id
    JOIN deployment_runtime_upgrade_targets t ON t.deployment_id=c.deployment_id
@@ -104769,6 +105083,69 @@ func (q *Queries) RecordClonePostgresMaintenance(ctx context.Context, db DBTX, a
 	return i, err
 }
 
+const recordComparisonCanaryAbort = `-- name: RecordComparisonCanaryAbort :execrows
+UPDATE deployment_promotion_receipts
+SET serving_verification = jsonb_set(serving_verification, '{comparison_abort}', $1::jsonb),
+    incident_repair_verify_after = case when serving_verification ? 'staged_preview_check_id' then null else clock_timestamp() end,
+    production_verify_after = case when serving_verification ? 'staged_preview_check_id' then clock_timestamp() else production_verify_after end
+WHERE app_id = $2::uuid AND attempt_id = $3
+  AND deployment_id = $4::uuid
+  AND serving_verification->'comparison_abort' IS NULL
+`
+
+type RecordComparisonCanaryAbortParams struct {
+	Receipt      []byte
+	AppID        pgtype.UUID
+	AttemptID    string
+	DeploymentID pgtype.UUID
+}
+
+func (q *Queries) RecordComparisonCanaryAbort(ctx context.Context, db DBTX, arg RecordComparisonCanaryAbortParams) (int64, error) {
+	result, err := db.Exec(ctx, recordComparisonCanaryAbort,
+		arg.Receipt,
+		arg.AppID,
+		arg.AttemptID,
+		arg.DeploymentID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordComparisonCanaryAdvance = `-- name: RecordComparisonCanaryAdvance :execrows
+UPDATE deployment_promotion_receipts
+SET serving_verification = jsonb_set(
+    serving_verification, '{comparison_advances}',
+    coalesce(serving_verification->'comparison_advances', '[]'::jsonb) || jsonb_build_array($1::jsonb))
+WHERE app_id = $2::uuid AND attempt_id = $3
+  AND deployment_id = $4::uuid
+  AND NOT (coalesce(serving_verification->'comparison_advances', '[]'::jsonb) @>
+           jsonb_build_array(jsonb_build_object('step', $5::integer)))
+`
+
+type RecordComparisonCanaryAdvanceParams struct {
+	Receipt      []byte
+	AppID        pgtype.UUID
+	AttemptID    string
+	DeploymentID pgtype.UUID
+	Step         int32
+}
+
+func (q *Queries) RecordComparisonCanaryAdvance(ctx context.Context, db DBTX, arg RecordComparisonCanaryAdvanceParams) (int64, error) {
+	result, err := db.Exec(ctx, recordComparisonCanaryAdvance,
+		arg.Receipt,
+		arg.AppID,
+		arg.AttemptID,
+		arg.DeploymentID,
+		arg.Step,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordCustomDomainVerificationCheck = `-- name: RecordCustomDomainVerificationCheck :execrows
 UPDATE custom_domains SET dns_last_checked_at=$1::timestamptz
 WHERE domain=$2::text::citext AND app_id=$3::text::uuid
@@ -104944,6 +105321,36 @@ type RecordDatabaseVMRestoreParams struct {
 
 func (q *Queries) RecordDatabaseVMRestore(ctx context.Context, db DBTX, arg RecordDatabaseVMRestoreParams) (int64, error) {
 	result, err := db.Exec(ctx, recordDatabaseVMRestore, arg.RecoveredTo, arg.DatabaseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordDebugRegressionIncidentRepair = `-- name: RecordDebugRegressionIncidentRepair :execrows
+UPDATE debug_regression_incidents
+SET evidence = jsonb_set(evidence, '{repair}', $1::jsonb)
+WHERE id = $2::uuid AND app_id = $3::uuid
+  AND (coalesce((evidence->'repair'->>'pr_number')::integer, 0) < $4::integer
+       OR evidence->'repair' = $1::jsonb)
+`
+
+type RecordDebugRegressionIncidentRepairParams struct {
+	Repair     []byte
+	IncidentID pgtype.UUID
+	AppID      pgtype.UUID
+	PrNumber   int32
+}
+
+// Keep the newest reviewed draft associated with the incident. Reapplying
+// the same receipt is safe after a lost response.
+func (q *Queries) RecordDebugRegressionIncidentRepair(ctx context.Context, db DBTX, arg RecordDebugRegressionIncidentRepairParams) (int64, error) {
+	result, err := db.Exec(ctx, recordDebugRegressionIncidentRepair,
+		arg.Repair,
+		arg.IncidentID,
+		arg.AppID,
+		arg.PrNumber,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -112265,7 +112672,7 @@ RETURNING app_id, deployment_id, route,
           p95_ms, p95_base_ms, affected_count,
           regression_factor, first_detected_at, last_detected_at,
           state, acknowledged_at, dismissed_until, resolved_at, suspected_dependency,
-          kind, error_rate_pct, error_rate_base_pct, error_count, review_version
+          kind, error_rate_pct, error_rate_base_pct, error_count, review_version, incident_context
 `
 
 type ResolveRegressionObservationsNotSeenSinceParams struct {
@@ -112321,6 +112728,7 @@ func (q *Queries) ResolveRegressionObservationsNotSeenSince(ctx context.Context,
 			&i.ErrorRateBasePct,
 			&i.ErrorCount,
 			&i.ReviewVersion,
+			&i.IncidentContext,
 		); err != nil {
 			return nil, err
 		}
@@ -112403,7 +112811,7 @@ RETURNING app_id, deployment_id, route,
           p95_ms, p95_base_ms, affected_count,
           regression_factor, first_detected_at, last_detected_at,
           state, acknowledged_at, dismissed_until, resolved_at, suspected_dependency,
-          kind, error_rate_pct, error_rate_base_pct, error_count, review_version
+          kind, error_rate_pct, error_rate_base_pct, error_count, review_version, incident_context
 `
 
 // A detector pass that no longer sees a regression resolves the previous
@@ -112438,6 +112846,7 @@ func (q *Queries) ResolveStaleRegressionObservations(ctx context.Context, db DBT
 			&i.ErrorRateBasePct,
 			&i.ErrorCount,
 			&i.ReviewVersion,
+			&i.IncidentContext,
 		); err != nil {
 			return nil, err
 		}
@@ -115960,6 +116369,39 @@ func (q *Queries) SaveCheckedRollback(ctx context.Context, db DBTX, arg SaveChec
 	return err
 }
 
+const saveComparisonCanaryCheck = `-- name: SaveComparisonCanaryCheck :execrows
+UPDATE deployment_promotion_receipts
+SET serving_verification = CASE WHEN $1::jsonb IS NULL THEN serving_verification
+         ELSE jsonb_set(serving_verification, '{comparison_canary}', $1::jsonb) END,
+    incident_repair_verify_after = CASE WHEN $2::boolean THEN NULL ELSE clock_timestamp() + interval '5 seconds' END
+WHERE app_id = $3::uuid AND attempt_id = $4
+  AND incident_repair_verify_after = $5::timestamptz
+  AND incident_repair_verify_after > clock_timestamp()
+  AND incident_repair_check->'target'->>'rollout' = 'balanced'
+`
+
+type SaveComparisonCanaryCheckParams struct {
+	Proof      []byte
+	Finished   bool
+	AppID      pgtype.UUID
+	AttemptID  string
+	LeaseUntil pgtype.Timestamptz
+}
+
+func (q *Queries) SaveComparisonCanaryCheck(ctx context.Context, db DBTX, arg SaveComparisonCanaryCheckParams) (int64, error) {
+	result, err := db.Exec(ctx, saveComparisonCanaryCheck,
+		arg.Proof,
+		arg.Finished,
+		arg.AppID,
+		arg.AttemptID,
+		arg.LeaseUntil,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const saveEnvironmentGitOpsProgress = `-- name: SaveEnvironmentGitOpsProgress :execrows
 UPDATE environment_gitops_runs SET status = 'applying', plan = $1::jsonb, steps = $2::jsonb
 WHERE id = $3::uuid AND source_id = $4::uuid
@@ -116448,6 +116890,35 @@ func (q *Queries) SaveProjectReleaseCanary(ctx context.Context, db DBTX, arg Sav
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const savePromotionServingVerification = `-- name: SavePromotionServingVerification :one
+UPDATE deployment_promotion_receipts
+SET serving_verification = jsonb_set(coalesce(serving_verification, '{}'::jsonb), array[$1::text],
+  coalesce(serving_verification->($1::text), $2::jsonb))
+WHERE app_id = $3::text::uuid AND attempt_id = $4 AND request_hash = $5
+RETURNING (serving_verification->($1::text))::jsonb AS retained_evidence
+`
+
+type SavePromotionServingVerificationParams struct {
+	ProofKey    string
+	Evidence    []byte
+	AppID       string
+	AttemptID   string
+	RequestHash string
+}
+
+func (q *Queries) SavePromotionServingVerification(ctx context.Context, db DBTX, arg SavePromotionServingVerificationParams) ([]byte, error) {
+	row := db.QueryRow(ctx, savePromotionServingVerification,
+		arg.ProofKey,
+		arg.Evidence,
+		arg.AppID,
+		arg.AttemptID,
+		arg.RequestHash,
+	)
+	var retained_evidence []byte
+	err := row.Scan(&retained_evidence)
+	return retained_evidence, err
 }
 
 const saveReadinessSubscriptionWatches = `-- name: SaveReadinessSubscriptionWatches :execrows
@@ -119086,6 +119557,22 @@ func (q *Queries) StaleEdgeListenerNodes(ctx context.Context, db DBTX, staleAfte
 		return nil, err
 	}
 	return items, nil
+}
+
+const stampComparisonCanaryAttempt = `-- name: StampComparisonCanaryAttempt :exec
+UPDATE deployments
+SET stage_state = jsonb_set(stage_state, '{comparison_canary_attempt}', to_jsonb($1::text))
+WHERE id = $2::uuid
+`
+
+type StampComparisonCanaryAttemptParams struct {
+	AttemptID string
+	ID        pgtype.UUID
+}
+
+func (q *Queries) StampComparisonCanaryAttempt(ctx context.Context, db DBTX, arg StampComparisonCanaryAttemptParams) error {
+	_, err := db.Exec(ctx, stampComparisonCanaryAttempt, arg.AttemptID, arg.ID)
+	return err
 }
 
 const stampCustomerOperationExecutionAttempt = `-- name: StampCustomerOperationExecutionAttempt :execrows
@@ -123945,12 +124432,12 @@ INSERT INTO debug_regression_observations (
     app_id, deployment_id, route,
     p95_ms, p95_base_ms, affected_count,
     regression_factor, state, first_detected_at, last_detected_at, suspected_dependency,
-    kind, error_rate_pct, error_rate_base_pct, error_count
+    kind, error_rate_pct, error_rate_base_pct, error_count, incident_context
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6,
     $7, 'active', now(), now(), $8::jsonb,
-    $9, $10, $11, $12
+    $9, $10, $11, $12, $13::jsonb
 )
 ON CONFLICT (app_id, deployment_id, route) DO UPDATE SET
     p95_ms            = EXCLUDED.p95_ms,
@@ -123962,6 +124449,7 @@ ON CONFLICT (app_id, deployment_id, route) DO UPDATE SET
     error_rate_pct      = EXCLUDED.error_rate_pct,
     error_rate_base_pct = EXCLUDED.error_rate_base_pct,
     error_count         = EXCLUDED.error_count,
+    incident_context    = EXCLUDED.incident_context,
     -- Keep the last known suspect when a pass could not compute one.
     suspected_dependency = COALESCE(EXCLUDED.suspected_dependency, debug_regression_observations.suspected_dependency),
     first_detected_at = CASE
@@ -124015,6 +124503,7 @@ type UpsertRegressionObservationParams struct {
 	ErrorRatePct     pgtype.Numeric
 	ErrorRateBasePct pgtype.Numeric
 	ErrorCount       int32
+	Column13         []byte
 }
 
 // Persist a regression observation. PRIMARY KEY (app_id, deployment_id,
@@ -124045,6 +124534,7 @@ func (q *Queries) UpsertRegressionObservation(ctx context.Context, db DBTX, arg 
 		arg.ErrorRatePct,
 		arg.ErrorRateBasePct,
 		arg.ErrorCount,
+		arg.Column13,
 	)
 	return err
 }

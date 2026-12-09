@@ -137,7 +137,7 @@ var AllowedAppWebhookEvents = []string{
 	ReleaseEventRoutingRetryHandlerFinishedWebhook,
 	ReleaseEventRoutingHandlerRetrySelectionFinishedWebhook,
 	ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook,
-	"rollout.completed", "rollout.aborted",
+	"rollout.completed", "rollout.aborted", RolloutOutcomeRecordedWebhookEvent, RolloutInvestigationReadyWebhookEvent,
 	"job.finished",
 	PostgresBackupFirstRunWebhookEvent,
 	PostgresBackupFirstRunOverdueWebhookEvent,

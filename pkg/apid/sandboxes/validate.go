@@ -53,6 +53,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		}
 	}
 	in := body.CreateSandboxRequest
+	if _, reserved := in.Labels[repairSession]; reserved {
+		return agentstore.SandboxAdmission{}, api.ErrValidation("the label is reserved for Gregale")
+	}
 	a := agentstore.SandboxAdmission{AccountID: acct.ID, Kind: in.Kind, Preset: in.Preset, Labels: in.Labels,
 		QueuedMax: api.AgentRunQueuedPerAccount[idx]}
 	if in.SnapshotID != "" {

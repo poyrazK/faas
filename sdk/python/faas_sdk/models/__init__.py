@@ -39,6 +39,9 @@ from .account_response_plan import AccountResponsePlan
 from .account_response_requested_plan import AccountResponseRequestedPlan
 from .account_response_status import AccountResponseStatus
 from .account_usage_response import AccountUsageResponse
+from .active_production_rollout import ActiveProductionRollout
+from .active_production_rollout_scope import ActiveProductionRolloutScope
+from .active_production_rollout_status import ActiveProductionRolloutStatus
 from .activity_actor_response import ActivityActorResponse
 from .activity_actor_response_type import ActivityActorResponseType
 from .activity_resource_response import ActivityResourceResponse
@@ -527,6 +530,19 @@ from .check_stored_workflow_publication_request import CheckStoredWorkflowPublic
 from .check_stored_workflow_publication_response import CheckStoredWorkflowPublicationResponse
 from .clear_obsolete_deployments_body import ClearObsoleteDeploymentsBody
 from .clear_obsolete_report import ClearObsoleteReport
+from .comparison_approval_execution import ComparisonApprovalExecution
+from .comparison_approval_execution_status import ComparisonApprovalExecutionStatus
+from .comparison_canary_abort_guard import ComparisonCanaryAbortGuard
+from .comparison_canary_abort_receipt import ComparisonCanaryAbortReceipt
+from .comparison_canary_advance_guard import ComparisonCanaryAdvanceGuard
+from .comparison_canary_advance_receipt import ComparisonCanaryAdvanceReceipt
+from .comparison_canary_health import ComparisonCanaryHealth
+from .comparison_canary_health_sample_status import ComparisonCanaryHealthSampleStatus
+from .comparison_canary_health_status import ComparisonCanaryHealthStatus
+from .comparison_canary_verification import ComparisonCanaryVerification
+from .comparison_canary_verification_status import ComparisonCanaryVerificationStatus
+from .comparison_repair_rollout import ComparisonRepairRollout
+from .comparison_repair_rollout_preset import ComparisonRepairRolloutPreset
 from .complete_object_multipart_upload_request import CompleteObjectMultipartUploadRequest
 from .complete_workflow_callback_response import CompleteWorkflowCallbackResponse
 from .complete_workflow_callback_response_status import CompleteWorkflowCallbackResponseStatus
@@ -752,6 +768,7 @@ from .debug_dependency_latency_item import DebugDependencyLatencyItem
 from .debug_dependency_latency_item_type import DebugDependencyLatencyItemType
 from .debug_dependency_latency_response import DebugDependencyLatencyResponse
 from .debug_dependency_query_item import DebugDependencyQueryItem
+from .debug_evidence_log_line import DebugEvidenceLogLine
 from .debug_regression_action_request import DebugRegressionActionRequest
 from .debug_regression_action_request_action import DebugRegressionActionRequestAction
 from .debug_regression_action_response import DebugRegressionActionResponse
@@ -812,8 +829,15 @@ from .deployment_change import DeploymentChange
 from .deployment_change_after_type_3 import DeploymentChangeAfterType3
 from .deployment_change_before_type_3 import DeploymentChangeBeforeType3
 from .deployment_change_field import DeploymentChangeField
+from .deployment_check_policy import DeploymentCheckPolicy
+from .deployment_check_policy_evidence import DeploymentCheckPolicyEvidence
+from .deployment_check_policy_evidence_status import DeploymentCheckPolicyEvidenceStatus
+from .deployment_check_retry import DeploymentCheckRetry
+from .deployment_check_retry_request import DeploymentCheckRetryRequest
+from .deployment_check_retry_status import DeploymentCheckRetryStatus
 from .deployment_companion import DeploymentCompanion
 from .deployment_configuration_status import DeploymentConfigurationStatus
+from .deployment_configuration_status_postgres_changes import DeploymentConfigurationStatusPostgresChanges
 from .deployment_cron_activation_status import DeploymentCronActivationStatus
 from .deployment_cron_activation_status_reason import DeploymentCronActivationStatusReason
 from .deployment_cron_activation_status_status import DeploymentCronActivationStatusStatus
@@ -836,6 +860,13 @@ from .deployment_promotion_hold import DeploymentPromotionHold
 from .deployment_promotion_hold_last_recovery_outcome import DeploymentPromotionHoldLastRecoveryOutcome
 from .deployment_promotion_receipt import DeploymentPromotionReceipt
 from .deployment_readiness_probe import DeploymentReadinessProbe
+from .deployment_rebuild import DeploymentRebuild
+from .deployment_rebuild_build_cache_status import DeploymentRebuildBuildCacheStatus
+from .deployment_rebuild_cache_mode import DeploymentRebuildCacheMode
+from .deployment_rebuild_request import DeploymentRebuildRequest
+from .deployment_rebuild_request_cache_mode import DeploymentRebuildRequestCacheMode
+from .deployment_rebuild_status import DeploymentRebuildStatus
+from .deployment_rebuild_traffic_percent import DeploymentRebuildTrafficPercent
 from .deployment_release import DeploymentRelease
 from .deployment_release_status import DeploymentReleaseStatus
 from .deployment_response import DeploymentResponse
@@ -843,7 +874,10 @@ from .deployment_response_build_cache_status import DeploymentResponseBuildCache
 from .deployment_response_canary_preset import DeploymentResponseCanaryPreset
 from .deployment_response_check_capabilities import DeploymentResponseCheckCapabilities
 from .deployment_response_check_request import DeploymentResponseCheckRequest
+from .deployment_response_check_request_method import DeploymentResponseCheckRequestMethod
 from .deployment_response_check_result import DeploymentResponseCheckResult
+from .deployment_response_check_result_method import DeploymentResponseCheckResultMethod
+from .deployment_response_check_trace import DeploymentResponseCheckTrace
 from .deployment_response_deployed_via_type_1 import DeploymentResponseDeployedViaType1
 from .deployment_response_deployed_via_type_2_type_1 import DeploymentResponseDeployedViaType2Type1
 from .deployment_response_deployed_via_type_3_type_1 import DeploymentResponseDeployedViaType3Type1
@@ -864,7 +898,20 @@ from .deployment_stage_history_entry_name import DeploymentStageHistoryEntryName
 from .deployment_stage_history_entry_status import DeploymentStageHistoryEntryStatus
 from .deployment_stage_state import DeploymentStageState
 from .deployment_stage_state_current import DeploymentStageStateCurrent
+from .deployment_stage_state_preview_fix_publication import DeploymentStageStatePreviewFixPublication
+from .deployment_stage_state_preview_route_publications import DeploymentStageStatePreviewRoutePublications
+from .deployment_stage_state_preview_route_publications_additional_property import (
+    DeploymentStageStatePreviewRoutePublicationsAdditionalProperty,
+)
+from .deployment_stage_state_preview_verifications_by_head import DeploymentStageStatePreviewVerificationsByHead
+from .deployment_stage_state_rebuild import DeploymentStageStateRebuild
+from .deployment_stage_state_rebuild_cache_mode import DeploymentStageStateRebuildCacheMode
 from .deployment_stage_state_retry_requested_stage import DeploymentStageStateRetryRequestedStage
+from .deployment_stage_state_staged_github_check import DeploymentStageStateStagedGithubCheck
+from .deployment_stage_state_staged_preview_route_checks import DeploymentStageStateStagedPreviewRouteChecks
+from .deployment_stage_state_staged_preview_route_checks_additional_property import (
+    DeploymentStageStateStagedPreviewRouteChecksAdditionalProperty,
+)
 from .deployment_submission_receipt import DeploymentSubmissionReceipt
 from .deployment_summary_response import DeploymentSummaryResponse
 from .deployment_worker_drain_status import DeploymentWorkerDrainStatus
@@ -1273,6 +1320,8 @@ from .git_hub_account_connections import GitHubAccountConnections
 from .git_hub_activity_retry_response import GitHubActivityRetryResponse
 from .git_hub_check_activity import GitHubCheckActivity
 from .git_hub_check_activity_status import GitHubCheckActivityStatus
+from .git_hub_ci_gate import GitHubCIGate
+from .git_hub_ci_run_input import GitHubCIRunInput
 from .git_hub_connection_manage_request import GitHubConnectionManageRequest
 from .git_hub_connection_verification import GitHubConnectionVerification
 from .git_hub_connection_verification_permissions import GitHubConnectionVerificationPermissions
@@ -1292,6 +1341,15 @@ from .git_hub_install_status_health import GitHubInstallStatusHealth
 from .git_hub_install_status_state import GitHubInstallStatusState
 from .git_hub_install_status_sync_result import GitHubInstallStatusSyncResult
 from .git_hub_installation_summary import GitHubInstallationSummary
+from .git_hub_production_smoke_report import GitHubProductionSmokeReport
+from .git_hub_production_smoke_report_status import GitHubProductionSmokeReportStatus
+from .git_hub_push_actions_run import GitHubPushActionsRun
+from .git_hub_push_failed_job import GitHubPushFailedJob
+from .git_hub_push_release import GitHubPushRelease
+from .git_hub_push_release_check import GitHubPushReleaseCheck
+from .git_hub_push_run_failure import GitHubPushRunFailure
+from .git_hub_release_check_evidence import GitHubReleaseCheckEvidence
+from .git_hub_release_check_evidence_status import GitHubReleaseCheckEvidenceStatus
 from .git_hub_webhook_activity import GitHubWebhookActivity
 from .git_hub_webhook_activity_status import GitHubWebhookActivityStatus
 from .grace_window_response import GraceWindowResponse
@@ -1450,6 +1508,7 @@ from .list_org_activity_response import ListOrgActivityResponse
 from .list_org_api_keys_response import ListOrgAPIKeysResponse
 from .list_org_bucket_objects_response_200 import ListOrgBucketObjectsResponse200
 from .list_org_bucket_objects_response_200_items_item import ListOrgBucketObjectsResponse200ItemsItem
+from .list_production_rollout_outcomes_status import ListProductionRolloutOutcomesStatus
 from .list_release_event_routing_incident_handler_retry_selections_filter import (
     ListReleaseEventRoutingIncidentHandlerRetrySelectionsFilter,
 )
@@ -2611,23 +2670,119 @@ from .prepared_cache_promotion_request import PreparedCachePromotionRequest
 from .preview import Preview
 from .preview_account_workflow_actions_body import PreviewAccountWorkflowActionsBody
 from .preview_artifact_response import PreviewArtifactResponse
+from .preview_browser_access import PreviewBrowserAccess
+from .preview_browser_check import PreviewBrowserCheck
+from .preview_browser_check_grant import PreviewBrowserCheckGrant
+from .preview_browser_check_outcome import PreviewBrowserCheckOutcome
+from .preview_browser_check_request import PreviewBrowserCheckRequest
+from .preview_browser_check_request_outcome import PreviewBrowserCheckRequestOutcome
+from .preview_browser_fix_comparison import PreviewBrowserFixComparison
+from .preview_browser_fix_comparison_outcome import PreviewBrowserFixComparisonOutcome
+from .preview_browser_fix_comparison_recheck import PreviewBrowserFixComparisonRecheck
+from .preview_browser_job import PreviewBrowserJob
+from .preview_browser_request_failure import PreviewBrowserRequestFailure
+from .preview_browser_request_failure_lookup import PreviewBrowserRequestFailureLookup
+from .preview_browser_requirement import PreviewBrowserRequirement
+from .preview_browser_retry import PreviewBrowserRetry
+from .preview_browser_retry_request import PreviewBrowserRetryRequest
+from .preview_browser_setup import PreviewBrowserSetup
+from .preview_browser_workload import PreviewBrowserWorkload
+from .preview_build_log_line import PreviewBuildLogLine
+from .preview_build_log_page import PreviewBuildLogPage
+from .preview_build_log_page_status import PreviewBuildLogPageStatus
+from .preview_configuration_report import PreviewConfigurationReport
+from .preview_configuration_report_status import PreviewConfigurationReportStatus
+from .preview_configuration_retry_request import PreviewConfigurationRetryRequest
+from .preview_configuration_retry_response import PreviewConfigurationRetryResponse
+from .preview_configuration_retry_response_status import PreviewConfigurationRetryResponseStatus
 from .preview_created_webhook_payload import PreviewCreatedWebhookPayload
+from .preview_environment_diagnosis import PreviewEnvironmentDiagnosis
+from .preview_environment_diagnosis_phase import PreviewEnvironmentDiagnosisPhase
+from .preview_environment_diagnosis_verification_status import PreviewEnvironmentDiagnosisVerificationStatus
+from .preview_environment_failure import PreviewEnvironmentFailure
 from .preview_environment_member_response import PreviewEnvironmentMemberResponse
 from .preview_environment_status_response import PreviewEnvironmentStatusResponse
 from .preview_environment_status_response_phase import PreviewEnvironmentStatusResponsePhase
+from .preview_feedback import PreviewFeedback
+from .preview_feedback_resolution import PreviewFeedbackResolution
+from .preview_feedback_thread import PreviewFeedbackThread
+from .preview_fix_tracking_options import PreviewFixTrackingOptions
+from .preview_fix_tracking_response import PreviewFixTrackingResponse
+from .preview_fix_tracking_response_publication_status import PreviewFixTrackingResponsePublicationStatus
+from .preview_fix_tracking_response_status import PreviewFixTrackingResponseStatus
+from .preview_inspection import PreviewInspection
+from .preview_inspection_method import PreviewInspectionMethod
+from .preview_inspection_replay import PreviewInspectionReplay
+from .preview_inspection_replay_method import PreviewInspectionReplayMethod
+from .preview_inspection_result import PreviewInspectionResult
+from .preview_inspection_result_method import PreviewInspectionResultMethod
 from .preview_list import PreviewList
+from .preview_production_candidate import PreviewProductionCandidate
 from .preview_production_changes_response import PreviewProductionChangesResponse
 from .preview_production_changes_response_configuration_changed_groups_item import (
     PreviewProductionChangesResponseConfigurationChangedGroupsItem,
 )
+from .preview_production_handoff import PreviewProductionHandoff
+from .preview_release_choice import PreviewReleaseChoice
+from .preview_release_lookup import PreviewReleaseLookup
+from .preview_release_lookup_status import PreviewReleaseLookupStatus
+from .preview_reproduction_plan import PreviewReproductionPlan
+from .preview_request import PreviewRequest
+from .preview_request_evidence import PreviewRequestEvidence
+from .preview_request_evidence_logs_status import PreviewRequestEvidenceLogsStatus
+from .preview_request_evidence_method import PreviewRequestEvidenceMethod
+from .preview_request_lookup import PreviewRequestLookup
+from .preview_request_result import PreviewRequestResult
+from .preview_request_trace import PreviewRequestTrace
+from .preview_request_trace_status import PreviewRequestTraceStatus
 from .preview_resource_links_response import PreviewResourceLinksResponse
 from .preview_resource_response import PreviewResourceResponse
+from .preview_route_comparison import PreviewRouteComparison
+from .preview_route_observation import PreviewRouteObservation
+from .preview_route_production import PreviewRouteProduction
+from .preview_route_publication import PreviewRoutePublication
+from .preview_route_publication_status import PreviewRoutePublicationStatus
+from .preview_route_verification import PreviewRouteVerification
 from .preview_service_calls_policy import PreviewServiceCallsPolicy
+from .preview_url_inspection import PreviewURLInspection
+from .preview_url_inspection_method import PreviewURLInspectionMethod
+from .preview_url_inspection_result import PreviewURLInspectionResult
+from .preview_verification_diagnostics import PreviewVerificationDiagnostics
+from .preview_verification_request import PreviewVerificationRequest
+from .preview_verification_response import PreviewVerificationResponse
+from .preview_workload_verification import PreviewWorkloadVerification
+from .preview_workload_verification_status import PreviewWorkloadVerificationStatus
 from .prewarm_intent_response import PrewarmIntentResponse
 from .prewarm_intent_response_status import PrewarmIntentResponseStatus
 from .prewarm_intent_response_trigger import PrewarmIntentResponseTrigger
 from .prewarm_request import PrewarmRequest
 from .problem import Problem
+from .production_repair_verification_target import ProductionRepairVerificationTarget
+from .production_repair_verification_target_rollout import ProductionRepairVerificationTargetRollout
+from .production_replay import ProductionReplay
+from .production_replay_comparison import ProductionReplayComparison
+from .production_replay_comparison_request import ProductionReplayComparisonRequest
+from .production_replay_comparison_request_fixture import ProductionReplayComparisonRequestFixture
+from .production_replay_comparison_status import ProductionReplayComparisonStatus
+from .production_replay_draft import ProductionReplayDraft
+from .production_replay_draft_check import ProductionReplayDraftCheck
+from .production_replay_draft_plan import ProductionReplayDraftPlan
+from .production_replay_draft_status import ProductionReplayDraftStatus
+from .production_replay_kind import ProductionReplayKind
+from .production_replay_method import ProductionReplayMethod
+from .production_replay_release import ProductionReplayRelease
+from .production_replay_repair import ProductionReplayRepair
+from .production_replay_repair_fixture import ProductionReplayRepairFixture
+from .production_replay_request import ProductionReplayRequest
+from .production_replay_request_fixture import ProductionReplayRequestFixture
+from .production_replay_status import ProductionReplayStatus
+from .production_rollout_history import ProductionRolloutHistory
+from .production_rollout_history_entry import ProductionRolloutHistoryEntry
+from .production_rollout_history_scope import ProductionRolloutHistoryScope
+from .production_rollout_investigation import ProductionRolloutInvestigation
+from .production_rollout_investigation_status import ProductionRolloutInvestigationStatus
+from .production_rollout_outcome import ProductionRolloutOutcome
+from .production_rollout_outcome_status import ProductionRolloutOutcomeStatus
 from .profile_attribution_comparison import ProfileAttributionComparison
 from .profile_attribution_quality import ProfileAttributionQuality
 from .profile_attribution_reason import ProfileAttributionReason
@@ -2786,6 +2941,17 @@ from .project_worker_health_status import ProjectWorkerHealthStatus
 from .project_worker_job_sample import ProjectWorkerJobSample
 from .project_workload_response import ProjectWorkloadResponse
 from .promote_stored_workflow_live_baseline_request import PromoteStoredWorkflowLiveBaselineRequest
+from .promotion_repair_patch_request import PromotionRepairPatchRequest
+from .promotion_repair_patch_request_fixture import PromotionRepairPatchRequestFixture
+from .promotion_repair_patch_run import PromotionRepairPatchRun
+from .promotion_repair_patch_run_status import PromotionRepairPatchRunStatus
+from .promotion_repair_submission import PromotionRepairSubmission
+from .promotion_repair_submission_status import PromotionRepairSubmissionStatus
+from .promotion_serving_verification import PromotionServingVerification
+from .promotion_serving_verification_request import PromotionServingVerificationRequest
+from .promotion_serving_verification_status import PromotionServingVerificationStatus
+from .promotion_serving_verifications import PromotionServingVerifications
+from .promotion_serving_verifications_repairs import PromotionServingVerificationsRepairs
 from .protect_project_rollback_deploy_request import ProtectProjectRollbackDeployRequest
 from .public_auth_block import PublicAuthBlock
 from .public_auth_block_mode import PublicAuthBlockMode
@@ -2862,11 +3028,18 @@ from .regression_impact_response import RegressionImpactResponse
 from .regression_impact_route import RegressionImpactRoute
 from .regression_impact_route_method import RegressionImpactRouteMethod
 from .regression_impact_route_status import RegressionImpactRouteStatus
+from .regression_incident_repair import RegressionIncidentRepair
+from .regression_repair_registration import RegressionRepairRegistration
+from .regression_rollback_verification_request import RegressionRollbackVerificationRequest
 from .release_approval_decision import ReleaseApprovalDecision
 from .release_approval_decision_decision import ReleaseApprovalDecisionDecision
 from .release_approval_decision_role import ReleaseApprovalDecisionRole
 from .release_approval_status import ReleaseApprovalStatus
 from .release_approval_status_state import ReleaseApprovalStatusState
+from .release_automation import ReleaseAutomation
+from .release_automation_mode import ReleaseAutomationMode
+from .release_automation_rollout import ReleaseAutomationRollout
+from .release_comparison_evidence import ReleaseComparisonEvidence
 from .release_database_ref import ReleaseDatabaseRef
 from .release_diff import ReleaseDiff
 from .release_diff_activation_item import ReleaseDiffActivationItem
@@ -3044,6 +3217,7 @@ from .release_event_routing_retry_handler_finished_item import ReleaseEventRouti
 from .release_event_routing_retry_handler_finished_webhook_payload import (
     ReleaseEventRoutingRetryHandlerFinishedWebhookPayload,
 )
+from .release_evidence import ReleaseEvidence
 from .release_freeze import ReleaseFreeze
 from .release_freeze_kind import ReleaseFreezeKind
 from .release_freeze_source import ReleaseFreezeSource
@@ -3051,6 +3225,14 @@ from .release_freeze_weekly import ReleaseFreezeWeekly
 from .release_freeze_weekly_days_item import ReleaseFreezeWeeklyDaysItem
 from .release_gate_result import ReleaseGateResult
 from .release_gate_result_kind import ReleaseGateResultKind
+from .release_git_hub_production_check import ReleaseGitHubProductionCheck
+from .release_git_hub_production_smoke import ReleaseGitHubProductionSmoke
+from .release_git_hub_production_smoke_attempt import ReleaseGitHubProductionSmokeAttempt
+from .release_git_hub_production_smoke_attempt_status import ReleaseGitHubProductionSmokeAttemptStatus
+from .release_git_hub_production_smoke_status import ReleaseGitHubProductionSmokeStatus
+from .release_git_hub_workflow_delivery import ReleaseGitHubWorkflowDelivery
+from .release_next_action import ReleaseNextAction
+from .release_next_action_kind import ReleaseNextActionKind
 from .release_outcome_check import ReleaseOutcomeCheck
 from .release_outcome_check_task_status import ReleaseOutcomeCheckTaskStatus
 from .release_performance_capture_source import ReleasePerformanceCaptureSource
@@ -3065,14 +3247,27 @@ from .release_performance_rollout_stage_capture_status import ReleasePerformance
 from .release_performance_snapshot import ReleasePerformanceSnapshot
 from .release_performance_snapshot_list import ReleasePerformanceSnapshotList
 from .release_performance_snapshot_summary import ReleasePerformanceSnapshotSummary
+from .release_preview import ReleasePreview
+from .release_preview_build_logs import ReleasePreviewBuildLogs
+from .release_preview_readiness import ReleasePreviewReadiness
+from .release_promotion_evidence import ReleasePromotionEvidence
+from .release_rebuild_choice import ReleaseRebuildChoice
+from .release_rebuild_choice_cache_mode import ReleaseRebuildChoiceCacheMode
+from .release_rebuild_lookup import ReleaseRebuildLookup
 from .release_restore_point import ReleaseRestorePoint
+from .release_staging_evidence import ReleaseStagingEvidence
 from .release_timeline import ReleaseTimeline
 from .release_timeline_event import ReleaseTimelineEvent
 from .release_timeline_event_kind import ReleaseTimelineEventKind
 from .release_timeline_phase import ReleaseTimelinePhase
+from .release_traffic_deployment import ReleaseTrafficDeployment
+from .release_traffic_snapshot import ReleaseTrafficSnapshot
 from .rename_app_request import RenameAppRequest
 from .reorder_deployment_body import ReorderDeploymentBody
 from .reorder_deployment_response_200 import ReorderDeploymentResponse200
+from .repair_submission_apply import RepairSubmissionApply
+from .repair_submission_file import RepairSubmissionFile
+from .repair_submission_report import RepairSubmissionReport
 from .repo_response import RepoResponse
 from .request_account_email_change_response_202 import RequestAccountEmailChangeResponse202
 from .request_account_email_change_response_202_status import RequestAccountEmailChangeResponse202Status
@@ -3147,6 +3342,27 @@ from .rollout_decision_kind import RolloutDecisionKind
 from .rollout_decision_rule import RolloutDecisionRule
 from .rollout_decision_sample import RolloutDecisionSample
 from .rollout_decision_signals import RolloutDecisionSignals
+from .rollout_investigation_passing import RolloutInvestigationPassing
+from .rollout_investigation_ready_webhook_payload import RolloutInvestigationReadyWebhookPayload
+from .rollout_investigation_ready_webhook_payload_repair_lookup import (
+    RolloutInvestigationReadyWebhookPayloadRepairLookup,
+)
+from .rollout_investigation_ready_webhook_payload_repair_lookup_arguments import (
+    RolloutInvestigationReadyWebhookPayloadRepairLookupArguments,
+)
+from .rollout_investigation_ready_webhook_payload_repair_lookup_tool import (
+    RolloutInvestigationReadyWebhookPayloadRepairLookupTool,
+)
+from .rollout_investigation_ready_webhook_payload_restoration import RolloutInvestigationReadyWebhookPayloadRestoration
+from .rollout_investigation_ready_webhook_payload_status import RolloutInvestigationReadyWebhookPayloadStatus
+from .rollout_investigation_telemetry import RolloutInvestigationTelemetry
+from .rollout_investigation_telemetry_status import RolloutInvestigationTelemetryStatus
+from .rollout_outcome_subscription import RolloutOutcomeSubscription
+from .rollout_outcome_subscription_event import RolloutOutcomeSubscriptionEvent
+from .rollout_outcome_subscription_status import RolloutOutcomeSubscriptionStatus
+from .rollout_outcome_webhook_payload import RolloutOutcomeWebhookPayload
+from .rollout_outcome_webhook_payload_status import RolloutOutcomeWebhookPayloadStatus
+from .rollout_outcome_webhook_payload_verification import RolloutOutcomeWebhookPayloadVerification
 from .rollout_recovery_receipt import RolloutRecoveryReceipt
 from .rollout_recovery_receipt_restored_traffic_percent import RolloutRecoveryReceiptRestoredTrafficPercent
 from .rollout_transition_response import RolloutTransitionResponse
@@ -3227,6 +3443,7 @@ from .save_release_performance_snapshot_request import SaveReleasePerformanceSna
 from .save_stored_workflow_draft_request import SaveStoredWorkflowDraftRequest
 from .save_stored_workflow_live_suite_request import SaveStoredWorkflowLiveSuiteRequest
 from .save_stored_workflow_test_suite_request import SaveStoredWorkflowTestSuiteRequest
+from .saved_preview_rollout import SavedPreviewRollout
 from .scaling_policy import ScalingPolicy
 from .scaling_policy_concurrency_overflow import ScalingPolicyConcurrencyOverflow
 from .scaling_schedule import ScalingSchedule
@@ -3454,6 +3671,7 @@ from .set_binding_release_policy_request_environment_object_storage_probes impor
 from .set_binding_release_policy_request_mode import SetBindingReleasePolicyRequestMode
 from .set_custom_domain_hosts_request import SetCustomDomainHostsRequest
 from .set_deployment_alias_request import SetDeploymentAliasRequest
+from .set_deployment_check_policy_request import SetDeploymentCheckPolicyRequest
 from .set_financial_budget_channels_request import SetFinancialBudgetChannelsRequest
 from .set_grace_window_request import SetGraceWindowRequest
 from .set_managed_postgres_restore_drill_schedule_request import SetManagedPostgresRestoreDrillScheduleRequest
@@ -3474,6 +3692,8 @@ from .set_object_s3_copy_source_request import SetObjectS3CopySourceRequest
 from .set_object_storage_binding_release_policy_request import SetObjectStorageBindingReleasePolicyRequest
 from .set_password_request import SetPasswordRequest
 from .set_project_environment_shared_secret_request import SetProjectEnvironmentSharedSecretRequest
+from .set_release_automation_request import SetReleaseAutomationRequest
+from .set_release_automation_request_rollout import SetReleaseAutomationRequestRollout
 from .set_secret_group_value_request import SetSecretGroupValueRequest
 from .set_secret_rotation_policy_request import SetSecretRotationPolicyRequest
 from .set_service_wake_ahead_request import SetServiceWakeAheadRequest
@@ -3508,6 +3728,10 @@ from .simulate_stored_workflow_response import SimulateStoredWorkflowResponse
 from .slow_route import SlowRoute
 from .slow_route_method import SlowRouteMethod
 from .slow_routes_response import SlowRoutesResponse
+from .source_configuration_check import SourceConfigurationCheck
+from .source_configuration_check_status import SourceConfigurationCheckStatus
+from .source_configuration_preflight import SourceConfigurationPreflight
+from .source_configuration_preflight_status import SourceConfigurationPreflightStatus
 from .source_ref_deploy_request import SourceRefDeployRequest
 from .source_ref_deploy_request_format import SourceRefDeployRequestFormat
 from .source_ref_deploy_request_native_rollout import SourceRefDeployRequestNativeRollout
@@ -3516,6 +3740,13 @@ from .source_review_request import SourceReviewRequest
 from .source_review_response import SourceReviewResponse
 from .source_tarball_deploy_request import SourceTarballDeployRequest
 from .source_tarball_deploy_request_tag import SourceTarballDeployRequestTag
+from .staged_deployment_check_access import StagedDeploymentCheckAccess
+from .staged_deployment_check_request import StagedDeploymentCheckRequest
+from .staged_preview_promotion import StagedPreviewPromotion
+from .staged_preview_promotion_rollout import StagedPreviewPromotionRollout
+from .staged_preview_route import StagedPreviewRoute
+from .staged_preview_route_request import StagedPreviewRouteRequest
+from .staged_preview_route_status import StagedPreviewRouteStatus
 from .start_deployment_cache_candidate_request import StartDeploymentCacheCandidateRequest
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
@@ -4031,6 +4262,9 @@ __all__ = (
     "AccountResponseRequestedPlan",
     "AccountResponseStatus",
     "AccountUsageResponse",
+    "ActiveProductionRollout",
+    "ActiveProductionRolloutScope",
+    "ActiveProductionRolloutStatus",
     "ActivityActorResponse",
     "ActivityActorResponseType",
     "ActivityResourceResponse",
@@ -4517,6 +4751,19 @@ __all__ = (
     "CheckStoredWorkflowPublicationResponse",
     "ClearObsoleteDeploymentsBody",
     "ClearObsoleteReport",
+    "ComparisonApprovalExecution",
+    "ComparisonApprovalExecutionStatus",
+    "ComparisonCanaryAbortGuard",
+    "ComparisonCanaryAbortReceipt",
+    "ComparisonCanaryAdvanceGuard",
+    "ComparisonCanaryAdvanceReceipt",
+    "ComparisonCanaryHealth",
+    "ComparisonCanaryHealthSampleStatus",
+    "ComparisonCanaryHealthStatus",
+    "ComparisonCanaryVerification",
+    "ComparisonCanaryVerificationStatus",
+    "ComparisonRepairRollout",
+    "ComparisonRepairRolloutPreset",
     "CompleteObjectMultipartUploadRequest",
     "CompleteWorkflowCallbackResponse",
     "CompleteWorkflowCallbackResponseStatus",
@@ -4732,6 +4979,7 @@ __all__ = (
     "DebugDependencyLatencyItemType",
     "DebugDependencyLatencyResponse",
     "DebugDependencyQueryItem",
+    "DebugEvidenceLogLine",
     "DebugRegressionActionRequest",
     "DebugRegressionActionRequestAction",
     "DebugRegressionActionResponse",
@@ -4789,8 +5037,15 @@ __all__ = (
     "DeploymentChangeAfterType3",
     "DeploymentChangeBeforeType3",
     "DeploymentChangeField",
+    "DeploymentCheckPolicy",
+    "DeploymentCheckPolicyEvidence",
+    "DeploymentCheckPolicyEvidenceStatus",
+    "DeploymentCheckRetry",
+    "DeploymentCheckRetryRequest",
+    "DeploymentCheckRetryStatus",
     "DeploymentCompanion",
     "DeploymentConfigurationStatus",
+    "DeploymentConfigurationStatusPostgresChanges",
     "DeploymentCronActivationStatus",
     "DeploymentCronActivationStatusReason",
     "DeploymentCronActivationStatusStatus",
@@ -4813,6 +5068,13 @@ __all__ = (
     "DeploymentPromotionHoldLastRecoveryOutcome",
     "DeploymentPromotionReceipt",
     "DeploymentReadinessProbe",
+    "DeploymentRebuild",
+    "DeploymentRebuildBuildCacheStatus",
+    "DeploymentRebuildCacheMode",
+    "DeploymentRebuildRequest",
+    "DeploymentRebuildRequestCacheMode",
+    "DeploymentRebuildStatus",
+    "DeploymentRebuildTrafficPercent",
     "DeploymentRelease",
     "DeploymentReleaseStatus",
     "DeploymentResponse",
@@ -4820,7 +5082,10 @@ __all__ = (
     "DeploymentResponseCanaryPreset",
     "DeploymentResponseCheckCapabilities",
     "DeploymentResponseCheckRequest",
+    "DeploymentResponseCheckRequestMethod",
     "DeploymentResponseCheckResult",
+    "DeploymentResponseCheckResultMethod",
+    "DeploymentResponseCheckTrace",
     "DeploymentResponseDeployedViaType1",
     "DeploymentResponseDeployedViaType2Type1",
     "DeploymentResponseDeployedViaType3Type1",
@@ -4841,7 +5106,16 @@ __all__ = (
     "DeploymentStageHistoryEntryStatus",
     "DeploymentStageState",
     "DeploymentStageStateCurrent",
+    "DeploymentStageStatePreviewFixPublication",
+    "DeploymentStageStatePreviewRoutePublications",
+    "DeploymentStageStatePreviewRoutePublicationsAdditionalProperty",
+    "DeploymentStageStatePreviewVerificationsByHead",
+    "DeploymentStageStateRebuild",
+    "DeploymentStageStateRebuildCacheMode",
     "DeploymentStageStateRetryRequestedStage",
+    "DeploymentStageStateStagedGithubCheck",
+    "DeploymentStageStateStagedPreviewRouteChecks",
+    "DeploymentStageStateStagedPreviewRouteChecksAdditionalProperty",
     "DeploymentSubmissionReceipt",
     "DeploymentSummaryResponse",
     "DeploymentWorkerDrainStatus",
@@ -5239,6 +5513,8 @@ __all__ = (
     "GitHubActivityRetryResponse",
     "GitHubCheckActivity",
     "GitHubCheckActivityStatus",
+    "GitHubCIGate",
+    "GitHubCIRunInput",
     "GitHubConnectionManageRequest",
     "GitHubConnectionVerification",
     "GitHubConnectionVerificationPermissions",
@@ -5258,6 +5534,15 @@ __all__ = (
     "GitHubInstallStatusHealth",
     "GitHubInstallStatusState",
     "GitHubInstallStatusSyncResult",
+    "GitHubProductionSmokeReport",
+    "GitHubProductionSmokeReportStatus",
+    "GitHubPushActionsRun",
+    "GitHubPushFailedJob",
+    "GitHubPushRelease",
+    "GitHubPushReleaseCheck",
+    "GitHubPushRunFailure",
+    "GitHubReleaseCheckEvidence",
+    "GitHubReleaseCheckEvidenceStatus",
     "GitHubWebhookActivity",
     "GitHubWebhookActivityStatus",
     "GraceWindowResponse",
@@ -5408,6 +5693,7 @@ __all__ = (
     "ListOrgAPIKeysResponse",
     "ListOrgBucketObjectsResponse200",
     "ListOrgBucketObjectsResponse200ItemsItem",
+    "ListProductionRolloutOutcomesStatus",
     "ListReleaseEventRoutingIncidentHandlerRetrySelectionsFilter",
     "ListScheduleOccurrencesResponse",
     "ListSecretsForAccountResponse",
@@ -6437,21 +6723,117 @@ __all__ = (
     "Preview",
     "PreviewAccountWorkflowActionsBody",
     "PreviewArtifactResponse",
+    "PreviewBrowserAccess",
+    "PreviewBrowserCheck",
+    "PreviewBrowserCheckGrant",
+    "PreviewBrowserCheckOutcome",
+    "PreviewBrowserCheckRequest",
+    "PreviewBrowserCheckRequestOutcome",
+    "PreviewBrowserFixComparison",
+    "PreviewBrowserFixComparisonOutcome",
+    "PreviewBrowserFixComparisonRecheck",
+    "PreviewBrowserJob",
+    "PreviewBrowserRequestFailure",
+    "PreviewBrowserRequestFailureLookup",
+    "PreviewBrowserRequirement",
+    "PreviewBrowserRetry",
+    "PreviewBrowserRetryRequest",
+    "PreviewBrowserSetup",
+    "PreviewBrowserWorkload",
+    "PreviewBuildLogLine",
+    "PreviewBuildLogPage",
+    "PreviewBuildLogPageStatus",
+    "PreviewConfigurationReport",
+    "PreviewConfigurationReportStatus",
+    "PreviewConfigurationRetryRequest",
+    "PreviewConfigurationRetryResponse",
+    "PreviewConfigurationRetryResponseStatus",
     "PreviewCreatedWebhookPayload",
+    "PreviewEnvironmentDiagnosis",
+    "PreviewEnvironmentDiagnosisPhase",
+    "PreviewEnvironmentDiagnosisVerificationStatus",
+    "PreviewEnvironmentFailure",
     "PreviewEnvironmentMemberResponse",
     "PreviewEnvironmentStatusResponse",
     "PreviewEnvironmentStatusResponsePhase",
+    "PreviewFeedback",
+    "PreviewFeedbackResolution",
+    "PreviewFeedbackThread",
+    "PreviewFixTrackingOptions",
+    "PreviewFixTrackingResponse",
+    "PreviewFixTrackingResponsePublicationStatus",
+    "PreviewFixTrackingResponseStatus",
+    "PreviewInspection",
+    "PreviewInspectionMethod",
+    "PreviewInspectionReplay",
+    "PreviewInspectionReplayMethod",
+    "PreviewInspectionResult",
+    "PreviewInspectionResultMethod",
     "PreviewList",
+    "PreviewProductionCandidate",
     "PreviewProductionChangesResponse",
     "PreviewProductionChangesResponseConfigurationChangedGroupsItem",
+    "PreviewProductionHandoff",
+    "PreviewReleaseChoice",
+    "PreviewReleaseLookup",
+    "PreviewReleaseLookupStatus",
+    "PreviewReproductionPlan",
+    "PreviewRequest",
+    "PreviewRequestEvidence",
+    "PreviewRequestEvidenceLogsStatus",
+    "PreviewRequestEvidenceMethod",
+    "PreviewRequestLookup",
+    "PreviewRequestResult",
+    "PreviewRequestTrace",
+    "PreviewRequestTraceStatus",
     "PreviewResourceLinksResponse",
     "PreviewResourceResponse",
+    "PreviewRouteComparison",
+    "PreviewRouteObservation",
+    "PreviewRouteProduction",
+    "PreviewRoutePublication",
+    "PreviewRoutePublicationStatus",
+    "PreviewRouteVerification",
     "PreviewServiceCallsPolicy",
+    "PreviewURLInspection",
+    "PreviewURLInspectionMethod",
+    "PreviewURLInspectionResult",
+    "PreviewVerificationDiagnostics",
+    "PreviewVerificationRequest",
+    "PreviewVerificationResponse",
+    "PreviewWorkloadVerification",
+    "PreviewWorkloadVerificationStatus",
     "PrewarmIntentResponse",
     "PrewarmIntentResponseStatus",
     "PrewarmIntentResponseTrigger",
     "PrewarmRequest",
     "Problem",
+    "ProductionRepairVerificationTarget",
+    "ProductionRepairVerificationTargetRollout",
+    "ProductionReplay",
+    "ProductionReplayComparison",
+    "ProductionReplayComparisonRequest",
+    "ProductionReplayComparisonRequestFixture",
+    "ProductionReplayComparisonStatus",
+    "ProductionReplayDraft",
+    "ProductionReplayDraftCheck",
+    "ProductionReplayDraftPlan",
+    "ProductionReplayDraftStatus",
+    "ProductionReplayKind",
+    "ProductionReplayMethod",
+    "ProductionReplayRelease",
+    "ProductionReplayRepair",
+    "ProductionReplayRepairFixture",
+    "ProductionReplayRequest",
+    "ProductionReplayRequestFixture",
+    "ProductionReplayStatus",
+    "ProductionRolloutHistory",
+    "ProductionRolloutHistoryEntry",
+    "ProductionRolloutHistoryScope",
+    "ProductionRolloutInvestigation",
+    "ProductionRolloutInvestigationStatus",
+    "ProductionRolloutOutcome",
+    "ProductionRolloutOutcomeStatus",
     "ProfileAttributionComparison",
     "ProfileAttributionQuality",
     "ProfileAttributionReason",
@@ -6608,6 +6990,17 @@ __all__ = (
     "ProjectWorkerJobSample",
     "ProjectWorkloadResponse",
     "PromoteStoredWorkflowLiveBaselineRequest",
+    "PromotionRepairPatchRequest",
+    "PromotionRepairPatchRequestFixture",
+    "PromotionRepairPatchRun",
+    "PromotionRepairPatchRunStatus",
+    "PromotionRepairSubmission",
+    "PromotionRepairSubmissionStatus",
+    "PromotionServingVerification",
+    "PromotionServingVerificationRequest",
+    "PromotionServingVerifications",
+    "PromotionServingVerificationsRepairs",
+    "PromotionServingVerificationStatus",
     "ProtectProjectRollbackDeployRequest",
     "PublicAuthBlock",
     "PublicAuthBlockMode",
@@ -6684,11 +7077,18 @@ __all__ = (
     "RegressionImpactRoute",
     "RegressionImpactRouteMethod",
     "RegressionImpactRouteStatus",
+    "RegressionIncidentRepair",
+    "RegressionRepairRegistration",
+    "RegressionRollbackVerificationRequest",
     "ReleaseApprovalDecision",
     "ReleaseApprovalDecisionDecision",
     "ReleaseApprovalDecisionRole",
     "ReleaseApprovalStatus",
     "ReleaseApprovalStatusState",
+    "ReleaseAutomation",
+    "ReleaseAutomationMode",
+    "ReleaseAutomationRollout",
+    "ReleaseComparisonEvidence",
     "ReleaseDatabaseRef",
     "ReleaseDiff",
     "ReleaseDiffActivationItem",
@@ -6838,6 +7238,7 @@ __all__ = (
     "ReleaseEventRoutingRetryBatchSummary",
     "ReleaseEventRoutingRetryHandlerFinishedItem",
     "ReleaseEventRoutingRetryHandlerFinishedWebhookPayload",
+    "ReleaseEvidence",
     "ReleaseFreeze",
     "ReleaseFreezeKind",
     "ReleaseFreezeSource",
@@ -6845,6 +7246,14 @@ __all__ = (
     "ReleaseFreezeWeeklyDaysItem",
     "ReleaseGateResult",
     "ReleaseGateResultKind",
+    "ReleaseGitHubProductionCheck",
+    "ReleaseGitHubProductionSmoke",
+    "ReleaseGitHubProductionSmokeAttempt",
+    "ReleaseGitHubProductionSmokeAttemptStatus",
+    "ReleaseGitHubProductionSmokeStatus",
+    "ReleaseGitHubWorkflowDelivery",
+    "ReleaseNextAction",
+    "ReleaseNextActionKind",
     "ReleaseOutcomeCheck",
     "ReleaseOutcomeCheckTaskStatus",
     "ReleasePerformanceCaptureSource",
@@ -6859,14 +7268,27 @@ __all__ = (
     "ReleasePerformanceSnapshot",
     "ReleasePerformanceSnapshotList",
     "ReleasePerformanceSnapshotSummary",
+    "ReleasePreview",
+    "ReleasePreviewBuildLogs",
+    "ReleasePreviewReadiness",
+    "ReleasePromotionEvidence",
+    "ReleaseRebuildChoice",
+    "ReleaseRebuildChoiceCacheMode",
+    "ReleaseRebuildLookup",
     "ReleaseRestorePoint",
+    "ReleaseStagingEvidence",
     "ReleaseTimeline",
     "ReleaseTimelineEvent",
     "ReleaseTimelineEventKind",
     "ReleaseTimelinePhase",
+    "ReleaseTrafficDeployment",
+    "ReleaseTrafficSnapshot",
     "RenameAppRequest",
     "ReorderDeploymentBody",
     "ReorderDeploymentResponse200",
+    "RepairSubmissionApply",
+    "RepairSubmissionFile",
+    "RepairSubmissionReport",
     "RepoResponse",
     "RequestAccountEmailChangeResponse202",
     "RequestAccountEmailChangeResponse202Status",
@@ -6939,6 +7361,21 @@ __all__ = (
     "RolloutDecisionRule",
     "RolloutDecisionSample",
     "RolloutDecisionSignals",
+    "RolloutInvestigationPassing",
+    "RolloutInvestigationReadyWebhookPayload",
+    "RolloutInvestigationReadyWebhookPayloadRepairLookup",
+    "RolloutInvestigationReadyWebhookPayloadRepairLookupArguments",
+    "RolloutInvestigationReadyWebhookPayloadRepairLookupTool",
+    "RolloutInvestigationReadyWebhookPayloadRestoration",
+    "RolloutInvestigationReadyWebhookPayloadStatus",
+    "RolloutInvestigationTelemetry",
+    "RolloutInvestigationTelemetryStatus",
+    "RolloutOutcomeSubscription",
+    "RolloutOutcomeSubscriptionEvent",
+    "RolloutOutcomeSubscriptionStatus",
+    "RolloutOutcomeWebhookPayload",
+    "RolloutOutcomeWebhookPayloadStatus",
+    "RolloutOutcomeWebhookPayloadVerification",
     "RolloutRecoveryReceipt",
     "RolloutRecoveryReceiptRestoredTrafficPercent",
     "RolloutTransitionResponse",
@@ -7013,6 +7450,7 @@ __all__ = (
     "SafeApplyProjectProjectReleaseMode",
     "SafeApplyProjectProjectStabilization",
     "SafeApplyProjectProjectWorkerHealth",
+    "SavedPreviewRollout",
     "SaveReleasePerformanceSnapshotRequest",
     "SaveStoredWorkflowDraftRequest",
     "SaveStoredWorkflowLiveSuiteRequest",
@@ -7238,6 +7676,7 @@ __all__ = (
     "SetBindingReleasePolicyRequestMode",
     "SetCustomDomainHostsRequest",
     "SetDeploymentAliasRequest",
+    "SetDeploymentCheckPolicyRequest",
     "SetFinancialBudgetChannelsRequest",
     "SetGraceWindowRequest",
     "SetManagedPostgresRestoreDrillScheduleRequest",
@@ -7256,6 +7695,8 @@ __all__ = (
     "SetObjectStorageBindingReleasePolicyRequest",
     "SetPasswordRequest",
     "SetProjectEnvironmentSharedSecretRequest",
+    "SetReleaseAutomationRequest",
+    "SetReleaseAutomationRequestRollout",
     "SetSecretGroupValueRequest",
     "SetSecretRotationPolicyRequest",
     "SetServiceWakeAheadRequest",
@@ -7288,6 +7729,10 @@ __all__ = (
     "SlowRoute",
     "SlowRouteMethod",
     "SlowRoutesResponse",
+    "SourceConfigurationCheck",
+    "SourceConfigurationCheckStatus",
+    "SourceConfigurationPreflight",
+    "SourceConfigurationPreflightStatus",
     "SourceRefDeployRequest",
     "SourceRefDeployRequestFormat",
     "SourceRefDeployRequestNativeRollout",
@@ -7296,6 +7741,13 @@ __all__ = (
     "SourceReviewResponse",
     "SourceTarballDeployRequest",
     "SourceTarballDeployRequestTag",
+    "StagedDeploymentCheckAccess",
+    "StagedDeploymentCheckRequest",
+    "StagedPreviewPromotion",
+    "StagedPreviewPromotionRollout",
+    "StagedPreviewRoute",
+    "StagedPreviewRouteRequest",
+    "StagedPreviewRouteStatus",
     "StartDeploymentCacheCandidateRequest",
     "StartManagedPostgresRestoreDrillRequest",
     "StartStoredWorkflowLiveSuiteRequest",

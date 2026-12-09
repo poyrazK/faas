@@ -377,6 +377,8 @@ var ErrRolloutAmbiguous = errors.New("state: rollouts are in progress in more th
 // The store applies all requested gates with the expected-step CAS, traffic
 // rebalance, rollout completion, and audit insert atomically.
 type CanaryAdvanceParams struct {
+	ComparisonAdvance   *api.ComparisonCanaryAdvanceGuard
+	ComparisonApproval  *ComparisonAdvanceExecutionClaim
 	ProfileGateOverride *api.ProfileGateOverride
 	ProfileGateDecision *api.ProfileCanaryGateDecision
 	// Only the worker may request a preplanned zero-traffic recovery.

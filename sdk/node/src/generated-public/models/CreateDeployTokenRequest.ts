@@ -13,7 +13,7 @@ export type CreateDeployTokenRequest = {
   /**
    * Requires agent=true. Agent and apps:read are included; omitted scopes also include deploy:write.
    */
-  scopes?: Array<'agent' | 'apps:read' | 'deploy:write' | 'env:write' | 'secrets:request' | 'storage:manage' | 'usage:read'>;
+  scopes?: Array<'agent' | 'apps:read' | 'deploy:write' | 'env:write' | 'secrets:request' | 'storage:manage' | 'usage:read' | 'previews:request'>;
   label?: string;
   /**
    * Optional future expiry; defaults to 90 days and is capped at 365 days.

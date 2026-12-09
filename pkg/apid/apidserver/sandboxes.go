@@ -215,6 +215,17 @@ func (s *server) sandboxRoute(next func(*sandboxes.Handler, http.ResponseWriter,
 			return
 		}
 		if id := r.PathValue("id"); id != "" && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/") {
+			if s.sandboxAPI.Store != nil {
+				session, err := s.sandboxAPI.Store.Sandbox(r.Context(), acct.ID, id)
+				if err == nil && sandboxes.RepairSession(session) {
+					s.notFound(w, "no such sandbox")
+					return
+				}
+				if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+					api.WriteProblem(w, api.ErrCapacity("could not read the sandbox"))
+					return
+				}
+			}
 			if prob := s.sandboxAPI.CheckJobSandboxAccess(r.Context(), acct.ID, id); prob != nil {
 				api.WriteProblem(w, prob)
 				return

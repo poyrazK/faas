@@ -28,11 +28,12 @@ type storedUploadApproval struct {
 	Review        *api.AppReleaseReview
 	UploadID      string
 	Approval      api.AgentApprovalPendingInfo
+	Attempted     bool
 }
 
 func (u *uploadStore) openDirectories() error {
 	plans := filepath.Join(u.root, "plans")
-	for _, dir := range []string{u.root, plans} {
+	for _, dir := range []string{u.root, plans, u.firstDeployCheckpoints()} {
 		if err := prepareUploadDirectory(dir); err != nil {
 			return fmt.Errorf("prepare private upload directory: %w", err)
 		}
@@ -40,9 +41,12 @@ func (u *uploadStore) openDirectories() error {
 	if err := u.restoreDirectories(plans); err != nil {
 		return err
 	}
+	if err := u.pruneFirstDeployCheckpoints(time.Now()); err != nil {
+		return err
+	}
 	// Unused upload URLs were process-local. Remove their archives and any
 	// abandoned source or checkpoint that has no matching journal record.
-	if err := clearUploadDirectory(u.root, func(name string) bool { return name == "plans" }); err != nil {
+	if err := clearUploadDirectory(u.root, func(name string) bool { return name == "plans" || name == "first-deploy" }); err != nil {
 		return err
 	}
 	return clearUploadDirectory(plans, func(name string) bool {
@@ -152,16 +156,49 @@ func validUploadHex(value string, size int) bool {
 func (r storedUploadApproval) valid(now time.Time) bool {
 	p := r.Plan
 	source := p.LocalSource
-	if r.Namespace == "" || !validUploadHex(p.ID, 32) || p.AccountID == "" || p.APIBase == "" || p.AppID == "" ||
+	if r.Namespace == "" || !validUploadHex(p.ID, 32) || p.AccountID == "" || p.APIBase == "" ||
 		!api.ValidAppSlug(p.App) || p.Scope != api.DefaultEnvScope ||
 		(p.Action != "local_deploy" && (p.Action != "deploy" || r.Review == nil)) ||
 		source == nil || !source.Uploaded || source.CreateOnly || source.Path != "" ||
 		!validUploadHex(source.Fingerprint, 32) || r.ReservedBytes <= 0 || r.ReservedBytes > maxStagedBytesPerAccount {
 		return false
 	}
+	if r.UploadID == "" {
+		return p.HostedFirstDeploy && p.Action == "local_deploy" && r.Approval.ID == "" &&
+			(p.AppID != "" || source.NewApp) && now.Before(p.ExpiresAt) && !p.ExpiresAt.After(now.Add(releasePlanTTL))
+	}
 	deadline, err := time.Parse(time.RFC3339, r.Approval.ExpiresAt)
-	return err == nil && deadline.Equal(p.ExpiresAt) && now.Before(deadline) && !deadline.After(now.Add(api.AgentApprovalTTL)) &&
+	return p.AppID != "" && err == nil && deadline.Equal(p.ExpiresAt) && now.Before(deadline) && !deadline.After(now.Add(api.AgentApprovalTTL)) &&
 		validateSegment(r.Approval.ID, "approval_id") == nil && validateSegment(r.UploadID, "upload_id") == nil
+}
+
+func (u *uploadStore) retainFirstDeploy(p *releasePlan, namespace string) error {
+	if u == nil || u.state == nil || namespace == "" || p.uploadApproval != nil {
+		return nil
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	dir := p.LocalSource.Path
+	d, ok := u.dirs[dir]
+	if !ok || d.accountID != p.AccountID || !time.Now().Before(d.expires) {
+		return invalid("plan_expired", "the reviewed upload is no longer staged")
+	}
+	plan, source := *p, *p.LocalSource
+	source.Path = ""
+	plan.LocalSource = &source
+	record := &storedUploadApproval{
+		Namespace: namespace, ReservedBytes: d.bytes, Plan: plan, LatestID: p.latestID,
+		Attempted: p.attempted,
+	}
+	if !record.valid(time.Now()) {
+		return invalid("plan_stale", "the first release plan could not be retained")
+	}
+	if err := u.state.update(uploadApprovalNamespace+filepath.Base(dir), record); err != nil {
+		return err
+	}
+	d.approval, d.expires = record, p.ExpiresAt
+	u.dirs[dir] = d
+	return nil
 }
 
 // retainApproval commits the plan and its reservation before apply returns
@@ -213,18 +250,28 @@ func (m *management) restoreUploadApprovals() error {
 			continue
 		}
 		p := r.Plan
-		if m.plans[p.ID] != nil || p.APIBase != m.opts.APIBase || p.AccountID != m.opts.accountID ||
+		if p.APIBase != m.opts.APIBase || p.AccountID != m.opts.accountID ||
 			(m.opts.AllowedApps != nil && m.opts.AllowedApps[p.App] != p.AppID) {
 			continue
 		}
-		if len(m.plans)+len(m.environmentPlans) >= maxReleasePlans {
+		if recovered := m.plans[p.ID]; recovered != nil {
+			if !recovered.firstDeployRecoveryActive(now) || recovered.localReceipt != nil || !p.HostedFirstDeploy ||
+				recovered.App != p.App || recovered.AccountID != p.AccountID ||
+				(recovered.AppID != "" && p.AppID != "" && recovered.AppID != p.AppID) {
+				continue
+			}
+			p.firstDeployRecoveryUntil = recovered.firstDeployRecoveryUntil
+			p.firstDeploySettingsPending = recovered.firstDeploySettingsPending
+		} else if len(m.plans)+len(m.environmentPlans) >= maxReleasePlans {
 			return errors.New("invalid stored upload plan capacity")
 		}
 		source := *p.LocalSource
 		source.Path = dir
 		p.LocalSource = &source
-		p.appHash, p.latestID, p.review, p.attempted = r.AppHash, r.LatestID, r.Review, true
-		p.uploadApproval = &pendingUploadApproval{uploadID: r.UploadID, info: r.Approval}
+		p.appHash, p.latestID, p.review, p.attempted = r.AppHash, r.LatestID, r.Review, r.Attempted || r.UploadID != ""
+		if r.UploadID != "" {
+			p.uploadApproval = &pendingUploadApproval{uploadID: r.UploadID, info: r.Approval}
+		}
 		m.plans[p.ID] = &p
 	}
 	return nil

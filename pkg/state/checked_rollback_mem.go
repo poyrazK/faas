@@ -93,7 +93,7 @@ func (m *MemStore) CreateCheckedRollback(ctx context.Context, acct, app, target,
 			return api.RollbackOperation{}, ErrNotFound
 		}
 		if prior, ok := m.checkedRollbacks[id]; ok {
-			return api.RollbackOperation{}, checkedRollbackAttemptError(prior, app, target, current, reason)
+			return api.RollbackOperation{}, checkedRollbackAttemptError(ctx, prior, app, target, current, reason)
 		}
 		d := m.deployments[target]
 		if !checkedRollbackAttemptMode(a.Manifest.ExecutionMode) || normalizedDeploymentScope(d.Scope) != api.DefaultEnvScope {
@@ -184,6 +184,7 @@ func (m *MemStore) createCheckedRollbackLocked(ctx context.Context, acct, app, t
 		m.checkedRollbacks = map[string]api.RollbackOperation{}
 	}
 	m.checkedRollbacks[r.ID] = r
+	m.pauseReleaseAutomationLocked(app, r.Scope)
 	if m.checkedRollbackReleaseReviews == nil {
 		m.checkedRollbackReleaseReviews = map[string][]ReleaseRun{}
 	}

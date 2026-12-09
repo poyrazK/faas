@@ -201,6 +201,13 @@ service Githubd {
   // merge or environment revision. Served on the local control-plane socket.
   rpc GetProtectedBranchEvidence(GetProtectedBranchEvidenceRequest) returns (GetProtectedBranchEvidenceResponse);
 
+  // GetReleaseJob inspects the newest matching Actions run for a staged release.
+  rpc GetReleaseJob(GetReleaseJobRequest) returns (GetReleaseJobResponse);
+
+  // Reads the push workflow for one commit, or one exact GitHub run attempt.
+  // Served on the local control-plane socket.
+  rpc GetPushWorkflowRun(GetPushWorkflowRunRequest) returns (GetPushWorkflowRunResponse);
+
   // Proves the exact commit is a merged PR with sufficient eligible human
   // approvals of its final head, before merge. Includes current policy evidence.
   rpc GetReviewedMergeEvidence(GetProtectedBranchEvidenceRequest) returns (GetReviewedMergeEvidenceResponse);
@@ -731,6 +738,7 @@ message GetCIPullRequestResponse {
   string head_repository = 8;
   string base_repository = 9;
   string base_sha = 10;
+  string merge_commit_sha = 11;
 }
 
 message GetCIChangedFilesRequest {
@@ -871,6 +879,64 @@ message ClosePullRequestBranchRequest {
 
 message ClosePullRequestBranchResponse {
   bool closed = 1;
+}
+
+message GetReleaseJobRequest {
+  string account_id = 1;
+  int64 installation_id = 2;
+  int64 repository_id = 3;
+  string repo_full_name = 4;
+  string branch = 5;
+  string commit_sha = 6;
+  string selector = 7;
+  int64 github_deployment_id = 8;
+}
+
+message GetReleaseJobResponse {
+  string status = 1;
+  int64 run_id = 2;
+  int64 attempt = 3;
+  int64 job_id = 4;
+  int64 check_run_id = 5;
+}
+
+message GetPushWorkflowRunRequest {
+  string account_id = 1;
+  int64 installation_id = 2;
+  int64 repository_id = 3;
+  string repo_full_name = 4;
+  string branch = 5;
+  string commit_sha = 6;
+  int64 run_id = 7;
+  int64 attempt = 8;
+  string workflow = 9;  // Empty selects the default Gregale workflow.
+  bool include_failed_jobs = 10;
+  string ci_trigger_title = 11; // Select workflow_run events with this exact generated title.
+  string created_since = 12; // Bound discovery by the upstream attempt start, when known.
+}
+
+message GetPushWorkflowRunResponse {
+  int64 run_id = 1;
+  int64 attempt = 2;
+  string status = 3;
+  string conclusion = 4;
+  bool ambiguous = 5;
+  string workflow = 6;  // Verified workflow file when requested.
+  PushWorkflowFailure failure = 7;
+  string ci_trigger_title = 8; // Echoed after selecting the workflow_run lookup mode.
+  string started_at = 9;
+}
+
+message PushWorkflowFailure {
+  repeated PushWorkflowFailedJob jobs = 1;
+  bool truncated = 2;
+}
+
+message PushWorkflowFailedJob {
+  int64 id = 1;
+  string name = 2;
+  string conclusion = 3;
+  string failed_step = 4;
 }
 
 message WritePostgresMigrationCheckRequest {

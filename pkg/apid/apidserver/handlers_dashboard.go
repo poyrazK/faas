@@ -941,8 +941,23 @@ func (s *server) renderAppDetail(w http.ResponseWriter, r *http.Request, log *sl
 	analyticsGroupBy, _ := parseRequestAnalyticsGroupBy(r.URL.Query().Get("analytics_by"), "route")
 	costMonth, costMonthNotice := dashboardCostMonth(r.URL.Query(), time.Now().UTC())
 	githubConnection := s.dashboardGitHubConnection(ctx, log, w, acct, app, githubDashboardFlash(r))
+	var deploymentChecks *dashboard.DeploymentCheckPolicyView
+	if githubConnection != nil && githubConnection.Connected {
+		deploymentChecks = s.dashboardDeploymentChecks(w, r, acct, app)
+	}
 	operational := s.appOperationalSummary(ctx, acct, app)
 	appCosts := s.dashboardAppCosts(ctx, log, acct, app, costMonth, costMonthNotice)
+	productionRollout, rolloutErr := s.activeProductionRollout(ctx, app)
+	var activeRollout *api.ActiveProductionRollout
+	if rolloutErr == nil && (productionRollout.InProgress() || productionRollout.LastOutcome != nil) {
+		activeRollout = &productionRollout
+	} else if rolloutErr != nil {
+		log.Warn("dashboard: read active production rollout", "app_id", app.ID, "err", rolloutErr)
+	}
+	var rolloutHistoryURL string
+	if supportsComparisonRolloutHistory(app) {
+		rolloutHistoryURL = dashboardRolloutHistoryPath(app.Slug, url.Values{"rollout_history": {"1"}})
+	}
 	page := dashboard.Page{Title: app.Slug, Body: "app_detail", Account: dashboardAccountView(view, appCount), Data: dashboard.AppDetailData{
 		AnnouncedCaptures:  s.announcedProfileCaptures(ctx, log, acct, app),
 		ProductControlURL:  s.productControlConsoleURL(app.Slug),
@@ -959,17 +974,22 @@ func (s *server) renderAppDetail(w http.ResponseWriter, r *http.Request, log *sl
 		AnalyticsMethod:  analyticsMethod,
 		Manifest:         dashboardManifestView(app),
 		GitHubConnection: githubConnection,
+		DeploymentChecks: deploymentChecks,
 		EffectiveLimits:  appEffectiveLimits(app, acct.Plan),
 		ConfiguredResources: api.AppConfiguredResources{
 			MemoryMB: app.RAMMB, CPUMillicores: effectiveAppCPUMillicores(app, acct.Plan),
 		},
-		Deployments:        deps,
-		Crons:              cronItems,
-		Workflows:          workflowItems,
-		Previews:           previews,
-		PreviewEnvironment: s.dashboardPreviewEnvironment(ctx, log, acct, app),
-		Domains:            domainItems,
-		RecentInstances:    recentItems,
+		Deployments:                 deps,
+		ProductionRollout:           activeRollout,
+		ProductionRolloutReadFailed: rolloutErr != nil,
+		ProductionRolloutHistory:    s.dashboardProductionRolloutHistory(w, r, app),
+		ProductionRolloutHistoryURL: rolloutHistoryURL,
+		Crons:                       cronItems,
+		Workflows:                   workflowItems,
+		Previews:                    previews,
+		PreviewEnvironment:          s.dashboardPreviewEnvironment(ctx, log, acct, app),
+		Domains:                     domainItems,
+		RecentInstances:             recentItems,
 		// Issue #791 PR-E / ADR-090 closure — cron fire-now
 		// post-redirect banner. Reads ?fired=1 / ?fired=error and
 		// forwards through to the template's flash block.
@@ -3008,6 +3028,7 @@ func parseDeployDetailPath(rest string) (string, string, bool) {
 // pkg/api imports (the same isolation rule that drove the
 // AppListItem vs pkg/api.App split).
 func (s *server) renderDeploymentDetail(w http.ResponseWriter, r *http.Request, log *slog.Logger, acct state.Account, slug, deploymentID string) {
+	actor := acct
 	ctx := r.Context()
 	app, err := s.store.AppBySlug(ctx, slug)
 	if err != nil || !dashboardAppOwner(r, &acct, app) {
@@ -3019,10 +3040,18 @@ func (s *server) renderDeploymentDetail(w http.ResponseWriter, r *http.Request, 
 		http.NotFound(w, r)
 		return
 	}
+	previewResponse, ok := s.dashboardPreviewResponse(w, r, actor, app, dep)
+	if !ok {
+		return
+	}
 
+	_, canRebuild := rebuildRepository(app, dep)
+	_, rebuildsAvailable := s.store.(state.DeploymentRebuildStore)
 	data := dashboard.DeploymentDetailData{
-		App:        dashboard.AppListItem{Slug: app.Slug},
-		Deployment: dashboardDeploymentItem(dep),
+		ShowRebuild:     canRebuild && rebuildsAvailable && acct.Plan.TrafficSplitAllowed(),
+		App:             dashboard.AppListItem{Slug: app.Slug},
+		Deployment:      dashboardDeploymentItem(dep),
+		PreviewResponse: previewResponse,
 	}
 	if dep.ErrorCode == api.CodeAppRuntimeOOM {
 		data.OOMCaptureURL = s.oomProfileCaptureURL(r.Context(), acct, app, dep)

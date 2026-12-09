@@ -102,6 +102,7 @@ var destructivePosts = map[string]bool{
 // maintenance, rewrite or async rule moves or stops a production app's
 // traffic as surely as a rollback, and a gate edit opens or closes it.
 var production = map[string]Target{
+	"POST /v1/apps/{}/deployment-promotions/{}/repair-submission/apply": TargetApp,
 	// A tenant hostname exposes traffic, under a prefix Safe passes.
 	"POST /v1/platform-tenant-self/hostnames":              TargetNone,
 	"POST /v1/apps/{}/deployments":                         TargetApp,

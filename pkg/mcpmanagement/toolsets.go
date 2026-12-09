@@ -11,8 +11,8 @@ import (
 // catalog is cheaper and easier to choose from (ADR-20261026152009).
 // Resources and prompts are always listed.
 const (
-	// ToolsetCore inspects apps, deploys a directory, sets variables, and
-	// promotes or rolls back: an agent's everyday loop.
+	// ToolsetCore inspects apps and PR previews, deploys a directory, sets
+	// variables, and promotes or rolls back: an agent's everyday loop.
 	ToolsetCore = "core"
 	// ToolsetRelease adds image and Git source releases, service and worker
 	// rollouts, named environments and route budgets.
@@ -143,10 +143,29 @@ var toolsetOf = map[string]string{
 	"gregale_context":                           ToolsetCore,
 	"gregale_list_apps":                         ToolsetCore,
 	"gregale_get_app":                           ToolsetCore,
+	"gregale_get_deployment_check_policy":       ToolsetCore,
 	"gregale_list_app_deployments":              ToolsetCore,
 	"gregale_get_deployment":                    ToolsetCore,
 	"gregale_wait_deployment":                   ToolsetCore,
 	"gregale_verify_application_response":       ToolsetCore,
+	"gregale_verify_preview":                    ToolsetCore,
+	previewInspectionTool:                       ToolsetCore,
+	"gregale_request_preview":                   ToolsetCore,
+	planPreviewBrowserRetryTool:                 ToolsetRelease,
+	applyPreviewBrowserRetryTool:                ToolsetRelease,
+	getPreviewBrowserRetryTool:                  ToolsetRelease,
+	planDeploymentRebuildTool:                   ToolsetRelease,
+	applyDeploymentRebuildTool:                  ToolsetRelease,
+	getGitHubPushReleaseTool:                    ToolsetCore,
+	getReleaseBuildLogsTool:                     ToolsetCore,
+	openReleaseTool:                             ToolsetCore,
+	getDeploymentRebuildTool:                    ToolsetCore,
+	planDeploymentCheckRetryTool:                ToolsetRelease,
+	applyDeploymentCheckRetryTool:               ToolsetRelease,
+	getDeploymentCheckRetryTool:                 ToolsetCore,
+	"gregale_retry_preview_configuration":       ToolsetRelease,
+	trackPreviewFixTool:                         ToolsetRelease,
+	preparePreviewFixSubmissionTool:             ToolsetRelease,
 	"gregale_get_logs":                          ToolsetCore,
 	"gregale_get_metrics":                       ToolsetCore,
 	"gregale_get_health":                        ToolsetCore,
@@ -158,6 +177,8 @@ var toolsetOf = map[string]string{
 	"gregale_apply_local_deploy":                ToolsetCore,
 	"gregale_plan_env_change":                   ToolsetCore,
 	"gregale_apply_env_change":                  ToolsetCore,
+	"gregale_verify_production_promotion":       ToolsetCore,
+	publishRepairDraftTool:                      ToolsetCore,
 	"gregale_promote_deployment":                ToolsetCore,
 	"gregale_plan_rollback":                     ToolsetCore,
 	"gregale_plan_promotion":                    ToolsetCore,
@@ -169,6 +190,8 @@ var toolsetOf = map[string]string{
 	"gregale_create_source_upload": ToolsetCore,
 	"gregale_plan_upload_deploy":   ToolsetCore,
 	"gregale_apply_upload_deploy":  ToolsetCore,
+	continueFirstDeployTool:        ToolsetCore,
+	incidentRepairStatusTool:       ToolsetCore,
 
 	"gregale_list_deployments":            ToolsetRelease,
 	"gregale_preflight":                   ToolsetRelease,
@@ -177,6 +200,10 @@ var toolsetOf = map[string]string{
 	"gregale_plan_source_deploy":          ToolsetRelease,
 	"gregale_plan_workload_rollout":       ToolsetRelease,
 	"gregale_apply_workload_rollout":      ToolsetRelease,
+	planCanaryAdvanceTool:                 ToolsetDiagnose,
+	applyCanaryAdvanceTool:                ToolsetDiagnose,
+	planCanaryAbortTool:                   ToolsetDiagnose,
+	applyCanaryAbortTool:                  ToolsetDiagnose,
 	"gregale_plan_service_abort":          ToolsetRelease,
 	"gregale_apply_service_abort":         ToolsetRelease,
 	"gregale_get_rollout":                 ToolsetRelease,
@@ -209,6 +236,10 @@ var toolsetOf = map[string]string{
 
 	"gregale_get_request":                      ToolsetDiagnose,
 	"gregale_list_requests":                    ToolsetDiagnose,
+	previewRequestEvidenceTool:                 ToolsetDiagnose,
+	checkStagedPreviewRouteTool:                ToolsetDiagnose,
+	verifyPreviewRouteTool:                     ToolsetDiagnose,
+	getPreviewRouteComparisonTool:              ToolsetDiagnose,
 	"gregale_get_request_analytics":            ToolsetDiagnose,
 	"gregale_get_request_analytics_timeseries": ToolsetDiagnose,
 	"gregale_list_error_requests":              ToolsetDiagnose,
@@ -224,7 +255,23 @@ var toolsetOf = map[string]string{
 	"gregale_plan_regression_action":           ToolsetDiagnose,
 	"gregale_apply_regression_action":          ToolsetDiagnose,
 	"gregale_get_trace":                        ToolsetDiagnose,
-	"gregale_get_incident_bundle":              ToolsetDiagnose,
+	incidentBundleTool:                         ToolsetDiagnose,
+	recheckProductionReleaseTool:               ToolsetDiagnose,
+	getProductionReplayTool:                    ToolsetDiagnose,
+	compareProductionReplaysTool:               ToolsetDiagnose,
+	getProductionComparisonTool:                ToolsetDiagnose,
+	getComparisonRepairTool:                    ToolsetDiagnose,
+	getComparisonDraftTool:                     ToolsetDiagnose,
+	activeProductionRolloutTool:                ToolsetDiagnose,
+	listProductionRolloutOutcomesTool:          ToolsetDiagnose,
+	getPromotionRepairTool:                     ToolsetDiagnose,
+	proposeRepairPatchTool:                     ToolsetDiagnose,
+	startRepairPatchTool:                       ToolsetDiagnose,
+	revalidateRepairPatchTool:                  ToolsetDiagnose,
+	getRepairPatchTool:                         ToolsetDiagnose,
+	reviewRepairPatchTool:                      ToolsetDiagnose,
+	subscribeRolloutOutcomesTool:               ToolsetDiagnose,
+	verifyComparisonPreviewTool:                ToolsetDiagnose,
 	"gregale_get_scoped_incident_bundle":       ToolsetDiagnose,
 	releaseDiffTool:                            ToolsetDiagnose,
 	"gregale_verify_incident_recovery":         ToolsetDiagnose,
@@ -286,7 +333,7 @@ var toolsetOf = map[string]string{
 	"gregale_list_objects":                     ToolsetDiagnose,
 	"gregale_read_object":                      ToolsetDiagnose,
 	"gregale_list_previews":                    ToolsetRelease,
-	"gregale_get_preview":                      ToolsetRelease,
+	previewReviewTool:                          ToolsetRelease,
 	"gregale_plan_preview_change":              ToolsetRelease,
 	"gregale_list_workflow_tests":              ToolsetRelease,
 	"gregale_run_workflow_tests":               ToolsetRelease,
@@ -358,7 +405,7 @@ func toolsetIncludes(name, selected string) bool {
 		return selected == ToolsetCore || selected == ToolsetRelease || selected == ToolsetDiagnose
 	case "gregale_get_plan", "gregale_list_plans", "gregale_verify_plan":
 		return selected == ToolsetCore || selected == ToolsetRelease || selected == ToolsetProvision
-	case "gregale_get_restart":
+	case "gregale_get_restart", previewReviewTool:
 		return selected == ToolsetCore
 	case "gregale_get_request_evidence", "gregale_get_health", "gregale_get_rollback":
 		return selected == ToolsetDiagnose
