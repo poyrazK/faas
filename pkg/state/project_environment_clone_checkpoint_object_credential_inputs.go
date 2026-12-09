@@ -92,8 +92,7 @@ func checkpointObjectCredentialInputs(op ProjectEnvironmentCloneOperation, views
 						return zero, ErrConflict
 					}
 					slot.TargetScope = op.TargetEnvironment
-					for _, suffix := range []string{"_ENDPOINT", "_REGION", "_BUCKET", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_ADDRESSING_STYLE"} {
-						key := c.ManagedPrefix + suffix
+					for _, key := range cloneCredentialSecretKeys(c) {
 						if slots[key] {
 							return zero, ErrConflict
 						}
