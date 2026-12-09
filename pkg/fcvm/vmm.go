@@ -6172,6 +6172,14 @@ func (v *JailerVMM) provisionForOwner(ctx context.Context, owner nativeLaunchRec
 			// A session's volume is its own and outlives the VM: bound in,
 			// never copied (ADR-20261122132055 §4).
 			name, err = v.stageEphemeralWritableAsForOwner(ctx, owner, root, d.PathOnHost, sandboxVolumeImageName, uid, gid, instanceID)
+		} else if isNamedVolumeDrive(d.DriveID) && !d.IsReadOnly {
+			// A writer's named volume is bound in as the workspace volume is
+			// (ADR-20261209094558 §2.4).
+			name, err = v.stageEphemeralWritableAsForOwner(ctx, owner, root, d.PathOnHost, namedVolumeImageName(d.DriveID), uid, gid, instanceID)
+		} else if isNamedVolumeDrive(d.DriveID) {
+			// A reader's version is shared by every reader on the node:
+			// read-only, under its own jail name.
+			name, err = v.stageReadOnlyAsForOwner(ctx, owner, root, d.PathOnHost, namedVolumeImageName(d.DriveID), instanceID)
 		} else if d.IsReadOnly {
 			name, err = v.stageReadOnlyAsForOwner(ctx, owner, root, d.PathOnHost, coldBootReadOnlyDriveName(i, d), instanceID)
 		} else if cfg.EphemeralWritable {
@@ -6185,7 +6193,7 @@ func (v *JailerVMM) provisionForOwner(ctx context.Context, owner nativeLaunchRec
 		if err != nil {
 			return out, err
 		}
-		if !d.IsReadOnly && d.DriveID != DriveSandboxVolume {
+		if !d.IsReadOnly && d.DriveID != DriveSandboxVolume && !isNamedVolumeDrive(d.DriveID) {
 			if _, err := growStagedDrive(root, name, d.GrowToBytes, v.sandboxMinFreeDisk.bytes()); err != nil {
 				return out, fmt.Errorf("vmm: grow drive %s for %s: %w", d.DriveID, instanceID, err)
 			}

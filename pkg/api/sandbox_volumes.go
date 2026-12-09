@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+// SandboxVolumeMountPathMax bounds a named volume's mount path: the paths
+// ride the guest's kernel command line.
+const SandboxVolumeMountPathMax = 96
+
 // Named volume attachment modes.
 const (
 	SandboxVolumeModeRW = "rw"
@@ -121,14 +125,14 @@ func SandboxVolumeMountPathProblem(p string) string {
 	switch {
 	case p == "" || !strings.HasPrefix(p, "/"):
 		return "mount_path must be absolute"
-	case len(p) > 255:
-		return "mount_path is longer than 255 bytes"
+	case len(p) > SandboxVolumeMountPathMax:
+		return fmt.Sprintf("mount_path is longer than %d bytes", SandboxVolumeMountPathMax)
 	case path.Clean(p) != p:
 		return "mount_path must be clean (no trailing slash, '.', '..' or '//')"
 	case p == "/":
 		return "mount_path cannot be /"
-	case strings.ContainsAny(p, " \t\n\\,:\x00"):
-		return "mount_path cannot hold spaces, commas, colons or backslashes"
+	case strings.ContainsAny(p, " \t\n\\,:\"\x00"):
+		return "mount_path cannot hold spaces, commas, colons, quotes or backslashes"
 	}
 	for _, r := range sandboxVolumeReservedPaths {
 		if p == r || strings.HasPrefix(p, r+"/") {

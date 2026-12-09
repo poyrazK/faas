@@ -421,6 +421,10 @@ type ColdBootSpec struct {
 	// sandbox layer; guest-init mounts it at /workspace. The file is bound
 	// into the jail, never copied.
 	SandboxVolume string
+	// SandboxNamedVolumes attaches a sandbox session's named volumes
+	// (ADR-20261209094558 §2.4) after its other drives, and lists them in
+	// the gregale.volumes boot argument.
+	SandboxNamedVolumes []SandboxNamedVolumeDrive
 	// SandboxLayerBytes sparse-extends an ephemeral sandbox session's drive1
 	// to its plan's workspace size (SandboxWorkspaceMaxMB); 0 keeps the
 	// layer's own size.
@@ -581,6 +585,11 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 	if s.AgentInput {
 		drives = append(drives, Drive{DriveID: DriveAgentInput, PathOnHost: s.InputKey, IsReadOnly: true})
 	}
+	var namedDrives []int
+	for i, v := range s.SandboxNamedVolumes {
+		namedDrives = append(namedDrives, len(drives))
+		drives = append(drives, Drive{DriveID: namedVolumeDriveID(i), PathOnHost: v.Path, IsReadOnly: v.ReadOnly})
+	}
 	network := []NetIface{{IfaceID: "eth0", HostDevName: s.Tap, GuestMAC: s.GuestMAC}}
 	if s.Networkless {
 		// An empty list, not nil: Firecracker's --config-file parser rejects
@@ -599,6 +608,9 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 	}
 	if s.RawTCPListener && !s.Networkless {
 		bootArgs = strings.TrimSpace(bootArgs) + " " + api.RawTCPListenerBootArg
+	}
+	if len(s.SandboxNamedVolumes) > 0 {
+		bootArgs = strings.TrimSpace(bootArgs) + " " + namedVolumesBootArg(namedDrives, s.SandboxNamedVolumes)
 	}
 	return VMConfig{
 		BootSource:        BootSource{KernelImagePath: s.KernelKey, BootArgs: bootArgs},
@@ -652,6 +664,8 @@ func (s ColdBootSpec) Validate() error {
 		return fmt.Errorf("fcvm: cold boot: vcpu_count %d < 1", s.VcpuCount)
 	case s.MemSizeMiB < 1:
 		return fmt.Errorf("fcvm: cold boot: mem_size_mib %d < 1", s.MemSizeMiB)
+	case validNamedVolumeDrives(s.SandboxNamedVolumes) != nil:
+		return validNamedVolumeDrives(s.SandboxNamedVolumes)
 	case s.Tap == "" && !s.Networkless:
 		return fmt.Errorf("fcvm: cold boot: empty tap device")
 	case s.AppTask && s.Networkless:

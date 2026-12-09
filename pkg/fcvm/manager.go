@@ -4156,6 +4156,10 @@ type WakeRequest struct {
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string
+	// sandboxNamedVolumes are a sandbox session's named volumes
+	// (ADR-20261209094558 §2.4), which WakeSandbox sets; such a wake always
+	// cold boots.
+	sandboxNamedVolumes []SandboxNamedVolumeDrive
 	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
 	// plan's workspace (WakeSandbox sets it).
 	sandboxLayerBytes int64

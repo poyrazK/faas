@@ -47,6 +47,12 @@ func runSandboxGuest(log *slog.Logger) error {
 		log.Error("sandbox: prepare workspace", "err", err)
 		return err
 	}
+	// Named volumes mount before any command runs; one that does not mount
+	// fails the boot (ADR-20261209094558 §2.4).
+	if err := mountNamedVolumes(log); err != nil {
+		log.Error("sandbox: named volumes", "err", err)
+		return err
+	}
 	archiveExclude, err := readWorkspaceArchiveExclude()
 	if err != nil {
 		log.Error("sandbox: workspace archive exclusion", "err", err)

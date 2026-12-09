@@ -137,6 +137,10 @@ type SandboxWakeRequest struct {
 	// /workspace. A warm snapshot has no such drive, so a session with a
 	// volume cold-boots unless it restores its own capture.
 	Volume string
+	// NamedVolumes are the session's named volumes (ADR-20261209094558
+	// §2.4), host files vmmd prepared, attached after its other drives. No
+	// snapshot has their drives, so the session cold-boots.
+	NamedVolumes []SandboxNamedVolumeDrive
 	// EgressProxy is a web session's customer egress proxy
 	// (ADR-20261202083459 §1): its URL sealed to the fleet recipient by
 	// apid, bound to EgressProxyID. vmmd opens it and hands it to the agent
@@ -187,6 +191,15 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		return nil, errors.New("fcvm: a session capture restore needs its snapshot")
 	}
 	if req.Volume != "" && !req.SessionCapture {
+		req.Snapshot = nil
+	}
+	if len(req.NamedVolumes) > 0 {
+		if req.SessionCapture {
+			return nil, errors.New("fcvm: a session with named volumes never restores a capture")
+		}
+		if err := validNamedVolumeDrives(req.NamedVolumes); err != nil {
+			return nil, err
+		}
 		req.Snapshot = nil
 	}
 	if req.Snapshot != nil && req.Snapshot.Networkless == networked {
@@ -243,7 +256,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
-		sandboxVolume: req.Volume, sandboxLayerBytes: layerBytes,
+		sandboxVolume: req.Volume, sandboxNamedVolumes: req.NamedVolumes, sandboxLayerBytes: layerBytes,
 		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream,
 		sandboxDocker: req.Docker && req.Network != api.SandboxNetworkNone,
 	})
