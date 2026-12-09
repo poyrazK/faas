@@ -3193,12 +3193,19 @@ func (c *Client) RestartAppFresh(ctx context.Context, slug string) (AppRestartRe
 // RestartAppFreshInScope is RestartAppFresh limited to the deployment serving
 // one env scope, so a staging secret change leaves production running. An
 // empty scope, or the default lane, restarts every live deployment.
-func (c *Client) RestartAppFreshInScope(ctx context.Context, slug, scope string) (AppRestartResponse, error) {
+// notRunning reports that nothing of the scope was running, so nothing
+// restarted and the response carries no wake id.
+func (c *Client) RestartAppFreshInScope(ctx context.Context, slug, scope string) (out AppRestartResponse, notRunning bool, err error) {
 	if scope == "" || scope == DefaultEnvScope {
-		return c.RestartAppFresh(ctx, slug)
+		out, err = c.RestartAppFresh(ctx, slug)
+		return out, false, err
 	}
-	var out AppRestartResponse
-	return out, c.do(ctx, "POST", "/v1/apps/"+slug+"/restart?fresh=true&scope="+url.QueryEscape(scope), nil, &out)
+	var body struct {
+		AppRestartResponse
+		AppRestartNotRunningResponse
+	}
+	err = c.do(ctx, "POST", "/v1/apps/"+slug+"/restart?fresh=true&scope="+url.QueryEscape(scope), nil, &body)
+	return body.AppRestartResponse, body.NotRunning, err
 }
 
 // GetRuntimeConfigRestartStatus returns the durable status of an accepted

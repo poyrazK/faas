@@ -7,12 +7,8 @@
  */
 export type AppRestartResponse = {
   /**
-   * Wake id stamped on the replacement instance and wake timeline. Absent when not_running.
+   * Wake id stamped on the replacement instance and wake timeline.
    */
-  wake_id?: string;
-  /**
-   * A restart scoped to one environment found nothing of it running, so nothing restarted; its next wake boots with the current configuration.
-   */
-  not_running?: boolean;
+  wake_id: string;
 };
 

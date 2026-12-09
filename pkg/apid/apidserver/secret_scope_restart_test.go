@@ -91,6 +91,12 @@ func TestFreshRestartScopedToOneEnvironment(t *testing.T) {
 			if want := map[bool]string{true: "<absent>", false: tc.wantScope}[tc.wantScope == ""]; got != want {
 				t.Fatalf("payload scope = %s, want %s", got, want)
 			}
+			// A scoped restart stamps only its scope: the app-wide stamp
+			// would invalidate every environment's snapshots.
+			_, stamped, err := (*e.Store()).AppRuntimeConfigChangedAt(context.Background(), app.ID)
+			if err != nil || stamped != (tc.wantScope == "") {
+				t.Fatalf("app-wide runtime config stamp set = %v (%v), want %v", stamped, err, tc.wantScope == "")
+			}
 		})
 	}
 }
@@ -107,8 +113,8 @@ func TestFreshRestartOfAnIdleEnvironmentReportsNotRunning(t *testing.T) {
 	notifier := &apidserver.RuntimeConfigRestartNotifier{}
 	*(*e.S()).Notif() = notifier
 	rec := e.Do(t, http.MethodPost, "/v1/apps/"+app.Slug+"/restart?fresh=true&scope=staging", nil, nil)
-	var out api.AppRestartResponse
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || !out.NotRunning || out.WakeID != "" {
+	var out map[string]any
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out["not_running"] != true || out["wake_id"] != nil {
 		t.Fatalf("restart = %d %s, want not_running", rec.Code, rec.Body.String())
 	}
 	if *notifier.Channel() != "" {

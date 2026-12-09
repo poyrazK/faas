@@ -16,6 +16,7 @@ import type { AppOperationPreview } from '../models/AppOperationPreview.js';
 import type { AppReleaseReview } from '../models/AppReleaseReview.js';
 import type { AppResourceInventoryResponse } from '../models/AppResourceInventoryResponse.js';
 import type { AppResponse } from '../models/AppResponse.js';
+import type { AppRestartNotRunningResponse } from '../models/AppRestartNotRunningResponse.js';
 import type { AppRestartResponse } from '../models/AppRestartResponse.js';
 import type { AppScalingReceipt } from '../models/AppScalingReceipt.js';
 import type { AppScalingSnapshot } from '../models/AppScalingSnapshot.js';
@@ -3020,10 +3021,11 @@ export class AppsService {
    * running. `production` resolves to the scope serving it; the default
    * lane, and any scope that is not a project environment, restart every
    * live deployment. When nothing of the environment is running the
-   * response is `200` with `not_running` and no wake id: its next wake
-   * boots with the current configuration.
+   * response is `200` with `not_running` (AppRestartNotRunningResponse):
+   * its next wake boots with the current configuration.
    *
-   * @returns AppRestartResponse Nothing of the named environment is running, so nothing restarted.
+   * @returns AppRestartNotRunningResponse Nothing of the named environment is running, so nothing restarted.
+   * @returns AppRestartResponse Restart accepted.
    * @throws ApiError
    */
   public static restartApp({
@@ -3050,7 +3052,7 @@ export class AppsService {
      * Env scope whose deployment a fresh restart replaces. Requires `fresh=true`.
      */
     scope?: string,
-  }): CancelablePromise<AppRestartResponse> {
+  }): CancelablePromise<AppRestartNotRunningResponse | AppRestartResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/restart',

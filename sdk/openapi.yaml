@@ -9627,8 +9627,8 @@ paths:
         running. `production` resolves to the scope serving it; the default
         lane, and any scope that is not a project environment, restart every
         live deployment. When nothing of the environment is running the
-        response is `200` with `not_running` and no wake id: its next wake
-        boots with the current configuration.
+        response is `200` with `not_running` (AppRestartNotRunningResponse):
+        its next wake boots with the current configuration.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - name: fresh
@@ -9649,7 +9649,7 @@ paths:
           description: Nothing of the named environment is running, so nothing restarted.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/AppRestartResponse'}
+              schema: {$ref: '#/components/schemas/AppRestartNotRunningResponse'}
         '202':
           description: Restart accepted.
           content:
@@ -41355,9 +41355,15 @@ components:
     AppRestartResponse:
       description: "Correlation handle for an accepted app restart."
       type: object
+      required: [wake_id]
       properties:
-        wake_id: {type: string, format: uuid, description: "Wake id stamped on the replacement instance and wake timeline. Absent when not_running."}
-        not_running: {type: boolean, description: "A restart scoped to one environment found nothing of it running, so nothing restarted; its next wake boots with the current configuration."}
+        wake_id: {type: string, format: uuid, description: "Wake id stamped on the replacement instance and wake timeline."}
+    AppRestartNotRunningResponse:
+      description: "Answer to a restart scoped to one environment that found nothing of it running."
+      type: object
+      required: [not_running]
+      properties:
+        not_running: {type: boolean, description: "Always true: nothing restarted, and the environment's next wake boots with the current configuration."}
     RuntimeConfigRestartStatusResponse:
       description: "Durable status for an accepted fresh runtime-configuration restart."
       type: object

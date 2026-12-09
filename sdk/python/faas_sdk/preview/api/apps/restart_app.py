@@ -6,6 +6,7 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.app_restart_not_running_response import AppRestartNotRunningResponse
 from ...models.app_restart_response import AppRestartResponse
 from ...models.problem import Problem
 from ...types import UNSET, Response, Unset
@@ -44,9 +45,9 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> AppRestartResponse | Problem | None:
+) -> AppRestartNotRunningResponse | AppRestartResponse | Problem | None:
     if response.status_code == 200:
-        response_200 = AppRestartResponse.from_dict(response.json())
+        response_200 = AppRestartNotRunningResponse.from_dict(response.json())
 
         return response_200
 
@@ -103,7 +104,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[AppRestartResponse | Problem]:
+) -> Response[AppRestartNotRunningResponse | AppRestartResponse | Problem]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -119,7 +120,7 @@ def sync_detailed(
     fresh: bool | Unset = False,
     scope: str | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
-) -> Response[AppRestartResponse | Problem]:
+) -> Response[AppRestartNotRunningResponse | AppRestartResponse | Problem]:
     """Restart an app.
 
      Parks every live instance, captures a fresh snapshot, and queues one
@@ -137,8 +138,8 @@ def sync_detailed(
     running. `production` resolves to the scope serving it; the default
     lane, and any scope that is not a project environment, restart every
     live deployment. When nothing of the environment is running the
-    response is `200` with `not_running` and no wake id: its next wake
-    boots with the current configuration.
+    response is `200` with `not_running` (AppRestartNotRunningResponse):
+    its next wake boots with the current configuration.
 
     Args:
         slug (str):
@@ -151,7 +152,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[AppRestartResponse | Problem]
+        Response[AppRestartNotRunningResponse | AppRestartResponse | Problem]
     """
 
     kwargs = _get_kwargs(
@@ -175,7 +176,7 @@ def sync(
     fresh: bool | Unset = False,
     scope: str | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
-) -> AppRestartResponse | Problem | None:
+) -> AppRestartNotRunningResponse | AppRestartResponse | Problem | None:
     """Restart an app.
 
      Parks every live instance, captures a fresh snapshot, and queues one
@@ -193,8 +194,8 @@ def sync(
     running. `production` resolves to the scope serving it; the default
     lane, and any scope that is not a project environment, restart every
     live deployment. When nothing of the environment is running the
-    response is `200` with `not_running` and no wake id: its next wake
-    boots with the current configuration.
+    response is `200` with `not_running` (AppRestartNotRunningResponse):
+    its next wake boots with the current configuration.
 
     Args:
         slug (str):
@@ -207,7 +208,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        AppRestartResponse | Problem
+        AppRestartNotRunningResponse | AppRestartResponse | Problem
     """
 
     return sync_detailed(
@@ -226,7 +227,7 @@ async def asyncio_detailed(
     fresh: bool | Unset = False,
     scope: str | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
-) -> Response[AppRestartResponse | Problem]:
+) -> Response[AppRestartNotRunningResponse | AppRestartResponse | Problem]:
     """Restart an app.
 
      Parks every live instance, captures a fresh snapshot, and queues one
@@ -244,8 +245,8 @@ async def asyncio_detailed(
     running. `production` resolves to the scope serving it; the default
     lane, and any scope that is not a project environment, restart every
     live deployment. When nothing of the environment is running the
-    response is `200` with `not_running` and no wake id: its next wake
-    boots with the current configuration.
+    response is `200` with `not_running` (AppRestartNotRunningResponse):
+    its next wake boots with the current configuration.
 
     Args:
         slug (str):
@@ -258,7 +259,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[AppRestartResponse | Problem]
+        Response[AppRestartNotRunningResponse | AppRestartResponse | Problem]
     """
 
     kwargs = _get_kwargs(
@@ -280,7 +281,7 @@ async def asyncio(
     fresh: bool | Unset = False,
     scope: str | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
-) -> AppRestartResponse | Problem | None:
+) -> AppRestartNotRunningResponse | AppRestartResponse | Problem | None:
     """Restart an app.
 
      Parks every live instance, captures a fresh snapshot, and queues one
@@ -298,8 +299,8 @@ async def asyncio(
     running. `production` resolves to the scope serving it; the default
     lane, and any scope that is not a project environment, restart every
     live deployment. When nothing of the environment is running the
-    response is `200` with `not_running` and no wake id: its next wake
-    boots with the current configuration.
+    response is `200` with `not_running` (AppRestartNotRunningResponse):
+    its next wake boots with the current configuration.
 
     Args:
         slug (str):
@@ -312,7 +313,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        AppRestartResponse | Problem
+        AppRestartNotRunningResponse | AppRestartResponse | Problem
     """
 
     return (

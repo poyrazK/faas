@@ -1343,11 +1343,11 @@ const parkedSecretChangeNote = "Nothing is running to restart (the app or this e
 // scope is the env scope the change was written to: only the deployment
 // serving it restarts, so a staging change leaves production running.
 func restartAfterSecretChange(ctx context.Context, client *Client, app, scope string) (wakeID string, parked bool, err error) {
-	out, err := client.RestartAppFreshInScope(ctx, app, scope)
+	out, notRunning, err := client.RestartAppFreshInScope(ctx, app, scope)
 	if err == nil {
 		// Nothing of scope's deployment is running: like a parked app, its
 		// next wake boots with the change.
-		return out.WakeID, out.NotRunning, nil
+		return out.WakeID, notRunning, nil
 	}
 	if info, getErr := client.GetApp(ctx, app); getErr == nil && info.Status == "evicted_cold" {
 		return "", true, nil
