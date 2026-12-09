@@ -19,12 +19,12 @@ func TestS3ObjectAttributesSparsePartPagination(t *testing.T) {
 		if !r.URL.Query().Has("attributes") || r.Header.Get("X-Amz-Max-Parts") != "1" {
 			t.Error("attribute selection or page limit lost", r.URL, r.Header)
 		}
-		marker, number, next, truncated := "0", 2, "<NextPartNumberMarker>2</NextPartNumberMarker>", true
+		marker, number, size, next, truncated := "0", 2, 5, "<NextPartNumberMarker>2</NextPartNumberMarker>", true
 		if r.Header.Get("X-Amz-Part-Number-Marker") == "2" {
-			marker, number, next, truncated = "2", 7, "", false
+			marker, number, size, next, truncated = "2", 7, 0, "", false
 		}
 		w.Header().Set("Content-Type", "application/xml")
-		_, _ = fmt.Fprintf(w, `<GetObjectAttributesResponse><ObjectParts><PartsCount>2</PartsCount><MaxParts>1</MaxParts><PartNumberMarker>%s</PartNumberMarker>%s<IsTruncated>%t</IsTruncated><Part><PartNumber>%d</PartNumber><Size>5</Size></Part></ObjectParts></GetObjectAttributesResponse>`, marker, next, truncated, number)
+		_, _ = fmt.Fprintf(w, `<GetObjectAttributesResponse><ObjectParts><PartsCount>2</PartsCount><MaxParts>1</MaxParts><PartNumberMarker>%s</PartNumberMarker>%s<IsTruncated>%t</IsTruncated><Part><PartNumber>%d</PartNumber><Size>%d</Size></Part></ObjectParts></GetObjectAttributesResponse>`, marker, next, truncated, number, size)
 	})).(ObjectAttributesProvider)
 	input := ObjectAttributesRequest{Key: "key", Attributes: []string{"ObjectParts"}, MaxParts: 1}
 	first, err := p.GetObjectAttributes(t.Context(), "bucket", input)
@@ -33,7 +33,7 @@ func TestS3ObjectAttributesSparsePartPagination(t *testing.T) {
 	}
 	input.PartNumberMarker = first.Parts.NextMarker
 	last, err := p.GetObjectAttributes(t.Context(), "bucket", input)
-	if err != nil || last.Parts == nil || last.Parts.Truncated || last.Parts.Count != 2 || last.Parts.Parts[0].Number != 7 || calls.Load() != 2 {
+	if err != nil || last.Parts == nil || last.Parts.Truncated || last.Parts.Count != 2 || last.Parts.Parts[0].Number != 7 || last.Parts.Parts[0].Size != 0 || calls.Load() != 2 {
 		t.Fatal(last, err, calls.Load())
 	}
 }

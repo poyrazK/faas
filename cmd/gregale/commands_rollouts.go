@@ -28,8 +28,8 @@ import (
 )
 
 const (
-	rolloutsUsage        = rolloutsRecoverUsage + "\n" + rolloutsStatusUsage
-	rolloutsRecoverUsage = "usage: gregale rollouts recover <slug> --action advance|promote|abort [--expected-step N] [--deployment ID|vN --expected-predecessor ID|vN] [--reason <text>]"
+	rolloutsUsage        = rolloutsRecoverUsage + "\n" + rolloutsStatusUsage + "\n" + rolloutsHistoryUsage
+	rolloutsRecoverUsage = "usage: gregale rollouts recover <slug> --action advance|promote|abort [--expected-step N] [--deployment ID|vN --expected-predecessor ID|vN] [--reason <text>]\n       gregale rollouts recover <slug> --action abort --from-comparison COMPARISON_ID [--reason TEXT] [--yes] [--wait] [--json]\n       gregale rollouts recover <slug> --action advance --from-comparison COMPARISON_ID [--expected-step N] [--reason TEXT] [--yes] [--json]\n       gregale rollouts recover <slug> --action advance|abort --from-preview-comparison URL [--expected-step N] [--yes]"
 )
 
 func cmdRollouts(args []string) int {
@@ -46,6 +46,8 @@ func cmdRollouts(args []string) int {
 		return cmdRolloutsRecover(args[1:])
 	case "status":
 		return cmdRolloutsStatus(args[1:])
+	case "history":
+		return cmdRolloutsHistory(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown rollouts subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "rollouts", nestedCliCommand("rollouts"), args[0])
@@ -91,6 +93,10 @@ func cmdRolloutsRecover(args []string) int {
 	reason := fs.String("reason", "", "operator-supplied reason (logged to deployment_audit)")
 	deployment := fs.String("deployment", "", "exact deployment ID or vN (abort only)")
 	predecessor := fs.String("expected-predecessor", "", "exact retained predecessor ID or vN (requires --deployment)")
+	comparison := fs.String("from-comparison", "", "comparison UUID of an active balanced canary")
+	previewComparison := fs.String("from-preview-comparison", "", "saved preview comparison URL of a balanced canary")
+	yes := fs.Bool("yes", false, "confirm the reviewed comparison canary action")
+	wait := fs.Bool("wait", false, "wait for the restored release to answer the original comparison GET")
 	expectedStep := fs.Int("expected-step", -1, "observed canary step; refuse if the canary has moved (advance and promote)")
 	// The public usage is `recover <slug> --action ...`, while the
 	// standard flag package stops parsing at the first positional
@@ -133,6 +139,32 @@ func cmdRolloutsRecover(args []string) int {
 		return printErr("Invalid --action", fmt.Errorf("--action must be one of: advance, promote, abort; got %q", *action))
 	}
 	pinned := *deployment != "" || *predecessor != ""
+	comparisonSelected, previewSelected := false, false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "from-comparison":
+			comparisonSelected = true
+		case "from-preview-comparison":
+			previewSelected = true
+		}
+	})
+	if previewSelected {
+		_, _, linkErr := api.ParsePreviewRouteComparisonURL(*previewComparison)
+		if linkErr != nil || comparisonSelected || pinned || (*action != "abort" && *action != "advance") ||
+			*action == "advance" && (*wait || *yes && *expectedStep < 0) || *action == "abort" && *expectedStep >= 0 {
+			return printErr("Invalid saved preview rollout selection", fmt.Errorf("use an exact comparison URL and a reviewed stage for advancement"))
+		}
+		comparisonSelected = true
+	}
+	if comparisonSelected && !previewSelected && ((*action != "abort" && *action != "advance") || pinned || !api.ValidProductionReplayComparisonID(*comparison)) {
+		return printErr("Invalid comparison recovery", fmt.Errorf("--from-comparison requires an exact comparison UUID and action abort or advance"))
+	}
+	if comparisonSelected && *action == "advance" && (*wait || *yes && *expectedStep < 0) {
+		return printErr("Invalid comparison advance", fmt.Errorf("advancement requires --expected-step with --yes. Use comparison status to follow it"))
+	}
+	if !comparisonSelected && (*yes || *wait) {
+		return printErr("Invalid recovery selection", fmt.Errorf("--yes and --wait apply to --from-comparison"))
+	}
 	if *expectedStep >= 0 && (*action == "abort" || pinned) {
 		return printErr("Invalid recovery selection", fmt.Errorf("--expected-step applies only to --action advance or promote"))
 	}
@@ -145,6 +177,15 @@ func cmdRolloutsRecover(args []string) int {
 	}
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if comparisonSelected {
+		if previewSelected {
+			return runSavedPreviewRolloutControl(signalCtx, client, slug, *previewComparison, *action, *reason, *expectedStep, *yes, *wait)
+		}
+		if *action == "advance" {
+			return runComparisonCanaryAdvance(signalCtx, client, slug, *comparison, *reason, *expectedStep, *yes)
+		}
+		return runComparisonCanaryAbort(signalCtx, client, slug, *comparison, *reason, *yes, *wait)
+	}
 	ctx, cancel := context.WithTimeout(signalCtx, 30*time.Second)
 	defer cancel()
 	var resp api.RolloutTransitionResponse

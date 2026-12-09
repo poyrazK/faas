@@ -35,7 +35,7 @@ func (s *Server) GetCIPullRequest(ctx context.Context, req *githubdpb.GetCIPullR
 	}
 	return &githubdpb.GetCIPullRequestResponse{Number: pr.Number, State: pr.State, Draft: &pr.Draft, HeadSha: pr.HeadSHA,
 		BaseBranch: pr.BaseBranch, HeadRepositoryId: pr.HeadRepositoryID, BaseRepositoryId: pr.BaseRepositoryID,
-		HeadRepository: pr.HeadRepository, BaseRepository: pr.BaseRepository, BaseSha: pr.BaseSHA}, nil
+		HeadRepository: pr.HeadRepository, BaseRepository: pr.BaseRepository, BaseSha: pr.BaseSHA, MergeCommitSha: pr.MergeCommitSHA}, nil
 }
 
 func (c *Client) GetCIPullRequest(ctx context.Context, account string, installation int64, repository string, number int64) (CIPullRequest, error) {
@@ -48,7 +48,7 @@ func (c *Client) GetCIPullRequest(ctx context.Context, account string, installat
 	}
 	pr := CIPullRequest{Number: response.GetNumber(), State: response.GetState(), Draft: response.GetDraft(), HeadSHA: response.GetHeadSha(),
 		BaseBranch: response.GetBaseBranch(), HeadRepositoryID: response.GetHeadRepositoryId(), BaseRepositoryID: response.GetBaseRepositoryId(),
-		HeadRepository: response.GetHeadRepository(), BaseRepository: response.GetBaseRepository(), BaseSHA: response.GetBaseSha()}
+		HeadRepository: response.GetHeadRepository(), BaseRepository: response.GetBaseRepository(), BaseSHA: response.GetBaseSha(), MergeCommitSHA: response.GetMergeCommitSha()}
 	if !pr.Valid(number) {
 		return CIPullRequest{}, errors.New("githubdgrpc: invalid CI pull request identity")
 	}

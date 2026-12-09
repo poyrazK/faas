@@ -43,10 +43,10 @@ func (s *publicStreamSvc) StreamPublicSourceRef(_ context.Context, repo, ref str
 	return io.NopCloser(strings.NewReader(s.body)), s.sha, nil
 }
 
-func newPublicStreamClient(t *testing.T, svc githubdgrpc.Service) *githubdgrpc.Client {
+func newGitHubRoundTripClient(t *testing.T, svc githubdgrpc.Service) *githubdgrpc.Client {
 	t.Helper()
 	srv := grpc.NewServer()
-	githubdgrpc.New(svc, wire.NewOpsMetrics("githubd_public_stream"), nil).Register(srv)
+	githubdgrpc.New(svc, wire.NewOpsMetrics("githubd_round_trip"), nil).Register(srv)
 	lis := bufconn.Listen(4 * 1024 * 1024)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(func() { srv.Stop(); _ = lis.Close() })
@@ -65,7 +65,7 @@ func TestStreamPublicSourceRef_RoundTrip(t *testing.T) {
 	const sha = "0123456789abcdef0123456789abcdef01234567"
 	payload := strings.Repeat("archive-", 20_000) // spans several 32 KiB frames
 	svc := &publicStreamSvc{body: payload, sha: sha, calls: make(chan publicStreamCall, 1)}
-	c := newPublicStreamClient(t, svc)
+	c := newGitHubRoundTripClient(t, svc)
 
 	res, err := c.StreamPublicSourceRef(context.Background(), "gregale-dev/mcp-server-node", "main", 1<<20)
 	if err != nil {
@@ -92,7 +92,7 @@ func TestStreamPublicSourceRef_RoundTrip(t *testing.T) {
 func TestStreamPublicSourceRef_ProblemPreservesCode(t *testing.T) {
 	notPublic := api.NewProblem(http.StatusForbidden, api.CodeGitHubRepoNotAccessible, "Repository is not accessible", "private or missing")
 	svc := &publicStreamSvc{err: notPublic, calls: make(chan publicStreamCall, 1)}
-	c := newPublicStreamClient(t, svc)
+	c := newGitHubRoundTripClient(t, svc)
 
 	res, err := c.StreamPublicSourceRef(context.Background(), "acme/private", "main", 1<<20)
 	if err != nil {
@@ -109,7 +109,7 @@ func TestStreamPublicSourceRef_ProblemPreservesCode(t *testing.T) {
 // status, which apid reads as "no public path" (ADR-20261126164847,
 // Compatibility).
 func TestStreamPublicSourceRef_UnimplementedWithoutService(t *testing.T) {
-	c := newPublicStreamClient(t, githubdgrpc.UnimplementedService{})
+	c := newGitHubRoundTripClient(t, githubdgrpc.UnimplementedService{})
 
 	res, err := c.StreamPublicSourceRef(context.Background(), "acme/api", "main", 1<<20)
 	if err == nil {

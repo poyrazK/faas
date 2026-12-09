@@ -122,7 +122,7 @@ func (s *PgStore) createCheckedRollbackOnce(ctx context.Context, acct, app, targ
 		}
 		prior, readErr := decodeCheckedRollback(q.ReadCheckedRollback(ctx, tx, sqlc.ReadCheckedRollbackParams{ID: mustPgUUID(id), AppID: mustPgUUID(app), AccountID: mustPgUUID(acct)}))
 		if readErr == nil {
-			return api.RollbackOperation{}, checkedRollbackAttemptError(prior, app, target, current, reason)
+			return api.RollbackOperation{}, checkedRollbackAttemptError(ctx, prior, app, target, current, reason)
 		}
 		if !errors.Is(readErr, ErrNotFound) {
 			return api.RollbackOperation{}, readErr
@@ -181,6 +181,11 @@ func (s *PgStore) createCheckedRollbackTx(ctx context.Context, tx pgx.Tx, acct, 
 	}
 	if err := rollbackCurrentMatches(ctx, tx, r); err != nil {
 		return r, err
+	}
+	if source := rollbackVerificationFrom(ctx); source.attempt != "" {
+		if err := bindRollbackVerification(ctx, tx, &r, source); err != nil {
+			return r, err
+		}
 	}
 	if project, ok := projectRollbackAdmissionFrom(ctx); ok {
 		parent, err := lockProjectRollbackClaim(ctx, tx, project.operation)
@@ -432,6 +437,13 @@ func (s *PgStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollba
 		now := time.Now().UTC()
 		r.CompletedAt = &now
 		r.AuditID = strconv.FormatInt(audit, 10)
+		if r.VerificationPath != "" {
+			r.ServingVerification = &api.PromotionServingVerification{Status: api.PromotionServingPending,
+				ExpectedDeploymentID: r.TargetDeploymentID, CheckedAt: now}
+			if err := scheduleRollbackCheck(ctx, tx, r.ID); err != nil {
+				return r, err
+			}
+		}
 	}
 	r.Code = ""
 	r.Blockers = nil

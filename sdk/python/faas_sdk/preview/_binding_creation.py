@@ -22,6 +22,7 @@ from ._binding_runner import (
 from attrs import fields, has
 from .models.binding_verification_run import BindingVerificationRun
 from .models.project_binding_verification_run import ProjectBindingVerificationRun
+from .models.restored_object_probe import RestoredObjectProbe
 
 
 def _clear_unknown(value):
@@ -75,7 +76,9 @@ def _review(r, app, o):
         raise ValueError("review selection, readiness or explicit consent was not confirmed")
 
 
-def _prepare(review, identity, run_id, ttl_seconds, max_concurrency, object_storage_write, queue_publish):
+def _prepare(
+    review, identity, run_id, ttl_seconds, max_concurrency, object_storage_write, queue_publish, object_storage_probes
+):
     import time
 
     if (
@@ -103,8 +106,15 @@ def _prepare(review, identity, run_id, ttl_seconds, max_concurrency, object_stor
         o.update(
             deployment_id=r["deployment_id"], service_targets=r["service_targets"], review_digest=r["review_digest"]
         )
+        if object_storage_probes:
+            o["object_storage_probes"] = {
+                prefix: probe.to_dict() if isinstance(probe, RestoredObjectProbe) else copy.deepcopy(probe)
+                for prefix, probe in object_storage_probes.items()
+            }
         path = f"/v1/apps/{quote(identity[0], safe='')}/bindings/verification-runs"
     else:
+        if object_storage_probes:
+            raise ValueError("restored-object probes require an app verification review")
         p, env = identity
         names = set(r["members"])
         if (
@@ -144,9 +154,20 @@ def _prepare(review, identity, run_id, ttl_seconds, max_concurrency, object_stor
     return r, o, path
 
 
+def _receipt_deadline(created_at, review, options):
+    deadline = created_at + options["ttl_seconds"]
+    if options.get("object_storage_probes"):
+        for requirement in review["policy"].get("object_storage_requirements", {}).values():
+            expiry = re.fullmatch(r"restored:[0-9a-f]{64}:([1-9][0-9]{0,11})", requirement)
+            if expiry:
+                deadline = min(deadline, int(expiry[1]))
+    return deadline
+
+
 def _receipt(r, v, o):
     import time
 
+    created_at = _date(r["created_at"])
     return (
         r["id"] == o["id"]
         and r["app"] == v["app"]
@@ -158,8 +179,8 @@ def _receipt(r, v, o):
         and (r.get("max_concurrency") or 2) == o["max_concurrency"]
         and r["policy"]["revision"] == v["policy"]["revision"]
         and r["inventory"].get("service_targets", {}) == v["service_targets"]
-        and _date(r["created_at"]) <= time.time()
-        and abs(_date(r["expires_at"]) - _date(r["created_at"]) - o["ttl_seconds"]) < 0.000001
+        and created_at <= time.time()
+        and abs(_date(r["expires_at"]) - _receipt_deadline(created_at, v, o)) < 0.000001
         and [s["plan"] for s in r["steps"]] == v["plan"]
     )
 
@@ -344,6 +365,7 @@ def _sync(
     max_concurrency=2,
     object_storage_write=False,
     queue_publish=False,
+    object_storage_probes=None,
     status_read_retries=3,
     on_progress=None,
     stop_event=None,
@@ -355,7 +377,14 @@ def _sync(
         if stop_event is not None and stop_event.is_set():
             raise RuntimeError("local creation observation stopped")
         v, o, path = _prepare(
-            review, identity, run_id, ttl_seconds, max_concurrency, object_storage_write, queue_publish
+            review,
+            identity,
+            run_id,
+            ttl_seconds,
+            max_concurrency,
+            object_storage_write,
+            queue_publish,
+            object_storage_probes,
         )
         http = getattr(client, "inner", client).get_httpx_client()
         attempted = not read
@@ -381,6 +410,7 @@ async def _async(
     max_concurrency=2,
     object_storage_write=False,
     queue_publish=False,
+    object_storage_probes=None,
     status_read_retries=3,
     on_progress=None,
     stop_event=None,
@@ -392,7 +422,14 @@ async def _async(
         if stop_event is not None and stop_event.is_set():
             raise RuntimeError("local creation observation stopped")
         v, o, path = _prepare(
-            review, identity, run_id, ttl_seconds, max_concurrency, object_storage_write, queue_publish
+            review,
+            identity,
+            run_id,
+            ttl_seconds,
+            max_concurrency,
+            object_storage_write,
+            queue_publish,
+            object_storage_probes,
         )
         http = getattr(client, "inner", client).get_async_httpx_client()
         attempted = not read

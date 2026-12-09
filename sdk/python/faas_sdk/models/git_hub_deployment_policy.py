@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -20,6 +20,10 @@ from ..models.git_hub_deployment_policy_production_trigger import (
     check_git_hub_deployment_policy_production_trigger,
 )
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.git_hub_ci_gate import GitHubCIGate
+
 
 T = TypeVar("T", bound="GitHubDeploymentPolicy")
 
@@ -44,11 +48,19 @@ class GitHubDeploymentPolicy:
     """
     production_trigger: GitHubDeploymentPolicyProductionTrigger = "webhook"
     """The single production deploy authority; GitHub App PR previews continue in either mode."""
+    ci_gate: GitHubCIGate | Unset = UNSET
+    """The upstream CI workflow file and the deploy workflow file for GitHub CI-gated releases."""
     preview_bot_prs: bool | Unset = False
     """Preview pull requests opened by bots such as Dependabot and Renovate. Off by default so they do not use up
     the preview allowance."""
     preview_draft_prs: bool | Unset = True
     """Preview draft pull requests. When off, a draft gets its preview once it is marked ready for review."""
+    preview_browser_spec: str | Unset = UNSET
+    """Repository-relative Playwright spec configured for app-mode PR previews."""
+    preview_browser_advisory: bool | Unset = UNSET
+    """The browser check is in setup and preview readiness is independent of its result."""
+    preview_browser_workflow: str | Unset = UNSET
+    """Repository-relative GitHub Actions workflow for the browser check."""
     preview_mode: GitHubDeploymentPolicyPreviewMode | Unset = "app"
     """How pull requests are previewed. `app` gives each previewed
     workload its own preview app. `branch` makes environment branch
@@ -73,9 +85,19 @@ class GitHubDeploymentPolicy:
 
         production_trigger: str = self.production_trigger
 
+        ci_gate: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.ci_gate, Unset):
+            ci_gate = self.ci_gate.to_dict()
+
         preview_bot_prs = self.preview_bot_prs
 
         preview_draft_prs = self.preview_draft_prs
+
+        preview_browser_spec = self.preview_browser_spec
+
+        preview_browser_advisory = self.preview_browser_advisory
+
+        preview_browser_workflow = self.preview_browser_workflow
 
         preview_mode: str | Unset = UNSET
         if not isinstance(self.preview_mode, Unset):
@@ -94,10 +116,18 @@ class GitHubDeploymentPolicy:
                 "production_trigger": production_trigger,
             }
         )
+        if ci_gate is not UNSET:
+            field_dict["ci_gate"] = ci_gate
         if preview_bot_prs is not UNSET:
             field_dict["preview_bot_prs"] = preview_bot_prs
         if preview_draft_prs is not UNSET:
             field_dict["preview_draft_prs"] = preview_draft_prs
+        if preview_browser_spec is not UNSET:
+            field_dict["preview_browser_spec"] = preview_browser_spec
+        if preview_browser_advisory is not UNSET:
+            field_dict["preview_browser_advisory"] = preview_browser_advisory
+        if preview_browser_workflow is not UNSET:
+            field_dict["preview_browser_workflow"] = preview_browser_workflow
         if preview_mode is not UNSET:
             field_dict["preview_mode"] = preview_mode
 
@@ -105,6 +135,8 @@ class GitHubDeploymentPolicy:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.git_hub_ci_gate import GitHubCIGate
+
         d = dict(src_dict)
         project_id = UUID(d.pop("project_id"))
 
@@ -120,9 +152,22 @@ class GitHubDeploymentPolicy:
 
         production_trigger = check_git_hub_deployment_policy_production_trigger(d.pop("production_trigger"))
 
+        _ci_gate = d.pop("ci_gate", UNSET)
+        ci_gate: GitHubCIGate | Unset
+        if isinstance(_ci_gate, Unset):
+            ci_gate = UNSET
+        else:
+            ci_gate = GitHubCIGate.from_dict(_ci_gate)
+
         preview_bot_prs = d.pop("preview_bot_prs", UNSET)
 
         preview_draft_prs = d.pop("preview_draft_prs", UNSET)
+
+        preview_browser_spec = d.pop("preview_browser_spec", UNSET)
+
+        preview_browser_advisory = d.pop("preview_browser_advisory", UNSET)
+
+        preview_browser_workflow = d.pop("preview_browser_workflow", UNSET)
 
         _preview_mode = d.pop("preview_mode", UNSET)
         preview_mode: GitHubDeploymentPolicyPreviewMode | Unset
@@ -139,8 +184,12 @@ class GitHubDeploymentPolicy:
             preview_ttl_hours=preview_ttl_hours,
             preview_service_policy=preview_service_policy,
             production_trigger=production_trigger,
+            ci_gate=ci_gate,
             preview_bot_prs=preview_bot_prs,
             preview_draft_prs=preview_draft_prs,
+            preview_browser_spec=preview_browser_spec,
+            preview_browser_advisory=preview_browser_advisory,
+            preview_browser_workflow=preview_browser_workflow,
             preview_mode=preview_mode,
         )
 

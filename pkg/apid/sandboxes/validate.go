@@ -27,6 +27,7 @@ type createBody struct {
 	// desktop marks a create that named preset desktop: a preset session on
 	// the shared desktop base (ADR-20261124075005 amendment 2).
 	desktop bool
+	// Only job admission pins a build. Ordinary sessions follow the live template.
 }
 
 // notYet names each field sessions do not take yet, and what to use.
@@ -52,6 +53,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		}
 	}
 	in := body.CreateSandboxRequest
+	if _, reserved := in.Labels[repairSession]; reserved {
+		return agentstore.SandboxAdmission{}, api.ErrValidation("the label is reserved for Gregale")
+	}
 	a := agentstore.SandboxAdmission{AccountID: acct.ID, Kind: in.Kind, Preset: in.Preset, Labels: in.Labels,
 		QueuedMax: api.AgentRunQueuedPerAccount[idx]}
 	if in.SnapshotID != "" {
@@ -92,6 +96,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		},
 		func() *api.Problem { return validCaptureBodies(acct.Plan, &a, in.CaptureBodies) },
 		func() *api.Problem { return validDialogs(&a, in.Dialogs) },
+		func() *api.Problem { return h.validDocker(acct.Plan, h.ephemeralShape(acct.Plan), &a, in) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {

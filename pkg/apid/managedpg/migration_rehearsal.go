@@ -4,14 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"regexp"
-	"strings"
 	"time"
 
-	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery"
@@ -21,8 +16,6 @@ import (
 
 const MigrationRehearsalMaxRequestBytes = 1 << 20
 
-var migrationRehearsalSQLState = regexp.MustCompile(`^[0-9A-Z]{5}$`)
-
 func ValidMigrationRunID(value string) bool {
 	return postgresrehearsal.ValidRunID(value)
 }
@@ -30,8 +23,6 @@ func ValidMigrationRunID(value string) bool {
 func ValidateMigrationRehearsal(p api.PostgresMigrationRehearsalRequest) error {
 	return postgresrehearsal.ValidatePlan(p)
 }
-
-var errMigrationTransactionOpen = errors.New("migration left a transaction open")
 
 type migrationRehearsalDatabases interface {
 	CreateMigrationRehearsalDatabase(context.Context, string, string, string, int64) (managedpostgres.Database, error)
@@ -85,20 +76,26 @@ func (w *MigrationRehearsalWorker) executeNext(ctx context.Context) error {
 		// overwrite that outcome, and the consumed SQL is never replayed.
 		return execution.Err()
 	}
-	if err != nil {
-		r.Status, r.Code, r.SQLState = "failed", rehearsalFailureCode(err), rehearsalSQLState(err)
-	} else if r.BaseSmoke.Status == "failed" || r.HeadSmoke.Status == "failed" {
-		r.Status, r.Code = "failed", "runtime_incompatible"
-		switch {
-		case r.BaseSmoke.Status == "failed" && r.BaseSmoke.Code != "rehearsal_unavailable":
-			r.Step = "base_smoke"
-		case r.HeadSmoke.Status == "failed" && r.HeadSmoke.Code != "rehearsal_unavailable":
-			r.Step = "candidate_smoke"
-		case r.BaseSmoke.Status == "failed":
-			r.Step, r.Code = "base_smoke", r.BaseSmoke.Code
-		default:
-			r.Code = r.HeadSmoke.Code
+	if r.plan.LockProbe != nil {
+		if r.lockProbe.Outcome == "" {
+			r.lockProbe = r.plan.LockProbe.Evidence
+			if r.lockProbe.Outcome == "" {
+				r.lockProbe.Outcome, r.lockProbe.Code = api.PostgresMigrationLockProbeSkipped, "rehearsal_did_not_reach_index"
+			}
 		}
+		if err := w.Store.saveLockProbe(execution, r); err != nil && w.Logger != nil {
+			w.Logger.Warn("could not store PostgreSQL migration lock probe", "app_id", r.AppID, "run", r.RunID)
+		}
+	}
+	if r.plan.Traffic != nil || len(r.plan.TrafficWorkloads) != 0 || r.writers != nil {
+		if err := w.Store.saveTraffic(execution, r); err != nil && w.Logger != nil {
+			w.Logger.Warn("could not store PostgreSQL migration traffic evidence", "app_id", r.AppID, "run", r.RunID)
+		}
+	}
+	if err != nil {
+		r.Status, r.Code, r.SQLState = "failed", rehearsalFailureCode(err), postgresrehearsal.SQLState(err)
+	} else if phase, code, failure := (postgresrehearsal.SQLExecution{BaseSmoke: r.BaseSmoke, HeadSmoke: r.HeadSmoke}).SmokeFailure(); failure != nil {
+		r.Status, r.Step, r.Code = "failed", phase, code
 	} else {
 		r.Status, r.Step = "passed", "complete"
 	}
@@ -106,54 +103,56 @@ func (w *MigrationRehearsalWorker) executeNext(ctx context.Context) error {
 }
 
 func (w *MigrationRehearsalWorker) execute(ctx context.Context, r *rehearsalRun) error {
+	r.initializeWorkloadEvidence()
+	r.writers = r.plan.WriterSetup
 	ctx, err := w.Ownership(ctx, r.account)
 	if err != nil {
 		return err
 	}
+	if r.plan.WriterWork != nil {
+		return w.executeWriters(ctx, r)
+	}
+	if len(r.plan.TrafficWorkloads) != 0 {
+		return w.executeWorkloads(ctx, r)
+	}
+	return w.executeCase(ctx, r, 0)
+}
+
+func (w *MigrationRehearsalWorker) executeCase(ctx context.Context, r *rehearsalRun, expectedMajor int16) error {
+	r.traffic = nil
 	if err := w.prepareDatabase(ctx, r); err != nil {
 		return err
 	}
-	if err := w.withSQL(ctx, r, managedpostgres.CredentialMigration, func(conn *pgx.Conn) error {
-		for _, phase := range []struct {
-			name string
-			sql  []string
-		}{
-			{"base_migrations", r.plan.BaseMigrations},
-			{"fixtures", []string{r.plan.FixtureSQL}},
-			{"candidate_migrations", r.plan.HeadMigrations},
-		} {
-			r.Step = phase.name
-			if err := w.Store.save(ctx, *r); err != nil {
-				return err
-			}
-			for _, migration := range phase.sql {
-				if err := executeRehearsalSQL(ctx, conn, migration); err != nil {
-					return err
-				}
-			}
-		}
-		// The smoke checks use a separate session. Disconnecting with an
-		// unfinished transaction would roll back changes before they run.
-		if conn.PgConn().TxStatus() != 'I' {
-			return errMigrationTransactionOpen
-		}
-		return nil
-	}); err != nil {
-		return err
+	if expectedMajor != 0 && r.TestedPostgresMajor != expectedMajor {
+		return errWorkloadPostgresMajorChanged
 	}
-	return w.withSQL(ctx, r, managedpostgres.CredentialReadWrite, func(conn *pgx.Conn) error {
-		r.Step = "base_smoke"
-		if err := w.Store.save(ctx, *r); err != nil {
-			return err
+	withRole := func(access managedpostgres.CredentialAccess) postgresrehearsal.SQLSession {
+		return func(ctx context.Context, run func(*pgx.Conn, string) error) error {
+			return w.withSQL(ctx, r, access, run)
 		}
-		r.BaseSmoke = runMigrationSmoke(ctx, conn, r.plan.BaseSmokeSQL)
-		r.Step = "candidate_smoke"
-		if err := w.Store.save(ctx, *r); err != nil {
-			return err
-		}
-		r.HeadSmoke = runMigrationSmoke(ctx, conn, r.plan.HeadSmokeSQL)
-		return nil
+	}
+	if r.plan.Traffic != nil {
+		r.traffic = make(map[int]api.PostgresMigrationTraffic)
+	}
+	result, err := postgresrehearsal.ExecuteSQLPlan(ctx, r.plan.PostgresMigrationRehearsalRequest, postgresrehearsal.SQLExecutionHooks{
+		Migration: withRole(managedpostgres.CredentialMigration),
+		Runtime:   withRole(managedpostgres.CredentialReadWrite),
+		OnPhase: func(state postgresrehearsal.SQLExecution) error {
+			r.Step, r.BaseSmoke, r.HeadSmoke = state.Phase, state.BaseSmoke, state.HeadSmoke
+			return w.Store.save(ctx, *r)
+		},
+		Candidate: func(ctx context.Context, conn *pgx.Conn, dsn string, index int, sql string) error {
+			if probe := r.plan.LockProbe; probe != nil && probe.Evidence.Outcome == "" && r.lockProbe.Outcome == "" && probe.Migration == index {
+				r.lockProbe = probeMigrationIndex(ctx, probe.Evidence, conn, dsn, sql)
+			}
+			if r.plan.Traffic != nil {
+				return w.executeMigrationWithTraffic(ctx, r, conn, dsn, index, sql)
+			}
+			return postgresrehearsal.ExecuteSQL(ctx, conn, sql)
+		},
 	})
+	r.BaseSmoke, r.HeadSmoke = result.BaseSmoke, result.HeadSmoke
+	return err
 }
 
 func (w *MigrationRehearsalWorker) prepareDatabase(ctx context.Context, r *rehearsalRun) error {
@@ -165,7 +164,7 @@ func (w *MigrationRehearsalWorker) prepareDatabase(ctx context.Context, r *rehea
 			return err
 		}
 		if err == nil && database.ID == r.DatabaseID && database.State == managedpostgres.StateReady {
-			r.testedMajor = int16(database.Spec.PostgresMajor)
+			r.TestedPostgresMajor = int16(database.Spec.PostgresMajor)
 			return nil
 		}
 		select {
@@ -177,90 +176,38 @@ func (w *MigrationRehearsalWorker) prepareDatabase(ctx context.Context, r *rehea
 	return ctx.Err()
 }
 
-func (w *MigrationRehearsalWorker) withSQL(ctx context.Context, r *rehearsalRun, access managedpostgres.CredentialAccess, run func(*pgx.Conn) error) error {
+func (w *MigrationRehearsalWorker) withSQL(ctx context.Context, r *rehearsalRun, access managedpostgres.CredentialAccess, run func(*pgx.Conn, string) error) error {
 	return w.Databases.WithMigrationRehearsalCredential(ctx, r.account, r.DatabaseID, access, func(material managedpostgres.CredentialMaterial) error {
 		dsn, err := credentialdelivery.ConnectionURL(access, material)
 		if err != nil {
 			return err
 		}
-		conn, err := credentialprobe.ConnectCredentialSQL(ctx, dsn)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-			defer cancel()
-			_ = conn.Close(cleanup)
-		}()
-		if access == managedpostgres.CredentialMigration {
-			if err := executeRehearsalSQL(ctx, conn, "SET statement_timeout = '45s'; SET idle_in_transaction_session_timeout = '30s'"); err != nil {
-				return err
-			}
-		}
-		return run(conn)
+		return withRehearsalConnection(ctx, dsn, access, func(conn *pgx.Conn) error { return run(conn, dsn) })
 	})
 }
 
-func executeRehearsalSQL(ctx context.Context, conn *pgx.Conn, sql string) error {
-	statement, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	_, err := conn.Exec(statement, sql)
-	return err
-}
-
-func runMigrationSmoke(ctx context.Context, conn *pgx.Conn, query string) *api.PostgresMigrationSmoke {
-	smoke, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	tx, err := conn.BeginTx(smoke, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+func withRehearsalConnection(ctx context.Context, dsn string, access managedpostgres.CredentialAccess, run func(*pgx.Conn) error) error {
+	conn, err := credentialprobe.ConnectCredentialSQL(ctx, dsn)
 	if err != nil {
-		// An error starting the transaction precedes the smoke assertion.
-		return &api.PostgresMigrationSmoke{Status: "failed", Code: "rehearsal_unavailable", SQLState: rehearsalSQLState(err)}
+		return err
 	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer cancel()
-		_ = tx.Rollback(cleanup)
+		_ = conn.Close(cleanup)
 	}()
-	// Extended protocol allows exactly one statement, so the query cannot
-	// commit or escape the read-only transaction with a second statement.
-	rows, err := tx.Query(smoke, query, pgx.QueryExecModeExec)
-	if err != nil {
-		return &api.PostgresMigrationSmoke{Status: "failed", Code: rehearsalFailureCode(err), SQLState: rehearsalSQLState(err)}
-	}
-	defer rows.Close()
-	var pass bool
-	hasRow := rows.Next()
-	columns := rows.FieldDescriptions()
-	if !hasRow || len(columns) != 1 || columns[0].DataTypeOID != pgtype.BoolOID || rows.Scan(&pass) != nil || rows.Next() {
-		if err := rows.Err(); err != nil {
-			return &api.PostgresMigrationSmoke{Status: "failed", Code: rehearsalFailureCode(err), SQLState: rehearsalSQLState(err)}
+	if access == managedpostgres.CredentialMigration {
+		if err := postgresrehearsal.ConfigureMigrationSession(ctx, conn); err != nil {
+			return err
 		}
-		return &api.PostgresMigrationSmoke{Status: "failed", Code: "expected_one_boolean"}
 	}
-	if err := rows.Err(); err != nil {
-		return &api.PostgresMigrationSmoke{Status: "failed", Code: rehearsalFailureCode(err), SQLState: rehearsalSQLState(err)}
-	}
-	if !pass {
-		return &api.PostgresMigrationSmoke{Status: "failed", Code: "assertion_failed"}
-	}
-	return &api.PostgresMigrationSmoke{Status: "passed"}
-}
-
-func rehearsalSQLState(err error) string {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && migrationRehearsalSQLState.MatchString(pgErr.Code) {
-		return pgErr.Code
-	}
-	return ""
+	return run(conn)
 }
 
 func rehearsalFailureCode(err error) string {
-	sqlState := rehearsalSQLState(err)
 	switch {
-	case errors.Is(err, errMigrationTransactionOpen):
-		return "migration_transaction_open"
-	case errors.Is(err, context.DeadlineExceeded) || sqlState == pgerrcode.QueryCanceled:
-		return "statement_timed_out"
+	case errors.Is(err, errWorkloadPostgresMajorChanged):
+		return "traffic_workload_postgres_major_changed"
 	case errors.Is(err, managedpostgres.ErrQuotaExceeded):
 		return "database_quota_exceeded"
 	case errors.Is(err, managedpostgres.ErrUnsupported):
@@ -269,12 +216,8 @@ func rehearsalFailureCode(err error) string {
 		return "database_not_ready"
 	case errors.Is(err, managedpostgres.ErrProvisioningClosed):
 		return "provisioning_closed"
-	case strings.HasPrefix(sqlState, "08"), sqlState == pgerrcode.AdminShutdown, sqlState == pgerrcode.CrashShutdown, sqlState == pgerrcode.CannotConnectNow:
-		return "rehearsal_unavailable"
-	case sqlState != "":
-		return "sql_failed"
 	default:
-		return "rehearsal_unavailable"
+		return postgresrehearsal.SQLFailureCode(err)
 	}
 }
 

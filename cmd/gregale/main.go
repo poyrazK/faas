@@ -42,14 +42,15 @@ func topLevelUsage(showAll, showOperator bool) string {
 			}
 			writeCliEarlierNames(&b, discovery)
 		}
+		b.WriteString("\nRun 'gregale <command> --help' for command details.\n")
 	} else {
 		b.WriteString("\nGet started:\n")
 		writeCliTreeDailyCommands(&b, discovery)
 		b.WriteString("\nExamples:\n")
 		b.WriteString("  gregale start\n  gregale deploy --preview\n")
-		b.WriteString("\nRun 'gregale help --all' for every command, or 'gregale help deploy' for a topic.\n")
+		b.WriteString("  gregale preview checkout '<failed-release-url>' --path ../preview-repair --fetch --reproduce --json\n")
+		b.WriteString("\nRun 'gregale help --all' for every command, or 'gregale <command> --help' for details.\n")
 	}
-	b.WriteString("\nRun 'gregale <command> --help' for command details.\n")
 	if showAll && !showOperator {
 		b.WriteString("Run 'gregale help --all --operator' to include operator and compatibility commands.\n")
 	}
@@ -632,6 +633,16 @@ func run(args []string) (status int) {
 		return cmdFreeze(args[1:])
 	case "verify":
 		return cmdVerify(args[1:])
+	case "release-automation":
+		return cmdReleaseAutomation(args[1:])
+	case "release-follow":
+		return cmdGitHubPushFollow(args[1:])
+	case "release-open":
+		return cmdReleaseOpen(args[1:])
+	case "release-rebuild":
+		return cmdDeploymentRebuild(args[1:])
+	case "release-checks":
+		return cmdDeploymentCheckPolicy(args[1:])
 	case "release-gates":
 		return cmdReleaseGates(args[1:])
 	case "approvals":
@@ -678,6 +689,8 @@ func run(args []string) (status int) {
 		return cmdDeployTokens(args[1:])
 	case "sandbox-templates":
 		return cmdSandboxTemplates(args[1:])
+	case "sandbox-jobs":
+		return cmdSandboxJobs(args[1:])
 	case "sandbox-sessions":
 		return cmdSandboxSessions(args[1:])
 	case "sandbox-browser":
@@ -1285,6 +1298,10 @@ func localHelpArguments(path string, positionals []string, flags []cliFlag, flag
 	if !flagsAfterPositionals {
 		appendRequiredFlags()
 	}
+	var commandArgs []string
+	if end := slices.Index(positionals, "--"); end >= 0 {
+		positionals, commandArgs = positionals[:end], positionals[end:]
+	}
 	for _, positional := range positionals {
 		path += " " + positional
 	}
@@ -1293,6 +1310,9 @@ func localHelpArguments(path string, positionals []string, flags []cliFlag, flag
 	}
 	if hasOptional {
 		path += " [flags]"
+	}
+	if len(commandArgs) > 0 {
+		path += " " + strings.Join(commandArgs, " ")
 	}
 	return path
 }

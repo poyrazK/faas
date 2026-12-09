@@ -23,7 +23,7 @@ var cliTreeVerbs = []string{
 	"resolve", "audit", "accept", "deploy", "suppress",
 	// Plain verbs today's commands already use with one meaning.
 	"abandon", "activate", "deactivate", "adopt", "allow", "assign", "attach", "detach",
-	"authorize", "bind", "unbind", "rebind", "unlink", "capture", "clear", "close", "compare", "configure",
+	"authorize", "bind", "unbind", "rebind", "unlink", "capture", "clear", "close", "compare", "configure", "fetch",
 	"confirm", "copy", "correlate", "diagnose", "dismiss", "download", "upload", "drain", "drop",
 	"enroll", "evaluate", "export", "import", "finalize", "grant", "ignore", "init", "install", "integrate",
 	"invite", "investigate", "lift", "lock", "merge", "minimize", "onboard", "prepare", "protect",
@@ -31,7 +31,7 @@ var cliTreeVerbs = []string{
 	"resize", "resync", "retire", "revoke", "review", "scan", "split", "start", "stop", "subscribe",
 	"unsubscribe", "suggest", "suspend", "test", "track", "use", "validate", "override", "advise",
 	"reset", "pull", "push", "signal", "generate", "void", "draft", "handoff", "end",
-	"open", "fail", "move",
+	"open", "fail", "move", "repair", "rebuild", "follow", "checkout", "request",
 	// `bucket sign` mints a signed URL (ADR-20261106114500).
 	"sign",
 	// `org convert` turns an organization into its owner's personal account
@@ -61,13 +61,13 @@ var cliTreeReadNouns = []string{
 	"capabilities", "captures", "catalog", "channels", "codeowners", "completeness", "connections",
 	"controls", "costs", "coverage", "credits", "daily", "declarations", "deliveries",
 	"dependencies", "deployments", "diagnostics", "events", "evidence", "feedback", "forecast",
-	"guardrails", "impact", "inbox", "incidents", "insights", "keys", "links", "me", "metrics",
+	"guardrails", "impact", "inbox", "incidents", "insights", "issues", "keys", "links", "me", "metrics",
 	"occurrences", "outcomes", "overview", "parts", "pending", "policies", "prices", "priority",
 	"profiles", "progress", "provenance", "readiness", "receipt", "records", "releases", "report",
 	"results", "retention", "routes", "runs", "running", "sbom", "stats", "steps", "storage",
 	"summary", "tables", "tags", "tasks", "executions", "milestones", "timeline", "teams", "tickets", "tokens", "traces", "types", "usage",
 	"users", "views", "signups", "statements", "switches", "recipes", "repos", "resumes", "state",
-	"stages",
+	"stages", "regression",
 }
 
 // Rule 6: hyphens only inside these compound words.
@@ -184,6 +184,9 @@ func TestCliTreeRewrite(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"release list --app api", "deployments --app api"},
 		{"release get 42", "deploys status 42"},
+		{"postgres backup refresh status --plan", "postgres backup refresh status --plan"},
+		{"postgres backup get orders operation", "postgres backup refresh-status orders operation"},
+		{"postgres backup refresh-status orders operation", "postgres backup refresh-status orders operation"},
 		{"release canary advance --app api", "canary advance --app api"},
 		{"release contract resolve id", "deploy resolve-contract id"},
 		{"cron create --path /sync", "crons add --path /sync"},
@@ -210,6 +213,16 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"app instances api", "ps api"},
 		{"test chaos --scenario s", "chaos inject --scenario s"},
 		{"test rehearse", "test rehearse"},
+		{"sandbox job artifact get job --list", "sandbox-jobs artifact job --list"},
+		{"sandbox job debug open job --detach", "sandbox-jobs debug job --detach"},
+		{"sandbox job patch export job --out fix.patch", "sandbox-jobs patch job --out fix.patch"},
+		{"sandbox job retry job --detach", "sandbox-jobs rerun job --detach"},
+		{"sandbox session repo import session owner/repo", "sandbox-sessions checkout session owner/repo"},
+		{"sandbox job artifact job --list", "sandbox-jobs artifact job --list"},
+		{"sandbox job debug job --detach", "sandbox-jobs debug job --detach"},
+		{"sandbox job patch job --out fix.patch", "sandbox-jobs patch job --out fix.patch"},
+		{"sandbox job rerun job --detach", "sandbox-jobs rerun job --detach"},
+		{"sandbox session checkout session owner/repo", "sandbox-sessions checkout session owner/repo"},
 		{"mcp server deploy", "mcp deploy"},
 		{"mcp client call tool", "mcp call tool"},
 		{"mcp serve", "mcp serve"},
@@ -233,6 +246,14 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"bucket deletion create", "bucket deletions start"},
 		{"bucket inventory get", "bucket reconcile status"},
 		{"bucket inventory cancel", "bucket reconcile cancel"},
+		{"bucket sync check restore.json --resume", "bucket sync preflight restore.json --resume"},
+		{"bucket sync recovery review restore.json", "bucket sync review-candidates restore.json"},
+		{"bucket sync recovery apply restore.json --confirm", "bucket sync apply-review restore.json --confirm"},
+		{"bucket sync recovery rollback restore.json", "bucket sync rollback-review restore.json"},
+		{"bucket sync recovery status restore.json", "bucket sync recovery-status restore.json"},
+		{"bucket sync recovery prune restore.json", "bucket sync recovery-cleanup restore.json"},
+		{"bucket sync recovery-cleanup restore.json", "bucket sync recovery-cleanup restore.json"},
+		{"bucket sync apply restore.json --confirm", "bucket sync apply restore.json --confirm"},
 		{"event subscription pause orders", "events subscription-pause orders"},
 		{"event subscription-circuit get orders", "events subscription-circuit-status orders"},
 		{"event backfill create --source s", "events backfill --source s"},
@@ -337,8 +358,8 @@ func TestCliTreeHelpForTodaysCommands(t *testing.T) {
 			}
 		}
 	}
-	if _, stdout, _ := runCLI(t, "preview", "--help"); !strings.Contains(stdout, "gregale preview <create|") {
-		t.Errorf("preview --help must keep today's help:\n%s", stdout)
+	if code, stdout, stderr := runCLI(t, "preview", "--help"); code != 0 || !listsCommand(stdout, "create") || !listsCommand(stdout, "fix") || !listsCommand(stdout, "browser") {
+		t.Errorf("preview help should list the preview commands: %d %s\n%s", code, stderr, stdout)
 	}
 	if _, stdout, _ := runCLI(t, "app", "--help", "--all"); !strings.Contains(stdout, "Access and security:") {
 		t.Errorf("app --help --all must list every option of today's app command:\n%s", stdout)

@@ -45,6 +45,15 @@ if args.check:
 else:
     target.write_text(source)
 
+for name in ("binding_verification_review.go", "binding_verification_run.go", "restored_object_probe.go"):
+    source = (root / "pkg/api" / name).read_text()
+    target = root / "sdk/go/internal/api" / name
+    if args.check:
+        if not target.exists() or target.read_text() != source:
+            raise SystemExit("Go SDK restored-object verification DTO differs from pkg/api: " + name)
+    else:
+        target.write_text(source)
+
 # Creation recovery mirrors the same central budget in the other SDKs.
 limit = re.search(r"\bBindingVerificationCreationReconcileTimeoutMilliseconds\s*=\s*(\d+)", (root / "pkg/api/limits.go").read_text())
 node = re.search(r"\bcreationRecoveryMilliseconds\s*=\s*(\d+)", (root / "sdk/node/src/binding-creation.ts").read_text())

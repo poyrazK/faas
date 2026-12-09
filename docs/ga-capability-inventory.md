@@ -79,7 +79,7 @@ Columns:
   plan limits before anyone depends on them.
 - **internal** is operator tooling, frozen experiments, and features that
   duplicate or decorate others: the route-analysis family (8 rows, except
-  route monitoring), stored workflows, scenario tests, platform tenants, API
+  route monitoring), stored workflows, platform tenants, API
   consumers and monetization, and the internal CI, hosting and mail systems.
 
 **Calls worth a second look**
@@ -136,7 +136,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | # | Capability | Where it lives | Catalog | Gate today | Tier |
 |---|---|---|---|---|---|
 | 24 | Rollback to a named revision | `rollback`, `gregale rollback` | `progressive-rollouts` beta | — | GA |
-| 25 | Progressive rollouts: canary ladder, traffic split, automatic rollback on 5xx | `rollouts`, `gregale canary`, service-abort acceptance receipts (`/v1/apps/{slug}/service-aborts/{attempt_id}`, Go SDK `service_abort_attempts`) | `progressive-rollouts` beta | — | beta |
+| 25 | Progressive rollouts: canary ladder, traffic split, automatic rollback on 5xx | `rollouts`, `gregale canary`, comparison canary advance and abort, service-abort acceptance receipts (`/v1/apps/{slug}/service-aborts/{attempt_id}`, Go SDK `service_abort_attempts`) | `progressive-rollouts` beta | — | beta |
 | 26 | Deployment aliases | `deployment-aliases`, `gregale alias` | **MISSING** | — | beta |
 | 27 | Pull-request previews | `previews` | `pr-previews` ga | — | GA |
 | 28 | Release gates on customer signals | `release-gates` | **MISSING** | — | preview |
@@ -176,7 +176,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | 56 | Crash snapshots | `crash-snapshots` | `crash-snapshots` preview | `env: FAAS_CRASH_SNAPSHOTS` | preview |
 | 57 | Dev Bridge: run one service on a laptop | `/v1/dev`, `gregale dev` | `dev-bridge` internal | `faas_dev_bridge_enabled: false` | internal |
 | 58 | Developer environments: expiring `gregale dev` environments, developer session leases, file watch and sync, live source patch without rebuild | `/v1/dev/sessions`, dashboard `developer_environments` | `developer-environments` preview (journey `TestDevLoop`: edit live in 6.8 s on prod 2026-11-19, fails over 60 s) | plan: `DeveloperApps` | preview |
-| 59 | Scenario tests and release rehearsal: run scenarios against expiring developer environments, record and replay, network fault injection | `/v1/dev/test-runs`, `gregale test`, `gregale chaos` | **MISSING** | — | internal |
+| 59 | Scenario tests and release rehearsal: run scenarios against expiring developer environments, record and replay, network fault injection (beta on every plan, ADR-20261208170000; the contained rehearsal features stay operator-gated and off) | `/v1/dev/test-runs`, `gregale test`, `gregale chaos` | `scenario-tests` beta | `pf: scenario_tests` (default on for every account once flipped) | beta |
 | 60 | Env vars: diff, history and rollback, push / pull, environment clone, secret scanning | `env`, `env-diff`, `gregale env` | **MISSING** | — | GA |
 | 61 | Secrets: sealed values, references, revocations, hot reload without restart, delivery status | `secrets`, `secret-references`, `secret-revocations`, guest `FAAS_SECRETS_RELOAD_*` | **MISSING** | — | GA |
 | 62 | Workload identity: short-lived OIDC tokens for apps | guest-init + vmmd, `/v1/auth/oidc/exchange` | **MISSING** | — | beta |
@@ -249,7 +249,8 @@ internal hosting service and Gregale Agents are already unreachable.
 | 112 | Realtime channels: endpoints, WebSocket and SSE connections held while the app is parked, live publish, direct and principal send, connection operations | realtimed, `realtime/endpoints`, `channels/{channel}/publish`, `principals:send`, `connections` | `realtime`, `realtime-connections` beta | `pf: realtime`; fair use, outbound budget and usage recording on in the units (ADR-1323) | beta |
 | 176 | Realtime preview: retained history, resume protocol and presence, occupancy, tickets, principal access, consumer groups and workers, push, publisher credentials | `channels/{channel}/groups`, `retained-messages`, `occupancy`, `tickets`, `principals`, `push`, `publish-credentials`, `/v1/realtime/workers` | `realtime-channels`, `realtime-occupancy`, `realtime-tickets`, `realtime-access`, `realtime-workers`, `realtime-push`, `realtime-publishers` preview (children of `realtime`) | `pf: realtime_preview` plus `realtime_*` flags and daemon switches, all off on production | preview |
 | 113 | Live queries | livequeryd | **MISSING** | `pf: live_queries` | preview |
-| 114 | AI gateway | outboundd | `ai-gateway` preview | `pf: ai_gateway` | preview |
+| 114 | AI gateway: provider integrations and keys, caps, end-user limits, guardrails, routes, budget alerts, usage, capture and replay (beta, ADR-20261208115402) | outboundd, `/v1/outbound` AI routes, `ai` | `ai-gateway`, `ai-routes`, `ai-usage-limits`, `ai-content-policy`, `ai-request-replay` beta | `pf: ai_gateway` | beta |
+| 178 | Managed prompts and AI access tokens (ADR-20261114180740, ADR-1431) | `/v1/outbound/ai-prompts`, `ai-access-tokens`, `ai prompts`, `ai tokens` | `ai-prompts`, `ai-access-tokens` preview (children of `ai-gateway`) | released per account; public token host off on production | preview |
 | 115 | Outbound integrations and bindings: key pools, probes | outboundd, `/v1/outbound`, `outbound-bindings` | **MISSING** | — | preview |
 | 116 | Data pipelines | | `data-pipelines` internal | — | internal |
 | 117 | Selective data repair | `data-repair` | `selective-data-repair` internal | CLI operator audience | internal |
@@ -276,7 +277,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | 132 | Service map | | `service-map` internal | `pf: service_map` | internal |
 | 133 | Change timeline | `changes` | `change-timeline` internal | `pf: change_timeline` | internal |
 | 134 | Debug: debug bundle and telemetry, dependency view, post-deploy regressions | `debug`, `gregale debug` | **MISSING** | — | beta |
-| 135 | Production debugger: request evidence capture and safe replay (ADR-127) | `debugger` API, OTel spans writer | **MISSING** | — | preview |
+| 135 | Production debugger: request evidence capture and safe replay (ADR-127) | `debugger` API, OTel spans writer, `/v1/apps/{slug}/replay-comparisons/{comparison}/draft` and draft verification | **MISSING** | — | preview |
 | 136 | Wake timeline | `wake-timeline` | **MISSING** | — | GA |
 | 137 | App health assessment, read without waking the app | `/v1/apps/{slug}/health` | **MISSING** | — | beta |
 | 138 | Audit log | `audit-events` | **MISSING** | — | GA |

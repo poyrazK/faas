@@ -56,6 +56,11 @@ func copySourceConditions(r *http.Request) (objectstorage.CopySourceConditions, 
 			*date.target = &t
 		}
 	}
+	for _, name := range []string{"X-Amz-Copy-Source-If-Match", "X-Amz-Copy-Source-If-None-Match"} {
+		if values, present := r.Header[http.CanonicalHeaderKey(name)]; present && (len(values) != 1 || values[0] == "") {
+			return c, false
+		}
+	}
 	return c, c.Valid()
 }
 
@@ -81,11 +86,6 @@ func (h *Handler) validCopyBody(w http.ResponseWriter, r *http.Request, req requ
 
 func gatewayCopyConditions(w http.ResponseWriter, r *http.Request, req requestContext) (objectstorage.CopySourceConditions, bool) {
 	c, valid := copySourceConditions(r)
-	for _, name := range []string{"X-Amz-Copy-Source-If-Match", "X-Amz-Copy-Source-If-None-Match"} {
-		if values, present := r.Header[http.CanonicalHeaderKey(name)]; present && (len(values) != 1 || values[0] == "") {
-			valid = false
-		}
-	}
 	if !valid {
 		writeS3Error(w, http.StatusBadRequest, "InvalidArgument", "The copy source conditions are invalid.", r.URL.Path, req.requestID)
 	}

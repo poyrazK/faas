@@ -12,8 +12,8 @@
 //     sealdomain.LoadReaderIdentities. gregalectl, pkg/secretbox and
 //     pkg/sealdomain are the sanctioned loaders and are not counted.
 //   - plain: every bytea column in schema.sql is registered to a seal
-//     domain, is a probe or known plaintext secret, or is listed as not
-//     sealed. A new sealed column must name its domain.
+//     domain, is a probe or known plaintext secret, or is explicitly
+//     registered as caller-key ciphertext or non-secret data.
 //
 // A finding missing from the baseline fails, and so does a baseline entry
 // that no longer occurs, so the file stays exact. Run with -write to
@@ -308,7 +308,12 @@ func scanPlainColumns(schemaPath string) ([]string, error) {
 		return nil, err
 	}
 	known := map[string]bool{}
-	for _, c := range slices.Concat(sealdomain.ProbeColumns, sealdomain.PlaintextSecretColumns, sealdomain.NonSecretColumns) {
+	for _, c := range slices.Concat(
+		sealdomain.ProbeColumns,
+		sealdomain.PlaintextSecretColumns,
+		sealdomain.CallerKeyEncryptedColumns,
+		sealdomain.NonSecretColumns,
+	) {
 		known[c.String()] = true
 	}
 	var out []string

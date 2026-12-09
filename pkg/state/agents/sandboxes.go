@@ -118,6 +118,8 @@ type Sandbox struct {
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string
+	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
+	Docker bool
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
@@ -149,7 +151,9 @@ type SandboxAdmission struct {
 	CaptureBodies bool
 	// Dialogs is a browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
-	Dialogs        string
+	Dialogs string
+	// Docker starts a Docker Engine in the session (ADR-20261207161113 §1).
+	Docker         bool
 	AccountID      string
 	TenantID       string
 	Kind           string
@@ -168,9 +172,10 @@ type SandboxAdmission struct {
 	// (ADR-1161). agentd claims the session once the image is ready.
 	ImageRef   string
 	ImageJobID string
-	// TemplateID boots the session from a sandbox template's newest
-	// finished build; ImageRef is then template:<name>.
-	TemplateID string
+	// TemplateID boots the session from the pinned build, if present, or the
+	// newest finished build. ImageRef is then template:<name>.
+	TemplateID    string
+	TemplateBuild *SandboxJobTemplateBuild
 	// Browser boots the session with the sandbox browser running.
 	Browser bool
 	// DesktopResolution makes a preset desktop session's screen,
@@ -217,15 +222,19 @@ func (s *Store) CreateSandbox(ctx context.Context, a SandboxAdmission) (Sandbox,
 	if err != nil {
 		return Sandbox{}, fmt.Errorf("encode labels: %w", err)
 	}
-	var id string
+	var out Sandbox
 	err = s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
-		id, err = s.insertSandbox(ctx, tx, a, labels)
+		id, err := s.insertSandbox(ctx, tx, a, labels)
+		if err != nil {
+			return err
+		}
+		out, err = s.sandboxIn(ctx, tx, a.AccountID, id)
 		return err
 	})
 	if err != nil {
 		return Sandbox{}, err
 	}
-	return s.Sandbox(ctx, a.AccountID, id)
+	return out, nil
 }
 
 // CreateSandboxes inserts n queued sessions alike in one transaction under
@@ -295,6 +304,17 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if requiresAppRead && (!a.AppReadAllowed || a.TenantID != "") {
 		return "", ErrSandboxAppReadRequired
 	}
+	if build := a.TemplateBuild; build != nil {
+		available, err := s.q.SandboxTemplateBuildAvailable(ctx, tx, sqlc.SandboxTemplateBuildAvailableParams{
+			AccountID: a.AccountID, TemplateID: a.TemplateID, BuildID: build.BuildID,
+		})
+		if err != nil {
+			return "", fmt.Errorf("check pinned sandbox template build: %w", err)
+		}
+		if !available {
+			return "", ErrSandboxTemplateBuildUnavailable
+		}
+	}
 	if a.EgressProxyID != "" {
 		// Delete holds the same lock (ADR-20261202083459 §3).
 		present, err := s.q.SandboxEgressProxyExists(ctx, tx, sqlc.SandboxEgressProxyExistsParams{ID: a.EgressProxyID, AccountID: a.AccountID})
@@ -331,7 +351,8 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
 		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
-		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs)}
+		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
+		Docker: a.Docker}
 	if requiresAppRead && a.ImageJobID != "" {
 		key, err := s.q.LockReadySandboxRegistryImage(ctx, tx, sqlc.LockReadySandboxRegistryImageParams{
 			JobID: a.ImageJobID, AccountID: a.AccountID, ImageRef: a.ImageRef,
@@ -361,6 +382,12 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	params.GeoLatitude, params.GeoLongitude, params.GeoAccuracyM = a.Locale.geoParams()
 	params.Device, params.UserAgent = optText(a.Device.Device), optText(a.Device.UserAgent)
 	params.ViewportWidth, params.ViewportHeight, params.ViewportScale, params.ViewportMobile = a.Device.viewportParams()
+	if build := a.TemplateBuild; build != nil {
+		params.TemplateBuildID = optText(build.BuildID)
+		params.TemplateStartCmd = optText(build.StartCmd)
+		params.TemplateReadyCmd = optText(build.ReadyCmd)
+		params.TemplateReadyTimeoutS = optInt(build.ReadyTimeoutSec)
+	}
 	if a.Task != nil {
 		params.TaskKind, params.TaskUrl, params.TaskMaxChars = optText(a.Task.Kind), optText(a.Task.URL), optInt(a.Task.MaxChars)
 	}
@@ -617,7 +644,7 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs}
+		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

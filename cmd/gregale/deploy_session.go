@@ -55,10 +55,11 @@ type deploySessionUpload struct {
 }
 
 type savedDeploySession struct {
-	record   deploySessionRecord
-	path     string
-	resuming bool
-	key      string
+	record         deploySessionRecord
+	path           string
+	resuming       bool
+	key            string
+	resumeOverride string
 	// warnings are this run's advisory notices for the receipt (for
 	// example credential-looking files in a local-files upload). They are
 	// not saved: a resume does not upload again.
@@ -228,6 +229,10 @@ func writePrivateDeployState(path string, record any) error {
 }
 
 func loadSavedDeploySession(c *Client, path string) (*savedDeploySession, error) {
+	return loadDeploySessionForConnection(deployConnection(c), path)
+}
+
+func loadDeploySessionForConnection(connection, path string) (*savedDeploySession, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -241,7 +246,7 @@ func loadSavedDeploySession(c *Client, path string) (*savedDeploySession, error)
 	if r.Project != nil {
 		slugValid = api.ValidProjectSlug(r.AppSlug)
 	}
-	if r.Version != deploySessionVersion || !validDeploySessionID(r.ID) || filepath.Base(path) != r.ID+".json" || r.Connection != deployConnection(c) || !slugValid || r.CreatedAt.IsZero() {
+	if r.Version != deploySessionVersion || !validDeploySessionID(r.ID) || filepath.Base(path) != r.ID+".json" || r.Connection != connection || !slugValid || r.CreatedAt.IsZero() {
 		return nil, errors.New("deploy session has an unsupported format or a different connection")
 	}
 	if r.AttemptID != "" && !api.ValidDeploymentAttemptID(r.AttemptID) {
@@ -353,6 +358,9 @@ func (s *savedDeploySession) recoveryWithTimeout(stage string, timeout time.Dura
 	if s.shouldCleanPolicies() && s.hasStagedSettingsToRestore() {
 		r.setResumeCommand(s.resumeCommandWithTimeout(timeout))
 		r.Hint = "No deployment needs to be submitted to recover this attempt. Resume the saved deploy to finish saved deployment settings cleanup; concurrent edits are preserved."
+	}
+	if s.resumeOverride != "" && !s.shouldCleanPolicies() && s.record.Outcome != deploySubmissionRejected {
+		r.setResumeCommand(s.resumeOverride)
 	}
 	return r
 }

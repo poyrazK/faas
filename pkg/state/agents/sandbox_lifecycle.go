@@ -39,8 +39,9 @@ type SandboxClaim struct {
 	// ImageKey is the seller image's artifact (drive1) in the artifact
 	// store; ImageMissing marks a session from an image that is no longer
 	// ready. A preset session has neither.
-	ImageKey     string
-	ImageMissing bool
+	ImageKey        string
+	ImageMissing    bool
+	TemplateBuildID string
 	// StartCmd, ReadyCmd and ReadyTimeout are a template session's
 	// commands; empty for any other session.
 	StartCmd     string
@@ -58,6 +59,9 @@ type SandboxClaim struct {
 	DesktopResolution string
 	// Record records the session's browser (ADR-20261201081510 §2).
 	Record bool
+	// Exec marks a session gregale_sandbox opened: it takes exec and file
+	// actions (ADR-20261207200000 §2).
+	Exec bool
 	// Locale is the session's locale, timezone and location
 	// (ADR-20261204171327 §1): its start commands carry them.
 	Locale SessionLocale
@@ -70,6 +74,9 @@ type SandboxClaim struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2), "" for auto; its start command carries it.
 	Dialogs string
+	// Docker starts a Docker Engine in the session before it is ready
+	// (ADR-20261207161113 §3).
+	Docker bool
 	// Task is the session's sandbox task, if it is one
 	// (ADR-20261116182615 §3).
 	Task *SandboxTask
@@ -244,12 +251,12 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		VolumeGB: int(row.VolumeGb), VolumeBackupID: volumeBackup, VolumeNodeID: row.VolumeNodeID,
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,
-		ImageMissing: row.FromImage && row.ImageKey == "", StartCmd: row.StartCmd, ReadyCmd: row.ReadyCmd,
-		ReadyTimeout: time.Duration(row.ReadyTimeoutS) * time.Second, Browser: row.Browser, DesktopResolution: row.DesktopResolution, Record: row.Record, Task: task, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, LeaseToken: token,
+		ImageMissing: row.FromImage && row.ImageKey == "", TemplateBuildID: row.TemplateBuildID, StartCmd: row.StartCmd, ReadyCmd: row.ReadyCmd,
+		ReadyTimeout: time.Duration(row.ReadyTimeoutS) * time.Second, Browser: row.Browser, DesktopResolution: row.DesktopResolution, Record: row.Record, Exec: api.IsSandboxExecActionKind(row.FirstActionKind), Task: task, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, LeaseToken: token,
 		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs,
+		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
 			ExpiresAt: row.ExpiresAt.Time.UTC()}}, nil
 }
@@ -309,11 +316,19 @@ func (s *Store) CancelSandboxPause(ctx context.Context, id, token string, frozen
 
 // ReturnSandboxResume puts a resume that never booted back to paused, its
 // capture kept. retry leaves the resume asked for.
-func (s *Store) ReturnSandboxResume(ctx context.Context, id, token string, retry bool, after time.Duration) error {
-	n, err := s.q.ReturnSandboxSessionResume(ctx, s.pool, sqlc.ReturnSandboxSessionResumeParams{Retry: retry,
-		RetrySeconds: after.Seconds(), SessionID: id, LeaseToken: token})
+func (s *Store) ReturnSandboxResume(ctx context.Context, id, token string, retry bool, after time.Duration, refused *SandboxRefusal) error {
+	p := sqlc.ReturnSandboxSessionResumeParams{Retry: retry, RetrySeconds: after.Seconds(), SessionID: id, LeaseToken: token}
+	if refused != nil {
+		p.OutcomeCode = pgtype.Text{String: refused.Code, Valid: true}
+		p.OutcomeMessage = pgtype.Text{String: refused.Message, Valid: true}
+	}
+	n, err := s.q.ReturnSandboxSessionResume(ctx, s.pool, p)
 	return fenced(n, err, "return session resume")
 }
+
+// SandboxRefusal says why a resume did not start; the paused session shows
+// it as its outcome until it resumes (ADR-20261207161113 §1).
+type SandboxRefusal struct{ Code, Message string }
 
 // TouchSandboxCaptures records that a sweep found these captures not yet
 // uploaded, so the next sweeps look at others first.

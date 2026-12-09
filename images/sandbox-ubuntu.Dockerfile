@@ -62,6 +62,24 @@ RUN usermod -l app -d /home/app -m ubuntu && \
     mkdir -p /workspace && \
     chown 1000:1000 /workspace
 
+# ADR-20261207161113 §2: the Docker Engine guest-init starts for docker: true
+# sessions, with legacy iptables (the guest kernel has no NFT_MASQ). After
+# the user rename, so app joins the docker group.
+ARG DOCKER_VERSION=29.10.1
+ARG DOCKER_SHA256=061642059fa7f2ed9b2f04a327a951cff4249585cf04b2661c2a6539197c9962
+ARG DOCKER_COMPOSE_VERSION=5.8.1
+ARG DOCKER_COMPOSE_SHA256=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+ARG DOCKER_BUILDX_VERSION=0.39.1
+ARG DOCKER_BUILDX_SHA256=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+ARG CONTAINERD_VERSION=2.4.3
+ARG CONTAINERD_SHA256=3c04696609939393e9943924009ce39177bdf0718d742b35796cb2b42adcbf05
+COPY --chmod=0755 images/install-docker-engine.sh /tmp/install-docker-engine.sh
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends iptables && \
+    /tmp/install-docker-engine.sh && \
+    rm -f /tmp/install-docker-engine.sh && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+
 WORKDIR /workspace
 
 # Layer extraction keeps only permission bits, so imaged restores setuid on

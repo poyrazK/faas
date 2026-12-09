@@ -76,7 +76,7 @@ type planReplayArgs struct {
 	EventIDs []string `json:"event_ids,omitempty" jsonschema:"Up to 50 dead-letter event IDs to replay; or set all"`
 	All      bool     `json:"all,omitempty" jsonschema:"Replay the oldest dead letters, up to limit"`
 	Limit    int      `json:"limit,omitempty" jsonschema:"With all: 1 to 200; default 100"`
-	Reason   string   `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason   string   `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type replayRequest struct {
@@ -91,7 +91,7 @@ type planWorkflowRecoveryArgs struct {
 	RunID  string   `json:"run_id,omitempty" jsonschema:"retry_step, resume, cancel: the run"`
 	Step   string   `json:"step,omitempty" jsonschema:"retry_step: the failed step's name"`
 	RunIDs []string `json:"run_ids,omitempty" jsonschema:"cancel_queued: up to 50 runs that have not started"`
-	Reason string   `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason string   `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type workflowRecoveryRequest struct {
@@ -125,7 +125,7 @@ type planMonitoringArgs struct {
 	SLO       *api.CreateSLORequest            `json:"slo,omitempty" jsonschema:"create slo: name, sli (availability or latency), latency_threshold_ms, objective_pct, window_days"`
 	Synthetic *api.CreateSyntheticCheckRequest `json:"synthetic,omitempty" jsonschema:"create synthetic: name, method, path, expected_status, timeout_ms, interval_seconds"`
 	Alert     *alertSpec                       `json:"alert,omitempty"`
-	Reason    string                           `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason    string                           `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type monitoringRequest struct {

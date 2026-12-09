@@ -4,11 +4,14 @@ package credentialprobe
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialprobe/sqlc"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 )
@@ -33,6 +36,10 @@ func ConnectCredentialSQL(ctx context.Context, dsn string) (*pgx.Conn, error) {
 	}
 	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && (pgErr.Code == pgerrcode.InvalidPassword || pgErr.Code == pgerrcode.InvalidAuthorizationSpecification) {
+			return nil, pgerrors.ErrAuthenticationFailed
+		}
 		return nil, pgerrors.ErrUnavailable
 	}
 	return conn, nil

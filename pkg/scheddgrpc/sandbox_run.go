@@ -56,14 +56,15 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 	admission := sched.SandboxAdmission{SandboxID: start.GetSandboxId(), AccountID: start.GetAccountId(), Plan: api.Plan(start.GetPlan()),
 		RAMMB: int(start.GetRamMb()), VCPU: int(start.GetVcpu()), CPUMillicores: int(start.GetCpuMillicores()),
 		Network: start.GetNetworkMode(), WorkspaceKey: start.GetWorkspaceKey(), ImageKey: start.GetImageKey(),
-		StartCmd: start.GetStartCmd(), ReadyCmd: start.GetReadyCmd(), ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond,
+		PinnedTemplateBuild: start.GetPinnedTemplateBuild(),
+		StartCmd:            start.GetStartCmd(), ReadyCmd: start.GetReadyCmd(), ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond,
 		Browser: start.GetBrowser(), BrowserProfile: browserProfileFromProto(start.GetBrowserProfile()),
 		BrowserRecording: browserRecordingFromProto(start.GetBrowserRecording()), Task: sandboxTaskFromProto(start.GetTask()),
 		EgressAllow: start.GetEgressAllow(), EgressDeny: start.GetEgressDeny(), WebDomainLog: start.GetWebDomainLog(),
 		Persistent: start.GetPersistent(), Base: start.GetBase(),
 		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(),
 		Locale: sandboxLocaleFromProto(start.GetLocale()), Device: sandboxDeviceFromProto(start.GetDevice()),
-		CaptureBodies: start.GetBrowserCaptureBodies(), Dialogs: start.GetBrowserDialogs(),
+		CaptureBodies: start.GetBrowserCaptureBodies(), Dialogs: start.GetBrowserDialogs(), Docker: start.GetDocker(),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
@@ -125,7 +126,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		},
 		PersistDone: func(_ context.Context, d sched.SandboxPersistDone) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PersistDone{PersistDone: &scheddpb.SandboxRunPersistDone{
-				RequestId: d.RequestID, SnapshotId: d.SnapshotID, Bytes: d.Bytes, Sha256: d.SHA256, Failed: d.Failed, SealedKey: d.SealedKey}}})
+				RequestId: d.RequestID, SnapshotId: d.SnapshotID, Bytes: d.Bytes, Sha256: d.SHA256, Failed: d.Failed, SealedKey: d.SealedKey, UnpackedBytes: d.UnpackedBytes}}})
 		},
 		Usage: func(_ context.Context, u sched.AgentRunUsage) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Usage{Usage: agentRunUsageToProto(u)}})
@@ -263,7 +264,7 @@ func sandboxActionFromProto(a *scheddpb.SandboxRunAction) *sched.SandboxAction {
 		Values: a.GetValues(), WaitFor: a.GetWaitFor(), WaitMS: a.GetWaitMs(), Paths: a.GetPaths(), Tab: int(a.GetTab()),
 		Desktop: desktopActionFromProto(a.GetDesktop()), MCPTool: a.GetMcpTool(), MCPArguments: a.GetMcpArguments(),
 		Capture: sandboxCaptureFromProto(a.GetCapture()), Dialog: sandboxDialogFromProto(a.GetDialog()),
-		StorageState: sandboxStorageStateFromProto(a.GetStorageState())}
+		StorageState: sandboxStorageStateFromProto(a.GetStorageState()), Exec: sandboxExecFromProto(a.GetExec())}
 }
 
 // sandboxStorageStateFromProto is a storage state action's workspace file
@@ -273,6 +274,16 @@ func sandboxStorageStateFromProto(s *scheddpb.SandboxRunStorageState) *api.Sandb
 		return nil
 	}
 	return &api.SandboxBrowserStorageState{Path: s.GetPath(), Remove: s.GetRemove()}
+}
+
+// sandboxExecFromProto is an exec session action's fields
+// (ADR-20261207200000 §2), nil when the action is not one.
+func sandboxExecFromProto(e *scheddpb.SandboxRunExecAction) *api.SandboxExecAction {
+	if e == nil {
+		return nil
+	}
+	return &api.SandboxExecAction{Argv: e.GetArgv(), Shell: e.GetShell(), Workdir: e.GetWorkdir(), Env: e.GetEnv(),
+		TimeoutS: int(e.GetTimeoutS()), Path: e.GetPath(), Content: e.GetContent(), Mode: e.GetMode(), Depth: int(e.GetDepth())}
 }
 
 // sandboxDialogFromProto is an action's answer to a JavaScript dialog
@@ -300,9 +311,19 @@ func desktopActionFromProto(d *scheddpb.SandboxRunDesktopAction) *sched.SandboxD
 	if d == nil {
 		return nil
 	}
-	return &sched.SandboxDesktopAction{X: int(d.GetX()), Y: int(d.GetY()), HasPoint: d.GetHasPoint(), ToX: int(d.GetToX()), ToY: int(d.GetToY()),
+	out := &sched.SandboxDesktopAction{X: int(d.GetX()), Y: int(d.GetY()), HasPoint: d.GetHasPoint(), ToX: int(d.GetToX()), ToY: int(d.GetToY()),
 		Button: d.GetButton(), Double: d.GetDouble(), Triple: d.GetTriple(), Amount: int(d.GetAmount()), Keys: d.GetKeys(), App: d.GetApp(), AppArgs: d.GetAppArgs(),
 		Target: d.GetTarget(), SettleMS: int(d.GetSettleMs()), Ref: int(d.GetRef()), ElementAction: d.GetElementAction(), Scope: d.GetScope()}
+	// A desktop_steps action's steps (ADR-20261124075005 amendment 23); a
+	// step's own steps are dropped, as vmmd refuses them.
+	for _, st := range d.GetSteps() {
+		var fields *sched.SandboxDesktopAction
+		if sd := st.GetDesktop(); sd != nil && len(sd.GetSteps()) == 0 {
+			fields = desktopActionFromProto(sd)
+		}
+		out.Steps = append(out.Steps, sched.SandboxDesktopStep{Kind: st.GetKind(), Text: st.GetText(), Direction: st.GetDirection(), Desktop: fields})
+	}
+	return out
 }
 
 // DeleteSandboxVolume removes a persistent session's workspace volume from

@@ -65,6 +65,27 @@ func listenControl(path string) (net.Listener, error) {
 // the retry the 503 and Retry-After invite usually succeeds.
 const resumingBody = "Service unavailable: the app is resuming; retry"
 
+// gateHeader names the gate state that refused a request, so the hop in
+// front (forwardd, P2) can tell a frozen instance, which it wakes, from one
+// being torn down.
+const gateHeader = "X-Faas-Bridge-Gate"
+
+// refuseRequest answers a request the gate did not admit. A request whose
+// client went away gets no answer.
+func refuseRequest(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, instancebridge.ErrResuming):
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, resumingBody, http.StatusServiceUnavailable)
+	case errors.Is(err, instancebridge.ErrFrozen):
+		w.Header().Set(gateHeader, instancebridge.GateFrozen)
+		http.Error(w, "Service unavailable: the app is frozen", http.StatusServiceUnavailable)
+	case errors.Is(err, instancebridge.ErrClosing):
+		w.Header().Set(gateHeader, instancebridge.GateClosing)
+		http.Error(w, "Service unavailable: the app is shutting down", http.StatusServiceUnavailable)
+	}
+}
+
 // countRequests admits every HTTP request through the gate and counts it
 // from its arrival to its handler's return, which for a streamed response is
 // the end of the stream. A quiet gate holds the request until vmmd resumes
@@ -73,10 +94,7 @@ func countRequests(next http.Handler, counters *instancebridge.Counters) http.Ha
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		end, err := counters.AdmitRequest(r.Context())
 		if err != nil {
-			if errors.Is(err, instancebridge.ErrResuming) {
-				w.Header().Set("Retry-After", "1")
-				http.Error(w, resumingBody, http.StatusServiceUnavailable)
-			}
+			refuseRequest(w, err)
 			return
 		}
 		defer end()

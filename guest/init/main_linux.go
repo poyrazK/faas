@@ -408,6 +408,11 @@ func boot() error {
 	if err != nil {
 		return err
 	}
+	if err := applyComposeHosts(guestHostsPath, manifest); err != nil {
+		// Like the platform's own hosts entries, a failure only logs: the
+		// app may not need the names (ADR-20261208090000).
+		slog.Default().Warn("compose hostname and extra_hosts", "err", err)
+	}
 	// ADR-047 (amended 2026-11-12): watch state-shaped directories,
 	// including data/ and db/ under the app's working directory, and ship
 	// each written path once over vsock port 1025. Tolerated — the
@@ -2126,6 +2131,9 @@ func buildArgv(m api.BuildManifest) []string {
 			for i, key := range m.DockerfileBuild.SSH {
 				argv = append(argv, "--ssh", key.ID+"="+buildSSHKeyPath(i))
 			}
+			// build.cache_from, network, extra_hosts, shm_size, ulimits and
+			// labels (ADR-20261208130000).
+			argv = append(argv, m.DockerfileBuild.BuildKitArgs()...)
 		}
 		for _, key := range publicBuildURLKeys(m.PublicBuildURLs) {
 			argv = append(argv, "--opt", "build-arg:"+key+"="+m.PublicBuildURLs[key])

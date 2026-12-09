@@ -21,7 +21,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/edgejwks"
@@ -52,8 +55,15 @@ type Claims struct {
 	// Ref and EventName are GitHub Actions' ref and event_name claims
 	// ("" from other issuers); the exchange decides from them what a
 	// workflow may deploy (ADR-20261101100000).
-	Ref       string
-	EventName string
+	Ref          string
+	EventName    string
+	SHA          string
+	RunID        string
+	RunAttempt   string
+	Repository   string
+	RepositoryID string
+	WorkflowRef  string
+	CheckRunID   string
 }
 
 // edgeJWKSVerifier is the production impl. Composition over
@@ -108,18 +118,25 @@ func (a *edgeJWKSVerifier) Verify(ctx context.Context, rawToken string, p *OIDCT
 		Algorithms:            p.Algorithms,
 		RequiredClaims:        p.RequiredClaims,
 		RequiredClaimPatterns: subjectPatternAsClaim(p.SubjectPattern),
-		ExtractClaims:         []string{"ref", "event_name"},
+		ExtractClaims:         []string{"ref", "event_name", "sha", "run_id", "run_attempt", "repository", "repository_id", "check_run_id", "workflow_ref"},
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &Claims{
-		Subject:   src.Subject,
-		Issuer:    src.Issuer,
-		Aud:       src.Aud,
-		Exp:       src.Exp,
-		Ref:       src.Custom["ref"],
-		EventName: src.Custom["event_name"],
+		Subject:      src.Subject,
+		Issuer:       src.Issuer,
+		Aud:          src.Aud,
+		Exp:          src.Exp,
+		Ref:          src.Custom["ref"],
+		EventName:    src.Custom["event_name"],
+		SHA:          src.Custom["sha"],
+		RunID:        src.Custom["run_id"],
+		RunAttempt:   src.Custom["run_attempt"],
+		Repository:   src.Custom["repository"],
+		RepositoryID: src.Custom["repository_id"],
+		CheckRunID:   githubCheckRunID(src.Custom["check_run_id"]),
+		WorkflowRef:  src.Custom["workflow_ref"],
 		// JTI is extracted at the caller from the raw payload because
 		// pkg/edgejwks.Claims doesn't carry it — the standard claim
 		// is non-required and most IdPs omit it. The handler decodes
@@ -137,4 +154,17 @@ func subjectPatternAsClaim(pattern string) map[string]string {
 		return nil
 	}
 	return map[string]string{"sub": pattern}
+}
+
+// JWT numeric claims are projected as decimal or scientific notation by edgejwks.
+// Normalize a safe integer without changing IDs that the issuer sent as strings.
+func githubCheckRunID(value string) string {
+	if !strings.ContainsAny(value, "eE") {
+		return value
+	}
+	number, err := strconv.ParseFloat(value, 64)
+	if err != nil || number <= 0 || number >= 1<<53 || number != math.Trunc(number) {
+		return ""
+	}
+	return strconv.FormatInt(int64(number), 10)
 }

@@ -53,12 +53,25 @@ func (s *PgStore) SetBindingReleasePolicy(ctx context.Context, accountID, appID,
 	if api.ValidateBindingReleasePolicyRequest(r) != nil || api.ValidateScope(normalizedDeploymentScope(scope)) != nil {
 		return api.BindingReleasePolicy{}, ErrInvalidArgument
 	}
-	current, err := s.GetBindingReleasePolicy(ctx, accountID, appID, scope)
+	q := sqlc.New()
+	old, err := q.ReadBindingReleasePolicy(ctx, s.pool, sqlc.ReadBindingReleasePolicyParams{AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), Scope: normalizedDeploymentScope(scope)})
+	if err != nil {
+		return api.BindingReleasePolicy{}, mapErr(err)
+	}
+	current, err := decodeBindingReleasePolicy(old, appID, scope)
 	if err != nil {
 		return current, err
 	}
 	if current.Revision != *r.ExpectedRevision {
 		return current, ErrBindingReleasePolicyRevision
+	}
+	existing, err := decodeEnvironmentObjectStorageProbes(old)
+	if err != nil {
+		return current, err
+	}
+	probes, err := json.Marshal(updatedEnvironmentObjectStorageProbes(existing, r, time.Now()))
+	if err != nil {
+		return current, err
 	}
 	age := api.DefaultBindingVerificationAge
 	if r.MaxVerificationAge != "" {
@@ -80,12 +93,11 @@ func (s *PgStore) SetBindingReleasePolicy(ctx context.Context, accountID, appID,
 	if err != nil {
 		return current, fmt.Errorf("encode queue release requirements: %w", err)
 	}
-	q := sqlc.New()
 	var body []byte
 	if *r.ExpectedRevision == 0 {
-		body, err = q.WriteBindingReleasePolicy(ctx, s.pool, sqlc.WriteBindingReleasePolicyParams{AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), Scope: normalizedDeploymentScope(scope), Mode: r.Mode, ExpectedRevision: *r.ExpectedRevision, MaxAgeSeconds: int64(age / time.Second), RequireApplicationAck: r.RequireApplicationAck, Reason: r.Reason, ObjectStorageRequirements: encoded, QueueRequirements: encodedQueues})
+		body, err = q.WriteBindingReleasePolicy(ctx, s.pool, sqlc.WriteBindingReleasePolicyParams{AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), Scope: normalizedDeploymentScope(scope), Mode: r.Mode, ExpectedRevision: *r.ExpectedRevision, MaxAgeSeconds: int64(age / time.Second), RequireApplicationAck: r.RequireApplicationAck, Reason: r.Reason, ObjectStorageRequirements: encoded, QueueRequirements: encodedQueues, EnvironmentObjectStorageProbes: probes})
 	} else {
-		body, err = q.UpdateBindingReleasePolicy(ctx, s.pool, sqlc.UpdateBindingReleasePolicyParams{AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), Scope: normalizedDeploymentScope(scope), Mode: r.Mode, ExpectedRevision: *r.ExpectedRevision, MaxAgeSeconds: int64(age / time.Second), RequireApplicationAck: r.RequireApplicationAck, Reason: r.Reason, ObjectStorageRequirements: encoded, QueueRequirements: encodedQueues})
+		body, err = q.UpdateBindingReleasePolicy(ctx, s.pool, sqlc.UpdateBindingReleasePolicyParams{AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), Scope: normalizedDeploymentScope(scope), Mode: r.Mode, ExpectedRevision: *r.ExpectedRevision, MaxAgeSeconds: int64(age / time.Second), RequireApplicationAck: r.RequireApplicationAck, Reason: r.Reason, ObjectStorageRequirements: encoded, QueueRequirements: encodedQueues, EnvironmentObjectStorageProbes: probes})
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return current, ErrBindingReleasePolicyRevision

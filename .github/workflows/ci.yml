@@ -1974,6 +1974,14 @@ jobs:
         run: make deploy-action-head-check
       - name: Gregale environment preflight Action contract
         run: make environment-preflight-action-check
+      - name: Gregale protected PR preview Action contract
+        run: make preview-verification-action-check
+      - name: Gregale PostgreSQL baseline Action contract
+        run: make postgres-schema-baseline-action-check
+      - name: Gregale PostgreSQL migration Action contract
+        run: make postgres-migration-action-check
+      - name: Gregale PostgreSQL promotion verification Action contract
+        run: python3 scripts/ci/postgres_promotion_verify_action_test.py
       - name: synthetic-canary alert payload tests
         run: make canary-alert-test
 

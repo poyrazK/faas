@@ -27,6 +27,16 @@ import type { ObjectBucketVersioningRequest } from '../models/ObjectBucketVersio
 import type { ObjectCapacityReconciliation } from '../models/ObjectCapacityReconciliation.js';
 import type { ObjectDeletion } from '../models/ObjectDeletion.js';
 import type { ObjectDeletionRequest } from '../models/ObjectDeletionRequest.js';
+import type { ObjectDerivePurgeRequest } from '../models/ObjectDerivePurgeRequest.js';
+import type { ObjectDerivePurgeResult } from '../models/ObjectDerivePurgeResult.js';
+import type { ObjectDeriveRules } from '../models/ObjectDeriveRules.js';
+import type { ObjectDeriveRulesRequest } from '../models/ObjectDeriveRulesRequest.js';
+import type { ObjectDownloadPartBatch } from '../models/ObjectDownloadPartBatch.js';
+import type { ObjectDownloadPartBatchRelease } from '../models/ObjectDownloadPartBatchRelease.js';
+import type { ObjectDownloadPartBatchReleaseRequest } from '../models/ObjectDownloadPartBatchReleaseRequest.js';
+import type { ObjectDownloadPartBatchRequest } from '../models/ObjectDownloadPartBatchRequest.js';
+import type { ObjectDownloadPlan } from '../models/ObjectDownloadPlan.js';
+import type { ObjectDownloadPlanRequest } from '../models/ObjectDownloadPlanRequest.js';
 import type { ObjectEncryptionCapabilities } from '../models/ObjectEncryptionCapabilities.js';
 import type { ObjectLifecycleDeletionList } from '../models/ObjectLifecycleDeletionList.js';
 import type { ObjectLifecyclePreview } from '../models/ObjectLifecyclePreview.js';
@@ -46,6 +56,9 @@ import type { ObjectSignRequest } from '../models/ObjectSignRequest.js';
 import type { ObjectStorageComputeBinding } from '../models/ObjectStorageComputeBinding.js';
 import type { ObjectStorageComputeBindingList } from '../models/ObjectStorageComputeBindingList.js';
 import type { ObjectStorageUsageResponse } from '../models/ObjectStorageUsageResponse.js';
+import type { ObjectSyncChecksum } from '../models/ObjectSyncChecksum.js';
+import type { ObjectSyncHeadBatch } from '../models/ObjectSyncHeadBatch.js';
+import type { ObjectSyncHeadBatchRequest } from '../models/ObjectSyncHeadBatchRequest.js';
 import type { ObjectTaggingRequest } from '../models/ObjectTaggingRequest.js';
 import type { ObjectTaggingResult } from '../models/ObjectTaggingResult.js';
 import type { ObjectUploadRoute } from '../models/ObjectUploadRoute.js';
@@ -1339,6 +1352,141 @@ export class StorageService {
     });
   }
   /**
+   * List a bucket's derive rules
+   * Preview (object-storage-derive). Requires the bucket read grant. A derive rule renders a missing object of a public bucket once through the app and keeps it in the bucket.
+   * @returns ObjectDeriveRules The bucket's derive rules
+   * @returns Problem Bucket not found, or no read grant on it
+   * @throws ApiError
+   */
+  public static listObjectDeriveRules({
+    slug,
+    bucket,
+  }: {
+    /**
+     * App that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Public bucket whose derive rules are managed.
+     */
+    bucket: string,
+  }): CancelablePromise<ObjectDeriveRules | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/derive-rules',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+    });
+  }
+  /**
+   * Replace the derive rules one owner set
+   * Preview (object-storage-derive), Hobby and higher. Replaces the rules set by managed_by (api, the default, or manifest) and keeps the other owner's; a name the other owner holds answers 409 object_derive_rule_owned. Rules exist only on public buckets (409 object_derive_requires_public_bucket); a bucket holds up to 20.
+   * @returns ObjectDeriveRules The bucket's whole rule set
+   * @returns Problem Invalid rules, a private bucket, a name clash, the preview not released or access denied
+   * @throws ApiError
+   */
+  public static putObjectDeriveRules({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Public bucket whose derive rules are managed.
+     */
+    bucket: string,
+    requestBody: ObjectDeriveRulesRequest,
+  }): CancelablePromise<ObjectDeriveRules | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/buckets/{bucket}/derive-rules',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Delete a derive rule
+   * Preview (object-storage-derive). The objects the rule rendered stay in the bucket.
+   * @returns Problem Rule not found or access denied
+   * @throws ApiError
+   */
+  public static deleteObjectDeriveRule({
+    slug,
+    bucket,
+    rule,
+  }: {
+    /**
+     * App whose bucket holds the rule to delete.
+     */
+    slug: string,
+    /**
+     * Public bucket that holds the rule.
+     */
+    bucket: string,
+    /**
+     * Rule name.
+     */
+    rule: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+        'rule': rule,
+      },
+    });
+  }
+  /**
+   * Delete the objects a derive rule rendered
+   * Preview (object-storage-derive). Finds, in key order, the keys the rule's renders still own from their write receipts, up to 100 per call (truncated and next say more remain; pass next as after); each is deleted only while the object there still has the ETag the render stored, otherwise it is kept and counted in skipped. source limits it to objects rendered from one source key; dry_run lists without deleting. Requires the bucket write grant.
+   * @returns ObjectDerivePurgeResult The keys deleted, or that would be
+   * @returns Problem Rule not found, bucket not ready or access denied
+   * @throws ApiError
+   */
+  public static purgeObjectDeriveRule({
+    slug,
+    bucket,
+    rule,
+    requestBody,
+  }: {
+    /**
+     * App whose bucket holds the rule to purge.
+     */
+    slug: string,
+    /**
+     * Public bucket whose rendered objects are purged.
+     */
+    bucket: string,
+    /**
+     * Name of the rule whose renders are purged.
+     */
+    rule: string,
+    requestBody?: ObjectDerivePurgeRequest,
+  }): CancelablePromise<ObjectDerivePurgeResult | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}/purge',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+        'rule': rule,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
    * Read exact version retention
    * Read fresh native retention for an explicit owned version with storage manage scope and a bucket read grant. Available with enrollment disabled.
    * @returns ObjectVersionRetentionResult Verified native version retention policy
@@ -2319,11 +2467,213 @@ export class StorageService {
     });
   }
   /**
+   * Read checksum metadata for a sync plan
+   * Fetches the SHA-256 or multipart checksum layout for an exact current ETag or an owned immutable version. Supply exactly one of If-Match and version_id. Requires the bucket read grant. Each provider metadata request is metered.
+   * @returns ObjectSyncChecksum Checksum metadata for the selected revision
+   * @returns Problem Access denied, revision changed, or checksum unavailable
+   * @throws ApiError
+   */
+  public static getBucketObjectSyncChecksum({
+    slug,
+    bucket,
+    key,
+    ifMatch,
+    versionId,
+  }: {
+    /**
+     * App authorizing the object read.
+     */
+    slug: string,
+    /**
+     * Bucket containing the object.
+     */
+    bucket: string,
+    /**
+     * Exact object key.
+     */
+    key: string,
+    /**
+     * Strong quoted ETag from the current object listing.
+     */
+    ifMatch?: string,
+    /**
+     * Owned immutable version ID from the version listing.
+     */
+    versionId?: string,
+  }): CancelablePromise<ObjectSyncChecksum | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/objects/checksum',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      headers: {
+        'If-Match': ifMatch,
+      },
+      query: {
+        'key': key,
+        'version_id': versionId,
+      },
+    });
+  }
+  /**
+   * Read object metadata for restore preflight
+   * Reads the current object or exact immutable version for each selector in order. Requires the bucket read grant. Each provider HEAD is metered. Branch overlay buckets use the signed gateway HEAD path.
+   * @returns ObjectSyncHeadBatch Ordered revision metadata and per-object outcomes
+   * @returns Problem The batch was invalid, unavailable, or denied
+   * @throws ApiError
+   */
+  public static batchBucketObjectSyncHead({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing the restore metadata checks.
+     */
+    slug: string,
+    /**
+     * Bucket containing the objects.
+     */
+    bucket: string,
+    requestBody: ObjectSyncHeadBatchRequest,
+  }): CancelablePromise<ObjectSyncHeadBatch | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/objects/sync-head',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Plan a verified parallel multipart download
+   * Requires storage:read or admin and a matching bucket grant. Fetches
+   * the verified layout for the current object or an immutable version.
+   * Use the part proofs with the batch signing endpoint or with individual
+   * authenticated signed-url requests. The response grants no direct access
+   * to object bytes. Part proofs expire after ten minutes.
+   *
+   * @returns ObjectDownloadPlan Verified multipart download plan
+   * @returns Problem Invalid request, access denied, selected revision unavailable, or backend unsupported
+   * @throws ApiError
+   */
+  public static planBucketObjectDownload({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing the verified download plan.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket containing the object.
+     */
+    bucket: string,
+    requestBody: ObjectDownloadPlanRequest,
+  }): CancelablePromise<ObjectDownloadPlan | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/download-plan',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Sign a batch of verified download parts
+   * Requires storage:read or admin and a matching bucket grant. Provide
+   * the plan's ETag for the current object or its public immutable version
+   * ID. All proofs must match the selected revision and their part numbers.
+   * Each URL admits one stream. If fewer slots are available than parts
+   * requested, the response contains the issued prefix in request order.
+   * After downloading those parts, request the unissued parts.
+   * If the plan advertises batch recovery, reuse the same private
+   * recovery token and request body after a lost response. Recovery
+   * returns the original unclaimed URLs within their original lifetime.
+   *
+   * @returns ObjectDownloadPartBatch Single-use URLs for a nonempty prefix of the requested parts
+   * @returns Problem Invalid request or proof, access denied, no URL slots, selected revision unavailable, or backend unsupported
+   * @throws ApiError
+   */
+  public static signPlannedBucketObjectParts({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing the batch of part URLs.
+     */
+    slug: string,
+    /**
+     * Bucket identified by the part proofs.
+     */
+    bucket: string,
+    requestBody: ObjectDownloadPartBatchRequest,
+  }): CancelablePromise<ObjectDownloadPartBatch | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/download-plan/parts',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Release unused download URLs from a batch
+   * Requires the authenticated caller and bucket used to sign the batch.
+   * Releases unclaimed URLs identified by the private recovery token.
+   * Claimed streams can finish. A release also prevents a pending signing
+   * request for the token from reserving grants. Repeating the call returns
+   * zero newly released grants.
+   *
+   * @returns ObjectDownloadPartBatchRelease Number of unused grants released by this call
+   * @returns Problem Invalid request, access denied, or bucket unavailable
+   * @throws ApiError
+   */
+  public static releasePlannedBucketObjectParts({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing release of the batch grants.
+     */
+    slug: string,
+    /**
+     * Bucket used for the original signing attempt.
+     */
+    bucket: string,
+    requestBody: ObjectDownloadPartBatchReleaseRequest,
+  }): CancelablePromise<ObjectDownloadPartBatchRelease | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/download-plan/parts/release',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
    * Issue a short-lived direct upload or download URL
    * GET requires storage:read or admin; PUT requires storage:write or admin.
    * Non-admin keys also require a matching per-bucket grant.
    * PUT must declare size_bytes, enforced by signed length (or an empty-body
-   * digest for zero bytes). These reusable bearer URLs expire within 15
+   * digest for zero bytes). These bearer URLs expire within 15
    * minutes and are not retained by the API idempotency cache. Send only
    * returned headers to the URL, never Gregale credentials. In browsers,
    * Content-Length is set by fetch from the File body, not manually.
@@ -2336,6 +2686,7 @@ export class StorageService {
     slug,
     bucket,
     requestBody,
+    xGregaleDownloadPartProof,
   }: {
     /**
      * App authorizing the requested object capability.
@@ -2346,6 +2697,10 @@ export class StorageService {
      */
     bucket: string,
     requestBody: ObjectSignRequest,
+    /**
+     * Verified plan proof for a single-use URL bound to an exact part and revision.
+     */
+    xGregaleDownloadPartProof?: string,
   }): CancelablePromise<ObjectSignedRequest | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
@@ -2353,6 +2708,9 @@ export class StorageService {
       path: {
         'slug': slug,
         'bucket': bucket,
+      },
+      headers: {
+        'X-Gregale-Download-Part-Proof': xGregaleDownloadPartProof,
       },
       body: requestBody,
       mediaType: 'application/json',

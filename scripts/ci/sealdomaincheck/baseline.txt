@@ -46,6 +46,8 @@ plain account_email_changes.token_hash
 plain accounts.mfa_recovery_codes_hash
 plain agent_approval_requests.body_sha256
 plain analytics_events.subject_hash
+# ADR 20261205221000 §1: SHA-256 of an analytics ingest key; the key itself is never stored.
+plain analytics_ingest_keys.key_hash
 plain api_consumer_signups.claim_hash
 plain api_keys.key_sha256
 # Sandbox invite, report-share and receiver outcome tokens are stored as SHA-256 digests.
@@ -148,6 +150,9 @@ plain mirror_invocation_results.body_hash
 plain mirror_invocation_results.schema_hash
 plain mirror_invocation_results.source_body_hash
 plain mirror_invocation_results.source_schema_hash
+plain native_postgres_reviewed_backup_overdue_webhooks.receiver_sha256
+plain native_postgres_reviewed_backup_recovery_webhooks.receiver_sha256
+plain native_postgres_reviewed_backup_webhooks.receiver_sha256
 plain oidc_exchanged_tokens.token_hash
 plain operator_recovery_submissions.response_body
 plain org_invitations.token_hash
@@ -166,6 +171,7 @@ plain postgres_database_tasks.attach_token_sha256
 plain postgres_database_tasks.script_sha256
 plain product_control_email_deliveries.unsubscribe_hash
 plain profile_capture_data.profile
+plain project_postgres_promotion_alert_policies.receiver_sha256
 plain route_removal_approvals.baseline_sha256
 plain route_removal_approvals.candidate_sha256
 plain runtime_secret_signatures.ciphertext_sha256

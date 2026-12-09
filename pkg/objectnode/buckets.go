@@ -15,6 +15,18 @@ func ValidBucket(name string) bool {
 }
 
 func (s *Store) CreateBucket(bucket string) error {
+	return s.createBucket(bucket, nil)
+}
+
+// CreateBucketWithReplicaCommit returns the position of a new bucket record in
+// replica mode. Creating an existing bucket returns a zero commit.
+func (s *Store) CreateBucketWithReplicaCommit(bucket string) (ReplicaCommit, error) {
+	var commit ReplicaCommit
+	err := s.createBucket(bucket, &commit)
+	return commit, err
+}
+
+func (s *Store) createBucket(bucket string, commit *ReplicaCommit) error {
 	s.life.RLock()
 	defer s.life.RUnlock()
 	s.mu.Lock()
@@ -52,7 +64,14 @@ func (s *Store) CreateBucket(bucket string) error {
 	if err := syncDirectory(filepath.Dir(dir)); err != nil {
 		return err
 	}
-	_, err = s.writeRecord(filepath.Join(dir, "bucket.json"), bucketRecord{Version: 1, Name: bucket, Generation: uuid.NewString(), CreatedAt: time.Now().UTC()})
+	var before int64
+	if commit != nil && s.replication != nil {
+		before = s.replication.AppliedSequence
+	}
+	published, err := s.writeRecord(filepath.Join(dir, "bucket.json"), bucketRecord{Version: 1, Name: bucket, Generation: uuid.NewString(), CreatedAt: time.Now().UTC()})
+	if err == nil && published && commit != nil {
+		*commit = s.replicaCommitSinceLocked(before)
+	}
 	return err
 }
 
@@ -69,6 +88,18 @@ func (s *Store) HeadBucket(bucket string) error {
 }
 
 func (s *Store) DeleteBucket(bucket string) error {
+	return s.deleteBucket(bucket, nil)
+}
+
+// DeleteBucketWithReplicaCommit returns the position of a successful bucket
+// removal in replica mode.
+func (s *Store) DeleteBucketWithReplicaCommit(bucket string) (ReplicaCommit, error) {
+	var commit ReplicaCommit
+	err := s.deleteBucket(bucket, &commit)
+	return commit, err
+}
+
+func (s *Store) deleteBucket(bucket string, commit *ReplicaCommit) error {
 	s.life.RLock()
 	defer s.life.RUnlock()
 	s.mu.Lock()
@@ -108,8 +139,12 @@ func (s *Store) DeleteBucket(bucket string) error {
 		return err
 	}
 	if s.replication != nil {
+		before := s.replication.AppliedSequence
 		s.invalidateInventory()
-		_, err = s.journalRemove(filepath.ToSlash(filepath.Join("buckets", nameHash(bucket))))
+		published, err := s.journalRemove(filepath.ToSlash(filepath.Join("buckets", nameHash(bucket))))
+		if err == nil && published && commit != nil {
+			*commit = s.replicaCommitSinceLocked(before)
+		}
 		return err
 	}
 	trash := filepath.Join(s.root, "trash", uuid.NewString())

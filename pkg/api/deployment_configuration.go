@@ -1,11 +1,17 @@
 package api
 
-// DeploymentConfigurationStatus describes server-managed cron activation only.
-// CLI-owned lifecycle/scaling steps are additionally reported in CLI receipts.
+// DeploymentConfigurationStatus describes cron activation and pending
+// self-managed Postgres Changes for an exact deployment.
 type DeploymentConfigurationStatus struct {
-	Complete bool                           `json:"complete"`
-	Crons    DeploymentCronActivationStatus `json:"crons"`
+	Complete        bool                           `json:"complete"`
+	Crons           DeploymentCronActivationStatus `json:"crons"`
+	PostgresChanges string                         `json:"postgres_changes,omitempty"`
 }
+
+const (
+	DeploymentPostgresChangesPending        = "pending"
+	DeploymentPostgresChangesPendingInstall = "pending_install"
+)
 
 type DeploymentCronActivationStatus struct {
 	SessionID string `json:"session_id,omitempty"`
@@ -14,6 +20,20 @@ type DeploymentCronActivationStatus struct {
 	Reason    string `json:"reason,omitempty"`
 	Message   string `json:"message"`
 	Hint      string `json:"hint,omitempty"`
+}
+
+// IncompleteCronActivation returns deferred cron work that is still pending
+// or ended without applying, independently of any Postgres Changes status.
+func (c *DeploymentConfigurationStatus) IncompleteCronActivation() *DeploymentCronActivationStatus {
+	if c == nil || c.Complete {
+		return nil
+	}
+	switch c.Crons.Status {
+	case "", "activated", "not_managed":
+		return nil
+	default:
+		return &c.Crons
+	}
 }
 
 // NewDeploymentConfigurationStatus keeps API and CLI diagnostics consistent.

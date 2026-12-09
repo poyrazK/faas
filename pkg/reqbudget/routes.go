@@ -24,10 +24,11 @@ func IsSyncInvokeRequest(r *http.Request) bool {
 	return ok && app != "" && !strings.Contains(app, "/") && suffix == ""
 }
 
-// IsDeploymentResponseCheckRequest identifies the bounded owner check that
+// IsDeploymentResponseCheckRequest identifies the bounded application checks that
 // can wait for a selected deployment to wake. Sibling reads keep short budgets.
 func IsDeploymentResponseCheckRequest(r *http.Request) bool {
-	return r != nil && r.Method == http.MethodPost && pathMatches("/v1/apps/*/deployments/*/response-check", r.URL.Path)
+	return r != nil && r.Method == http.MethodPost &&
+		(pathMatches("/v1/apps/*/deployments/*/response-check", r.URL.Path) || pathMatches("/v1/preview/*/verify", r.URL.Path))
 }
 
 // IsDeploymentCachePreflightRequest identifies the bounded check of the saved route group.

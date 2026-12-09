@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/postgressetup"
 )
 
 func TestAddPostgresMigrationSetup(t *testing.T) {
@@ -107,7 +108,7 @@ func TestAddPostgresMigrationSetup(t *testing.T) {
 				if create.Access != "read_write" {
 					t.Errorf("runtime access = %s", create.Access)
 				}
-			case addPostgresMigrationKey:
+			case postgressetup.MigrationKey:
 				migrationCreates++
 				if create.Access != "migration" {
 					t.Errorf("migration access = %s", create.Access)
@@ -155,7 +156,7 @@ func TestAddPostgresMigrationSetup(t *testing.T) {
 	}
 
 	plan := runSetup(0, "--dry-run")
-	if plan.Status != "planned" || plan.DatabaseAction != "create" || plan.Database.Region != database.Region || plan.Bindings[1].Key != addPostgresMigrationKey {
+	if plan.Status != "planned" || plan.DatabaseAction != "create" || plan.Database.Region != database.Region || plan.Bindings[1].Key != postgressetup.MigrationKey {
 		t.Fatalf("unexpected dry run: %+v", plan)
 	}
 	output.Reset()
@@ -165,16 +166,16 @@ func TestAddPostgresMigrationSetup(t *testing.T) {
 	}
 	var replicaPlan addPostgresSetupReport
 	if err := json.Unmarshal(output.Bytes(), &replicaPlan); err != nil || replicaPlan.Status != "blocked" ||
-		!slices.ContainsFunc(replicaPlan.Issues, func(issue addPostgresSetupIssue) bool {
+		!slices.ContainsFunc(replicaPlan.Issues, func(issue postgressetup.Issue) bool {
 			return issue.Code == "access_unavailable" && strings.Contains(issue.Detail, "--class production")
 		}) {
 		t.Fatalf("preview did not report the creation rule: %+v, %v", replicaPlan, err)
 	}
 	mu.Lock()
-	conflictingKey = addPostgresMigrationKey
+	conflictingKey = postgressetup.MigrationKey
 	mu.Unlock()
 	blocked := runSetup(1, "--dry-run")
-	if blocked.Status != "blocked" || !slices.ContainsFunc(blocked.Issues, func(issue addPostgresSetupIssue) bool { return issue.Code == "secret_key_conflict" }) {
+	if blocked.Status != "blocked" || !slices.ContainsFunc(blocked.Issues, func(issue postgressetup.Issue) bool { return issue.Code == "secret_key_conflict" }) {
 		t.Fatalf("expected key conflict: %+v", blocked)
 	}
 	mu.Lock()

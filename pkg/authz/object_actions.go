@@ -35,6 +35,10 @@ var objectStorageActions = map[string]OrgAction{
 	// that names a credential take ManageObjectStorage.
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/capacity-reconciliations/{reconciliation}":         ManageObjectStorage,
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/cors":                                              ManageObjectStorage,
+	"GET /v1/apps/{slug}/buckets/{bucket}/derive-rules":                                         ReadObjectStorage,
+	"PUT /v1/apps/{slug}/buckets/{bucket}/derive-rules":                                         ManageObjectStorage,
+	"DELETE /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}":                               ManageObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}/purge":                           ManageObjectStorage,
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/encryption":                                        ManageObjectStorage,
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/lifecycle":                                         ManageObjectStorage,
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/multipart-uploads/{upload}":                        ManageObjectStorage,
@@ -90,6 +94,13 @@ var objectStorageActions = map[string]OrgAction{
 	"PUT /v1/apps/{slug}/buckets/{bucket}/objects/tags":                                         ManageObjectStorage,
 	"PUT /v1/apps/{slug}/buckets/{bucket}/s3-credentials/{credential}/copy-sources/{source}":    ManageObjectStorage,
 	"PUT /v1/apps/{slug}/buckets/{bucket}/versioning":                                           ManageObjectStorage,
+	// Download plans expose metadata. Issuing and releasing signed parts
+	// follow the same organization permission as other signed URLs.
+	"GET /v1/apps/{slug}/buckets/{bucket}/objects/checksum":             ReadObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/objects/sync-head":           ReadObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/download-plan":               ReadObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/download-plan/parts":         ManageObjectStorage,
+	"POST /v1/apps/{slug}/buckets/{bucket}/download-plan/parts/release": ManageObjectStorage,
 	// The dashboard's bucket create and delete, as their /v1 twins.
 	"POST /dashboard/apps/{slug}/storage/buckets":                 ManageObjectStorage,
 	"POST /dashboard/apps/{slug}/storage/buckets/{bucket}/delete": ManageObjectStorage,

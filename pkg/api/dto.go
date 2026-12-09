@@ -820,16 +820,44 @@ type PreviewResourceLinksResponse struct {
 // PreviewEnvironmentStatusResponse reports the complete current-head workload
 // set for a GitHub-managed PR preview. Developer previews have no recorded set.
 type PreviewEnvironmentStatusResponse struct {
-	RootSlug       string                             `json:"root_slug"`
-	RepoFullName   string                             `json:"repo_full_name"`
-	PRNumber       int                                `json:"pr_number"`
-	CommitSHA      string                             `json:"commit_sha"`
-	Phase          string                             `json:"phase"`
-	Ready          bool                               `json:"ready"`
-	Summary        string                             `json:"summary"`
-	LiveWorkloads  int                                `json:"live_workloads"`
-	TotalWorkloads int                                `json:"total_workloads"`
-	Members        []PreviewEnvironmentMemberResponse `json:"members"`
+	RootSlug             string                             `json:"root_slug"`
+	RepoFullName         string                             `json:"repo_full_name"`
+	PRNumber             int                                `json:"pr_number"`
+	CommitSHA            string                             `json:"commit_sha"`
+	Phase                string                             `json:"phase"`
+	Ready                bool                               `json:"ready"`
+	Summary              string                             `json:"summary"`
+	LiveWorkloads        int                                `json:"live_workloads"`
+	TotalWorkloads       int                                `json:"total_workloads"`
+	Members              []PreviewEnvironmentMemberResponse `json:"members"`
+	Diagnosis            *PreviewEnvironmentDiagnosis       `json:"diagnosis,omitempty"`
+	Reproduction         *PreviewReproductionPlan           `json:"reproduction,omitempty"`
+	Feedback             *PreviewFeedback                   `json:"feedback,omitempty"`
+	BrowserCheck         *PreviewBrowserCheck               `json:"browser_check,omitempty"`
+	BrowserCheckRequired bool                               `json:"browser_check_required,omitempty"`
+	BrowserCheckSetup    *PreviewBrowserSetup               `json:"browser_check_setup,omitempty"`
+}
+
+// PreviewEnvironmentDiagnosis describes the recorded PR head using stored evidence.
+type PreviewEnvironmentDiagnosis struct {
+	CommitSHA             string                        `json:"commit_sha"`
+	Phase                 string                        `json:"phase"`
+	VerificationStatus    string                        `json:"verification_status"`
+	Verification          *PreviewVerificationResponse  `json:"verification,omitempty"`
+	WorkloadVerifications []PreviewWorkloadVerification `json:"workload_verifications,omitempty"`
+	Configuration         *PreviewConfigurationReport   `json:"configuration_preflight,omitempty"`
+	Failure               *PreviewEnvironmentFailure    `json:"failure,omitempty"`
+	NextAction            string                        `json:"next_action,omitempty"`
+}
+
+// PreviewEnvironmentFailure identifies the first blocked workload or setup stage.
+type PreviewEnvironmentFailure struct {
+	Stage        string `json:"stage"`
+	Workload     string `json:"workload,omitempty"`
+	ParentApp    string `json:"parent_app,omitempty"`
+	DeploymentID string `json:"deployment_id,omitempty"`
+	CommitSHA    string `json:"commit_sha,omitempty"`
+	LogsURL      string `json:"logs_url,omitempty"`
 }
 
 // PreviewEnvironmentMemberResponse identifies one expected workload and its
@@ -3491,7 +3519,7 @@ type BuildResponse struct {
 	DurationSeconds int    `json:"duration_seconds,omitempty"`
 	// CacheStatus and CacheKeySHA256 are populated once builderd makes an
 	// exact-source artifact-cache decision. This is separate from the
-	// BuildKit dependency-layer cache. Status is hit|miss|invalidated; key is
+	// BuildKit dependency-layer cache. Status is hit|miss|invalidated|bypassed; key is
 	// the digest of the versioned BuildCacheRecipe.
 	CacheStatus    string `json:"cache_status,omitempty"`
 	CacheKeySHA256 string `json:"cache_key_sha256,omitempty"`
@@ -4075,10 +4103,17 @@ type DeploymentAliasListResponse struct {
 // its own "min_instances required" presence rule. Splitting the
 // DTOs keeps each handler's contract crisp.
 type UpdateDeploymentTrafficRequest struct {
+	StagedPreviewRoute   *StagedPreviewPromotion   `json:"staged_preview_route,omitempty"`
 	EventLossPolicy      *EventLossPromotionPolicy `json:"event_loss_policy,omitempty"`
 	ExpectedMCPReadiness *MCPReadinessExpectation  `json:"expected_mcp_readiness,omitempty"`
 	ExpectedReview       *AppReleaseReview         `json:"expected_review,omitempty"`
-	TrafficPercent       int                       `json:"traffic_percent"`
+	// IncidentRepair schedules verification of the registered repair after an accepted promotion.
+	IncidentRepair *ProductionRepairVerificationTarget `json:"incident_repair,omitempty"`
+	// ComparisonRepair schedules verification for a repair with a retained preview replay.
+	ComparisonRepair *ProductionRepairVerificationTarget `json:"comparison_repair,omitempty"`
+	// PromotionRepair schedules verification for a registered failed-promotion repair.
+	PromotionRepair *ProductionRepairVerificationTarget `json:"promotion_repair,omitempty"`
+	TrafficPercent  int                                 `json:"traffic_percent"`
 	// An explicit empty id requires no live sibling with positive traffic.
 	ExpectedServingDeploymentID *string                     `json:"expected_serving_deployment_id,omitempty"`
 	ExpectedMCPAccessPolicy     *MCPAccessPolicyExpectation `json:"expected_mcp_access_policy,omitempty"`
@@ -4087,6 +4122,46 @@ type UpdateDeploymentTrafficRequest struct {
 	// traffic, mapped to its percent. Any difference at write time is a 409
 	// traffic_serving_changed.
 	ExpectedTraffic map[string]int `json:"expected_traffic,omitempty"`
+}
+
+// QueuedRepair selects the repair bound to a reviewed production traffic write.
+func (r UpdateDeploymentTrafficRequest) QueuedRepair() *ProductionRepairVerificationTarget {
+	if r.ComparisonRepair != nil {
+		return r.ComparisonRepair
+	}
+	if r.PromotionRepair != nil {
+		return r.PromotionRepair
+	}
+	return r.IncidentRepair
+}
+
+// ValidQueuedRepair rejects multiple selectors and mismatched wire fields.
+func (r UpdateDeploymentTrafficRequest) ValidQueuedRepair() bool {
+	target := r.QueuedRepair()
+	if target == nil {
+		return true
+	}
+	if !target.Valid() || !target.QueuesVerification() {
+		return false
+	}
+	switch {
+	case r.ComparisonRepair != nil:
+		return target.FromComparison != "" && r.IncidentRepair == nil && r.PromotionRepair == nil
+	case r.PromotionRepair != nil:
+		return target.FromPromotion != "" && r.IncidentRepair == nil
+	default:
+		return target.FromIncident != ""
+	}
+}
+
+func (r *UpdateDeploymentTrafficRequest) SetQueuedRepair(target *ProductionRepairVerificationTarget) {
+	if target != nil && target.FromComparison != "" {
+		r.ComparisonRepair = target
+	} else if target != nil && target.FromPromotion != "" {
+		r.PromotionRepair = target
+	} else {
+		r.IncidentRepair = target
+	}
 }
 
 // MaxExpectedTrafficReleases bounds expected_traffic; no split serves more
@@ -4126,6 +4201,7 @@ func (r UpdateDeploymentTrafficRequest) ValidateExpectedTraffic() error {
 // caller only supplies the step it observed, so a stale or concurrent worker
 // cannot choose an arbitrary traffic value.
 type AdvanceCanaryRequest struct {
+	ComparisonAdvance *ComparisonCanaryAdvanceGuard `json:"comparison_advance,omitempty"`
 	// Reserved for the lease-bound internal worker; public requests reject true.
 	ProfileGateRollback bool                 `json:"profile_gate_rollback,omitempty"`
 	ProfileGateOverride *ProfileGateOverride `json:"profile_gate_override,omitempty"`
@@ -4413,6 +4489,14 @@ type RollbackRequest struct {
 	// that copy (ADR-20261023181931). It requires AcknowledgeReleases; the
 	// response carries the switch, and the code rollback happens inside it.
 	RestoreDatabases bool `json:"restore_databases,omitempty"`
+	// PromotionAttemptID binds the rollback's post-cutover GET to a retained
+	// production failure for the exact guarded deployment pair.
+	PromotionAttemptID string `json:"promotion_attempt_id,omitempty"`
+	// ComparisonID requires the exact predecessor of an attributed comparison repair failure.
+	ComparisonID string `json:"comparison_id,omitempty"`
+	// RestoreLastPassing requires the retained production checks to confirm the
+	// explicit target as the last passing release for the promotion's GET.
+	RestoreLastPassing bool `json:"restore_last_passing,omitempty"`
 }
 
 // CapabilityStatus is a customer-visible catalog row with the account's
@@ -7911,6 +7995,13 @@ type SourceRefDeployRequest struct {
 	// triggered a GitHub Actions push. The server verifies this branch still
 	// points at the commit and carries the provenance through final promotion.
 	SourceBranch string `json:"source_branch,omitempty"`
+	// StageVerificationPath requires reviewed zero-traffic staging and an
+	// exact candidate HTTP response before the release can become ready.
+	StageVerificationPath     string `json:"stage_verification_path,omitempty"`
+	StageBrowserCheckSpec     string `json:"stage_browser_check_spec,omitempty"`
+	StageGitHubCheck          string `json:"stage_github_check,omitempty"`
+	StageDeploymentCheck      string `json:"stage_deployment_check,omitempty"`
+	StageVerificationWorkflow bool   `json:"stage_verification_workflow,omitempty"`
 	// Environment selects a registered project environment. The server
 	// resolves it to the deployment's env scope before enqueueing the build.
 	Environment string `json:"environment,omitempty"`
@@ -8020,6 +8111,10 @@ type PlanWorkload struct {
 	// its app layer (api.ConfigFilesDigest, ADR-20261206120000) without
 	// their content; empty means none.
 	ConfigFilesSHA256 string `json:"config_files_sha256,omitempty"`
+	// Hostname and ExtraHosts are the service's Compose hostname and
+	// extra_hosts, which its guest applies (ADR-20261208090000).
+	Hostname   string      `json:"hostname,omitempty"`
+	ExtraHosts []HostEntry `json:"extra_hosts,omitempty"`
 	// Resources are the Compose deploy.replicas and resource limits the
 	// service declares (ADR-20261023120000).
 	Resources           *ComposeResources `json:"resources,omitempty"`
@@ -11457,7 +11552,12 @@ type EdgeRuleEventResponse struct {
 
 // WAFSummary renders a detection's detail for people, for example
 // "sqli, xss · CRS 942100, 941100 · score 10"; empty for other events.
+// A Gregale emergency rule's match (ADR-20261202210153) names the rule: its
+// SecLang id and score say nothing to a customer.
 func (e EdgeRuleEventResponse) WAFSummary() string {
+	if id, ok := EdgeWAFEmergencyRuleIDForUUID(e.RuleID); ok {
+		return EdgeWAFEmergencyRuleLabel(id)
+	}
 	if len(e.WAFRuleIDs) == 0 && len(e.WAFCategories) == 0 {
 		return ""
 	}
@@ -11781,6 +11881,33 @@ type SweepStuckBuildsResponse struct {
 	SweptCount    int    `json:"swept_count"`
 	OlderThanSecs int    `json:"older_than_seconds"`
 	ThresholdISO  string `json:"threshold_iso"`
+}
+
+// OperatorMultipartRecoveryItem projects a durable recovery row by Gregale IDs.
+type OperatorMultipartRecoveryItem struct {
+	UploadID      string     `json:"upload_id"`
+	AccountID     string     `json:"account_id"`
+	AppID         string     `json:"app_id"`
+	BucketID      string     `json:"bucket_id"`
+	Operation     string     `json:"operation"`
+	FirstFailedAt *time.Time `json:"first_failed_at,omitempty"`
+	LastErrorCode string     `json:"last_error_code,omitempty"`
+	RetryAt       time.Time  `json:"retry_at"`
+	LeaseActive   bool       `json:"lease_active"`
+}
+
+type OperatorMultipartRecoveryResponse struct {
+	BackendID      string                          `json:"backend_id"`
+	Items          []OperatorMultipartRecoveryItem `json:"items"`
+	NextOffset     *int                            `json:"next_offset,omitempty"`
+	CooldownUntil  *time.Time                      `json:"cooldown_until,omitempty"`
+	CooldownReason string                          `json:"cooldown_reason,omitempty"`
+}
+
+type OperatorMultipartRetryResponse struct {
+	BackendID string    `json:"backend_id"`
+	UploadID  string    `json:"upload_id"`
+	RetryAt   time.Time `json:"retry_at"`
 }
 
 // GithubRecoveryStatusResponse is the operator-safe projection of githubd's
@@ -13539,6 +13666,8 @@ func AllowedRecoverRolloutAction(v string) bool {
 //     serving siblings regain the residual weight. Exact recovery restores
 //     the selected predecessor to 100%. Requires an active rollout.
 type RecoverRolloutRequest struct {
+	// ComparisonAbort pins the accepted comparison canary and reviewed traffic.
+	ComparisonAbort *ComparisonCanaryAbortGuard `json:"comparison_abort,omitempty"`
 	// ExpectedReview is an optional atomic guard for exact service recovery.
 	ExpectedReview *AppReleaseReview `json:"expected_review,omitempty"`
 	// Action is the closed-set verb ∈ {advance, promote, abort}.

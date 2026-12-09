@@ -190,6 +190,7 @@ var registry = []Spec{
 		cols("alert_webhook_stand_downs", "webhook_secret_sealed"),
 		cols("alert_channel_stand_downs", "pagerduty_target_sealed"),
 		cols("notification_channels", "target_sealed"),
+		cols("analytics_export_destinations", "secret_sealed"),
 		cols("mcp_readiness_pagerduty_policies", "integration_key_sealed"),
 		cols("mcp_readiness_fallback_policies", "integration_key_sealed", "webhook_secret_sealed"),
 	)},
@@ -233,6 +234,7 @@ var registry = []Spec{
 		cols("tool_oauth_connections", "credentials_ciphertext"),
 		cols("tool_oauth_authorizations", "flow_ciphertext"),
 		cols("hosted_task_source_intents", "ciphertext"),
+		cols("sandbox_job_secrets", "ciphertext"),
 		// apid seals a managed workflow's plan and its workflow worker
 		// opens it; schedd never reads it.
 		cols("agent_execution_workflows", "sealed_plan"),
@@ -306,8 +308,19 @@ var PlaintextSecretColumns = []Column{
 	{Table: "github_webhook_secrets", Name: "secret_value"},
 }
 
+// CallerKeyEncryptedColumns hold ciphertext encrypted by the service with a
+// key derived from a caller-supplied secret that is never persisted.
+var CallerKeyEncryptedColumns = []Column{
+	{Table: "object_download_batch_receipts", Name: "sealed_parts"},
+}
+
 // NonSecretColumns hold binary data that does not require a seal domain.
 var NonSecretColumns = []Column{
+	// These lookup IDs and fingerprints are domain-separated HMAC digests.
+	// The recovery token used to derive them is never persisted.
+	{Table: "object_download_batch_receipts", Name: "fingerprint"},
+	{Table: "object_download_batch_receipts", Name: "request_id"},
+	{Table: "object_download_batch_releases", Name: "request_id"},
 	// Only a SHA-256 digest of the short-lived grant is persisted.
 	{Table: "response_cache_check_grants", Name: "digest"},
 	// These payloads contain anonymous, cache-eligible public responses.

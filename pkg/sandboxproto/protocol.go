@@ -93,6 +93,7 @@ const (
 	OpFileRename     = "file_rename"
 	OpArchiveCreate  = "archive_create"
 	OpArchiveExtract = "archive_extract"
+	OpArchiveInstall = "archive_install"
 	// OpPortConnect opens a TCP connection to a guest port on loopback and
 	// splices it with the operation's data frames (ADR-20261027090013 §11):
 	// the host's data frames go to the port, a data-end frame half-closes
@@ -116,6 +117,12 @@ const (
 	// (SandboxWorkspaceMaxMB): the session's /workspace and every other
 	// write live on it. Only vmmd sends it, right after the boot or restore.
 	OpGrowWorkspace = "grow_workspace"
+	// OpDockerStart starts the session's Docker Engine (ADR-20261207161113
+	// §3): guest-init puts /var/lib/docker on drive1 beside the root
+	// overlay, enables the cgroup controllers, writes daemon.json and runs
+	// dockerd until its socket answers, within TimeoutMillis. It answers
+	// DockerStartResult. Only vmmd sends it, once, after grow_workspace.
+	OpDockerStart = "docker_start"
 )
 
 // ForkedFromEnv names the fork's source session in a fork's commands.
@@ -123,7 +130,7 @@ const ForkedFromEnv = "GREGALE_FORKED_FROM"
 
 // IsHostOnly reports whether only vmmd may send op, never a caller.
 func IsHostOnly(op string) bool {
-	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace
+	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpDockerStart
 }
 
 // Command users (ADR-20261027090013 §10).
@@ -239,6 +246,11 @@ type Request struct {
 	DeviceBytes int64 `json:"device_bytes,omitempty"`
 	// MaxEntries bounds an extracted archive.
 	MaxEntries int `json:"max_entries,omitempty"`
+	// RegistryMirror tells docker_start that vmmd serves the node's
+	// Docker Hub cache on DockerMirrorHostPort (ADR-20261207161113 §6).
+	RegistryMirror bool `json:"registry_mirror,omitempty"`
+	// IncludeUnpackedBytes opts in to the optional archive_create result field.
+	IncludeUnpackedBytes bool `json:"include_unpacked_bytes,omitempty"`
 	// Area names where an archive operation's path is: empty is the
 	// workspace; AreaBrowserProfile is the browser profile's staging
 	// directory (ADR-20261128180713 §2), outside the workspace so a
@@ -267,6 +279,25 @@ type Request struct {
 // ForkedResult answers forked: how many running commands got SIGUSR2.
 type ForkedResult struct {
 	Signaled int `json:"signaled"`
+}
+
+// MaxDockerStartMillis bounds docker_start's wait for dockerd.
+const MaxDockerStartMillis = 5 * 60 * 1000
+
+const (
+	// DockerMirrorHostPort is the host vsock port vmmd serves a Docker
+	// session's Docker Hub cache on (ADR-20261207161113 §6).
+	DockerMirrorHostPort uint32 = 1044
+	// DockerMirrorGuestPort is the guest loopback port guest-init relays
+	// to it; dockerd lists http://127.0.0.1:DockerMirrorGuestPort as its
+	// Docker Hub mirror.
+	DockerMirrorGuestPort = 15100
+)
+
+// DockerStartResult answers docker_start: the engine's version, as dockerd
+// reports it.
+type DockerStartResult struct {
+	Version string `json:"version"`
 }
 
 // GrowWorkspaceResult answers grow_workspace: the filesystem's size before
@@ -319,7 +350,7 @@ func (r Request) Validate() error {
 		err = firstError(validPath("path", r.Path), validPath("to", r.To))
 	case OpArchiveCreate:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes))
-	case OpArchiveExtract:
+	case OpArchiveExtract, OpArchiveInstall:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes),
 			positiveInt("max_entries", r.MaxEntries, MaxArchiveEntries))
 	case OpPortConnect:
@@ -334,11 +365,16 @@ func (r Request) Validate() error {
 		if r.DeviceBytes < 0 {
 			err = errors.New("device_bytes must not be negative")
 		}
+	case OpDockerStart:
+		err = positive("timeout_ms", r.TimeoutMillis, MaxDockerStartMillis)
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}
 	if err == nil {
 		err = r.validateArea()
+	}
+	if err == nil && r.IncludeUnpackedBytes && r.Op != OpArchiveCreate {
+		err = errors.New("only archive creation can report unpacked size")
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
@@ -366,7 +402,7 @@ func (r Request) validateArea() error {
 }
 
 // HostOnlyFields reports whether r sets a field only vmmd may set.
-func (r Request) HostOnlyFields() bool { return r.Area != "" }
+func (r Request) HostOnlyFields() bool { return r.Area != "" || r.IncludeUnpackedBytes }
 
 // Code context actions (code_context).
 const (
@@ -708,9 +744,10 @@ type TransferResult struct {
 
 // ArchiveResult ends an archive's creation or extraction.
 type ArchiveResult struct {
-	Bytes   int64  `json:"bytes"`
-	Entries int    `json:"entries"`
-	SHA256  string `json:"sha256,omitempty"`
+	Bytes         int64  `json:"bytes"`
+	Entries       int    `json:"entries"`
+	SHA256        string `json:"sha256,omitempty"`
+	UnpackedBytes *int64 `json:"unpacked_bytes,omitempty"`
 }
 
 // ErrorFrame is the guest's report that an operation failed.

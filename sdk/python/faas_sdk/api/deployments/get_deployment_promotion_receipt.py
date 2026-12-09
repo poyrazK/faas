@@ -88,11 +88,11 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[DeploymentPromotionReceipt | Problem]:
-    """Read the immutable acceptance receipt for a promotion attempt.
+    """Read the acceptance receipt for a promotion attempt.
 
      Requires deployment-read access to the owned app. Returns the original
     candidate and original serving guard even after traffic changes. A 404 means no retained
-    receipt is available; it does not establish rejection and must never
+    receipt is available; it does not establish that the request was rejected and must never
     trigger automatic resubmission. Receipts expire when their deployment
     or app is purged. Named environment identities must still exist. This lookup never changes traffic.
 
@@ -126,11 +126,11 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> DeploymentPromotionReceipt | Problem | None:
-    """Read the immutable acceptance receipt for a promotion attempt.
+    """Read the acceptance receipt for a promotion attempt.
 
      Requires deployment-read access to the owned app. Returns the original
     candidate and original serving guard even after traffic changes. A 404 means no retained
-    receipt is available; it does not establish rejection and must never
+    receipt is available; it does not establish that the request was rejected and must never
     trigger automatic resubmission. Receipts expire when their deployment
     or app is purged. Named environment identities must still exist. This lookup never changes traffic.
 
@@ -159,11 +159,11 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[DeploymentPromotionReceipt | Problem]:
-    """Read the immutable acceptance receipt for a promotion attempt.
+    """Read the acceptance receipt for a promotion attempt.
 
      Requires deployment-read access to the owned app. Returns the original
     candidate and original serving guard even after traffic changes. A 404 means no retained
-    receipt is available; it does not establish rejection and must never
+    receipt is available; it does not establish that the request was rejected and must never
     trigger automatic resubmission. Receipts expire when their deployment
     or app is purged. Named environment identities must still exist. This lookup never changes traffic.
 
@@ -195,11 +195,11 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> DeploymentPromotionReceipt | Problem | None:
-    """Read the immutable acceptance receipt for a promotion attempt.
+    """Read the acceptance receipt for a promotion attempt.
 
      Requires deployment-read access to the owned app. Returns the original
     candidate and original serving guard even after traffic changes. A 404 means no retained
-    receipt is available; it does not establish rejection and must never
+    receipt is available; it does not establish that the request was rejected and must never
     trigger automatic resubmission. Receipts expire when their deployment
     or app is purged. Named environment identities must still exist. This lookup never changes traffic.
 
