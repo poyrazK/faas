@@ -1547,7 +1547,7 @@ groups:
     interval: 60s
     rules:
       - alert: FaasBuildRunnerMemoryPinned
-        expr: faas_build_runner_memory_current_bytes >= 0.95 * faas_build_runner_memory_high_bytes
+        expr: faas_build_runner_memory_anon_bytes >= 0.9 * faas_build_runner_memory_high_bytes
         for: 30m
         labels:
           severity: warn
@@ -1556,7 +1556,7 @@ groups:
           public_status: internal
         annotations:
           summary: "The unit-release build runner on {{ $labels.instance }} has sat at its memory limit for 30 minutes"
-          description: "faas-build-runner is at 95% of its MemoryHigh. Its builds are throttled until their workers lose contact with GitHub, so unit releases stop. The reaper kills Go processes no job owns; a process it cannot place (not Go, or younger than the build timeout while a job runs) needs a hand."
+          description: "faas-build-runner holds anonymous memory at 90% of its MemoryHigh, which no healthy build keeps for 30 minutes and page cache does not count toward. Its builds are throttled until their workers lose contact with GitHub, so unit releases stop. The reaper kills Go processes no job owns; a process it cannot place (not Go, or younger than the build timeout while a job runs) needs a hand."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasBuildRunnerMemoryPinned.md"
 
       - alert: FaasBuildRunnerReaperStale

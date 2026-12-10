@@ -9,8 +9,12 @@ unit release builds.
 
 ## Alerts
 
-- `FaasBuildRunnerMemoryPinned` (warn): `memory.current` has been at 95% or
-  more of `memory.high` for 30 minutes.
+- `FaasBuildRunnerMemoryPinned` (warn): the unit's anonymous memory
+  (`memory.stat` `anon`) has been at 90% or more of `memory.high` for 30
+  minutes. It ignores page cache: a warm Go build cache keeps
+  `memory.current` near the limit on a healthy idle runner, and the kernel
+  reclaims that cache on demand. A build's compiles stay near 3 to 4 GB of
+  anon (`GOMEMLIMIT=4GiB`), so only stuck processes hold more.
 - `FaasBuildRunnerReaperStale` (warn): `faas-build-runner-reap.timer` has not
   written its gauges for 30 minutes.
 
@@ -23,9 +27,11 @@ compiler processes running. Two mechanisms clear them:
    them at the start and end of every job. It works only while jobs reach it.
 2. **The reaper** (`faas-build-runner-reap.timer`, every 5 minutes, as root)
    doesn't depend on a job. With no `Runner.Worker` running, it kills every Go
-   tool process of the runner account. With a job running, it kills only those
-   older than 45 minutes, which is longer than the build job's 35-minute
-   timeout. It logs each kill to the journal.
+   tool process of the runner account that is older than a minute. With a job
+   running, it kills only those older than 45 minutes, which is longer than
+   the build job's 35-minute timeout. It checks for a running job again just
+   before each kill, so a job that starts during a sweep keeps its first go
+   command. It logs each kill to the journal.
 
 On 2026-12-08 a worker died mid-build without running its post-job hook. Its
 orphaned `go test` held the unit at MemoryHigh for two days. Every later
@@ -39,7 +45,8 @@ cat /var/lib/node_exporter/textfile_collector/faas_build_runner.prom
 systemctl status faas-build-runner-reap.timer
 journalctl -u faas-build-runner-reap.service --since '2 hours ago'
 cg=$(systemctl show -p ControlGroup --value faas-build-runner.service)
-cat /sys/fs/cgroup$cg/memory.current /sys/fs/cgroup$cg/memory.high /sys/fs/cgroup$cg/memory.events
+grep -E '^(anon|file) ' /sys/fs/cgroup$cg/memory.stat
+cat /sys/fs/cgroup$cg/memory.high /sys/fs/cgroup$cg/memory.events
 systemd-cgls -u faas-build-runner.service
 ps -o pid,ppid,etime,rss,args -u faas-builder --sort=-rss | head
 ```

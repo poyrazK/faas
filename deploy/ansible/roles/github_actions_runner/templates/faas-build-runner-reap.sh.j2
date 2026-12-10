@@ -10,9 +10,13 @@
 # This runs outside the runner:
 #
 #   * no job running (no Runner.Worker): every Go tool process of the runner
-#     account is an orphan, so kill them all;
+#     account older than a minute is an orphan, so kill it;
 #   * a job running: kill only Go tool processes older than the build job's
 #     timeout, which no live job can own.
+#
+# Whether a job runs is checked again just before each kill, and even with no
+# job a process younger than a minute is left alone, so a job that starts
+# during a sweep keeps its first go command.
 #
 # Each sweep writes gauges for FaasBuildRunnerMemoryPinned.
 # Managed by Ansible (roles/github_actions_runner).
@@ -21,34 +25,42 @@ set -u
 user="{{ faas_runner_user }}"
 service="{{ faas_runner_service }}"
 max_age="{{ faas_runner_reap_max_age_seconds }}"
+min_age=60
 metrics="/var/lib/node_exporter/textfile_collector/faas_build_runner.prom"
 pattern='/pkg/tool/[a-z0-9_]+/|(^|/)go (test|build|vet|list|run|tool)( |$)|/go-build[0-9]+/'
 
 uid="$(id -u "$user")" || exit 1
 
-job_running=0
-if pgrep -u "$uid" -f '/Runner\.Worker( |$)' >/dev/null 2>&1; then
-  job_running=1
-fi
+job_running() {
+  pgrep -u "$uid" -f '/Runner\.Worker( |$)' >/dev/null 2>&1
+}
 
 reaped=0
 for pid in $(pgrep -u "$uid" -f "$pattern" 2>/dev/null); do
-  if [ "$job_running" = 1 ]; then
-    age="$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')"
-    [ -n "$age" ] && [ "$age" -ge "$max_age" ] || continue
+  age="$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')"
+  [ -n "$age" ] || continue
+  if job_running; then
+    job=1
+    [ "$age" -ge "$max_age" ] || continue
+  else
+    job=0
+    [ "$age" -ge "$min_age" ] || continue
   fi
   args="$(ps -o args= -p "$pid" 2>/dev/null | cut -c1-160)"
   if kill -KILL "$pid" 2>/dev/null; then
     reaped=$((reaped + 1))
-    echo "reaped orphaned build process $pid (job running: $job_running): $args"
+    echo "reaped orphaned build process $pid (age ${age}s, job running: $job): $args"
   fi
 done
 
-current=""
+# memory.current counts page cache, which a warm Go build cache keeps near
+# memory.high on a healthy idle runner; anonymous memory is what orphaned
+# compiles hold and the kernel cannot reclaim.
+anon=""
 high=""
 cgroup="$(systemctl show -p ControlGroup --value "$service" 2>/dev/null)"
-if [ -n "$cgroup" ] && [ -r "/sys/fs/cgroup$cgroup/memory.current" ]; then
-  current="$(cat "/sys/fs/cgroup$cgroup/memory.current")"
+if [ -n "$cgroup" ] && [ -r "/sys/fs/cgroup$cgroup/memory.stat" ]; then
+  anon="$(awk '$1 == "anon" { print $2 }' "/sys/fs/cgroup$cgroup/memory.stat")"
   high="$(cat "/sys/fs/cgroup$cgroup/memory.high")"
 fi
 
@@ -62,10 +74,10 @@ if [ -d "$dir" ]; then
     echo "# HELP faas_build_runner_reap_last_run_timestamp_seconds When the build runner reaper last swept."
     echo "# TYPE faas_build_runner_reap_last_run_timestamp_seconds gauge"
     echo "faas_build_runner_reap_last_run_timestamp_seconds $(date +%s)"
-    if [ -n "$current" ]; then
-      echo "# HELP faas_build_runner_memory_current_bytes memory.current of the build runner unit."
-      echo "# TYPE faas_build_runner_memory_current_bytes gauge"
-      echo "faas_build_runner_memory_current_bytes $current"
+    if [ -n "$anon" ]; then
+      echo "# HELP faas_build_runner_memory_anon_bytes Anonymous memory (memory.stat anon) of the build runner unit."
+      echo "# TYPE faas_build_runner_memory_anon_bytes gauge"
+      echo "faas_build_runner_memory_anon_bytes $anon"
     fi
     case "$high" in
       ''|max) ;;

@@ -4,14 +4,14 @@ rule_files:
 evaluation_interval: 1m
 
 tests:
-  # Pinned at MemoryHigh for 30 minutes fires; below 95% stays quiet.
+  # Anonymous memory at MemoryHigh for 30 minutes fires; a normal build (3 GB) stays quiet.
   - interval: 1m
     input_series:
-      - series: 'faas_build_runner_memory_current_bytes{instance="bhs-1",job="node"}'
+      - series: 'faas_build_runner_memory_anon_bytes{instance="bhs-1",job="node"}'
         values: '6442450944x40'
       - series: 'faas_build_runner_memory_high_bytes{instance="bhs-1",job="node"}'
         values: '6442450944x40'
-      - series: 'faas_build_runner_memory_current_bytes{instance="bhs-9",job="node"}'
+      - series: 'faas_build_runner_memory_anon_bytes{instance="bhs-9",job="node"}'
         values: '3000000000x40'
       - series: 'faas_build_runner_memory_high_bytes{instance="bhs-9",job="node"}'
         values: '6442450944x40'
@@ -31,7 +31,7 @@ tests:
               job: node
             exp_annotations:
               summary: "The unit-release build runner on bhs-1 has sat at its memory limit for 30 minutes"
-              description: "faas-build-runner is at 95% of its MemoryHigh. Its builds are throttled until their workers lose contact with GitHub, so unit releases stop. The reaper kills Go processes no job owns; a process it cannot place (not Go, or younger than the build timeout while a job runs) needs a hand."
+              description: "faas-build-runner holds anonymous memory at 90% of its MemoryHigh, which no healthy build keeps for 30 minutes and page cache does not count toward. Its builds are throttled until their workers lose contact with GitHub, so unit releases stop. The reaper kills Go processes no job owns; a process it cannot place (not Go, or younger than the build timeout while a job runs) needs a hand."
               runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasBuildRunnerMemoryPinned.md"
 
   # A reaper that stopped writing goes stale after 30 minutes plus the hold.
