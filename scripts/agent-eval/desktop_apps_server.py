@@ -360,8 +360,8 @@ def grid(h, method, path, form):
         record({"changes": form.get("changes", {})})
         return h.send(200, "{}", "application/json")
     css = ("<style>#g{height:480px;width:560px;overflow-y:auto;border:1px solid #999;position:relative}"
-           "#rows{position:absolute;top:0;left:0;right:0}.row{position:absolute;left:0;right:0;height:27px;border-bottom:1px solid #ddd}"
-           ".cell{display:inline-block;padding:4px 8px;width:110px}.c1{width:170px}</style>")
+           "#rows{position:absolute;top:0;left:0;right:0}.row{position:absolute;left:0;right:0;height:27px;border-bottom:1px solid #ddd;overflow:hidden}"
+           ".row{white-space:nowrap}.cell{display:inline-block;box-sizing:border-box;padding:4px 8px;width:110px}.c1{width:170px}</style>")
     head = "<div style=width:560px><b class=cell>SKU</b><b class='cell c1'>Item</b><b class=cell>Qty</b><b class=cell>Price</b></div>"
     return h.send(200, page("Inventory", f"{css}<h1>Inventory</h1><p>Double-click a quantity or price to edit it; Enter keeps it.</p>"
                             f"{head}<div id=g><div id=sp></div><div id=rows></div></div>"

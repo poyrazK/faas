@@ -270,6 +270,12 @@ to, sliders with no number box, a scrolling multi-select list, a ledger in
 files reconciled against a paged statement, a custom calendar across months,
 and a terminal check that reports one config problem at a time. Its web apps
 are in `desktop_apps_server.py`, and the check script is `desktop_config_check.py`.
+First run (2026-12-10, `tree`, 1280 wide): 8/8 pass, mean 15 turns and
+$0.55 (grid-edit rerun after a cell-width fix) against about 8 turns and
+$0.33 on the hard set. The file chooser cost
+most (40 turns, $1.38): the agent clicked through the dialog without looking,
+then typed a path under the wrong home folder and Chromium failed the submit
+with `ERR_FILE_NOT_FOUND` before it retried with `~`. No run used `find_text`.
 
 ```sh
 docker build -f images/sandbox-desktop.Dockerfile -t gregale/sandbox-desktop:eval .   # on the desktop host
