@@ -1,4 +1,4 @@
--- filename: 20261210130000100_edge_rule_events_waf_locations.sql
+-- filename: 20261210151711100_edge_rule_events_waf_locations.sql
 -- migration-compat: expand
 
 -- ADR-831 amendment 27: a kind=waf detection or WAF emergency rule event

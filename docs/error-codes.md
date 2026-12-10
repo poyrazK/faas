@@ -3558,6 +3558,10 @@ HTTP 409 Conflict · Preview request comparison unavailable
 
 HTTP 409 Conflict · Route comparison cannot be published
 
+### `preview_verification_requires_root`
+
+HTTP 409 Conflict · GitHub Actions verification requires the preview root
+
 ### `preview_verification_target_changed`
 
 HTTP 409 Conflict · Preview target changed
@@ -5225,6 +5229,10 @@ HTTP 404 Not Found · Granted bucket not found
 ### `workload_bucket_required`
 
 HTTP 400 Bad Request · Bucket required
+
+### `workload_caller_unavailable`
+
+HTTP 503 Service Unavailable · Workload caller check unavailable
 
 ### `workload_credential_limit`
 

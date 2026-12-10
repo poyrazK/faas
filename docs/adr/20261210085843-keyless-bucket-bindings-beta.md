@@ -114,3 +114,70 @@ What is missing for beta:
   that reads a stored key, and the migration commands make opting in cheap.
 - **Pro and Scale only.** Rejected. Hobby already has compute bucket
   bindings, and keyless is the safer kind.
+
+## Amendment 1 (2026-12-10): what the metric and alert count
+
+A review of the first version found that the alert and the load run did not
+measure what this ADR says they gate. This amendment replaces the parts of
+Decision 3 and 4 below; the rest stands.
+
+- **Missing buckets are not a platform failure.** A bucket that was deleted
+  or is not ready yet is the customer's state, so `bucket_not_found` leaves
+  the alert. The alert counts `unavailable` only.
+- **The ratio is over answers apid could give.** The denominator is `issued`
+  plus `unavailable`, so a burst of refusals no longer hides a failure, and
+  the alert also needs more than 0.01 `unavailable` per second so one failed
+  request on a quiet node does not page.
+- **Every request is counted.** Requests apid refused before it knew the
+  grant (a bad workload token, an instance in the wrong stage, a missing
+  route, a malformed body, an exhausted API request budget) were not counted
+  at all. They now count with grant `none`:
+  - `caller_refused` when the caller is not a live instance of the app or
+    the request is malformed;
+  - `limit` when the account's API request budget is spent;
+  - `unavailable` when apid could not read the store to check the caller.
+    The caller check used to answer 403 when Postgres failed, so an outage
+    looked like refusals and the alert stayed silent. It now answers 503
+    `workload_caller_unavailable` for every workload binding route.
+- **guest-init holds a 5xx for 5 seconds.** A 403 was cached for 30 seconds;
+  an uncached 503 would have sent apid one request per SDK client while its
+  store struggled. Older guest-init builds keep refetching until the runtime
+  release that carries this reaches them.
+- **Early client cancels are not failures.** A request whose client went
+  away within 5 seconds counts as `canceled`. guest-init gives apid 10
+  seconds, so a cancel after 5 seconds or more is a hung store and counts as
+  `unavailable`.
+
+The metric is now `grant` in `keyless`, `uses`, `none` and `result` in
+`issued`, `not_granted`, `bucket_required`, `bucket_not_found`, `limit`,
+`caller_refused`, `canceled`, `unavailable`: 24 series, all present from
+startup.
+
+**The load run.** guest-init caches a workload credential until 5 minutes
+before it expires, so an instance asks apid about once every 25 minutes, not
+once per round trip. The run's traffic tests the loopback endpoint and the S3
+gateway's credential check; apid sees one fetch per instance. `run.sh` takes
+`APP` and restarts it with `--fresh --wait` before the run, so the run's
+instances must fetch, and only then requires keyless credentials issued.
+Every run requires no keyless `unavailable`. The metric is platform-wide and
+carries no app; while the capability is in preview only test accounts hold
+keyless bindings, so the keyless series is the run's own. Failures on other
+grants are printed, not failed on.
+
+## Amendment 2 (2026-12-10): the gate's journeys, and clones before the flip
+
+The production journey named in Decision 4 now has two tests:
+
+- `TestKeylessBucketBinding` binds keyless, round-trips, and revokes. It then
+  binds the bucket again with a stored key, checks that `audit` lists it,
+  switches it with `convert --all --yes --wait`, and round-trips again with a
+  workload credential and no key in the app's environment.
+- `TestKeylessBucketClone` makes a full environment clone of a project whose
+  production workload holds a keyless binding. It checks that the clone's
+  workload has no stored key and reads and writes its own bucket with a
+  workload credential.
+
+Full environment clone admission (ADR-590) is off on production. The owner
+decided to keep the clone step in the gate: the flip waits until admission is
+back on and `TestKeylessBucketClone` passes on production. It is not deferred
+to GA, and evidence from a test box does not replace it.

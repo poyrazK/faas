@@ -583,6 +583,14 @@ func RunFlagExperimentPass(s *server, now time.Time) {
 	events, _ := s.store.(state.FlagEventStore)
 	r := &flagExperimentReconciler{server: s, store: s.store.(state.FlagExperimentStore), events: events}
 	r.runPass(context.Background(), now)
+	// Cohorts refresh in their own loop (startCohortRefresher); a test pass
+	// runs it too.
+	r.refreshCohorts(context.Background(), now)
+}
+
+// StartCohortRefresher starts the cohort refresher loop until ctx ends.
+func StartCohortRefresher(ctx context.Context, s *server) {
+	startCohortRefresher(ctx, s, nil)
 }
 
 func FeatureFlagRequiredCapabilities(config flags.Config) []string {
@@ -3016,3 +3024,10 @@ var WorkloadCredentialResult = workloadCredentialResult
 func RecordWorkloadCredential(reg prometheus.Registerer, grant, result string) {
 	newWorkloadCredentialMetrics(reg, "apid").record(grant, result)
 }
+
+// Amendment 1 of ADR-20261210085843: caller checks and canceled requests.
+var (
+	WorkloadStoreFailed         = workloadStoreFailed
+	WorkloadCallerResult        = workloadCallerResult
+	WorkloadCredentialResultFor = workloadCredentialResultFor
+)
