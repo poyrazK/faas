@@ -741,6 +741,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(cap.volume_backup_id::text, '')::text AS capture_volume_backup_id,
   coalesce(cap.session_id::text, '')::text AS capture_session_id,
   (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
+  coalesce(cap.delta_depth, 0)::integer AS capture_delta_depth,
   coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
   coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
   coalesce(sb.credentials_sealed, ''::bytea)::bytea AS credentials_sealed,
@@ -837,16 +838,23 @@ UPDATE sandbox_sessions SET state='paused',
 -- name: MarkSandboxSessionPaused :execrows
 -- The VM is captured and gone: the session keeps its capture, holds no lease
 -- and no VM, and expires retention_seconds from now unless it resumes.
+-- delta_base is the session's capture its memory went up
+-- as a delta against (ADR-20261122132055 memory delta amendment), '' for a
+-- whole image; the capture sits one deeper in the chain.
 WITH session AS (
   SELECT id, account_id FROM sandbox_sessions
    WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='pausing'
+), base AS (
+  SELECT b.id, b.delta_depth FROM sandbox_session_captures b JOIN session ON b.session_id=session.id
+   WHERE b.id=NULLIF(sqlc.arg(delta_base)::text, '')::uuid
 ), capture AS (
   INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
-    mem_bytes, vmstate_bytes, has_backing, volume_backup_id)
-  SELECT sqlc.arg(capture_id)::text::uuid, id, account_id, sqlc.arg(node_id)::text, sqlc.arg(storage_key)::text,
+    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth)
+  SELECT sqlc.arg(capture_id)::text::uuid, session.id, session.account_id, sqlc.arg(node_id)::text, sqlc.arg(storage_key)::text,
     sqlc.arg(vmstate_storage_key)::text, sqlc.arg(fc_version)::text, sqlc.arg(mem_bytes)::bigint, sqlc.arg(vmstate_bytes)::bigint,
-    sqlc.arg(has_backing)::boolean, NULLIF(sqlc.arg(volume_backup_id)::text, '')::uuid
-  FROM session
+    sqlc.arg(has_backing)::boolean, NULLIF(sqlc.arg(volume_backup_id)::text, '')::uuid,
+    base.id, coalesce(base.delta_depth + 1, 0)::smallint
+  FROM session LEFT JOIN base ON true
   RETURNING session_id
 ), forks AS (
   UPDATE sandbox_sessions f SET fork_capture_id=sqlc.arg(capture_id)::text::uuid, updated_at=now()
@@ -1037,10 +1045,18 @@ SELECT id::text AS id FROM ended;
 -- Captures a resume used or a session's end left: the sweep deletes their
 -- objects once their node's upload is over, then the row. Oldest capture
 -- first: those are past any upload. A fork capture waits for the forks that
--- still restore it.
+-- still restore it. A capture another names as its delta base stays, and
+-- so does a running session's newest capture: the VM was restored from it,
+-- so its next pause may upload as a delta against it (ADR-20261122132055
+-- memory delta amendment).
 SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.created_at FROM sandbox_session_captures cap
  WHERE cap.state='consumed' AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f
    WHERE f.fork_capture_id=cap.id AND f.state IN ('queued','starting'))
+ AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures d WHERE d.delta_base=cap.id)
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.id=cap.session_id AND sb.state IN ('ready','frozen','pausing')
+   AND cap.purpose='pause' AND cap.fc_version <> ''
+   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures n WHERE n.session_id=cap.session_id AND n.purpose='pause' AND n.fc_version <> ''
+     AND (n.created_at, n.id) > (cap.created_at, cap.id)))
  ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: TouchSandboxSessionCaptures :exec
@@ -1062,13 +1078,24 @@ ON CONFLICT (id) DO NOTHING;
 -- Live captures of paused sessions the shared store may not hold yet
 -- (durability node): agentd checks each and marks it remote once it does
 -- (ADR-20261122132055 §2).
+WITH RECURSIVE picked AS (
+  SELECT cap.id, cap.delta_base, cap.checked_at, cap.created_at FROM sandbox_session_captures cap JOIN sandbox_sessions sb ON sb.id=cap.session_id
+   WHERE cap.state='live' AND sb.state='paused' AND sb.durability='node'
+   ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id LIMIT sqlc.arg(max_rows)::integer
+), chain(capture_id, id, storage_key, delta_base, depth) AS (
+  -- The bases a delta capture rebuilds from (memory delta amendment).
+  SELECT p.id, b.id, b.storage_key, b.delta_base, 1 FROM picked p JOIN sandbox_session_captures b ON b.id=p.delta_base
+  UNION ALL
+  SELECT chain.capture_id, b.id, b.storage_key, b.delta_base, chain.depth + 1
+    FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
+)
 SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
   cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
-  (vol.session_id IS NOT NULL)::boolean AS has_volume
-  FROM sandbox_session_captures cap JOIN sandbox_sessions sb ON sb.id=cap.session_id
+  (vol.session_id IS NOT NULL)::boolean AS has_volume,
+  coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
+  FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
   LEFT JOIN sandbox_volumes vol ON vol.session_id=cap.session_id
- WHERE cap.state='live' AND sb.state='paused' AND sb.durability='node'
- ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id LIMIT sqlc.arg(max_rows)::integer;
+ ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id;
 
 -- name: MarkSandboxCaptureRemote :execrows
 WITH uploaded AS (
@@ -1284,12 +1311,23 @@ SELECT count(*)::bigint AS forks FROM forks;
 -- fork capture, or a pause capture a queued fork names (its session may have
 -- resumed before the upload). agentd checks each and marks it uploaded once
 -- the store holds it, and its forks become claimable.
-SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
-  cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id
-  FROM sandbox_session_captures cap WHERE cap.uploaded_at IS NULL
+WITH RECURSIVE picked AS (
+  SELECT cap.id, cap.delta_base FROM sandbox_session_captures cap WHERE cap.uploaded_at IS NULL
    AND ((cap.purpose='fork' AND cap.state='live')
      OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=cap.id AND f.state='queued'))
- ORDER BY cap.created_at, cap.id LIMIT sqlc.arg(max_rows)::integer;
+   ORDER BY cap.created_at, cap.id LIMIT sqlc.arg(max_rows)::integer
+), chain(capture_id, id, storage_key, delta_base, depth) AS (
+  -- The bases a delta capture rebuilds from (memory delta amendment).
+  SELECT p.id, b.id, b.storage_key, b.delta_base, 1 FROM picked p JOIN sandbox_session_captures b ON b.id=p.delta_base
+  UNION ALL
+  SELECT chain.capture_id, b.id, b.storage_key, b.delta_base, chain.depth + 1
+    FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
+)
+SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
+  cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
+  coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
+  FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
+ ORDER BY cap.created_at, cap.id;
 
 -- name: MarkSandboxForkCaptureUploaded :execrows
 UPDATE sandbox_session_captures SET uploaded_at=now()
@@ -1333,7 +1371,12 @@ SELECT id::text AS id FROM grown;
 
 -- name: DeleteSandboxSessionCapture :execrows
 DELETE FROM sandbox_session_captures cap WHERE cap.id=sqlc.arg(capture_id)::text::uuid AND cap.state='consumed'
- AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=cap.id AND f.state IN ('queued','starting'));
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=cap.id AND f.state IN ('queued','starting'))
+ AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures d WHERE d.delta_base=cap.id)
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.id=cap.session_id AND sb.state IN ('ready','frozen','pausing')
+   AND cap.purpose='pause' AND cap.fc_version <> ''
+   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures n WHERE n.session_id=cap.session_id AND n.purpose='pause' AND n.fc_version <> ''
+     AND (n.created_at, n.id) > (cap.created_at, cap.id)));
 
 -- name: ExpireQueuedSandboxSessions :execrows
 -- A session still queued at its end never starts.

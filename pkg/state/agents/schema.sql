@@ -366,7 +366,9 @@ CREATE TABLE sandbox_session_captures (
  state text NOT NULL DEFAULT 'live',
  created_at timestamptz NOT NULL DEFAULT now(),
  consumed_at timestamptz,
- checked_at timestamptz
+ checked_at timestamptz,
+ delta_base uuid,
+ delta_depth smallint NOT NULL DEFAULT 0
 );
 CREATE TABLE sandbox_volumes (
  session_id uuid PRIMARY KEY,

@@ -13216,6 +13216,11 @@ var (
 	SandboxReattachGraceSec = 120
 	// SandboxForkMax bounds the forks one request makes (§3).
 	SandboxForkMax = [4]int{0, 1, 10, 100}
+	// SandboxCaptureDeltaChainMax bounds the memory deltas a pause capture's
+	// upload may sit on before its own whole image (memory delta amendment):
+	// a restore elsewhere rebuilds at most this many, and the next capture
+	// past it uploads whole.
+	SandboxCaptureDeltaChainMax = 8
 	// SandboxBatchCreateMax bounds the sessions one batch create starts
 	// (ADR-20261027090013 item 16); the queued and persistent caps still
 	// hold for the whole batch. It equals AgentRunConcurrentPerAccount: the

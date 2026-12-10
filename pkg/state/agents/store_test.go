@@ -143,6 +143,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261209180000100_sandbox_browser_pdf.sql", "20261209180000200_sandbox_browser_pdf_validate.sql",
 		// ADR-20261208174206: brokered credentials on sandbox sessions.
 		"20261209235620100_sandbox_credentials.sql", "20261209235620200_sandbox_credentials_validate.sql",
+		// ADR-20261122132055 memory delta amendment: capture delta bases.
+		"20261210095318100_sandbox_capture_delta_base.sql",
 		// ADR-20261209153953: creator key, budget charges.
 		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql"} {
 		raw, err := migrations.FS.ReadFile(name)

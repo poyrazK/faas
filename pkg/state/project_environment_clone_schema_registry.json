@@ -19977,6 +19977,8 @@
       "checked_at",
       "consumed_at",
       "created_at",
+      "delta_base",
+      "delta_depth",
       "fc_version",
       "has_backing",
       "id",
