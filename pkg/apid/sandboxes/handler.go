@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
@@ -76,8 +78,11 @@ type Handler struct {
 	Store            Store
 	Tokens           *sandboxtoken.Issuer
 	Audit            func(ctx context.Context, action, accountID string, fields map[string]any)
-	Log              *slog.Logger
-	Now              func() time.Time
+	// BudgetExhausted refuses a new session for a calling agent key already
+	// at its monthly budget (ADR-20261209153953 §4); nil checks nothing.
+	BudgetExhausted func(ctx context.Context, acct state.Account) *api.Problem
+	Log             *slog.Logger
+	Now             func() time.Time
 	// PreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN: preview hosts are
 	// <port>-<sandbox id>.<domain>. Without it the port routes answer
 	// sandbox_previews_off.
@@ -627,7 +632,7 @@ func (h *Handler) configured(w http.ResponseWriter) bool {
 // filter reads a list request's state, page and selector.
 func (h *Handler) filter(r *http.Request, acct state.Account) (agentstore.SandboxFilter, labels.Selector, *api.Problem) {
 	q := r.URL.Query()
-	f := agentstore.SandboxFilter{State: q.Get("state"), Limit: 50}
+	f := agentstore.SandboxFilter{State: q.Get("state"), CreatedByKey: q.Get("created_by_key"), Limit: 50}
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > api.AgentListPageMax {
@@ -637,6 +642,9 @@ func (h *Handler) filter(r *http.Request, acct state.Account) (agentstore.Sandbo
 	}
 	if f.State != "" && !sandboxStates[f.State] {
 		return f, labels.Selector{}, api.ErrValidation("state is not a sandbox state")
+	}
+	if _, err := uuid.Parse(f.CreatedByKey); f.CreatedByKey != "" && err != nil {
+		return f, labels.Selector{}, api.ErrValidation("created_by_key must be an API key ID")
 	}
 	selector, prob := resourcelabels.ParseSelector(q)
 	if prob != nil {
@@ -670,7 +678,8 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,
-		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, StoredBytes: sb.StoredBytes}
+		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, StoredBytes: sb.StoredBytes,
+		CreatedByKeyID: sb.CreatedByKeyID}
 	out.Locale, out.Timezone, out.Geolocation = localeView(sb.Locale)
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies
