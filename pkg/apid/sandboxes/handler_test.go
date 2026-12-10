@@ -44,8 +44,8 @@ type fakeStore struct {
 	// networkApplies has the "VM" apply each change at once.
 	network        map[string]*agentstore.SandboxNetworkState
 	networkApplies bool
-	queued int // queued agent runs, which share the cap
-	err    error
+	queued         int // queued agent runs, which share the cap
+	err            error
 	// resumeErr fails ResumeSandbox, as the store refuses a plan without
 	// persistent sessions.
 	resumeErr error

@@ -137,7 +137,7 @@ func TestUpdateNetworkWidensOnlyWithinTheAccount(t *testing.T) {
 		t.Fatalf("widen within account = %d %+v", code, got)
 	}
 	var p api.Problem
-	if code := patchNetwork(t, f, sb.ID, `{"network":{"allow":["evil.example"]}}`, &p); code != http.StatusBadRequest {
+	if code := patchNetwork(t, f, sb.ID, `{"network":{"allow":["evil.com"]}}`, &p); code != http.StatusBadRequest {
 		t.Fatalf("widen past account = %d %+v", code, p)
 	}
 }

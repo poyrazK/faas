@@ -19,7 +19,7 @@ func TestValidSandboxNetwork(t *testing.T) {
 		want string
 	}{
 		{"empty", &vmmdpb.RunSandboxNetwork{Revision: 1}, ""},
-		{"rules", &vmmdpb.RunSandboxNetwork{EgressAllow: []string{"github.com"}, EgressDeny: []string{"evil.example"}}, ""},
+		{"rules", &vmmdpb.RunSandboxNetwork{EgressAllow: []string{"github.com"}, EgressDeny: []string{"gist.github.com"}}, ""},
 		{"credentials", &vmmdpb.RunSandboxNetwork{CredentialsSealed: []byte("x"), CredentialsSet: "set"}, ""},
 		{"bad rule", &vmmdpb.RunSandboxNetwork{EgressAllow: []string{"*.github.com"}}, "not a domain rule"},
 		{"too many", &vmmdpb.RunSandboxNetwork{EgressAllow: many}, "too many rules"},

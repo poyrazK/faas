@@ -24,7 +24,7 @@ type sandboxNetworkUpdater interface {
 
 // sandboxNetworkTimeout bounds one update on vmmd's side, inside agentd's
 // SandboxNetworkApplyTimeoutSec.
-const sandboxNetworkTimeout = time.Duration(api.SandboxNetworkApplyTimeoutSec-5) * time.Second
+var sandboxNetworkTimeout = time.Duration(api.SandboxNetworkApplyTimeoutSec-5) * time.Second
 
 // networkUpdates reports whether this vmmd applies network frames.
 func (s *Server) networkUpdates() bool {
