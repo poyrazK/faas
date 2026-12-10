@@ -6,8 +6,9 @@
 - **Date:** 2026-12-10
 - **Amends (when accepted):**
   - ADR-20261128180713 §3 (browser actions): one action kind, `extract`.
-  - ADR-997 (replay): a second in-process principal, `sandbox-extract`,
-    that only outboundd's worker sets.
+  - ADR-997 (replay) and ADR-1340 (the gateway's own calls): one more
+    caller of the in-process internal principal, `sandbox_extract`, that
+    only outboundd's worker sets.
 - **Builds on:** ADR-20261128180713 §3 (the HTTP actions API and the
   one-action-at-a-time session queue), ADR-997 (apid or another owner
   records intent; outboundd alone opens provider credentials and runs the
@@ -103,12 +104,13 @@ outboundd's extraction worker then:
   - `response_format: {"type": "json_schema", "json_schema": {"name": "extraction", "schema": …}}`;
   - `temperature: 0`;
   - `max_tokens` of `SandboxBrowserExtractMaxOutputTokens` (4,096).
-- calls its own handler in process with a `sandbox-extract` principal. Only
+- calls its own handler in process with the internal principal that
+  moderation and evaluations use (ADR-1340), caller `sandbox_extract`. Only
   the worker can set it. The principal:
   - reaches only the account's customer AI integrations;
   - counts against the integration's budgets, rate limits, content policy
     and guardrails like any call;
-  - settles under the `sandbox-extract` caller, so usage shows it
+  - settles under the `sandbox_extract` caller, so usage shows it
     separately;
   - is logged but never captured, because the page text is the customer's
     data.
@@ -140,7 +142,7 @@ The action's output is:
 
 - `data` is at most `SandboxBrowserExtractDataMaxBytes` (64 KiB).
 - The model's cost is not repeated here. It is on the customer's provider
-  bill, and in the integration's usage under `sandbox-extract`
+  bill, and in the integration's usage under `sandbox_extract`
   (`ai_request_id` links to the call's trace).
 - `data` is page content read by a model. It can be wrong. A page can also
   try to steer the model, but the answer is only ever data checked against
@@ -173,7 +175,8 @@ The action's output is:
 
 The release adds:
 - **Schema:** a migration that adds `extract` to the kind CHECK (v11) and
-  creates `sandbox_extractions`. It is expand-only.
+  creates `sandbox_extractions`, and one that adds `sandbox_extract` to
+  the AI usage caller CHECK. Both are expand-only.
 - **apid:** refuses the kind with `sandbox_extract_unavailable` until
   `FAAS_SANDBOX_BROWSER_EXTRACT=1`.
 - **outboundd:** runs the worker only with `FAAS_OUTBOUNDD_SANDBOX_EXTRACT=1`.
