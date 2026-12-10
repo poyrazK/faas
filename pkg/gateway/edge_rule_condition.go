@@ -72,6 +72,9 @@ type EdgeRuleEvent struct {
 	WAFRuleIDs    []int
 	WAFCategories []string
 	WAFScore      int
+	// WAFLocations name where the detection matched (ADR-831 amendment
+	// 27).
+	WAFLocations []string
 }
 
 // EdgeRuleEventSampler is optionally implemented by an EdgeRuleHitRecorder

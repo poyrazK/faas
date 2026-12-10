@@ -38,8 +38,9 @@ gregale edge rule events --app my-api --outcome detected
 The review groups the last 7 days of detections by CRS rule and path, and
 marks each group `likely_false_positive`, `likely_attack`, `excluded` or
 `review`. Each event lists the request ID, method, path, client, user agent,
-the CRS rule IDs that scored and the anomaly score. The matched payload and
-the query string are never stored.
+the CRS rule IDs that scored, the anomaly score and where in the request they
+matched (`ARGS:q`, `REQUEST_HEADERS:x-api-version`, `REQUEST_BODY`). The
+matched payload and the query string are never stored.
 
 Exclude false positives before you block. See
 [Fix WAF false positives](waf-false-positives.md).
