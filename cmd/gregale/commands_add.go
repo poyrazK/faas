@@ -196,7 +196,7 @@ func cmdAddBucket(args []string) int {
 		return printErr("Could not attach object-storage bucket", fmt.Errorf("binding %s already exists with key prefix %q; use another --prefix, or delete it first", bindingPrefix, binding.KeyPrefix))
 	}
 	if bindingFound && *keyless && !binding.Keyless {
-		return printErr("Could not attach object-storage bucket", fmt.Errorf("binding %s already exists with a stored key; switch it with `gregale app binding object-storage keyless %s %s %s`", bindingPrefix, appName, bucket.Name, binding.ID))
+		return printErr("Could not attach object-storage bucket", fmt.Errorf("binding %s already exists with a stored key; switch it with `gregale app binding object-storage convert %s %s %s`", bindingPrefix, appName, bucket.Name, binding.ID))
 	}
 	if bindingFound && !*keyless && binding.Keyless {
 		return printErr("Could not attach object-storage bucket", fmt.Errorf("binding %s already exists without a stored key; pass --keyless, or delete it first to bind with a key", bindingPrefix))

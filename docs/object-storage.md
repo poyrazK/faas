@@ -1391,7 +1391,7 @@ bindings, the defaults belong to the first; name the bucket on the second's
 `_CREDENTIALS_URI`, which already carries `?bucket=`.
 
 - To switch an existing binding, run
-  `gregale app binding object-storage keyless my-api assets BINDING_ID --wait`.
+  `gregale app binding object-storage convert my-api assets BINDING_ID --wait`.
   Instances roll onto the new variables, and the old key stops when the
   refresh finishes. To go back, bind again without `--keyless`.
 - A keyless binding has no key to rotate: `rotate` answers

@@ -24007,6 +24007,8 @@
       "issued_at",
       "kind",
       "output",
+      "pdf_bytes",
+      "pdf_key",
       "screenshot_bytes",
       "screenshot_key",
       "seq",

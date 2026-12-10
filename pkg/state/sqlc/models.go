@@ -19065,6 +19065,8 @@ type SandboxAction struct {
 	ScreenshotBytes pgtype.Int8
 	// ADR-20261128180713 §3: an HTTP API action's Idempotency-Key, unique per session; NULL for a gregale_browser tool call.
 	IdempotencyKey pgtype.Text
+	PdfKey         pgtype.Text
+	PdfBytes       pgtype.Int8
 }
 
 // ADR-20261202083459 CAPTCHAs browser sessions reached; agentd inserts, meterd delivers and records the outcome.
