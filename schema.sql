@@ -2135,6 +2135,7 @@ CREATE TABLE public.apps (
     route_of_app_id uuid,
     github_ci_gate jsonb,
     managed_kind text,
+    github_native_preview_required boolean DEFAULT false NOT NULL,
     CONSTRAINT apps_app_cpu_policy_revision_positive CHECK ((app_cpu_policy_revision > 0)),
     CONSTRAINT apps_app_protocol_chk CHECK ((app_protocol = ANY (ARRAY['http1'::text, 'http2'::text, 'grpc'::text]))),
     CONSTRAINT apps_autoscale_target_cpu_pct_range CHECK (((autoscale_target_cpu_pct IS NULL) OR ((autoscale_target_cpu_pct >= 0) AND (autoscale_target_cpu_pct <= 100)))),
@@ -38177,6 +38178,27 @@ COMMENT ON COLUMN public.agent_runs.deadline_credit_max_sec IS 'ADR-202610270900
 
 
 --
+-- Name: agent_sandbox_spend; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_sandbox_spend (
+    key_id uuid NOT NULL,
+    month date NOT NULL,
+    spent_millicents bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_sandbox_spend_month_check CHECK ((month = (date_trunc('month'::text, (month)::timestamp with time zone))::date)),
+    CONSTRAINT agent_sandbox_spend_spent_millicents_check CHECK ((spent_millicents >= 0))
+);
+
+
+--
+-- Name: TABLE agent_sandbox_spend; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_sandbox_spend IS 'ADR-20261209153953 §3: an agent key''s measured sandbox use per UTC month; apid is the only writer.';
+
+
+--
 -- Name: agent_sandbox_task_calls; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -72138,6 +72160,26 @@ COMMENT ON COLUMN public.sandbox_ports.tcp_public_port IS 'ADR-20261027090013 it
 
 
 --
+-- Name: sandbox_session_budget_charges; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_session_budget_charges (
+    sandbox_id uuid NOT NULL,
+    key_id uuid NOT NULL,
+    charged_millicents bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_session_budget_charges_charged_millicents_check CHECK ((charged_millicents >= 0))
+);
+
+
+--
+-- Name: TABLE sandbox_session_budget_charges; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_session_budget_charges IS 'ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.';
+
+
+--
 -- Name: sandbox_session_captures; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -72333,6 +72375,7 @@ CREATE TABLE public.sandbox_sessions (
     credentials_sealed bytea,
     credentials_set uuid,
     credentials jsonb,
+    created_by_key_id uuid,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
@@ -72443,6 +72486,13 @@ COMMENT ON COLUMN public.sandbox_sessions.credentials_set IS 'ADR-20261208174206
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.credentials IS 'ADR-20261208174206 the brokered credentials as GET shows them: variable, hosts, header and query names, placeholder, source; never a value.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.created_by_key_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.created_by_key_id IS 'ADR-20261209153953 §1: the API key that created the session; NULL for a console or CLI sign-in and agent tool sessions. apid writes it at insert.';
 
 
 --
@@ -76395,6 +76445,14 @@ ALTER TABLE public.agent_runs
 
 ALTER TABLE ONLY public.agent_runs
     ADD CONSTRAINT agent_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_sandbox_spend agent_sandbox_spend_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_sandbox_spend
+    ADD CONSTRAINT agent_sandbox_spend_pkey PRIMARY KEY (key_id, month);
 
 
 --
@@ -91606,6 +91664,14 @@ ALTER TABLE public.sandbox_ports
 
 
 --
+-- Name: sandbox_session_budget_charges sandbox_session_budget_charges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_budget_charges
+    ADD CONSTRAINT sandbox_session_budget_charges_pkey PRIMARY KEY (sandbox_id);
+
+
+--
 -- Name: sandbox_session_captures sandbox_session_captures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106033,6 +106099,20 @@ CREATE INDEX sandbox_sessions_browser_profile_idx ON public.sandbox_sessions USI
 
 
 --
+-- Name: sandbox_sessions_created_by_key_closed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_created_by_key_closed_idx ON public.sandbox_sessions USING btree (closed_at) WHERE (created_by_key_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_sessions_created_by_key_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_created_by_key_open_idx ON public.sandbox_sessions USING btree (created_by_key_id) WHERE ((created_by_key_id IS NOT NULL) AND (closed_at IS NULL));
+
+
+--
 -- Name: sandbox_sessions_forked_from_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -117062,6 +117142,14 @@ ALTER TABLE ONLY public.agent_runs
 
 ALTER TABLE ONLY public.agent_runs
     ADD CONSTRAINT agent_runs_version_fkey FOREIGN KEY (agent_id, agent_version) REFERENCES public.agent_versions(agent_id, version) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_sandbox_spend agent_sandbox_spend_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_sandbox_spend
+    ADD CONSTRAINT agent_sandbox_spend_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
 
 
 --
@@ -134934,6 +135022,22 @@ ALTER TABLE ONLY public.sandbox_ports
 
 ALTER TABLE ONLY public.sandbox_ports
     ADD CONSTRAINT sandbox_ports_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_budget_charges sandbox_session_budget_charges_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_budget_charges
+    ADD CONSTRAINT sandbox_session_budget_charges_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_budget_charges sandbox_session_budget_charges_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_budget_charges
+    ADD CONSTRAINT sandbox_session_budget_charges_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --
