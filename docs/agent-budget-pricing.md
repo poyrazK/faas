@@ -61,6 +61,18 @@ a larger class, changing its compute policy, and restoring a copy of it. A
 database that scales to zero adds nothing; its compute, storage and egress
 follow use.
 
+## Sandbox sessions
+
+Sandbox sessions count by measured use, not ahead of time: what an agent's
+sessions run is priced at $0.05 per GB-hour of their billed memory time and
+added to the budget about every 30 seconds. This part resets on the 1st
+(UTC); the always-on cost above does not.
+
+Once the agent's spend reaches its budget, its new sessions are refused with
+`403` and its running ones are closed. Sessions can run past the budget by
+what they use before they stop. Raise the budget to let the agent start
+sessions again.
+
 ## Not counted
 
 Traffic-driven usage: requests that wake an app, and the time it runs to

@@ -331,6 +331,9 @@ type server struct {
 	// sandboxAPI serves the sandbox session routes; nil until
 	// configureSandboxes runs.
 	sandboxAPI *sandboxes.Handler
+	// sandboxKeys closes the sessions of dead or over-budget keys and
+	// charges agent budgets (ADR-20261209153953); nil without a sandbox store.
+	sandboxKeys sandboxKeyGuardStore
 	// realtimeRollout is who sees the realtime preview until an operator
 	// writes the realtime_preview platform flag (ADR-20261019102657).
 	realtimeRollout               managedrealtime.PreviewGate

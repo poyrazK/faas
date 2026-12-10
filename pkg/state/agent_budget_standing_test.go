@@ -99,3 +99,47 @@ func TestPgStoreAgentBudgetStanding(t *testing.T) {
 	}
 	exerciseAgentBudgetStanding(t, state.NewPgStore(pool))
 }
+
+// ADR-20261209153953 §3: an agent key's spend adds this month's sandbox
+// spend to its standing cost, and reservations leave room for it.
+func TestPgStoreAgentBudgetSandboxSpend(t *testing.T) {
+	pool := pgtest.OpenMigrated(t)
+	ctx := context.Background()
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatalf("db.MigrateUp: %v", err)
+	}
+	store := state.NewPgStore(pool)
+	acct, err := store.CreateAccount(ctx, "sandbox-budget@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, hash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := store.CreateAPIKey(ctx, acct.ID, hash, "agent", []string{api.ScopeAgent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_sandbox_spend (key_id, month, spent_millicents)
+		VALUES ($1, date_trunc('month', $2::timestamptz AT TIME ZONE 'UTC')::date, 700)`, key.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.AgentBudgetSpent(ctx, key.ID, now); err != nil || got != 700 {
+		t.Fatalf("spent = %d, %v; want this month's sandbox spend 700", got, err)
+	}
+	if ok, err := store.ReserveAgentBudget(ctx, key.ID, 200, 1000); err != nil || !ok {
+		t.Fatalf("reserve within budget = %v, %v", ok, err)
+	}
+	if ok, err := store.ReserveAgentBudget(ctx, key.ID, 200, 1000); err != nil || ok {
+		t.Fatalf("reserve past budget with sandbox spend = %v, %v; want refused", ok, err)
+	}
+	if got, _ := store.AgentBudgetSpent(ctx, key.ID, now); got != 900 {
+		t.Fatalf("spent = %d, want 900", got)
+	}
+	// The sandbox part resets with the month; the standing part does not.
+	if got, _ := store.AgentBudgetSpent(ctx, key.ID, now.AddDate(0, 1, 0)); got != 200 {
+		t.Fatalf("spent next month = %d, want the standing 200", got)
+	}
+}
