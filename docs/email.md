@@ -85,6 +85,67 @@ The response (`202 Accepted`) has the message ID and each recipient's
 status. `GET /v1/email/messages/{id}` returns the current status and
 `GET /v1/email/messages/{id}/events` the delivery events.
 
+### Send a batch
+
+`POST /v1/email/batch` sends up to 100 messages in one request (4 MiB at
+most). Each message needs its own `idempotency_key`, so retrying a whole
+batch sends nothing twice:
+
+```bash
+curl -X POST https://api.gregale.dev/v1/email/batch \
+  -H "Authorization: Bearer $GREGALE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"messages": [
+    {"idempotency_key": "order-1042-shipped", "from": "orders@shop.example",
+     "to": ["buyer@example.org"], "subject": "Your order shipped", "text": "Order 1042 is on its way."},
+    {"idempotency_key": "order-1043-shipped", "from": "orders@shop.example",
+     "to": ["other@example.org"], "subject": "Your order shipped", "text": "Order 1043 is on its way."}
+  ]}'
+```
+
+The response (`200 OK`) lists one result per message, in request order:
+`message` when it was accepted, or `error` (a problem with the codes below)
+when it was refused. A refused message doesn't stop the others.
+
+## Message log
+
+`GET /v1/email/messages` lists your messages newest first, each with its
+recipients' status. Page with `limit` (up to 100) and the `next` cursor as
+`after`; `status` (for example `bounced`) keeps messages with a recipient in
+that status.
+
+## Delivery events
+
+Delivery outcomes are published on your [event bus](events.md#platform-events)
+as source `gregale.email`: `email.delivered`, `email.bounced`,
+`email.complained`, `email.deferred`, `email.expired` and `email.suppressed`.
+Subscribe to them, or start a workflow from them, like any other platform
+event. They carry the message ID, recipient ID, sending domain and a status
+code, never an address or content; they are kept only when something
+receives them.
+
+## Suppressions
+
+Gregale stops sending to an address that hard-bounces (`bounced`) or
+reports your email as spam (`complained`), and to addresses you suppress
+yourself (`manual`), for example after an unsubscribe. Sends to a suppressed
+address are skipped with status `suppressed`.
+
+```bash
+# List
+curl https://api.gregale.dev/v1/email/suppressions -H "Authorization: Bearer $GREGALE_API_KEY"
+# Suppress an address
+curl -X POST https://api.gregale.dev/v1/email/suppressions \
+  -H "Authorization: Bearer $GREGALE_API_KEY" -d '{"address": "someone@example.org"}'
+# Send to it again (a fixed mailbox, a mistaken entry)
+curl -X POST https://api.gregale.dev/v1/email/suppressions/release \
+  -H "Authorization: Bearer $GREGALE_API_KEY" -d '{"address": "someone@example.org"}'
+```
+
+A spam complaint is never released (`409 email_suppression_protected`).
+Releasing addresses that keep bouncing raises your bounce rate; see
+[sending standing](#new-senders-and-sending-standing).
+
 ## Allowance
 
 | Plan | Emails included each month |
@@ -132,5 +193,8 @@ applies. Contact support to have a paused account reviewed.
 | 429 | `email_daily_ramp` | A new sender's daily limit is reached; retry tomorrow. |
 | 403 | `email_paused` | Sending is paused for this account; see `standing` in the usage. |
 | 403 | `email_held` | Sending is held while the account is under abuse review. |
+| 400 | `email_batch_size` | A batch has no messages or more than 100. |
+| 409 | `email_suppression_protected` | A spam complaint suppression can't be released. |
+| 404 | `email_not_found` | No such domain, message or suppressed address in this account. |
 | 400 | `email_refused` | The request was invalid, for example a `from` address on an unverified domain. |
 | 503 | `email_unavailable` | Email is not available right now; retry later. |

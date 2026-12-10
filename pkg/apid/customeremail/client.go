@@ -258,3 +258,45 @@ func (c *Client) UnnotifiedStandings(ctx context.Context) ([]internalmail.Tenant
 func (c *Client) MarkNotified(ctx context.Context, ns string, revision int64) error {
 	return c.do(ctx, http.MethodPost, ns, "/standing/notified", nil, map[string]int64{"revision": revision}, nil)
 }
+
+// Messages lists the namespace's messages newest first, filtered by a
+// recipient status when status is set.
+func (c *Client) Messages(ctx context.Context, ns, after, status string, limit int) (internalmail.OperatorPage[internalmail.MessageResponse], error) {
+	q := url.Values{"limit": {strconv.Itoa(limit)}}
+	if after != "" {
+		q.Set("after", after)
+	}
+	if status != "" {
+		q.Set("status", status)
+	}
+	var out internalmail.OperatorPage[internalmail.MessageResponse]
+	err := c.do(ctx, http.MethodGet, ns, "/messages?"+q.Encode(), nil, nil, &out)
+	return out, err
+}
+
+// Suppressions lists the namespace's suppressed addresses in address order.
+func (c *Client) Suppressions(ctx context.Context, ns, after string, limit int) (internalmail.OperatorPage[internalmail.Suppression], error) {
+	q := url.Values{"limit": {strconv.Itoa(limit)}}
+	if after != "" {
+		q.Set("after", after)
+	}
+	var out internalmail.OperatorPage[internalmail.Suppression]
+	err := c.do(ctx, http.MethodGet, ns, "/suppressions?"+q.Encode(), nil, nil, &out)
+	return out, err
+}
+
+// AddSuppression suppresses an address; requestID (a UUID) makes a retry
+// return the first result.
+func (c *Client) AddSuppression(ctx context.Context, ns, address, requestID string) (internalmail.SuppressionStatus, error) {
+	var out internalmail.SuppressionStatus
+	err := c.do(ctx, http.MethodPost, ns, "/suppressions", nil, internalmail.TenantSuppressionRequest{Address: address, RequestID: requestID}, &out)
+	return out, err
+}
+
+// ReleaseSuppression lets mail reach an address again. maild refuses a
+// complaint suppression (409 complaint_suppression_protected).
+func (c *Client) ReleaseSuppression(ctx context.Context, ns, address, requestID string) (internalmail.SuppressionStatus, error) {
+	var out internalmail.SuppressionStatus
+	err := c.do(ctx, http.MethodPost, ns, "/suppressions/release", nil, internalmail.TenantSuppressionRequest{Address: address, RequestID: requestID}, &out)
+	return out, err
+}

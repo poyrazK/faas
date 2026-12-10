@@ -30,6 +30,9 @@ type fakeMaild struct {
 	tokenBad bool
 	owners   []string
 	created  []string
+	queries  []string
+
+	suppressionRequests []internalmail.TenantSuppressionRequest
 }
 
 // startFakeMaild serves maild's tenant routes on a Unix socket with a short
@@ -76,7 +79,11 @@ func startFakeMaild(t *testing.T) (*fakeMaild, string) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"code": f.refuse})
 				return
 			}
-			if f.refuse != "" {
+			if f.refuse != "" || r.Header.Get("Idempotency-Key") == "over-limit" {
+				if f.refuse == "" {
+					f.refuse = "monthly_limit"
+					defer func() { f.refuse = "" }()
+				}
 				w.WriteHeader(http.StatusTooManyRequests)
 				_ = json.NewEncoder(w).Encode(map[string]any{"code": f.refuse})
 				return
@@ -90,6 +97,22 @@ func startFakeMaild(t *testing.T) (*fakeMaild, string) {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/usage"):
 			_ = json.NewEncoder(w).Encode(internalmail.TenantUsage{Month: 12, Today: 3, Pending: 1, DailyLimit: 400,
 				Standing: internalmail.TenantStanding{State: "warned", Reason: "bounce_rate", Samples: 1000, Bounces: 45, Revision: 2}})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/messages"):
+			f.queries = append(f.queries, r.URL.RawQuery)
+			_ = json.NewEncoder(w).Encode(internalmail.OperatorPage[internalmail.MessageResponse]{Next: "cursor-2", Items: []internalmail.MessageResponse{
+				{Message: internalmail.Message{ID: "m2", DomainID: "d1"}, Recipients: []internalmail.Recipient{{ID: "r2", Address: "a@example.org", Status: "bounced", Code: "dsn_5.1.1"}}}}})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/suppressions"):
+			_ = json.NewEncoder(w).Encode(internalmail.OperatorPage[internalmail.Suppression]{Items: []internalmail.Suppression{{Address: "a@example.org", Reason: "bounced"}}})
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/suppressions"):
+			var in internalmail.TenantSuppressionRequest
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			f.suppressionRequests = append(f.suppressionRequests, in)
+			if in.Address == "complainer@example.org" {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "complaint_suppression_protected"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(internalmail.SuppressionStatus{Address: in.Address, Blocked: !strings.HasSuffix(r.URL.Path, "/release"), Reason: "manual"})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/hold"):
 			_ = json.NewEncoder(w).Encode(internalmail.TenantStanding{State: "held", Reason: "account_abuse", Revision: 1})
 		default:
@@ -227,5 +250,75 @@ func TestCustomerEmailRefusesFreePlan(t *testing.T) {
 	rec := e.do(t, "GET", "/v1/email/usage", nil, nil)
 	if rec.Code != http.StatusPaymentRequired || !strings.Contains(rec.Body.String(), "/docs/email") {
 		t.Fatalf("free plan reached email: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCustomerEmailMessageLogBatchAndSuppressions(t *testing.T) {
+	e := setup(t, api.PlanPro)
+	f, sock := startFakeMaild(t)
+	e.s.customerEmailClient = customeremail.New(sock, fakeMaildTenantToken)
+
+	rec := e.do(t, "GET", "/v1/email/messages?limit=10&status=bounced&after=cursor-1", nil, nil)
+	var log api.ListEmailMessagesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &log); err != nil || rec.Code != http.StatusOK || log.Next != "cursor-2" ||
+		len(log.Messages) != 1 || log.Messages[0].Recipients[0].Code != "dsn_5.1.1" {
+		t.Fatalf("message log: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(t, "GET", "/v1/email/messages?limit=500", nil, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("limit 500: %d", rec.Code)
+	}
+
+	// A batch reports each message in order; a refused one doesn't stop the rest.
+	item := func(key string) api.SendEmailBatchItem {
+		return api.SendEmailBatchItem{IdempotencyKey: key, SendEmailRequest: api.SendEmailRequest{From: "orders@shop.test", To: []string{"buyer@example.org"}, Subject: "Order", Text: "Shipped"}}
+	}
+	rec = e.do(t, "POST", "/v1/email/batch", api.SendEmailBatchRequest{Messages: []api.SendEmailBatchItem{item("a"), item("over-limit"), item("c")}}, nil)
+	var batch api.SendEmailBatchResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &batch); err != nil || rec.Code != http.StatusOK || len(batch.Results) != 3 ||
+		batch.Results[0].Message == nil || batch.Results[1].Error == nil || batch.Results[1].Error.Code != "email_allowance_reached" || batch.Results[2].Message == nil {
+		t.Fatalf("batch: %d %s", rec.Code, rec.Body.String())
+	}
+	for name, req := range map[string]api.SendEmailBatchRequest{
+		"empty":         {},
+		"missing key":   {Messages: []api.SendEmailBatchItem{item("")}},
+		"duplicate key": {Messages: []api.SendEmailBatchItem{item("a"), item("a")}},
+		"too many":      {Messages: make([]api.SendEmailBatchItem, api.CustomerMailBatchMaxMessages+1)},
+	} {
+		if rec := e.do(t, "POST", "/v1/email/batch", req, nil); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s batch: %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec = e.do(t, "GET", "/v1/email/suppressions", nil, nil)
+	var list api.ListEmailSuppressionsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || rec.Code != http.StatusOK || len(list.Suppressions) != 1 || list.Suppressions[0].Reason != "bounced" {
+		t.Fatalf("suppressions: %d %s", rec.Code, rec.Body.String())
+	}
+	const key = "6f1c2f8e-3b4d-4c55-9a8e-6c1d2e3f4a5b"
+	rec = e.do(t, "POST", "/v1/email/suppressions", api.EmailSuppressionRequest{Address: "optout@example.org"}, map[string]string{"Idempotency-Key": key})
+	var st api.EmailSuppressionStatus
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil || rec.Code != http.StatusOK || !st.Suppressed {
+		t.Fatalf("add suppression: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = e.do(t, "POST", "/v1/email/suppressions/release", api.EmailSuppressionRequest{Address: "complainer@example.org"}, nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "email_suppression_protected") {
+		t.Fatalf("release a complaint: %d %s", rec.Code, rec.Body.String())
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.queries) != 1 || f.queries[0] != "after=cursor-1&limit=10&status=bounced" {
+		t.Fatalf("log queries = %v", f.queries)
+	}
+	if len(f.keys) != 3 || f.keys[0] != "a" || f.keys[2] != "c" {
+		t.Fatalf("batch keys = %v", f.keys)
+	}
+	if len(f.suppressionRequests) != 2 || f.suppressionRequests[0].RequestID != key || f.suppressionRequests[1].RequestID == "" {
+		t.Fatalf("suppression requests = %+v", f.suppressionRequests)
+	}
+	for _, p := range f.paths {
+		if strings.Contains(p, "@") {
+			t.Fatal("an address reached a maild path:", p)
+		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/events"
@@ -41,13 +42,15 @@ func TestPg_CustomerEmailPlatformEvents(t *testing.T) {
 			t.Fatalf("%s: %v", sql, err)
 		}
 	}
+	// The migrated schema is the test's own, not necessarily public.
+	var schema string
 	var attached bool
-	if err = conn.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname = 'internal_mail_events_platform_events'
-		AND tgrelid = 'public.internal_mail_events'::regclass)`).Scan(&attached); err != nil || !attached {
+	if err = conn.QueryRow(ctx, `SELECT current_schema(), EXISTS(SELECT 1 FROM pg_trigger WHERE tgname = 'internal_mail_events_platform_events'
+		AND tgrelid = 'internal_mail_events'::regclass)`).Scan(&schema, &attached); err != nil || !attached {
 		t.Fatalf("trigger on internal_mail_events = %v, %v", attached, err)
 	}
 	for _, table := range []string{"internal_mail_domains", "internal_mail_messages", "internal_mail_recipients", "internal_mail_events"} {
-		exec(`CREATE TEMP TABLE ` + table + ` AS SELECT * FROM public.` + table + ` WITH NO DATA`)
+		exec(`CREATE TEMP TABLE ` + table + ` AS SELECT * FROM ` + pgx.Identifier{schema, table}.Sanitize() + ` WITH NO DATA`)
 	}
 	exec(`CREATE TRIGGER t AFTER INSERT ON pg_temp.internal_mail_events FOR EACH ROW WHEN (NEW.namespace LIKE 't-%')
 		EXECUTE FUNCTION publish_customer_email_platform_events()`)

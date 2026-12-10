@@ -1128,6 +1128,114 @@ func (q *Queries) TenantAbuseWindow(ctx context.Context, db DBTX, arg TenantAbus
 	return i, err
 }
 
+const tenantMessageRecipients = `-- name: TenantMessageRecipients :many
+SELECT id, namespace, message_id, address, status, attempts, lease_id, lease_until, next_attempt_at, code, updated_at, signing_selector, suppression_revision, recovery_id FROM internal_mail_recipients
+WHERE namespace=$1 AND message_id=ANY($2::uuid[])
+ORDER BY message_id,id
+`
+
+type TenantMessageRecipientsParams struct {
+	Namespace  string
+	MessageIds []pgtype.UUID
+}
+
+func (q *Queries) TenantMessageRecipients(ctx context.Context, db DBTX, arg TenantMessageRecipientsParams) ([]InternalMailRecipient, error) {
+	rows, err := db.Query(ctx, tenantMessageRecipients, arg.Namespace, arg.MessageIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InternalMailRecipient{}
+	for rows.Next() {
+		var i InternalMailRecipient
+		if err := rows.Scan(
+			&i.ID,
+			&i.Namespace,
+			&i.MessageID,
+			&i.Address,
+			&i.Status,
+			&i.Attempts,
+			&i.LeaseID,
+			&i.LeaseUntil,
+			&i.NextAttemptAt,
+			&i.Code,
+			&i.UpdatedAt,
+			&i.SigningSelector,
+			&i.SuppressionRevision,
+			&i.RecoveryID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const tenantMessages = `-- name: TenantMessages :many
+SELECT m.id,m.domain_id,m.created_at,m.payload_pruned_at,m.send_at,m.expires_at FROM internal_mail_messages m
+WHERE m.namespace=$1
+  AND (NOT $2::boolean OR (m.created_at,m.id) < ($3::timestamptz,$4::uuid))
+  AND ($5::text='' OR EXISTS (SELECT 1 FROM internal_mail_recipients r WHERE r.namespace=m.namespace AND r.message_id=m.id AND r.status=$5))
+ORDER BY m.created_at DESC,m.id DESC LIMIT $6
+`
+
+type TenantMessagesParams struct {
+	Namespace    string
+	HasAfter     bool
+	AfterCreated pgtype.Timestamptz
+	AfterID      pgtype.UUID
+	Status       string
+	PageLimit    int32
+}
+
+type TenantMessagesRow struct {
+	ID              pgtype.UUID
+	DomainID        pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+	PayloadPrunedAt pgtype.Timestamptz
+	SendAt          pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
+}
+
+// A customer's message log, newest first. The cursor is the last row's
+// (created_at, id).
+func (q *Queries) TenantMessages(ctx context.Context, db DBTX, arg TenantMessagesParams) ([]TenantMessagesRow, error) {
+	rows, err := db.Query(ctx, tenantMessages,
+		arg.Namespace,
+		arg.HasAfter,
+		arg.AfterCreated,
+		arg.AfterID,
+		arg.Status,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TenantMessagesRow{}
+	for rows.Next() {
+		var i TenantMessagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DomainID,
+			&i.CreatedAt,
+			&i.PayloadPrunedAt,
+			&i.SendAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const tenantMonthRecipients = `-- name: TenantMonthRecipients :one
 SELECT count(*)::bigint FROM internal_mail_recipients r
 JOIN internal_mail_messages m ON m.id=r.message_id AND m.namespace=r.namespace

@@ -167,7 +167,7 @@ maild changes from one configured namespace to a namespace per request:
 
 ### 6. Interfaces (all in the first release)
 
-- **HTTP API, SDK and CLI.** `POST /v1/email/send` (one message, with
+- **HTTP API, SDK and CLI.** `POST /v1/email/messages` (send one message, with
   idempotency key, up to 10 recipients, maild's existing per-message limit), `POST /v1/email/batch`,
   domain routes (`/v1/email/domains`: add, show records, verify, remove),
   suppression routes, and a message log (`/v1/email/messages`, status per
@@ -297,7 +297,7 @@ passes about 1 million emails a day.
 ## Delivery slices
 
 1. maild multi-namespace, a parallel delivery worker pool,
-   `POST /v1/email/send` and allowance metering, all behind a default-off
+   `POST /v1/email/messages` and allowance metering, all behind a default-off
    `customer_email` flag.
 2. Self-serve domains (records, verification, per-domain DKIM) and the
    `gregale.dev` test subdomain.

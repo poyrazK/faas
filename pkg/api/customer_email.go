@@ -125,3 +125,60 @@ type EmailStanding struct {
 	Bounces    int64  `json:"bounces,omitempty"`
 	Complaints int64  `json:"complaints,omitempty"`
 }
+
+// ListEmailMessagesResponse is one page of the message log, newest first.
+type ListEmailMessagesResponse struct {
+	Messages []EmailMessage `json:"messages"`
+	Next     string         `json:"next,omitempty"`
+}
+
+// SendEmailBatchItem is one message of a batch. IdempotencyKey is required,
+// so a retried batch sends nothing twice.
+type SendEmailBatchItem struct {
+	IdempotencyKey string `json:"idempotency_key"`
+	SendEmailRequest
+}
+
+// SendEmailBatchRequest sends up to CustomerMailBatchMaxMessages messages.
+type SendEmailBatchRequest struct {
+	Messages []SendEmailBatchItem `json:"messages"`
+}
+
+// SendEmailBatchResult is one message's outcome, in request order: the
+// admitted message, or the problem that refused it.
+type SendEmailBatchResult struct {
+	Message *EmailMessage `json:"message,omitempty"`
+	Error   *Problem      `json:"error,omitempty"`
+}
+
+// SendEmailBatchResponse lists each message's outcome in request order.
+type SendEmailBatchResponse struct {
+	Results []SendEmailBatchResult `json:"results"`
+}
+
+// EmailSuppression is an address the account's email skips: reason is
+// bounced (a hard bounce), complained (a spam complaint; never released) or
+// manual (added by the account or Gregale).
+type EmailSuppression struct {
+	Address   string    `json:"address"`
+	Reason    string    `json:"reason"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ListEmailSuppressionsResponse is one page of suppressions in address order.
+type ListEmailSuppressionsResponse struct {
+	Suppressions []EmailSuppression `json:"suppressions"`
+	Next         string             `json:"next,omitempty"`
+}
+
+// EmailSuppressionRequest adds or releases one address.
+type EmailSuppressionRequest struct {
+	Address string `json:"address"`
+}
+
+// EmailSuppressionStatus is an address's suppression after a change.
+type EmailSuppressionStatus struct {
+	Address    string `json:"address"`
+	Suppressed bool   `json:"suppressed"`
+	Reason     string `json:"reason,omitempty"`
+}

@@ -38,6 +38,11 @@ func (s *server) registerCustomerEmailRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/email/domains/{id}", write(s.disableEmailDomain))
 	mux.HandleFunc("POST /v1/email/test-domain", write(s.createEmailTestDomain))
 	mux.HandleFunc("POST /v1/email/messages", write(s.sendEmail))
+	mux.HandleFunc("GET /v1/email/messages", read(s.listEmailMessages))
+	mux.HandleFunc("POST /v1/email/batch", write(s.sendEmailBatch))
+	mux.HandleFunc("GET /v1/email/suppressions", read(s.listEmailSuppressions))
+	mux.HandleFunc("POST /v1/email/suppressions", write(s.addEmailSuppression))
+	mux.HandleFunc("POST /v1/email/suppressions/release", write(s.releaseEmailSuppression))
 	mux.HandleFunc("GET /v1/email/messages/{id}", read(s.getEmailMessage))
 	mux.HandleFunc("GET /v1/email/messages/{id}/events", read(s.listEmailEvents))
 	mux.HandleFunc("GET /v1/email/usage", read(s.getEmailUsage))
@@ -61,37 +66,44 @@ func (s *server) customerEmail(next accountHandler) accountHandler {
 }
 
 func writeCustomerEmailProblem(w http.ResponseWriter, err error) {
+	api.WriteProblem(w, customerEmailProblem(err))
+}
+
+func customerEmailProblem(err error) *api.Problem {
 	var refused *customeremail.Error
 	switch {
 	case errors.As(err, &refused) && refused.Status == http.StatusNotFound:
-		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "email_not_found", "Not found", "No such email domain or message in this account"))
+		return api.NewProblem(http.StatusNotFound, "email_not_found", "Not found", "No such email domain, message or suppressed address in this account")
+	case errors.As(err, &refused) && refused.Code == "complaint_suppression_protected":
+		return api.NewProblem(http.StatusConflict, "email_suppression_protected", "Complaint suppression kept",
+			"This address reported your email as spam; Gregale never sends to it again")
 	case errors.As(err, &refused) && refused.Code == "test_domain_recipient":
-		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, "email_test_recipient", "Test domain recipient refused",
-			"The test domain sends only to your account's own verified email address. Add and verify your own domain to send to anyone else"))
+		return api.NewProblem(http.StatusForbidden, "email_test_recipient", "Test domain recipient refused",
+			"The test domain sends only to your account's own verified email address. Add and verify your own domain to send to anyone else")
 	case errors.As(err, &refused) && refused.Code == "test_domain_limit":
-		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "email_test_limit", "Test domain limit reached",
-			fmt.Sprintf("The test domain sends at most %d emails a day; retry tomorrow or send from your own domain", api.CustomerMailTestDomainDailyRecipients)))
+		return api.NewProblem(http.StatusTooManyRequests, "email_test_limit", "Test domain limit reached",
+			fmt.Sprintf("The test domain sends at most %d emails a day; retry tomorrow or send from your own domain", api.CustomerMailTestDomainDailyRecipients))
 	case errors.As(err, &refused) && refused.Code == "monthly_limit":
-		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "email_allowance_reached", "Monthly email allowance reached",
-			"This send would pass the plan's monthly email allowance. Upgrade the plan or wait for the next month"))
+		return api.NewProblem(http.StatusTooManyRequests, "email_allowance_reached", "Monthly email allowance reached",
+			"This send would pass the plan's monthly email allowance. Upgrade the plan or wait for the next month")
 	case errors.As(err, &refused) && refused.Code == "tenant_paused":
-		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, "email_paused", "Email sending paused",
-			"Sending is paused for this account, after high bounce or complaint rates or an account review. Queued email waits; contact support to have it reviewed. See GET /v1/email/usage for the standing"))
+		return api.NewProblem(http.StatusForbidden, "email_paused", "Email sending paused",
+			"Sending is paused for this account, after high bounce or complaint rates or an account review. Queued email waits; contact support to have it reviewed. See GET /v1/email/usage for the standing")
 	case errors.As(err, &refused) && refused.Code == "ramp_limit":
-		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "email_daily_ramp", "New sender daily limit reached",
-			"New senders start with a low daily limit that doubles on each sending day while bounce and complaint rates stay low. See daily_limit in GET /v1/email/usage; retry tomorrow"))
+		return api.NewProblem(http.StatusTooManyRequests, "email_daily_ramp", "New sender daily limit reached",
+			"New senders start with a low daily limit that doubles on each sending day while bounce and complaint rates stay low. See daily_limit in GET /v1/email/usage; retry tomorrow")
 	case errors.As(err, &refused) && refused.Status == http.StatusTooManyRequests:
-		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "email_rate_limited", "Email limit reached",
-			"The daily or pending email limit for this account is reached; retry later"))
+		return api.NewProblem(http.StatusTooManyRequests, "email_rate_limited", "Email limit reached",
+			"The daily or pending email limit for this account is reached; retry later")
 	case errors.As(err, &refused) && refused.Status < http.StatusInternalServerError:
 		detail := "The email request was refused"
 		if refused.Code != "" {
 			detail += ": " + refused.Code
 		}
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, "email_refused", "Email request refused", detail))
+		return api.NewProblem(http.StatusBadRequest, "email_refused", "Email request refused", detail)
 	default:
-		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, "email_unavailable", "Email unavailable",
-			"Email sending is not available right now; retry later"))
+		return api.NewProblem(http.StatusServiceUnavailable, "email_unavailable", "Email unavailable",
+			"Email sending is not available right now; retry later")
 	}
 }
 
@@ -236,29 +248,46 @@ func (s *server) sendEmail(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
-	if held, err := s.emailAbuseHeld(r.Context(), acct); err != nil || held {
-		if err == nil {
-			_, err = s.customerEmailClient.Hold(r.Context(), ns)
-		}
-		if err != nil {
-			writeCustomerEmailProblem(w, err)
-			return
-		}
-		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, "email_held", "Email sending held",
-			"Sending is held while this account is under abuse review. Queued email waits until Gregale reviews the account; contact support"))
+	if problem := s.emailHoldProblem(r.Context(), acct, ns); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	key := r.Header.Get("Idempotency-Key")
 	if key == "" {
 		key = uuid.NewString()
 	}
-	m, err := s.customerEmailClient.Send(r.Context(), ns, customeremail.SendOptions{IdempotencyKey: key,
-		MonthlyLimit: api.CustomerEmailMonthlyAllowance(acct.Plan), OwnAddress: acct.Email, AccountCreated: acct.CreatedAt}, req)
+	m, err := s.admitEmail(r.Context(), acct, ns, key, req)
 	if err != nil {
 		writeCustomerEmailProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, emailMessage(m))
+	writeJSON(w, http.StatusAccepted, m)
+}
+
+// emailHoldProblem refuses an account an abuse signal holds, and holds its
+// namespace in maild so queued mail waits too.
+func (s *server) emailHoldProblem(ctx context.Context, acct state.Account, ns string) *api.Problem {
+	held, err := s.emailAbuseHeld(ctx, acct)
+	if err == nil && held {
+		_, err = s.customerEmailClient.Hold(ctx, ns)
+	}
+	if err != nil {
+		return customerEmailProblem(err)
+	}
+	if !held {
+		return nil
+	}
+	return api.NewProblem(http.StatusForbidden, "email_held", "Email sending held",
+		"Sending is held while this account is under abuse review. Queued email waits until Gregale reviews the account; contact support")
+}
+
+func (s *server) admitEmail(ctx context.Context, acct state.Account, ns, key string, req api.SendEmailRequest) (api.EmailMessage, error) {
+	m, err := s.customerEmailClient.Send(ctx, ns, customeremail.SendOptions{IdempotencyKey: key,
+		MonthlyLimit: api.CustomerEmailMonthlyAllowance(acct.Plan), OwnAddress: acct.Email, AccountCreated: acct.CreatedAt}, req)
+	if err != nil {
+		return api.EmailMessage{}, err
+	}
+	return emailMessage(m), nil
 }
 
 // runCustomerEmailNotices emails account owners whose customer email

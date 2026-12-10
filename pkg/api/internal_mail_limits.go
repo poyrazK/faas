@@ -245,4 +245,8 @@ const (
 	// its Gregale test domain per UTC day. Test mail reaches only the
 	// account's own verified address.
 	CustomerMailTestDomainDailyRecipients = 50
+	// CustomerMailBatchMaxMessages and CustomerMailBatchMaxBytes bound one
+	// POST /v1/email/batch request.
+	CustomerMailBatchMaxMessages = 100
+	CustomerMailBatchMaxBytes    = 4 << 20
 )

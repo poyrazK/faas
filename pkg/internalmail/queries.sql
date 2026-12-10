@@ -310,3 +310,17 @@ ORDER BY updated_at, namespace LIMIT sqlc.arg('limit');
 -- name: MarkTenantStandingNotified :execrows
 UPDATE internal_mail_tenant_standing SET notified_revision=revision
 WHERE namespace=$1 AND revision=sqlc.arg(revision)::bigint;
+
+-- name: TenantMessages :many
+-- A customer's message log, newest first. The cursor is the last row's
+-- (created_at, id).
+SELECT m.id,m.domain_id,m.created_at,m.payload_pruned_at,m.send_at,m.expires_at FROM internal_mail_messages m
+WHERE m.namespace=sqlc.arg(namespace)
+  AND (NOT sqlc.arg(has_after)::boolean OR (m.created_at,m.id) < (sqlc.arg(after_created)::timestamptz,sqlc.arg(after_id)::uuid))
+  AND (sqlc.arg(status)::text='' OR EXISTS (SELECT 1 FROM internal_mail_recipients r WHERE r.namespace=m.namespace AND r.message_id=m.id AND r.status=sqlc.arg(status)))
+ORDER BY m.created_at DESC,m.id DESC LIMIT sqlc.arg(page_limit);
+
+-- name: TenantMessageRecipients :many
+SELECT * FROM internal_mail_recipients
+WHERE namespace=sqlc.arg(namespace) AND message_id=ANY(sqlc.arg(message_ids)::uuid[])
+ORDER BY message_id,id;
