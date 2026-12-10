@@ -72151,8 +72151,11 @@ CREATE TABLE public.sandbox_session_captures (
     volume_backup_id uuid,
     purpose text DEFAULT 'pause'::text NOT NULL,
     uploaded_at timestamp with time zone,
+    delta_base uuid,
+    delta_depth smallint DEFAULT 0 NOT NULL,
     CONSTRAINT sandbox_session_captures_check CHECK (((state = 'consumed'::text) = (consumed_at IS NOT NULL))),
     CONSTRAINT sandbox_session_captures_check1 CHECK (((state = 'consumed'::text) OR ((fc_version <> ''::text) AND (mem_bytes > 0)))),
+    CONSTRAINT sandbox_session_captures_delta_chk CHECK ((((delta_depth >= 0) AND (delta_depth <= 8)) AND ((delta_base IS NULL) = (delta_depth = 0)) AND (delta_base IS DISTINCT FROM id))),
     CONSTRAINT sandbox_session_captures_mem_bytes_check CHECK ((mem_bytes >= 0)),
     CONSTRAINT sandbox_session_captures_node_id_check CHECK ((node_id <> ''::text)),
     CONSTRAINT sandbox_session_captures_purpose_check CHECK ((purpose = ANY (ARRAY['pause'::text, 'fork'::text]))),
@@ -105984,6 +105987,13 @@ CREATE UNIQUE INDEX sandbox_ports_tcp_public_port_uniq ON public.sandbox_ports U
 --
 
 CREATE INDEX sandbox_session_captures_consumed ON public.sandbox_session_captures USING btree (consumed_at) WHERE (state = 'consumed'::text);
+
+
+--
+-- Name: sandbox_session_captures_delta_base; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_session_captures_delta_base ON public.sandbox_session_captures USING btree (delta_base) WHERE (delta_base IS NOT NULL);
 
 
 --

@@ -109,6 +109,8 @@ type JailerVMM struct {
 	// sandboxDiff takes persistent sandbox sessions' captures as merged
 	// diffs (ADR-20261122132055).
 	sandboxDiff sandboxDiffSnapshots
+	// captureDeltas is the sandbox_capture_deltas switch (sandbox_capture_delta.go).
+	captureDeltas sandboxCaptureDeltas
 	// restoreReseedThread boots app VMs with the thread-mode reseed barrier
 	// client (ADR-20261024105607).
 	restoreReseedThread bool
@@ -3969,6 +3971,8 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		}
 	}()
 	memSrc := filepath.Join(root, memName)
+	// diffBytes is a merged Diff capture's dirty bytes, -1 for a Full one.
+	diffBytes := int64(-1)
 	snapshotType := "Full"
 	if diffParent != nil {
 		snapshotType = "Diff"
@@ -3988,7 +3992,7 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 	}
 	timer.mark("create")
 	if diffParent != nil {
-		merged, mergeErr := v.mergeDiffCapture(ctx, l, diffParent, memSrc)
+		merged, mergedDiff, mergeErr := v.mergeDiffCapture(ctx, l, diffParent, memSrc)
 		if mergeErr != nil {
 			// The guest is still paused: a Full capture of it matches the
 			// drive frozen below exactly, whatever the bitmap holds.
@@ -4002,6 +4006,7 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 			}
 		} else {
 			memSrc = merged
+			diffBytes = mergedDiff
 			defer func() { _ = os.Remove(merged) }()
 		}
 		timer.mark("merge_diff")
@@ -4180,7 +4185,14 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		if oerr != nil {
 			return SnapshotInfo{}, fmt.Errorf("vmm: open snapshot mem for publish: %w", oerr)
 		} else {
-			if perr := store.Put(ctx, spec.StorageKey, f); perr != nil {
+			var mem io.Reader = f
+			if base := v.memDeltaBaseFor(spec, diffBytes, memBytes); base != "" {
+				mem = storage.WithMemoryDeltaBase(f, base)
+				if spec.memDeltaUsed != nil {
+					*spec.memDeltaUsed = base
+				}
+			}
+			if perr := store.Put(ctx, spec.StorageKey, mem); perr != nil {
 				_ = f.Close()
 				return SnapshotInfo{}, fmt.Errorf("vmm: publish snapshot mem: %w", perr)
 			}
