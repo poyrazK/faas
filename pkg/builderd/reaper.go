@@ -65,6 +65,7 @@ func ReaperLoopWithMetrics(ctx context.Context, store state.Store, vm VM, interv
 		metrics.begin()
 		result := sweepStuckBuildsWithMetrics(ctx, store, vm, cutoff, log, metrics)
 		metrics.finish(result)
+		projectBuildInterruptionNotices(ctx, store, "", log)
 		n, err := result.swept, result.err
 		if err != nil {
 			// Sweep failures are operator-visible but not fatal —
@@ -170,4 +171,17 @@ func drainBuildVMCleanupWithMetrics(ctx context.Context, store state.BuildVMClea
 		}
 	}
 	return failed, nil
+}
+
+// The projection is ancillary to both a confirmed requeue and the reaper.
+func projectBuildInterruptionNotices(ctx context.Context, store any, deploymentID string, log *slog.Logger) {
+	projector, ok := store.(state.BuildInterruptionNoticeProjector)
+	if !ok {
+		return
+	}
+	projectCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := projector.ProjectBuildInterruptionNotices(projectCtx, deploymentID); err != nil && ctx.Err() == nil {
+		log.Warn("builderd: project interrupted build notices", "deployment", deploymentID, "err", err)
+	}
 }
