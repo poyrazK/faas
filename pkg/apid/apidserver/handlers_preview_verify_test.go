@@ -124,6 +124,7 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 	var proof api.PreviewVerificationResponse
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &proof) != nil || !proof.Verified ||
 		proof.CommitSHA != nextHead || proof.DeploymentID != current.ID || proof.HTTPStatus != http.StatusOK ||
+		!strings.HasPrefix(proof.ReviewURL, "https://api.") ||
 		!strings.HasSuffix(proof.ReviewURL, "/deployments/"+current.ID+"#preview-response") ||
 		proof.CheckedPath != "/items/5" || strings.Contains(rec.Body.String(), "private application response") || calls.Load() != 2 {
 		t.Fatalf("verification = %d %s, gateway calls = %d", rec.Code, rec.Body.String(), calls.Load())
@@ -158,6 +159,7 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 	if follow.Code != http.StatusOK || json.Unmarshal(follow.Body.Bytes(), &lookup) != nil || !lookup.Matches(selector) ||
 		lookup.Preview == nil || lookup.Preview.DeploymentID != current.ID || lookup.Preview.CommitSHA != nextHead ||
 		lookup.Preview.PRHeadSHA != pinnedHead || lookup.Preview.Readiness != api.PreviewReadinessReady || lookup.Preview.Verification != nil ||
+		!strings.HasPrefix(lookup.SourceURL, "https://api.") ||
 		!strings.HasSuffix(lookup.SourceURL, "?preview_head="+pinnedHead+"#preview-response") {
 		t.Fatalf("lookup before verification: %d %s", follow.Code, follow.Body.String())
 	}
@@ -172,6 +174,7 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 		}
 	}
 	assertUnverifiedLink(lookup.SourceURL, pinnedHead)
+	assertUnverifiedLink(strings.Replace(lookup.SourceURL, "https://api.", "https://", 1), pinnedHead)
 	request.CommitSHA = pinnedHead
 	rec = e.Do(t, http.MethodPost, endpoint, request, token)
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &proof) != nil ||

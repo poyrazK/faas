@@ -25,15 +25,41 @@ func dataAPIAppParked(ctx context.Context, client *Client, slug string) bool {
 // restartDataAPISettings applies Data API settings stored as secrets with a
 // fresh restart. Storing a secret invalidates the app's snapshots, so a
 // parked app's next wake boots with it: parked is reported, not an error.
+//
+// It returns once the restart has completed, like `env set --restart`: the
+// old instance keeps serving until then without the new settings. Returning
+// at acceptance let `configure --mcp on` hand agents a key the running
+// instance refused (401 token_invalid) or that no instance could serve yet
+// (429 app_concurrency_reached) on the 2026-12-09 production journey.
 func restartDataAPISettings(ctx context.Context, client *Client, slug string) (api.AppRestartResponse, bool, error) {
 	out, err := client.RestartAppFresh(ctx, slug)
 	if err == nil {
-		return out, false, nil
+		return out, false, waitDataAPISettingsRestart(ctx, client, slug, out.WakeID)
 	}
 	if dataAPIAppParked(ctx, client, slug) {
 		return api.AppRestartResponse{}, true, nil
 	}
 	return out, false, err
+}
+
+// waitDataAPISettingsRestart waits like `env set --restart`, but a restart still
+// running when the wait ends is an error rather than a warning: a receipt
+// must not say restarted while the old instance still serves without the new
+// settings (or refuses a key just created).
+func waitDataAPISettingsRestart(ctx context.Context, client *Client, slug, wakeID string) error {
+	if wakeID == "" {
+		return nil
+	}
+	if !jsonOutput {
+		_, _ = fmt.Fprintf(osStderr, "Waiting for the fresh restart of %s to complete (up to %s)...\n", slug, secretRestartWait)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, secretRestartWait)
+	defer cancel()
+	last, err := pollAppRestartStatus(waitCtx, client, slug, wakeID, true, 2*time.Second, nil)
+	if err == nil || last.Status == "failed" || waitCtx.Err() == nil || ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("restart not confirmed: still %s after %s; follow it with: %s", orUnknown(last.Status), secretRestartWait, restartStatusCommand(slug, wakeID))
 }
 
 // refreshDataAPIFresh restarts the Data API fresh so it reads the current

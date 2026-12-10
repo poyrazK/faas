@@ -91,11 +91,11 @@ func TestGetPreviewEnvironmentStatus_CurrentHeadAndScope(t *testing.T) {
 	if got.Ready || got.Phase != "failed" || !strings.Contains(got.Summary, "worker") {
 		t.Fatalf("failed sibling environment = %+v", got)
 	}
+	wantLogsURL := "https://api.staging.gregale.test/dashboard/apps/pr-42-worker?deployment=" + failedWorker.ID + "&tab=Deployments"
 	if got.Diagnosis == nil || got.Diagnosis.CommitSHA != sha || got.Diagnosis.VerificationStatus != "pending" ||
 		got.Diagnosis.Failure == nil || got.Diagnosis.Failure.ParentApp != "worker" || got.Diagnosis.Failure.Stage != "image_build" ||
 		got.Diagnosis.Failure.DeploymentID != failedWorker.ID || got.Diagnosis.Failure.CommitSHA != sha ||
-		!strings.HasPrefix(got.Diagnosis.Failure.LogsURL, "https://staging.gregale.test/") ||
-		!strings.Contains(got.Diagnosis.Failure.LogsURL, "deployment="+failedWorker.ID) || got.Diagnosis.NextAction == "" {
+		got.Diagnosis.Failure.LogsURL != wantLogsURL || got.Diagnosis.NextAction == "" {
 		t.Fatalf("exact failed workload diagnosis = %+v", got.Diagnosis)
 	}
 	encoded, err := json.Marshal(got.Diagnosis)

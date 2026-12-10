@@ -9195,7 +9195,10 @@ var cliCommands = []cliCommand{
 					{Name: "extend", Value: "DURATION", Short: "move the branch's expiry to this long from now"},
 					{Name: "reset", Bool: true, Short: "make the branch again from its parent"},
 				}},
-				{Name: "protect", Short: "Protect an environment"},
+				{Name: "protect", Short: "Protect an environment", Flags: []cliFlag{
+					{Name: "expires-in", Value: "DURATION", Short: "how long a held change waits for a decision, 1h to 336h, or default (72h)"},
+					{Name: "notify", Value: "CHANNEL,...", Short: "Slack or email channels told when a change is held, decided or expires; \"\" tells none"},
+				}},
 				{Name: "backup-check", Short: "Check verified PostgreSQL backup freshness across a destination environment", Positionals: []string{"<project>", "<environment>"}, Flags: []cliFlag{
 					{Name: "max-age", Value: "DURATION", Short: "explicit maximum archive capture age (defaults to the saved policy)"},
 					{Name: "database-id", Value: "UUID", Short: "database for the followed backup refresh"},
@@ -9231,7 +9234,10 @@ var cliCommands = []cliCommand{
 					"A protected environment holds a developer's or API key's deploy, staged with no traffic, until an owner or admin approves it.",
 				}, Subcommands: []cliSub{
 					{Name: "list", Aliases: []string{"ls"}, Short: "List held changes, newest first", Positionals: []string{"<project-slug>", "<environment-slug>"}},
-					{Name: "get", Aliases: []string{"show"}, Short: "Show a held change", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}},
+					{Name: "get", Aliases: []string{"show"}, Short: "Show a held change", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}, Flags: []cliFlag{
+						{Name: "wait", Bool: true, Short: "wait until the change is decided or expires; exits 3 while still pending"},
+						{Name: "timeout", Value: "DURATION", Short: "with --wait, stop waiting after this long"},
+					}},
 					{Name: "approve", Short: "Approve a held change and start its release", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}, Flags: []cliFlag{
 						{Name: "comment", Value: "TEXT", Short: "why you approve"},
 						{Name: "no-start", Bool: true, Short: "approve without starting the held release"},

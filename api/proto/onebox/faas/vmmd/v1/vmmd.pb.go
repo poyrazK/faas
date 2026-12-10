@@ -15565,8 +15565,13 @@ func (x *RunSandboxFork) GetCaptureId() string {
 // storagekey.SandboxSessionSnapshotNamespace(account) with capture_id, a
 // UUID agentd chose.
 type RunSandboxPause struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	CaptureId     string                 `protobuf:"bytes,1,opt,name=capture_id,json=captureId,proto3" json:"capture_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	CaptureId string                 `protobuf:"bytes,1,opt,name=capture_id,json=captureId,proto3" json:"capture_id,omitempty"`
+	// delta_base_key is the mem key of the session's previous capture, the
+	// base its memory may upload as a delta against (ADR-20261122132055
+	// memory delta amendment). vmmd uses it only with sandbox_capture_deltas
+	// on, for a Diff capture over at most half the image.
+	DeltaBaseKey  string `protobuf:"bytes,2,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -15604,6 +15609,13 @@ func (*RunSandboxPause) Descriptor() ([]byte, []int) {
 func (x *RunSandboxPause) GetCaptureId() string {
 	if x != nil {
 		return x.CaptureId
+	}
+	return ""
+}
+
+func (x *RunSandboxPause) GetDeltaBaseKey() string {
+	if x != nil {
+		return x.DeltaBaseKey
 	}
 	return ""
 }
@@ -18325,8 +18337,11 @@ type RunSandboxPaused struct {
 	// capture left it (ADR-20261122132055 §4), uploaded in the background with
 	// the capture. Empty for a session without a volume.
 	VolumeBackupId string `protobuf:"bytes,5,opt,name=volume_backup_id,json=volumeBackupId,proto3" json:"volume_backup_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// delta_base_key is the base the capture's memory upload was handed, or
+	// empty when it uploads whole (memory delta amendment).
+	DeltaBaseKey  string `protobuf:"bytes,6,opt,name=delta_base_key,json=deltaBaseKey,proto3" json:"delta_base_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunSandboxPaused) Reset() {
@@ -18390,6 +18405,13 @@ func (x *RunSandboxPaused) GetHasBacking() bool {
 func (x *RunSandboxPaused) GetVolumeBackupId() string {
 	if x != nil {
 		return x.VolumeBackupId
+	}
+	return ""
+}
+
+func (x *RunSandboxPaused) GetDeltaBaseKey() string {
+	if x != nil {
+		return x.DeltaBaseKey
 	}
 	return ""
 }
@@ -28959,10 +28981,11 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x05error\x18\x02 \x01(\tR\x05error\"/\n" +
 	"\x0eRunSandboxFork\x12\x1d\n" +
 	"\n" +
-	"capture_id\x18\x01 \x01(\tR\tcaptureId\"0\n" +
+	"capture_id\x18\x01 \x01(\tR\tcaptureId\"V\n" +
 	"\x0fRunSandboxPause\x12\x1d\n" +
 	"\n" +
-	"capture_id\x18\x01 \x01(\tR\tcaptureId\"\xb8\x01\n" +
+	"capture_id\x18\x01 \x01(\tR\tcaptureId\x12$\n" +
+	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\"\xb8\x01\n" +
 	"\x10RunSandboxLocale\x12\x16\n" +
 	"\x06locale\x18\x01 \x01(\tR\x06locale\x12\x1a\n" +
 	"\btimezone\x18\x02 \x01(\tR\btimezone\x12\x17\n" +
@@ -29207,14 +29230,15 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\n" +
 	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\"7\n" +
 	"\x1bDeleteSandboxVolumeResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xe0\x01\n" +
+	"\adeleted\x18\x01 \x01(\bR\adeleted\"\x86\x02\n" +
 	"\x10RunSandboxPaused\x12A\n" +
 	"\bsnapshot\x18\x01 \x01(\v2%.onebox.faas.vmmd.v1.AgentRunSnapshotR\bsnapshot\x12#\n" +
 	"\rvmstate_bytes\x18\x02 \x01(\x03R\fvmstateBytes\x12\x19\n" +
 	"\bpause_ms\x18\x03 \x01(\x03R\apauseMs\x12\x1f\n" +
 	"\vhas_backing\x18\x04 \x01(\bR\n" +
 	"hasBacking\x12(\n" +
-	"\x10volume_backup_id\x18\x05 \x01(\tR\x0evolumeBackupId\"0\n" +
+	"\x10volume_backup_id\x18\x05 \x01(\tR\x0evolumeBackupId\x12$\n" +
+	"\x0edelta_base_key\x18\x06 \x01(\tR\fdeltaBaseKey\"0\n" +
 	"\x16RunSandboxPauseRefused\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"Z\n" +
 	"\x14RunSandboxWebDomains\x12B\n" +

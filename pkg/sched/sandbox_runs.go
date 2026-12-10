@@ -202,6 +202,9 @@ type SandboxPaused struct {
 	// VolumeBackupID is the volume backup that matches the capture, or
 	// empty for a session without a volume.
 	VolumeBackupID string
+	// DeltaBaseKey is the base vmmd handed the memory upload, or empty when
+	// it uploads whole (memory delta amendment).
+	DeltaBaseKey string
 }
 
 // SandboxTask is a sandbox task as vmmd runs it.
@@ -434,6 +437,9 @@ type SandboxControl struct {
 	Action          *SandboxAction
 	// CaptureID names a pause's capture (ADR-20261122132055 §2).
 	CaptureID string
+	// DeltaBaseKey is a pause's delta base: the mem key of the session's
+	// previous capture (memory delta amendment), or empty.
+	DeltaBaseKey string
 	// Network is a live network update (ADR-20261210094342 §3).
 	Network *SandboxNetworkUpdate
 }
@@ -1099,7 +1105,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				err = hooks.Paused(ctx, SandboxPaused{Snapshot: AgentRunSnapshot{StorageKey: s.GetStorageKey(),
 					VMStateStorageKey: s.GetVmstateStorageKey(), FCVersion: s.GetFcVersion(), MemBytes: s.GetMemBytes()},
 					VMStateBytes: p.GetVmstateBytes(), PauseMs: p.GetPauseMs(), HasBacking: p.GetHasBacking(),
-					VolumeBackupID: p.GetVolumeBackupId()})
+					VolumeBackupID: p.GetVolumeBackupId(), DeltaBaseKey: p.GetDeltaBaseKey()})
 			}
 		case event.GetVolumeBackup() != nil:
 			if hooks.VolumeBackup != nil {
@@ -1164,7 +1170,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 		}
 	case SandboxOpPause:
 		if req.CaptureID != "" {
-			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{CaptureId: req.CaptureID}}}
+			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{CaptureId: req.CaptureID, DeltaBaseKey: req.DeltaBaseKey}}}
 		}
 	case SandboxOpFork:
 		if req.CaptureID != "" {
