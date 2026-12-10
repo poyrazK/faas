@@ -32,6 +32,11 @@ type keylessJourney struct {
 // bucket --keyless`, and check the app reads and writes the bucket with a
 // 30-minute workload credential while no stored key reaches it. Revoking
 // the binding stops the app's access.
+//
+// The beta gate (ADR-20261210085843) adds moving an existing binding off its
+// key: the bucket is bound again with a stored key, `audit` lists that
+// binding, `convert --all --wait` switches it, and the app reads and writes
+// with a workload credential again with no key in its environment.
 func TestKeylessBucketBinding(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -54,6 +59,12 @@ func TestKeylessBucketBinding(t *testing.T) {
 	// A step, not a check: revoking proves nothing unless access worked first.
 	s.step("sdk_reads_and_writes_with_workload_credential", j.roundtrip)
 	s.step("revoke_stops_access", j.revoke)
+	s.step("rebind_with_stored_key", j.bindKeyed)
+	s.check("audit_lists_the_stored_key", j.audit)
+	s.step("convert_all_switches_it", j.convertAll)
+	s.step("converted_app_gets_no_stored_key", j.noStoredKey)
+	s.step("converted_sdk_reads_and_writes_with_workload_credential", j.roundtrip)
+	s.step("revoke_converted_binding", j.revoke)
 }
 
 func (j *keylessJourney) deploy(t *testing.T) {
@@ -79,6 +90,64 @@ func (j *keylessJourney) bind(t *testing.T) {
 		t.Fatalf("add bucket --keyless returned an unexpected binding: %s", compact(doc))
 	}
 	j.tg.deploy(t, j.bucket.app, "--path", j.src, "--rollout", "immediate")
+}
+
+// bindKeyed binds the bucket again, this time with a stored key, and
+// redeploys, so the app starts with the key: the binding a customer had
+// before keyless bindings.
+func (j *keylessJourney) bindKeyed(t *testing.T) {
+	res := j.tg.ok(t, 6*time.Minute, "add", "bucket", objectBucket, "--app", j.bucket.app, "--env", "default")
+	doc := object(t, res.stdout)
+	j.binding = str(doc, "binding.id")
+	if j.binding == "" || str(doc, "binding.keyless") == "true" || str(doc, "binding.secret_keys.access_key_id") == "" {
+		t.Fatalf("add bucket without --keyless returned an unexpected binding: %s", compact(doc))
+	}
+	j.tg.deploy(t, j.bucket.app, "--path", j.src, "--rollout", "immediate")
+	eventually(t, "the app sees the stored key", 3*time.Minute, 5*time.Second, func() (bool, string) {
+		r := get(j.base + "/")
+		if r.status != http.StatusOK {
+			return false, r.String()
+		}
+		doc := jsonBody(t, r)
+		return str(doc, "stored_key") == "true" && str(doc, "keyless") == "false", compact(doc)
+	})
+}
+
+// audit lists the app's bindings that still hand it a stored key: the one
+// just made, and nothing once it is converted.
+func (j *keylessJourney) audit(t *testing.T) {
+	if !j.audited(t, j.binding) {
+		t.Fatalf("audit did not list stored-key binding %s", j.binding)
+	}
+}
+
+// audited reports whether `audit` lists binding (any binding when empty).
+func (j *keylessJourney) audited(t *testing.T, binding string) bool {
+	doc := object(t, j.tg.ok(t, time.Minute, "app", "binding", "object-storage", "audit", j.bucket.app).stdout)
+	for _, item := range asSlice(field(doc, "items")) {
+		if str(item, "app") != j.bucket.app {
+			t.Fatalf("audit of %s listed another app's binding: %s", j.bucket.app, compact(doc))
+		}
+		if binding == "" || str(item, "id") == binding {
+			return true
+		}
+	}
+	return false
+}
+
+// convertAll switches every stored-key binding of the app, waits for the
+// app's instances to roll onto the keyless variables, and checks that audit
+// then lists none.
+func (j *keylessJourney) convertAll(t *testing.T) {
+	res := j.tg.ok(t, 8*time.Minute, "app", "binding", "object-storage", "convert", j.bucket.app, "--all", "--yes", "--wait")
+	doc := object(t, res.stdout)
+	items := asSlice(field(doc, "items"))
+	if len(items) != 1 || str(items[0], "id") != j.binding || str(items[0], "result") != "switched" {
+		t.Fatalf("convert --all = %s; want binding %s switched", compact(doc), j.binding)
+	}
+	if j.audited(t, "") {
+		t.Fatal("audit still lists a stored-key binding after convert --all")
+	}
 }
 
 // noStoredKey waits for the app to see the keyless binding and checks that
