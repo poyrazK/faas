@@ -14,8 +14,16 @@
 # them per release without churning this file.
 
 # ---- railpack (Node/Python builder, spec §4.5) ---------------------------
-# Keep the matching frontend release, but rebuild the CLI with patched Go
-# dependencies rather than importing its vulnerable upstream binary.
+# Keep the matching frontend release (railpackFrontendRef in
+# guest/init/main_linux.go), but build the CLI from its checksum-pinned source
+# with this image's Go toolchain and check its Go dependency floors (see the
+# railpack-build stage) rather than importing the upstream binary.
+#
+# The frontend runs on this image's BuildKit daemon (BUILDKIT_VERSION), not on
+# the BuildKit it was built against (0.35.1 for Railpack 0.46.1). Checked
+# 2026-12-10: BuildKit 0.32.2 -> 0.35.1 adds no LLB or gateway capabilities,
+# and Railpack's LLB generator (buildkit/build_llb) is unchanged since 0.38.0.
+# Recheck both when either version moves.
 ARG RAILPACK_VERSION=0.46.1
 ARG RAILPACK_SOURCE_SHA256=68bd1ab2717b11e1fbb8be237f7ca80f67ea4dab556a13bf7d3ed466d0cf08ee
 
@@ -106,8 +114,9 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 # standard library. Railpack 0.46.1's own go.mod already requires patched
 # x/net v0.63.0, x/crypto v0.60.0, containerd v2.4.3 and otel v1.48.0, newer
 # than the floors the BuildKit build forces, so nothing is forced here (that
-# would downgrade them); the checks below fail the build if a later Railpack
-# selects anything older.
+# would downgrade them). The checks below are floors read from the binary's
+# exact module lines: the build fails if a later Railpack selects anything
+# older (or drops a module the floor names), and newer versions pass.
 FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93 AS railpack-build
 WORKDIR /src/railpack
 ARG RAILPACK_VERSION
@@ -136,10 +145,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
           -o /out/railpack ./cmd/cli && \
       go version -m /out/railpack | tee /tmp/railpack-build-info && \
       grep -q '^/out/railpack: go1.26.11$' /tmp/railpack-build-info && \
-      grep -q 'golang.org/x/net.*v0.63.0' /tmp/railpack-build-info && \
-      grep -q 'golang.org/x/crypto.*v0.60.0' /tmp/railpack-build-info && \
-      grep -q 'github.com/containerd/containerd/v2.*v2.4.3' /tmp/railpack-build-info && \
-      go version -m /out/railpack | awk -v want="v1.48.0" '$2 ~ /^go\.opentelemetry\.io\/otel\/(sdk|trace)$/ {seen=1; if ($3 != want) bad=1} END {exit !(seen && !bad)}'
+      for floor in golang.org/x/net@v0.63.0 golang.org/x/crypto@v0.60.0 \
+          github.com/containerd/containerd/v2@v2.4.3 \
+          go.opentelemetry.io/otel/sdk@v1.48.0 go.opentelemetry.io/otel/trace@v1.48.0; do \
+        mod="${floor%@*}"; want="${floor#*@}"; \
+        got="$(awk -v mod="$mod" '$1 == "dep" && $2 == mod {print $3}' /tmp/railpack-build-info)"; \
+        if [ -z "$got" ] || [ "$(printf '%s\n%s\n' "$want" "$got" | sort -V | head -n 1)" != "$want" ]; then \
+          echo "railpack selects ${mod} ${got:-(missing)}, want >= ${want}" >&2; exit 1; \
+        fi; \
+      done
 
 # ---- runc (builder OCI runtime) -----------------------------------------
 # The official runc asset is intentionally not copied into the final image:

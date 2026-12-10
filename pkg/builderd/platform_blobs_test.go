@@ -107,7 +107,7 @@ func TestGuestInitRailpackPinsMatchBuilderBase(t *testing.T) {
 	}
 	mise, railpack := arg("MISE_VERSION"), arg("RAILPACK_VERSION")
 	if mise != platformLayersMiseVersion {
-		t.Errorf("builder base stages mise %s but Railpack %s pins mise %s (railpack-builder:mise-%s): Railpack would download its own on every build", mise, platformLayersRailpackVersion, platformLayersMiseVersion, platformLayersMiseVersion)
+		t.Errorf("builder base stages mise %s but Railpack %s pins mise %s (railpack-builder:mise-%s): Railpack would download its own on every build; take every pin from scripts/railpack-platform-layers.sh %s", mise, platformLayersRailpackVersion, platformLayersMiseVersion, platformLayersMiseVersion, railpack)
 	}
 	for _, want := range []string{
 		`railpackMiseSource = "/usr/local/lib/faas/mise/mise-` + mise + `"`,
