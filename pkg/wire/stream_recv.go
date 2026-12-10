@@ -9,9 +9,11 @@ import "context"
 // whole grace (vmmd's ReportCapacity stream held every compute schedd stop at
 // 5 s, 2026-12-10). Pass the handler's stream.Context().
 //
-// The blocked recv returns once the RPC ends: gRPC allows Recv on one
-// goroutine while another finishes the stream, and its late result is
-// dropped.
+// When ctx ends first, the handler returns while recv is still blocked; gRPC
+// then finishes the stream and the blocked RecvMsg returns an error, whose
+// result is dropped. grpc-go documents only that Send and Recv may run on
+// different goroutines, so TestRecvUntilDoneOnAnIdleGRPCStream proves this
+// teardown against a real server under -race (google.golang.org/grpc v1.84).
 func RecvUntilDone[T any](ctx context.Context, recv func() (T, error)) (T, error) {
 	type result struct {
 		msg T
