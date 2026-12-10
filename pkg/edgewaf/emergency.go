@@ -32,6 +32,8 @@ type EmergencyMatch struct {
 	Rule api.EdgeWAFEmergencyRule
 	// UUID is the rule_id its event is recorded under.
 	UUID string
+	// Locations name where it matched (ADR-831 amendment 27).
+	Locations []string
 }
 
 // EmergencyEngine is a compiled emergency rule set. The zero value and nil
@@ -204,7 +206,8 @@ func (e *EmergencyEngine) matches(tx types.Transaction, exclude []string, found 
 		if !ok || slices.Contains(exclude, r.ID) || slices.ContainsFunc(found, func(x EmergencyMatch) bool { return x.Rule.ID == r.ID }) {
 			continue
 		}
-		found = append(found, EmergencyMatch{Rule: r, UUID: api.EdgeWAFEmergencyRuleUUID(r.ID)})
+		found = append(found, EmergencyMatch{Rule: r, UUID: api.EdgeWAFEmergencyRuleUUID(r.ID),
+			Locations: sortedLocations(addMatchLocations(nil, m.MatchedDatas()))})
 	}
 	return found
 }
@@ -380,7 +383,7 @@ func emergencyResult(matches []EmergencyMatch, err error, seconds float64) gatew
 		for _, m := range matches {
 			out.Matches = append(out.Matches, gateway.WAFEmergencyMatch{
 				ID: m.Rule.ID, Title: m.Rule.Title, Reference: m.Rule.Reference, Mode: m.Rule.Mode,
-				RuleUUID: m.UUID, SecLangID: m.Rule.SecLangID(),
+				RuleUUID: m.UUID, SecLangID: m.Rule.SecLangID(), Locations: m.Locations,
 			})
 		}
 	case err != nil:
@@ -419,6 +422,18 @@ func (i *Inspector) admitEmergency(appID, network string, estimateMs float64) st
 // is stopped before it
 // spends the app's budget; a check refused later gives back what it was
 // charged.
+// AdmitEmergencyDecode implements gateway.WAFEmergencyDecodeBudget: a body
+// is decoded while the app's emergency budget (or the spare) and the client
+// network's share have a balance, and the decode is charged to them
+// (ADR-20261202210153 amendment 10).
+func (i *Inspector) AdmitEmergencyDecode(appID, clientIP string) (bool, func(time.Duration)) {
+	adm := i.admitEmergencyKeys(appID, emergencyKeys{network: emergencyNetworkKey(appID, clientIP), aggregate: emergencyAggregateKey(appID, clientIP)}, 0)
+	if adm.reason != "" {
+		return false, nil
+	}
+	return true, func(took time.Duration) { i.settleEmergency(appID, adm, 0, took) }
+}
+
 func (i *Inspector) admitEmergencyKeys(appID string, k emergencyKeys, estimateMs float64) emergencyAdmission {
 	i.emergencyMu.Lock()
 	defer i.emergencyMu.Unlock()

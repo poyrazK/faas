@@ -304,6 +304,20 @@ func (s *Store) PreparesImage(ctx context.Context, appID, nodeName string, since
 	return ok, nil
 }
 
+// NodePreparesAccountImage implements secretd.StorageGrantStore.
+func (s *Store) NodePreparesAccountImage(ctx context.Context, appID, nodeName string, since time.Time) (bool, error) {
+	app, perr := pgUUID(appID)
+	if perr != nil || nodeName == "" {
+		return false, nil //nolint:nilerr // a malformed app id prepares nothing
+	}
+	ok, err := s.q.NodePreparesAccountImage(ctx, s.db, sqlc.NodePreparesAccountImageParams{AppID: app, NodeName: nodeName,
+		Since: pgtype.Timestamptz{Time: since, Valid: true}})
+	if err != nil {
+		return false, fmt.Errorf("secretpg: account image preparation: %w", err)
+	}
+	return ok, nil
+}
+
 // JobRegistryCredential implements secretd.Store.
 func (s *Store) JobRegistryCredential(ctx context.Context, jobID, registry string) (string, []byte, error) {
 	job, err := pgUUID(jobID)
