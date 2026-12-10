@@ -173,7 +173,7 @@ func (s *Store) UnuploadedSandboxForkCaptures(ctx context.Context, limit int) ([
 	for _, r := range rows {
 		out = append(out, SandboxCapture{ID: r.ID, SessionID: r.SessionID, AccountID: r.AccountID, StorageKey: r.StorageKey,
 			VMStateStorageKey: r.VmstateStorageKey, HasBacking: r.HasBacking, VolumeBackupID: r.VolumeBackupID,
-			HasVolume: r.VolumeBackupID != ""})
+			HasVolume: r.VolumeBackupID != "", DeltaChainKeys: r.DeltaChainKeys})
 	}
 	return out, nil
 }
