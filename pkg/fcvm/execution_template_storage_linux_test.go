@@ -50,6 +50,7 @@ func TestExecutionTemplatePrivatePublicationCannotOverwriteOrEscape(t *testing.T
 	}
 }
 
+// adr: 171
 // A snapshot drive paired with its app layer for delta storage (#7339) is
 // published into the template's private tree as the complete drive.
 func TestExecutionTemplatePublicationStoresDeltaPairedDriveWhole(t *testing.T) {
