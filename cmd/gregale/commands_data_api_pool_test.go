@@ -99,28 +99,29 @@ func TestDataAPIPoolCounterResetIsNotAHealthIncident(t *testing.T) {
 	for _, count := range []int{9, 0} {
 		pool := main.ParseDataAPIHealthPool(json.RawMessage(strings.ReplaceAll(dataAPIHealthPoolFixture(2), `"timeouts_total":0`, fmt.Sprintf(`"timeouts_total":%d`, count))), 2)
 		report := &main.DataAPIHealthReport{}
-		main.DescribeDataAPIPool(report, pool, true)
+		main.DescribeDataAPIPool(report, pool)
 		if report.Partial || len(report.CurrentFindings) != 0 {
 			t.Fatal("a cumulative counter or reset became a current incident")
 		}
 	}
 }
 
-// PostgREST's metrics handler runs its own SQL, so an idle API reports one
-// waiter while health reads it. Only waiters with requests in flight count.
-func TestDataAPIPoolWaitingNeedsRequestsInFlight(t *testing.T) {
-	for _, inFlight := range []bool{false, true} {
-		pool := main.ParseDataAPIHealthPool(json.RawMessage(strings.ReplaceAll(dataAPIHealthPoolFixture(2), `"waiting":0`, `"waiting":1`)), 2)
+// PostgREST's metrics handler runs its own SQL, so health always reads the
+// probe's own waiter. One waiter is not contention; a second one is, whether
+// a request or a background pool user is behind it.
+func TestDataAPIPoolWaitingDiscountsTheProbe(t *testing.T) {
+	for waiting, want := range map[int]bool{0: false, 1: false, 2: true, 5: true} {
+		pool := main.ParseDataAPIHealthPool(json.RawMessage(strings.ReplaceAll(dataAPIHealthPoolFixture(2), `"waiting":0`, fmt.Sprintf(`"waiting":%d`, waiting))), 2)
 		report := &main.DataAPIHealthReport{}
-		main.DescribeDataAPIPool(report, pool, inFlight)
+		main.DescribeDataAPIPool(report, pool)
 		found := false
 		for _, f := range report.CurrentFindings {
 			if strings.Contains(fmt.Sprint(f), "pool_waiting") {
 				found = true
 			}
 		}
-		if found != inFlight {
-			t.Fatalf("inFlight=%v: pool_waiting found=%v, findings %+v", inFlight, found, report.CurrentFindings)
+		if found != want {
+			t.Fatalf("waiting=%d: pool_waiting found=%v, findings %+v", waiting, found, report.CurrentFindings)
 		}
 	}
 }

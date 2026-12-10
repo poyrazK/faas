@@ -78,9 +78,6 @@ func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T
 					return
 				case "saturated":
 					ready, active = false, 2
-				case "pool-waiting":
-					// A waiter only matters with requests in flight.
-					active = 1
 				case "paused":
 					refresh = "paused"
 				case "unready", "engine-exit":
@@ -91,8 +88,12 @@ func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T
 				}
 				body := dataAPIHealthFixture(ready, refresh, active)
 				switch scenario {
-				case "pool-waiting", "pool-waiting-idle":
-					// Idle, the waiter is PostgREST's own metrics query.
+				case "pool-waiting":
+					// Beyond the probe's own query; no request needs to be in
+					// flight, since background pool users wait too.
+					body = strings.ReplaceAll(body, `"waiting":0`, `"waiting":2`)
+				case "pool-waiting-idle":
+					// The one waiter is PostgREST's own metrics query.
 					body = strings.ReplaceAll(body, `"waiting":0`, `"waiting":1`)
 				case "pool-timeouts":
 					body = strings.ReplaceAll(body, `"timeouts_total":0`, `"timeouts_total":9`)

@@ -318,7 +318,7 @@ func describeDataAPIHealth(app string, live, ready dataAPIHealthProbe) dataAPIHe
 		ready.Pool = &dataAPIHealthPool{State: "unsupported"}
 		r.Readiness.Pool = ready.Pool
 	}
-	describeDataAPIPool(&r, ready.Pool, *ready.Admission.Active > 0 || *ready.Admission.Queued > 0)
+	describeDataAPIPool(&r, ready.Pool)
 	if r.Status == "healthy" && (len(r.CurrentFindings) > 0 || r.Partial) {
 		r.Status = "degraded"
 	}

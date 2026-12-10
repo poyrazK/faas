@@ -72,11 +72,11 @@ test('compiled health CLI validates runtime pool observations over trusted TLS a
     await Promise.all([serving, gateway, engine, management].map(server => new Promise(resolve => server.close(resolve))))
   })
   const env = { ...process.env, FAAS_API: `http://127.0.0.1:${management.address().port}`, FAAS_TOKEN: 'private-owner-token', SSL_CERT_FILE: cert }
-  // PostgREST's metrics handler runs its own SQL, so an idle API reports
-  // waiters while health reads it; with nothing in flight they are not an
-  // incident (the Go tests cover waiters beside requests in flight).
+  // PostgREST's metrics handler runs its own SQL, so an idle API reports one
+  // waiter while health reads it; that one is not an incident (the Go tests
+  // cover a second waiter).
   for (const scenario of ['healthy', 'idle-waiting', 'unsupported', 'recovered']) {
-    waiting = scenario === 'idle-waiting' ? 2 : 0
+    waiting = scenario === 'idle-waiting' ? 1 : 0
     supported = scenario !== 'unsupported'
     if (scenario === 'recovered') timeouts = 0
     const result = await command(process.env.DATA_API_DEV_CLI, ['--json', 'data-api', 'health', 'notes', '--timeout', '10s'], { env, timeout: 15000 }).then(value => ({ ...value, code: 0 }), error => ({ stdout: error.stdout, stderr: error.stderr, code: error.code }))

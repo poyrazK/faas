@@ -34,12 +34,32 @@ func dataAPIAppParked(ctx context.Context, client *Client, slug string) bool {
 func restartDataAPISettings(ctx context.Context, client *Client, slug string) (api.AppRestartResponse, bool, error) {
 	out, err := client.RestartAppFresh(ctx, slug)
 	if err == nil {
-		return out, false, waitSecretRestart(ctx, client, slug, out.WakeID)
+		return out, false, waitDataAPISettingsRestart(ctx, client, slug, out.WakeID)
 	}
 	if dataAPIAppParked(ctx, client, slug) {
 		return api.AppRestartResponse{}, true, nil
 	}
 	return out, false, err
+}
+
+// waitDataAPISettingsRestart waits like `env set --restart`, but a restart still
+// running when the wait ends is an error rather than a warning: a receipt
+// must not say restarted while the old instance still serves without the new
+// settings (or refuses a key just created).
+func waitDataAPISettingsRestart(ctx context.Context, client *Client, slug, wakeID string) error {
+	if wakeID == "" {
+		return nil
+	}
+	if !jsonOutput {
+		_, _ = fmt.Fprintf(osStderr, "Waiting for the fresh restart of %s to complete (up to %s)...\n", slug, secretRestartWait)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, secretRestartWait)
+	defer cancel()
+	last, err := pollAppRestartStatus(waitCtx, client, slug, wakeID, true, 2*time.Second, nil)
+	if err == nil || last.Status == "failed" || waitCtx.Err() == nil || ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("restart not confirmed: still %s after %s; follow it with: %s", orUnknown(last.Status), secretRestartWait, restartStatusCommand(slug, wakeID))
 }
 
 // refreshDataAPIFresh restarts the Data API fresh so it reads the current
