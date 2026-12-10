@@ -1581,6 +1581,8 @@ func (e *Engine) startJobExitWatch(ctx context.Context, spec JobExitSpec) bool {
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
 				class, code = "timeout", 124
 			}
+			e.log.Warn("sched: job exit wait failed", "run", spec.RunID, "task", spec.TaskIndex,
+				"instance", spec.InstanceID, "node", spec.NodeID, "class", class, "err", err)
 			if herr := e.HandleJobExit(context.WithoutCancel(lifecycleCtx), spec.AccountID, spec.RunID, spec.TaskIndex, code, class, spec.LeaseToken); errors.Is(herr, ErrLeaseHeldByOther) {
 				e.cleanupJobInstance(context.WithoutCancel(lifecycleCtx), spec.InstanceID, spec.NodeID, "stale_job_exit")
 			} else if herr != nil {

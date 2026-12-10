@@ -75,6 +75,11 @@ func TestRearmJobExitWatchesSettlesTaskAfterSchedulerRestart(t *testing.T) {
 		t.Fatalf("re-armed spec = %+v, want account %s instance %s token %s and a deadline >= %s",
 			*spec, job.AccountID, woke.InstanceID, woke.LeaseToken, jobExitRearmFloor)
 	}
+	// The wait goes to the vmmd that runs the VM, the node dispatch used,
+	// never to the lease owner recorded in last_lease_node.
+	if want := second.nodeForRoute(woke.NodeID); spec.NodeID != want {
+		t.Fatalf("re-armed spec node = %q, want the task VM's node %q", spec.NodeID, want)
+	}
 
 	close(held.release)
 	waitRearm(t, func() bool {

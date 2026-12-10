@@ -223,10 +223,9 @@ func (e *Engine) RearmJobExitWatches(ctx context.Context, limit int) (int, error
 			errs = append(errs, fmt.Errorf("job %s: %w", run.JobID, err))
 			continue
 		}
-		nodeID := e.ownerNodeID
-		if t.LastLeaseNode != nil && *t.LastLeaseNode != "" {
-			nodeID = *t.LastLeaseNode
-		}
+		// Route to the vmmd that runs the VM, as dispatch did: the lease
+		// owner (last_lease_node) need not be the task's compute node.
+		nodeID := e.nodeForRoute(ins.NodeID)
 		if e.startJobExitWatch(ctx, JobExitSpec{
 			AccountID: job.AccountID, RunID: t.RunID, TaskIndex: t.TaskIndex,
 			InstanceID: *t.InstanceID, NodeID: nodeID, LeaseToken: *t.LeaseToken,
