@@ -35,8 +35,13 @@ func (h *Handler) deleteDeploymentLayers(ctx context.Context, backend storage.St
 		return fmt.Errorf("list deployment layers for deletion: %w", err)
 	}
 	// The image archive a build kept for the services that read it
-	// (ADR-20261209221722) goes with the deployment's layers.
-	keys := map[string]bool{storagekey.AppLayer(appSlug, deployment.ID): true, storagekey.AppBuildImage(appSlug, deployment.ID): true}
+	// (ADR-20261209221722) goes with the deployment. Nothing references it
+	// once its readers have built, so it skips the layer claim, and a failed
+	// delete leaves an orphan rather than holding back the layers.
+	if err := backend.Delete(ctx, storagekey.AppBuildImage(appSlug, deployment.ID)); err != nil && !storage.IsNotFound(err) {
+		h.log.Warn("imaged: delete kept build image", "deployment", deployment.ID, "err", err)
+	}
+	keys := map[string]bool{storagekey.AppLayer(appSlug, deployment.ID): true}
 	if deployment.RootfsKey != "" {
 		keys[deployment.RootfsKey] = true
 	}
