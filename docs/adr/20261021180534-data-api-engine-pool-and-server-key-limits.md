@@ -127,7 +127,7 @@ admission slot, and signed-in users and visitors queue behind it.
   bounded exactly like admission's keeps those backends working, and the
   slot users keep stays free.
 
-## Amendment 1 (2026-12-10): a default pool of four from 512 MB
+## Amendment 1 (2026-12-10): a default pool of four from 448 MB
 
 A Data API request holds its engine connection for its database round trips,
 about 90 ms from BHS to Neon us-east-2 (four to five statements at ~22 ms),
@@ -144,14 +144,30 @@ divided by a request's time, and the default pool of two was the ceiling:
   4 and 8 connections (p50 86 to 92 ms).
 
 The owner declined more instances or RAM for this beta (2026-12-10), so
-throughput comes from the pool. The runtime's default pool is now four on a
-VM with a 512 MB app's memory (`DataAPILargeDefaultPoolConnections`,
-`DataAPILargeDefaultPoolMinMemoryBytes`: a 512 MB guest reports a little
-under 512 MiB) and stays two below, where the runtime's ~200 MB peak at a
-larger pool would not fit. `DATA_API_POOL` still wins, from one to eight.
-The CLI declares `per_instance_concurrency` as that default plus two (six on
-512 MB, `api.DataAPIDefaultPool`). The connection-budget planner counts an
-unreported runtime at four, since a binding does not carry its app's RAM; a
-runtime's own reports, stale ones included, still size its estimate.
-Existing APIs pick up the larger default on their next runtime upgrade; their
-declared per-instance concurrency is kept until `configure --pool` changes it.
+throughput comes from the pool. The default pool is now four on an app of
+`DataAPILargePoolMinRAMMB` (448 MB, one 64 MB step under the 512 MB default
+app) or more and stays two below. That is also the smallest app allowed a
+pool above two: the runtime peaks near 200 MB at eight connections.
+`DATA_API_POOL` still wins, from one to eight.
+
+The runtime cannot see its app's RAM, only its VM's memory, which the guest
+kernel trims by a few tens of MB. It picks four when that memory reaches the
+same 448 MiB (`DataAPILargeDefaultPoolMinMemoryBytes`), so every 512 MB app
+gets four and the runtime never runs four where the CLI declared for two. An
+app just above 448 MB may run two beside a declaration for four, which only
+lets two more requests wait inside the instance.
+
+The CLI declares `per_instance_concurrency` as the default pool for the app's
+RAM plus two (`api.DataAPIDefaultPool`): six from 448 MB, four below. A
+stored four or six without `DATA_API_POOL` is the CLI's own default, not an
+owner's choice: `data-api deploy` moves it to the app's current default, so an
+existing 512 MB API gets six with the runtime that runs four, and apid moves
+it when the app's RAM changes (`api.DataAPIPerInstanceAfterRAMChange`, on
+`PATCH /v1/apps` and reviewed scaling). Any other value, or any value beside
+`DATA_API_POOL`, stays.
+
+The connection-budget planner counts an instance of a binding without
+`DATA_API_POOL` at no fewer than four, reported or not: a binding does not
+carry its app's RAM, and reports from a runtime before this change must not
+size the instances a newer runtime starts. A small app is overcounted by two
+per unreported instance, which errs toward warning early.

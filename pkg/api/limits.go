@@ -19190,16 +19190,22 @@ const (
 	// trips (~90 ms to Neon us-east-2 from BHS), so one instance serves about
 	// pool / request time: on production 18 req/s with two connections and
 	// 35 with four, while the runtime and Neon's pooler both scaled linearly
-	// to eight. The runtime picks it when its VM has
-	// DataAPILargeDefaultPoolMinMemoryBytes (a 512 MB guest reports a little
-	// less than 512 MiB, a 256 MB one about half).
-	DataAPILargeDefaultPoolConnections    = 4
-	DataAPILargeDefaultPoolMinMemoryBytes = 384 << 20
+	// to eight.
+	DataAPILargeDefaultPoolConnections = 4
 	// A pool above the default needs an app of at least this much RAM. The
 	// runtime (Node gateway + PostgREST 14.3) measured 96 MB idle and 151 MB
 	// at peak with the default pool, 197 MB at peak with 8 connections, before
-	// guest overhead: the default fits a 256 MB app, a larger pool does not.
-	DataAPILargePoolMinRAMMB = 512
+	// guest overhead: the default fits a 256 MB app, a larger pool fits this.
+	// It is one 64 MB step under the 512 MB default app, so every 512 MB app
+	// clears it whatever its guest kernel keeps.
+	DataAPILargePoolMinRAMMB = 448
+	// The runtime cannot see its app's RAM, only its VM's memory, which the
+	// guest kernel trims by a few tens of MB. It picks the larger default when
+	// that memory reaches the same threshold, so it never picks it where the
+	// CLI does not: an app just above the threshold may run two connections
+	// beside a per-instance concurrency declared for four, which only lets
+	// two more requests wait inside the instance.
+	DataAPILargeDefaultPoolMinMemoryBytes = DataAPILargePoolMinRAMMB << 20
 	// Requests one Data API instance takes before the platform adds another
 	// (scaling_policy.per_instance_concurrency, ADR-20261022203523 amendment
 	// 2): the engine pool plus this headroom, so the pool stays busy while

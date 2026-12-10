@@ -15,7 +15,7 @@ func TestConnectionBudgetRuntimeCoverageSeparatesResidentAndWakeEvidence(t *test
 	b.ObservationsExpiresAt = s.CheckedAt.Add(10 * time.Second)
 	got := describeConnectionBudget(s, s.CheckedAt)
 	r := got.Demand.RuntimeObservations
-	if r.State != "partial" || r.ObservedInstances != 1 || r.ConfiguredConnections != 2 || r.UnobservedInstances != 1 || r.ParkedInstances != 1 || got.Demand.DataAPIResidentEstimate != 4 || got.Demand.DataAPIWakeEstimate != 6 || got.ExpiresAt != b.ObservationsExpiresAt.Format(time.RFC3339Nano) {
+	if r.State != "partial" || r.ObservedInstances != 1 || r.ConfiguredConnections != 2 || r.UnobservedInstances != 1 || r.ParkedInstances != 1 || got.Demand.DataAPIResidentEstimate != 2+api.DataAPILargeDefaultPoolConnections || got.Demand.DataAPIWakeEstimate != 3*api.DataAPILargeDefaultPoolConnections || got.ExpiresAt != b.ObservationsExpiresAt.Format(time.RFC3339Nano) {
 		t.Fatal(r, got)
 	}
 	// Capacity must not extend the shorter runtime evidence lifetime.
@@ -24,13 +24,13 @@ func TestConnectionBudgetRuntimeCoverageSeparatesResidentAndWakeEvidence(t *test
 	}
 	b.ObservedResidents, b.ObservedConnections, b.Parked = 2, 4, 0
 	got = describeConnectionBudget(s, s.CheckedAt)
-	if got.Demand.RuntimeObservations.State != "observed" || got.Demand.DataAPIWakeEstimate != 6 {
+	if got.Demand.RuntimeObservations.State != "observed" || got.Demand.DataAPIWakeEstimate != 3*api.DataAPILargeDefaultPoolConnections {
 		t.Fatal("resident coverage incorrectly rewrote future wake estimate", got)
 	}
-	// Structurally invalid reports fall back to the unreported default (a
-	// 512 MB app's pool). A stale or future-dated report is not counted as
-	// observed, but its pool still sizes the estimate: it is the app's own
-	// last evidence.
+	// Structurally invalid reports fall back to the default of a 512 MB app
+	// (no report of two lowers an instance below what a newer runtime opens).
+	// A stale or future-dated report is not counted as observed, but the
+	// running instances' reported connections still size the estimate.
 	defaultPool, reportedPool := int64(api.DataAPILargeDefaultPoolConnections), int64(2)
 	for _, tc := range []struct {
 		change func(*connectionBudgetBinding)
@@ -72,8 +72,8 @@ func TestConnectionBudgetEstimatesFromTheLargestObservedPool(t *testing.T) {
 	}
 	b.ObservedConnections, b.ObservedMaxConnections = 1, 1
 	got = describeConnectionBudget(s, s.CheckedAt)
-	if got.Demand.RuntimeObservations.ConfiguredConnections != 1 || got.Demand.DataAPIResidentEstimate != 1+2 || got.Demand.DataAPIWakeEstimate != 3*2 {
-		t.Fatal("a one-connection pool lowered unobserved estimates below the default", got)
+	if got.Demand.RuntimeObservations.ConfiguredConnections != 1 || got.Demand.DataAPIResidentEstimate != 1+api.DataAPILargeDefaultPoolConnections || got.Demand.DataAPIWakeEstimate != 3*api.DataAPILargeDefaultPoolConnections {
+		t.Fatal("a one-connection pool lowered unobserved estimates below a 512 MB app's default", got)
 	}
 	b.ObservedConnections, b.ObservedMaxConnections = 12, 6
 	got = describeConnectionBudget(s, s.CheckedAt)

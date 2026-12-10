@@ -20,8 +20,10 @@ type scaleOutAPI struct {
 	mu     sync.Mutex
 	stored int
 	ramMB  int
-	refuse bool
-	writes []int
+	// poolSet lists DATA_API_POOL among the app's secrets.
+	poolSet bool
+	refuse  bool
+	writes  []int
 }
 
 func newScaleOutClient(t *testing.T, s *scaleOutAPI) *api.Client {
@@ -29,10 +31,16 @@ func newScaleOutClient(t *testing.T, s *scaleOutAPI) *api.Client {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		switch r.Method {
-		case http.MethodGet:
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/secrets"):
+			list := api.AppSecretListResponse{}
+			if s.poolSet {
+				list.Secrets = []api.AppSecretResponse{{Key: "DATA_API_POOL", Scope: "default"}}
+			}
+			main.WriteJSONTest(w, list)
+		case r.Method == http.MethodGet:
 			main.WriteJSONTest(w, api.AppResponse{Slug: "notes", RAMMB: s.ramMB, ScalingPolicy: &api.ScalingPolicy{ScaleOutCooldownS: 5, ScaleInCooldownS: 60, MaxQueueDepth: 16, PerInstanceConcurrency: s.stored}})
-		case http.MethodPatch:
+		case r.Method == http.MethodPatch:
 			if s.refuse {
 				w.Header().Set("Content-Type", "application/problem+json")
 				w.WriteHeader(http.StatusUnprocessableEntity)
@@ -65,17 +73,21 @@ func TestSetDataAPIScaleOut(t *testing.T) {
 		stored, pool int
 		ramMB        int
 		keepExisting bool
+		poolSet      bool
 		want         int
 		wantWrites   int
 	}{
 		{name: "new API gets pool plus headroom", pool: 0, keepExisting: true, want: api.DataAPIDefaultPoolConnections + api.DataAPIPerInstanceHeadroom, wantWrites: 1},
 		{name: "a 512 MB API follows its larger default pool", ramMB: 512, keepExisting: true, want: api.DataAPILargeDefaultPoolConnections + api.DataAPIPerInstanceHeadroom, wantWrites: 1},
 		{name: "an owner's value stays on create", stored: 12, keepExisting: true, want: 12},
+		{name: "an old default on a 512 MB API moves to its larger pool", stored: 4, ramMB: 512, keepExisting: true, want: 6, wantWrites: 1},
+		{name: "an old default beside DATA_API_POOL stays", stored: 4, ramMB: 512, keepExisting: true, poolSet: true, want: 4},
+		{name: "a large default follows a smaller app down", stored: 6, ramMB: 256, keepExisting: true, want: 4, wantWrites: 1},
 		{name: "a pool change moves it", stored: 4, pool: 6, want: 8, wantWrites: 1},
 		{name: "already right writes nothing", stored: 8, pool: 6, want: 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &scaleOutAPI{stored: tc.stored, ramMB: tc.ramMB}
+			fake := &scaleOutAPI{stored: tc.stored, ramMB: tc.ramMB, poolSet: tc.poolSet}
 			got, err := main.SetDataAPIScaleOut(context.Background(), newScaleOutClient(t, fake), "notes", tc.pool, tc.keepExisting)
 			if err != nil || got != tc.want || len(fake.writes) != tc.wantWrites {
 				t.Fatalf("got %d, %v after %v writes; want %d after %d", got, err, fake.writes, tc.want, tc.wantWrites)

@@ -29,6 +29,28 @@ func DataAPIPerInstanceConcurrency(pool, ramMB int) int {
 	return pool + DataAPIPerInstanceHeadroom
 }
 
+// IsDataAPIDefaultPerInstanceConcurrency reports whether v is a value the CLI
+// declares for a default engine pool on some app size, rather than one an
+// owner chose with a pool of their own (ADR-20261021180534 amendment 1).
+func IsDataAPIDefaultPerInstanceConcurrency(v int) bool {
+	return v == DataAPIDefaultPoolConnections+DataAPIPerInstanceHeadroom || v == DataAPILargeDefaultPoolConnections+DataAPIPerInstanceHeadroom
+}
+
+// DataAPIPerInstanceAfterRAMChange is the per_instance_concurrency a Data API
+// without DATA_API_POOL should declare once its RAM moves from oldRAMMB to
+// newRAMMB: its runtime's default pool follows the RAM at the next boot, so a
+// stored default for the old size follows too. ok is false when stored is
+// not the old size's default (an owner's value stays) or nothing changes.
+func DataAPIPerInstanceAfterRAMChange(stored, oldRAMMB, newRAMMB int) (want int, ok bool) {
+	if stored == 0 || stored != DataAPIPerInstanceConcurrency(0, oldRAMMB) {
+		return 0, false
+	}
+	if want = DataAPIPerInstanceConcurrency(0, newRAMMB); want == stored {
+		return 0, false
+	}
+	return want, true
+}
+
 // IsDataAPILifecycle reports whether the hooks are the Data API runtime's, the
 // mark every app that runs it carries.
 func IsDataAPILifecycle(before *BeforeCheckpointHook, after *AfterRestoreHook) bool {

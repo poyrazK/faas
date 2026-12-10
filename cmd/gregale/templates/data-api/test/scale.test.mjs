@@ -30,13 +30,15 @@ test('DATA_API_POOL sizes the engine from 1 to 8 and coordinated refresh keeps o
   assert.throws(() => config({ DATA_API_USER_CONCURRENCY: '9' }), /USER_CONCURRENCY/)
 })
 
-test('the default pool is four on a 512 MB app and two below; DATA_API_POOL still wins', () => {
+test('the default pool is four from 448 MiB of VM memory (every 512 MB app) and two below; DATA_API_POOL still wins', () => {
   const mib = 1024 * 1024
   const config = (memoryBytes, env = {}) => runtimeConfig({ ...baseEnv, ...env }, { memoryBytes })
   // A 512 MB guest reports a little less than 512 MiB; a 256 MB one about half.
   assert.equal(config(480 * mib).pool, 4)
   assert.equal(config(2048 * mib).pool, 4)
   assert.equal(config(230 * mib).pool, 2)
+  assert.equal(config(448 * mib).pool, 4)
+  assert.equal(config(447 * mib).pool, 2, 'an app the CLI counts as small never runs the larger pool')
   assert.equal(config(480 * mib).postgrestEnv.PGRST_DB_POOL, '4')
   assert.equal(config(480 * mib, { DATA_API_COORDINATED_REFRESH: '1' }).engine, 3)
   assert.equal(config(480 * mib, { DATA_API_POOL: '2' }).pool, 2, 'an owner setting wins')
