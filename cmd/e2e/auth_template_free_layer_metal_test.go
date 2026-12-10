@@ -1,13 +1,15 @@
 //go:build metal
 
-// auth_template_free_layer_metal_test.go — ADR-20261206194000 slice 3
-// acceptance before the prod canary: the Gregale Auth template, built by the
-// real builder FROM ${GREGALE_RUNNER_NODE24}, produces an app layer within
-// the Free plan's 256 MB app layer limit, above the node24 runner base.
+// auth_template_free_layer_metal_test.go — ADR-20261206194000 amendments 2
+// and 3: the Gregale Auth template, built by the real builder
+// FROM ${GREGALE_RUNNER_NODE24}, keeps its app layer above the node24 runner
+// base and within 256 MB, the tightest plan's app layer limit. Auth itself runs
+// on Hobby and above; the Free-plan app is only the strictest layer cap, a
+// guard that the template stays on the runner base (314 MB without it).
 //
-// The app is an ordinary Free app with no Auth database, so it is not
-// expected to serve: the test stops once imaged has stamped the layer (or the
-// deployment failed first, which fails the test with imaged's reason).
+// The app is an ordinary app with no Auth database, so it is not expected to
+// serve: the test stops once imaged has stamped the layer (or the deployment
+// failed first, which fails the test with imaged's reason).
 package e2e_test
 
 import (
