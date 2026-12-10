@@ -58,3 +58,10 @@ An Auth app keeps the plan's RAM. On Free it runs at 256 MB, verified as above.
 - The build claims the runtime (`Runtime`, `RuntimeBaseRef`, the shared-runtime flag) only for a non-function, non-job app whose own runtime is empty or the same, and while `FAAS_SOURCE_APP_SHARED_RUNTIME` is on. Otherwise the argument is still filled and imaged treats the image as before. A claimed image whose final stage doesn't build on the base takes the existing full-rootfs fallback (ADR-147).
 - Unlike Railpack source builds, a Dockerfile may name the musl `node22` runner. The customer's own steps run on it, so Railpack's glibc toolchain doesn't apply. Slice 3 checks the Auth template's steps on `node22` (BusyBox `sha256sum`), or moves it to `GREGALE_RUNNER_NODE24`.
 - The reserved prefix is enforced in `api.DockerfileBuildOptions.Validate`, which Compose workload admission and builderd both call, and ignores case.
+
+## Amendment 2 (2026-12-10): the Auth template builds on node24
+
+- The Auth template builds `FROM ${GREGALE_RUNNER_NODE24}`, not `NODE22`. runner-node22 is Alpine (musl). runner-node24 is Debian trixie, as the template's `node:22-bookworm-slim` was, so GoTrue's static binary, the GNU `sha256sum --check --strict` step and the pure-JS `pg` dependency behave as before. The front needs Node ≥ 22.
+- The runner bases ship no npm. The template therefore installs dependencies and verifies GoTrue's migrations in a `deps` stage on the pinned `node:24-trixie-slim` image runner-node24 is built from. The final stage copies GoTrue, the verified migrations, `node_modules` and the code onto the runner base.
+- `ARG GREGALE_RUNNER_NODE24` defaults to that same pinned image. A builder from before slice 2, or a local `docker build`, still builds a working, self-contained image: larger, and placed with the existing full-rootfs fallback.
+- Slice 3's canary is the Auth canary's `free_plan_fit` mode (`tests/auth/staging`). The Auth app goes live on a Free account, which proves its layer is within 256 MB, because imaged refuses a larger one. A second, ordinary app then deploys beside it.
