@@ -113,7 +113,7 @@ type failedCancellationRequeueStore struct {
 	err      error
 }
 
-func (s failedCancellationRequeueStore) RequeueBuildIfClaim(context.Context, state.Build) error {
+func (s failedCancellationRequeueStore) RequeueInterruptedBuild(context.Context, state.Build, string) error {
 	return s.err
 }
 
