@@ -258,13 +258,17 @@ func newCloneSourceFixture(t *testing.T, data cloneSourceData, fences bool) clon
 		}
 		if data.keylessBinding {
 			capturedCloneKeylessSourceBinding(t, srv, store, account, f.apps[0], bucket)
-			// Full-clone admission copies only versioned buckets whose
-			// versioning has propagated (object_versioning_required).
-			if _, err := store.RequestObjectBucketVersioning(ctx, account.ID, f.apps[0].ID, bucket.ID, "Enabled"); err != nil {
+			// Full-clone admission copies only versioned buckets
+			// (object_versioning_required). Versioning is ready only after
+			// a verified all-versions inventory that started once the
+			// configuration had propagated, as the cutover trigger demands.
+			inventory := uuid.NewString()
+			if _, err := pool.Exec(ctx, `INSERT INTO object_storage_capacity_reconciliations (id, bucket_id, state, deadline_at, created_at, finished_at, inventory_scope, inventory_verified)
+				VALUES ($1, $2, 'completed', now() + interval '1 hour', now() - interval '30 seconds', now(), 'all_versions', true)`, inventory, bucket.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := pool.Exec(ctx, `UPDATE object_bucket_versioning SET state='ready', observed_status='Enabled',
-				propagation_until=clock_timestamp()-interval '1 minute' WHERE bucket_id=$1`, bucket.ID); err != nil {
+			if _, err := pool.Exec(ctx, `INSERT INTO object_bucket_versioning (bucket_id, desired_status, observed_status, state, versions_required, propagation_until, capacity_job_id)
+				VALUES ($1, 'Enabled', 'Enabled', 'ready', true, now() - interval '1 minute', $2)`, bucket.ID, inventory); err != nil {
 				t.Fatal(err)
 			}
 		} else {

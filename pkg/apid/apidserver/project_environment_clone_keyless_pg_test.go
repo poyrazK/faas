@@ -14,7 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// ADR-20261208152756 amendment 1, ADR-20261210085843 amendment 2: a full
+// ADR-20261208152756 amendment 1, ADR-20261210085843 amendment 3: a full
 // environment clone of a workload that holds a keyless bucket binding runs
 // end to end (admission, capture, object copy, credentials, publication)
 // and the stage's copy is keyless. Its bucket is the clone's own, its
