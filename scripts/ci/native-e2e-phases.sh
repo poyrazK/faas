@@ -97,6 +97,7 @@ native_e2e_phase_files() {
       shared_runtime_rollback_metal_test.go \
       shared_runtime_python_metal_test.go \
       dockerfile_runner_base_metal_test.go \
+      auth_template_free_layer_metal_test.go \
       js_framework_free_metal_test.go \
       node_trace_real_apps_metal_test.go \
       secrets_image_deploy_e2e_test.go \
@@ -352,8 +353,9 @@ native_e2e_lane_tests() {
       ;;
     dockerfile-runner-base-only)
       # ADR-20261206194000: a Dockerfile built FROM ${GREGALE_RUNNER_NODE22}
-      # deploys two-drive, without the whole deploy phase.
-      grep -hoE '^func Test[A-Za-z0-9_]+\(' "${root}/cmd/e2e/dockerfile_runner_base_metal_test.go" |
+      # deploys two-drive, and the Auth template's layer fits Free, without the
+      # whole deploy phase.
+      grep -hoE '^func Test[A-Za-z0-9_]+\(' "${root}/cmd/e2e/dockerfile_runner_base_metal_test.go" "${root}/cmd/e2e/auth_template_free_layer_metal_test.go" |
         sed -E 's/^func //; s/\($//' | sort -u
       ;;
     route-resource-peaks-only)
