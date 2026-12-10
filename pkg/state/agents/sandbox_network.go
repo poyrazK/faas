@@ -21,9 +21,15 @@ import (
 // that does not apply live network updates; nothing changed.
 var ErrSandboxNetworkRefused = errors.New("agents: sandbox network update refused")
 
+// ErrSandboxNetworkConflict: the session's network changed since the caller
+// read it at ExpectedRevision; nothing changed, and the caller reads again.
+var ErrSandboxNetworkConflict = errors.New("agents: sandbox network changed concurrently")
+
 // SandboxNetworkChange is a new policy for a session. Credentials change
 // only with ReplaceCredentials; then nil sealed credentials remove them.
+// ExpectedRevision is the revision the change was built from.
 type SandboxNetworkChange struct {
+	ExpectedRevision   int64
 	EgressAllow        []string
 	EgressDeny         []string
 	ReplaceCredentials bool
@@ -53,7 +59,7 @@ type SandboxNetworkPolicy struct {
 // and the session's state, then nudges the agentd replica that holds it.
 func (s *Store) UpdateSandboxNetwork(ctx context.Context, accountID, id string, c SandboxNetworkChange) (int64, string, error) {
 	params := sqlc.UpdateSandboxSessionNetworkParams{EgressAllow: optRules(c.EgressAllow), EgressDeny: optRules(c.EgressDeny),
-		ReplaceCredentials: c.ReplaceCredentials, SessionID: id, AccountID: accountID}
+		ReplaceCredentials: c.ReplaceCredentials, ExpectedRevision: c.ExpectedRevision, SessionID: id, AccountID: accountID}
 	if c.ReplaceCredentials && len(c.CredentialsSealed) > 0 {
 		views, err := json.Marshal(c.Credentials)
 		if err != nil {
@@ -63,6 +69,9 @@ func (s *Store) UpdateSandboxNetwork(ctx context.Context, accountID, id string, 
 	}
 	row, err := s.q.UpdateSandboxSessionNetwork(ctx, s.pool, params)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if cur, rerr := s.SandboxNetworkState(ctx, accountID, id); rerr == nil && cur.Revision != c.ExpectedRevision {
+			return 0, "", ErrSandboxNetworkConflict
+		}
 		return 0, "", ErrSandboxNetworkRefused
 	}
 	if err != nil {

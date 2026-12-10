@@ -47,7 +47,14 @@ func (f *fakeStore) UpdateSandboxNetwork(_ context.Context, accountID, id string
 	}
 	n := f.netState(id)
 	sb := &f.sessions[i]
-	if (sb.State == agentstore.SandboxReady || sb.State == agentstore.SandboxFrozen) && !n.LiveUpdate {
+	if f.networkRace {
+		// Another change lands between apid's read and its write.
+		n.Revision++
+	}
+	if n.Revision != c.ExpectedRevision {
+		return 0, "", agentstore.ErrSandboxNetworkConflict
+	}
+	if slices.Contains([]string{agentstore.SandboxStarting, agentstore.SandboxResuming, agentstore.SandboxReady, agentstore.SandboxFrozen}, sb.State) && !n.LiveUpdate {
 		return 0, "", agentstore.ErrSandboxNetworkRefused
 	}
 	sb.EgressAllow, sb.EgressDeny = c.EgressAllow, c.EgressDeny

@@ -33,6 +33,10 @@ func TestSandboxNetworkRevisions(t *testing.T) {
 	if err != nil || !found || claim.ID != sb.ID || claim.NetworkRevision != 1 || !slices.Equal(claim.EgressAllow, []string{"pypi.org"}) {
 		t.Fatalf("claim = %+v, %v, %v", claim, found, err)
 	}
+	// Starting on a node not yet known to apply live updates: refused.
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: 1}); !errors.Is(err, agents.ErrSandboxNetworkRefused) {
+		t.Fatalf("update while starting = %v", err)
+	}
 	if err := s.MarkSandboxReady(ctx, sb.ID, "tok", "node-1", "inst-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +45,7 @@ func TestSandboxNetworkRevisions(t *testing.T) {
 	}
 
 	// Ready on a node that does not apply live updates: refused.
-	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{EgressAllow: []string{"npmjs.org"}}); !errors.Is(err, agents.ErrSandboxNetworkRefused) {
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: 1, EgressAllow: []string{"npmjs.org"}}); !errors.Is(err, agents.ErrSandboxNetworkRefused) {
 		t.Fatalf("update on an old node = %v", err)
 	}
 	if n, err := s.SandboxNetworkState(ctx, account, sb.ID); err != nil || n.Revision != 1 || n.AppliedRevision != 1 || n.LiveUpdate {
@@ -55,7 +59,7 @@ func TestSandboxNetworkRevisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	const set = "44444444-4444-4444-4444-444444444444"
-	rev, st, err = s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{
+	rev, st, err = s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: 1,
 		EgressAllow: []string{"npmjs.org"}, EgressDeny: []string{"evil.npmjs.org"}, ReplaceCredentials: true,
 		CredentialsSealed: []byte("sealed"), CredentialsSet: set,
 		Credentials: []api.SandboxCredentialView{{Env: "T", Hosts: []string{"npmjs.org"}, Source: "value"}}})
@@ -74,15 +78,19 @@ func TestSandboxNetworkRevisions(t *testing.T) {
 		t.Fatalf("renew = %+v, %v", lease, err)
 	}
 
+	// A change built from an older revision is refused and changes nothing.
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: 1, EgressAllow: []string{"evil.com"}}); !errors.Is(err, agents.ErrSandboxNetworkConflict) {
+		t.Fatalf("stale update = %v", err)
+	}
 	// Kept credentials stay when only rules change.
-	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{EgressAllow: []string{"npmjs.org", "pypi.org"}}); err != nil {
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: 2, EgressAllow: []string{"npmjs.org", "pypi.org"}}); err != nil {
 		t.Fatal(err)
 	}
 	if p, err := s.SandboxNetworkPolicy(ctx, sb.ID, "tok"); err != nil || p.Revision != 3 || string(p.CredentialsSealed) != "sealed" {
 		t.Fatalf("policy after a rules-only change = %+v, %v", p, err)
 	}
 	// Removing them clears the sealed set.
-	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{EgressAllow: []string{"npmjs.org"}, ReplaceCredentials: true}); err != nil {
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: 3, EgressAllow: []string{"npmjs.org"}, ReplaceCredentials: true}); err != nil {
 		t.Fatal(err)
 	}
 	if p, err := s.SandboxNetworkPolicy(ctx, sb.ID, "tok"); err != nil || p.Revision != 4 || len(p.CredentialsSealed) != 0 || p.CredentialsSet != "" {
@@ -108,7 +116,7 @@ func TestSandboxNetworkRevisions(t *testing.T) {
 	if err := s.FinishSandbox(ctx, sb.ID, "tok", agents.SandboxClosed, "closed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{}); !errors.Is(err, agents.ErrSandboxNetworkRefused) {
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: 4}); !errors.Is(err, agents.ErrSandboxNetworkRefused) {
 		t.Fatalf("update of an ended session = %v", err)
 	}
 	if _, err := s.SandboxNetworkState(ctx, account, "88888888-8888-8888-8888-888888888888"); !errors.Is(err, agents.ErrNotFound) {

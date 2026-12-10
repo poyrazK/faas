@@ -9332,7 +9332,8 @@ UPDATE sandbox_sessions SET egress_allow=$1::text[], egress_deny=$2::text[],
   network_revision=network_revision+1, updated_at=now()
  WHERE id=$7::text::uuid AND account_id=$8::text::uuid
  AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
- AND (state NOT IN ('ready','frozen') OR network_live_update)
+ AND (state NOT IN ('starting','resuming','ready','frozen') OR network_live_update)
+ AND network_revision=$9::bigint
 RETURNING network_revision, state
 `
 
@@ -9345,6 +9346,7 @@ type UpdateSandboxSessionNetworkParams struct {
 	Credentials        []byte
 	SessionID          string
 	AccountID          string
+	ExpectedRevision   int64
 }
 
 type UpdateSandboxSessionNetworkRow struct {
@@ -9354,8 +9356,10 @@ type UpdateSandboxSessionNetworkRow struct {
 
 // ADR-20261210094342 §1–§3: apid replaces a live session's domain policy
 // and, when replace_credentials, its brokered credentials, and bumps
-// network_revision for agentd. A ready or frozen session whose node does
-// not apply live updates is left alone (no row).
+// network_revision for agentd. A session whose VM is booting or running on
+// a node that does not apply live updates is left alone (no row), and so is
+// one whose revision moved since apid read it: the change was built from an
+// older policy and would undo the newer one.
 func (q *Queries) UpdateSandboxSessionNetwork(ctx context.Context, db DBTX, arg UpdateSandboxSessionNetworkParams) (UpdateSandboxSessionNetworkRow, error) {
 	row := db.QueryRow(ctx, updateSandboxSessionNetwork,
 		arg.EgressAllow,
@@ -9366,6 +9370,7 @@ func (q *Queries) UpdateSandboxSessionNetwork(ctx context.Context, db DBTX, arg 
 		arg.Credentials,
 		arg.SessionID,
 		arg.AccountID,
+		arg.ExpectedRevision,
 	)
 	var i UpdateSandboxSessionNetworkRow
 	err := row.Scan(&i.NetworkRevision, &i.State)

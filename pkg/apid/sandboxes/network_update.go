@@ -53,41 +53,54 @@ func (h *Handler) UpdateNetwork(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, api.ErrValidation("give network, credentials or both"))
 		return
 	}
+	// The revision is read before the session row the change is built from:
+	// a change landing between the two reads then fails the write's revision
+	// check instead of being undone by it.
+	cur, curErr := store.SandboxNetworkState(r.Context(), acct.ID, r.PathValue("id"))
 	sb, ok := h.executionSandbox(w, r, acct, "sandbox.network.update")
 	if !ok {
 		return
 	}
-	cur, err := store.SandboxNetworkState(r.Context(), acct.ID, sb.ID)
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.network.update", err))
+	if curErr != nil {
+		api.WriteProblem(w, h.problem(acct, "sandbox.network.update", curErr))
 		return
 	}
-	if prob := networkUpdatable(cur); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	change, a, prob := h.networkChange(r, acct, sb, body)
+	out, prob := h.updateNetwork(r, acct, store, sb, cur, body)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
+	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// updateNetwork records one change and waits for the session to take it.
+func (h *Handler) updateNetwork(r *http.Request, acct state.Account, store NetworkUpdateStore, sb agentstore.Sandbox,
+	cur agentstore.SandboxNetworkState, body api.UpdateSandboxNetworkRequest) (api.UpdateSandboxNetworkResponse, *api.Problem) {
+	if prob := networkUpdatable(cur); prob != nil {
+		return api.UpdateSandboxNetworkResponse{}, prob
+	}
+	change, a, prob := h.networkChange(r, acct, sb, body)
+	if prob != nil {
+		return api.UpdateSandboxNetworkResponse{}, prob
+	}
+	change.ExpectedRevision = cur.Revision
 	rev, st, err := store.UpdateSandboxNetwork(r.Context(), acct.ID, sb.ID, change)
-	if errors.Is(err, agentstore.ErrSandboxNetworkRefused) {
+	switch {
+	case errors.Is(err, agentstore.ErrSandboxNetworkConflict):
+		return api.UpdateSandboxNetworkResponse{}, api.NewProblem(http.StatusConflict, api.CodeConflict, "Network changed",
+			"another change to the session's network landed first; nothing changed. Read the session and try again")
+	case errors.Is(err, agentstore.ErrSandboxNetworkRefused):
 		// The session ended, or moved to a node without live updates,
 		// between the read and the write; nothing changed.
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSandboxNetworkUpdateUnsupported, "Network change refused",
-			"the session ended or its node cannot apply a network change to a running session; nothing changed"))
-		return
-	}
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.network.update", err))
-		return
+		return api.UpdateSandboxNetworkResponse{}, api.NewProblem(http.StatusConflict, api.CodeSandboxNetworkUpdateUnsupported,
+			"Network change refused", "the session ended or its node cannot apply a network change to a running session; nothing changed")
+	case err != nil:
+		return api.UpdateSandboxNetworkResponse{}, h.problem(acct, "sandbox.network.update", err)
 	}
 	h.auditNetwork(r.Context(), sb, rev, change, sessionCreator(r, acct))
 	applied, prob := h.awaitNetwork(r.Context(), store, acct.ID, sb.ID, rev, st)
 	if prob != nil {
-		api.WriteProblem(w, prob)
-		return
+		return api.UpdateSandboxNetworkResponse{}, prob
 	}
 	out := api.UpdateSandboxNetworkResponse{SandboxID: sb.ID, Revision: rev, Applied: applied,
 		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: a.EgressAllow, Deny: a.EgressDeny}, Credentials: sb.Credentials}
@@ -97,15 +110,19 @@ func (h *Handler) UpdateNetwork(w http.ResponseWriter, r *http.Request, acct sta
 	if out.Credentials == nil {
 		out.Credentials = []api.SandboxCredentialView{}
 	}
-	httpkit.WriteJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // networkUpdatable refuses a change nothing could apply: an ended session,
-// or a running one whose node predates live updates (ADR-20261210094342 §2).
+// a booting one whose node is not known to apply live updates yet, or a
+// running one whose node predates them (ADR-20261210094342 §2).
 func networkUpdatable(cur agentstore.SandboxNetworkState) *api.Problem {
 	switch {
 	case networkEnded(cur.State):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Session ended", "the session has ended; its network cannot change")
+	case (cur.State == agentstore.SandboxStarting || cur.State == agentstore.SandboxResuming) && !cur.LiveUpdate:
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Session starting",
+			"the session's VM is starting; change its network once it is ready")
 	case networkLiveState(cur.State) && !cur.LiveUpdate:
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNetworkUpdateUnsupported, "Network change unsupported",
 			"this session runs on a node that cannot change a running session's network; sessions started after the next release can")
@@ -133,6 +150,12 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 			return agentstore.SandboxNetworkChange{}, a, prob
 		}
 	}
+	if body.Network == nil && body.Credentials != nil {
+		// The old credentials' hosts joined the allow list only for them.
+		if prob := dropCredentialHostRules(&a, sb.Credentials); prob != nil {
+			return agentstore.SandboxNetworkChange{}, a, prob
+		}
+	}
 	change := agentstore.SandboxNetworkChange{}
 	switch {
 	case body.Credentials != nil && len(*body.Credentials) > 0:
@@ -157,6 +180,35 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 	}
 	change.EgressAllow, change.EgressDeny = a.EgressAllow, a.EgressDeny
 	return change, a, nil
+}
+
+// dropCredentialHostRules removes from a's allow list the rules joined in for
+// creds' hosts, when credentials are replaced and the rules are not: a host
+// the session reached only through a removed credential is reachable no
+// more. An allow list that would end up empty is refused, since an empty
+// list allows every domain the account does.
+func dropCredentialHostRules(a *agentstore.SandboxAdmission, creds []api.SandboxCredentialView) *api.Problem {
+	if len(a.EgressAllow) == 0 || len(creds) == 0 {
+		return nil
+	}
+	drop := map[string]bool{}
+	for _, c := range creds {
+		for _, h := range c.Hosts {
+			drop[api.SandboxCredentialHostRule(h)] = true
+		}
+	}
+	kept := a.EgressAllow[:0:0]
+	for _, rule := range a.EgressAllow {
+		if !drop[rule] {
+			kept = append(kept, rule)
+		}
+	}
+	if len(kept) == 0 {
+		return api.ErrValidation("the session's allow list holds only its credentials' hosts; give network.allow with the new " +
+			"credentials so the session is not left allowing every domain")
+	}
+	a.EgressAllow = kept
+	return nil
 }
 
 // awaitNetwork waits for the session's VM to run revision rev, or answers

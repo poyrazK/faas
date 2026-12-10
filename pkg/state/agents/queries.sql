@@ -2512,8 +2512,10 @@ SELECT EXISTS (
 -- name: UpdateSandboxSessionNetwork :one
 -- ADR-20261210094342 §1–§3: apid replaces a live session's domain policy
 -- and, when replace_credentials, its brokered credentials, and bumps
--- network_revision for agentd. A ready or frozen session whose node does
--- not apply live updates is left alone (no row).
+-- network_revision for agentd. A session whose VM is booting or running on
+-- a node that does not apply live updates is left alone (no row), and so is
+-- one whose revision moved since apid read it: the change was built from an
+-- older policy and would undo the newer one.
 UPDATE sandbox_sessions SET egress_allow=sqlc.narg(egress_allow)::text[], egress_deny=sqlc.narg(egress_deny)::text[],
   credentials_sealed=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_sealed)::bytea ELSE credentials_sealed END,
   credentials_set=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_set)::text::uuid ELSE credentials_set END,
@@ -2521,7 +2523,8 @@ UPDATE sandbox_sessions SET egress_allow=sqlc.narg(egress_allow)::text[], egress
   network_revision=network_revision+1, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
  AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
- AND (state NOT IN ('ready','frozen') OR network_live_update)
+ AND (state NOT IN ('starting','resuming','ready','frozen') OR network_live_update)
+ AND network_revision=sqlc.arg(expected_revision)::bigint
 RETURNING network_revision, state;
 
 -- name: GetSandboxSessionNetworkState :one

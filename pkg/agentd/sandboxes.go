@@ -733,8 +733,12 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			}
 			// A session with credentials never runs without its broker: an
 			// older schedd or vmmd that dropped them boots without saying so
-			// (fails closed, ADR-20261208174206 §6).
-			if len(ss.claim.CredentialsSealed) > 0 && !ev.GetBooted().GetCredentialBroker() {
+			// (fails closed, ADR-20261208174206 §6). A reattached VM with a
+			// network change still pending runs the credentials it last
+			// applied, not the row's: the pending change applies them or
+			// ends the session (ADR-20261210094342 §4).
+			networkPending := ss.claim.Reattach != nil && ss.claim.NetworkAppliedRevision < ss.claim.NetworkRevision
+			if len(ss.claim.CredentialsSealed) > 0 && !ev.GetBooted().GetCredentialBroker() && !networkPending {
 				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeCredentialBroker, "the node could not broker the session's credentials") {
 					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
 				}
