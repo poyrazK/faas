@@ -126,3 +126,32 @@ admission slot, and signed-in users and visitors queue behind it.
   to queue briefly in admission, would start failing on upgrade. A FIFO wait
   bounded exactly like admission's keeps those backends working, and the
   slot users keep stays free.
+
+## Amendment 1 (2026-12-10): a default pool of four from 512 MB
+
+A Data API request holds its engine connection for its database round trips,
+about 90 ms from BHS to Neon us-east-2 (four to five statements at ~22 ms),
+and uses 2 to 4 ms of CPU. One instance therefore serves about its pool
+divided by a request's time, and the default pool of two was the ceiling:
+
+- Production, one 512 MB instance at 40 requests a second: 18 served a second
+  with two connections (2026-12-09), 35 with four (2026-12-10, rc.403).
+- Locally with 10 ms of injected latency and the rate limit lifted, the runtime
+  served 18, 36, 76 and 152 requests a second at pools of 1, 2, 4 and 8, p50
+  flat near 50 ms.
+- Neon's pooled endpoint, measured from BHS with a PostgREST-shaped
+  transaction, served 11.6, 22.3, 43.8 and 89.5 transactions a second at 1, 2,
+  4 and 8 connections (p50 86 to 92 ms).
+
+The owner declined more instances or RAM for this beta (2026-12-10), so
+throughput comes from the pool. The runtime's default pool is now four on a
+VM with a 512 MB app's memory (`DataAPILargeDefaultPoolConnections`,
+`DataAPILargeDefaultPoolMinMemoryBytes`: a 512 MB guest reports a little
+under 512 MiB) and stays two below, where the runtime's ~200 MB peak at a
+larger pool would not fit. `DATA_API_POOL` still wins, from one to eight.
+The CLI declares `per_instance_concurrency` as that default plus two (six on
+512 MB, `api.DataAPIDefaultPool`). The connection-budget planner counts an
+unreported runtime at four, since a binding does not carry its app's RAM; a
+runtime's own reports, stale ones included, still size its estimate.
+Existing APIs pick up the larger default on their next runtime upgrade; their
+declared per-instance concurrency is kept until `configure --pool` changes it.

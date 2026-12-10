@@ -9,12 +9,22 @@ const (
 	DataAPIAfterRestorePath     = "/__gregale/lifecycle/after-restore"
 )
 
+// DataAPIDefaultPool is the engine pool a Data API runtime uses without
+// DATA_API_POOL on an app of ramMB: four from DataAPILargePoolMinRAMMB, two
+// below or when the RAM is unknown (0).
+func DataAPIDefaultPool(ramMB int) int {
+	if ramMB >= DataAPILargePoolMinRAMMB {
+		return DataAPILargeDefaultPoolConnections
+	}
+	return DataAPIDefaultPoolConnections
+}
+
 // DataAPIPerInstanceConcurrency is the per_instance_concurrency a Data API
 // with an engine pool of pool connections declares (pool zero means the
-// default pool).
-func DataAPIPerInstanceConcurrency(pool int) int {
+// default pool for an app of ramMB).
+func DataAPIPerInstanceConcurrency(pool, ramMB int) int {
 	if pool <= 0 {
-		pool = DataAPIDefaultPoolConnections
+		pool = DataAPIDefaultPool(ramMB)
 	}
 	return pool + DataAPIPerInstanceHeadroom
 }

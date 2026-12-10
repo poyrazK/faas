@@ -127,7 +127,7 @@ func TestUpdateAppPerInstanceConcurrencyDataAPIExemption(t *testing.T) {
 		want   int
 	}{
 		{name: "plain app stays gated", req: perInstancePolicy(4), want: http.StatusUnprocessableEntity},
-		{name: "stored Data API hooks", stored: true, req: perInstancePolicy(api.DataAPIPerInstanceConcurrency(0)), want: http.StatusOK},
+		{name: "stored Data API hooks", stored: true, req: perInstancePolicy(api.DataAPIPerInstanceConcurrency(0, 0)), want: http.StatusOK},
 		{name: "hooks in the same request", req: withHooks(4), want: http.StatusOK},
 		{name: "largest pool plus headroom", stored: true, req: perInstancePolicy(limit), want: http.StatusOK},
 		{name: "above the Data API bound stays gated", stored: true, req: perInstancePolicy(limit + 1), want: http.StatusUnprocessableEntity},

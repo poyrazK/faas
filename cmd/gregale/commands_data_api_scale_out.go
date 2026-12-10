@@ -20,7 +20,7 @@ var errDataAPIScaleOutUnavailable = errors.New("this control plane does not acce
 
 // dataAPIScaleOutPolicy is the app's scaling policy declaring
 // per_instance_concurrency for an engine pool of pool connections (0 means
-// the default pool), so the gateway adds an instance once the pool and its
+// the default pool for the app's RAM), so the gateway adds an instance once the pool and its
 // headroom are busy; nil when the app already declares that value. With
 // keepExisting any value already on the app is left alone: an owner's choice,
 // or an API set up before.
@@ -29,7 +29,7 @@ func dataAPIScaleOutPolicy(app api.AppResponse, pool int, keepExisting bool) *ap
 	if app.ScalingPolicy != nil {
 		current = app.ScalingPolicy.PerInstanceConcurrency
 	}
-	want := api.DataAPIPerInstanceConcurrency(pool)
+	want := api.DataAPIPerInstanceConcurrency(pool, app.RAMMB)
 	if current == want || (keepExisting && current != 0) {
 		return nil
 	}

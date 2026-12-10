@@ -27,19 +27,27 @@ func TestConnectionBudgetRuntimeCoverageSeparatesResidentAndWakeEvidence(t *test
 	if got.Demand.RuntimeObservations.State != "observed" || got.Demand.DataAPIWakeEstimate != 6 {
 		t.Fatal("resident coverage incorrectly rewrote future wake estimate", got)
 	}
-	for _, change := range []func(*connectionBudgetBinding){
-		func(b *connectionBudgetBinding) { b.ObservedResidents = 3 },
-		func(b *connectionBudgetBinding) { b.ObservedConnections = 999 },
-		func(b *connectionBudgetBinding) { b.ObservedMaxConnections = 0 },
-		func(b *connectionBudgetBinding) { b.ObservedMaxConnections = 9 },
-		func(b *connectionBudgetBinding) { b.ObservationsExpiresAt = s.CheckedAt },
-		func(b *connectionBudgetBinding) { b.ObservationsCheckedAt = s.CheckedAt.Add(time.Second) },
+	// Structurally invalid reports fall back to the unreported default (a
+	// 512 MB app's pool). A stale or future-dated report is not counted as
+	// observed, but its pool still sizes the estimate: it is the app's own
+	// last evidence.
+	defaultPool, reportedPool := int64(api.DataAPILargeDefaultPoolConnections), int64(2)
+	for _, tc := range []struct {
+		change func(*connectionBudgetBinding)
+		pool   int64
+	}{
+		{func(b *connectionBudgetBinding) { b.ObservedResidents = 3 }, defaultPool},
+		{func(b *connectionBudgetBinding) { b.ObservedConnections = 999 }, defaultPool},
+		{func(b *connectionBudgetBinding) { b.ObservedMaxConnections = 0 }, defaultPool},
+		{func(b *connectionBudgetBinding) { b.ObservedMaxConnections = 9 }, defaultPool},
+		{func(b *connectionBudgetBinding) { b.ObservationsExpiresAt = s.CheckedAt }, reportedPool},
+		{func(b *connectionBudgetBinding) { b.ObservationsCheckedAt = s.CheckedAt.Add(time.Second) }, reportedPool},
 	} {
 		copy := s
 		copy.Bindings = append([]connectionBudgetBinding(nil), s.Bindings...)
-		change(&copy.Bindings[0])
+		tc.change(&copy.Bindings[0])
 		got = describeConnectionBudget(copy, s.CheckedAt)
-		if r := got.Demand.RuntimeObservations; r.ObservedInstances != 0 || r.UnobservedInstances != 2 || r.State != "unknown" || got.Demand.DataAPIResidentEstimate != 4 {
+		if r := got.Demand.RuntimeObservations; r.ObservedInstances != 0 || r.UnobservedInstances != 2 || r.State != "unknown" || got.Demand.DataAPIResidentEstimate != 2*tc.pool {
 			t.Fatal("invalid evidence replaced estimates", r, got)
 		}
 	}
@@ -69,7 +77,7 @@ func TestConnectionBudgetEstimatesFromTheLargestObservedPool(t *testing.T) {
 	}
 	b.ObservedConnections, b.ObservedMaxConnections = 12, 6
 	got = describeConnectionBudget(s, s.CheckedAt)
-	if got.Demand.RuntimeObservations.ObservedInstances != 0 || got.Demand.DataAPIResidentEstimate != 2*2 || got.Demand.DataAPIWakeEstimate != 3*2 {
+	if got.Demand.RuntimeObservations.ObservedInstances != 0 || got.Demand.DataAPIResidentEstimate != 2*api.DataAPILargeDefaultPoolConnections || got.Demand.DataAPIWakeEstimate != 3*api.DataAPILargeDefaultPoolConnections {
 		t.Fatal("rejected reports still set the estimate", got)
 	}
 	b.PoolConfigured = true
