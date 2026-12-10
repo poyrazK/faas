@@ -36,7 +36,7 @@ func TestSandboxBrowserAccess(t *testing.T) {
 // mcpBrowser starts a browser session with gregale_create_sandbox and
 // navigates, snapshots and screenshots it through Gregale MCP.
 func (j *sandboxJourney) mcpBrowser(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	client := &http.Client{Transport: journeyAgentBearer{token: j.key, toolsets: "sandbox"}}
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "sandbox-browser-journey", Version: "1"}, nil).Connect(ctx,
@@ -96,6 +96,95 @@ func (j *sandboxJourney) mcpBrowser(t *testing.T) {
 	if image == nil || image.MIMEType != "image/jpeg" || len(image.Data) < 1024 {
 		t.Errorf("screenshot answered no JPEG")
 	}
+	j.mcpExtract(ctx, t, session, id)
+}
+
+// mcpExtract has a model read the session's page (ADR-20261210083758)
+// through an AI integration whose provider is the run's shared probe: its
+// stand-in answers a json_schema request with the title and first heading
+// it read in the prompt, so the answer proves the page reached the model.
+// An extract naming no integration of the account is refused first; while
+// extraction is switched off that refusal says so and the step skips.
+func (j *sandboxJourney) mcpExtract(ctx context.Context, t *testing.T, session *mcp.ClientSession, id string) {
+	if _, problem := browserExtract(ctx, t, session, id, "00000000-0000-4000-8000-00000000e2e0"); !strings.Contains(problem, "sandbox_extract_integration_not_found") {
+		if strings.Contains(problem, "sandbox_extract_unavailable") {
+			t.Skipf("browser extraction is switched off here: %s", tail(problem, 300))
+		}
+		t.Fatalf("an extract through another account's integration should be refused: %s", tail(problem, 500))
+	}
+	integration := j.probeAIIntegration(t)
+	raw, problem := browserExtract(ctx, t, session, id, integration)
+	if problem != "" {
+		t.Fatalf("gregale_sandbox_browser_extract failed: %s", tail(problem, 500))
+	}
+	var out struct {
+		Data struct {
+			Title   string `json:"title"`
+			Heading string `json:"heading"`
+		} `json:"data"`
+		IntegrationID string `json:"integration_id"`
+		Usage         struct {
+			Calls int `json:"calls"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("extract answered unreadable JSON: %s", tail(string(raw), 500))
+	}
+	if out.Data.Title != "Example Domain" || !strings.Contains(out.Data.Heading, "Example Domain") {
+		t.Errorf("the model did not see the page: %s", tail(string(raw), 500))
+	}
+	if out.IntegrationID != integration || out.Usage.Calls != 1 {
+		t.Errorf("extract should report one call through %s: %s", integration, tail(string(raw), 500))
+	}
+}
+
+// browserExtract asks for the page's title and first heading; it answers
+// the result, or the refusal's text.
+func browserExtract(ctx context.Context, t *testing.T, session *mcp.ClientSession, id, integration string) (json.RawMessage, string) {
+	t.Helper()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "gregale_sandbox_browser_extract", Arguments: map[string]any{
+		"sandbox_id": id, "integration_id": integration, "model": "gpt-e2e-probe", "selector": "body",
+		"schema": map[string]any{"type": "object", "required": []string{"title", "heading"},
+			"properties": map[string]any{"title": map[string]any{"type": "string"}, "heading": map[string]any{"type": "string"}}},
+	}})
+	if err != nil {
+		t.Fatalf("gregale_sandbox_browser_extract: %v", err)
+	}
+	raw, _ := json.Marshal(result.StructuredContent)
+	if !result.IsError {
+		return raw, ""
+	}
+	text := string(raw)
+	for _, c := range result.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			text = tc.Text
+		}
+	}
+	return nil, text
+}
+
+// probeAIIntegration makes an OpenAI-format AI integration whose provider
+// is the shared probe, with a made-up key, deleted when the test ends.
+func (j *sandboxJourney) probeAIIntegration(t *testing.T) string {
+	t.Helper()
+	_, provider := j.tg.sharedProbe(t)
+	created := j.tg.apiCall(http.MethodPost, "/v1/outbound/integrations", map[string]any{
+		"name": j.tg.slug("sbx-extract"), "origin": provider, "allowed_methods": []string{"GET", "POST"},
+		"allowed_path_prefixes": []string{"/v1"}, "ai_provider": "openai"}, j.tg.token)
+	var integration struct {
+		ID string `json:"id"`
+	}
+	if created.err != nil || created.status/100 != 2 || json.Unmarshal(created.body, &integration) != nil || integration.ID == "" {
+		t.Fatalf("create the AI integration: %d %v %s", created.status, created.err, tail(string(created.body), 300))
+	}
+	t.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/outbound/integrations/"+integration.ID, nil, j.tg.token) })
+	key := "sk-e2e-" + randomHex(t, 24)
+	j.tg.addSensitive(key)
+	if res := j.tg.apiCall(http.MethodPut, "/v1/outbound/integrations/"+integration.ID+"/credential",
+		map[string]any{"authorization": "Bearer " + key}, j.tg.token); res.err != nil || res.status/100 != 2 {
+		t.Fatalf("store the provider key: %d %v %s", res.status, res.err, tail(string(res.body), 300))
+	}
+	return integration.ID
 }
 
 // egressProxyBrowse registers the operator's proxy with the CLI, starts a
