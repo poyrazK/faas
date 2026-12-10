@@ -37,6 +37,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/apid/background"
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
+	"github.com/onebox-faas/faas/pkg/apid/consumersignup"
 	"github.com/onebox-faas/faas/pkg/apid/credentialkeys"
 	"github.com/onebox-faas/faas/pkg/apid/mcpreadiness"
 	"github.com/onebox-faas/faas/pkg/apid/orgpurge"
@@ -2939,6 +2940,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		flusher := &apistatus.Flusher{Agg: agg, Store: statusStore, Log: log, Interval: api.APIStatusFlushInterval}
 		go flusher.Run(ctx)
 		apiStatus = receivers.NewAPIStatus(agg)
+	}
+	// ADR-20261209184217 §5: breaking tool changes emailed to the consumers
+	// of apps whose sellers turned consumer email on.
+	if _, ok := srv.store.(state.APIConsumerEmailNoticeStore); ok {
+		notices := &consumersignup.Notices{Service: &srv.consumerSignup, Log: log, Interval: time.Minute,
+			Send: func(ctx context.Context, m consumersignup.ConsumerEmail) error {
+				return srv.mailer.Send(ctx, Message{To: []string{m.To}, Subject: m.Subject, TextBody: m.Text, Headers: m.Headers, MessageID: m.MessageID})
+			}}
+		go notices.Run(ctx)
 	}
 	ingest := telemetryIngest{gate: receivers.NewIngestGate(api.TelemetryIngestDBConcurrency), rollups: rollups, routeResources: routeResources,
 		apiStatus: apiStatus}

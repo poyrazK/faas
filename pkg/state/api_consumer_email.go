@@ -21,7 +21,8 @@ type APIConsumerEmailStore interface {
 	// the app has no sign-up settings.
 	APIConsumerEmailEnabled(ctx context.Context, accountID, appID string) (bool, error)
 	// SetAPIConsumerEmail turns the app's consumer email on or off.
-	// ErrNotFound when the app has no sign-up settings.
+	// Turning it on records when, so only changes accepted after that are
+	// mailed. ErrNotFound when the app has no sign-up settings.
 	SetAPIConsumerEmail(ctx context.Context, accountID, appID string, enabled bool) error
 	// OptOutAPIConsumerEmail stops email to one of the app's consumers. It
 	// is idempotent. ErrNotFound when the consumer is not the app's.
@@ -56,6 +57,10 @@ func (m *MemStore) SetAPIConsumerEmail(_ context.Context, accountID, appID strin
 	}
 	if m.apiConsumerEmail == nil {
 		m.apiConsumerEmail = map[string]bool{}
+		m.apiConsumerEmailSince = map[string]time.Time{}
+	}
+	if enabled && !m.apiConsumerEmail[appID] {
+		m.apiConsumerEmailSince[appID] = time.Now().UTC()
 	}
 	m.apiConsumerEmail[appID] = enabled
 	return nil
@@ -109,8 +114,9 @@ func (s *PgStore) SetAPIConsumerEmail(ctx context.Context, accountID, appID stri
 	if !apiConsumerEmailUUIDs(accountID, appID) {
 		return ErrNotFound
 	}
-	tag, err := s.pool.Exec(ctx, `update api_consumer_signup_settings set consumer_email = $3, updated_at = now()
-		where app_id = $1::uuid and account_id = $2::uuid`, appID, accountID, enabled)
+	tag, err := s.pool.Exec(ctx, `update api_consumer_signup_settings set consumer_email = $3,
+		consumer_email_since = case when not $3 then null when consumer_email then consumer_email_since else now() end,
+		updated_at = now() where app_id = $1::uuid and account_id = $2::uuid`, appID, accountID, enabled)
 	if err != nil {
 		return fmt.Errorf("set consumer email setting: %w", err)
 	}

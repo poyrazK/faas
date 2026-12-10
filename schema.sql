@@ -38969,6 +38969,32 @@ CREATE TABLE public.api_consumer_credit_purchases (
 
 
 --
+-- Name: api_consumer_email_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_email_notices (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    kind text NOT NULL,
+    tools jsonb DEFAULT '[]'::jsonb NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    claim_until timestamp with time zone,
+    message_id text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    done_at timestamp with time zone,
+    CONSTRAINT api_consumer_email_notices_check CHECK (((status = 'pending'::text) = (done_at IS NULL))),
+    CONSTRAINT api_consumer_email_notices_check1 CHECK (((status = 'sent'::text) = (message_id IS NOT NULL))),
+    CONSTRAINT api_consumer_email_notices_kind_check CHECK ((kind = 'contract_breaking'::text)),
+    CONSTRAINT api_consumer_email_notices_message_id_check CHECK (((message_id IS NULL) OR ((length(message_id) >= 1) AND (length(message_id) <= 128)))),
+    CONSTRAINT api_consumer_email_notices_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text]))),
+    CONSTRAINT api_consumer_email_notices_tools_check CHECK (((jsonb_typeof(tools) = 'array'::text) AND (octet_length((tools)::text) <= 16384)))
+);
+
+
+--
 -- Name: api_consumer_email_optouts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -39278,6 +39304,7 @@ CREATE TABLE public.api_consumer_signup_settings (
     free_plan_id uuid,
     account_tools boolean DEFAULT false NOT NULL,
     consumer_email boolean DEFAULT false NOT NULL,
+    consumer_email_since timestamp with time zone,
     CONSTRAINT api_consumer_signup_settings_limit_chk CHECK (((daily_limit >= 1) AND (daily_limit <= 1000))),
     CONSTRAINT api_consumer_signup_settings_name_chk CHECK (((char_length(display_name) >= 1) AND (char_length(display_name) <= 80))),
     CONSTRAINT api_consumer_signup_settings_plans_chk CHECK ((cardinality(plan_ids) <= 20)),
@@ -58291,6 +58318,7 @@ CREATE TABLE public.mcp_contract_checks (
     behavior jsonb,
     behavior_failed integer DEFAULT 0 NOT NULL,
     behavior_override_id uuid,
+    notices_queued_at timestamp with time zone,
     CONSTRAINT mcp_contract_checks_baseline_sha256_check CHECK ((baseline_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT mcp_contract_checks_candidate_check CHECK (((candidate IS NULL) OR ((jsonb_typeof(candidate) = 'object'::text) AND (octet_length((candidate)::text) <= 2097152)))),
     CONSTRAINT mcp_contract_checks_candidate_sha256_check CHECK ((candidate_sha256 ~ '^[0-9a-f]{64}$'::text)),
@@ -76736,6 +76764,22 @@ ALTER TABLE ONLY public.api_consumer_credit_purchases
 
 
 --
+-- Name: api_consumer_email_notices api_consumer_email_notices_consumer_id_deployment_id_kind_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_email_notices
+    ADD CONSTRAINT api_consumer_email_notices_consumer_id_deployment_id_kind_key UNIQUE (consumer_id, deployment_id, kind);
+
+
+--
+-- Name: api_consumer_email_notices api_consumer_email_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_email_notices
+    ADD CONSTRAINT api_consumer_email_notices_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: api_consumer_email_optouts api_consumer_email_optouts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -94168,6 +94212,27 @@ CREATE UNIQUE INDEX api_consumer_credit_purchases_pending_consumer ON public.api
 --
 
 CREATE INDEX api_consumer_credit_purchases_pending_live_account ON public.api_consumer_credit_purchases USING btree (account_id) WHERE ((status = 'pending'::text) AND livemode);
+
+
+--
+-- Name: api_consumer_email_notices_done_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_email_notices_done_idx ON public.api_consumer_email_notices USING btree (done_at) WHERE (status <> 'pending'::text);
+
+
+--
+-- Name: api_consumer_email_notices_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_email_notices_pending_idx ON public.api_consumer_email_notices USING btree (created_at) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: api_consumer_email_notices_sent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_email_notices_sent_idx ON public.api_consumer_email_notices USING btree (app_id, done_at) WHERE (status = 'sent'::text);
 
 
 --
@@ -117599,6 +117664,22 @@ ALTER TABLE ONLY public.api_consumer_credit_purchases
 
 ALTER TABLE ONLY public.api_consumer_credit_purchases
     ADD CONSTRAINT api_consumer_credit_purchases_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_email_notices api_consumer_email_notices_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_email_notices
+    ADD CONSTRAINT api_consumer_email_notices_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_email_notices api_consumer_email_notices_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_email_notices
+    ADD CONSTRAINT api_consumer_email_notices_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
 
 
 --

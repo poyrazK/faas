@@ -1204,6 +1204,24 @@
     "kind": "operational"
   },
   {
+    "table": "api_consumer_email_notices",
+    "columns": [
+      "account_id",
+      "app_id",
+      "claim_until",
+      "consumer_id",
+      "created_at",
+      "deployment_id",
+      "done_at",
+      "id",
+      "kind",
+      "message_id",
+      "status",
+      "tools"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "api_consumer_email_optouts",
     "columns": [
       "account_id",
@@ -1409,6 +1427,7 @@
       "account_tools",
       "app_id",
       "consumer_email",
+      "consumer_email_since",
       "created_at",
       "customer_closing",
       "customer_plan_changes",
@@ -13537,6 +13556,7 @@
       "checked_at",
       "deployment_id",
       "live_at",
+      "notices_queued_at",
       "override_id",
       "tool_scan",
       "tool_scan_high",

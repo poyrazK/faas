@@ -1085,6 +1085,10 @@ gregale mcp server email get --app my-mcp
 
 (`PUT /v1/apps/my-mcp/consumer-email` with `{"enabled": true}`.)
 
+- What is sent: when a production deploy goes live under a breaking-change
+  override (a tool changed incompatibly or was removed), each consumer gets
+  an email naming the tools, with a link to your listing's changelog.
+  Changes released before you turned email on are never sent.
 - Only trusted addresses are mailed: an OAuth sign-in whose issuer marked
   the email verified (`email_verified`). Addresses typed into the sign-up
   form are never mailed.

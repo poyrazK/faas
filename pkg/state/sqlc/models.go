@@ -1038,6 +1038,21 @@ type ApiConsumerCreditPurchase struct {
 	NextCheckAt      pgtype.Timestamptz
 }
 
+type ApiConsumerEmailNotice struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	ConsumerID   pgtype.UUID
+	DeploymentID pgtype.UUID
+	Kind         string
+	Tools        []byte
+	Status       string
+	ClaimUntil   pgtype.Timestamptz
+	MessageID    pgtype.Text
+	CreatedAt    pgtype.Timestamptz
+	DoneAt       pgtype.Timestamptz
+}
+
 type ApiConsumerEmailOptout struct {
 	AppID      pgtype.UUID
 	ConsumerID pgtype.UUID
@@ -1206,8 +1221,9 @@ type ApiConsumerSignupSetting struct {
 	// Offered plan that charges nothing: joining it skips Checkout (ADR-20261124094745).
 	FreePlanID pgtype.UUID
 	// The gateway adds account_usage and account_plans tools to the app's MCP server for OAuth consumers (ADR-20261125194510).
-	AccountTools  bool
-	ConsumerEmail bool
+	AccountTools       bool
+	ConsumerEmail      bool
+	ConsumerEmailSince pgtype.Timestamptz
 }
 
 // Monthly spend cap per API consumer; apid checks the month to date and the gateway denies capped consumers (ADR-1306).
@@ -11583,6 +11599,7 @@ type McpContractCheck struct {
 	Behavior           []byte
 	BehaviorFailed     int32
 	BehaviorOverrideID pgtype.UUID
+	NoticesQueuedAt    pgtype.Timestamptz
 }
 
 type McpContractOverride struct {

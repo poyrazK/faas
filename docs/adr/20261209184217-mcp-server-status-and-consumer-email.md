@@ -142,6 +142,22 @@ How it is stored and checked:
   opt-out. It sits outside the monetization gate so a link keeps working
   whatever the feature's state; rotating apid's session binding key voids
   old links.
+- Notices: an apid loop (every minute, every replica) queues one
+  `api_consumer_email_notices` row per active consumer with a verified
+  address who did not unsubscribe, for each accepted `breaking` contract
+  check of an app with consumer email on, accepted after it was last
+  turned on (`consumer_email_since`, so turning it on never mails old
+  changes); `mcp_contract_checks.notices_queued_at` marks the check. The
+  sender skips rows that can no longer go out (email off, unsubscribed, no
+  verified address, release withdrawn), then claims each consumer's
+  pending rows for 5 minutes (`SKIP LOCKED`, safe across replicas) and
+  sends one email listing the broken tools, the listing changelog and the
+  unsubscribe link, with `List-Unsubscribe` headers and a message ID
+  stable for that set of rows, so a retry after a crash is deduplicated by
+  the provider. A consumer mailed since UTC midnight waits for the next
+  day, when its pending rows go out together. Finished rows are deleted
+  after 30 days. Replicas claiming at once can pass the per-app cap by the
+  emails in flight; it is a safety limit.
 
 ### 6. Limits
 
