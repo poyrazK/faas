@@ -63,5 +63,15 @@
     "step": "TestDebugger/regression_detected",
     "bug": "a platform cold-boot health check reaching the old release after the rollout makes the regression detector compare the two releases side by side, where the old one has no baseline for GET /, so a 24x slowdown is not reported (ADR-127 amendment 2026-11-14); known until that fix is released. Passes when no such request lands",
     "since": "2026-11-14"
+  },
+  {
+    "step": "TestDisposableCodeRuns/code_runs_enabled",
+    "bug": "code runs (`gregale run --runtime`, ADR-171) are off on production: FAAS_EXECUTION_API_ENABLED=0 until the ADR-171 metal isolation suite exists and passes",
+    "since": "2026-12-10"
+  },
+  {
+    "step": "TestImageRuns/image_runs_enabled",
+    "bug": "image runs (`gregale run --image`, ADR-1161) are off on production: FAAS_IMAGE_RUNS=0 (faas_image_runs_enabled false); the image-run metal tests pass on main 8e3d2b19a6",
+    "since": "2026-12-10"
   }
 ]
