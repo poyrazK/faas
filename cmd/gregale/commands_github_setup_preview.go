@@ -28,7 +28,7 @@ func githubSetupPreviewHandoff(receipt githubSetupReceipt) *githubSetupFirstPrev
 	next := &githubSetupFirstPreview{
 		Protection:         "inherit_app_access",
 		ConfigurationScope: api.PreviewEnvScope,
-		ConfigurationCheck: configuredPreviewRepairCommand(fmt.Sprintf("gregale env check --app %s --scope %s", receipt.App, api.PreviewEnvScope)),
+		ConfigurationCheck: configuredPreviewRepairCommand(fmt.Sprintf("gregale env check --app %s --env %s", receipt.App, api.PreviewEnvScope)),
 		CheckName:          githubSetupPreviewCheckName,
 		PullRequestsURL:    "https://github.com/" + receipt.Repo + "/pulls",
 		InspectCommand:     configuredPreviewRepairCommand(fmt.Sprintf(`gregale preview get "$PR_URL" --app %s`, receipt.App)),
