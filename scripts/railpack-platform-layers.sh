@@ -2,7 +2,7 @@
 # scripts/railpack-platform-layers.sh — print the platformLayers entries for
 # pkg/builderd/platform_blobs.go (ADR-20261031103801).
 #
-# Usage: scripts/railpack-platform-layers.sh ghcr.io/railwayapp/railpack-builder:mise-2026.8.13
+# Usage: scripts/railpack-platform-layers.sh ghcr.io/railwayapp/railpack-builder:mise-2026.12.3
 #
 # Run it when RAILPACK_VERSION changes, with the builder image tag the new
 # Railpack plans use (a build log's "slowest build steps" names it), and

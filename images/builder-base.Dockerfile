@@ -16,15 +16,17 @@
 # ---- railpack (Node/Python builder, spec §4.5) ---------------------------
 # Keep the matching frontend release, but rebuild the CLI with patched Go
 # dependencies rather than importing its vulnerable upstream binary.
-ARG RAILPACK_VERSION=0.38.0
-ARG RAILPACK_SOURCE_SHA256=ae2ec93af2ecf000be8bf08d060a9440346f60407f16d072b25ac16eb8d34e11
+ARG RAILPACK_VERSION=0.46.1
+ARG RAILPACK_SOURCE_SHA256=68bd1ab2717b11e1fbb8be237f7ca80f67ea4dab556a13bf7d3ed466d0cf08ee
 
-# Railpack 0.38.0 bootstraps mise 2026.7.6 using its glibc linux-x64
-# asset. The builder rootfs is Alpine, so stage the matching musl asset and
-# let guest-init seed Railpack's expected cache path before prepare runs.
-ARG MISE_VERSION=2026.7.6
-ARG MISE_SHA256_AMD64=debdf9d7e776c3c0f9e3dfa7c4067bf02f3592fdc7c5d2bb5027fb2325c9916f
-ARG MISE_SHA256_ARM64=926914f938c55e86e48875f1c9253573ddf6d5efb5abb6e8721ea061fe2767f7
+# Railpack bootstraps the mise named in its core/mise/version.txt (2026.12.3
+# for 0.46.1) and otherwise downloads it on every build. Stage that musl
+# asset so guest-init can seed Railpack's expected cache path before prepare
+# runs. It is the same mise as the railpack-builder:mise-<version> image the
+# plan's install step runs in, so bump both together with RAILPACK_VERSION.
+ARG MISE_VERSION=2026.12.3
+ARG MISE_SHA256_AMD64=17e3120b67781b93da3d49c0dc62e287f2576e338b32f5d1c3095c9de7d2ba1e
+ARG MISE_SHA256_ARM64=7777120ca0a3fb2f0394122fe25a556b7b84a7b450cd18a340fb825cbd1b99b4
 
 # ---- buildkit (Dockerfile builds, spec §4.5 fallback path) ----------------
 # Rootless inside the VM — rootless-runc inside a VM is functionally root, and
@@ -37,15 +39,16 @@ ARG BUILDKIT_GRPC_VERSION=1.83.2
 # BuildKit 0.32.2 selects klauspost/compress v1.19.1 (GO-2026-6865, HIGH);
 # buildkitd and buildctl get the patched release.
 ARG BUILDKIT_COMPRESS_VERSION=1.20.3
-# BuildKit 0.32.2 pins containerd v2.3.3 (GHSA-p7v4-vr35-mj6f, HIGH) and
-# Railpack 0.38.0 v2.3.4; both get the patched release. v2.3.7 also fixes
-# GHSA-vwhp-8p66-mq4f (HIGH), which failed the builder-base gate on 2026-11-20.
+# BuildKit 0.32.2 pins containerd v2.3.3 (GHSA-p7v4-vr35-mj6f, HIGH); it gets
+# the patched release. v2.3.7 also fixes GHSA-vwhp-8p66-mq4f (HIGH), which
+# failed the builder-base gate on 2026-11-20. Railpack 0.46.1 already requires
+# v2.4.3, so its build keeps that.
 ARG CONTAINERD_VERSION=2.3.7
 # BuildKit 0.32.2 selects go.opentelemetry.io/otel/sdk and otel/trace v1.44.0
-# and Railpack 0.38.0 v1.46.0 (GHSA-q7gw-24fr-5p69, attribute length limit
-# bypass). Both builds raise every stable otel module they require to this
-# release; a retired module without it (exporters/jaeger) keeps its version
-# and still links the patched sdk/trace.
+# (GHSA-q7gw-24fr-5p69, attribute length limit bypass). The BuildKit build
+# raises every stable otel module it requires to this release; a retired
+# module without it (exporters/jaeger) keeps its version and still links the
+# patched sdk/trace. Railpack 0.46.1 already requires v1.48.0.
 ARG OTEL_VERSION=1.47.0
 ARG RUNC_EBPF_VERSION=0.22.0
 ARG RUNC_CGROUPS_VERSION=0.1.0
@@ -98,15 +101,17 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
       go build -trimpath -tags linux \
         -o /out/faas-guest-init ./guest/init
 
-# The release binaries embed Go 1.26.7 and x/net 0.58.0, which admission
-# scanning rejects for fixed HIGH/CRITICAL advisories. Preserve the source
-# release and CLI version while compiling both targets with patched modules.
+# Railpack is compiled from its checksum-pinned source with the image's Go
+# 1.26.11 toolchain, so the binary never carries an older upstream Go
+# standard library. Railpack 0.46.1's own go.mod already requires patched
+# x/net v0.63.0, x/crypto v0.60.0, containerd v2.4.3 and otel v1.48.0, newer
+# than the floors the BuildKit build forces, so nothing is forced here (that
+# would downgrade them); the checks below fail the build if a later Railpack
+# selects anything older.
 FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93 AS railpack-build
 WORKDIR /src/railpack
 ARG RAILPACK_VERSION
 ARG RAILPACK_SOURCE_SHA256
-ARG CONTAINERD_VERSION
-ARG OTEL_VERSION
 ARG TARGETOS
 ARG TARGETARCH
 # Source archives come straight from codeload.github.com, which serves
@@ -123,13 +128,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
       tar -xzf /tmp/railpack-source.tgz --strip-components=1 -C /src/railpack && \
       rm /tmp/railpack-source.tgz && \
       go mod edit -go=1.26.11 && \
-      go mod edit -require=golang.org/x/net@v0.60.0 && \
-      go mod edit -require=golang.org/x/crypto@v0.57.0 && \
-      go mod edit -require=github.com/containerd/containerd/v2@v${CONTAINERD_VERSION} && \
-      otel_mods=$(awk '{p=$1; v=$2} $1=="require"{p=$2; v=$3} p ~ /^go\.opentelemetry\.io\/otel(\/|$)/ && v ~ /^v1\./ {print p}' go.mod) && \
-      for m in $otel_mods; do \
-        if go list -mod=mod -m "$m@v${OTEL_VERSION}" >/dev/null 2>&1; then go mod edit -require="$m@v${OTEL_VERSION}"; fi; \
-      done && \
       GOTOOLCHAIN=local go mod tidy && \
       GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
         GOMAXPROCS=2 GOMEMLIMIT=2GiB GOGC=10 \
@@ -138,10 +136,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
           -o /out/railpack ./cmd/cli && \
       go version -m /out/railpack | tee /tmp/railpack-build-info && \
       grep -q '^/out/railpack: go1.26.11$' /tmp/railpack-build-info && \
-      grep -q 'golang.org/x/net.*v0.60.0' /tmp/railpack-build-info && \
-      grep -q "github.com/containerd/containerd/v2.*v${CONTAINERD_VERSION}" /tmp/railpack-build-info && \
-      go version -m /out/railpack | awk -v want="v${OTEL_VERSION}" '$2 ~ /^go\.opentelemetry\.io\/otel\/(sdk|trace)$/ {seen=1; if ($3 != want) bad=1} END {exit !(seen && !bad)}' && \
-      ! grep -Eq 'v0.58.0|go1.26.7' /tmp/railpack-build-info
+      grep -q 'golang.org/x/net.*v0.63.0' /tmp/railpack-build-info && \
+      grep -q 'golang.org/x/crypto.*v0.60.0' /tmp/railpack-build-info && \
+      grep -q 'github.com/containerd/containerd/v2.*v2.4.3' /tmp/railpack-build-info && \
+      go version -m /out/railpack | awk -v want="v1.48.0" '$2 ~ /^go\.opentelemetry\.io\/otel\/(sdk|trace)$/ {seen=1; if ($3 != want) bad=1} END {exit !(seen && !bad)}'
 
 # ---- runc (builder OCI runtime) -----------------------------------------
 # The official runc asset is intentionally not copied into the final image:
