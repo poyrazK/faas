@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -159,7 +160,102 @@ func (e *Engine) JobReaperTick(ctx context.Context) (int, error) {
 	reaped, reapErr := e.ReapStuckJobTasks(ctx, cfg)
 	reconciled, reconcileErr := e.ReconcileOrphanedJobInstances(ctx, cfg.BatchSize)
 	stopped, stopErr := e.StopInactiveAccountJobRuns(ctx)
-	return reaped + reconciled + stopped, errors.Join(reapErr, reconcileErr, stopErr)
+	rearmed, rearmErr := e.RearmJobExitWatches(ctx, cfg.BatchSize)
+	if rearmed > 0 {
+		e.log.Info("sched: re-armed job exit supervision", "tasks", rearmed)
+	}
+	return reaped + reconciled + stopped, errors.Join(reapErr, reconcileErr, stopErr, rearmErr)
+}
+
+// jobExitRearmFloor bounds the wait of a re-armed supervisor whose original
+// deadline already passed: vmmd answers at once when it holds the exit, and a
+// guest that never reports still settles as a timeout instead of waiting on.
+const jobExitRearmFloor = 30 * time.Second
+
+// RearmJobExitWatches restores exit supervision for claimed tasks that this
+// process does not supervise. Dispatch starts a supervisor per attempt, and a
+// schedd restart loses it. vmmd keeps a finished job's exit and keeps its
+// lease fresh while the instance lives, so without a new supervisor the task,
+// and any Operation it carries, never settles and the stuck-task reaper never
+// sees it. Only instances that finished booting qualify: before that, dispatch
+// still owns the attempt and vmmd may not have prepared its exit listener.
+func (e *Engine) RearmJobExitWatches(ctx context.Context, limit int) (int, error) {
+	if e.jobExitWaiter == nil {
+		return 0, nil
+	}
+	lister, ok := e.store.(interface {
+		JobTaskListClaimedLive(context.Context, int) ([]state.JobTask, error)
+	})
+	if !ok {
+		return 0, nil
+	}
+	tasks, err := lister.JobTaskListClaimedLive(ctx, limit)
+	if err != nil {
+		return 0, fmt.Errorf("sched: re-arm job exit supervision: list: %w", err)
+	}
+	rearmed := 0
+	var errs []error
+	for _, t := range tasks {
+		if t.LeaseToken == nil || t.InstanceID == nil {
+			continue
+		}
+		if _, supervised := e.jobExitWatches.Load(jobExitWatchKey(t.RunID, t.TaskIndex, *t.LeaseToken)); supervised {
+			continue
+		}
+		ins, err := e.store.InstanceByID(ctx, *t.InstanceID)
+		if errors.Is(err, state.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("instance %s: %w", *t.InstanceID, err))
+			continue
+		}
+		if ins.State != string(state.StateRunning) {
+			continue
+		}
+		run, err := e.store.JobRunGetByID(ctx, t.RunID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("run %s: %w", t.RunID, err))
+			continue
+		}
+		job, err := e.store.JobGetByID(ctx, run.JobID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("job %s: %w", run.JobID, err))
+			continue
+		}
+		// Route to the vmmd that runs the VM, as dispatch did: the lease
+		// owner (last_lease_node) need not be the task's compute node.
+		nodeID := e.nodeForRoute(ins.NodeID)
+		if e.startJobExitWatch(ctx, JobExitSpec{
+			AccountID: job.AccountID, RunID: t.RunID, TaskIndex: t.TaskIndex,
+			InstanceID: *t.InstanceID, NodeID: nodeID, LeaseToken: *t.LeaseToken,
+			Deadline: rearmedJobExitDeadline(t, job, run, time.Now()),
+		}) {
+			rearmed++
+		}
+	}
+	if len(errs) > 0 {
+		return rearmed, fmt.Errorf("sched: re-arm job exit supervision: %w", errors.Join(errs...))
+	}
+	return rearmed, nil
+}
+
+// rearmedJobExitDeadline is what remains of the deadline dispatch gave the
+// attempt, measured from its start. It includes the start-gate allowance
+// because the restarted process cannot tell whether the start was held.
+func rearmedJobExitDeadline(t state.JobTask, job state.Job, run state.JobRun, now time.Time) time.Duration {
+	timeoutSec := job.TaskTimeoutS
+	if run.TaskTimeoutS != nil {
+		timeoutSec = *run.TaskTimeoutS
+	}
+	if timeoutSec <= 0 {
+		timeoutSec = 300
+	}
+	full := fcvm.EffectiveDestroyWait(timeoutSec) + fcvm.JobStartGateTimeout
+	if t.StartedAt == nil {
+		return full
+	}
+	return max(t.StartedAt.Add(full).Sub(now), jobExitRearmFloor)
 }
 
 // StopInactiveAccountJobRuns cancels the running job runs of accounts that
