@@ -1542,3 +1542,7 @@ func (f *fakeVMM) SetNodeLocalColdFallback() {
 	f.forceColdFallback = true
 	f.restoreFallbackReason = fcvm.RestoreFallbackNodeLocal
 }
+
+// InvocationCapability exposes invocationCapability (ADR-20261026201726
+// amendment 2026-12-10: a cron run replay is gated by crons).
+var InvocationCapability = invocationCapability

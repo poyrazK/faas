@@ -26,6 +26,19 @@ Starting with an empty directory and a Free account? Follow the
 [private Node quickstart](quickstart.md#deploy-a-private-node-app-on-free)
 for a small internal HTTP app and a CLI deploy, verify, and edit loop.
 
+## Guides
+
+- [Add Gregale deploy instructions to AGENTS.md](agent-project-instructions.md)
+- [Run the Gregale CLI from a coding agent](agent-cli.md)
+- [Check that an agent's deploy works](agent-verify-deploy.md)
+- [Give a coding agent its own API key](agent-api-key.md)
+- [Choose which agent requests need your approval](agent-approval-settings.md)
+- [Approve or deny an agent's request](agent-approval-requests.md)
+- [Limit how much an AI coding agent can spend](agent-budget.md)
+- [Which agent changes count against its budget](agent-budget-pricing.md)
+- [See what your coding agents did](agent-activity.md)
+- [Undo changes made by an AI coding agent](agent-undo.md)
+
 ## Connect an agent to Gregale
 
 Connect any MCP client to Gregale's hosted MCP server at
@@ -137,35 +150,17 @@ install it and log in or set `GREGALE_TOKEN` first.
 
 ## Project instructions for agents
 
-`gregale init` writes an `AGENTS.md` into each new project. It tells coding
-agents how to deploy, check and roll back that project. Edit it like any other
-project file; the CLI never overwrites an existing one.
-
-For an existing project, run this in its root, with your app's name:
+`gregale init` writes an `AGENTS.md` into each new project that tells coding
+agents how to deploy, check and roll back that project. For an existing
+project, run this in its root:
 
 ```sh
 gregale init --agents --name my-api
 ```
 
-It adds a "Deploying to Gregale" section to `AGENTS.md`, creating the file if
-the project has none. The section says how to deploy, verify, read a failed
-deploy and roll back `my-api`, and which actions need the user's OK. Without
-`--name`, it uses the app the checkout is linked to, else the directory name.
-Running it again replaces the section in place; the rest of the file stays as
-you wrote it. `--dry-run` shows the changes without writing them.
-
-Codex, Cursor and Antigravity read `AGENTS.md` on their own. For the other
-agents, the command also:
-
-- adds `@AGENTS.md` to an existing `CLAUDE.md`, since Claude Code reads
-  `AGENTS.md` by itself only when a project has no `CLAUDE.md`;
-- creates `.gemini/settings.json` naming `AGENTS.md` in a project with a
-  `.gemini` folder, where Gemini CLI keeps its project settings. An existing
-  settings file is never rewritten; the command says what to add to it.
-
-See [Deploy with Claude Code](claude-code.md),
-[Deploy with Antigravity](antigravity.md) and
-[Deploy with Gemini CLI](gemini-cli.md).
+It adds a "Deploying to Gregale" section to `AGENTS.md` and points Claude Code
+and Gemini CLI at the file. See
+[Add Gregale deploy instructions to AGENTS.md](agent-project-instructions.md).
 
 ## Documentation for agents
 
@@ -423,67 +418,22 @@ proposal is not guaranteed to survive an MCP server restart.
 Put the global `--non-interactive` and `--json` options before the command:
 
 ```sh
-gregale --non-interactive --json whoami
-gregale --non-interactive --json capabilities
 gregale --non-interactive --json deploy --name my-api
 gregale --non-interactive --json release verify DEPLOYMENT_UUID --app my-api --path /
-gregale --non-interactive --json logs my-api --since 15m --level error
-gregale --non-interactive --json rollback my-api --to v41
 ```
 
-`--non-interactive` never prompts and never opens a browser. Results go to
-stdout as JSON. Errors go to stderr as one Problem object with a stable
-`code`, a `category`, the `exit_code` and, when available, a `hint`. Known
-credentials are redacted from both.
-
-| Exit code | Category | What the agent should do |
-|---|---|---|
-| `0` | — | Continue |
-| `1` | `invalid_request` | Fix the arguments or the project, or use another way when the feature is off on this installation; don't retry unchanged |
-| `2` | `authentication` | Stop and ask for a valid `GREGALE_TOKEN` |
-| `3` | `temporary_failure` | Run the `resume_command` if the output has one; otherwise inspect state, then retry |
-| `4` | `not_found` | Check the app or deployment name |
-| `5` | `conflict` | Read the current state before retrying |
-| `6` | `permission_denied` | The key lacks a scope or the plan lacks the feature |
-| `130` | `cancelled` | The command was interrupted or declined |
-
-A ready deployment and a verified application response are separate results.
-Use `release verify` with the exact accepted deployment UUID to test an
-application GET on any plan, including private and internal apps. Only the inner
-application 2xx sets `verified: true`; `public_access_verified` remains false for
-this owner-authorized check. A non-2xx exits 1. Account credentials are not
-forwarded to the app, and its own authentication still applies. For named
-scopes the CLI looks up `--project-id` and `--environment-id` from the app's
-project when they are omitted. Interrupting the check exits 130.
-
-A standalone deploy receipt includes the deployment `id`, `status`, and
-`app_url`. A project deploy lists each accepted `deployment_id` in `builds`.
-With `--no-wait`, use the accepted UUID to wait for readiness and verify the
-application response. Use `gregale release wait DEPLOYMENT_UUID --rollout`
-when you also need the replacement to serve 100% of traffic. A response
-check can pass while the canary is still running.
-
-If `timed_out` is true, run the receipt's `resume_command` when available.
-After a temporary failure, the server may already have accepted the deploy.
-Inspect the existing deployment with `gregale release get <id> --app <slug>`
-before submitting another build.
-
-Commands that delete or replace something need explicit approval, such as
-`--yes` for app deletion. Preview them with `--dry-run` first. Missing
-approval exits `1`; `--non-interactive` never approves on the agent's behalf.
-
-See [CLI configuration](cli-config.md) for the full contract, including
-pagination and profiles.
+The CLI never prompts or opens a browser, prints results as JSON, and reports
+errors as one Problem object with a stable `code` and exit code. A ready
+deployment and a verified application response are separate results, so
+check both. See [Run the Gregale CLI from a coding agent](agent-cli.md) for
+the exit codes, and [Check that an agent's deploy works](agent-verify-deploy.md)
+for `release verify`, timeouts and retries.
 
 ### Which agent ran the CLI
 
-When Claude Code, Codex, Cursor or Gemini CLI runs the CLI, the CLI adds the
-agent's name to its User-Agent, for example
-`gregale/0.1.0 (linux/amd64; agent=claude-code)`. Gregale records that name
-with the apps and deploys the agent makes, so it can see which agents its
-customers use. The CLI sends nothing else about the agent, and the name
-never changes what a command is allowed to do. Set `DO_NOT_TRACK=1` to
-leave it out.
+When Claude Code, Codex, Cursor or Gemini CLI runs the CLI, it adds the
+agent's name to its User-Agent. Set `DO_NOT_TRACK=1` to leave it out; see
+[Which agent ran the CLI](agent-cli.md#which-agent-ran-the-cli).
 
 ## Run jobs and retrieve artifacts
 
@@ -597,121 +547,26 @@ credential. Create a dedicated agent key instead of sharing your own login:
 gregale key create coding-agent --agent
 ```
 
-`--agent` makes it an agent key (the `agent` scope) with `apps:read` and
-`deploy:write`. Only an agent key asks a person before risky requests
-([approvals](#approve-an-agents-risky-requests)) and holds the always-on cost
-it adds to an [agent budget](#limit-what-an-agent-adds-to-your-bill). A key
-without the `agent` scope gets neither, so don't give a coding agent one.
-When the CLI runs inside Claude Code, Codex, Cursor or Gemini CLI, `key
-create` warns if the key it creates lacks the `agent` scope.
-
-`apps:read` lets the agent inspect apps, deployments, logs and metrics.
-`deploy:write` lets it create apps, deploy, roll back, and add custom domains
-and crons. It also changes app settings, including turning off an app's
-request authentication, and deletes apps (a soft delete that `gregale app
-restore` reverses within the grace period). An agent key's `--approvals
-delete,production` puts deletes and production changes in front of a person. To
-choose other scopes, list them with `--scopes`; `--agent` adds the `agent`
-scope to them. Add `env:write` for the MCP tools that set non-secret variables.
-Add `secrets:write` only if the agent stores secrets itself with
-`gregale env push`. Add `storage:manage` for buckets, and `postgres:manage`
-with `postgres:read` for databases. A key without `--scopes` is a full-access
-`admin` key.
-
-Put the key in the agent's environment as `GREGALE_TOKEN`. It overrides the
-saved login for every `gregale` command and for the MCP server. Don't paste
-it into a prompt, a command argument or a committed file. Remove it with
-`gregale key delete <id>` when the agent no longer needs it.
-
-For an agent restricted to one existing app, create an app-bound credential:
-
-```sh
-gregale app deploy-token create --app my-api --agent \
-  --label app-inspector --scopes usage:read
-```
-
-The credential works only for that app, and always includes `agent` and
-`apps:read`. `--scopes usage:read`, as in the example, lets the agent see
-what the app costs. It still can't see your account's billing or other apps, and the
-figures are usage Gregale recorded for the app, not an invoice estimate.
-
-With the `provision` toolset (`gregale mcp serve --tools core,provision`, the
-credential in `GREGALE_TOKEN`), the same credential can also list the app's
-domains, crons, buckets and databases. It sees their settings only: no
-object contents, no SQL access and no database passwords. It stays read-only
-unless you add `--allow-writes`.
-
-Before a change, the agent can call `gregale_preflight` (in the `release`
-toolset) with `deploy`, `restart`, `scale` or `env_change` to learn whether
-its credential and connection allow it. A yes isn't a guarantee: quotas and
-the exact request are checked again when the change runs.
+Only a key with the `agent` scope asks a person before risky requests and
+counts against an agent budget. Put it in the agent's environment as
+`GREGALE_TOKEN`. [Give a coding agent its own API key](agent-api-key.md)
+covers the scopes to add and keys bound to one app.
 
 ## Approve an agent's risky requests
 
-By default an agent key, and an agent you connect to the hosted MCP server,
-asks a person only before it changes billing. Everything else it does
-without waiting. Approvals are opt-in: choose more categories for every
-agent of your account, or for one agent.
+By default an agent asks a person only before it changes billing. You can
+require approval for more categories (`delete`, `production`, `credentials`,
+`billing`, `undo`) for every agent of your account, one agent, one key or a
+whole organization:
 
 ```sh
-gregale mcp approval get                          # what applies now
 gregale mcp approval set delete,production,credentials,billing
-gregale mcp connection approval set CONNECTION_ID all       # one agent
-gregale mcp connection approval set CONNECTION_ID --reset         # back to the default
-gregale mcp approval set --reset                   # billing only again
 ```
 
-The account default covers every agent that did not choose its own,
-including agents connected before you set it. Only a person signed in with
-MFA can change these settings; an agent cannot change its own. The categories:
-`delete` covers deleting something, `production` covers deploying or rolling
-back a production app, `credentials` covers creating or rotating credentials,
-`billing` covers billing changes, and `undo` covers undoing an agent's
-changes (an undo also asks when `production` or `delete` is chosen). Previews are not
-gated. Project deploys, environment promotions, release-set changes and GitOps
-source changes count as production on every environment, because an
-environment does not say whether it serves production. Changing a production
-app's variables, secrets, secret references or settings also counts as
-production, because the app runs with them at its next wake; the same writes
-in a stage scope do not ask. Project environment configuration, shared
-secrets and workload policies ask on every environment. You can also choose
-the categories when you create the key:
-
-```sh
-gregale key create ci-agent --scopes agent,deploy:write --approvals delete,billing
-```
-
-`--approvals` takes `delete`, `production`, `credentials`, `billing`, `undo`,
-`all` or `none`; without it the key follows your account's default. A change the categories do not name otherwise,
-such as renaming or parking a production app, adding a domain, webhook or
-log drain, or changing account and network settings, asks as `production`.
-Building inside your account does not ask: creating apps, buckets, jobs,
-crons and alerts, uploading, sending queue and realtime traffic, and plans,
-previews and checks. An organization can require categories for every
-agent acting in it with `gregale org agent policy set --approvals`; that
-floor applies whatever an account or agent chose. An agent past its
-[monthly budget](#limit-what-an-agent-adds-to-your-bill) still asks before
-each change that adds always-on capacity.
-
-An agent you connect through the hosted MCP server with **Deploy and manage
-apps** works differently: approving its sign-in on the Connect screen is
-your approval of its deploys, promotions, checked rollbacks, restarts,
-configuration changes, domain and cron removal, and undo of its own changes,
-so those requests go through without a review link and each is recorded in
-your audit log (`agent_approval.connect_grant`). Its other risky requests
-still ask, and so does anything your organization requires approval for.
-See [MCP: deploy access on the Connect screen](mcp.md#deploy-access-on-the-connect-screen-is-your-approval).
-
-When a request needs approval, Gregale answers `428 approval_required` with
-a review link. The agent shows you the link; you open it signed in to the
-dashboard and approve or deny. Only the member who connected the agent, or an
-owner or admin of its organization, can decide, and only from a signed-in
-session, never with an API key. Approving a delete, production, credentials
-or billing request also needs a sign-in from the last 15 minutes (with
-two-factor authentication on, a code from the last 15 minutes); an older
-session signs in again and comes back to the same request. Denying never
-does. After you approve, the agent repeats exactly
-the same request once. A request expires 30 minutes after it was made.
+A request that needs approval gets `428 approval_required` and a review link;
+after you approve, the agent repeats it once. See
+[Choose which agent requests need your approval](agent-approval-settings.md)
+and [Approve or deny an agent's request](agent-approval-requests.md).
 
 Attaching a debugger to a developer environment (`gregale dev --debug`) is
 a `credentials` request, because a debugger can run code in the app and read
@@ -719,229 +574,47 @@ its secrets. A debugger opens a new connection for each attach, so one
 approval covers that environment's debugger for an hour from the first
 attach. After that, the next attach asks again.
 
-The CLI prints the review link with the error. Put `--wait-for-approval`
-before the command (or set `GREGALE_WAIT_FOR_APPROVAL=1`) to have it wait
-for your decision and repeat the request once when you approve:
-
-```sh
-gregale --non-interactive --wait-for-approval app delete demo --yes
-```
-
-An agent can say why it makes a request, so you are not deciding from the
-method and path alone. It sends the `Gregale-Agent-Reason` header (up to 280
-characters) on the write request; the CLI sends it with `--agent-reason`
-before the command, or `GREGALE_AGENT_REASON`:
-
-```sh
-gregale --agent-reason "remove the demo app we replaced with shop-api" app delete demo --yes
-```
-
-The reason shows on the review page, in the approval email, channel
-notification and webhook events, in `GET /v1/agent-approvals` (`reason`) and
-in the agent's activity log. It is the agent's own words, not evidence:
-what you approve is still the exact method, path and body shown. Over MCP,
-the bridge sends the `reason` of the plan you reviewed when it applies the
-plan. The Go SDK sets it per call with `api.WithAgentReason(ctx, text)`.
-
-If you deny, you can give the agent a reason. When the agent repeats a
-request you denied, or one that expired, within 30 minutes, it gets
-`403 approval_denied` (with your reason) or `410 approval_expired` instead of
-a new link, so it knows to stop and ask you. `GET /v1/agent-approvals/{id}`
-shows a request's status.
-
-To hear about requests when nobody is watching the agent, subscribe an
-account webhook to `agent.approval.requested`, `agent.approval.approved` and
-`agent.approval.denied`:
-
-```sh
-gregale webhook account add --target-url https://example.com/approvals \
-  --event agent.approval.requested --event agent.approval.denied
-```
-
-Each event names the request, the key, the category, the method and path,
-and, for a new request, its review link. It never includes the request body.
-
 ## Limit what an agent adds to your bill
 
-An agent can raise what you pay every month without any traffic: by keeping
-instances warm (`min_instances`, a scaling policy's floor or schedule
-windows, a deployment's own `min_instances`), running services and workers
-(their replicas run whatever the traffic), raising the RAM of warm instances,
-or prewarming. Each agent has a
-monthly budget for this always-on capacity. A change is priced by how much it
-adds, at the overage rate ($0.05 per GB-hour, RAM plus 8 MB per instance,
-730 hours a month), before it is made. Traffic-driven usage is not counted;
-your account's spend cap still bounds it.
-
-Within the budget the change goes through. Past it, Gregale answers
-`428 approval_required` with a review link, as for other approvals, and the
-review page shows the change's added monthly cost. Approving lets that one
-change through. Lowering cost never asks, and gives the budget back.
-
-The budget holds the total always-on cost the agent's changes keep running,
-not what it added this month: it does not reset on the 1st, so capacity an
-agent added last month still counts. A prewarm must fit the budget when it is
-made but stops counting once made, since its window ends on its own. Two
-changes sent at once cannot both fit into the same headroom: each reserves
-its cost before it is written.
-
-Without a budget of its own, an agent gets half its plan's default spend cap:
-$5 a month on Hobby, $25 on Pro, $75 on Scale ($0 on Free, which cannot keep
-instances warm). Set a budget, make it unlimited, or go back to the default:
+Each agent has a monthly budget for the always-on capacity its changes add:
+warm instances, service and worker replicas, more RAM for warm instances and
+prewarms. Past it, a person approves each change. Without a budget of its
+own, an agent gets half its plan's default spend cap.
 
 ```sh
-gregale mcp connection budget <id>             # budget and the always-on cost in use
 gregale mcp connection budget <id> --set 40    # $40 a month
-gregale mcp connection budget <id> --unlimited
-gregale mcp connection budget <id> --default
 ```
 
-An agent reads its own with `gregale mcp connection budget --self` (MCP:
-`gregale_agent_budget`), so it can plan within it. Before making a change it
-can ask what the change would cost: `gregale_plan_scale` and
-`gregale app <slug> scale --plan` show the added cost, the budget left and
-whether a person would be asked first. Sending a request with the header
-`Gregale-Agent-Preview: budget` does the same for any client; Gregale prices
-it as the real request and changes nothing. Previews work on every change
-the budget prices: app settings, scaling, prewarm, creating an app, a
-deployment's `min_instances`, managed Postgres create, compute policy,
-resize and restore, creating, cloning or branching a project
-environment, and a Git source deploy (Gregale fetches the ref and prices its
-`gregale.yaml`). Other routes refuse the header. An organization can cap every agent acting in it; the lower
-of the agent's budget and the ceiling applies:
-
-```sh
-gregale org agent policy set --org acme --agents allow --max-budget 100
-```
-
-In this release the budget covers creating an app (`POST /v1/apps`: a
-service or worker is priced for the replicas it starts with),
-`PATCH /v1/apps/{slug}` (including the `execution_mode`, `service_replicas`
-and `worker_replicas` that `gregale deploy` applies from `gregale.yaml`),
-`POST /v1/apps/{slug}/scaling`, `POST /v1/apps/{slug}/prewarm` and
-`PATCH /v1/deployments/{id}`. A source deploy (a Git source ref, a source
-tarball or an upload) applies the source's own `gregale.yaml` deployment
-settings, so it is priced for the replicas or warm floor they add before
-any of them is written.
-
-A cron is priced too (`POST /v1/crons`, and a `PATCH /v1/crons/{id}` that
-changes its schedule, timezone or enables it), because a cron that fires
-more often than its app idles keeps the app running. Each firing is priced
-as the app staying up for its idle timeout, or until the next firing when
-that comes sooner: a cron every minute costs as much as a warm instance, a
-daily one almost nothing. A command cron is priced for its own VM up to the
-command's timeout. An HTTP cron on an app that already keeps a warm
-instance adds nothing.
-
-Creating an environment from another (`gregale env create --from`, a full
-clone, or an environment branch) is priced at the warm instances it copies:
-each workload's floor in the source environment. A branch keeps no
-`min_instances` floor, but its services and workers still run their
-replicas.
-
-Sandbox sessions count by measured use instead: what an agent's sessions
-run is priced at $0.05 per GB-hour of their billed memory time and added to
-the budget about every 30 seconds. This part resets on the 1st (UTC). Once
-the agent's spend reaches its budget, its new sessions are refused with
-`403` and its running ones are closed. Sessions
-can run past the budget by what they use before they stop. Raise the budget
-to let the agent start sessions again.
-
-Managed Postgres is priced only when a database never scales to zero: its
-service class's smallest compute (0.25 compute units for development and
-burstable, 1 for production) running all month at the Postgres overage
-rate. That covers creating such a database, turning scale-to-zero off,
-resizing it to a larger class, and restoring a copy of it. A database that
-scales to zero adds nothing; its compute, storage and egress follow use.
+See [Limit how much an AI coding agent can spend](agent-budget.md) and
+[Which agent changes count against its budget](agent-budget-pricing.md).
 
 ## See your agents at a glance
 
 `gregale mcp connection status` shows each connected agent on one line: its
-pending approval requests, the always-on cost its changes keep running
-against its budget, how many of its changes of the last 7 days undo can
-reverse, and its last change. Give an id for one agent in detail, with the
-review link of each pending request:
-
-```sh
-gregale mcp connection status
-gregale mcp connection status <id>
-```
-
-A `?` means that part could not be read; `--json` names which.
+pending approval requests, its always-on cost against its budget, how many of
+its recent changes undo can reverse, and its last change. See
+[See what your coding agents did](agent-activity.md).
 
 ## See what an agent changed
 
-Gregale keeps each agent's write requests (`POST`, `PUT`, `PATCH` and
-`DELETE`) for 7 days: when, method, path, the response status, and the
-approval request it went through on, if any, and the reason the agent gave
-for it (`Gregale-Agent-Reason`), if any. Reads are not listed, except
-debugger attaches (`GET /v1/apps/{slug}/debug`, status `101`). Requests
-waiting for approval are not listed either. Request bodies are never kept.
+Gregale keeps each agent's write requests for 7 days, with the approval and
+reason behind each one. Request bodies are never kept.
 
 ```sh
-gregale mcp connection list                 # find the agent's id
 gregale mcp connection activity <id>
-gregale mcp connection activity <id> --org acme   # an agent acting in an organization
 ```
 
-You can read the activity of agents you connected; owners and admins of an
-organization can read the activity of every agent acting in it. An agent reads
-its own with `gregale mcp connection activity --self`, for example to check
-what it already did before repeating work. Pages hold 50 rows; pass the
-printed `--cursor` value for older ones.
+See [See what your coding agents did](agent-activity.md#one-agents-activity).
 
 ## Undo what an agent changed
 
-`gregale mcp connection undo` reverses an agent's changes. It first prints
-them, newest first, with what undoing each will do, and undoes them once you
-confirm:
+`gregale mcp connection undo` prints an agent's recent changes with what
+undoing each will do, and reverses them once you confirm: settings, scaling,
+env vars, deploys, traffic changes, and things it created or deleted.
 
 ```sh
-gregale mcp connection undo <id>                  # the last 24 hours
-gregale mcp connection undo <id> --since 2h
-gregale mcp connection undo <id> --entry <activity-id> --entry <activity-id>
-gregale mcp connection undo <id> --plan           # only show what it would do
-gregale mcp connection undo <id> --org acme       # an agent acting in an organization
+gregale mcp connection undo <id> --plan
 ```
 
-Undo restores:
-
-- app settings the agent changed, such as `min_instances`, `ram_mb`,
-  `idle_timeout_s`, egress and CORS settings,
-- scaling changes,
-- env vars of the app and of its project's named environments,
-- deploys and rollbacks: a deployment the agent started is cancelled while
-  it builds, and once it serves the app is rolled back to the deployment
-  that served before it,
-- promotes and traffic changes: the app's live deployments get back the
-  exact traffic split they had before,
-- things the agent created (apps, buckets, crons, domains, Postgres
-  databases) are deleted: an app is parked and can be restored for 7 days, a
-  bucket that holds objects is left, and a database can be undeleted for 7
-  days,
-- things the agent deleted come back: an app or Postgres database within its
-  7-day restore window, a cron or custom domain created again as it was (the
-  domain verifies again),
-
-and cancels prewarms the agent asked for. Undo runs through the same API as
-any other change, with your access, so it is validated and applied the same
-way.
-
-Some changes cannot be undone, and the plan says so and why: a secret the
-agent set or removed (Gregale keeps no copy of a replaced secret, so set it
-again), a few settings that cannot be set back to empty, an app's first
-deploy (there is nothing to return to), and kinds of change Gregale cannot
-undo yet, such as an individual canary step or a deleted bucket. A canary in progress, or an agent's rollback still starting, is left
-until it settles; undo again then. If someone changed a resource again after the agent did, undo leaves
-it, and the agent's older changes to it, as they are; pass `--force` to undo
-them anyway. Each change is undone once, and changes are kept 7 days.
-
-You can undo the agents you connected; owners and admins can undo every agent
-acting in their organization. Undoing needs an admin credential.
-
-An agent can ask to undo its own changes, never another key's, through the
-MCP tools `gregale_plan_undo` and `gregale_apply_undo` (or
-`POST /v1/agent-connections/self/undo`). Applying waits for your
-approval, whatever approval categories the agent chose, unless you connected
-the agent with deploy access on the Connect screen; the approval covers
-exactly the plan the agent showed you.
+See [Undo changes made by an AI coding agent](agent-undo.md) for what it can't
+reverse and who can undo.

@@ -8,7 +8,7 @@
   "cases": [
     {"query": "deploy a Dockerfile", "want": ["deploys#dockerfile-builds"]},
     {"query": "deploy from GitHub Actions", "want": ["deploys#github-actions", "source-ref#github-actions", "deploys#deploy-from-github"]},
-    {"query": "deploy token for CI", "want": ["deploys#deploy-tokens"]},
+    {"query": "deploy token for CI", "want": ["deploys#deploy-tokens", "github-deploy-tokens"]},
     {"query": "what files get uploaded when I deploy", "want": ["deploys#what-gets-uploaded"]},
     {"query": "set an environment variable", "want": ["env"]},
     {"query": "store a secret API key for my app", "want": ["secrets", "cli-secrets#guided-secret-entry", "env"]},
@@ -29,8 +29,8 @@
     {"query": "how long are logs kept", "want": ["logs#retention"]},
     {"query": "alert me on Slack when errors spike", "want": ["alerts#notification-channels", "alerts#configure-an-alert"]},
     {"query": "connect Claude Code to Gregale", "want": ["agents#connect-an-agent-to-gregale", "agents#install-the-claude-code-plugin"]},
-    {"query": "give a coding agent its own API key", "want": ["agents#give-the-agent-its-own-key"]},
-    {"query": "run the CLI non-interactively in CI", "want": ["agents#run-the-cli-non-interactively"]},
+    {"query": "give a coding agent its own API key", "want": ["agents#give-the-agent-its-own-key", "agent-api-key"]},
+    {"query": "run the CLI non-interactively in CI", "want": ["agents#run-the-cli-non-interactively", "agent-cli"]},
     {"query": "static outbound IP address for an allowlist", "want": ["static-egress-ip"]},
     {"query": "can my app send email over SMTP port 25", "want": ["egress-denylist#blocked-ports"]},
     {"query": "websockets", "want": ["networking#public-websockets"]},
@@ -74,6 +74,9 @@
     {"query": "only allow my office IP addresses to reach the app", "want": ["auth#app-access-control"]},
     {"query": "password protect my app with basic auth", "want": ["auth#app-access-control"]},
     {"query": "mirror production traffic to a new version", "want": ["rollouts#traffic-mirroring"]},
-    {"query": "canary preset stages", "want": ["rollouts#canary-ladders"]}
+    {"query": "canary preset stages", "want": ["rollouts#canary-ladders"]},
+    {"query": "require approval before an agent deletes an app", "want": ["agent-approval-settings"]},
+    {"query": "limit how much an AI agent can spend", "want": ["agent-budget"]},
+    {"query": "undo changes made by an AI agent", "want": ["agent-undo"]}
   ]
 }

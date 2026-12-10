@@ -144,7 +144,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261208174206: brokered credentials on sandbox sessions.
 		"20261209235620100_sandbox_credentials.sql", "20261209235620200_sandbox_credentials_validate.sql",
 		// ADR-20261209153953: creator key, budget charges.
-		"20261210083102100_sandbox_session_creator_key.sql", "20261210083102200_sandbox_session_creator_key_index.sql"} {
+		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

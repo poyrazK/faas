@@ -2661,11 +2661,22 @@ const ReleaseApprovalTimeoutDefault = 24 * time.Hour
 const ReleaseApprovalCommentMax = 200
 
 // A change held in a protected project environment expires after
-// ProtectedChangeTTLDefault unless decided. A decision's comment holds at
+// ProtectedChangeTTLDefault unless decided; an environment may set its own
+// expiry from ProtectedChangeTTLMin to ProtectedChangeTTLMax, in whole
+// seconds, and name up to ReleaseApprovalNotifyChannelsMax channels told
+// about its held changes. A decision's comment holds at
 // most ProtectedChangeCommentMax bytes; one listing returns at most
 // ProtectedChangeListMax changes. Who requested or decided a change is
 // recorded in at most ProtectedChangePrincipalMax bytes.
 const ProtectedChangeTTLDefault = 72 * time.Hour
+const ProtectedChangeTTLMin = time.Hour
+const ProtectedChangeTTLMax = 14 * 24 * time.Hour
+
+// apid looks for held changes that expired undecided every
+// ProtectedChangeExpiryCheckInterval, to announce them; a change that expired
+// more than ProtectedChangeExpiryNoticeWindow ago is not announced.
+const ProtectedChangeExpiryCheckInterval = time.Minute
+const ProtectedChangeExpiryNoticeWindow = 24 * time.Hour
 const ProtectedChangeCommentMax = 1000
 const ProtectedChangeListMax = 200
 const ProtectedChangePrincipalMax = 200
@@ -19183,6 +19194,15 @@ const (
 	// at peak with the default pool, 197 MB at peak with 8 connections, before
 	// guest overhead: the default fits a 256 MB app, a larger pool does not.
 	DataAPILargePoolMinRAMMB = 512
+	// Requests one Data API instance takes before the platform adds another
+	// (scaling_policy.per_instance_concurrency, ADR-20261022203523 amendment
+	// 2): the engine pool plus this headroom, so the pool stays busy while
+	// the next instance wakes. Each request waits on several database round
+	// trips, so an instance's throughput is the pool's, not its CPU's; extra
+	// requests queued inside one instance only add latency. Data API apps may
+	// declare up to DataAPIMaxPoolConnections plus this headroom without the
+	// per-instance concurrency account gate.
+	DataAPIPerInstanceHeadroom = 2
 	// Read-only connection-budget planning, not SQL quotas or reservations.
 	DataAPIConnectionBudgetMaxDatabases      = 100
 	DataAPIConnectionBudgetMaxBindings       = 1024
@@ -19736,6 +19756,11 @@ const (
 	// AuthKeyChangeWait bounds how long `gregale auth keys` waits for the
 	// restarted Auth app to publish a key change.
 	AuthKeyChangeWait = 5 * time.Minute
+	// ExemptAuthAppsPerAccount is how many apps created for Gregale Auth
+	// (`managed_kind: "auth"`) a quota owner runs outside its plan's
+	// DeployedApps, so Auth fits beside the one app a Free account deploys
+	// (ADR-20261206194000). A further Auth app counts like any other app.
+	ExemptAuthAppsPerAccount = 1
 	// AuthVerifierMinRefetch is the least time between two JWKS fetches by
 	// Gregale's verifiers (the Data API, the auth SDKs) when a token names an
 	// unknown key. `gregale auth keys rotate` waits this long after the
