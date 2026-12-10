@@ -4,6 +4,7 @@ ipykernel
 jupyter_client
 matplotlib
 numpy
+openpyxl==3.1.5
 pandas
 scipy
 scikit-learn
