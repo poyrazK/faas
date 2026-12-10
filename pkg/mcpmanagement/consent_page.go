@@ -58,6 +58,8 @@ func consentPage(v consentView) string {
 		w(`</select></label>`)
 		if v.Native {
 			w(`<label><input type="checkbox" name="capability" value="usage:read" form="gregale-connect" checked> Read usage and billing costs</label>`)
+		}
+		if v.Native && v.OfferSandboxes {
 			// Unticked: sandboxes stay opt-in, like the sandbox toolset
 			// (ADR-20261208082038 amendments 1 and 2).
 			w(`<label><input type="checkbox" name="capability" value="sandboxes:write" form="gregale-connect"> Start sandboxes to run code, billed by use, even without deploy access</label>`)

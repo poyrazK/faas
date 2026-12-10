@@ -179,7 +179,7 @@ func mcpCapabilities(raw string) []string {
 		api.ScopeUsageRead:             "read usage and billing cost summaries",
 		api.ScopeDataRead:              "read your app data: rows of managed PostgreSQL databases (read-only SQL), queued and dead-lettered message bodies, workflow inputs and outputs, object contents, and client IPs and user agents in edge events; with write access, it may also ask to change rows through a Data API, and you approve each change",
 		api.ScopeConnectApproval:       "deploy, promote, roll back, restart and undo its changes in production without asking you again each time; each one is recorded in your audit log",
-		api.ScopeSandboxesWrite:        "start sandboxes, computers that run code and reach the internet, billed by use; it cannot deploy or change your apps",
+		api.ScopeSandboxesWrite:        "start sandboxes, computers that run code and reach the internet, billed by use",
 	}
 	var out []string
 	for _, scope := range mcpCodeScopes(raw) {

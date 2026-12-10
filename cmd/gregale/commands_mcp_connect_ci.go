@@ -168,7 +168,7 @@ func printMCPConnectCI(res mcpConnectCIResult, opts mcpConnectCIOptions, workflo
 	if res.WorkflowStatus == "kept" {
 		res.Next[1] = ciWorkflowPath + " already exists and was kept; --force replaces it"
 	}
-	if hint := sandboxToolsetHint(opts.Toolsets, "--ci"); hint != "" {
+	if hint := sandboxToolsetHint(opts.Toolsets, "--ci --force"); hint != "" {
 		res.Next = append(res.Next, hint)
 	}
 	if jsonOutput {

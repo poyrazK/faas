@@ -606,8 +606,8 @@ RETURNING id::text AS id, account_id::text AS account_id;
 -- ADR-20261209153953 §2: the key's claimed sessions are agentd's, so apid
 -- asks for their close with the reason their end records (amendment 1); a
 -- session already asked is not returned again.
-UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=sqlc.arg(outcome_code)::text,
-  close_reason_message=sqlc.arg(outcome_message)::text, updated_at=now()
+UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF(sqlc.arg(outcome_code)::text, ''),
+  close_reason_message=NULLIF(sqlc.arg(outcome_message)::text, ''), updated_at=now()
  WHERE created_by_key_id=sqlc.arg(key_id)::text::uuid AND close_requested_at IS NULL
  AND state IN ('starting','ready','frozen','pausing','paused','resuming')
 RETURNING id::text AS id, account_id::text AS account_id;

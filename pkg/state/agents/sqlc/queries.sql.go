@@ -7954,8 +7954,8 @@ func (q *Queries) RequestSandboxSessionResume(ctx context.Context, db DBTX, arg 
 }
 
 const requestSandboxSessionsCloseByKey = `-- name: RequestSandboxSessionsCloseByKey :many
-UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=$1::text,
-  close_reason_message=$2::text, updated_at=now()
+UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF($1::text, ''),
+  close_reason_message=NULLIF($2::text, ''), updated_at=now()
  WHERE created_by_key_id=$3::text::uuid AND close_requested_at IS NULL
  AND state IN ('starting','ready','frozen','pausing','paused','resuming')
 RETURNING id::text AS id, account_id::text AS account_id

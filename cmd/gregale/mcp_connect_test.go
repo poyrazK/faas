@@ -670,7 +670,7 @@ func TestMCPConnectCI(t *testing.T) {
 			t.Fatalf("workflow lacks %q:\n%s", want, workflow)
 		}
 	}
-	if !strings.Contains(out, "gh workflow run gregale-agent.yml --repo acme/api") || !strings.Contains(out, "rerun with --ci --toolsets core,sandbox") {
+	if !strings.Contains(out, "gh workflow run gregale-agent.yml --repo acme/api") || !strings.Contains(out, "rerun with --ci --force --toolsets core,sandbox") {
 		t.Fatalf("output:\n%s", out)
 	}
 

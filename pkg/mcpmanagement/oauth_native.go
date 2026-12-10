@@ -140,7 +140,7 @@ func (r *remoteServer) startNativeLogin(ctx context.Context, w http.ResponseWrit
 		oauthError(w, 400, "invalid_request", err.Error())
 		return
 	}
-	code, connectGrant, err := mintNativeCode(ctx, client, writes, capabilities)
+	code, connectGrant, capabilities, err := mintNativeCodeOrWithoutSandboxes(ctx, client, writes, capabilities)
 	login, parseErr := url.Parse(code.URL)
 	// The API controls its console origin; never render credential-bearing,
 	// script or arbitrary non-browser redirect schemes.
@@ -188,8 +188,7 @@ func mintNativeCode(ctx context.Context, client *api.Client, writes bool, capabi
 	if writes {
 		scopes := append([]string{api.ScopeDeployWrite, api.ScopeConnectApproval}, capabilities...)
 		code, err := client.MintScopedMCPAuthCode(ctx, scopes)
-		var refused *api.APIError
-		if err == nil || !errors.As(err, &refused) || refused.Problem.Status != http.StatusBadRequest {
+		if !refusedCode(err) {
 			return code, err == nil, err
 		}
 	}
@@ -203,6 +202,27 @@ func mintNativeCode(ctx context.Context, client *api.Client, writes bool, capabi
 	}
 	code, err := client.MintScopedMCPAuthCode(ctx, scopes)
 	return code, false, err
+}
+
+// mintNativeCodeOrWithoutSandboxes mints the sign-in code. An apid before
+// ADR-20261208082038 amendment 2 refuses the sandboxes:write bit; then it
+// signs in without it and returns the capabilities the code carries, so the
+// review page does not list sandboxes.
+func mintNativeCodeOrWithoutSandboxes(ctx context.Context, client *api.Client, writes bool, capabilities []string) (api.CliAuthCodeResponse, bool, []string, error) {
+	code, connectGrant, err := mintNativeCode(ctx, client, writes, capabilities)
+	if !refusedCode(err) || !slices.Contains(capabilities, api.ScopeSandboxesWrite) {
+		return code, connectGrant, capabilities, err
+	}
+	capabilities = slices.DeleteFunc(slices.Clone(capabilities), func(c string) bool { return c == api.ScopeSandboxesWrite })
+	code, connectGrant, err = mintNativeCode(ctx, client, writes, capabilities)
+	return code, connectGrant, capabilities, err
+}
+
+// refusedCode reports whether apid refused a sign-in code request as
+// invalid, as an older apid does for scopes it does not know.
+func refusedCode(err error) bool {
+	var refused *api.APIError
+	return errors.As(err, &refused) && refused.Problem.Status == http.StatusBadRequest
 }
 
 // prepareAccount records the signed-in account for review. A renewable

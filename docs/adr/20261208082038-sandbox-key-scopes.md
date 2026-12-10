@@ -132,7 +132,10 @@ sign-in could give it sandboxes only together with deploy access. Now:
   policy that listed `env:write`, `usage:read` or `data:read` failed on
   Postgres; the replacement fixes that too.
 
-Compatibility: an N-1 apid refuses an `MC3` code request with 400, so the
-hosted bridge's sign-in fails for a person who ticked sandboxes until apid
-runs this release (deploy order: control plane before edge). Codes without
-the sandbox capability are unchanged.
+Compatibility: an N-1 apid refuses an `MC3` code request with 400; the
+hosted bridge then signs in without the sandbox capability, and the review
+page does not list it. While apid replicas of N and N-1 both serve, an `MC3`
+code minted on N and approved or exchanged on N-1 fails as an invalid code;
+the person starts the connection again. The window lasts one apid rollout
+and only affects people who ticked sandboxes. Codes without the sandbox
+capability are unchanged.
