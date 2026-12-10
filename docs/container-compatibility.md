@@ -864,8 +864,8 @@ The list form (`- shared=../libs/shared`) works too.
 | A directory | Staged with the service's build context | Relative to the build context. It must be inside the uploaded project or the connected repository; a path outside it is left out with a warning. Together with the build context it must fit the plan's source upload limit (100 MB, 250 MB on Pro and Scale). |
 | `docker-image://<image>` | BuildKit pulls the image | Pulled with the app's registry credential, like `FROM` images. |
 | `https://…` | BuildKit fetches the Git repository or tarball | Public sources only: a URL with credentials is left out with a warning, and `git@` (SSH) URLs are not supported. Pin a tag or commit (`#v2`), since an unchanged source does not refetch a moved branch. |
+| `service:<name>` | The image that service runs | For a service with `image:`, the build pulls that image, as with `docker-image://`. A service built from source is left out with a warning for now. A name that is not an active service of the project, or the service itself, refuses the plan. |
 
-`service:<name>` (another service's image) is left out with a warning for now.
 At most 8 contexts per build (`DockerfileBuildContextsMax`). Names are
 lowercase image names, such as `shared` or `alpine:3.20`.
 

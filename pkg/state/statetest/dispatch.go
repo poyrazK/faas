@@ -75,6 +75,7 @@ var memDispatched = map[string]bool{
 	"ListResumableImagePreparations":                          true,
 	"PublishImagePreparationLayer":                            true,
 	"RequeueBuildIfClaim":                                     true,
+	"RequeueInterruptedBuild":                                 true,
 	"ScenarioWebhookDeliveryBlocked":                          true,
 	"CreateInstanceWithMode":                                  true,
 	"CreateAndClaimJobInstance":                               true,
@@ -4462,6 +4463,13 @@ func (s *Mem) RequeueBuildIfClaim(ctx context.Context, claim state.Build) error 
 		return over.RequeueBuildIfClaim(ctx, claim)
 	}
 	return s.MemStore.RequeueBuildIfClaim(ctx, claim)
+}
+
+func (s *Mem) RequeueInterruptedBuild(ctx context.Context, claim state.Build, notice string) error {
+	if over, ok := s.over.(state.BuildInterruptionRecoveryStore); ok {
+		return over.RequeueInterruptedBuild(ctx, claim, notice)
+	}
+	return s.MemStore.RequeueInterruptedBuild(ctx, claim, notice)
 }
 
 func (s *Store) ListAllApps(ctx context.Context) ([]state.App, error) {

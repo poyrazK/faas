@@ -828,8 +828,12 @@ const (
 	CodeUndeclaredRoute = "undeclared_route"
 	// CodeDeclaredRoutePolicyUnavailable is a fail-closed 503 used when the
 	// gateway cannot load or compile the contract required by an enabled app.
-	CodeDeclaredRoutePolicyUnavailable  = "declared_route_policy_unavailable"
-	CodeValidation                      = "validation_failed"
+	CodeDeclaredRoutePolicyUnavailable = "declared_route_policy_unavailable"
+	CodeValidation                     = "validation_failed"
+	// CodeAuthAppBindingRequired refuses a deploy of an app created for
+	// Gregale Auth that holds no ready auth database binding
+	// (ADR-20261206194000).
+	CodeAuthAppBindingRequired          = "auth_app_binding_required"
 	CodeAppAdmissionUnavailable         = "app_admission_unavailable"
 	CodeDatabaseCutoverFenced           = "database_cutover_fenced"
 	CodeStoredWorkflowVersionConflict   = "stored_workflow_version_conflict"

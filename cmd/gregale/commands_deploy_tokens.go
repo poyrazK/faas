@@ -49,7 +49,7 @@ func parseDeployTokenFlags(name, usage string, args []string, minting bool, posi
 	var agentScopes *string
 	if len(agentRequest) > 0 {
 		fs.BoolVar(&agentRequest[0].Agent, "agent", false, "mint an app-bound headless MCP credential")
-		agentScopes = fs.String("scopes", "", "comma-separated app-agent scopes (requires --agent)")
+		agentScopes = fs.String("scopes", "", "comma-separated app-agent scopes; use logs:read alone for runtime logs only (requires --agent)")
 	}
 	if minting {
 		labelFlag = fs.String("label", "", "label shown in the list, for example the CI system")
@@ -134,7 +134,12 @@ func cmdDeployTokensAdd(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(token))
 	}
-	PrintOK(osStdout, "New deploy token for %s (shown ONCE; store it in your CI secrets):\n  %s", slug, token.Plaintext)
+	logsOnly := api.IsAppLogsOnlyScope(token.Scopes)
+	if logsOnly {
+		PrintOK(osStdout, "New logs-only credential for %s (shown ONCE; store it securely):\n  %s", slug, token.Plaintext)
+	} else {
+		PrintOK(osStdout, "New deploy token for %s (shown ONCE; store it in your CI secrets):\n  %s", slug, token.Plaintext)
+	}
 	PrintProgress(osStdout, "  id:      %s", token.ID)
 	// The list's column says "expires <time>"; under an "expires:" label it
 	// read "expires: expires 2027-…" (prod hunt r26).
@@ -143,6 +148,10 @@ func cmdDeployTokensAdd(args []string) int {
 		expiresAt = "never"
 	}
 	PrintProgress(osStdout, "  expires: %s", expiresAt)
+	if logsOnly {
+		PrintProgress(osStdout, "Use this token as a hosted MCP bearer for runtime logs only; it cannot deploy.")
+		return 0
+	}
 	// The receipt named no variable for CI to put the token in.
 	PrintProgress(osStdout, "In CI, set it as GREGALE_TOKEN; then gregale deploy --name %s deploys this app only.", slug)
 	return 0

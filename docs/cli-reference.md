@@ -380,6 +380,25 @@ gregale logs views save runtime-errors --since 1h --level error
 gregale logs my-api --view runtime-errors
 ```
 
+### logs export
+
+Export retained project runtime logs for an exact time window
+
+`gregale logs export --project <SLUG> --service <NAME,...> --since <RFC3339> --until <RFC3339>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <SLUG>` | project slug | required |
+| `--service <NAME,...>` | comma-separated service names | required |
+| `--since <RFC3339>` | inclusive RFC3339 timestamp | required |
+| `--until <RFC3339>` | exclusive RFC3339 timestamp | required |
+
+Examples:
+
+```sh
+gregale logs export --project shop --service api,billing --since 2026-12-08T12:00:00Z --until 2026-12-08T12:15:00Z
+```
+
 ### logs defaults
 
 Show or manage the project-local preferred log view
@@ -9003,6 +9022,33 @@ Judge a route target against its first target on captured calls
 | `--timeout <duration>` | how long to wait for the verdict (default 30m) |  |
 
 Optionally starts a canary when the target passes; also lists and shows evaluations.
+
+### ai prompts
+
+Manage versioned prompts that apps call by name
+
+`gregale ai prompts [--version <N>] [--live] [--name <NAME>] [--var <KEY=VALUE>] [--percent <N>] [--max-error-increase <N>] [--max-latency-increase <N>] [--min-calls <N>] [--window <N>] [--cases <FILE>] [--judge <INTEGRATION>] [--judge-model <MODEL>] [--max-loss-rate <N>] [--canary-percent <N>] [--no-wait] [--timeout <duration>] <list|get|push|diff|render|promote|rollback|canary|stats|evaluate|rm> [<name>|<file>] [<version>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--version <N>` | get or render: this version instead of the live one |  |
+| `--live` | push: make the pushed version live |  |
+| `--name <NAME>` | push: prompt name (default: the file&#39;s name field) |  |
+| `--var <KEY=VALUE>` | render: a variable as key=value (repeat) |  |
+| `--percent <N>` | canary: share of unpinned calls the version serves, 1 to 50 |  |
+| `--max-error-increase <N>` | canary: roll back past this many error-rate points worse (default 5) |  |
+| `--max-latency-increase <N>` | canary: roll back past this many percent slower time to first byte |  |
+| `--min-calls <N>` | canary: calls needed before judging (default 50) |  |
+| `--window <N>` | canary: minutes of calls to judge (default 30) |  |
+| `--cases <FILE>` | evaluate: a JSON array, or JSON lines, of variable sets |  |
+| `--judge <INTEGRATION>` | evaluate: the AI integration whose model judges the answers |  |
+| `--judge-model <MODEL>` | evaluate: the judge model |  |
+| `--max-loss-rate <N>` | evaluate: pass when losses and errors are at most this percent (default 20) |  |
+| `--canary-percent <N>` | evaluate: start a canary with this share of calls when it passes |  |
+| `--no-wait` | evaluate: print the evaluation without waiting for its verdict |  |
+| `--timeout <duration>` | evaluate: how long to wait for the verdict (default 30m) |  |
+
+Push a prompt file, diff and render versions, make one live, roll back, canary or evaluate a version.
 
 ### ai logs
 

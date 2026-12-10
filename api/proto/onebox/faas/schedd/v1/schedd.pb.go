@@ -3990,6 +3990,10 @@ type SandboxRunStart struct {
 	BrowserDialogs string `protobuf:"bytes,35,opt,name=browser_dialogs,json=browserDialogs,proto3" json:"browser_dialogs,omitempty"`
 	// A pinned template job cold-boots image_key instead of using a mutable warm slot.
 	PinnedTemplateBuild bool `protobuf:"varint,36,opt,name=pinned_template_build,json=pinnedTemplateBuild,proto3" json:"pinned_template_build,omitempty"`
+	// credentials_sealed and credentials_set are the session's brokered
+	// credentials (ADR-20261208174206 §6), relayed to vmmd as they are.
+	CredentialsSealed []byte `protobuf:"bytes,45,opt,name=credentials_sealed,json=credentialsSealed,proto3" json:"credentials_sealed,omitempty"`
+	CredentialsSet    string `protobuf:"bytes,46,opt,name=credentials_set,json=credentialsSet,proto3" json:"credentials_set,omitempty"`
 	// ADR-20261207161113 §3: start a Docker Engine in the session before it
 	// is ready.
 	Docker        bool `protobuf:"varint,37,opt,name=docker,proto3" json:"docker,omitempty"`
@@ -4279,6 +4283,20 @@ func (x *SandboxRunStart) GetPinnedTemplateBuild() bool {
 	return false
 }
 
+func (x *SandboxRunStart) GetCredentialsSealed() []byte {
+	if x != nil {
+		return x.CredentialsSealed
+	}
+	return nil
+}
+
+func (x *SandboxRunStart) GetCredentialsSet() string {
+	if x != nil {
+		return x.CredentialsSet
+	}
+	return ""
+}
+
 func (x *SandboxRunStart) GetDocker() bool {
 	if x != nil {
 		return x.Docker
@@ -4419,7 +4437,14 @@ type SandboxRunAction struct {
 	StorageState *SandboxRunStorageState `protobuf:"bytes,23,opt,name=storage_state,json=storageState,proto3" json:"storage_state,omitempty"`
 	// exec is an exec session action's fields (ADR-20261207200000 §2):
 	// exec, file_read, file_write or file_list.
-	Exec          *SandboxRunExecAction `protobuf:"bytes,24,opt,name=exec,proto3" json:"exec,omitempty"`
+	Exec *SandboxRunExecAction `protobuf:"bytes,24,opt,name=exec,proto3" json:"exec,omitempty"`
+	// full_page makes the screenshot the whole page, not the viewport
+	// (ADR-20261208072512 §1).
+	FullPage bool `protobuf:"varint,25,opt,name=full_page,json=fullPage,proto3" json:"full_page,omitempty"`
+	// pdf is a pdf action's workspace file and print options as the JSON of
+	// api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
+	// api.ValidateSandboxBrowserPDF. Empty: the defaults.
+	Pdf           []byte `protobuf:"bytes,26,opt,name=pdf,proto3" json:"pdf,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4618,6 +4643,20 @@ func (x *SandboxRunAction) GetStorageState() *SandboxRunStorageState {
 func (x *SandboxRunAction) GetExec() *SandboxRunExecAction {
 	if x != nil {
 		return x.Exec
+	}
+	return nil
+}
+
+func (x *SandboxRunAction) GetFullPage() bool {
+	if x != nil {
+		return x.FullPage
+	}
+	return false
+}
+
+func (x *SandboxRunAction) GetPdf() []byte {
+	if x != nil {
+		return x.Pdf
 	}
 	return nil
 }
@@ -5223,8 +5262,11 @@ type SandboxRunActionDone struct {
 	// screenshot_bytes is the size of the screenshot vmmd stored, or 0 when
 	// none was asked or kept.
 	ScreenshotBytes int64 `protobuf:"varint,7,opt,name=screenshot_bytes,json=screenshotBytes,proto3" json:"screenshot_bytes,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// pdf_bytes is the size of a pdf action's PDF vmmd kept, or 0 when none
+	// was (ADR-20261208072512 §3).
+	PdfBytes      int64 `protobuf:"varint,8,opt,name=pdf_bytes,json=pdfBytes,proto3" json:"pdf_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SandboxRunActionDone) Reset() {
@@ -5302,6 +5344,13 @@ func (x *SandboxRunActionDone) GetError() string {
 func (x *SandboxRunActionDone) GetScreenshotBytes() int64 {
 	if x != nil {
 		return x.ScreenshotBytes
+	}
+	return 0
+}
+
+func (x *SandboxRunActionDone) GetPdfBytes() int64 {
+	if x != nil {
+		return x.PdfBytes
 	}
 	return 0
 }
@@ -7858,9 +7907,13 @@ type AgentRunBooted struct {
 	// egress_proxy relays vmmd's RunSandboxBooted.egress_proxy
 	// (ADR-20261202083459 §1); agentd closes a session with a proxy that
 	// boots without it.
-	EgressProxy   bool `protobuf:"varint,7,opt,name=egress_proxy,json=egressProxy,proto3" json:"egress_proxy,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	EgressProxy bool `protobuf:"varint,7,opt,name=egress_proxy,json=egressProxy,proto3" json:"egress_proxy,omitempty"`
+	// credential_broker relays vmmd's RunSandboxBooted.credential_broker
+	// (ADR-20261208174206 §6); agentd closes a session with credentials that
+	// boots without it.
+	CredentialBroker bool `protobuf:"varint,12,opt,name=credential_broker,json=credentialBroker,proto3" json:"credential_broker,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AgentRunBooted) Reset() {
@@ -7938,6 +7991,13 @@ func (x *AgentRunBooted) GetBase() string {
 func (x *AgentRunBooted) GetEgressProxy() bool {
 	if x != nil {
 		return x.EgressProxy
+	}
+	return false
+}
+
+func (x *AgentRunBooted) GetCredentialBroker() bool {
+	if x != nil {
+		return x.CredentialBroker
 	}
 	return false
 }
@@ -12717,7 +12777,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xc4\f\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\x9c\r\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -12760,7 +12820,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x06device\x18! \x01(\v2$.onebox.faas.schedd.v1.SandboxDeviceR\x06device\x124\n" +
 	"\x16browser_capture_bodies\x18\" \x01(\bR\x14browserCaptureBodies\x12'\n" +
 	"\x0fbrowser_dialogs\x18# \x01(\tR\x0ebrowserDialogs\x122\n" +
-	"\x15pinned_template_build\x18$ \x01(\bR\x13pinnedTemplateBuild\x12\x16\n" +
+	"\x15pinned_template_build\x18$ \x01(\bR\x13pinnedTemplateBuild\x12-\n" +
+	"\x12credentials_sealed\x18- \x01(\fR\x11credentialsSealed\x12'\n" +
+	"\x0fcredentials_set\x18. \x01(\tR\x0ecredentialsSet\x12\x16\n" +
 	"\x06docker\x18% \x01(\bR\x06docker\"\x9c\x01\n" +
 	"\x0eSandboxRunTask\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x10\n" +
@@ -12768,7 +12830,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\tmax_chars\x18\x03 \x01(\x05R\bmaxChars\x12\x1d\n" +
 	"\n" +
 	"timeout_ms\x18\x04 \x01(\x03R\ttimeoutMs\x12(\n" +
-	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\xeb\x06\n" +
+	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\x9a\a\n" +
 	"\x10SandboxRunAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +
@@ -12797,7 +12859,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\acapture\x18\x15 \x01(\v2,.onebox.faas.schedd.v1.SandboxRunCaptureReadR\acapture\x12E\n" +
 	"\x06dialog\x18\x16 \x01(\v2-.onebox.faas.schedd.v1.SandboxRunDialogAnswerR\x06dialog\x12R\n" +
 	"\rstorage_state\x18\x17 \x01(\v2-.onebox.faas.schedd.v1.SandboxRunStorageStateR\fstorageState\x12?\n" +
-	"\x04exec\x18\x18 \x01(\v2+.onebox.faas.schedd.v1.SandboxRunExecActionR\x04exec\"D\n" +
+	"\x04exec\x18\x18 \x01(\v2+.onebox.faas.schedd.v1.SandboxRunExecActionR\x04exec\x12\x1b\n" +
+	"\tfull_page\x18\x19 \x01(\bR\bfullPage\x12\x10\n" +
+	"\x03pdf\x18\x1a \x01(\fR\x03pdf\"D\n" +
 	"\x16SandboxRunStorageState\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06remove\x18\x02 \x01(\bR\x06remove\"D\n" +
@@ -12850,7 +12914,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x1c\n" +
 	"\tdirection\x18\x03 \x01(\tR\tdirection\x12H\n" +
-	"\adesktop\x18\x04 \x01(\v2..onebox.faas.schedd.v1.SandboxRunDesktopActionR\adesktop\"\xe4\x01\n" +
+	"\adesktop\x18\x04 \x01(\v2..onebox.faas.schedd.v1.SandboxRunDesktopActionR\adesktop\"\x81\x02\n" +
 	"\x14SandboxRunActionDone\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x1b\n" +
 	"\texit_code\x18\x02 \x01(\x05R\bexitCode\x12\x16\n" +
@@ -12858,7 +12922,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\ttimed_out\x18\x04 \x01(\bR\btimedOut\x12\x1c\n" +
 	"\ttruncated\x18\x05 \x01(\bR\ttruncated\x12\x14\n" +
 	"\x05error\x18\x06 \x01(\tR\x05error\x12)\n" +
-	"\x10screenshot_bytes\x18\a \x01(\x03R\x0fscreenshotBytes\"\x9a\x01\n" +
+	"\x10screenshot_bytes\x18\a \x01(\x03R\x0fscreenshotBytes\x12\x1b\n" +
+	"\tpdf_bytes\x18\b \x01(\x03R\bpdfBytes\"\x9a\x01\n" +
 	"\x12SandboxRunTaskDone\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\fR\x06output\x12\x1b\n" +
@@ -13048,7 +13113,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05frame\"E\n" +
 	"\x0eAgentRunPlaced\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x17\n" +
-	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xd7\x01\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\x84\x02\n" +
 	"\x0eAgentRunBooted\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x17\n" +
 	"\aboot_ms\x18\x02 \x01(\x03R\x06bootMs\x12\x1e\n" +
@@ -13058,7 +13123,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\aactions\x18\x03 \x01(\bR\aactions\x12#\n" +
 	"\regress_policy\x18\x04 \x01(\bR\fegressPolicy\x12\x12\n" +
 	"\x04base\x18\x06 \x01(\tR\x04base\x12!\n" +
-	"\fegress_proxy\x18\a \x01(\bR\vegressProxy\">\n" +
+	"\fegress_proxy\x18\a \x01(\bR\vegressProxy\x12+\n" +
+	"\x11credential_broker\x18\f \x01(\bR\x10credentialBroker\">\n" +
 	"\x0eAgentRunOutput\x12\x16\n" +
 	"\x06stream\x18\x01 \x01(\tR\x06stream\x12\x14\n" +
 	"\x05chunk\x18\x02 \x01(\fR\x05chunk\"(\n" +

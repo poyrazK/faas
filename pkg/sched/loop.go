@@ -4441,6 +4441,9 @@ func (h *httpGatewaySynth) invokeWithStatusUsing(ctx context.Context, client *ht
 		dispatch["invocation_replayed_from"] = inv.ReplayedFromInvocationID
 		dispatch["invocation_replay_root"] = inv.ReplayRootInvocationID
 	}
+	if state.IsCronReplay(inv) {
+		dispatch["cron_id"] = *inv.CronID
+	}
 	if inv.Source == state.InvocationExclusiveOperation {
 		if inv.ExclusiveClaim == nil {
 			return inv, 0, errors.New("sched: exclusive operation dispatch has no ownership claim")

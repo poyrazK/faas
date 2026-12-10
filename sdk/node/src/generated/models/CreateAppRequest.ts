@@ -32,6 +32,10 @@ export type CreateAppRequest = {
   slug: string;
   type?: 'app' | 'function';
   /**
+   * auth creates the app for Gregale Auth (gregale auth create). One such app per account runs outside the plan's deployed apps and deploys only with a ready auth database binding; a further one is created as a plain app. Requires Gregale Auth on the account.
+   */
+  managed_kind?: 'auth';
+  /**
    * Ingress exposure for the new app. Choose internal to make it service-only; available on every plan.
    */
   visibility?: 'public' | 'internal';

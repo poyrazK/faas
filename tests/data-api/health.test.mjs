@@ -72,13 +72,16 @@ test('compiled health CLI validates runtime pool observations over trusted TLS a
     await Promise.all([serving, gateway, engine, management].map(server => new Promise(resolve => server.close(resolve))))
   })
   const env = { ...process.env, FAAS_API: `http://127.0.0.1:${management.address().port}`, FAAS_TOKEN: 'private-owner-token', SSL_CERT_FILE: cert }
-  for (const scenario of ['healthy', 'waiting', 'unsupported', 'recovered']) {
-    waiting = scenario === 'waiting' ? 2 : 0
+  // PostgREST's metrics handler runs its own SQL, so an idle API reports one
+  // waiter while health reads it; that one is not an incident (the Go tests
+  // cover a second waiter).
+  for (const scenario of ['healthy', 'idle-waiting', 'unsupported', 'recovered']) {
+    waiting = scenario === 'idle-waiting' ? 1 : 0
     supported = scenario !== 'unsupported'
     if (scenario === 'recovered') timeouts = 0
     const result = await command(process.env.DATA_API_DEV_CLI, ['--json', 'data-api', 'health', 'notes', '--timeout', '10s'], { env, timeout: 15000 }).then(value => ({ ...value, code: 0 }), error => ({ stdout: error.stdout, stderr: error.stderr, code: error.code }))
     const report = JSON.parse(result.stdout)
-    assert.equal(result.code, scenario === 'healthy' || scenario === 'recovered' ? 0 : 1)
+    assert.equal(result.code, scenario === 'unsupported' ? 1 : 0)
     assert.equal(report.readiness.state, 'ok')
     assert.equal(report.readiness.ready, true)
     assert.equal(report.partial, scenario === 'unsupported')
@@ -92,7 +95,7 @@ test('compiled health CLI validates runtime pool observations over trusted TLS a
       assert.equal(report.readiness.pool.timeouts_total, timeouts)
       assert.ok(Number.isFinite(Date.parse(report.readiness.pool.checked_at)))
     }
-    assert.equal(report.current_findings.includes('pool_waiting'), scenario === 'waiting')
+    assert.equal(report.current_findings.includes('pool_waiting'), false)
     assert.deepEqual(report.runtime, { running: runtimeVersion, current: runtimeVersion, state: 'current' })
     assert.equal(report.current_findings.includes('runtime_not_current'), false)
     assert.doesNotMatch(result.stdout + result.stderr, /private-owner-token|private-upstream-body|private-metric-label|test-only/)

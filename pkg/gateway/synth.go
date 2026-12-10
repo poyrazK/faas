@@ -544,19 +544,22 @@ func (s *SynthServer) handleSynthesize(w http.ResponseWriter, r *http.Request) {
 // function can branch on shape without re-parsing the dispatch
 // response.
 type invocationDispatchRequest struct {
-	InvocationAttempt          int               `json:"invocation_attempt,omitempty"`
-	InvocationReplayGeneration int64             `json:"invocation_replay_generation,omitempty"`
-	InvocationReplayedFrom     string            `json:"invocation_replayed_from,omitempty"`
-	InvocationReplayRoot       string            `json:"invocation_replay_root,omitempty"`
-	PlatformTenantID           string            `json:"platform_tenant_id,omitempty"`
-	InvocationID               string            `json:"invocation_id"`
-	AppID                      string            `json:"app_id"`
-	AccountID                  string            `json:"account_id,omitempty"`
-	SecuritySnapshot           string            `json:"security_snapshot,omitempty"`
-	Source                     string            `json:"source"` // async_invoke|queue|delayed_task|cron
-	Method                     string            `json:"method"`
-	Path                       string            `json:"path"`
-	Headers                    map[string]string `json:"headers,omitempty"`
+	InvocationAttempt          int    `json:"invocation_attempt,omitempty"`
+	InvocationReplayGeneration int64  `json:"invocation_replay_generation,omitempty"`
+	InvocationReplayedFrom     string `json:"invocation_replayed_from,omitempty"`
+	InvocationReplayRoot       string `json:"invocation_replay_root,omitempty"`
+	// CronID marks a replay of a cron run (ADR-20261026201726 amendment
+	// 2026-12-10); only scheduler-authored, only on source replay.
+	CronID           string            `json:"cron_id,omitempty"`
+	PlatformTenantID string            `json:"platform_tenant_id,omitempty"`
+	InvocationID     string            `json:"invocation_id"`
+	AppID            string            `json:"app_id"`
+	AccountID        string            `json:"account_id,omitempty"`
+	SecuritySnapshot string            `json:"security_snapshot,omitempty"`
+	Source           string            `json:"source"` // async_invoke|queue|delayed_task|cron
+	Method           string            `json:"method"`
+	Path             string            `json:"path"`
+	Headers          map[string]string `json:"headers,omitempty"`
 	// BodyB64 is base64-encoded so JSON encoding stays trivial and
 	// the cron path (no body) ships an empty string by default.
 	BodyB64 string `json:"body_b64,omitempty"`
@@ -675,6 +678,7 @@ func (s *SynthServer) handleInvocationDispatch(w http.ResponseWriter, r *http.Re
 		ReplayGeneration:           req.InvocationReplayGeneration,
 		ReplayedFromInvocationID:   req.InvocationReplayedFrom,
 		ReplayRootInvocationID:     req.InvocationReplayRoot,
+		CronID:                     optionalString(req.CronID),
 		PlatformTenantID:           req.PlatformTenantID,
 		ID:                         req.InvocationID,
 		AppID:                      req.AppID,
