@@ -1,4 +1,4 @@
--- filename: 20261210151711200_edge_rule_events_waf_locations_validate.sql
+-- filename: 20261210182230200_edge_rule_events_waf_locations_validate.sql
 -- migration-compat: expand
 
 -- Validates the previous migration's match-location check.
