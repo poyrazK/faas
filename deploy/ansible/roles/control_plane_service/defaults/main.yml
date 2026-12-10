@@ -20,10 +20,15 @@ faas_apid_credential_plain_lookup: true
 # save waits for a full developer build. Running environments pick patches
 # up after their next developer build boots a fresh instance.
 faas_dev_patch_delivery_enabled: true
-# ADR-1161 `gregale run --image` (POST /v1/image-runs). Enable only once the
-# image-run migration and the imaged that writes image-config columns are
-# deployed.
-faas_image_runs_enabled: false
+# ADR-1161 `gregale run --image` (POST /v1/image-runs). On since 2026-12-10:
+# the image-run migration and imaged are long deployed and the run-lifecycle
+# acceptance passed (docs/ops/evidence/20261210-run-lifecycle-functional).
+# Customers also need the image_runs capability flag (preview).
+faas_image_runs_enabled: true
+# ADR-1330 `gregale run -it --image`: attach stdin/TTY to an image run.
+# Needs faas_image_runs_enabled; TestInteractiveImageRunMetal passed
+# 2026-12-10 (pipes, tty, disconnect cancels the run).
+faas_interactive_image_runs_enabled: true
 faas_dev_bridge_gateway_url: http://127.0.0.1:8080
 faas_dev_bridge_database_url: postgres:///faas?host=/run/postgresql&user=faas
 # Managed meterd configuration is enabled by the manifest-generated

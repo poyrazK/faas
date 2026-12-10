@@ -19,7 +19,7 @@ func cmdPostgresRecovery(args []string) int {
 		return cmdPostgresRecoveryAlerts(args[1:])
 	}
 	if len(args) == 0 || args[0] != "status" {
-		PrintUsage(os.Stderr, "usage: gregale "+command+" <status|alerts>", command)
+		PrintUsage(os.Stderr, "usage: gregale "+command+" <status|alerts>", "postgres")
 		return 1
 	}
 	fs := newFlagSet(command+" status", flag.ContinueOnError)
@@ -28,7 +28,7 @@ func cmdPostgresRecovery(args []string) int {
 		return 1
 	}
 	if fs.NArg() > 1 {
-		PrintUsage(os.Stderr, "usage: gregale "+command+" status [DATABASE] [--max-age DURATION]", command)
+		PrintUsage(os.Stderr, "usage: gregale "+command+" status [DATABASE] [--max-age DURATION]", "postgres")
 		return 1
 	}
 	age, err := api.ParseManagedPostgresRestoreDrillMaxAge(*maxAge)

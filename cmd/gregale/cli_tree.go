@@ -207,6 +207,8 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261206194509: logins in and out as Playwright storageState.
 	{"sandbox browser state import", "sandbox-browser load-state"},
 	{"sandbox browser state export", "sandbox-browser save-state"},
+	{"sandbox browser pdf generate", "sandbox-browser pdf"},
+	{"sandbox browser screenshot capture", "sandbox-browser screenshot"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},
@@ -677,6 +679,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"api route migration check", "routes migration gate"},
 	{"api route migration verify", "routes migration server-check"},
 	{"app binding call", "bindings smoke"},
+	{"app binding object-storage convert", "bindings object-storage keyless"},
 	{"app binding probe-policy set", "bindings probe-policy"},
 	{"app binding verification", "bindings verification-runs"},
 	{"workflow stored failure-recovery evidence", "stored-workflows failure-recovery-evidence"},

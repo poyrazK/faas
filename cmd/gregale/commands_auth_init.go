@@ -440,7 +440,15 @@ func planAuthInit(ctx context.Context, client *api.Client, opts authInitOptions,
 		if account, err := client.Whoami(ctx); err != nil {
 			return result, existing, printErr("Could not read your plan", err)
 		} else if err := authAppRoom(account); err != nil {
-			return result, existing, printErr("No room for the Auth app", err)
+			// One Auth app runs outside the deployed apps; only when the
+			// account already has it does a full plan refuse another.
+			apps, listErr := client.ListApps(ctx)
+			if listErr != nil {
+				return result, existing, printErr("Could not list your apps", listErr)
+			}
+			if hasExemptAuthApp(apps) {
+				return result, existing, printErr("No room for the Auth app", err)
+			}
 		}
 		db, code := planAuthDatabase(ctx, client, opts, &result)
 		if code != 0 {
@@ -571,8 +579,19 @@ func planAuthDatabase(ctx context.Context, client *api.Client, opts authInitOpti
 	return db, 0
 }
 
-// authAppRoom reports why the account cannot deploy one more app (the Auth
-// app is an ordinary deployed app), or nil. Init creates the app through
+// hasExemptAuthApp reports whether the account already runs the one Auth app
+// that is not counted against its deployed apps (ADR-20261206194000).
+func hasExemptAuthApp(apps []api.AppResponse) bool {
+	for _, app := range apps {
+		if app.ManagedKind == "auth" && app.Status != "deleted" {
+			return true
+		}
+	}
+	return false
+}
+
+// authAppRoom reports why the account cannot deploy one more ordinary app,
+// or nil. A first Auth app needs no room (hasExemptAuthApp). Init creates the app through
 // POST /v1/apps with no organization or project, so apid counts it against
 // the personal quota, which is the count and limit Whoami reports.
 func authAppRoom(account api.AccountResponse) error {

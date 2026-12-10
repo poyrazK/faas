@@ -224,6 +224,10 @@ type Manifest struct {
 	// OutboundRelay turns on the ADR-989 app outbound relay
 	// (outbound_relay.go). Absent keeps GREGALE_OUTBOUND_URL closed in apps.
 	OutboundRelay OutboundRelay `yaml:"outbound_relay,omitempty"`
+
+	// AIGateway holds the AI gateway's deployment switches (ai_gateway.go).
+	// Absent keeps the AI access-token host closed.
+	AIGateway AIGateway `yaml:"ai_gateway,omitempty"`
 }
 
 // ObjectStorage is the s3-gatewayd deployment contract for the control plane.
@@ -1409,6 +1413,13 @@ type Release struct {
 	// BuilderBaseDigest is the builder base image digest. The doctor
 	// asserts `FAAS_BUILDER_BASE_REF` resolves to this digest.
 	BuilderBaseDigest string `yaml:"builder_base_digest"`
+	// AgentBaseDigest is the linux/amd64 agent-base image digest the release
+	// was built with (ADR-20261027090010 §2). Optional: when set, compute
+	// join stages ghcr.io/poyrazk/agent-base@sha256:<digest> on every compute
+	// node instead of group_vars' imaged_agent_base_ref. A release must carry
+	// this key before any release writes it (docs/release-compatibility.md):
+	// an older gregalectl rejects a key it does not know.
+	AgentBaseDigest string `yaml:"agent_base_digest,omitempty"`
 	// RuntimeBaseDigest is the runtime base image digest. The doctor
 	// asserts the runtime layer's root digest matches.
 	RuntimeBaseDigest string `yaml:"runtime_base_digest"`
@@ -1607,6 +1618,7 @@ func (m *Manifest) Validate() Errors {
 	errs = append(errs, m.ServingProbes.validate()...)
 	errs = append(errs, m.ArtifactSigner.validate()...)
 	errs = append(errs, m.WorkloadIdentity.validate()...)
+	errs = append(errs, m.AIGateway.validate(m.DNS)...)
 	if len(errs) > 0 {
 		return errs
 	}
@@ -2261,6 +2273,10 @@ func (r *Release) validate() Errors {
 			errs = append(errs, Error{x.path,
 				fmt.Sprintf("%q must be a 64-char sha256 digest", x.val)})
 		}
+	}
+	if r.AgentBaseDigest != "" && !validSHA256(r.AgentBaseDigest) {
+		errs = append(errs, Error{"release.agent_base_digest",
+			fmt.Sprintf("%q must be a 64-char sha256 digest", r.AgentBaseDigest)})
 	}
 	if len(r.RuntimeBaseRefs) != 0 {
 		expected := []string{"minimal", "debian_parent", "node22", "python312", "go124", "go124_alpine", "node24", "python313"}

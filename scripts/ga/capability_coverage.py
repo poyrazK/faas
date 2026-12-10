@@ -274,7 +274,7 @@ RULES = [
     (r"realtime", "Realtime channels"),
     (r"entit|durable-entity|__gregale/entities", "Durable entities"),
     (r"redis|valkey|^resp$", "Redis-compatible caches (Valkey)"),
-    (r"data-api|dataapi|postgres-pool|pgpool", "Data API"),
+    (r"data-api|dataapi|^datamove$|^dataimport$|postgres-pool|pgpool", "Data API"),
     (r"postgres|database|^pg-|^pgarchive$|^pgexport$|managedpostgres|managed-postgres|/databases|pgbouncer", "Managed Postgres"),
     (r"bucket|object|s3|upload-route|storage", "Object storage"),
     # --- async
@@ -432,6 +432,9 @@ PRIORITY_RULES = [
     (r"^api-discovery-enabled$", "OpenAPI:"),
     (r"^statefuldenylist$", "Stateless-contract checks"),
     (r"^observability$", "Log drains"),
+    # Billing task guides: the spend cap and the plan's egress allowance are
+    # plan usage, not the egress allowlist.
+    (r"^(spend-cap|egress-allowance)-reached$", "Plans, usage, invoices"),
 ]
 
 # Platform internals: not customer capabilities. Classified explicitly so nothing is ignored silently.

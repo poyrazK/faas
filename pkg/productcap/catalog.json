@@ -185,7 +185,7 @@
       "name": "AI managed prompts",
       "category": "data",
       "description": "Version prompts apps call by name, with canaries, rollback and evaluations.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2961,10 +2961,15 @@
       "id": "image-runs",
       "name": "Image runs",
       "category": "runtime",
-      "description": "Run a container image interactively.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/executions",
+      "description": "Run one command from a container image in a fresh, disposable microVM (`gregale run --image`).",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "operator_flag": "FAAS_IMAGE_RUNS",
+      "docs_url": "/docs/image-runs",
       "acceptance_test": "pkg/api/image_runs_test.go::TestValidateImageRunWorkdir",
       "routes": [
         "/v1/image-runs"
@@ -3430,7 +3435,7 @@
       "name": "Redis-compatible cache (Valkey)",
       "category": "data",
       "description": "Create a Redis-compatible Valkey cache that scales to zero and bind it to an app.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -4080,6 +4085,29 @@
       "docs_url": "/docs/object-storage",
       "acceptance_test": "pkg/apid/object/key_scope_test.go::TestKeyScopedBindingsNeedTheCapability",
       "parent": "object-storage"
+    },
+    {
+      "id": "object-storage-keyless-bindings",
+      "name": "Keyless bucket bindings",
+      "category": "data",
+      "description": "Bind a bucket without a stored key: the app gets 30-minute credentials from its workload identity, in the environment it was bound in.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/object-storage",
+      "acceptance_test": "pkg/apid/apidserver/workload_object_credentials_keyless_test.go::TestKeylessBucketBindingIssuesInItsEnvironment",
+      "parent": "object-storage",
+      "routes": [
+        "/v1/apps/{}/buckets/{}/compute-bindings/{}/keyless",
+        "/v1/orgs/{}/apps/{}/buckets/{}/compute-bindings/{}/keyless"
+      ],
+      "cli": [
+        "bindings object-storage keyless",
+        "bindings object-storage audit"
+      ]
     },
     {
       "id": "object-versioning",

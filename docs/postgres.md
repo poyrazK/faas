@@ -13,6 +13,26 @@ gregale postgres capabilities --region eu-central-1
 
 Operators: see the [operator guide](managed-postgres.md).
 
+## Guides
+
+- [Create a managed PostgreSQL database](postgres-create.md)
+- [Connect an app to a managed PostgreSQL database](postgres-connect-app.md)
+- [Connection pooling with managed PostgreSQL](postgres-connection-pooling.md)
+- [Run database migrations on deploy](postgres-migrations.md)
+- [Rotate managed PostgreSQL credentials](postgres-rotate-credentials.md)
+- [Diagnose a PostgreSQL connection with doctor](postgres-doctor.md)
+- [Scale-to-zero settings for managed PostgreSQL](postgres-scale-to-zero.md)
+- [Why is my PostgreSQL database awake?](postgres-why-awake.md)
+- [Managed PostgreSQL usage, limits and overage](postgres-usage-limits.md)
+- [Restore a PostgreSQL database to a point in time](postgres-point-in-time-restore.md)
+- [Undo bad data: restore and switch an app](postgres-restore-and-switch.md)
+- [Run PostgreSQL restore drills](postgres-restore-drills.md)
+- [Monitor PostgreSQL recovery](postgres-recovery-monitoring.md)
+- [Branch a managed PostgreSQL database](postgres-branches.md)
+- [Change a PostgreSQL database's compute class](postgres-resize.md)
+- [Delete, recover and purge a PostgreSQL database](postgres-delete-recover.md)
+- [Troubleshoot managed PostgreSQL](postgres-troubleshooting.md)
+
 ## Plans
 
 | Plan | Databases | Pooled storage | Compute per month | Included restore history | Restore window | Classes |
@@ -29,34 +49,12 @@ Operators: see the [operator guide](managed-postgres.md).
 - Storage is pooled across your databases: one database may use the whole
   pool.
 - Compute suspends when a database is idle, by default after 2 minutes
-  without activity. Every wake bills at least that long, so a shorter time
-  costs less and a longer one avoids more cold starts. Choose it per database
-  from 1 minute to 1 hour:
-
-  ```sh
-  gregale postgres suspend-timeout set orders-db 5m
-  gregale postgres suspend-timeout set orders-db default
-  ```
-
-  A suspended database takes the new time at once; a running one takes it
-  the next time it suspends, without dropping connections. `gregale postgres
-  get` shows the current value. Always-on compute is not part of these plans.
-- **Start with your app.** A suspended
-  database normally starts on your app's first query after idle, so that
-  request waits for the app's wake and then the database's (a few hundred
-  milliseconds). Turn on `app-wake` and the database starts as soon as
-  an app bound to it starts waking, so the two overlap:
-
-  ```sh
-  gregale postgres app-wake set orders-db on
-  gregale postgres app-wake set orders-db off
-  ```
-
-  It is off by default. Every app wake starts the database, including wakes
-  that never query it (a health check, a static page, a cron job), and each
-  start bills at least one suspend timeout of compute. A database is started
-  at most once a minute this way. `gregale postgres get` shows
-  `wake_with_app`.
+  without activity, and every wake bills at least that long. Choose the time
+  per database, from 1 minute to 1 hour, with
+  `gregale postgres suspend-timeout set`, and let a waking app start its
+  database early with `gregale postgres app-wake set`. See
+  [Scale-to-zero settings](postgres-scale-to-zero.md).
+  Always-on compute is not part of these plans.
 - Restore history (what point-in-time restore keeps) and snapshots are
   included up to the size of the storage pool, averaged over the month.
 - Without overage, storage is a limit and nothing past the plan is billed.
@@ -284,7 +282,7 @@ overlap before adding demand. The snapshot covers the whole database and
 represents planning or reservations. Live session occupancy and lock waits
 require their own observations. An expired snapshot keeps its timestamps
 and removes its numbers from the assessment. See the
-[connection budget model](data-api.md#runtime-admission-and-overload).
+[connection budget model](data-api-reference.md#runtime-admission-and-overload).
 
 Agents can use the same report through
 [`gregale_get_postgres_incident`](mcp.md#query-postgresql).
@@ -905,40 +903,17 @@ gregale postgres sql orders --write "update orders set status = 'void' where id 
 
 ## Restore to a point in time
 
-A restore creates a new database from any moment inside the restore window. The
-source database and its apps are not changed.
+A restore creates a new database from any moment inside the 7-day restore
+window. The source database and its apps are not changed.
 
 ```sh
 gregale postgres restore orders --name orders-before-import --point-in-time 2026-10-30T09:00:00Z
-gregale postgres attach orders-before-import my-api --env RESTORED_DATABASE_URL
 ```
 
-`gregale postgres get` and `gregale postgres doctor` show restore readiness.
-For automation, read the `restore_readiness` object in JSON. It shows the
-configured window, the provider's effective retention policy, and
-confirmed bounds when the provider reports the oldest recoverable point.
-The earliest bound is clamped to database creation and the current
-retention window. A `restore_history_limited` result means a shorter,
-24-hour policy applies. `restore_history_shorter_than_policy` means
-the provider's recoverable history starts later than the policy permits.
-
-If the provider reports the policy alone, readiness is `unknown` with
-`restore_history_bounds_unverified` and no range. This can happen on Neon,
-where increasing retention does not recover history already dropped.
-If reading the policy fails, readiness uses `restore_window_unknown`.
-The legacy `restore_range` field can still show configured bounds in the
-latter case. Use `restore_readiness.range` for confirmed bounds.
-
-The observation leaves sleeping databases idle. A restore verifies that
-data can be recovered at a specific point.
-
-Both commands also show `latest_restore_verification`. A `verified` result
-gives the restore point, when Gregale recorded the provider lineage check,
-and the copy's database ID and current state. Copies that have been cleaned
-up can still appear with state `deleted`. `no_evidence` means Gregale found
-no matching verification for the source's current data resource.
-`unknown` means Gregale could not determine the verification history.
-To check application data in the copy, run a separate SQL check.
+`gregale postgres get` and `doctor` show how far back you can restore
+(`restore_readiness` in JSON) and the latest verified restore. How to read
+them, and how a restored copy counts toward your plan, is in
+[Restore a database to a point in time](postgres-point-in-time-restore.md).
 
 ### Plan a restore drill
 
@@ -1159,85 +1134,25 @@ and `restore_drill_evidence_unavailable`. Blocked verdicts exit 1.
 A successful SQL check can pass while copy cleanup is pending. The gate
 uses the server clock and recorded metadata, and leaves the database idle.
 
-Attach the restored database under its own environment key when you want an
-app to read it. A source you delete while a database restored from it exists
-is kept until that copy is gone; see
-[Delete, recover and purge](#delete-recover-and-purge).
-
-The restored database counts toward your plan's database limit. When the
-account is at its limit, one restore may still go one database past it, on
-every plan:
-
-- The copy shows `restore_slot_until`, 7 days out, in `get`, `list` and the
-  API.
-- If you purge another database or upgrade before then, the copy becomes an
-  ordinary database.
-- Otherwise its delete is scheduled at `restore_slot_until`, with the usual
-  7-day undo. Its bindings are removed first. The source is never touched.
-- The account that ran the restore gets an email 48 hours before
-  `restore_slot_until` while there is still no room, and another when the
-  delete is scheduled. Recording the expiry email and scheduling deletion
-  happen together, so a worker restart cannot lose the notice.
-- A second restore past the limit while a copy holds the slot returns
-  `403 managed_postgres_restore_slot_in_use`. Purge the copy to restore again.
-- A copy can replace its source on a one-database plan: point your app at
-  the copy, then delete the source. A normal delete is enough; you do not
-  have to purge. Once the source's delete is scheduled, the copy becomes an
-  ordinary database and keeps its bindings past `restore_slot_until`. The
-  source keeps its 7-day undo, but recovering it then needs room under your
-  plan's limit (delete or purge the copy, or upgrade). A purged source is
-  kept, with its name and storage, until the copy is deleted.
-- A [rollback that restores the database](releases.md#rollbacks-that-restore-the-database)
-  never uses the slot: its copy becomes the app's database, so the account
-  needs room for it inside the limit.
+A restored copy counts toward your plan's database limit, but one restore may
+go one database past it for 7 days (`restore_slot_until`). A source you
+delete while a copy of it exists is kept until the copy is gone. See
+[the copy and your plan's database limit](postgres-point-in-time-restore.md#the-copy-and-your-plans-database-limit).
 
 ### Restore and switch an app
 
-`--switch` restores the database and moves an app to the copy in one step,
-without changing the app's code. Use it when bad data, not bad code, is the
-problem: a mistaken `DELETE`, a broken import, a job that ran twice.
+`--switch` restores the database and moves one app to the copy in one step,
+without changing its code. Use it when bad data, not bad code, is the
+problem.
 
 ```sh
 gregale postgres restore orders --name orders-0900 --point-in-time 2026-10-30T09:00:00Z --switch my-api
 ```
 
-```text
-orders is restored to 2026-10-30T09:00:00Z as a new database, orders-0900, and my-api moves to it; its code does not change.
-Writes to orders after that moment stay only in orders, which keeps every write and is no longer bound to my-api.
-my-api stops serving while it switches (usually under a minute, then a cold start).
-Type "my-api" to confirm: my-api
-restoring orders to 2026-10-30T09:00:00Z as orders-0900
-staging and verifying credentials for orders-0900
-fencing my-api; it stops serving until the switch ends
-draining my-api: 2 retired, 1 parked, 0 pending
-switching my-api to orders-0900
-resuming my-api on v42
-✓ Switched my-api to orders-0900. orders keeps every write and is no longer bound to my-api; delete it when you no longer need it.
-```
-
-It runs the same steps as a
-[rollback that restores the database](releases.md#rollbacks-that-restore-the-database),
-except that the release stays the same: restore, stage and verify credentials,
-fence and drain the app, move every binding the app has to the database in
-the scope (`--env`, default `default`) in one transaction, then resume. Until
-the bindings move, a failure or `gregale release rollback status my-api <id>
---cancel` unwinds it, and the app keeps serving on `orders`.
-
-- **Data:** the copy holds exactly what `orders` held at the restore point.
-  Writes after it are not copied; `orders` keeps them unchanged, so you can
-  compare or copy rows by hand. Nothing is lost by switching.
-- **Downtime:** the app does not serve from the fence until the first request
-  after the switch, usually under a minute plus a cold start. Instances and
-  tasks must settle within 2 minutes of the fence and the drain must finish
-  within 10, otherwise the switch fails and the app resumes on `orders`.
-- **Room:** the copy becomes the app's database, so it must fit inside your
-  plan's database limit; it cannot use the restore slot.
-- **One app per switch.** Other apps bound to `orders` stay on it.
-- `--yes` skips the prompt (scripts and `--json` need it); `--no-wait`
-  returns once the switch starts. `gregale rollback switches my-api` lists
-  switches. The API is `POST /v1/apps/{slug}/database-switches` with
-  `database_id`, `name`, `point_in_time` and an optional `scope`; it needs the
-  `postgres:manage` scope and a verified email.
+The app stops serving for about a minute plus a cold start, and the original
+database keeps every write. The steps, time limits and how to cancel are in
+[Undo bad data: restore and switch an app](postgres-restore-and-switch.md).
+The API is `POST /v1/apps/{slug}/database-switches`.
 
 ### Recovery objectives
 
@@ -1257,43 +1172,18 @@ serving.
 
 ## Branches
 
-A branch is a restore from the database's latest point: a new database that
-shares its source's storage until it is written to. Use one to test a
-migration or a destructive job against real data, then throw it away.
+A branch copies a database from its latest point, or any time in its restore
+window, and shares the source's storage until it is written to. Use one to
+try a migration or a destructive job on real data.
 
 ```sh
 gregale postgres branch orders pr-42 --ttl 2h
-gregale postgres attach pr-42 my-api-pr-42 --env DATABASE_URL
-# run migrations and tests against pr-42
 gregale postgres branch delete orders pr-42 --yes
 ```
 
-- `--from live` (the default) takes the latest point, a couple of seconds
-  before the request. `--from 2026-11-06T09:00:00Z` branches from any time in
-  the source's `restore_range`.
-- `--ttl` (5m to 30d, for example `90m`, `2h` or `7d`) purges the branch that
-  long after it is created. `get` and `list` show it as `expires_at`. At that
-  time its bindings are removed and it is purged: there is no undo window. A
-  branch that has branches of its own is kept until they are gone.
-- `gregale postgres branch list orders` lists the branches of `orders`.
-  `branch delete` purges a branch at once, and refuses a database that is not
-  a branch of the one you name.
-- The source and its apps are never changed. A source you delete while it has
-  branches is kept until they are gone.
-- A branch's name is its database name, so it is unique in your account like
-  any database name. With several databases, include the source in it, for
-  example `orders-pr-42`.
-- A branch with a TTL of 7 days or less does not count toward your plan's
-  database limit. Each plan includes short-lived branches at once: Hobby 2,
-  Pro 5, Scale 20. Past that, branch creation is refused with
-  `managed_postgres_branch_limit`; delete a branch or wait for one to expire.
-  The branch's compute and the data written to it count toward your plan's
-  usage like any database.
-- A branch with a longer TTL, or none, is an ordinary restore: it counts
-  toward your plan's database limit and may take the one restore slot past
-  it (see [Restore to a point in time](#restore-to-a-point-in-time)).
-- In the API, a restore without `point_in_time` is a branch from the latest
-  point, and `ttl_seconds` sets its expiry.
+Branches with a TTL of 7 days or less don't count toward your database limit;
+each plan allows a few at once (Hobby 2, Pro 5, Scale 20). See
+[Branch a database](postgres-branches.md).
 
 ## Change the compute class
 
@@ -1320,106 +1210,32 @@ gregale postgres resize status orders "$REQUEST_ID"
 gregale postgres usage
 ```
 
-`usage` shows this month's compute, storage, restore history and egress, and
-how many databases you have against your plan's limit. It can trail the
-databases by up to two hours.
-- Compute: `compute_cap_state` is `warning` at 80% of the month's allowance. At the
-  allowance the databases are suspended until the 1st of next month or an
-  upgrade, unless compute overage is on. A suspended database keeps its data.
-- Compute overage (`gregale postgres overage on|off`) keeps the databases
-  running past the allowance, up to twice it, and bills the excess at $0.2331
-  per CU-hour. It is off by default on Hobby and Pro and on by default on
-  Scale; turning it off on Scale is kept.
-- Storage: at the pooled storage limit, writes that would grow a database
-  fail. Reads, deletes and `VACUUM` keep working, and nothing is suspended or
-  deleted. With overage on, the limit is twice the pool, and storage past the
-  pool, averaged over the month, is billed at $0.50 per GiB-month.
-- Restore history and snapshots: `usage` shows `history_byte_seconds` (what
-  point-in-time restore keeps), `snapshot_byte_seconds` and
-  `included_history_bytes`, which equals your storage pool. Restore history
-  uses the included amount first. It grows with how much your databases write,
-  not with their size: rewriting 1 GiB a day keeps about 7 GiB with a 7-day
-  restore window. With overage on, what passes the included amount, averaged
-  over the month, is billed at $0.21 per GB-month for restore history and
-  $0.0945 per GB-month for snapshots (10^9 bytes). A month that billed it
-  keeps the charge if you turn overage off.
-- With overage off, restore history is bounded instead of billed. Once this
-  month's restore history and snapshots pass twice the included amount,
-  `usage` shows `history_state: limited` and your databases keep only the
-  last 24 hours of history until the 1st of next month, or until you turn
-  overage on. Restoring to a point older than 24 hours is refused while
-  limited, and history dropped while limited does not come back. Writes,
-  reads and data are not affected.
-- Egress: each database has its own 500 GB (10^9 bytes) monthly egress
-  allowance, separate from your apps' plan allowance. `usage` shows
-  `egress_allowance_bytes` (per database) and what all the databases sent
-  (`egress_bytes`). `egress_state` follows the database that sent the most:
-  `warning` at 80% of its limit and `held` once it reaches it. That database
-  then refuses connections until the 1st of next month; your other databases
-  and apps keep running, and the account is emailed once that month. Data a
-  database sends your app counts as database egress; private network
-  transfer (Private Link) does not. A copy of a database (a restore, a branch
-  or a PR preview copy) shares its source's 500 GB: the source and its copies
-  are held once together they sent it.
-- With egress overage on (`gregale billing egress-overage`), each database's
-  egress past its own 500 GB (shared with its copies) is billed at $0.105 per
-  GB. `egress_state` is then `overage`, and a database is held only at twice
-  its allowance.
-- Database overage counts toward your [spend cap](billing.md#spend-cap) and
-  is billed only up to it; at the cap your databases are held with
-  `hold: compute_ceiling`.
+`usage` shows this month's compute, storage, restore history and egress
+against your plan, and each database's share of the compute. In short:
 
-When the platform stops a database that is still `ready`, `get`, `list` and
-the API say why in `hold`: `compute_ceiling`, `egress`, `inactive` (the
-account is suspended), `plan_excess` or `preview` (a PR preview database once
-the account used 80% of its compute). `usage` shows `hold` when every database
-of the account is held. A held database keeps its data.
+- **Compute:** at the month's allowance, databases suspend until the 1st,
+  unless compute overage (`gregale postgres overage on`) is on.
+- **Storage:** at the pooled limit, writes that grow a database fail; reads
+  and deletes keep working.
+- **Restore history:** with overage off, a month with heavy writes keeps only
+  the last 24 hours.
+- **Egress:** each database has 500 GB a month. Past it, that database
+  refuses connections until the 1st unless egress overage is on.
 
-`usage` also splits the month's compute by database, with each one's starts
-and awake time over the last 30 days, so you can see which database used it.
+A database the platform stops shows the reason in `hold`. Prices, thresholds
+and every hold are in
+[Usage, limits and overage](postgres-usage-limits.md).
 
 ### Why is my database awake
 
-A scale-to-zero database bills compute while it is up. If it is up more than
-your traffic explains, ask what started it:
-
 ```sh
-gregale postgres activity orders-db
 gregale postgres activity orders-db --since 7d
 ```
 
-`activity` lists the database's compute starts with a likely cause for each,
-the time it stayed awake per cause, and what to do about the largest ones.
-When a setting is the fix, the hint prints it ready to run (`fix:`), for
-example `gregale postgres suspend-timeout set orders-db 1m` or
-`gregale postgres app-wake set orders-db off`; `--json` and the API return
-them as `fix_commands`.
-The cause is the first of these that matches the start's timing:
-
-| Cause | Meaning |
-|---|---|
-| `app_wake` | `app-wake` is on and an app bound to the database woke. |
-| `cron` | A cron of a bound app fired just before. The cron's path is shown. |
-| `request` | A request woke a bound app. |
-| `platform` | Gregale booted a bound app, for example to refresh its snapshot after maintenance, and the app connected while it booted. The detail says why (`snapshot_refresh`). There is nothing for you to change. |
-| `app_start` | A bound app started without a request and connected at once. |
-| `running_app` | A bound app was already running, for example holding pool connections. |
-| `external` | None of these: a local client, a BI tool, a monitor, or a copied connection string. |
-
-Causes are best guesses from timing, not billing. A cron every 15 minutes
-keeps a database with a 2-minute suspend timeout up about 13% of the time
-even when the job does nothing; run it less often, or let it skip the
-database when there is nothing to do. Starts are recorded from the usage
-sweep, so the latest can lag by up to an hour, and kept 30 days. Reading
-`activity` never wakes the database. It is also in the API
-(`GET /v1/postgres/databases/{id}/activity`) and the MCP tool
-`gregale_get_postgres_activity`.
-
-Gregale also emails you once a week about a database that was awake 6 hours
-a day or more over the last week (Monday to Monday, UTC) when one cause
-other than requests started at least half of its starts. The email names
-the cause and the fix. Requests are your app's real traffic and platform
-boots are Gregale's, so neither triggers it.
+`activity` lists what started the database (an app wake, a cron, a request,
+a client outside Gregale), how long each cause kept it up, and the command
+that fixes the largest. Reading it never wakes the database. See
+[Why is my database awake?](postgres-why-awake.md).
 
 ## Delete, recover and purge
 
@@ -1429,49 +1245,12 @@ gregale postgres recover orders
 gregale postgres delete orders --purge
 ```
 
-`delete` does not delete a ready database at once.
-- The database moves to `deleting`. Its compute stops and it refuses
-  connections.
-- Its `restorable_until`, 7 days out, shows in `get`, `list` and the API.
-- Until then, `recover` (API: `POST /v1/postgres/databases/{id}/undelete`)
-  returns it to `ready` with its data and restore history.
-- After that, it is deleted for good.
-- A database that never became ready is deleted at once.
-
-If a delete request fails while the provider is confirming that compute has
-stopped, check the database with `gregale postgres get`. Its delete may already
-be scheduled. Retrying delete finishes that step without extending the 7 days;
-`recover` can still undo it.
-
-`--purge` (API: `DELETE /v1/postgres/databases/{id}?purge=true`) deletes the
-database and its restore history at once, even during the 7 days. It cannot be
-undone through Gregale. The provider keeps the deleted data for up to 7 more
-days before it erases it.
-
-Until it is purged, a deleted database:
-- still counts toward your plan's database limit;
-- keeps its name, so creating another database with that name returns 409;
-- uses nothing from your compute allowance or storage pool, unless it has a
-  restored copy (below).
-
-A database you restored a copy from, for example the original database after
-a rollback that restored it, can be deleted while the copy lives. The copy is
-stored inside the original, so:
-- the 7 days to recover it run as usual, and its usage keeps counting, because
-  it includes the copy's;
-- after that, or at once with `--purge`, it stays in `deleting`, with
-  `last_error_code` `restore_copies_remain`. It no longer counts toward your
-  database limit, and can no longer be recovered;
-- it is deleted for good once you delete its copies. Until then its name stays
-  taken, and the storage it holds stays in your storage pool.
-
-Undelete applies the same plan check as create. A database your current plan
-no longer allows, for example after a downgrade, cannot be recovered.
-
-`delete` asks you to type the database's name. Scripts pass `--yes` (or
-`--quiet`); JSON and `--non-interactive` mode require it. A database with an
-attached app cannot be deleted. Detach the app first with
-`gregale postgres bindings delete BINDING_ID`.
+`delete` stops the database and keeps it for 7 days, during which `recover`
+brings it back with its data. `--purge` removes it and its restore history at
+once and cannot be undone. Until it is purged, a deleted database keeps its
+name and counts toward your database limit. A database with attached apps
+cannot be deleted. See
+[Delete, recover and purge](postgres-delete-recover.md).
 
 ## Dashboard
 

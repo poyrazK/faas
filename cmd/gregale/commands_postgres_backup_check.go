@@ -19,7 +19,7 @@ func cmdPostgresBackupCheck(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 1 || *maxAgeArg == "" {
-		PrintUsage(os.Stderr, "usage: gregale "+command+" DATABASE --max-age DURATION", command)
+		PrintUsage(os.Stderr, "usage: gregale "+command+" DATABASE --max-age DURATION", "postgres")
 		return 1
 	}
 	maxAge, err := api.ParseManagedPostgresRestoreDrillMaxAge(*maxAgeArg)

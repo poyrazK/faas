@@ -164,7 +164,25 @@ func newPlainReplay(parent Invocation, opts PlainInvocationReplayOptions, now ti
 		inv.ReplayRootInvocationID = parent.ID
 		inv.ReplayRootCreatedAt = cloneEventReceiptTime(&parent.CreatedAt)
 	}
+	if parent.CronID != nil {
+		// A replay of a cron run stays that cron's (ADR-20261026201726
+		// amendment 2026-12-10): it keeps the cron's one attempt, is gated by
+		// the crons capability, counts toward the cron's failure alert and is
+		// the only replay a Data API runs as its scheduled job.
+		cronID := *parent.CronID
+		inv.CronID = &cronID
+		inv.RetryPolicyJSON = json.RawMessage(CronReplayRetryPolicy)
+	}
 	return inv
+}
+
+// CronReplayRetryPolicy is a cron run replay's retry policy: one attempt, like
+// the cron run it replays.
+const CronReplayRetryPolicy = `{"max_attempts":1}`
+
+// IsCronReplay reports a replay of a cron run.
+func IsCronReplay(inv Invocation) bool {
+	return inv.Source == InvocationReplay && inv.CronID != nil && *inv.CronID != ""
 }
 
 func (m *MemStore) plainReplayParentLocked(accountID, parentID string) (Invocation, error) {

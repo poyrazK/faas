@@ -65,16 +65,21 @@ func (r *remoteServer) serveAgentKey(w http.ResponseWriter, req *http.Request, n
 		r.challenge(w)
 		return
 	}
-	if !agentKeyScopesUsable(account.KeyScopes) {
+	logsOnly := api.IsAppLogsOnlyScope(account.KeyScopes)
+	if logsOnly && (account.KeyApp == nil || !api.ValidDeployTokenFormat(token)) {
+		r.challenge(w)
+		return
+	}
+	if !logsOnly && !agentKeyScopesUsable(account.KeyScopes) {
 		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="agent apps:read"`)
-		oauthError(w, http.StatusForbidden, "insufficient_scope", "This API key is not an agent key. Create one for your agent with `gregale key create <name> --scopes agent,deploy:write` (add secrets:request, storage:manage or postgres:manage,postgres:read as needed), or connect with OAuth.")
+		oauthError(w, http.StatusForbidden, "insufficient_scope", "This API key is not an agent key. Create one for your agent with `gregale key create <name> --scopes agent,deploy:write` (add secrets:request, storage:manage or postgres:manage,postgres:read as needed), or `--scopes agent,sandboxes:write` for an agent that only uses sandboxes, or connect with OAuth.")
 		return
 	}
 	if account.KeyApp != nil && (validateSegment(account.KeyApp.ID, "app_id") != nil || validateSegment(account.KeyApp.Slug, "app") != nil) {
 		r.challenge(w)
 		return
 	}
-	if r.opts.AgentKeyToolsetSelection {
+	if r.opts.AgentKeyToolsetSelection && !logsOnly {
 		values := req.Header.Values(agentKeyToolsetsHeader)
 		if len(values) > 1 || len(values) == 1 && (len(values[0]) > 256 || strings.TrimSpace(values[0]) == "") {
 			oauthError(w, http.StatusBadRequest, "invalid_request", "Provide one non-empty Gregale-MCP-Toolsets header")
@@ -138,7 +143,14 @@ func (r *remoteServer) holdKeyConnection(hash, accountID string, scopes []string
 		r.keyConns[hash] = c
 	}
 	if c.server == nil {
-		server, management, err := newManagementServer(c.client, r.keyOptions(c))
+		var server *mcp.Server
+		var management *management
+		var err error
+		if api.IsAppLogsOnlyScope(c.scopes) {
+			server, err = newLogsOnlyServer(c.client, r.keyOptions(c))
+		} else {
+			server, management, err = newManagementServer(c.client, r.keyOptions(c))
+		}
 		if err != nil {
 			delete(r.keyConns, hash)
 			return nil, nil, err
@@ -171,7 +183,7 @@ func (r *remoteServer) keyOptions(c *keyConnection) Options {
 			capabilities = append(capabilities, scope)
 		}
 	}
-	return Options{AllowTaskInspection: r.opts.AllowTaskInspection && !c.publishingLimited && c.allowedApps == nil && slices.Contains(c.scopes, api.ScopeDeployWrite), AllowPrivateToolInvocation: r.opts.AllowPrivateToolInvocation && r.opts.AllowToolInvocation && c.allowedApps == nil, AllowToolPublishing: r.opts.AllowToolPublishing && !c.publishingLimited, AllowToolInvocation: r.opts.AllowToolInvocation && c.allowedApps == nil, Lifecycle: r.opts.Lifecycle, Telemetry: r.opts.Telemetry, auditLogger: r.opts.AuditLogger, accountID: c.accountID, grantID: c.id, Profile: "agent-key", APIBase: r.opts.APIBase, LogsAPIBase: r.opts.LogsAPIBase, Version: r.opts.Version, Timeout: r.opts.Timeout, Token: c.client.Token(), AllowWrites: r.opts.AllowWrites && slices.Contains(c.scopes, api.ScopeDeployWrite), Toolsets: toolsets, HideUnavailableCapabilities: r.opts.HideUnavailableCapabilities, Capabilities: capabilities, LocalCLI: r.grantCLI(c.accountID, c.client.Token()), uploads: r.uploads, docs: r.docs, agentKey: true, agentKeyToolsetSelection: r.opts.AgentKeyToolsetSelection, planStore: r.opts.StateStore, planNamespace: c.planNamespace, AllowedApps: c.allowedApps}
+	return Options{AllowTaskInspection: r.opts.AllowTaskInspection && !c.publishingLimited && c.allowedApps == nil && slices.Contains(c.scopes, api.ScopeDeployWrite), AllowPrivateToolInvocation: r.opts.AllowPrivateToolInvocation && r.opts.AllowToolInvocation && c.allowedApps == nil, AllowToolPublishing: r.opts.AllowToolPublishing && !c.publishingLimited, AllowToolInvocation: r.opts.AllowToolInvocation && c.allowedApps == nil, Lifecycle: r.opts.Lifecycle, Telemetry: r.opts.Telemetry, auditLogger: r.opts.AuditLogger, accountID: c.accountID, grantID: c.id, Profile: "agent-key", APIBase: r.opts.APIBase, LogsAPIBase: r.opts.LogsAPIBase, Version: r.opts.Version, Timeout: r.opts.Timeout, Token: c.client.Token(), AllowWrites: r.opts.AllowWrites && slices.Contains(c.scopes, api.ScopeDeployWrite), SandboxWrites: r.opts.AllowWrites && slices.Contains(c.scopes, api.ScopeSandboxesWrite), Toolsets: toolsets, HideUnavailableCapabilities: r.opts.HideUnavailableCapabilities, Capabilities: capabilities, LocalCLI: r.grantCLI(c.accountID, c.client.Token()), uploads: r.uploads, docs: r.docs, agentKey: true, agentKeyToolsetSelection: r.opts.AgentKeyToolsetSelection, planStore: r.opts.StateStore, planNamespace: c.planNamespace, AllowedApps: c.allowedApps}
 }
 
 // dropIdleKeyConnectionsLocked forgets key connections (of accountID, or

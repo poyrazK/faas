@@ -41,7 +41,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
 			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false);
 		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
-			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz);
+			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz, label text);
 		CREATE TABLE runtime_config_entries (config_key text NOT NULL, scope text NOT NULL, scope_id text NOT NULL,
 			effective_value jsonb, PRIMARY KEY (config_key,scope,scope_id));
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
@@ -136,7 +136,17 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261124075005 amendment 23: desktop_steps (kind CHECK v8).
 		"20261208100512100_sandbox_desktop_steps.sql", "20261208100512200_sandbox_desktop_steps_validate.sql",
 		// ADR-20261207161113 §1: docker on sandbox sessions.
-		"20261208163339100_sandbox_docker.sql"} {
+		"20261208163339100_sandbox_docker.sql",
+		// ADR-20261124075005 amendment 25: desktop_find_text (kind CHECK v9).
+		"20261209161822100_sandbox_desktop_find_text.sql", "20261209161822200_sandbox_desktop_find_text_validate.sql",
+		// ADR-20261208072512: pdf kind (kind CHECK v10) and kept PDFs.
+		"20261209180000100_sandbox_browser_pdf.sql", "20261209180000200_sandbox_browser_pdf_validate.sql",
+		// ADR-20261208174206: brokered credentials on sandbox sessions.
+		"20261209235620100_sandbox_credentials.sql", "20261209235620200_sandbox_credentials_validate.sql",
+		// ADR-20261122132055 memory delta amendment: capture delta bases.
+		"20261210095318100_sandbox_capture_delta_base.sql",
+		// ADR-20261209153953: creator key, budget charges.
+		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

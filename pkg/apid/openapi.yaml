@@ -13991,6 +13991,28 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless:
+    parameters:
+      - { name: slug, description: App whose binding stops carrying a stored key., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Logical bucket the keyless binding grants., in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: binding, description: Binding to switch to workload-identity credentials., in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: convertObjectStorageComputeBindingToKeyless
+      summary: Switch a compute binding to keyless credentials
+      description: Replaces the binding's two key variables with PREFIX_CREDENTIALS_URI (and the AWS SDK defaults when the environment has none) and delivers them with the rolling runtime refresh a rotation uses; the previous key keeps working until old instances drain, and rotation_pending is true meanwhile. Preview; 403 object_storage_keyless_unavailable until keyless bindings are released to the account, 409 object_storage_binding_keyless when the binding is already keyless.
+      tags: [storage]
+      responses:
+        '200':
+          description: Binding switched to keyless; Cache-Control no-store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectStorageComputeBinding' }
+        default:
+          description: Binding unavailable, keyless bindings not released, rotation pending, or access denied
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/apps/{slug}/buckets/{bucket}/upload-capacity:
     parameters:
       - { name: slug, description: Slug of the application that owns the bucket., in: path, required: true, schema: { type: string } }
@@ -39451,6 +39473,13 @@ paths:
         `GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}` to inspect
         queued, running, retrying, completed, or failed status and any safe
         failure reason.
+        With `fresh=true&scope=<env>`, only the deployment serving that
+        environment restarts, so a staging secret change leaves production
+        running. `production` resolves to the scope serving it; the default
+        lane, and any scope that is not a project environment, restart every
+        live deployment. When nothing of the environment is running the
+        response is `200` with `not_running` (AppRestartNotRunningResponse):
+        its next wake boots with the current configuration.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - name: fresh
@@ -39460,12 +39489,24 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: scope
+          in: query
+          required: false
+          description: Env scope whose deployment a fresh restart replaces. Requires `fresh=true`.
+          schema:
+            type: string
       responses:
+        '200':
+          description: Nothing of the named environment is running, so nothing restarted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppRestartNotRunningResponse' }
         '202':
           description: Restart accepted.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AppRestartResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -64114,16 +64155,21 @@ paths:
     post:
       tags: [storage]
       operationId: workloadObjectCredentialIssue
-      summary: Trade a binding token for a one-hour S3 credential on a granted bucket.
+      summary: Trade a binding token for a 30-minute S3 credential on a granted bucket.
       description: |
         Called by guest-init's loopback credential endpoint, not by customer
-        code. A live production instance presents its gregale:bindings
-        workload token and names a bucket its app's gregale.yaml `uses:`
-        grants (or omits the bucket when it holds exactly one bucket grant).
-        The answer is the AWS container credential shape, limited to the
-        grant's access and key prefix, and expires within the hour. Each
-        instance holds at most 8 live credentials per bucket. Gated by the
-        cross_app_bindings platform flag (off: 404).
+        code. A live instance presents its gregale:bindings workload token,
+        whose environment must match its deployment, and names a bucket. A
+        keyless compute binding the app holds in that environment answers
+        first (or the only one, when no bucket is named and the app has no
+        `uses:` bucket grants); otherwise, for production instances only, a
+        bucket its app's gregale.yaml `uses:` grants (or none named when it
+        holds exactly one bucket grant). The answer is the AWS container
+        credential shape, limited to the binding's or grant's access and key
+        prefix, and expires within 30 minutes. Each instance holds at most 8
+        live credentials per bucket. Keyless bindings are gated by the
+        object-storage-keyless-bindings capability and `uses:` grants by the
+        cross_app_bindings platform flag (neither: 404).
       security:
         - bindingsWorkloadIdentity: []
       requestBody:
@@ -89112,6 +89158,28 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless:
+    parameters:
+      - { name: organization, description: Organization owning the application whose binding becomes keyless., in: path, required: true, schema: { type: string } }
+      - { name: slug, description: Organization app whose binding stops carrying a stored key., in: path, required: true, schema: { type: string } }
+      - { name: bucket, description: Organization bucket the keyless binding grants., in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: binding, description: Organization app binding to switch to workload-identity credentials., in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: convertOrgObjectStorageComputeBindingToKeyless
+      summary: Switch an organization application bucket binding to keyless credentials
+      description: Owners and admins can switch application bindings. Requires the corresponding storage scope and current organization membership. Replaces the binding's two key variables with PREFIX_CREDENTIALS_URI and delivers them with a rolling runtime refresh; the previous key keeps working until old instances drain. Preview.
+      tags: [storage]
+      responses:
+        '200':
+          description: Organization binding switched to keyless; Cache-Control no-store
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectStorageComputeBinding' }
+        default:
+          description: Organization binding unavailable, keyless bindings not released, or access denied
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity:
     parameters:
       - { name: organization, description: Organization that owns the application and its storage catalog., in: path, required: true, schema: { type: string } }
@@ -108055,6 +108123,7 @@ components:
         transport: { type: string }
         credential_generation: { type: integer, format: int64 }
         rotation_pending: { type: boolean }
+        keyless: { type: boolean, description: 'An object storage binding without a stored key: the app gets credentials from its credentials URL (preview).' }
         consumer_state: { type: string }
         consumer_state_reason: { type: string }
         consumer_liveness: { type: string }
@@ -114702,17 +114771,22 @@ components:
           minLength: 2
           maxLength: 512
           description: "Limit the binding's key to object keys under this literal prefix, such as segments/L0/. It must end in / and may not contain *, ? or [, empty segments, or . and .. segments. Requests outside it, unscoped listings and bucket-wide settings are denied. 403 object_storage_key_scopes_unavailable until key-scoped bindings are released to the account."
+        keyless:
+          type: boolean
+          default: false
+          description: "Bind without a stored key. The app receives PREFIX_CREDENTIALS_URI instead of the two key variables and trades its workload identity there for 30-minute credentials, only in the environment the binding was created in. The first keyless binding in an environment also sets AWS_CONTAINER_CREDENTIALS_FULL_URI, AWS_ENDPOINT_URL_S3 and AWS_REGION unless the app already sets any of them. 409 object_storage_keyless_bucket_name_taken when the app already holds a keyless binding on another bucket of the same name in the environment; 403 object_storage_keyless_unavailable until keyless bindings are released to the account."
     ObjectStorageComputeBindingSecretKeys:
-      description: Names of sealed app secrets written for a compute binding; values are never returned.
+      description: Names of sealed app secrets written for a compute binding; values are never returned. A keyless binding names credentials_uri instead of access_key_id and secret_access_key.
       type: object
-      required: [endpoint, region, bucket, access_key_id, secret_access_key, addressing_style]
+      required: [endpoint, region, bucket, addressing_style]
       properties:
         endpoint: { type: string }
         region: { type: string }
         bucket: { type: string }
-        access_key_id: { type: string }
-        secret_access_key: { type: string }
+        access_key_id: { type: string, description: Variable holding the access key ID; absent for a keyless binding. }
+        secret_access_key: { type: string, description: Variable holding the secret access key; absent for a keyless binding. }
         addressing_style: { type: string }
+        credentials_uri: { type: string, description: Variable holding a keyless binding's loopback credentials URL in the AWS container credentials format. }
     ObjectStorageComputeBinding:
       description: Provider-neutral app-to-bucket compute binding. Rotation responses and binding lists set rotation_pending while the previous key remains valid during a rolling runtime refresh.
       type: object
@@ -114726,6 +114800,8 @@ components:
         credential: { $ref: '#/components/schemas/ObjectS3Credential' }
         secret_keys: { $ref: '#/components/schemas/ObjectStorageComputeBindingSecretKeys' }
         rotation_pending: { type: boolean, description: Previous key is still valid until the rolling refresh has drained old instances. }
+        keyless: { type: boolean, description: The binding holds no stored key; the app gets short-lived credentials from its workload identity. }
+        aws_sdk_defaults: { type: boolean, description: "This keyless binding also set the unprefixed AWS SDK credential, endpoint and region variables." }
     ObjectStorageComputeBindingList:
       description: Active compute bindings for one logical bucket.
       type: object
@@ -116355,8 +116431,14 @@ components:
       type: object
       required: [project_id, root_dir, ignored_paths, preview_enabled, preview_ttl_hours, preview_service_policy, production_trigger]
       properties:
+        native_preview_required:
+          type: boolean
+          description: Require an exact native response receipt for this app's GitHub preview check.
         ci_gate: { $ref: '#/components/schemas/GitHubCIGate' }
         project_id: { type: string, format: uuid }
+        workload_root_dir:
+          type: string
+          description: Repository-relative directory of this app's workload. An explicit workload directory takes precedence over the project root.
         root_dir:
           type: string
           maxLength: 255
@@ -116430,6 +116512,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        native_preview_required:
+          type: boolean
+          description: Set or clear this app's exact-release native check requirement.
         ci_gate: { $ref: '#/components/schemas/GitHubCIGate' }
         root_dir: { type: string, maxLength: 255 }
         ignored_paths:
@@ -120818,7 +120903,7 @@ components:
         label: { type: [string, "null"] , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Permission set attached to the exported key. github:manage controls customer GitHub connection stored workflow; object-storage data scopes additionally require an explicit per-bucket grant; admin remains full access."
           example: [admin]
         created_at: { type: string, format: date-time }
@@ -121286,6 +121371,10 @@ components:
         id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
         slug: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$', example: "hello-world" }
         type: { type: string, enum: [app, function] , example: "app"}
+        managed_kind:
+          type: string
+          enum: [auth]
+          description: "auth for the app the account runs for Gregale Auth outside its plan's deployed apps. Omitted for every other app."
         project_id:
           type: string
           format: uuid
@@ -123692,6 +123781,13 @@ components:
       properties:
         wake_id: { type: string, format: uuid, description: "Wake id stamped on the replacement instance and wake timeline." }
 
+    AppRestartNotRunningResponse:
+      description: "Answer to a restart scoped to one environment that found nothing of it running."
+      type: object
+      required: [not_running]
+      properties:
+        not_running: { type: boolean, description: "Always true: nothing restarted, and the environment's next wake boots with the current configuration." }
+
     RuntimeConfigRestartStatusResponse:
       description: "Durable status for an accepted fresh runtime-configuration restart."
       type: object
@@ -124031,6 +124127,10 @@ components:
           example: "hello-world"
           description: The tag- prefix is reserved for stable deployment-alias hostnames.
         type: { type: string, enum: [app, function] , example: "app"}
+        managed_kind:
+          type: string
+          enum: [auth]
+          description: "auth creates the app for Gregale Auth (gregale auth create). One such app per account runs outside the plan's deployed apps and deploys only with a ready auth database binding; a further one is created as a plain app. Requires Gregale Auth on the account."
         visibility: { type: string, enum: [public, internal], default: public, description: "Ingress exposure for the new app. Choose internal to make it service-only; available on every plan." }
         allowed_service_callers:
           type: array
@@ -141311,6 +141411,13 @@ components:
           not: { const: default }
           description: Project environment slug; the reserved app scope `default` cannot be used.
         protected: { type: boolean }
+        change_expiry_minutes:
+          type: integer
+          description: How long the environment's held changes wait for a decision, when it set its own expiry.
+        notify_channels:
+          type: array
+          items: { type: string }
+          description: Notification channels told about the environment's held changes.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         cloned_from: { type: string }
@@ -145523,12 +145630,27 @@ components:
         next_before: { type: string, description: Opaque cursor for the next older page. }
 
     UpdateProjectEnvironmentRequest:
-      description: Protection policy update for a project environment.
+      description: >-
+        Protection update for a project environment: whether it is protected,
+        its promotion backup policy, how long its held changes wait for a
+        decision, and which channels hear about them. Omitted fields stay as
+        they are; at least one is required.
       type: object
       minProperties: 1
       properties:
         promotion_backup_warn_before_seconds: { type: integer, minimum: 0 }
         protected: { type: boolean }
+        change_expiry_minutes:
+          type: integer
+          minimum: 0
+          maximum: 20160
+          description: How long a held change waits for a decision, 60 to 20160 minutes; 0 restores the default 72 hours.
+        notify_channels:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
+          description: Names of Slack or email notification channels told when a change is held, approved, rejected or expires; empty tells none.
         promotion_backup_max_age_seconds:
           description: Maximum original capture age for the latest verified portable backup at promotion admission. Zero disables the policy. A positive limit requires a protected environment and an administrator.
           type: integer
@@ -151799,7 +151921,7 @@ components:
         label: { type: [string, "null"] , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Closed permission set attached to the key. github:manage controls customer GitHub connection stored workflow; storage:manage controls bucket lifecycle/grants; storage:read and storage:write also require a matching per-bucket grant; admin remains full access."
           example: [admin]
         last_used_at: { type: [string, "null"], format: date-time }
@@ -151832,7 +151954,7 @@ components:
         label: { type: string, maxLength: 100 }
         scopes:
           type: array
-          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request"] }
+          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request", "logs:read"] }
         status: { type: string, enum: [active, grace, revoked] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
@@ -151859,8 +151981,8 @@ components:
         agent: { type: boolean, description: "Mint an app-bound headless MCP credential. Omit for a standard deploy token." }
         scopes:
           type: array
-          description: "Requires agent=true. Agent and apps:read are included; omitted scopes also include deploy:write."
-          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request"] }
+          description: "Requires agent=true. Use logs:read alone for an app runtime logs-only token. Other sets include agent and apps:read; omitted scopes also include deploy:write."
+          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request", "logs:read"] }
         label: { type: string, maxLength: 100 }
         expires_at: { type: string, format: date-time, description: "Optional future expiry; defaults to 90 days and is capped at 365 days." }
 
@@ -151888,7 +152010,7 @@ components:
         label: { type: string, maxLength: 100 , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project." }
@@ -151924,7 +152046,7 @@ components:
         label: { type: string, maxLength: 100 , example: "ci-deploy"}
         scopes:
           type: array
-          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
+          items: { type: string, enum: [admin, apps:read, deploy:write, secrets:read, secrets:write, usage:read, runs:read, runs:write, sandboxes:read, sandboxes:write, env:read, env:write, registry_credentials:read, registry_credentials:write, upstreams:write, metrics:write, delayed_tasks:read, delayed_tasks:write, events:publish, queues:send, queues:consume, apps:invoke, storage:manage, storage:read, storage:write, postgres:manage, postgres:read, data:read, project_environments:read, project_environments:qualify, github:manage] }
           description: "Requested permission set for the org-scoped key. Unknown scopes are rejected; github:manage controls customer GitHub connection stored workflow; object-storage data scopes also require an explicit logical-bucket grant. The legacy and org-scoped key vocabularies remain identical."
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Slugs of the organization's projects the key is limited to. Only an agent key can be limited; it then reaches only those projects' apps and cannot carry Postgres scopes. Omit for every project." }
@@ -152269,12 +152391,12 @@ components:
     # ─── Secrets ──────────────────────────────────────────────────────────
 
     PutAppSecretRequest:
-      description: "Set a secret: key name and plaintext (sealed at rest immediately, plaintext discarded after seal). secret_class is optional; omission preserves an existing class and defaults new rows to persistent. Ephemeral values prevent future init/warm captures for the app scope; older artifacts age out under normal snapshot garbage collection."
+      description: "Set a secret: key name and plaintext (sealed at rest immediately, plaintext discarded after seal). secret_class is optional; omission preserves an existing class and defaults new rows to persistent. Ephemeral values prevent future init/warm captures for the app scope; older artifacts age out under normal snapshot garbage collection. Build values reach builds only (Compose build.secrets), never the running app."
       type: object
       required: [value]
       properties:
         value: { type: string, description: 'Plaintext. Sealed server-side; never persisted in plaintext.' , example: "sk_test_secret_value"}
-        secret_class: { type: string, enum: [persistent, ephemeral], description: "Optional snapshot-retention policy. Ephemeral secrets cause their runtime VM to be destroyed instead of creating warm or init snapshots when parked; new requests cold-boot." }
+        secret_class: { type: string, enum: [persistent, ephemeral, build], description: "Optional delivery policy. Ephemeral secrets cause their runtime VM to be destroyed instead of creating warm or init snapshots when parked; new requests cold-boot. Build secrets reach builds only and are never delivered to the running app." }
 
     RotateAppSecretRequest:
       description: |
@@ -152324,7 +152446,7 @@ components:
           pattern: '^([a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?|__all__)$'
           maxLength: 40
           example: "prod"
-        secret_class: { type: string, enum: [persistent, ephemeral], description: "Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope." }
+        secret_class: { type: string, enum: [persistent, ephemeral, build], description: "Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope; build values reach builds only." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         kid: { type: string, description: "age-1.. recipient string of the host identity that sealed this row. Empty for rows sealed before migration 00166.", example: "age1q..." }
@@ -152399,7 +152521,7 @@ components:
           maxLength: 40
           example: "staging"
         key: { type: string, pattern: '^[A-Za-z][A-Za-z0-9_]*$', maxLength: 128, example: "DATABASE_URL" }
-        secret_class: { type: string, enum: [persistent, ephemeral], description: "Retention class applied to the named secret in this scope; ephemeral disables init and warm captures." }
+        secret_class: { type: string, enum: [persistent, ephemeral, build], description: "Class applied to the named secret in this scope; ephemeral disables init and warm captures, build keeps it out of the running app." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         kid: { type: string, description: "age-1.. recipient string of the host identity that sealed this row. Empty for rows sealed before migration 00166. Mirrors the `kid` field on the parent `AppSecretResponse` — see that schema for the cross-reference.", example: "age1q..." }
@@ -156305,8 +156427,8 @@ components:
           x-issue: "adr-92"
         secret_class:
           type: string
-          enum: [persistent, ephemeral]
-          description: "Retention treatment for this envelope: persistent values may be present in VM state, while ephemeral values prohibit init and warm snapshot publication for the app scope."
+          enum: [persistent, ephemeral, build]
+          description: "Retention treatment for this envelope: persistent values may be present in VM state, ephemeral values prohibit init and warm snapshot publication for the app scope, and build values reach builds only."
           x-since: "2026-09"
           x-issue: "secrets-ephemeral"
         ciphertext:

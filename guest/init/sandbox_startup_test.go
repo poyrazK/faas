@@ -43,7 +43,7 @@ func TestRunSandboxStartup(t *testing.T) {
 	m := sandboxManifest{StartCmd: "echo starting; sleep 2; touch " + marker + "; sleep 30",
 		ReadyCmd: "test -e " + marker, ReadyTimeoutMs: 15_000}
 	start := time.Now()
-	if err := runSandboxStartup(context.Background(), runner, m, dir, dir, &out, log); err != nil {
+	if err := runSandboxStartup(context.Background(), runner, m, dir, dir, nil, &out, log); err != nil {
 		t.Fatal(err)
 	}
 	if took := time.Since(start); took < 2*time.Second {
@@ -58,10 +58,10 @@ func TestRunSandboxStartup(t *testing.T) {
 	}
 
 	m = sandboxManifest{ReadyCmd: "exit 1", ReadyTimeoutMs: 2_000}
-	if err := runSandboxStartup(context.Background(), runner, m, dir, dir, io.Discard, log); !errors.Is(err, errSandboxNotReady) {
+	if err := runSandboxStartup(context.Background(), runner, m, dir, dir, nil, io.Discard, log); !errors.Is(err, errSandboxNotReady) {
 		t.Fatalf("never ready = %v", err)
 	}
-	if err := runSandboxStartup(context.Background(), runner, sandboxManifest{}, dir, dir, io.Discard, log); err != nil {
+	if err := runSandboxStartup(context.Background(), runner, sandboxManifest{}, dir, dir, nil, io.Discard, log); err != nil {
 		t.Fatalf("no commands = %v", err)
 	}
 }

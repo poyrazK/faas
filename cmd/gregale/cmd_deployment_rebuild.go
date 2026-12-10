@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"os"
 	"strings"
 	"time"
 
@@ -21,6 +22,10 @@ func cmdDeploymentRebuild(args []string) int {
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
+	if fs.NArg() != 1 {
+		PrintUsage(os.Stderr, "usage: gregale release rebuild DEPLOYMENT [--cache reuse|bypass | --rebuild ID [--apply] [--watch [--timeout DURATION]]]", "release-rebuild")
+		return 1
+	}
 	deployment := fs.Arg(0)
 	if *watch && (*id == "" || *timeout <= 0) {
 		return printErr("Invalid rebuild watch", errors.New("--watch requires --rebuild ID and a positive timeout"))
@@ -28,6 +33,7 @@ func cmdDeploymentRebuild(args []string) int {
 	if fs.NArg() != 1 || !api.ValidDeploymentResponseCheckID(deployment) ||
 		(*id == "" && (*apply || *cacheMode != "" && !api.ValidDeploymentRebuildCache(*cacheMode))) ||
 		(*id != "" && (*cacheMode != "" || !api.ValidDeploymentResponseCheckID(*id))) {
+		PrintUsage(os.Stderr, "usage: gregale release rebuild DEPLOYMENT (--cache reuse|bypass | --rebuild ID [--apply] [--watch [--timeout DURATION]])", "release-rebuild")
 		return printErr("Invalid deployment rebuild", errors.New("supply the deployment ID and either --cache reuse|bypass or --rebuild ID [--apply]"))
 	}
 	if *cacheMode == "" {

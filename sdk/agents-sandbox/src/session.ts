@@ -58,7 +58,8 @@ export type GregaleBrowserAction = {
     | 'network_body'
     | 'har'
     | 'storage_state_import'
-    | 'storage_state_export';
+    | 'storage_state_export'
+    | 'pdf';
   url?: string;
   ref?: number;
   text?: string;
@@ -72,6 +73,13 @@ export type GregaleBrowserAction = {
   tab?: number;
   maxChars?: number;
   screenshot?: boolean;
+  /**
+   * With `screenshot`: the whole page, not the viewport (ADR-20261208072512
+   * §1); each side at most 16384 px, the JPEG within 1 MiB.
+   */
+  fullPage?: boolean;
+  /** A pdf action's file and print options (ADR-20261208072512 §2). */
+  pdf?: GregalePdfOptions;
   /** The capture reads' fields (ADR-20261206083500 §4). */
   limit?: number;
   after?: number;
@@ -179,6 +187,38 @@ export type GregaleConsolePage = { entries: GregaleConsoleEntry[]; nextAfter: nu
 /** One request's kept body: text, or base64 when `encoding` says so. */
 export type GregaleNetworkBody = { entry: number; mimeType: string; encoding: 'text' | 'base64'; body: string; truncated: boolean };
 
+/**
+ * Print options for `pdf()` (ADR-20261208072512 §2): Playwright's
+ * `page.pdf()` options. Lengths are CSS lengths such as `1cm`, `0.5in`,
+ * `10mm` or `20px`.
+ */
+export type GregalePdfOptions = {
+  /** Where to write it under /workspace; /workspace/page.pdf by default. */
+  path?: string;
+  format?: 'Letter' | 'Legal' | 'Tabloid' | 'Ledger' | 'A0' | 'A1' | 'A2' | 'A3' | 'A4' | 'A5' | 'A6';
+  width?: string;
+  height?: string;
+  landscape?: boolean;
+  /** 0.1 to 2. */
+  scale?: number;
+  printBackground?: boolean;
+  /** Such as `1-5, 8, 11-13`. */
+  pageRanges?: string;
+  margin?: { top?: string; right?: string; bottom?: string; left?: string };
+  displayHeaderFooter?: boolean;
+  /** HTML; elements with class date, title, url, pageNumber or totalPages are filled in. */
+  headerTemplate?: string;
+  footerTemplate?: string;
+  preferCSSPageSize?: boolean;
+  /** Bookmarks from the headings. */
+  outline?: boolean;
+  /** An accessible (tagged) PDF. */
+  tagged?: boolean;
+};
+
+/** A printed PDF: the workspace file, its bytes, and the kept copy's URL. */
+export type GregalePdf = { path: string; bytes: number; pdfUrl: string; data: Uint8Array };
+
 /** A browser action's end: the page snapshot as `result`, or why it failed. */
 export type GregaleBrowserActionResult = {
   seq: number;
@@ -187,6 +227,8 @@ export type GregaleBrowserActionResult = {
   result?: unknown;
   output?: string;
   screenshotUrl?: string;
+  /** Serves a pdf action's kept PDF for a day after the session ends. */
+  pdfUrl?: string;
 };
 
 /** A live view link for a person, valid until `expiresAt`. */
@@ -200,7 +242,32 @@ type ActionResultView = {
   result?: unknown;
   output?: string;
   screenshot_url?: string;
+  pdf_url?: string;
 };
+
+/** The pdf field of an action's body, in the API's snake case. */
+function pdfBody(p: GregalePdfOptions | undefined): Record<string, unknown> | undefined {
+  if (p === undefined) {
+    return undefined;
+  }
+  return {
+    path: p.path,
+    format: p.format,
+    width: p.width,
+    height: p.height,
+    landscape: p.landscape,
+    scale: p.scale,
+    print_background: p.printBackground,
+    page_ranges: p.pageRanges,
+    margin: p.margin,
+    display_header_footer: p.displayHeaderFooter,
+    header_template: p.headerTemplate,
+    footer_template: p.footerTemplate,
+    prefer_css_page_size: p.preferCSSPageSize,
+    outline: p.outline,
+    tagged: p.tagged,
+  };
+}
 
 function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
   return {
@@ -218,6 +285,8 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     tab: a.tab,
     max_chars: a.maxChars,
     screenshot: a.screenshot,
+    full_page: a.fullPage,
+    pdf: pdfBody(a.pdf),
     limit: a.limit,
     after: a.after,
     url_contains: a.urlContains,
@@ -939,6 +1008,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
           ...(res.result !== undefined ? { result: res.result } : {}),
           ...(res.output ? { output: res.output } : {}),
           ...(res.screenshot_url ? { screenshotUrl: res.screenshot_url } : {}),
+          ...(res.pdf_url ? { pdfUrl: res.pdf_url } : {}),
         };
       }
       if (Date.now() >= deadline) {
@@ -1027,6 +1097,26 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     } finally {
       await this.#remove(path).catch(() => undefined);
     }
+  }
+
+  /**
+   * Prints the browser's active tab to a PDF (ADR-20261208072512), with
+   * Playwright's `page.pdf()` options. The file is written into the
+   * workspace (`/workspace/page.pdf` by default), and Gregale keeps a copy
+   * for a day after the session ends at `pdfUrl`; `data` is that copy.
+   */
+  async pdf(options: GregalePdfOptions = {}): Promise<GregalePdf> {
+    const res = await this.browserAction({ kind: 'pdf', pdf: options });
+    if (res.exitCode !== 0 || res.result === undefined) {
+      throw new SandboxError(res.output || 'browser pdf failed', 'runtime_error', { seq: res.seq });
+    }
+    const written = res.result as { path: string; bytes: number };
+    if (!res.pdfUrl) {
+      throw new SandboxError(`the PDF was written to ${written.path} but Gregale could not keep a copy; read it with readFile`,
+        'runtime_error', { seq: res.seq, path: written.path });
+    }
+    const data = await this.#api.controlBytes('GET', res.pdfUrl);
+    return { path: written.path, bytes: written.bytes, pdfUrl: res.pdfUrl, data };
   }
 
   async #captureRead<T>(action: GregaleBrowserAction): Promise<T> {

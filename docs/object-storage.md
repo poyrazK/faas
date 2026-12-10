@@ -17,6 +17,24 @@ stay stateless: a bucket is not a disk mounted into the VM.
 > sections below mark them. Gregale's storage region does not support
 > versioning or Object Lock yet.
 
+## Guides
+
+- [Use the S3 API with Gregale object storage](object-storage-s3-api.md)
+- [Use boto3 with Gregale object storage](object-storage-boto3.md)
+- [Use the AWS SDK for JavaScript with Gregale object storage](object-storage-aws-sdk-js.md)
+- [Use the AWS CLI with Gregale object storage](object-storage-aws-cli.md)
+- [Give an app access to a bucket](object-storage-app-access.md)
+- [Limit an app to one key prefix of a bucket](object-storage-key-prefix.md)
+- [Share and upload single objects with signed URLs](object-storage-signed-urls.md)
+- [Accept uploads on your app's hostname with upload routes](object-storage-upload-routes.md)
+- [Upload large objects with the multipart API](object-storage-multipart-uploads.md)
+- [Upload and download large files with the Gregale CLI](object-storage-cli-transfers.md)
+- [Sync a local directory to a bucket](object-storage-sync.md)
+- [Run code when a file is uploaded to a bucket](object-storage-upload-triggers.md)
+- [Serve static files from a public bucket](object-storage-public-buckets.md)
+- [Copy objects between buckets](object-storage-copy-objects.md)
+- [Fix common object storage errors](object-storage-troubleshooting.md)
+
 ## Plans and pricing
 
 Object storage is available on every plan. Each plan includes an amount of
@@ -1322,6 +1340,79 @@ Or `gregale add bucket segments --app store --permission write --key-prefix v1/L
 - The key keeps its prefix through rotation and environment clones.
 - Until key-scoped bindings are released to your account, a binding with
   `key_prefix` is refused with `403 object_storage_key_scopes_unavailable`.
+
+### Keyless bindings (preview)
+
+A keyless binding gives your app the same bucket, permission and key prefix
+without a stored key. Your app trades its workload identity for a credential
+that lasts 30 minutes, and only in the environment the binding was created in.
+A leaked credential stops working within 30 minutes, and right away when you
+revoke the binding or the instance stops.
+
+```sh
+gregale add bucket assets --app my-api --keyless
+```
+
+```yaml
+buckets:
+  - bucket: assets
+    permission: read_write
+    keyless: true
+```
+
+Your app receives `<PREFIX>_ENDPOINT`, `_REGION`, `_BUCKET`,
+`_ADDRESSING_STYLE` and `_CREDENTIALS_URI`. The two key variables are not set.
+The first keyless binding in an environment also sets
+`AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_ENDPOINT_URL_S3` and `AWS_REGION`,
+so a default AWS SDK client works with no settings beyond path-style
+addressing:
+
+```js
+import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+
+const s3 = new S3Client({ forcePathStyle: true });
+await s3.send(new PutObjectCommand({ Bucket: process.env.GREGALE_S3_ASSETS_BUCKET, Key: "hello.txt", Body: "hi" }));
+```
+
+```python
+import boto3, os
+from botocore.config import Config
+
+s3 = boto3.client("s3", config=Config(s3={"addressing_style": "path"}))
+s3.put_object(Bucket=os.environ["GREGALE_S3_ASSETS_BUCKET"], Key="hello.txt", Body=b"hi")
+```
+
+The SDK reads credentials from the local endpoint and refreshes them before they
+expire. If your app already sets any of those AWS variables (or
+`AWS_DEFAULT_REGION`), the binding leaves them alone and `aws_sdk_defaults` is
+false. In that case, point one client at `<PREFIX>_CREDENTIALS_URI` as its
+container credentials URL and at `<PREFIX>_ENDPOINT`. With two keyless
+bindings, the defaults belong to the first; name the bucket on the second's
+`_CREDENTIALS_URI`, which already carries `?bucket=`.
+
+- To switch an existing binding, run
+  `gregale app binding object-storage convert my-api assets BINDING_ID --wait`.
+  Instances roll onto the new variables, and the old key stops when the
+  refresh finishes. To go back, bind again without `--keyless`.
+- To find the bindings that still hold a stored key, run
+  `gregale app binding object-storage audit` (every app you can see) or
+  `gregale app binding object-storage audit my-api`. To switch all of one
+  app's, run `gregale app binding object-storage convert my-api --all --wait`:
+  it asks once (or pass `--yes`), switches each binding, keeps going past a
+  refusal and exits 1 if any binding did not finish.
+- A keyless binding has no key to rotate: `rotate` answers
+  `409 object_storage_binding_keyless`.
+- In one environment, an app cannot hold keyless bindings on two buckets with
+  the same name (its own and a borrowed one):
+  `409 object_storage_keyless_bucket_name_taken`.
+- Code running outside Gregale cannot use a keyless binding; keep a keyed
+  binding or an API key for it.
+- An environment clone copies a keyless binding as keyless, with the AWS SDK
+  defaults when the source binding set them.
+- If gregale.yaml declares the bucket, set `keyless: true` on its entry after
+  switching, or the next deploy refuses the mismatch.
+- Until keyless bindings are released to your account, `keyless` is refused
+  with `403 object_storage_keyless_unavailable`.
 
 ## API keys and bucket grants
 

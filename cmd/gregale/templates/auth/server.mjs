@@ -26,6 +26,7 @@ import { bodyField, matchesTestCode, testAddressRequest, testEmail, testPhone, t
 import { accessTokenClaims, authorizationDetails, authorizationResource, bearerClaims, clientTokenAllowed, consentLocation, isClientToken, registeredClients, wellKnownPath } from './oauth.mjs'
 import { createLegacySignIn, legacySession } from './legacy.mjs'
 import { createAuthenticator, createRateLimiter, issueToken, isServiceAccountToken, OAuthError, serviceAccountAllowed, tokenRequest, verificationKeys, verifyToken } from './serviceaccounts.mjs'
+import { forwarderSecrets, trustForwardedClient } from './forwarded.mjs'
 
 const prefix = '/auth/v1'
 const authzPrefix = '/authz/v1/'
@@ -184,7 +185,7 @@ function tokenReply(res, status, payload, headers = {}) {
   res.end(JSON.stringify(payload))
 }
 
-export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bodyBytes, authz, ui, realtime, admin, settings, smsCountries = null, scim, oauth = null, serviceAccounts = null, attempts = null, adminKeys = [], signIns = null, sends = null, captcha = false, securityLog = null, testUsers = null, goTrue = null, testLookups = null, legacy = null } = {}) {
+export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bodyBytes, authz, ui, realtime, admin, settings, smsCountries = null, scim, oauth = null, serviceAccounts = null, attempts = null, adminKeys = [], signIns = null, sends = null, captcha = false, securityLog = null, testUsers = null, goTrue = null, testLookups = null, legacy = null, forwarders = [] } = {}) {
   // signedIn records a session GoTrue handed this client (security.mjs). A
   // session only a redirect showed (an email link scanner may follow it)
   // neither alerts nor trusts its network, and a refreshed one trusts only
@@ -197,6 +198,8 @@ export function createServer({ upstreamPort = gotrue.port, bodyBytes = limits.bo
       .catch(logFailure('sign_in_record_failed'))
   }
   return http.createServer((req, res) => {
+    // A Data API's /auth/v1 forwards its client's address, signed (forwarded.mjs).
+    trustForwardedClient(req, forwarders)
     // A third-party OAuth client's token is good here only for userinfo.
     const bearer = bearerClaims(req.headers.authorization)
     if (isClientToken(bearer) && !clientTokenAllowed(req.method, req.url)) return problem(res, 403, 'oauth_client_token')
@@ -799,7 +802,7 @@ export function start(env = process.env) {
   // they are written.
   let lifecyclePublisher = null
   const securityLog = createSecurityLog({ pool, secret: config.gotrueEnv.GOTRUE_JWT_SECRET, written: () => lifecyclePublisher?.poke() })
-  const server = createServer({ authz, ui, realtime, admin, // Admin keys are not listed in the public settings; the CLI asks
+  const server = createServer({ authz, ui, realtime, admin, forwarders: forwarderSecrets(env), // Admin keys are not listed in the public settings; the CLI asks
     // /settings/v1/admin-keys/<ID> for each key it finds among the secrets.
     settings: config.settings, adminKeys: adminKeySummary(adminKeys), smsCountries: config.smsCountries, scim, oauth, serviceAccounts, attempts,
     // Trusted networks and new-device alerts, and message budgets.

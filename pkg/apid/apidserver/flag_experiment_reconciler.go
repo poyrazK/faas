@@ -78,7 +78,6 @@ func (r *flagExperimentReconciler) runPass(ctx context.Context, now time.Time) {
 	// their plan's retention go even while analytics or flags are off.
 	r.sweepAnalytics(ctx, now)
 	r.server.foldRequestEvents(ctx, now)
-	r.refreshCohorts(ctx, now)
 	if !r.server.platformFlagOn(platformflags.CustomerFlags) {
 		return
 	}
@@ -128,10 +127,7 @@ func (r *flagExperimentReconciler) sweepAnalytics(ctx context.Context, now time.
 	if !ok {
 		return
 	}
-	retention := map[string]int{}
-	for _, p := range []api.Plan{api.PlanFree, api.PlanHobby, api.PlanPro, api.PlanScale} {
-		retention[string(p)] = p.AnalyticsRetentionDays()
-	}
+	retention := analyticsRetentionByPlan()
 	if _, err := store.SweepAnalyticsEvents(ctx, now, retention, api.AnalyticsSweepBatch, analyticsSweepBatches); err != nil {
 		r.warn(ctx, "product analytics: retention sweep failed", err)
 	}

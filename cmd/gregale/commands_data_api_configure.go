@@ -155,6 +155,9 @@ type dataAPIConfigureReceipt struct {
 	Pool                 string `json:"pool,omitempty"`
 	ServerKeyConcurrency string `json:"server_key_concurrency,omitempty"`
 	ServerKeyRateLimit   string `json:"server_key_rate_limit,omitempty"`
+	// PerInstanceConcurrency is the scale-out point --pool set: requests in
+	// flight on one instance before the platform adds another.
+	PerInstanceConcurrency int `json:"per_instance_concurrency,omitempty"`
 	// MCP is the MCP data tool state after --mcp (ADR-20261129150000).
 	MCP       *api.DataAPIMCPSettingsResponse `json:"mcp,omitempty"`
 	Changed   []string                        `json:"changed"`
@@ -342,7 +345,7 @@ func cmdDataAPIConfigure(args []string) int {
 	}
 	printDataAPIMCPNote(mcp, app, receipt.Restarted || receipt.Parked)
 	if *aggregates == "on" {
-		_, _ = fmt.Fprintln(osStdout, "Aggregates require the SQL deadline functions; install them first (docs: https://gregale.dev/docs/data-api#sql-deadlines-across-transaction-retries).")
+		_, _ = fmt.Fprintln(osStdout, "Aggregates require the SQL deadline functions; install them first (docs: https://gregale.dev/docs/data-api-reference#sql-deadlines-across-transaction-retries).")
 	}
 	if !receipt.Restarted && !receipt.Parked {
 		_, _ = fmt.Fprintf(osStdout, "Run gregale data-api refresh %s to apply the settings.\n", app)

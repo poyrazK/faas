@@ -20,9 +20,11 @@ shop-auth`. Then it:
 1. Reuses an Auth app of that name if one is running. Otherwise it reuses the
    database `--database` names or `NAME-db`, or creates `NAME-db` (a
    development database that scales to zero). It shows what your plan
-   includes and asks first, and stops before creating anything when your
-   plan has no room for one more deployed app. Pass `--yes` in scripts and
-   agents.
+   includes and asks first. Your first Auth app doesn't count against your
+   plan's deployed apps, so it fits beside the one app a Free account
+   deploys. A second Auth app counts like any other app, and init stops
+   before creating anything when your plan has no room for it. Pass
+   `--yes` in scripts and agents.
 2. Creates and deploys the Auth app as `gregale auth create` does. Sign-ins
    return to the framework's local dev URL unless you pass `--site-url`.
    Pass an email provider too, or add one before anyone signs up: without
@@ -1796,6 +1798,24 @@ The supported hashers are:
 - `sha256`, `sha512` and `md5` (unsalted);
 - `sha256_salted` and `sha512_salted` (`salt$hex`);
 - `scrypt` (`$scrypt$n=…,r=…,p=…$salt$hash`).
+
+### From Supabase
+
+`gregale data-api move supabase` writes the project's Auth users to a JSON
+Lines file (see [Move from Supabase](data-api-reference.md#move-from-supabase-or-another-postgres)).
+Import it with `--from supabase`:
+
+```sh
+gregale auth import shop-auth --from supabase --file gregale-move-shop-data-default-users.jsonl --dry-run
+```
+
+Users keep their Supabase IDs and bcrypt hashes, so rows keyed by
+`auth.uid()` still match and passwords keep working. Deleted, anonymous and
+currently banned users are left out. Without the move, export the same shape
+yourself: one JSON object per user with `id`, `email`, `encrypted_password`,
+`email_confirmed_at`, `phone`, `phone_confirmed_at`, `raw_user_meta_data`,
+`raw_app_meta_data`, `is_anonymous`, `deleted_at`, `banned_until` and
+`identities` (`provider`, `provider_id`, `email`).
 
 ### Old passwords for Cognito and Auth0 users
 

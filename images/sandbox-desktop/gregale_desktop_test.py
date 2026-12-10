@@ -1477,5 +1477,164 @@ class Profile(unittest.TestCase):
             self.assertIn(gd.parse([name]).cmd, gd.COMMANDS)
 
 
+def tsv(*words):
+    """Tesseract TSV of word rows: (text, left, top, width, height, conf) in
+    the OCR_SCALE-times screen."""
+    head = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+    rows = [f"5\t1\t1\t1\t1\t{i}\t{l}\t{t}\t{w}\t{h}\t{c}\t{text}" for i, (text, l, t, w, h, c) in enumerate(words, 1)]
+    return "\n".join([head, "1\t1\t0\t0\t0\t0\t0\t0\t2560\t1600\t-1\t"] + rows)
+
+
+# A menu bar and a dialog, at twice the screen's size as Tesseract reads it.
+SCREEN_TSV = tsv(("File", 20, 10, 60, 30, 95), ("Edit", 120, 10, 60, 30, 94),
+                 ("Save", 400, 600, 80, 30, 92), ("Save", 600, 600, 80, 30, 91), ("as...", 690, 600, 70, 30, 90),
+                 ("Cancel", 800, 600, 120, 30, 96), ("noise", 1000, 1000, 50, 30, 12))
+
+
+class FindText(unittest.TestCase):
+    """Text on the screen (ADR-20261124075005 amendment 25)."""
+
+    def words(self):
+        return gd.ocr_words(ocr=SCREEN_TSV)
+
+    def test_words_are_in_screen_pixels(self):
+        words = self.words()
+        self.assertEqual([w["text"] for w in words], ["File", "Edit", "Save", "Save", "as...", "Cancel", "noise"])
+        self.assertEqual((words[0]["x"], words[0]["y"], words[0]["width"], words[0]["height"]), (10, 5, 30, 15))
+
+    def test_low_confidence_words_only_when_nothing_else_matches(self):
+        # "noise" (confidence 12) is found only because nothing confident is.
+        self.assertEqual([m["confidence"] for m in gd.find_text("noise", self.words())], [12])
+        # A confident match keeps low-confidence ones out.
+        words = gd.ocr_words(ocr=tsv(("Open", 100, 100, 80, 30, 95), ("Open", 900, 900, 80, 30, 5)))
+        self.assertEqual(len(gd.find_text("open", words)), 1)
+
+    def test_button_borders_split_phrases(self):
+        # Chromium buttons as Tesseract reads them: borders become "||" words.
+        row = gd.ocr_words(ocr=tsv(("Save", 142, 584, 70, 24, 96), ("draft", 223, 584, 63, 24, 96), ("||", 300, 576, 12, 44, 82),
+                                   ("Cancel", 328, 584, 97, 24, 96), ("||", 440, 580, 14, 36, 90),
+                                   ("Submit", 469, 584, 98, 24, 96), ("order", 577, 584, 73, 24, 95), ("|", 664, 580, 2, 36, 96)))
+        self.assertEqual([" ".join(w["text"] for w in p) for p in gd.text_phrases(row)], ["Save draft", "Cancel", "Submit order"])
+        self.assertTrue(gd.find_text("Cancel", row)[0]["exact"])
+        self.assertTrue(gd.find_text("submit order", row)[0]["exact"])
+        # The same row read live, a border as "|}" (2026-12-09 on the test host).
+        live = gd.ocr_words(ocr=tsv(("|", 124, 580, 2, 36, 96), ("Save", 142, 584, 70, 24, 96), ("draft", 223, 584, 63, 24, 96),
+                                    ("|}", 300, 580, 12, 36, 71), ("Cancel", 328, 584, 97, 24, 96), ("||", 440, 580, 14, 36, 78),
+                                    ("Submit", 469, 584, 98, 24, 96), ("order", 577, 584, 73, 24, 96), ("|", 664, 580, 2, 36, 96)))
+        for q in ("Save draft", "Cancel", "Submit order"):
+            self.assertTrue(gd.find_text(q, live)[0]["exact"], q)
+
+    def test_confusable_letters_match(self):
+        # Thunar's "invoice-2026-11.xlsx" as Tesseract read it, at confidence 0.
+        words = gd.ocr_words(ocr=tsv(("invoice-2026-11.xIsx", 366, 406, 249, 20, 0), ("notes.txt", 706, 409, 109, 17, 91)))
+        found = gd.find_text("invoice-2026-11.xlsx", words)
+        self.assertEqual([(m["text"], m["exact"], m["confidence"]) for m in found], [("invoice-2026-11.xIsx", True, 0)])
+        self.assertEqual(gd.find_text("2O26", words)[0]["text"], "invoice-2026-11.xIsx")
+
+    def test_symbols_stay_in_a_phrase(self):
+        # Only border characters split phrases: "&" and "..." are words of the label.
+        row = gd.ocr_words(ocr=tsv(("Save", 100, 100, 70, 24, 95), ("&", 180, 100, 14, 24, 90), ("close", 204, 100, 70, 24, 95),
+                                   ("Save", 600, 100, 70, 24, 95), ("as", 680, 100, 30, 24, 95), ("...", 720, 100, 20, 24, 80)))
+        self.assertTrue(gd.find_text("Save & close", row)[0]["exact"])
+        self.assertTrue(gd.find_text("save as ...", row)[0]["exact"])
+
+    def test_a_border_glued_to_a_word_is_not_part_of_it(self):
+        words = gd.ocr_words(ocr=tsv(("|Save", 100, 100, 80, 30, 92)))
+        found = gd.find_text("Save", words)
+        self.assertEqual([(m["text"], m["exact"]) for m in found], [("|Save", True)])
+        self.assertTrue(gd.whole_words("|Save", "Save"))
+        self.assertTrue(gd.whole_words("Save|", "save"))
+        self.assertFalse(gd.whole_words("lSave", "Save"))
+
+    def test_a_faint_exact_match_beats_a_confident_partial_one(self):
+        words = gd.ocr_words(ocr=tsv(("Tokens", 100, 100, 120, 30, 95), ("OK", 900, 900, 40, 30, 20)))
+        found = gd.find_text("OK", words)
+        self.assertEqual([(m["text"], m["exact"], m["confidence"]) for m in found][0], ("OK", True, 20))
+
+    def test_click_refuses_a_faint_match(self):
+        words = gd.ocr_words(ocr=tsv(("0K", 900, 900, 40, 30, 3)))
+        clicks = []
+        with self.assertRaisesRegex(RuntimeError, r"'OK' was read only faintly \(confidence 3\) at \(460, 457\)"):
+            gd.cmd_click_text(gd.parse(["click-text", "--", "OK"]), words=words, xdo=clicks.append)
+        self.assertEqual(clicks, [])
+        # find-text still answers it, with its confidence.
+        self.assertEqual(gd.find_text("OK", words)[0]["confidence"], 3)
+
+    def test_the_letter_read_as_asked_wins_over_a_look_alike(self):
+        words = gd.ocr_words(ocr=tsv(("1", 100, 100, 20, 30, 90), ("i", 300, 100, 20, 30, 90)))
+        found = gd.find_text("1", words)
+        self.assertEqual([m["text"] for m in found], ["1", "i"])
+        self.assertEqual(gd.click_target("1", found)["text"], "1")
+        self.assertEqual(gd.click_target("i", gd.find_text("i", words))["text"], "i")
+
+    def test_phrases_split_on_gaps(self):
+        texts = [" ".join(w["text"] for w in p) for p in gd.text_phrases(self.words())]
+        self.assertIn("Save as...", texts)
+        self.assertIn("Save", texts)
+        self.assertIn("Cancel", texts)
+
+    def test_matches_exact_first(self):
+        found = gd.find_text("save", self.words())
+        self.assertEqual([(m["text"], m["exact"]) for m in found], [("Save", True), ("Save", False)])
+        first = found[0]
+        self.assertEqual((first["center_x"], first["center_y"]), (220, 307))
+
+    def test_a_phrase_matches_across_words(self):
+        found = gd.find_text("Save  AS…", self.words())
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["text"], "Save as...")
+        self.assertTrue(found[0]["exact"])
+        self.assertEqual((found[0]["x"], found[0]["width"]), (300, 80))
+
+    def test_click_takes_the_one_exact_match(self):
+        clicks = []
+        out = io.StringIO()
+        args = gd.parse(["click-text", "--double", "--", "Cancel"])
+        with contextlib.redirect_stdout(out):
+            gd.cmd_click_text(args, words=self.words(), xdo=clicks.append)
+        self.assertEqual(clicks[0][:4], ["xdotool", "mousemove", "430", "307"])
+        self.assertEqual(clicks[0].count("mousedown"), 2)
+        self.assertEqual(json.loads(out.getvalue())["clicked"]["text"], "Cancel")
+
+    def test_click_refuses_none_or_several(self):
+        two = gd.ocr_words(ocr=tsv(("OK", 100, 100, 40, 30, 90), ("OK", 900, 900, 40, 30, 90)))
+        with self.assertRaisesRegex(RuntimeError, r"'OK' is on the screen 2 times: 'OK' at \(60, 57\); 'OK' at \(460, 457\)"):
+            gd.cmd_click_text(gd.parse(["click-text", "--", "OK"]), words=two, xdo=lambda argv: None)
+        with self.assertRaisesRegex(RuntimeError, "no text 'Apply' on the screen"):
+            gd.cmd_click_text(gd.parse(["click-text", "--", "Apply"]), words=two, xdo=lambda argv: None)
+
+    def test_click_refuses_text_only_inside_words(self):
+        # "Save" is only inside "Unsaved": no guess clicks that label.
+        inside = gd.ocr_words(ocr=tsv(("Unsaved", 100, 100, 140, 30, 90), ("changes", 260, 100, 140, 30, 90)))
+        with self.assertRaisesRegex(RuntimeError, r"'Save' is on the screen only inside other words: 'Unsaved' at \(85, 57\)"):
+            gd.cmd_click_text(gd.parse(["click-text", "--", "Save"]), words=inside, xdo=lambda argv: None)
+        # A whole word inside a longer label is clicked, its punctuation aside.
+        label = gd.ocr_words(ocr=tsv(("Save:", 100, 100, 90, 30, 90), ("draft", 200, 100, 90, 30, 90)))
+        self.assertEqual(gd.click_target("save", gd.find_text("save", label))["text"], "Save:")
+
+    def test_ocr_timeout_is_one_line(self):
+        def slow(argv, **kw):
+            raise gd.subprocess.TimeoutExpired(argv, kw["timeout"])
+        with self.assertRaisesRegex(RuntimeError, r"^reading the screen's text took over \d+ s$"):
+            gd.ocr_tsv(b"P6 1 1 255\n\0\0\0", "ppm", run_ocr=slow)
+
+    def test_find_prints_matches(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_find_text(gd.parse(["find-text", "--", "Edit"]), words=self.words())
+        got = json.loads(out.getvalue())
+        self.assertEqual(got["query"], "Edit")
+        self.assertEqual([m["text"] for m in got["matches"]], ["Edit"])
+
+    def test_query_is_checked(self):
+        for argv in (["find-text"], ["find-text", "--", "a\tb"], ["find-text", "--", "x" * 201]):
+            with self.assertRaises(gd.UsageError):
+                gd.query_text(gd.parse(argv).text)
+
+    def test_act_runs_them(self):
+        self.assertIn("find-text", gd.ACT_COMMANDS)
+        self.assertIn("click-text", gd.SERVED_COMMANDS)
+
+
 if __name__ == "__main__":
     unittest.main()

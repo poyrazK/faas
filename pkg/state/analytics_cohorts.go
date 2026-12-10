@@ -54,7 +54,10 @@ type AnalyticsCohort struct {
 	RefreshError                      string
 	CreatedBy                         string
 	CreatedAt                         time.Time
-	// Plan is set on cohorts listed for refresh.
+	// RefreshClaimedUntil is when a replica's claim on the cohort's
+	// refresh lapses; nil when unclaimed.
+	RefreshClaimedUntil *time.Time
+	// Plan is set on cohorts claimed for refresh.
 	Plan string
 }
 
@@ -66,9 +69,11 @@ type AnalyticsCohortStore interface {
 	ListAnalyticsCohorts(ctx context.Context, environmentID string) ([]AnalyticsCohort, error)
 	DeleteAnalyticsCohort(ctx context.Context, environmentID, key string) (bool, error)
 	RequestAnalyticsCohortRefresh(ctx context.Context, environmentID, key string, now time.Time) (AnalyticsCohort, error)
-	// DueAnalyticsCohorts lists cohorts whose refresh was requested or is
-	// older than staleBefore, with their account's plan.
-	DueAnalyticsCohorts(ctx context.Context, staleBefore time.Time, limit int) ([]AnalyticsCohort, error)
+	// ClaimAnalyticsCohorts claims up to limit cohorts whose refresh was
+	// requested or is older than staleBefore and that no replica holds at
+	// now, requested and new ones first, until now+lease, with their
+	// account's plan. Replace and Fail release the claim.
+	ClaimAnalyticsCohorts(ctx context.Context, now, staleBefore time.Time, lease time.Duration, limit int) ([]AnalyticsCohort, error)
 	// ReplaceAnalyticsCohortMembers replaces the cohort's members with the
 	// listed customers of its account and notifies the gateway.
 	ReplaceAnalyticsCohortMembers(ctx context.Context, c AnalyticsCohort, customers []string, truncated bool, now time.Time) error
@@ -184,11 +189,12 @@ func (s *PgStore) RequestAnalyticsCohortRefresh(ctx context.Context, environment
 	return analyticsCohortFromRow(row), nil
 }
 
-// DueAnalyticsCohorts implements AnalyticsCohortStore.
-func (s *PgStore) DueAnalyticsCohorts(ctx context.Context, staleBefore time.Time, limit int) ([]AnalyticsCohort, error) {
-	rows, err := sqlc.New().DueAnalyticsCohorts(ctx, s.pool, sqlc.DueAnalyticsCohortsParams{StaleBefore: pgTimestamptzUTC(staleBefore), MaxRows: int32(limit)})
+// ClaimAnalyticsCohorts implements AnalyticsCohortStore.
+func (s *PgStore) ClaimAnalyticsCohorts(ctx context.Context, now, staleBefore time.Time, lease time.Duration, limit int) ([]AnalyticsCohort, error) {
+	rows, err := sqlc.New().ClaimAnalyticsCohorts(ctx, s.pool, sqlc.ClaimAnalyticsCohortsParams{StaleBefore: pgTimestamptzUTC(staleBefore),
+		Now: pgTimestamptzUTC(now), ClaimedUntil: pgTimestamptzUTC(now.Add(lease)), MaxRows: int32(limit)})
 	if err != nil {
-		return nil, analyticsCohortErr("due", err)
+		return nil, analyticsCohortErr("claim", err)
 	}
 	out := make([]AnalyticsCohort, 0, len(rows))
 	for _, r := range rows {

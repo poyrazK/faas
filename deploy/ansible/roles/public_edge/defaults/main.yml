@@ -83,9 +83,10 @@ faas_public_edge_cloudflare_cidrs: "{{ lookup('ansible.builtin.file', role_path 
 
 # ADR-1431: the AI gateway's public host for callers outside Gregale that
 # present an access token. Caddy proxies it to outboundd's public listener,
-# which serves only /i/ and /r/ paths; set public_listen_addr in
-# /etc/faas/outboundd.toml to the same upstream before enabling it. The
-# platform's Origin CA certificate covers the host.
+# which serves only /i/ and /r/ paths. The manifest's ai_gateway.public_host
+# sets this on the control plane, and control_plane_service then opens
+# outboundd's listener on the same upstream (98-faas-outboundd-public.conf).
+# The platform's Origin CA certificate covers the host.
 faas_ai_gateway_public_enabled: false
 faas_ai_gateway_public_host: "ai.{{ faas_public_edge_domain }}"
 faas_ai_gateway_public_upstream: "127.0.0.1:8097"

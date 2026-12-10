@@ -1376,7 +1376,9 @@ from apps where account_id = $1 order by created_at desc;
 
 -- name: CountDeployedApps :one
 select count(*) from apps where account_id = $1 and status in ('active', 'evicted_cold')
-  and not (preview_of_slug is not null and coalesce(preview_pr_number, 0) = 0);
+  and not (preview_of_slug is not null and coalesce(preview_pr_number, 0) = 0)
+  -- ADR-20261206194000: the exempt Gregale Auth app is not a deployed app.
+  and managed_kind is null;
 
 -- name: UpdateApp :one
 update apps set
@@ -7403,8 +7405,8 @@ DELETE FROM app_secrets WHERE managed_object_storage_credential_id=$1;
 
 -- name: ObjectS3CredentialInsert :one
 INSERT INTO object_storage_s3_credentials
-(id,account_id,bucket_id,access_key_id,secret_sealed,kid,label,permission,status,managed_app_id,managed_scope,managed_prefix,issuer_account_id,issuer_access_revision,key_prefix)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',NULLIF($9::text,'')::uuid,NULLIF($10,''),NULLIF($11,''),sqlc.narg(issuer_account_id)::uuid,sqlc.narg(issuer_access_revision)::bigint,NULLIF(sqlc.arg(key_prefix)::text,'')) RETURNING *;
+(id,account_id,bucket_id,access_key_id,secret_sealed,kid,label,permission,status,managed_app_id,managed_scope,managed_prefix,issuer_account_id,issuer_access_revision,key_prefix,keyless)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',NULLIF($9::text,'')::uuid,NULLIF($10,''),NULLIF($11,''),sqlc.narg(issuer_account_id)::uuid,sqlc.narg(issuer_access_revision)::bigint,NULLIF(sqlc.arg(key_prefix)::text,''),sqlc.arg(keyless)::boolean) RETURNING *;
 
 -- name: ObjectS3CredentialList :many
 SELECT * FROM object_storage_s3_credentials
@@ -7446,6 +7448,20 @@ WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND status='active'
   AND managed_app_id IS NOT NULL AND rotation_parent_id IS NULL
 RETURNING *;
 
+-- name: ObjectS3CredentialKeylessReplace :one
+-- Converts a keyed binding to keyless (ADR-20261208152756): a fresh key that
+-- is never delivered replaces the current one, which the caller stages as
+-- the rotation's previous credential.
+UPDATE object_storage_s3_credentials
+SET access_key_id=$4, secret_sealed=$5, kid=$6, last_used_at=NULL, keyless=true
+WHERE id=$1 AND account_id=$2 AND bucket_id=$3 AND status='active' AND NOT keyless
+  AND managed_app_id IS NOT NULL AND rotation_parent_id IS NULL
+RETURNING *;
+
+-- name: ObjectS3BindingDeleteSecretKeys :execrows
+DELETE FROM app_secrets
+WHERE managed_object_storage_credential_id=sqlc.arg(credential_id)::uuid AND key = ANY(sqlc.arg(keys)::text[]);
+
 -- name: ObjectS3CredentialRotationFinalizeForApp :execrows
 UPDATE object_storage_s3_credentials AS previous
 SET status='revoked', revoked_at=now()
@@ -7483,7 +7499,7 @@ SELECT c.*, b.app_id, b.org_id, b.name AS bucket_name, b.scope AS bucket_scope,
        b.updated_at AS bucket_updated_at
 FROM object_storage_s3_credentials c
 JOIN object_buckets b ON b.id=c.bucket_id AND b.account_id=c.account_id
-WHERE c.access_key_id=$1 AND c.status='active' AND b.state='ready' AND object_storage_credential_live(c.id)
+WHERE c.access_key_id=$1 AND c.status='active' AND NOT c.keyless AND b.state='ready' AND object_storage_credential_live(c.id)
   AND (b.environment_clone_operation_id IS NULL OR EXISTS (
       SELECT 1 FROM project_environment_clone_operations clone_owner
       WHERE clone_owner.id = b.environment_clone_operation_id
@@ -8636,7 +8652,9 @@ SELECT (jsonb_build_object(
             'managed_prefix', coalesce(c.managed_prefix, ''))
             -- ADR-20261106114500: present only on a key-scoped binding, as
             -- the Go capture omits it when empty.
-            || CASE WHEN c.key_prefix IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('key_prefix', c.key_prefix) END ORDER BY c.id)
+            || CASE WHEN c.key_prefix IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('key_prefix', c.key_prefix) END
+            -- ADR-20261208152756: present only on a keyless binding.
+            || CASE WHEN c.keyless THEN jsonb_build_object('keyless', true) ELSE '{}'::jsonb END ORDER BY c.id)
         FROM object_storage_s3_credentials c
         WHERE c.bucket_id = b.id AND c.account_id = b.account_id AND c.status = 'active' AND c.rotation_parent_id IS NULL
     ), '[]'::jsonb),
@@ -21208,7 +21226,8 @@ SELECT c.id AS binding_id, b.name AS bucket_name, c.managed_scope AS scope, c.ma
                  AND stage.status = 'active') AS rotation_pending,
        COALESCE((SELECT stage.rotation_wake_id::text FROM object_storage_s3_credentials stage
                  WHERE stage.rotation_parent_id = c.id AND stage.account_id = c.account_id
-                   AND stage.status = 'active' ORDER BY stage.id LIMIT 1), '')::text AS rotation_wake_id
+                   AND stage.status = 'active' ORDER BY stage.id LIMIT 1), '')::text AS rotation_wake_id,
+       c.keyless
 FROM object_storage_s3_credentials c
 JOIN object_buckets b ON b.id = c.bucket_id AND b.account_id = c.account_id
 WHERE c.account_id = sqlc.arg(account_id) AND c.managed_app_id = sqlc.arg(app_id)
@@ -33510,9 +33529,9 @@ DELETE FROM plan_fit_notices WHERE subject_id = $1;
 
 -- name: ObjectWorkloadCredentialInsert :exec
 INSERT INTO object_storage_workload_credentials
-    (id, account_id, bucket_id, caller_app_id, instance_id, access_key_id, secret_sealed, kid, permission, key_prefix, created_at, expires_at)
+    (id, account_id, bucket_id, caller_app_id, instance_id, access_key_id, secret_sealed, kid, permission, key_prefix, created_at, expires_at, binding_id)
 VALUES (sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(bucket_id), sqlc.arg(caller_app_id), sqlc.arg(instance_id), sqlc.arg(access_key_id),
-        sqlc.arg(secret_sealed), sqlc.arg(kid), sqlc.arg(permission), sqlc.narg(key_prefix), sqlc.arg(created_at), sqlc.arg(expires_at));
+        sqlc.arg(secret_sealed), sqlc.arg(kid), sqlc.arg(permission), sqlc.narg(key_prefix), sqlc.arg(created_at), sqlc.arg(expires_at), sqlc.narg(binding_id));
 
 -- name: ObjectWorkloadCredentialResolve :one
 -- A workload credential resolves while it has not expired, its caller app
@@ -33521,8 +33540,13 @@ VALUES (sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(bucket_id), sqlc.arg(caller
 -- owner rule object_storage_credential_live applies to compute keys. A grant
 -- that uses: drops is revoked by deleting the row (ObjectWorkloadCredentialDelete);
 -- one whose access or prefix changed is rescoped (ObjectWorkloadCredentialRegrant).
-SELECT c.id, c.account_id, c.bucket_id, c.caller_app_id, c.access_key_id, c.secret_sealed, c.kid, c.permission, c.key_prefix,
-       c.created_at, c.expires_at,
+-- A credential issued from a keyless binding (ADR-20261208152756) resolves
+-- only while that binding is active and keyless, with the binding's current
+-- permission and key prefix, so revoking or narrowing it applies at once.
+SELECT c.id, c.account_id, c.bucket_id, c.caller_app_id, c.access_key_id, c.secret_sealed, c.kid,
+       COALESCE(kb.permission, c.permission)::text AS permission,
+       COALESCE(CASE WHEN c.binding_id IS NULL THEN c.key_prefix ELSE kb.key_prefix END, '')::text AS key_prefix,
+       c.created_at, c.expires_at, c.binding_id,
        b.app_id, b.org_id, b.name AS bucket_name, b.scope AS bucket_scope,
        b.region AS bucket_region, b.backend_id, b.backend_fingerprint,
        b.physical_name, b.state AS bucket_state, b.created_at AS bucket_created_at,
@@ -33530,7 +33554,9 @@ SELECT c.id, c.account_id, c.bucket_id, c.caller_app_id, c.access_key_id, c.secr
 FROM object_storage_workload_credentials c
 JOIN object_buckets b ON b.id = c.bucket_id AND b.account_id = c.account_id
 JOIN orgs o ON o.id = b.org_id
+LEFT JOIN object_storage_s3_credentials kb ON kb.id = c.binding_id
 WHERE c.access_key_id = $1 AND c.expires_at > now() AND b.state = 'ready' AND NOT o.deleted_pending
+  AND (c.binding_id IS NULL OR (kb.status = 'active' AND kb.keyless AND kb.bucket_id = c.bucket_id AND kb.managed_app_id = c.caller_app_id))
   AND b.environment_clone_operation_id IS NULL
   AND EXISTS (SELECT 1 FROM apps ca WHERE ca.id = c.caller_app_id AND ca.status <> 'deleted')
   AND EXISTS (SELECT 1 FROM instances i WHERE i.id::text = c.instance_id AND i.app_id = c.caller_app_id
@@ -33549,7 +33575,7 @@ WHERE id IN (
 
 -- name: ObjectWorkloadCredentialListLiveForApp :many
 SELECT id, bucket_id, permission, key_prefix FROM object_storage_workload_credentials
-WHERE caller_app_id = sqlc.arg(caller_app_id) AND expires_at > now();
+WHERE caller_app_id = sqlc.arg(caller_app_id) AND binding_id IS NULL AND expires_at > now();
 
 -- name: ObjectWorkloadCredentialDelete :execrows
 DELETE FROM object_storage_workload_credentials
