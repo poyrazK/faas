@@ -1,6 +1,9 @@
 package journeys
 
 import (
+	"encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -193,5 +196,112 @@ func TestImageRuns(t *testing.T) {
 			got := object(t, tg.ok(t, time.Minute, "job", "status", job, run).stdout)
 			return str(got, "aggregate_status") == "cancelled", str(got, "aggregate_status")
 		})
+	})
+}
+
+// Private-registry fixture for TestImageRunsPrivateRegistry: an image only
+// these credentials can pull, on a registry other than Docker Hub (for
+// example ghcr.io/<org>/<private-repo>:tag), and a read-only token for it.
+const (
+	privateImageEnv         = "GREGALE_E2E_PRIVATE_IMAGE"
+	privateImageUserEnv     = "GREGALE_E2E_PRIVATE_IMAGE_USER"
+	privateImagePasswordEnv = "GREGALE_E2E_PRIVATE_IMAGE_PASSWORD"
+)
+
+// TestImageRunsPrivateRegistry runs a private image the two ways a customer
+// hands over a pull credential: --registry-username with the password on
+// stdin, and --docker-config pointing at what `docker login` wrote. Without
+// a credential the same image does not run, and the password never shows up
+// in the CLI's output. It skips without the fixture.
+func TestImageRunsPrivateRegistry(t *testing.T) {
+	tg := needs(t, tierFull, true)
+	image, user, password := os.Getenv(privateImageEnv), os.Getenv(privateImageUserEnv), os.Getenv(privateImagePasswordEnv)
+	if image == "" || user == "" || password == "" {
+		t.Skipf("needs %s, %s and %s: a private image and a read-only token for it (see tests/journeys/README.md)",
+			privateImageEnv, privateImageUserEnv, privateImagePasswordEnv)
+	}
+	marker := "e2ej-priv-" + tg.runID
+	s := newStory(t)
+	noLeak := func(t *testing.T, res cliResult) {
+		t.Helper()
+		if strings.Contains(string(res.stdout), password) || strings.Contains(string(res.stderr), password) {
+			t.Fatalf("the CLI printed the registry password")
+		}
+	}
+
+	s.step("username_and_password_stdin", func(t *testing.T) {
+		res := tg.execStdin(t, password+"\n", 10*time.Minute, "run",
+			"--registry-username", user, "--registry-password-stdin", "--image", image, "echo", marker+"-stdin")
+		noLeak(t, res)
+		if res.problemCode() == "jobs_not_allowed" {
+			t.Skip("the account's plan does not include jobs, which image runs need")
+		}
+		if res.exit != 0 {
+			t.Fatalf("private image run with --registry-username failed (exit %d): %s", res.exit, tg.redact(res.problem()))
+		}
+		if doc := object(t, res.stdout); !strings.Contains(str(doc, "log"), marker+"-stdin") {
+			t.Fatalf("private image run = %s", compact(doc))
+		}
+	})
+
+	s.check("docker_config", func(t *testing.T) {
+		dir := t.TempDir()
+		host, _, _ := strings.Cut(image, "/")
+		auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
+		config := `{"auths":{"` + host + `":{"auth":"` + auth + `"}}}`
+		if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res := tg.run(t, 10*time.Minute, "run", "--docker-config", dir, "--image", image, "echo", marker+"-config")
+		noLeak(t, res)
+		if res.exit != 0 {
+			t.Fatalf("private image run with --docker-config failed (exit %d): %s", res.exit, tg.redact(res.problem()))
+		}
+		if doc := object(t, res.stdout); !strings.Contains(str(doc, "log"), marker+"-config") {
+			t.Fatalf("private image run = %s", compact(doc))
+		}
+	})
+
+	s.check("no_credential_refused", func(t *testing.T) {
+		res := tg.run(t, 10*time.Minute, "run", "--image", image, "echo", marker+"-anon")
+		if res.exit == 0 {
+			t.Fatalf("a private image ran without a credential: %s", tail(string(res.stdout), 500))
+		}
+		if strings.Contains(string(res.stdout), marker+"-anon") {
+			t.Fatalf("the command ran although the pull should have been refused")
+		}
+	})
+}
+
+// TestRunsFreePlanRefused is a Free customer trying `gregale run`: Free does
+// not include runs, so an image run is refused with 402 jobs_not_allowed and
+// an upgrade link before anything is created, and `runs capabilities` says
+// the plan is not entitled. It runs only on a Free account (the
+// free-plan-journeys workflow's fixture) and skips on any other plan.
+func TestRunsFreePlanRefused(t *testing.T) {
+	tg := needs(t, tierFull, true)
+	if plan := str(object(t, tg.ok(t, time.Minute, "whoami").stdout), "plan"); plan != "free" {
+		t.Skipf("the account is on %s; this journey needs a Free account", plan)
+	}
+	s := newStory(t)
+
+	s.check("image_run_refused", func(t *testing.T) {
+		res := tg.run(t, 5*time.Minute, "run", "--image", runsImage, "echo", "e2ej-free-"+tg.runID)
+		if res.exit == 0 {
+			t.Fatalf("an image run started on Free: %s", tail(string(res.stdout), 500))
+		}
+		if res.problemCode() != "jobs_not_allowed" {
+			t.Fatalf("image run on Free = %s, want jobs_not_allowed", tg.redact(res.problem()))
+		}
+		if !strings.Contains(string(res.stderr), "/plans") {
+			t.Errorf("the refusal has no link to the plans page: %s", tg.redact(res.problem()))
+		}
+	})
+
+	s.check("code_runs_not_entitled", func(t *testing.T) {
+		doc := object(t, tg.ok(t, time.Minute, "runs", "capabilities").stdout)
+		if str(doc, "plan_entitled") != "false" {
+			t.Fatalf("runs capabilities on Free: plan_entitled=%s, want false: %s", str(doc, "plan_entitled"), compact(doc))
+		}
 	})
 }
