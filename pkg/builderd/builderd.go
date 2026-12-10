@@ -2219,10 +2219,15 @@ func (b *Builderd) requeueClaimAfterCancellation(ctx context.Context, claim stat
 	if current.Status != state.BuildRunning || !current.StartedAt.Equal(claim.StartedAt) {
 		return
 	}
-	if err := b.requeueClaim(recoveryCtx, claim, requeueCancellation); err != nil && !errors.Is(err, state.ErrNotFound) {
-		b.log.Warn("builderd: requeue cancelled claim", "build", claim.ID, "err", err)
+	if err := b.requeueClaim(recoveryCtx, claim, requeueCancellation); err != nil {
+		if !errors.Is(err, state.ErrNotFound) {
+			b.log.Warn("builderd: requeue cancelled claim", "build", claim.ID, "err", err)
+		}
 		return
 	}
+	// Record this as a historical build-log event, not a current status:
+	// another worker may already have picked up the build again.
+	b.emitBuildLog(recoveryCtx, claim.ID, "Gregale: The builder was interrupted. Gregale returned this build to the queue for an automatic retry. No manual redeploy is needed for this interruption.\n")
 	b.log.Info("builderd: requeued build after context cancellation", "build", claim.ID)
 }
 

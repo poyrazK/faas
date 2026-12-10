@@ -6,11 +6,13 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type waitContextCancelVM struct {
@@ -41,7 +43,7 @@ func TestProcessOne_CancelledWaitStopsVMAndRequeuesClaim(t *testing.T) {
 	store := state.NewMemStore()
 	source := filepath.Join(t.TempDir(), "source.tar.gz")
 	makeTarballWithName(t, source, []string{"package.json", "index.js"})
-	buildID, _, _ := seedDeployment(t, store, source)
+	buildID, deploymentID, _ := seedDeployment(t, store, source)
 
 	vm := &waitContextCancelVM{
 		waitStarted: make(chan struct{}),
@@ -85,7 +87,61 @@ func TestProcessOne_CancelledWaitStopsVMAndRequeuesClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if build.Status != state.BuildQueued {
-		t.Fatalf("build status = %s, want queued after cancellation", build.Status)
+	if build.Status != state.BuildQueued || build.DeploymentID != deploymentID || build.FailureClass != "" {
+		t.Fatalf("want original build queued without a failure, got %s for %s (%s)", build.Status, build.DeploymentID, build.FailureClass)
+	}
+	// Deployment-log customers can see what happened even when the release
+	// never received a failing build step and moved to another builder.
+	logs, _, err := store.ListDeploymentLogs(context.Background(), deploymentID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notices := 0
+	for _, row := range logs {
+		if row.Stream == "build" && strings.Contains(row.Line, "The builder was interrupted") &&
+			strings.Contains(row.Line, "automatic retry") {
+			notices++
+		}
+	}
+	if notices != 1 {
+		t.Fatalf("want one interruption notice, got %d from %v", notices, logs)
+	}
+}
+
+type failedCancellationRequeueStore struct {
+	MemStore *state.MemStore
+	err      error
+}
+
+func (s failedCancellationRequeueStore) RequeueBuildIfClaim(context.Context, state.Build) error {
+	return s.err
+}
+
+func TestCancellationRecoveryDoesNotAnnounceUnconfirmedRequeue(t *testing.T) {
+	for name, requeueErr := range map[string]error{
+		"claim lost during requeue": state.ErrNotFound,
+		"queue write failed":        errors.New("queue write failed"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			store := failedCancellationRequeueStore{MemStore: state.NewMemStore(), err: requeueErr}
+			buildID, deploymentID, _ := seedDeployment(t, store.MemStore, "unused.tar.gz")
+			claim, err := store.MemStore.ClaimQueuedBuild(ctx, buildID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			notifier := &fakeNotifier{}
+			b := New(statetest.NewMem(&store), notifier, nil, NewCache(t.TempDir()), NewDetector(), nil, Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			cancelledCtx, cancel := context.WithCancel(ctx)
+			cancel()
+			b.requeueClaimAfterCancellation(cancelledCtx, claim)
+			logs, _, err := store.MemStore.ListDeploymentLogs(ctx, deploymentID, 0, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(logs) != 0 || len(notifier.calls) != 0 {
+				t.Fatalf("unconfirmed requeue must not be announced: logs=%v notifications=%v", logs, notifier.calls)
+			}
+		})
 	}
 }
