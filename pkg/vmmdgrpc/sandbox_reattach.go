@@ -64,6 +64,14 @@ func (s *Server) detachSandbox(wake fcvm.SandboxWakeRequest, act *sandboxActivit
 	return true
 }
 
+// releaseNamedVolumes drops the read-only named volume versions of a kept
+// VM once it is destroyed.
+func (a *sandboxActivity) releaseNamedVolumes() {
+	if a.releaseNamed != nil {
+		a.releaseNamed()
+	}
+}
+
 // reattachSandbox hands a detached VM to a new stream and serves it as the
 // stream that booted it did.
 func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmmdpb.RunSandboxStart) error {
@@ -90,6 +98,7 @@ func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmm
 		destroyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandboxDestroyTimeout)
 		defer cancel()
 		_ = d.vmm.Destroy(destroyCtx, instance)
+		act.releaseNamedVolumes()
 		s.endSandboxActivity(instance, act)
 		s.forgetSandboxActivity(instance, act.owner)
 	}()
@@ -127,6 +136,7 @@ func (s *Server) destroyDetached(ctx context.Context, d *detachedSandbox) {
 	destroyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandboxDestroyTimeout)
 	defer cancel()
 	_ = d.vmm.Destroy(destroyCtx, d.wake.Instance)
+	d.act.releaseNamedVolumes()
 	s.endSandboxActivity(d.wake.Instance, d.act)
 	s.forgetSandboxActivity(d.wake.Instance, d.act.owner)
 	if s.log != nil {

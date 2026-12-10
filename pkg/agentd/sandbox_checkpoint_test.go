@@ -286,6 +286,11 @@ func TestSandboxCheckpointWithVolume(t *testing.T) {
 	}
 	blobs.blob[volbackup.ManifestKey(account, src, backup)] = []byte("x")
 	waitFor(t, "the checkpoint ready", func() bool { return checkpoint(t, store, "disk").State == agentstore.SandboxCheckpointReady })
+	// The source's volume grows after the checkpoint: its sessions keep the
+	// checkpoint's size, which its capture's memory holds.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET volume_gb=50 WHERE id=$1`, src); err != nil {
+		t.Fatal(err)
+	}
 
 	// The source ends: its volume backup stays for the checkpoint.
 	if _, err := store.CloseSandbox(ctx, account, src); err != nil {

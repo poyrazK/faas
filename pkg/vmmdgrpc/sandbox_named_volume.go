@@ -56,14 +56,68 @@ type namedVolumeWriter struct {
 }
 
 // materialised counts the VMs on this node reading each materialised
-// version, keyed by account and store key; its lock also serialises a
-// version's materialisation.
+// version, keyed by account and store key. mu guards the maps only; each
+// version has its own lock, which serialises its materialisation and
+// removal, so one large restore never holds up another version's readers.
 type materialised struct {
-	mu   sync.Mutex
-	refs map[string]int
+	mu    sync.Mutex
+	refs  map[string]int
+	locks map[string]*versionLock
+}
+
+// versionLock is one version's lock and how many callers hold or wait on it.
+type versionLock struct {
+	sync.Mutex
+	users int
 }
 
 func (m *materialised) key(accountID, key string) string { return accountID + "/" + key }
+
+// lock takes k's version lock; the func it returns unlocks it.
+func (m *materialised) lock(k string) func() {
+	m.mu.Lock()
+	if m.locks == nil {
+		m.locks = map[string]*versionLock{}
+	}
+	l := m.locks[k]
+	if l == nil {
+		l = &versionLock{}
+		m.locks[k] = l
+	}
+	l.users++
+	m.mu.Unlock()
+	l.Lock()
+	return func() {
+		l.Unlock()
+		m.mu.Lock()
+		if l.users--; l.users == 0 {
+			delete(m.locks, k)
+		}
+		m.mu.Unlock()
+	}
+}
+
+// count reads k's reference count.
+func (m *materialised) count(k string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.refs[k]
+}
+
+// add changes k's reference count by d and returns the new count.
+func (m *materialised) add(k string, d int) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.refs == nil {
+		m.refs = map[string]int{}
+	}
+	m.refs[k] += d
+	n := m.refs[k]
+	if n <= 0 {
+		delete(m.refs, k)
+	}
+	return n
+}
 
 // namedVolumesFromProto checks a start's named volumes.
 func namedVolumesFromProto(start *vmmdpb.RunSandboxStart) ([]*vmmdpb.RunSandboxNamedVolume, *api.Problem) {
@@ -155,17 +209,14 @@ func (s *Server) materialise(ctx context.Context, accountID string, v *vmmdpb.Ru
 		key = namedVolumeReadPrefix + "empty-" + v.GetVolumeId()
 	}
 	m := &s.namedVolumeReads
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.refs == nil {
-		m.refs = map[string]int{}
-	}
+	k := m.key(accountID, key)
+	defer m.lock(k)()
 	unavailable := func(err error) error {
 		s.log.Warn("sandbox: named volume version unavailable", "volume_id", v.GetVolumeId(), "version_id", v.GetVersionId(), "err", err)
 		return status.Error(codes.Unavailable, "a named volume could not be prepared")
 	}
 	vols := s.sandboxVolumes
-	if m.refs[m.key(accountID, key)] == 0 || !vols.Exists(accountID, key) {
+	if m.count(k) == 0 || !vols.Exists(accountID, key) {
 		started := time.Now()
 		switch {
 		case v.GetVersionId() == "":
@@ -190,20 +241,18 @@ func (s *Server) materialise(ctx context.Context, accountID string, v *vmmdpb.Ru
 	if err != nil {
 		return "", "", unavailable(err)
 	}
-	m.refs[m.key(accountID, key)]++
+	m.add(k, 1)
 	return key, path, nil
 }
 
 // releaseMaterialised drops a reference; the last reader removes the file.
 func (s *Server) releaseMaterialised(accountID, key string) {
 	m := &s.namedVolumeReads
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	k := m.key(accountID, key)
-	if m.refs[k]--; m.refs[k] > 0 {
+	defer m.lock(k)()
+	if m.add(k, -1) > 0 {
 		return
 	}
-	delete(m.refs, k)
 	if err := s.sandboxVolumes.Remove(accountID, key); err != nil {
 		s.log.Warn("sandbox: remove materialised named volume", "key", key, "err", err)
 	}
@@ -247,7 +296,7 @@ func (s *Server) backupNamedVolumesInBackground(ctx context.Context, instance st
 		for {
 			requested := act.namedVersionWanted.Swap(false)
 			if requested {
-				s.syncSandboxGuest(ctx, instance)
+				s.syncSandboxGuest(ctx, instance, act)
 			}
 			for _, ev := range s.backupNamedVolumes(ctx, act, false, requested) {
 				select {
@@ -299,12 +348,16 @@ type sandboxGuestSyncer interface {
 }
 
 // syncSandboxGuest flushes the guest's page cache to its drives, so a
-// requested version holds what the session wrote before it asked. A guest
-// that cannot be synced is backed up as it is, as a periodic version is.
-func (s *Server) syncSandboxGuest(ctx context.Context, instance string) {
+// requested or final version holds what the session wrote before it. A
+// frozen guest is thawed first: it cannot run sync. A guest that cannot be
+// synced is backed up as it is, as a periodic version is.
+func (s *Server) syncSandboxGuest(ctx context.Context, instance string, act *sandboxActivity) {
 	syncer, ok := s.vmm.(sandboxGuestSyncer)
 	if !ok {
 		return
+	}
+	if err := s.thawSandbox(ctx, instance, act); err != nil {
+		s.log.Warn("sandbox: thaw before a named volume version failed", "instance", instance, "err", err)
 	}
 	if err := syncer.SyncSandbox(ctx, instance); err != nil {
 		s.log.Warn("sandbox: guest sync before a named volume version failed", "instance", instance, "err", err)

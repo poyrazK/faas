@@ -163,7 +163,7 @@ func TestSandboxNamedVolumeVersions(t *testing.T) {
 	record := func(token string, final bool) (string, bool) {
 		t.Helper()
 		id := uuid.NewString()
-		ok, err := s.RecordSandboxNamedVolumeVersion(ctx, writer.ID, token, agents.SandboxNamedVolumeVersionRecord{
+		ok, _, err := s.RecordSandboxNamedVolumeVersion(ctx, writer.ID, token, agents.SandboxNamedVolumeVersionRecord{
 			VolumeID: vol.ID, VersionID: id, NodeID: "node-a", SizeBytes: 2 << 30, DataChunks: 3, UploadedBytes: 100, Final: final})
 		if err != nil {
 			t.Fatal(err)
@@ -279,7 +279,7 @@ func TestSandboxNamedVolumeVersionRequest(t *testing.T) {
 	}
 	record := func(requested bool, before time.Time) {
 		t.Helper()
-		ok, err := s.RecordSandboxNamedVolumeVersion(ctx, writer.ID, "tok", agents.SandboxNamedVolumeVersionRecord{VolumeID: vol.ID,
+		ok, _, err := s.RecordSandboxNamedVolumeVersion(ctx, writer.ID, "tok", agents.SandboxNamedVolumeVersionRecord{VolumeID: vol.ID,
 			VersionID: uuid.NewString(), NodeID: "node-a", SizeBytes: 2 << 30, DataChunks: 1, Requested: requested, RequestedBefore: before})
 		if err != nil || !ok {
 			t.Fatalf("record = %v, %v", ok, err)
@@ -324,7 +324,7 @@ func TestSandboxNamedVolumeFromVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	version := uuid.NewString()
-	if ok, err := s.RecordSandboxNamedVolumeVersion(ctx, writer.ID, "tok", agents.SandboxNamedVolumeVersionRecord{VolumeID: src.ID,
+	if ok, _, err := s.RecordSandboxNamedVolumeVersion(ctx, writer.ID, "tok", agents.SandboxNamedVolumeVersionRecord{VolumeID: src.ID,
 		VersionID: version, NodeID: "node-a", SizeBytes: 2 << 30, DataChunks: 3, Final: true}); err != nil || !ok {
 		t.Fatalf("record = %v, %v", ok, err)
 	}

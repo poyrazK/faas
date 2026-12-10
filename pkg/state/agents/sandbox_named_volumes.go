@@ -51,6 +51,9 @@ var (
 	// no stored version. Its resume mounts what its pause left mounted, a
 	// version, never an empty volume made again (ADR-20261209094558 §2.5).
 	ErrNamedVolumeNoVersion = errors.New("agents: a persistent session reads a stored sandbox volume version")
+	// ErrNamedVolumeTwice: one volume named twice in a session's
+	// attachments, by name and by ID.
+	ErrNamedVolumeTwice = errors.New("agents: a session attaches a sandbox volume once")
 	// ErrSandboxCheckpointVolumeGone: a volume a checkpoint's sessions
 	// attach was deleted.
 	ErrSandboxCheckpointVolumeGone = errors.New("agents: a sandbox checkpoint's named volume is gone")
@@ -351,11 +354,16 @@ func (s *Store) lockNamedVolume(ctx context.Context, tx pgx.Tx, accountID, ref s
 // attachNamedVolumes attaches a new session's named volumes within its
 // admission: a writer takes the lease, a reader its version.
 func (s *Store) attachNamedVolumes(ctx context.Context, tx pgx.Tx, accountID, sessionID, kind string, vols []SandboxVolumeAttach) error {
+	seen := make(map[string]bool, len(vols))
 	for i, att := range vols {
 		vol, err := s.lockNamedVolume(ctx, tx, accountID, att.Volume)
 		if err != nil {
 			return err
 		}
+		if seen[vol.ID] {
+			return ErrNamedVolumeTwice
+		}
+		seen[vol.ID] = true
 		if vol.CopyFromVersionID != "" {
 			return ErrNamedVolumeCopying
 		}
@@ -469,10 +477,11 @@ type SandboxNamedVolumeVersionRecord struct {
 // RecordSandboxNamedVolumeVersion records a stored version of a named
 // volume the session writes, as the newest, and reports whether it did:
 // only the session holding the writer lease, under its lease token, records
-// one.
-func (s *Store) RecordSandboxNamedVolumeVersion(ctx context.Context, sessionID, token string, v SandboxNamedVolumeVersionRecord) (bool, error) {
+// one. previous is the node that held the writer's copy before, when
+// another: its copy is stale.
+func (s *Store) RecordSandboxNamedVolumeVersion(ctx context.Context, sessionID, token string, v SandboxNamedVolumeVersionRecord) (recorded bool, previous string, err error) {
 	if !isUUID(sessionID) || !isUUID(v.VolumeID) || !isUUID(v.VersionID) {
-		return false, nil
+		return false, "", nil
 	}
 	reason, before := SandboxNamedVolumeVersionPeriodic, time.Unix(0, 0)
 	switch {
@@ -483,17 +492,20 @@ func (s *Store) RecordSandboxNamedVolumeVersion(ctx context.Context, sessionID, 
 	case v.Pause:
 		reason = SandboxNamedVolumeVersionPause
 	}
-	_, err := s.q.RecordSandboxNamedVolumeVersion(ctx, s.pool, sqlc.RecordSandboxNamedVolumeVersionParams{VersionID: v.VersionID,
+	row, err := s.q.RecordSandboxNamedVolumeVersion(ctx, s.pool, sqlc.RecordSandboxNamedVolumeVersionParams{VersionID: v.VersionID,
 		NodeID: v.NodeID, Final: v.Final, VolumeID: v.VolumeID, SessionID: sessionID, LeaseToken: token, Reason: reason,
 		RequestedBefore: pgtype.Timestamptz{Time: before, Valid: true},
 		SizeBytes:       v.SizeBytes, DataChunks: int32(v.DataChunks), UploadedBytes: v.UploadedBytes}) //nolint:gosec // G115: a volume's chunk count.
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return false, "", nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("record sandbox volume version: %w", err)
+		return false, "", fmt.Errorf("record sandbox volume version: %w", err)
 	}
-	return true, nil
+	if row.PreviousNodeID == v.NodeID {
+		return true, "", nil
+	}
+	return true, row.PreviousNodeID, nil
 }
 
 // RequestSandboxNamedVolumeVersion asks the volume's writer for a version

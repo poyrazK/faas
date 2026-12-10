@@ -327,6 +327,8 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 		return api.ErrSandboxVolumeRWAttached()
 	case errors.Is(err, agentstore.ErrNamedVolumeCopying):
 		return api.ErrSandboxVolumeCopying()
+	case errors.Is(err, agentstore.ErrNamedVolumeTwice):
+		return api.ErrValidation("a session attaches a volume once; two of its volumes name the same one, by name and by ID")
 	case errors.Is(err, agentstore.ErrNamedVolumeNoVersion):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxVolumeVersionNotFound, "Sandbox volume has no version",
 			"a persistent session reads a stored version, and this volume has none yet; attach it read-write, or publish a version first")

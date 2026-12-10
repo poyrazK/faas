@@ -532,7 +532,7 @@ func (h *Handler) growVolume(ctx context.Context, acct state.Account, sb agentst
 	}
 	if !grown {
 		return sb, api.NewProblem(http.StatusConflict, api.CodeSandboxNotPausable, "Pause the session first",
-			"a volume grows only while its session is paused; pause it, set volume_gb, then resume it")
+			"a volume grows only while its session is paused and no checkpoint of it is saving; pause it, set volume_gb, then resume it")
 	}
 	h.audit(ctx, "sandbox.volume_grown", sb)
 	return h.Store.Sandbox(ctx, acct.ID, sb.ID)

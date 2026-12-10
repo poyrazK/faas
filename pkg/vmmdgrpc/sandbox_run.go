@@ -117,7 +117,11 @@ type sandboxActivity struct {
 	// (ADR-20261209094558 §2.4), backed up as versions every
 	// SandboxVolumeBackupSec and as it closes; namedBackingUp runs one
 	// periodic backup at a time.
-	namedWriters   []namedVolumeWriter
+	namedWriters []namedVolumeWriter
+	// releaseNamed drops the session's read-only named volume versions
+	// once its VM is destroyed, whichever stream or timer destroys it: a
+	// VM kept for a reattach still has them open (ADR-20261209094558 §2.4).
+	releaseNamed   func()
 	namedBackingUp atomic.Bool
 	// namedVersionWanted: agentd asked for a version now
 	// (RunSandboxVolumeVersion); the background backup takes one more,
@@ -325,15 +329,24 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		}
 	}
 	var namedWriters []namedVolumeWriter
+	releaseNamed := func() {}
+	// vmKept: the VM was kept for a reattach, which releases the versions
+	// when it destroys the VM.
+	vmKept := false
 	if len(namedVolumes) > 0 {
 		writers, release, err := s.prepareNamedVolumes(ctx, &wake, namedVolumes)
 		if err != nil {
 			opErr = err
 			return err
 		}
+		releaseNamed = sync.OnceFunc(release)
 		// Deferred before the VM's destroy, so it runs after it: a reader's
 		// version is removed only once no VM has it open.
-		defer release()
+		defer func() {
+			if !vmKept {
+				releaseNamed()
+			}
+		}()
 		namedWriters = writers
 	}
 	// The boot and the desktop's or browser's start commands, which fcvm
@@ -396,7 +409,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	act := newSandboxActivity(wake.SandboxID, wake.Plan)
 	act.accountID, act.owner = wake.AccountID, owner
 	act.volume, act.volumeBackupEvery = volumeGB > 0, volumeEvery
-	act.namedWriters = namedWriters
+	act.namedWriters, act.releaseNamed = namedWriters, releaseNamed
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
@@ -444,6 +457,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	// (ADR-20261122132055 §7).
 	if first.GetStart().GetDetachable() && task == nil && opErr != nil {
 		detached = s.detachSandbox(wake, act, sandboxVMM, wakeMethodFrom(inst.Method))
+		vmKept = detached
 	}
 	return opErr
 }
@@ -543,6 +557,11 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		// releases its writer lease (ADR-20261209094558 §2.4).
 		if err := s.awaitNamedBackups(ctx, act, stream); err != nil {
 			return err
+		}
+		// The VM still runs: what the session wrote last is flushed to
+		// its drives before the final version reads them.
+		if len(act.namedWriters) > 0 {
+			s.syncSandboxGuest(ctx, instance, act)
 		}
 		for _, ev := range s.backupNamedVolumes(ctx, act, true, false) {
 			if err := stream.Send(ev); err != nil {

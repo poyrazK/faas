@@ -83,7 +83,7 @@ func (s *Sandboxes) recordNamedVolumeVersion(ctx context.Context, ss *session, n
 		ss.lease.VolumeVersionRequested = false
 		ss.mu.Unlock()
 	}
-	recorded, err := s.store.RecordSandboxNamedVolumeVersion(ctx, ss.claim.ID, ss.claim.LeaseToken, rec)
+	recorded, previous, err := s.store.RecordSandboxNamedVolumeVersion(ctx, ss.claim.ID, ss.claim.LeaseToken, rec)
 	if err != nil {
 		s.log.Warn("agentd: record sandbox named volume version", "sandbox_id", ss.claim.ID, "volume_id", b.GetNamedVolumeId(), "err", err)
 		return
@@ -95,6 +95,11 @@ func (s *Sandboxes) recordNamedVolumeVersion(ctx context.Context, ss *session, n
 		return
 	}
 	s.metrics.volumeBackedUp(time.Duration(b.GetBackupMs())*time.Millisecond, b.GetUploadedBytes())
+	if previous != "" {
+		// The writer moved: the copy it left on its old node is stale, and
+		// vmmd there refuses the delete while a session writes it.
+		go s.deleteNodeVolume(context.WithoutCancel(ctx), previous, ss.claim.AccountID, b.GetNamedVolumeId())
+	}
 	if b.GetFinal() {
 		s.log.Info("agentd: named volume writer released", "sandbox_id", ss.claim.ID, "volume_id", b.GetNamedVolumeId(), "version_id", b.GetBackupId())
 	}
