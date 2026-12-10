@@ -2238,6 +2238,9 @@
       "acceptance_test": "pkg/apid/apidserver/handlers_customer_email_test.go::TestCustomerEmailSendAndAllowance",
       "routes": [
         "/v1/email"
+      ],
+      "cli": [
+        "email"
       ]
     },
     {

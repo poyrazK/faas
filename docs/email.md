@@ -1,8 +1,8 @@
 # Email
 
 > Preview. Email is available on Hobby, Pro and Scale once it is enabled for
-> your account. The API below is the first release; the CLI, SDK methods
-> and delivery webhooks follow.
+> your account. The API and `gregale email` are the first release; SDK
+> methods follow.
 
 Gregale sends transactional email for your apps from your own domain:
 sign-in links, receipts, notifications and other mail a user's action
@@ -145,6 +145,26 @@ curl -X POST https://api.gregale.dev/v1/email/suppressions/release \
 A spam complaint is never released (`409 email_suppression_protected`).
 Releasing addresses that keep bouncing raises your bounce rate; see
 [sending standing](#new-senders-and-sending-standing).
+
+## From the CLI
+
+`gregale email` covers the same API:
+
+```bash
+gregale email domain create --test
+gregale email send --from you@your-test-domain --to you@example.org --subject "Hello" --text "It works."
+gregale email domain create shop.example
+gregale email domain verify DOMAIN_ID
+gregale email message list --status bounced
+gregale email message events MESSAGE_ID
+gregale email suppression list
+gregale email suppression create someone@example.org
+gregale email usage
+```
+
+`gregale email send --batch messages.json` sends a JSON array of messages
+(or `{"messages": [...]}`), each with its own `idempotency_key`. Add
+`--json` before the command for machine-readable output.
 
 ## Allowance
 
