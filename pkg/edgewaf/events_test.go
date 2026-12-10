@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -66,6 +67,10 @@ func TestOffPathDetectionsBecomeEvents(t *testing.T) {
 		if ev.Outcome != gateway.EdgeRuleEventDetected || ev.RuleID != "rule-1" || ev.RequestID != "req-1" ||
 			ev.Path != "/api/items" || !slices.Contains(ev.WAFRuleIDs, 942100) || !slices.Contains(ev.WAFCategories, "sqli") || ev.WAFScore < 5 {
 			t.Errorf("event = %+v", ev)
+		}
+		// ADR-831 amendment 27: where it matched, never what.
+		if !slices.Contains(ev.WAFLocations, "ARGS:q") || slices.ContainsFunc(ev.WAFLocations, func(l string) bool { return strings.Contains(l, "OR") }) {
+			t.Errorf("locations = %q, want ARGS:q and no payload", ev.WAFLocations)
 		}
 	}
 }
