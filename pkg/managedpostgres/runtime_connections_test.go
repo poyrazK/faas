@@ -86,7 +86,7 @@ func TestRuntimeConnectionsPGReconcilesLifecycleAndIsolatesEvidence(t *testing.T
 	}
 	record()
 	got := read(1)
-	if c := got.Demand.RuntimeObservations; c.State != "partial" || c.UnobservedInstances != 1 || c.ParkedInstances != 1 || got.Demand.DataAPIResidentEstimate != 4 {
+	if c := got.Demand.RuntimeObservations; c.State != "partial" || c.UnobservedInstances != 1 || c.ParkedInstances != 1 || got.Demand.DataAPIResidentEstimate != 2+api.DataAPILargeDefaultPoolConnections {
 		t.Fatal(c, got.Demand)
 	}
 	if err := s.RecordRuntimeConnections(ctx, authority, r, time.Now()); !errors.Is(err, ErrConflict) {
