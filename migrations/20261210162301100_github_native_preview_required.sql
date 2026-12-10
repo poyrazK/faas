@@ -1,4 +1,4 @@
--- filename: 20261210133533100_github_native_preview_required.sql
+-- filename: 20261210162301100_github_native_preview_required.sql
 -- migration-compat: expand
 
 -- +goose Up

@@ -239,6 +239,16 @@
     "kind": "operational"
   },
   {
+    "table": "agent_sandbox_spend",
+    "columns": [
+      "key_id",
+      "month",
+      "spent_millicents",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_key_budgets",
     "columns": [
       "key_id",
@@ -19801,6 +19811,16 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_session_budget_charges",
+    "columns": [
+      "charged_millicents",
+      "key_id",
+      "sandbox_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_session_usage",
     "columns": [
       "account_id",
@@ -19874,6 +19894,7 @@
       "close_requested_at",
       "closed_at",
       "created_at",
+      "created_by_key_id",
       "credentials",
       "credentials_sealed",
       "credentials_set",

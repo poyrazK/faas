@@ -50,6 +50,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/safetext"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	artifactstorage "github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/webhook"
 	"github.com/onebox-faas/faas/pkg/webhookdedupe"
@@ -5714,6 +5715,11 @@ func (s *server) revokeAPIKeyWithReason(r *http.Request, acct state.Account, id,
 		return state.APIKey{}, err
 	}
 	_ = s.notif.Notify(ctx, db.NotifyKeyChanged, `{"kind":"revoked","account":"`+acct.ID+`"}`)
+	// ADR-20261209153953 §2: the key's sandbox sessions close with it; the
+	// sandbox key guard retries any this misses.
+	if st := s.sandboxKeyGuard(); st != nil {
+		s.closeKeySandboxes(ctx, st, updated.ID, agentstore.SandboxOutcomeKeyRevoked, sandboxKeyRevokedMessage)
+	}
 	// IAM-4 + IAM-1 (ADR-034 rev2 / ADR-035): record the key
 	// revocation carrying the dismissed scopes so an operator can
 	// answer "what did this key allow before it died?" without
