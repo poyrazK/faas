@@ -941,6 +941,8 @@ type mcpDeployOptions struct {
 	publicationID                              string
 	smokeFixtures                              string
 	allowToolExecution                         bool
+	checkBehavior                              bool
+	behaviorTokenEnv                           string
 	path, slug, profile, tokenEnv, secretsFile string
 	releasePolicy, idempotencyKey              string
 	validateEndpoint                           string
@@ -988,6 +990,8 @@ func cmdMCPDeploy(args []string) int {
 	fs.StringVar(&o.secretsFile, "secrets-file", "", "sealed app secrets configured before deployment")
 	fs.StringVar(&o.smokeFixtures, "fixtures", "", "run reviewed MCP smoke fixtures against the candidate before promotion")
 	fs.BoolVar(&o.allowToolExecution, "allow-tool-execution", false, "execute reviewed tool fixtures once; requires --fixtures")
+	fs.BoolVar(&o.checkBehavior, "check-behavior", false, "run read-only gregale-mcp.tests.json checks on the zero-traffic candidate before promotion")
+	fs.StringVar(&o.behaviorTokenEnv, "behavior-token-env", "", "separate least-privilege MCP test bearer token for --check-behavior")
 	fs.StringVar(&o.validateEndpoint, "validate-url", "", "require a local MCP endpoint to pass compatibility before uploading source")
 	fs.StringVar(&o.releasePolicy, "release-policy", "", "role-specific catalog baselines to verify before promotion")
 	fs.StringVar(&o.accessAudit, "access-audit", "", "optional stored-policy promotion gate: gateway or guest-only")
@@ -1038,6 +1042,16 @@ func runMCPDeploy(o mcpDeployOptions) int {
 	if err != nil {
 		return printErr("MCP configuration", err)
 	}
+	behavior, err := loadMCPDeployBehaviorGate(dir, cfg, o)
+	if err != nil {
+		return printErr("MCP deploy behavior checks", err)
+	}
+	if behavior != nil {
+		if smoke == nil {
+			smoke = &mcpSmokeGate{}
+		}
+		smoke.behavior = behavior
+	}
 	if o.requireReviewedTools && len(cfg.Auth.ToolScopes) == 0 {
 		return printErr("MCP review", errors.New("--require-reviewed-tools requires an explicit tool_scopes allowlist"))
 	}
@@ -1053,6 +1067,9 @@ func runMCPDeploy(o mcpDeployOptions) int {
 	}
 	if cfg.Auth.Mode != mcphosting.AuthOpen && token == "" && o.publicationID == "" {
 		return printErr("MCP verification", fmt.Errorf("%s deploy requires --token-env with a %s for verification", cfg.Auth.Mode, mcpVerificationCredential(cfg.Auth.Mode)))
+	}
+	if behavior != nil && cfg.Auth.Mode != mcphosting.AuthOpen && behavior.token == token {
+		return printErr("MCP deploy behavior checks", errors.New("the behavior token must differ from the verification token"))
 	}
 	if o.replay && cfg.Auth.Mode != mcphosting.AuthOpen && token == "" {
 		return printErr("MCP replay", fmt.Errorf("--replay on a %s server requires --token-env with a %s for both deployments", cfg.Auth.Mode, mcpVerificationCredential(cfg.Auth.Mode)))

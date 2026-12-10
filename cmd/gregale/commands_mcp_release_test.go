@@ -29,6 +29,9 @@ func TestMCPCandidatePromotion(t *testing.T) {
 	}{
 		{"smoke fixture passes", true, true, false, false, false, 0, false, "", ""},
 		{"smoke fixture failure", true, true, false, false, false, 1, false, "", ""},
+		{"behavior checks pass", true, true, false, false, false, 0, false, "", ""},
+		{"behavior result mismatch blocks promotion", true, true, false, false, false, 1, false, "", ""},
+		{"behavior write tool is never called", true, true, false, false, false, 1, false, "", ""},
 		{"valid candidate", true, true, false, false, false, 0, false, "", ""},
 		{"platform readiness passes", true, true, false, false, false, 0, false, "", ""},
 		{"platform readiness staging", true, true, false, false, false, 0, false, "", ""},
@@ -115,7 +118,7 @@ func TestMCPCandidatePromotion(t *testing.T) {
 					w.WriteHeader(202)
 				case "tools/call":
 					calls++
-					if !strings.HasPrefix(tc.name, "smoke fixture") {
+					if !strings.HasPrefix(tc.name, "smoke fixture") && tc.name != "behavior checks pass" && tc.name != "behavior result mismatch blocks promotion" {
 						t.Error("unapproved tool execution")
 					}
 					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"content":[]}}`, req.ID)
@@ -131,6 +134,10 @@ func TestMCPCandidatePromotion(t *testing.T) {
 					}
 					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"supportedVersions":["%s"],"capabilities":{"tools":{}}}}`, req.ID, mcphosting.ProtocolVersion)
 				case "tools/list":
+					if strings.HasPrefix(tc.name, "behavior ") {
+						_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"add","annotations":{"readOnlyHint":%t},"inputSchema":{"type":"object"}}]}}`, req.ID, tc.name != "behavior write tool is never called")
+						break
+					}
 					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"add","inputSchema":{"type":"object"}}]}}`, req.ID)
 				default:
 					calls++
@@ -356,6 +363,13 @@ func TestMCPCandidatePromotion(t *testing.T) {
 				}
 				smoke = &mcpSmokeGate{allowTools: true, suite: mcphosting.SmokeSuite{Version: 1, Cases: []mcphosting.SmokeCase{{Name: "addition", Kind: "tool", Target: "add", ExpectedResult: expected}}}}
 			}
+			if strings.HasPrefix(tc.name, "behavior ") {
+				expected := json.RawMessage(`{"content":[]}`)
+				if tc.name == "behavior result mismatch blocks promotion" {
+					expected = json.RawMessage(`{"content":[{"type":"text","text":"expected"}]}`)
+				}
+				smoke = &mcpSmokeGate{behavior: &mcpDeployBehaviorGate{digest: strings.Repeat("a", 64), suite: mcphosting.SmokeSuite{Version: 1, Cases: []mcphosting.SmokeCase{{Name: "addition", Kind: "tool", Target: "add", ExpectedResult: expected}}}}}
+			}
 			if got := finishMCPDeployWithSmoke(context.Background(), NewClient(control.URL, "operator-only"), ".", "my-mcp", "candidate", cfg, token, roles, audit, smoke); got != tc.want {
 				t.Fatalf("exit=%d want=%d output=%s", got, tc.want, output.String())
 			}
@@ -366,8 +380,33 @@ func TestMCPCandidatePromotion(t *testing.T) {
 				t.Fatal("authorization receipt leaked credentials or private body")
 			}
 			expectedCalls := 0
-			if smoke != nil {
+			if strings.HasPrefix(tc.name, "smoke fixture") || tc.name == "behavior checks pass" || tc.name == "behavior result mismatch blocks promotion" {
 				expectedCalls = 1
+			}
+			if strings.HasPrefix(tc.name, "behavior ") {
+				var result struct {
+					Promoted bool                     `json:"promoted"`
+					Behavior mcpDeployBehaviorReceipt `json:"behavior_checks"`
+				}
+				if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+					t.Fatalf("receipt parse: %v output: %s", err, output.String())
+				}
+				wantStatus := "passed"
+				wantCode := ""
+				if tc.name == "behavior result mismatch blocks promotion" {
+					wantStatus, wantCode = "failed", "fixture_failed"
+					if len(result.Behavior.Results) != 1 || result.Behavior.Results[0].Code != mcphosting.CaseResultMismatch {
+						t.Fatalf("missing redacted mismatch: %+v", result.Behavior)
+					}
+				} else if tc.name == "behavior write tool is never called" {
+					wantStatus, wantCode = "failed", "fixture_catalog_mismatch"
+				}
+				if result.Behavior.DeploymentID != "candidate" || result.Behavior.Status != wantStatus || result.Behavior.Code != wantCode || result.Promoted != (tc.want == 0) {
+					t.Fatalf("unexpected behavior receipt: %+v", result)
+				}
+				if tc.want == 0 && promotions != 1 {
+					t.Fatalf("passed checks did not promote: %d", promotions)
+				}
 			}
 			if calls != expectedCalls || (tc.want != 0 && promotions != 0) || (!tc.first && updates != 0) {
 				t.Fatalf("calls=%d promotions=%d app mutations=%d", calls, promotions, updates)

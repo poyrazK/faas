@@ -387,6 +387,10 @@ func finishMCPDeployWithSmoke(ctx context.Context, c *Client, path, slug, id str
 		"catalog_integrity":  catalogIntegrity,
 		"protocol_integrity": protocolIntegrity,
 	}
+	if smoke != nil && smoke.behavior != nil {
+		receipt["behavior_checks"] = smoke.behavior.receipt(id)
+		receipt["previous_serving_deployment_id"] = serving
+	}
 	if pinErr != nil {
 		receipt["promotion_error"] = pinErr.Error()
 	}
@@ -492,6 +496,34 @@ func finishMCPDeployWithSmoke(ctx context.Context, c *Client, path, slug, id str
 							return code
 						}
 						return 1
+					}
+				}
+				if smoke != nil && smoke.behavior != nil {
+					behavior := smoke.behavior.receipt(id)
+					d, stateErr := c.GetDeployment(ctx, id)
+					if stateErr != nil || d.ID != id || d.Status != statusLive || d.TrafficPercent != 0 {
+						behavior.Status, behavior.Code = "failed", "candidate_not_at_zero_traffic"
+					} else {
+						behavior = smoke.behavior.run(ctx, candidate, id)
+					}
+					receipt["behavior_checks"] = behavior
+					if behavior.Status != "passed" {
+						receipt["promotion_error"] = "MCP behavior checks failed; candidate remains unpromoted"
+						if !jsonOutput {
+							for _, result := range behavior.Results {
+								if result.Status != mcphosting.BehaviorPassed {
+									PrintWarn(osStderr, "MCP behavior check failed: %s", behaviorResultLine(result.Name, result.Code, result.Path))
+								}
+							}
+							PrintWarn(osStderr, "Candidate %s was not promoted (%s).", id, behavior.Code)
+						}
+						if code := jsonOut(writeJSON(receipt)); code != 0 {
+							return code
+						}
+						return 1
+					}
+					if !jsonOutput {
+						PrintProgress(osStdout, "%d MCP behavior checks passed on candidate %s", behavior.Passed, id)
 					}
 				}
 				_, err = c.PatchDeploymentTrafficIfServingWithMCPAccess(ctx, id, 100, serving, policy)
