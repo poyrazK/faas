@@ -145,7 +145,8 @@ func (s *Sandboxes) ListenRequests(ctx context.Context) {
 // restore: memory, vmstate, private drive, backing and the volume backup.
 func forkCaptureKeys(c agentstore.SandboxCapture) []string {
 	snap := state.Snapshot{StorageKey: c.StorageKey}
-	keys := []string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}
+	// A delta capture rebuilds from its bases, so they count too.
+	keys := append([]string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}, c.DeltaChainKeys...)
 	if c.HasBacking {
 		keys = append(keys, state.SnapshotBackingKey(snap))
 	}
