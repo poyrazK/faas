@@ -10,9 +10,13 @@
 //
 // HTTP goes over the bridge's HTTP/2 server with instancebridge.ReportHeader
 // set, so the bridge applies vmmd's per-request duties and reports them to
-// vmmd; raw, TCP and UDP are sessions. Requests carrying sealed edge secret
+// vmmd; TCP and UDP are sessions. Requests carrying sealed edge secret
 // headers are refused: only vmmd opens them (ADR-20261110210000), so callers
-// keep those on vmmd.
+// keep those on vmmd. So are upgraded connections (raw), which hold an HTTP
+// admission slot for their life that only vmmd counts, and public forwards
+// to an instance with a public forward target, which vmmd carries over the
+// host-IP path. Every refusal comes before RouteHeader, so the gateway
+// sends the stream to vmmd instead.
 package forwardd
 
 import (
@@ -35,6 +39,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/bridgeregistry"
 	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/instancebridge"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 // Server is the Forwarder service.
@@ -101,9 +106,15 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 }
 
 // resolve reads the registry entry for the instance's wake. No entry is
-// NotFound, which the gateway handles as a stale target.
-func (s *Server) resolve(instance, wakeID string) (bridgeregistry.Entry, error) {
+// NotFound, which the gateway handles as a stale target. A public forward
+// to an instance with a public forward target is FailedPrecondition: vmmd
+// carries it over the host-IP path.
+func (s *Server) resolve(ctx context.Context, instance, wakeID string) (bridgeregistry.Entry, error) {
 	entry, err := bridgeregistry.Resolve(s.root, instance, wakeID)
+	if err == nil && entry.PublicTarget && !wire.IsPrivateForward(ctx) {
+		s.metrics.connectFails.WithLabelValues(reasonUnsupported).Inc()
+		return entry, status.Error(codes.FailedPrecondition, "public forwards to this instance go through vmmd")
+	}
 	if errors.Is(err, bridgeregistry.ErrNotFound) {
 		s.metrics.connectFails.WithLabelValues(reasonNotFound).Inc()
 		return entry, status.Errorf(codes.NotFound, "instance %q has no bridge for this wake", instance)
@@ -120,7 +131,7 @@ func (s *Server) resolve(instance, wakeID string) (bridgeregistry.Entry, error) 
 // instance's wake.
 func (s *Server) open(ctx context.Context, kind, instance, wakeID string, port uint32) (*forwardstream.Session, error) {
 	start := time.Now()
-	entry, err := s.resolve(instance, wakeID)
+	entry, err := s.resolve(ctx, instance, wakeID)
 	if err != nil {
 		return nil, err
 	}
@@ -210,8 +221,8 @@ func (s *Server) ForwardTCPStream(stream forwardstream.TCPStream) error {
 		return status.Errorf(codes.InvalidArgument, "expected init frame: %v", err)
 	}
 	init := frame.GetInit()
-	if init == nil || init.GetInstance() == "" || init.GetWakeId() == "" {
-		return status.Error(codes.InvalidArgument, "first frame must include instance and wake_id")
+	if init == nil || init.GetInstance() == "" || init.GetWakeId() == "" || init.GetPort() == 0 || init.GetPort() > 65535 {
+		return status.Error(codes.InvalidArgument, "TCP init requires instance, wake_id and guest port 1..65535")
 	}
 	ctx := stream.Context()
 	session, err := s.open(ctx, instancebridge.KindTCP, init.GetInstance(), init.GetWakeId(), init.GetPort())
@@ -278,6 +289,10 @@ func (s *Server) ForwardUDPStream(stream forwardstream.UDPStream) error {
 	return forwardstream.UDPFrames(ctx, stream, session.Input(), session, init, notStopped)
 }
 
+// rawThroughForwardd is false until the bridges count raw sessions against
+// the instance's HTTP cap; tests set it to exercise the raw path.
+var rawThroughForwardd = false
+
 // notStopped: forwardd has no teardown of its own. A closing gate ends the
 // session with an end frame (§4), which the pumps see as the guest's end.
 func notStopped(context.Context) bool { return false }
@@ -295,6 +310,13 @@ func (s *Server) ForwardRawStream(stream forwardstream.RawStream) error {
 	}
 	if len(init.GetEdgeSecretHeaders()) > 0 {
 		return status.Error(codes.FailedPrecondition, "sealed edge secret headers are opened by vmmd; forward this stream through vmmd")
+	}
+	// An upgraded connection holds an HTTP admission slot for its life,
+	// which only vmmd counts: the bridges cap and report HTTP exchanges,
+	// not raw sessions.
+	if !rawThroughForwardd {
+		s.metrics.connectFails.WithLabelValues(reasonUnsupported).Inc()
+		return status.Error(codes.FailedPrecondition, "upgraded connections are admitted by vmmd; forward this stream through vmmd")
 	}
 	ctx := stream.Context()
 	session, err := s.open(ctx, instancebridge.KindRaw, init.GetInstance(), init.GetWakeId(), init.GetPort())

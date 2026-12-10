@@ -104,15 +104,32 @@ func NewForwardHTTPRequest(ctx context.Context, init *vmmdpb.ForwardHTTPRequestI
 // BridgeProtocol is the bridge framing for a request: FAAS_BRIDGE_PROTOCOL
 // when set (h1 or h2c; anything else is h1), else the app's protocol.
 func BridgeProtocol(init *vmmdpb.ForwardHTTPRequestInit) string {
-	if override := strings.TrimSpace(os.Getenv("FAAS_BRIDGE_PROTOCOL")); override != "" {
-		switch override {
-		case "h1", "h2c":
-			return override
-		default:
-			return "h1"
-		}
+	return BridgeProtocolWith(BridgeProtocolOverride(), init)
+}
+
+// BridgeProtocolOverride is this process's FAAS_BRIDGE_PROTOCOL: h1 or h2c
+// when set (anything else is h1), else empty.
+func BridgeProtocolOverride() string {
+	override := strings.TrimSpace(os.Getenv("FAAS_BRIDGE_PROTOCOL"))
+	switch override {
+	case "", "h1", "h2c":
+		return override
+	default:
+		return "h1"
 	}
-	return AppProtocolToBridgeProtocol(init.GetAppProtocol())
+}
+
+// BridgeProtocolWith is BridgeProtocol with override (BridgeProtocolOverride's
+// values) in place of this process's environment.
+func BridgeProtocolWith(override string, init *vmmdpb.ForwardHTTPRequestInit) string {
+	switch override {
+	case "":
+		return AppProtocolToBridgeProtocol(init.GetAppProtocol())
+	case "h2c":
+		return "h2c"
+	default:
+		return "h1"
+	}
 }
 
 // AppProtocolToBridgeProtocol translates app_protocol (ADR-124 {http1,

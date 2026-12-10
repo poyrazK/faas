@@ -28,6 +28,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/bridgeregistry"
 	"github.com/onebox-faas/faas/pkg/forwardd"
 	"github.com/onebox-faas/faas/pkg/instancebridge"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 const (
@@ -43,6 +44,9 @@ type fixture struct {
 	server  *forwardd.Server
 	peerUID int
 	sock    string
+	// registry and entry are the fixture's registry writer and entry.
+	registry *bridgeregistry.Writer
+	entry    bridgeregistry.Entry
 	// bridge answers the bridge socket's HTTP/2 requests.
 	bridge atomic.Pointer[http.Handler]
 }
@@ -83,10 +87,12 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { cancel(); _ = srv.Close() })
 
 	w := bridgeregistry.NewWriter(root, -1)
-	if err := w.Put(bridgeregistry.Entry{
+	f.registry = w
+	f.entry = bridgeregistry.Entry{
 		Format: bridgeregistry.FormatVersion, Instance: instance, WakeID: wakeID, Generation: gen,
 		Socket: sock, HTTPPort: 8080, BridgeUID: bridgeID, Protocol: bridgeregistry.Protocol, Unit: "faas-ibridge-" + gen + ".service",
-	}); err != nil {
+	}
+	if err := w.Put(f.entry); err != nil {
 		t.Fatal(err)
 	}
 
@@ -259,6 +265,7 @@ func TestForwardUDPThroughRegistryBridge(t *testing.T) {
 
 // A raw upgrade's head comes back as the init frame, the rest as body.
 func TestForwardRawThroughRegistryBridge(t *testing.T) {
+	forwardd.AllowRaw(t)
 	f := newFixture(t)
 	port := tcpGuest(t, func(c net.Conn) {
 		_, _ = bufio.NewReader(c).ReadString('\n')
@@ -349,4 +356,79 @@ func failures(t *testing.T, f *fixture, reason string) float64 {
 	}
 	t.Fatalf("no failures metric for %s", reason)
 	return 0
+}
+
+// rewrite changes the fixture's registry entry.
+func (f *fixture) rewrite(t *testing.T, change func(*bridgeregistry.Entry)) {
+	t.Helper()
+	change(&f.entry)
+	if err := f.registry.Put(f.entry); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Upgraded connections stay on vmmd, which counts them against the HTTP
+// cap: forwardd refuses them before the route header.
+func TestForwardRawStaysOnVmmd(t *testing.T) {
+	f := newFixture(t)
+	stream, err := f.client.ForwardRawStream(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&vmmdpb.ForwardRawRequest{Frame: &vmmdpb.ForwardRawRequest_Init{Init: &vmmdpb.ForwardRawRequestInit{
+		Instance: instance, WakeId: wakeID,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("raw through forwardd = %v, want FailedPrecondition", err)
+	}
+	if md, _ := stream.Header(); len(md.Get(forwardd.RouteHeader)) != 0 {
+		t.Fatal("route header sent before the refusal")
+	}
+}
+
+// A public forward to an instance with a public forward target goes
+// through vmmd's host-IP path; a private one may use forwardd.
+func TestForwardPublicTargetOnlyPrivate(t *testing.T) {
+	f := newFixture(t)
+	f.rewrite(t, func(e *bridgeregistry.Entry) { e.PublicTarget = true })
+	port := tcpGuest(t, func(c net.Conn) { _, _ = io.Copy(c, c) })
+	open := func(ctx context.Context) error {
+		stream, err := f.client.ForwardTCPStream(ctx)
+		if err != nil {
+			return err
+		}
+		if err := stream.Send(&vmmdpb.ForwardTCPRequest{Frame: &vmmdpb.ForwardTCPRequest_Init{Init: &vmmdpb.ForwardTCPRequestInit{
+			Instance: instance, WakeId: wakeID, Port: port,
+		}}}); err != nil {
+			return err
+		}
+		_, err = stream.Recv()
+		_ = stream.CloseSend()
+		return err
+	}
+	if err := open(t.Context()); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("public forward = %v, want FailedPrecondition", err)
+	}
+	if err := open(wire.ForwardContext(wire.WithPrivateForward(t.Context()))); err != nil {
+		t.Fatalf("private forward: %v", err)
+	}
+}
+
+// A TCP forward names its guest port, as vmmd requires.
+func TestForwardTCPRequiresPort(t *testing.T) {
+	f := newFixture(t)
+	stream, err := f.client.ForwardTCPStream(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&vmmdpb.ForwardTCPRequest{Frame: &vmmdpb.ForwardTCPRequest_Init{Init: &vmmdpb.ForwardTCPRequestInit{
+		Instance: instance, WakeId: wakeID,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Recv(); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("port 0 = %v, want InvalidArgument", err)
+	}
 }

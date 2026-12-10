@@ -17,7 +17,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -29,6 +31,7 @@ import (
 	"google.golang.org/grpc"
 
 	forwardpb "github.com/onebox-faas/faas/api/proto/onebox/faas/forward/v1"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/bridgeregistry"
 	"github.com/onebox-faas/faas/pkg/forwardd"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -40,8 +43,11 @@ const daemonUser = "faas-forward"
 
 // Config is forwardd's TOML configuration. A missing file means defaults.
 type Config struct {
-	// SocketPath is the unix listener for gateways on this node.
+	// SocketPath is the unix listener for gateways on this node. It admits
+	// only GatewayUser's uid, by peer credentials.
 	SocketPath string `toml:"socket_path"`
+	// GatewayUser is the user this node's gateways run as.
+	GatewayUser string `toml:"gateway_user"`
 	// RegistryRoot is the bridge registry vmmd writes.
 	RegistryRoot string `toml:"registry_root"`
 	// MetricsAddr serves /metrics when set (loopback or overlay).
@@ -57,7 +63,7 @@ type Config struct {
 }
 
 func defaultConfig() Config {
-	return Config{SocketPath: "/run/faas/forwardd.sock", RegistryRoot: bridgeregistry.Root}
+	return Config{SocketPath: "/run/faas/forwardd.sock", RegistryRoot: bridgeregistry.Root, GatewayUser: api.GatewaydInternalUser}
 }
 
 // loadConfig reads path over the defaults; a missing file is the defaults.
@@ -89,11 +95,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	impl := forwardd.New(cfg.RegistryRoot, log, forwardd.NewMetrics(reg))
 
+	gatewayUID, err := lookupUID(cfg.GatewayUser)
+	if err != nil {
+		return fmt.Errorf("forwardd: gateway user %q: %w", cfg.GatewayUser, err)
+	}
 	lis, err := wire.ListenAs(ctx, "unix://"+cfg.SocketPath, nil, daemonUser)
 	if err != nil {
 		return fmt.Errorf("forwardd: %w", err)
 	}
-	gsrv := grpc.NewServer(wire.TraceServerOptions()...)
+	gsrv := grpc.NewServer(append(forwardd.LocalServerOptions(gatewayUID), wire.TraceServerOptions()...)...)
 	forwardpb.RegisterForwarderServer(gsrv, impl)
 	overlay, overlayLis, err := overlayServer(ctx, cfg, impl, log)
 	if err != nil {
@@ -136,6 +146,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 		_ = metricsSrv.Shutdown(shutdownCtx)
 	}
 	return nil
+}
+
+// lookupUID is the uid of the named user.
+var lookupUID = func(name string) (int, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(u.Uid)
 }
 
 // stopGracefully ends srv's streams, cutting those still open after 5 s.

@@ -28,6 +28,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/onebox-faas/faas/pkg/bridgeregistry"
+	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
@@ -105,6 +106,10 @@ func (m *streamBridgeManager) registryEntries(ids bridgeRegistryIdentity) map[st
 		if err != nil || wakeID == "" {
 			continue // not live yet, or gone
 		}
+		public, err := hasPublicForwardTarget(ids, entry.instance)
+		if err != nil {
+			continue // unknown: not published until it is known
+		}
 		deployment, app, _ := ids.InstanceDeploymentIDAndAppID(entry.instance)
 		e := bridgeregistry.Entry{
 			Format: bridgeregistry.FormatVersion, Instance: entry.instance, WakeID: wakeID,
@@ -113,6 +118,7 @@ func (m *streamBridgeManager) registryEntries(ids bridgeRegistryIdentity) map[st
 			HTTPPort: entry.port, BridgeUID: entry.identity.uid,
 			BridgeVersion: wire.Version, Protocol: bridgeregistry.Protocol,
 			Unit: entry.unit.name, InvocationID: entry.unit.unit.InvocationID,
+			PublicTarget: public, ProtocolOverride: forwardstream.BridgeProtocolOverride(),
 		}
 		if instanceBridgeControlEnabled() {
 			e.Control = bridgeControlSocket(entry.socket)
@@ -120,6 +126,17 @@ func (m *streamBridgeManager) registryEntries(ids bridgeRegistryIdentity) map[st
 		out[entry.instance] = registryWant{bridge: entry, entry: e}
 	}
 	return out
+}
+
+// hasPublicForwardTarget reports whether instance has a public forward
+// target, which vmmd's public forwards use (public_forward.go).
+func hasPublicForwardTarget(ids bridgeRegistryIdentity, instance string) (bool, error) {
+	vmm, ok := ids.(publicForwardVMM)
+	if !ok {
+		return false, nil
+	}
+	target, err := vmm.PublicForwardTarget(instance)
+	return target != nil, err
 }
 
 // syncRegistry makes the registry match the live reporting unit bridges.
@@ -132,14 +149,23 @@ func (m *streamBridgeManager) syncRegistry(ctx context.Context, w *bridgeregistr
 	}
 	w.GID = bridgeRegistryGID()
 	want := m.registryEntries(ids)
+	// The cap requests go to each bridge's control socket: outside regMu,
+	// so a slow bridge never holds up a close's unpublish. A failed one
+	// keeps what the registry already has for the same bridge and wake
+	// (the bridge still holds the cap it took before) and writes nothing.
+	keep := map[string]bool{}
+	for instance, wanted := range want {
+		if err := m.refreshHTTPCap(ctx, wanted.bridge); err != nil {
+			m.log.Debug("vmmd: bridge HTTP cap not set; registry entry not written", "instance", instance, "err", err)
+			if cur, ok := w.Current(instance); ok && cur.Socket == wanted.entry.Socket && cur.WakeID == wanted.entry.WakeID {
+				keep[instance] = true
+			}
+			delete(want, instance)
+		}
+	}
 	m.regMu.Lock()
 	defer m.regMu.Unlock()
 	for instance, wanted := range want {
-		if err := m.refreshHTTPCap(ctx, wanted.bridge); err != nil {
-			m.log.Debug("vmmd: bridge HTTP cap not set; not published", "instance", instance, "err", err)
-			delete(want, instance)
-			continue
-		}
 		e := wanted.entry
 		if cur, ok := w.Current(instance); ok && cur == e {
 			continue
@@ -161,7 +187,7 @@ func (m *streamBridgeManager) syncRegistry(ctx context.Context, w *bridgeregistr
 		return
 	}
 	for _, instance := range have {
-		if _, ok := want[instance]; ok || m.hasStartingUnit(instance) {
+		if _, ok := want[instance]; ok || keep[instance] || m.hasStartingUnit(instance) {
 			continue
 		}
 		m.removeRegistry(w, instance)

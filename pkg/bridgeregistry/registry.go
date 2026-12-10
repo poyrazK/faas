@@ -73,6 +73,14 @@ type Entry struct {
 	Protocol      string `json:"protocol"`
 	Unit          string `json:"unit"`
 	InvocationID  string `json:"invocation_id,omitempty"`
+	// PublicTarget is set while the instance has a public forward target:
+	// vmmd carries its public forwards over the host-IP path, so forwardd
+	// takes only private ones (wire.IsPrivateForward).
+	PublicTarget bool `json:"public_target,omitempty"`
+	// ProtocolOverride is vmmd's FAAS_BRIDGE_PROTOCOL (h1 or h2c), the
+	// operator's bridge framing rollback, which forwardd applies as vmmd
+	// does. Empty follows each app's protocol.
+	ProtocolOverride string `json:"protocol_override,omitempty"`
 }
 
 // idRe bounds the names that become path elements.

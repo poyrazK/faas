@@ -16,6 +16,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/bridgecompletion"
+	"github.com/onebox-faas/faas/pkg/bridgeregistry"
 	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/instancebridge"
 )
@@ -217,5 +218,24 @@ func TestForwardHTTPDeadBridgeRefusedBeforeRoute(t *testing.T) {
 	}
 	if got.init != nil {
 		t.Fatalf("sent a response init %v before refusing", got.init)
+	}
+}
+
+// vmmd's bridge framing override (FAAS_BRIDGE_PROTOCOL), published in the
+// registry, applies to forwardd's requests too.
+func TestForwardHTTPAppliesProtocolOverride(t *testing.T) {
+	f := newFixture(t)
+	f.rewrite(t, func(e *bridgeregistry.Entry) { e.ProtocolOverride = "h1" })
+	got := make(chan string, 1)
+	f.setBridge(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get(forwardstream.BridgeProtocolHeader)
+	}))
+	init := httpInit()
+	init.AppProtocol = "grpc"
+	if r := forwardHTTP(t, f, init, ""); r.err != nil {
+		t.Fatal(r.err)
+	}
+	if p := <-got; p != "h1" {
+		t.Fatalf("bridge protocol %q, want the override h1", p)
 	}
 }

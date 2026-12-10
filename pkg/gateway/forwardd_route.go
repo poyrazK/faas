@@ -93,14 +93,11 @@ func (c forwarddClient) ForwardHTTPStream(ctx context.Context, opts ...grpc.Call
 		})
 }
 
+// ForwardRawStream stays on vmmd: an upgraded connection holds an HTTP
+// admission slot for its life, which only vmmd counts (forwardd refuses it
+// too).
 func (c forwarddClient) ForwardRawStream(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[vmmdpb.ForwardRawRequest, vmmdpb.ForwardRawResponse], error) {
-	return preferForwardd(ctx, c,
-		func(ctx context.Context) (grpc.BidiStreamingClient[vmmdpb.ForwardRawRequest, vmmdpb.ForwardRawResponse], error) {
-			return c.fwd.ForwardRawStream(ctx, opts...)
-		},
-		func(ctx context.Context) (grpc.BidiStreamingClient[vmmdpb.ForwardRawRequest, vmmdpb.ForwardRawResponse], error) {
-			return c.VmmdClient.ForwardRawStream(ctx, opts...)
-		})
+	return c.VmmdClient.ForwardRawStream(ctx, opts...)
 }
 
 func (c forwarddClient) ForwardTCPStream(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[vmmdpb.ForwardTCPRequest, vmmdpb.ForwardTCPResponse], error) {

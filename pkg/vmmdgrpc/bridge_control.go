@@ -332,6 +332,20 @@ func (m *streamBridgeManager) setActivityHeld(instance string, held bool) {
 	m.activityHolds[instance] = true
 }
 
+// takeActivityHold drops instance's bridge activity hold and its failed
+// reads, and reports whether there was a hold.
+func (m *streamBridgeManager) takeActivityHold(instance string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	held := m.activityHolds[instance]
+	delete(m.activityHolds, instance)
+	delete(m.activityReadFailures, instance)
+	return held
+}
+
 // noteActivityReadFailed counts a failed read of held instance's bridges and
 // returns the failures in a row.
 func (m *streamBridgeManager) noteActivityReadFailed(instance string) int {

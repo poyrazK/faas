@@ -1189,6 +1189,28 @@ its own.
         bridge reports forwardd work beside it, or has not reported a count.
       - An activity hold whose bridge cannot be read is released after 6
         failed passes (30 s).
+    - **Second review (PR #8693).**
+      - Upgraded connections (raw, WebSockets) stay on vmmd: they hold an
+        HTTP admission slot for their life, and the bridges do not count
+        raw sessions against the cap yet. The gateway sends them to vmmd
+        and forwardd refuses them (FailedPrecondition). Moving them needs
+        the bridge to count reported raw sessions under the cap and in OPEN.
+      - The registry entry carries `public_target` while the instance has a
+        public forward target; forwardd then takes only private forwards
+        and refuses public ones (FailedPrecondition), which vmmd carries over
+        the host-IP path. An unknown target publishes nothing.
+      - The entry carries vmmd's `FAAS_BRIDGE_PROTOCOL` as
+        `protocol_override`, so the h1 rollback reaches forwardd's requests.
+      - forwardd's unix socket admits only the gateways' uid (`faas`,
+        `gateway_user`) by peer credentials, as vmmd's local data socket.
+      - TCP forwards need a port 1..65535, as on vmmd.
+      - A cap that fails to reach a bridge keeps its entry; cap requests run
+        outside the registry lock.
+      - Stopping an instance (`forgetForwarding`, `ForgetActivity`) ends its
+        bridge activity hold, so a quick re-wake of the same id keeps its
+        own requests.
+      - Changed forwardd units stop the service and socket, then start
+        both: systemd refuses to restart a socket whose service runs.
 
   After P2, a vmmd restart cuts nothing, given vmmd adoption.
 - **P3 Generations.**

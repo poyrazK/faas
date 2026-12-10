@@ -68,9 +68,7 @@
   loop:
     - faas-forwardd.socket
     - faas-forwardd.service
-  notify:
-    - restart forwardd socket
-    - restart forwardd
+  notify: restart forwardd socket
 
 # vmmd shares the bridge registry and each unit bridge's data socket with
 # this group. It reads the drop-in at its next restart: a vmmd restart is the

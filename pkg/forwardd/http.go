@@ -105,7 +105,7 @@ func (s *Server) ForwardHTTPStream(stream forwardstream.HTTPStream) error {
 	}
 	ctx := stream.Context()
 	start := time.Now()
-	entry, err := s.resolve(init.GetInstance(), init.GetWakeId())
+	entry, err := s.resolve(ctx, init.GetInstance(), init.GetWakeId())
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func (s *Server) ForwardHTTPStream(stream forwardstream.HTTPStream) error {
 	defer cancel()
 	bodyPr, bodyPw := io.Pipe()
 	defer func() { _ = bodyPr.Close() }()
-	req, exchange, err := bridgeHTTPRequest(reqCtx, init, bodyPr, port)
+	req, exchange, err := bridgeHTTPRequest(reqCtx, init, bodyPr, port, forwardstream.BridgeProtocolWith(entry.ProtocolOverride, init))
 	if err != nil {
 		return status.Errorf(codes.Internal, "build bridge request: %v", err)
 	}
@@ -172,7 +172,7 @@ func (s *Server) ForwardHTTPStream(stream forwardstream.HTTPStream) error {
 
 // bridgeHTTPRequest builds the request to the bridge: the client's request
 // with the bridge's private headers, of which a client's own are dropped.
-func bridgeHTTPRequest(ctx context.Context, init *vmmdpb.ForwardHTTPRequestInit, body io.Reader, port uint32) (*http.Request, string, error) {
+func bridgeHTTPRequest(ctx context.Context, init *vmmdpb.ForwardHTTPRequestInit, body io.Reader, port uint32, protocol string) (*http.Request, string, error) {
 	req, err := forwardstream.NewForwardHTTPRequest(ctx, init, body)
 	if err != nil {
 		return nil, "", err
@@ -192,7 +192,7 @@ func bridgeHTTPRequest(ctx context.Context, init *vmmdpb.ForwardHTTPRequestInit,
 	}
 	exchange := uuid.NewString()
 	req.Header.Set(forwardstream.BridgePersistentHeader, "1")
-	req.Header.Set(forwardstream.BridgeProtocolHeader, forwardstream.BridgeProtocol(init))
+	req.Header.Set(forwardstream.BridgeProtocolHeader, protocol)
 	req.Header.Set(forwardstream.BridgePortHeader, strconv.FormatUint(uint64(port), 10))
 	req.Header.Set(bridgecompletion.ExchangeHeader, exchange)
 	// Retained marks every response the guest's handler saw, which tells a

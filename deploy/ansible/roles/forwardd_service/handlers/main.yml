@@ -3,11 +3,17 @@
   ansible.builtin.systemd_service:
     daemon_reload: true
 
+# systemd refuses to restart a socket while its service runs ("Socket
+# service ... already active, refusing"), so changed units stop both and
+# start both, as control_plane_service does for schedd. The socket comes up
+# first so a gateway connecting in between waits on it.
 - name: restart forwardd socket
-  ansible.builtin.systemd_service:
-    name: faas-forwardd.socket
-    state: restarted
-    daemon_reload: true
+  ansible.builtin.shell: |
+    set -eu
+    systemctl daemon-reload
+    systemctl stop faas-forwardd.service faas-forwardd.socket
+    systemctl start faas-forwardd.socket faas-forwardd.service
+  changed_when: true
 
 - name: restart forwardd
   ansible.builtin.systemd_service:
