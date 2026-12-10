@@ -714,6 +714,7 @@ touch them. The tables below map each earlier name.
 | `gregale run tasks invoke` | `gregale sandbox task call` |
 | `gregale runs workflow rerun` | `gregale sandbox workflow retry` |
 | `gregale sandbox-browser captcha-channels` | `gregale sandbox browser captcha` |
+| `gregale sandbox-browser extract` | `gregale sandbox browser data extract` |
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
 | `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
 | `gregale sandbox-browser pdf` | `gregale sandbox browser pdf generate` |
