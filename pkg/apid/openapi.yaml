@@ -149328,6 +149328,11 @@ components:
           description: CRS attack categories of a kind=waf detection (sqli, xss, lfi, ...).
           items: { type: string }
         waf_score: { type: integer, minimum: 0, maximum: 10000, description: CRS inbound anomaly score of a kind=waf detection. }
+        waf_locations:
+          type: array
+          maxItems: 8
+          description: Where in the request a kind=waf detection or a Gregale emergency rule matched, as VARIABLE or VARIABLE:key (ARGS:q, REQUEST_HEADERS:x-api-version, REQUEST_BODY). Never the matched value; a key that may hold it is left off.
+          items: { type: string }
 
     EdgeWAFEmergencyAppResponse:
       description: The Gregale WAF emergency rules that check an app's requests, and the ones it excludes.
