@@ -227,7 +227,7 @@ func (i *Inspector) inspect(s gateway.WAFSample) time.Duration {
 	s.PenalizeDetection(res.CookiesOnly, res.Oversized)
 	if i.events != nil && i.events.SampleEdgeRuleDetection(s.RuleID) {
 		i.events.RecordEdgeRuleEvent(gateway.NewWAFDetectionEvent(s, gateway.EdgeRuleEventDetected,
-			gateway.WAFDetection{RuleIDs: res.RuleIDs, Categories: res.Categories, Score: res.Score}, i.now()))
+			gateway.WAFDetection{RuleIDs: res.RuleIDs, Categories: res.Categories, Score: res.Score, Locations: res.Locations}, i.now()))
 	}
 	// Never log header values, the query string, or matched data: they can
 	// carry customer secrets. Rule IDs and categories are enough to tune.

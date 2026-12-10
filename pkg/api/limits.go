@@ -11049,6 +11049,20 @@ const (
 	// exploit scan cannot crowd out the events of customers' own rules.
 	EdgeWAFEmergencyEventsPerRuleApp = 10
 	EdgeWAFEmergencyEventsMax        = 500
+	// EdgeWAFMatchLocationsMax is how many match locations (VARIABLE or
+	// VARIABLE:key) a detection event names, and
+	// EdgeWAFMatchLocationKeyMaxBytes the longest key a location keeps;
+	// a longer key is left off (ADR-831 amendment 27). edge_rule_events
+	// checks both.
+	EdgeWAFMatchLocationsMax        = 8
+	EdgeWAFMatchLocationKeyMaxBytes = 64
+	// EdgeWAFBodyBrotliMaxWindowBits is the largest brotli window (log2)
+	// the gateway decodes before an in-path check. A decoder fills its ring
+	// buffer before it yields output, so a 14-byte stream declaring a 16 MiB
+	// window costs ~50 ms of CPU for the first 64 KiB, and 4 MiB (22, the
+	// brotli CLI and Go writer default) ~7 ms. A larger window is scored as
+	// sent (ADR-20261202210153 amendment 10).
+	EdgeWAFBodyBrotliMaxWindowBits = 22
 	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
 	// must be before suggestions offer to switch it to block
 	// (ADR-20261020105000 amendment 2). The review behind the offer reads
