@@ -420,6 +420,10 @@ PRIORITY_RULES = [
     # builds on it stay preview, so they have their own inventory row.
     (r"^realtime-(access|channels|occupancy|publishers|push|tickets|workers)$", "Realtime preview:"),
     (r"^durableentity$", "Durable entities"),
+    # Compose project and container task guides map to their overview's
+    # rows; without this they match unrelated keywords (keys, rollback, SDKs).
+    (r"^compose-", "Projects: multi-app apply"),
+    (r"^container-(deploy-image|runtime|healthchecks|boot-check|randomness|troubleshooting)$", "Container / OCI image deploys"),
     (r"^appmetrics$", "App, service and account metrics"),
     (r"^otlpmetrics$", "Custom metrics and OTLP"),
     (r"^apislogs$", "Logs, tail"),
