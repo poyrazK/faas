@@ -38,7 +38,7 @@ var SandboxBrowserMCPTools = map[string][]string{
 	"browser_select_option":         {"element", "target", "values"},
 	"browser_hover":                 {"element", "target"},
 	"browser_wait_for":              {"time", "text", "textGone"},
-	SandboxBrowserMCPScreenshotTool: {},
+	SandboxBrowserMCPScreenshotTool: {"fullPage"},
 	"browser_tabs":                  {"action", "index", "url"},
 	"browser_file_upload":           {"paths"},
 }
@@ -158,6 +158,14 @@ func ValidateSandboxBrowserMCPCall(tool, arguments, network string) string {
 		}
 		if !ok || len(v) == 0 || len(v) > SandboxBrowserSelectValuesMax {
 			return fmt.Sprintf("browser_select_option takes 1-%d values", SandboxBrowserSelectValuesMax)
+		}
+	case SandboxBrowserMCPScreenshotTool:
+		// ADR-20261208072512 §1: the whole page, within the screenshot cap.
+		if raw, ok := args["fullPage"]; ok {
+			var b bool
+			if json.Unmarshal(raw, &b) != nil {
+				return "fullPage must be true or false"
+			}
 		}
 	case "browser_file_upload":
 		paths, _, problem := strs("paths")
