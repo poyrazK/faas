@@ -380,6 +380,25 @@ gregale logs views save runtime-errors --since 1h --level error
 gregale logs my-api --view runtime-errors
 ```
 
+### logs export
+
+Export retained project runtime logs for an exact time window
+
+`gregale logs export --project <SLUG> --service <NAME,...> --since <RFC3339> --until <RFC3339>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <SLUG>` | project slug | required |
+| `--service <NAME,...>` | comma-separated service names | required |
+| `--since <RFC3339>` | inclusive RFC3339 timestamp | required |
+| `--until <RFC3339>` | exclusive RFC3339 timestamp | required |
+
+Examples:
+
+```sh
+gregale logs export --project shop --service api,billing --since 2026-12-08T12:00:00Z --until 2026-12-08T12:15:00Z
+```
+
 ### logs defaults
 
 Show or manage the project-local preferred log view
