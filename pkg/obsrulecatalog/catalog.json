@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "e2d8f79ad7ecb74def788bf06baef81aee5ba8a3404565b438a0fa6884483af3",
+      "revision": "6a6564b37efea3763d8ee9eb0a10b1e7e763d9f734a99d386e20f0988a8bf6b1",
       "files": [
         "faas.rules.yml"
       ],
@@ -1011,6 +1011,19 @@
           }
         },
         {
+          "id": "1d8c4a0ac9d11d9ab07f89bd7bf992e457763b680cd94d331a9d0227a5494f2e",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_build_runner",
+          "rule_name": "FaasBuildRunnerMemoryPinned",
+          "definition": {
+            "expression_hash": "c991c40acff0717913447faf37e8346941ab0bb408d0ae2003775215a80fc05b",
+            "labels_hash": "3291bc871e87b8727f2bca1c248a291c68a47a4aa9d6620200248d4d7f1dfe17",
+            "for_seconds": 1800,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "ea7e80c5c0891c858efe06c6a821b18b5f4fe1faf5809cd7e69dcdc0b81a3fc2"
+          }
+        },
+        {
           "id": "1dd9be2bb73eb9c3b92a83db09d9da2ebb58ef51a57da03e9100f07ae7941d7d",
           "file_name": "faas.rules.yml",
           "group_name": "faas_slo",
@@ -1112,6 +1125,19 @@
             "for_seconds": 120,
             "keep_firing_for_seconds": 0,
             "fingerprint": "86b6311b65c18c24c0fc8c6260f2a5412e519afdc0a9190bdd887dc95fd1a3d5"
+          }
+        },
+        {
+          "id": "21a355778a9493b26e2ca1b541ff48231fd96bea39325078a89072d47d7917b1",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_build_runner",
+          "rule_name": "FaasBuildRunnerReaperStale",
+          "definition": {
+            "expression_hash": "af3a3a913f2c3f21597f0b12e3b61adb4da21cac10c96d6e9fa2e350ab747596",
+            "labels_hash": "3291bc871e87b8727f2bca1c248a291c68a47a4aa9d6620200248d4d7f1dfe17",
+            "for_seconds": 900,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "143064aa936a1bd171e26fcc219f25dea4d31c5dd7af7518c49befcca0dccf26"
           }
         },
         {
@@ -7722,7 +7748,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "57d497d3771a0dcb98c1e6e5ffeee6f6cb12642f7f4d5ba7474079437d8ac7f7",
+      "revision": "ad9ab636601718411277f61fba9d39727ef7b3e4e31a536d1578dcf9d170bd55",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -8798,6 +8824,19 @@
           }
         },
         {
+          "id": "1d8c4a0ac9d11d9ab07f89bd7bf992e457763b680cd94d331a9d0227a5494f2e",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_build_runner",
+          "rule_name": "FaasBuildRunnerMemoryPinned",
+          "definition": {
+            "expression_hash": "c991c40acff0717913447faf37e8346941ab0bb408d0ae2003775215a80fc05b",
+            "labels_hash": "3291bc871e87b8727f2bca1c248a291c68a47a4aa9d6620200248d4d7f1dfe17",
+            "for_seconds": 1800,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "ea7e80c5c0891c858efe06c6a821b18b5f4fe1faf5809cd7e69dcdc0b81a3fc2"
+          }
+        },
+        {
           "id": "1dd9be2bb73eb9c3b92a83db09d9da2ebb58ef51a57da03e9100f07ae7941d7d",
           "file_name": "faas.rules.yml",
           "group_name": "faas_slo",
@@ -8899,6 +8938,19 @@
             "for_seconds": 120,
             "keep_firing_for_seconds": 0,
             "fingerprint": "86b6311b65c18c24c0fc8c6260f2a5412e519afdc0a9190bdd887dc95fd1a3d5"
+          }
+        },
+        {
+          "id": "21a355778a9493b26e2ca1b541ff48231fd96bea39325078a89072d47d7917b1",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_build_runner",
+          "rule_name": "FaasBuildRunnerReaperStale",
+          "definition": {
+            "expression_hash": "af3a3a913f2c3f21597f0b12e3b61adb4da21cac10c96d6e9fa2e350ab747596",
+            "labels_hash": "3291bc871e87b8727f2bca1c248a291c68a47a4aa9d6620200248d4d7f1dfe17",
+            "for_seconds": 900,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "143064aa936a1bd171e26fcc219f25dea4d31c5dd7af7518c49befcca0dccf26"
           }
         },
         {

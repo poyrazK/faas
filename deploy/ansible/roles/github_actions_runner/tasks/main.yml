@@ -260,6 +260,44 @@
     mode: "0755"
   when: faas_runner_kind == 'build'
 
+- name: github_actions_runner — install the build runner's orphan reaper
+  ansible.builtin.template:
+    src: faas-build-runner-reap.sh.j2
+    dest: "{{ faas_runner_reap_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: faas_runner_kind == 'build'
+
+# Mode only, as in go_cache_retention: node_exporter may not be installed.
+- name: github_actions_runner — create node exporter textfile directory
+  ansible.builtin.file:
+    path: /var/lib/node_exporter/textfile_collector
+    state: directory
+    mode: "0775"
+  when: faas_runner_kind == 'build'
+
+- name: github_actions_runner — install the reaper's service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - faas-build-runner-reap.service
+    - faas-build-runner-reap.timer
+  register: faas_runner_reap_units
+  when: faas_runner_kind == 'build'
+
+- name: github_actions_runner — enable the reaper timer
+  ansible.builtin.systemd:
+    name: faas-build-runner-reap.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ faas_runner_reap_units is changed }}"
+  when: faas_runner_kind == 'build'
+
 - name: github_actions_runner — install hardened systemd unit
   ansible.builtin.template:
     src: faas-github-runner.service.j2

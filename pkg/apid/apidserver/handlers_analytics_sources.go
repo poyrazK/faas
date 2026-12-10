@@ -39,9 +39,7 @@ func (s *server) analyticsSourceScopeFor(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return analyticsSourceScope{}, false
 	}
-	if api.Plan(acct.Plan).AnalyticsRetentionDays() <= 0 {
-		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodePlanFeatureGated, "Analytics not in plan",
-			"this plan keeps no product analytics; event sources and exports need Hobby, Pro or Scale"))
+	if !analyticsPlanAllows(w, acct) {
 		return analyticsSourceScope{}, false
 	}
 	sources, ok := s.store.(state.AnalyticsSourceStore)
