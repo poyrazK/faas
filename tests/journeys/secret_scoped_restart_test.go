@@ -11,8 +11,8 @@ import (
 
 // TestSecretScopedRestart checks that `env set --restart` in one project
 // environment restarts only that environment (ADR-20261128195037, PR #8586):
-//   - with nothing running in the environment, the receipt says so and no
-//     restart is requested;
+//   - with nothing running in the environment (one no deployment serves),
+//     the receipt says so and no restart is requested;
 //   - with the environment serving, its instance is replaced and
 //     production's instances keep running.
 //
@@ -24,6 +24,8 @@ func TestSecretScopedRestart(t *testing.T) {
 	skipHidden(t, hiddenCapabilities(t, tg), "environment-branches")
 	project := tg.slug("scoperst")
 	const branch = "journey"
+	// idleScope is a project environment name no deployment serves.
+	const idleScope = "e2e-idle"
 	switch res := tg.runWithEnv(t, branchesCLI, time.Minute, "environment", "branch", project, "--list"); {
 	case res.problemCode() == "environment_branch_unavailable" || branchesHidden(res):
 		t.Skip("environment branches are off on this target")
@@ -71,6 +73,24 @@ func TestSecretScopedRestart(t *testing.T) {
 		})
 	})
 
+	s.check("not_running_reports_no_restart", func(t *testing.T) {
+		// No deployment serves this environment, so nothing of it runs:
+		// the value is saved and its first wake boots with it. (A branch
+		// is no good here: Gregale starts one instance of each workload
+		// once the branch's data is ready, docs/environment-branches.md.)
+		doc := object(t, tg.ok(t, 5*time.Minute, "env", "set", "--app", web, "--scope", idleScope,
+			"E2E_SCOPED="+randomHex(t, 16), "--restart").stdout)
+		if b, _ := field(doc, "restart_requested").(bool); b || str(doc, "wake_id") != "" {
+			t.Fatalf("env set --restart with nothing running in %s = %s; want no restart requested", idleScope, compact(doc))
+		}
+		if !strings.Contains(compact(doc), "Nothing is running") {
+			t.Errorf("receipt = %s; want the nothing-running note", compact(doc))
+		}
+		if gone := missing(prodIDs, liveInstanceIDs(t, tg, web)); len(gone) > 0 {
+			t.Errorf("production instances %v stopped after a %s-only change", gone, idleScope)
+		}
+	})
+
 	s.step("branch_production", func(t *testing.T) {
 		res := tg.runWithEnv(t, branchesCLI, 2*time.Minute, "environment", "branch", project, branch, "--from", "production", "--ttl", "1h")
 		if branchesHidden(res) {
@@ -84,22 +104,6 @@ func TestSecretScopedRestart(t *testing.T) {
 			t.Fatalf("branch workloads = %s; want one", tg.redact(tail(string(res.stdout), 600)))
 		}
 		branchURL = strings.TrimSuffix(str(workloads[0], "url"), "/")
-	})
-
-	s.check("not_running_reports_no_restart", func(t *testing.T) {
-		// The branch has never served, so nothing of it runs: the value is
-		// saved and its first wake boots with it.
-		doc := object(t, tg.ok(t, 5*time.Minute, "env", "set", "--app", web, "--scope", branch,
-			"E2E_SCOPED="+randomHex(t, 16), "--restart").stdout)
-		if b, _ := field(doc, "restart_requested").(bool); b || str(doc, "wake_id") != "" {
-			t.Fatalf("env set --restart with nothing running in %s = %s; want no restart requested", branch, compact(doc))
-		}
-		if !strings.Contains(compact(doc), "Nothing is running") {
-			t.Errorf("receipt = %s; want the nothing-running note", compact(doc))
-		}
-		if gone := missing(prodIDs, liveInstanceIDs(t, tg, web)); len(gone) > 0 {
-			t.Errorf("production instances %v stopped after a %s-only change", gone, branch)
-		}
 	})
 
 	s.step("branch_serves", func(t *testing.T) {
