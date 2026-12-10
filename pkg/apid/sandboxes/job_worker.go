@@ -470,6 +470,7 @@ func (h *Handler) finishJob(job *agentstore.SandboxJob, state string, problem *a
 		job.Progress.Failure = sandboxJobFailure(job, problem)
 	}
 	now := h.now()
+	job.Progress.Outcome = sandboxJobTerminalOutcome(job, state)
 	finishJobPhase(job, state, now)
 	startJobPhase(job, api.SandboxJobPhaseCleanup, now)
 	job.State = api.SandboxJobClosing
