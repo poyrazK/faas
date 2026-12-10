@@ -21,6 +21,41 @@ func TestMemStoreOrgAppQuota(t *testing.T) {
 
 func orgAppQuotaSuite(t *testing.T, newStore func(*testing.T) state.Store) {
 	t.Helper()
+	t.Run("one Gregale Auth app runs outside the deployed apps", func(t *testing.T) {
+		// ADR-20261206194000: Auth fits beside the one app Free deploys; a
+		// second Auth app is created as a plain app and counts as usual.
+		f := setupOffboarding(t, newStore(t))
+		if err := f.store.UpdateAccountPlan(t.Context(), f.actor.ID, api.PlanFree); err != nil {
+			t.Fatal(err)
+		}
+		free := api.MustLimitsFor(api.PlanFree)
+		if _, err := f.store.CreateAppIfUnderQuota(t.Context(), state.App{AccountID: f.actor.ID, Slug: "free-only-app"}, free); err != nil {
+			t.Fatal(err)
+		}
+		auth, err := f.store.CreateAppIfUnderQuota(t.Context(), state.App{AccountID: f.actor.ID, Slug: "free-auth", ManagedKind: state.AppManagedKindAuth}, free)
+		if err != nil || auth.ManagedKind != state.AppManagedKindAuth {
+			t.Fatalf("exempt Auth app = %+v, %v", auth, err)
+		}
+		if read, err := f.store.AppBySlug(t.Context(), "free-auth"); err != nil || read.ManagedKind != state.AppManagedKindAuth {
+			t.Fatalf("read back = %q, %v", read.ManagedKind, err)
+		}
+		if count, err := f.store.CountDeployedApps(t.Context(), f.actor.ID); err != nil || count != 1 {
+			t.Fatalf("deployed apps count the Auth app: %d %v", count, err)
+		}
+		_, err = f.store.CreateAppIfUnderQuota(t.Context(), state.App{AccountID: f.actor.ID, Slug: "free-auth-two", ManagedKind: state.AppManagedKindAuth}, free)
+		assertOrgAppQuota(t, err, api.PlanFree, 1, state.QuotaErrorKindApps)
+		// On a plan with room the second Auth app is created, as a plain app.
+		if err := f.store.UpdateAccountPlan(t.Context(), f.actor.ID, api.PlanHobby); err != nil {
+			t.Fatal(err)
+		}
+		second, err := f.store.CreateAppIfUnderQuota(t.Context(), state.App{AccountID: f.actor.ID, Slug: "hobby-auth-two", ManagedKind: state.AppManagedKindAuth}, api.MustLimitsFor(api.PlanHobby))
+		if err != nil || second.ManagedKind != "" {
+			t.Fatalf("second Auth app = %q, %v; want a plain app", second.ManagedKind, err)
+		}
+		if count, err := f.store.CountDeployedApps(t.Context(), f.actor.ID); err != nil || count != 2 {
+			t.Fatalf("deployed apps = %d %v, want 2 (the second Auth app counts)", count, err)
+		}
+	})
 	t.Run("shared pool and personal isolation", func(t *testing.T) {
 		f := setupOffboarding(t, newStore(t))
 		if err := f.store.UpdateOrgPlan(t.Context(), f.org.ID, api.PlanHobby); err != nil {

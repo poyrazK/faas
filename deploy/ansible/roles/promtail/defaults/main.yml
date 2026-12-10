@@ -69,6 +69,7 @@ promtail_journal_units:
   - faas-kernel-lockdown.service
   - faas-canary-artifact-sweep.service
   - faas-go-cache-trim.service
+  - faas-build-runner-reap.service
   - faas-release-integrity.service
   - faas-cp-state-backup.service
   - faas-audit-anchor.service

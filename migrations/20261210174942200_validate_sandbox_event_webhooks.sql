@@ -1,5 +1,5 @@
 -- ADR-20261210083328 §5: validates the account webhook CHECK that
--- 20261210084500100 widened NOT VALID, in a later transaction, so the scan
+-- 20261210174942100 widened NOT VALID, in a later transaction, so the scan
 -- runs without the ADD's lock blocking writes.
 -- migration-compat: expand
 

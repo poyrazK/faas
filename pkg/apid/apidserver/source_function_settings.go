@@ -19,6 +19,9 @@ import (
 type sourcePush struct {
 	Scope  string
 	Pusher string
+	// HeldIn names the protected environment the push is held in for
+	// approval; its gregale.yaml may then change no app setting.
+	HeldIn string
 }
 
 func (p sourcePush) actor() string { return resolvedActorString("github", "", p.Pusher) }
@@ -71,6 +74,9 @@ func (s *server) applySourceFunctionSettings(ctx context.Context, acct state.Acc
 			req.FunctionCallables, changed = &names, true
 		}
 	}
+	if push.HeldIn != "" {
+		return app, s.heldFunctionSettingsProblem(ctx, app, spec, limits, push, changed)
+	}
 	if changed && push.Scope == state.DefaultEnvScope {
 		updated, prob := s.applySourceFunctionAppSettings(ctx, acct, app, req, limits, push)
 		if prob != nil {
@@ -82,6 +88,28 @@ func (s *server) applySourceFunctionSettings(ctx context.Context, acct state.Acc
 		return app, prob
 	}
 	return app, nil
+}
+
+// heldFunctionSettingsProblem refuses a held push whose function block would
+// change the app's settings or its env; it writes nothing.
+func (s *server) heldFunctionSettingsProblem(ctx context.Context, app state.App, spec gregalemanifest.FunctionSpec, limits api.Limits, push sourcePush, changed bool) *api.Problem {
+	var what []string
+	if changed && push.Scope == state.DefaultEnvScope {
+		what = append(what, "function settings")
+	}
+	if len(spec.Env) > 0 || spec.PruneEnv {
+		set, remove, prob := s.sourceFunctionEnvChanges(ctx, app, spec, limits, push.Scope)
+		if prob != nil {
+			return prob
+		}
+		if len(set) > 0 || len(remove) > 0 {
+			what = append(what, "env")
+		}
+	}
+	if len(what) == 0 {
+		return nil
+	}
+	return api.ErrHeldDeployChangesSettings(app.Slug, push.HeldIn, what)
 }
 
 // applySourceFunctionAppSettings writes the RAM, idle timeout and concurrency

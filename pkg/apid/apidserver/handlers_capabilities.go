@@ -51,6 +51,9 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 		case "github-deploys", "pr-previews":
 			// PR previews are built from the same GitHub push/PR pipeline.
 			available = s.githubDeploysAvailable != nil && s.githubDeploysAvailable(r.Context())
+		case "image-runs":
+			// POST /v1/image-runs answers 501 while FAAS_IMAGE_RUNS is off.
+			available = s.imageRunsEnabled
 		case "crash-snapshots":
 			// Hunt 34 H34-16b: listed as available while FAAS_CRASH_SNAPSHOTS
 			// was unset and every request answered 501.

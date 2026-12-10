@@ -20,9 +20,11 @@ shop-auth`. Then it:
 1. Reuses an Auth app of that name if one is running. Otherwise it reuses the
    database `--database` names or `NAME-db`, or creates `NAME-db` (a
    development database that scales to zero). It shows what your plan
-   includes and asks first, and stops before creating anything when your
-   plan has no room for one more deployed app. Pass `--yes` in scripts and
-   agents.
+   includes and asks first. Your first Auth app doesn't count against your
+   plan's deployed apps, so it fits beside the one app a Free account
+   deploys. A second Auth app counts like any other app, and init stops
+   before creating anything when your plan has no room for it. Pass
+   `--yes` in scripts and agents.
 2. Creates and deploys the Auth app as `gregale auth create` does. Sign-ins
    return to the framework's local dev URL unless you pass `--site-url`.
    Pass an email provider too, or add one before anyone signs up: without
