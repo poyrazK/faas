@@ -21921,6 +21921,10 @@ const (
 	// DockerfileBuildContextURLMaxBytes caps one HTTPS context URL; a name and
 	// an image reference are capped by DockerfileBuildRefMaxBytes.
 	DockerfileBuildContextURLMaxBytes = 2048
+	// DockerfileBuildServiceImageMaxBytes caps the image archive of one
+	// service:<name> context that builderd stages for a build
+	// (ADR-20261209221722); the builder drive's scratch space holds it.
+	DockerfileBuildServiceImageMaxBytes int64 = 4 << 30
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to

@@ -19,7 +19,8 @@ UPDATE builds SET status='queued',started_at=NULL WHERE id=$1 AND status='runnin
 
 -- name: ReadBuildDependencyTarget :one
 SELECT d.status,d.traffic_percent,coalesce(d.parked_reason,'')::text AS parked_reason,
- NOT EXISTS (SELECT 1 FROM deployments newer WHERE newer.app_id=d.app_id AND newer.scope=d.scope AND newer.revision>d.revision)::boolean AS latest
+ NOT EXISTS (SELECT 1 FROM deployments newer WHERE newer.app_id=d.app_id AND newer.scope=d.scope AND newer.revision>d.revision)::boolean AS latest,
+ EXISTS (SELECT 1 FROM builds b WHERE b.deployment_id=d.id AND b.status='succeeded')::boolean AS built
 FROM deployments d JOIN apps a ON a.id=d.app_id
 JOIN deployments candidate ON candidate.id=sqlc.arg(candidate_id)::uuid
 JOIN apps owner ON owner.id=candidate.app_id

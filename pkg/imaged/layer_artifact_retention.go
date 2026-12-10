@@ -34,7 +34,9 @@ func (h *Handler) deleteDeploymentLayers(ctx context.Context, backend storage.St
 	if err != nil {
 		return fmt.Errorf("list deployment layers for deletion: %w", err)
 	}
-	keys := map[string]bool{storagekey.AppLayer(appSlug, deployment.ID): true}
+	// The image archive a build kept for the services that read it
+	// (ADR-20261209221722) goes with the deployment's layers.
+	keys := map[string]bool{storagekey.AppLayer(appSlug, deployment.ID): true, storagekey.AppBuildImage(appSlug, deployment.ID): true}
 	if deployment.RootfsKey != "" {
 		keys[deployment.RootfsKey] = true
 	}

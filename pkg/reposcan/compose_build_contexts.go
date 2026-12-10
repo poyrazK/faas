@@ -47,14 +47,11 @@ func composeBuildContexts(fsys fs.FS, raw any, buildContext string, serviceImage
 	return contexts, warnings, nil
 }
 
-// composeServiceImage resolves service:<name> to the image that service runs.
-// It returns errComposeServiceBuilds for a service built from source, and a
+// composeServiceImage resolves service:<name> to the image that service runs,
+// or to the service itself when it is built from source: its build then
+// precedes this one and hands over its image. It returns a
 // *composeServiceContextError for a reference the scan refuses.
-type composeServiceImage func(name string) (string, error)
-
-// errComposeServiceBuilds marks a service built from source, whose image a
-// build cannot read yet.
-var errComposeServiceBuilds = errors.New("the service builds from source; reading a built service's image is not supported yet, so build it from a shared Dockerfile stage or publish it to a registry and use docker-image://")
+type composeServiceImage func(name string) (image, service string, err error)
 
 // composeServiceContextError is a service:<name> the scan refuses.
 type composeServiceContextError struct{ reason string }
@@ -90,26 +87,57 @@ func composeServiceImageOf(services map[string]composeCandidate, name string, ac
 // interpolated image and whether it builds, or ok=false when the project has
 // no such active service.
 func composeServiceImageResolver(self string, lookup func(name string) (image string, builds, ok bool, err error)) composeServiceImage {
-	return func(name string) (string, error) {
+	return func(name string) (string, string, error) {
 		if name == "" {
-			return "", &composeServiceContextError{"service: names no service"}
+			return "", "", &composeServiceContextError{"service: names no service"}
 		}
 		if name == self {
-			return "", &composeServiceContextError{fmt.Sprintf("service:%s is this service; a build cannot read its own image", name)}
+			return "", "", &composeServiceContextError{fmt.Sprintf("service:%s is this service; a build cannot read its own image", name)}
 		}
 		image, builds, ok, err := lookup(name)
 		switch {
 		case err != nil:
-			return "", &composeServiceContextError{fmt.Sprintf("service:%s: %v", name, err)}
+			return "", "", &composeServiceContextError{fmt.Sprintf("service:%s: %v", name, err)}
 		case !ok:
-			return "", &composeServiceContextError{fmt.Sprintf("service:%s names no active service of this project", name)}
+			return "", "", &composeServiceContextError{fmt.Sprintf("service:%s names no active service of this project", name)}
 		case builds:
-			return "", errComposeServiceBuilds
+			return "", name, nil
 		case image == "":
-			return "", &composeServiceContextError{fmt.Sprintf("service:%s has no image", name)}
+			return "", "", &composeServiceContextError{fmt.Sprintf("service:%s has no image", name)}
 		}
-		return image, nil
+		return image, "", nil
 	}
+}
+
+// markComposeImageExports sets ExportImage on each built service another
+// service's build reads as service:<name>, so its build keeps the image for
+// them (ADR-20261209221722).
+func markComposeImageExports(seeds []workloadSeed) error {
+	referenced := map[string]bool{}
+	for _, s := range seeds {
+		for _, name := range s.dockerfileBuild.ServiceContexts() {
+			referenced[name] = true
+		}
+	}
+	for i := range seeds {
+		if !referenced[seeds[i].name] {
+			continue
+		}
+		delete(referenced, seeds[i].name)
+		if seeds[i].image != "" {
+			return fmt.Errorf("%s: a build reads its image as service:%s, but it does not build one", seeds[i].name, seeds[i].name)
+		}
+		options := seeds[i].dockerfileBuild.Clone()
+		if options == nil {
+			options = &api.DockerfileBuildOptions{}
+		}
+		options.ExportImage = true
+		seeds[i].dockerfileBuild = options
+	}
+	if missing := slices.Sorted(maps.Keys(referenced)); len(missing) > 0 {
+		return fmt.Errorf("service:%s names a service this project does not build", missing[0])
+	}
+	return nil
 }
 
 // composeBuildContextEntries reads the map form (name: source) and the list
@@ -157,13 +185,13 @@ func composeBuildContext(fsys fs.FS, name, source, buildContext string, serviceI
 		return c, nil
 	case strings.HasPrefix(source, "service:"):
 		if serviceImage == nil {
-			return c, errComposeServiceBuilds
+			return c, errors.New("service: contexts are read only from a Compose project")
 		}
-		image, err := serviceImage(strings.TrimSpace(strings.TrimPrefix(source, "service:")))
+		image, service, err := serviceImage(strings.TrimSpace(strings.TrimPrefix(source, "service:")))
 		if err != nil {
 			return c, err
 		}
-		c.Image = image
+		c.Image, c.Service = image, service
 		return c, nil
 	case strings.Contains(source, "://") || strings.HasPrefix(source, "git@"):
 		return c, fmt.Errorf("%q is not supported; use a directory of the source, docker-image://<image> or an https:// URL", source)

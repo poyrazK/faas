@@ -631,6 +631,9 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 		})
 	}
 	warnings = append(warnings, relaxDatastoreHealthGates(src, seeds, managed)...)
+	if err := markComposeImageExports(seeds); err != nil {
+		return nil, nil, nil, fmt.Errorf("reposcan: %s: %w", src, err)
+	}
 	return seeds, managed, warnings, nil
 }
 

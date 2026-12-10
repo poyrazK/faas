@@ -1085,6 +1085,8 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		b.markFailed(ctx, build, state.FailureUserError, reason, buildStart)
 		return BuildResult{}, buildOptionsErr
 	}
+	// ExportImage is builderd's (completeBuild); the guest never sees it.
+	dockerfileBuild = dockerfileBuild.ForGuest()
 	if buildOptionsIgnored {
 		b.emitBuildLog(ctx, build.ID, "Compose build options ignored: this service builds without a Dockerfile\n")
 	}
@@ -1269,6 +1271,20 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		return BuildResult{}, ErrNotMetal
 	}
 
+	// Images of other services this build reads (ADR-20261209221722).
+	serviceImages, removeServiceImages, serviceImagesErr := b.fetchServiceContextImages(ctx, dockerfileBuild, buildGate, filepath.Join(defaultCacheDir(b.cfg), "service-images"))
+	if serviceImagesErr != nil {
+		class := state.FailureInfra
+		if errors.Is(serviceImagesErr, errServiceImageUnavailable) {
+			class = state.FailureUserError
+		}
+		b.markFailed(ctx, build, class, serviceImagesErr.Error(), buildStart)
+		return BuildResult{}, serviceImagesErr
+	}
+	defer removeServiceImages()
+	if len(serviceImages) > 0 {
+		b.emitBuildLog(ctx, build.ID, fmt.Sprintf("reading the images of %d services this build names\n", len(serviceImages)))
+	}
 	dependencyCacheKey := dependencyCacheKeyForApp(app, fw, dep.SourceRoot, runtimeBaseRef)
 	dependencyCacheSeedKey := ""
 	if dependencyCacheKey != "" && len(buildSecrets) == 0 && len(registryCreds) == 0 {
@@ -1287,6 +1303,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		TenantID:               app.AccountID,
 		DeploymentID:           dep.ID,
 		SourcePath:             dep.SourcePath,
+		ServiceContextArchives: serviceImages,
 		SourceSHA256:           srcHash,
 		SourceRoot:             dep.SourceRoot,
 		DockerfilePath:         dockerfilePath,
@@ -1320,6 +1337,12 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		// snapshot (ADR-20261022185329, ADR-20261026091500). The second VM
 		// of a deferred cache export gets neither, so such a build exports
 		// its cache inline.
+		vmReq.WarmScopeKey = ""
+		vmReq.DeferCacheExport = false
+	}
+	if len(serviceImages) > 0 {
+		// A warm restore refreshes only the source and manifest, and a
+		// deferred cache export boots a second VM without the images.
 		vmReq.WarmScopeKey = ""
 		vmReq.DeferCacheExport = false
 	}
@@ -2154,6 +2177,12 @@ func (b *Builderd) completeBuild(ctx context.Context, build state.Build, dep sta
 		}
 		b.markFailed(ctx, build, state.FailureInfra, "approved build publication unavailable", buildStart)
 		return BuildResult{}, fmt.Errorf("builderd: approved build publication: %w", err)
+	}
+	// Before the build succeeds: a build that reads this image waits for
+	// that, then fetches it (ADR-20261209221722).
+	if err := b.exportBuildImage(ctx, app, dep, result.LayerPath); err != nil {
+		b.markFailed(ctx, build, state.FailureInfra, "could not keep the built image for the services that read it: "+err.Error(), buildStart)
+		return BuildResult{}, fmt.Errorf("builderd: export build image: %w", err)
 	}
 	prov := state.BuildProvenance{
 		BuildID: build.ID, SourceSHA256: srcSHA, SourceURL: dep.SourceURL,

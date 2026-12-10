@@ -65,7 +65,8 @@ func (q *Queries) ReadBuildDependencyGate(ctx context.Context, db DBTX, deployme
 
 const readBuildDependencyTarget = `-- name: ReadBuildDependencyTarget :one
 SELECT d.status,d.traffic_percent,coalesce(d.parked_reason,'')::text AS parked_reason,
- NOT EXISTS (SELECT 1 FROM deployments newer WHERE newer.app_id=d.app_id AND newer.scope=d.scope AND newer.revision>d.revision)::boolean AS latest
+ NOT EXISTS (SELECT 1 FROM deployments newer WHERE newer.app_id=d.app_id AND newer.scope=d.scope AND newer.revision>d.revision)::boolean AS latest,
+ EXISTS (SELECT 1 FROM builds b WHERE b.deployment_id=d.id AND b.status='succeeded')::boolean AS built
 FROM deployments d JOIN apps a ON a.id=d.app_id
 JOIN deployments candidate ON candidate.id=$1::uuid
 JOIN apps owner ON owner.id=candidate.app_id
@@ -90,6 +91,7 @@ type ReadBuildDependencyTargetRow struct {
 	TrafficPercent int32
 	ParkedReason   string
 	Latest         pgtype.Bool
+	Built          bool
 }
 
 func (q *Queries) ReadBuildDependencyTarget(ctx context.Context, db DBTX, arg ReadBuildDependencyTargetParams) (ReadBuildDependencyTargetRow, error) {
@@ -105,6 +107,7 @@ func (q *Queries) ReadBuildDependencyTarget(ctx context.Context, db DBTX, arg Re
 		&i.TrafficPercent,
 		&i.ParkedReason,
 		&i.Latest,
+		&i.Built,
 	)
 	return i, err
 }

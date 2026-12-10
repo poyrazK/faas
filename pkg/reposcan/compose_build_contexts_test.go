@@ -88,7 +88,7 @@ func TestComposeBuildContextsService(t *testing.T) {
 		warning, err string
 	}{
 		{"image service", "service:tools", []api.DockerfileBuildContext{{Name: "ctx", Image: "ghcr.io/acme/tools:1.4"}}, "", ""},
-		{"built service", "service:worker", nil, "build.additional_contexts.ctx ignored: the service builds from source", ""},
+		{"built service", "service:worker", []api.DockerfileBuildContext{{Name: "ctx", Service: "worker"}}, "", ""},
 		{"unknown service", "service:nope", nil, "", "service:nope names no active service of this project"},
 		{"inactive profile", "service:later", nil, "", "service:later names no active service of this project"},
 		{"itself", "service:api", nil, "", "service:api is this service"},
@@ -115,7 +115,38 @@ func TestComposeBuildContextsService(t *testing.T) {
 			if tc.warning != "" && !containsWarning(result.Warnings, tc.warning) {
 				t.Fatalf("warnings %q lack %q", result.Warnings, tc.warning)
 			}
+			// The service whose built image another build reads keeps it.
+			worker := composeBuildWorkload(t, result, "worker").DockerfileBuild
+			if exported := worker != nil && worker.ExportImage; exported != (tc.source == "service:worker") {
+				t.Fatalf("worker ExportImage = %v", exported)
+			}
 		})
+	}
+}
+
+// adr: 20261209221722 — two built services reading each other's image form a
+// cycle the plan refuses.
+func TestComposeBuildContextsServiceCycle(t *testing.T) {
+	body := `services:
+  api:
+    build:
+      context: ./web
+      additional_contexts:
+        base: service:worker
+    ports: [8080]
+  worker:
+    build:
+      context: ./worker
+      additional_contexts:
+        app: service:api
+`
+	result, err := scanCompose(t, body, "web/Dockerfile", "FROM scratch\n", "worker/Dockerfile", "FROM scratch\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reasons := DependencyValidationReasons(result.Workloads, result.Managed)
+	if len(reasons) != 1 || !strings.Contains(reasons[0], "dependency cycle") {
+		t.Fatalf("DependencyValidationReasons = %q, want a cycle", reasons)
 	}
 }
 
