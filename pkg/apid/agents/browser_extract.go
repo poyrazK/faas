@@ -6,6 +6,7 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxextract"
@@ -50,8 +51,8 @@ func (h *Handler) extractRefusal(ctx context.Context, accountID string, e *api.S
 	if e == nil {
 		return "", nil
 	}
-	if _, err := sandboxextract.CompileSchema(e.Schema); err != nil {
-		return "extract.schema " + err.Error(), nil
+	if msg := schemaRefusal(e.Schema); msg != "" {
+		return msg, nil
 	}
 	checker, ok := h.BrowserSessions.(extractIntegrations)
 	if !ok {
@@ -65,4 +66,12 @@ func (h *Handler) extractRefusal(ctx context.Context, accountID string, e *api.S
 		return "extract.integration_id " + e.IntegrationID + " is not one of this account's AI gateway integrations", nil
 	}
 	return "", nil
+}
+
+// schemaRefusal is why an extract's schema does not compile, or "".
+func schemaRefusal(schema json.RawMessage) string {
+	if _, err := sandboxextract.CompileSchema(schema); err != nil {
+		return "extract.schema " + err.Error()
+	}
+	return ""
 }
