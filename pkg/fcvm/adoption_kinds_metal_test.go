@@ -117,6 +117,18 @@ func TestMetalAdoptionKinds(t *testing.T) {
 			t.Fatalf("sandbox session: %v", res)
 		}
 	})
+	// A registries session's namespace has DNS gating and no database
+	// egress set; adoption restores its egress from the live nft sets.
+	t.Run("networked sandbox session adopted running", func(t *testing.T) {
+		if os.Getenv("FAAS_TEST_AGENT_RUN_BASE") == "" {
+			t.Skip("set FAAS_TEST_AGENT_RUN_BASE")
+		}
+		res := runAdoptionKind(t, "sandbox-registries")
+		if res["adopted"] != true || res["listed"] != true || res["api_after_adoption"] != "Running" || res["marker"] != adoptionSandboxMarker ||
+			res["destroyed"] != true {
+			t.Fatalf("registries sandbox session: %v", res)
+		}
+	})
 	t.Run("job exit sent while no vmmd runs", func(t *testing.T) {
 		res := runAdoptionJobUnit(t)
 		if res["adopted"] != true || res["listener_stored"] != true || res["exit_code"] != float64(adoptionJobExitCode) ||
@@ -267,7 +279,9 @@ func adoptionKindBootRole(t *testing.T, dir, instance string) {
 	case "admitted-measured":
 		inst, err = bootAdmittedMeasured(t, ctx, m, dir, instance, base, layer)
 	case "sandbox":
-		inst, err = bootAdoptableSandbox(t, ctx, m, instance)
+		inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkNone)
+	case "sandbox-registries":
+		inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkRegistries)
 	case "apptask":
 		inst, err = m.WakeAppTask(ctx, AppTaskWakeRequest{WakeRequest: WakeRequest{
 			Instance: instance, AccountID: "acct-adopt", AppID: "app-adopt", DeploymentID: "dep-adopt",
@@ -283,13 +297,13 @@ func adoptionKindBootRole(t *testing.T, dir, instance string) {
 	select {}
 }
 
-// bootAdoptableSandbox starts a networkless session, writes the marker file
-// and marks it adoptable, as its owner does once no task runs in it.
-func bootAdoptableSandbox(t *testing.T, ctx context.Context, m *Manager, instance string) (*Instance, error) {
+// bootAdoptableSandbox starts a session in network mode, writes the marker
+// file and marks it adoptable, as its owner does once no task runs in it.
+func bootAdoptableSandbox(t *testing.T, ctx context.Context, m *Manager, instance, network string) (*Instance, error) {
 	m.WithSandboxAdoption(true)
 	inst, err := m.WakeSandbox(ctx, SandboxWakeRequest{Instance: instance, SandboxID: adoptionSandboxID, AccountID: "acct-adopt",
 		Plan: api.PlanPro, BaseKey: os.Getenv("FAAS_TEST_AGENT_RUN_BASE"), LayerKey: sandboxRootLayer(t), VcpuCount: 1, MemSizeMiB: 512,
-		CPUMillicores: 1000, Network: api.SandboxNetworkNone})
+		CPUMillicores: 1000, Network: network})
 	if err != nil {
 		return nil, err
 	}
@@ -334,7 +348,7 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 	m, journal := adoptionKindManager(t, ctx, dir, false)
 	m.WithRuntimeAdmissionNodeID(os.Getenv(adoptionNodeEnv)).WithAdoptAdmittedRuntimes(true)
 	kind := os.Getenv(adoptionKindEnv)
-	if kind == "sandbox" {
+	if strings.HasPrefix(kind, "sandbox") {
 		m.WithSandboxAdoption(true)
 	}
 	rep, ok := adoptSurvivors(ctx, m, res)
@@ -342,7 +356,7 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 		return
 	}
 	switch kind {
-	case "sandbox":
+	case "sandbox", "sandbox-registries":
 		res["adopted"] = rep.Adopted == 1 && m.HasInstanceOwnership(g.Instance)
 		listed := m.AdoptedSandboxes()
 		res["listed"] = len(listed) == 1 && listed[0].Instance == g.Instance && listed[0].SandboxID == adoptionSandboxID &&
