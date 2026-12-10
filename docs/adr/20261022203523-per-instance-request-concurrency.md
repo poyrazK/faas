@@ -364,7 +364,8 @@ app could have used twenty.
 
 `gregale data-api create` and `data-api deploy` now declare
 `per_instance_concurrency` = pool + `api.DataAPIPerInstanceHeadroom` (2), so 4
-at the default pool, unless the app already declares a value;
+at the default pool of two (6 from 512 MB since ADR-20261021180534
+amendment 1), unless the app already declares a value;
 `data-api configure --pool N` sets it to N + 2. The gateway admits that many
 to an instance and wakes a sibling for the next, up to `max_concurrency`.
 More instances bill more GB-h under load; that is the owner's choice
@@ -387,3 +388,10 @@ budget already plans with that product.
 
 Rollback: revert; Data API apps keep any stored value (clearing to 0 is
 always allowed) and scale at the plan bound again once it is cleared.
+
+Note (2026-12-10): apps default to `max_concurrency` 1 (192 of 195 production
+apps), so for most Data APIs the cap holds requests in front of the one
+instance instead of waking a sibling: the rc.403 load run served 35 requests a
+second with no `503 data_api_overloaded`, 99 `429 concurrency_queue_full`, and
+the queue at p50 9 s. The owner keeps that default for the beta; per-instance
+throughput comes from the engine pool (ADR-20261021180534 amendment 1).
