@@ -58,6 +58,26 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
+          # Save only outside pull requests: per-PR copies (~0.9 GB) overflow the
+          # 10 GB repository cache and evict main's ci-light families. `false`
+          # also skips setup-go's restore, so pull requests restore below.
+          cache: ${{ github.event_name != 'pull_request' }}
+      - name: restore Go cache (pull requests, read-only)
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          # setup-go's own path list and order (go env GOMODCACHE, GOCACHE):
+          # actions/cache matches entries on the exact paths, so `~/...`
+          # spellings never restore a setup-go save.
+          path: |
+            /home/runner/go/pkg/mod
+            /home/runner/.cache/go-build
+          key: setup-go-${{ runner.os }}-x64-pr-restore-only
+          # This job's Go version on either runner image (setup-go keys carry
+          # both); a broader prefix restores ~0.9 GB of unusable entries.
+          restore-keys: |
+            setup-go-${{ runner.os }}-x64-ubuntu26-go-1.26.11-
+            setup-go-${{ runner.os }}-x64-ubuntu24-go-1.26.11-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22'

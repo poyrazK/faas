@@ -26,6 +26,12 @@ func (m *management) authorizeArgs(ctx context.Context, args any) error {
 }
 
 func (m *management) authorizeToolArgs(ctx context.Context, args any, write bool) error {
+	if logs, ok := args.(logsArgs); ok && (logs.Project != "" || logs.Service != "") {
+		// The project-service logs handler pins the resolved app and checks
+		// the exact deployment against it, then rechecks both in guardedRead.
+		// The generic ID-only check would repeat both deployment lookups.
+		return nil
+	}
 	if diagnostic, ok := args.(incidentBundleArgs); ok {
 		if write {
 			return invalid("request_access_denied", "incident bundles are read-only")

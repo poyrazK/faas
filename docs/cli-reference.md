@@ -51,6 +51,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`domain`](#domain) | Manage custom domains |
 | [`edge`](#edge) | Manage edge rules, rule lists, caching and CORS |
 | [`postgres`](#postgres) | Create, attach and restore managed PostgreSQL databases |
+| [`redis`](#redis) | Create and bind Redis-compatible caches (Valkey) |
 | [`bucket`](#bucket) | Manage object storage buckets |
 | [`export`](#export) | Verify and compare saved JSON Lines exports offline |
 | [`ai`](#ai) | Configure the AI gateway |
@@ -377,6 +378,25 @@ gregale logs --project shop --follow
 gregale logs my-api --since 1h --level error
 gregale logs views save runtime-errors --since 1h --level error
 gregale logs my-api --view runtime-errors
+```
+
+### logs export
+
+Export retained project runtime logs for an exact time window
+
+`gregale logs export --project <SLUG> --service <NAME,...> --since <RFC3339> --until <RFC3339>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <SLUG>` | project slug | required |
+| `--service <NAME,...>` | comma-separated service names | required |
+| `--since <RFC3339>` | inclusive RFC3339 timestamp | required |
+| `--until <RFC3339>` | exclusive RFC3339 timestamp | required |
+
+Examples:
+
+```sh
+gregale logs export --project shop --service api,billing --since 2026-12-08T12:00:00Z --until 2026-12-08T12:15:00Z
 ```
 
 ### logs defaults
@@ -3088,7 +3108,7 @@ gregale github repos my-api --installation-id 12345
 
 Bind GitHub, configure previews, and write an Actions workflow
 
-`gregale github setup [--repo <OWNER/NAME>] [--production-branch <BRANCH>] [--installation-id <ID>] [--deploy-branches <MAPPINGS>] [--pinned-sha <SHA>] [--pin-action] [--enable-action-updates] [--workflow <PATH>] [--preview] [--no-preview] [--browser-checks <SPEC>] [--require-preview-browser-check <SPEC>] [--verify-preview <PATH>] [--verify-production <PATH>] [--after-production-verified] [--require-github-check <WORKFLOW:JOB>] [--require-deployment-check <WORKFLOW:JOB>] [--require-browser-check <SPEC>] [--preview-action-sha <SHA>] [--preview-ttl-hours <HOURS>] [--preview-bots] [--no-preview-bots] [--preview-drafts] [--no-preview-drafts] [--preview-service-policy <POLICY>] [--root-dir <DIR>] [--ignore <PATHS>] [--rollout <MODE>] [--wait-for <WORKFLOW>] [--dry-run] [--force] <slug>`
+`gregale github setup [--repo <OWNER/NAME>] [--production-branch <BRANCH>] [--installation-id <ID>] [--deploy-branches <MAPPINGS>] [--pinned-sha <SHA>] [--pin-action] [--enable-action-updates] [--workflow <PATH>] [--preview] [--no-preview] [--browser-checks <SPEC>] [--require-preview-browser-check <SPEC>] [--native-preview-verification] [--verify-preview <PATH>] [--verify-production <PATH>] [--after-production-verified] [--require-github-check <WORKFLOW:JOB>] [--require-deployment-check <WORKFLOW:JOB>] [--require-browser-check <SPEC>] [--preview-action-sha <SHA>] [--preview-ttl-hours <HOURS>] [--preview-bots] [--no-preview-bots] [--preview-drafts] [--no-preview-drafts] [--preview-service-policy <POLICY>] [--root-dir <DIR>] [--ignore <PATHS>] [--rollout <MODE>] [--wait-for <WORKFLOW>] [--dry-run] [--force] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3104,6 +3124,7 @@ Bind GitHub, configure previews, and write an Actions workflow
 | `--no-preview` | disable pull-request previews |  |
 | `--browser-checks <SPEC>` | run a repository-relative Playwright spec on every private PR deployment |  |
 | `--require-preview-browser-check <SPEC>` | prepare an advisory Playwright check for the private PR preview environment, or clear it with an empty value |  |
+| `--native-preview-verification` | enable native PR verification from an existing gregale.verify.yaml contract |  |
 | `--verify-preview <PATH>` | enable app-mode PR previews and verify this app-relative GET path in GitHub Actions |  |
 | `--verify-production <PATH>` | stage production releases at 0% and verify this app-relative GET path |  |
 | `--after-production-verified` | run a GitHub Actions smoke job after exact production verification (requires --verify-production) |  |
@@ -3129,6 +3150,7 @@ Examples:
 ```sh
 gregale github setup my-api --repo acme/my-api --dry-run
 gregale github setup my-api --repo acme/my-api --verify-preview /healthz
+gregale github setup my-api --repo acme/my-api --native-preview-verification
 gregale github setup my-api --repo acme/my-api --wait-for CI
 ```
 
@@ -4590,7 +4612,7 @@ Set, list and sync an app&#39;s sealed variables
 
 Set a sealed secret
 
-`gregale env set [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--interactive] [--from-stdin] [--file <PATH>] [--env <SCOPE>] [--class <CLASS>] [--restart] [--no-guard] [--plain] [--rotate-every <INTERVAL>] [<slug>] [<KEY=VALUE>...]`
+`gregale env set [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--interactive] [--from-stdin] [--file <PATH>] [--env <SCOPE>] [--class <CLASS>] [--build-only] [--restart] [--no-guard] [--plain] [--rotate-every <INTERVAL>] [<slug>] [<KEY=VALUE>...]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -4602,7 +4624,8 @@ Set a sealed secret
 | `--from-stdin` | read KEY=VALUE pairs from stdin |  |
 | `--file <PATH>` | read a private KEY=VALUE file; excludes stdin, interactive input, and positional pairs |  |
 | `--env <SCOPE>` | env scope to write (defaults to linked project environment) (also --scope) |  |
-| `--class <CLASS>` | retention: persistent by default; ephemeral values make every wake a slower cold start; omission keeps an existing class | one of `persistent` · `ephemeral` |
+| `--class <CLASS>` | persistent by default; ephemeral values make every wake a slower cold start; build values reach builds only, never the app; omission keeps an existing class | one of `persistent` · `ephemeral` · `build` |
+| `--build-only` | same as --class build: only builds read the secret (Compose build.secrets); the running app never receives it |  |
 | `--restart` | restart the app and apply updated secrets now |  |
 | `--no-guard` | do not open a config guard for this change |  |
 | `--plain` | store KEY=VALUE as a readable, non-secret variable (shown by env list); refuses values that look like credentials |  |
@@ -4617,6 +4640,7 @@ gregale env set --app my-api DATABASE_URL="$DATABASE_URL"
 printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env set --app my-api --from-stdin
 gregale env set --app my-api DATABASE_URL="$DATABASE_URL" --restart
 gregale env set --app my-api SESSION_TOKEN="$SESSION_TOKEN" --class ephemeral
+gregale env set --app my-api NPM_TOKEN="$NPM_TOKEN" --build-only
 ```
 
 ### env unset
@@ -4663,10 +4687,10 @@ List sealed secrets
 | `--follow` | follow metadata changes; JSON emits snapshot/change/unavailable events (also --watch) |  |
 | `--interval <DURATION>` | watch poll interval (1s to 1h; default 5s) |  |
 | `--timeout <DURATION>` | watch duration (zero until interrupted); expiry exits 124 |  |
-| `--delivery-status <STATUS>` | filter runtime-start delivery; unknown includes missing or inconsistent current-version evidence | one of `delivered` · `pending` · `failed` · `unknown` |
+| `--delivery-status <STATUS>` | filter runtime-start delivery; unknown includes missing or inconsistent current-version evidence | one of `delivered` · `pending` · `failed` · `unknown` · `build-only` |
 | `--app <slug>` | app slug (defaults to linked project app) |  |
 | `--env <SCOPE|__all__>` | env scope filter (defaults to linked project environment) (also --scope) |  |
-| `--class <CLASS>` | filter by snapshot-retention class | one of `persistent` · `ephemeral` |
+| `--class <CLASS>` | filter by class (persistent, ephemeral or build) | one of `persistent` · `ephemeral` · `build` |
 | `--older-than <DURATION>` | filter to secrets not updated within a duration (for example 90d or 2160h); unknown timestamps are excluded |  |
 
 Examples:
@@ -7749,6 +7773,229 @@ Read-only by default: one statement in a READ ONLY transaction that is always ro
 --json prints typed rows: numbers, booleans and json stay typed; NULL is null; other values are PostgreSQL text.
 
 
+## redis
+
+Create and bind Redis-compatible caches (Valkey)
+
+`gregale redis [<subcommand>]`
+
+### redis exec
+
+Send one Redis command to a cache through a bound app
+
+`gregale redis exec [--app <APP>] [--wait-timeout <DURATION>] <name> <command> [arg...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | bound app the command runs through (defaults to the only bound app) |  |
+| `--wait-timeout <DURATION>` | how long to wait for the reply (default 5m) |  |
+
+Examples:
+
+```sh
+gregale redis exec sessions PING
+gregale redis exec sessions --app web LRANGE queue 0 -1
+```
+
+The command runs in a short task VM of the bound app and reaches the cache over its private address, so it obeys the same binding and command rules as the app.
+
+One command per call; commands that stream (SUBSCRIBE, MONITOR) are refused. Put `--` before a command whose first word starts with a dash.
+
+### redis list
+
+List Redis-compatible caches
+
+### redis create
+
+Create a Redis-compatible cache
+
+`gregale redis create [--memory <MB>] [--eviction-policy <POLICY>] [--idle-timeout <SECONDS>] [--no-wait] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--memory <MB>` | data size in MB, a multiple of 32 up to 512 (default 128) |  |
+| `--eviction-policy <POLICY>` | what to evict when full (default allkeys-lru) | one of `allkeys-lru` · `allkeys-lfu` · `allkeys-random` · `volatile-lru` · `volatile-lfu` · `volatile-random` · `volatile-ttl` · `noeviction` |
+| `--idle-timeout <SECONDS>` | seconds without traffic before the cache parks (default 900) |  |
+| `--no-wait` | return once the cache is created, without waiting until it is live |  |
+
+Examples:
+
+```sh
+gregale redis create sessions --memory 128
+```
+
+### redis get
+
+Show one Redis-compatible cache
+
+`gregale redis get <name>`
+
+### redis bind
+
+Let an app call the cache and set its connection URL
+
+`gregale redis bind [--app <APP>] [--env <KEY>] [--environment <ENV>] [--replace] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | app that receives the URL (defaults to the linked app) |  |
+| `--env <KEY>` | environment variable (default REDIS_URL) |  |
+| `--environment <ENV>` | project environment the binding serves (default production); only its deployments may connect |  |
+| `--replace` | replace a variable of that name the app already has |  |
+
+Examples:
+
+```sh
+gregale redis bind sessions --app web
+gregale redis bind sessions-staging --app web --environment staging
+```
+
+### redis unbind
+
+Stop an app from calling the cache
+
+`gregale redis unbind [--app <APP>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | app that loses access (defaults to the linked app) |  |
+
+Examples:
+
+```sh
+gregale redis unbind sessions --app web
+```
+
+The app&#39;s connection variable stays set; unset it with `gregale env unset`.
+
+### redis resize
+
+Change a cache&#39;s size, eviction policy or idle timeout; data is kept
+
+`gregale redis resize [--memory <MB>] [--eviction-policy <POLICY>] [--evict] [--idle-timeout <SECONDS>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--memory <MB>` | new data size in MB |  |
+| `--eviction-policy <POLICY>` | new eviction policy | one of `allkeys-lru` · `allkeys-lfu` · `allkeys-random` · `volatile-lru` · `volatile-lfu` · `volatile-random` · `volatile-ttl` · `noeviction` |
+| `--evict` | allow shrinking below the data the cache holds |  |
+| `--idle-timeout <SECONDS>` | new seconds without traffic before the cache parks; needs no new VM |  |
+
+Examples:
+
+```sh
+gregale redis resize sessions --memory 256
+gregale redis resize sessions --idle-timeout 3600
+```
+
+### redis connect
+
+Open an interactive Redis client on a cache through a bound app
+
+`gregale redis connect [--app <APP>] [--env <ENV>] [--read-only] [--port <N>] [--address <A>] [--proxy] [--wait-timeout <D>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | bound app that carries the session (default: the first bound for the environment) |  |
+| `--env <ENV>` | environment whose binding to use (default production) (also --environment) |  |
+| `--read-only` | allow read commands only; keys without deploy:write always get this |  |
+| `--port <N>` | local port (default: a free port) |  |
+| `--address <A>` | local address to listen on (default 127.0.0.1) |  |
+| `--proxy` | keep the tunnel open for another client instead of starting one |  |
+| `--wait-timeout <D>` | maximum time to wait for the session VM to start |  |
+
+Examples:
+
+```sh
+gregale redis connect sessions
+gregale redis connect sessions --read-only --env staging
+gregale redis connect sessions --proxy --port 6380
+```
+
+Runs valkey-cli or redis-cli against a local tunnel through a session VM of the bound app; without either it opens its own prompt. Arguments after -- go to the client, or are sent as one command by the prompt.
+
+No password is involved: the cache admits the bound app&#39;s session VM. A read-only session is enforced by the cache proxy, so no client can write through it.
+
+Needs interactive sessions; the session VM is billed as a task of the bound app.
+
+### redis export
+
+Write a cache&#39;s keys to an RDB file
+
+`gregale redis export [--output <FILE>] [--app <APP>] [--env <ENV>] [--wait-timeout <D>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output <FILE>` | file to write (default standard output, never a terminal) |  |
+| `--app <APP>` | bound app that carries the session (default: the first bound for the environment) |  |
+| `--env <ENV>` | environment whose binding to use (default production) (also --environment) |  |
+| `--wait-timeout <D>` | maximum time to wait for the session VM to start |  |
+
+Examples:
+
+```sh
+gregale redis export sessions --output sessions.rdb
+gregale redis export sessions --env staging > staging.rdb
+```
+
+Reads every key with SCAN, DUMP and PTTL through a session of a bound app, like redis connect, and writes a standard RDB file that Redis, Valkey and `gregale redis import` load.
+
+The cache keeps serving. Each key is copied whole, but keys written while the export runs may be missing or newer: stop writers for an exact copy.
+
+Uses a read-only session where those are on.
+
+### redis import
+
+Load an RDB file into a cache
+
+`gregale redis import [--merge] [--replace] [--yes] [--app <APP>] [--env <ENV>] [--wait-timeout <D>] <name> <file|->`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--merge` | keep the cache&#39;s keys and overwrite those the file holds |  |
+| `--replace` | empty the cache first (asks you to type its name) |  |
+| `--yes` | skip the typed confirmation of --replace |  |
+| `--app <APP>` | bound app that carries the session (default: the first bound for the environment) |  |
+| `--env <ENV>` | environment whose binding to use (default production) (also --environment) |  |
+| `--wait-timeout <D>` | maximum time to wait for the session VM to start |  |
+
+Examples:
+
+```sh
+gregale redis import sessions sessions.rdb
+gregale redis import sessions dump.rdb --merge
+gregale redis import sessions dump.rdb --replace --yes
+```
+
+Loads each key with RESTORE through a session of a bound app. Without --merge or --replace a cache that holds keys is refused.
+
+Reads RDB files of Redis up to 7.2 and of Valkey; keys of database 0 only. Keys whose expiry has passed are skipped, and function libraries are not loaded.
+
+A damaged file, or one in an RDB version the cache cannot read, is refused before anything changes. A key the cache refuses (out of memory) stops the import; the keys already loaded stay, and the command says how many. With --replace from standard input, pass --yes.
+
+### redis update
+
+Move a cache to the current Valkey release; its data is kept
+
+`gregale redis update <name>`
+
+### redis restart
+
+Restart a Redis-compatible cache; its data is kept
+
+`gregale redis restart <name>`
+
+### redis delete
+
+Delete a Redis-compatible cache and its data
+
+`gregale redis delete [--yes] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | skip the typed confirmation |  |
+
+
 ## bucket
 
 Manage object storage buckets
@@ -8775,6 +9022,33 @@ Judge a route target against its first target on captured calls
 | `--timeout <duration>` | how long to wait for the verdict (default 30m) |  |
 
 Optionally starts a canary when the target passes; also lists and shows evaluations.
+
+### ai prompts
+
+Manage versioned prompts that apps call by name
+
+`gregale ai prompts [--version <N>] [--live] [--name <NAME>] [--var <KEY=VALUE>] [--percent <N>] [--max-error-increase <N>] [--max-latency-increase <N>] [--min-calls <N>] [--window <N>] [--cases <FILE>] [--judge <INTEGRATION>] [--judge-model <MODEL>] [--max-loss-rate <N>] [--canary-percent <N>] [--no-wait] [--timeout <duration>] <list|get|push|diff|render|promote|rollback|canary|stats|evaluate|rm> [<name>|<file>] [<version>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--version <N>` | get or render: this version instead of the live one |  |
+| `--live` | push: make the pushed version live |  |
+| `--name <NAME>` | push: prompt name (default: the file&#39;s name field) |  |
+| `--var <KEY=VALUE>` | render: a variable as key=value (repeat) |  |
+| `--percent <N>` | canary: share of unpinned calls the version serves, 1 to 50 |  |
+| `--max-error-increase <N>` | canary: roll back past this many error-rate points worse (default 5) |  |
+| `--max-latency-increase <N>` | canary: roll back past this many percent slower time to first byte |  |
+| `--min-calls <N>` | canary: calls needed before judging (default 50) |  |
+| `--window <N>` | canary: minutes of calls to judge (default 30) |  |
+| `--cases <FILE>` | evaluate: a JSON array, or JSON lines, of variable sets |  |
+| `--judge <INTEGRATION>` | evaluate: the AI integration whose model judges the answers |  |
+| `--judge-model <MODEL>` | evaluate: the judge model |  |
+| `--max-loss-rate <N>` | evaluate: pass when losses and errors are at most this percent (default 20) |  |
+| `--canary-percent <N>` | evaluate: start a canary with this share of calls when it passes |  |
+| `--no-wait` | evaluate: print the evaluation without waiting for its verdict |  |
+| `--timeout <duration>` | evaluate: how long to wait for the verdict (default 30m) |  |
+
+Push a prompt file, diff and render versions, make one live, roll back, canary or evaluate a version.
 
 ### ai logs
 

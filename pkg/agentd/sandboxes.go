@@ -177,6 +177,10 @@ const (
 	// deleted, or its node could not send it through one
 	// (ADR-20261202083459 §1).
 	sandboxOutcomeEgressProxy = "egress_proxy_unavailable"
+	// sandboxOutcomeCredentialBroker: the session's node or guest could not
+	// broker its credentials (ADR-20261208174206 §6); it never runs with a
+	// value inside.
+	sandboxOutcomeCredentialBroker = api.CodeSandboxCredentialBrokerUnsupported
 	// sandboxOutcomeDocker: the session asked for Docker and its daemon did
 	// not start (ADR-20261207161113 §1), for example in an image without a
 	// Docker Engine.
@@ -365,6 +369,11 @@ type session struct {
 	pauseAsked   time.Time
 	paused       bool
 	pauseRetryAt time.Time
+	// restoredFrom is the session's own pause capture its VM was restored
+	// from, nil otherwise: its next pause names it as the memory delta base
+	// while the chain is short enough (ADR-20261122132055 memory delta
+	// amendment). The capture sweep keeps it while the session runs.
+	restoredFrom *agentstore.SandboxCapture
 	// lateCaptureID is a pause agentd stopped waiting for: vmmd may still
 	// capture it, so its Paused is taken until 3× PauseTimeout after
 	// lateAsked.
@@ -479,6 +488,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent, Base: sandboxBase(claim),
 		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
+		CredentialsSealed: claim.CredentialsSealed, CredentialsSet: claim.CredentialsSet,
 		Locale: sandboxLocaleToProto(claim), Device: sandboxDeviceToProto(claim),
 		BrowserCaptureBodies: claim.Browser && claim.CaptureBodies,
 		BrowserDialogs:       sandboxDialogs(claim),
@@ -631,6 +641,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 			return
 		}
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeVMLost, "the session's VM ended unexpectedly"})
+	case credentialBrokerRefused(recvErr):
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeCredentialBroker, "the node could not broker the session's credentials"})
 	case egressProxyRefused(recvErr):
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy"})
 	case dockerRefused(recvErr) != nil:
@@ -642,6 +654,14 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	default:
 		s.requeue(ctx, claim, recvErr)
 	}
+}
+
+// credentialBrokerRefused reports a boot that vmmd refused because the node
+// or the guest could not broker the session's credentials
+// (ADR-20261208174206 §6).
+func credentialBrokerRefused(err error) bool {
+	p, ok := grpcerr.FromStatus(err)
+	return ok && p != nil && p.Code == api.CodeSandboxCredentialBrokerUnsupported
 }
 
 // egressProxyRefused reports a boot that vmmd refused because the node
@@ -711,6 +731,15 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			// the proxy boots without saying so (fails closed).
 			if ss.claim.EgressProxyID != "" && !ev.GetBooted().GetEgressProxy() {
 				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy") {
+					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+				}
+				continue
+			}
+			// A session with credentials never runs without its broker: an
+			// older schedd or vmmd that dropped them boots without saying so
+			// (fails closed, ADR-20261208174206 §6).
+			if len(ss.claim.CredentialsSealed) > 0 && !ev.GetBooted().GetCredentialBroker() {
+				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeCredentialBroker, "the node could not broker the session's credentials") {
 					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
 				}
 				continue
@@ -983,11 +1012,24 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 	captureID := uuid.NewString()
 	ss.mu.Lock()
 	ss.pausing, ss.captureID, ss.pauseAsked = true, captureID, s.now()
+	base := deltaBaseKey(ss.restoredFrom)
 	ss.mu.Unlock()
 	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "capture_id", captureID)
-	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Pause{Pause: &scheddpb.SandboxRunPause{CaptureId: captureID}}}); err != nil {
+	pause := &scheddpb.SandboxRunPause{CaptureId: captureID, DeltaBaseKey: base}
+	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Pause{Pause: pause}}); err != nil {
 		s.pauseRefused(ctx, ss, "send failed")
 	}
+}
+
+// deltaBaseKey is the mem key a pause names as its memory delta base: the
+// capture the VM was restored from, unless the chain under it is already
+// SandboxCaptureDeltaChainMax deep (ADR-20261122132055 memory delta
+// amendment). vmmd uses it only with its switch on and for a small Diff.
+func deltaBaseKey(restored *agentstore.SandboxCapture) string {
+	if restored == nil || restored.DeltaDepth >= api.SandboxCaptureDeltaChainMax {
+		return ""
+	}
+	return restored.StorageKey
 }
 
 // markPaused records vmmd's capture: the session is paused and holds no
@@ -995,6 +1037,7 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.SandboxRunPaused) error {
 	ss.mu.Lock()
 	captureID, node, asked, evacuated := ss.captureID, ss.placedNode, ss.pauseAsked, ss.evacuate != ""
+	restored := ss.restoredFrom
 	late := captureID == "" && ss.lateCaptureID != ""
 	if late {
 		captureID, asked = ss.lateCaptureID, ss.lateAsked
@@ -1015,6 +1058,14 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	capture := agentstore.SandboxCapture{ID: captureID, NodeID: node, StorageKey: p.GetStorageKey(), VMStateStorageKey: p.GetVmstateStorageKey(),
 		FCVersion: p.GetFcVersion(), MemBytes: p.GetMemBytes(), VMStateBytes: p.GetVmstateBytes(), HasBacking: p.GetHasBacking(),
 		VolumeBackupID: p.GetVolumeBackupId()}
+	if b := p.GetDeltaBaseKey(); b != "" {
+		// vmmd uploads the memory as a delta only against the base this
+		// replica named; anything else is a broken vmmd.
+		if restored == nil || b != restored.StorageKey {
+			return status.Error(codes.Internal, "vmmd used a memory delta base agentd did not name")
+		}
+		capture.DeltaBase, capture.DeltaDepth = restored.ID, restored.DeltaDepth+1
+	}
 	if id := p.GetVolumeBackupId(); id != "" {
 		// The capture's volume backup is the session's newest; it uploads
 		// after the pause (ADR-20261122132055 §4).
@@ -1033,6 +1084,7 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	ss.paused, ss.pausing, ss.lateCaptureID = true, false, ""
 	ss.mu.Unlock()
 	s.metrics.sandboxPausedIn(s.now().Sub(asked))
+	s.metrics.sandboxCaptureDepth(capture.DeltaDepth)
 	s.log.Info("agentd: sandbox paused", "sandbox_id", ss.claim.ID, "node", node, "capture_id", captureID,
 		"mem_bytes", p.GetMemBytes(), "pause_ms", p.GetPauseMs())
 	return nil
@@ -1113,6 +1165,9 @@ func (s *Sandboxes) markResumed(ctx context.Context, ss *session, placed *schedd
 	}
 	ss.mu.Lock()
 	ss.lease.ExpiresAt = s.now().Add(run)
+	if restored && ss.claim.ForkOf == "" {
+		ss.restoredFrom = ss.claim.Resume
+	}
 	asked := ss.pauseAsked
 	ss.mu.Unlock()
 	source, reason := resumeCold, "no_capture"
@@ -1256,7 +1311,8 @@ func (s *Sandboxes) sweepDurability(ctx context.Context) error {
 	}()
 	for _, c := range captures {
 		snap := state.Snapshot{StorageKey: c.StorageKey}
-		keys := []string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}
+		// A delta capture rebuilds from its bases, so they count too.
+		keys := append([]string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}, c.DeltaChainKeys...)
 		if c.HasBacking {
 			keys = append(keys, state.SnapshotBackingKey(snap))
 		}

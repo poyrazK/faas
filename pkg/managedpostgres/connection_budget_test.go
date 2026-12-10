@@ -25,27 +25,29 @@ func budgetSnapshot() ConnectionBudgetSnapshot {
 
 func TestConnectionBudgetPlansWakeAndLifecycleOverlapWithoutDoubleCounting(t *testing.T) {
 	s := budgetSnapshot()
+	// Unreported runtimes count at the default pool of a 512 MB app.
+	pool := int64(api.DataAPILargeDefaultPoolConnections)
 	got := describeConnectionBudget(s, s.CheckedAt)
-	if got.State != "within_budget" || got.Enforced || got.Demand.DataAPIResidentEstimate != 4 || got.Demand.DataAPIWakeEstimate != 6 || got.Demand.ModeledPeakConnections != 7 {
+	if got.State != "within_budget" || got.Enforced || got.Demand.DataAPIResidentEstimate != 2*pool || got.Demand.DataAPIWakeEstimate != 3*pool || got.Demand.ModeledPeakConnections != 3*pool+1 {
 		t.Fatal(got)
 	}
 	s.Bindings[0].Rotation = true
 	got = describeConnectionBudget(s, s.CheckedAt)
-	if got.Inventory.RotationPending != 1 || got.Inventory.OverlapConsumers != 1 || got.Demand.DataAPIWakeEstimate != 8 {
+	if got.Inventory.RotationPending != 1 || got.Inventory.OverlapConsumers != 1 || got.Demand.DataAPIWakeEstimate != 4*pool {
 		t.Fatal(got)
 	}
 	s.Bindings[0].Residents, s.Bindings[0].Parked, s.Bindings[0].Deployments = 4, 0, 2
 	got = describeConnectionBudget(s, s.CheckedAt)
-	if got.Demand.DataAPIWakeEstimate != 8 {
+	if got.Demand.DataAPIWakeEstimate != 4*pool {
 		t.Fatal("rotation added another copy of the observed replacement", got)
 	}
-	s.Capacity.UsableConnections = 8
-	s.Capacity.AllocationConnections = 8
+	s.Capacity.UsableConnections = 4 * pool
+	s.Capacity.AllocationConnections = 4 * pool
 	if got = describeConnectionBudget(s, s.CheckedAt); got.State != "over_budget" {
 		t.Fatal(got)
 	}
-	s.Capacity.UsableConnections = 9
-	s.Capacity.AllocationConnections = 9
+	s.Capacity.UsableConnections = 4*pool + 1
+	s.Capacity.AllocationConnections = 4*pool + 1
 	if got = describeConnectionBudget(s, s.CheckedAt); got.State != "within_budget" {
 		t.Fatal("exact budget must fit", got)
 	}
@@ -117,7 +119,7 @@ func TestConnectionBudgetKeepsUnboundedConsumersAndDeduplicatesBindings(t *testi
 	s.Bindings = append(s.Bindings, duplicate)
 	s.Bindings = append(s.Bindings, connectionBudgetBinding{AppID: "migration", Scope: "default", Access: "migration", State: "ready"}, connectionBudgetBinding{AppID: "client", Scope: "default", Access: "read_write", State: "ready"})
 	got := describeConnectionBudget(s, s.CheckedAt)
-	if got.State != "unknown" || got.Inventory.DataAPIConsumers != 1 || got.Demand.DataAPIResidentEstimate != 4 || got.Demand.MigrationHeadroom != 1 || !slices.Contains(got.Reasons, "migration_demand_unbounded") || !slices.Contains(got.Reasons, "client_pool_sizes_unknown") || !slices.Contains(got.Reasons, "binding_transition") {
+	if got.State != "unknown" || got.Inventory.DataAPIConsumers != 1 || got.Demand.DataAPIResidentEstimate != 2*api.DataAPILargeDefaultPoolConnections || got.Demand.MigrationHeadroom != 1 || !slices.Contains(got.Reasons, "migration_demand_unbounded") || !slices.Contains(got.Reasons, "client_pool_sizes_unknown") || !slices.Contains(got.Reasons, "binding_transition") {
 		t.Fatal(got)
 	}
 	bytes, err := json.Marshal(got)

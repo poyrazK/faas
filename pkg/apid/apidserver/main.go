@@ -881,6 +881,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// ADR 20261110120000: never-verified accounts that hold nothing
 		// are scheduled for deletion 60 days after signup.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runUnverifiedAccountExpiry(ctx) })
+		// ADR-20261209153953: dead or over-budget keys' sandboxes close.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runSandboxKeyGuard(ctx) })
 		// ADR-061 amendment 1: a deleted shared organization's slug is
 		// released 30 days after deletion.
 		if purge, ok := srv.store.(state.DeletedOrgPurgeStore); ok {
@@ -910,6 +912,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionHealthProber(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runScheduledReleaseWorker(ctx) })
+		// ADR-20261205155648: announce held changes that expired undecided.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentChangeExpiryWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCacheWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCachePreflightWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runDatabaseSwitchWorker(ctx) })
@@ -937,6 +941,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 		if err := srv.configureRegistryCheck(ctx, os.Getenv); err != nil {
 			slog.Error("apid: project deploys skip the registry image check", "err", err)
+		}
+		if err := srv.configureSandboxGroupCredentials(ctx, os.Getenv); err != nil {
+			slog.Error("apid: sandbox sessions refuse secret group credentials", "err", err)
 		}
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchDataReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCloneCoordinator(ctx) })
@@ -1085,9 +1092,21 @@ func run(ctx context.Context, log *slog.Logger) error {
 		srv.productControl.StartTrialResolution(ctx, log) // ADR-20261022180921
 		// Payments already started still settle if API monetization is disabled.
 		srv.consumerBilling.StartCreditPurchaseSync(ctx, log)
+		// Opened before the grace sweep and the flag experiment reconciler
+		// start: the sweep erases a deleted account's archived logs and
+		// analytics through this client, and the reconciler archives old
+		// analytics days to it (ADR 20261208165344).
+		archiveCfg, archiveClient := openLogArchive(log)
+		if archiveClient != nil {
+			srv.logArchive = archiveClient
+			srv.analyticsArchive = archiveClient
+		}
+		reportLogArchiveEnabled(srv, archiveClient != nil)
 		startFeatureFlagAutoAdvancer(ctx, srv, log)
 		startFeatureFlagLifecycleReconciler(ctx, srv, log)
 		startFlagExperimentReconciler(ctx, srv, log) // ADR 20261115163113
+		startCohortRefresher(ctx, srv, log)          // ADR 20261119102741
+		startAnalyticsArchiver(ctx, srv)             // ADR 20261208165344
 		startPlatformFlagRamps(ctx, srv, log)        // ADR 20261021080640
 		srv.startIssuesMaintenance(ctx)
 		srv.startIssueTrackerAutoSync(ctx)
@@ -1101,13 +1120,6 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// matches the grace-side precision we need; sweep is a
 		// ListAllAccounts walk so it stays bounded by the customer
 		// count on the one box.
-		// Opened before the grace sweep starts: the sweep erases a deleted
-		// account's archived logs through this client.
-		archiveCfg, archiveClient := openLogArchive(log)
-		if archiveClient != nil {
-			srv.logArchive = archiveClient
-		}
-		reportLogArchiveEnabled(srv, archiveClient != nil)
 		graceLoop := grace.New(grace.Params{
 			Store:               srv.store,
 			BeforeAccountDelete: srv.beforeAccountDelete,
@@ -3126,12 +3138,18 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	case err := <-errc:
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(stopping), 10*time.Second)
+		var shutdownCtx context.Context
+		var cancel context.CancelFunc
 		select {
 		case <-handedOff:
-			cancel()
 			shutdownCtx, cancel = wire.OldGenerationDrain(stopping, 10*time.Second, endStreams, log)
 		default:
+			// A plain stop (a restart, not a hand-off) ends SSE streams and
+			// long polls at once. Left open, they held Shutdown for its whole
+			// bound while faas-apid.socket queued new connections no one
+			// accepted: an apid restart stalled the public API ~10 s
+			// (2026-12-10, a host-config converge rolled back by the SLO gate).
+			shutdownCtx, cancel = wire.RestartDrain(stopping, 10*time.Second, endStreams)
 		}
 		defer cancel()
 		// Internal gRPC and /metrics stop within the restart grace either

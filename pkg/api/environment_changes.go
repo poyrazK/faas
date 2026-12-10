@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -144,5 +145,17 @@ func ErrEnvironmentChangeCommentTooLong(observed int) *Problem {
 	return NewProblem(http.StatusBadRequest, CodeValidation, "Comment too long",
 		fmt.Sprintf("comment holds at most %d bytes; got %d.", ProtectedChangeCommentMax, observed)).
 		WithLimit(ProtectedChangeCommentMax, int64(observed)).
+		WithDocs(docsBase + "/release-controls#protected-environments")
+}
+
+// ErrHeldDeployChangesSettings refuses a deploy held for approval whose
+// gregale.yaml would change the app's settings: an approval covers the
+// release, so settings that would apply before it are refused instead.
+// changed names what would change.
+func ErrHeldDeployChangesSettings(release, environment string, changed []string) *Problem {
+	return NewProblem(http.StatusConflict, CodeProjectEnvironmentApprovalRequired, "Protected environment",
+		fmt.Sprintf("%s's deploy to the protected %s environment waits for approval, but its gregale.yaml changes the app's %s, which would apply before approval.",
+			release, environment, strings.Join(changed, ", "))).
+		WithHint("Deploy without those changes to ask for approval, or ask an owner or admin to deploy them.").
 		WithDocs(docsBase + "/release-controls#protected-environments")
 }

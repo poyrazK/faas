@@ -182,6 +182,17 @@ type resourceAdoptionInstance struct {
 	// (api.CharacterizationReport.ObservedClass). A characterized worker
 	// has no HTTP liveness contract, so losing it would fail its probes.
 	ObservedClass string `json:"observed_class,omitempty"`
+	// SandboxDocker: the guest is a sandbox session running Docker whose
+	// lease gets the Docker Hub cache's vsock port (ADR-20261207161113 §6).
+	// The lease field is private and absent from JSON; the reader puts it
+	// back (restorePrivateLease) so an adopted session's channels get the
+	// port again. Read only, never written yet: the journal reader refuses
+	// an unknown field and a vmmd that cannot read its journal does not
+	// start, so the writer waits until a release that reads it is the
+	// rollback floor and sessions are adopted at all
+	// (ADR-20261122132055 amendment "adoption across a vmmd restart",
+	// step 2). Until then a vmmd restart kills a session, Docker or not.
+	SandboxDocker bool `json:"sandbox_docker,omitempty"`
 	// Job is set for a job guest (kind job).
 	Job *resourceAdoptionJob `json:"job,omitempty"`
 }

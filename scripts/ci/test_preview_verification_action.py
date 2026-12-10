@@ -185,7 +185,10 @@ class PreviewActionTest(unittest.TestCase):
         self.assertEqual(out["status"], "failed")
         self.assertEqual((out["commit-sha"], out["deployment-id"], out["http-status"]), (HEADS[1], DEPLOYMENTS[1], "503"))
         self.assertNotIn("review-url", out)
-        self.assertEqual(out["deployment-url"], review_url(DEPLOYMENTS[1]).removesuffix("#preview-response"))
+        control_plane = f"http://127.0.0.1:{self.server.server_port}"
+        self.assertEqual(
+            out["deployment-url"], f"{control_plane}/dashboard/apps/{ROOT}/deployments/{DEPLOYMENTS[1]}"
+        )
         self.assertIn("Deployment and logs", text)
 
         self.current = 2

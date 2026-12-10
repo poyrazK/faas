@@ -31,8 +31,10 @@ gregale env set --app my-api DATABASE_URL="$DATABASE_URL" --restart
 ```
 
 A change reaches the app at its next cold wake; `--restart` applies it now.
-`env list` shows each key's kind, age and whether the current value has been
-delivered. That is all most apps need.
+With `--env`, `--restart` restarts only that environment's deployment, so a
+staging change leaves production running; when nothing of it is running there
+is nothing to restart. `env list` shows each key's kind, age and whether the
+current value has been delivered. That is all most apps need.
 
 ## Walkthroughs
 
@@ -235,6 +237,25 @@ value. The replaced value stays sealed for 30 days, so
 
 Use stdin or an environment variable when setting a value in automation, and
 grant CI only `secrets:write`, `apps:read` and the scopes it needs to deploy.
+
+### Secrets only the build needs
+
+A token that only installs dependencies, such as `NPM_TOKEN` or a deploy key
+for `build.ssh`, can stay out of the running app:
+
+```bash
+gregale env set --app my-api NPM_TOKEN="$NPM_TOKEN" --build-only
+```
+
+A build-only secret is sealed, versioned and rotated like any other, and
+Dockerfile builds mount it through Compose
+[`build.secrets`](container-compatibility.md#build-time-secrets). The app, its
+companions and release tasks never receive it, even when a deployment lists it
+in `env_secrets`. Setting `--build-only` on a key the app already has applies
+when its instances next restart (a cold wake, a deploy or `--restart`), and
+the command names the keys it affects. Set the key again with
+`--class persistent` to give it back to the app. `gregale env list --class build`
+lists build-only secrets.
 
 ## When a change reaches the app
 
