@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -44,7 +45,7 @@ func TestConnectionBudgetPGReadsSharedScopesOverlapAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.State != "unknown" || got.Inventory.ResidentInstances != 3 || got.Inventory.ParkedInstances != 1 || got.Inventory.AuxiliaryInstances != 1 || got.Demand.DataAPIResidentEstimate != 6 || got.Demand.DataAPIWakeEstimate != 8 || !slices.Contains(got.Reasons, "capacity_unverified") {
+	if got.State != "unknown" || got.Inventory.ResidentInstances != 3 || got.Inventory.ParkedInstances != 1 || got.Inventory.AuxiliaryInstances != 1 || got.Demand.DataAPIResidentEstimate != 3*api.DataAPILargeDefaultPoolConnections || got.Demand.DataAPIWakeEstimate != 4*api.DataAPILargeDefaultPoolConnections || !slices.Contains(got.Reasons, "capacity_unverified") {
 		t.Fatal(got)
 	}
 	if _, err = service.ConnectionBudget(t.Context(), uuid.NewString(), database.ID); !errors.Is(err, ErrNotFound) {
