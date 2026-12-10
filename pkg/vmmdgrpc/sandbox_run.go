@@ -409,6 +409,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
 		EgressProxy: wake.EgressProxyID != "", CredentialBroker: len(wake.CredentialsSealed) > 0, NetworkUpdate: s.networkUpdates(),
+		CredentialsUpdate: s.credentialUpdates(wake.Instance),
 	}}}); err != nil {
 		opErr = err
 		return err

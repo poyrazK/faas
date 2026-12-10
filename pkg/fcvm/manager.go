@@ -791,6 +791,10 @@ type Instance struct {
 	// session's VM was resolved for, so a live policy change revokes only
 	// addresses no allowed name holds (ADR-20261210094342 §4).
 	sandboxGrantNames map[netip.Addr]map[string]struct{}
+	// sandboxNetworkBroken: a live network update failed part way, so the
+	// VM's policy is between two revisions and no later update may build on
+	// it (ADR-20261210094342 §4); the session ends.
+	sandboxNetworkBroken bool
 	// TailCount (issue #667 / ADR-078) is the in-memory
 	// mirror of the per-instance `tail_count` SQL column.
 	// Incremented by the runner's WaitGroup each time a

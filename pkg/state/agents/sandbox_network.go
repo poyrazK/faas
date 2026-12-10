@@ -44,6 +44,8 @@ type SandboxNetworkState struct {
 	Revision        int64
 	AppliedRevision int64
 	LiveUpdate      bool
+	// CredentialsUpdate: the running VM can take brokered credentials.
+	CredentialsUpdate bool
 }
 
 // SandboxNetworkPolicy is the policy agentd sends a session's VM.
@@ -59,7 +61,8 @@ type SandboxNetworkPolicy struct {
 // and the session's state, then nudges the agentd replica that holds it.
 func (s *Store) UpdateSandboxNetwork(ctx context.Context, accountID, id string, c SandboxNetworkChange) (int64, string, error) {
 	params := sqlc.UpdateSandboxSessionNetworkParams{EgressAllow: optRules(c.EgressAllow), EgressDeny: optRules(c.EgressDeny),
-		ReplaceCredentials: c.ReplaceCredentials, ExpectedRevision: c.ExpectedRevision, SessionID: id, AccountID: accountID}
+		ReplaceCredentials: c.ReplaceCredentials, ExpectedRevision: c.ExpectedRevision, SessionID: id, AccountID: accountID,
+		AddsCredentials: c.ReplaceCredentials && len(c.CredentialsSealed) > 0}
 	if c.ReplaceCredentials && len(c.CredentialsSealed) > 0 {
 		views, err := json.Marshal(c.Credentials)
 		if err != nil {
@@ -91,7 +94,7 @@ func (s *Store) SandboxNetworkState(ctx context.Context, accountID, id string) (
 		return SandboxNetworkState{}, fmt.Errorf("read sandbox network state: %w", err)
 	}
 	return SandboxNetworkState{State: row.State, Revision: row.NetworkRevision, AppliedRevision: row.NetworkAppliedRevision,
-		LiveUpdate: row.NetworkLiveUpdate}, nil
+		LiveUpdate: row.NetworkLiveUpdate, CredentialsUpdate: row.NetworkCredentialsUpdate}, nil
 }
 
 // SandboxNetworkPolicy reads the policy of a session agentd holds.
@@ -115,9 +118,9 @@ func (s *Store) MarkSandboxNetworkApplied(ctx context.Context, id, token string,
 }
 
 // SetSandboxNetworkLive records whether the session's VM applies live
-// network updates.
-func (s *Store) SetSandboxNetworkLive(ctx context.Context, id, token string, live bool) error {
+// network updates, and whether those can give it brokered credentials.
+func (s *Store) SetSandboxNetworkLive(ctx context.Context, id, token string, live, credentials bool) error {
 	n, err := s.q.SetSandboxSessionNetworkLive(ctx, s.pool, sqlc.SetSandboxSessionNetworkLiveParams{SessionID: id, LeaseToken: token,
-		Live: live})
+		Live: live, Credentials: live && credentials})
 	return fenced(n, err, "set sandbox network live")
 }

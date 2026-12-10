@@ -18590,8 +18590,12 @@ type RunSandboxBooted struct {
 	// network_update is set by a vmmd that applies network frames to this
 	// running session (ADR-20261210094342 §3).
 	NetworkUpdate bool `protobuf:"varint,13,opt,name=network_update,json=networkUpdate,proto3" json:"network_update,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// credentials_update: a network frame can give this running session
+	// brokered credentials, because its VM is registered with the agent
+	// egress gateway (ADR-20261210094342 §3).
+	CredentialsUpdate bool `protobuf:"varint,14,opt,name=credentials_update,json=credentialsUpdate,proto3" json:"credentials_update,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RunSandboxBooted) Reset() {
@@ -18676,6 +18680,13 @@ func (x *RunSandboxBooted) GetCredentialBroker() bool {
 func (x *RunSandboxBooted) GetNetworkUpdate() bool {
 	if x != nil {
 		return x.NetworkUpdate
+	}
+	return false
+}
+
+func (x *RunSandboxBooted) GetCredentialsUpdate() bool {
+	if x != nil {
+		return x.CredentialsUpdate
 	}
 	return false
 }
@@ -29247,7 +29258,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x18\n" +
 	"\arefused\x18\x02 \x01(\tR\arefused\x12\x1c\n" +
 	"\n" +
-	"at_unix_ms\x18\x03 \x01(\x03R\batUnixMs\"\xba\x02\n" +
+	"at_unix_ms\x18\x03 \x01(\x03R\batUnixMs\"\xe9\x02\n" +
 	"\x10RunSandboxBooted\x127\n" +
 	"\x06method\x18\x01 \x01(\x0e2\x1f.onebox.faas.vmmd.v1.WakeMethodR\x06method\x12\x17\n" +
 	"\aboot_ms\x18\x02 \x01(\x03R\x06bootMs\x12\x18\n" +
@@ -29258,7 +29269,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"reattached\x12!\n" +
 	"\fegress_proxy\x18\x06 \x01(\bR\vegressProxy\x12+\n" +
 	"\x11credential_broker\x18\f \x01(\bR\x10credentialBroker\x12%\n" +
-	"\x0enetwork_update\x18\r \x01(\bR\rnetworkUpdate\"r\n" +
+	"\x0enetwork_update\x18\r \x01(\bR\rnetworkUpdate\x12-\n" +
+	"\x12credentials_update\x18\x0e \x01(\bR\x11credentialsUpdate\"r\n" +
 	"\x12RunSandboxActivity\x12&\n" +
 	"\x0fcalls_in_flight\x18\x01 \x01(\x05R\rcallsInFlight\x124\n" +
 	"\x17last_call_ended_unix_ms\x18\x02 \x01(\x03R\x13lastCallEndedUnixMs\"\x12\n" +

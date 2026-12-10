@@ -1,11 +1,14 @@
 // adr: 20261210094342 §4 — a live network update revokes only addresses no
 // allowed name holds, cuts their flows and those of changed credential hosts,
-// lets deny win, and keeps registries grants and overflowing addresses.
+// lets deny win, keeps registries grants and overflowing addresses, and
+// refuses every update after one failed part way.
 package fcvm
 
 import (
+	"context"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,5 +132,28 @@ func TestSameBroker(t *testing.T) {
 		t.Fatal("one CA is two sets")
 	case sameBroker(a, &agentproxy.BrokerSpec{CACertPEM: "b"}):
 		t.Fatal("two CAs are one set")
+	}
+}
+
+func TestUpdateSandboxNetworkRefusedAfterAPartialFailure(t *testing.T) {
+	inst := sbnWebInstance()
+	inst.SandboxID = "sb_1"
+	m := &Manager{live: map[string]*Instance{"i": inst}}
+	// A refused request changes nothing, so the VM stays updatable.
+	inst.Net.SandboxWeb = false
+	if err := m.UpdateSandboxNetwork(context.Background(), "i", SandboxNetworkUpdate{Revision: 1, EgressAllow: []string{"github.com"}}); err == nil {
+		t.Fatal("a domain policy on a session without web mode applied")
+	}
+	if inst.sandboxNetworkBroken {
+		t.Fatal("a refused update marked the VM broken")
+	}
+	inst.Net.SandboxWeb = true
+	inst.sandboxNetworkBroken = true
+	err := m.UpdateSandboxNetwork(context.Background(), "i", SandboxNetworkUpdate{Revision: 2, EgressAllow: []string{"github.com"}})
+	if err == nil || !strings.Contains(err.Error(), "failed part way") {
+		t.Fatalf("update after a partial failure = %v", err)
+	}
+	if inst.webAllow != nil {
+		t.Fatal("a refused update changed the policy")
 	}
 }

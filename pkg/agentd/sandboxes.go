@@ -768,7 +768,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 					return err
 				}
 			}
-			s.networkBooted(ctx, ss, ev.GetBooted().GetNetworkUpdate())
+			s.networkBooted(ctx, ss, ev.GetBooted().GetNetworkUpdate(), ev.GetBooted().GetCredentialsUpdate())
 			ss.mu.Lock()
 			ss.ready, ss.lastActivity = true, s.now()
 			ss.mu.Unlock()

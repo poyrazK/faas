@@ -14,6 +14,9 @@ SET LOCAL lock_timeout = '5s';
 ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS network_revision bigint NOT NULL DEFAULT 0;
 ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS network_applied_revision bigint NOT NULL DEFAULT 0;
 ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS network_live_update boolean NOT NULL DEFAULT false;
+-- network_credentials_update: whether the running VM is registered with the
+-- agent egress gateway, so a change can give it brokered credentials.
+ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS network_credentials_update boolean NOT NULL DEFAULT false;
 -- +goose StatementBegin
 DO $network$
 BEGIN
@@ -30,9 +33,12 @@ COMMENT ON COLUMN sandbox_sessions.network_applied_revision IS
     'ADR-20261210094342 the network revision the session''s VM runs, recorded by agentd.';
 COMMENT ON COLUMN sandbox_sessions.network_live_update IS
     'ADR-20261210094342 whether the running VM''s node applies live network updates, recorded by agentd at boot.';
+COMMENT ON COLUMN sandbox_sessions.network_credentials_update IS
+    'ADR-20261210094342 whether the running VM can take brokered credentials in a live update, recorded by agentd at boot.';
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS network_credentials_update;
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS network_live_update;
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS network_applied_revision;
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS network_revision;

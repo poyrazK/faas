@@ -8099,11 +8099,15 @@ type AgentRunBooted struct {
 	// credential_broker relays vmmd's RunSandboxBooted.credential_broker
 	// (ADR-20261208174206 §6); agentd closes a session with credentials that
 	// boots without it.
-	CredentialBroker bool `protobuf:"varint,12,opt,name=credential_broker,json=credentialBroker,proto3" json:"credential_broker,omitempty"` // network_update relays vmmd's RunSandboxBooted.network_update
+	CredentialBroker bool `protobuf:"varint,12,opt,name=credential_broker,json=credentialBroker,proto3" json:"credential_broker,omitempty"`
+	// network_update relays vmmd's RunSandboxBooted.network_update
 	// (ADR-20261210094342 §3).
 	NetworkUpdate bool `protobuf:"varint,13,opt,name=network_update,json=networkUpdate,proto3" json:"network_update,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// credentials_update relays vmmd's RunSandboxBooted.credentials_update
+	// (ADR-20261210094342 §3).
+	CredentialsUpdate bool `protobuf:"varint,14,opt,name=credentials_update,json=credentialsUpdate,proto3" json:"credentials_update,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *AgentRunBooted) Reset() {
@@ -8195,6 +8199,13 @@ func (x *AgentRunBooted) GetCredentialBroker() bool {
 func (x *AgentRunBooted) GetNetworkUpdate() bool {
 	if x != nil {
 		return x.NetworkUpdate
+	}
+	return false
+}
+
+func (x *AgentRunBooted) GetCredentialsUpdate() bool {
+	if x != nil {
+		return x.CredentialsUpdate
 	}
 	return false
 }
@@ -13324,7 +13335,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05frame\"E\n" +
 	"\x0eAgentRunPlaced\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x17\n" +
-	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xab\x02\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xda\x02\n" +
 	"\x0eAgentRunBooted\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x17\n" +
 	"\aboot_ms\x18\x02 \x01(\x03R\x06bootMs\x12\x1e\n" +
@@ -13336,7 +13347,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x04base\x18\x06 \x01(\tR\x04base\x12!\n" +
 	"\fegress_proxy\x18\a \x01(\bR\vegressProxy\x12+\n" +
 	"\x11credential_broker\x18\f \x01(\bR\x10credentialBroker\x12%\n" +
-	"\x0enetwork_update\x18\r \x01(\bR\rnetworkUpdate\">\n" +
+	"\x0enetwork_update\x18\r \x01(\bR\rnetworkUpdate\x12-\n" +
+	"\x12credentials_update\x18\x0e \x01(\bR\x11credentialsUpdate\">\n" +
 	"\x0eAgentRunOutput\x12\x16\n" +
 	"\x06stream\x18\x01 \x01(\tR\x06stream\x12\x14\n" +
 	"\x05chunk\x18\x02 \x01(\fR\x05chunk\"(\n" +

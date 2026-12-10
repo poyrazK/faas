@@ -149,15 +149,36 @@ func sameBroker(a, b *agentproxy.BrokerSpec) bool {
 	return a.CACertPEM == b.CACertPEM
 }
 
+// SandboxCredentialUpdates reports whether a live update can give the
+// sandbox on instance brokered credentials: its VM is registered with the
+// agent egress gateway, which brokers them.
+func (m *Manager) SandboxCredentialUpdates(instance string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for a, owner := range m.agentEgress.addrs {
+		if owner == instance {
+			_, ok := m.agentEgress.registered[a]
+			return ok
+		}
+	}
+	return false
+}
+
 // UpdateSandboxNetwork applies u to the running sandbox session on
 // instance. Any error leaves the VM in an unknown state between the old
-// policy and the new one, so the caller ends the session (fails closed).
-func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u SandboxNetworkUpdate) error {
+// policy and the new one, so the caller ends the session (fails closed),
+// and every later update to the VM is refused: a retry of the same revision
+// would find its state half changed and skip what failed.
+func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u SandboxNetworkUpdate) (err error) {
 	m.mu.Lock()
 	inst := m.live[instance]
 	if inst == nil || inst.SandboxID == "" {
 		m.mu.Unlock()
 		return fmt.Errorf("fcvm: no running sandbox session on %s", instance)
+	}
+	if inst.sandboxNetworkBroken {
+		m.mu.Unlock()
+		return fmt.Errorf("fcvm: an earlier network update to %s failed part way; the session must end", instance)
 	}
 	network := api.SandboxNetworkNone
 	switch {
@@ -198,6 +219,13 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 		oldHosts = brokerHosts(reg.broker)
 	}
 
+	defer func() {
+		if err != nil {
+			m.mu.Lock()
+			inst.sandboxNetworkBroken = true
+			m.mu.Unlock()
+		}
+	}()
 	// The gateway takes the new broker before any flow is cut: a guest that
 	// reconnects at once must not reach the old one, which still swaps in
 	// the old values.

@@ -599,6 +599,7 @@ type SandboxSession struct {
 	NetworkRevision             int64
 	NetworkAppliedRevision      int64
 	NetworkLiveUpdate           bool
+	NetworkCredentialsUpdate    bool
 }
 
 type SandboxSessionBudgetCharge struct {

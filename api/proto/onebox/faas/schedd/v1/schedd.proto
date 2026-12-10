@@ -2070,9 +2070,13 @@ message AgentRunBooted {
   // credential_broker relays vmmd's RunSandboxBooted.credential_broker
   // (ADR-20261208174206 §6); agentd closes a session with credentials that
   // boots without it.
-  bool credential_broker = 12;  // network_update relays vmmd's RunSandboxBooted.network_update
+  bool credential_broker = 12;
+  // network_update relays vmmd's RunSandboxBooted.network_update
   // (ADR-20261210094342 §3).
   bool network_update = 13;
+  // credentials_update relays vmmd's RunSandboxBooted.credentials_update
+  // (ADR-20261210094342 §3).
+  bool credentials_update = 14;
 }
 
 message AgentRunOutput {

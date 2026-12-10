@@ -4199,6 +4199,10 @@ message RunSandboxBooted {
   // network_update is set by a vmmd that applies network frames to this
   // running session (ADR-20261210094342 §3).
   bool network_update = 13;
+  // credentials_update: a network frame can give this running session
+  // brokered credentials, because its VM is registered with the agent
+  // egress gateway (ADR-20261210094342 §3).
+  bool credentials_update = 14;
 }
 
 // RunSandboxActivity reports the session's calls, at most once a second

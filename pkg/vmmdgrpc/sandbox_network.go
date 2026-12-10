@@ -32,6 +32,19 @@ func (s *Server) networkUpdates() bool {
 	return ok
 }
 
+// sandboxCredentialUpdater reports whether a live update can give a
+// running session brokered credentials; *fcvm.Manager implements it.
+type sandboxCredentialUpdater interface {
+	SandboxCredentialUpdates(instance string) bool
+}
+
+// credentialUpdates reports whether a network frame can give the session on
+// instance brokered credentials.
+func (s *Server) credentialUpdates(instance string) bool {
+	c, ok := s.vmm.(sandboxCredentialUpdater)
+	return ok && s.networkUpdates() && c.SandboxCredentialUpdates(instance)
+}
+
 // credentialBroker is whether the VM holds brokered credentials: as its
 // start had them, until a network update changed them.
 func (a *sandboxActivity) credentialBroker(atStart bool) bool {

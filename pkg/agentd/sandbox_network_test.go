@@ -36,7 +36,7 @@ func (f *networkFakeStore) MarkSandboxNetworkApplied(_ context.Context, _, _ str
 	return nil
 }
 
-func (f *networkFakeStore) SetSandboxNetworkLive(_ context.Context, _, _ string, live bool) error {
+func (f *networkFakeStore) SetSandboxNetworkLive(_ context.Context, _, _ string, live, _ bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.live = append(f.live, live)
@@ -67,7 +67,7 @@ func (h *networkHarness) send(r *scheddpb.SandboxRunRequest) error {
 func (h *networkHarness) closeVM() { h.closed++ }
 
 func (h *networkHarness) boot(live bool) {
-	h.s.networkBooted(context.Background(), h.ss, live)
+	h.s.networkBooted(context.Background(), h.ss, live, live)
 	h.ss.mu.Lock()
 	h.ss.ready = true
 	h.ss.mu.Unlock()

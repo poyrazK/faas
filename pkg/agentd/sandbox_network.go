@@ -24,7 +24,7 @@ const sandboxOutcomeNetworkUpdate = "network_update_failed"
 type SandboxNetworkStore interface {
 	SandboxNetworkPolicy(ctx context.Context, id, token string) (agentstore.SandboxNetworkPolicy, error)
 	MarkSandboxNetworkApplied(ctx context.Context, id, token string, revision int64) error
-	SetSandboxNetworkLive(ctx context.Context, id, token string, live bool) error
+	SetSandboxNetworkLive(ctx context.Context, id, token string, live, credentials bool) error
 }
 
 // sessionNetwork is a held session's network revisions: the one its VM
@@ -44,8 +44,9 @@ func (s *Sandboxes) networkStore() SandboxNetworkStore {
 
 // networkBooted records what a booted, resumed or reattached VM runs: a new
 // VM booted from the row as it was claimed, a reattached one what it last
-// applied. A later revision is sent on the next tick.
-func (s *Sandboxes) networkBooted(ctx context.Context, ss *session, live bool) {
+// applied. A later revision is sent on the next tick. credentials: a live
+// update can give the VM brokered credentials.
+func (s *Sandboxes) networkBooted(ctx context.Context, ss *session, live, credentials bool) {
 	applied := ss.claim.NetworkRevision
 	if ss.claim.Reattach != nil {
 		applied = ss.claim.NetworkAppliedRevision
@@ -57,7 +58,7 @@ func (s *Sandboxes) networkBooted(ctx context.Context, ss *session, live bool) {
 	if st == nil {
 		return
 	}
-	if err := st.SetSandboxNetworkLive(ctx, ss.claim.ID, ss.claim.LeaseToken, live); err != nil {
+	if err := st.SetSandboxNetworkLive(ctx, ss.claim.ID, ss.claim.LeaseToken, live, credentials); err != nil {
 		s.log.Warn("agentd: record sandbox network live updates failed", "sandbox_id", ss.claim.ID, "err", err)
 	}
 	if ss.claim.Reattach == nil {

@@ -52,17 +52,28 @@ func TestSandboxNetworkRevisions(t *testing.T) {
 		t.Fatalf("state after a refusal = %+v, %v", n, err)
 	}
 
-	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "other", true); !errors.Is(err, agents.ErrLeaseLost) {
+	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "other", true, true); !errors.Is(err, agents.ErrLeaseLost) {
 		t.Fatalf("live under another lease = %v", err)
 	}
-	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", true); err != nil {
+	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", true, false); err != nil {
 		t.Fatal(err)
 	}
 	const set = "44444444-4444-4444-4444-444444444444"
-	rev, st, err = s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{ExpectedRevision: 1,
+	change := agents.SandboxNetworkChange{ExpectedRevision: 1,
 		EgressAllow: []string{"npmjs.org"}, EgressDeny: []string{"evil.npmjs.org"}, ReplaceCredentials: true,
 		CredentialsSealed: []byte("sealed"), CredentialsSet: set,
-		Credentials: []api.SandboxCredentialView{{Env: "T", Hosts: []string{"npmjs.org"}, Source: "value"}}})
+		Credentials: []api.SandboxCredentialView{{Env: "T", Hosts: []string{"npmjs.org"}, Source: "value"}}}
+	// A running VM that cannot broker credentials is not given any.
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, change); !errors.Is(err, agents.ErrSandboxNetworkRefused) {
+		t.Fatalf("credentials to a VM without a broker = %v", err)
+	}
+	if n, err := s.SandboxNetworkState(ctx, account, sb.ID); err != nil || !n.LiveUpdate || n.CredentialsUpdate {
+		t.Fatalf("state = %+v, %v", n, err)
+	}
+	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", true, true); err != nil {
+		t.Fatal(err)
+	}
+	rev, st, err = s.UpdateSandboxNetwork(ctx, account, sb.ID, change)
 	if err != nil || rev != 2 || st != agents.SandboxReady {
 		t.Fatalf("live update = %d %q %v", rev, st, err)
 	}

@@ -696,10 +696,12 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id FROM sandbox_session
  ORDER BY sb.created_at, sb.id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF sb SKIP LOCKED;
 
 -- name: StartSandboxSession :execrows
--- A queued session starts; a paused one asked to resume resumes.
+-- A queued session starts; a paused one asked to resume resumes. The new VM
+-- has not said whether its node applies live network updates or brokers
+-- credentials, so a change waits for its boot (ADR-20261210094342 §2).
 UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 'starting' END,
   resume_requested_at=CASE WHEN state='paused' THEN NULL ELSE resume_requested_at END, resume_not_before=NULL,
-  placed_node_id=NULL, placed_instance_id=NULL,
+  placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false,
   lease_token=sqlc.arg(lease_token)::text, lease_owner=sqlc.arg(lease_owner)::text,
   lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid
@@ -2515,7 +2517,8 @@ SELECT EXISTS (
 -- network_revision for agentd. A session whose VM is booting or running on
 -- a node that does not apply live updates is left alone (no row), and so is
 -- one whose revision moved since apid read it: the change was built from an
--- older policy and would undo the newer one.
+-- older policy and would undo the newer one. A change that gives a booting or
+-- running VM credentials also needs a VM that can take a broker.
 UPDATE sandbox_sessions SET egress_allow=sqlc.narg(egress_allow)::text[], egress_deny=sqlc.narg(egress_deny)::text[],
   credentials_sealed=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_sealed)::bytea ELSE credentials_sealed END,
   credentials_set=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_set)::text::uuid ELSE credentials_set END,
@@ -2525,11 +2528,12 @@ UPDATE sandbox_sessions SET egress_allow=sqlc.narg(egress_allow)::text[], egress
  AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
  AND (state NOT IN ('starting','resuming','ready','frozen') OR network_live_update)
  AND network_revision=sqlc.arg(expected_revision)::bigint
+ AND (NOT sqlc.arg(adds_credentials)::boolean OR state NOT IN ('starting','resuming','ready','frozen') OR network_credentials_update)
 RETURNING network_revision, state;
 
 -- name: GetSandboxSessionNetworkState :one
 -- ADR-20261210094342 §2: what apid waits on after a change.
-SELECT state, network_revision, network_applied_revision, network_live_update
+SELECT state, network_revision, network_applied_revision, network_live_update, network_credentials_update
  FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: GetSandboxSessionNetworkPolicy :one
@@ -2546,5 +2550,7 @@ UPDATE sandbox_sessions SET network_applied_revision=greatest(network_applied_re
 
 -- name: SetSandboxSessionNetworkLive :execrows
 -- ADR-20261210094342 §3: whether the VM's node applies live network updates.
-UPDATE sandbox_sessions SET network_live_update=sqlc.arg(live)::boolean, updated_at=now()
+-- network_credentials_update: whether it can also take brokered credentials.
+UPDATE sandbox_sessions SET network_live_update=sqlc.arg(live)::boolean,
+  network_credentials_update=sqlc.arg(credentials)::boolean, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;

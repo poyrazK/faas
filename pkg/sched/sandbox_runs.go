@@ -242,6 +242,9 @@ type SandboxBooted struct {
 	// NetworkUpdate: the VM's vmmd applies live network updates
 	// (ADR-20261210094342 §3).
 	NetworkUpdate bool
+	// CredentialsUpdate: a live update can give the VM brokered
+	// credentials (ADR-20261210094342 §3).
+	CredentialsUpdate bool
 	// Reattached: the running VM took the new stream (ADR-20261122132055
 	// §7); nothing booted.
 	Reattached bool
@@ -1049,7 +1052,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				b := event.GetBooted()
 				err = hooks.Booted(ctx, SandboxBooted{Method: b.GetMethod().String(), BootMs: b.GetBootMs(), Actions: b.GetActions(), EgressPolicy: b.GetEgressPolicy(),
 					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached(), CredentialBroker: b.GetCredentialBroker(),
-					NetworkUpdate: b.GetNetworkUpdate()})
+					NetworkUpdate: b.GetNetworkUpdate(), CredentialsUpdate: b.GetCredentialsUpdate()})
 			}
 		case event.GetActivity() != nil:
 			if hooks.Activity != nil {

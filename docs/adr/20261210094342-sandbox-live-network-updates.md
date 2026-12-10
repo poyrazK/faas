@@ -43,7 +43,7 @@ On Gregale the only way to do step 2 today is to start a second session, which l
   - `[]` removes every credential.
   - A new list gets a new credential set, a new broker CA and new placeholders, which the response returns.
   - The admission rules of ADR-20261208174206 apply unchanged: modes, host checks, secret groups, model-chosen limits and size.
-- **Omitted fields stay as they are.** When only `credentials` is given, new credential hosts join a non-empty `allow` list, as at create. Hosts of removed credentials stay allowed; to drop them as well, send `network` too.
+- **Omitted fields stay as they are.** When only `credentials` is given, new credential hosts join a non-empty `allow` list, as at create. When the `allow` list names a host of a replaced credential that no new credential keeps, a credentials-only change is refused with 400. apid cannot tell a rule create joined in for the credential from one the caller wrote, so it neither keeps the host open nor drops the rule; the caller sends `network.allow` with the credentials.
 - **What cannot change:** `network.mode` and `network.egress_proxy`. They decide how the VM's network is built, and changing them needs a new session. Sending them is a validation error.
 - **Every change is logged** in the audit log as `sandbox.network.updated`: who made it, the new revision, rule counts, and credential variable names and hosts. Values are never logged.
 
@@ -85,6 +85,8 @@ The renewal then catches up any later revision. This also covers a change made w
 
 **vmmd** announces `booted.network_update`. agentd records it on the row (`network_live_update`), and apid checks it (§2).
 
+vmmd also announces `booted.credentials_update`: the VM is registered with the agent egress gateway, so an update can give it brokered credentials. agentd records it (`network_credentials_update`). apid refuses with 409 `sandbox_network_update_unsupported` a change that gives credentials to a running session without it, and the row's write checks it again. Both flags are reset when the session next starts, so a stale one never outlives its VM.
+
 ### 4. Enforcement in vmmd
 
 vmmd applies an update in this order. Every network step runs under the instance's network-policy lock.
@@ -112,6 +114,8 @@ vmmd applies an update in this order. Every network step runs under the instance
 - vmmd answers with an error;
 - no answer comes within `SandboxNetworkApplyTimeoutSec` (30 s), for example from a schedd that dropped the frame;
 - the node did not announce live updates, but the session's revision moved while it booted.
+
+An update that fails part way leaves the VM between two policies. vmmd marks the instance and refuses every later update to it, so a retry of the same revision cannot find its state half changed and skip the steps that failed.
 
 In each case agentd closes the session `failed`, outcome `network_update_failed`. The workspace of a persistent session survives as on any failure.
 

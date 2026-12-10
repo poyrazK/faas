@@ -7,6 +7,7 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -83,6 +84,9 @@ func (h *Handler) updateNetwork(r *http.Request, acct state.Account, store Netwo
 	if prob != nil {
 		return api.UpdateSandboxNetworkResponse{}, prob
 	}
+	if prob := credentialsUpdatable(cur, change); prob != nil {
+		return api.UpdateSandboxNetworkResponse{}, prob
+	}
 	change.ExpectedRevision = cur.Revision
 	rev, st, err := store.UpdateSandboxNetwork(r.Context(), acct.ID, sb.ID, change)
 	switch {
@@ -130,6 +134,21 @@ func networkUpdatable(cur agentstore.SandboxNetworkState) *api.Problem {
 	return nil
 }
 
+// credentialsUpdatable refuses to give brokered credentials to a running
+// session whose VM is not registered with the agent egress gateway, which
+// brokers them; such a VM would end rather than take them.
+func credentialsUpdatable(cur agentstore.SandboxNetworkState, change agentstore.SandboxNetworkChange) *api.Problem {
+	if !change.ReplaceCredentials || len(change.CredentialsSealed) == 0 || cur.CredentialsUpdate {
+		return nil
+	}
+	if cur.State == agentstore.SandboxQueued || cur.State == agentstore.SandboxPaused {
+		return nil
+	}
+	return api.NewProblem(http.StatusConflict, api.CodeSandboxNetworkUpdateUnsupported, "Credentials unsupported",
+		"this running session cannot take brokered credentials, since it started without the egress gateway that brokers them; "+
+			"pause it, change its credentials, then resume it, or start a new session with them")
+}
+
 // networkChange builds the session's new policy as create would: the
 // account's policy merged in, credentials checked and sealed, and their
 // hosts joined to the allow list.
@@ -147,12 +166,6 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		}
 		a.EgressAllow, a.EgressDeny = nil, nil
 		if prob := h.applyEgress(ctx, acct, &a, n); prob != nil {
-			return agentstore.SandboxNetworkChange{}, a, prob
-		}
-	}
-	if body.Network == nil && body.Credentials != nil {
-		// The old credentials' hosts joined the allow list only for them.
-		if prob := dropCredentialHostRules(&a, sb.Credentials); prob != nil {
 			return agentstore.SandboxNetworkChange{}, a, prob
 		}
 	}
@@ -178,36 +191,39 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 			return change, a, prob
 		}
 	}
+	if body.Network == nil && body.Credentials != nil {
+		if prob := staleCredentialHostRules(sb.EgressAllow, sb.Credentials, change.Credentials); prob != nil {
+			return change, a, prob
+		}
+	}
 	change.EgressAllow, change.EgressDeny = a.EgressAllow, a.EgressDeny
 	return change, a, nil
 }
 
-// dropCredentialHostRules removes from a's allow list the rules joined in for
-// creds' hosts, when credentials are replaced and the rules are not: a host
-// the session reached only through a removed credential is reachable no
-// more. An allow list that would end up empty is refused, since an empty
-// list allows every domain the account does.
-func dropCredentialHostRules(a *agentstore.SandboxAdmission, creds []api.SandboxCredentialView) *api.Problem {
-	if len(a.EgressAllow) == 0 || len(creds) == 0 {
+// staleCredentialHostRules refuses a credentials-only change when the allow
+// list holds a rule for a host of a credential being replaced that no new
+// credential keeps. Such a rule was joined in for that credential, or written
+// by the caller; apid cannot tell which, so it neither keeps the host open
+// nor drops a rule the caller wrote: the caller says with network.allow.
+func staleCredentialHostRules(allow []string, old, next []api.SandboxCredentialView) *api.Problem {
+	if len(allow) == 0 || len(old) == 0 {
 		return nil
 	}
-	drop := map[string]bool{}
-	for _, c := range creds {
+	kept := map[string]bool{}
+	for _, c := range next {
 		for _, h := range c.Hosts {
-			drop[api.SandboxCredentialHostRule(h)] = true
+			kept[api.SandboxCredentialHostRule(h)] = true
 		}
 	}
-	kept := a.EgressAllow[:0:0]
-	for _, rule := range a.EgressAllow {
-		if !drop[rule] {
-			kept = append(kept, rule)
+	for _, c := range old {
+		for _, h := range c.Hosts {
+			rule := api.SandboxCredentialHostRule(h)
+			if !kept[rule] && slices.Contains(allow, rule) {
+				return api.ErrValidation(fmt.Sprintf("the session's allow list holds %q, a host of a credential being replaced; "+
+					"give network.allow with the credentials to say whether the session keeps reaching it", rule))
+			}
 		}
 	}
-	if len(kept) == 0 {
-		return api.ErrValidation("the session's allow list holds only its credentials' hosts; give network.allow with the new " +
-			"credentials so the session is not left allowing every domain")
-	}
-	a.EgressAllow = kept
 	return nil
 }
 

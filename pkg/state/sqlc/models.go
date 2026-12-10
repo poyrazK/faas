@@ -19351,6 +19351,8 @@ type SandboxSession struct {
 	NetworkAppliedRevision int64
 	// ADR-20261210094342 whether the running VM's node applies live network updates, recorded by agentd at boot.
 	NetworkLiveUpdate bool
+	// ADR-20261210094342 whether the running VM can take brokered credentials in a live update, recorded by agentd at boot.
+	NetworkCredentialsUpdate bool
 }
 
 // ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.
