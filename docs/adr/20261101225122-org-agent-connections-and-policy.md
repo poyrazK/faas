@@ -47,7 +47,9 @@ the organization the connection acts in.
   the organization;
 - `allowed_scopes`: the capabilities they may carry, a subset of the grantable
   hosted MCP scopes (`deploy:write`, `secrets:request`, `storage:manage`,
-  `postgres:manage`). `apps:read` is always allowed.
+  `postgres:manage`; later `env:write`, `usage:read`, `data:read` and, by
+  ADR-20261208082038 amendment 2, `sandboxes:write`). `apps:read` is always
+  allowed.
 
 No row means agents are allowed with every capability, as today.
 `GET /v1/orgs/{slug}/agent-policy` is open to members. `PUT` needs an owner or
