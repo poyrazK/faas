@@ -129,7 +129,7 @@ func newCloneCoordinatorFixture(t *testing.T, withData bool) cloneCoordinatorFix
 // cloneSourceData selects the managed data a clone source fixture binds: a
 // point-in-time-restorable database bound to every workload, and a bucket
 // bound to the first.
-type cloneSourceData struct{ postgres, objects bool }
+type cloneSourceData struct{ postgres, objects, keylessBinding bool }
 
 // newCloneSourceFixture builds a project with two live production workloads,
 // and optionally managed data, without creating a clone operation.
@@ -256,7 +256,20 @@ func newCloneSourceFixture(t *testing.T, data cloneSourceData, fences bool) clon
 		if err := store.FinishObjectBucket(ctx, bucket.ID, "source", "ready"); err != nil {
 			t.Fatal(err)
 		}
-		capturedCloneObjectWorkerSourceCredentials(t, srv, store, account, f.apps[0], []state.ObjectBucket{bucket})
+		if data.keylessBinding {
+			capturedCloneKeylessSourceBinding(t, srv, store, account, f.apps[0], bucket)
+			// Full-clone admission copies only versioned buckets whose
+			// versioning has propagated (object_versioning_required).
+			if _, err := store.RequestObjectBucketVersioning(ctx, account.ID, f.apps[0].ID, bucket.ID, "Enabled"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE object_bucket_versioning SET state='ready', observed_status='Enabled',
+				propagation_until=clock_timestamp()-interval '1 minute' WHERE bucket_id=$1`, bucket.ID); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			capturedCloneObjectWorkerSourceCredentials(t, srv, store, account, f.apps[0], []state.ObjectBucket{bucket})
+		}
 		// The bucket versioning job is not under test here.
 		srv.cloneTargetVersioning = func(context.Context, state.ObjectBucket) (bool, error) { return true, nil }
 	}

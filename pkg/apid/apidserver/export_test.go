@@ -704,6 +704,12 @@ func NewCloneSourceFixture(t *testing.T, postgres bool) cloneCoordinatorFixture 
 	return newCloneSourceFixture(t, cloneSourceData{postgres: postgres}, false)
 }
 
+// NewKeylessCloneSourceFixture builds a clone source whose first workload
+// holds a keyless binding to a bucket (ADR-20261208152756 amendment 1).
+func NewKeylessCloneSourceFixture(t *testing.T) cloneCoordinatorFixture {
+	return newCloneSourceFixture(t, cloneSourceData{objects: true, keylessBinding: true}, true)
+}
+
 var NewForceHarness = newForceHarness
 var NewGithubdClient = newGithubdClient
 var NewGoogleIDTokenVerifier = newGoogleIDTokenVerifier
