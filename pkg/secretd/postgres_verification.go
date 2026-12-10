@@ -35,7 +35,8 @@ type postgresVerificationStore interface {
 type PostgresClientVerifier struct{ Nodes wire.NodeVerifier }
 
 func (v PostgresClientVerifier) LookupCN(cn string) error {
-	if cn == pki.ApidPostgresVerifierClient || cn == pki.ApidDeveloperExecClient || cn == pki.ApidRegistryCheckClient {
+	if cn == pki.ApidPostgresVerifierClient || cn == pki.ApidDeveloperExecClient || cn == pki.ApidRegistryCheckClient ||
+		cn == pki.ApidSandboxCredentialsClient {
 		return nil
 	}
 	if v.Nodes == nil {

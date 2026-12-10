@@ -6,6 +6,7 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.app_restart_not_running_response import AppRestartNotRunningResponse
 from ...models.app_restart_response import AppRestartResponse
 from ...models.problem import Problem
 from ...types import UNSET, Response, Unset
@@ -15,6 +16,7 @@ def _get_kwargs(
     slug: str,
     *,
     fresh: bool | Unset = False,
+    scope: str | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
@@ -24,6 +26,8 @@ def _get_kwargs(
     params: dict[str, Any] = {}
 
     params["fresh"] = fresh
+
+    params["scope"] = scope
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -41,11 +45,21 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> AppRestartResponse | Problem | None:
+) -> AppRestartNotRunningResponse | AppRestartResponse | Problem | None:
+    if response.status_code == 200:
+        response_200 = AppRestartNotRunningResponse.from_dict(response.json())
+
+        return response_200
+
     if response.status_code == 202:
         response_202 = AppRestartResponse.from_dict(response.json())
 
         return response_202
+
+    if response.status_code == 400:
+        response_400 = Problem.from_dict(response.json())
+
+        return response_400
 
     if response.status_code == 401:
         response_401 = Problem.from_dict(response.json())
@@ -90,7 +104,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[AppRestartResponse | Problem]:
+) -> Response[AppRestartNotRunningResponse | AppRestartResponse | Problem]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -104,8 +118,9 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     fresh: bool | Unset = False,
+    scope: str | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
-) -> Response[AppRestartResponse | Problem]:
+) -> Response[AppRestartNotRunningResponse | AppRestartResponse | Problem]:
     """Restart an app.
 
      Parks every live instance, captures a fresh snapshot, and queues one
@@ -118,10 +133,18 @@ def sync_detailed(
     `GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}` to inspect
     queued, running, retrying, completed, or failed status and any safe
     failure reason.
+    With `fresh=true&scope=<env>`, only the deployment serving that
+    environment restarts, so a staging secret change leaves production
+    running. `production` resolves to the scope serving it; the default
+    lane, and any scope that is not a project environment, restart every
+    live deployment. When nothing of the environment is running the
+    response is `200` with `not_running` (AppRestartNotRunningResponse):
+    its next wake boots with the current configuration.
 
     Args:
         slug (str):
         fresh (bool | Unset):  Default: False.
+        scope (str | Unset):
         idempotency_key (str | Unset):
 
     Raises:
@@ -129,12 +152,13 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[AppRestartResponse | Problem]
+        Response[AppRestartNotRunningResponse | AppRestartResponse | Problem]
     """
 
     kwargs = _get_kwargs(
         slug=slug,
         fresh=fresh,
+        scope=scope,
         idempotency_key=idempotency_key,
     )
 
@@ -150,8 +174,9 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     fresh: bool | Unset = False,
+    scope: str | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
-) -> AppRestartResponse | Problem | None:
+) -> AppRestartNotRunningResponse | AppRestartResponse | Problem | None:
     """Restart an app.
 
      Parks every live instance, captures a fresh snapshot, and queues one
@@ -164,10 +189,18 @@ def sync(
     `GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}` to inspect
     queued, running, retrying, completed, or failed status and any safe
     failure reason.
+    With `fresh=true&scope=<env>`, only the deployment serving that
+    environment restarts, so a staging secret change leaves production
+    running. `production` resolves to the scope serving it; the default
+    lane, and any scope that is not a project environment, restart every
+    live deployment. When nothing of the environment is running the
+    response is `200` with `not_running` (AppRestartNotRunningResponse):
+    its next wake boots with the current configuration.
 
     Args:
         slug (str):
         fresh (bool | Unset):  Default: False.
+        scope (str | Unset):
         idempotency_key (str | Unset):
 
     Raises:
@@ -175,13 +208,14 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        AppRestartResponse | Problem
+        AppRestartNotRunningResponse | AppRestartResponse | Problem
     """
 
     return sync_detailed(
         slug=slug,
         client=client,
         fresh=fresh,
+        scope=scope,
         idempotency_key=idempotency_key,
     ).parsed
 
@@ -191,8 +225,9 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     fresh: bool | Unset = False,
+    scope: str | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
-) -> Response[AppRestartResponse | Problem]:
+) -> Response[AppRestartNotRunningResponse | AppRestartResponse | Problem]:
     """Restart an app.
 
      Parks every live instance, captures a fresh snapshot, and queues one
@@ -205,10 +240,18 @@ async def asyncio_detailed(
     `GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}` to inspect
     queued, running, retrying, completed, or failed status and any safe
     failure reason.
+    With `fresh=true&scope=<env>`, only the deployment serving that
+    environment restarts, so a staging secret change leaves production
+    running. `production` resolves to the scope serving it; the default
+    lane, and any scope that is not a project environment, restart every
+    live deployment. When nothing of the environment is running the
+    response is `200` with `not_running` (AppRestartNotRunningResponse):
+    its next wake boots with the current configuration.
 
     Args:
         slug (str):
         fresh (bool | Unset):  Default: False.
+        scope (str | Unset):
         idempotency_key (str | Unset):
 
     Raises:
@@ -216,12 +259,13 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[AppRestartResponse | Problem]
+        Response[AppRestartNotRunningResponse | AppRestartResponse | Problem]
     """
 
     kwargs = _get_kwargs(
         slug=slug,
         fresh=fresh,
+        scope=scope,
         idempotency_key=idempotency_key,
     )
 
@@ -235,8 +279,9 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     fresh: bool | Unset = False,
+    scope: str | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
-) -> AppRestartResponse | Problem | None:
+) -> AppRestartNotRunningResponse | AppRestartResponse | Problem | None:
     """Restart an app.
 
      Parks every live instance, captures a fresh snapshot, and queues one
@@ -249,10 +294,18 @@ async def asyncio(
     `GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}` to inspect
     queued, running, retrying, completed, or failed status and any safe
     failure reason.
+    With `fresh=true&scope=<env>`, only the deployment serving that
+    environment restarts, so a staging secret change leaves production
+    running. `production` resolves to the scope serving it; the default
+    lane, and any scope that is not a project environment, restart every
+    live deployment. When nothing of the environment is running the
+    response is `200` with `not_running` (AppRestartNotRunningResponse):
+    its next wake boots with the current configuration.
 
     Args:
         slug (str):
         fresh (bool | Unset):  Default: False.
+        scope (str | Unset):
         idempotency_key (str | Unset):
 
     Raises:
@@ -260,7 +313,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        AppRestartResponse | Problem
+        AppRestartNotRunningResponse | AppRestartResponse | Problem
     """
 
     return (
@@ -268,6 +321,7 @@ async def asyncio(
             slug=slug,
             client=client,
             fresh=fresh,
+            scope=scope,
             idempotency_key=idempotency_key,
         )
     ).parsed

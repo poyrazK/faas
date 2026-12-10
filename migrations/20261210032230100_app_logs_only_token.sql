@@ -1,4 +1,4 @@
--- filename: 20261209151600100_app_logs_only_token.sql
+-- filename: 20261210032230100_app_logs_only_token.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 -- +goose Up

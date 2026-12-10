@@ -165,7 +165,7 @@ func secretsSetInteractive(app, scope, class string) int {
 		if err := ctx.Err(); err != nil {
 			return startInputExit(err)
 		}
-		wakeID, parked, err := restartAfterSecretChange(ctx, client, app)
+		wakeID, parked, err := restartAfterSecretChange(ctx, client, app, selectedScope)
 		if err != nil {
 			return printErr("Secrets saved, but restart failed", err)
 		}
@@ -204,23 +204,23 @@ func collectInteractiveSecrets(ctx context.Context, input *os.File, app, scope, 
 		}
 		break
 	}
-	_, _ = fmt.Fprintln(terminal, "Retention: preserve keeps existing classes (new secrets use persistent); ephemeral disables VM snapshots for this scope and forces cold boots.")
+	_, _ = fmt.Fprintln(terminal, "Class: preserve keeps existing classes (new secrets use persistent); ephemeral disables VM snapshots for this scope and forces cold boots; build reaches builds only, never the app.")
 	if class == "" {
 		class = "preserve"
 	}
 	for {
-		value, err = secretTerminalRead(ctx, terminal, "Retention: preserve, persistent, or ephemeral ["+class+"]", false)
+		value, err = secretTerminalRead(ctx, terminal, "Class: preserve, persistent, ephemeral, or build ["+class+"]", false)
 		if err != nil {
 			return nil, "", "", false, err
 		}
 		if value = strings.TrimSpace(value); value == "" {
 			value = class
 		}
-		if value == "preserve" || value == api.SecretClassPersistent || value == api.SecretClassEphemeral {
+		if value == "preserve" || api.ValidSecretClass(value) {
 			class = value
 			break
 		}
-		_, _ = fmt.Fprintln(terminal, "Choose preserve, persistent, or ephemeral.")
+		_, _ = fmt.Fprintln(terminal, "Choose preserve, persistent, ephemeral, or build.")
 	}
 	pairs := []secretsPair{}
 	seen := map[string]bool{}

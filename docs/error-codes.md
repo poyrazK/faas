@@ -84,6 +84,10 @@ HTTP 400 Bad Request · Invalid alert rule
 
 See [Alerts](alerts.md).
 
+### `analytics_archive_unavailable`
+
+HTTP 503 Service Unavailable · Analytics archive unavailable
+
 ### `analytics_cohort_limit`
 
 HTTP 409 Conflict · Cohort limit reached
@@ -95,6 +99,10 @@ HTTP 409 Conflict · Export destination limit reached
 ### `analytics_ingest_key_limit`
 
 HTTP 409 Conflict · Ingest key limit reached
+
+### `analytics_range_archived`
+
+HTTP 422 Unprocessable Entity · Analytics range archived
 
 ### `another_canary_active`
 
@@ -663,6 +671,10 @@ HTTP 403 Forbidden · CORS origin not allowed
 HTTP 422 Unprocessable Entity · CORS preset too large
 
 See [Plans and pricing](plans.md).
+
+### `credential_broker_unsupported`
+
+HTTP 409 Conflict · Credential broker unavailable
 
 ### `cron_fire_now_busy`
 
@@ -2426,6 +2438,34 @@ HTTP 403 Forbidden · The model has no price, so the integration's cost caps can
 
 The request could not be checked against the moderation policy
 
+### `outbound_ai_prompt_limit`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_prompt_not_found`
+
+AI prompt not found; AI prompt version not found
+
+### `outbound_ai_prompt_request_invalid`
+
+The prompt request is invalid
+
+### `outbound_ai_prompt_target_unavailable`
+
+The prompt version's target is unavailable
+
+### `outbound_ai_prompt_unavailable`
+
+AI prompt is temporarily unavailable
+
+### `outbound_ai_prompt_variable_missing`
+
+A prompt variable is missing
+
+### `outbound_ai_prompts_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
 ### `outbound_ai_realtime_policy_unenforceable`
 
 HTTP 403 Forbidden · The integration's content policy cannot check realtime sessions; turn its request, moderation and response checks off to use them
@@ -3966,6 +4006,8 @@ HTTP 409 Conflict · Read-only sessions not available
 
 Connect without --read-only using a key with deploy:write.
 
+See [Redis-compatible caches (Valkey)](redis.md).
+
 ### `registry_credential_not_found`
 
 HTTP 400 Bad Request · Registry credential not set
@@ -4439,6 +4481,10 @@ HTTP 409 Conflict · Secret group is linked
 ### `secret_group_ownership_required`
 
 HTTP 409 Conflict · Organization billing adoption required
+
+### `secret_group_value_not_found`
+
+HTTP 404 Not Found · Secret group value not found
 
 ### `secret_invalid_key`
 

@@ -48,7 +48,14 @@ func TestEveryDocumentRendersCompletely(t *testing.T) {
 		if m := leftover.FindString(s); m != "" {
 			t.Errorf("%s: leftover placeholder %q", doc, m)
 		}
-		for _, want := range []string{"<h1>" + Title(doc) + "</h1>", "Test Operator", "Effective 2026-12-01", `nonce="n0nce"`} {
+		for _, want := range []string{
+			"<h1>" + Title(doc) + "</h1>",
+			`<meta name="description" content="` + Description(doc) + `">`,
+			`<link rel="canonical" href="https://gregale.dev/` + doc + `">`,
+			"Test Operator",
+			"Effective 2026-12-01",
+			`nonce="n0nce"`,
+		} {
 			if !strings.Contains(s, want) {
 				t.Errorf("%s: missing %q", doc, want)
 			}

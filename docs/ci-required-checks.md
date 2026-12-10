@@ -21,13 +21,13 @@ push:
 
 | Tier | Workflow | Runs on | Contents |
 |---|---|---|---|
-| Light | `ci-light.yml` | every pull request push, every merge to `main` | about 10 minutes per job: golangci-lint (govet included) and `-race` tests for changed packages (`scripts/ci/affected_packages.py`), the §6.2 invariant property tests when anything in their import tree changes, for `cmd/gregale`, `pkg/sched`, `pkg/state` and `pkg/apid/apidserver` only the tests related to the change, capped and without `-race` (`scripts/ci/select_package_tests.py`), boot-contract, generated-code drift, policy gates, version-skew checks against the previous release and the migration expand/contract lint ([release-compatibility.md](release-compatibility.md)), migration ID hygiene plus apply/replay when migrations change |
+| Light | `ci-light.yml` | every pull request push, every merge to `main` | about 10 minutes per job: golangci-lint (govet included; generated sqlc/protobuf-only packages skipped on pull requests) and tests without `-race` for changed packages (`scripts/ci/affected_packages.py`), the §6.2 invariant property tests when anything in their import tree changes, for `cmd/gregale`, `pkg/sched`, `pkg/state` and `pkg/apid/apidserver` only the tests related to the change, capped (`scripts/ci/select_package_tests.py`), boot-contract, generated-code drift, policy gates, version-skew checks against the previous release and the migration expand/contract lint ([release-compatibility.md](release-compatibility.md)), migration ID hygiene and static checks, plus apply/replay when migrations change, the daemon env-contract test when a `FAAS_*` line or its inputs change |
 | Mega | `ci.yml` | nightly on `main`, `workflow_dispatch`, and from `release.yml` | the complete suite: every unit shard, e2e, migration history, container/UDP contracts, flags, load, SDK acceptance, ops/infra gates |
 
 `release.yml` calls `ci.yml` (`full-ci`) and every build/publish job depends
 on it, so no release tag publishes unless the full suite passed on the tagged
 commit. What the light tier deliberately skips (importers' compilation and tests, the
-full `cmd/gregale`/`pkg/state`/`pkg/apid/apidserver` suites and their `-race` runs, e2e,
+full `cmd/gregale`/`pkg/state`/`pkg/apid/apidserver` suites and `-race` runs of changed packages (a few fixture and migration-walk steps still use `-race`), e2e,
 migration history, container/UDP contracts, flags, load, SDK acceptance) is
 caught by the nightly run or, at the latest, the release gate.
 
@@ -90,13 +90,17 @@ reports it under the same name.
 `CodeQL` no longer runs on pull requests: it scans every push to `main`, a
 weekly schedule, and any branch on demand (`workflow_dispatch`). The
 acceptance workflows (`Data API acceptance`, `MCP contract`, `Customer
-platform starter`, `durable-entity-developer-workflow`, `S3 multipart
-integrity`) run on a pull request only when their own code changes, never
-for shared paths such as `pkg/api`, `pkg/state`, `pkg/apid`, `migrations` or
-`go.mod`; `ci.yml` calls all five, so they run nightly and gate every
-release. `images.yml` builds `builder-base` for linux/amd64 only on pull
+platform starter`, `durable-entity-developer-workflow`) run on a pull request
+only when their own code changes, never for shared paths such as `pkg/api`,
+`pkg/state`, `pkg/apid`, `migrations` or `go.mod`. `S3 multipart integrity`
+and `Observability stack smoke` do not run on pull requests (`gh workflow run
+<file> --ref <branch>` runs them for a branch). `ci.yml` calls all six, so
+they run nightly and gate every release. `edge-store` links `gatewayd-public`
+only when a changed package is in its import graph. `images.yml` builds `builder-base` for linux/amd64 only on pull
 requests (main pushes build and scan both architectures) and decides from
-the pull request's merge base whether an image input changed. None of these
+the pull request's merge base whether an image input changed; a pull request
+that changes only the shared packages `builder-base` embeds (`pkg/api`, …)
+cross-compiles `guest/init` instead of building the image. None of these
 block a merge.
 
 `cancel conflicted PR runs` sweeps on every push to `main` and every 15

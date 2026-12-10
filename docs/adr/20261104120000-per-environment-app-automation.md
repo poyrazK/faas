@@ -695,3 +695,34 @@ workflows without renaming them.
   or rename the stage's workflow first.
 - A cloned stage has production's workflows ready to enable; owners turn
   on the manual and schedule ones they want to run there.
+
+## Amendment 2026-12-09: clone inventory for stored workflows and GitHub deploy settings
+
+Status: accepted.
+
+A read-only run of the clone inventory over production found the 2026-11-29
+copies unreachable: the clone schema registry still declared no capabilities
+for `stored_workflows` and `stored_workflow_revisions`, so admission refused
+every source holding a workflow (`clone_strategy_unavailable`). One other
+project was refused for `github_deploy_policies`, which had no strategy.
+
+- `stored_workflows` and `stored_workflow_revisions` declare capture and
+  materialize: the clone copies the workflows as the 2026-11-29 amendment
+  describes. Revisions are not carried over: the stage gets one new revision
+  for each published definition, attributed to the clone's account, and the
+  source's revision history and check evidence stay with the source. While
+  `stage_workflow_name_reuse_enabled` is off the capture records none, so the
+  stage starts without workflows.
+- `stored_workflow_failure_policies` and `stored_workflow_publish_policies`
+  are `production_only`: the clone writes no rows for them. They are keyed
+  by app (and name), not environment, so they are the app's one policy and
+  govern production's workflow. Failure pauses already read production's
+  runs only. Publish checks run only against production's draft, so a stage
+  could never earn the receipt a `scenarios` or `coverage` policy demands; a
+  stage's publish is therefore exempt from the publish policy, consistent
+  with a stage's workflow not being testable yet.
+- The project's GitHub deploy settings (`github_deploy_policies`,
+  `github_deploy_branches`) are `production_only`: they decide which pushes
+  deploy where, which a stage copy must not duplicate.
+- Workflow webhook bindings and recovery policies keep no strategy; a source
+  using them is still refused.
