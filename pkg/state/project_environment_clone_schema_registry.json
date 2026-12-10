@@ -19892,6 +19892,8 @@
       "browser_dialogs",
       "browser_profile_id",
       "browser_profile_mode",
+      "close_reason_code",
+      "close_reason_message",
       "close_requested_at",
       "closed_at",
       "created_at",

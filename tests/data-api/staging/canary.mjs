@@ -156,11 +156,11 @@ export class Canary {
     }
     throw new CanaryFailure('operation_timeout')
   }
-  async createApp(suffix, extra = {}) {
+  async createApp(suffix) {
     const slug = `${this.prefix}-${suffix}`
     const resource = { kind: 'app', slug, state: 'create_pending' }
     this.report.resources.push(resource); await this.save()
-    const app = await this.request('/v1/apps', { method: 'POST', body: { ...extra, slug, type: 'app', require_authn: false } })
+    const app = await this.request('/v1/apps', { method: 'POST', body: { slug, type: 'app', require_authn: false } })
     requireValue(app.id && app.slug === slug, 'invalid_app_receipt')
     Object.assign(resource, { id: app.id, state: 'created' }); await this.save()
     const settings = { require_authn: false, public_auth: { mode: 'open' } }
