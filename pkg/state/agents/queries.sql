@@ -1658,7 +1658,8 @@ UPDATE sandbox_actions a SET state='done', exit_code=sqlc.narg(exit_code)::integ
 
 -- name: EndOpenSandboxActions :one
 -- Ends a session's actions that will not run to their end: on a fresh
--- claim (a running action's VM is gone) and as the session ends. It counts
+-- claim (a running action's VM is gone) and as the session ends, with any
+-- extraction waiting on them. It counts
 -- the ended actions apid delivers into a thread (ADR-20261124075005
 -- amendment 20): an HTTP API action is settled as it ends.
 WITH ended AS (
@@ -1667,8 +1668,10 @@ WITH ended AS (
    FROM sandbox_sessions sb
    WHERE a.session_id=sqlc.arg(session_id)::text::uuid AND a.state = ANY(sqlc.arg(states)::text[]) AND sb.id=a.session_id
    AND sb.lease_token=sqlc.arg(lease_token)::text
-   RETURNING a.endpoint_id
-)
+   RETURNING a.id, a.endpoint_id
+),
+-- An ended extract's page text goes with it (ADR-20261210083758 §3).
+gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
 SELECT count(*) FILTER (WHERE endpoint_id IS NOT NULL)::integer AS to_deliver FROM ended;
 
 -- name: SandboxActionThread :one
@@ -1681,6 +1684,8 @@ SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesc
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = ANY(sqlc.arg(capture_kinds)::text[]))::integer AS capture_reads,
   -- ADR-20261208072512 §3: pdf actions have their own cap.
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'pdf')::integer AS pdfs,
+  -- ADR-20261210083758 §5: so do extract actions.
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'extract')::integer AS extracts,
   sb.record,
   (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions,
   coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
@@ -1726,7 +1731,7 @@ UPDATE sandbox_actions SET delivered_at = now() WHERE id = sqlc.arg(id)::text::u
 -- against max_actions alone; any other action counts the others, against
 -- the session's own max_actions too (ADR-20261206083500 amendment 1). A
 -- pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
--- §3). The count is checked in the same statement that takes the seq: two actions
+-- §3), an extract fewer than max_extracts (ADR-20261210083758 §5). The count is checked in the same statement that takes the seq: two actions
 -- racing for the last one read the same max(seq), so one of them fails on
 -- (session_id, seq) and retries against the new count. A session that
 -- ended or is full inserts nothing (no row, like a repeat).
@@ -1737,7 +1742,8 @@ SELECT sb.id, sb.account_id, n.next_seq,
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY(sqlc.arg(capture_kinds)::text[])) AS capture_reads,
    count(*) FILTER (WHERE a.kind <> ALL(sqlc.arg(capture_kinds)::text[])) AS actions,
-   count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs
+   count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs,
+   count(*) FILTER (WHERE a.kind = 'extract') AS extracts
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
@@ -1745,6 +1751,7 @@ SELECT sb.id, sb.account_id, n.next_seq,
    THEN n.capture_reads < sqlc.arg(max_actions)::integer
    ELSE n.actions < least(sqlc.arg(max_actions)::integer, coalesce(sb.max_actions, sqlc.arg(max_actions)::integer)) END
  AND (sqlc.arg(kind)::text <> 'pdf' OR n.pdfs < sqlc.arg(max_pdfs)::integer)
+ AND (sqlc.arg(kind)::text <> 'extract' OR n.extracts < sqlc.arg(max_extracts)::integer)
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq;
 
@@ -2396,3 +2403,69 @@ SELECT EXISTS (
     SELECT 1 FROM runtime_config_entries
     WHERE config_key='sandbox_cli_app_grants_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
 ) AS enabled;
+
+-- ADR-20261210083758 §3: an extract action's model call. agentd inserts
+-- the row when the guest has read the page, outboundd's worker claims it and
+-- writes the answer, and agentd ends the action and deletes the row.
+
+-- name: InsertSandboxExtraction :execrows
+-- agentd hands a running extract action's page to outboundd, under its
+-- session's lease. A repeat (agentd retrying) inserts nothing.
+INSERT INTO sandbox_extractions (action_id, session_id, account_id, integration_id, model, schema, instruction,
+  page_url, page_title, page_text, page_truncated)
+SELECT a.id, a.session_id, a.account_id, sqlc.arg(integration_id)::text::uuid, sqlc.arg(model)::text, sqlc.arg(schema)::jsonb,
+  sqlc.arg(instruction)::text, sqlc.arg(page_url)::text, sqlc.arg(page_title)::text, sqlc.arg(page_text)::text,
+  sqlc.arg(page_truncated)::boolean
+ FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
+ WHERE a.id = sqlc.arg(action_id)::text::uuid AND a.state = 'running' AND a.kind = 'extract'
+ AND sb.lease_token = sqlc.arg(lease_token)::text
+ON CONFLICT (action_id) DO NOTHING;
+
+-- name: NotifySandboxExtractionCreated :exec
+SELECT pg_notify('sandbox_extraction_created', sqlc.arg(action_id)::text);
+
+-- name: ClaimSandboxExtraction :one
+-- outboundd's worker claims the oldest pending extraction.
+UPDATE sandbox_extractions e SET state = 'running', claimed_at = now()
+ WHERE e.action_id = (SELECT p.action_id FROM sandbox_extractions p WHERE p.state = 'pending'
+   ORDER BY p.created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+RETURNING e.action_id::text AS action_id, e.session_id::text AS session_id, e.account_id::text AS account_id,
+  e.integration_id::text AS integration_id, e.model, e.schema, e.instruction, e.page_url, e.page_title, e.page_text,
+  e.page_truncated, e.created_at;
+
+-- name: CompleteSandboxExtraction :one
+-- outboundd's worker writes a claimed extraction's data or error and usage.
+UPDATE sandbox_extractions SET state = 'done', finished_at = now(), data = sqlc.narg(data)::jsonb,
+  error_code = sqlc.narg(error_code)::text, error_detail = sqlc.narg(error_detail)::text,
+  ai_request_id = sqlc.narg(ai_request_id)::text, input_tokens = sqlc.arg(input_tokens)::bigint,
+  output_tokens = sqlc.arg(output_tokens)::bigint, calls = sqlc.arg(calls)::integer
+ WHERE action_id = sqlc.arg(action_id)::text::uuid AND state = 'running'
+RETURNING session_id::text AS session_id;
+
+-- name: NotifySandboxExtractionDone :exec
+SELECT pg_notify('sandbox_extraction_done', sqlc.arg(session_id)::text);
+
+-- name: SandboxExtractionsToEnd :many
+-- agentd's extractions to end for its sessions: done ones, and ones older
+-- than the timeout, which end as timed out (§3).
+SELECT e.action_id::text AS action_id, e.session_id::text AS session_id, e.state, e.data, coalesce(e.error_code, '')::text AS error_code,
+  coalesce(e.error_detail, '')::text AS error_detail, coalesce(e.ai_request_id, '')::text AS ai_request_id,
+  e.integration_id::text AS integration_id, e.model, e.page_url, e.page_title, e.page_truncated,
+  e.input_tokens, e.output_tokens, e.calls
+ FROM sandbox_extractions e
+ WHERE e.session_id = ANY(sqlc.arg(session_ids)::text[]::uuid[])
+ AND (e.state = 'done' OR e.created_at < now() - make_interval(secs => sqlc.arg(timeout_sec)::integer))
+ ORDER BY e.created_at;
+
+-- name: DeleteSandboxExtraction :exec
+DELETE FROM sandbox_extractions WHERE action_id = sqlc.arg(action_id)::text::uuid;
+
+-- name: SandboxExtractionExists :one
+SELECT EXISTS (SELECT 1 FROM sandbox_extractions WHERE action_id = sqlc.arg(action_id)::text::uuid)::boolean;
+
+-- name: SweepOrphanSandboxExtractions :execrows
+-- Deletes extractions whose action ended without agentd deleting them (its
+-- session ended another way), and any older than an hour: page text never
+-- outlives its action (ADR-20261210083758 §3).
+DELETE FROM sandbox_extractions e USING sandbox_actions a
+ WHERE a.id = e.action_id AND (a.state = 'done' OR e.created_at < now() - interval '1 hour');

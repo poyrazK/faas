@@ -71739,7 +71739,7 @@ CREATE TABLE public.sandbox_actions (
     pdf_bytes bigint,
     CONSTRAINT sandbox_actions_args_check CHECK (((jsonb_typeof(args) = 'object'::text) AND (octet_length((args)::text) <= 8192))),
     CONSTRAINT sandbox_actions_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
-    CONSTRAINT sandbox_actions_kind_v10_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
+    CONSTRAINT sandbox_actions_kind_v11_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'extract'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
     CONSTRAINT sandbox_actions_origin_check CHECK ((((endpoint_id IS NOT NULL) AND (thread_id IS NOT NULL) AND (tool_call_id IS NOT NULL) AND (issued_at IS NOT NULL) AND (idempotency_key IS NULL)) OR ((endpoint_id IS NULL) AND (thread_id IS NULL) AND (tool_call_id IS NULL) AND (issued_at IS NULL) AND (idempotency_key IS NOT NULL) AND ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))))),
     CONSTRAINT sandbox_actions_output_check CHECK (((output IS NULL) OR (octet_length(output) <= 262144))),
     CONSTRAINT sandbox_actions_pdf_bytes_check CHECK (((pdf_bytes IS NULL) OR ((pdf_bytes >= 1) AND (pdf_bytes <= 26214400)))),
@@ -72056,6 +72056,52 @@ CREATE TABLE public.sandbox_egress_proxies (
 --
 
 COMMENT ON TABLE public.sandbox_egress_proxies IS 'ADR-20261202083459 customer egress proxies for web sandbox sessions; apid is the only writer.';
+
+
+--
+-- Name: sandbox_extractions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_extractions (
+    action_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    schema jsonb NOT NULL,
+    instruction text DEFAULT ''::text NOT NULL,
+    page_url text NOT NULL,
+    page_title text DEFAULT ''::text NOT NULL,
+    page_text text NOT NULL,
+    page_truncated boolean DEFAULT false NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    claimed_at timestamp with time zone,
+    data jsonb,
+    error_code text,
+    error_detail text,
+    ai_request_id text,
+    input_tokens bigint DEFAULT 0 NOT NULL,
+    output_tokens bigint DEFAULT 0 NOT NULL,
+    calls integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT sandbox_extractions_ai_request_id_check CHECK (((ai_request_id IS NULL) OR ((char_length(ai_request_id) >= 1) AND (char_length(ai_request_id) <= 128)))),
+    CONSTRAINT sandbox_extractions_calls_check CHECK (((calls >= 0) AND (calls <= 2))),
+    CONSTRAINT sandbox_extractions_claim_check CHECK (((state = 'pending'::text) = (claimed_at IS NULL))),
+    CONSTRAINT sandbox_extractions_data_check CHECK (((data IS NULL) OR (octet_length((data)::text) <= 131072))),
+    CONSTRAINT sandbox_extractions_done_check CHECK ((((state = 'done'::text) = (finished_at IS NOT NULL)) AND ((state <> 'done'::text) OR ((data IS NULL) <> (error_code IS NULL))))),
+    CONSTRAINT sandbox_extractions_error_code_check CHECK (((error_code IS NULL) OR (error_code ~ '^[a-z0-9_]{1,64}$'::text))),
+    CONSTRAINT sandbox_extractions_error_detail_check CHECK (((error_detail IS NULL) OR (char_length(error_detail) <= 8192))),
+    CONSTRAINT sandbox_extractions_input_tokens_check CHECK ((input_tokens >= 0)),
+    CONSTRAINT sandbox_extractions_instruction_check CHECK ((char_length(instruction) <= 2000)),
+    CONSTRAINT sandbox_extractions_model_check CHECK (((char_length(model) >= 1) AND (char_length(model) <= 200))),
+    CONSTRAINT sandbox_extractions_output_tokens_check CHECK ((output_tokens >= 0)),
+    CONSTRAINT sandbox_extractions_page_text_check CHECK ((octet_length(page_text) <= 196608)),
+    CONSTRAINT sandbox_extractions_page_title_check CHECK ((char_length(page_title) <= 1000)),
+    CONSTRAINT sandbox_extractions_page_url_check CHECK ((char_length(page_url) <= 8192)),
+    CONSTRAINT sandbox_extractions_schema_check CHECK (((jsonb_typeof(schema) = 'object'::text) AND (octet_length((schema)::text) <= 32768))),
+    CONSTRAINT sandbox_extractions_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text])))
+);
 
 
 --
@@ -91539,6 +91585,14 @@ ALTER TABLE ONLY public.sandbox_egress_proxies
 
 
 --
+-- Name: sandbox_extractions sandbox_extractions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_extractions
+    ADD CONSTRAINT sandbox_extractions_pkey PRIMARY KEY (action_id);
+
+
+--
 -- Name: sandbox_job_secrets sandbox_job_secrets_environment_id_key_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105949,6 +106003,13 @@ CREATE INDEX sandbox_cli_apps_app_idx ON public.sandbox_cli_apps USING btree (ap
 --
 
 CREATE INDEX sandbox_credential_seal_audit_account_idx ON public.sandbox_credential_seal_audit USING btree (account_id, sealed_at);
+
+
+--
+-- Name: sandbox_extractions_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_extractions_pending_idx ON public.sandbox_extractions USING btree (created_at) WHERE (state <> 'done'::text);
 
 
 --
@@ -134876,6 +134937,14 @@ ALTER TABLE ONLY public.sandbox_egress_policies
 
 ALTER TABLE ONLY public.sandbox_egress_proxies
     ADD CONSTRAINT sandbox_egress_proxies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_extractions sandbox_extractions_action_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_extractions
+    ADD CONSTRAINT sandbox_extractions_action_id_fkey FOREIGN KEY (action_id) REFERENCES public.sandbox_actions(id) ON DELETE CASCADE;
 
 
 --
