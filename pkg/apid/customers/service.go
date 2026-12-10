@@ -76,6 +76,7 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 	g.users()
 	g.issues()
 	g.deployments()
+	g.activity()
 	g.flags()
 	w.Header().Set("Cache-Control", "private, no-store")
 	httpkit.WriteJSON(w, http.StatusOK, Build(in))

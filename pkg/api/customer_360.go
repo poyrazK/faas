@@ -208,6 +208,11 @@ const (
 	Customer360TimelineDeployment    = "deployment"
 	Customer360TimelinePlan          = "plan.assigned"
 	Customer360TimelineStatement     = "statement"
+	// Slice 1c. An SLO burn alert of an app the customer used opens or
+	// resolves; platform_tenant.* and product.customer.* records keep their
+	// audit kind as the entry's kind.
+	Customer360TimelineSLOBurnStarted = "slo.burn_started"
+	Customer360TimelineSLOBurnEnded   = "slo.burn_ended"
 )
 
 type Customer360TimelineEntry struct {

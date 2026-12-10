@@ -177,8 +177,19 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    issues, deployments, plan changes and statements. 1b: health, flags and
    experiments, and the ranked list (`GET /v1/account/customers`,
    `gregale api tenant ranking list`; margin ranks lowest first). 1c: SLO burn,
-   Product Control and `platform_tenant.*` events on the timeline, and the
-   console page.
+   Product Control and `platform_tenant.*` events on the timeline (built),
+   and the console page.
+
+   As built, 1c reads the events from the audit log rather than the event
+   bus, which keeps an event only while something receives it: the
+   `platform_tenant.*` and `product.customer.*` records whose `tenant_id` is
+   the customer (kind, time, and the app, plan or status they name; never the
+   actor), up to `api.Customer360MaxActivity` (100) a month. SLO burn is the
+   `alert_episodes` of `slo_burn_rate` and `slo_budget_burn` rules on the apps
+   the customer used that opened or resolved in the month, up to
+   `api.Customer360MaxSLOEpisodes` (50); each adds `slo.burn_started` and
+   `slo.burn_ended` entries. A failed read names `activity` or `slo` in
+   `unavailable`. The console page is left to the console's own change.
 2. **Auth organization linking.** 2a (built): outbox events, the apid
    linker, backfill on enable, `--link-customers` and the status line on
    `gregale auth status`. 2b (built): the `--customers auth-orgs` edge rule

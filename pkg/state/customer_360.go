@@ -30,7 +30,38 @@ type Customer360Store interface {
 	// Customer360AccountIssueCounts counts the canonical issues that
 	// reached each tenant since the given time.
 	Customer360AccountIssueCounts(ctx context.Context, accountID string, appIDs []string, since time.Time) (map[string]Customer360IssueCount, error)
+	// Customer360Activity lists the tenant's platform_tenant.* and
+	// product.customer.* audit records in a window, newest first (slice 1c).
+	Customer360Activity(ctx context.Context, accountID, tenantID string, since, until time.Time, limit int) ([]Customer360Activity, error)
+	// Customer360SLOEpisodes lists the SLO burn alert episodes of the given
+	// apps that opened or resolved in a window (slice 1c).
+	Customer360SLOEpisodes(ctx context.Context, accountID string, appIDs []string, since, until time.Time, limit int) ([]Customer360SLOEpisode, error)
 }
+
+// Customer360Activity is one audit record about the tenant: its kind
+// (platform_tenant.* or product.customer.*) and the app, plan or status it
+// names, never its actor or other fields.
+type Customer360Activity struct {
+	ID     string
+	Kind   string
+	At     time.Time
+	AppID  string
+	Plan   string
+	Status string
+}
+
+// Customer360SLOEpisode is one SLO burn alert episode of an app.
+type Customer360SLOEpisode struct {
+	ID         string
+	AppID      string
+	RuleName   string
+	OpenedAt   time.Time
+	ResolvedAt *time.Time
+}
+
+// Customer360SLOMetrics are the alert metrics that measure SLO burn: the
+// app-wide burn rate and one customer SLO's budget burn (ADR-747).
+var Customer360SLOMetrics = []string{"slo_burn_rate", "slo_budget_burn"}
 
 // Customer360AppUsage is one tenant's usage of one app.
 type Customer360AppUsage struct {
@@ -183,6 +214,47 @@ func (s *PgStore) Customer360AccountIssueCounts(ctx context.Context, accountID s
 	}
 	for _, r := range rows {
 		out[issueID(r.PlatformTenantID)] = Customer360IssueCount{Issues: r.Issues, OpenIssues: r.OpenIssues}
+	}
+	return out, nil
+}
+
+func (s *PgStore) Customer360Activity(ctx context.Context, accountID, tenantID string, since, until time.Time, limit int) ([]Customer360Activity, error) {
+	if limit <= 0 {
+		return []Customer360Activity{}, nil
+	}
+	if !until.After(since) || !issueUUID(tenantID).Valid {
+		return nil, ErrInvalidArgument
+	}
+	rows, err := sqlc.New().Customer360ActivityEvents(ctx, s.pool, sqlc.Customer360ActivityEventsParams{
+		AccountID: issueUUID(accountID), TenantID: issueID(issueUUID(tenantID)), Since: issueTime(since.UTC()), Until: issueTime(until.UTC()),
+		RowLimit: int32(min(limit, 1000))}) //nolint:gosec // bounded above
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Customer360Activity, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Customer360Activity{ID: issueID(r.ID), Kind: r.Kind, At: r.ReceivedAt.Time.UTC(), AppID: r.AppID, Plan: r.Plan, Status: r.Status})
+	}
+	return out, nil
+}
+
+func (s *PgStore) Customer360SLOEpisodes(ctx context.Context, accountID string, appIDs []string, since, until time.Time, limit int) ([]Customer360SLOEpisode, error) {
+	if len(appIDs) == 0 || limit <= 0 {
+		return []Customer360SLOEpisode{}, nil
+	}
+	if !until.After(since) {
+		return nil, ErrInvalidArgument
+	}
+	rows, err := sqlc.New().Customer360SLOEpisodes(ctx, s.pool, sqlc.Customer360SLOEpisodesParams{
+		AccountID: issueUUID(accountID), AppIds: customer360UUIDs(appIDs), Metrics: Customer360SLOMetrics,
+		Since: issueTime(since.UTC()), Until: issueTime(until.UTC()), RowLimit: int32(min(limit, 1000))}) //nolint:gosec // bounded above
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Customer360SLOEpisode, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Customer360SLOEpisode{ID: issueID(r.ID), AppID: issueID(r.AppID), RuleName: r.RuleName,
+			OpenedAt: r.OpenedAt.Time.UTC(), ResolvedAt: issueTimePtr(r.ResolvedAt)})
 	}
 	return out, nil
 }

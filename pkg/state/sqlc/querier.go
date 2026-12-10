@@ -1371,6 +1371,10 @@ type Querier interface {
 	Customer360AccountRevenue(ctx context.Context, db DBTX, arg Customer360AccountRevenueParams) ([]Customer360AccountRevenueRow, error)
 	// Every tenant's usage per app over the window, for the ranked list.
 	Customer360AccountUsage(ctx context.Context, db DBTX, arg Customer360AccountUsageParams) ([]Customer360AccountUsageRow, error)
+	// The tenant's platform_tenant.* and product.customer.* audit records in a
+	// window, newest first (slice 1c). Only the kind, time and the IDs and plan
+	// or status the record names are read, never its actor.
+	Customer360ActivityEvents(ctx context.Context, db DBTX, arg Customer360ActivityEventsParams) ([]Customer360ActivityEventsRow, error)
 	// Customer 360 reads (ADR-20261209093623). Read-only; every query is
 	// scoped to one account and a bounded time window.
 	// Each app's total requests, errors and request time over the window, from
@@ -1384,6 +1388,9 @@ type Querier interface {
 	// that are open or resolved in the window, most recent first. A linked
 	// issue with no events of the tenant sorts by its last occurrence.
 	Customer360Issues(ctx context.Context, db DBTX, arg Customer360IssuesParams) ([]Customer360IssuesRow, error)
+	// SLO burn alert episodes of the given apps that opened or resolved in a
+	// window, most recent change first (slice 1c).
+	Customer360SLOEpisodes(ctx context.Context, db DBTX, arg Customer360SLOEpisodesParams) ([]Customer360SLOEpisodesRow, error)
 	// The tenant's usage per app over the window.
 	Customer360TenantUsage(ctx context.Context, db DBTX, arg Customer360TenantUsageParams) ([]Customer360TenantUsageRow, error)
 	// Each app's distinct users of the tenant over the window, and how many of

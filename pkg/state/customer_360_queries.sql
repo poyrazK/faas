@@ -91,3 +91,31 @@ JOIN app_issues i ON i.id = COALESCE(l.canonical_issue_id, e.issue_id)
 WHERE e.app_id = ANY(sqlc.arg(app_ids)::uuid[]) AND e.received_at >= sqlc.arg(since)
   AND e.verified_platform_tenant_id IS NOT NULL AND i.account_id = sqlc.arg(account_id)
 GROUP BY e.verified_platform_tenant_id;
+
+-- name: Customer360ActivityEvents :many
+-- The tenant's platform_tenant.* and product.customer.* audit records in a
+-- window, newest first (slice 1c). Only the kind, time and the IDs and plan
+-- or status the record names are read, never its actor.
+SELECT a.id, a.kind, a.received_at,
+       COALESCE(a.data->>'app_id', '')::text AS app_id,
+       COALESCE(a.data->>'plan', '')::text AS plan,
+       COALESCE(a.data->>'status', '')::text AS status
+FROM audit_log a
+WHERE a.account_id = sqlc.arg(account_id)
+  AND a.received_at >= sqlc.arg(since) AND a.received_at < sqlc.arg(until)
+  AND (a.kind LIKE 'platform\_tenant.%' OR a.kind LIKE 'product.customer.%')
+  AND a.data->>'tenant_id' = sqlc.arg(tenant_id)::text
+ORDER BY a.received_at DESC, a.id
+LIMIT sqlc.arg(row_limit);
+
+-- name: Customer360SLOEpisodes :many
+-- SLO burn alert episodes of the given apps that opened or resolved in a
+-- window, most recent change first (slice 1c).
+SELECT e.id, e.app_id, COALESCE(e.rule_name, '')::text AS rule_name, e.opened_at, e.resolved_at
+FROM alert_episodes e
+WHERE e.account_id = sqlc.arg(account_id) AND e.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+  AND e.rule_metric = ANY(sqlc.arg(metrics)::text[])
+  AND ((e.opened_at >= sqlc.arg(since) AND e.opened_at < sqlc.arg(until))
+       OR (e.resolved_at >= sqlc.arg(since) AND e.resolved_at < sqlc.arg(until)))
+ORDER BY GREATEST(e.opened_at, COALESCE(e.resolved_at, e.opened_at)) DESC, e.id
+LIMIT sqlc.arg(row_limit);

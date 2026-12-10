@@ -272,7 +272,13 @@ GET /v1/account/customers/ref:customer-42?month=2026-11
   `gregale flag inspect --customer-id` gives it. Variant flags that split
   traffic are marked as experiments.
 - **Timeline:** issues first seen and resolved, deployments of the apps the
-  customer used, plan changes and finalized statements, newest first.
+  customer used, plan changes and finalized statements, newest first, with
+  at most 100 entries. It also shows the customer's own records (an entry's
+  `kind` is the record's: `platform_tenant.status_changed`,
+  `product.customer.plan_changed` and the rest of those two families, up to
+  100 a month) and SLO burn alerts on the apps it used (`slo.burn_started`,
+  `slo.burn_ended`; `slo_burn_rate` and `slo_budget_burn` rules, up to 50).
+  A record shows its app, plan or status, never who made the change.
 - **Users:** for apps behind a JWT rule that resolves this customer, each
   app's distinct end users (`users`) and those with a failed request
   (`affected_users`), counted by the token's `sub`. Gregale never stores a

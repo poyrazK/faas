@@ -22801,6 +22801,10 @@ const (
 	Customer360MaxIssues      = 50
 	Customer360MaxDeployments = 20
 	Customer360MaxTimeline    = 100
+	// Slice 1c: the customer's platform_tenant.* and product.customer.*
+	// audit records, and the SLO burn episodes of the apps it used.
+	Customer360MaxActivity    = 100
+	Customer360MaxSLOEpisodes = 50
 )
 
 // Customer 360 health and ranking (ADR-20261209093623 slice 1b). A customer

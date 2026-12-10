@@ -34,9 +34,12 @@ type Inputs struct {
 	CostCurrency      string
 	Issues            []state.Customer360Issue
 	Deployments       []state.Deployment
-	AppNames          map[string]string
-	Start, End, Now   time.Time
-	Unavailable       []string
+	// Activity and SLOEpisodes are slice 1c's timeline sources.
+	Activity        []state.Customer360Activity
+	SLOEpisodes     []state.Customer360SLOEpisode
+	AppNames        map[string]string
+	Start, End, Now time.Time
+	Unavailable     []string
 }
 
 // Build assembles the report.
@@ -237,6 +240,25 @@ func timeline(in Inputs) []api.Customer360TimelineEntry {
 				Summary: fmt.Sprintf("statement revision %d finalized", s.Revision), Ref: s.ID})
 		}
 	}
+	for _, a := range in.Activity {
+		if inPeriod(a.At) {
+			out = append(out, api.Customer360TimelineEntry{At: a.At, Kind: a.Kind, Summary: activitySummary(in.AppNames, a), AppID: a.AppID, Ref: a.ID})
+		}
+	}
+	for _, e := range in.SLOEpisodes {
+		label := appLabel(in.AppNames, e.AppID) + " SLO burn"
+		if e.RuleName != "" {
+			label += " (" + e.RuleName + ")"
+		}
+		if inPeriod(e.OpenedAt) {
+			out = append(out, api.Customer360TimelineEntry{At: e.OpenedAt, Kind: api.Customer360TimelineSLOBurnStarted,
+				Summary: label + " started", AppID: e.AppID, Ref: e.ID})
+		}
+		if e.ResolvedAt != nil && inPeriod(*e.ResolvedAt) {
+			out = append(out, api.Customer360TimelineEntry{At: *e.ResolvedAt, Kind: api.Customer360TimelineSLOBurnEnded,
+				Summary: label + " ended", AppID: e.AppID, Ref: e.ID})
+		}
+	}
 	slices.SortStableFunc(out, func(a, b api.Customer360TimelineEntry) int {
 		if c := b.At.Compare(a.At); c != 0 {
 			return c
@@ -250,6 +272,30 @@ func timeline(in Inputs) []api.Customer360TimelineEntry {
 		out = out[:api.Customer360MaxTimeline]
 	}
 	return out
+}
+
+// activitySummary words an audit record: its kind without the family
+// prefix, with the app, plan or status it names.
+func activitySummary(names map[string]string, a state.Customer360Activity) string {
+	what := a.Kind
+	for _, prefix := range []string{"platform_tenant.", "product.customer."} {
+		if rest, ok := strings.CutPrefix(a.Kind, prefix); ok {
+			what = strings.ReplaceAll(rest, "_", " ")
+			if prefix == "product.customer." {
+				what = "Product Control: " + what
+			}
+		}
+	}
+	if a.AppID != "" {
+		what = appLabel(names, a.AppID) + " " + what
+	}
+	if a.Plan != "" {
+		what += ", plan " + a.Plan
+	}
+	if a.Status != "" {
+		what += ", status " + a.Status
+	}
+	return what
 }
 
 func appLabel(names map[string]string, id string) string {

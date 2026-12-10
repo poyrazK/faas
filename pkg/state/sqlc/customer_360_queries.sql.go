@@ -152,6 +152,73 @@ func (q *Queries) Customer360AccountUsage(ctx context.Context, db DBTX, arg Cust
 	return items, nil
 }
 
+const customer360ActivityEvents = `-- name: Customer360ActivityEvents :many
+SELECT a.id, a.kind, a.received_at,
+       COALESCE(a.data->>'app_id', '')::text AS app_id,
+       COALESCE(a.data->>'plan', '')::text AS plan,
+       COALESCE(a.data->>'status', '')::text AS status
+FROM audit_log a
+WHERE a.account_id = $1
+  AND a.received_at >= $2 AND a.received_at < $3
+  AND (a.kind LIKE 'platform\_tenant.%' OR a.kind LIKE 'product.customer.%')
+  AND a.data->>'tenant_id' = $4::text
+ORDER BY a.received_at DESC, a.id
+LIMIT $5
+`
+
+type Customer360ActivityEventsParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+	TenantID  string
+	RowLimit  int32
+}
+
+type Customer360ActivityEventsRow struct {
+	ID         pgtype.UUID
+	Kind       string
+	ReceivedAt pgtype.Timestamptz
+	AppID      string
+	Plan       string
+	Status     string
+}
+
+// The tenant's platform_tenant.* and product.customer.* audit records in a
+// window, newest first (slice 1c). Only the kind, time and the IDs and plan
+// or status the record names are read, never its actor.
+func (q *Queries) Customer360ActivityEvents(ctx context.Context, db DBTX, arg Customer360ActivityEventsParams) ([]Customer360ActivityEventsRow, error) {
+	rows, err := db.Query(ctx, customer360ActivityEvents,
+		arg.AccountID,
+		arg.Since,
+		arg.Until,
+		arg.TenantID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Customer360ActivityEventsRow{}
+	for rows.Next() {
+		var i Customer360ActivityEventsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.ReceivedAt,
+			&i.AppID,
+			&i.Plan,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const customer360AppTraffic = `-- name: Customer360AppTraffic :many
 
 SELECT app_id, COALESCE(sum(requests), 0)::bigint AS requests, COALESCE(sum(error_requests), 0)::bigint AS errors,
@@ -297,6 +364,69 @@ func (q *Queries) Customer360Issues(ctx context.Context, db DBTX, arg Customer36
 			&i.Events,
 			&i.LastEventAt,
 			&i.Linked,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const customer360SLOEpisodes = `-- name: Customer360SLOEpisodes :many
+SELECT e.id, e.app_id, COALESCE(e.rule_name, '')::text AS rule_name, e.opened_at, e.resolved_at
+FROM alert_episodes e
+WHERE e.account_id = $1 AND e.app_id = ANY($2::uuid[])
+  AND e.rule_metric = ANY($3::text[])
+  AND ((e.opened_at >= $4 AND e.opened_at < $5)
+       OR (e.resolved_at >= $4 AND e.resolved_at < $5))
+ORDER BY GREATEST(e.opened_at, COALESCE(e.resolved_at, e.opened_at)) DESC, e.id
+LIMIT $6
+`
+
+type Customer360SLOEpisodesParams struct {
+	AccountID pgtype.UUID
+	AppIds    []pgtype.UUID
+	Metrics   []string
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+	RowLimit  int32
+}
+
+type Customer360SLOEpisodesRow struct {
+	ID         pgtype.UUID
+	AppID      pgtype.UUID
+	RuleName   string
+	OpenedAt   pgtype.Timestamptz
+	ResolvedAt pgtype.Timestamptz
+}
+
+// SLO burn alert episodes of the given apps that opened or resolved in a
+// window, most recent change first (slice 1c).
+func (q *Queries) Customer360SLOEpisodes(ctx context.Context, db DBTX, arg Customer360SLOEpisodesParams) ([]Customer360SLOEpisodesRow, error) {
+	rows, err := db.Query(ctx, customer360SLOEpisodes,
+		arg.AccountID,
+		arg.AppIds,
+		arg.Metrics,
+		arg.Since,
+		arg.Until,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Customer360SLOEpisodesRow{}
+	for rows.Next() {
+		var i Customer360SLOEpisodesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppID,
+			&i.RuleName,
+			&i.OpenedAt,
+			&i.ResolvedAt,
 		); err != nil {
 			return nil, err
 		}

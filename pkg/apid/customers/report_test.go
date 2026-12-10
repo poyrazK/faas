@@ -180,3 +180,46 @@ func TestBuildNoMarginAcrossCurrencies(t *testing.T) {
 		t.Fatal("empty lists must encode as []")
 	}
 }
+
+// adr: 20261209093623 — slice 1c: the customer's platform_tenant.* and
+// product.customer.* records and the SLO burn episodes of the apps it used
+// join the timeline; entries outside the period are left off.
+func TestBuildTimelineActivityAndSLOBurn(t *testing.T) {
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	at := func(h int) time.Time { return start.Add(time.Duration(h) * time.Hour) }
+	resolved := at(5)
+	out := customers.Build(customers.Inputs{
+		Tenant: state.PlatformTenant{ID: "t1"}, Start: start, End: at(24), Now: at(24),
+		AppNames: map[string]string{"a1": "shop"},
+		Activity: []state.Customer360Activity{
+			{ID: "r1", Kind: "product.customer.plan_changed", At: at(3), AppID: "a1", Plan: "pro"},
+			{ID: "r2", Kind: "platform_tenant.status_changed", At: at(1), Status: "suspended"},
+			{ID: "r3", Kind: "platform_tenant.created", At: start.Add(-time.Hour)},
+		},
+		SLOEpisodes: []state.Customer360SLOEpisode{
+			{ID: "e1", AppID: "a1", RuleName: "checkout availability", OpenedAt: at(2), ResolvedAt: &resolved},
+			{ID: "e2", AppID: "a1", OpenedAt: start.Add(-2 * time.Hour)},
+		},
+	})
+	got := make([]string, 0, len(out.Timeline))
+	for _, e := range out.Timeline {
+		got = append(got, e.Kind+"|"+e.Ref+"|"+e.Summary)
+	}
+	want := []string{
+		"slo.burn_ended|e1|shop SLO burn (checkout availability) ended",
+		"product.customer.plan_changed|r1|shop Product Control: plan changed, plan pro",
+		"slo.burn_started|e1|shop SLO burn (checkout availability) started",
+		"platform_tenant.status_changed|r2|status changed, status suspended",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("timeline = %q", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("timeline[%d] = %q, want %q (all %q)", i, got[i], want[i], got)
+		}
+	}
+	if out.Timeline[1].AppID != "a1" || out.Timeline[3].AppID != "" {
+		t.Fatalf("app ids = %+v", out.Timeline)
+	}
+}

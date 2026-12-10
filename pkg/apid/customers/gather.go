@@ -25,6 +25,10 @@ const (
 	PartFlags       = "flags"
 	// PartUsers: end-user counts and the selected user (slice 3).
 	PartUsers = "users"
+	// PartActivity: platform_tenant.* and product.customer.* records on the
+	// timeline; PartSLO: SLO burn episodes (slice 1c).
+	PartActivity = "activity"
+	PartSLO      = "slo"
 	// PartFlagsTruncated: the account has more flag decisions than one
 	// overview reads (api.Customer360MaxFlags).
 	PartFlagsTruncated = "flags_truncated"
@@ -275,6 +279,40 @@ func (g *gather) deployments() {
 	if len(g.in.Deployments) > api.Customer360MaxDeployments {
 		g.in.Deployments = g.in.Deployments[:api.Customer360MaxDeployments]
 	}
+}
+
+// activity puts the customer's platform_tenant.* and product.customer.*
+// audit records, and the SLO burn episodes of the apps it used, on the
+// timeline (slice 1c).
+func (g *gather) activity() {
+	store, ok := g.s.Host.Store().(state.Customer360Store)
+	if !ok {
+		g.missing(PartActivity, nil)
+		return
+	}
+	records, err := store.Customer360Activity(g.ctx, g.acct.ID, g.in.Tenant.ID, g.in.Start, g.in.End, api.Customer360MaxActivity)
+	if err != nil {
+		g.missing(PartActivity, err)
+	} else {
+		g.in.Activity = records
+		apps := make([]string, 0, len(records))
+		for _, r := range records {
+			if r.AppID != "" {
+				apps = append(apps, r.AppID)
+			}
+		}
+		g.names(apps)
+	}
+	apps := make([]string, 0, len(g.in.Usage))
+	for _, u := range g.in.Usage {
+		apps = append(apps, u.AppID)
+	}
+	episodes, err := store.Customer360SLOEpisodes(g.ctx, g.acct.ID, apps, g.in.Start, g.in.End, api.Customer360MaxSLOEpisodes)
+	if err != nil {
+		g.missing(PartSLO, err)
+		return
+	}
+	g.in.SLOEpisodes = episodes
 }
 
 func (g *gather) names(apps []string) {
