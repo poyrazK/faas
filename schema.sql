@@ -61487,7 +61487,7 @@ CREATE TABLE public.org_agent_policies (
     updated_by uuid,
     approval_categories text[] DEFAULT '{}'::text[] NOT NULL,
     max_agent_budget_cents bigint,
-    CONSTRAINT org_agent_policies_allowed_scopes_check CHECK ((allowed_scopes <@ ARRAY['deploy:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'postgres:manage'::text])),
+    CONSTRAINT org_agent_policies_allowed_scopes_v2_check CHECK ((allowed_scopes <@ ARRAY['deploy:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'postgres:manage'::text, 'env:write'::text, 'usage:read'::text, 'data:read'::text, 'sandboxes:write'::text])),
     CONSTRAINT org_agent_policies_approval_categories_v2_check CHECK ((approval_categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'undo'::text]))
 );
 

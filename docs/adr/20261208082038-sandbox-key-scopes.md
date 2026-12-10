@@ -89,6 +89,38 @@ and `sandboxes:write`.
 - A headless agent that only needs a computer no longer holds deploy
   authority.
 - MCP browser sign-in (`MCPGrantableScopes`) does not offer the new scopes in
-  this change; a consent page entry can follow.
+  this change; amendment 2 adds `sandboxes:write` to it.
 - Removing `deploy:write` from the sandbox surfaces would need its own
   deprecation release; it is not planned.
+
+## Amendment 2 (2026-12-10): browser sign-in can grant `sandboxes:write`
+
+Owner decision 2026-12-10. A person connecting an agent through MCP browser
+sign-in could give it sandboxes only together with deploy access. Now:
+
+- `sandboxes:write` is a grantable hosted MCP scope (`MCPGrantableScopes`) and
+  takes bit 8 of the sign-in code's scopes (`MCPCodeScopes`, after
+  `approvals:connect` at bit 7). The two-digit `MC2` field holds 8 bits, so a
+  code with bit 8 or higher uses a three-digit form, `MC3` + three hex digits
+  + 64 hex digits; the prefix stays part of the code's hash, so the scope set
+  cannot be changed. One- and two-digit codes are unchanged.
+- The consent page's optional access offers "Start sandboxes", unticked
+  (sandboxes stay opt-in, as in amendment 1, an exception to the
+  every-permission-ticked rule of ADR-20261127160000 §6). It may accompany a
+  connection without deploy access; such a connection lists the sandbox write
+  tools and nothing that deploys. With deploy access it adds nothing new:
+  `deploy:write` already reaches the sandbox routes.
+- An organization's agent policy may list `sandboxes:write`. A policy that
+  allows `deploy:write` allows it too, so policies saved before it existed
+  keep their sandbox writes; a policy without `deploy:write` can now allow
+  sandboxes alone.
+- `org_agent_policies.allowed_scopes` gets a wider CHECK covering every
+  grantable scope. The original CHECK allowed only `deploy:write`,
+  `secrets:request`, `storage:manage` and `postgres:manage`, so saving a
+  policy that listed `env:write`, `usage:read` or `data:read` failed on
+  Postgres; the replacement fixes that too.
+
+Compatibility: an N-1 apid refuses an `MC3` code request with 400, so the
+hosted bridge's sign-in fails for a person who ticked sandboxes until apid
+runs this release (deploy order: control plane before edge). Codes without
+the sandbox capability are unchanged.

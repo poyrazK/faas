@@ -53,6 +53,7 @@ still follows connection consent, including separate per-app diagnostic access:
 | Write access | Deploys, promotion, rollback, restart, scaling, custom domains and crons |
 | Non-secret configuration | Variable changes and configuration rollback (`env:write`) |
 | Usage and costs | App-attributed cost reads (`usage:read`), including on a read-only connection |
+| Start sandboxes | The sandbox tools (create, run commands and code, files, close) with `sandboxes:write`, including on a connection without deploy access. Unticked by default; select the **Run code in sandboxes** tools as well |
 | Ask me for secrets | `gregale_request_secret`, `gregale_get_secret_request` |
 | Buckets | `gregale_plan_bucket` |
 | Redis-compatible caches | `gregale_plan_redis` |
@@ -239,7 +240,8 @@ gregale org agent policy set --org acme --agents deny
 ```
 
 The capabilities are `deploy:write`, `secrets:request`, `storage:manage`,
-`postgres:manage`, `env:write`, `usage:read` and `data:read`;
+`postgres:manage`, `env:write`, `usage:read`, `data:read` and
+`sandboxes:write` (a policy that allows `deploy:write` allows sandboxes too);
 `--capabilities ""` makes agents read-only. An organization
 that never set a policy allows agents with every capability. The policy
 applies to hosted MCP connections and to organization keys with the `agent`
