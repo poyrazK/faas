@@ -92,3 +92,15 @@ and `sandboxes:write`.
   this change; a consent page entry can follow.
 - Removing `deploy:write` from the sandbox surfaces would need its own
   deprecation release; it is not planned.
+
+## Amendment 1 (2026-12-10): headless default stays `core`, with a hint
+
+Owner decision 2026-12-10 ("opt-in + hint"). Headless agents could not find
+sandboxes, because `--headless` and `--ci` default to the `core` toolset. The
+default does not change: adding the sandbox tools to every headless agent would
+widen what an unattended key does without anyone choosing it. Instead, when the
+selected toolsets include neither `sandbox` nor `all`,
+`gregale mcp connect --headless` prints a hint (and returns it as
+`sandbox_hint` in JSON) and `--ci` adds it to its next steps. The hint names
+the rerun with the selected toolsets plus `sandbox` and says that
+`--toolsets sandbox` alone mints a key that cannot deploy.
