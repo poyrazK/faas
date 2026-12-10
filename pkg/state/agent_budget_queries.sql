@@ -43,13 +43,17 @@ SET standing_millicents = GREATEST(agent_budget_standing.standing_millicents + s
 -- Cost-control review 2026-11-19 (N9): adds millicents only while the total
 -- stays within limit, in one statement, so two concurrent requests cannot
 -- both pass a check of the same total. No row returned means over budget.
+-- The total includes this UTC month's sandbox spend (ADR-20261209153953 §3).
 INSERT INTO agent_budget_standing (key_id, standing_millicents, updated_at)
 SELECT sqlc.arg(key_id)::uuid, sqlc.arg(millicents)::bigint, now()
-WHERE sqlc.arg(millicents)::bigint <= sqlc.arg(limit_millicents)::bigint
+WHERE sqlc.arg(millicents)::bigint + coalesce((SELECT spent_millicents FROM agent_sandbox_spend
+  WHERE key_id = sqlc.arg(key_id)::uuid AND month = date_trunc('month', now() AT TIME ZONE 'UTC')::date), 0) <= sqlc.arg(limit_millicents)::bigint
 ON CONFLICT (key_id) DO UPDATE
 SET standing_millicents = agent_budget_standing.standing_millicents + EXCLUDED.standing_millicents,
     updated_at = now()
-WHERE agent_budget_standing.standing_millicents + EXCLUDED.standing_millicents <= sqlc.arg(limit_millicents)::bigint
+WHERE agent_budget_standing.standing_millicents + EXCLUDED.standing_millicents
+  + coalesce((SELECT spent_millicents FROM agent_sandbox_spend
+  WHERE key_id = sqlc.arg(key_id)::uuid AND month = date_trunc('month', now() AT TIME ZONE 'UTC')::date), 0) <= sqlc.arg(limit_millicents)::bigint
 RETURNING standing_millicents;
 
 -- name: GetAgentSandboxSpend :one

@@ -11,11 +11,12 @@ import (
 )
 
 // creatorKeyID is the stored API key making the request, recorded as a new
-// session's creator (ADR-20261209153953 §1). A sign-in, an agent tool's
-// callback and a key without a stored row record none.
+// session's creator (ADR-20261209153953 §1). A sign-in (console session or
+// the `gregale login` key), an agent tool's callback and a key without a
+// stored row record none.
 func creatorKeyID(ctx context.Context) string {
 	_, key, ok := middleware.AccountFromCtx(ctx)
-	if !ok || key == nil {
+	if !ok || key == nil || key.Label == api.CLILoginKeyLabel {
 		return ""
 	}
 	if _, err := uuid.Parse(key.ID); err != nil {

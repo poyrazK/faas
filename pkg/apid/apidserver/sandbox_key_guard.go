@@ -90,16 +90,12 @@ func (s *server) enforceSandboxBudget(ctx context.Context, st sandboxKeyGuardSto
 
 // agentKeyAtBudget reports whether an agent key's spend this month has
 // reached a limited budget.
-func (s *server) agentKeyAtBudget(ctx context.Context, accountID, keyID string) (bool, error) {
-	acct, err := s.store.AccountByID(ctx, accountID)
+func (s *server) agentKeyAtBudget(ctx context.Context, keyAccountID, keyID string) (bool, error) {
+	key, err := s.store.GetAPIKey(ctx, keyAccountID, keyID)
 	if err != nil {
 		return false, err
 	}
-	key, err := s.store.GetAPIKey(ctx, accountID, keyID)
-	if err != nil {
-		return false, err
-	}
-	view, spent, err := s.agentBudgetState(ctx, acct.Plan, key)
+	view, spent, err := s.agentBudgetState(ctx, key)
 	if err != nil || !view.Limited {
 		return false, err
 	}
@@ -107,8 +103,14 @@ func (s *server) agentKeyAtBudget(ctx context.Context, accountID, keyID string) 
 }
 
 // agentBudgetState is an agent key's budget and its spend this month.
-func (s *server) agentBudgetState(ctx context.Context, plan api.Plan, key state.APIKey) (state.AgentBudgetView, int64, error) {
-	view, err := state.AgentBudgetFor(ctx, s.store, plan, key)
+// The budget is priced at the plan of the account the key acts for, as
+// `gregale mcp connection budget` shows it.
+func (s *server) agentBudgetState(ctx context.Context, key state.APIKey) (state.AgentBudgetView, int64, error) {
+	owner, err := state.AppResourceAccount(ctx, s.store, state.App{AccountID: key.AccountID, OrgID: key.OrgID})
+	if err != nil {
+		return state.AgentBudgetView{}, 0, err
+	}
+	view, err := state.AgentBudgetFor(ctx, s.store, owner.Plan, key)
 	if err != nil || !view.Limited {
 		return view, 0, err
 	}
@@ -144,7 +146,7 @@ func (s *server) sandboxBudgetExhausted(ctx context.Context, acct state.Account)
 	if !ok || key == nil || !authmw.ProjectLimitable(*key) {
 		return nil
 	}
-	view, spent, err := s.agentBudgetState(ctx, acct.Plan, *key)
+	view, spent, err := s.agentBudgetState(ctx, *key)
 	if err != nil {
 		s.log.Warn("sandbox_key_guard.budget", "key_id", key.ID, "err", err)
 		return api.ErrCapacity("could not load the agent's budget; retry shortly").WithHeader("Retry-After", "1")

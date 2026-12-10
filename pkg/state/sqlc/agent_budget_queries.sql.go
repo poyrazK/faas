@@ -124,11 +124,14 @@ func (q *Queries) GetAgentSandboxSpend(ctx context.Context, db DBTX, arg GetAgen
 const reserveAgentBudgetStanding = `-- name: ReserveAgentBudgetStanding :many
 INSERT INTO agent_budget_standing (key_id, standing_millicents, updated_at)
 SELECT $1::uuid, $2::bigint, now()
-WHERE $2::bigint <= $3::bigint
+WHERE $2::bigint + coalesce((SELECT spent_millicents FROM agent_sandbox_spend
+  WHERE key_id = $1::uuid AND month = date_trunc('month', now() AT TIME ZONE 'UTC')::date), 0) <= $3::bigint
 ON CONFLICT (key_id) DO UPDATE
 SET standing_millicents = agent_budget_standing.standing_millicents + EXCLUDED.standing_millicents,
     updated_at = now()
-WHERE agent_budget_standing.standing_millicents + EXCLUDED.standing_millicents <= $3::bigint
+WHERE agent_budget_standing.standing_millicents + EXCLUDED.standing_millicents
+  + coalesce((SELECT spent_millicents FROM agent_sandbox_spend
+  WHERE key_id = $1::uuid AND month = date_trunc('month', now() AT TIME ZONE 'UTC')::date), 0) <= $3::bigint
 RETURNING standing_millicents
 `
 
@@ -141,6 +144,7 @@ type ReserveAgentBudgetStandingParams struct {
 // Cost-control review 2026-11-19 (N9): adds millicents only while the total
 // stays within limit, in one statement, so two concurrent requests cannot
 // both pass a check of the same total. No row returned means over budget.
+// The total includes this UTC month's sandbox spend (ADR-20261209153953 §3).
 func (q *Queries) ReserveAgentBudgetStanding(ctx context.Context, db DBTX, arg ReserveAgentBudgetStandingParams) ([]int64, error) {
 	rows, err := db.Query(ctx, reserveAgentBudgetStanding, arg.KeyID, arg.Millicents, arg.LimitMillicents)
 	if err != nil {

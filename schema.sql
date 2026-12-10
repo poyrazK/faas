@@ -106080,6 +106080,13 @@ CREATE INDEX sandbox_sessions_browser_profile_idx ON public.sandbox_sessions USI
 
 
 --
+-- Name: sandbox_sessions_created_by_key_closed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_created_by_key_closed_idx ON public.sandbox_sessions USING btree (closed_at) WHERE (created_by_key_id IS NOT NULL);
+
+
+--
 -- Name: sandbox_sessions_created_by_key_open_idx; Type: INDEX; Schema: public; Owner: -
 --
 

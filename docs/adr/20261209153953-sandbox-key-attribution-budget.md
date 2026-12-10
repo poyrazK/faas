@@ -23,8 +23,11 @@ but two things are missing.
 ### 1. A session records its creator key
 
 `sandbox_sessions.created_by_key_id` holds the API key that created the
-session or fork. Any API key is recorded; a session started from a signed-in
-browser or CLI session records none. The column has no foreign key, so
+session or fork. Any API key is recorded; a sign-in records none: a console
+session, and the `cli-login` key `gregale login` mints, which is a sign-in
+that rotates, signs out and expires on its own (closing sessions with it
+would close a person's sandboxes when they sign in elsewhere). A session the
+platform starts for itself (a promotion repair) records none either. The column has no foreign key, so
 deleting a key row never blocks or cascades into sessions. `GET /v1/sandboxes`
 shows it as `created_by_key_id` and filters on `?created_by_key=<key id>`.
 
@@ -61,15 +64,21 @@ check would put the budget on the sandbox's hot path.
 
 ### 4. At the budget
 
-- `POST /v1/sandboxes` and forks from an agent key at or over its budget get
-  the existing `403 Over the agent's budget` problem with the limit and the
-  amount used. A person's approval does not let a sandbox through; the
+- Every session an agent key at or over its budget starts (`POST
+  /v1/sandboxes`, forks, and the sessions that browse, exec, desktop and job
+  admissions start) gets the existing `403 Over the agent's budget` problem
+  with the limit and the amount used, after the request's own checks pass.
+  A promotion repair the platform starts is not held to it. A person's approval does not let a sandbox through; the
   person raises the budget instead.
 - When a pass charges a key and finds it at its budget, the key's open
   sessions close with outcome `budget_exhausted`, as in §2.
 
 Keys without a limited budget (unlimited, or a non-agent key) are never
-refused or closed for budget.
+refused or closed for budget. The budget is priced at the plan of the
+account the key acts for, as `gregale mcp connection budget` shows it.
+
+A live session closed for its key gets the ordinary close outcome: only
+queued sessions carry `key_revoked` or `budget_exhausted` in this change.
 
 ## Consequences
 

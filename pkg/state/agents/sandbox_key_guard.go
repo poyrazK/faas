@@ -66,7 +66,7 @@ func (s *Store) DeadKeysWithOpenSandboxes(ctx context.Context, limit int) ([]str
 }
 
 // SandboxBudgetCharge is a key charged for measured sandbox use, and the
-// account of a session it was charged for.
+// key's own account (where its row and budget live).
 type SandboxBudgetCharge struct {
 	KeyID     string
 	AccountID string

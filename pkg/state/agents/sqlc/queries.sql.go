@@ -323,14 +323,15 @@ func (q *Queries) CancelSandboxSessionPause(ctx context.Context, db DBTX, arg Ca
 
 const chargeSandboxSessionBudgets = `-- name: ChargeSandboxSessionBudgets :many
 WITH totals AS (
-  SELECT sb.id AS sandbox_id, sb.created_by_key_id AS key_id, sb.account_id,
+  SELECT sb.id AS sandbox_id, sb.created_by_key_id AS key_id, k.account_id,
     (u.billable_mb_ms * $1::bigint / 3686400000)::bigint AS total,
     (u.billable_mb_ms * $1::bigint / 3686400000)::bigint - coalesce(c.charged_millicents, 0) AS delta
   FROM sandbox_session_usage u
   JOIN sandbox_sessions sb ON sb.id=u.sandbox_id
   JOIN api_keys k ON k.id=sb.created_by_key_id
   LEFT JOIN sandbox_session_budget_charges c ON c.sandbox_id=sb.id
-  WHERE ($2::text = ANY(k.scopes) OR k.label=$3::text)
+  WHERE sb.created_by_key_id IS NOT NULL
+  AND ($2::text = ANY(k.scopes) OR k.label=$3::text)
   AND (sb.closed_at IS NULL OR sb.closed_at > now() - interval '1 day')
 ), charged AS (
   INSERT INTO sandbox_session_budget_charges (sandbox_id, key_id, charged_millicents, updated_at)

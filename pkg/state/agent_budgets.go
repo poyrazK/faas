@@ -186,12 +186,9 @@ func (s *PgStore) ReserveAgentBudget(ctx context.Context, keyID string, millicen
 	if millicents <= 0 {
 		return true, nil
 	}
-	sandbox, err := s.agentSandboxSpend(ctx, keyID, time.Now())
-	if err != nil {
-		return false, err
-	}
+	// One statement checks standing plus this month's sandbox spend (N9).
 	rows, err := sqlc.New().ReserveAgentBudgetStanding(ctx, s.pool, sqlc.ReserveAgentBudgetStandingParams{
-		KeyID: mustPgUUID(keyID), Millicents: millicents, LimitMillicents: limitMillicents - sandbox,
+		KeyID: mustPgUUID(keyID), Millicents: millicents, LimitMillicents: limitMillicents,
 	})
 	if err != nil {
 		return false, mapErr(err)

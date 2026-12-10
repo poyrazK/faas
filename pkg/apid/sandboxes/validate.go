@@ -27,6 +27,10 @@ type createBody struct {
 	// desktop marks a create that named preset desktop: a preset session on
 	// the shared desktop base (ADR-20261124075005 amendment 2).
 	desktop bool
+	// platform marks a session the platform starts for itself (a promotion
+	// repair): it records no creator key and is not held to the caller's
+	// agent budget (ADR-20261209153953 §1, §4).
+	platform bool
 	// Only job admission pins a build. Ordinary sessions follow the live template.
 }
 
@@ -47,9 +51,6 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 	if api.SandboxMaxLifetimeSec[idx] == 0 {
 		return agentstore.SandboxAdmission{}, api.ErrAgentLimit(acct.Plan, "SandboxMaxLifetimeSec", 0, 1)
 	}
-	if prob := h.budgetGate(ctx, acct); prob != nil {
-		return agentstore.SandboxAdmission{}, prob
-	}
 	for _, f := range notYet {
 		if raw := f.get(body); len(raw) > 0 && string(raw) != "null" {
 			return agentstore.SandboxAdmission{}, api.ErrSandboxUnsupported(f.field, f.detail)
@@ -60,7 +61,10 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		return agentstore.SandboxAdmission{}, api.ErrValidation("the label is reserved for Gregale")
 	}
 	a := agentstore.SandboxAdmission{AccountID: acct.ID, Kind: in.Kind, Preset: in.Preset, Labels: in.Labels,
-		QueuedMax: api.AgentRunQueuedPerAccount[idx], CreatedByKeyID: creatorKeyID(ctx)}
+		QueuedMax: api.AgentRunQueuedPerAccount[idx]}
+	if !body.platform {
+		a.CreatedByKeyID = creatorKeyID(ctx)
+	}
 	if in.SnapshotID != "" {
 		id, err := uuid.Parse(in.SnapshotID)
 		if err != nil {
@@ -104,6 +108,11 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 	}
 	for _, check := range checks {
 		if prob := check(); prob != nil {
+			return a, prob
+		}
+	}
+	if !body.platform {
+		if prob := h.budgetGate(ctx, acct); prob != nil {
 			return a, prob
 		}
 	}

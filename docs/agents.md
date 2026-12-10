@@ -843,7 +843,7 @@ Sandbox sessions count by measured use instead: what an agent's sessions
 run is priced at $0.05 per GB-hour of their billed memory time and added to
 the budget about every 30 seconds. This part resets on the 1st (UTC). Once
 the agent's spend reaches its budget, its new sessions are refused with
-`403` and its running ones are closed (outcome `budget_exhausted`). Sessions
+`403` and its running ones are closed. Sessions
 can run past the budget by what they use before they stop. Raise the budget
 to let the agent start sessions again.
 
