@@ -109,7 +109,7 @@ func (s *Sandboxes) markForked(ctx context.Context, ss *session, f *scheddpb.San
 func (s *Sandboxes) abandonLateFork(ctx context.Context, ss *session, node, captureID string, f *scheddpb.SandboxRunForked) error {
 	if id := f.GetVolumeBackupId(); id != "" {
 		if _, err := s.store.RecordSandboxVolumeBackup(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxVolumeBackup{
-			ID: id, NodeID: node, Reason: agentstore.SandboxVolumeBackupFork, Uploading: true}); err != nil {
+			ID: id, NodeID: node, Reason: agentstore.SandboxVolumeBackupFork, Uploading: true, Abandoned: true}); err != nil {
 			return err
 		}
 	}

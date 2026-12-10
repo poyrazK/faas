@@ -113,7 +113,8 @@ func (s *Sandboxes) deleteVolumeBackup(ctx context.Context, accountID, sessionID
 }
 
 // deleteEndedVolume removes an ended session's node copy, then its backups,
-// then its row. A node that is gone took its copy with it.
+// then its row. A node that is gone took its copy with it. A held volume
+// keeps the backups live captures name, and its row.
 func (s *Sandboxes) deleteEndedVolume(ctx context.Context, v agentstore.SandboxVolumeRef) error {
 	if v.NodeID != "" {
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -131,6 +132,11 @@ func (s *Sandboxes) deleteEndedVolume(ctx context.Context, v agentstore.SandboxV
 		if err := s.deleteVolumeBackup(ctx, v.AccountID, v.SessionID, id); err != nil {
 			return err
 		}
+	}
+	if v.Held {
+		// A live checkpoint restores a backup of it from the shared store:
+		// that backup and the row stay until the checkpoint is deleted.
+		return s.store.MarkSandboxVolumeNodeCopyDeleted(ctx, v.SessionID)
 	}
 	if err := s.store.DeleteSandboxVolume(ctx, v.SessionID); err != nil {
 		return err

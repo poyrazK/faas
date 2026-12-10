@@ -4900,11 +4900,18 @@ func (q *Queries) ListConsumedSandboxSessionCaptures(ctx context.Context, db DBT
 }
 
 const listEndedSandboxVolumes = `-- name: ListEndedSandboxVolumes :many
-SELECT v.session_id::text AS session_id, v.account_id::text AS account_id, v.node_id
+SELECT v.session_id::text AS session_id, v.account_id::text AS account_id, v.node_id,
+  EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'deleted' AND EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting')))))::boolean AS held
   FROM sandbox_volumes v JOIN sandbox_sessions sb ON sb.id=v.session_id
  WHERE sb.state IN ('closed','expired','failed')
-   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id
-     WHERE b.session_id=v.session_id AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))
+   AND NOT EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'stored' AND b.state <> 'deleted'
+     AND EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting')))))
+   AND (v.node_copy_deleted_at IS NULL
+     OR EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'deleted'
+       AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))))
  ORDER BY v.updated_at, v.session_id LIMIT $1::integer
 `
 
@@ -4912,10 +4919,15 @@ type ListEndedSandboxVolumesRow struct {
 	SessionID string
 	AccountID string
 	NodeID    string
+	Held      bool
 }
 
 // Volumes of sessions that ended: the sweep deletes the node's copy and
-// every backup, then the row.
+// every backup, then the row. A backup a live capture (a checkpoint's, or
+// one a fork still starts from) names stays, and with it the row (held);
+// the node copy goes once that backup is stored, since starts restore it
+// from the shared store. A held volume with its copy gone and no other
+// backup left is not listed again.
 func (q *Queries) ListEndedSandboxVolumes(ctx context.Context, db DBTX, maxRows int32) ([]ListEndedSandboxVolumesRow, error) {
 	rows, err := db.Query(ctx, listEndedSandboxVolumes, maxRows)
 	if err != nil {
@@ -4925,7 +4937,12 @@ func (q *Queries) ListEndedSandboxVolumes(ctx context.Context, db DBTX, maxRows 
 	items := []ListEndedSandboxVolumesRow{}
 	for rows.Next() {
 		var i ListEndedSandboxVolumesRow
-		if err := rows.Scan(&i.SessionID, &i.AccountID, &i.NodeID); err != nil {
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.AccountID,
+			&i.NodeID,
+			&i.Held,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -5749,22 +5766,22 @@ func (q *Queries) ListSandboxSessionDomains(ctx context.Context, db DBTX, arg Li
 
 const listSandboxSessionVolumeAttachments = `-- name: ListSandboxSessionVolumeAttachments :many
 SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::text, '')::text AS version_id, a.mount_path,
-  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing
+  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing_at
  FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
  WHERE a.session_id=$1::text::uuid
  ORDER BY a.position
 `
 
 type ListSandboxSessionVolumeAttachmentsRow struct {
-	VolumeID            string
-	Name                string
-	Mode                string
-	VersionID           string
-	MountPath           string
-	Position            int16
-	SizeGb              int32
-	LatestVersionID     string
-	PauseVersionMissing bool
+	VolumeID              string
+	Name                  string
+	Mode                  string
+	VersionID             string
+	MountPath             string
+	Position              int16
+	SizeGb                int32
+	LatestVersionID       string
+	PauseVersionMissingAt pgtype.Timestamptz
 }
 
 // A session's named volumes in drive order, with what vmmd needs to
@@ -5787,7 +5804,7 @@ func (q *Queries) ListSandboxSessionVolumeAttachments(ctx context.Context, db DB
 			&i.Position,
 			&i.SizeGb,
 			&i.LatestVersionID,
-			&i.PauseVersionMissing,
+			&i.PauseVersionMissingAt,
 		); err != nil {
 			return nil, err
 		}
@@ -6221,10 +6238,14 @@ func (q *Queries) ListSandboxTemplates(ctx context.Context, db DBTX, arg ListSan
 }
 
 const listSandboxVolumeBackupIDs = `-- name: ListSandboxVolumeBackupIDs :many
-SELECT id::text AS id FROM sandbox_volume_backups
- WHERE session_id=$1::text::uuid AND state <> 'deleted' ORDER BY created_at, id
+SELECT b.id::text AS id FROM sandbox_volume_backups b
+ WHERE b.session_id=$1::text::uuid AND b.state <> 'deleted'
+   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))
+ ORDER BY b.created_at, b.id
 `
 
+// A session's backups not deleted that no live capture holds.
 func (q *Queries) ListSandboxVolumeBackupIDs(ctx context.Context, db DBTX, sessionID string) ([]string, error) {
 	rows, err := db.Query(ctx, listSandboxVolumeBackupIDs, sessionID)
 	if err != nil {
@@ -6278,7 +6299,7 @@ SELECT b.id::text AS id, b.session_id::text AS session_id, b.account_id::text AS
   FROM sandbox_volume_backups b
   JOIN sandbox_volumes v ON v.session_id=b.session_id
   JOIN sandbox_volume_backups l ON l.id=v.latest_backup_id
- WHERE b.state <> 'deleted' AND b.id <> l.id AND b.created_at < l.created_at
+ WHERE b.state <> 'deleted' AND b.id <> l.id
    AND (b.state='stored' OR b.created_at < now() - make_interval(secs=>$1::double precision))
    AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
      AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))
@@ -6296,7 +6317,8 @@ type ListSupersededSandboxVolumeBackupsRow struct {
 	AccountID string
 }
 
-// Backups older than their session's newest that no live capture names: the
+// Backups other than their session's newest that no live capture names
+// (older ones, and abandoned captures' recorded after it): the
 // sweep deletes their manifests. A pause's upload still running is left
 // until vmmd would have given it up (upload_window_seconds, from
 // api.SandboxCaptureUploadSec).
@@ -7246,7 +7268,8 @@ func (q *Queries) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, db D
 const markSandboxPauseVersions = `-- name: MarkSandboxPauseVersions :execrows
 WITH att AS (
   UPDATE sandbox_session_volume_attachments
-     SET pause_version_missing = NOT (volume_id::text = ANY($1::text[]))
+     SET pause_version_missing_at = CASE WHEN volume_id::text = ANY($1::text[]) THEN NULL
+       ELSE coalesce(pause_version_missing_at, now()) END
    WHERE session_id=$2::text::uuid AND mode='rw'
   RETURNING volume_id
 )
@@ -7500,22 +7523,37 @@ func (q *Queries) MarkSandboxVolumeBackupStored(ctx context.Context, db DBTX, ba
 	return result.RowsAffected(), nil
 }
 
+const markSandboxVolumeNodeCopyDeleted = `-- name: MarkSandboxVolumeNodeCopyDeleted :exec
+UPDATE sandbox_volumes SET node_copy_deleted_at=coalesce(node_copy_deleted_at, now()), updated_at=now()
+ WHERE session_id=$1::text::uuid
+`
+
+// A held ended volume's node copy is gone; the row stays for its backup.
+func (q *Queries) MarkSandboxVolumeNodeCopyDeleted(ctx context.Context, db DBTX, sessionID string) error {
+	_, err := db.Exec(ctx, markSandboxVolumeNodeCopyDeleted, sessionID)
+	return err
+}
+
 const meteredSandboxVolumeManifests = `-- name: MeteredSandboxVolumeManifests :many
-SELECT sb.account_id::text AS account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
+SELECT m.account_id::text AS account_id, m.owner_id, m.manifest_id, m.data_chunks FROM (
+SELECT sb.account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
   FROM sandbox_sessions sb
   JOIN sandbox_volumes v ON v.session_id=sb.id
   JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id AND b.state <> 'deleted'
  WHERE sb.state='paused'
 UNION ALL
-SELECT k.account_id::text, b.session_id::text, b.id::text, b.data_chunks
+SELECT k.account_id, b.session_id::text, b.id::text, b.data_chunks
   FROM sandbox_checkpoints k
   JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
   JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
  WHERE k.deleted_at IS NULL
 UNION ALL
-SELECT x.account_id::text, x.volume_id::text, x.id::text, x.data_chunks
+SELECT x.account_id, x.volume_id::text, x.id::text, x.data_chunks
   FROM sandbox_named_volume_versions x
  WHERE x.state='stored'
+) m
+ WHERE NOT EXISTS (SELECT 1 FROM sandbox_storage_hours h WHERE h.account_id=m.account_id
+                    AND h.hour = date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
 `
 
 type MeteredSandboxVolumeManifestsRow struct {
@@ -7527,7 +7565,8 @@ type MeteredSandboxVolumeManifestsRow struct {
 
 // The volume manifests RecordSandboxStorageHour meters: paused sessions'
 // newest backups, live checkpoints' backups and named volumes' stored
-// versions. owner_id is the manifest's volume in its key.
+// versions. owner_id is the manifest's volume in its key. Accounts this
+// UTC hour already metered are left out: their row stands.
 func (q *Queries) MeteredSandboxVolumeManifests(ctx context.Context, db DBTX) ([]MeteredSandboxVolumeManifestsRow, error) {
 	rows, err := db.Query(ctx, meteredSandboxVolumeManifests)
 	if err != nil {
@@ -8573,7 +8612,8 @@ WITH backup AS (
   ON CONFLICT (id) DO NOTHING
   RETURNING session_id, id
 ), latest AS (
-  UPDATE sandbox_volumes v SET latest_backup_id=b.id, updated_at=now() FROM backup b WHERE v.session_id=b.session_id
+  UPDATE sandbox_volumes v SET latest_backup_id=b.id, updated_at=now() FROM backup b
+   WHERE v.session_id=b.session_id AND $10::boolean
   RETURNING v.session_id
 )
 SELECT count(*)::bigint AS recorded FROM backup
@@ -8589,10 +8629,12 @@ type RecordSandboxVolumeBackupParams struct {
 	UploadedBytes int64
 	SessionID     string
 	LeaseToken    string
+	Newest        bool
 }
 
 // One backup vmmd reported for a session agentd holds; it becomes the
-// session's newest. A replayed report changes nothing.
+// session's newest, unless it is an abandoned capture's (newest false),
+// which the sweep deletes as superseded. A replayed report changes nothing.
 func (q *Queries) RecordSandboxVolumeBackup(ctx context.Context, db DBTX, arg RecordSandboxVolumeBackupParams) (int64, error) {
 	row := db.QueryRow(ctx, recordSandboxVolumeBackup,
 		arg.BackupID,
@@ -8604,6 +8646,7 @@ func (q *Queries) RecordSandboxVolumeBackup(ctx context.Context, db DBTX, arg Re
 		arg.UploadedBytes,
 		arg.SessionID,
 		arg.LeaseToken,
+		arg.Newest,
 	)
 	var recorded int64
 	err := row.Scan(&recorded)
@@ -9821,20 +9864,6 @@ SELECT coalesce(sum(coalesce(bytes, reserved_bytes)), 0)::bigint FROM sandbox_wo
 func (q *Queries) SandboxSnapshotBytesUsed(ctx context.Context, db DBTX, accountID string) (int64, error) {
 	row := db.QueryRow(ctx, sandboxSnapshotBytesUsed, accountID)
 	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
-const sandboxStorageHourRecorded = `-- name: SandboxStorageHourRecorded :one
-SELECT EXISTS (SELECT 1 FROM sandbox_storage_hours
- WHERE hour = date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::boolean
-`
-
-// Whether a sweep recorded this UTC hour already: one statement records
-// every account's hour.
-func (q *Queries) SandboxStorageHourRecorded(ctx context.Context, db DBTX) (bool, error) {
-	row := db.QueryRow(ctx, sandboxStorageHourRecorded)
-	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
 }

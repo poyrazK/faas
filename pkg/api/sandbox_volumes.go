@@ -128,9 +128,10 @@ type SandboxVolumeVersionList struct {
 func ValidSandboxVolumeName(name string) bool { return ValidSandboxTemplateName(name) }
 
 // sandboxVolumeReservedPaths are the guest directories a named volume never
-// mounts on or under.
+// mounts on or under. /var holds system state the guest and Docker need
+// (/var/lib/docker, /var/log).
 var sandboxVolumeReservedPaths = []string{"/proc", "/sys", "/dev", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib32",
-	"/lib64", "/libx32", "/workspace", "/tmp", "/run", "/boot", "/var/run"}
+	"/lib64", "/libx32", "/workspace", "/tmp", "/run", "/boot", "/var"}
 
 // SandboxVolumeMountPathProblem says why a mount path is refused, or "".
 func SandboxVolumeMountPathProblem(p string) string {

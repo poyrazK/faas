@@ -502,6 +502,17 @@ func (m *Manager) SyncSandbox(ctx context.Context, instance string) error {
 		return fmt.Errorf("fcvm: sandbox %s sync: %w", instance, err)
 	}
 	defer func() { _ = conn.Close() }()
+	var synced sandboxproto.SyncResult
+	if err := sandboxproto.Do(ctx, conn, sandboxproto.Request{Op: sandboxproto.OpSync},
+		func(uint32, []byte) error { return nil }, &synced); err == nil && synced.Synced {
+		return nil
+	}
+	// A guest-init from before OpSync: sync through the image's shell, on a
+	// fresh connection.
+	_ = conn.Close()
+	if conn, err = dialer.DialSandbox(ctx, instance); err != nil {
+		return fmt.Errorf("fcvm: sandbox %s sync: %w", instance, err)
+	}
 	var res sandboxproto.ExecResult
 	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"/bin/sh", "-c", "sync"}, RunAs: sandboxproto.RunAsRoot,
 		TimeoutMillis: 25_000, MaxOutputBytes: 4096}

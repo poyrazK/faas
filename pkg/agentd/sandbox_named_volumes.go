@@ -23,23 +23,22 @@ import (
 )
 
 // sessionNamedVolumes reads the named volumes a session attached, for its
-// start. pinned: a written one's last pause stored no version, so only the
-// pause's node holds the copy the capture expects.
-func (s *Sandboxes) sessionNamedVolumes(ctx context.Context, sessionID string) (out []*scheddpb.SandboxRunNamedVolume, pinned bool, err error) {
+// start. pinnedSince: a written one's pauses stored no version since then,
+// so only the pause's node holds the copy the capture expects.
+func (s *Sandboxes) sessionNamedVolumes(ctx context.Context, sessionID string) (out []*scheddpb.SandboxRunNamedVolume, pinnedSince time.Time, err error) {
 	atts, err := s.store.SandboxVolumeAttachments(ctx, sessionID)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(atts) == 0 {
-		return nil, false, nil
+	if err != nil || len(atts) == 0 {
+		return nil, time.Time{}, err
 	}
 	out = make([]*scheddpb.SandboxRunNamedVolume, 0, len(atts))
 	for _, a := range atts {
-		pinned = pinned || a.Mode == "rw" && a.PauseVersionMissing
+		if at := a.PauseVersionMissingAt; a.Mode == "rw" && !at.IsZero() && (pinnedSince.IsZero() || at.Before(pinnedSince)) {
+			pinnedSince = at
+		}
 		out = append(out, &scheddpb.SandboxRunNamedVolume{VolumeId: a.VolumeID, Mode: a.Mode, VersionId: a.VersionID,
 			MountPath: a.MountPath, SizeGb: int32(a.SizeGB), LatestVersionId: a.LatestVersionID}) //nolint:gosec // G115: bounded volume size.
 	}
-	return out, pinned, nil
+	return out, pinnedSince, nil
 }
 
 // sandboxVolumeVersionRetry is how long agentd waits for the versions it

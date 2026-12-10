@@ -42,7 +42,7 @@ func TestSandboxNamedVolumePauseVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	atts, err := s.SandboxVolumeAttachments(ctx, writer.ID)
-	if err != nil || len(atts) != 1 || !atts[0].PauseVersionMissing {
+	if err != nil || len(atts) != 1 || atts[0].PauseVersionMissingAt.IsZero() {
 		t.Fatalf("attachments after a pause without a version = %+v, %v", atts, err)
 	}
 	v, requested, err := s.RequestSandboxNamedVolumeVersion(ctx, account, "data")
@@ -52,7 +52,7 @@ func TestSandboxNamedVolumePauseVersions(t *testing.T) {
 	if err := s.MarkSandboxPauseVersions(ctx, writer.ID, []string{vol.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if atts, _ := s.SandboxVolumeAttachments(ctx, writer.ID); len(atts) != 1 || atts[0].PauseVersionMissing {
+	if atts, _ := s.SandboxVolumeAttachments(ctx, writer.ID); len(atts) != 1 || !atts[0].PauseVersionMissingAt.IsZero() {
 		t.Fatalf("attachments after a pause with its version = %+v", atts)
 	}
 }

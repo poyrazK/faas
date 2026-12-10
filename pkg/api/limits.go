@@ -22697,12 +22697,20 @@ const UnclaimedDeployTTLDefault = UnclaimedDeployTTLHoursDefault * time.Hour
 // node uploads it for up to SandboxCaptureUploadSec, then leaves its copy to
 // eviction; agentd deletes a used capture only after that window. A resume
 // refused for want of its capture's node is claimed again after
-// SandboxResumeRetrySec.
+// SandboxResumeRetrySec. A session that writes named volumes uploads their
+// pause versions before it reports the pause (ADR-20261209094558 §2.5), so
+// its pause may take SandboxNamedVolumePauseSecPerGB longer per GB it writes.
+//
+// A resume pinned to its pause's node for a named volume that has no pause
+// version waits SandboxPinnedResumeWaitSec for that node, then boots from the
+// newest version without the capture.
 const (
-	SandboxPauseTimeoutSec      = 600
-	SandboxPersistentOverrunSec = 1800
-	SandboxCaptureUploadSec     = 86_400
-	SandboxResumeRetrySec       = 30
+	SandboxNamedVolumePauseSecPerGB = 15
+	SandboxPinnedResumeWaitSec      = 1800
+	SandboxPauseTimeoutSec          = 600
+	SandboxPersistentOverrunSec     = 1800
+	SandboxCaptureUploadSec         = 86_400
+	SandboxResumeRetrySec           = 30
 )
 
 // On-demand schema runs (ADR-20261201151132, `gregale postgres migrate`), on

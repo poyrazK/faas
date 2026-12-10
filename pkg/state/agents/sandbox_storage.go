@@ -51,15 +51,6 @@ func (s *Store) RecordSandboxStorageHour(ctx context.Context, dedupVolumeBytes m
 	return int(n), nil
 }
 
-// SandboxStorageHourRecorded reports whether this UTC hour is metered.
-func (s *Store) SandboxStorageHourRecorded(ctx context.Context) (bool, error) {
-	ok, err := s.q.SandboxStorageHourRecorded(ctx, s.pool)
-	if err != nil {
-		return false, fmt.Errorf("check sandbox storage hour: %w", err)
-	}
-	return ok, nil
-}
-
 // SandboxVolumeManifestRef is a volume manifest the storage hour meters:
 // volbackup.ManifestKey(AccountID, OwnerID, ManifestID).
 type SandboxVolumeManifestRef struct {

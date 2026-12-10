@@ -128,6 +128,12 @@ const (
 	// environment variables are set, never their names or values. Only vmmd
 	// sends it, before it captures a session as a checkpoint.
 	OpSessionState = "session_state"
+	// OpSync flushes the guest's filesystems to its drives (sync(2)), so a
+	// host-side backup of a drive holds what the guest wrote
+	// (ADR-20261209094558 §2.3). It needs no shell in the image. Only vmmd
+	// sends it; a guest-init from before it answers an error, and vmmd runs
+	// sync through /bin/sh instead.
+	OpSync = "sync"
 )
 
 // ForkedFromEnv names the fork's source session in a fork's commands.
@@ -316,6 +322,11 @@ type GrowWorkspaceResult struct {
 // SessionStateResult answers OpSessionState.
 type SessionStateResult struct {
 	EnvCount int `json:"env_count"`
+}
+
+// SyncResult answers OpSync.
+type SyncResult struct {
+	Synced bool `json:"synced"`
 }
 
 // handleRE is a background command's handle.

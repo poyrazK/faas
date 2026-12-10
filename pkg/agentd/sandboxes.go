@@ -77,6 +77,7 @@ type SandboxStore interface {
 	SupersededSandboxVolumeBackups(ctx context.Context, limit int, uploadWindow time.Duration) ([]agentstore.SandboxVolumeRef, error)
 	EndedSandboxVolumes(ctx context.Context, limit int) ([]agentstore.SandboxVolumeRef, error)
 	SandboxVolumeBackupIDs(ctx context.Context, sessionID string) ([]string, error)
+	MarkSandboxVolumeNodeCopyDeleted(ctx context.Context, sessionID string) error
 	MarkSandboxVolumeBackupDeleted(ctx context.Context, backupID string) error
 	DeleteSandboxVolume(ctx context.Context, sessionID string) error
 	SandboxVolumeAttachments(ctx context.Context, sessionID string) ([]agentstore.SandboxVolumeAttachment, error)
@@ -102,7 +103,6 @@ type SandboxStore interface {
 	SweepSandboxCheckpoints(ctx context.Context, captureWait, uploadWait time.Duration) (ready, failed, consumed int, err error)
 	// Storage metering (ADR-20261122132055 §8).
 	RecordSandboxStorageHour(ctx context.Context, dedupVolumeBytes map[string]int64) (int, error)
-	SandboxStorageHourRecorded(ctx context.Context) (bool, error)
 	MeteredSandboxVolumeManifests(ctx context.Context) ([]agentstore.SandboxVolumeManifestRef, error)
 }
 
@@ -378,6 +378,9 @@ type session struct {
 	pauseAsked   time.Time
 	paused       bool
 	pauseRetryAt time.Time
+	// namedWriteGB is the size of the named volumes the session writes,
+	// set at its start.
+	namedWriteGB int
 	// pauseVersions are the named volumes the pause stored a version of;
 	// a written one missing pins the resume to this node
 	// (ADR-20261209094558 §2.5).
@@ -549,11 +552,17 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 			start.VolumeBackupIntervalMs = int64(api.SandboxVolumeBackupSec) * 1000
 		}
 	}
-	var pinned bool
-	if start.NamedVolumes, pinned, err = s.sessionNamedVolumes(ctx, claim.ID); err != nil {
+	var pinnedSince time.Time
+	if start.NamedVolumes, pinnedSince, err = s.sessionNamedVolumes(ctx, claim.ID); err != nil {
 		s.log.Warn("agentd: sandbox start waits for its named volumes", "sandbox_id", claim.ID, "err", err)
 		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
 		return
+	}
+	writeGB := 0
+	for _, v := range start.NamedVolumes {
+		if v.GetMode() == "rw" {
+			writeGB += int(v.GetSizeGb())
+		}
 	}
 	if r := claim.Reattach; r != nil {
 		// The VM runs on: take it over instead of booting one
@@ -583,8 +592,18 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 			// restore it (ADR-20261122132055 §2).
 			// A named volume its pause stored no version of is only on the
 			// capture's node too (ADR-20261209094558 §2.5).
+			pinned := !pinnedSince.IsZero()
 			start.Resume = &scheddpb.SandboxRunResume{StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey,
 				FcVersion: c.FCVersion, MemBytes: c.MemBytes, NodeId: c.NodeID, RequireNode: !c.Remote || pinned}
+			if pinned && s.now().Sub(pinnedSince) > time.Duration(api.SandboxPinnedResumeWaitSec)*time.Second {
+				// That node has not taken it back (drained or gone): boot
+				// from the newest version without the capture, rather than
+				// wait on the node or mount an older volume under the
+				// capture's memory.
+				s.log.Warn("agentd: pinned sandbox resume gave up on its node; booting from the newest named volume versions",
+					"sandbox_id", claim.ID, "node", c.NodeID, "pinned_since", pinnedSince)
+				start.Resume = nil
+			}
 		}
 	}
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Start{Start: start}}); err != nil {
@@ -592,7 +611,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		return
 	}
 	ss := &session{claim: claim, lease: claim.SandboxLease, lastActivity: s.now(), persists: map[string]agentstore.SandboxSnapshot{}, pauseAsked: claimed,
-		frozen: claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{},
+		namedWriteGB: writeGB,
+		frozen:       claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{},
 		recordingSegs: map[string]recordingSegment{}}
 	// A running action of an earlier claim ran in a VM that is gone.
 	s.endOpenActions(ctx, claim, agentstore.SandboxActionRunning)
@@ -948,7 +968,7 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 			if pausing {
 				// A vmmd from before pauses never answers one; the VM runs on.
 				ss.mu.Lock()
-				stuck := ss.pausing && now.Sub(ss.pauseAsked) > s.scfg.PauseTimeout
+				stuck := ss.pausing && now.Sub(ss.pauseAsked) > s.pauseTimeout(ss)
 				ss.mu.Unlock()
 				if stuck {
 					s.pauseTimedOut(ctx, ss)
@@ -985,13 +1005,20 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 	}
 }
 
+// pauseTimeout is how long agentd waits for a pause: longer for a session
+// that writes named volumes, whose pause versions upload before vmmd
+// reports it (ADR-20261209094558 §2.5).
+func (s *Sandboxes) pauseTimeout(ss *session) time.Duration {
+	return s.scfg.PauseTimeout + time.Duration(ss.namedWriteGB*api.SandboxNamedVolumePauseSecPerGB)*time.Second
+}
+
 // overran reports a running persistent session PersistentOverrun past its
 // run limit with no capture outstanding: every pause was refused,
 // so it ends rather than run and bill on.
 func (s *Sandboxes) overran(ss *session, now time.Time) bool {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
-	if ss.lateCaptureID != "" && now.Sub(ss.lateAsked) > 3*s.scfg.PauseTimeout {
+	if ss.lateCaptureID != "" && now.Sub(ss.lateAsked) > 3*s.pauseTimeout(ss) {
 		s.log.Warn("agentd: gave up on a late sandbox capture", "sandbox_id", ss.claim.ID, "capture_id", ss.lateCaptureID)
 		ss.abandoned = append(ss.abandoned, ss.lateCaptureID)
 		ss.lateCaptureID = ""

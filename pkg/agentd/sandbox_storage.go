@@ -1,7 +1,8 @@
 package agentd
 
 // adr: 20261122132055 §8 — the sweep meters the bytes paused sessions keep
-// stored, once per UTC hour and account (the first sweep of an hour wins).
+// stored, once per UTC hour and account (the first sweep of an hour to see
+// the account wins).
 // Metered dark: nothing bills it until its price is set.
 //
 // adr: 20261209094558 §1.6, §2.6 — volume bytes count each account's
@@ -18,11 +19,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/volbackup"
 )
 
+// meterStorage runs on every sweep: an account first metered later in the
+// hour gets its row then. The dedup reads only accounts without one.
 func (s *Sandboxes) meterStorage(ctx context.Context) error {
-	recorded, err := s.store.SandboxStorageHourRecorded(ctx)
-	if err != nil || recorded {
-		return err
-	}
 	dedup, err := s.dedupVolumeBytes(ctx)
 	if err != nil {
 		s.log.Warn("agentd: sandbox storage dedup failed; volume bytes are summed per backup", "err", err)

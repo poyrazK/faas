@@ -159,9 +159,10 @@ type SandboxVolumeAttachment struct {
 	// LatestVersionID is the newest stored version, which a writer
 	// prepares the volume from when its node's copy is older.
 	LatestVersionID string
-	// PauseVersionMissing: the writer's last pause stored no version, so
-	// only the pause's node holds the copy its capture expects.
-	PauseVersionMissing bool
+	// PauseVersionMissingAt: since when the writer's pauses stored no
+	// version, so only the pause's node holds the copy its capture
+	// expects; zero when the last pause stored one.
+	PauseVersionMissingAt time.Time
 }
 
 // CreateSandboxNamedVolume inserts an empty named volume.
@@ -435,7 +436,7 @@ func (s *Store) SandboxVolumeAttachments(ctx context.Context, sessionID string) 
 	for _, r := range rows {
 		out = append(out, SandboxVolumeAttachment{VolumeID: r.VolumeID, Name: r.Name, Mode: r.Mode, VersionID: r.VersionID,
 			MountPath: r.MountPath, Position: int(r.Position), SizeGB: int(r.SizeGb), LatestVersionID: r.LatestVersionID,
-			PauseVersionMissing: r.PauseVersionMissing})
+			PauseVersionMissingAt: r.PauseVersionMissingAt.Time.UTC()})
 	}
 	return out, nil
 }

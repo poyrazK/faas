@@ -381,6 +381,7 @@ CREATE TABLE sandbox_volumes (
  node_id text NOT NULL,
  size_gb integer NOT NULL,
  latest_backup_id uuid,
+ node_copy_deleted_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -447,7 +448,7 @@ CREATE TABLE sandbox_session_volume_attachments (
  version_id uuid,
  mount_path text NOT NULL,
  position smallint NOT NULL,
- pause_version_missing boolean NOT NULL DEFAULT false,
+ pause_version_missing_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (session_id, volume_id)
 );

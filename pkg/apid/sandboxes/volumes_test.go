@@ -123,7 +123,7 @@ func TestBatchCreateWritesNoVolume(t *testing.T) {
 
 func TestSandboxVolumeMountPath(t *testing.T) {
 	for p, ok := range map[string]bool{
-		"/data": true, "/home/user/cache": true, "/var/lib/models": true, "/opt/x": true,
+		"/data": true, "/home/user/cache": true, "/srv/models": true, "/opt/x": true, "/var/lib/models": false, "/var": false,
 		"": false, "data": false, "/": false, "/data/": false, "/a//b": false, "/proc": false, "/etc/x": false,
 		"/lib64/x": false, "/tmp": false, "/var/run/x": false, "/a b": false, "/a:b": false, "/" + strings.Repeat("a", 255): false,
 	} {

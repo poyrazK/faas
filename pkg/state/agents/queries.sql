@@ -1032,7 +1032,8 @@ RETURNING coalesce((SELECT node_id FROM prev), '')::text AS previous_node_id;
 
 -- name: RecordSandboxVolumeBackup :one
 -- One backup vmmd reported for a session agentd holds; it becomes the
--- session's newest. A replayed report changes nothing.
+-- session's newest, unless it is an abandoned capture's (newest false),
+-- which the sweep deletes as superseded. A replayed report changes nothing.
 WITH backup AS (
   INSERT INTO sandbox_volume_backups (id, session_id, account_id, node_id, reason, state, size_bytes, data_chunks, uploaded_bytes)
   SELECT sqlc.arg(backup_id)::text::uuid, sb.id, sb.account_id, sqlc.arg(node_id)::text, sqlc.arg(reason)::text,
@@ -1041,7 +1042,8 @@ WITH backup AS (
   ON CONFLICT (id) DO NOTHING
   RETURNING session_id, id
 ), latest AS (
-  UPDATE sandbox_volumes v SET latest_backup_id=b.id, updated_at=now() FROM backup b WHERE v.session_id=b.session_id
+  UPDATE sandbox_volumes v SET latest_backup_id=b.id, updated_at=now() FROM backup b
+   WHERE v.session_id=b.session_id AND sqlc.arg(newest)::boolean
   RETURNING v.session_id
 )
 SELECT count(*)::bigint AS recorded FROM backup;
@@ -1050,7 +1052,8 @@ SELECT count(*)::bigint AS recorded FROM backup;
 UPDATE sandbox_volume_backups SET state='stored' WHERE id=sqlc.arg(backup_id)::text::uuid AND state='uploading';
 
 -- name: ListSupersededSandboxVolumeBackups :many
--- Backups older than their session's newest that no live capture names: the
+-- Backups other than their session's newest that no live capture names
+-- (older ones, and abandoned captures' recorded after it): the
 -- sweep deletes their manifests. A pause's upload still running is left
 -- until vmmd would have given it up (upload_window_seconds, from
 -- api.SandboxCaptureUploadSec).
@@ -1058,7 +1061,7 @@ SELECT b.id::text AS id, b.session_id::text AS session_id, b.account_id::text AS
   FROM sandbox_volume_backups b
   JOIN sandbox_volumes v ON v.session_id=b.session_id
   JOIN sandbox_volume_backups l ON l.id=v.latest_backup_id
- WHERE b.state <> 'deleted' AND b.id <> l.id AND b.created_at < l.created_at
+ WHERE b.state <> 'deleted' AND b.id <> l.id
    AND (b.state='stored' OR b.created_at < now() - make_interval(secs=>sqlc.arg(upload_window_seconds)::double precision))
    AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
      AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))
@@ -1066,17 +1069,37 @@ SELECT b.id::text AS id, b.session_id::text AS session_id, b.account_id::text AS
 
 -- name: ListEndedSandboxVolumes :many
 -- Volumes of sessions that ended: the sweep deletes the node's copy and
--- every backup, then the row.
-SELECT v.session_id::text AS session_id, v.account_id::text AS account_id, v.node_id
+-- every backup, then the row. A backup a live capture (a checkpoint's, or
+-- one a fork still starts from) names stays, and with it the row (held);
+-- the node copy goes once that backup is stored, since starts restore it
+-- from the shared store. A held volume with its copy gone and no other
+-- backup left is not listed again.
+SELECT v.session_id::text AS session_id, v.account_id::text AS account_id, v.node_id,
+  EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'deleted' AND EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting')))))::boolean AS held
   FROM sandbox_volumes v JOIN sandbox_sessions sb ON sb.id=v.session_id
  WHERE sb.state IN ('closed','expired','failed')
-   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id
-     WHERE b.session_id=v.session_id AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))
+   AND NOT EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'stored' AND b.state <> 'deleted'
+     AND EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting')))))
+   AND (v.node_copy_deleted_at IS NULL
+     OR EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'deleted'
+       AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))))
  ORDER BY v.updated_at, v.session_id LIMIT sqlc.arg(max_rows)::integer;
 
+-- name: MarkSandboxVolumeNodeCopyDeleted :exec
+-- A held ended volume's node copy is gone; the row stays for its backup.
+UPDATE sandbox_volumes SET node_copy_deleted_at=coalesce(node_copy_deleted_at, now()), updated_at=now()
+ WHERE session_id=sqlc.arg(session_id)::text::uuid;
+
 -- name: ListSandboxVolumeBackupIDs :many
-SELECT id::text AS id FROM sandbox_volume_backups
- WHERE session_id=sqlc.arg(session_id)::text::uuid AND state <> 'deleted' ORDER BY created_at, id;
+-- A session's backups not deleted that no live capture holds.
+SELECT b.id::text AS id FROM sandbox_volume_backups b
+ WHERE b.session_id=sqlc.arg(session_id)::text::uuid AND b.state <> 'deleted'
+   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))
+ ORDER BY b.created_at, b.id;
 
 -- name: MarkSandboxVolumeBackupDeleted :execrows
 UPDATE sandbox_volume_backups SET state='deleted', deleted_at=now()
@@ -1159,31 +1182,30 @@ SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE '
   LEFT JOIN dedup dd ON dd.account_id=m.account_id
 ON CONFLICT (account_id, hour) DO NOTHING;
 
--- name: SandboxStorageHourRecorded :one
--- Whether a sweep recorded this UTC hour already: one statement records
--- every account's hour.
-SELECT EXISTS (SELECT 1 FROM sandbox_storage_hours
- WHERE hour = date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::boolean;
-
 -- name: MeteredSandboxVolumeManifests :many
 -- The volume manifests RecordSandboxStorageHour meters: paused sessions'
 -- newest backups, live checkpoints' backups and named volumes' stored
--- versions. owner_id is the manifest's volume in its key.
-SELECT sb.account_id::text AS account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
+-- versions. owner_id is the manifest's volume in its key. Accounts this
+-- UTC hour already metered are left out: their row stands.
+SELECT m.account_id::text AS account_id, m.owner_id, m.manifest_id, m.data_chunks FROM (
+SELECT sb.account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
   FROM sandbox_sessions sb
   JOIN sandbox_volumes v ON v.session_id=sb.id
   JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id AND b.state <> 'deleted'
  WHERE sb.state='paused'
 UNION ALL
-SELECT k.account_id::text, b.session_id::text, b.id::text, b.data_chunks
+SELECT k.account_id, b.session_id::text, b.id::text, b.data_chunks
   FROM sandbox_checkpoints k
   JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
   JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
  WHERE k.deleted_at IS NULL
 UNION ALL
-SELECT x.account_id::text, x.volume_id::text, x.id::text, x.data_chunks
+SELECT x.account_id, x.volume_id::text, x.id::text, x.data_chunks
   FROM sandbox_named_volume_versions x
- WHERE x.state='stored';
+ WHERE x.state='stored'
+) m
+ WHERE NOT EXISTS (SELECT 1 FROM sandbox_storage_hours h WHERE h.account_id=m.account_id
+                    AND h.hour = date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC');
 
 -- name: ListSandboxStorageHours :many
 -- An account's metered hours from from_hour (inclusive) to to_hour
@@ -2720,7 +2742,7 @@ VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(volume_id)::text::uuid, sqlc.
 -- A session's named volumes in drive order, with what vmmd needs to
 -- prepare them: the size, and the newest version a writer starts from.
 SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::text, '')::text AS version_id, a.mount_path,
-  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing
+  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing_at
  FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
  WHERE a.session_id=sqlc.arg(session_id)::text::uuid
  ORDER BY a.position;
@@ -2733,7 +2755,8 @@ SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::te
 -- newest.
 WITH att AS (
   UPDATE sandbox_session_volume_attachments
-     SET pause_version_missing = NOT (volume_id::text = ANY(sqlc.arg(recorded)::text[]))
+     SET pause_version_missing_at = CASE WHEN volume_id::text = ANY(sqlc.arg(recorded)::text[]) THEN NULL
+       ELSE coalesce(pause_version_missing_at, now()) END
    WHERE session_id=sqlc.arg(session_id)::text::uuid AND mode='rw'
   RETURNING volume_id
 )

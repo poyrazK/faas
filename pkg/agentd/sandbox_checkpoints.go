@@ -84,7 +84,8 @@ func (s *Sandboxes) markCheckpointCaptured(ctx context.Context, ss *session, f *
 		// checkpoint lives. An abandoned capture's backup is recorded too,
 		// so the backup sweeps delete it.
 		if _, err := s.store.RecordSandboxVolumeBackup(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxVolumeBackup{
-			ID: id, NodeID: node, Reason: agentstore.SandboxVolumeBackupFork, Uploading: true}); err != nil {
+			ID: id, NodeID: node, Reason: agentstore.SandboxVolumeBackupFork, Uploading: true,
+			Abandoned: !f.GetSessionEnvChecked()}); err != nil {
 			return err
 		}
 	}
