@@ -45,7 +45,7 @@ func TestPgIssueCustomerLinks(t *testing.T) {
 		}
 		event := api.IssueEvent{EventID: uuid.NewString(), OccurredAt: now, ExceptionType: "Error", SourceKind: "exception", RequestID: request}
 		out, err := s.RecordIssue(ctx, state.RecordIssueParams{Credential: state.IssueCredential{AccountID: account.ID, AppID: app.ID,
-			DeploymentID: deployment.ID, Environment: "production"}, Event: event, Fingerprint: strings.Repeat("e", 64), Title: "Error",
+			DeploymentID: deployment.ID, Environment: "default"}, Event: event, Fingerprint: strings.Repeat("e", 64), Title: "Error",
 			PayloadHash: strings.Repeat("f", 64), GroupingVersion: 1, Limits: api.PlanPro.IssueLimits(), Now: now})
 		if err != nil {
 			t.Fatal(err)
@@ -150,7 +150,7 @@ func TestPgIssueCustomerLinksCap(t *testing.T) {
 	deployment := seedPgDeployment(t, s, ctx, app)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	out, err := s.RecordIssue(ctx, state.RecordIssueParams{Credential: state.IssueCredential{AccountID: account.ID, AppID: app.ID,
-		DeploymentID: deployment.ID, Environment: "production"}, Event: api.IssueEvent{EventID: uuid.NewString(), OccurredAt: now,
+		DeploymentID: deployment.ID, Environment: "default"}, Event: api.IssueEvent{EventID: uuid.NewString(), OccurredAt: now,
 		ExceptionType: "Error", SourceKind: "exception"}, Fingerprint: strings.Repeat("1", 64), Title: "Error",
 		PayloadHash: strings.Repeat("2", 64), GroupingVersion: 1, Limits: api.PlanPro.IssueLimits(), Now: now})
 	if err != nil {
@@ -159,7 +159,7 @@ func TestPgIssueCustomerLinksCap(t *testing.T) {
 	ids := make([]string, api.IssueCustomerLinksMax+1)
 	for i := range ids {
 		ids[i] = uuid.NewString()
-		if _, err := pool.Exec(ctx, `INSERT INTO platform_tenants(id,account_id,external_ref,name) VALUES($1,$2,$1,'t')`, ids[i], account.ID); err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO platform_tenants(id,account_id,external_ref,name) VALUES($1,$2,$3,'t')`, ids[i], account.ID, ids[i]); err != nil {
 			t.Fatal(err)
 		}
 	}
