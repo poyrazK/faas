@@ -2742,7 +2742,8 @@ type GitHubBinding struct {
 	// PreviewsOff turns off pull-request previews for an app bound without
 	// a project; a project-backed app follows its project's policy. Kept and
 	// cleared like ProductionTrigger.
-	PreviewsOff bool
+	PreviewsOff           bool
+	NativePreviewRequired bool
 }
 
 // GitHubInstall is the durable OAuth handshake state for one account's
