@@ -2657,11 +2657,22 @@ const ReleaseApprovalTimeoutDefault = 24 * time.Hour
 const ReleaseApprovalCommentMax = 200
 
 // A change held in a protected project environment expires after
-// ProtectedChangeTTLDefault unless decided. A decision's comment holds at
+// ProtectedChangeTTLDefault unless decided; an environment may set its own
+// expiry from ProtectedChangeTTLMin to ProtectedChangeTTLMax, in whole
+// seconds, and name up to ReleaseApprovalNotifyChannelsMax channels told
+// about its held changes. A decision's comment holds at
 // most ProtectedChangeCommentMax bytes; one listing returns at most
 // ProtectedChangeListMax changes. Who requested or decided a change is
 // recorded in at most ProtectedChangePrincipalMax bytes.
 const ProtectedChangeTTLDefault = 72 * time.Hour
+const ProtectedChangeTTLMin = time.Hour
+const ProtectedChangeTTLMax = 14 * 24 * time.Hour
+
+// apid looks for held changes that expired undecided every
+// ProtectedChangeExpiryCheckInterval, to announce them; a change that expired
+// more than ProtectedChangeExpiryNoticeWindow ago is not announced.
+const ProtectedChangeExpiryCheckInterval = time.Minute
+const ProtectedChangeExpiryNoticeWindow = 24 * time.Hour
 const ProtectedChangeCommentMax = 1000
 const ProtectedChangeListMax = 200
 const ProtectedChangePrincipalMax = 200

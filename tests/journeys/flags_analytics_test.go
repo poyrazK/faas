@@ -1,7 +1,6 @@
 package journeys
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -104,35 +103,9 @@ func (j *flagsJourney) cohortTargetsRule(t *testing.T) {
 // key and downloads it again. It skips where event sources are not
 // released.
 func (j *flagsJourney) ingestAndExport(t *testing.T) {
-	res := j.tg.run(t, time.Minute, "--json", "insight", "key", "create", "e2e-backend", "--project", j.project)
-	if res.exit != 0 {
-		p := res.problem()
-		if strings.Contains(p, "no such API route") || strings.Contains(p, "unknown") || strings.Contains(p, "product analytics") {
-			t.Skipf("event sources are not available: %s", p)
-		}
-		t.Fatalf("create ingest key: %s", p)
-	}
-	created := object(t, res.stdout)
-	key := str(created, "key")
-	if key != "" {
-		j.tg.addSensitive(key)
-	}
-	if !strings.HasPrefix(key, "gik_s_") {
-		t.Fatalf("ingest key = %s, want a gik_s_ server key", j.tg.redact(compact(created)))
-	}
-	t.Cleanup(func() {
-		j.tg.run(t, time.Minute, "insight", "key", "delete", str(created, "id"), "--project", j.project)
-	})
-
+	key := j.ingestKey(t, "e2e-backend")
 	c := j.customers[0]
-	body, _ := json.Marshal(map[string]any{"events": []map[string]any{{"name": "order_refunded", "customer_id": c.tenant, "value": 1200}}})
-	r := send(http.MethodPost, j.tg.api+"/v1/events", map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json"}, body)
-	if r.status != http.StatusOK && r.status != http.StatusAccepted {
-		t.Fatalf("POST /v1/events = %s", j.tg.redact(r.String()))
-	}
-	if accepted := num(jsonBody(t, r), "accepted"); accepted != 1 {
-		t.Fatalf("POST /v1/events accepted %v events, want 1: %s", accepted, j.tg.redact(r.String()))
-	}
+	j.ingest(t, key, map[string]any{"name": "order_refunded", "customer_id": c.tenant, "value": 1200})
 	eventually(t, "the ingested event is queryable", 5*time.Minute, 15*time.Second, func() (bool, string) {
 		doc, problem := j.insight(t, "event", "list", "order_refunded")
 		if doc == nil {

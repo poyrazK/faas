@@ -8,6 +8,11 @@ import (
 )
 
 func validateInvocationAttemptMetadata(req invocationDispatchRequest) error {
+	if req.CronID != "" {
+		if id, err := uuid.Parse(req.CronID); req.Source != "replay" || err != nil || id == uuid.Nil {
+			return fmt.Errorf("invalid cron replay identity")
+		}
+	}
 	has := req.InvocationAttempt != 0 || req.InvocationReplayGeneration != 0 || req.InvocationReplayedFrom != "" || req.InvocationReplayRoot != ""
 	if !has {
 		return nil
@@ -32,4 +37,11 @@ func validateInvocationAttemptMetadata(req invocationDispatchRequest) error {
 		}
 	}
 	return nil
+}
+
+func optionalString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

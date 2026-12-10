@@ -910,6 +910,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionHealthProber(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runScheduledReleaseWorker(ctx) })
+		// ADR-20261205155648: announce held changes that expired undecided.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentChangeExpiryWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCacheWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCachePreflightWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runDatabaseSwitchWorker(ctx) })
@@ -3133,12 +3135,18 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	case err := <-errc:
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(stopping), 10*time.Second)
+		var shutdownCtx context.Context
+		var cancel context.CancelFunc
 		select {
 		case <-handedOff:
-			cancel()
 			shutdownCtx, cancel = wire.OldGenerationDrain(stopping, 10*time.Second, endStreams, log)
 		default:
+			// A plain stop (a restart, not a hand-off) ends SSE streams and
+			// long polls at once. Left open, they held Shutdown for its whole
+			// bound while faas-apid.socket queued new connections no one
+			// accepted: an apid restart stalled the public API ~10 s
+			// (2026-12-10, a host-config converge rolled back by the SLO gate).
+			shutdownCtx, cancel = wire.RestartDrain(stopping, 10*time.Second, endStreams)
 		}
 		defer cancel()
 		// Internal gRPC and /metrics stop within the restart grace either

@@ -200,9 +200,22 @@ bucket with `gregale add bucket --keyless` (no access key in the result, AWS
 SDK defaults set), checks no stored key reaches the app, writes and reads an
 object through the SDK's own default credential chain with a `GRGW` workload
 credential, and checks that revoking the binding stops the app's access.
-Switching a keyed binding in place (`app binding object-storage keyless`),
+It then binds the bucket again with a stored key, checks that
+`app binding object-storage audit` lists that binding, switches it with
+`convert --all --yes --wait`, and checks that the app reads and writes with a
+`GRGW` credential and no key in its environment, and that audit lists nothing
+(ADR-20261210085843).
+
+`TestKeylessBucketClone` is the beta gate's clone step (ADR-20261208152756
+amendment 1). It deploys the same app as a one-service project, binds a bucket
+keyless in production, and makes a full environment clone
+(`env create --full --wait`). It then checks that the clone's workload sees a
+keyless binding with no stored key and reads and writes its own bucket with a
+`GRGW` credential, and that `audit` lists no stored-key binding. It skips while
+full environment clones are not admitted on the target (ADR-590), or keyless
+bindings are not released to the account.
 gregale.yaml `keyless: true`, staging bindings and the 30-minute credential
-expiry are not run.
+expiry are not run either.
 
 Verification contracts (ADR-20261122220000, row 177) are a preview behind the
 `verification-contracts` capability, so they are not a GA row either.

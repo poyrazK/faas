@@ -215,6 +215,34 @@ func TestSecrets(t *testing.T) {
 				t.Errorf("env history printed the secret value")
 			}
 		})
+		s.check("version_purge", func(t *testing.T) {
+			// ADR-20261128195037 amendment 2026-12-07: `env version purge`
+			// destroys a key's earlier values and keeps the live one, so
+			// rotate --undo has nothing left to restore.
+			second := randomHex(t, 32)
+			secondSum := sha256.Sum256([]byte(second))
+			tg.ok(t, 5*time.Minute, "env", "set", "--app", slug, "E2E_SECRET="+second, "--restart")
+			doc := object(t, tg.ok(t, time.Minute, "env", "version", "purge", "E2E_SECRET", "--app", slug, "--yes").stdout)
+			purged := asSlice(field(doc, "purged"))
+			if len(purged) != 1 || str(purged[0], "key") != "E2E_SECRET" || num(purged[0], "purged") < 1 {
+				t.Fatalf("version purge = %s; want E2E_SECRET with at least one earlier value purged", compact(doc))
+			}
+			if strings.Contains(compact(doc), value) || strings.Contains(compact(doc), second) {
+				t.Errorf("version purge printed a secret value")
+			}
+			if undo := tg.run(t, time.Minute, "env", "rotate", "E2E_SECRET", "--app", slug, "--undo"); undo.exit == 0 {
+				t.Errorf("rotate --undo after a purge succeeded; want nothing left to restore: %s", tg.redact(tail(string(undo.stdout), 300)))
+			}
+			want := hex.EncodeToString(secondSum[:])
+			eventually(t, "the app keeps the live value after the purge", 3*time.Minute, 3*time.Second, func() (bool, string) {
+				r := get(base + "/env?key=E2E_SECRET")
+				if r.status != http.StatusOK {
+					return false, r.String()
+				}
+				got := jsonBody(t, r)
+				return str(got, "sha256") == want, "app sees " + compact(got)
+			})
+		})
 	}
 }
 

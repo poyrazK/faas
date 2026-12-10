@@ -8973,17 +8973,19 @@ groups:
 
   - name: faas_object_storage
     rules:
-      # ADR-20261023223000: a bucket whose inventory keeps failing becomes
-      # stale and refuses its own transfers; other buckets keep working.
-      # ADR-20261210085843: keyless bindings (and uses: grants) need apid to
-      # issue workload credentials; an app that cannot get one loses its
-      # bucket within 30 minutes. Refusals (not_granted, bucket_required,
-      # limit) are customer configuration and stay out of the ratio.
+      # ADR-20261210085843 (amendment 1): keyless bindings and uses: grants
+      # need apid to issue workload credentials; an app that cannot get one
+      # loses its bucket within 30 minutes. Only "unavailable" (apid or its
+      # store failed) counts. Customer refusals (not_granted, bucket_required,
+      # bucket_not_found, limit, caller_refused) and abandoned requests
+      # (canceled) are in neither side of the ratio: a refused guest retries
+      # every 30 s while a served one asks every ~25 min, so one misconfigured
+      # app would otherwise outweigh every healthy one.
       - alert: FaasWorkloadObjectCredentialsFailing
         expr: |
-          sum(rate(apid_workload_object_credentials_total{result=~"unavailable|bucket_not_found"}[10m]))
-            / clamp_min(sum(rate(apid_workload_object_credentials_total[10m])), 1e-9) > 0.05
-          and sum(rate(apid_workload_object_credentials_total[10m])) > 0.01
+          sum(rate(apid_workload_object_credentials_total{result="unavailable"}[10m]))
+            / clamp_min(sum(rate(apid_workload_object_credentials_total{result=~"issued|unavailable"}[10m])), 1e-9) > 0.05
+          and sum(rate(apid_workload_object_credentials_total{result="unavailable"}[10m])) > 0.01
         for: 10m
         labels:
           severity: warn
@@ -8992,7 +8994,9 @@ groups:
         annotations:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
           summary: "apid is failing to issue workload object-storage credentials"
-          description: "More than 5% of workload credential requests failed over 10m. Apps on keyless bindings or uses: grants keep their current credential for up to 30 minutes, then lose bucket access."
+          description: "More than 5% of workload credential requests apid should have served failed over 10m. Apps on keyless bindings or uses: grants keep their current credential for up to 30 minutes, then lose bucket access."
+      # ADR-20261023223000: a bucket whose inventory keeps failing becomes
+      # stale and refuses its own transfers; other buckets keep working.
       - alert: FaasObjectStorageInventoryFailing
         expr: |
           sum(rate(faas_object_storage_inventory_scans_total{outcome="failed"}[15m]))

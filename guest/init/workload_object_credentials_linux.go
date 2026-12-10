@@ -68,6 +68,10 @@ const (
 	// (not granted, not a production instance) for a while, so SDKs that
 	// refresh on every client do not send apid a request each time.
 	workloadObjectCredentialsRefusalTTL = 30 * time.Second
+	// workloadObjectCredentialsOutageTTL keeps apid's 5xx answer (its store
+	// is down, ADR-20261210085843 amendment 1) for a few seconds, so SDKs that
+	// build a client per request do not add load to a struggling apid.
+	workloadObjectCredentialsOutageTTL = 5 * time.Second
 )
 
 type workloadObjectCredentials struct {
@@ -180,6 +184,13 @@ func (c *workloadObjectCredentials) refuse(bucket string, status int, body []byt
 	return objectCredentialResult{status: status, code: code, detail: detail}
 }
 
+// outage caches apid's server-side failure for bucket briefly and returns it.
+func (c *workloadObjectCredentials) outage(bucket string) objectCredentialResult {
+	result := objectCredentialUnavailable("credentials_unavailable")
+	c.store(bucket, cachedObjectCredential{status: result.status, code: result.code, expiration: c.now().Add(workloadObjectCredentialsOutageTTL)})
+	return result
+}
+
 func objectCredentialUnavailable(code string) objectCredentialResult {
 	return objectCredentialResult{status: http.StatusServiceUnavailable, code: code}
 }
@@ -209,6 +220,8 @@ func (c *workloadObjectCredentials) fetch(r *http.Request, bucket string) object
 	switch {
 	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusBadRequest:
 		return c.refuse(bucket, resp.StatusCode, body)
+	case resp.StatusCode >= http.StatusInternalServerError:
+		return c.outage(bucket)
 	case resp.StatusCode != http.StatusOK:
 		return objectCredentialUnavailable("credentials_unavailable")
 	}
