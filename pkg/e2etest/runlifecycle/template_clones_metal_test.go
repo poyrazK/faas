@@ -361,7 +361,8 @@ func (f *runFixture) assertSimultaneouslyIsolated(t *testing.T, ids []string) {
 		}
 		cgroups[groupID] = true
 		limit, err := os.ReadFile(filepath.Join(group, "memory.max"))
-		if err != nil || strings.TrimSpace(string(limit)) != fmt.Sprint((f.identity.MemoryMB+api.PerVMOverheadMB)<<20) {
+		// The fence includes the VMM headroom (ADR-20261116191801).
+		if err != nil || strings.TrimSpace(string(limit)) != fmt.Sprint(api.AppVMMemoryMaxMB(f.identity.MemoryMB)<<20) {
 			t.Fatalf("clone memory cap not enforced: %q %v", limit, err)
 		} //nolint:forbidigo // Validated cgroup of this test's owned Firecracker PID.
 	}

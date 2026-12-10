@@ -67,6 +67,8 @@ func (m *MemStore) OperatorOverview(ctx context.Context, now time.Time) (api.Obs
 
 // codingAgentDeployKinds are the deploy audit kinds apid stamps with
 // actor_agent (mergeAgentAudit); OperatorOverviewCodingAgents lists the same.
+// pkg/audit writes them to events with the account as subject, never to
+// audit_log.
 var codingAgentDeployKinds = map[string]bool{
 	"app.deployed": true, "deploy.local_tarball": true, "deploy.source_ref": true, "upload.session_committed": true,
 }
@@ -82,32 +84,32 @@ func (m *MemStore) operatorOverviewCodingAgentsLocked(now time.Time) []api.ObsCo
 		}
 		return rows[agent]
 	}
-	for _, entry := range m.auditLog {
-		if !codingAgentDeployKinds[entry.Kind] || entry.ReceivedAt.After(now) {
+	for _, event := range m.events {
+		if !codingAgentDeployKinds[event.Kind] || event.At.After(now) {
 			continue
 		}
 		var data struct {
 			Agent        *string `json:"actor_agent"`
 			DeploymentID string  `json:"deployment_id"`
 		}
-		if json.Unmarshal(entry.Data, &data) != nil || data.Agent == nil {
+		if json.Unmarshal(event.Data, &data) != nil || data.Agent == nil {
 			continue
 		}
-		if !entry.ReceivedAt.Before(auditSince) {
+		if !event.At.Before(auditSince) {
 			r := row(*data.Agent)
 			if data.DeploymentID != "" {
 				r.deploys[data.DeploymentID] = true
 			}
 		}
-		if entry.AccountID == nil {
+		if event.Subject == nil {
 			continue
 		}
-		// MemStore account IDs are bare hex; audit rows carry the UUID form.
-		account, found := m.accounts[entry.AccountID.String()]
+		// MemStore account IDs are bare hex; event subjects carry the UUID form.
+		account, found := m.accounts[event.Subject.String()]
 		if !found {
-			account, found = m.accounts[strings.ReplaceAll(entry.AccountID.String(), "-", "")]
+			account, found = m.accounts[strings.ReplaceAll(event.Subject.String(), "-", "")]
 		}
-		if !found || account.CreatedAt.Before(cohortSince) || account.CreatedAt.After(now) || entry.ReceivedAt.Before(account.CreatedAt) {
+		if !found || account.CreatedAt.Before(cohortSince) || account.CreatedAt.After(now) || event.At.Before(account.CreatedAt) {
 			continue
 		}
 		row(*data.Agent).accounts[account.ID] = true

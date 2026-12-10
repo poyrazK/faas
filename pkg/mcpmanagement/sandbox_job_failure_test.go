@@ -19,7 +19,10 @@ func TestSandboxJobMCPReturnsRetainedFailureDiagnosis(t *testing.T) {
 			Phase: api.SandboxJobPhaseProvisioning, Code: api.CodeSandboxWorkspaceUnavailable,
 			Message: "The sandbox could not restore its source snapshot.", NextAction: "Upload the source again and submit a new job.",
 		}},
-		vmID: {ID: vmID, State: api.SandboxJobFailed, Failure: &api.SandboxJobFailure{
+		vmID: {ID: vmID, State: api.SandboxJobFailed, Outcome: &api.SandboxJobOutcome{
+			Category: api.SandboxJobOutcomeInfrastructure, CommandStatus: api.SandboxJobCommandNotStarted,
+			RetryDisposition: api.SandboxJobRetryIfSourceRetained,
+		}, Failure: &api.SandboxJobFailure{
 			Phase: api.SandboxJobPhaseProvisioning, Code: api.SandboxJobFailureVMLost,
 			Message: "The sandbox VM became unavailable before the command started.", NextAction: "Rerun this job while its source is retained.",
 		}},
@@ -51,6 +54,14 @@ func TestSandboxJobMCPReturnsRetainedFailureDiagnosis(t *testing.T) {
 			if err := json.Unmarshal(result["failure"], &got); err != nil || got != *jobs[id].Failure ||
 				stringField(t, result, "state") != api.SandboxJobFailed || tool == "gregale_wait_sandbox_job" && string(result["done"]) != "true" {
 				t.Fatalf("%s returned %s", tool, result)
+			}
+			if want := jobs[id].Outcome; want != nil {
+				var outcome api.SandboxJobOutcome
+				if err := json.Unmarshal(result["outcome"], &outcome); err != nil || outcome != *want {
+					t.Fatalf("%s lost the typed outcome: %s", tool, result)
+				}
+			} else if _, ok := result["outcome"]; ok {
+				t.Fatalf("%s added an outcome to a legacy receipt: %s", tool, result)
 			}
 			if id == commandID && string(result["exit_code"]) != "7" {
 				t.Fatalf("%s lost the command exit code: %s", tool, result)
