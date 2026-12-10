@@ -57,6 +57,10 @@ func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows, noRedirects b
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.RequireAuthn == nil || *body.RequireAuthn {
 				t.Error("end-user sign-in would be blocked by the paid-plan owner-key default", err)
 			}
+			if body.ManagedKind != "auth" {
+				// ADR-20261206194000: the Auth app runs outside the deployed apps.
+				t.Errorf("managed_kind = %q, want auth", body.ManagedKind)
+			}
 			created++
 			main.WriteJSONTest(w, app)
 		case r.Method == "GET" && r.URL.Path == "/v1/apps/shop-auth":
@@ -354,6 +358,9 @@ func TestReadAuthzFileAcceptsOnlyRolesAndPolicies(t *testing.T) {
 func authIssuerServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Request) bool) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if main.ServeCompletedRestart(w, r) {
+			return
+		}
 		if r.Method == "GET" && r.URL.Path == "/v1/apps/shop-auth" {
 			main.WriteJSONTest(w, map[string]any{"id": "auth-app", "slug": "shop-auth", "type": "app", "url": "https://shop-auth.gregale.app"})
 			return

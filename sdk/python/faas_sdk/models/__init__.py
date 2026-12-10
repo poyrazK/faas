@@ -290,6 +290,7 @@ from .app_response_deployment_availability import AppResponseDeploymentAvailabil
 from .app_response_eviction_priority import AppResponseEvictionPriority
 from .app_response_function_callables import AppResponseFunctionCallables
 from .app_response_function_input_schema import AppResponseFunctionInputSchema
+from .app_response_managed_kind import AppResponseManagedKind
 from .app_response_preview_pr_state import AppResponsePreviewPrState
 from .app_response_release_policy import AppResponseReleasePolicy
 from .app_response_runtime import AppResponseRuntime
@@ -608,6 +609,7 @@ from .create_app_request_cpu_millicores import CreateAppRequestCpuMillicores
 from .create_app_request_crawler_policy import CreateAppRequestCrawlerPolicy
 from .create_app_request_eviction_priority import CreateAppRequestEvictionPriority
 from .create_app_request_execution_mode import CreateAppRequestExecutionMode
+from .create_app_request_managed_kind import CreateAppRequestManagedKind
 from .create_app_request_pause import CreateAppRequestPause
 from .create_app_request_release_policy import CreateAppRequestReleasePolicy
 from .create_app_request_restart_policy import CreateAppRequestRestartPolicy
@@ -4561,6 +4563,7 @@ __all__ = (
     "AppResponseEvictionPriority",
     "AppResponseFunctionCallables",
     "AppResponseFunctionInputSchema",
+    "AppResponseManagedKind",
     "AppResponsePreviewPrState",
     "AppResponseReleasePolicy",
     "AppResponseRuntime",
@@ -4871,6 +4874,7 @@ __all__ = (
     "CreateAppRequestCrawlerPolicy",
     "CreateAppRequestEvictionPriority",
     "CreateAppRequestExecutionMode",
+    "CreateAppRequestManagedKind",
     "CreateAppRequestPause",
     "CreateAppRequestReleasePolicy",
     "CreateAppRequestRestartPolicy",

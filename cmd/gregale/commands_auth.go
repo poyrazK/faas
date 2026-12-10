@@ -175,7 +175,9 @@ func deployAuthApp(ctx context.Context, client *api.Client, slug, database strin
 		app, err = client.GetApp(ctx, slug)
 	} else {
 		requireAuthn := false
-		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: slug, Type: "app", RequireAuthn: &requireAuthn})
+		// managed_kind runs one Auth app per account outside the plan's
+		// deployed apps (ADR-20261206194000).
+		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: slug, Type: "app", RequireAuthn: &requireAuthn, ManagedKind: "auth"})
 	}
 	if err != nil {
 		return "", printErr("Could not create Auth app", err)

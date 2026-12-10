@@ -3651,6 +3651,7 @@
       "last_scale_in_at",
       "last_scale_out_at",
       "maintenance_mode",
+      "managed_kind",
       "managed_postgres_admission_cutover_id",
       "managed_postgres_admission_fenced_at",
       "manifest",

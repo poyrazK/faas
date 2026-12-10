@@ -69,13 +69,16 @@ func (s *server) issueWorkloadObjectCredential(w http.ResponseWriter, r *http.Re
 	if c.keyless {
 		done, err := s.issueKeylessWorkloadCredential(w, r, acct, c, req.Bucket)
 		if done {
+			s.workloadCredentialMetrics.record("keyless", "issued")
 			return
 		}
 		if err != nil {
+			s.workloadCredentialMetrics.record("keyless", workloadCredentialResult(err))
 			api.WriteProblem(w, workloadCredentialProblem(caller, req.Bucket, "", err))
 			return
 		}
 		if !c.uses {
+			s.workloadCredentialMetrics.record("keyless", "not_granted")
 			api.WriteProblem(w, keylessBindingMissing(caller, c.scope, req.Bucket))
 			return
 		}
@@ -84,10 +87,12 @@ func (s *server) issueWorkloadObjectCredential(w http.ResponseWriter, r *http.Re
 	if err == nil {
 		var resp api.ObjectWorkloadCredentialResponse
 		if resp, err = s.object.IssueWorkloadCredential(r.Context(), acct, caller, c.instanceID, bucket, grant.Access, grant.Prefix, "", time.Now()); err == nil {
+			s.workloadCredentialMetrics.record("uses", "issued")
 			writeJSON(w, http.StatusOK, resp)
 			return
 		}
 	}
+	s.workloadCredentialMetrics.record("uses", workloadCredentialResult(err))
 	api.WriteProblem(w, workloadCredentialProblem(caller, req.Bucket, grant.App, err))
 }
 

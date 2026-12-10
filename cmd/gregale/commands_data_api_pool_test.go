@@ -105,3 +105,23 @@ func TestDataAPIPoolCounterResetIsNotAHealthIncident(t *testing.T) {
 		}
 	}
 }
+
+// PostgREST's metrics handler runs its own SQL, so health always reads the
+// probe's own waiter. One waiter is not contention; a second one is, whether
+// a request or a background pool user is behind it.
+func TestDataAPIPoolWaitingDiscountsTheProbe(t *testing.T) {
+	for waiting, want := range map[int]bool{0: false, 1: false, 2: true, 5: true} {
+		pool := main.ParseDataAPIHealthPool(json.RawMessage(strings.ReplaceAll(dataAPIHealthPoolFixture(2), `"waiting":0`, fmt.Sprintf(`"waiting":%d`, waiting))), 2)
+		report := &main.DataAPIHealthReport{}
+		main.DescribeDataAPIPool(report, pool)
+		found := false
+		for _, f := range report.CurrentFindings {
+			if strings.Contains(fmt.Sprint(f), "pool_waiting") {
+				found = true
+			}
+		}
+		if found != want {
+			t.Fatalf("waiting=%d: pool_waiting found=%v, findings %+v", waiting, found, report.CurrentFindings)
+		}
+	}
+}

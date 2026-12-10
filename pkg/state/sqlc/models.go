@@ -1610,6 +1610,7 @@ type App struct {
 	OwnerHomeNodeID                   pgtype.UUID
 	RouteOfAppID                      pgtype.UUID
 	GithubCiGate                      []byte
+	ManagedKind                       pgtype.Text
 }
 
 type AppApiRoute struct {
