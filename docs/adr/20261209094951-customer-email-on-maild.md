@@ -54,7 +54,7 @@ There is no per-customer mail server or per-app sending stack.
 ```
 app (compute node)
   │ HTTPS /v1/email/*  (API key, or workload identity through a binding)
-  │ or SMTP submission to outboundd on the node (private, app VMs only)
+  │ or SMTP on the instance's loopback (guest-init → the same HTTPS send)
   ▼
 apid: auth, plan allowance, abuse limits, verified domain, metering
   │ Unix socket; namespace = the customer's account or org
@@ -214,12 +214,32 @@ maild changes from one configured namespace to a namespace per request:
     (the API's `/v1/email`) in the binding's environment unless
     `--no-env`. The app fetches its token from
     `$FAAS_WORKLOAD_IDENTITY_ENDPOINT?audience=gregale:email`.
-- **Private SMTP submission.** outboundd on each compute node accepts SMTP
-  submission from that node's app VMs only (STARTTLS on 587 at the address
-  apps already use for `GREGALE_OUTBOUND_URL`). It identifies the app from
-  its VM, as outboundd already does, and hands the message to apid's send
-  path. It is never reachable from the internet. Port 25 stays closed to
-  apps.
+- **Private SMTP submission.** guest-init in each app instance serves SMTP
+  on the instance's loopback (`127.0.0.1:587`, `GREGALE_SMTP_URL`). It is
+  never reachable from another VM, the node or the internet. Port 25 stays
+  closed to apps.
+  - *Where.* guest-init, not outboundd: the instance already holds the
+    identity that sends, and the HTTP send path already does every check.
+    No new host listener, wire format or vsock port.
+  - *Path.* Each message is parsed and posted to
+    `$GREGALE_EMAIL_URL/messages` with the instance's `gregale:email`
+    workload token, so SMTP gets the binding check, limits, metering and
+    message log of the HTTP API. TLS to apid uses the image's system roots,
+    as workload object credentials do.
+  - *Who.* Bound apps only. The server starts only when the workload's
+    environment carries `GREGALE_EMAIL_URL` (https), so an app without a
+    binding keeps port 587 for itself. A deleted binding answers
+    `550 5.7.1 email_binding_missing`.
+  - *Protocol.* Plain SMTP on loopback, no STARTTLS. AUTH PLAIN and LOGIN
+    accept any credentials. Recipients from the envelope, at most 10. Apid
+    refusals map to SMTP: 429, 401 and 5xx to 451 (retry), 402 and 403 to
+    550, the rest to 554.
+  - *Content.* Text, or text and HTML (`multipart/alternative`); a text
+    part is required. Attachments and other parts are refused with 554.
+    UTF-8, US-ASCII and ISO-8859-1; quoted-printable and base64. Reply-To,
+    In-Reply-To, References and List-Unsubscribe(-Post) pass through.
+  - *Retries.* `Message-ID` becomes the Idempotency-Key (hashed, `smtp:`
+    prefix), which apid scopes to the sending app.
 
 ### 7. Abuse controls
 
@@ -340,7 +360,7 @@ passes about 1 million emails a day.
    switch.
 5. Events on the bus, the message log, SDKs and CLI.
 6. The Gregale Auth `gregale` provider and the keyless app binding.
-7. Private SMTP submission in outboundd.
+7. Private SMTP submission in guest-init.
 8. Preview on production for the owner account only, then a beta ADR.
 
 ## Rejected alternatives

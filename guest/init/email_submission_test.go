@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -34,7 +33,7 @@ func startTestEmailSubmission(t *testing.T, reply string) (string, func() []capt
 	t.Cleanup(func() { _ = ln.Close() })
 	var mu sync.Mutex
 	var got []capturedEmail
-	submit := func(_ context.Context, req api.SendEmailRequest, key string) string {
+	submit := func(req api.SendEmailRequest, key string) string {
 		mu.Lock()
 		defer mu.Unlock()
 		got = append(got, capturedEmail{req: req, key: key})
@@ -245,7 +244,7 @@ func TestEmailAPISubmitterPostsWithWorkloadToken(t *testing.T) {
 		generation: func() uint64 { return 0 },
 	}
 	req := api.SendEmailRequest{From: "a@example.com", To: []string{"b@example.net"}, Subject: "s", Text: "t"}
-	if got := s.submit(context.Background(), req, "smtp:k"); got != "250 2.0.0 queued as m9" {
+	if got := s.submit(req, "smtp:k"); got != "250 2.0.0 queued as m9" {
 		t.Fatalf("reply = %q", got)
 	}
 	if gotAuth != "Bearer tok" || gotKey != "smtp:k" || gotPath != "/v1/email/messages" || !reflect.DeepEqual(gotReq, req) {
@@ -255,7 +254,7 @@ func TestEmailAPISubmitterPostsWithWorkloadToken(t *testing.T) {
 		t.Fatalf("audiences = %v", audiences)
 	}
 	s.token = func(string) (string, error) { return "", errors.New("no vsock") }
-	if got := s.submit(context.Background(), req, ""); !strings.HasPrefix(got, "451 ") {
+	if got := s.submit(req, ""); !strings.HasPrefix(got, "451 ") {
 		t.Fatalf("identity failure reply = %q, want 451", got)
 	}
 }

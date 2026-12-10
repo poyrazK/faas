@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -54,7 +53,7 @@ const (
 var emailSubmissionHeaders = []string{"Reply-To", "In-Reply-To", "References", "List-Unsubscribe", "List-Unsubscribe-Post"}
 
 // emailSubmitter posts one parsed message and returns the SMTP reply line.
-type emailSubmitter func(ctx context.Context, req api.SendEmailRequest, idempotencyKey string) string
+type emailSubmitter func(req api.SendEmailRequest, idempotencyKey string) string
 
 // emailAPISubmitter sends to apid's /v1/email/messages.
 type emailAPISubmitter struct {
@@ -67,7 +66,9 @@ type emailAPISubmitter struct {
 	gen uint64
 }
 
-func (s *emailAPISubmitter) submit(ctx context.Context, req api.SendEmailRequest, idempotencyKey string) string {
+// submit is bounded by the client's Timeout; the server is detached from
+// any caller, so there is no context to inherit.
+func (s *emailAPISubmitter) submit(req api.SendEmailRequest, idempotencyKey string) string {
 	s.mu.Lock()
 	if g := s.generation(); g != s.gen {
 		// A restored copy: pooled connections did not survive the restore.
@@ -83,9 +84,7 @@ func (s *emailAPISubmitter) submit(ctx context.Context, req api.SendEmailRequest
 	if err != nil {
 		return "554 5.6.0 message could not be encoded"
 	}
-	ctx, cancel := context.WithTimeout(ctx, emailSubmissionTimeout)
-	defer cancel()
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url+"/messages", bytes.NewReader(body))
+	httpReq, err := http.NewRequest(http.MethodPost, s.url+"/messages", bytes.NewReader(body))
 	if err != nil {
 		return "451 4.3.0 Gregale email is unavailable, try again"
 	}
@@ -369,7 +368,7 @@ func (s *smtpSession) data() bool {
 		s.reply("554 5.6.0 " + smtpText("", err.Error()))
 		return true
 	}
-	s.reply(s.submit(context.Background(), req, key))
+	s.reply(s.submit(req, key))
 	return true
 }
 

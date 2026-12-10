@@ -141,6 +141,35 @@ await fetch(`${process.env.GREGALE_EMAIL_URL}/messages`, {
   `gregale email binding delete --app web` removes one. Removing it stops the
   app sending at once; `GREGALE_EMAIL_URL` stays set until you unset it.
 
+### Send over SMTP
+
+A bound app can also hand mail to a private SMTP server inside its own
+instance, so frameworks and libraries that only speak SMTP work unchanged.
+When `GREGALE_EMAIL_URL` is set, Gregale sets
+`GREGALE_SMTP_URL=smtp://127.0.0.1:587`:
+
+```js
+import nodemailer from "nodemailer";
+const smtp = nodemailer.createTransport(process.env.GREGALE_SMTP_URL);
+await smtp.sendMail({ from: "hello@shop.example", to: user.email, subject: "Welcome", text: "Thanks.", html: "<p>Thanks.</p>" });
+```
+
+- The server listens on the instance's loopback only, without TLS. Any
+  username and password are accepted, or none; the instance's identity
+  sends the message.
+- Each message goes through the same API send as above, with the same
+  limits and checks, and shows in the message log. Without a binding for
+  the environment the server answers `550 5.7.1 email_binding_missing`.
+- Bodies are text, or text and HTML (`multipart/alternative`). A text part
+  is required. Attachments and other parts are refused with `554`.
+- Recipients come from the envelope, so Cc and Bcc work: at most 10 per
+  message. From, Subject, Reply-To, In-Reply-To, References and
+  List-Unsubscribe are taken from the headers; other headers are dropped.
+- A retry of the same `Message-ID` does not send twice.
+- Rate limits and outages answer `451`, which mailers retry.
+- `binding create --no-env` leaves both variables unset and no SMTP server
+  runs.
+
 ## Message log
 
 `GET /v1/email/messages` lists your messages newest first, each with its

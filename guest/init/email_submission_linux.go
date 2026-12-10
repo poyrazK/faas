@@ -54,6 +54,8 @@ func startEmailSubmission(emailURL string, log *slog.Logger) bool {
 		generation: restoreGeneration.current,
 		gen:        restoreGeneration.current(),
 	}
+	// The server lives as long as the VM, not as long as the workload or
+	// task whose environment started it.
 	go serveEmailSubmission(ln, submitter.submit, log)
 	log.Info("email submission started", "endpoint", EmailSubmissionURL)
 	return true
