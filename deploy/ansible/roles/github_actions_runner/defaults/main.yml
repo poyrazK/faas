@@ -57,3 +57,10 @@ faas_runner_protect_system: full
 # runner runs a hook only by extension (.sh, .ps1, .js): without one every
 # job fails at "Set up runner" (2026-11-22).
 faas_runner_job_cleanup_hook: /usr/local/bin/faas-build-runner-job-cleanup.sh
+# The build runner's reaper (templates/faas-build-runner-reap.sh.j2): a root
+# timer that kills Go processes a dead job left behind, which the job hook
+# cannot when no job gets far enough to run it (2026-12-08). With a job
+# running it kills only processes older than this, above release-units.yml's
+# 35-minute build timeout. Build runners only.
+faas_runner_reap_script: /usr/local/sbin/faas-build-runner-reap
+faas_runner_reap_max_age_seconds: 2700

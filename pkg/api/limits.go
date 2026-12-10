@@ -791,6 +791,10 @@ const MCPBrowserAuthorizationTTL = time.Hour
 // extends it to MCPLoginKeyIdle from now, never past MCPLoginKeyMaxAge after
 // it was created. A connection unused for a week ends; every one ends within
 // 30 days of consent.
+// CLILoginKeyLabel marks the key `gregale login` mints: a sign-in, which a
+// sandbox session never records as its creator (ADR-20261209153953 §1).
+const CLILoginKeyLabel = "cli-login"
+
 const (
 	MCPLoginKeyLabel  = "mcp-login"
 	MCPLoginKeyIdle   = 7 * 24 * time.Hour
