@@ -2237,11 +2237,9 @@ func (b *Builderd) requeueClaimAfterCancellation(ctx context.Context, claim stat
 		}
 		return
 	}
-	if supportsNotice {
-		// Only the local copy and live notification follow the commit. The
-		// durable build-log reader can already see the historical notice.
-		b.mirrorBuildLog(recoveryCtx, claim.ID, notice)
-	}
+	// Try projection immediately for the existing log readers. A different
+	// builder can finish it during a later reaper pass if this one is stopped.
+	projectBuildInterruptionNotices(recoveryCtx, b.store, claim.DeploymentID, b.log)
 	b.log.Info("builderd: requeued build after context cancellation", "build", claim.ID)
 }
 

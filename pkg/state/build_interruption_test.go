@@ -21,22 +21,28 @@ func TestInterruptedBuildRequeueAndNotice(t *testing.T) {
 	t.Run("memstore", func(t *testing.T) {
 		store := state.NewMemStore()
 		app := seedMemAffinityApp(t, store)
-		testInterruptedBuildRequeue(t, context.Background(), store, app.ID, nil)
+		testInterruptedBuildRequeue(t, context.Background(), store, app.ID, nil, nil)
 	})
 	t.Run("pgstore", func(t *testing.T) {
 		store, pool, ctx := pgStoreWithPool(t)
 		_, appID, _ := seedLiveDeploy(t, store, ctx)
-		testInterruptedBuildRequeue(t, ctx, store, appID, func() {
+		testInterruptedBuildRequeue(t, ctx, store, appID, store, func() func() {
 			t.Helper()
-			// Force the INSERT to fail after the UPDATE. Neither may commit.
-			if _, err := pool.Exec(ctx, `alter table deployment_logs add constraint test_reject_interruption_notice check (line <> 'injected notice failure')`); err != nil {
+			// A failed display-log insert must not strand the build.
+			if _, err := pool.Exec(ctx, `alter table deployment_logs add constraint test_reject_interruption_notice check (line <> 'Builder interrupted; queued for retry.')`); err != nil {
 				t.Fatal(err)
+			}
+			return func() {
+				t.Helper()
+				if _, err := pool.Exec(ctx, `alter table deployment_logs drop constraint test_reject_interruption_notice`); err != nil {
+					t.Fatal(err)
+				}
 			}
 		})
 	})
 }
 
-func testInterruptedBuildRequeue(t *testing.T, ctx context.Context, store interruptionStore, appID string, injectFailure func()) {
+func testInterruptedBuildRequeue(t *testing.T, ctx context.Context, store interruptionStore, appID string, projector state.BuildInterruptionNoticeProjector, injectFailure func() func()) {
 	t.Helper()
 	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: appID, Kind: state.DeploymentKindTarball, Status: state.DeployPending})
 	if err != nil {
@@ -50,18 +56,9 @@ func testInterruptedBuildRequeue(t *testing.T, ctx context.Context, store interr
 	if err != nil {
 		t.Fatal(err)
 	}
+	var restoreLogWrites func()
 	if injectFailure != nil {
-		injectFailure()
-		if err := store.RequeueInterruptedBuild(ctx, claim, "injected notice failure"); err == nil || errors.Is(err, state.ErrNotFound) {
-			t.Fatalf("want notice insert error, got %v", err)
-		}
-		running, err := store.BuildByID(ctx, build.ID)
-		if err != nil || running.Status != state.BuildRunning || !running.StartedAt.Equal(claim.StartedAt) {
-			t.Fatalf("log failure must leave the original claim untouched: %+v, %v", running, err)
-		}
-		if logs, _, err := store.ListDeploymentLogs(ctx, dep.ID, 0, 5); err != nil || len(logs) != 0 {
-			t.Fatalf("failed write must not publish a notice: %v, %v", logs, err)
-		}
+		restoreLogWrites = injectFailure()
 	}
 	const notice = "Builder interrupted; queued for retry."
 	if err := store.RequeueInterruptedBuild(ctx, claim, notice); err != nil {
@@ -73,6 +70,26 @@ func testInterruptedBuildRequeue(t *testing.T, ctx context.Context, store interr
 	}
 	if err := store.RequeueInterruptedBuild(ctx, claim, notice); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("stale claim must not create a second notice: %v", err)
+	}
+	if projector != nil {
+		if err := projector.ProjectBuildInterruptionNotices(ctx, dep.ID); err == nil {
+			t.Fatal("want the injected log projection error")
+		}
+		stillQueued, err := store.BuildByID(ctx, build.ID)
+		if err != nil || stillQueued.Status != state.BuildQueued {
+			t.Fatalf("notice projection failure must not affect requeue: %+v, %v", stillQueued, err)
+		}
+		if logs, _, err := store.ListDeploymentLogs(ctx, dep.ID, 0, 5); err != nil || len(logs) != 0 {
+			t.Fatalf("failed projection must not publish a notice: %v, %v", logs, err)
+		}
+		restoreLogWrites()
+		// A normal global retry pass must recover the original durable
+		// receipt. Running the pass again must not duplicate its log row.
+		for range 2 {
+			if err := projector.ProjectBuildInterruptionNotices(ctx, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	logs, _, err := store.ListDeploymentLogs(ctx, dep.ID, 0, 5)
 	if err != nil || len(logs) != 1 || logs[0].Stream != "build" || logs[0].Line != notice {
