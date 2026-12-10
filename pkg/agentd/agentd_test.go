@@ -54,6 +54,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
+		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
+			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz, label text);
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
 		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
@@ -151,8 +153,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261209235620100_sandbox_credentials.sql", "20261209235620200_sandbox_credentials_validate.sql",
 		// ADR-20261122132055 memory delta amendment: capture delta bases.
 		"20261210095318100_sandbox_capture_delta_base.sql",
-		// ADR-20261209153953: creator key, budget charges.
-		"20261210135403100_sandbox_session_creator_key.sql",
+		// ADR-20261209153953: creator key, budget charges; amendment 1: close reasons.
+		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql",
+		"20261210204129100_sandbox_session_close_reason.sql", "20261210204129200_sandbox_session_close_reason_validate.sql",
 		// ADR-20261209094558 §1: checkpoints.
 		"20261210185718100_sandbox_checkpoints.sql", "20261210185718200_sandbox_checkpoints_validate.sql",
 		// ADR-20261209094558 §2: named volumes.

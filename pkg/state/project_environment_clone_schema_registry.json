@@ -19894,6 +19894,8 @@
       "browser_profile_mode",
       "checkpoint_id",
       "checkpoint_requested_at",
+      "close_reason_code",
+      "close_reason_message",
       "close_requested_at",
       "closed_at",
       "created_at",

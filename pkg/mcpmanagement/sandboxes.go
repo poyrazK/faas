@@ -277,12 +277,13 @@ type exposeSandboxPortArgs struct {
 // sandboxAccess reports whether this connection can use sandbox sessions.
 // Sessions belong to the account, so app, environment and organization
 // consent does not delegate them. A hosted grant needs account-wide
-// deployment authority, which the session routes require.
+// deployment authority, which the session routes require, or a key with
+// sandboxes:write, which reaches them alone (ADR-20261208082038 amendment 2).
 func (m *management) sandboxAccess() error {
 	if m.opts.AllowedApps != nil || m.opts.Org != "" {
 		return invalid("sandbox_access_denied", "sandbox sessions belong to the account; app, environment and organization consent does not delegate them")
 	}
-	if m.opts.Environments != nil && (!m.opts.AllowWrites || !m.opts.Environments.DefaultWrite) {
+	if m.opts.Environments != nil && !m.opts.SandboxWrites && (!m.opts.AllowWrites || !m.opts.Environments.DefaultWrite) {
 		return invalid("sandbox_access_denied", "sandbox sessions need a connection with writes and account-wide deployment consent")
 	}
 	return nil
