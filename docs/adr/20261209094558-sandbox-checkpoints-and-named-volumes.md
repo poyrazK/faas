@@ -258,7 +258,7 @@ Rollout steps 1 and 2 (§6) are built behind `FAAS_SANDBOX_CHECKPOINTS`. Where t
 Not built yet:
 
 - **Cold fallback without a volume (§1.4), built, metal run pending:** `WakeSandbox` gives a session-capture restore without a workspace volume `sandboxColdLayerKey`, the capture's drive key (`state.SnapshotDriveKey`), and `layerKeyForColdBoot` boots it in place of the layer or image drive. The cold boot resolves it through the same store and node cache as the restore (`probeRestoreLocalPath`, `materializeFromStorage`) and stages its own writable clone, so the capture object is never written. A session with a workspace volume cold boots its layer on the volume as before. A metal run must still show a forced restore failure (FC version mismatch) booting a checkpoint session with its installed packages.
-- The metal run and journey (step 7). The clients (step 6) are built: `gregale sandbox checkpoint …` and `gregale sandbox volume …`, `--checkpoint` and `--volume` on `sandbox session create`, the TS and Python E2B shims' `createCheckpoint`/`create_checkpoint` with `checkpoint` and `volumes` create options, and the MCP tools `gregale_{create,list,get,start,delete}_sandbox_checkpoint(s)`, `gregale_{create,list,get,delete}_sandbox_volume(s)` and `gregale_list_sandbox_volume_versions`.
+- The metal run (step 7); the journey is built (`checkpoint_and_start` and `named_volumes` in `TestSandboxes`, `tests/journeys/sandboxes_checkpoints_test.go`). The clients (step 6) are built: `gregale sandbox checkpoint …` and `gregale sandbox volume …`, `--checkpoint` and `--volume` on `sandbox session create`, the TS and Python E2B shims' `createCheckpoint`/`create_checkpoint` with `checkpoint` and `volumes` create options, and the MCP tools `gregale_{create,list,get,start,delete}_sandbox_checkpoint(s)`, `gregale_{create,list,get,delete}_sandbox_volume(s)` and `gregale_list_sandbox_volume_versions`.
 - The source's node copy of its workspace volume is not released while a checkpoint names its backup; the backup is what a start restores.
 
 ### Named volumes (slice 2)
@@ -301,7 +301,7 @@ Rollout steps 3–5 (§6) are built behind `FAAS_SANDBOX_NAMED_VOLUMES` (with `F
   - Once per UTC hour, while the hour is not recorded yet, agentd lists those manifests (`MeteredSandboxVolumeManifests`), reads them and passes each account's distinct chunk count × 4 MiB to `RecordSandboxStorageHour`.
   - Parsed chunk sets are cached in memory, since a manifest never changes. The cache keeps at most 2 Mi hashes (64 MiB) and forgets the oldest past that.
   - A manifest it cannot read, such as one not uploaded yet, counts its `data_chunks`. If listing fails, every volume byte is summed per backup as before.
-- **Not built:** every slice is built; the metal run and journey are pending. Booting a VM with the extra drives and guest mounts still needs a metal run.
+- **Not built:** every slice is built; the journey is built (`named_volumes` in `TestSandboxes`); the metal run is pending. Booting a VM with the extra drives and guest mounts still needs a metal run.
 
 ## Consequences
 
