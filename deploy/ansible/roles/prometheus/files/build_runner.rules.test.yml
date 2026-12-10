@@ -1,0 +1,59 @@
+rule_files:
+  - faas.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Pinned at MemoryHigh for 30 minutes fires; below 95% stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'faas_build_runner_memory_current_bytes{instance="bhs-1",job="node"}'
+        values: '6442450944x40'
+      - series: 'faas_build_runner_memory_high_bytes{instance="bhs-1",job="node"}'
+        values: '6442450944x40'
+      - series: 'faas_build_runner_memory_current_bytes{instance="bhs-9",job="node"}'
+        values: '3000000000x40'
+      - series: 'faas_build_runner_memory_high_bytes{instance="bhs-9",job="node"}'
+        values: '6442450944x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FaasBuildRunnerMemoryPinned
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: FaasBuildRunnerMemoryPinned
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              component: host
+              family: build_runner
+              public_status: internal
+              instance: bhs-1
+              job: node
+            exp_annotations:
+              summary: "The unit-release build runner on bhs-1 has sat at its memory limit for 30 minutes"
+              description: "faas-build-runner is at 95% of its MemoryHigh. Its builds are throttled until their workers lose contact with GitHub, so unit releases stop. The reaper kills Go processes no job owns; a process it cannot place (not Go, or younger than the build timeout while a job runs) needs a hand."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasBuildRunnerMemoryPinned.md"
+
+  # A reaper that stopped writing goes stale after 30 minutes plus the hold.
+  - interval: 1m
+    input_series:
+      - series: 'faas_build_runner_reap_last_run_timestamp_seconds{instance="bhs-1",job="node"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: FaasBuildRunnerReaperStale
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: FaasBuildRunnerReaperStale
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              component: host
+              family: build_runner
+              public_status: internal
+              instance: bhs-1
+              job: node
+            exp_annotations:
+              summary: "The build runner reaper on bhs-1 has not swept for 30 minutes"
+              description: "faas-build-runner-reap.timer runs every 5 minutes. Without it nothing clears Go processes a dead build job left, and the build runner can be held at its memory limit again."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasBuildRunnerMemoryPinned.md"

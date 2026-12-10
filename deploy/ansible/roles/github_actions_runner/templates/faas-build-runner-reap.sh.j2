@@ -1,0 +1,82 @@
+#!/bin/sh
+# Reaper of the unit-release build runner's orphaned Go processes, run as root
+# by faas-build-runner-reap.timer (docs/runbooks/FaasBuildRunnerMemoryPinned.md).
+#
+# The job hook (faas-build-runner-job-cleanup.sh) runs only inside a job. On
+# 2026-12-08 a job's worker died mid-build without running its post-job hook,
+# and the orphaned go test held the unit at MemoryHigh. Every later worker was
+# throttled so hard it died before its pre-job hook, so nothing cleared the
+# orphans and every build for two days "lost communication with the server".
+# This runs outside the runner:
+#
+#   * no job running (no Runner.Worker): every Go tool process of the runner
+#     account is an orphan, so kill them all;
+#   * a job running: kill only Go tool processes older than the build job's
+#     timeout, which no live job can own.
+#
+# Each sweep writes gauges for FaasBuildRunnerMemoryPinned.
+# Managed by Ansible (roles/github_actions_runner).
+set -u
+
+user="{{ faas_runner_user }}"
+service="{{ faas_runner_service }}"
+max_age="{{ faas_runner_reap_max_age_seconds }}"
+metrics="/var/lib/node_exporter/textfile_collector/faas_build_runner.prom"
+pattern='/pkg/tool/[a-z0-9_]+/|(^|/)go (test|build|vet|list|run|tool)( |$)|/go-build[0-9]+/'
+
+uid="$(id -u "$user")" || exit 1
+
+job_running=0
+if pgrep -u "$uid" -f '/Runner\.Worker( |$)' >/dev/null 2>&1; then
+  job_running=1
+fi
+
+reaped=0
+for pid in $(pgrep -u "$uid" -f "$pattern" 2>/dev/null); do
+  if [ "$job_running" = 1 ]; then
+    age="$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')"
+    [ -n "$age" ] && [ "$age" -ge "$max_age" ] || continue
+  fi
+  args="$(ps -o args= -p "$pid" 2>/dev/null | cut -c1-160)"
+  if kill -KILL "$pid" 2>/dev/null; then
+    reaped=$((reaped + 1))
+    echo "reaped orphaned build process $pid (job running: $job_running): $args"
+  fi
+done
+
+current=""
+high=""
+cgroup="$(systemctl show -p ControlGroup --value "$service" 2>/dev/null)"
+if [ -n "$cgroup" ] && [ -r "/sys/fs/cgroup$cgroup/memory.current" ]; then
+  current="$(cat "/sys/fs/cgroup$cgroup/memory.current")"
+  high="$(cat "/sys/fs/cgroup$cgroup/memory.high")"
+fi
+
+dir="$(dirname "$metrics")"
+if [ -d "$dir" ]; then
+  tmp="$(mktemp "$dir/.faas_build_runner.XXXXXX")" || exit 0
+  {
+    echo "# HELP faas_build_runner_reaped_processes Orphaned Go processes of the build runner the last sweep killed."
+    echo "# TYPE faas_build_runner_reaped_processes gauge"
+    echo "faas_build_runner_reaped_processes $reaped"
+    echo "# HELP faas_build_runner_reap_last_run_timestamp_seconds When the build runner reaper last swept."
+    echo "# TYPE faas_build_runner_reap_last_run_timestamp_seconds gauge"
+    echo "faas_build_runner_reap_last_run_timestamp_seconds $(date +%s)"
+    if [ -n "$current" ]; then
+      echo "# HELP faas_build_runner_memory_current_bytes memory.current of the build runner unit."
+      echo "# TYPE faas_build_runner_memory_current_bytes gauge"
+      echo "faas_build_runner_memory_current_bytes $current"
+    fi
+    case "$high" in
+      ''|max) ;;
+      *)
+        echo "# HELP faas_build_runner_memory_high_bytes memory.high of the build runner unit."
+        echo "# TYPE faas_build_runner_memory_high_bytes gauge"
+        echo "faas_build_runner_memory_high_bytes $high"
+        ;;
+    esac
+  } > "$tmp"
+  chmod 0644 "$tmp"
+  mv -f "$tmp" "$metrics"
+fi
+exit 0
