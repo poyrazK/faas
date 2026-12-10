@@ -4396,6 +4396,10 @@ HTTP 403 Forbidden · Run attribution refused
 
 HTTP 409 Conflict · Run control changed
 
+### `runtime_logs_unavailable`
+
+HTTP 404 Not Found · No retained runtime logs
+
 ## S
 
 ### `safe_release_unavailable`
