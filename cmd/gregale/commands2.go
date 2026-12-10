@@ -1787,6 +1787,28 @@ func cliScalingPolicyPatchWithQueues(ctx context.Context, client interface {
 	if err != nil {
 		return nil, fmt.Errorf("read app before updating concurrency policy: %w", err)
 	}
+	policy := scalingPolicyFromApp(app)
+	if setOverflow {
+		policy.ConcurrencyOverflow = overflow
+	}
+	if setMaxQueueWait {
+		policy.MaxQueueWaitMS = maxQueueWaitMS
+	}
+	if setMaxQueueDepth {
+		policy.MaxQueueDepth = maxQueueDepth
+	}
+	if setWakeDepth {
+		policy.WakeMaxQueueDepth = wakeMaxQueueDepth
+	}
+	if setWakeWait {
+		policy.WakeMaxQueueWaitSeconds = wakeMaxQueueWaitSeconds
+	}
+	return policy, nil
+}
+
+// scalingPolicyFromApp copies the app's scaling policy, or the platform
+// default one, for a read-modify-write of some of its fields.
+func scalingPolicyFromApp(app api.AppResponse) *api.ScalingPolicy {
 	policy := &api.ScalingPolicy{
 		MinInstances:      app.MinInstances,
 		ScaleOutCooldownS: 5,
@@ -1804,22 +1826,7 @@ func cliScalingPolicyPatchWithQueues(ctx context.Context, client interface {
 	// scaling_policy JSON object omitted the mirrored field.
 	policy.MinInstances = app.MinInstances
 	fillScalingPolicyCooldowns(policy)
-	if setOverflow {
-		policy.ConcurrencyOverflow = overflow
-	}
-	if setMaxQueueWait {
-		policy.MaxQueueWaitMS = maxQueueWaitMS
-	}
-	if setMaxQueueDepth {
-		policy.MaxQueueDepth = maxQueueDepth
-	}
-	if setWakeDepth {
-		policy.WakeMaxQueueDepth = wakeMaxQueueDepth
-	}
-	if setWakeWait {
-		policy.WakeMaxQueueWaitSeconds = wakeMaxQueueWaitSeconds
-	}
-	return policy, nil
+	return policy
 }
 
 // errNegativePerInstanceConcurrency rejects --per-instance-concurrency
@@ -7978,6 +7985,9 @@ func cmdLogs(args []string) int {
 }
 
 func cmdLogsWithPreviewContext(args []string, viewPreview *logQueryPreviewView) int {
+	if isRuntimeExportCommand(args) {
+		return cmdLogsExport(args[1:])
+	}
 	if len(args) > 0 && args[0] == "defaults" {
 		return cmdLogsDefaults(args[1:])
 	}

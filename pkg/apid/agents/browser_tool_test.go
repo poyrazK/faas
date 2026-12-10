@@ -185,6 +185,9 @@ func TestBrowserRefusalsAreToolResults(t *testing.T) {
 		{"a body without its entry", map[string]any{"action": "network_body", "session_id": "sbx-1"}, "gregale_browser: network_body needs the entry"},
 		{"a console level it does not take", map[string]any{"action": "console", "session_id": "sbx-1", "level": "loud"}, "gregale_browser: level must be"},
 		{"a har", map[string]any{"action": "har", "session_id": "sbx-1"}, "gregale_browser: action must be"},
+		// ADR-20261208072512 §4: the tool's PDFs go to pdf_url, not a workspace path.
+		{"a pdf path", map[string]any{"action": "pdf", "session_id": "sbx-1", "pdf": map[string]any{"path": "/workspace/x.pdf"}},
+			"gregale_browser: pdf takes no path"},
 	} {
 		code := f.invokeAs(t, browserInvocation(token, "t-1", fmt.Sprintf("c%d", i), tc.args), &caller)
 		if code != http.StatusOK || len(f.inbox.messages) != i+1 || !strings.HasPrefix(resultText(t, f.inbox.messages[i]), tc.want) {

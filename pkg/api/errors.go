@@ -828,8 +828,12 @@ const (
 	CodeUndeclaredRoute = "undeclared_route"
 	// CodeDeclaredRoutePolicyUnavailable is a fail-closed 503 used when the
 	// gateway cannot load or compile the contract required by an enabled app.
-	CodeDeclaredRoutePolicyUnavailable  = "declared_route_policy_unavailable"
-	CodeValidation                      = "validation_failed"
+	CodeDeclaredRoutePolicyUnavailable = "declared_route_policy_unavailable"
+	CodeValidation                     = "validation_failed"
+	// CodeAuthAppBindingRequired refuses a deploy of an app created for
+	// Gregale Auth that holds no ready auth database binding
+	// (ADR-20261206194000).
+	CodeAuthAppBindingRequired          = "auth_app_binding_required"
 	CodeAppAdmissionUnavailable         = "app_admission_unavailable"
 	CodeDatabaseCutoverFenced           = "database_cutover_fenced"
 	CodeStoredWorkflowVersionConflict   = "stored_workflow_version_conflict"
@@ -7521,6 +7525,12 @@ func ErrPlanFeatureGated(feature string, p Plan) *Problem {
 			"Plan doesn't include route controls",
 			fmt.Sprintf("the %s plan doesn't include route priorities, throttle suggestions or route lifecycle review; upgrade to Hobby or higher.", p)).
 			WithDocs(docsBase + "/plans")
+	}
+	if feature == "product_analytics" {
+		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
+			"Plan doesn't include experiments or product analytics",
+			fmt.Sprintf("the %s plan has no event quota (FlagEventsPerMonth 0), so experiments, analytics event sources, exports and saved insights have nothing to measure; flags and rollouts work on every plan. Upgrade to Hobby or higher.", p)).
+			WithDocs(docsBase + "/flags#limits")
 	}
 	if feature == "sync_invoke" {
 		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,

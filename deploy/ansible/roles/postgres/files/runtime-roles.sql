@@ -134,6 +134,12 @@ BEGIN
 		GRANT SELECT, INSERT ON public.secret_developer_open_audit TO faas_secretd;
 		GRANT USAGE ON SEQUENCE public.secret_developer_open_audit_id_seq TO faas_secretd;
 	END IF;
+	-- ADR-20261208174206 §4: sandbox credential seals, appended by secretd only.
+	IF to_regclass('public.sandbox_credential_seal_audit') IS NOT NULL THEN
+		REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.sandbox_credential_seal_audit FROM faas_runtime;
+		GRANT SELECT, INSERT ON public.sandbox_credential_seal_audit TO faas_secretd;
+		GRANT USAGE ON SEQUENCE public.sandbox_credential_seal_audit_id_seq TO faas_secretd;
+	END IF;
 	IF to_regclass('public.secret_verification_audit') IS NOT NULL THEN
 		REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.secret_verification_audit FROM faas_runtime;
 		GRANT SELECT, INSERT ON public.secret_verification_audit TO faas_secretd;

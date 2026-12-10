@@ -39,3 +39,19 @@ func TestAppAgentTokenScopesStayAppBound(t *testing.T) {
 		t.Fatal("agent token without read scope accepted")
 	}
 }
+
+func TestLogsOnlyIsAnExclusiveAppTokenScope(t *testing.T) {
+	t.Parallel()
+	scopes, err := api.NormalizeAppAgentScopes([]string{api.ScopeLogsRead})
+	if err != nil || !api.IsAppLogsOnlyScope(scopes) {
+		t.Fatalf("logs-only normalization = %v, %v", scopes, err)
+	}
+	if _, err := api.NormalizeCreateKeyScopes([]string{api.ScopeLogsRead}); err == nil {
+		t.Fatal("account keys must not mint an app logs-only scope")
+	}
+	for _, extra := range []string{api.ScopeAppsRead, api.ScopeAgent, api.ScopeDeployWrite, api.ScopeEnvRead, api.ScopeSecretsRead} {
+		if _, err := api.NormalizeAppAgentScopes([]string{api.ScopeLogsRead, extra}); err == nil {
+			t.Fatalf("logs-only scope combined with %s", extra)
+		}
+	}
+}

@@ -155,6 +155,9 @@ type dataAPIConfigureReceipt struct {
 	Pool                 string `json:"pool,omitempty"`
 	ServerKeyConcurrency string `json:"server_key_concurrency,omitempty"`
 	ServerKeyRateLimit   string `json:"server_key_rate_limit,omitempty"`
+	// PerInstanceConcurrency is the scale-out point --pool set: requests in
+	// flight on one instance before the platform adds another.
+	PerInstanceConcurrency int `json:"per_instance_concurrency,omitempty"`
 	// MCP is the MCP data tool state after --mcp (ADR-20261129150000).
 	MCP       *api.DataAPIMCPSettingsResponse `json:"mcp,omitempty"`
 	Changed   []string                        `json:"changed"`

@@ -143,7 +143,13 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261207161113 §1: docker on sandbox sessions.
 		"20261208163339100_sandbox_docker.sql",
 		// ADR-20261124075005 amendment 25: desktop_find_text (kind CHECK v9).
-		"20261209161822100_sandbox_desktop_find_text.sql", "20261209161822200_sandbox_desktop_find_text_validate.sql"} {
+		"20261209161822100_sandbox_desktop_find_text.sql", "20261209161822200_sandbox_desktop_find_text_validate.sql",
+		// ADR-20261208072512: pdf kind (kind CHECK v10) and kept PDFs.
+		"20261209180000100_sandbox_browser_pdf.sql", "20261209180000200_sandbox_browser_pdf_validate.sql",
+		// ADR-20261208174206: brokered credentials on sandbox sessions.
+		"20261209235620100_sandbox_credentials.sql", "20261209235620200_sandbox_credentials_validate.sql",
+		// ADR-20261122132055 memory delta amendment: capture delta bases.
+		"20261210095318100_sandbox_capture_delta_base.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

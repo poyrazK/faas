@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +25,7 @@ var (
 const SandboxJobLease = 3 * time.Minute
 
 // SandboxJobProgress is the last worker checkpoint and retained log bytes.
+// ExitCodeObserved distinguishes a guest receipt from the legacy inferred zero.
 type SandboxJobProgress struct {
 	Secrets                  []api.SandboxJobSecretBinding        `json:"secrets,omitempty"`
 	Timeline                 []api.SandboxJobPhase                `json:"timeline,omitempty"`
@@ -34,11 +34,13 @@ type SandboxJobProgress struct {
 	Handle                   string                               `json:"handle,omitempty"`
 	Logs                     api.SandboxJobLogs                   `json:"logs,omitempty"`
 	ExitCode                 *int                                 `json:"exit_code,omitempty"`
+	ExitCodeObserved         bool                                 `json:"exit_code_observed,omitempty"`
 	Signal                   int                                  `json:"signal,omitempty"`
 	Archive                  *api.PersistSandboxWorkspaceResponse `json:"archive,omitempty"`
 	ArchiveAttemptSnapshotID string                               `json:"archive_attempt_snapshot_id,omitempty"`
 	ArchiveAttemptDeadline   *time.Time                           `json:"archive_attempt_deadline,omitempty"`
 	Failure                  *api.SandboxJobFailure               `json:"failure,omitempty"`
+	Outcome                  *api.SandboxJobOutcome               `json:"outcome,omitempty"`
 	Problem                  *api.Problem                         `json:"problem,omitempty"`
 	FinishState              string                               `json:"finish_state,omitempty"`
 }
@@ -78,6 +80,9 @@ func (j SandboxJob) View() api.SandboxJob {
 		Repository: j.Request.Repository, SourceSnapshot: j.Request.SourceSnapshot, Checkout: p.Checkout, ExitCode: p.ExitCode, Signal: p.Signal,
 		Archive: p.Archive, Failure: p.Failure, Problem: p.Problem, LogsTruncated: p.Logs.Truncated, RerunOf: j.Request.RerunOf, TimeoutSeconds: p.TimeoutSeconds, Docker: j.Request.Docker,
 		CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, ExpiresAt: j.ExpiresAt}
+	if view.Done() {
+		view.Outcome = p.Outcome
+	}
 	view.Secrets = p.Secrets
 	if len(view.Secrets) == 0 {
 		view.Secrets = j.Request.SecretBindings
@@ -122,9 +127,17 @@ func (j SandboxJob) SameRequest(r SandboxJobInput) bool {
 	return j.Request.RerunOf == "" && reflect.DeepEqual(j.Request.CreateSandboxJobRequest, r.CreateSandboxJobRequest)
 }
 
+// nilSecretRefs lets an empty list equal a missing one.
+func nilSecretRefs(refs []api.SandboxJobSecretRef) []api.SandboxJobSecretRef {
+	if len(refs) == 0 {
+		return nil
+	}
+	return refs
+}
+
 func (j SandboxJob) SameWorkspaceRerun(origin string, source api.SandboxJobWorkspaceSource, secrets []api.SandboxJobSecretRef) bool {
 	return j.Request.RerunOf == origin && j.Request.WorkspaceSource != nil &&
-		*j.Request.WorkspaceSource == source && slices.Equal(j.Request.Secrets, secrets)
+		*j.Request.WorkspaceSource == source && reflect.DeepEqual(nilSecretRefs(j.Request.Secrets), nilSecretRefs(secrets))
 }
 
 func decodeSandboxJob(row sqlc.SandboxJob, err error) (SandboxJob, error) {

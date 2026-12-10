@@ -94,6 +94,25 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			}
 			return secretbox.SealBytes(outboundCredentialRecipient(), namespace, plain, agentproxy.UpstreamURLMaxBytes)
 		},
+		// ADR-20261208174206 rollout: brokered credentials are on once
+		// agentproxyd, vmmd, schedd and agentd carry them.
+		Credentials: strings.TrimSpace(getenv("FAAS_SANDBOX_CREDENTIALS")) == "1",
+		// Sealed to the fleet recipient, which every vmmd opens.
+		SealCredentials: func(namespace string, plain []byte) ([]byte, error) {
+			if outboundCredentialRecipient == nil {
+				return nil, errors.New("apid: FAAS_FLEET_AGE_RECIPIENT_PATH unset")
+			}
+			return secretbox.SealBytes(outboundCredentialRecipient(), namespace, plain, sandboxes.SandboxCredentialsPlainMax)
+		},
+		// Sealed by secretd from the group's value, never opened here.
+		SealGroupCredential: func(ctx context.Context, acct state.Account, group, key, set, by string) ([]byte, *api.Problem) {
+			sealer := s.sandboxGroupSealer.Load()
+			if sealer == nil {
+				return nil, api.ErrSandboxUnsupported("credentials.secret",
+					"secret group credentials are not on for this control plane yet; pass value")
+			}
+			return (*sealer)(ctx, acct, group, key, set, by)
+		},
 		Audit: func(ctx context.Context, action, accountID string, fields map[string]any) {
 			s.audit.Emit(ctx, action, &accountID, fields)
 		},
@@ -143,6 +162,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			s.log.Warn("sandbox tokens disabled", "err", err)
 		}
 	}
+	// ADR-20261209153953 §4: an agent key at its budget starts no sandbox.
+	h.BudgetExhausted = s.sandboxBudgetExhausted
+	s.sandboxKeys, _ = h.Store.(sandboxKeyGuardStore)
 	s.sandboxAPI = h
 	// ADR-20261116182615 §4: gregale_browse admits its tasks as browser
 	// sessions, under the same switches and plan limits.

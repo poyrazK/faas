@@ -5,11 +5,11 @@ integration. Your app uses the provider's own SDK with a Gregale base URL; the
 gateway holds the provider key, enforces token and cost caps before a call
 reaches the provider, and records usage and cost per app, model and end user.
 
-The AI gateway is in **beta** on Hobby, Pro and Scale. `gregale feature list`
-(or `GET /v1/capabilities`) shows whether it is on for your account. Managed
-prompts ([SDK helpers](#sdk-helpers)) and access tokens
-([Outside Gregale](#outside-gregale)) are still in preview and are enabled per
-account; contact support to have them turned on.
+The AI gateway and managed prompts ([SDK helpers](#sdk-helpers)) are in
+**beta** on Hobby, Pro and Scale. `gregale feature list` (or
+`GET /v1/capabilities`) shows whether they are on for your account. Access
+tokens ([Outside Gregale](#outside-gregale)) are still in preview and are
+enabled per account; contact support to have them turned on.
 
 ## What you get
 
@@ -43,7 +43,7 @@ account; contact support to have them turned on.
 - **Fallback routes.** Try targets in order across providers. An
   OpenAI-format route translates chat completions, the Responses API and
   embeddings for Anthropic, Gemini, Bedrock and Vertex.
-- **Managed prompts (preview).** Keep prompts on Gregale instead of in code: push a
+- **Managed prompts.** Keep prompts on Gregale instead of in code: push a
   prompt file as an immutable version, call it by name with variables, and
   roll a new version out, canary it, evaluate it or roll it back without a
   deploy. Each version's calls, cost and feedback are counted apart.
@@ -314,7 +314,7 @@ ai_gateway_feedback(integration=id, call_id=call_id, rating="bad", label="wrong_
 `opaqueAIUserId` / `opaque_ai_user_id` turns an e-mail address into an
 end-user ID that is not personal data.
 
-`aiPrompt` / `ai_prompt` calls a managed prompt (preview) by name. The result carries
+`aiPrompt` / `ai_prompt` calls a managed prompt by name. The result carries
 the answer text, the version that served it and the call ID for feedback:
 
 ```ts

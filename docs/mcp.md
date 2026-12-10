@@ -172,6 +172,21 @@ for named-environment delegation. Ordinary deploy tokens still cannot open MCP.
 App-bound agents appear in `gregale mcp connection list` with kind `app_agent`
 and can be revoked there or through `gregale app deploy-token delete`.
 
+### Give an agent access only to one app’s runtime logs
+
+```sh
+gregale app deploy-token create --app my-api --agent --scopes logs:read --label support
+```
+
+Use the token as the bearer for hosted management MCP. The only tool is
+`gregale_get_logs`; do not pass an app, project or service selector. The tool
+reads a bounded runtime snapshot and can use one server-selected archive day
+when the app is parked. The token cannot inspect app inventory, deployments,
+configuration or secrets, read build logs, invoke an app, or change anything.
+It does not protect secrets your app writes to its logs. Manage or revoke it
+using Connected Agents or the app’s deploy-token commands, even though it
+cannot deploy. A snapshot whose stream ended early is marked truncated.
+
 ### See and revoke connected agents
 
 Every agent that can reach your account is listed in one place
@@ -492,7 +507,8 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_get_app` | One app's status, URLs, deployment availability, resource settings and, with the resource-labels preview, labels. |
 | `gregale_list_deployments` | Account deployment history; bounded `limit`; continue with `next_before`. |
 | `gregale_get_deployment` | Exact deployment state, source identifiers, recorded failure stage and current serving releases in its environment. Omit the deployment ID to inspect the latest deployment of a consented app. Includes staged production HTTP evidence when recorded. Set `include_build_logs: true` to return up to 20 retained build/deploy log entries. `build_logs_status` reports `available`, `empty`, or `unavailable`. |
-| `gregale_get_logs` | Newest entries from a non-following log snapshot; optional deployment, level, literal substring, and RFC3339 timestamp filters. For a parked app it reads the newest instance's retained logs (`source: archive`). |
+| `gregale_list_project_services` | In the `diagnose` toolset: list visible service names and app slugs in one project. If you already know the service name, `gregale_get_logs` also accepts it in the default catalog. App-bound native keys use the app slug path instead. |
+| `gregale_get_logs` | Supply `app` or `project` and one `service` (for example, `{"project":"shop","service":"billing_api"}`). Environment-restricted connections still require an exact, consented `deployment_id`. Newest entries from a non-following log snapshot; optional deployment, level, literal substring, and RFC3339 timestamp filters. For a parked app it reads the newest instance's retained logs (`source: archive`). |
 | `gregale_get_metrics` | App metrics over the requested `range`; the API's default is `5m`. |
 | `gregale_get_request` | Exact retained public request, telemetry-row or trace ID: status, deployment, route, timing and bounded guest execution summary. Requires separate per-app diagnostic consent remotely. |
 | `gregale_list_requests` | One bounded retained-request page, filtered by lookback, route, HTTP status, deployment, minimum latency or cold boot. Reuses diagnostic consent; continue with `next_arguments`. |
@@ -940,6 +956,12 @@ A typical loop:
    (`kind: persistent`) can instead be paused with its memory kept,
    resumed later, or forked into copies.
 
+A session records the API key that created it (`created_by_key_id`); list a
+key's sessions with `GET /v1/sandboxes?created_by_key=<key id>`. Revoking the
+key, or its expiry, closes every session it created within about 30 seconds
+. An agent key's sandbox use also counts against its
+[monthly budget](agent-budget-pricing.md#sandbox-sessions).
+
 For a single command with retained results, `gregale_start_sandbox_job` accepts a
 connected GitHub repository or a workspace `snapshot_id`, an argv, an optional
 result directory relative to the source, and an idempotency key. Set `template`
@@ -1142,6 +1164,24 @@ source snapshot from the same account when the archive size and checksum match.
 Each run submits a new job unless it repeats an existing idempotency key.
 Use a new key for each intentional rerun and reuse it if the submission needs a
 retry.
+
+Newly finished sandbox jobs include an `outcome` receipt in API, CLI JSON,
+and MCP job status. Use `category` to distinguish `success`, `command`,
+`infrastructure`, `report`, `setup`, `cancelled`, and `unknown`.
+`command_status` is `not_started`, `started`, `completed`, or `unknown`.
+A lost dispatch acknowledgment is `unknown`, not evidence the command did
+not run. If a legacy guest omits its exit code, the top-level job state
+and exit code retain their old defaults, but the structured outcome does not
+confirm success. Report-save failure can accompany a completed command with exit
+code zero. The job outcome is not itself an evaluation score.
+
+Only `retry_disposition: retry_if_source_retained` identifies a known
+pre-dispatch infrastructure failure with pinned source and no template startup
+or readiness hooks that may have run. It does not guarantee that the source,
+template, authorization, or capacity is still available.
+Do not automatically rerun a receipt marked `review_required` or one that
+has no `outcome`. Older receipts may not include it. Nothing is rerun
+automatically by Gregale.
 
 `gregale_run_sandbox_code` runs Python cells in a `code-interpreter`
 session; variables persist between calls. Large results such as images are

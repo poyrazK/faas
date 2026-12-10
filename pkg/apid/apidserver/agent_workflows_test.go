@@ -99,3 +99,34 @@ func TestExtendedMCPBrowserCodesKeepScopeHashBinding(t *testing.T) {
 		t.Fatal("legacy consent silently gained scopes")
 	}
 }
+
+func TestLogsOnlyCredentialMintAndHandshake(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	app := apidserver.MustSeedApp(t, e, "support-app")
+	created := e.Do(t, http.MethodPost, "/v1/apps/support-app/deploy-tokens", api.CreateDeployTokenRequest{Agent: true, Scopes: []string{api.ScopeLogsRead}}, nil)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("mint status=%d", created.Code)
+	}
+	var token api.DeployTokenResponse
+	if err := json.Unmarshal(created.Body.Bytes(), &token); err != nil || !api.IsAppLogsOnlyScope(token.Scopes) || !api.ValidDeployTokenFormat(token.Plaintext) {
+		t.Fatalf("mint did not produce an app-bound and solely scoped credential: %v", err)
+	}
+	read := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Authorization", "Bearer "+token.Plaintext)
+		out := httptest.NewRecorder()
+		(*e.H()).ServeHTTP(out, r)
+		return out
+	}
+	result := read("/v1/account")
+	var account api.AccountResponse
+	if err := json.Unmarshal(result.Body.Bytes(), &account); result.Code != http.StatusOK || err != nil ||
+		account.KeyApp == nil || account.KeyApp.ID != app || account.KeyApp.Slug != "support-app" ||
+		!api.IsAppLogsOnlyScope(account.KeyScopes) || account.Email != "" || account.Plan != "" {
+		t.Fatalf("handshake returned a missing or expanded principal: status=%d err=%v", result.Code, err)
+	}
+	if w := read("/v1/apps/support-app"); w.Code != http.StatusForbidden {
+		t.Fatalf("logs-only holder cannot read app metadata: status=%d", w.Code)
+	}
+}

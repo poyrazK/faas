@@ -78,8 +78,6 @@ slo_*
 outbound_access_token_*
 outbound_ai_access_token_*
 # Managed prompts stay preview too.
-outbound_ai_prompt_*
-outbound_ai_prompts_unavailable
 outbound_agent_run_*
 
 # Postgres change workers, preview databases and production forks (preview;

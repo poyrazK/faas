@@ -50,6 +50,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/safetext"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	artifactstorage "github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/webhook"
 	"github.com/onebox-faas/faas/pkg/webhookdedupe"
@@ -235,16 +236,38 @@ func validateWorkerPlan(req *api.UpdateAppRequest, acct state.Account, limits ap
 // answered exactly like the unknown field it is to an N-1 apid. Keeping the
 // stored value, or clearing it to 0, is always allowed, so a read-modify-write
 // of another policy field never fails for an account that was delisted.
-func validatePerInstanceConcurrency(requested int, acct state.Account, app state.App) *api.Problem {
+//
+// A Data API app (its runtime's lifecycle hooks stored, or set by the same
+// request) may declare up to the largest engine pool plus
+// api.DataAPIPerInstanceHeadroom without the gate (ADR-20261022203523
+// amendment 2): its instance's throughput is its pool's, so it scales out
+// instead of shedding requests it cannot serve.
+func validatePerInstanceConcurrency(requested int, acct state.Account, app state.App, req *api.UpdateAppRequest) *api.Problem {
 	stored := 0
 	if app.ScalingPolicy != nil {
 		stored = app.ScalingPolicy.PerInstanceConcurrency
 	}
-	if requested != 0 && requested != stored && !api.PerInstanceConcurrencyEnabled(acct.ID) {
+	if requested != 0 && requested != stored && !api.PerInstanceConcurrencyEnabled(acct.ID) && !dataAPIPerInstanceAllowed(requested, app, req) {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
 			"Invalid scaling policy", "unknown field(s): per_instance_concurrency")
 	}
 	return api.ValidatePerInstanceConcurrency(acct.Plan, requested)
+}
+
+// dataAPIPerInstanceAllowed reports whether a Data API app may declare
+// requested without the per-instance concurrency gate.
+func dataAPIPerInstanceAllowed(requested int, app state.App, req *api.UpdateAppRequest) bool {
+	if requested < 1 || requested > api.DataAPIMaxPoolConnections+api.DataAPIPerInstanceHeadroom {
+		return false
+	}
+	before, after := app.Manifest.BeforeCheckpoint, app.Manifest.AfterRestore
+	if req != nil && req.BeforeCheckpoint != nil {
+		before = req.BeforeCheckpoint
+	}
+	if req != nil && req.AfterRestore != nil {
+		after = req.AfterRestore
+	}
+	return api.IsDataAPILifecycle(before, after)
 }
 
 func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api.Limits, app state.App) *api.Problem {
@@ -919,7 +942,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 				"Invalid scaling policy",
 				fmt.Sprintf("wake_max_queue_wait_seconds must be between 0 and %d", api.WakeQueueMaxWaitSeconds))
 		}
-		if problem := validatePerInstanceConcurrency(sp.PerInstanceConcurrency, acct, app); problem != nil {
+		if problem := validatePerInstanceConcurrency(sp.PerInstanceConcurrency, acct, app, req); problem != nil {
 			return problem
 		}
 		// Worker-class carve-out (PR-D): live here in the validator
@@ -1749,6 +1772,11 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if environment.Slug != "" {
 		s.updateEnvironmentAppSettings(w, r, acct, app, environment, params)
 		return
+	}
+	if req.RAMMB != nil && req.ScalingPolicy == nil {
+		if policy := s.dataAPIScalingAfterRAM(r.Context(), app, *req.RAMMB); policy != nil {
+			params.ScalingPolicy, params.SetScalingPolicy = policy, true
+		}
 	}
 	configActivityAtomic := false
 	params.TouchDeploymentPolicies = req.Profiling != nil || req.Tracing != nil
@@ -5692,6 +5720,11 @@ func (s *server) revokeAPIKeyWithReason(r *http.Request, acct state.Account, id,
 		return state.APIKey{}, err
 	}
 	_ = s.notif.Notify(ctx, db.NotifyKeyChanged, `{"kind":"revoked","account":"`+acct.ID+`"}`)
+	// ADR-20261209153953 §2: the key's sandbox sessions close with it; the
+	// sandbox key guard retries any this misses.
+	if st := s.sandboxKeyGuard(); st != nil {
+		s.closeKeySandboxes(ctx, st, updated.ID, agentstore.SandboxOutcomeKeyRevoked, sandboxKeyRevokedMessage)
+	}
 	// IAM-4 + IAM-1 (ADR-034 rev2 / ADR-035): record the key
 	// revocation carrying the dismissed scopes so an operator can
 	// answer "what did this key allow before it died?" without
