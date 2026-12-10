@@ -1255,8 +1255,24 @@ including read-only ones, can call them but cannot read the organization tables.
 
 ## Email
 
-Application email goes through your own provider over HTTPS; Gregale sends
-none itself, and tenant egress blocks SMTP.
+Application email goes through a provider over HTTPS; tenant egress blocks
+SMTP. Choose Gregale's own [email](email.md) (`gregale`, no API key), or your
+own Resend or Postmark account.
+
+With `gregale`, the Auth app sends with its workload identity, so no key is
+stored. The sender must be on one of your verified email domains, or your
+test domain while you try it out:
+
+```sh
+gregale email domain create shop.example.com          # add the DNS records it prints, then verify
+gregale auth config shop-auth --email-provider gregale --email-from "Shop <auth@shop.example.com>"
+```
+
+Choosing `gregale` also binds email to the Auth app (see
+`gregale email binding list --app shop-auth`). The emails count toward your
+plan's monthly email allowance.
+
+To use your own provider instead:
 
 ```sh
 printf '%s' "$RESEND_API_KEY" | gregale auth create shop-auth --database shop-db --site-url https://shop.example.com --resume --email-provider resend --email-from "Shop <auth@shop.example.com>" --email-api-key-stdin

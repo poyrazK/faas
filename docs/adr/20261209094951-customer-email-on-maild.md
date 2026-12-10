@@ -179,7 +179,13 @@ maild changes from one configured namespace to a namespace per request:
 - **Gregale Auth provider.** `gregale` joins `resend` and `postmark` in
   `authsettings.EmailProviders`. With it, an Auth app sends through
   customer email with no API key. It uses the customer's verified domain,
-  or the test domain while none is verified.
+  or the test domain while none is verified. Decided for slice 6: choosing
+  it (CLI or dashboard) also creates the Auth app's email binding in its
+  environment and removes a stored `AUTH_EMAIL_API_KEY`. The template keeps
+  `AUTH_EMAIL_FROM`, fetches a `gregale:email` token from
+  `FAAS_WORKLOAD_IDENTITY_ENDPOINT` (cached until a minute before expiry) and
+  posts to `$GREGALE_EMAIL_URL/messages`, falling back to the
+  platform-injected `$GREGALE_API_URL/v1/email`.
 - **App binding (keyless).** An app binds email the way it binds other
   resources. The app gets `GREGALE_EMAIL_URL` and authenticates with a
   workload identity token for the `gregale:email` audience. No API key is
