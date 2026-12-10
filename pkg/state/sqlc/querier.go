@@ -582,6 +582,11 @@ type Querier interface {
 	// stale_before that its holder abandoned. A done day or a live claim is not
 	// taken.
 	ClaimAnalyticsArchiveDay(ctx context.Context, db DBTX, arg ClaimAnalyticsArchiveDayParams) (int64, error)
+	// Claims cohorts whose refresh was requested or whose last refresh is older
+	// than stale_before and that no replica holds: requested and new cohorts
+	// first, then the stalest. A claim lasts until claimed_until; finishing or
+	// failing the refresh clears it.
+	ClaimAnalyticsCohorts(ctx context.Context, db DBTX, arg ClaimAnalyticsCohortsParams) ([]ClaimAnalyticsCohortsRow, error)
 	// Leases due destinations to one meterd for lease_seconds.
 	ClaimAnalyticsExportDestinations(ctx context.Context, db DBTX, arg ClaimAnalyticsExportDestinationsParams) ([]ClaimAnalyticsExportDestinationsRow, error)
 	// Lock order matches ApplyProjectPlan (resource namespace, then its apps).
@@ -1725,9 +1730,6 @@ type Querier interface {
 	DueAlertChannelResolveRetries(ctx context.Context, db DBTX, arg DueAlertChannelResolveRetriesParams) ([]DueAlertChannelResolveRetriesRow, error)
 	DueAlertChannelStandDowns(ctx context.Context, db DBTX, arg DueAlertChannelStandDownsParams) ([]DueAlertChannelStandDownsRow, error)
 	DueAlertWebhookStandDowns(ctx context.Context, db DBTX, arg DueAlertWebhookStandDownsParams) ([]DueAlertWebhookStandDownsRow, error)
-	// Cohorts whose refresh was requested or whose last refresh is older than
-	// stale_before, oldest request first, with the account's plan.
-	DueAnalyticsCohorts(ctx context.Context, db DBTX, arg DueAnalyticsCohortsParams) ([]DueAnalyticsCohortsRow, error)
 	DueDeferredAlertFires(ctx context.Context, db DBTX, arg DueDeferredAlertFiresParams) ([]DueDeferredAlertFiresRow, error)
 	DueManagedPostgresBindingTimeoutPolicies(ctx context.Context, db DBTX, batchSize int32) ([]ManagedPostgresBinding, error)
 	DueManagedPostgresCutoverSourceFences(ctx context.Context, db DBTX, arg DueManagedPostgresCutoverSourceFencesParams) ([]ManagedPostgresCutover, error)
@@ -2868,6 +2870,9 @@ type Querier interface {
 	GetAgentBudgetStanding(ctx context.Context, db DBTX, keyID pgtype.UUID) (int64, error)
 	// ADR-20261111114059: the key's own budget; no row means the plan default.
 	GetAgentKeyBudget(ctx context.Context, db DBTX, keyID pgtype.UUID) (pgtype.Int8, error)
+	// ADR-20261209153953 §3: the key's measured sandbox use in month, counted
+	// with its standing cost against its monthly budget.
+	GetAgentSandboxSpend(ctx context.Context, db DBTX, arg GetAgentSandboxSpendParams) (int64, error)
 	GetAlertRollback(ctx context.Context, db DBTX, arg GetAlertRollbackParams) ([]byte, error)
 	GetAnalyticsArchiveDay(ctx context.Context, db DBTX, arg GetAnalyticsArchiveDayParams) (AnalyticsArchiveDay, error)
 	GetAnalyticsCohort(ctx context.Context, db DBTX, arg GetAnalyticsCohortParams) (AnalyticsCohort, error)
@@ -6955,11 +6960,13 @@ type Querier interface {
 	OperatorObjectMultipartRetry(ctx context.Context, db DBTX, arg OperatorObjectMultipartRetryParams) (OperatorObjectMultipartRetryRow, error)
 	OperatorOverviewActivity(ctx context.Context, db DBTX, auditSince pgtype.Timestamptz) (OperatorOverviewActivityRow, error)
 	// Deploys and new accounts by the coding agent the Gregale CLI reported
-	// (ADR-20261112223000 amendment 1: audit_log.data->>'actor_agent'). Deploys
-	// read the audit window through audit_log_received_at_idx; new accounts start
-	// from the beta funnel cohort and reach their audit rows through
-	// audit_log_account_idx, so neither scans the whole log. A deployment emits
-	// one of these kinds; DISTINCT deployment_id keeps a repeat from counting twice.
+	// (ADR-20261112223000 amendment 1: data->>'actor_agent' on the deploy audit
+	// rows). pkg/audit writes those rows to events, with the account as subject;
+	// audit_log holds operator actions only, so reading it here counted nothing.
+	// Deploys read the window through events_kind_at_idx; new accounts start from
+	// the beta funnel cohort and reach their rows through events_subject_at_id_idx,
+	// so neither scans the whole table. A deployment emits several of these kinds;
+	// DISTINCT deployment_id keeps a repeat from counting twice.
 	OperatorOverviewCodingAgents(ctx context.Context, db DBTX, arg OperatorOverviewCodingAgentsParams) ([]OperatorOverviewCodingAgentsRow, error)
 	OperatorOverviewFailures(ctx context.Context, db DBTX, arg OperatorOverviewFailuresParams) ([]OperatorOverviewFailuresRow, error)
 	// last_request_at retains successful-request evidence, including terminal
@@ -9224,6 +9231,7 @@ type Querier interface {
 	// Cost-control review 2026-11-19 (N9): adds millicents only while the total
 	// stays within limit, in one statement, so two concurrent requests cannot
 	// both pass a check of the same total. No row returned means over budget.
+	// The total includes this UTC month's sandbox spend (ADR-20261209153953 §3).
 	ReserveAgentBudgetStanding(ctx context.Context, db DBTX, arg ReserveAgentBudgetStandingParams) ([]int64, error)
 	ReserveBillingUsageIntent(ctx context.Context, db DBTX, arg ReserveBillingUsageIntentParams) (int64, error)
 	ReserveEnvironmentQualificationRestore(ctx context.Context, db DBTX, arg ReserveEnvironmentQualificationRestoreParams) error

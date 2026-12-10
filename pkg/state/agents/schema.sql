@@ -21,6 +21,7 @@ CREATE TABLE api_keys (
  account_id uuid NOT NULL,
  org_id uuid NOT NULL,
  scopes text[] NOT NULL,
+ label text,
  status text NOT NULL,
  expires_at timestamptz
 );
@@ -329,7 +330,23 @@ CREATE TABLE sandbox_sessions (
  credentials_sealed bytea CHECK (credentials_sealed IS NULL OR octet_length(credentials_sealed) BETWEEN 1 AND 262144),
  credentials_set uuid,
  credentials jsonb CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array'),
- docker boolean NOT NULL DEFAULT false
+ docker boolean NOT NULL DEFAULT false,
+ created_by_key_id uuid
+);
+
+CREATE TABLE sandbox_session_budget_charges (
+ sandbox_id uuid PRIMARY KEY,
+ key_id uuid NOT NULL,
+ charged_millicents bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE agent_sandbox_spend (
+ key_id uuid NOT NULL,
+ month date NOT NULL,
+ spent_millicents bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (key_id, month)
 );
 
 CREATE TABLE sandbox_session_captures (

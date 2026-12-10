@@ -1119,7 +1119,10 @@ gregale flag rule create power-tools --id power --attr cohort=power-buyers --pro
 ```
 
 Gregale recomputes a cohort when it is created, hourly, and on
-`gregale insight cohort refresh`. A cohort keeps at most Hobby 1,000 / Pro
+`gregale insight cohort refresh`; a new cohort or a requested refresh is
+usually computed within about 15 seconds (longer while many cohorts are
+being recomputed at once), and a rule that targets it applies on the next
+request after that. A cohort keeps at most Hobby 1,000 / Pro
 10,000 / Scale 100,000 customers (lowest customer IDs first; `truncated`
 says when more matched), and an environment has at most 20 cohorts. Members
 are verified customers; subjects cannot be cohort members.
@@ -1325,6 +1328,21 @@ The SDK does not add flags to cache keys automatically. Avoid shared caches for
 customer-dependent behavior unless their keys include the relevant customer and
 behavior identity and you invalidate them when configuration changes. Cache hits
 do not represent a fresh SDK evaluation or exposure.
+
+## Limits
+
+| Plan | Events a month | Analytics retention | Cohort members |
+|---|---|---|---|
+| Free | 0 | none | none |
+| Hobby | 100,000 | 30 days | 1,000 |
+| Pro | 1,000,000 | 90 days | 10,000 |
+| Scale | 5,000,000 | 365 days | 100,000 |
+
+Flags, rules, rollouts, `flag inspect` and edge routing work on every plan.
+Free has no event quota, so creating an experiment, an ingest key, an export
+destination or a saved insight there answers `402 plan_feature_gated`;
+upgrade to Hobby or higher to measure. Events over a plan's monthly quota are
+dropped and counted, never billed.
 
 ## Operator trust and recovery
 

@@ -145,7 +145,7 @@ func mcpCodeScopes(raw string) []string {
 }
 
 // cliLoginKeyLabel marks the key `gregale login` mints.
-const cliLoginKeyLabel = "cli-login"
+const cliLoginKeyLabel = api.CLILoginKeyLabel
 
 func browserAuthCredential(raw string) (string, []string, time.Duration) {
 	if !isMCPAuthCode(raw) {

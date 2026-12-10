@@ -584,6 +584,14 @@ type AgentRunUsage struct {
 	RecordedAt          pgtype.Timestamptz
 }
 
+// ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.
+type AgentSandboxSpend struct {
+	KeyID           pgtype.UUID
+	Month           pgtype.Date
+	SpentMillicents int64
+	UpdatedAt       pgtype.Timestamptz
+}
+
 // ADR-20261116182615 gregale_browse links written by apid: the thread and tool call a finished sandbox task answers.
 type AgentSandboxTaskCall struct {
 	SandboxID   pgtype.UUID
@@ -868,18 +876,19 @@ type AnalyticsArchiveDay struct {
 }
 
 type AnalyticsCohort struct {
-	ID                 pgtype.UUID
-	AccountID          pgtype.UUID
-	EnvironmentID      pgtype.UUID
-	Key                string
-	Definition         []byte
-	Members            int32
-	Truncated          bool
-	RefreshedAt        pgtype.Timestamptz
-	RefreshRequestedAt pgtype.Timestamptz
-	RefreshError       string
-	CreatedBy          string
-	CreatedAt          pgtype.Timestamptz
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	EnvironmentID       pgtype.UUID
+	Key                 string
+	Definition          []byte
+	Members             int32
+	Truncated           bool
+	RefreshedAt         pgtype.Timestamptz
+	RefreshRequestedAt  pgtype.Timestamptz
+	RefreshError        string
+	CreatedBy           string
+	CreatedAt           pgtype.Timestamptz
+	RefreshClaimedUntil pgtype.Timestamptz
 }
 
 type AnalyticsCohortMember struct {
@@ -19333,6 +19342,16 @@ type SandboxSession struct {
 	CredentialsSet pgtype.UUID
 	// ADR-20261208174206 the brokered credentials as GET shows them: variable, hosts, header and query names, placeholder, source; never a value.
 	Credentials []byte
+	// ADR-20261209153953 §1: the API key that created the session; NULL for a console or CLI sign-in and agent tool sessions. apid writes it at insert.
+	CreatedByKeyID pgtype.UUID
+}
+
+// ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.
+type SandboxSessionBudgetCharge struct {
+	SandboxID         pgtype.UUID
+	KeyID             pgtype.UUID
+	ChargedMillicents int64
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type SandboxSessionCapture struct {

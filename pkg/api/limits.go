@@ -791,6 +791,10 @@ const MCPBrowserAuthorizationTTL = time.Hour
 // extends it to MCPLoginKeyIdle from now, never past MCPLoginKeyMaxAge after
 // it was created. A connection unused for a week ends; every one ends within
 // 30 days of consent.
+// CLILoginKeyLabel marks the key `gregale login` mints: a sign-in, which a
+// sandbox session never records as its creator (ADR-20261209153953 §1).
+const CLILoginKeyLabel = "cli-login"
+
 const (
 	MCPLoginKeyLabel  = "mcp-login"
 	MCPLoginKeyIdle   = 7 * 24 * time.Hour
@@ -19190,11 +19194,27 @@ const (
 	// largest DATA_API_POOL an owner may set.
 	DataAPIDefaultPoolConnections = 2
 	DataAPIMaxPoolConnections     = 8
+	// The default on an app of DataAPILargePoolMinRAMMB or more (amendment 1,
+	// 2026-12-10). A request holds its connection for its database round
+	// trips (~90 ms to Neon us-east-2 from BHS), so one instance serves about
+	// pool / request time: on production 18 req/s with two connections and
+	// 35 with four, while the runtime and Neon's pooler both scaled linearly
+	// to eight.
+	DataAPILargeDefaultPoolConnections = 4
 	// A pool above the default needs an app of at least this much RAM. The
 	// runtime (Node gateway + PostgREST 14.3) measured 96 MB idle and 151 MB
 	// at peak with the default pool, 197 MB at peak with 8 connections, before
-	// guest overhead: the default fits a 256 MB app, a larger pool does not.
-	DataAPILargePoolMinRAMMB = 512
+	// guest overhead: the default fits a 256 MB app, a larger pool fits this.
+	// It is one 64 MB step under the 512 MB default app, so every 512 MB app
+	// clears it whatever its guest kernel keeps.
+	DataAPILargePoolMinRAMMB = 448
+	// The runtime cannot see its app's RAM, only its VM's memory, which the
+	// guest kernel trims by a few tens of MB. It picks the larger default when
+	// that memory reaches the same threshold, so it never picks it where the
+	// CLI does not: an app just above the threshold may run two connections
+	// beside a per-instance concurrency declared for four, which only lets
+	// two more requests wait inside the instance.
+	DataAPILargeDefaultPoolMinMemoryBytes = DataAPILargePoolMinRAMMB << 20
 	// Requests one Data API instance takes before the platform adds another
 	// (scaling_policy.per_instance_concurrency, ADR-20261022203523 amendment
 	// 2): the engine pool plus this headroom, so the pool stays busy while
