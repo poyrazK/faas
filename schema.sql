@@ -10530,8 +10530,24 @@ $$;
 CREATE FUNCTION public.enforce_execution_status_transition() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+DECLARE
+    kept executions;
 BEGIN
     IF OLD.status IN ('succeeded', 'failed', 'timed_out', 'out_of_memory', 'cancelled') THEN
+        IF OLD.output_expired_at IS NULL AND NEW.output_expired_at IS NOT NULL
+           AND NEW.result IS NULL AND NEW.result_bytes = 0 AND NEW.stdout = '' AND NEW.stderr = ''
+           AND octet_length(NEW.artifacts) = 0 THEN
+            kept := OLD;
+            kept.result := NULL;
+            kept.result_bytes := 0;
+            kept.stdout := '';
+            kept.stderr := '';
+            kept.artifacts := '\x'::bytea;
+            kept.output_expired_at := NEW.output_expired_at;
+            IF ROW(kept.*) IS NOT DISTINCT FROM ROW(NEW.*) THEN
+                RETURN NEW;
+            END IF;
+        END IF;
         RAISE EXCEPTION 'terminal execution % is immutable', OLD.id USING ERRCODE = '23514';
     END IF;
 
@@ -36391,7 +36407,7 @@ BEGIN
     IF TG_OP = 'INSERT' THEN
         INSERT INTO usage_month_totals AS t (account_id, month, subject_id, minute_rows, mb_seconds, cpu_usec,
                                              requests, tx_bytes, net_tx_bytes, net_rx_bytes, cold_boot_count)
-        SELECT r.account_id, date_trunc('month', r.minute AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', coalesce(r.app_id, r.job_id),
+        SELECT r.account_id, date_trunc('month', r.minute AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', coalesce(r.app_id, r.job_id, r.account_id),
                count(*), sum(r.mb_seconds), sum(r.cpu_usec), sum(r.requests), sum(r.tx_bytes),
                sum(r.net_tx_bytes), sum(r.net_rx_bytes), sum(r.cold_boot_count)
           FROM usage_month_totals_new r
@@ -36415,14 +36431,14 @@ BEGIN
                sum(d.net_tx_bytes), sum(d.net_rx_bytes), sum(d.cold_boot_count)
           FROM (
                 SELECT r.account_id, date_trunc('month', r.minute AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS month,
-                       coalesce(r.app_id, r.job_id) AS subject_id, 1 AS n, r.mb_seconds, r.cpu_usec,
+                       coalesce(r.app_id, r.job_id, r.account_id) AS subject_id, 1 AS n, r.mb_seconds, r.cpu_usec,
                        r.requests::bigint AS requests, r.tx_bytes, r.net_tx_bytes, r.net_rx_bytes,
                        r.cold_boot_count::bigint AS cold_boot_count
                   FROM usage_month_totals_new r
                  WHERE r.minute >= v_from
                 UNION ALL
                 SELECT r.account_id, date_trunc('month', r.minute AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
-                       coalesce(r.app_id, r.job_id), -1, -r.mb_seconds, -r.cpu_usec,
+                       coalesce(r.app_id, r.job_id, r.account_id), -1, -r.mb_seconds, -r.cpu_usec,
                        -r.requests::bigint, -r.tx_bytes, -r.net_tx_bytes, -r.net_rx_bytes,
                        -r.cold_boot_count::bigint
                   FROM usage_month_totals_old r
@@ -36444,7 +36460,7 @@ BEGIN
     ELSE
         INSERT INTO usage_month_totals AS t (account_id, month, subject_id, minute_rows, mb_seconds, cpu_usec,
                                              requests, tx_bytes, net_tx_bytes, net_rx_bytes, cold_boot_count)
-        SELECT r.account_id, date_trunc('month', r.minute AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', coalesce(r.app_id, r.job_id),
+        SELECT r.account_id, date_trunc('month', r.minute AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', coalesce(r.app_id, r.job_id, r.account_id),
                -count(*), -sum(r.mb_seconds), -sum(r.cpu_usec), -sum(r.requests), -sum(r.tx_bytes),
                -sum(r.net_tx_bytes), -sum(r.net_rx_bytes), -sum(r.cold_boot_count)
           FROM usage_month_totals_old r
@@ -50810,12 +50826,20 @@ CREATE TABLE public.execution_usage_ledger (
     finished_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone NOT NULL,
     recorded_at timestamp with time zone DEFAULT now() NOT NULL,
+    memory_mb integer,
     CONSTRAINT execution_usage_ledger_finished_check CHECK ((finished_at >= created_at)),
     CONSTRAINT execution_usage_ledger_nonnegative_check CHECK (((wall_time_ms >= 0) AND (cpu_time_ms >= 0) AND (peak_memory_mb >= 0) AND (output_bytes >= 0))),
     CONSTRAINT execution_usage_ledger_runtime_check CHECK ((runtime = ANY (ARRAY['node22'::text, 'node24'::text, 'python312'::text, 'python313'::text]))),
     CONSTRAINT execution_usage_ledger_started_check CHECK (((started_at IS NULL) OR ((started_at >= created_at) AND (finished_at >= started_at)))),
     CONSTRAINT execution_usage_ledger_status_check CHECK ((status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text])))
 );
+
+
+--
+-- Name: COLUMN execution_usage_ledger.memory_mb; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.execution_usage_ledger.memory_mb IS 'Allocated memory of the run (executions.memory_mb); billing uses (memory_mb + 8) MB per running second. NULL on rows recorded before ADR-171 amendment 1.';
 
 
 --
@@ -50886,6 +50910,7 @@ CREATE TABLE public.executions (
     input_file_bytes bigint,
     execution_class text DEFAULT 'standard'::text NOT NULL,
     environment_id uuid,
+    output_expired_at timestamp with time zone,
     CONSTRAINT executions_artifacts_check CHECK (((octet_length(artifacts) = 0) OR ((status = 'succeeded'::text) AND (octet_length(artifacts) <= max_output_bytes)))),
     CONSTRAINT executions_class_timeout_ms_check CHECK (((timeout_ms >= 100) AND (((execution_class = 'standard'::text) AND (timeout_ms <= 30000)) OR ((execution_class = 'extended'::text) AND (timeout_ms <= 300000))))),
     CONSTRAINT executions_cpu_millicores_check CHECK ((cpu_millicores = ANY (ARRAY[250, 500, 1000]))),
@@ -50920,6 +50945,13 @@ CREATE TABLE public.executions (
     CONSTRAINT executions_usage_check CHECK (((wall_time_ms >= 0) AND (cpu_time_ms >= 0) AND (peak_memory_mb >= 0))),
     CONSTRAINT executions_workflow_id_check CHECK (((workflow_id IS NULL) OR (workflow_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$'::text)))
 );
+
+
+--
+-- Name: COLUMN executions.output_expired_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.executions.output_expired_at IS 'When the retention sweep cleared this finished run''s result, stdout, stderr and inline artifacts (ADR-171 amendment 1); NULL while retained.';
 
 
 --
@@ -75024,8 +75056,8 @@ CREATE TABLE public.usage_daily (
     tail_seconds bigint DEFAULT 0 NOT NULL,
     meter_kind text DEFAULT 'app'::text NOT NULL,
     job_id uuid,
-    CONSTRAINT usage_daily_job_identity_check CHECK ((((meter_kind = 'app'::text) AND (job_id IS NULL)) OR ((meter_kind = 'job'::text) AND (job_id IS NOT NULL)))),
-    CONSTRAINT usage_daily_meter_kind_check CHECK ((meter_kind = ANY (ARRAY['app'::text, 'job'::text])))
+    CONSTRAINT usage_daily_job_identity_check_v2 CHECK ((((meter_kind = ANY (ARRAY['app'::text, 'execution'::text])) AND (job_id IS NULL)) OR ((meter_kind = 'job'::text) AND (job_id IS NOT NULL)))),
+    CONSTRAINT usage_daily_meter_kind_check_v2 CHECK ((meter_kind = ANY (ARRAY['app'::text, 'job'::text, 'execution'::text])))
 );
 
 
@@ -75089,9 +75121,10 @@ CREATE TABLE public.usage_minutes (
     job_run_id uuid,
     job_execution_class text,
     paused_mb_seconds bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT usage_minutes_app_or_job_chk CHECK ((((meter_kind = 'app'::text) AND (app_id IS NOT NULL) AND (job_id IS NULL)) OR ((meter_kind = 'job'::text) AND (app_id IS NULL) AND (job_id IS NOT NULL)))),
-    CONSTRAINT usage_minutes_job_execution_class_check CHECK ((((meter_kind = 'app'::text) AND (job_execution_class IS NULL) AND (job_run_id IS NULL)) OR ((meter_kind = 'job'::text) AND (job_execution_class = ANY (ARRAY['standard'::text, 'flexible'::text]))))),
-    CONSTRAINT usage_minutes_meter_kind_check CHECK ((meter_kind = ANY (ARRAY['app'::text, 'job'::text])))
+    execution_id uuid,
+    CONSTRAINT usage_minutes_app_or_job_chk_v2 CHECK ((((meter_kind = 'app'::text) AND (app_id IS NOT NULL) AND (job_id IS NULL) AND (execution_id IS NULL)) OR ((meter_kind = 'job'::text) AND (app_id IS NULL) AND (job_id IS NOT NULL) AND (execution_id IS NULL)) OR ((meter_kind = 'execution'::text) AND (app_id IS NULL) AND (job_id IS NULL) AND (execution_id IS NOT NULL)))),
+    CONSTRAINT usage_minutes_job_execution_class_check_v2 CHECK ((((meter_kind = 'app'::text) AND (job_execution_class IS NULL) AND (job_run_id IS NULL)) OR ((meter_kind = 'job'::text) AND (job_execution_class = ANY (ARRAY['standard'::text, 'flexible'::text]))) OR ((meter_kind = 'execution'::text) AND (job_execution_class IS NULL) AND (job_run_id IS NULL)))),
+    CONSTRAINT usage_minutes_meter_kind_check_v2 CHECK ((meter_kind = ANY (ARRAY['app'::text, 'job'::text, 'execution'::text])))
 );
 
 
@@ -75156,6 +75189,13 @@ COMMENT ON COLUMN public.usage_minutes.meter_kind IS 'Meter discriminator restor
 --
 
 COMMENT ON COLUMN public.usage_minutes.job_id IS 'jobs.id for meter_kind=job rows; NULL for app rows. The job may be deleted after metering.';
+
+
+--
+-- Name: COLUMN usage_minutes.execution_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.usage_minutes.execution_id IS 'executions.id for meter_kind=execution rows (ADR-171 amendment 1); NULL for app and job rows. The run may be purged after metering.';
 
 
 --
@@ -98851,6 +98891,13 @@ CREATE INDEX executions_claim_idx ON public.executions USING btree (created_at, 
 --
 
 CREATE INDEX executions_lease_expiry_idx ON public.executions USING btree (lease_expires_at, id) WHERE (status = ANY (ARRAY['restoring'::text, 'running'::text]));
+
+
+--
+-- Name: executions_output_retention_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX executions_output_retention_idx ON public.executions USING btree (finished_at, id) WHERE ((finished_at IS NOT NULL) AND (output_expired_at IS NULL));
 
 
 --

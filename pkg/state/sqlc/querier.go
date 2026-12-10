@@ -821,6 +821,14 @@ type Querier interface {
 	// memory, so it is emptied once the fork has been over for the retention
 	// window (api.AppForkExecOutputRetention). The command record stays.
 	ClearExpiredAppForkExecOutput(ctx context.Context, db DBTX, arg ClearExpiredAppForkExecOutputParams) (int64, error)
+	// ADR-171 amendment 1: clears the result, stdout, stderr and inline artifacts
+	// of finished code runs older than their account plan's log archive window,
+	// the same window as job logs, and deletes their stdout/stderr replay events.
+	// The run, its status, failure, usage and ledger row stay; output_expired_at
+	// marks it so an empty output reads as "no longer retained". plans and
+	// plan_days pair each plan with its window; an unlisted plan gets floor_days.
+	// executions_output_retention_idx holds only finished runs not yet cleared.
+	ClearExpiredExecutionOutput(ctx context.Context, db DBTX, arg ClearExpiredExecutionOutputParams) (ClearExpiredExecutionOutputRow, error)
 	// ADR-20261102183152: clears the stored stdout/stderr of finished job runs
 	// whose finish is older than their account plan's log retention. Runs, tasks
 	// and attempts stay; only log_content is emptied, with log_truncated set so
@@ -2338,6 +2346,14 @@ type Querier interface {
 	ExecutionRequestCancel(ctx context.Context, db DBTX, arg ExecutionRequestCancelParams) (Execution, error)
 	ExecutionRequeueExpiredRestores(ctx context.Context, db DBTX, arg ExecutionRequeueExpiredRestoresParams) ([]Execution, error)
 	ExecutionUsageByAccount(ctx context.Context, db DBTX, arg ExecutionUsageByAccountParams) (ExecutionUsageByAccountRow, error)
+	// ADR-171 amendment 1: a run bills (memory_mb + 8) MB per running second,
+	// whole seconds rounded up, like app instances and job tasks. A run that never
+	// reached a VM (no started_at) costs nothing. The run is its own instance
+	// identity and its finishing minute the row's minute, so a retry or recovery
+	// of the terminal write is a no-op. Written in the transaction that records
+	// the ledger row; the usage_minutes triggers keep financial evidence and the
+	// month totals in step.
+	ExecutionUsageMinuteRecord(ctx context.Context, db DBTX, arg ExecutionUsageMinuteRecordParams) error
 	// The execution ID is the idempotency key. Recording from the terminal
 	// execution row keeps usage and the lifecycle projection in lockstep and
 	// makes retries/recovery harmless.

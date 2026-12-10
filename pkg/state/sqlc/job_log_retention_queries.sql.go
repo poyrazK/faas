@@ -9,6 +9,67 @@ import (
 	"context"
 )
 
+const clearExpiredExecutionOutput = `-- name: ClearExpiredExecutionOutput :one
+WITH due AS MATERIALIZED (
+    SELECT e.id
+      FROM executions e
+      LEFT JOIN accounts a ON a.id = e.account_id
+     WHERE e.finished_at IS NOT NULL
+       AND e.output_expired_at IS NULL
+       AND e.finished_at < now() - $1::integer * interval '1 day'
+       AND e.finished_at < now() - coalesce(
+             ($2::integer[])[array_position($3::text[], a.plan)],
+             $1::integer) * interval '1 day'
+     ORDER BY e.finished_at, e.id
+     LIMIT $4::integer
+), cleared AS (
+    UPDATE executions e
+       SET result = NULL, result_bytes = 0, stdout = '', stderr = '',
+           artifacts = '\x'::bytea, output_expired_at = now()
+      FROM due
+     WHERE e.id = due.id AND e.output_expired_at IS NULL
+    RETURNING e.id
+), removed_events AS (
+    DELETE FROM execution_events ev
+     USING cleared
+     WHERE ev.execution_id = cleared.id AND ev.event_type IN ('stdout', 'stderr')
+    RETURNING 1
+)
+SELECT (SELECT count(*) FROM cleared)::bigint AS runs,
+       (SELECT count(*) FROM removed_events)::bigint AS events
+`
+
+type ClearExpiredExecutionOutputParams struct {
+	FloorDays int32
+	PlanDays  []int32
+	Plans     []string
+	MaxRuns   int32
+}
+
+type ClearExpiredExecutionOutputRow struct {
+	Runs   int64
+	Events int64
+}
+
+// ADR-171 amendment 1: clears the result, stdout, stderr and inline artifacts
+// of finished code runs older than their account plan's log archive window,
+// the same window as job logs, and deletes their stdout/stderr replay events.
+// The run, its status, failure, usage and ledger row stay; output_expired_at
+// marks it so an empty output reads as "no longer retained". plans and
+// plan_days pair each plan with its window; an unlisted plan gets floor_days.
+// executions_output_retention_idx holds only finished runs not yet cleared.
+func (q *Queries) ClearExpiredExecutionOutput(ctx context.Context, db DBTX, arg ClearExpiredExecutionOutputParams) (ClearExpiredExecutionOutputRow, error) {
+	row := db.QueryRow(ctx, clearExpiredExecutionOutput,
+		arg.FloorDays,
+		arg.PlanDays,
+		arg.Plans,
+		arg.MaxRuns,
+	)
+	var i ClearExpiredExecutionOutputRow
+	err := row.Scan(&i.Runs, &i.Events)
+	return i, err
+}
+
 const clearExpiredJobRunLogs = `-- name: ClearExpiredJobRunLogs :one
 WITH candidate AS MATERIALIZED (
     SELECT r.id, r.finished_at, r.tasks

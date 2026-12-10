@@ -31,6 +31,10 @@ type JobLogsCleared struct {
 	Runs     int64
 	Tasks    int64
 	Attempts int64
+	// ExecutionRuns and ExecutionEvents count code runs whose output the same
+	// pass cleared (ADR-171 amendment 1) and the replay events it deleted.
+	ExecutionRuns   int64
+	ExecutionEvents int64
 }
 
 // JobLogRetentionWindows returns each plan's job log window, its runtime log
@@ -75,6 +79,28 @@ func RetentionOnceJobLogs(ctx context.Context, store state.JobLogRetentionStore)
 		total.Tasks += got.Tasks
 		total.Attempts += got.Attempts
 		if !got.More {
+			return retentionOnceExecutionOutput(ctx, store, batch, total)
+		}
+	}
+	return total, ErrRetentionBatchCap
+}
+
+// retentionOnceExecutionOutput clears expired code-run output with the job
+// log windows (ADR-171 amendment 1) when the store supports it, in bounded
+// batches like the job log sweep.
+func retentionOnceExecutionOutput(ctx context.Context, store state.JobLogRetentionStore, batch state.JobLogRetentionBatch, total JobLogsCleared) (JobLogsCleared, error) {
+	executions, ok := store.(state.ExecutionOutputRetentionStore)
+	if !ok {
+		return total, nil
+	}
+	for i := 0; i < MaxRetentionBatches; i++ {
+		got, err := executions.ClearExpiredExecutionOutput(ctx, batch)
+		if err != nil {
+			return total, fmt.Errorf("execution output retention (batch %d, runs cleared so far %d): %w", i, total.ExecutionRuns, err)
+		}
+		total.ExecutionRuns += got.Runs
+		total.ExecutionEvents += got.Events
+		if !got.More {
 			return total, nil
 		}
 	}
@@ -95,7 +121,8 @@ func JobLogRetentionLoop(ctx context.Context, store state.JobLogRetentionStore, 
 		if log == nil {
 			return
 		}
-		attrs := []any{"runs_cleared", cleared.Runs, "tasks_cleared", cleared.Tasks, "attempts_cleared", cleared.Attempts}
+		attrs := []any{"runs_cleared", cleared.Runs, "tasks_cleared", cleared.Tasks, "attempts_cleared", cleared.Attempts,
+			"execution_runs_cleared", cleared.ExecutionRuns, "execution_events_deleted", cleared.ExecutionEvents}
 		switch {
 		case err == nil:
 			log.Info("job log retention tick ok", attrs...)

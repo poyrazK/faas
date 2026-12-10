@@ -24,7 +24,7 @@ func newJobLogRetentionMetrics(reg *prometheus.Registry, now func() time.Time) *
 		now: now,
 		cleared: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "meterd_job_logs_retention_cleared_total",
-			Help: "Job rows whose stored output plan-aware retention cleared, by table (job_runs, job_tasks, job_task_attempts).",
+			Help: "Job and code-run rows whose stored output plan-aware retention cleared, by table (job_runs, job_tasks, job_task_attempts, executions, execution_events).",
 		}, []string{"table"}),
 		lastSuccess: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "meterd_job_logs_retention_last_success_timestamp_seconds",
@@ -42,6 +42,7 @@ func newJobLogRetentionMetrics(reg *prometheus.Registry, now func() time.Time) *
 func (m *jobLogRetentionMetrics) observe(cleared meter.JobLogsCleared, err error) {
 	for table, n := range map[string]int64{
 		"job_runs": cleared.Runs, "job_tasks": cleared.Tasks, "job_task_attempts": cleared.Attempts,
+		"executions": cleared.ExecutionRuns, "execution_events": cleared.ExecutionEvents,
 	} {
 		if n > 0 {
 			m.cleared.WithLabelValues(table).Add(float64(n))

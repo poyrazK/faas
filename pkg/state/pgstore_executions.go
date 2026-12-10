@@ -158,6 +158,13 @@ func recordExecutionUsage(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, ex
 	if err := q.ExecutionUsageRecord(ctx, db, executionID); err != nil {
 		return fmt.Errorf("record execution usage: %w", err)
 	}
+	// ADR-171 amendment 1: the billed minute row, in the same transaction as
+	// the ledger row, at the per-VM rate apps and job tasks bill.
+	if err := q.ExecutionUsageMinuteRecord(ctx, db, sqlc.ExecutionUsageMinuteRecordParams{
+		OverheadMb: api.PerVMOverheadMB, ExecutionID: executionID,
+	}); err != nil {
+		return fmt.Errorf("record execution billed usage: %w", err)
+	}
 	return nil
 }
 

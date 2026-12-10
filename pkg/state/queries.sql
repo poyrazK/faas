@@ -7948,16 +7948,40 @@ WHERE payload.execution_id = candidates.execution_id;
 -- makes retries/recovery harmless.
 INSERT INTO execution_usage_ledger (
     execution_id, account_id, runtime, status, wall_time_ms, cpu_time_ms,
-    peak_memory_mb, output_bytes, started_at, finished_at, created_at
+    peak_memory_mb, output_bytes, started_at, finished_at, created_at, memory_mb
 )
 SELECT id, account_id, runtime, status, wall_time_ms, cpu_time_ms,
        peak_memory_mb,
        (result_bytes + octet_length(stdout) + octet_length(stderr) + octet_length(artifacts))::bigint,
-       started_at, finished_at, created_at
+       started_at, finished_at, created_at, memory_mb
 FROM executions
 WHERE id = sqlc.arg(execution_id)
   AND status IN ('succeeded', 'failed', 'timed_out', 'out_of_memory', 'cancelled')
 ON CONFLICT (execution_id) DO NOTHING;
+
+-- name: ExecutionUsageMinuteRecord :exec
+-- ADR-171 amendment 1: a run bills (memory_mb + 8) MB per running second,
+-- whole seconds rounded up, like app instances and job tasks. A run that never
+-- reached a VM (no started_at) costs nothing. The run is its own instance
+-- identity and its finishing minute the row's minute, so a retry or recovery
+-- of the terminal write is a no-op. Written in the transaction that records
+-- the ledger row; the usage_minutes triggers keep financial evidence and the
+-- month totals in step.
+INSERT INTO usage_minutes (
+    account_id, app_id, job_id, execution_id, meter_kind, instance_id, minute,
+    mb_seconds, requests, cpu_usec
+)
+SELECT e.account_id, NULL, NULL, e.id, 'execution', e.id,
+       date_trunc('minute', e.finished_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+       (e.memory_mb::bigint + sqlc.arg(overhead_mb)::bigint) * ceil(e.wall_time_ms / 1000.0)::bigint,
+       0, e.cpu_time_ms * 1000
+FROM executions e
+WHERE e.id = sqlc.arg(execution_id)
+  AND e.status IN ('succeeded', 'failed', 'timed_out', 'out_of_memory', 'cancelled')
+  AND e.started_at IS NOT NULL
+  AND e.finished_at IS NOT NULL
+  AND e.wall_time_ms > 0
+ON CONFLICT (instance_id, minute) DO NOTHING;
 
 -- name: ExecutionUsageByAccount :one
 SELECT
