@@ -148,8 +148,8 @@ const defaultAppLogsBackstop = 10 * time.Minute
 //
 //	RequireLimited (auth + AuthLimit) -> RequireMFA -> RequireScope -> inner
 //
-// RequireScope uses api.ScopesReadSurface — the same set apid's
-// pre-PR-2 route used. RequireLimited shares the per-IP bucket
+// RequireScope admits existing read principals and the app-bound logs-only
+// token. RequireLimited shares the per-IP bucket
 // with the apid routes so a customer cannot bypass the §11
 // rate-limit by switching gateways.
 func (h *AppLogsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -167,7 +167,7 @@ func (h *AppLogsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	inner := mwauth.AccountHandler(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		h.stream(w, r, acct, slug)
 	})
-	chain := h.Auth.RequireScope(api.ScopesReadSurface...)(h.Auth.RequireMFA(logsReleased(h.CapabilityAllowed, appaccess.Wrap(h.Store, h.Auth.Audit, inner))))
+	chain := h.Auth.RequireScope(api.ScopeAdmin, api.ScopeAppsRead, api.ScopeLogsRead)(h.Auth.RequireMFA(logsReleased(h.CapabilityAllowed, appaccess.Wrap(h.Store, h.Auth.Audit, inner))))
 	h.Auth.RequireLimited(chain)(w, r)
 }
 

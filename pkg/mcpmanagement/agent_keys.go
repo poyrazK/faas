@@ -65,7 +65,12 @@ func (r *remoteServer) serveAgentKey(w http.ResponseWriter, req *http.Request, n
 		r.challenge(w)
 		return
 	}
-	if !agentKeyScopesUsable(account.KeyScopes) {
+	logsOnly := api.IsAppLogsOnlyScope(account.KeyScopes)
+	if logsOnly && (account.KeyApp == nil || !api.ValidDeployTokenFormat(token)) {
+		r.challenge(w)
+		return
+	}
+	if !logsOnly && !agentKeyScopesUsable(account.KeyScopes) {
 		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="agent apps:read"`)
 		oauthError(w, http.StatusForbidden, "insufficient_scope", "This API key is not an agent key. Create one for your agent with `gregale key create <name> --scopes agent,deploy:write` (add secrets:request, storage:manage or postgres:manage,postgres:read as needed), or `--scopes agent,sandboxes:write` for an agent that only uses sandboxes, or connect with OAuth.")
 		return
@@ -74,7 +79,7 @@ func (r *remoteServer) serveAgentKey(w http.ResponseWriter, req *http.Request, n
 		r.challenge(w)
 		return
 	}
-	if r.opts.AgentKeyToolsetSelection {
+	if r.opts.AgentKeyToolsetSelection && !logsOnly {
 		values := req.Header.Values(agentKeyToolsetsHeader)
 		if len(values) > 1 || len(values) == 1 && (len(values[0]) > 256 || strings.TrimSpace(values[0]) == "") {
 			oauthError(w, http.StatusBadRequest, "invalid_request", "Provide one non-empty Gregale-MCP-Toolsets header")
@@ -138,7 +143,14 @@ func (r *remoteServer) holdKeyConnection(hash, accountID string, scopes []string
 		r.keyConns[hash] = c
 	}
 	if c.server == nil {
-		server, management, err := newManagementServer(c.client, r.keyOptions(c))
+		var server *mcp.Server
+		var management *management
+		var err error
+		if api.IsAppLogsOnlyScope(c.scopes) {
+			server, err = newLogsOnlyServer(c.client, r.keyOptions(c))
+		} else {
+			server, management, err = newManagementServer(c.client, r.keyOptions(c))
+		}
 		if err != nil {
 			delete(r.keyConns, hash)
 			return nil, nil, err
