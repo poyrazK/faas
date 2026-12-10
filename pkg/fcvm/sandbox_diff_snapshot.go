@@ -177,11 +177,11 @@ func (v *JailerVMM) sandboxDiffParent(instance, root string, native bool) (*os.F
 // into a vmmd temp file (TMPDIR, the node's /srv/fc filesystem, so parent
 // clones into it) and returns that file's path. diffPath is removed on
 // success.
-func (v *JailerVMM) mergeDiffCapture(ctx context.Context, l Lease, parent *os.File, diffPath string) (string, error) {
+func (v *JailerVMM) mergeDiffCapture(ctx context.Context, l Lease, parent *os.File, diffPath string) (string, int64, error) {
 	start := time.Now()
 	tmp, err := os.CreateTemp("", snapshotTempPattern(l.Instance, ".mem"))
 	if err != nil {
-		return "", fmt.Errorf("alloc merged image: %w", err)
+		return "", 0, fmt.Errorf("alloc merged image: %w", err)
 	}
 	path := tmp.Name()
 	_ = tmp.Close()
@@ -189,12 +189,12 @@ func (v *JailerVMM) mergeDiffCapture(ctx context.Context, l Lease, parent *os.Fi
 	size, reflinked, err := mergeDiffSnapshot(ctx, parent, diffPath, path)
 	if err != nil {
 		_ = os.Remove(path)
-		return "", err
+		return "", 0, err
 	}
 	_ = os.Remove(diffPath)
 	slog.Default().Info("vmm: diff capture merged", "instance", l.Instance, "mem_bytes", size,
 		"diff_bytes", diffBytes, "reflink", reflinked, "merge_ms", time.Since(start).Milliseconds())
-	return path, nil
+	return path, diffBytes, nil
 }
 
 // openDiffParent opens a capture's exported image to be the next capture's
