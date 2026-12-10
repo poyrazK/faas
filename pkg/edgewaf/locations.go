@@ -57,6 +57,10 @@ func matchLocation(d types.MatchData) string {
 		d.Value() == key {
 		return name
 	}
+	if name == "REQUEST_HEADERS" {
+		// Header names are case-insensitive; one name, one location.
+		key = strings.ToLower(key)
+	}
 	return name + ":" + key
 }
 

