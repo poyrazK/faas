@@ -3009,3 +3009,10 @@ func (s *server) SetAnalyticsArchiveForTest(objects analyticsarchive.Objects) {
 func RunAnalyticsArchivePass(s *server, now time.Time) {
 	s.runAnalyticsArchivePass(context.Background(), now, nil, &analyticsarchive.RunState{})
 }
+
+// Workload credential metrics (ADR-20261210085843).
+var WorkloadCredentialResult = workloadCredentialResult
+
+func RecordWorkloadCredential(reg prometheus.Registerer, grant, result string) {
+	newWorkloadCredentialMetrics(reg, "apid").record(grant, result)
+}

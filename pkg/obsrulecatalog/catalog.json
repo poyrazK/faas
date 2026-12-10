@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "8c583af388ec78bc69cc6a2eca1d2132568513b239a0d69239a4dc2a9365a833",
+      "revision": "5260b3a7b11a1dc9658aa0fb4a9af8d87f609cf564eb75a411bf9b1a4a66bb86",
       "files": [
         "faas.rules.yml"
       ],
@@ -6302,6 +6302,19 @@
           }
         },
         {
+          "id": "d12c794b60163c59a7a1054e1cce3bac780f94200b28d7524f9bba54f0aee5a1",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_object_storage",
+          "rule_name": "FaasWorkloadObjectCredentialsFailing",
+          "definition": {
+            "expression_hash": "4beceaa48ad4f8533b8a8fd18ba9848666c4d56bbcf0f3dc735b201bdf88d1a4",
+            "labels_hash": "0ace63790655153ccbb75cf6c11ec87887258af6b419183d05826e2494241f58",
+            "for_seconds": 600,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "69b8ad4c2796f5b83c0d0280257cfbe0880a4f518f8a505b34a2c42f8a514790"
+          }
+        },
+        {
           "id": "d176101fb9b91970d784362a4b9e56c27b637534f5053b4d43ed0494628d48af",
           "file_name": "faas.rules.yml",
           "group_name": "faas_customer_observability",
@@ -7709,7 +7722,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "c95fb078a2a21b07aa4393026051ced665828218f3a6afdbdb28a45c2a60901e",
+      "revision": "125ff7115d4777b258da0b39a94860917b77f4bff9661152eb25828f3ff635a1",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -14281,6 +14294,19 @@
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
             "fingerprint": "8ed7e5b9fd1dc209fb31c22becde62a41c0217fb68f3ca050947e35891a0d7c5"
+          }
+        },
+        {
+          "id": "d12c794b60163c59a7a1054e1cce3bac780f94200b28d7524f9bba54f0aee5a1",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_object_storage",
+          "rule_name": "FaasWorkloadObjectCredentialsFailing",
+          "definition": {
+            "expression_hash": "4beceaa48ad4f8533b8a8fd18ba9848666c4d56bbcf0f3dc735b201bdf88d1a4",
+            "labels_hash": "0ace63790655153ccbb75cf6c11ec87887258af6b419183d05826e2494241f58",
+            "for_seconds": 600,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "69b8ad4c2796f5b83c0d0280257cfbe0880a4f518f8a505b34a2c42f8a514790"
           }
         },
         {
