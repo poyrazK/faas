@@ -26,6 +26,9 @@ turns, tool use, tokens, cost and time. The variants:
   no-text  the tree variant's tools without find_text and clicks by text,
           as before amendment 25 (compare with tree; the image needs
           tesseract-ocr for tree's text answers)
+  no-choose-file  the tree variant's tools without choose_file, as before
+          amendment 26: the agent works file dialogs with the mouse and
+          keyboard (compare with tree on desktop_tasks_long.json)
   hosted  gregale_desktop, the stateless agents' tool, through the real
           platform: TestMetalAgentDesktopTool's bridge (--bridge) runs each
           call through apid, agentd, schedd and vmmd in a desktop VM
@@ -60,7 +63,7 @@ import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
 
 TASKS = HERE / "desktop_tasks.json"
 REPO = HERE.parent.parent
-VARIANTS = ("tree", "pixels", "tree-always", "full-size", "one-step", "no-text", "hosted")
+VARIANTS = ("tree", "pixels", "tree-always", "full-size", "one-step", "no-text", "no-choose-file", "hosted")
 SERVER = "desktop"
 TOOLS = (f"mcp__{SERVER}__gregale_screenshot_sandbox_desktop", f"mcp__{SERVER}__gregale_act_sandbox_desktop")
 HOSTED_TOOLS = (f"mcp__{SERVER}__gregale_desktop",)
@@ -358,6 +361,8 @@ def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, 
         args.append("-one-step")
     elif variant == "no-text":
         args.append("-no-text")
+    elif variant == "no-choose-file":
+        args.append("-no-choose-file")
     if docker.ssh:
         args += ["-ssh", docker.ssh] + (["-ssh-key", docker.ssh_key] if docker.ssh_key else [])
     if docker.sudo:
