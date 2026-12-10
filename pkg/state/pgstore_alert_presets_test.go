@@ -110,8 +110,8 @@ func TestPg_AlertPresetCatalog_ListOrdered(t *testing.T) {
 	// security and edge WAF seeds plus MCP readiness, route insight
 	// (ADR-20261020161310) and route alert (ADR-20261028110044) seeds ship 35
 	// rows. This test pins the count and (category, name) ordering shape.
-	if len(got) != 39 {
-		t.Errorf("catalog row count = %d; want 39 (base + safe-releases + B3 + O2 + login-abuse + automation + edge security + edge WAF + MCP readiness + route insight + route alert + AI budget alert + boot/job failure + missed cron run seeds)", len(got))
+	if len(got) != 42 {
+		t.Errorf("catalog row count = %d; want 42 (base + safe-releases + B3 + O2 + login-abuse + automation + edge security + edge WAF + MCP readiness + route insight + route alert + AI budget alert + boot/job failure + missed cron run + cache + MCP error spike seeds)", len(got))
 	}
 	// Verify (category, name) order is sorted.
 	for i := 1; i < len(got); i++ {
@@ -317,6 +317,9 @@ func TestPg_AlertPresetCatalog_AllEnabledAfterFlip(t *testing.T) {
 		"boot_failing":                       true,
 		"job_failures":                       true,
 		"cron_missed":                        true,
+		"cache_memory_high":                  true,
+		"cache_reset":                        true,
+		"mcp_error_spike":                    true,
 		"mcp_readiness_unhealthy":            true,
 		"mcp_oauth_issuance_unknown":         true,
 		"mcp_oauth_reauthorization_required": true,
