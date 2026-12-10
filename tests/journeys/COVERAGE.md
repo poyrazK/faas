@@ -51,7 +51,14 @@ consumer linked to the issuer and subject (`sign_in_becomes_customer`), the
 account tools in `tools/list` (`account_tools_listed`), the cap refused in MCP
 terms with `consumer_plan_limit_exceeded` while other tools still answer
 (`tool_cap_refuses`), seller stats showing the OAuth sign-up and the tool's
-units (`seller_stats`), per-customer upstream credentials (ADR-20261206150000,
+units (`seller_stats`), server status and consumer email (ADR-20261209184217,
+skipped without the `mcp_server_status` flag: the customer's calls in
+`mcp server uptime` with latency (`server_uptime`), no public status block
+until `listing publish --show-status`, then a 90-day strip and 30-day window
+without call counts (`listing_status_opt_in`), and `mcp server email set
+on|off` read back (`consumer_email_toggled`); not covered: an email actually
+sent after a breaking deploy, which needs a verified OAuth address and an
+inbox), per-customer upstream credentials (ADR-20261206150000,
 skipped without the `mcp_consumer_credentials` flag: a required field declared
 (`credential_declared`), a tool call refused before wake with `-32042` and the
 customer's hosted page (`credential_required_elicits`), the value set on the
