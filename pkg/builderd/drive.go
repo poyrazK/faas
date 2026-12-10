@@ -88,7 +88,7 @@ func stageServiceContextArchives(root string, archives map[int]string) error {
 }
 
 func copyRegularFile(src, dst string) error {
-	in, err := os.Open(src)
+	in, err := os.Open(src) //nolint:forbidigo // a builderd download under its own cache dir, not a customer path
 	if err != nil {
 		return err
 	}

@@ -31,7 +31,7 @@ func (b *Builderd) exportBuildImage(ctx context.Context, app state.App, dep stat
 	if b.sourceStorage == nil {
 		return errors.New("keeping a built image for other services needs object storage")
 	}
-	f, err := os.Open(layerPath)
+	f, err := os.Open(layerPath) //nolint:forbidigo // the build's own export or cache artifact, the path CompleteBuild records
 	if err != nil {
 		return fmt.Errorf("open built image: %w", err)
 	}

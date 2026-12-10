@@ -109,7 +109,7 @@ func unpackServiceContexts(m api.BuildManifest, root string) error {
 // unpackOCIArchive extracts the regular files and directories of an OCI
 // image archive into dir. Any other entry, or a path outside dir, fails.
 func unpackOCIArchive(archive, dir string) error {
-	f, err := os.Open(archive)
+	f, err := os.Open(archive) //nolint:forbidigo // builderd staged this fixed path on the builder drive; entries are checked below
 	if err != nil {
 		return fmt.Errorf("open image archive: %w", err)
 	}
