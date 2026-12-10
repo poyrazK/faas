@@ -133,6 +133,41 @@ func TestWorkloadObjectCredentialsCachesRefusals(t *testing.T) {
 	}
 }
 
+// apid's 5xx (its store is down) is held a few seconds, not refetched on
+// every SDK client (ADR-20261210085843 amendment 1).
+func TestWorkloadObjectCredentialsHoldsOutagesBriefly(t *testing.T) {
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	asked := 0
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, "workload_caller_unavailable", "x", "x"))
+	}))
+	defer apiServer.Close()
+	rememberWorkloadAPIURL([]string{"GREGALE_API_URL=" + strings.Replace(apiServer.URL, "http://", "https://", 1)})
+	defer rememberWorkloadAPIURL([]string{"GREGALE_API_URL=" + defaultWorkloadAPIURL})
+	identity := func(string) (workloadIdentityGuestResponse, error) {
+		return workloadIdentityGuestResponse{AccessToken: "eyJ.t"}, nil
+	}
+	creds := newWorkloadObjectCredentials(identity, &http.Client{Transport: rewriteToHTTP{}}, func() time.Time { return now }, func() uint64 { return 0 })
+	get := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		creds.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, workloadObjectCredentialsPath, nil))
+		return rec
+	}
+	if rec := get(); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "credentials_unavailable") {
+		t.Fatalf("outage: %d %s", rec.Code, rec.Body)
+	}
+	get()
+	if asked != 1 {
+		t.Fatalf("outage not held: %d", asked)
+	}
+	now = now.Add(workloadObjectCredentialsOutageTTL)
+	get()
+	if asked != 2 {
+		t.Fatalf("outage held past its TTL: %d", asked)
+	}
+}
+
 func TestRememberWorkloadAPIURLAcceptsHTTPSOnly(t *testing.T) {
 	defer rememberWorkloadAPIURL([]string{"GREGALE_API_URL=" + defaultWorkloadAPIURL})
 	rememberWorkloadAPIURL([]string{"GREGALE_API_URL=http://evil.example"})
