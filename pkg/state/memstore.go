@@ -6868,6 +6868,9 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 	if err := d.checkStagedPreviewRouteTraffic(newPercent); err != nil {
 		return Deployment{}, err
 	}
+	if err := d.checkMCPDeployBehaviorTraffic(newPercent); err != nil {
+		return Deployment{}, err
+	}
 	if err := d.checkStagedBrowserTraffic(newPercent); err != nil {
 		return Deployment{}, err
 	}

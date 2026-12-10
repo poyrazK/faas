@@ -9491,12 +9491,12 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 
 	// (2) Confirm the target row is 'live'. A superseded/failed row
 	// can't accept traffic — operators route traffic to live rows.
-	targetState := Deployment{ID: id}
+	targetState := Deployment{ID: id, AppID: appID}
 	if err := tx.QueryRow(ctx,
-		`select status, traffic_percent, coalesce(commit_sha, ''), stage_state,
+		`select status, traffic_percent, coalesce(commit_sha, ''), stage_state, api_hosting_receipt,
 		        rollout_state, canary_total_steps, rollout_completed_at
 		   from deployments where id = $1`,
-		id).Scan(&targetState.Status, &targetState.TrafficPercent, &targetState.CommitSHA, &targetState.StageState,
+		id).Scan(&targetState.Status, &targetState.TrafficPercent, &targetState.CommitSHA, &targetState.StageState, &targetState.APIHostingReceipt,
 		&targetState.RolloutState, &targetState.CanaryTotalSteps, &targetState.RolloutCompletedAt); err != nil {
 		return Deployment{}, fmt.Errorf("state: read deployment status %s: %w", id, err)
 	}
@@ -9508,6 +9508,9 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		return Deployment{}, ErrReviewedCanaryAborted
 	}
 	if err := targetState.checkStagedPreviewRouteTraffic(newPercent); err != nil {
+		return Deployment{}, err
+	}
+	if err := targetState.checkMCPDeployBehaviorTraffic(newPercent); err != nil {
 		return Deployment{}, err
 	}
 	if err := targetState.checkStagedBrowserTraffic(newPercent); err != nil {

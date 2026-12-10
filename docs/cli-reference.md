@@ -13874,7 +13874,7 @@ Run reviewed MCP application smoke fixtures
 
 Pin the candidate catalog, verify MCP discovery and promote
 
-`gregale mcp server deploy [--path <DIR>] --name <SLUG> [--size <SIZE>] [--profile <SIZE>] [--token-env <ENV>] [--secrets-file <PATH>] [--release-policy <PATH>] [--validate-url <URL>] [--fixtures <PATH>] [--allow-tool-execution] [--check-behavior] [--behavior-token-env <ENV>] [--access-audit <PLACEMENT>] [--access-audit-algorithms <LIST>] [--idempotency-key <KEY>] [--expected-serving-deployment <ID>] [--expected-app-id <ID>] [--require-catalog-pin] [--publication-id <SHA256>] [--require-reviewed-tools] [--mcp-task-migration-override] [--timeout <SECONDS>]`
+`gregale mcp server deploy [--path <DIR>] --name <SLUG> [--size <SIZE>] [--profile <SIZE>] [--token-env <ENV>] [--secrets-file <PATH>] [--release-policy <PATH>] [--validate-url <URL>] [--fixtures <PATH>] [--allow-tool-execution] [--check-behavior] [--access-audit <PLACEMENT>] [--access-audit-algorithms <LIST>] [--idempotency-key <KEY>] [--expected-serving-deployment <ID>] [--expected-app-id <ID>] [--require-catalog-pin] [--publication-id <SHA256>] [--require-reviewed-tools] [--mcp-task-migration-override] [--timeout <SECONDS>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -13888,8 +13888,7 @@ Pin the candidate catalog, verify MCP discovery and promote
 | `--validate-url <URL>` | pre-upload compatibility gate endpoint |  |
 | `--fixtures <PATH>` | candidate smoke fixtures |  |
 | `--allow-tool-execution` | execute reviewed tool fixtures once |  |
-| `--check-behavior` | run read-only gregale-mcp.tests.json checks before promotion |  |
-| `--behavior-token-env <ENV>` | separate least-privilege MCP test bearer token for --check-behavior |  |
+| `--check-behavior` | require platform behavior checks from gregale-mcp.tests.json before promotion |  |
 | `--access-audit <PLACEMENT>` | optional stored-policy gate with gateway or guest-only placement | one of `gateway` · `guest-only` |
 | `--access-audit-algorithms <LIST>` | reviewed gateway algorithms for --access-audit (default RS256,ES256) |  |
 | `--idempotency-key <KEY>` | retry identity printed by a failed submission |  |

@@ -66,6 +66,13 @@ func (h *Handler) finishHostingVerification(ctx context.Context, app state.App, 
 		smokeErr = errors.New("the selected PR preview response check did not run")
 		smoke.ErrorCode = apihostingreceipt.SmokeErrorVerificationUnavailable
 	}
+	if spec := dep.MCPDeployBehavior(); smokeErr == nil && spec != nil && smoke.Status != apihostingreceipt.SmokeFailed {
+		report := smoke.MCPDeployBehavior
+		if report == nil || report.ChecksSHA256 != spec.SHA256 || report.Passed < 1 || report.Failed != 0 || report.Overridden {
+			smokeErr = errors.New("the required MCP deployment behavior checks did not pass")
+			smoke.ErrorCode = apihostingreceipt.SmokeErrorMCPBehaviorFailed
+		}
+	}
 	if smokeErr == nil && required && smoke.Status != apihostingreceipt.SmokeVerified {
 		smoke.Status = apihostingreceipt.SmokeFailed
 		if smoke.ErrorCode == "" || h.hostingSmoke == nil {

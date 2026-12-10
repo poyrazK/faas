@@ -365,6 +365,8 @@ func bindingPromotionWriteProblem(err error, report api.BindingCheckReport, expi
 		return stagedGitHubCheckProblem("Refresh the release and retry promotion after its required job passes.")
 	case errors.Is(err, state.ErrDeploymentCheckPolicyChanged):
 		return deploymentCheckPolicyChangedProblem()
+	case errors.Is(err, state.ErrMCPDeployBehaviorRequired):
+		return api.NewProblem(http.StatusConflict, api.CodeMCPBehaviorFailed, "MCP behavior evidence required", "This deployment must pass the platform behavior checks before it receives traffic.")
 	case errors.Is(err, state.ErrStagedBrowserCheckRequired):
 		return stagedBrowserGateProblem("The exact staged deployment must pass its browser check before it receives traffic.")
 	case errors.Is(err, state.ErrTrafficChangeDuringCanary):

@@ -2684,6 +2684,8 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			api.WriteProblem(w, deploymentCheckPolicyChangedProblem())
 		case errors.Is(err, state.ErrStagedPreviewRouteRequired):
 			api.WriteProblem(w, stagedPreviewRouteProblem("The saved preview route must pass on this exact staged release before it receives traffic."))
+		case errors.Is(err, state.ErrMCPDeployBehaviorRequired):
+			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeMCPBehaviorFailed, "MCP behavior evidence required", "This deployment must pass the platform behavior checks before it receives traffic."))
 		case errors.Is(err, state.ErrStagedBrowserCheckRequired):
 			api.WriteProblem(w, stagedBrowserGateProblem("The exact staged deployment must pass its browser check before it receives traffic."))
 		case errors.Is(err, state.ErrTrafficChangeDuringCanary):
@@ -7131,7 +7133,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		StagedReview:      d.StagedReview,
 		PromotionHold:     promotionHold,
 		WorkerDrain:       workerDrain,
-		StageState:        append(json.RawMessage(nil), d.StageState...),
+		StageState:        d.PublicStageState(),
 		ID:                d.ID,
 		AppID:             d.AppID,
 		Revision:          d.Revision, // ADR-198 — the `v42` handle.

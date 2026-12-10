@@ -62,6 +62,7 @@ type deployIdempotencyIntent struct {
 	ProjectSlug              string                        `json:"project_slug,omitempty"`
 	DeployOnly               string                        `json:"deploy_only,omitempty"`
 	DeployExclude            string                        `json:"deploy_exclude,omitempty"`
+	MCPDeployBehavior        *api.MCPDeployBehaviorSpec    `json:"mcp_deploy_behavior,omitempty"`
 	MCPTaskMigrationOverride bool                          `json:"mcp_task_migration_override,omitempty"`
 }
 

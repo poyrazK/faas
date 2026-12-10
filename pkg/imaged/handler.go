@@ -4291,8 +4291,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 	verificationStarted := time.Now()
 	stagedResponseRequired := dep.StagedResponsePath() != ""
 	previewResponseRequired := dep.PreviewResponseContractSHA() != ""
-	smokeRequired := h.hostingSmokeRequired || stagedResponseRequired || previewResponseRequired || (ready == nil && dep.CanaryTotalSteps > 0)
-	hostingReceiptEnabled := stagedResponseRequired || previewResponseRequired || (ready == nil && (h.hostingSmoke != nil || smokeRequired))
+	behaviorRequired := dep.MCPDeployBehavior() != nil
+	smokeRequired := behaviorRequired || h.hostingSmokeRequired || stagedResponseRequired || previewResponseRequired || (ready == nil && dep.CanaryTotalSteps > 0)
+	hostingReceiptEnabled := behaviorRequired || stagedResponseRequired || previewResponseRequired || (ready == nil && (h.hostingSmoke != nil || smokeRequired))
 	if _, ok := h.store.(state.DeploymentHostingReceiptStore); ready == nil && ok {
 		hostingReceiptEnabled = true
 	}

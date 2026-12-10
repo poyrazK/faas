@@ -3482,6 +3482,7 @@ func (d Deployment) DeploymentAliasActive() bool {
 // the shape so unit tests can exercise the read path without
 // spinning Postgres.
 type StageState struct {
+	MCPDeployBehavior            *api.MCPDeployBehaviorSpec          `json:"mcp_deploy_behavior,omitempty"`
 	Rebuild                      *api.DeploymentRebuildSource        `json:"rebuild,omitempty"`
 	PreviewResponseContractSHA   string                              `json:"preview_response_contract_sha256,omitempty"`
 	PreviewVerification          *api.PreviewVerificationResponse    `json:"preview_verification,omitempty"`

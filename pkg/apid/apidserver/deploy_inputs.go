@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/apid/devloop"
+	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/sourcecontext"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -152,6 +153,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 		canarySpec               *api.CanaryPresetSpec
 		rollbackOn5xx            *bool
 		disableStartupCPUBoost   *bool
+		mcpBehavior              *api.MCPDeployBehaviorSpec
 		mcpTaskMigrationOverride bool
 		overrideFreeze           string
 		releaseAt                string
@@ -317,6 +319,19 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			disableStartupCPUBoost = &value
+		case "mcp_deploy_behavior":
+			raw, readErr := io.ReadAll(io.LimitReader(part, api.MCPDeployBehaviorSpecMaxBytes+1))
+			var incoming api.MCPDeployBehaviorSpec
+			if developerSource || mcpBehavior != nil || readErr != nil || len(raw) > api.MCPDeployBehaviorSpecMaxBytes || json.Unmarshal(raw, &incoming) != nil {
+				api.WriteProblem(w, api.ErrValidation("invalid MCP deploy behavior specification"))
+				return
+			}
+			spec, _, parseErr := mcphosting.LoadDeployBehavior(incoming.Endpoint, incoming.Fixtures)
+			if parseErr != nil || spec.SHA256 != incoming.SHA256 {
+				api.WriteProblem(w, api.ErrValidation("invalid MCP behavior fixture suite or digest"))
+				return
+			}
+			mcpBehavior = &spec
 		case "mcp_task_migration_override":
 			b, readErr := io.ReadAll(io.LimitReader(part, 16))
 			value, parseErr := strconv.ParseBool(strings.TrimSpace(string(b)))
@@ -429,6 +444,10 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	}
 	if prob := validateSourceProvenance(sourceURL, commitSHA); prob != nil {
 		api.WriteProblem(w, prob)
+		return
+	}
+	if mcpBehavior != nil && (trafficPercent == nil || *trafficPercent != 0 || canarySpec != nil || releaseAt != "" || api.NormalizeAppVisibility(app.Visibility) == api.AppVisibilityInternal) {
+		api.WriteProblem(w, api.ErrValidation("MCP behavior checks require a public HTTP deployment with explicit zero traffic and no canary or schedule"))
 		return
 	}
 	rolloutReq := &api.CreateDeploymentRequest{Scope: scope, Environment: environment, TrafficPercent: trafficPercent, Canary: canarySpec, RollbackOn5xx: rollbackOn5xx, DisableStartupCPUBoost: disableStartupCPUBoost, MCPTaskMigrationOverride: mcpTaskMigrationOverride, OverrideFreeze: overrideFreeze, ReleaseAt: releaseAt, ReleaseNotify: releaseNotify, Sidecars: sidecars, Workflows: workflows}
@@ -547,6 +566,10 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 		api.WriteProblem(w, prob)
 		return
 	}
+	if mcpBehavior != nil && (!state.IsProductionScope(rollout.Scope) || state.IsServiceRollout(rollout) || rollout.CanaryTotalSteps != 0 || !rollout.TrafficPercentExplicit || rollout.TrafficPercent != 0) {
+		api.WriteProblem(w, api.ErrValidation("MCP behavior checks require a staged HTTP release in the default scope"))
+		return
+	}
 	releaseCommand, releaseProblem := resolveSourceReleaseCommand(sourcePath, manifestApp, manifest, s.releasePhaseOff)
 	if releaseProblem != nil {
 		api.WriteProblem(w, releaseProblem)
@@ -658,6 +681,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			OverrideLivenessProbe:     append(json.RawMessage(nil), rollout.OverrideLivenessProbe...),
 			OverrideEnv:               append(json.RawMessage(nil), rollout.OverrideEnv...),
 			OverrideMainDependsOn:     append(json.RawMessage(nil), rollout.OverrideMainDependsOn...),
+			MCPDeployBehavior:         mcpBehavior,
 			MCPTaskMigrationOverride:  rollout.MCPTaskMigrationOverride,
 			CanaryPreset:              rollout.CanaryPreset,
 			CanaryStep:                rollout.CanaryStep,

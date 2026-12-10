@@ -727,6 +727,10 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 			}
 			// ADR-20261127191645: a listed MCP server's candidate must keep
 			// the tool contract its paying customers were promised.
+			smoke, err = imaged.ApplyMCPDeployBehavior(ctx, toolContracts, app, dep, smoke)
+			if err != nil {
+				return smoke, err
+			}
 			return imaged.ApplyMCPToolContract(ctx, toolContracts, app, dep, smoke)
 		})
 		if smokeURL == "" {
