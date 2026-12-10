@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/object"
@@ -71,20 +72,32 @@ func workloadCredentialResult(err error) string {
 	}
 }
 
+// workloadCanceledOutageAfter is how long a request may run before its
+// client's cancel counts as an outage: guest-init gives apid 10 s, so a
+// request it abandons after 5 s or more most likely hung on the store.
+const workloadCanceledOutageAfter = 5 * time.Second
+
+// canceledEarly reports a request its client abandoned before apid could
+// have been expected to answer.
+func canceledEarly(r *http.Request, err error, elapsed time.Duration) bool {
+	return (r.Context().Err() != nil || errors.Is(err, context.Canceled)) && elapsed < workloadCanceledOutageAfter
+}
+
 // workloadCredentialResultFor is workloadCredentialResult, except that a
-// request its client abandoned is "canceled", not an outage.
-func workloadCredentialResultFor(r *http.Request, err error) string {
-	if err != nil && (r.Context().Err() != nil || errors.Is(err, context.Canceled)) {
+// request its client abandoned early is "canceled", not an outage.
+func workloadCredentialResultFor(r *http.Request, err error, elapsed time.Duration) string {
+	if err != nil && canceledEarly(r, err, elapsed) {
 		return "canceled"
 	}
 	return workloadCredentialResult(err)
 }
 
 // workloadCallerResult labels a refused caller check: a server-side failure
-// is "unavailable", an abandoned request "canceled", anything else a refusal.
-func workloadCallerResult(r *http.Request, problem *api.Problem) string {
+// is "unavailable", an early abandoned request "canceled", anything else a
+// refusal.
+func workloadCallerResult(r *http.Request, problem *api.Problem, elapsed time.Duration) string {
 	switch {
-	case r.Context().Err() != nil:
+	case canceledEarly(r, nil, elapsed):
 		return "canceled"
 	case problem.Status >= http.StatusInternalServerError:
 		return "unavailable"

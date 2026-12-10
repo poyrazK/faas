@@ -405,8 +405,11 @@ Check:
   apid could not store or seal the credential.
 - apid logs for `workload` and `object storage` errors, and Postgres health.
   Issuing writes an `object_storage_workload_credentials` row.
-- `not_granted`, `bucket_required`, `bucket_not_found`, `limit`,
-  `caller_refused` and `canceled` are customer state or callers going away.
+- `canceled` is a client that gave up within 5 seconds; a hung store shows
+  as `unavailable` once guest-init's 10-second wait runs past 5 seconds.
+- `not_granted`, `bucket_required`, `bucket_not_found`, `limit` (which with
+  grant `none` is the account's API request budget), `caller_refused` and
+  `canceled` are customer state or callers going away.
   They are left out of the alert. A sudden jump in them after a release
   points at a binding, manifest or token regression rather than at storage.
 

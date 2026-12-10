@@ -112,11 +112,6 @@ func bindingUnauthorized(detail string) *api.Problem {
 		"a live gregale:bindings workload token from a production instance is required: "+detail)
 }
 
-// bindingCallerRefused answers a correctly signed token whose caller may not
-// use bindings (a stage instance, a stopped one, a deleted app). It is 403,
-// not 401: these callers retry on every SDK credential refresh, and a 401
-// counts against the shared per-IP auth-failure limiter, which would lock
-// the node's other tenants out of apid.
 // workloadStoreFailed reports a store read that failed, as opposed to one
 // that found nothing: the caller is not refused for an outage
 // (ADR-20261210085843 amendment 1).
@@ -124,11 +119,18 @@ func workloadStoreFailed(err error) bool {
 	return err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict)
 }
 
+// workloadCallerUnavailable answers a caller check the store could not
+// complete; guest-init holds it a few seconds.
 func workloadCallerUnavailable() *api.Problem {
 	return api.NewProblem(http.StatusServiceUnavailable, "workload_caller_unavailable", "Workload caller check unavailable",
 		"could not verify the workload token's instance; retry shortly")
 }
 
+// bindingCallerRefused answers a correctly signed token whose caller may not
+// use bindings (a stage instance, a stopped one, a deleted app). It is 403,
+// not 401: these callers retry on every SDK credential refresh, and a 401
+// counts against the shared per-IP auth-failure limiter, which would lock
+// the node's other tenants out of apid.
 func bindingCallerRefused(detail string) *api.Problem {
 	return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Binding not allowed",
 		"a live gregale:bindings workload token from a production instance is required: "+detail)

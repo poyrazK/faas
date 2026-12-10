@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
@@ -79,34 +80,41 @@ func TestWorkloadCallerChecksSeparateOutagesFromRefusals(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	gone := live.WithContext(ctx)
+	// A cancel after the client waited 5 s or more is a hung store, not a
+	// client going away.
+	quick, hung := 100*time.Millisecond, 9*time.Second
 	for _, tc := range []struct {
-		r      *http.Request
-		status int
-		want   string
+		r       *http.Request
+		status  int
+		elapsed time.Duration
+		want    string
 	}{
-		{live, http.StatusForbidden, "caller_refused"},
-		{live, http.StatusUnauthorized, "caller_refused"},
-		{live, http.StatusServiceUnavailable, "unavailable"},
-		{gone, http.StatusServiceUnavailable, "canceled"},
+		{live, http.StatusForbidden, quick, "caller_refused"},
+		{live, http.StatusUnauthorized, quick, "caller_refused"},
+		{live, http.StatusServiceUnavailable, quick, "unavailable"},
+		{gone, http.StatusServiceUnavailable, quick, "canceled"},
+		{gone, http.StatusServiceUnavailable, hung, "unavailable"},
 	} {
 		problem := api.NewProblem(tc.status, "x", "x", "x")
-		if got := apidserver.WorkloadCallerResult(tc.r, problem); got != tc.want {
-			t.Errorf("WorkloadCallerResult(status %d, canceled %v) = %q, want %q", tc.status, tc.r.Context().Err() != nil, got, tc.want)
+		if got := apidserver.WorkloadCallerResult(tc.r, problem, tc.elapsed); got != tc.want {
+			t.Errorf("WorkloadCallerResult(status %d, canceled %v, %v) = %q, want %q", tc.status, tc.r.Context().Err() != nil, tc.elapsed, got, tc.want)
 		}
 	}
 
 	for _, tc := range []struct {
-		r    *http.Request
-		err  error
-		want string
+		r       *http.Request
+		err     error
+		elapsed time.Duration
+		want    string
 	}{
-		{live, storeDown, "unavailable"},
-		{gone, storeDown, "canceled"},
-		{live, fmt.Errorf("issue: %w", context.Canceled), "canceled"},
-		{gone, nil, "issued"},
+		{live, storeDown, quick, "unavailable"},
+		{gone, storeDown, quick, "canceled"},
+		{gone, fmt.Errorf("query: %w", context.Canceled), hung, "unavailable"},
+		{live, fmt.Errorf("issue: %w", context.Canceled), quick, "canceled"},
+		{gone, nil, quick, "issued"},
 	} {
-		if got := apidserver.WorkloadCredentialResultFor(tc.r, tc.err); got != tc.want {
-			t.Errorf("WorkloadCredentialResultFor(%v) = %q, want %q", tc.err, got, tc.want)
+		if got := apidserver.WorkloadCredentialResultFor(tc.r, tc.err, tc.elapsed); got != tc.want {
+			t.Errorf("WorkloadCredentialResultFor(%v, %v) = %q, want %q", tc.err, tc.elapsed, got, tc.want)
 		}
 	}
 }
