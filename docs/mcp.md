@@ -126,6 +126,12 @@ An agent that only needs a sandbox gets a key without deploy access:
 `gregale mcp connect --headless --toolsets sandbox` mints `agent` and
 `sandboxes:write`, and `--ci --toolsets sandbox` does the same.
 
+Sandboxes stay opt-in for headless agents: the default toolset is `core`, so a
+plain `--headless` or `--ci` connection lists no sandbox tools. Those commands
+then print a hint, also returned as `sandbox_hint` in `--json` output, naming
+the rerun that adds them, such as `--headless --toolsets core,sandbox`. That key
+keeps deploy access and can also start sandboxes.
+
 The key reaches every app in its account. Agent keys expire after 90 days by
 default; rotate them like any key. Revoking the key ends the agent's access at
 its next request. The hosted journal preserves completed receipts and resumable
