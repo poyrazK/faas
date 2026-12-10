@@ -290,18 +290,23 @@ were visible per key (agent connections), but not on the deploys they made.
    refuses anything, so it does not reopen the header-sniffing problem
    `deploy_actor.go` describes for `deployed_via`.
 
-No schema change: the keys live in `audit_log.data`. API keys minted by
+No schema change: the keys live in `events.data`, the table `pkg/audit`
+writes these rows to, with the account as `subject`. API keys minted by
 `gregale login` or `gregale mcp connect --headless` in an agent's shell also
 record the agent through their existing `created_ua` column.
+
+Correction (2026-12-10): this section first said `audit_log`, which holds
+operator actions only. The overview query read that table, so
+`coding_agents` stayed empty in production.
 
 Accounts whose first agent deploy happened in their first week, by agent:
 
 ```sql
-SELECT data->>'actor_agent' AS agent, count(DISTINCT l.account_id) AS accounts
-FROM audit_log l JOIN accounts a ON a.id = l.account_id
-WHERE l.kind IN ('app.deployed', 'deploy.local_tarball', 'deploy.source_ref', 'upload.session_committed')
-  AND l.data ? 'actor_agent'
-  AND l.received_at < a.created_at + interval '7 days'
+SELECT e.data->>'actor_agent' AS agent, count(DISTINCT e.subject) AS accounts
+FROM events e JOIN accounts a ON a.id = e.subject
+WHERE e.kind IN ('app.deployed', 'deploy.local_tarball', 'deploy.source_ref', 'upload.session_committed')
+  AND e.data ? 'actor_agent'
+  AND e.at < a.created_at + interval '7 days'
 GROUP BY 1;
 ```
 

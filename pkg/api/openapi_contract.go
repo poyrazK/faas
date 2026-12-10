@@ -95,6 +95,7 @@ type GitHubDeploymentPolicy struct {
 	CIGate                 *GitHubCIGate `json:"ci_gate,omitempty"`
 	ProjectID              string        `json:"project_id"`
 	RootDir                string        `json:"root_dir"`
+	WorkloadRootDir        string        `json:"workload_root_dir,omitempty"`
 	IgnoredPaths           []string      `json:"ignored_paths"`
 	PreviewEnabled         bool          `json:"preview_enabled"`
 	PreviewTTLHours        int           `json:"preview_ttl_hours"`
