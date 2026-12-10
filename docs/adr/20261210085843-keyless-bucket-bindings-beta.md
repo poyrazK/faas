@@ -181,3 +181,27 @@ Full environment clone admission (ADR-590) is off on production. The owner
 decided to keep the clone step in the gate: the flip waits until admission is
 back on and `TestKeylessBucketClone` passes on production. It is not deferred
 to GA, and evidence from a test box does not replace it.
+
+## Amendment 3 (2026-12-10): the clone step moves to GA
+
+Amendment 2 kept a full environment clone in the beta gate. A full clone
+copies a bucket only when the bucket's versioning is on and has propagated:
+any other bucket blocks admission with `object_versioning_required`. The
+production storage region does not support versioning, so no app with a
+bucket can be fully cloned on production today, keyed or keyless, even with
+clone admission on. Keeping the step would hold the beta with no date.
+
+The owner moved the step to GA:
+
+- The beta gate is `TestKeylessBucketBinding` (bind, round trip, revoke,
+  `audit`, `convert --all`) and the load run, on production.
+  `TestKeylessBucketClone` stays in the suite. It skips while full clones
+  are refused, and it becomes a GA check once production storage supports
+  versioning.
+- Until then, `TestPGFullCloneCopiesKeylessBindingKeyless` covers the copy. It
+  runs a full clone through admission, capture, object copy, credentials and
+  publication against Postgres, with a versioned bucket, and checks that the
+  stage's copy is keyless with no stored key. The per-stage tests from
+  amendment 1 of ADR-20261208152756 stay.
+- The journey account needs the `object-storage-keyless-bindings` preview to
+  run the gate. An operator allows it for that account when the gate runs.
