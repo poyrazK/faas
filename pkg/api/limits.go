@@ -2657,11 +2657,22 @@ const ReleaseApprovalTimeoutDefault = 24 * time.Hour
 const ReleaseApprovalCommentMax = 200
 
 // A change held in a protected project environment expires after
-// ProtectedChangeTTLDefault unless decided. A decision's comment holds at
+// ProtectedChangeTTLDefault unless decided; an environment may set its own
+// expiry from ProtectedChangeTTLMin to ProtectedChangeTTLMax, in whole
+// seconds, and name up to ReleaseApprovalNotifyChannelsMax channels told
+// about its held changes. A decision's comment holds at
 // most ProtectedChangeCommentMax bytes; one listing returns at most
 // ProtectedChangeListMax changes. Who requested or decided a change is
 // recorded in at most ProtectedChangePrincipalMax bytes.
 const ProtectedChangeTTLDefault = 72 * time.Hour
+const ProtectedChangeTTLMin = time.Hour
+const ProtectedChangeTTLMax = 14 * 24 * time.Hour
+
+// apid looks for held changes that expired undecided every
+// ProtectedChangeExpiryCheckInterval, to announce them; a change that expired
+// more than ProtectedChangeExpiryNoticeWindow ago is not announced.
+const ProtectedChangeExpiryCheckInterval = time.Minute
+const ProtectedChangeExpiryNoticeWindow = 24 * time.Hour
 const ProtectedChangeCommentMax = 1000
 const ProtectedChangeListMax = 200
 const ProtectedChangePrincipalMax = 200
@@ -12885,6 +12896,21 @@ var (
 	SandboxBrowserStorageStateMaxBytes   = 4 << 20
 	SandboxBrowserStorageStateCookiesMax = 3000
 	SandboxBrowserStorageStateOriginsMax = 200
+	// ADR-20261208072512 §2–§3: a pdf action's PDF is at most
+	// SandboxBrowserPDFMaxBytes; its header and footer templates are at most
+	// SandboxBrowserPDFTemplateMaxChars each; its kept copy outlives the
+	// session by SandboxBrowserPDFRetentionSec.
+	SandboxBrowserPDFMaxBytes         = 25 << 20
+	SandboxBrowserPDFTemplateMaxChars = 16_384
+	SandboxBrowserPDFRetentionSec     = 86_400
+	// ADR-20261208072512 §3: a session runs at most
+	// SandboxBrowserPDFsPerSessionMax pdf actions, so it keeps at most that
+	// many PDFs (each up to SandboxBrowserPDFMaxBytes) at a time.
+	SandboxBrowserPDFsPerSessionMax = 20
+	// ADR-20261208072512 §1: a full-page screenshot's sides are at most
+	// SandboxScreenshotFullPageMaxPx device pixels (Chromium's largest
+	// capture; CSS pixels times the device scale); a larger page is clipped.
+	SandboxScreenshotFullPageMaxPx = 16_384
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.
@@ -13045,6 +13071,55 @@ var (
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
 	SandboxEgressRefusedLogMax = 1000
+	// SandboxCredentialsMax bounds a session's brokered credentials
+	// (ADR-20261208174206 §1); SandboxCredentialHostsMax each one's hosts,
+	// SandboxCredentialValueMaxBytes its value, and SandboxCredentialFieldsMax
+	// its header and its query names.
+	SandboxCredentialsMax          = 20
+	SandboxCredentialHostsMax      = 10
+	SandboxCredentialValueMaxBytes = 4096
+	// SandboxCredentialValueMinBytes keeps a value long enough that
+	// scrubbing it from response headers cannot rewrite unrelated ones (a
+	// value "42" would turn Content-Length: 1042 into garbage).
+	SandboxCredentialValueMinBytes = 8
+	SandboxCredentialFieldsMax     = 8
+	// SandboxCredentialCAValidityDays is how long a session's broker CA is
+	// valid (ADR-20261208174206 §5).
+	SandboxCredentialCAValidityDays = 400
+	// SandboxCredentialLeafValidityHours is how long a host certificate the
+	// proxy issues from a session's CA is valid; it is reissued an hour
+	// before (ADR-20261208174206 §5).
+	SandboxCredentialLeafValidityHours = 24
+	// AgentEgressBrokerLeavesMax bounds the host certificates agentproxyd
+	// keeps per brokered registration: a *. host would otherwise let a
+	// guest mint one per made-up name.
+	AgentEgressBrokerLeavesMax = 64
+	// AgentEgressBrokerUpstreamConnsMax bounds the upstream connections one
+	// brokered VM connection opens: HTTP/2 multiplexes many requests on one
+	// VM connection, and each could otherwise dial its own.
+	AgentEgressBrokerUpstreamConnsMax = 4
+	// AgentEgressBrokerStreamsMax bounds the concurrent HTTP/2 streams on one
+	// brokered VM connection.
+	AgentEgressBrokerStreamsMax = 64
+	// SandboxCredentialFieldNameMaxBytes bounds a credential's header or
+	// query parameter name.
+	SandboxCredentialFieldNameMaxBytes = 64
+	// SandboxCredentialsSealedPlainMaxBytes bounds a session's sealed
+	// credentials blob before sealing: apid refuses a larger set and vmmd a
+	// larger blob (ADR-20261208174206 §6).
+	SandboxCredentialsSealedPlainMaxBytes = 192 << 10
+	// SandboxEgressTrustCAMaxBytes bounds egress_trust's CA certificate.
+	SandboxEgressTrustCAMaxBytes = 8 << 10
+	// SandboxCreateRequestMaxBytes bounds a POST /v1/sandboxes or
+	// :batch_create body: SandboxCredentialsMax inline values of
+	// SandboxCredentialValueMaxBytes, JSON-escaped up to six times their
+	// length by an HTML-escaping encoder (Go's), with their hosts.
+	SandboxCreateRequestMaxBytes = 640 << 10
+	// AgentEgressRegistrationMaxBytes bounds a registration agentproxyd
+	// takes from vmmd: the broker's CA and values (printable ASCII, encoded
+	// without HTML escaping, so at most twice their length: 160 KiB) with
+	// their hosts and field names (ADR-20261208174206 §6).
+	AgentEgressRegistrationMaxBytes = 256 << 10
 	// SandboxEgressProxiesMax bounds the customer egress proxies an account
 	// registers (ADR-20261202083459 §1). Free registers none.
 	SandboxEgressProxiesMax = [4]int{0, 2, 5, 20}
@@ -19115,6 +19190,15 @@ const (
 	// at peak with the default pool, 197 MB at peak with 8 connections, before
 	// guest overhead: the default fits a 256 MB app, a larger pool does not.
 	DataAPILargePoolMinRAMMB = 512
+	// Requests one Data API instance takes before the platform adds another
+	// (scaling_policy.per_instance_concurrency, ADR-20261022203523 amendment
+	// 2): the engine pool plus this headroom, so the pool stays busy while
+	// the next instance wakes. Each request waits on several database round
+	// trips, so an instance's throughput is the pool's, not its CPU's; extra
+	// requests queued inside one instance only add latency. Data API apps may
+	// declare up to DataAPIMaxPoolConnections plus this headroom without the
+	// per-instance concurrency account gate.
+	DataAPIPerInstanceHeadroom = 2
 	// Read-only connection-budget planning, not SQL quotas or reservations.
 	DataAPIConnectionBudgetMaxDatabases      = 100
 	DataAPIConnectionBudgetMaxBindings       = 1024
@@ -19668,6 +19752,11 @@ const (
 	// AuthKeyChangeWait bounds how long `gregale auth keys` waits for the
 	// restarted Auth app to publish a key change.
 	AuthKeyChangeWait = 5 * time.Minute
+	// ExemptAuthAppsPerAccount is how many apps created for Gregale Auth
+	// (`managed_kind: "auth"`) a quota owner runs outside its plan's
+	// DeployedApps, so Auth fits beside the one app a Free account deploys
+	// (ADR-20261206194000). A further Auth app counts like any other app.
+	ExemptAuthAppsPerAccount = 1
 	// AuthVerifierMinRefetch is the least time between two JWKS fetches by
 	// Gregale's verifiers (the Data API, the auth SDKs) when a token names an
 	// unknown key. `gregale auth keys rotate` waits this long after the

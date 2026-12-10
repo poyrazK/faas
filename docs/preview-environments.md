@@ -9,50 +9,29 @@ whichever comes first). No CI configuration required; the integration is
 triggered by the GitHub App the customer installed via
 `gregale connect`.
 
+## Guides
+
+- [Create and follow a pull-request preview](pr-preview-create.md)
+- [PR preview lifecycle, limits and teardown](pr-preview-lifecycle.md)
+- [Choose which pull requests get previews](pr-preview-settings.md)
+- [Environment variables and secrets in PR previews](pr-preview-environment-variables.md)
+- [Reach other services from a PR preview](pr-preview-service-calls.md)
+- [Protect and share a PR preview](pr-preview-access.md)
+- [PR preview status on GitHub](pr-preview-github-status.md)
+- [Wait for a PR preview in CI](pr-preview-ci.md)
+- [Verify a PR preview's response](pr-preview-verify.md)
+- [Find where a preview check began failing](pr-preview-regressions.md)
+- [Run Playwright browser checks on PR previews](pr-preview-browser-checks.md)
+- [Fix a failed preview browser check](pr-preview-browser-fix.md)
+- [Debug a PR preview request](pr-preview-debug.md)
+
 ## CLI workflow
 
-Review captured route changes and available policy, performance, and lifecycle
-test evidence with `gregale preview report PREVIEW_SLUG`. Use `--format markdown`
-for a CI summary or `--json` for automation. The [route report guide](route-change-report.md)
-describes evidence boundaries and the optional CI gates.
-
-Queue a preview without keeping the terminal attached to the build, then
-resume by preview slug when a later step needs the usable URL:
-
-```bash
-gregale preview create --app checkout --repo acme/checkout \
-  --ref feature/shipping --pr-number 42 --no-wait
-gregale preview wait pr-42-checkout --open
-```
-
-For a GitHub-managed PR, `preview get` displays every recorded workload at
-the current PR head. `preview wait` succeeds only when the whole set is live;
-a live root app alone is not enough. A new push moves the command to the new
-head rather than leaving it watching obsolete deployments. Use `--progress`
-for per-workload transitions or `--json` for a receipt containing aggregate
-readiness, member statuses, the preview URL, expiry, timeout resume command,
-and the next diagnostic action. Developer and older PR previews without a
-recorded workload set retain app-level behavior.
-
-For recorded PR workload sets, `preview get` also includes each member's
-production comparison and its URL, logs, metrics, and configuration links.
-Artifact changes are compared only when both deployments are known; configuration
-differences are reported as categories such as `runtime`, `routing`, or `policies`.
-The comparison never includes secret values. The same per-workload summary is
-shown on the root preview's dashboard page.
-
-From a checkout linked to the root app, inspect a PR by number.
-
-```sh
-gregale preview get --pr 42
-gregale --json preview get --pr 42 --app shop-api
-```
-
-The diagnosis includes the recorded PR head, the failed workload and stage,
-an exact deployment logs link, and the next action. Verification is read from
-the stored receipt and starts pending on a new head or replacement deployment.
-JSON clients can read the same details under `environment.diagnosis`. PR
-number lookup uses recorded GitHub app-mode previews.
+Create a preview from the CLI with `gregale preview create`, wait for the
+whole workload set with `gregale preview wait`, look one up by pull request
+number with `gregale preview get --pr 42`, and review route changes with
+`gregale preview report`. See
+[Create and follow a pull-request preview](pr-preview-create.md).
 
 ## Verify a protected PR preview
 
@@ -106,535 +85,116 @@ continues on each build, including same-head retries.
 
 ### Use GitHub Actions
 
-From the repository, configure an application check for each new PR head.
-
-```sh
-gregale github setup shop-api --repo OWNER/REPO --verify-preview /healthz
-```
-
-Setup prints the source root when known, how to check declared preview keys,
-and the repository's pull request page. Commit and push the generated workflow
-and open a ready-for-review PR. Watch **Gregale preview verification** for the
-response check. Use the printed `gregale preview get` command with the PR URL
-to inspect its current head, selected releases, and diagnostics. JSON output
-includes the same handoff under `first_preview`.
-
-The generated workflow waits for the exact PR head and checks the protected
-route with GitHub OIDC. The GitHub check and workflow summary record the checked
-SHA and HTTP status, with **Open verified deployment** on success and a link
-to the logs. The review link opens the exact deployment on the signed-in
-dashboard, including after a new push. While the deployment can still serve,
-teammates with deploy permission can check an app-relative route and see its
-HTTP status and bounded response as text. When the deployment stops serving,
-the dashboard still identifies it and shows that response checks are unavailable.
-
-A new push cancels the previous verification job for that PR. The GitHub App
-creates the preview and records readiness separately from the response check.
-
-The job runs for same-repository, non-draft PRs other than Dependabot PRs.
-Marking a draft ready for review starts verification. The flag requires
-app-mode previews and enables them. For a project using branch previews,
-pass `--preview-mode app` to switch explicitly. The workflow needs a ready
-preview at the requested PR head. When an unchanged root workload is reused,
-the check records the requested PR head and tests the root deployment selected
-for that head. The review link opens the receipt for the checked head, with the
-deployment's build commit shown separately.
-
-The released CLI pins the verifier to its source commit. From a development
-build, pass `--preview-action-sha` with the full published source commit
-containing the Action. Preview the generated workflow with `--dry-run`.
+`gregale github setup shop-api --repo OWNER/REPO --verify-preview /healthz`
+generates a workflow that checks a protected route on each new PR head with
+GitHub OIDC and records the SHA and HTTP status on the GitHub check. See
+[Verify a PR preview's response](pr-preview-verify.md#verify-every-new-pr-head-with-github-actions).
 
 ### Verify from the CLI or your own CI
 
-Wait for the PR's exact head, then check an application endpoint on its root
-deployment. GitHub Actions should use the pull request's head SHA
-(`github.event.pull_request.head.sha`).
-
-```sh
-gregale --non-interactive --json preview wait pr-42-shop-api --commit "$PR_HEAD_SHA"
-gregale --non-interactive --json preview verify pr-42-shop-api --head "$PR_HEAD_SHA" --path /items/5
-```
-
-The verification receipt reports the SHA, deployment ID, HTTP status, and
-the signed-in `review_url` for a passing check. Pass `--deployment UUID`
-when rechecking a release to detect a rebuild of the same commit. The JSON
-`recheck` object carries the commit, deployment ID, and path.
-HTTP 2xx verifies the response. The request can wake the application; the
-receipt and GitHub check omit the response body. A head change or a rebuilt
-root deployment during verification returns a conflict. The GitHub check
-continues to report environment readiness and shows application verification
-as a separate result.
-
-Use an account credential with deploy access or exchange a signed GitHub
-Actions OIDC assertion with capability `preview-verify` and the parent app
-slug, for example `shop-api`. The exchange is available to `pull_request`
-workflows after the recorded preview exists. Its bearer can verify only that
-PR's preview. Use `preview-read` for the preceding wait.
+`gregale preview wait --commit` waits for the exact head, and
+`gregale preview verify --head --path` checks one route on its root
+deployment; a 2xx verifies it. See
+[Verify a PR preview's response](pr-preview-verify.md#verify-from-the-cli-or-your-own-ci).
 
 ### Find where a check began failing
 
-From a failed deployment's **Preview response** section, choose **Find
-regression**. Gregale starts from that deployment and checks up to 100
-previous revisions of the same PR preview for the same recorded HTTP check
-and verification contract.
-
-```sh
-gregale --json preview regression pr-42-shop-api --failed-deployment "$FAILED_DEPLOYMENT"
-```
-
-A confirmed boundary includes the last passing and first failing deployments
-with their commit SHAs, HTTP statuses and signed-in evidence links. Missing
-deployments, missing receipts and changed checks leave an inconclusive range.
-If rebuilds of one commit disagree, the result identifies the two deployments.
-The lookup uses stored receipts throughout.
-
-Choose **What changed?** on a confirmed boundary to compare those releases.
-The comparison includes the GitHub source link when available, artifact
-changes, runtime setting names, configuration keys, and build package changes.
-Missing configuration or package history is marked unknown.
-
-```sh
-gregale --json preview regression pr-42-shop-api --failed-deployment "$FAILED_DEPLOYMENT" --changes
-```
-
-The `release_diff` result carries both deployment IDs and the available changes.
+`gregale preview regression` checks up to 100 previous revisions of the PR
+for the same recorded HTTP check and reports the last passing and first
+failing deployments. See
+[Find where a preview check began failing](pr-preview-regressions.md).
 
 ### Check a fix before pushing
 
-On the regression page, **Check fix locally** provides a command for the
-first failing release. Run it from a checkout of the same repository with
-your edits in place. The recorded GET must return 2xx locally, and the
-working tree's verification contract must match the recorded digest.
-After deploying the fix, compare the recorded preview checks to verify the
-deployed response.
+**Check fix locally** on the regression page gives a command that runs the
+recorded GET against your working tree. See
+[Find where a preview check began failing](pr-preview-regressions.md#check-a-fix-before-pushing).
 
 ### Verify a fix from recorded checks
 
-For a multi-workload PR preview, use the failed workload's **Start repair**
-link from the GitHub check or `preview_repair_workloads` in
-`gregale_get_preview`. The build repair commands target that workload's
-recorded source root and exact failed deployment. Review
-`gregale preview fix submit --publish-comparison` with that link to track the
-same workload's fix and publish its verdict after the build verifies. The PR
-check still reports the readiness of the whole workload set.
-
-Compare a failed built-in HTTP check against the exact commit containing a fix.
-This read uses the deployments' stored receipts and leaves application traffic
-unchanged.
-
-```sh
-gregale --json preview verify-fix pr-42-shop-api \
-  --failed-deployment "$FAILED_DEPLOYMENT" --fix-commit "$FIX_SHA"
-```
-
-The first read selects the recorded deployment when the fix SHA is the current
-PR head. Save the `recheck` fields from the JSON result. On later reads, pass
-`--fix-deployment` with that deployment ID to compare the same pair after
-another push or rebuild. The command exits successfully when the same built-in
-check passes on the fix. A changed path, check name, or committed verification
-contract yields `check_changed`. Missing receipts or paths are shown explicitly.
-
-After pushing a fix, add `--wait-for-fix` to wait for that commit and its
-recorded check in the same command.
-
-```sh
-gregale --json preview verify-fix pr-42-shop-api \
-  --failed-deployment "$FAILED_DEPLOYMENT" --fix-commit "$FIX_SHA" \
-  --wait-for-fix --timeout 2m
-```
-
-The wait pins the first matching deployment it reads. Timeout exits with
-code 3 and Ctrl-C exits with 130. Both return the latest `recheck` selectors
-and `resume_command` in JSON. Once the deployment ID is pinned, resuming
-uses that release even if the PR advances or the fix commit is rebuilt.
-
-You can also start from a signed-in deployment or failed-request link.
-
-```sh
-gregale --json preview verify-fix "$FAILED_RELEASE_URL" \
-  --fix-commit "$FIX_SHA" --wait-for-fix
-```
-
-Once the fix deployment is pinned, the CLI returns `comparison_url` with
-both release IDs. Use this URL as the only target to reopen the comparison
-from any directory using the same authorized connection.
-
-```sh
-gregale --json preview verify-fix "$COMPARISON_URL" --wait-for-fix
-```
-
-From the MCP comparison card, open **Review and publish to PR**. On the
-signed-in page, **Publish comparison to PR** queues the comparison on the
-existing GitHub preview check for that fix commit. The worker checks the
-current GitHub PR head before posting. The link from GitHub continues to
-open the two selected deployments after a new push.
-
-The comparison page distinguishes **Queued**, **Published**, **Retry
-available**, and **PR moved on**. A published comparison links to the
-acknowledged GitHub check. If publication is interrupted, a developer can
-retry the same comparison from the signed-in page.
-
-Use `--wait --timeout 60s` with `preview verify-fix` to wait for a queued
-publication. The command succeeds after GitHub confirms the update and
-prints the latest receipt on timeout. The JSON output includes the
-`publication` object alongside the exact before and after releases.
+`gregale preview fix verify` compares a failed check with the commit that
+contains a fix, using stored receipts, and can publish the comparison to the
+pull request. See
+[Find where a preview check began failing](pr-preview-regressions.md#confirm-a-pushed-fix).
 
 ## Run browser checks on private previews
 
-Add `--browser-checks tests/preview.spec.ts` to `gregale github setup` to
-run a Playwright spec on each serving single-app protected PR deployment,
-including rebuilds of the same commit. Commit the workflow and a root npm
-lockfile with `@playwright/test`. The connected GitHub App needs Deployments
-permission to emit the event. The action grants a browser session for that
-deployment and reports the outcome and first failure in the GitHub check
-summary and `gregale_get_preview`. The browser job has its own status, alongside
-environment readiness and HTTP verification.
-[Playwright setup and example](../.github/actions/preview-browser-check/README.md).
+Add `--browser-checks tests/preview.spec.ts` to `gregale github setup` to run
+a Playwright spec on each protected PR deployment. See
+[Run Playwright browser checks on PR previews](pr-preview-browser-checks.md).
 
 ### Require a browser check for the preview environment
 
-On a project-backed root app, generate the workflow with
-`gregale github setup web --preview --require-preview-browser-check tests/preview.spec.ts`.
-The check starts in advisory mode. The preview stays ready while the browser
-workflow is being set up, running, or failing. Commit and push the spec,
-workflow, and npm lockfile to the PR. The Gregale GitHub App needs Deployments
-write access. Use app-mode protected HTTP previews for the workloads in the test.
-
-Run `gregale preview get pr-42-web` or call `gregale_get_preview` with
-`app: web` and `preview: pr-42-web`. The setup status identifies a missing
-workflow at the PR head, missing permission, or the first run's progress.
-With Actions read access, `preview get`, `preview wait`, and
-`gregale_get_preview` show the GitHub attempt and the first failing job step
-even when checkout fails before Playwright starts. Open the job link in GitHub
-to rerun it for the same deployment. Run `gregale github setup` again to review
-and commit a workflow update if it was generated before Gregale added the
-deployment ID to the run name.
-
-Once the check passes on the current head and its exact selected releases,
-copy the displayed command to make the check required for the entire project.
-
-```sh
-gregale preview browser require pr-42-web --browser-check "$PASSING_CHECK_ID"
-```
-
-Gregale rechecks the proof before changing the policy. If the head, selected
-releases, or latest result changes, use a fresh passing run.
-
-After all selected workloads are serving and their required HTTP checks pass,
-the workflow opens a short-lived browser session for each exact deployment.
-Playwright uses the root preview as its base URL. The
-`GREGALE_PREVIEW_WORKLOAD_URLS` environment variable contains a JSON map from
-parent app slugs to deployment-specific origins for requests to other workloads.
-The browser first confirms that every origin serves its selected release.
-
-`gregale-preview` and `gregale preview wait` wait for the required browser
-result. The GitHub check and `preview wait --json` report the first failing
-test and recorded workload deployments. To reopen a run after a later push,
-pass its `browser_check.id` to `gregale_get_preview` as `browser_check_id`
-along with the root parent `app` and its `preview` slug. A rerun of the same
-GitHub Actions job can retry the same set of deployments.
-
-When a required check fails after a workload returns a 5xx to a browser GET,
-Gregale captures the first such request with the exact deployment and
-platform request ID. Open **Diagnose failed request** in the GitHub check,
-or use `browser_check.failed_request.lookup` from `gregale preview wait --json`
-or `gregale_get_preview`. Pass its `url` and `request_id` to
-`gregale_get_preview_request_evidence`, or run
-`gregale preview trace "$REQUEST_ID" --url "$DEPLOYMENT_URL"`. The lookup
-keeps pointing to the same release after a fix while request telemetry is
-retained. It uses the preview parent and workload's log permissions.
-An assertion failure with no recorded 5xx still shows the test and run.
-
-Use `--require-preview-browser-check=` on setup to clear the requirement.
+`--require-preview-browser-check` makes a passing browser run part of the
+preview's readiness, once a first run has passed. See
+[Run Playwright browser checks on PR previews](pr-preview-browser-checks.md#require-a-browser-check-for-the-preview-environment).
 
 ### Rerun a failed browser job
 
-Run `gregale preview browser retry pr-42-web` to review the current
-failed or cancelled browser job. The review lists its GitHub attempt, PR head,
-and selected releases. Apply the review with
-`gregale preview browser retry pr-42-web --retry "$PLAN_ID" --apply`.
-Hosted MCP offers the same flow through `gregale_plan_preview_browser_retry`
-and `gregale_apply_preview_browser_retry` in the release catalog.
-
-Reruns require Actions write access on the GitHub App installation and a
-Gregale-generated browser job with no downstream jobs. Gregale checks the
-current GitHub PR head before sending the rerun. Reviews expire after 15
-minutes.
-
-If the request is interrupted, reopen its receipt with
-`gregale preview browser retry pr-42-web --retry "$PLAN_ID"` or
-`gregale_get_preview_browser_retry`. The receipt shows when the next GitHub
-attempt is visible. An unknown outcome keeps the original receipt and does
-not send another rerun. Preview readiness still uses the browser result for
-the exact selected releases.
+`gregale preview browser retry` reviews and reruns a failed or cancelled
+browser job for the same deployments. See
+[Run Playwright browser checks on PR previews](pr-preview-browser-checks.md#rerun-a-failed-browser-job).
 
 ### Verify a browser fix
 
-Use the failed check ID from `gregale preview wait --json` and the full SHA
-of the fix commit.
-
-```sh
-gregale --json preview verify-fix pr-42-web \
-  --failed-browser-check "$FAILED_CHECK_ID" --fix-commit "$FIX_SHA" \
-  --wait-for-fix --timeout 2m
-```
-
-The first later browser run recorded for the fix commit is pinned as soon
-as it starts. Use `recheck`, `resume_command` on a stopped wait, or the
-`comparison_url` to reopen that exact pair after another push. An explicit
-`--fix-browser-check` selects a different recorded attempt.
-
-In hosted MCP, pass `app`, `preview`, and `fix_verification` with
-`failed_browser_check_id` and `fix_commit_sha` to `gregale_get_preview`.
-Use `wait_seconds` up to 30 for a bounded wait, or pass the comparison
-link as `fix_verification.review_url` to reopen the same pair. A later
-GitHub preview check links to its comparison with the previous failure.
-
-Verification requires the same committed spec path and content, the same
-workloads, and observations of every selected release in both runs.
-**Check changed** identifies a different spec or workload set. Older runs
-without a spec digest can be compared, with an unverified verdict.
+`gregale preview fix verify --failed-browser-check` pins the first later
+browser run for the fix commit and compares the two. See
+[Fix a failed preview browser check](pr-preview-browser-fix.md#confirm-the-fix-on-the-preview).
 
 ### Reproduce a failed browser check locally
 
-Open **Reproduce locally** on the failed GitHub check to copy its command.
-Hosted MCP returns the same `browser_reproduction_command` when
-`gregale_get_preview` reads the exact `browser_check_id`.
-
-```sh
-gregale --json preview checkout pr-42-web --browser-check "$FAILED_CHECK_ID" \
-  --path ../catalog-repair --fetch --reproduce --env-file /path/to/test.env
-```
-
-The workspace has a separate Git checkout for each recorded workload and
-one for the Playwright spec at the recorded PR commit. Gregale starts the
-HTTP apps using their local dev commands, binds them to loopback, and
-passes the local origins through `GREGALE_PREVIEW_WORKLOAD_URLS`.
-Provide local test values in the shell or an env file. The spec checkout
-uses its npm lockfile. Install Chromium and any workload runtime
-dependencies with the usual local tools.
-
-The first run matches the recorded failing test title. Edit the app in
-`repair_directory` and use the emitted `check_fix_command` to rerun the
-same spec. Gregale chooses the workload from retained failed-request evidence
-when available and otherwise selects the root. Use `--workload` during
-checkout to choose another recorded workload. The other workloads stay at
-their recorded commits. Both runs are local and leave the PR and deployment
-checks untouched.
+`gregale preview checkout --reproduce` checks out every recorded workload and
+the spec, starts them locally, and reruns the failing test. See
+[Fix a failed preview browser check](pr-preview-browser-fix.md#reproduce-the-failure-locally).
 
 ### Submit a browser-tested fix
 
-A passing `--check-fix` saves the tested Git tree, failed browser check ID,
-and spec digest in the repair workspace. Commit the change in
-`repair_directory`, then run the emitted `submit_fix_command`. The review
-shows the PR branch, expected head, commit, and diff summary.
-
-```sh
-gregale --json preview submit-fix pr-42-web \
-  --browser-check "$FAILED_CHECK_ID" --path ../catalog-repair --fix-commit HEAD
-```
-
-This flow supports a same-repository PR and a repair workload at its
-recorded head. The commit must match the locally tested source tree and
-keep the pinned workload sources and spec. Run `--check-fix` again after
-editing the committed code. Run the reviewed `apply_command` to push.
-
-Open the resulting `tracking_url` in a signed-in browser, pass it to
-`gregale preview fix verify --wait-for-fix`, or use it as
-`fix_verification.review_url` in `gregale_get_preview`. It follows the
-first browser check for the pushed commit. Once available, the exact
-comparison link keeps both runs selected after later pushes.
+`gregale preview fix submit` pushes a commit that matches the locally tested
+tree. See
+[Fix a failed preview browser check](pr-preview-browser-fix.md#submit-the-tested-fix).
 
 ## Share a verified response
 
-Pass the GitHub PR URL as `pull_request_url` to `gregale_get_preview` on the
-default MCP connection. MCP Apps clients open a review card for single-app
-previews. If multiple authorized apps match the PR, choose one and include its
-slug as `app`. Refresh the card to check progress or switch explicitly to a
-newer release. Its links identify the commit and
-deployment shown on the card. [Gregale MCP preview review](mcp.md#review-a-pr-preview-in-chat).
+Pass the GitHub PR URL to `gregale_get_preview` in an MCP client to open a
+review card for the preview. See
+[Protect and share a PR preview](pr-preview-access.md#review-a-preview-in-chat).
 
 ### Open the private deployment in a browser
 
-Choose **Open verified preview** on the review card or open the exact
-deployment in the dashboard. An app administrator can choose **Create browser
-link** to share a serving single-app PR preview protected by Gregale's key or
-password gate. Open that link once in the browser or in a Playwright browser
-context and choose **Open preview**. The browser can then make GET and HEAD
-requests on the deployment-specific hostname.
-
-For a smoke test, read the gateway's `X-Faas-Deployment-Id` header from the application's
-response and compare it with the review card's deployment ID. A new push
-does not move an existing browser session to the newer release. Access ends
-when the deployment stops serving, the preview closes, the link expires
-(up to 30 minutes), or an administrator chooses **Revoke browser access**.
-Replacing a link also ends access through the previous link. App-level and
-network access rules still apply.
+An app administrator can choose **Create browser link** on an exact
+deployment to give a browser GET and HEAD access to a protected preview for up
+to 30 minutes. See
+[Protect and share a PR preview](pr-preview-access.md#open-the-private-deployment-in-a-browser).
 
 ### Share one verified route
 
-Open the verified deployment in the Gregale dashboard and choose **Share
-verified preview**. App administrators can create a link to the verified
-GET route for up to 30 minutes. A reviewer can load the route's HTTP status,
-bounded text response, commit SHA, and deployment ID in their browser. The
-link is tied to that deployment for as long as it can serve. Replace or
-revoke the link from the deployment page.
-
-For a scripted check, use the verified path and exact deployment ID.
-
-```sh
-gregale --json preview request pr-42-shop-api --head "$PR_HEAD_SHA" --deployment "$DEPLOYMENT_ID" --path /healthz
-```
-
-The CLI and `gregale_request_preview` require deploy access. MCP takes the
-production parent `app`, root `preview`, `head`, `deployment_id`, and `path`.
-After the head advances, CLI and MCP can request a serving deployment's
-automatically verified route or its previously shared route. They return an
-error once that deployment stops serving. Response bodies are bounded and
-are application data. The PR check continues to record status and release
-identity.
+**Share verified preview** creates a link to one verified GET route for up to
+30 minutes. See
+[Protect and share a PR preview](pr-preview-access.md#share-one-verified-route).
 
 ### Inspect a protected preview route
 
-Paste a Gregale-managed preview URL from any directory.
-
-```sh
-gregale --json preview request 'https://pr-42-shop-api.gregale.dev/ready'
-```
-
-A PR URL selects the ready workload deployment at the start of the request.
-A deployment-specific URL selects its exact release. The JSON result includes
-`recheck` with the resolved root app, workload, deployment ID, method, and
-path. The same app access checks apply to URL and selector requests.
-
-Open an exact dashboard deployment link with `gregale_open_release` and choose
-**Test a route** on the preview card. In a terminal, pass the same link and an
-app-relative route.
-
-```sh
-gregale --json preview request "$RELEASE_URL" --path /catalog --trace
-```
-
-The dashboard link pins the deployment. If that release has stopped serving,
-the request returns HTTP 409. The card requires the existing preview request
-permission and sends a request when you choose **Run request**.
-
-Use an app-relative route to select a deployment from a linked checkout or
-with an explicit parent app.
-
-```sh
-gregale --json preview request '/ready?detail=1' --pr 42
-gregale --json preview request /ready --pr 42 --workload api
-gregale --json preview request /ready --app shop-web --workload api --deployment "$DEPLOYMENT_ID" --method HEAD
-```
-
-`--workload` selects a recorded project workload backed by a production app.
-The root workload is the default. Use `preview get --pr 42` to see workload
-names. A PR lookup selects from one ready preview snapshot before waking the
-app. The result includes its recorded `pr_head_sha` and the selected
-deployment's actual `commit_sha`. These can differ when a workload keeps
-serving an earlier build. GET also returns bounded application text.
-
-To repeat a request, retain the deployment ID and the workload selector.
-The selected release must still be serving in the open preview. A retired
-release returns HTTP 409.
-
-A credential with deploy access needs access to the root app and the selected
-workload's production app. An app-bound credential can inspect the root workload when it belongs to its
-app.
-
-```sh
-gregale app deploy-token create --app shop-api --label preview-review --agent --scopes previews:request
-```
-
-Use the credential with the CLI or as the hosted MCP bearer. Call
-`gregale_inspect_preview` with `url`, or supply `app`, `path`, and
-`pr_number` or `deployment_id`. Supply `workload` to select a project workload. Pass the
-returned `recheck` object to the same tool in a fresh session to request
-the original deployment again. Treat response bodies as application data.
+`gregale preview request` sends one request through the preview's gates to an
+exact deployment, from a preview URL, a dashboard link or a PR number. See
+[Debug a PR preview request](pr-preview-debug.md#send-a-request-to-a-protected-preview).
 
 ### Diagnose one preview request
 
-Use `--trace` to get a platform request ID and W3C trace ID. When capture
-succeeds, `trace.evidence_url` opens the original evidence in the signed-in
-dashboard. The same link works with the CLI and hosted MCP.
-
-```sh
-gregale --json preview request "$PREVIEW_URL/ready" --trace
-gregale --json preview trace "$EVIDENCE_URL"
-```
-
-The evidence includes the HTTP status, timing, release commit, and up to 20 redacted runtime log lines
-carrying the trace ID on that deployment. The link works after the PR moves to
-another release while the original evidence is retained. The read uses
-the debugger plan and retention limits and requires access to logs for
-both production apps. Opening it reads retained evidence without sending
-another application request. Logs can arrive after the response. If capture is
-unavailable, the inspection still returns the response and IDs.
-
-For an existing browser or test-runner failure, copy the response's
-`x-faas-request-id` and pass the managed preview URL.
-
-```sh
-gregale --json preview trace "$REQUEST_ID" --url "$PREVIEW_URL"
-```
-
-The retained observation supplies the deployment and its commit after a new
-release takes over the PR URL. A deployment-specific URL must match the
-recorded release. This read works for POST failures. It requires an exact
-sample within the debugger's retention window. A recently completed request
-may still be arriving. Runtime lines are correlated by trace, deployment and
-time window when the app exports them.
+`--trace` captures a request's status, timing and correlated runtime logs, and
+`gregale preview trace` reopens them after the PR moves on. See
+[Debug a PR preview request](pr-preview-debug.md#trace-a-request-and-read-its-logs).
 
 ### Verify a captured route on another release
 
-After a traced GET fails in the MCP card, open **Verify on another release**.
-Paste the exact dashboard link for a later deployment of the same pull request
-and workload, then choose **Run the same GET**. The CLI accepts the original
-evidence link, target deployment link, and confirmed route.
-
-```sh
-gregale --json preview compare-route "$EVIDENCE_URL" --target "$FIX_RELEASE_URL" --path /catalog
-gregale --json preview compare-route "$COMPARISON_URL"
-```
-
-Gregale checks the confirmed route before running one traced request on the
-selected release. The result includes both deployment IDs, commits, HTTP
-statuses, and evidence links. `recovered` means the selected release returned
-2xx. The signed-in comparison link opens from the dashboard, CLI, or hosted
-MCP after the PR advances. Opening it reads retained evidence, so it sends
-zero application requests. Verification requires deploy and diagnostic
-access. Opening a comparison requires diagnostic access and both observations
-within the debugger retention window.
-
-Use captures recorded with route comparison support. Those captures store a
-keyed digest to check the route without storing the route or query string in
-the comparison link.
-
-From a recovered comparison, choose **Publish comparison to PR** on its
-signed-in dashboard page. The existing `gregale-preview` check for the
-selected release gets the before-and-after HTTP statuses and a signed-in
-comparison link. The check keeps its existing conclusion. While GitHub
-publication is pending, the dashboard, CLI, and hosted MCP show **Queued**.
-They also report **Published**, **Retry available**, or **PR moved on**.
-After an interrupted update, retry from the same dashboard page. A new PR
-head stops a pending publication while the original comparison remains
-available within the debugger retention window.
+`gregale preview route compare` runs a captured GET on a later release of the
+same PR and compares the two. See
+[Debug a PR preview request](pr-preview-debug.md#run-the-same-get-on-a-later-release).
 
 ## Reproduce a preview locally
 
-An open single-app GitHub preview has a local reproduction plan for its
-current head, including when configuration blocks the build. Read it from
-`gregale_get_preview` or run `gregale dev --local --from-preview` with the
-preview slug and full `--head` SHA. Use a clean checkout at that commit and
-supply local test values for any required keys. The local command starts the
-recorded workload directory and supports source reloads.
-[Run a preview locally](gregale-dev.md#reproduce-a-github-pr-preview).
-
-For a confirmed regression, **Copy local check command** selects the first
-failing release by deployment ID. Run it from a clean checkout at the
-recorded commit. It compares the original HTTP status with one local GET
-using your supplied test inputs.
+`gregale dev --local --from-preview` runs an open preview's current head on
+your machine. See
+[Debug a PR preview request](pr-preview-debug.md#run-the-previews-code-locally).
 
 ## URL shape
 
@@ -646,7 +206,7 @@ https://pr-{N}-{slug}.<zone>
   `reopened` events on the same PR.
 - `{slug}` — the parent app's slug (the production app the PR
   targets).
-- `{zone}` — the platform zone; `gregale.dev` on the
+- `{zone}` — the platform's apps zone; `gregale.app` on the
   hosted product.
 
 The wildcard cert at `*.<zone>` covers previews for free —
@@ -654,197 +214,47 @@ no per-PR cert provisioning, no DNS work.
 
 ## Which app a pull request previews
 
-A pull request previews the production app bound to its repository. When the
-repository binds apps on several production branches, the app whose production
-branch is the PR's base branch wins; otherwise the project's production app is
-used, whatever branch the PR targets. Any production branch works (`main`,
-`master`, `trunk`, ...).
+A pull request previews the production app bound to its repository; with
+several production branches, the app whose production branch is the PR's base
+branch. See
+[Create and follow a pull-request preview](pr-preview-create.md#which-app-a-pull-request-previews).
 
 ## Lifecycle
 
-| Stage | What it means |
-|---|---|
-| **Open** | A live preview app responding to requests. Wakes on first hit (cold-boot), scales to zero on idle. |
-| **Closed** | PR was closed / merged. The preview stays live for **24 hours** so the author (or a reviewer) can revisit the URL one last time. Wakes are still served. |
-| **Stale** | 24h grace elapsed. The preview app is queued for teardown on the next janitor tick. Wakes still complete. |
-| **Torn down** | App row tombstoned, instances reaped, snapshot freed. The URL returns `404`, the PR's GitHub deployment turns inactive, and the status comment says the preview is gone. |
-
-A reopened PR during the grace period bumps the row back to
-**Open**. If the preview is still serving the PR's head, it is reopened in
-place without a rebuild; otherwise the reopened head is built.
-
-A torn-down preview cannot be restored with `gregale app restore`; push a
-commit to the open pull request to get a new one. Deleting a preview app
-(`DELETE /v1/apps/{slug}`) tears down its whole PR environment, like
-`gregale preview delete`. Disconnecting the repository from its app tears down
-that app's PR previews, as uninstalling the GitHub App does.
-
-Renaming the production app keeps its open previews serving at their
-`pr-<N>-<old-name>` URLs; the PR's next push moves each to
-`pr-<N>-<new-name>`. A preview app itself cannot be renamed: its name is
-derived from its production app.
-
-Before applying a PR webhook, Gregale verifies the current PR state and head
-with GitHub. Delayed updates for an older head and delayed close events after
-reopening are ignored. If two preview builds overlap, the older build cannot
-take traffic after a newer preview deployment has been accepted.
+A preview is **Open** while its PR is open, stays live for 24 hours after the
+PR closes, and is then torn down; its URL returns `404`. See
+[PR preview lifecycle, limits and teardown](pr-preview-lifecycle.md).
 
 ## Quota
 
-Each open pull request with a preview uses **one PR preview environment** of
-the separate `PreviewApps` allowance, however many workloads it runs:
-
-- **Free** — 1 PR preview environment in addition to the production app.
-- **Hobby** — 2 PR preview environments.
-- **Pro** — 5 PR preview environments.
-- **Scale** — 20 PR preview environments.
-
-One environment runs at most as many workloads as the plan can deploy
-(`DeployedApps`: 1, 5, 25 and 100). Production apps keep their own plan limit.
-The root and its dependency previews are reserved together: if the environment
-does not fit, no new preview rows are kept, no builds are queued, and the PR's
-`gregale-preview` check and status comment say which limit was reached.
-Existing rows for the same PR are preserved on retries.
-
-Each build of a preview workload uses one deploy from the PR preview share of
-the account's hourly deploy limit. Every push to the pull request rebuilds every
-workload in its preview, unless only ignored paths changed. When the share left
-this hour cannot build all of them, none is rebuilt: the preview stays on its
-previous commit, and the check says how many deploys it needs and when the
-window resets.
-
-A closed PR's preview keeps serving through its 24-hour grace but no longer
-holds an environment, so the next pull request can be previewed at once.
-Reopening a PR takes an environment again. The 7-day default TTL and the
-janitor's per-tick sweep keep the steady-state preview count bounded — a
-customer who opens 20 PRs today will not have 20 previews live a week from now.
-To free an environment immediately, close the PR or run
-`gregale preview delete <preview-slug>`; destroying any workload of a PR's
-preview tears down the whole environment.
+Each open pull request uses one PR preview environment: Free 1, Hobby 2,
+Pro 5, Scale 20. Preview builds use at most half of the hourly deploy limit.
+See [PR preview lifecycle, limits and teardown](pr-preview-lifecycle.md#how-many-previews-a-plan-runs).
 
 ## Fork PRs
 
-PRs from forks are **refused**. On a connected repository with previews
-enabled, the webhook posts a `gregale-preview` Check Run with
-`conclusion: neutral` and `text: "Preview skipped for fork PR (security policy)"`.
-No app row is provisioned. This is deliberate: we cannot
-guarantee that untrusted code from a fork will not reach the
-build VM without a per-install override. The GitHub App needs
-`Deployments:write` for the deployment timeline and `Issues:write`
-to maintain the single preview status comment on the PR's issue
-thread; it does not need `Pull requests:write`.
+Pull requests from forks get no preview; their `gregale-preview` check is
+neutral. See
+[Choose which pull requests get previews](pr-preview-settings.md#pull-requests-from-forks).
 
 ## Dashboard
 
-A preview is an app in the dashboard. Open `/dashboard/apps/{preview-slug}`
-(the PR comment's **Preview details and teardown** link) to see the whole PR
-environment: every workload, its status at the current PR head, and its
-changes from production. The app menu's **Tear down preview** action destroys
-the environment. The project page's **PR previews** panel lists the previews of
-the project's apps.
-
-Copy an exact deployment link from the dashboard and run
-`gregale release open URL`, or paste it into a hosted MCP client and ask to
-open the release. Both show the linked commit, deployment and build status,
-available build logs, and the recorded HTTP check. The same link keeps
-that deployment's evidence when a newer PR head moves the preview forward.
+A preview is an app in the dashboard, with a **Tear down preview** action, and
+`gregale release open URL` opens an exact deployment. See
+[PR preview lifecycle, limits and teardown](pr-preview-lifecycle.md#tear-a-preview-down-early).
 
 ## Pull request feedback
 
-On a recorded single-app GitHub PR preview, open the exact deployment in the
-dashboard and select **Preview feedback**. Anyone signed in with app read
-access can add a note with an app-relative route such as `/docs`. The thread
-records the route, commit, and deployment you were reviewing.
-
-Open threads carry forward when the PR advances. After checking a fix,
-open the current serving deployment and choose **Resolve on this deployment**.
-The thread retains its original release and records the commit and deployment
-where you resolved it.
-
-Paste the GitHub PR URL into chat to read the threads with
-`gregale_get_preview`, or inspect the preview from a linked checkout:
-
-```sh
-gregale preview get https://github.com/OWNER/REPO/pull/42
-gregale --json preview get --pr 42 --app shop-api
-```
-
-Use `--app` to select a parent from an unlinked checkout. The read response
-includes up to 20 recent threads, with unresolved threads first. The count
-covers the entire preview. GitHub displays the count and a signed-in link to
-the dashboard. CLI and MCP only include feedback for connections with app read
-access.
-
-Gregale maintains one bot comment per preview PR. The comment is
-updated on `opened`, `synchronize`, `reopened`, and `closed` events, as
-deployments progress, and when the preview is torn down. It includes the
-preview URL, current lifecycle status, commit SHA, and links to the latest
-workload deployment, its logs, and the root preview's dashboard page, where
-reviewers inspect the whole workload set and tear the environment down. A
-hidden marker makes webhook retries and repeated synchronize events
-idempotent; Gregale only ever edits its own bot comment, never a comment
-someone else wrote with the marker. The Check Run remains the source of
-build-stage status. A commit's check never stays pending: when the PR closes
-or merges before its build finishes, the check reports the build's result; a
-commit replaced by a newer push, or whose build a teardown cancelled,
-completes as neutral.
-
-If Gregale cannot set up a preview for the PR head, the `gregale-preview`
-check fails and the comment says why: the project cannot be read at that
-commit, a workload depends on a service that is not in the project, a
-service the PR adds is named like an existing Gregale app (its preview would
-take that app's `pr-<N>-<name>` URL), the environment exceeds the plan, the
-hourly deploy limit is reached, the
-manifest is invalid, or the account cannot deploy (details are on the
-dashboard, not on the PR). `GET /v1/preview/{slug}/environment` and
-`gregale preview wait` report the same failure. For a preview configuration
-failure, repair the configuration and retry the same commit as described below.
-
-Each preview deployment also appears in GitHub's Deployments timeline
-with a stable environment URL and deployment/log links. Every preview of a
-production app reports to one GitHub environment, `preview/<app>`, rather
-than one per pull request. Status updates reuse the same provider deployment
-across retries, so GitHub consumers see one `queued` → `in_progress` →
-`success`/`failure` lifecycle rather than a new deployment row for every
-phase. When the preview is torn down, its deployment turns `inactive`.
-
-The Deployment record also carries the provenance already stored on the
-Gregale deployment row: deployer, pull-request number, tag, and optional
-reason. These values are included in the Deployment description and under
-`payload.gregale_*`, while the Check Run and preview comment render the
-deployer, PR, and reason for reviewers without requiring a second Gregale
-API lookup.
+Gregale keeps one status comment per pull request, a `gregale-preview` check,
+and a `preview/<app>` environment in GitHub's Deployments timeline. Reviewers
+can leave notes on a deployment with **Preview feedback**. See
+[PR preview status on GitHub](pr-preview-github-status.md).
 
 ### Recover a preview blocked by configuration
 
-For a single-app GitHub preview, Gregale reads `.gregale/required-secrets.json`
-and managed PostgreSQL declarations in the Gregale manifest from the exact PR
-head before queuing the build. Use the production parent app's `pr-preview`
-scope to supply sealed secrets to its previews. A declared database needs a ready,
-isolated copy for the pull request with access granted to the preview app.
-
-The `gregale-preview` check and `gregale preview wait` report the affected keys
-or bindings and the repair action. The environment API and MCP's
-`gregale_get_preview` include the same information under
-`diagnosis.configuration_preflight`. Reports contain key names and readiness
-only. If PostgreSQL is still provisioning, wait for it to become ready before
-requesting another check.
-
-After repairing the preview configuration on the production parent, request
-a retry using the full SHA shown in the check. This requires deploy access to
-the parent app.
-
-```bash
-gregale preview retry pr-42-checkout --head "$PR_HEAD_SHA"
-gregale preview wait pr-42-checkout --commit "$PR_HEAD_SHA"
-gregale preview verify pr-42-checkout --head "$PR_HEAD_SHA" --path /health
-```
-
-The retry queues a fresh configuration check while Gregale retains the original
-GitHub delivery. Repeated requests for the same head converge on one accepted
-build. If the pull request advances, check the new head instead. In MCP, call
-`gregale_retry_preview_configuration` with the production parent `app`, the
-root `preview` slug, and the full `head` SHA.
+When required preview secrets or a declared database are missing, repair the
+production app's preview configuration and run `gregale preview retry --head`.
+See [Environment variables and secrets in PR previews](pr-preview-environment-variables.md#when-a-preview-is-blocked-by-missing-configuration).
 
 ## Mocking API routes
 
@@ -869,53 +279,15 @@ bounded to 64 KiB; status `204` and `304` cannot carry a body.
 
 ## If a preview misbehaves
 
-- **A closed preview lingers.** A `closed` preview is torn down within about
-  a day. If one is still there after that, contact support.
-- **Keeping a closed preview longer.** The 24-hour grace after a PR closes is
-  fixed. Reopen the PR to bring the preview back to `open` and restart its
-  TTL.
-- **Reused PR numbers.** GitHub can reuse a PR number after a repository
-  transfer. A reopened `pr-{N}-{parent-slug}` with a fresh head SHA gets a
-  fresh preview app at the same slug.
+For lingering, reopened and reused-number previews, see
+[PR preview lifecycle, limits and teardown](pr-preview-lifecycle.md#if-a-closed-preview-lingers).
 
 ## Project GitHub deployment policy
 
-Customers can read and update the project policy through
-`/v1/apps/{slug}/github/deployment-policy` with the `github:manage` scope.
-The policy supports a repository-relative root directory for root workloads,
-ignored change paths (exact paths, one-segment globs, and trailing `/**`
-directory patterns), a preview enable switch, and a preview TTL from 1 hour
-to 30 days. It also controls whether previews can call production internal
-services. All projects default to `preview_service_policy: deny`. Legacy
-projects previously backfilled to `allow_marked` are migrated to `deny` and
-must explicitly opt in again if production calls are intended. Previews are
-enabled by default, with a 7-day TTL, no ignored paths, and the repository root.
-Turning previews off tears down the project's open previews; if the
-`pr-previews` capability is turned off for the account, each open pull request's
-preview is torn down on its next event, and that event's `gregale-preview`
-check says previews are off.
-
-`preview_bot_prs` (default off) and `preview_draft_prs` (default on) decide
-whether pull requests opened by bots such as Dependabot and Renovate, and draft
-pull requests, get previews. The PR's author decides, not whoever pushed to it.
-A PR head is held to the plan a project deploy applies: a service whose
-declared memory, replicas, image process or lifecycle settings the plan does
-not allow gets no preview, and the `gregale-preview` check names the limit.
-A skipped pull request gets a neutral `gregale-preview` check that says why;
-with draft previews off, a draft gets its preview when it is marked ready for
-review. A pull request whose preview is live and whose next head is skipped
-(converted back to a draft with draft previews off, or a bot's pull request
-after bot previews are turned off) has that preview torn down, so the preview
-link never serves an older head than the one the check reports. Closing a
-pull request always tears its preview down.
-
-When all changed files match ignored paths, Gregale records the delivery as a
-successful no-op and does not enqueue builds. The same holds for a push to a
-pull request whose preview is live: the preview keeps serving its last built
-commit and the new commit's `gregale-preview` check passes with that
-explanation. Compare-API failures, force pushes and truncated diffs still use
-the existing safe full-fan-out fallback, because an unavailable GitHub API
-must not be mistaken for an ignored change set.
+`/v1/apps/{slug}/github/deployment-policy` sets the root directory, ignored
+paths, preview TTL (1 hour to 30 days, 7 days by default), draft and bot pull
+requests, and whether previews may call production services (`deny` by
+default). See [Choose which pull requests get previews](pr-preview-settings.md).
 
 ## CLI bootstrap
 
@@ -1846,88 +1218,23 @@ branches and tags targeting the same scope share a deployment queue.
 
 ## GitHub merge queues
 
-GitHub merge queues require the workflow that reports your required CI checks
-to run for `merge_group` events as well as `pull_request` events. Add the
-following trigger to that CI workflow, keeping any existing `push` or manual
-triggers:
-
-```yaml
-on:
-  pull_request:
-    branches: [main]
-  merge_group:
-    types: [checks_requested]
-    branches: [main]
-```
-
-The merge group has its own temporary commit SHA and ref. Let
-`actions/checkout` use the event's default SHA so the tests validate the
-combined queued changes. A job that explicitly checks out
-`github.event.pull_request.head.sha` will not test that merge group. Configure
-the same required status checks for the target branch in the repository's
-merge queue settings. See [GitHub's `merge_group` event reference](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group).
-
-The workflow generated by `gregale github setup` handles branch pushes,
-release tags, and manual dispatches. Keep merge queue readiness in CI: a merge
-group is a candidate commit, so its checks must complete before GitHub adds it
-to the target branch and triggers the normal deployment event.
+The CI workflow that reports your required checks must also run on
+`merge_group` events. See
+[Deploy from GitHub Actions or after CI passes](github-deploy-after-ci.md#github-merge-queues).
 
 ## Related
 
 - [Deploy from your repository](deploys.md)
 - [Environment variables](env.md)
+- [Connect a GitHub repository and deploy on push](github-connect-repository.md)
 
 ## Internal service calls from a preview
 
-A project PR preview first resolves a service name inside its own account,
-project, and PR. If that workload preview exists, the call stays isolated; a
-preview in another PR, project, or account is never eligible.
-
-On each PR head update, Gregale scans the source and provisions the bound
-workload's transitive `depends_on` app closure, in dependency order. When the
-bound workload's service policy is `project`, every other callable workload of
-the project joins it, since the preview may call any of them without declaring
-it; workers, jobs and scheduled workloads join only as declared dependencies.
-Enqueue order does not itself guarantee that a dependency is live before its
-caller starts. Under other policies unrelated project workloads are not copied. Retries reuse the same
-preview rows; closing the PR closes the sibling rows together. Managed services
-are external to this app fan-out. A newly declared dependency with no
-production app gets a preview-only sibling from the PR source, with no
-environment or credentials copied from the bound workload. If a production
-app for that workload appears later, subsequent pushes reuse that sibling. An
-existing non-deleted but inactive production dependency is still rejected.
-The root and existing production dependencies also start with a clean app
-environment: Gregale does not copy production environment values into PR
-previews. It injects the PR's declared internal service bindings after source
-scan. A new PR push clears environment values left on older preview rows.
-`gregale preview create` follows the same rule: the preview gets the
-production app's service binding URLs and none of its environment values.
-Managed PostgreSQL can provision an isolated database for each PR when you
-enable [PR preview databases](preview-databases.md) on the source database.
-Use the empty mode to run the PR's migrations against a clean database. For
-external datastores, configure test credentials in the production app's
-`pr-preview` scope. Direct preview bucket creation and manual PostgreSQL
-bindings return `409 pr_preview_resource_unsupported`.
-
-Apps bound to a repository without a project are previewed together, one
-preview set per pull request. A preview in such a set calls the other apps of
-the set by their production names and reaches their previews of the same pull
-request. It never reaches a production app: a call to an app the set does not
-preview answers `403 preview_production_dependency_denied`, and a preview of
-another pull request is refused. To let previews call a production
-dependency, put the apps in a project and use its `preview_service_policy`.
-
-A frontend's public build URLs (`VITE_…_URL`, `NEXT_PUBLIC_…_URL` and the other
-frontend prefixes) follow the pull request too. When a URL names the Gregale
-host of an app the pull request previews, its preview is built with that app's
-preview host instead, so the preview's browser calls reach the PR's own
-backend. URLs on other hosts, including custom domains, are built as they are.
-
-A preview service that reads a Compose datastore's address, such as
-`DATABASE_URL: postgres://app:secret@db:5432/app`, needs a value for previews:
-without one the preview is not built, and its `gregale-preview` check names
-the variable and the `gregale env set --app … --env pr-preview` command that
-gives previews a test datastore.
+A preview calls the same pull request's previews of the services it depends
+on, and calls to production services are refused by default. Managed
+PostgreSQL can provision an isolated database for each PR when you enable
+[PR preview databases](preview-databases.md) on the source database. See
+[Reach other services from a PR preview](pr-preview-service-calls.md).
 
 ## Configuration
 
@@ -1937,155 +1244,48 @@ code can tell a preview from production.
 
 ### Environment values and secrets
 
-A preview gets the rest of its configuration from two places:
+A preview gets no production environment values. It gets the pull request's
+Compose values and the production app's `pr-preview` scope:
 
-- **The pull request's Compose values.** When the Compose file opts in with
-  `x-gregale-env-import: true`, each preview imports the plain values its
-  service declares at the PR head, with the same rules as a project deploy.
-  Secret-looking values are skipped. An address of another project service
-  becomes its Gregale address, which reaches the same PR's sibling. Every push
-  imports them again from the new head.
-- **The production app's `pr-preview` scope.** Values and secrets you set on the
-  production app in the `pr-preview` scope are given to each of its previews
-  when the preview is built or reopened:
+```sh
+gregale env set --app shop-api --env pr-preview STRIPE_KEY=sk_test_…
+```
 
-  ```sh
-  gregale env set --app shop-api --env pr-preview STRIPE_KEY=sk_test_…
-  ```
-
-  They override the PR's Compose values. Anyone who can open a pull request
-  runs code with these values, so they can read them: keep test credentials
-  here, never production ones. Changing a value reaches each preview
-  at its next build. Removing one from `pr-preview` also removes it from
-  each open preview that still holds the copy it was given, and a value you
-  changed on a preview itself stays. Managed PostgreSQL supplies credentials
-  for the isolated database when [PR preview databases](preview-databases.md)
-  are enabled. `pr-preview` cannot be the name of a project environment.
-
-  A project on [branch previews](environment-branches.md#pull-request-previews)
-  uses the same scope: each pull request's branch gets these values and
-  secrets over production's plain values, and none of production's secrets.
+See [Environment variables and secrets in PR previews](pr-preview-environment-variables.md).
 
 ### Access and egress gates
 
-Previews keep their production app's access and egress gates: password,
-API key (`require_authn` and bearer public auth),
-IP allowlist, signed-request, consumer-auth and platform-tenant requirements,
-the egress allowlist, the security posture policy for deploys, the app's
-visibility, and its declared-route contract: when
-production answers only the routes its imported OpenAPI document declares, so
-do its previews, held to the production app's document. A gate changed on the
-production app applies to its live previews at once. Previews also serve the
-protocols production serves: its WebSocket and streaming settings follow on
-every head, and a preview starts with production's CPU. Previews also apply the production
-app's `@app` edge rules (`jwt`, `ip`, `geo`, `waf`, `challenge` and the other
-kinds, except `route` and `async`) as well as their own; see
-[edge rules](./edge-rules.md#matching). A service the PR adds takes the bound
-app's access and egress gates, which follow the bound app's changes, its
-project's organization, and the visibility production would give it, so a
-service without ports stays internal. It takes no declared-route contract: the
-bound app's routes are another service's. Preview apps cannot have custom
-domains; attach the domain to the production app.
-Under consumer auth, a preview accepts the production app's consumer keys, so
-clients call it with the keys they already hold. The preview app never sees
-those keys, nor a password or API key a gate verified: the gateway removes
-`Authorization` before the request reaches it.
+Previews keep their production app's access and egress gates and `@app` edge
+rules, and cannot have custom domains. See
+[Protect and share a PR preview](pr-preview-access.md).
 
 ### The GitHub check
 
-The `gregale-preview` GitHub check reports the **whole selected workload set**
-for the current PR head. It stays in progress until every member has a live
-preview deployment for that exact commit; a failed member fails the check and
-the PR comment names the workload. Deployment notifications for older commits
-or a closed PR cannot overwrite the current result. This is a readiness
-report, not a startup-order guarantee: a caller can start before a dependency,
-so applications should tolerate a brief unavailable dependency during boot.
-If two PRs share the same commit, the fixed-name GitHub check stays in progress
-until both PR environments are ready; each PR comment shows its own status.
+The `gregale-preview` check reports the whole workload set for the current PR
+head. See [PR preview status on GitHub](pr-preview-github-status.md#the-gregale-preview-check).
 
 ### Read the status from automation
 
-Automation can read the same per-PR result with
-`GET /v1/preview/{root-preview-slug}/environment` using a deployment-read
-credential. The response includes the recorded head SHA, aggregate phase and
-readiness, plus each expected workload's latest preview deployment for that
-SHA. A missing or failed sibling cannot produce `ready: true`; a closed PR
-reports `phase: closed` and `ready: false`. The endpoint returns 404 for
-developer previews and legacy PR previews with no recorded set. The CLI's
-`preview get` and `preview wait` use the recorded set when available and
-fall back to app-level status for those older previews.
+`GET /v1/preview/{root-preview-slug}/environment` returns the recorded head
+SHA, phase and readiness. See
+[Wait for a PR preview in CI](pr-preview-ci.md#read-the-previews-status).
 
 ### Wait for the preview in CI
 
-A pull request's CI can read its preview without a stored key.
-With `permissions: id-token: write`, exchange the job's GitHub OIDC token for a
-preview-read bearer of the production app, then poll the environment until it
-is live at the pull request's head. Compare `commit_sha` with that head: a
-push starts CI before the preview records the new commit, and until then the
-phase is the previous head's.
-
-```bash
-HEAD_SHA=${{ github.event.pull_request.head.sha }}
-BEARER=$(curl -sf -X POST https://api.gregale.dev/v1/auth/oidc/exchange \
-  -H 'Content-Type: application/json' \
-  -d "{\"provider\":\"github\",\"token\":\"$OIDC_TOKEN\",\"aud\":\"gregale\",\"app\":\"shop-api\",\"capability\":\"preview-read\"}" \
-  | jq -r .bearer)
-for _ in $(seq 90); do
-  status=$(curl -sf -H "Authorization: Bearer $BEARER" \
-    "https://api.gregale.dev/v1/preview/pr-$PR_NUMBER-shop-api/environment")
-  [ "$(jq -r .phase <<<"$status")" = closed ] && { echo "$status"; exit 1; }
-  if [ "$(jq -r .commit_sha <<<"$status")" = "$HEAD_SHA" ]; then
-    case "$(jq -r .phase <<<"$status")" in
-      live) exit 0 ;;
-      failed) echo "$status"; exit 1 ;;
-    esac
-  fi
-  sleep 10
-done
-exit 1
-```
-
-`gregale preview wait` reads the same routes, so the bearer (as `GREGALE_TOKEN`) or
-an app-bound deploy token is enough. Pass `--commit "$HEAD_SHA"` so it waits for
-that head rather than returning the previous one's result:
-
-```bash
-GREGALE_TOKEN=$BEARER gregale preview wait "pr-$PR_NUMBER-shop-api" --commit "$HEAD_SHA" --timeout 15m
-```
-
-The bearer reads only the status of that app's previews, from any branch or
-pull request run. A per-app deploy token can read its app's previews too, but
-do not store one where pull request workflows can read it: it deploys.
+Exchange the job's GitHub OIDC token for a `preview-read` bearer and wait with
+`gregale preview wait --commit`. See
+[Wait for a PR preview in CI](pr-preview-ci.md).
 
 ### Calls to production services
 
-When a dependency preview is absent, the gateway considers the **production**
-service and its side effects are real if policy permits it.
-Gregale denies that boundary by default. The proxy returns
-`403 application/problem+json` with code
-`preview_production_dependency_denied` before endpoint discovery or wake-up,
-so the rejected call cannot consume production capacity or reach customer
-code. The migration resets existing `allow_marked` policies to `deny`; a
-customer who intentionally uses preview-safe production dependencies can
-opt in again:
-
-```bash
-gregale github setup checkout --preview-service-policy allow_marked
-```
-
-Use `--preview-service-policy allow_marked` only when the production dependency
-is intentionally preview-safe.
-
-Gregale marks every call made by a preview, including isolated sibling calls,
-with `X-Faas-Caller-Env: preview` and
-`X-Faas-Caller-Preview-Of: <production app slug>`. Both are platform-owned and
-cannot be set by a workload. See [networking](networking.md) for how to use
-them to skip side effects or refuse the call, and for the separate
-preview-to-preview and preview-to-production counters.
+Calls from a preview to production services are refused with
+`403 preview_production_dependency_denied` unless the project opts in with
+`--preview-service-policy allow_marked`. See
+[Reach other services from a PR preview](pr-preview-service-calls.md#calls-to-production-services).
 
 ## Builds, lifetime and indexing
 
-- **Builds.** A pull request's preview builds use at most half of the account's hourly deploy limit, so production deploys keep the other half. Builders take every other queued build before a preview build.
-- **Lifetime.** Deleting a production app tears down its PR previews on the preview janitor's next pass, within five minutes. So does uninstalling the GitHub App or removing the repository from it, for every service of the repository's PR environments. The project is then disconnected from the installation; reconnecting one of its apps to the same repository reconnects the project.
-- **Credentials.** A preview runs the pull request's code, so the credential a password or API-key gate verifies does not reach it: the gateway removes the `Authorization` header before the request reaches a preview. Production apps still receive it.
-- **Indexing.** Previews answer every request with `X-Robots-Tag: noindex, nofollow` and serve a `robots.txt` that disallows everything.
+Preview builds use at most half of the hourly deploy limit. Previews go away
+with their production app or the GitHub App installation, and they answer
+with `X-Robots-Tag: noindex, nofollow`. See
+[PR preview lifecycle, limits and teardown](pr-preview-lifecycle.md).

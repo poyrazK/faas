@@ -497,6 +497,13 @@ artifact_signer:
 outbound_relay:
   enabled: true
 
+# ADR-1431: the AI gateway's public host (ai.gregale.dev) for AI access
+# tokens used outside Gregale. Off until the proxied Cloudflare record for
+# ai.gregale.dev points where api.gregale.dev does: apid lists the tokens as
+# available as soon as the control plane converges with this on.
+# ai_gateway:
+#   public_host: true
+
 # Workload-identity tokens for queue workers (ADR-1141). Off until an
 # operator runs `gregalectl workload-identity init --out DIR` on the
 # controller and uncomments this with that DIR; converge the control plane

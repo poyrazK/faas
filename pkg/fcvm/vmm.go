@@ -1524,6 +1524,11 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 			return fmt.Errorf("vmm: stage sandbox manifest: %w", err)
 		}
 	}
+	if len(l.SandboxEgressTrustBoot) > 0 {
+		if err := v.stageSandboxEgressTrustBootForOwner(ctx, stagingOwner, l.Instance, []byte(l.SandboxEgressTrustBoot)); err != nil {
+			return fmt.Errorf("vmm: stage sandbox egress trust: %w", err)
+		}
+	}
 	if len(l.SandboxDockerBoot) > 0 {
 		if err := v.stageSandboxDockerBootForOwner(ctx, stagingOwner, l.Instance, []byte(l.SandboxDockerBoot)); err != nil {
 			return fmt.Errorf("vmm: stage sandbox docker boot: %w", err)

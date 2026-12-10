@@ -451,6 +451,9 @@ const (
 	// ScopeLogsWindowRead is issued only to an app-bound OIDC bearer. It
 	// permits one bounded runtime-log query, never tails or other read APIs.
 	ScopeLogsWindowRead = "logs_window:read"
+	// ScopeLogsRead is minted only as the sole scope of an app-bound token.
+	// It is not in the account-key scope vocabulary.
+	ScopeLogsRead = "logs:read"
 	// Reserved for synthetic principals backed by platform_tenant_access_tokens.
 	// They are deliberately excluded from validScopes and cannot be minted as
 	// account-wide API-key scopes.

@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
@@ -144,6 +145,13 @@ type SandboxWakeRequest struct {
 	// the guest. A node without the agent gateway refuses the session.
 	EgressProxyID     string
 	EgressProxySealed []byte
+	// CredentialsSealed are the session's brokered credentials and CA,
+	// sealed by apid to the fleet recipient bound to CredentialsSet
+	// (ADR-20261208174206 §6). vmmd opens them, registers them with the
+	// agent egress gateway's proxy and installs the CA and placeholders in
+	// the guest; a node or guest that cannot refuses the session.
+	CredentialsSealed []byte
+	CredentialsSet    string
 	// Locale is a browser session's locale, timezone and location, which
 	// gregale-browser's start command carries (ADR-20261204171327 §3).
 	Locale api.SandboxLocaleSettings
@@ -226,6 +234,20 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if err != nil {
 		return nil, err
 	}
+	creds, err := m.openSandboxCredentials(req)
+	if err != nil {
+		return nil, err
+	}
+	var broker *agentproxy.BrokerSpec
+	if creds != nil {
+		broker = creds.broker
+	}
+	// A cold boot runs an image's template commands before egress_trust
+	// below: guest-init installs the trust from this file first.
+	trustBoot, err := sandboxEgressTrustBoot(creds, manifest != "" && (req.StartCmd != "" || req.ReadyCmd != ""))
+	if err != nil {
+		return nil, fmt.Errorf("fcvm: sandbox egress trust boot: %w", err)
+	}
 	// Every session restored from a snapshot tracks dirty pages
 	// (ADR-20261124075005 amendment 6), ephemeral ones too: any running
 	// session can be forked, and a persistent session (it has a volume) never
@@ -240,11 +262,11 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxWarmCapture: req.warmCapture,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
-		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, AccountID: req.AccountID, Plan: req.Plan,
+		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, sandboxEgressTrustBoot: trustBoot, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxLayerBytes: layerBytes,
-		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream,
+		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream, sandboxBroker: broker,
 		sandboxDocker: req.Docker && req.Network != api.SandboxNetworkNone,
 	})
 	if err != nil {
@@ -270,6 +292,16 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	}
 	if layerBytes > 0 {
 		m.growSandboxWorkspace(ctx, dialer, req.Instance, inst.Method == WakeRestore, layerBytes)
+	}
+	// Before any browser, desktop or template command vmmd starts, on every
+	// boot and restore: the guest trusts the CA and holds the placeholders,
+	// or the session ends (ADR-20261208174206 §5). A cold boot's manifest
+	// commands ran after guest-init installed them from trustBoot; this
+	// finds them installed.
+	if creds != nil {
+		if err := installSandboxEgressTrust(ctx, dialer, req.Instance, creds); err != nil {
+			return destroy(err)
+		}
 	}
 	// Docker starts on the grown drive and before a template's commands,
 	// which may use it (ADR-20261207161113 §3). A restored pause capture

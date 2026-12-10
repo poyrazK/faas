@@ -910,6 +910,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionHealthProber(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runScheduledReleaseWorker(ctx) })
+		// ADR-20261205155648: announce held changes that expired undecided.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentChangeExpiryWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCacheWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCachePreflightWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runDatabaseSwitchWorker(ctx) })
@@ -937,6 +939,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 		if err := srv.configureRegistryCheck(ctx, os.Getenv); err != nil {
 			slog.Error("apid: project deploys skip the registry image check", "err", err)
+		}
+		if err := srv.configureSandboxGroupCredentials(ctx, os.Getenv); err != nil {
+			slog.Error("apid: sandbox sessions refuse secret group credentials", "err", err)
 		}
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchDataReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCloneCoordinator(ctx) })

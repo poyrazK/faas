@@ -1,6 +1,8 @@
 package agentd
 
 import (
+	"encoding/json"
+
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -37,6 +39,20 @@ func storageStateFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunStorageSt
 		return nil
 	}
 	return &scheddpb.SandboxRunStorageState{Path: a.Args.StorageState.Path, Remove: a.Args.StorageState.Remove}
+}
+
+// pdfFrame is a pdf action's file and print options for schedd as the JSON
+// of api.SandboxBrowserPDF (ADR-20261208072512 §2), nil for other kinds and
+// for a pdf action with the defaults.
+func pdfFrame(a agentstore.SandboxAction) []byte {
+	if a.Args.PDF == nil {
+		return nil
+	}
+	b, err := json.Marshal(a.Args.PDF)
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 // sandboxDialogs is a browser session's dialog policy on its start frame
