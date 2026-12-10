@@ -4247,6 +4247,12 @@ type CustomerAttentionSignal struct {
 	TicketID      pgtype.UUID
 }
 
+type CustomerEmailBinding struct {
+	AppID       pgtype.UUID
+	Environment string
+	CreatedAt   pgtype.Timestamptz
+}
+
 type CustomerOperation struct {
 	ID                  pgtype.UUID
 	AccountID           pgtype.UUID

@@ -44749,6 +44749,18 @@ ALTER TABLE public.customer_attention_signals ALTER COLUMN id ADD GENERATED ALWA
 
 
 --
+-- Name: customer_email_bindings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.customer_email_bindings (
+    app_id uuid NOT NULL,
+    environment text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT customer_email_bindings_environment_check CHECK ((environment ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text))
+);
+
+
+--
 -- Name: customer_operation_approval_forms; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -79656,6 +79668,14 @@ ALTER TABLE ONLY public.customer_api_errors
 
 ALTER TABLE ONLY public.customer_attention_signals
     ADD CONSTRAINT customer_attention_signals_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: customer_email_bindings customer_email_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_email_bindings
+    ADD CONSTRAINT customer_email_bindings_pkey PRIMARY KEY (app_id, environment);
 
 
 --
@@ -121115,6 +121135,14 @@ ALTER TABLE ONLY public.customer_attention_signals
 
 ALTER TABLE ONLY public.customer_attention_signals
     ADD CONSTRAINT customer_attention_signals_dismissed_by_fkey FOREIGN KEY (dismissed_by) REFERENCES public.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: customer_email_bindings customer_email_bindings_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_email_bindings
+    ADD CONSTRAINT customer_email_bindings_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --

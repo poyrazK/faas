@@ -157,6 +157,8 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
+	// customerEmailBindings are keyless email bindings (created lazily).
+	customerEmailBindings map[memCustomerEmailBindingKey]time.Time
 	previewReviewLinks   map[string]PreviewReviewLink
 	previewFixTracks     map[previewFixTrackKey]PRPreviewFixTrack
 	previewBrowserGrants map[string]PreviewBrowserGrant
