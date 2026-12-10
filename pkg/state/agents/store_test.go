@@ -142,7 +142,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261208072512: pdf kind (kind CHECK v10) and kept PDFs.
 		"20261209180000100_sandbox_browser_pdf.sql", "20261209180000200_sandbox_browser_pdf_validate.sql",
 		// ADR-20261208174206: brokered credentials on sandbox sessions.
-		"20261209235620100_sandbox_credentials.sql", "20261209235620200_sandbox_credentials_validate.sql"} {
+		"20261209235620100_sandbox_credentials.sql", "20261209235620200_sandbox_credentials_validate.sql",
+		"20261210100441100_sandbox_network_revision.sql", "20261210100441200_sandbox_network_revision_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
