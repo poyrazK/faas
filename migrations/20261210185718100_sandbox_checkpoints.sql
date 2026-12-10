@@ -48,9 +48,6 @@ CREATE INDEX IF NOT EXISTS sandbox_checkpoints_capture ON sandbox_checkpoints (c
 ALTER TABLE sandbox_sessions
     ADD COLUMN IF NOT EXISTS checkpoint_requested_at timestamptz,
     ADD COLUMN IF NOT EXISTS checkpoint_id uuid;
--- An ended session whose backup a live checkpoint holds keeps its row and
--- that backup; the sweep deletes its node copy once and records it here.
-ALTER TABLE sandbox_volumes ADD COLUMN IF NOT EXISTS node_copy_deleted_at timestamptz;
 -- +goose StatementBegin
 DO $migration$
 BEGIN
@@ -79,5 +76,4 @@ COMMENT ON COLUMN sandbox_sessions.checkpoint_id IS
 ALTER TABLE sandbox_session_captures DROP CONSTRAINT IF EXISTS sandbox_session_captures_purpose_v2_check;
 ALTER TABLE sandbox_sessions DROP CONSTRAINT IF EXISTS sandbox_sessions_volume_gb_v3_check;
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS checkpoint_id, DROP COLUMN IF EXISTS checkpoint_requested_at;
-ALTER TABLE sandbox_volumes DROP COLUMN IF EXISTS node_copy_deleted_at;
 DROP TABLE IF EXISTS sandbox_checkpoints;

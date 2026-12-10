@@ -99,6 +99,11 @@ CREATE TABLE IF NOT EXISTS sandbox_checkpoint_volumes (
 CREATE INDEX IF NOT EXISTS sandbox_checkpoint_volumes_volume ON sandbox_checkpoint_volumes (volume_id);
 CREATE INDEX IF NOT EXISTS sandbox_checkpoint_volumes_version ON sandbox_checkpoint_volumes (version_id);
 
+-- ADR-20261209094558 §1.6: an ended session whose backup a live checkpoint
+-- holds keeps its row and that backup; the sweep deletes its node copy once
+-- and records it here.
+ALTER TABLE sandbox_volumes ADD COLUMN IF NOT EXISTS node_copy_deleted_at timestamptz;
+
 COMMENT ON TABLE sandbox_named_volumes IS
     'ADR-20261209094558 §2: an account''s sandbox volume apart from any session; one writer, many read-only versions.';
 COMMENT ON TABLE sandbox_named_volume_versions IS
@@ -109,6 +114,7 @@ COMMENT ON TABLE sandbox_checkpoint_volumes IS
     'ADR-20261209094558 §2.5: the read-only named volume versions a checkpoint''s sessions attach.';
 
 -- +goose Down
+ALTER TABLE sandbox_volumes DROP COLUMN IF EXISTS node_copy_deleted_at;
 DROP TABLE IF EXISTS sandbox_checkpoint_volumes;
 DROP TABLE IF EXISTS sandbox_session_volume_attachments;
 DROP TABLE IF EXISTS sandbox_named_volume_versions;
