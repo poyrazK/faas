@@ -63,5 +63,10 @@
     "step": "TestDebugger/regression_detected",
     "bug": "a platform cold-boot health check reaching the old release after the rollout makes the regression detector compare the two releases side by side, where the old one has no baseline for GET /, so a 24x slowdown is not reported (ADR-127 amendment 2026-11-14); known until that fix is released. Passes when no such request lands",
     "since": "2026-11-14"
+  },
+  {
+    "step": "TestAIAccessTokens/ai_access_tokens_enabled",
+    "bug": "AI access tokens stay preview until the public host ai.<platform domain> is served (ADR-20261209135431): it needs the proxied Cloudflare record, ai_gateway.public_host in the manifest and a control-plane converge, then the ai_access_tokens flag; the journey's other steps report blocked until then",
+    "since": "2026-12-10"
   }
 ]
