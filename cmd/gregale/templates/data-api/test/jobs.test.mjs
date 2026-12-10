@@ -102,6 +102,14 @@ test('a platform cron runs the defined function as the cron identity', async t =
   assert.equal((await fire('/__gregale/jobs/digest?call=api.cleanup_sessions&as=svc-digest')).status, 200)
   assert.equal(received.at(-1).claims.sub, 'svc-digest')
 
+  // In production the gateway strips x-faas-cron and delivers the platform's
+  // x-faas-invocation-source instead; a job fired that way runs.
+  const delivered = await fire('/__gregale/jobs/cleanup?call=api.cleanup_sessions', { 'x-faas-invocation-source': 'cron' })
+  assert.equal(delivered.status, 200)
+  assert.equal(received.at(-1).claims.gregale_cron_job, 'cleanup')
+  // Another platform source is not a cron.
+  assert.equal((await fire('/__gregale/jobs/cleanup?call=api.cleanup_sessions', { 'x-faas-invocation-source': 'async_invoke' })).status, 404)
+
   const calls = received.length
   for (const [path, status, code] of [
     ['/__gregale/jobs/digest?call=api.cleanup_sessions&as=someone-else', 409, 'data_api_job_mismatch'],

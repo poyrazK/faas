@@ -48,7 +48,7 @@ func render() string {
 			formatDuration(l.IdleTimeoutS), formatDuration(int(l.RequestBudgetMaxDuration().Seconds())))
 	}
 	b.WriteString("\n## What each limit means\n\n")
-	b.WriteString("- **Deployed apps** is the maximum number of production app records on the plan. `gregale dev` environments have a separate developer-app allowance.\n")
+	b.WriteString("- **Deployed apps** is the maximum number of production app records on the plan. `gregale dev` environments have a separate developer-app allowance. One [Gregale Auth](application-auth.md) app per account doesn't count; its running time still counts toward the included GB-RAM-hours.\n")
 	b.WriteString("- **PR preview environments** is the separate limit for temporary pull-request previews: one per open pull request, however many workloads it runs. One environment runs at most as many workloads as the plan can deploy, and a closed pull request frees its environment at once. See [PR preview environments](preview-environments.md#quota).\n")
 	// 80 is production's app_request_concurrency_default (runtime config,
 	// ADR-20261101215228); change this line when that value changes.

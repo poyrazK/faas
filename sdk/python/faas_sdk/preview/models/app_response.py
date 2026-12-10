@@ -17,6 +17,7 @@ from ..models.app_response_deployment_availability import (
     check_app_response_deployment_availability,
 )
 from ..models.app_response_eviction_priority import AppResponseEvictionPriority, check_app_response_eviction_priority
+from ..models.app_response_managed_kind import AppResponseManagedKind, check_app_response_managed_kind
 from ..models.app_response_preview_pr_state import AppResponsePreviewPrState, check_app_response_preview_pr_state
 from ..models.app_response_release_policy import AppResponseReleasePolicy, check_app_response_release_policy
 from ..models.app_response_runtime import AppResponseRuntime, check_app_response_runtime
@@ -99,6 +100,9 @@ class AppResponse:
     service_binding_fingerprint: str | Unset = UNSET
     """Opaque fingerprint of app identity, source ownership and service binding settings. Use as the atomic
     precondition for a reviewed service-only update."""
+    managed_kind: AppResponseManagedKind | Unset = UNSET
+    """auth for the app the account runs for Gregale Auth outside its plan's deployed apps. Omitted for every other
+    app."""
     project_id: UUID | Unset = UNSET
     """Parent project as a canonical hyphenated UUID. Omitted when the app is standalone. Read-only: app create and
     update requests do not accept it."""
@@ -315,6 +319,10 @@ class AppResponse:
         autoscale_target_cpu_pct = self.autoscale_target_cpu_pct
 
         service_binding_fingerprint = self.service_binding_fingerprint
+
+        managed_kind: str | Unset = UNSET
+        if not isinstance(self.managed_kind, Unset):
+            managed_kind = self.managed_kind
 
         project_id: str | Unset = UNSET
         if not isinstance(self.project_id, Unset):
@@ -591,6 +599,8 @@ class AppResponse:
         )
         if service_binding_fingerprint is not UNSET:
             field_dict["service_binding_fingerprint"] = service_binding_fingerprint
+        if managed_kind is not UNSET:
+            field_dict["managed_kind"] = managed_kind
         if project_id is not UNSET:
             field_dict["project_id"] = project_id
         if visibility is not UNSET:
@@ -768,6 +778,13 @@ class AppResponse:
         autoscale_target_cpu_pct = d.pop("autoscale_target_cpu_pct")
 
         service_binding_fingerprint = d.pop("service_binding_fingerprint", UNSET)
+
+        _managed_kind = d.pop("managed_kind", UNSET)
+        managed_kind: AppResponseManagedKind | Unset
+        if isinstance(_managed_kind, Unset):
+            managed_kind = UNSET
+        else:
+            managed_kind = check_app_response_managed_kind(_managed_kind)
 
         _project_id = d.pop("project_id", UNSET)
         project_id: UUID | Unset
@@ -1188,6 +1205,7 @@ class AppResponse:
             autoscale_target_rps=autoscale_target_rps,
             autoscale_target_cpu_pct=autoscale_target_cpu_pct,
             service_binding_fingerprint=service_binding_fingerprint,
+            managed_kind=managed_kind,
             project_id=project_id,
             visibility=visibility,
             workload_class=workload_class,

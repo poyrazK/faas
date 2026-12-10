@@ -29,6 +29,10 @@ export type AppResponse = {
   slug: string;
   type: 'app' | 'function';
   /**
+   * auth for the app the account runs for Gregale Auth outside its plan's deployed apps. Omitted for every other app.
+   */
+  managed_kind?: 'auth';
+  /**
    * Parent project as a canonical hyphenated UUID. Omitted when the app is standalone. Read-only: app create and update requests do not accept it.
    */
   project_id?: string;

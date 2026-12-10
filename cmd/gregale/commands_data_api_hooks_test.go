@@ -57,6 +57,9 @@ func newHooksClient(t *testing.T, fake *hooksAPI, base string) *api.Client {
 	t.Helper()
 	fake.bodies = map[string]string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if main.ServeCompletedRestart(w, r) {
+			return
+		}
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 		body, _ := io.ReadAll(r.Body)

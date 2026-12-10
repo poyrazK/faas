@@ -127,6 +127,19 @@ func configureDataAPIScale(ctx context.Context, client *api.Client, app, scope s
 		}
 		receipt.Pool = p.Pool
 		receipt.Changed = append(receipt.Changed, "pool")
+		// The scale-out point follows the pool (ADR-20261022203523
+		// amendment 2); per-scope pools leave the app's policy alone.
+		if scope == "" || scope == api.DefaultEnvScope {
+			value, err := setDataAPIScaleOut(ctx, client, app, p.pool, false)
+			if err != nil && !errors.Is(err, errDataAPIScaleOutUnavailable) {
+				return err
+			}
+			if err == nil {
+				receipt.PerInstanceConcurrency = value
+			} else {
+				PrintWarn(osStderr, "%s: %v; the pool changed, the scale-out point did not", app, err)
+			}
+		}
 	}
 	if p.ServerKeyConcurrency != "" {
 		var err error
