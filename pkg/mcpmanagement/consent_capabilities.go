@@ -18,11 +18,14 @@ var consentCapabilities = []struct{ scope, description string }{
 	{api.ScopeSecretsRequest, "ask you to enter secrets on a Gregale page; it never sees their values"},
 	{api.ScopeStorageManage, "create object storage buckets and bind them to apps"},
 	{api.ScopeManagedPostgresManage, "create managed PostgreSQL databases and bind them to apps (billed)"},
+	{api.ScopeSandboxesWrite, "start sandboxes, computers that run code and reach the internet, billed by use; it cannot deploy or change your apps"},
 	{api.ScopeDataRead, "read your app data: rows of managed PostgreSQL databases (read-only SQL), queued and dead-lettered message bodies, workflow inputs and outputs, object contents, and client IPs and user agents in edge events; with write access, it may also ask to change rows through a Data API, and you approve each change"},
 }
 
-// readCapabilities may accompany a read-only connection.
-var readCapabilities = []string{api.ScopeUsageRead, api.ScopeDataRead}
+// readCapabilities may accompany a connection without deploy access.
+// sandboxes:write is one: it starts sandboxes and nothing else
+// (ADR-20261208082038 amendment 2).
+var readCapabilities = []string{api.ScopeUsageRead, api.ScopeDataRead, api.ScopeSandboxesWrite}
 
 // chosenCapabilities validates the capability checkboxes: known scopes,
 // once each; usage reads may also accompany a read-only connection.
