@@ -148,12 +148,14 @@ func cmdBindings(args []string) int {
 
 func cmdBindingsObjectStorage(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(osStderr, "usage: gregale app binding object-storage <list|rotate|keyless|revoke> ...", "bindings")
+		PrintUsage(osStderr, "usage: gregale app binding object-storage <list|audit|rotate|keyless|revoke> ...", "bindings")
 		return 1
 	}
 	switch args[0] {
 	case "list":
 		return cmdBindingsObjectStorageList(args[1:])
+	case "audit":
+		return cmdBindingsObjectStorageAudit(args[1:])
 	case "rotate":
 		return cmdBindingsObjectStorageRotate(args[1:])
 	case "keyless":
@@ -206,6 +208,9 @@ func cmdBindingsObjectStorageRotate(args []string) int {
 // workload-identity credentials (ADR-20261208152756), delivered by the same
 // rolling refresh a rotation uses.
 func cmdBindingsObjectStorageKeyless(args []string) int {
+	if keylessAllRequested(args) {
+		return cmdBindingsObjectStorageKeylessAll(args)
+	}
 	return cmdBindingsObjectStorageRefresh(args, "keyless", "switch to keyless", (*api.Client).ConvertObjectStorageComputeBindingToKeyless)
 }
 

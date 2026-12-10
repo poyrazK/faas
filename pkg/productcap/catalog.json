@@ -4077,7 +4077,8 @@
         "/v1/orgs/{}/apps/{}/buckets/{}/compute-bindings/{}/keyless"
       ],
       "cli": [
-        "bindings object-storage keyless"
+        "bindings object-storage keyless",
+        "bindings object-storage audit"
       ]
     },
     {
