@@ -422,6 +422,18 @@ func (i *Inspector) admitEmergency(appID, network string, estimateMs float64) st
 // is stopped before it
 // spends the app's budget; a check refused later gives back what it was
 // charged.
+// AdmitEmergencyDecode implements gateway.WAFEmergencyDecodeBudget: a body
+// is decoded while the app's emergency budget (or the spare) and the client
+// network's share have a balance, and the decode is charged to them
+// (ADR-20261202210153 amendment 10).
+func (i *Inspector) AdmitEmergencyDecode(appID, clientIP string) (bool, func(time.Duration)) {
+	adm := i.admitEmergencyKeys(appID, emergencyKeys{network: emergencyNetworkKey(appID, clientIP), aggregate: emergencyAggregateKey(appID, clientIP)}, 0)
+	if adm.reason != "" {
+		return false, nil
+	}
+	return true, func(took time.Duration) { i.settleEmergency(appID, adm, 0, took) }
+}
+
 func (i *Inspector) admitEmergencyKeys(appID string, k emergencyKeys, estimateMs float64) emergencyAdmission {
 	i.emergencyMu.Lock()
 	defer i.emergencyMu.Unlock()

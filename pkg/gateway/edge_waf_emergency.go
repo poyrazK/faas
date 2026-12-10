@@ -80,7 +80,11 @@ func (h *Handler) applyWAFEmergency(w http.ResponseWriter, r *http.Request, app 
 	}
 	sample := newWAFEmergencySample(r, app)
 	if readsBody {
-		body.inspect(w, r, app, api.EdgeWAFEmergencyMaxBodyBytes).apply(&sample)
+		var admit wafDecodeAdmit
+		if b, ok := h.wafEmergency.(WAFEmergencyDecodeBudget); ok {
+			admit = func() (bool, func(time.Duration)) { return b.AdmitEmergencyDecode(app.ID, sample.ClientIP) }
+		}
+		body.inspect(w, r, app, api.EdgeWAFEmergencyMaxBodyBytes, admit).apply(&sample)
 	}
 	res := h.wafEmergency.CheckEmergency(sample, app.WAFEmergencyExclusions)
 	outcome := res.Outcome
