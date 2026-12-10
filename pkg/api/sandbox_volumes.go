@@ -12,10 +12,6 @@ import (
 	"time"
 )
 
-// SandboxVolumeMountPathMax bounds a named volume's mount path: the paths
-// ride the guest's kernel command line.
-const SandboxVolumeMountPathMax = 96
-
 // Named volume attachment modes.
 const (
 	SandboxVolumeModeRW = "rw"

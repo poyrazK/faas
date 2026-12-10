@@ -1759,28 +1759,34 @@ func (q *Queries) FailOrphanedSandboxForks(ctx context.Context, db DBTX) (int64,
 
 const failSandboxCheckpoints = `-- name: FailSandboxCheckpoints :execrows
 WITH source AS (
-  SELECT id FROM sandbox_sessions WHERE id=$3::text::uuid AND lease_token=$4::text
+  SELECT id FROM sandbox_sessions WHERE id=$4::text::uuid AND lease_token=$5::text
 ), answered AS (
   UPDATE sandbox_sessions sb SET checkpoint_requested_at=NULL, updated_at=now() FROM source s WHERE sb.id=s.id
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoints o WHERE o.source_session_id=sb.id AND o.state='saving'
+     AND o.capture_id IS NULL AND o.deleted_at IS NULL AND o.created_at > $3::timestamptz)
 )
 UPDATE sandbox_checkpoints k SET state='failed', outcome_code=$1::text,
   outcome_message=$2::text, updated_at=now()
   FROM source s WHERE k.source_session_id=s.id AND k.state='saving' AND k.capture_id IS NULL
+   AND k.created_at <= $3::timestamptz
 `
 
 type FailSandboxCheckpointsParams struct {
 	OutcomeCode    string
 	OutcomeMessage pgtype.Text
+	AskedAt        pgtype.Timestamptz
 	SessionID      string
 	LeaseToken     string
 }
 
-// vmmd refused the capture: the source's saving checkpoints fail and the
-// request is answered.
+// vmmd refused the capture: the source's saving checkpoints made before
+// agentd asked (asked_at) fail, and the request is answered unless a later
+// one still waits for a capture.
 func (q *Queries) FailSandboxCheckpoints(ctx context.Context, db DBTX, arg FailSandboxCheckpointsParams) (int64, error) {
 	result, err := db.Exec(ctx, failSandboxCheckpoints,
 		arg.OutcomeCode,
 		arg.OutcomeMessage,
+		arg.AskedAt,
 		arg.SessionID,
 		arg.LeaseToken,
 	)
@@ -2885,6 +2891,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   (sb.close_requested_at IS NOT NULL)::boolean AS close_requested,
   coalesce(ws.storage_key, '')::text AS workspace_key,
   (sb.workspace_snapshot_id IS NOT NULL AND (ws.id IS NULL OR ws.state <> 'ready' OR ws.delete_requested_at IS NOT NULL OR ws.expires_at <= now()))::boolean AS workspace_missing,
+  coalesce(sb.checkpoint_id::text, '')::text AS checkpoint_id,
   coalesce(sb.pinned_template_rootfs_key, sb.pinned_registry_rootfs_key,
     CASE WHEN NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' THEN j.image_storage_key END,
     tpl.rootfs_key, '')::text AS image_key,
@@ -2949,6 +2956,7 @@ type GetSandboxSessionClaimRow struct {
 	CloseRequested           bool
 	WorkspaceKey             string
 	WorkspaceMissing         bool
+	CheckpointID             string
 	ImageKey                 string
 	FromImage                bool
 	TemplateBuildID          string
@@ -3018,6 +3026,7 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.CloseRequested,
 		&i.WorkspaceKey,
 		&i.WorkspaceMissing,
+		&i.CheckpointID,
 		&i.ImageKey,
 		&i.FromImage,
 		&i.TemplateBuildID,
@@ -5301,8 +5310,10 @@ SELECT k.id::text AS id, k.account_id::text AS account_id, k.name, k.state,
   k.kind, k.preset, k.ram_mb, coalesce(k.vcpu, 0)::integer AS vcpu, k.network_mode, coalesce(k.volume_gb, 0)::integer AS volume_gb,
   k.browser, k.docker, coalesce(k.image_ref, '')::text AS image_ref, k.created_at, k.ready_at,
   coalesce(c.mem_bytes + c.vmstate_bytes, 0)::bigint AS capture_bytes,
-  coalesce(b.data_chunks::bigint * 4194304, 0)::bigint AS volume_bytes
+  coalesce(b.data_chunks::bigint * 4194304, 0)::bigint AS volume_bytes,
+  coalesce(src.requires_app_read, false)::boolean AS requires_app_read
  FROM sandbox_checkpoints k
+ LEFT JOIN sandbox_sessions src ON src.id=k.source_session_id
  LEFT JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
  LEFT JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
  WHERE k.account_id=$1::text::uuid AND k.deleted_at IS NULL
@@ -5339,6 +5350,7 @@ type ListSandboxCheckpointsRow struct {
 	ReadyAt         pgtype.Timestamptz
 	CaptureBytes    int64
 	VolumeBytes     int64
+	RequiresAppRead bool
 }
 
 // An account's checkpoints, newest first; ref narrows to one by id or name.
@@ -5374,6 +5386,7 @@ func (q *Queries) ListSandboxCheckpoints(ctx context.Context, db DBTX, arg ListS
 			&i.ReadyAt,
 			&i.CaptureBytes,
 			&i.VolumeBytes,
+			&i.RequiresAppRead,
 		); err != nil {
 			return nil, err
 		}
@@ -8073,9 +8086,12 @@ WITH source AS (
 ), saved AS (
   UPDATE sandbox_checkpoints k SET capture_id=c.id, updated_at=now() FROM capture c
    WHERE k.source_session_id=c.session_id AND k.state='saving' AND k.capture_id IS NULL AND k.deleted_at IS NULL
+     AND k.created_at <= $12::timestamptz
   RETURNING k.id
 ), answered AS (
   UPDATE sandbox_sessions sb SET checkpoint_requested_at=NULL, updated_at=now() FROM capture c WHERE sb.id=c.session_id
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoints o WHERE o.source_session_id=sb.id AND o.state='saving'
+     AND o.capture_id IS NULL AND o.deleted_at IS NULL AND o.created_at > $12::timestamptz)
 )
 SELECT count(*)::bigint AS checkpoints FROM saved
 `
@@ -8092,12 +8108,15 @@ type RecordSandboxCheckpointCaptureParams struct {
 	VmstateBytes      int64
 	HasBacking        bool
 	VolumeBackupID    string
+	AskedAt           pgtype.Timestamptz
 }
 
 // vmmd captured the running source for its saving checkpoints: the capture,
 // with the volume backup taken at the same point, is theirs and the request
-// is answered. A checkpoint deleted meanwhile leaves the capture to the
-// orphan sweep.
+// is answered. Only checkpoints made before agentd asked (asked_at) take
+// it: a later one may follow writes the capture missed, so its request
+// stays for the next capture. A checkpoint deleted meanwhile leaves the
+// capture to the orphan sweep.
 func (q *Queries) RecordSandboxCheckpointCapture(ctx context.Context, db DBTX, arg RecordSandboxCheckpointCaptureParams) (int64, error) {
 	row := db.QueryRow(ctx, recordSandboxCheckpointCapture,
 		arg.SessionID,
@@ -8111,6 +8130,7 @@ func (q *Queries) RecordSandboxCheckpointCapture(ctx context.Context, db DBTX, a
 		arg.VmstateBytes,
 		arg.HasBacking,
 		arg.VolumeBackupID,
+		arg.AskedAt,
 	)
 	var checkpoints int64
 	err := row.Scan(&checkpoints)

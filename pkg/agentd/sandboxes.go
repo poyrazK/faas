@@ -95,8 +95,8 @@ type SandboxStore interface {
 	MarkSandboxForkCaptureUploaded(ctx context.Context, captureID string) error
 	SweepSandboxForks(ctx context.Context) (consumed, failed int, err error)
 	// Checkpoints (ADR-20261209094558 §1.3).
-	RecordSandboxCheckpointCapture(ctx context.Context, id, token string, c agentstore.SandboxCapture) (int, error)
-	FailSandboxCheckpoints(ctx context.Context, id, token, code, message string) (int, error)
+	RecordSandboxCheckpointCapture(ctx context.Context, id, token string, c agentstore.SandboxCapture, asked time.Time) (int, error)
+	FailSandboxCheckpoints(ctx context.Context, id, token, code, message string, asked time.Time) (int, error)
 	MarkSandboxCheckpointsReady(ctx context.Context) (int, error)
 	SweepSandboxCheckpoints(ctx context.Context, captureWait, uploadWait time.Duration) (ready, failed, consumed int, err error)
 	// Storage metering (ADR-20261122132055 §8).
@@ -400,6 +400,10 @@ type session struct {
 	forkID      string
 	forkAsked   time.Time
 	forkRetryAt time.Time
+	// checkpointAskedAt is the wall-clock time agentd asked for a
+	// checkpoint capture: only checkpoints apid made by then take it
+	// (ADR-20261209094558 §1.2).
+	checkpointAskedAt time.Time
 	// versionAsked is when agentd last asked vmmd for named volume versions
 	// apid requested (ADR-20261209094558 §2.3); versionPending holds until
 	// a requested version is recorded.
@@ -757,7 +761,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				if err := s.store.MarkSandboxReady(ctx, ss.claim.ID, ss.claim.LeaseToken, placed.GetNodeId(), placed.GetInstance()); err != nil {
 					return err
 				}
-				if ss.claim.ForkOf != "" {
+				if ss.claim.ForkOf != "" && ss.claim.CheckpointID == "" {
 					s.metrics.forkOutcome(forkStartOutcome(ss.claim, placed.GetNodeId(), ev.GetBooted().GetMethod()), 1)
 				}
 				s.metrics.sandboxStarted(sandboxStartSource(ss.claim), sandboxStartMethod(ev.GetBooted().GetMethod()), s.startTimes(ss, ev.GetBooted().GetBootMs()))
@@ -1189,6 +1193,8 @@ func sandboxBase(c agentstore.SandboxClaim) string {
 // sandboxStartSource is the source label of a fresh session's start.
 func sandboxStartSource(c agentstore.SandboxClaim) string {
 	switch {
+	case c.CheckpointID != "":
+		return "checkpoint"
 	case c.ForkOf != "":
 		return "fork"
 	case c.Browser:

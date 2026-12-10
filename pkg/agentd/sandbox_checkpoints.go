@@ -54,6 +54,7 @@ func (s *Sandboxes) checkpoint(ctx context.Context, ss *session, send func(*sche
 	captureID := uuid.NewString()
 	ss.mu.Lock()
 	ss.forking, ss.forkCheckpoint, ss.forkID, ss.forkAsked = true, true, captureID, s.now()
+	ss.checkpointAskedAt = time.Now()
 	ss.mu.Unlock()
 	s.log.Info("agentd: capturing sandbox checkpoint", "sandbox_id", ss.claim.ID, "capture_id", captureID)
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Fork{Fork: &scheddpb.SandboxRunFork{
@@ -69,7 +70,7 @@ func (s *Sandboxes) checkpoint(ctx context.Context, ss *session, send func(*sche
 // fail.
 func (s *Sandboxes) markCheckpointCaptured(ctx context.Context, ss *session, f *scheddpb.SandboxRunForked) error {
 	ss.mu.Lock()
-	captureID, node, asked := ss.forkID, ss.placedNode, ss.forkAsked
+	captureID, node, asked, askedAt := ss.forkID, ss.placedNode, ss.forkAsked, ss.checkpointAskedAt
 	ss.forking, ss.forkCheckpoint, ss.forkID = false, false, ""
 	// The renewal that asked is stale until the next one.
 	ss.lease.CheckpointRequested = false
@@ -77,23 +78,24 @@ func (s *Sandboxes) markCheckpointCaptured(ctx context.Context, ss *session, f *
 	capture := agentstore.SandboxCapture{ID: captureID, NodeID: node, SessionID: ss.claim.ID, AccountID: ss.claim.AccountID,
 		StorageKey: f.GetStorageKey(), VMStateStorageKey: f.GetVmstateStorageKey(), FCVersion: f.GetFcVersion(), MemBytes: f.GetMemBytes(),
 		VMStateBytes: f.GetVmstateBytes(), HasBacking: f.GetHasBacking(), VolumeBackupID: f.GetVolumeBackupId()}
-	if !f.GetSessionEnvChecked() {
-		if err := s.store.RecordAbandonedSandboxCapture(ctx, ss.claim.ID, capture); err != nil {
-			return err
-		}
-		s.failCheckpoints(ctx, ss, "unsupported_node")
-		return nil
-	}
 	if id := f.GetVolumeBackupId(); id != "" {
 		// The checkpoint's volume backup uploads after the capture, like a
 		// fork's; the capture names it, so no sweep deletes it while the
-		// checkpoint lives.
+		// checkpoint lives. An abandoned capture's backup is recorded too,
+		// so the backup sweeps delete it.
 		if _, err := s.store.RecordSandboxVolumeBackup(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxVolumeBackup{
 			ID: id, NodeID: node, Reason: agentstore.SandboxVolumeBackupFork, Uploading: true}); err != nil {
 			return err
 		}
 	}
-	n, err := s.store.RecordSandboxCheckpointCapture(ctx, ss.claim.ID, ss.claim.LeaseToken, capture)
+	if !f.GetSessionEnvChecked() {
+		if err := s.store.RecordAbandonedSandboxCapture(ctx, ss.claim.ID, capture); err != nil {
+			return err
+		}
+		s.failCheckpoints(ctx, ss, "unsupported_node", askedAt)
+		return nil
+	}
+	n, err := s.store.RecordSandboxCheckpointCapture(ctx, ss.claim.ID, ss.claim.LeaseToken, capture, askedAt)
 	if err != nil {
 		return err
 	}
@@ -109,17 +111,19 @@ func (s *Sandboxes) markCheckpointCaptured(ctx context.Context, ss *session, f *
 
 // checkpointRefused fails the session's saving checkpoints when vmmd's
 // reason is final; any other refusal is tried again after sandboxForkRetry.
-func (s *Sandboxes) checkpointRefused(ctx context.Context, ss *session, reason string) {
+func (s *Sandboxes) checkpointRefused(ctx context.Context, ss *session, reason string, asked time.Time) {
 	if _, final := finalCheckpointRefusals[reason]; final {
-		s.failCheckpoints(ctx, ss, reason)
+		s.failCheckpoints(ctx, ss, reason, asked)
 	}
 }
 
-func (s *Sandboxes) failCheckpoints(ctx context.Context, ss *session, reason string) {
+// failCheckpoints fails the checkpoints made by asked, when agentd asked
+// vmmd for the capture that was refused.
+func (s *Sandboxes) failCheckpoints(ctx context.Context, ss *session, reason string, asked time.Time) {
 	ss.mu.Lock()
 	ss.lease.CheckpointRequested = false
 	ss.mu.Unlock()
-	n, err := s.store.FailSandboxCheckpoints(ctx, ss.claim.ID, ss.claim.LeaseToken, reason, finalCheckpointRefusals[reason])
+	n, err := s.store.FailSandboxCheckpoints(ctx, ss.claim.ID, ss.claim.LeaseToken, reason, finalCheckpointRefusals[reason], asked)
 	if err != nil {
 		s.log.Warn("agentd: fail sandbox checkpoints", "sandbox_id", ss.claim.ID, "reason", reason, "err", err)
 		return

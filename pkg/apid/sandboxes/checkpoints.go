@@ -12,6 +12,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -59,6 +60,11 @@ func (h *Handler) CreateCheckpoint(w http.ResponseWriter, r *http.Request, acct 
 	}
 	if prob := checkpointCreateProblem(acct, body); prob != nil {
 		api.WriteProblem(w, prob)
+		return
+	}
+	// A session linked to an app is checkpointed only by a caller who may
+	// read the app, as it is forked.
+	if _, ok := h.executionSandbox(w, r, acct, "sandbox.checkpoint.create"); !ok {
 		return
 	}
 	k, err := store.CreateSandboxCheckpoint(r.Context(), agentstore.SandboxCheckpointCreate{AccountID: acct.ID,
@@ -149,7 +155,7 @@ func (h *Handler) StartCheckpoint(w http.ResponseWriter, r *http.Request, acct s
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	sessions, prob := h.startCheckpoint(r.Context(), acct, store, r.PathValue("id"), body, 0, 0)
+	sessions, prob := h.startCheckpoint(r, acct, store, r.PathValue("id"), body, 0, 0)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -170,12 +176,15 @@ func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	in := body.CreateSandboxRequest
-	if in.Preset != "" || in.Image != "" || in.Template != "" || in.SnapshotID != "" || in.RAMMB != 0 || in.Network != nil ||
-		in.Browser || in.Tenant != "" || in.CLIApp != "" || len(in.Volumes) > 0 || len(body.Manifest) > 0 || len(body.Env) > 0 {
+	// Every other field is refused, not dropped: the session is the
+	// checkpoint's.
+	rest := in
+	rest.Checkpoint, rest.Kind, rest.Labels, rest.IdleTimeoutS, rest.LifetimeS = "", "", nil, 0, 0
+	if !reflect.DeepEqual(rest, api.CreateSandboxRequest{}) || len(body.Manifest) > 0 || len(body.Env) > 0 {
 		api.WriteProblem(w, api.ErrValidation("a session from a checkpoint takes the checkpoint's shape: give only checkpoint, kind, labels, idle_timeout_s and lifetime_s"))
 		return
 	}
-	sessions, prob := h.startCheckpoint(r.Context(), acct, store, in.Checkpoint,
+	sessions, prob := h.startCheckpoint(r, acct, store, in.Checkpoint,
 		api.StartSandboxCheckpointRequest{Count: 1, Kind: in.Kind, Labels: in.Labels}, in.IdleTimeoutS, in.LifetimeS)
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -187,11 +196,16 @@ func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, a
 
 // startCheckpoint admits sessions from the checkpoint ref against the plan:
 // the count, their kind, the checkpoint's shape and their timeouts.
-func (h *Handler) startCheckpoint(ctx context.Context, acct state.Account, store CheckpointStore, ref string,
+func (h *Handler) startCheckpoint(r *http.Request, acct state.Account, store CheckpointStore, ref string,
 	body api.StartSandboxCheckpointRequest, idle, lifetime int) ([]agentstore.Sandbox, *api.Problem) {
+	ctx := r.Context()
 	k, err := store.SandboxCheckpoint(ctx, acct.ID, ref)
 	if err != nil {
 		return nil, h.checkpointProblem(acct, "sandbox.checkpoint.read", ref, err)
+	}
+	if k.RequiresAppRead && !CanAccessLinkedApp(r, acct) {
+		// Its sessions hold the linked app's access, as the source did.
+		return nil, linkedAppAccessDenied()
 	}
 	if k.State != agentstore.SandboxCheckpointReady {
 		return nil, api.ErrSandboxCheckpointNotReady(ref, k.State)
@@ -241,11 +255,19 @@ func (h *Handler) checkpointStartAdmission(acct state.Account, k agentstore.Sand
 		return a, prob
 	}
 	persistent := a.Kind == api.SandboxKindPersistent
-	if !persistent {
+	switch {
+	case k.Docker && !h.Docker:
+		return a, api.ErrSandboxUnsupported("docker", "Docker in sandboxes is not on for this control plane yet")
+	case !persistent:
 		src := agentstore.Sandbox{RAMMB: k.RAMMB, VCPU: k.VCPU, VolumeGB: k.VolumeGB}
 		if prob := ephemeralForkShape(acct.Plan, h.ephemeralShape(acct.Plan), src); prob != nil {
 			return a, prob
 		}
+	case k.VCPU > api.SandboxPersistentVCPUMax[idx]:
+		// A downgraded account cannot start a checkpoint above its plan.
+		return a, api.ErrAgentLimit(acct.Plan, "SandboxPersistentVCPUMax", api.SandboxPersistentVCPUMax[idx], k.VCPU)
+	case k.VolumeGB > api.SandboxVolumeMaxGB[idx]:
+		return a, api.ErrAgentLimit(acct.Plan, "SandboxVolumeMaxGB", api.SandboxVolumeMaxGB[idx], k.VolumeGB)
 	}
 	idleSec, lifetimeSec, prob := bounds(acct.Plan, idle, lifetime, persistent)
 	if prob != nil {

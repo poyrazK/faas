@@ -61,6 +61,9 @@ type SandboxCheckpoint struct {
 	Browser        bool
 	Docker         bool
 	ImageRef       string
+	// RequiresAppRead: the source is linked to an app, so its sessions
+	// need app read access, as the source's own calls do.
+	RequiresAppRead bool
 	// StoredBytes is the capture's memory and vmstate plus its volume
 	// backup's data chunks, metered as sandbox storage.
 	StoredBytes int64
@@ -184,7 +187,7 @@ func (s *Store) sandboxCheckpoints(ctx context.Context, accountID, ref string, l
 		k := SandboxCheckpoint{ID: r.ID, AccountID: r.AccountID, Name: r.Name, State: r.State, OutcomeCode: r.OutcomeCode,
 			OutcomeMessage: r.OutcomeMessage, SourceID: r.SourceSessionID, CaptureID: r.CaptureID, Kind: r.Kind, Preset: r.Preset,
 			RAMMB: int(r.RamMb), VCPU: int(r.Vcpu), NetworkMode: r.NetworkMode, VolumeGB: int(r.VolumeGb), Browser: r.Browser,
-			Docker: r.Docker, ImageRef: r.ImageRef, StoredBytes: r.CaptureBytes + r.VolumeBytes,
+			Docker: r.Docker, ImageRef: r.ImageRef, StoredBytes: r.CaptureBytes + r.VolumeBytes, RequiresAppRead: r.RequiresAppRead,
 			CreatedAt: r.CreatedAt.Time.UTC(), ReadyAt: optTime(r.ReadyAt)}
 		if err := json.Unmarshal(r.Labels, &k.Labels); err != nil {
 			return nil, fmt.Errorf("decode checkpoint labels: %w", err)
@@ -299,8 +302,12 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 // RecordSandboxCheckpointCapture records the checkpoint capture vmmd took
 // of a session agentd holds: its saving checkpoints hold it, and the request
 // is answered. It returns how many checkpoints it serves.
-func (s *Store) RecordSandboxCheckpointCapture(ctx context.Context, id, token string, c SandboxCapture) (int, error) {
+//
+// asked is when agentd asked vmmd for the capture: only checkpoints made by
+// then take it.
+func (s *Store) RecordSandboxCheckpointCapture(ctx context.Context, id, token string, c SandboxCapture, asked time.Time) (int, error) {
 	n, err := s.q.RecordSandboxCheckpointCapture(ctx, s.pool, sqlc.RecordSandboxCheckpointCaptureParams{SessionID: id,
+		AskedAt:    pgtype.Timestamptz{Time: asked, Valid: true},
 		LeaseToken: token, CaptureID: c.ID, NodeID: c.NodeID, StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey,
 		FcVersion: c.FCVersion, MemBytes: c.MemBytes, VmstateBytes: c.VMStateBytes, HasBacking: c.HasBacking,
 		VolumeBackupID: c.VolumeBackupID})
@@ -310,10 +317,12 @@ func (s *Store) RecordSandboxCheckpointCapture(ctx context.Context, id, token st
 	return int(n), nil
 }
 
-// FailSandboxCheckpoints fails a held session's saving checkpoints (vmmd
-// refused the capture) and answers the request.
-func (s *Store) FailSandboxCheckpoints(ctx context.Context, id, token, code, message string) (int, error) {
+// FailSandboxCheckpoints fails a held session's saving checkpoints made by
+// asked, when agentd asked vmmd (vmmd refused the capture), and answers the
+// request unless a later one waits.
+func (s *Store) FailSandboxCheckpoints(ctx context.Context, id, token, code, message string, asked time.Time) (int, error) {
 	n, err := s.q.FailSandboxCheckpoints(ctx, s.pool, sqlc.FailSandboxCheckpointsParams{SessionID: id, LeaseToken: token,
+		AskedAt:     pgtype.Timestamptz{Time: asked, Valid: true},
 		OutcomeCode: code, OutcomeMessage: optText(truncateCheckpointMessage(message))})
 	if err != nil {
 		return 0, fmt.Errorf("fail checkpoints: %w", err)

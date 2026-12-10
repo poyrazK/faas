@@ -105,8 +105,11 @@ type SandboxClaim struct {
 	// ForkOf is a fork's source session (ADR-20261122132055 §3): Resume is
 	// the source's capture, which the shared store holds, and the volume
 	// restores from the source's backup VolumeBackupID.
-	ForkOf     string
-	LeaseToken string
+	ForkOf string
+	// CheckpointID: the session starts from a checkpoint
+	// (ADR-20261209094558 §1.4); it restores as a fork does.
+	CheckpointID string
+	LeaseToken   string
 	// CreatedAt is when apid admitted the session: the start of its
 	// sandbox_session_start_seconds queue stage (ADR-20261128180407).
 	CreatedAt time.Time
@@ -253,7 +256,8 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 			Remote: row.CaptureUploaded}
 		volumeBackup, forkOf = row.CaptureVolumeBackupID, row.CaptureSessionID
 	}
-	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed, ForkOf: forkOf, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
+	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed, ForkOf: forkOf,
+		CheckpointID: row.CheckpointID, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
 		VolumeGB: int(row.VolumeGb), VolumeBackupID: volumeBackup, VolumeNodeID: row.VolumeNodeID,
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,

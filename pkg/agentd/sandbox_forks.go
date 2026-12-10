@@ -94,12 +94,12 @@ func (s *Sandboxes) markForked(ctx context.Context, ss *session, f *scheddpb.San
 // a checkpoint capture's final refusal fails its checkpoints.
 func (s *Sandboxes) forkRefused(ctx context.Context, ss *session, reason string) {
 	ss.mu.Lock()
-	checkpoint := ss.forkCheckpoint
+	checkpoint, askedAt := ss.forkCheckpoint, ss.checkpointAskedAt
 	ss.forking, ss.forkCheckpoint, ss.forkID, ss.forkRetryAt = false, false, "", s.now().Add(sandboxForkRetry)
 	ss.mu.Unlock()
 	s.log.Info("agentd: sandbox fork refused", "sandbox_id", ss.claim.ID, "reason", reason, "checkpoint", checkpoint)
 	if checkpoint {
-		s.checkpointRefused(ctx, ss, reason)
+		s.checkpointRefused(ctx, ss, reason, askedAt)
 	}
 }
 

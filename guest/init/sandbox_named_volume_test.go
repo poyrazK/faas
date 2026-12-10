@@ -4,7 +4,19 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
+
+// TestNamedVolumeMaxHoldsThePlans: guest-init mounts as many named volumes
+// as any plan attaches (pkg/api/limits.go).
+func TestNamedVolumeMaxHoldsThePlans(t *testing.T) {
+	for i, n := range api.SandboxVolumeAttachMax {
+		if n > namedVolumeMax {
+			t.Errorf("plan %d attaches %d named volumes; guest-init mounts %d", i, n, namedVolumeMax)
+		}
+	}
+}
 
 // adr: 20261209094558 §2.4 — guest-init mounts only the drives the boot
 // argument names, at the paths and in the modes it gives.

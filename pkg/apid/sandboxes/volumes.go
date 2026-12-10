@@ -93,7 +93,7 @@ func (h *Handler) CreateVolume(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	v, err := store.CreateSandboxNamedVolume(r.Context(), agentstore.SandboxNamedVolumeCreate{AccountID: acct.ID, Name: body.Name,
 		SizeGB: body.SizeGB, Labels: body.Labels, FromVersion: body.FromVersion,
-		Max: api.SandboxNamedVolumesMax[acct.Plan.PlanIndex()]})
+		Max: api.SandboxNamedVolumesMax[acct.Plan.PlanIndex()], MaxSizeGB: api.SandboxVolumeMaxGB[acct.Plan.PlanIndex()]})
 	if err != nil {
 		api.WriteProblem(w, h.volumeProblem(acct, "sandbox.volume.create", body.Name, err))
 		return

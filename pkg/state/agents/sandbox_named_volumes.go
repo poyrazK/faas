@@ -131,6 +131,9 @@ type SandboxNamedVolumeCreate struct {
 	// Max is the plan's SandboxNamedVolumesMax, checked under the account's
 	// agent lock.
 	Max int
+	// MaxSizeGB is the plan's SandboxVolumeMaxGB, checked against the size
+	// a copy takes from its source.
+	MaxSizeGB int
 }
 
 // SandboxVolumeAttach is one named volume a new session attaches.
@@ -190,6 +193,9 @@ func (s *Store) CreateSandboxNamedVolume(ctx context.Context, a SandboxNamedVolu
 			}
 			if a.SizeGB < int(src.SizeGb) {
 				return ErrNamedVolumeShrink
+			}
+			if a.MaxSizeGB > 0 && a.SizeGB > a.MaxSizeGB {
+				return &LimitError{Limit: "SandboxVolumeMaxGB", Max: a.MaxSizeGB, Observed: a.SizeGB}
 			}
 		}
 		id, err = s.q.InsertSandboxNamedVolume(ctx, tx, sqlc.InsertSandboxNamedVolumeParams{AccountID: a.AccountID,

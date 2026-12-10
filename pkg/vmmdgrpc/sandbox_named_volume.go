@@ -33,9 +33,10 @@ import (
 const namedVolumeReadPrefix = "ro-"
 
 // RemoveStaleNamedVolumeReads deletes the read copies a previous vmmd left.
-// Call it before serving: a session with named volumes never survives a
-// restart (it is ephemeral, so it never detaches), so none is in use, and a
-// copy a leftover VM still holds open stays readable until it closes.
+// Call it before serving: no VM survives a vmmd restart (a persistent
+// session's VM kept for a reattach is destroyed as vmmd stops, and a resume
+// materialises its versions again), so none is in use, and a copy a
+// leftover VM still holds open stays readable until it closes.
 func (s *Server) RemoveStaleNamedVolumeReads() {
 	if s.sandboxVolumes == nil {
 		return

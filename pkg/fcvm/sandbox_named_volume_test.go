@@ -3,7 +3,22 @@ package fcvm
 import (
 	"strings"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
+
+// TestNamedVolumeBoundsHoldThePlans: vmmd's and the boot argument's bounds
+// fit every plan's (pkg/api/limits.go).
+func TestNamedVolumeBoundsHoldThePlans(t *testing.T) {
+	for i, n := range api.SandboxVolumeAttachMax {
+		if n > SandboxNamedVolumesMax {
+			t.Errorf("plan %d attaches %d named volumes; fcvm takes %d", i, n, SandboxNamedVolumesMax)
+		}
+	}
+	if SandboxNamedVolumeMountPathMax != api.SandboxVolumeMountPathMax {
+		t.Errorf("fcvm mount path bound %d, api %d", SandboxNamedVolumeMountPathMax, api.SandboxVolumeMountPathMax)
+	}
+}
 
 // adr: 20261209094558 §2.4 — named volumes follow a session's other drives,
 // a reader's read-only, and the boot argument names each drive's number as

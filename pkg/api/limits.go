@@ -13160,6 +13160,9 @@ var (
 	SandboxNamedVolumesMax        = [4]int{0, 5, 20, 100}
 	SandboxVolumeAttachMax        = [4]int{0, 2, 4, 8}
 	SandboxVolumeVersionKeepHours = 24
+	// SandboxVolumeMountPathMax bounds a named volume's mount path: the
+	// paths ride the guest's kernel command line.
+	SandboxVolumeMountPathMax = 96
 	// SandboxVolumeMaxGB bounds a persistent session's workspace volume, and
 	// SandboxVolumeDefaultGB is its size when create names none (§4). A
 	// running volume is backed up every SandboxVolumeBackupSec.

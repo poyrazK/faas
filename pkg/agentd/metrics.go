@@ -205,7 +205,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	}, []string{"outcome"})
 	m.sandboxStart = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "sandbox_session_start_seconds",
-		Help:    "Time a fresh sandbox session spent in one start stage (queue: create to claim; place: claim to placement; relay: placement to booted less vmm; vmm: vmmd's prepare and boot; total: create to ready), by source (preset, base, image, template, browser, fork) and method (restore, cold).",
+		Help:    "Time a fresh sandbox session spent in one start stage (queue: create to claim; place: claim to placement; relay: placement to booted less vmm; vmm: vmmd's prepare and boot; total: create to ready), by source (preset, base, image, template, browser, fork, checkpoint) and method (restore, cold).",
 		Buckets: []float64{.05, .1, .25, .35, .5, .75, 1, 1.5, 2, 3, 5, 10, 30, 60, 120},
 	}, []string{"stage", "source", "method"})
 	m.browserChallenges = prometheus.NewCounterVec(prometheus.CounterOpts{
