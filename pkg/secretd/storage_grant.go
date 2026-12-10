@@ -38,6 +38,10 @@ type StorageGrantStore interface {
 	// NodeRunsSandboxTemplateOf reports whether nodeID runs a live sandbox
 	// session using an unpinned template the app builds.
 	NodeRunsSandboxTemplateOf(ctx context.Context, appID, nodeID string) (bool, error)
+	// NodePreparesAccountImage reports whether nodeName holds an unfinished
+	// image preparation, updated since since, of a deployment of any app in
+	// appID's account.
+	NodePreparesAccountImage(ctx context.Context, appID, nodeName string, since time.Time) (bool, error)
 	// SandboxTemplateBootOwner returns the placed sandbox's account for a pinned rootfs.
 	SandboxTemplateBootOwner(ctx context.Context, key, nodeID string) (string, error)
 	// NodeRunsJob checks the job's task placement. A nonempty sandboxBootKey
@@ -224,7 +228,13 @@ func (s *Server) admitStorage(ctx context.Context, name, nodeID string, sub stor
 			return lookupFailed("build", err)
 		}
 		if run.Node == "" || run.Node != name || !s.now().Before(run.StartedAt.Add(buildRunWindow)) {
-			return refuse("the caller did not run the object's build")
+			ok, err := s.buildOutputForImage(ctx, name, run.AppID, sub.access)
+			if err != nil {
+				return lookupFailed("image preparation", err)
+			}
+			if !ok {
+				return refuse("the caller neither ran the object's build nor prepares an image that uses it")
+			}
 		}
 		appID, budgetKey = run.AppID, run.AppID
 	case storagegrant.ClassDeployment:
@@ -321,6 +331,18 @@ func (s *Server) deploymentPlaced(ctx context.Context, name, nodeID, appID, depl
 		}
 	}
 	return s.storage.store.NodeBuildsDeployment(ctx, deploymentID, name, s.now().Add(-buildRunWindow))
+}
+
+// buildOutputForImage admits the node preparing an image to a build output
+// it did not make (amendment 2). Reusing a layer, imaged writes the SBOM of
+// the deployment it prepares (the build's app) and reads the SBOM of the
+// reused layer's build, which may be another app of the same account.
+func (s *Server) buildOutputForImage(ctx context.Context, name, appID, access string) (bool, error) {
+	since := s.now().Add(-imagePreparationWindow)
+	if access == accessWrite {
+		return s.store.PreparesImage(ctx, appID, name, since)
+	}
+	return s.storage.store.NodePreparesAccountImage(ctx, appID, name, since)
 }
 
 // jobPlaced checks the job's materialization lease and runtime placement.
