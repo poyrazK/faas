@@ -98,6 +98,9 @@ type SandboxActionArgs struct {
 	// action's file and print options (§2).
 	FullPage bool                   `json:"full_page,omitempty"`
 	PDF      *api.SandboxBrowserPDF `json:"pdf,omitempty"`
+	// ADR-20261210083758 §1: an extract action's integration, model,
+	// schema, instruction and selector.
+	Extract *api.SandboxBrowserExtract `json:"extract,omitempty"`
 	// ADR-20261124075005 amendment 23: a desktop_steps action's steps, in
 	// order; Screenshot and SettleMS above are the last step's.
 	Steps []SandboxDesktopStep `json:"steps,omitempty"`
@@ -153,6 +156,9 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 		return refusal
 	}
 	if refusal := api.ValidateSandboxBrowserPDF(kind, a.PDF); refusal != "" {
+		return refusal
+	}
+	if refusal := api.ValidateSandboxBrowserExtract(kind, a.Extract); refusal != "" {
 		return refusal
 	}
 	if refusal := api.ValidateSandboxBrowserFullPage(kind, a.Screenshot, a.FullPage); refusal != "" {
@@ -239,7 +245,8 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			return kind + " reads the capture and takes no screenshot"
 		}
 		return api.ValidateSandboxBrowserCapture(kind, a.SandboxBrowserCapture)
-	case api.SandboxBrowserActionStorageStateImport, api.SandboxBrowserActionStorageStateExport, api.SandboxBrowserActionPDF:
+	case api.SandboxBrowserActionStorageStateImport, api.SandboxBrowserActionStorageStateExport, api.SandboxBrowserActionPDF,
+		api.SandboxBrowserActionExtract:
 		if a.Screenshot {
 			return kind + " takes no screenshot"
 		}

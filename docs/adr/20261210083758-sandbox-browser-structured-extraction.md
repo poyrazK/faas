@@ -34,7 +34,7 @@ names, the same way agent runs do (ADR-20261027090010 §7).
 
 ```json
 {"kind": "extract", "extract": {
-  "integration_id": "int_…", "model": "gpt-5-mini",
+  "integration_id": "4f6c…", "model": "gpt-5-mini",
   "instruction": "The product's price, currency and whether it is in stock",
   "selector": "main",
   "schema": {"type": "object", "properties": {
@@ -134,7 +134,7 @@ The action's output is:
 ```json
 {"data": {"price": 19.99, "currency": "EUR", "in_stock": true},
  "url": "https://shop.example/p/1", "title": "…", "page_truncated": false,
- "integration_id": "int_…", "model": "gpt-5-mini", "ai_request_id": "air_…",
+ "integration_id": "4f6c…", "model": "gpt-5-mini", "ai_request_id": "…",
  "usage": {"input_tokens": 3120, "output_tokens": 41, "calls": 1}}
 ```
 

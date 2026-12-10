@@ -12900,6 +12900,25 @@ var (
 	// SandboxScreenshotFullPageMaxPx device pixels (Chromium's largest
 	// capture; CSS pixels times the device scale); a larger page is clipped.
 	SandboxScreenshotFullPageMaxPx = 16_384
+	// ADR-20261210083758 §1–§5 (browser extract): the schema is at most
+	// SandboxBrowserExtractSchemaMaxBytes, the instruction and selector at
+	// most SandboxBrowserExtractInstructionMaxChars and
+	// SandboxBrowserExtractSelectorMaxChars characters; the page text the
+	// model reads is at most SandboxBrowserExtractPageMaxChars characters and
+	// SandboxBrowserExtractPageMaxBytes bytes; the model answers in at most
+	// SandboxBrowserExtractMaxOutputTokens tokens, and the kept data is at
+	// most SandboxBrowserExtractDataMaxBytes; an extraction not done within
+	// SandboxBrowserExtractTimeoutSec ends the action; a session runs at most
+	// SandboxBrowserExtractsPerSessionMax extracts.
+	SandboxBrowserExtractSchemaMaxBytes      = 16 << 10
+	SandboxBrowserExtractInstructionMaxChars = 2_000
+	SandboxBrowserExtractSelectorMaxChars    = 500
+	SandboxBrowserExtractPageMaxChars        = 100_000
+	SandboxBrowserExtractPageMaxBytes        = 192 << 10
+	SandboxBrowserExtractMaxOutputTokens     = 4_096
+	SandboxBrowserExtractDataMaxBytes        = 64 << 10
+	SandboxBrowserExtractTimeoutSec          = 120
+	SandboxBrowserExtractsPerSessionMax      = 50
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.
