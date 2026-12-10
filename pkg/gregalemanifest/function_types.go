@@ -343,8 +343,14 @@ func pythonFunctionTypes(callees []typedCallee) string {
 	b.WriteString("from __future__ import annotations\n\n")
 	b.WriteString("from collections.abc import Mapping\n")
 	b.WriteString("from typing import Any, Literal, NotRequired, Protocol, TypedDict, cast\n\n")
-	b.WriteString("from gregale.functions_runtime import FunctionClient, FunctionInvocation, WorkflowRun\n")
-	b.WriteString("from gregale.functions_runtime import functions as _functions\n\n")
+	// gregale-sdk installs pinned before the first registry release only
+	// have the faas_sdk import name; fall back to it.
+	b.WriteString("try:\n")
+	b.WriteString("    from gregale.functions_runtime import FunctionClient, FunctionInvocation, WorkflowRun\n")
+	b.WriteString("    from gregale.functions_runtime import functions as _functions\n")
+	b.WriteString("except ModuleNotFoundError:  # gregale-sdk from before the gregale import name\n")
+	b.WriteString("    from faas_sdk.functions_runtime import FunctionClient, FunctionInvocation, WorkflowRun  # type: ignore\n")
+	b.WriteString("    from faas_sdk.functions_runtime import functions as _functions  # type: ignore\n\n")
 	for _, def := range p.defs {
 		b.WriteString(def + "\n")
 	}

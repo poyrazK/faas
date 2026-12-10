@@ -57,7 +57,8 @@ from gregale.workflows import serve_workflows, workflow
 
 Code written before the first PyPI release imports `faas_sdk`. That name
 still works: it is a deprecated alias that resolves to the same `gregale`
-modules. Change the imports to `gregale` when convenient.
+modules at run time. Type checkers (mypy, pyright) only see its top-level
+names, so a type-checked project should change its imports to `gregale`.
 
 ## Node
 

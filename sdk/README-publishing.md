@@ -207,6 +207,11 @@ the name is unclaimed points customers at whoever claims it.
    `https://pypi.org/project/gregale-sdk/` show the release version and the
    rewritten README.
 
+The install lines already name the registry packages on `main` (#8702). Until
+the first publishing release tag runs, `npm install @gregale/sdk-node` and
+`pip install gregale-sdk` fail: tag right after that merge, and do not let the
+docs site pick up `main` before the packages exist.
+
 ## Local install (works today, no registry)
 
 The customer-facing install page is [docs/sdks.md](../docs/sdks.md). The

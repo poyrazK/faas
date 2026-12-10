@@ -47,6 +47,37 @@ def test_missing_submodule_still_raises():
     try:
         importlib.import_module("faas_sdk.no_such_module")
     except ModuleNotFoundError as e:
-        assert "gregale.no_such_module" in str(e)
+        assert "faas_sdk.no_such_module" in str(e)
     else:  # pragma: no cover
         raise AssertionError("expected ModuleNotFoundError")
+
+
+def test_alias_keeps_the_real_spec():
+    code = (
+        "import warnings\n"
+        "warnings.simplefilter('error')\n"
+        "with warnings.catch_warnings():\n"
+        "    warnings.simplefilter('ignore', DeprecationWarning)\n"
+        "    import faas_sdk.workflows\n"
+        "import gregale.workflows as w\n"
+        "assert w.__spec__.name == 'gregale.workflows', w.__spec__.name\n"
+        "assert w.__spec__.parent == w.__package__ == 'gregale'\n"
+        "exec('from . import errors', vars(w))\n"
+        "print('ok')\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.strip() == "ok"
+
+
+def test_python_m_runs_the_gregale_module():
+    run = subprocess.run(
+        [sys.executable, "-W", "ignore::DeprecationWarning", "-m", "faas_sdk.job_types", "--help"],
+        capture_output=True,
+        text=True,
+    )
+    assert "get_code" not in run.stderr, run.stderr
+    direct = subprocess.run(
+        [sys.executable, "-m", "gregale.job_types", "--help"], capture_output=True, text=True
+    )
+    assert run.returncode == direct.returncode
+    assert run.stdout == direct.stdout
