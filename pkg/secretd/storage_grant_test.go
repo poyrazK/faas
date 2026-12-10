@@ -33,6 +33,7 @@ type fakeStorageStore struct {
 	jobs        map[[2]string]bool   // {job, node id}
 	templates   map[[2]string]bool   // {app, node id}
 	pinned      map[[2]string]string // {rootfs, node id} to account
+	acctImages  map[[2]string]bool   // {app, node name}: prepares an image in app's account
 	records     []secretd.StorageGrantRecord
 	failRecord  bool
 }
@@ -54,6 +55,9 @@ func (f *fakeStorageStore) NodeRunsSandboxOf(_ context.Context, account, node st
 }
 func (f *fakeStorageStore) NodeRunsSandboxTemplateOf(_ context.Context, app, node string) (bool, error) {
 	return f.templates[[2]string{app, node}], nil
+}
+func (f *fakeStorageStore) NodePreparesAccountImage(_ context.Context, app, name string, _ time.Time) (bool, error) {
+	return f.acctImages[[2]string{app, name}], nil
 }
 func (f *fakeStorageStore) SandboxTemplateBootOwner(_ context.Context, key, node string) (string, error) {
 	return f.pinned[[2]string{key, node}], nil
@@ -139,6 +143,21 @@ func TestGrantStorageObjects_PlacementDecides(t *testing.T) {
 		"another node's sbom": {caller: "other-node", setup: func(_ *fakeStorageStore, f *fixture) {
 			f.store.builds = map[string]secretd.BuildRun{jobJ: {AppID: "app-a", Running: true, StartedAt: f.now, Node: "peer-node"}}
 		}, objs: []*secretdpb.StorageObjectRequest{create("sboms/" + jobJ + ".cdx.json")}, want: codes.PermissionDenied},
+		"image preparer writes the deployment's sbom": {caller: "other-node", setup: func(_ *fakeStorageStore, f *fixture) {
+			f.store.builds = map[string]secretd.BuildRun{jobJ: {AppID: "app-a", StartedAt: f.now, Node: "peer-node"}}
+			f.store.preparing = map[[2]string]bool{{"app-a", "other-node"}: true}
+		}, objs: []*secretdpb.StorageObjectRequest{create("sboms/" + jobJ + ".cdx.json")}, want: codes.OK},
+		"account image preparer cannot write": {caller: "other-node", setup: func(s *fakeStorageStore, f *fixture) {
+			f.store.builds = map[string]secretd.BuildRun{jobJ: {AppID: "app-a", StartedAt: f.now, Node: "peer-node"}}
+			s.acctImages = map[[2]string]bool{{"app-a", "other-node"}: true}
+		}, objs: []*secretdpb.StorageObjectRequest{create("sboms/" + jobJ + ".cdx.json")}, want: codes.PermissionDenied},
+		"account image preparer reads a reused layer's sbom": {caller: "other-node", setup: func(s *fakeStorageStore, f *fixture) {
+			f.store.builds = map[string]secretd.BuildRun{jobJ: {AppID: "app-a", StartedAt: f.now.Add(-48 * time.Hour), Node: "peer-node"}}
+			s.acctImages = map[[2]string]bool{{"app-a", "other-node"}: true}
+		}, objs: []*secretdpb.StorageObjectRequest{get("sboms/" + jobJ + ".cdx.json")}, want: codes.OK},
+		"no preparation reads no sbom": {caller: "other-node", setup: func(_ *fakeStorageStore, f *fixture) {
+			f.store.builds = map[string]secretd.BuildRun{jobJ: {AppID: "app-a", StartedAt: f.now, Node: "peer-node"}}
+		}, objs: []*secretdpb.StorageObjectRequest{get("sboms/" + jobJ + ".cdx.json")}, want: codes.PermissionDenied},
 		"sbom never replaced": {caller: "peer-node", setup: func(_ *fakeStorageStore, f *fixture) {
 			f.store.builds = map[string]secretd.BuildRun{jobJ: {AppID: "app-a", Running: true, StartedAt: f.now, Node: "peer-node"}}
 		}, objs: []*secretdpb.StorageObjectRequest{{Key: "sboms/" + jobJ + ".cdx.json", Op: "replace", Generation: 2}}, want: codes.PermissionDenied},

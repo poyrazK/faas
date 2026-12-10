@@ -7103,6 +7103,7 @@
       "rule_id",
       "user_agent",
       "waf_categories",
+      "waf_match_locations",
       "waf_rule_ids",
       "waf_score"
     ],
