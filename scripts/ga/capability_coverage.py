@@ -408,6 +408,9 @@ PRIORITY_RULES = [
     # the AI gateway is beta, so they have their own inventory row.
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
     (r"^security-headers$", "Edge rules (incl"),
+    # Edge rule task guides; without this, rate-limits reads as infra and
+    # rule-testing as tooling, and the others match no rule.
+    (r"^edge-(ip-rules|maintenance|request-validation|rate-limits|rule-testing)$", "Edge rules (incl"),
     (r"^signed-urls$", "Object storage"),
     # ADR-20261121230052: these object-storage sub-features stay preview while
     # the rest of object storage is GA, so they have their own inventory row.
