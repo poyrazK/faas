@@ -555,7 +555,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	if !s.admitCanaryDeployment(w, r, rollout) {
 		return
 	}
-	stagedManifest, manifestProblem = s.stageSourceDeploymentManifest(r, acct, app, manifest, rollout, !noTriggers)
+	stagedManifest, manifestProblem = s.stageSourceDeploymentManifest(sched.stageRequest(r), acct, app, manifest, rollout, !noTriggers)
 	if stagedManifest.cronIntent != nil {
 		r = r.WithContext(state.ContextWithDeploymentSubmission(r.Context(), stagedManifest.cronIntent.SessionID))
 	}
