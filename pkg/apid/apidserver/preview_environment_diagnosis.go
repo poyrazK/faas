@@ -71,7 +71,7 @@ func (s *server) previewEnvironmentDiagnosis(ctx context.Context, rootID string,
 	}
 	manual := s.recordedPreviewResponse(ctx, rootID, response, environment, verificationPath)
 	manualSelected := verificationPath != "" && manual != nil
-	if proof, err := state.ReadNativePRPreviewVerification(ctx, s.store, environment.Set, environment.Members, s.platformHost()); err != nil {
+	if proof, err := state.ReadNativePRPreviewVerification(ctx, s.store, environment.Set, environment.Members, dashboardAPIHost(s.platformHost())); err != nil {
 		s.log.DebugContext(ctx, "read PR preview response", "app_id", rootID, "err", err)
 	} else if proof != nil && !manualSelected && (verificationPath == "" || proof.CheckedPath == verificationPath) {
 		s.applyPreviewResponseDiagnosis(diagnosis, environment.Members[0], proof)
@@ -104,15 +104,21 @@ func (s *server) recordedPreviewResponse(ctx context.Context, rootID string, res
 	if member == nil || response.Phase != previewset.PhaseLive {
 		return nil
 	}
-	if proof := s.promotionRepairPreviewResponse(ctx, rootID, response, environment, path); proof != nil {
-		return proof
-	}
 	proof := environment.Set.ResponseVerification
-	if proof.Matches(response.RootSlug, environment.Set.CommitSHA, member.DeploymentID) &&
-		(path == "" || proof.CheckedPath == path) {
-		return &proof
+	if repair := s.promotionRepairPreviewResponse(ctx, rootID, response, environment, path); repair != nil {
+		proof = *repair
+	} else if !proof.Matches(response.RootSlug, environment.Set.CommitSHA, member.DeploymentID) ||
+		(path != "" && proof.CheckedPath != path) {
+		return nil
 	}
-	return nil
+	if proof.Verified {
+		host := dashboardAPIHost(s.platformHost())
+		proof.ReviewURL = api.PreviewDeploymentReviewURL(host, proof.RootSlug, proof.DeploymentID)
+		if environment.Set.MemberCommit(rootID) != proof.CommitSHA {
+			proof.ReviewURL = api.PreviewVerificationReviewURL(host, proof.RootSlug, proof.DeploymentID, proof.CommitSHA)
+		}
+	}
+	return &proof
 }
 
 func (s *server) applyPreviewResponseDiagnosis(diagnosis *api.PreviewEnvironmentDiagnosis, member previewset.Member, proof *api.PreviewVerificationResponse) {
@@ -155,7 +161,7 @@ func (s *server) previewDeploymentFailure(member previewset.Member, commit, stag
 		failure.DeploymentID = member.DeploymentID
 		failure.CommitSHA = commit
 		link := url.URL{
-			Scheme: "https", Host: s.platformHost(), Path: "/dashboard/apps/" + member.Slug,
+			Scheme: "https", Host: dashboardAPIHost(s.platformHost()), Path: "/dashboard/apps/" + member.Slug,
 			RawQuery: url.Values{"tab": {"Deployments"}, "deployment": {member.DeploymentID}}.Encode(),
 		}
 		failure.LogsURL = link.String()

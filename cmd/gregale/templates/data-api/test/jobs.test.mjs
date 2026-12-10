@@ -102,6 +102,22 @@ test('a platform cron runs the defined function as the cron identity', async t =
   assert.equal((await fire('/__gregale/jobs/digest?call=api.cleanup_sessions&as=svc-digest')).status, 200)
   assert.equal(received.at(-1).claims.sub, 'svc-digest')
 
+  // In production the gateway strips x-faas-cron and delivers the platform's
+  // x-faas-invocation-source instead; a job fired that way runs.
+  const delivered = await fire('/__gregale/jobs/cleanup?call=api.cleanup_sessions', { 'x-faas-invocation-source': 'cron' })
+  assert.equal(delivered.status, 200)
+  assert.equal(received.at(-1).claims.gregale_cron_job, 'cleanup')
+  // An owner's replay of a failed cron run runs the job again.
+  const replayOf = { 'x-faas-invocation-source': 'replay', 'x-faas-invocation-replayed-from': '7f0c1b2e-0000-4000-8000-000000000001' }
+  const replayed = await fire('/__gregale/jobs/cleanup?call=api.cleanup_sessions', { ...replayOf, 'x-faas-invocation-replay-of': 'cron' })
+  assert.equal(replayed.status, 200)
+  assert.equal(received.at(-1).claims.gregale_cron_job, 'cleanup')
+  // A replay of anything but a cron run (an async invoke aimed at a job
+  // path), a replay without its lineage, or another source is not a cron.
+  assert.equal((await fire('/__gregale/jobs/cleanup?call=api.cleanup_sessions', replayOf)).status, 404)
+  assert.equal((await fire('/__gregale/jobs/cleanup?call=api.cleanup_sessions', { 'x-faas-invocation-source': 'replay', 'x-faas-invocation-replay-of': 'cron' })).status, 404)
+  assert.equal((await fire('/__gregale/jobs/cleanup?call=api.cleanup_sessions', { 'x-faas-invocation-source': 'async_invoke' })).status, 404)
+
   const calls = received.length
   for (const [path, status, code] of [
     ['/__gregale/jobs/digest?call=api.cleanup_sessions&as=someone-else', 409, 'data_api_job_mismatch'],

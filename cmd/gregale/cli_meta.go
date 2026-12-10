@@ -1066,16 +1066,19 @@ var cliCommands = []cliCommand{
 				Short: "Manage app-to-bucket compute bindings",
 				Subcommands: []cliSub{
 					{Name: "list", Short: "List safe binding metadata", Positionals: []string{"<app>", "<bucket>"}, Examples: []string{"gregale app binding object-storage list my-api assets"}},
+					{Name: "audit", Short: "List bindings that still hand their app a stored key", Notes: []string{"Without <app> it checks every app you can see."}, Positionals: []string{"[<app>]"}, Examples: []string{"gregale app binding object-storage audit", "gregale app binding object-storage audit my-api --json"}},
 					{Name: "rotate", Short: "Rotate a binding credential and optionally wait for retirement", Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Flags: []cliFlag{
 						{Name: "wait", Short: "wait for the previous credential to retire"},
 						{Name: "wait-timeout", Short: "maximum time to wait for rotation (default 5m)", Value: "DURATION"},
 						{Name: "poll-interval", Short: "status polling interval while waiting (default 1s)", Value: "DURATION"},
 					}, Examples: []string{"gregale app binding object-storage rotate my-api assets BINDING_ID --wait"}},
-					{Name: "keyless", Short: "Switch a binding from a stored key to workload-identity credentials", Notes: []string{"Preview. The app's instances roll onto the keyless variables; the old key stops when the refresh finishes. Switching back means binding again without --keyless."}, Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Flags: []cliFlag{
+					{Name: "keyless", Short: "Switch a binding from a stored key to workload-identity credentials", Notes: []string{"Preview. The app's instances roll onto the keyless variables; the old key stops when the refresh finishes. Switching back means binding again without --keyless.", "With --all, give only <app>: every stored-key binding of the app switches after one confirmation."}, Positionals: []string{"<app>", "[<bucket>]", "[<binding-id>]"}, Flags: []cliFlag{
+						{Name: "all", Short: "switch every stored-key binding of the app"},
+						{Name: "yes", Short: "with --all, switch without asking"},
 						{Name: "wait", Short: "wait for the old key to retire"},
 						{Name: "wait-timeout", Short: "maximum time to wait for the switch (default 5m)", Value: "DURATION"},
 						{Name: "poll-interval", Short: "status polling interval while waiting (default 1s)", Value: "DURATION"},
-					}, Examples: []string{"gregale app binding object-storage convert my-api assets BINDING_ID --wait"}},
+					}, Examples: []string{"gregale app binding object-storage convert my-api assets BINDING_ID --wait", "gregale app binding object-storage convert my-api --all --wait"}},
 					{Name: "revoke", Short: "Revoke a binding credential", Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Examples: []string{"gregale app binding object-storage revoke my-api assets BINDING_ID"}},
 				},
 			},
@@ -2611,7 +2614,7 @@ var cliCommands = []cliCommand{
 				{Name: "branch", Short: "production branch (defaults to the repository's default branch)", Value: "BRANCH"},
 				{Name: "deploy-branches", Short: "branch=scope mappings", Value: "MAPPINGS"},
 			}},
-			{Name: "setup", Short: "Bind GitHub, configure previews, and write an Actions workflow", Examples: []string{"gregale github setup my-api --repo acme/my-api --dry-run", "gregale github setup my-api --repo acme/my-api --verify-preview /healthz", "gregale github setup my-api --repo acme/my-api --wait-for CI"}, Positionals: []string{"<slug>"}, Flags: []cliFlag{
+			{Name: "setup", Short: "Bind GitHub, configure previews, and write an Actions workflow", Examples: []string{"gregale github setup my-api --repo acme/my-api --dry-run", "gregale github setup my-api --repo acme/my-api --verify-preview /healthz", "gregale github setup my-api --repo acme/my-api --native-preview-verification", "gregale github setup my-api --repo acme/my-api --wait-for CI"}, Positionals: []string{"<slug>"}, Flags: []cliFlag{
 				{Name: "repo", Short: "GitHub repository OWNER/NAME (required for a dry run)", Value: "OWNER/NAME"},
 				{Name: "production-branch", Short: "production branch (default: current binding or the repository's default branch)", Value: "BRANCH"},
 				{Name: "installation-id", Short: "GitHub App installation id (the app's, or the account's only one, when omitted)", Value: "ID"},
@@ -2624,6 +2627,7 @@ var cliCommands = []cliCommand{
 				{Name: "no-preview", Short: "disable pull-request previews"},
 				{Name: "browser-checks", Short: "run a repository-relative Playwright spec on every private PR deployment", Value: "SPEC"},
 				{Name: "require-preview-browser-check", Value: "SPEC", Short: "prepare an advisory Playwright check for the private PR preview environment, or clear it with an empty value"},
+				{Name: "native-preview-verification", Short: "enable native PR verification from an existing gregale.verify.yaml contract"},
 				{Name: "verify-preview", Short: "enable app-mode PR previews and verify this app-relative GET path in GitHub Actions", Value: "PATH"},
 				{Name: "verify-production", Short: "stage production releases at 0% and verify this app-relative GET path", Value: "PATH"},
 				{Name: "after-production-verified", Short: "run a GitHub Actions smoke job after exact production verification (requires --verify-production)"},
@@ -9195,7 +9199,10 @@ var cliCommands = []cliCommand{
 					{Name: "extend", Value: "DURATION", Short: "move the branch's expiry to this long from now"},
 					{Name: "reset", Bool: true, Short: "make the branch again from its parent"},
 				}},
-				{Name: "protect", Short: "Protect an environment"},
+				{Name: "protect", Short: "Protect an environment", Flags: []cliFlag{
+					{Name: "expires-in", Value: "DURATION", Short: "how long a held change waits for a decision, 1h to 336h, or default (72h)"},
+					{Name: "notify", Value: "CHANNEL,...", Short: "Slack or email channels told when a change is held, decided or expires; \"\" tells none"},
+				}},
 				{Name: "backup-check", Short: "Check verified PostgreSQL backup freshness across a destination environment", Positionals: []string{"<project>", "<environment>"}, Flags: []cliFlag{
 					{Name: "max-age", Value: "DURATION", Short: "explicit maximum archive capture age (defaults to the saved policy)"},
 					{Name: "database-id", Value: "UUID", Short: "database for the followed backup refresh"},
@@ -9231,7 +9238,10 @@ var cliCommands = []cliCommand{
 					"A protected environment holds a developer's or API key's deploy, staged with no traffic, until an owner or admin approves it.",
 				}, Subcommands: []cliSub{
 					{Name: "list", Aliases: []string{"ls"}, Short: "List held changes, newest first", Positionals: []string{"<project-slug>", "<environment-slug>"}},
-					{Name: "get", Aliases: []string{"show"}, Short: "Show a held change", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}},
+					{Name: "get", Aliases: []string{"show"}, Short: "Show a held change", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}, Flags: []cliFlag{
+						{Name: "wait", Bool: true, Short: "wait until the change is decided or expires; exits 3 while still pending"},
+						{Name: "timeout", Value: "DURATION", Short: "with --wait, stop waiting after this long"},
+					}},
 					{Name: "approve", Short: "Approve a held change and start its release", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}, Flags: []cliFlag{
 						{Name: "comment", Value: "TEXT", Short: "why you approve"},
 						{Name: "no-start", Bool: true, Short: "approve without starting the held release"},

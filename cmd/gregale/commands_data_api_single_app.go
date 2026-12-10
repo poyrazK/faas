@@ -324,8 +324,20 @@ func cmdDataAPIDeploy(args []string) int {
 	ctx := context.Background()
 	update := api.UpdateAppRequest{}
 	setDataAPILifecycle(&update)
-	if _, err = client.UpdateApp(ctx, fs.Arg(0), update); err != nil {
+	updated, err := client.UpdateApp(ctx, fs.Arg(0), update)
+	if err != nil {
 		return printErr("Could not set the Data API lifecycle hooks", err)
+	}
+	// APIs created before the scale-out default get it here too, and a
+	// default declared for another pool or RAM moves to the app's; an
+	// owner's value stays.
+	if updated.Slug == "" {
+		updated.Slug = fs.Arg(0)
+	}
+	if _, scaleErr := applyDataAPIScaleOut(ctx, client, updated, 0, true); scaleErr != nil {
+		if err := reportDataAPIScaleOut(os.Stderr, fs.Arg(0), scaleErr); err != nil {
+			return printErr("Could not set the Data API's per-instance concurrency", err)
+		}
 	}
 	if *migrations == "" && !*runtimeOnly && dataAPILocalMigrationsDir(fs.Arg(0)) {
 		// A single-app API deployed from its project directory ships its

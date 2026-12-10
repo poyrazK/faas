@@ -21,6 +21,7 @@ CREATE TABLE api_keys (
  account_id uuid NOT NULL,
  org_id uuid NOT NULL,
  scopes text[] NOT NULL,
+ label text,
  status text NOT NULL,
  expires_at timestamptz
 );
@@ -329,7 +330,23 @@ CREATE TABLE sandbox_sessions (
  credentials_sealed bytea CHECK (credentials_sealed IS NULL OR octet_length(credentials_sealed) BETWEEN 1 AND 262144),
  credentials_set uuid,
  credentials jsonb CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array'),
- docker boolean NOT NULL DEFAULT false
+ docker boolean NOT NULL DEFAULT false,
+ created_by_key_id uuid
+);
+
+CREATE TABLE sandbox_session_budget_charges (
+ sandbox_id uuid PRIMARY KEY,
+ key_id uuid NOT NULL,
+ charged_millicents bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE agent_sandbox_spend (
+ key_id uuid NOT NULL,
+ month date NOT NULL,
+ spent_millicents bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (key_id, month)
 );
 
 CREATE TABLE sandbox_session_captures (
@@ -349,7 +366,9 @@ CREATE TABLE sandbox_session_captures (
  state text NOT NULL DEFAULT 'live',
  created_at timestamptz NOT NULL DEFAULT now(),
  consumed_at timestamptz,
- checked_at timestamptz
+ checked_at timestamptz,
+ delta_base uuid,
+ delta_depth smallint NOT NULL DEFAULT 0
 );
 CREATE TABLE sandbox_volumes (
  session_id uuid PRIMARY KEY,
@@ -416,7 +435,7 @@ CREATE TABLE sandbox_actions (
  screenshot_key text,
  screenshot_bytes bigint
 );
--- ADR-20261210083758 §3 (migration 20261210085342100).
+-- ADR-20261210083758 §3 (migration 20261210180956100).
 CREATE TABLE sandbox_extractions (
  action_id uuid PRIMARY KEY,
  session_id uuid NOT NULL,

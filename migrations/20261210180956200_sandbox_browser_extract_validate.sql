@@ -1,7 +1,7 @@
--- filename: 20261210085342200_sandbox_browser_extract_validate.sql
+-- filename: 20261210180956200_sandbox_browser_extract_validate.sql
 -- migration-compat: expand
 -- ADR-20261210083758 §1: validates the kind CHECK added NOT VALID by
--- 20261210085342100, then drops the previous kind CHECK, which refuses
+-- 20261210180956100, then drops the previous kind CHECK, which refuses
 -- extract. Each step is its own transaction, so the validation scans under a
 -- lock that never blocks writes, and only the drop takes a brief exclusive
 -- lock.
@@ -18,7 +18,7 @@ ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v10_c
 -- +goose Down
 SET lock_timeout = '5s';
 -- The previous kind CHECK comes back NOT VALID: extract rows may exist until
--- 20261210085342100's down deletes them.
+-- 20261210180956100's down deletes them.
 -- +goose StatementBegin
 DO $actions$
 BEGIN

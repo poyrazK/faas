@@ -487,6 +487,11 @@ type MemStore struct {
 	orgResourceMoves []OrgResourceMove
 	// environmentChanges mirrors environment_changes (ADR-20261205155648).
 	environmentChanges map[string]EnvironmentChange
+	// environmentChangePolicies and environmentChangesExpiryNotified mirror
+	// project_environments' change_* columns and
+	// environment_changes.expiry_notified_at.
+	environmentChangePolicies        map[string]EnvironmentChangePolicy
+	environmentChangesExpiryNotified map[string]bool
 	// releaseGates mirrors app_release_gates (ADR-20261019071734).
 	releaseGates map[string]ReleaseGate
 	// releaseGateProbes mirrors release_gate_probe_results
@@ -5852,6 +5857,17 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 	if m.slugHeldLocked(app.Slug, app.AccountID) {
 		return App{}, ErrConflict
 	}
+	// An Auth app past the exempt allowance is created as a plain app
+	// (ADR-20261206194000), as PgStore does.
+	if app.ManagedKind == AppManagedKindAuth {
+		_, personal, err := m.resolveAppQuotaLocked(&app, limits)
+		if err != nil {
+			return App{}, err
+		}
+		if countAppQuotaIn(app, personal, QuotaErrorKindAuthApps, apps) >= api.ExemptAuthAppsPerAccount {
+			app.ManagedKind = ""
+		}
+	}
 	// 2. Authoritative count under the same lock.
 	if err := m.checkAppQuotaDeltaInLocked(app, limits, 1, apps); err != nil {
 		return App{}, err
@@ -8851,6 +8867,7 @@ func (m *MemStore) UpsertGithubInstallBinding(_ context.Context, b GitHubBinding
 	// Mirrors PgStore: a re-bind keeps the app's GitHub policy.
 	b.ProductionTrigger = m.githubBindings[b.AppID].ProductionTrigger
 	b.PreviewsOff = m.githubBindings[b.AppID].PreviewsOff
+	b.NativePreviewRequired = m.githubBindings[b.AppID].NativePreviewRequired
 	m.githubBindings[b.AppID] = b
 	return nil
 }
@@ -8882,6 +8899,9 @@ func (m *MemStore) UpdateGitHubAppPolicy(_ context.Context, appID, accountID str
 	}
 	if patch.CIGate != nil {
 		b.CIGate = *patch.CIGate
+	}
+	if patch.NativePreviewRequired != nil {
+		b.NativePreviewRequired = *patch.NativePreviewRequired
 	}
 	m.githubBindings[appID] = b
 	return nil

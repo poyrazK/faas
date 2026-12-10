@@ -1394,6 +1394,10 @@ message SandboxRunFork {
 
 message SandboxRunPause {
   string capture_id = 1;
+  // delta_base_key is the mem key of the session's previous capture, the
+  // base its memory may upload as a delta against (ADR-20261122132055
+  // memory delta amendment). Empty uploads the whole image.
+  string delta_base_key = 2;
 }
 
 // SandboxRunResume restores a paused session from its capture
@@ -1834,6 +1838,9 @@ message SandboxRunPaused {
   bool has_backing = 7;
   // volume_backup_id names the volume backup that matches the capture.
   string volume_backup_id = 8;
+  // delta_base_key is the base vmmd handed the capture's memory upload, or
+  // empty when it uploads whole (memory delta amendment).
+  string delta_base_key = 9;
 }
 
 message SandboxRunPauseRefused {

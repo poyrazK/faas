@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"reflect"
 	"strings"
 	"sync"
@@ -16,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -406,7 +409,9 @@ func TestOperatorOverviewPostgresFailures(t *testing.T) {
 // TestOperatorOverviewCodingAgents pins the coding-agent rows on both stores:
 // deploys count distinct deployments in the audit window, new accounts come
 // from the cohort and count under every agent they used, and rows without
-// actor_agent, non-deploy kinds and pre-signup rows are ignored.
+// actor_agent, non-deploy kinds and pre-signup rows are ignored. The rows are
+// events with the account as subject, as pkg/audit writes them; audit_log
+// holds operator actions and must not be read.
 func TestOperatorOverviewCodingAgents(t *testing.T) {
 	for _, backend := range []string{"memory", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
@@ -428,10 +433,18 @@ func TestOperatorOverviewCodingAgents(t *testing.T) {
 
 			audit := func(account state.Account, kind string, at time.Time, data string) {
 				t.Helper()
-				id := uuid.MustParse(account.ID)
-				if err := f.store.InsertAuditLog(f.ctx, state.AuditLog{ID: uuid.New(), Kind: kind, AccountID: &id, ReceivedAt: at, Data: []byte(data)}); err != nil {
+				subject := uuid.MustParse(account.ID).String()
+				if err := f.store.(interface {
+					AppendEventAt(context.Context, string, string, *string, []byte, time.Time) error
+				}).AppendEventAt(f.ctx, "apid", kind, &subject, []byte(data), at); err != nil {
 					t.Fatal(err)
 				}
+			}
+			// An operator audit row shaped like a deploy is not a deploy.
+			decoy := uuid.MustParse(paidNew.ID)
+			if err := f.store.InsertAuditLog(f.ctx, state.AuditLog{ID: uuid.New(), Kind: "app.deployed", AccountID: &decoy, ReceivedAt: now.Add(-time.Minute),
+				Data: []byte(`{"deployment_id":"d9","actor_agent":"cursor"}`)}); err != nil {
+				t.Fatal(err)
 			}
 			audit(freeNew, "deploy.source_ref", now.Add(-48*time.Hour), `{"deployment_id":"d1","actor_agent":"claude-code"}`)
 			audit(freeNew, "app.deployed", now.Add(-time.Hour), `{"deployment_id":"d2","actor_agent":"claude-code"}`)
@@ -454,6 +467,33 @@ func TestOperatorOverviewCodingAgents(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got.CodingAgents, want) {
 				t.Fatalf("coding agents =\n%+v\nwant\n%+v", got.CodingAgents, want)
+			}
+		})
+	}
+}
+
+// TestOperatorOverviewCodingAgentsReadsAuditEmits pins the seam that once
+// broke: a deploy row emitted through pkg/audit, the way apid records
+// actor_agent, shows up in coding_agents on both stores.
+func TestOperatorOverviewCodingAgentsReadsAuditEmits(t *testing.T) {
+	for _, backend := range []string{"memory", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			f := newOverviewFixture(t, backend)
+			now := time.Now().UTC()
+			verified := now.Add(-time.Hour)
+			account := f.account(t, "agent-emit", now.Add(-time.Hour), &verified, state.AccountActive)
+			auditor := audit.New(f.store, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, "apid")
+			auditor.EmitAs(f.ctx, "cli:"+account.ID, "app.deployed", &account.ID,
+				map[string]any{"deployment_id": "d1", "actor_agent": "claude-code"})
+
+			got, err := f.store.OperatorOverview(f.ctx, time.Now().UTC())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The fixture creates Pro accounts.
+			want := []api.ObsCodingAgent{{Agent: "claude-code", Deploys24h: 1, NewAccounts14d: 1, NewAccountsPaid14d: 1}}
+			if !reflect.DeepEqual(got.CodingAgents, want) {
+				t.Fatalf("coding agents = %+v, want %+v", got.CodingAgents, want)
 			}
 		})
 	}

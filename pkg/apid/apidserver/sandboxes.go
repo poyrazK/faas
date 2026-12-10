@@ -165,6 +165,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			s.log.Warn("sandbox tokens disabled", "err", err)
 		}
 	}
+	// ADR-20261209153953 §4: an agent key at its budget starts no sandbox.
+	h.BudgetExhausted = s.sandboxBudgetExhausted
+	s.sandboxKeys, _ = h.Store.(sandboxKeyGuardStore)
 	s.sandboxAPI = h
 	// ADR-20261116182615 §4: gregale_browse admits its tasks as browser
 	// sessions, under the same switches and plan limits.

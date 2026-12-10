@@ -69,12 +69,11 @@ func (s *server) exchangePreviewEnvironmentBrowserCheck(ctx context.Context, acc
 		}) {
 		return response, previewVerificationChanged()
 	}
-	checks, err := state.ReadNativePRPreviewWorkloadVerifications(ctx, s.store, set, env.Members, s.platformHost())
+	ready, _, err := s.previewWorkloadReadiness(ctx, env)
 	if err != nil {
 		return response, api.ErrCapacity("could not read the workload response checks")
 	}
-	ready := previewset.EvaluateSet(set.PRNumber, set.RootAppID, env.Members, set.SetupError)
-	if state.ApplyPRPreviewWorkloadVerifications(ready, set.PRNumber, checks).Phase != previewset.PhaseLive {
+	if ready.Phase != previewset.PhaseLive {
 		return response, previewVerificationChanged()
 	}
 	check := api.PreviewBrowserCheck{ID: request.CheckID, CommitSHA: set.CommitSHA, Repository: set.RepoFullName,

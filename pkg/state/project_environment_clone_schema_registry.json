@@ -239,6 +239,16 @@
     "kind": "operational"
   },
   {
+    "table": "agent_sandbox_spend",
+    "columns": [
+      "key_id",
+      "month",
+      "spent_millicents",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_key_budgets",
     "columns": [
       "key_id",
@@ -3638,6 +3648,7 @@
       "github_install_binding_id",
       "github_install_id",
       "github_install_linked_at",
+      "github_native_preview_required",
       "github_owner_id",
       "github_preview_enabled",
       "github_production_branch",
@@ -3651,6 +3662,7 @@
       "last_scale_in_at",
       "last_scale_out_at",
       "maintenance_mode",
+      "managed_kind",
       "managed_postgres_admission_cutover_id",
       "managed_postgres_admission_fenced_at",
       "manifest",
@@ -19371,6 +19383,8 @@
     "table": "project_environments",
     "columns": [
       "account_id",
+      "change_notify_channel_ids",
+      "change_ttl_seconds",
       "created_at",
       "id",
       "project_id",
@@ -19797,6 +19811,16 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_session_budget_charges",
+    "columns": [
+      "charged_millicents",
+      "key_id",
+      "sandbox_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_session_usage",
     "columns": [
       "account_id",
@@ -19870,6 +19894,7 @@
       "close_requested_at",
       "closed_at",
       "created_at",
+      "created_by_key_id",
       "credentials",
       "credentials_sealed",
       "credentials_set",
@@ -19953,6 +19978,8 @@
       "checked_at",
       "consumed_at",
       "created_at",
+      "delta_base",
+      "delta_depth",
       "fc_version",
       "has_backing",
       "id",
@@ -25488,6 +25515,7 @@
       "id",
       "key",
       "members",
+      "refresh_claimed_until",
       "refresh_error",
       "refresh_requested_at",
       "refreshed_at",
@@ -26104,6 +26132,7 @@
       "deployment_id",
       "environment_id",
       "expires_at",
+      "expiry_notified_at",
       "id",
       "kind",
       "project_id",
