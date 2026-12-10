@@ -1329,6 +1329,21 @@ customer-dependent behavior unless their keys include the relevant customer and
 behavior identity and you invalidate them when configuration changes. Cache hits
 do not represent a fresh SDK evaluation or exposure.
 
+## Limits
+
+| Plan | Events a month | Analytics retention | Cohort members |
+|---|---|---|---|
+| Free | 0 | none | none |
+| Hobby | 100,000 | 30 days | 1,000 |
+| Pro | 1,000,000 | 90 days | 10,000 |
+| Scale | 5,000,000 | 365 days | 100,000 |
+
+Flags, rules, rollouts, `flag inspect` and edge routing work on every plan.
+Free has no event quota, so creating an experiment, an ingest key, an export
+destination or a saved insight there answers `402 plan_feature_gated`;
+upgrade to Hobby or higher to measure. Events over a plan's monthly quota are
+dropped and counted, never billed.
+
 ## Operator trust and recovery
 
 Configure the existing vmmd workload identity signer. Publish its public JWKS
