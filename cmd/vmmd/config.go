@@ -1875,7 +1875,7 @@ func parseIdleLadderMode(v string) (string, error) {
 }
 
 // forwardTargetURLPattern mirrors compute_nodes_forward_target_url_chk
-// (migration 20261210180927100), so a bad value fails at LoadConfig
+// (migration 20261210203848100), so a bad value fails at LoadConfig
 // rather than at the registration upsert.
 var forwardTargetURLPattern = regexp.MustCompile(`^tcp://[^/\s]+:[0-9]{1,5}$`)
 

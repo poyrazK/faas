@@ -9,6 +9,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Event outcomes for kind=waf detections, alongside "matched" and "logged".
@@ -27,6 +29,8 @@ const (
 	EdgeRuleEventMaxWAFRuleIDs    = 32
 	EdgeRuleEventMaxWAFCategories = 16
 	EdgeRuleEventMaxWAFScore      = 10000
+	// EdgeRuleEventMaxWAFLocations bounds a detection's match locations.
+	EdgeRuleEventMaxWAFLocations = api.EdgeWAFMatchLocationsMax
 )
 
 // WAFEventRecorder keeps sampled detection events. SampleEdgeRuleDetection
@@ -39,12 +43,13 @@ type WAFEventRecorder interface {
 }
 
 // WAFDetection is what an event records about a detection: the CRS rules
-// that scored, their attack categories, and the anomaly score. Never the
-// matched payload.
+// that scored, their attack categories, the anomaly score, and where in the
+// request they matched (ADR-831 amendment 27). Never the matched payload.
 type WAFDetection struct {
 	RuleIDs    []int
 	Categories []string
 	Score      int
+	Locations  []string
 }
 
 // NewWAFDetectionEvent builds the security event for a detection from the
@@ -67,6 +72,7 @@ func NewWAFDetectionEvent(s WAFSample, outcome string, d WAFDetection, at time.T
 	}
 	ev.WAFRuleIDs = append([]int(nil), d.RuleIDs[:min(len(d.RuleIDs), EdgeRuleEventMaxWAFRuleIDs)]...)
 	ev.WAFCategories = append([]string(nil), d.Categories[:min(len(d.Categories), EdgeRuleEventMaxWAFCategories)]...)
+	ev.WAFLocations = append([]string(nil), d.Locations[:min(len(d.Locations), EdgeRuleEventMaxWAFLocations)]...)
 	return ev
 }
 
@@ -86,7 +92,7 @@ func (h *Handler) recordWAFEvent(sample WAFSample, outcome string, res WAFInline
 		return
 	}
 	rec.RecordEdgeRuleEvent(NewWAFDetectionEvent(sample, outcome,
-		WAFDetection{RuleIDs: res.RuleIDs, Categories: res.Categories, Score: res.Score}, time.Now()))
+		WAFDetection{RuleIDs: res.RuleIDs, Categories: res.Categories, Score: res.Score, Locations: res.Locations}, time.Now()))
 }
 
 // suppressEdgeRuleMatchEvents marks kind=waf: its matches are counted

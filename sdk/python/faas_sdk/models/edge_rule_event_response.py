@@ -53,6 +53,10 @@ class EdgeRuleEventResponse:
     """CRS attack categories of a kind=waf detection (sqli, xss, lfi, ...)."""
     waf_score: int | Unset = UNSET
     """CRS inbound anomaly score of a kind=waf detection."""
+    waf_locations: list[str] | Unset = UNSET
+    """Where in the request a kind=waf detection or a Gregale emergency rule matched, as VARIABLE or VARIABLE:key
+    (ARGS:q, REQUEST_HEADERS:x-api-version, REQUEST_BODY). Never the matched value; a key that may hold it is left
+    off."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -92,6 +96,10 @@ class EdgeRuleEventResponse:
 
         waf_score = self.waf_score
 
+        waf_locations: list[str] | Unset = UNSET
+        if not isinstance(self.waf_locations, Unset):
+            waf_locations = self.waf_locations
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -126,6 +134,8 @@ class EdgeRuleEventResponse:
             field_dict["waf_categories"] = waf_categories
         if waf_score is not UNSET:
             field_dict["waf_score"] = waf_score
+        if waf_locations is not UNSET:
+            field_dict["waf_locations"] = waf_locations
 
         return field_dict
 
@@ -164,6 +174,8 @@ class EdgeRuleEventResponse:
 
         waf_score = d.pop("waf_score", UNSET)
 
+        waf_locations = cast(list[str], d.pop("waf_locations", UNSET))
+
         edge_rule_event_response = cls(
             id=id,
             rule_id=rule_id,
@@ -181,6 +193,7 @@ class EdgeRuleEventResponse:
             waf_rule_ids=waf_rule_ids,
             waf_categories=waf_categories,
             waf_score=waf_score,
+            waf_locations=waf_locations,
         )
 
         edge_rule_event_response.additional_properties = d
