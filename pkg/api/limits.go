@@ -2310,6 +2310,11 @@ const (
 	APIStatusMinDailyCalls     = 20
 	APIStatusFlushInterval     = time.Minute
 	APIStatusMaxPendingRows    = 50_000
+	// Consumer email (§5): Gregale sends at most ConsumerEmailsPerAppPerDay
+	// emails a UTC day for one app, at most one a day to each consumer. An
+	// unsubscribe link stays valid for ConsumerEmailUnsubscribeTTL.
+	ConsumerEmailsPerAppPerDay  = 1000
+	ConsumerEmailUnsubscribeTTL = 365 * 24 * time.Hour
 )
 
 // Call outcomes a consumer usage event reports for the app's status

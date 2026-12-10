@@ -17,13 +17,14 @@ import (
 )
 
 type fakeOAuthLinker struct {
-	calls                       int
-	issuer, subject, email, key string
-	id                          string
-	err                         error
+	calls                int
+	issuer, subject, key string
+	email                apidgrpc.OAuthEmail
+	id                   string
+	err                  error
 }
 
-func (f *fakeOAuthLinker) LinkOAuthConsumer(_ context.Context, _, _, issuer, subject, email, key string) (string, error) {
+func (f *fakeOAuthLinker) LinkOAuthConsumer(_ context.Context, _, _, issuer, subject string, email apidgrpc.OAuthEmail, key string) (string, error) {
 	f.calls++
 	f.issuer, f.subject, f.email, f.key = issuer, subject, email, key
 	return f.id, f.err
@@ -65,7 +66,7 @@ func TestMCPOAuthConsumerLink(t *testing.T) {
 	if !handled || w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"consumer_id":"keyed"`) {
 		t.Fatalf("link: handled=%v status=%d body=%s", handled, w.Code, w.Body)
 	}
-	if linker.key != "ck_secret" || linker.issuer != "https://issuer.example" || linker.subject != "u1" || linker.email != "ada@example.com" {
+	if linker.key != "ck_secret" || linker.issuer != "https://issuer.example" || linker.subject != "u1" || linker.email.Address != "ada@example.com" {
 		t.Fatalf("linker = %+v", linker)
 	}
 	// This gateway bills the next call to the key's consumer at once.

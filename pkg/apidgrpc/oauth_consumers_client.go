@@ -33,14 +33,22 @@ var (
 	ErrOAuthLinkInvalidIdentity = errors.New("apidgrpc: the caller's identity is invalid")
 )
 
+// OAuthEmail is a verified token's email claim and whether its issuer
+// vouched for it (email_verified). Only a verified address gets consumer
+// email (ADR-20261209184217 §5).
+type OAuthEmail struct {
+	Address  string
+	Verified bool
+}
+
 // LinkOAuthConsumer points a verified OAuth caller at the consumer whose
 // key it proved and returns that consumer's ID. ErrOAuthConsumersOff (also
 // for an apid older than the RPC), ErrOAuthLinkKeyRejected and
 // ErrOAuthLinkConflict are refusals; any other error means apid could not
 // answer.
-func (c OAuthConsumers) LinkOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject, email, key string) (string, error) {
+func (c OAuthConsumers) LinkOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject string, email OAuthEmail, key string) (string, error) {
 	resp, err := c.Auth.cli.LinkOAuthConsumer(ctx, &apidpb.LinkOAuthConsumerRequest{
-		AccountId: accountID, AppId: appID, Issuer: issuer, Subject: subject, Email: email, Key: key})
+		AccountId: accountID, AppId: appID, Issuer: issuer, Subject: subject, Email: email.Address, EmailVerified: email.Verified, Key: key})
 	switch status.Code(err) {
 	case codes.OK:
 		return resp.GetConsumerId(), nil
@@ -104,9 +112,10 @@ type OAuthConsumer struct {
 // EnrollOAuthConsumer returns the consumer issuer and subject are on the
 // app. ErrOAuthConsumersOff and ErrOAuthConsumerSignupLimit are refusals;
 // any other error means apid could not answer.
-func (c OAuthConsumers) EnrollOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject, email string) (OAuthConsumer, error) {
+func (c OAuthConsumers) EnrollOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject string, email OAuthEmail) (OAuthConsumer, error) {
 	resp, err := c.Auth.cli.EnrollOAuthConsumer(ctx, &apidpb.EnrollOAuthConsumerRequest{
-		AccountId: accountID, AppId: appID, Issuer: issuer, Subject: subject, Email: email})
+		AccountId: accountID, AppId: appID, Issuer: issuer, Subject: subject, Email: email.Address,
+		EmailVerified: email.Verified})
 	switch status.Code(err) {
 	case codes.OK:
 		return OAuthConsumer{ID: resp.GetConsumerId(), Active: resp.GetActive(), AccountTools: resp.GetAccountTools()}, nil

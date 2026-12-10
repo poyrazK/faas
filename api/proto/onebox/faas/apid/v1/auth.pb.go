@@ -270,7 +270,10 @@ type LinkOAuthConsumerRequest struct {
 	Subject string `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
 	Email   string `protobuf:"bytes,5,opt,name=email,proto3" json:"email,omitempty"`
 	// key is the consumer key the caller sent; apid compares its hash.
-	Key           string `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
+	Key string `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
+	// email_verified is the token's email_verified claim. Only verified
+	// addresses get consumer email (ADR-20261209184217 §5).
+	EmailVerified bool `protobuf:"varint,7,opt,name=email_verified,json=emailVerified,proto3" json:"email_verified,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -345,6 +348,13 @@ func (x *LinkOAuthConsumerRequest) GetKey() string {
 		return x.Key
 	}
 	return ""
+}
+
+func (x *LinkOAuthConsumerRequest) GetEmailVerified() bool {
+	if x != nil {
+		return x.EmailVerified
+	}
+	return false
 }
 
 type LinkOAuthConsumerResponse struct {
@@ -522,7 +532,10 @@ type EnrollOAuthConsumerRequest struct {
 	Subject string `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
 	// email is the token's email claim, when it has one; it names the
 	// consumer and is never used to match one.
-	Email         string `protobuf:"bytes,5,opt,name=email,proto3" json:"email,omitempty"`
+	Email string `protobuf:"bytes,5,opt,name=email,proto3" json:"email,omitempty"`
+	// email_verified is the token's email_verified claim. Only verified
+	// addresses get consumer email (ADR-20261209184217 §5).
+	EmailVerified bool `protobuf:"varint,6,opt,name=email_verified,json=emailVerified,proto3" json:"email_verified,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -590,6 +603,13 @@ func (x *EnrollOAuthConsumerRequest) GetEmail() string {
 		return x.Email
 	}
 	return ""
+}
+
+func (x *EnrollOAuthConsumerRequest) GetEmailVerified() bool {
+	if x != nil {
+		return x.EmailVerified
+	}
+	return false
 }
 
 type EnrollOAuthConsumerResponse struct {
@@ -1829,7 +1849,7 @@ const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"\x04tool\x18\x04 \x01(\tR\x04tool\">\n" +
 	"\x1bConsumerAccountToolResponse\x12\x1f\n" +
 	"\vresult_json\x18\x01 \x01(\fR\n" +
-	"resultJson\"\xaa\x01\n" +
+	"resultJson\"\xd1\x01\n" +
 	"\x18LinkOAuthConsumerRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
@@ -1837,7 +1857,8 @@ const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"\x06issuer\x18\x03 \x01(\tR\x06issuer\x12\x18\n" +
 	"\asubject\x18\x04 \x01(\tR\asubject\x12\x14\n" +
 	"\x05email\x18\x05 \x01(\tR\x05email\x12\x10\n" +
-	"\x03key\x18\x06 \x01(\tR\x03key\"l\n" +
+	"\x03key\x18\x06 \x01(\tR\x03key\x12%\n" +
+	"\x0eemail_verified\x18\a \x01(\bR\remailVerified\"l\n" +
 	"\x19LinkOAuthConsumerResponse\x12\x1f\n" +
 	"\vconsumer_id\x18\x01 \x01(\tR\n" +
 	"consumerId\x12.\n" +
@@ -1850,14 +1871,15 @@ const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"consumerId\"\\\n" +
 	"\x1bConsumerUpgradeLinkResponse\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12+\n" +
-	"\x12expires_at_unix_ms\x18\x02 \x01(\x03R\x0fexpiresAtUnixMs\"\x9a\x01\n" +
+	"\x12expires_at_unix_ms\x18\x02 \x01(\x03R\x0fexpiresAtUnixMs\"\xc1\x01\n" +
 	"\x1aEnrollOAuthConsumerRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
 	"\x06app_id\x18\x02 \x01(\tR\x05appId\x12\x16\n" +
 	"\x06issuer\x18\x03 \x01(\tR\x06issuer\x12\x18\n" +
 	"\asubject\x18\x04 \x01(\tR\asubject\x12\x14\n" +
-	"\x05email\x18\x05 \x01(\tR\x05email\"\x95\x01\n" +
+	"\x05email\x18\x05 \x01(\tR\x05email\x12%\n" +
+	"\x0eemail_verified\x18\x06 \x01(\bR\remailVerified\"\x95\x01\n" +
 	"\x1bEnrollOAuthConsumerResponse\x12\x1f\n" +
 	"\vconsumer_id\x18\x01 \x01(\tR\n" +
 	"consumerId\x12\x16\n" +

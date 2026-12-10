@@ -185,6 +185,9 @@ message LinkOAuthConsumerRequest {
   string email = 5;
   // key is the consumer key the caller sent; apid compares its hash.
   string key = 6;
+  // email_verified is the token's email_verified claim. Only verified
+  // addresses get consumer email (ADR-20261209184217 §5).
+  bool email_verified = 7;
 }
 
 message LinkOAuthConsumerResponse {
@@ -214,6 +217,9 @@ message EnrollOAuthConsumerRequest {
   // email is the token's email claim, when it has one; it names the
   // consumer and is never used to match one.
   string email = 5;
+  // email_verified is the token's email_verified claim. Only verified
+  // addresses get consumer email (ADR-20261209184217 §5).
+  bool email_verified = 6;
 }
 
 message EnrollOAuthConsumerResponse {

@@ -27268,6 +27268,50 @@ paths:
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/apps/{slug}/consumer-email:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [consumers]
+      operationId: getMCPConsumerEmail
+      summary: Whether Gregale emails the app's consumers about breaking tool changes.
+      description: |
+        Consumer email (ADR-20261209184217 §5) is off by default. When on,
+        Gregale mails consumers only at addresses their OAuth issuer marked
+        verified, at most one email a day each, with an unsubscribe link.
+        404 when the app has no sign-up settings.
+      responses:
+        '200':
+          description: The setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MCPConsumerEmailResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [consumers]
+      operationId: putMCPConsumerEmail
+      summary: Turn consumer email on or off.
+      description: |
+        Turning it on needs the MCP server status release; turning it off
+        never does. 404 when the app has no sign-up settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutMCPConsumerEmailRequest' }
+      responses:
+        '200':
+          description: The saved setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MCPConsumerEmailResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /v1/apps/{slug}/mcp-listing:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -157404,6 +157448,17 @@ components:
       properties:
         open: { type: integer, format: int64 }
         closed: { type: integer, format: int64 }
+    MCPConsumerEmailResponse:
+      type: object
+      required: [app, enabled]
+      properties:
+        app: { type: string }
+        enabled: { type: boolean }
+    PutMCPConsumerEmailRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
     MCPServerStatusResponse:
       description: "A sold MCP server's status from its consumers' real calls over UTC days."
       type: object

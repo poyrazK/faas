@@ -1204,6 +1204,16 @@
     "kind": "operational"
   },
   {
+    "table": "api_consumer_email_optouts",
+    "columns": [
+      "account_id",
+      "app_id",
+      "consumer_id",
+      "created_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "api_consumer_identities",
     "columns": [
       "account_id",
@@ -1211,6 +1221,7 @@
       "consumer_id",
       "created_at",
       "email",
+      "email_verified",
       "id",
       "issuer",
       "subject",
@@ -1397,6 +1408,7 @@
       "account_id",
       "account_tools",
       "app_id",
+      "consumer_email",
       "created_at",
       "customer_closing",
       "customer_plan_changes",
@@ -13565,6 +13577,7 @@
       "probe_secret",
       "published_at",
       "registry_name",
+      "show_status",
       "show_usage",
       "summary",
       "title",

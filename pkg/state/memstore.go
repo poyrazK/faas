@@ -680,6 +680,8 @@ type MemStore struct {
 	apiConsumerTrials                    map[string]APIConsumerTrial                   // ADR-1314
 	apiConsumerSignupSettings            map[string]APIConsumerSignupSettings          // ADR-20261021143000, by app ID
 	apiConsumerIdentities                map[string]APIConsumerIdentity                // ADR-20261124094745, by identity ID
+	apiConsumerEmail                     map[string]bool                               // ADR-20261209184217, by app ID
+	apiConsumerEmailOptOuts              map[apiConsumerEmailOptOutKey]time.Time       // ADR-20261209184217
 	consumerCredentialFields             map[string]map[string]ConsumerCredentialField // ADR-20261206150000, by app ID then name
 	consumerCredentials                  map[string]map[string]ConsumerCredential      // ADR-20261206150000, by consumer ID then name
 	apiStatusHours                       map[apiStatusKey]APIStatusHour                // ADR-20261209184217

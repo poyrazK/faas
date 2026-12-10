@@ -429,6 +429,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/consumer-signup/{slug}/listing/page":                                  true, // hosted HTML MCP listing page over the documented listing API (ADR-20261126175800)
 	"GET /v1/consumer-signup/{slug}/listing.js":                                    true,
 	"GET /v1/consumer-signup/{slug}/listing.css":                                   true,
+	"GET /v1/consumer-email/{slug}/unsubscribe":                                    true,
+	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
 	"GET /v1/consumer-signup/{slug}/credentials":                                   true, // hosted HTML credentials page over the documented credential API (ADR-20261206150000)
 	"GET /v1/consumer-signup/{slug}/credentials.js":                                true,
 	"POST /v1/platform-tenant-self/product/submissions/lookup":                     true,

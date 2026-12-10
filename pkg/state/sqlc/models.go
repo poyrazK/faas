@@ -1038,17 +1038,25 @@ type ApiConsumerCreditPurchase struct {
 	NextCheckAt      pgtype.Timestamptz
 }
 
-// OAuth identities (issuer + subject) of an app's API consumers: MCP oauth-proxy sign-ins enroll as consumers (ADR-20261124094745).
-type ApiConsumerIdentity struct {
-	ID         pgtype.UUID
-	AccountID  pgtype.UUID
+type ApiConsumerEmailOptout struct {
 	AppID      pgtype.UUID
 	ConsumerID pgtype.UUID
-	Issuer     string
-	Subject    string
-	Email      string
+	AccountID  pgtype.UUID
 	CreatedAt  pgtype.Timestamptz
-	UpdatedAt  pgtype.Timestamptz
+}
+
+// OAuth identities (issuer + subject) of an app's API consumers: MCP oauth-proxy sign-ins enroll as consumers (ADR-20261124094745).
+type ApiConsumerIdentity struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	ConsumerID    pgtype.UUID
+	Issuer        string
+	Subject       string
+	Email         string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	EmailVerified bool
 }
 
 // Units an app reported per consumer, meter and UTC minute for billable requests (ADR-1318).
@@ -1198,7 +1206,8 @@ type ApiConsumerSignupSetting struct {
 	// Offered plan that charges nothing: joining it skips Checkout (ADR-20261124094745).
 	FreePlanID pgtype.UUID
 	// The gateway adds account_usage and account_plans tools to the app's MCP server for OAuth consumers (ADR-20261125194510).
-	AccountTools bool
+	AccountTools  bool
+	ConsumerEmail bool
 }
 
 // Monthly spend cap per API consumer; apid checks the month to date and the gateway denies capped consumers (ADR-1306).

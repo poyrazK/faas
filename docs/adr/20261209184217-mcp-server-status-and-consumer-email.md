@@ -123,6 +123,26 @@ carries a one-click unsubscribe link (HMAC token, per consumer and app);
 (consumer, event) and capped at `api.ConsumerEmailsPerAppPerDay = 1000`
 per app. Webhooks (`mcp.contract.changed`, team events) still fire.
 
+How it is stored and checked:
+
+- The setting is `api_consumer_signup_settings.consumer_email`, written
+  only by `PUT /v1/apps/{slug}/consumer-email`: the sign-up settings PUT
+  replaces its row and leaves the column alone. Turning it on needs the
+  `mcp_server_status` release; turning it off never does.
+- The gateway sends the token's `email_verified` claim with every
+  enrollment and link (`email_verified` on the two RPCs). apid keeps it on
+  `api_consumer_identities.email_verified`. Only a verified address
+  replaces the stored one, so an unverified sign-in, or a gateway older
+  than the field (which sends false), never downgrades or swaps it.
+- The unsubscribe link is `/v1/consumer-email/{slug}/unsubscribe?t=…`, a
+  token signed with the upgrade-link key (prefix `ceu1`, valid a year,
+  `api.ConsumerEmailUnsubscribeTTL`) naming app and consumer. GET shows a
+  button and changes nothing, so mail scanners do not unsubscribe anyone;
+  POST (the button, or a mail client's RFC 8058 one-click) records the
+  opt-out. It sits outside the monetization gate so a link keeps working
+  whatever the feature's state; rotating apid's session binding key voids
+  old links.
+
 ### 6. Limits
 
 New in `pkg/api/limits.go`: `APIStatusRetentionDays = 90`,

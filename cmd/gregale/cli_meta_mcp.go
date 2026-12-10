@@ -267,6 +267,18 @@ func mcpCLICommand() cliCommand {
 			{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
 			{Name: "days", Short: "UTC days to read, 1-90 (default 7)", Value: "N"},
 		}, Examples: []string{"gregale mcp server uptime --app my-mcp", "gregale mcp server uptime --app my-mcp --days 30 --json"}},
+		{Name: "email", Short: "Turn Gregale's email to a sold server's consumers on or off", Notes: []string{
+			"When on, consumers get one email when a production deploy breaks or removes tools, at most one a day each.",
+			"Only addresses the consumer's OAuth issuer verified are mailed; every email has an unsubscribe link. Webhooks still fire.",
+			"Needs sign-up set up for the app (gregale consumers signup set), and API monetization on the account.",
+		}, Subcommands: []cliSub{
+			{Name: "get", Short: "Show whether consumer email is on", Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+			}, Examples: []string{"gregale mcp server email get --app my-mcp"}},
+			{Name: "set", Short: "Turn consumer email on or off", Positionals: []string{"on|off"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+			}, Examples: []string{"gregale mcp server email set --app my-mcp on"}},
+		}},
 		{Name: "keys", Short: "Issue, list and revoke consumer keys for an api-key MCP server", Subcommands: []cliSub{
 			{Name: "create", Short: "Create a consumer key with mcp: scopes", Notes: []string{"Scopes default to the endpoint scopes in gregale-mcp.json."}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},

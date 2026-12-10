@@ -79,7 +79,8 @@ func (r *authReceiver) EnrollOAuthConsumer(ctx context.Context, req *apidpb.Enro
 		return nil, status.Error(codes.InvalidArgument, "issuer or subject is too long")
 	}
 	consumer, created, err := r.consumers.EnrollOAuthConsumer(ctx, state.APIConsumerEnrollment{
-		AccountID: req.GetAccountId(), AppID: req.GetAppId(), Issuer: req.GetIssuer(), Subject: req.GetSubject(), Email: req.GetEmail()})
+		AccountID: req.GetAccountId(), AppID: req.GetAppId(), Issuer: req.GetIssuer(), Subject: req.GetSubject(), Email: req.GetEmail(),
+		EmailVerified: req.GetEmailVerified()})
 	switch {
 	case errors.Is(err, state.ErrAPIConsumerOAuthOff):
 		return nil, status.Error(codes.FailedPrecondition, "the app does not enroll OAuth callers")
@@ -165,7 +166,8 @@ func (r *authReceiver) LinkOAuthConsumer(ctx context.Context, req *apidpb.LinkOA
 		return nil, status.Error(codes.InvalidArgument, "issuer or subject is too long")
 	}
 	identity, revoked, err := r.links.LinkOAuthConsumer(ctx, state.APIConsumerIdentityLink{AccountID: req.GetAccountId(),
-		AppID: req.GetAppId(), Issuer: req.GetIssuer(), Subject: req.GetSubject(), Email: req.GetEmail()}, req.GetKey())
+		AppID: req.GetAppId(), Issuer: req.GetIssuer(), Subject: req.GetSubject(), Email: req.GetEmail(),
+		EmailVerified: req.GetEmailVerified()}, req.GetKey())
 	switch {
 	case errors.Is(err, state.ErrAPIConsumerKeyRejected):
 		return nil, status.Error(codes.PermissionDenied, "the key is not a live key of this app's consumers")

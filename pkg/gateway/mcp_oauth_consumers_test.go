@@ -17,14 +17,15 @@ import (
 )
 
 type fakeOAuthEnroller struct {
-	calls                  int
-	issuer, subject, email string
-	id                     string
-	active, accountTools   bool
-	err                    error
+	calls                int
+	issuer, subject      string
+	email                apidgrpc.OAuthEmail
+	id                   string
+	active, accountTools bool
+	err                  error
 }
 
-func (f *fakeOAuthEnroller) EnrollOAuthConsumer(_ context.Context, _, _, issuer, subject, email string) (apidgrpc.OAuthConsumer, error) {
+func (f *fakeOAuthEnroller) EnrollOAuthConsumer(_ context.Context, _, _, issuer, subject string, email apidgrpc.OAuthEmail) (apidgrpc.OAuthConsumer, error) {
 	f.calls++
 	f.issuer, f.subject, f.email = issuer, subject, email
 	return apidgrpc.OAuthConsumer{ID: f.id, Active: f.active, AccountTools: f.accountTools}, f.err
@@ -42,7 +43,8 @@ func TestMCPOAuthConsumerEnrollment(t *testing.T) {
 	}
 	handler := func(e *fakeOAuthEnroller, subject string) *Handler {
 		h := &Handler{apiMonetization: monetizationOn, jwtVerifier: &countingJWTVerifier{onVerify: func(context.Context, string, *EdgeRuleJWTResolved) (*JWTClaims, error) {
-			return &JWTClaims{Subject: subject, Exp: time.Now().Add(time.Minute), Custom: map[string]string{"scope": "mcp:read", "email": "ada@example.com"}}, nil
+			return &JWTClaims{Subject: subject, Exp: time.Now().Add(time.Minute), Custom: map[string]string{"scope": "mcp:read", "email": "ada@example.com",
+				"email_verified": "true"}}, nil
 		}}}
 		return h.WithOAuthConsumers(e)
 	}
@@ -55,7 +57,7 @@ func TestMCPOAuthConsumerEnrollment(t *testing.T) {
 			t.Fatalf("handled=%v consumer=%q body=%s", handled, authenticatedFrom(r.Context()).ConsumerID, w.Body)
 		}
 	}
-	if enroller.calls != 1 || enroller.issuer != "https://issuer.example" || enroller.subject != "u1" || enroller.email != "ada@example.com" {
+	if enroller.calls != 1 || enroller.issuer != "https://issuer.example" || enroller.subject != "u1" || enroller.email != (apidgrpc.OAuthEmail{Address: "ada@example.com", Verified: true}) {
 		t.Fatalf("enroller = %+v; want one cached call", enroller)
 	}
 

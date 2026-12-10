@@ -1073,6 +1073,26 @@ prints the 7-day line under its tables.
 - **Latency** (p50, p95) covers calls your server answered.
 - A day with fewer than 20 counted calls shows "not enough calls".
 
+### Consumer email
+
+Gregale can email your server's consumers for you. It is off by default;
+turn it on once sign-up is set up:
+
+```
+gregale mcp server email set --app my-mcp on
+gregale mcp server email get --app my-mcp
+```
+
+(`PUT /v1/apps/my-mcp/consumer-email` with `{"enabled": true}`.)
+
+- Only trusted addresses are mailed: an OAuth sign-in whose issuer marked
+  the email verified (`email_verified`). Addresses typed into the sign-up
+  form are never mailed.
+- Every email has a one-click unsubscribe link. It stops email from your
+  server to that consumer only, and changes nothing else.
+- At most 1,000 emails a day per server, and at most one a day to each
+  consumer. Your webhooks (`mcp.contract.changed`) still fire.
+
 ### MCP listing
 
 Give a sold MCP server a public page that people and agents can find and

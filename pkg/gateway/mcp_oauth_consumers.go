@@ -23,7 +23,7 @@ import (
 // apidgrpc.OAuthConsumers. Refusals are apidgrpc.ErrOAuthConsumersOff and
 // apidgrpc.ErrOAuthConsumerSignupLimit.
 type OAuthConsumerEnroller interface {
-	EnrollOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject, email string) (apidgrpc.OAuthConsumer, error)
+	EnrollOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject string, email apidgrpc.OAuthEmail) (apidgrpc.OAuthConsumer, error)
 }
 
 const (
@@ -132,7 +132,7 @@ func (h *Handler) WithOAuthConsumers(e OAuthConsumerEnroller) *Handler {
 // oauthConsumer returns the consumer an OAuth caller is, from the cache or
 // apid. An empty ID with a nil error means the app does not enroll callers,
 // or is not known to while apid cannot answer.
-func (h *Handler) oauthConsumer(ctx context.Context, app App, issuer, subject, email string) (oauthConsumerEntry, error) {
+func (h *Handler) oauthConsumer(ctx context.Context, app App, issuer, subject string, email apidgrpc.OAuthEmail) (oauthConsumerEntry, error) {
 	now := time.Now()
 	key := oauthConsumerCacheKey(app.ID, issuer, subject)
 	if e, ok := h.oauthConsumerCache.get(key, now); ok {
@@ -150,7 +150,8 @@ func (h *Handler) oauthConsumer(ctx context.Context, app App, issuer, subject, e
 // answer. It runs once per cache key at a time, on a context detached from
 // the request that started it, so that request's cancellation does not fail
 // the others waiting on it.
-func (h *Handler) refreshOAuthConsumer(ctx context.Context, app App, issuer, subject, email, key string) (oauthConsumerEntry, error) {
+func (h *Handler) refreshOAuthConsumer(ctx context.Context, app App, issuer, subject string, email apidgrpc.OAuthEmail,
+	key string) (oauthConsumerEntry, error) {
 	now := time.Now()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), oauthConsumerEnrollTimeout)
 	defer cancel()
@@ -218,7 +219,7 @@ func (h *Handler) attachOAuthConsumer(w http.ResponseWriter, r *http.Request, ap
 	if h.oauthConsumers == nil || authenticated.ConsumerID != "" || !h.APIMonetizationEnabledFor(app.AccountID) {
 		return false
 	}
-	e, err := h.oauthConsumer(r.Context(), app, oauthIssuer(rule, claims), claims.Subject, claims.Custom["email"])
+	e, err := h.oauthConsumer(r.Context(), app, oauthIssuer(rule, claims), claims.Subject, oauthEmail(claims))
 	switch {
 	case errors.Is(err, apidgrpc.ErrOAuthConsumerSignupLimit):
 		w.Header().Set("Retry-After", "3600")
@@ -257,4 +258,10 @@ func (h *Handler) attachOAuthConsumer(w http.ResponseWriter, r *http.Request, ap
 	}
 	*r = *r.WithContext(ctx)
 	return false
+}
+
+// oauthEmail is the token's email claim and whether its issuer verified it.
+// The verifier passes a boolean email_verified claim as "true".
+func oauthEmail(claims *JWTClaims) apidgrpc.OAuthEmail {
+	return apidgrpc.OAuthEmail{Address: claims.Custom["email"], Verified: claims.Custom["email_verified"] == "true"}
 }
