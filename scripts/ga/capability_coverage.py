@@ -435,6 +435,9 @@ PRIORITY_RULES = [
     (r"^api-discovery-enabled$", "OpenAPI:"),
     (r"^statefuldenylist$", "Stateless-contract checks"),
     (r"^observability$", "Log drains"),
+    # Billing task guides: the spend cap and the plan's egress allowance are
+    # plan usage, not the egress allowlist.
+    (r"^(spend-cap|egress-allowance)-reached$", "Plans, usage, invoices"),
 ]
 
 # Platform internals: not customer capabilities. Classified explicitly so nothing is ignored silently.
