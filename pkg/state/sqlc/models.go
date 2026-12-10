@@ -1620,6 +1620,7 @@ type App struct {
 	RouteOfAppID                      pgtype.UUID
 	GithubCiGate                      []byte
 	ManagedKind                       pgtype.Text
+	GithubNativePreviewRequired       bool
 }
 
 type AppApiRoute struct {
