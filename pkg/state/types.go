@@ -1859,6 +1859,11 @@ type App struct {
 	// leave it false, because PgStore counts caches by their
 	// managed_valkey_caches row.
 	ManagedCache bool
+	// ManagedKind is AppManagedKindAuth for an app created for Gregale Auth
+	// (ADR-20261206194000): up to api.ExemptAuthAppsPerAccount of them count
+	// against that allowance instead of DeployedApps. Set only at create;
+	// a create past the allowance clears it, so that app counts as usual.
+	ManagedKind string
 	// RouteOfAppID names the source app when this app is a route split's
 	// route app: it serves only through that app's route rule
 	// (ADR-20261121170000 amendment 6). "" for every other app.
@@ -2078,6 +2083,10 @@ type ProjectEnvironmentEdgeRule struct {
 // IsDeveloperApp reports whether an app is the expiring environment created
 // by `gregale dev`. Developer sessions reuse preview storage, but PR previews
 // have a positive PR number and have a separate bounded quota.
+// AppManagedKindAuth marks an app created for Gregale Auth
+// (apps.managed_kind, ADR-20261206194000).
+const AppManagedKindAuth = "auth"
+
 func IsDeveloperApp(app App) bool {
 	return app.PreviewOfSlug != "" && app.PreviewPrNumber == 0
 }
@@ -2733,7 +2742,8 @@ type GitHubBinding struct {
 	// PreviewsOff turns off pull-request previews for an app bound without
 	// a project; a project-backed app follows its project's policy. Kept and
 	// cleared like ProductionTrigger.
-	PreviewsOff bool
+	PreviewsOff           bool
+	NativePreviewRequired bool
 }
 
 // GitHubInstall is the durable OAuth handshake state for one account's
@@ -7893,10 +7903,12 @@ type Session struct {
 const (
 	SecretClassPersistent = "persistent"
 	SecretClassEphemeral  = "ephemeral"
+	// SecretClassBuild is build-only: builds read it, runtime delivery skips it.
+	SecretClassBuild = "build"
 )
 
 func validSecretClass(value string) bool {
-	return value == SecretClassPersistent || value == SecretClassEphemeral
+	return value == SecretClassPersistent || value == SecretClassEphemeral || value == SecretClassBuild
 }
 
 type AppSecret struct {

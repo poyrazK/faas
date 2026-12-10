@@ -1,6 +1,7 @@
 package apidserver_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -69,6 +70,41 @@ func TestFlagExperimentFunnelAndRetentionMetrics(t *testing.T) {
 	}
 	if _, body = f.do(t, http.MethodGet, f.base+"/week-one/results", nil); !strings.Contains(body, `"reason":"off"`) {
 		t.Fatalf("results without CUPED = %s", body)
+	}
+}
+
+// A new cohort fills as soon as it is created, not on the next 5-minute
+// experiment pass: creating it wakes the cohort refresher (ADR 20261119102741
+// §3). On prod the wait was up to 5 minutes before a cohort rule matched.
+func TestInsightCohortFillsWithoutWaitingForAPass(t *testing.T) {
+	e, token, customer := flagEventsRuntime(t, api.PlanPro)
+	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
+	ingest := e.Do(t, http.MethodPost, "/v1/runtime/flags/events", api.FlagEventsRequest{Events: []api.FlagEvent{
+		{Name: "signup", CustomerID: customer, At: time.Now().UTC().Add(-time.Hour)},
+	}}, map[string]string{"Authorization": "Bearer " + token})
+	if ingest.Code != http.StatusOK {
+		t.Fatalf("ingest = %d %s", ingest.Code, ingest.Body.String())
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	apidserver.StartCohortRefresher(ctx, *e.S())
+
+	base := "/v1/projects/flags-events/environments/production/cohorts"
+	create := api.InsightCohortRequest{Key: "signed-up", Kind: "did", Event: "signup", WithinDays: 7}
+	if res := e.Do(t, http.MethodPost, base, create, nil); res.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", res.Code, res.Body.String())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		res := e.Do(t, http.MethodGet, base+"/signed-up", nil, nil)
+		var c api.InsightCohort
+		if err := json.Unmarshal(res.Body.Bytes(), &c); err == nil && c.Members == 1 && c.RefreshedAt != nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cohort not filled within 5s of create: %d %s", res.Code, res.Body.String())
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 

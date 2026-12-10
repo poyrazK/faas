@@ -10,6 +10,7 @@ package vmmdgrpc
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -443,7 +444,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	releaseStart()
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
-		EgressProxy: wake.EgressProxyID != "",
+		EgressProxy: wake.EgressProxyID != "", CredentialBroker: len(wake.CredentialsSealed) > 0,
 	}}}); err != nil {
 		opErr = err
 		return err
@@ -910,7 +911,7 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 	}
 	started := time.Now()
 	captured, kept, err := pauser.PauseSandbox(ctx, fcvm.SandboxPause{Instance: instance, SandboxID: act.sandboxID,
-		AccountID: act.accountID, CaptureID: p.GetCaptureId()})
+		AccountID: act.accountID, CaptureID: p.GetCaptureId(), DeltaBaseKey: p.GetDeltaBaseKey()})
 	if err != nil {
 		s.log.Warn("sandbox: pause failed", "instance", instance, "vm_kept", kept, "err", err)
 		if kept {
@@ -926,7 +927,7 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 		Snapshot: &vmmdpb.AgentRunSnapshot{StorageKey: snap.StorageKey, VmstateStorageKey: snap.VMStateStorageKey,
 			FcVersion: snap.FCVersion, MemBytes: snap.MemBytes},
 		VmstateBytes: captured.Info.VMStateBytes, PauseMs: time.Since(started).Milliseconds(), HasBacking: captured.HasBacking,
-		VolumeBackupId: volumeBackup}}}, nil, nil
+		VolumeBackupId: volumeBackup, DeltaBaseKey: captured.MemDeltaBase}}}, nil, nil
 }
 
 // thawSandbox thaws a frozen session VM in place before a call. A freeze in
@@ -998,6 +999,10 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		return fcvm.SandboxWakeRequest{}, invalid("browser goes with a preset session, not image_key")
 	}
 	wake.EgressProxyID, wake.EgressProxySealed = start.GetEgressProxyId(), start.GetEgressProxySealed()
+	wake.CredentialsSealed, wake.CredentialsSet = start.GetCredentialsSealed(), start.GetCredentialsSet()
+	if len(wake.CredentialsSealed) > 0 && wake.Network != api.SandboxNetworkWeb && wake.Network != api.SandboxNetworkRegistries {
+		return fcvm.SandboxWakeRequest{}, invalid("credentials need network_mode web or registries")
+	}
 	if l := start.GetLocale(); l != nil {
 		// ADR-20261204171327 §3: the values reach a shell, so each is
 		// checked against its pattern again here.
@@ -1251,6 +1256,15 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--screenshot", path)
 	}
+	if problem := api.ValidateSandboxBrowserFullPage(a.GetKind(), a.GetScreenshot(), a.GetFullPage()); problem != "" {
+		return nil, 0, 0, problem
+	} else if a.GetFullPage() {
+		// ADR-20261208072512 §1.
+		argv = append(argv, "--full-page")
+	}
+	if len(a.GetPdf()) > 0 && a.GetKind() != api.SandboxBrowserActionPDF {
+		return nil, 0, 0, a.GetKind() + " takes no pdf"
+	}
 	if d := a.GetDialog(); d != nil {
 		// ADR-20261206152828 §3: flags, before any "--" value.
 		answer := api.SandboxBrowserDialogAnswer{Accept: d.GetAccept(), Text: d.GetText()}
@@ -1389,6 +1403,24 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			return nil, 0, 0, problem
 		}
 		argv = append(argv, sandboxStorageStateFlags(st)...)
+	case api.SandboxBrowserActionPDF:
+		// ADR-20261208072512 §2: the workspace path is a flag and the print
+		// options one JSON object after "--", re-encoded from the validated
+		// fields.
+		if a.GetScreenshot() {
+			return nil, 0, 0, "pdf takes no screenshot"
+		}
+		p, problem := sandboxPDFOf(a)
+		if problem != "" {
+			return nil, 0, 0, problem
+		}
+		path := p.Path
+		p.Path = ""
+		opts, err := json.Marshal(p)
+		if err != nil {
+			return nil, 0, 0, "pdf's options could not be encoded"
+		}
+		argv = append(argv, "--path", path, "--", string(opts))
 	case api.SandboxBrowserActionMCP:
 		// ADR-20261202083459 §4: the tool is a flag from a closed set; its
 		// arguments are one JSON object after "--", with only the names
@@ -1408,6 +1440,24 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
 	return argv, timeout, a.GetMaxOutputBytes(), ""
+}
+
+// sandboxPDFOf is a pdf action's validated options with its workspace path
+// set (ADR-20261208072512 §2), or why they are refused.
+func sandboxPDFOf(a *vmmdpb.RunSandboxAction) (api.SandboxBrowserPDF, string) {
+	var p api.SandboxBrowserPDF
+	if raw := a.GetPdf(); len(raw) > 0 {
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return p, "pdf's options are not a JSON object"
+		}
+	}
+	if problem := api.ValidateSandboxBrowserPDF(api.SandboxBrowserActionPDF, &p); problem != "" {
+		return p, problem
+	}
+	if p.Path == "" {
+		p.Path = api.SandboxBrowserPDFDefaultPath
+	}
+	return p, ""
 }
 
 // sandboxDialogFlags are a validated dialog answer's flags for
@@ -1553,7 +1603,7 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if err != nil {
 		return actionDone(a.GetActionId(), err.Error())
 	}
-	var shot int64
+	var shot, pdf int64
 	if a.GetScreenshot() {
 		if res.ExitCode == 0 {
 			shot = s.storeScreenshot(ctx, wake, a.GetActionId())
@@ -1563,10 +1613,18 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if steps != nil {
 		return s.desktopStepsEnd(ctx, runner, wake, a, steps, res, shot)
 	}
+	if a.GetKind() == api.SandboxBrowserActionPDF && res.ExitCode == 0 && !res.TimedOut {
+		// ADR-20261208072512 §3: a copy of the workspace file; the file
+		// stays.
+		if p, problem := sandboxPDFOf(a); problem == "" {
+			pdf = s.storeGuestFile(ctx, wake, p.Path, storagekey.SandboxPDF(wake.AccountID, wake.SandboxID, a.GetActionId()),
+				int64(api.SandboxBrowserPDFMaxBytes), "pdf")
+		}
+	}
 	output, truncated := actionOutput(res, maxOutput)
 	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
 		ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: output, TimedOut: res.TimedOut, Truncated: truncated,
-		ScreenshotBytes: shot}}}
+		ScreenshotBytes: shot, PdfBytes: pdf}}}
 }
 
 // actionOutput is a session action's output and whether it was cut: its
@@ -1639,12 +1697,19 @@ func sandboxScreenshotPath(actionID string) (string, bool) {
 // artifact store and returns its size, or 0 when none was kept: no store,
 // no file, a failure, or an image over SandboxScreenshotMaxBytes.
 func (s *Server) storeScreenshot(ctx context.Context, wake fcvm.SandboxWakeRequest, actionID string) int64 {
+	path, _ := sandboxScreenshotPath(actionID)
+	return s.storeGuestFile(ctx, wake, path, storagekey.SandboxScreenshot(wake.AccountID, wake.SandboxID, actionID),
+		int64(api.SandboxScreenshotMaxBytes), "screenshot")
+}
+
+// storeGuestFile streams the guest file at path to the artifact store at key
+// and returns its size, or 0 when none was kept: no store, no file, a
+// failure, or a file over maxBytes. what names it in the log.
+func (s *Server) storeGuestFile(ctx context.Context, wake fcvm.SandboxWakeRequest, path, key string, maxBytes int64, what string) int64 {
 	sessions, ok := s.vmm.(sandboxSessions)
 	if !ok || s.sandboxStorage == nil {
 		return 0
 	}
-	path, _ := sandboxScreenshotPath(actionID)
-	key := storagekey.SandboxScreenshot(wake.AccountID, wake.SandboxID, actionID)
 	conn, err := sessions.DialSandboxSession(ctx, wake.Instance, wake.SandboxID)
 	if err != nil {
 		return 0
@@ -1657,7 +1722,7 @@ func (s *Server) storeScreenshot(ctx context.Context, wake fcvm.SandboxWakeReque
 		stored <- err
 	}()
 	var result sandboxproto.TransferResult
-	req := sandboxproto.Request{Op: sandboxproto.OpFileRead, Path: path, MaxBytes: int64(api.SandboxScreenshotMaxBytes)}
+	req := sandboxproto.Request{Op: sandboxproto.OpFileRead, Path: path, MaxBytes: maxBytes}
 	guestErr := sandboxproto.Do(ctx, conn, req, func(_ uint32, body []byte) error {
 		_, err := pw.Write(body)
 		return err
@@ -1668,7 +1733,7 @@ func (s *Server) storeScreenshot(ctx context.Context, wake fcvm.SandboxWakeReque
 		return result.Bytes
 	}
 	if storeErr != nil {
-		s.log.Warn("sandbox: screenshot store failed", "instance", wake.Instance, "err", storeErr)
+		s.log.Warn("sandbox: "+what+" store failed", "instance", wake.Instance, "err", storeErr)
 	}
 	s.deleteArchive(ctx, s.sandboxStorage, key)
 	return 0

@@ -13,6 +13,14 @@ check reads. Apps:
             two seconds after it loads
   wizard    a three-step form; step 2 refuses a phone not in +1-555-0100 form
   notes     a note form whose first save fails with "server busy"
+
+For the text tasks (desktop_tasks_text.json: targets that are hard to see):
+
+  tiles     80 small labels drawn on a canvas, so no accessibility tree
+            names them; a click posts the label under it
+  roster    300 access requests in small type, each with its own Approve
+            button, the one asked for far down the page
+  prefs     60 small checkboxes on one long page and a Save at the bottom
 """
 
 import html
@@ -212,8 +220,72 @@ def notes(h, method, path, form):
                             "<p><button>Save note</button></p></form>"))
 
 
+# --- tiles -------------------------------------------------------------------
+
+STARS = ["Orion", "Lyra", "Vega", "Draco", "Hydra", "Cygnus", "Perseus", "Aquila", "Carina", "Corvus"]
+TILES = [f"{STARS[(i * 7) % 10]}-{(i * 37) % 90 + 1}" for i in range(80)]
+TILE_W, TILE_H, TILE_COLS = 118, 30, 10
+
+
+def tiles(h, method, path, form):
+    if method == "POST":
+        record({"tile": form.get("tile", "")})
+        return h.send(200, "{}", "application/json")
+    script = ("<script>const T=%s,W=%d,H=%d,C=%d,c=document.getElementById('c'),x=c.getContext('2d');"
+              "x.font='10px sans-serif';T.forEach((t,i)=>{const a=(i%%C)*W,b=Math.floor(i/C)*H;x.fillStyle='#eee';"
+              "x.fillRect(a+1,b+1,W-2,H-2);x.fillStyle='#888';x.fillText(t,a+8,b+19)});"
+              "c.onclick=e=>{const r=c.getBoundingClientRect(),i=Math.floor((e.clientY-r.top)/H)*C+Math.floor((e.clientX-r.left)/W);"
+              "if(i<0||i>=T.length)return;fetch('/',{method:'POST',headers:{'Content-Type':'application/json'},"
+              "body:JSON.stringify({tile:T[i]})}).then(()=>{document.getElementById('s').textContent='Picked.'})}</script>"
+              % (json.dumps(TILES), TILE_W, TILE_H, TILE_COLS))
+    return h.send(200, page("Star map", "<h1>Star map</h1><p>Click a star to pick it.</p>"
+                            f"<canvas id=c width={TILE_W * TILE_COLS} height={TILE_H * 8}></canvas><p id=s></p>" + script))
+
+
+# --- roster ------------------------------------------------------------------
+
+FIRST = ["Ada", "Bram", "Chen", "Dana", "Emil", "Farah", "Goran", "Hana", "Ivo", "Jun", "Kai", "Lena"]
+LAST = ["Okafor", "Lindqvist", "Moreau", "Tanaka", "Silva", "Novak", "Haddad", "Petrov", "Kowalski", "Reyes", "Brandt"]
+ROSTER = [(f"AR-{1000 + i}", f"{FIRST[i % 12]} {LAST[(i * 5) % 11]}", ["billing", "infra", "data", "support"][i % 4])
+          for i in range(300)]
+ROSTER[213] = ("AR-1213", "Ingrid Vasquez-Tolle", "infra")
+ROSTER[37] = ("AR-1037", "Ingrid Vasquez", "billing")
+
+
+def roster(h, method, path, form):
+    if method == "POST":
+        name = next((n for r, n, _ in ROSTER if r == form.get("id")), "")
+        record({"id": form.get("id", ""), "name": name})
+        return h.send(200, page("Approved", f"<h1>Approved {html.escape(form.get('id', ''))}</h1><p><a href=/>Back</a></p>"))
+    rows = "".join(f"<tr><td>{r}</td><td>{n}</td><td>{t}</td><td><form method=post style=margin:0>"
+                   f"<input type=hidden name=id value={r}><button>Approve</button></form></td></tr>" for r, n, t in ROSTER)
+    return h.send(200, page("Access requests", "<h1>Access requests</h1><table style=font-size:11px>"
+                            f"<tr><th>Request</th><th>Name</th><th>Team</th><th></th></tr>{rows}</table>"))
+
+
+# --- prefs -------------------------------------------------------------------
+
+TOPICS = ["Billing", "Deploys", "Builds", "Domains", "Databases", "Queues", "Crons", "Storage", "Teams", "Tokens",
+          "Usage", "Incidents", "Releases", "Backups", "Webhooks"]
+PREFS = [(f"p{i}", f"{TOPICS[i % 15]} {['emails', 'summaries', 'push alerts', 'SMS'][i // 15]}", i % 3 == 0) for i in range(60)]
+PREFS[44] = ("digest", "Weekly digest email", True)
+PREFS[51] = ("signin", "Sign-in alerts from new devices", False)
+
+
+def prefs(h, method, path, form):
+    if method == "POST":
+        changed = sum(1 for k, _, on in PREFS if k not in ("digest", "signin") and (form.get(k) == "on") != on)
+        record({"digest": "on" if form.get("digest") == "on" else "off",
+                "signin": "on" if form.get("signin") == "on" else "off", "others_changed": changed})
+        return h.send(200, page("Saved", "<h1>Preferences saved</h1>"))
+    boxes = "".join(f"<div style=margin:6px><label><input type=checkbox name={k}{' checked' if on else ''}> {lbl}</label></div>"
+                    for k, lbl, on in PREFS)
+    return h.send(200, page("Notifications", "<h1>Notification preferences</h1><form method=post style=font-size:11px>"
+                            f"{boxes}<p><button>Save preferences</button></p></form>"))
+
+
 APPS = {"report": report, "relay": relay, "kanban": kanban, "export": export, "invoices": invoices, "wizard": wizard,
-        "notes": notes}
+        "notes": notes, "tiles": tiles, "roster": roster, "prefs": prefs}
 
 
 class Handler(BaseHTTPRequestHandler):

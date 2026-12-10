@@ -2,22 +2,24 @@ package apidserver
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
-	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // prepareProjectEnvironmentCloneDeployments is the resumable copying-phase
-// step. The state store atomically attaches each cold-bootable, dark deployment
-// to its capture; the durable notification outbox hands readiness to schedd.
-// A retry reuses that deployment and may safely repeat its prime notification.
+// step. The state store atomically attaches each cold-bootable deployment to
+// its capture, and the step marks it live dark: no route weight, no prime. The
+// copied artifact is the one already live in the source, so its first request
+// cold boots (ADR-005) and the stage then captures its own snapshots. A prime
+// would hand imaged a deployment it cannot activate (ADR-590 amendment
+// 2026-12-09). A retry reuses the deployment; marking it live is idempotent.
 func (s *server) prepareProjectEnvironmentCloneDeployments(ctx context.Context, op state.ProjectEnvironmentCloneOperation) ([]state.ProjectEnvironmentCloneResource, bool, error) {
 	store, ok := s.store.(state.ProjectEnvironmentCloneWorkloadStore)
 	settings, settingsOK := s.store.(state.ProjectEnvironmentWorkloadSpecReader)
-	if !ok || !settingsOK || s.notif == nil {
+	activator, activatorOK := s.store.(state.ProjectPromotionDeploymentStore)
+	if !ok || !settingsOK || !activatorOK {
 		return nil, false, errors.New("clone deployment preparation is unavailable")
 	}
 	if op.Status != state.CloneOperationCopying {
@@ -51,7 +53,6 @@ func (s *server) prepareProjectEnvironmentCloneDeployments(ctx context.Context, 
 			return nil, false, state.ErrConflict
 		}
 	}
-	ready := true
 	for _, view := range views {
 		spec, err := settings.ProjectEnvironmentWorkloadSpec(ctx, op.AccountID, op.ProjectID, op.TargetEnvironment, view.AppID)
 		if err != nil {
@@ -75,21 +76,17 @@ func (s *server) prepareProjectEnvironmentCloneDeployments(ctx context.Context, 
 
 		i := indices[view.WorkloadSlug]
 		resources[i].TargetID = d.ID
-		if d.Status == state.DeployLive {
-			resources[i].Status = "ready"
-			continue
-		}
-		if d.Status != state.DeployPending {
+		if d.Status != state.DeployLive && d.Status != state.DeployPending {
 			return nil, false, fmt.Errorf("clone workload %q deployment %s: %w", view.WorkloadSlug, d.Status, errCloneTargetDeploymentFailed)
 		}
-		ready, resources[i].Status = false, "verifying"
-		payload, err := json.Marshal(map[string]string{"app_id": d.AppID, "deployment_id": d.ID})
-		if err != nil {
-			return nil, false, err
+		if d.Status == state.DeployPending {
+			// The store already attached the target, so the next pass
+			// retries this activation on the same deployment.
+			if err := activator.MarkDeploymentLiveDark(ctx, d.ID); err != nil {
+				return nil, false, fmt.Errorf("activate clone workload %q: %w", view.WorkloadSlug, err)
+			}
 		}
-		if err := s.notif.Notify(ctx, db.NotifySnapshotPrime, string(payload)); err != nil {
-			return nil, false, fmt.Errorf("queue clone workload %q readiness: %w", view.WorkloadSlug, err)
-		}
+		resources[i].Status = "ready"
 	}
-	return resources, ready, nil
+	return resources, true, nil
 }

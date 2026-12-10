@@ -259,6 +259,10 @@ const (
 	// through its customer egress proxy (ADR-20261202083459 §3); the session
 	// ends rather than waiting for a node that can.
 	CodeSandboxEgressProxyUnavailable = "egress_proxy_unavailable"
+	// CodeSandboxCredentialBrokerUnsupported: the node or the guest could
+	// not broker a session's credentials (ADR-20261208174206 §6); the
+	// session never runs with a value inside.
+	CodeSandboxCredentialBrokerUnsupported = "credential_broker_unsupported"
 	// CodeSandboxDockerUnavailable: a session that asked for Docker could
 	// not start its daemon (ADR-20261207161113 §1), for example an image
 	// without a Docker Engine; the session ends with the guest's reason.
@@ -464,6 +468,11 @@ type CreateSandboxRequest struct {
 	// volume within SandboxVolumeMaxGB (SandboxVolumeDefaultGB when 0).
 	VCPU     int `json:"vcpu,omitempty"`
 	VolumeGB int `json:"volume_gb,omitempty"`
+	// Credentials are brokered (ADR-20261208174206 §1): the guest sees only
+	// each one's placeholder, which the agent egress gateway's proxy swaps
+	// for the value on requests to its hosts. They need network web or
+	// registries.
+	Credentials []SandboxCredential `json:"credentials,omitempty"`
 	// Docker starts a Docker Engine in the session before it is ready
 	// (ADR-20261207161113 §1): images and containers live on the
 	// session's own disk, and the session needs SandboxDockerRAMMBMin.
@@ -555,12 +564,12 @@ func IsSandboxBrowserControlPort(port int) bool {
 const SandboxBrowserLivePort = 9223
 
 // Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
-// ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2), as
-// gregale-browser act takes them.
+// ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2,
+// ADR-20261208072512 §2), as gregale-browser act takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
 	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP,
 	SandboxBrowserActionNetwork, SandboxBrowserActionConsole, SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR,
-	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport}
+	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport, SandboxBrowserActionPDF}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -895,6 +904,9 @@ type Sandbox struct {
 	// Volumes are the named volumes the session attached at create
 	// (ADR-20261209094558 §2.3), on GET /v1/sandboxes/{id} only.
 	Volumes []SandboxVolumeAttachment `json:"volumes,omitempty"`
+	// CreatedByKeyID is the API key that created the session; absent for a
+	// sign-in (ADR-20261209153953 §1).
+	CreatedByKeyID string `json:"created_by_key_id,omitempty"`
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its workspace volume's newest backup (ADR-20261122132055 §8).
 	StoredBytes int64 `json:"stored_bytes,omitempty"`
@@ -914,6 +926,9 @@ type Sandbox struct {
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`
+	// Credentials are the session's brokered credentials, never their
+	// values (ADR-20261208174206 §1).
+	Credentials []SandboxCredentialView `json:"credentials,omitempty"`
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool `json:"docker,omitempty"`
 }
@@ -1221,6 +1236,8 @@ type SandboxActionResult struct {
 	Output string `json:"output,omitempty"`
 	// ScreenshotURL serves the action's kept screenshot.
 	ScreenshotURL string `json:"screenshot_url,omitempty"`
+	// PDFURL serves a pdf action's kept PDF (ADR-20261208072512 §3).
+	PDFURL string `json:"pdf_url,omitempty"`
 }
 
 // SandboxActionRequest is POST /v1/sandboxes/{id}/actions
@@ -1241,6 +1258,9 @@ type SandboxActionRequest struct {
 	Tab        int      `json:"tab,omitempty"`
 	MaxChars   int      `json:"max_chars,omitempty"`
 	Screenshot bool     `json:"screenshot,omitempty"`
+	// FullPage makes the screenshot the whole page, not the viewport
+	// (ADR-20261208072512 §1).
+	FullPage bool `json:"full_page,omitempty"`
 	// Tool and Arguments are an mcp action's Playwright MCP call
 	// (ADR-20261202083459 §4): one of SandboxBrowserMCPTools and its JSON
 	// object of arguments.
@@ -1256,6 +1276,8 @@ type SandboxActionRequest struct {
 	// StorageState is a storage_state_import's or storage_state_export's
 	// workspace file (ADR-20261206194509 §2).
 	StorageState *SandboxBrowserStorageState `json:"storage_state,omitempty"`
+	// PDF is a pdf action's file and print options (ADR-20261208072512 §2).
+	PDF *SandboxBrowserPDF `json:"pdf,omitempty"`
 }
 
 // SandboxBrowserProfileRef names a browser profile and how a session holds
@@ -1413,6 +1435,8 @@ type SandboxActionSummary struct {
 	CreatedAt     time.Time  `json:"created_at"`
 	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 	HasScreenshot bool       `json:"has_screenshot,omitempty"`
+	// HasPDF: a pdf action kept its PDF (ADR-20261208072512 §3).
+	HasPDF bool `json:"has_pdf,omitempty"`
 }
 
 // SandboxActionList is GET /v1/sandboxes/{id}/actions: newest first;

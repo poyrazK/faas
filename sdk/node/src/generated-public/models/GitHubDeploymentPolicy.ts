@@ -7,8 +7,16 @@ import type { GitHubCIGate } from './GitHubCIGate.js';
  * Customer-owned project-level GitHub deployment behaviour.
  */
 export type GitHubDeploymentPolicy = {
+  /**
+   * Require an exact native response receipt for this app's GitHub preview check.
+   */
+  native_preview_required?: boolean;
   ci_gate?: GitHubCIGate;
   project_id: string;
+  /**
+   * Repository-relative directory of this app's workload. An explicit workload directory takes precedence over the project root.
+   */
+  workload_root_dir?: string;
   /**
    * Repository-relative root used when the project has a root workload.
    */

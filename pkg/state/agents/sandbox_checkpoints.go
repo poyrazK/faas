@@ -225,6 +225,9 @@ type SandboxCheckpointStart struct {
 	IdleTimeoutSec int
 	QueuedMax      int
 	PersistentMax  int
+	// CreatedByKeyID is the API key starting the sessions, recorded on each
+	// (ADR-20261209153953 §1); empty for a sign-in.
+	CreatedByKeyID string
 }
 
 // StartSandboxCheckpoint queues a's sessions, each restoring the
@@ -280,7 +283,8 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 	for range a.Count {
 		id, err := s.q.InsertSandboxFromCheckpoint(ctx, tx, sqlc.InsertSandboxFromCheckpointParams{Kind: a.Kind,
 			IdleTimeoutSec: idle, ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels,
-			CheckpointID: k.ID, CaptureID: k.CaptureID, SourceID: k.SourceSessionID, AccountID: a.AccountID})
+			CheckpointID: k.ID, CaptureID: k.CaptureID, SourceID: k.SourceSessionID, AccountID: a.AccountID,
+			CreatedByKeyID: optText(a.CreatedByKeyID)})
 		if err != nil {
 			return nil, fmt.Errorf("insert session from checkpoint: %w", err)
 		}

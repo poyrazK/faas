@@ -584,6 +584,14 @@ type AgentRunUsage struct {
 	RecordedAt          pgtype.Timestamptz
 }
 
+// ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.
+type AgentSandboxSpend struct {
+	KeyID           pgtype.UUID
+	Month           pgtype.Date
+	SpentMillicents int64
+	UpdatedAt       pgtype.Timestamptz
+}
+
 // ADR-20261116182615 gregale_browse links written by apid: the thread and tool call a finished sandbox task answers.
 type AgentSandboxTaskCall struct {
 	SandboxID   pgtype.UUID
@@ -868,18 +876,19 @@ type AnalyticsArchiveDay struct {
 }
 
 type AnalyticsCohort struct {
-	ID                 pgtype.UUID
-	AccountID          pgtype.UUID
-	EnvironmentID      pgtype.UUID
-	Key                string
-	Definition         []byte
-	Members            int32
-	Truncated          bool
-	RefreshedAt        pgtype.Timestamptz
-	RefreshRequestedAt pgtype.Timestamptz
-	RefreshError       string
-	CreatedBy          string
-	CreatedAt          pgtype.Timestamptz
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	EnvironmentID       pgtype.UUID
+	Key                 string
+	Definition          []byte
+	Members             int32
+	Truncated           bool
+	RefreshedAt         pgtype.Timestamptz
+	RefreshRequestedAt  pgtype.Timestamptz
+	RefreshError        string
+	CreatedBy           string
+	CreatedAt           pgtype.Timestamptz
+	RefreshClaimedUntil pgtype.Timestamptz
 }
 
 type AnalyticsCohortMember struct {
@@ -1610,6 +1619,8 @@ type App struct {
 	OwnerHomeNodeID                   pgtype.UUID
 	RouteOfAppID                      pgtype.UUID
 	GithubCiGate                      []byte
+	ManagedKind                       pgtype.Text
+	GithubNativePreviewRequired       bool
 }
 
 type AppApiRoute struct {
@@ -6129,6 +6140,7 @@ type EnvironmentChange struct {
 	ExpiresAt            pgtype.Timestamptz
 	CreatedAt            pgtype.Timestamptz
 	DecidedAt            pgtype.Timestamptz
+	ExpiryNotifiedAt     pgtype.Timestamptz
 }
 
 type EnvironmentDeploymentCronActivation struct {
@@ -15370,6 +15382,8 @@ type ProjectEnvironment struct {
 	PromotionBackupMaxAgeSeconds     int64
 	PromotionBackupPolicyRevision    int64
 	PromotionBackupWarnBeforeSeconds int64
+	ChangeTtlSeconds                 pgtype.Int4
+	ChangeNotifyChannelIds           []pgtype.UUID
 }
 
 type ProjectEnvironmentApproval struct {
@@ -19064,6 +19078,8 @@ type SandboxAction struct {
 	ScreenshotBytes pgtype.Int8
 	// ADR-20261128180713 §3: an HTTP API action's Idempotency-Key, unique per session; NULL for a gregale_browser tool call.
 	IdempotencyKey pgtype.Text
+	PdfKey         pgtype.Text
+	PdfBytes       pgtype.Int8
 }
 
 // ADR-20261202083459 CAPTCHAs browser sessions reached; agentd inserts, meterd delivers and records the outcome.
@@ -19157,48 +19173,21 @@ type SandboxBrowserRecordingSegment struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
-// ADR-20261209094558 §1: a running session captured (memory and disk) for many sessions to start from, until deleted.
-type SandboxCheckpoint struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	Name            string
-	SourceSessionID pgtype.UUID
-	CaptureID       pgtype.UUID
-	State           string
-	OutcomeCode     pgtype.Text
-	OutcomeMessage  pgtype.Text
-	Labels          []byte
-	Kind            string
-	Preset          string
-	RamMb           int32
-	Vcpu            pgtype.Int2
-	NetworkMode     string
-	VolumeGb        pgtype.Int4
-	Browser         bool
-	Docker          bool
-	ImageRef        pgtype.Text
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	ReadyAt         pgtype.Timestamptz
-	DeletedAt       pgtype.Timestamptz
-}
-
-// ADR-20261209094558 §2.5: the read-only named volume versions a checkpoint's sessions attach.
-type SandboxCheckpointVolume struct {
-	CheckpointID pgtype.UUID
-	VolumeID     pgtype.UUID
-	AccountID    pgtype.UUID
-	VersionID    pgtype.UUID
-	MountPath    string
-	Position     int16
-	CreatedAt    pgtype.Timestamptz
-}
-
 type SandboxCliApp struct {
 	SandboxID              pgtype.UUID
 	AppID                  pgtype.UUID
 	IssuerKeyID            pgtype.UUID
 	IssuedByAccountSession bool
+}
+
+type SandboxCredentialSealAudit struct {
+	ID            int64
+	AccountID     pgtype.UUID
+	GroupID       pgtype.UUID
+	Key           string
+	CredentialSet pgtype.UUID
+	CreatedBy     string
+	SealedAt      pgtype.Timestamptz
 }
 
 // ADR-20261117091026 account default web-mode domain policy, written by apid.
@@ -19247,40 +19236,6 @@ type SandboxJobSecret struct {
 	Key           string
 	Ciphertext    []byte
 	Version       int64
-}
-
-// ADR-20261209094558 §2: an account's sandbox volume apart from any session; one writer, many read-only versions.
-type SandboxNamedVolume struct {
-	ID                 pgtype.UUID
-	AccountID          pgtype.UUID
-	Name               string
-	SizeGb             int32
-	NodeID             pgtype.Text
-	WriterSessionID    pgtype.UUID
-	VersionRequestedAt pgtype.Timestamptz
-	LatestVersionID    pgtype.UUID
-	CopyFromVersionID  pgtype.UUID
-	Labels             []byte
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	DeletedAt          pgtype.Timestamptz
-}
-
-// ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.
-type SandboxNamedVolumeVersion struct {
-	ID            pgtype.UUID
-	VolumeID      pgtype.UUID
-	AccountID     pgtype.UUID
-	SessionID     pgtype.UUID
-	NodeID        string
-	Reason        string
-	State         string
-	SizeBytes     int64
-	DataChunks    int32
-	UploadedBytes int64
-	CreatedAt     pgtype.Timestamptz
-	StoredAt      pgtype.Timestamptz
-	DeletedAt     pgtype.Timestamptz
 }
 
 // ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.
@@ -19382,10 +19337,22 @@ type SandboxSession struct {
 	TemplateReadyCmd            pgtype.Text
 	TemplateReadyTimeoutS       pgtype.Int4
 	Docker                      bool
-	// ADR-20261209094558 §1.3: apid asked agentd for a checkpoint capture of this running session.
-	CheckpointRequestedAt pgtype.Timestamptz
-	// ADR-20261209094558 §1.4: the checkpoint this session started from.
-	CheckpointID pgtype.UUID
+	// ADR-20261208174206 the brokered credentials and broker CA, sealed to the fleet recipient bound to credentials_set; only vmmd opens it.
+	CredentialsSealed []byte
+	// ADR-20261208174206 the credential set id the sealed credentials are bound to; a fork keeps its source's.
+	CredentialsSet pgtype.UUID
+	// ADR-20261208174206 the brokered credentials as GET shows them: variable, hosts, header and query names, placeholder, source; never a value.
+	Credentials []byte
+	// ADR-20261209153953 §1: the API key that created the session; NULL for a console or CLI sign-in and agent tool sessions. apid writes it at insert.
+	CreatedByKeyID pgtype.UUID
+}
+
+// ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.
+type SandboxSessionBudgetCharge struct {
+	SandboxID         pgtype.UUID
+	KeyID             pgtype.UUID
+	ChargedMillicents int64
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type SandboxSessionCapture struct {
@@ -19406,6 +19373,8 @@ type SandboxSessionCapture struct {
 	VolumeBackupID    pgtype.UUID
 	Purpose           string
 	UploadedAt        pgtype.Timestamptz
+	DeltaBase         pgtype.UUID
+	DeltaDepth        int16
 }
 
 // ADR-20261117091026 domains a web-mode sandbox session was granted or refused, written by agentd from vmmd's domain log.
@@ -19445,19 +19414,6 @@ type SandboxSessionUsage struct {
 	BaseBillableMbMs        int64
 }
 
-// ADR-20261209094558 §2.3: the named volumes a session attached at create, read-write or a version read-only.
-type SandboxSessionVolumeAttachment struct {
-	SessionID             pgtype.UUID
-	VolumeID              pgtype.UUID
-	AccountID             pgtype.UUID
-	Mode                  string
-	VersionID             pgtype.UUID
-	MountPath             string
-	Position              int16
-	PauseVersionMissingAt pgtype.Timestamptz
-	CreatedAt             pgtype.Timestamptz
-}
-
 type SandboxStorageHour struct {
 	AccountID             pgtype.UUID
 	Hour                  pgtype.Timestamptz
@@ -19483,14 +19439,13 @@ type SandboxTemplate struct {
 }
 
 type SandboxVolume struct {
-	SessionID         pgtype.UUID
-	AccountID         pgtype.UUID
-	NodeID            string
-	SizeGb            int32
-	LatestBackupID    pgtype.UUID
-	CreatedAt         pgtype.Timestamptz
-	UpdatedAt         pgtype.Timestamptz
-	NodeCopyDeletedAt pgtype.Timestamptz
+	SessionID      pgtype.UUID
+	AccountID      pgtype.UUID
+	NodeID         string
+	SizeGb         int32
+	LatestBackupID pgtype.UUID
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
 }
 
 type SandboxVolumeBackup struct {

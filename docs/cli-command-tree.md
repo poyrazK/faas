@@ -208,6 +208,7 @@ touch them. The tables below map each earlier name.
 | `gregale billing egress-overage` | `gregale billing egress-overage set` |
 | `gregale billing payment-method` | `gregale billing payment-method get` |
 | `gregale billing portal` | `gregale billing portal open` |
+| `gregale bindings object-storage keyless` | `gregale app binding object-storage convert` |
 | `gregale bindings probe-policy` | `gregale app binding probe-policy set` |
 | `gregale bindings smoke` | `gregale app binding call` |
 | `gregale bindings verification-runs` | `gregale app binding verification` |
@@ -717,7 +718,9 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-browser captcha-channels` | `gregale sandbox browser captcha` |
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
 | `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
+| `gregale sandbox-browser pdf` | `gregale sandbox browser pdf generate` |
 | `gregale sandbox-browser save-state` | `gregale sandbox browser state export` |
+| `gregale sandbox-browser screenshot` | `gregale sandbox browser screenshot capture` |
 | `gregale sandbox-jobs artifact` | `gregale sandbox job artifact get` |
 | `gregale sandbox-jobs debug` | `gregale sandbox job debug open` |
 | `gregale sandbox-jobs patch` | `gregale sandbox job patch export` |

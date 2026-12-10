@@ -380,6 +380,25 @@ gregale logs views save runtime-errors --since 1h --level error
 gregale logs my-api --view runtime-errors
 ```
 
+### logs export
+
+Export retained project runtime logs for an exact time window
+
+`gregale logs export --project <SLUG> --service <NAME,...> --since <RFC3339> --until <RFC3339>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <SLUG>` | project slug | required |
+| `--service <NAME,...>` | comma-separated service names | required |
+| `--since <RFC3339>` | inclusive RFC3339 timestamp | required |
+| `--until <RFC3339>` | exclusive RFC3339 timestamp | required |
+
+Examples:
+
+```sh
+gregale logs export --project shop --service api,billing --since 2026-12-08T12:00:00Z --until 2026-12-08T12:15:00Z
+```
+
 ### logs defaults
 
 Show or manage the project-local preferred log view
@@ -3089,7 +3108,7 @@ gregale github repos my-api --installation-id 12345
 
 Bind GitHub, configure previews, and write an Actions workflow
 
-`gregale github setup [--repo <OWNER/NAME>] [--production-branch <BRANCH>] [--installation-id <ID>] [--deploy-branches <MAPPINGS>] [--pinned-sha <SHA>] [--pin-action] [--enable-action-updates] [--workflow <PATH>] [--preview] [--no-preview] [--browser-checks <SPEC>] [--require-preview-browser-check <SPEC>] [--verify-preview <PATH>] [--verify-production <PATH>] [--after-production-verified] [--require-github-check <WORKFLOW:JOB>] [--require-deployment-check <WORKFLOW:JOB>] [--require-browser-check <SPEC>] [--preview-action-sha <SHA>] [--preview-ttl-hours <HOURS>] [--preview-bots] [--no-preview-bots] [--preview-drafts] [--no-preview-drafts] [--preview-service-policy <POLICY>] [--root-dir <DIR>] [--ignore <PATHS>] [--rollout <MODE>] [--wait-for <WORKFLOW>] [--dry-run] [--force] <slug>`
+`gregale github setup [--repo <OWNER/NAME>] [--production-branch <BRANCH>] [--installation-id <ID>] [--deploy-branches <MAPPINGS>] [--pinned-sha <SHA>] [--pin-action] [--enable-action-updates] [--workflow <PATH>] [--preview] [--no-preview] [--browser-checks <SPEC>] [--require-preview-browser-check <SPEC>] [--native-preview-verification] [--verify-preview <PATH>] [--verify-production <PATH>] [--after-production-verified] [--require-github-check <WORKFLOW:JOB>] [--require-deployment-check <WORKFLOW:JOB>] [--require-browser-check <SPEC>] [--preview-action-sha <SHA>] [--preview-ttl-hours <HOURS>] [--preview-bots] [--no-preview-bots] [--preview-drafts] [--no-preview-drafts] [--preview-service-policy <POLICY>] [--root-dir <DIR>] [--ignore <PATHS>] [--rollout <MODE>] [--wait-for <WORKFLOW>] [--dry-run] [--force] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3105,6 +3124,7 @@ Bind GitHub, configure previews, and write an Actions workflow
 | `--no-preview` | disable pull-request previews |  |
 | `--browser-checks <SPEC>` | run a repository-relative Playwright spec on every private PR deployment |  |
 | `--require-preview-browser-check <SPEC>` | prepare an advisory Playwright check for the private PR preview environment, or clear it with an empty value |  |
+| `--native-preview-verification` | enable native PR verification from an existing gregale.verify.yaml contract |  |
 | `--verify-preview <PATH>` | enable app-mode PR previews and verify this app-relative GET path in GitHub Actions |  |
 | `--verify-production <PATH>` | stage production releases at 0% and verify this app-relative GET path |  |
 | `--after-production-verified` | run a GitHub Actions smoke job after exact production verification (requires --verify-production) |  |
@@ -3130,6 +3150,7 @@ Examples:
 ```sh
 gregale github setup my-api --repo acme/my-api --dry-run
 gregale github setup my-api --repo acme/my-api --verify-preview /healthz
+gregale github setup my-api --repo acme/my-api --native-preview-verification
 gregale github setup my-api --repo acme/my-api --wait-for CI
 ```
 
@@ -4591,7 +4612,7 @@ Set, list and sync an app&#39;s sealed variables
 
 Set a sealed secret
 
-`gregale env set [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--interactive] [--from-stdin] [--file <PATH>] [--env <SCOPE>] [--class <CLASS>] [--restart] [--no-guard] [--plain] [--rotate-every <INTERVAL>] [<slug>] [<KEY=VALUE>...]`
+`gregale env set [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--interactive] [--from-stdin] [--file <PATH>] [--env <SCOPE>] [--class <CLASS>] [--build-only] [--restart] [--no-guard] [--plain] [--rotate-every <INTERVAL>] [<slug>] [<KEY=VALUE>...]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -4603,7 +4624,8 @@ Set a sealed secret
 | `--from-stdin` | read KEY=VALUE pairs from stdin |  |
 | `--file <PATH>` | read a private KEY=VALUE file; excludes stdin, interactive input, and positional pairs |  |
 | `--env <SCOPE>` | env scope to write (defaults to linked project environment) (also --scope) |  |
-| `--class <CLASS>` | retention: persistent by default; ephemeral values make every wake a slower cold start; omission keeps an existing class | one of `persistent` · `ephemeral` |
+| `--class <CLASS>` | persistent by default; ephemeral values make every wake a slower cold start; build values reach builds only, never the app; omission keeps an existing class | one of `persistent` · `ephemeral` · `build` |
+| `--build-only` | same as --class build: only builds read the secret (Compose build.secrets); the running app never receives it |  |
 | `--restart` | restart the app and apply updated secrets now |  |
 | `--no-guard` | do not open a config guard for this change |  |
 | `--plain` | store KEY=VALUE as a readable, non-secret variable (shown by env list); refuses values that look like credentials |  |
@@ -4618,6 +4640,7 @@ gregale env set --app my-api DATABASE_URL="$DATABASE_URL"
 printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env set --app my-api --from-stdin
 gregale env set --app my-api DATABASE_URL="$DATABASE_URL" --restart
 gregale env set --app my-api SESSION_TOKEN="$SESSION_TOKEN" --class ephemeral
+gregale env set --app my-api NPM_TOKEN="$NPM_TOKEN" --build-only
 ```
 
 ### env unset
@@ -4664,10 +4687,10 @@ List sealed secrets
 | `--follow` | follow metadata changes; JSON emits snapshot/change/unavailable events (also --watch) |  |
 | `--interval <DURATION>` | watch poll interval (1s to 1h; default 5s) |  |
 | `--timeout <DURATION>` | watch duration (zero until interrupted); expiry exits 124 |  |
-| `--delivery-status <STATUS>` | filter runtime-start delivery; unknown includes missing or inconsistent current-version evidence | one of `delivered` · `pending` · `failed` · `unknown` |
+| `--delivery-status <STATUS>` | filter runtime-start delivery; unknown includes missing or inconsistent current-version evidence | one of `delivered` · `pending` · `failed` · `unknown` · `build-only` |
 | `--app <slug>` | app slug (defaults to linked project app) |  |
 | `--env <SCOPE|__all__>` | env scope filter (defaults to linked project environment) (also --scope) |  |
-| `--class <CLASS>` | filter by snapshot-retention class | one of `persistent` · `ephemeral` |
+| `--class <CLASS>` | filter by class (persistent, ephemeral or build) | one of `persistent` · `ephemeral` · `build` |
 | `--older-than <DURATION>` | filter to secrets not updated within a duration (for example 90d or 2160h); unknown timestamps are excluded |  |
 
 Examples:
@@ -8999,6 +9022,33 @@ Judge a route target against its first target on captured calls
 | `--timeout <duration>` | how long to wait for the verdict (default 30m) |  |
 
 Optionally starts a canary when the target passes; also lists and shows evaluations.
+
+### ai prompts
+
+Manage versioned prompts that apps call by name
+
+`gregale ai prompts [--version <N>] [--live] [--name <NAME>] [--var <KEY=VALUE>] [--percent <N>] [--max-error-increase <N>] [--max-latency-increase <N>] [--min-calls <N>] [--window <N>] [--cases <FILE>] [--judge <INTEGRATION>] [--judge-model <MODEL>] [--max-loss-rate <N>] [--canary-percent <N>] [--no-wait] [--timeout <duration>] <list|get|push|diff|render|promote|rollback|canary|stats|evaluate|rm> [<name>|<file>] [<version>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--version <N>` | get or render: this version instead of the live one |  |
+| `--live` | push: make the pushed version live |  |
+| `--name <NAME>` | push: prompt name (default: the file&#39;s name field) |  |
+| `--var <KEY=VALUE>` | render: a variable as key=value (repeat) |  |
+| `--percent <N>` | canary: share of unpinned calls the version serves, 1 to 50 |  |
+| `--max-error-increase <N>` | canary: roll back past this many error-rate points worse (default 5) |  |
+| `--max-latency-increase <N>` | canary: roll back past this many percent slower time to first byte |  |
+| `--min-calls <N>` | canary: calls needed before judging (default 50) |  |
+| `--window <N>` | canary: minutes of calls to judge (default 30) |  |
+| `--cases <FILE>` | evaluate: a JSON array, or JSON lines, of variable sets |  |
+| `--judge <INTEGRATION>` | evaluate: the AI integration whose model judges the answers |  |
+| `--judge-model <MODEL>` | evaluate: the judge model |  |
+| `--max-loss-rate <N>` | evaluate: pass when losses and errors are at most this percent (default 20) |  |
+| `--canary-percent <N>` | evaluate: start a canary with this share of calls when it passes |  |
+| `--no-wait` | evaluate: print the evaluation without waiting for its verdict |  |
+| `--timeout <duration>` | evaluate: how long to wait for the verdict (default 30m) |  |
+
+Push a prompt file, diff and render versions, make one live, roll back, canary or evaluate a version.
 
 ### ai logs
 

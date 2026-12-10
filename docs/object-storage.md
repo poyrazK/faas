@@ -17,6 +17,24 @@ stay stateless: a bucket is not a disk mounted into the VM.
 > sections below mark them. Gregale's storage region does not support
 > versioning or Object Lock yet.
 
+## Guides
+
+- [Use the S3 API with Gregale object storage](object-storage-s3-api.md)
+- [Use boto3 with Gregale object storage](object-storage-boto3.md)
+- [Use the AWS SDK for JavaScript with Gregale object storage](object-storage-aws-sdk-js.md)
+- [Use the AWS CLI with Gregale object storage](object-storage-aws-cli.md)
+- [Give an app access to a bucket](object-storage-app-access.md)
+- [Limit an app to one key prefix of a bucket](object-storage-key-prefix.md)
+- [Share and upload single objects with signed URLs](object-storage-signed-urls.md)
+- [Accept uploads on your app's hostname with upload routes](object-storage-upload-routes.md)
+- [Upload large objects with the multipart API](object-storage-multipart-uploads.md)
+- [Upload and download large files with the Gregale CLI](object-storage-cli-transfers.md)
+- [Sync a local directory to a bucket](object-storage-sync.md)
+- [Run code when a file is uploaded to a bucket](object-storage-upload-triggers.md)
+- [Serve static files from a public bucket](object-storage-public-buckets.md)
+- [Copy objects between buckets](object-storage-copy-objects.md)
+- [Fix common object storage errors](object-storage-troubleshooting.md)
+
 ## Plans and pricing
 
 Object storage is available on every plan. Each plan includes an amount of
@@ -1373,9 +1391,15 @@ bindings, the defaults belong to the first; name the bucket on the second's
 `_CREDENTIALS_URI`, which already carries `?bucket=`.
 
 - To switch an existing binding, run
-  `gregale app binding object-storage keyless my-api assets BINDING_ID --wait`.
+  `gregale app binding object-storage convert my-api assets BINDING_ID --wait`.
   Instances roll onto the new variables, and the old key stops when the
   refresh finishes. To go back, bind again without `--keyless`.
+- To find the bindings that still hold a stored key, run
+  `gregale app binding object-storage audit` (every app you can see) or
+  `gregale app binding object-storage audit my-api`. To switch all of one
+  app's, run `gregale app binding object-storage convert my-api --all --wait`:
+  it asks once (or pass `--yes`), switches each binding, keeps going past a
+  refusal and exits 1 if any binding did not finish.
 - A keyless binding has no key to rotate: `rotate` answers
   `409 object_storage_binding_keyless`.
 - In one environment, an app cannot hold keyless bindings on two buckets with

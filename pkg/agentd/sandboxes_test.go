@@ -43,7 +43,10 @@ type fakeSandboxSchedd struct {
 	// refuses the first, "pause-refused" every one, "pause-late" answers
 	// the first only after lateBy, and "pause-break" breaks the stream.
 	pauses []string
-	lateBy time.Duration
+	// pauseBases are the memory delta bases pauses named; the fake vmmd
+	// uses each (its switch on, every Diff small).
+	pauseBases []string
+	lateBy     time.Duration
 	// volumeBackups are the backups the fake vmmd reported, in order (a
 	// running session's one, then each pause's); volumeDeletes the volume
 	// deletions agentd asked for, as node/session.
@@ -265,6 +268,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			id := frame.GetPause().GetCaptureId()
 			f.mu.Lock()
 			f.pauses = append(f.pauses, id)
+			f.pauseBases = append(f.pauseBases, frame.GetPause().GetDeltaBaseKey())
 			refuse := script == "pause-busy" && len(f.pauses) == 1 || script == "pause-refused"
 			lateBy := f.lateBy
 			f.mu.Unlock()
@@ -297,7 +301,8 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			}
 			return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
 				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
-				MemBytes: 2 << 30, VmstateBytes: 40_000, PauseMs: 900, VolumeBackupId: volumeBackup}}})
+				MemBytes: 2 << 30, VmstateBytes: 40_000, PauseMs: 900, VolumeBackupId: volumeBackup,
+				DeltaBaseKey: frame.GetPause().GetDeltaBaseKey()}}})
 		case frame.GetVolumeVersion() != nil:
 			// vmmd stores a version of each volume the session writes now
 			// (ADR-20261209094558 §2.3).

@@ -145,6 +145,7 @@ type createSandboxArgs struct {
 	EgressProxy  string                   `json:"egress_proxy,omitempty" jsonschema:"Name of one of the account's egress proxies a browser session with network web leaves through (paid plans)"`
 	Dialogs      string                   `json:"dialogs,omitempty" jsonschema:"How a browser session answers pages' JavaScript dialogs: accept, dismiss, or leave them for gregale_sandbox_browser_handle_dialog; OK on alerts and Cancel on questions by default"`
 	Checkout     *sandboxCheckoutArgs     `json:"checkout,omitempty" jsonschema:"Optionally import source from a connected GitHub repository when the sandbox becomes ready"`
+	Credentials  []mcpSandboxCredential   `json:"credentials,omitempty" jsonschema:"Secret group values the session uses without seeing them: each env variable holds a placeholder that the egress gateway swaps for the value only on HTTPS requests to the credential's hosts. Needs network web or registries"`
 	WaitSeconds  *int                     `json:"wait_seconds,omitempty" jsonschema:"Wait up to this many seconds (0 to 45) for the session to be ready; default 20"`
 }
 
@@ -174,6 +175,18 @@ type sandboxCreateWithCheckout struct {
 	CheckoutStatus         string               `json:"checkout_status"`
 	CheckoutError          *api.Problem         `json:"checkout_error,omitempty"`
 	CheckoutIdempotencyKey string               `json:"checkout_idempotency_key"`
+}
+
+// mcpSandboxCredential is a brokered credential an agent asks for
+// (ADR-20261208174206 §8): a secret group value only, so a secret never
+// passes through the model.
+type mcpSandboxCredential struct {
+	Env     string   `json:"env" jsonschema:"Variable the session sees, holding the placeholder, e.g. OPENAI_API_KEY"`
+	Hosts   []string `json:"hosts" jsonschema:"Hosts the value may go to, e.g. api.openai.com or *.example.com"`
+	Group   string   `json:"group" jsonschema:"Secret group that holds the value"`
+	Key     string   `json:"key" jsonschema:"Key of the value in the secret group"`
+	Headers []string `json:"headers,omitempty" jsonschema:"Request headers the placeholder is swapped in besides Authorization, e.g. x-api-key"`
+	Query   []string `json:"query,omitempty" jsonschema:"Query parameters the placeholder is swapped in"`
 }
 
 type updateSandboxArgs struct {
@@ -585,6 +598,21 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 			return nil, invalid("invalid_argument", "egress_proxy goes with browser: true and network web")
 		}
 		req.Network.EgressProxy = a.EgressProxy
+	}
+	if len(a.Credentials) > 0 {
+		if req.Network != nil && req.Network.Mode == api.SandboxNetworkNone {
+			return nil, invalid("invalid_argument", "credentials need network web or registries")
+		}
+		if req.Network == nil {
+			req.Network = &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}
+		}
+		for _, c := range a.Credentials {
+			if c.Group == "" || c.Key == "" {
+				return nil, invalid("invalid_argument", "each credential names a secret group and key; values are never given here")
+			}
+			req.Credentials = append(req.Credentials, api.SandboxCredential{Env: c.Env, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query,
+				Secret: &api.SandboxCredentialSecret{Group: c.Group, Key: c.Key}})
+		}
 	}
 	sb, err := m.client.CreateSandbox(ctx, req)
 	if err != nil {

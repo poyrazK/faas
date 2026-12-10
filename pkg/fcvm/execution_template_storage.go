@@ -52,6 +52,12 @@ func (b *executionTemplateStorage) Put(ctx context.Context, key string, reader i
 	if !b.owns(key) {
 		return storage.ErrInvalidKey
 	}
+	// A snapshot drive arrives paired with its app layer for delta storage
+	// (#7339). A template's private tree holds no layer to resolve a delta
+	// against, so it stores the complete drive.
+	if delta, ok := reader.(storage.DriveDeltaSource); ok {
+		reader = delta.File
+	}
 	var size int64
 	switch source := reader.(type) {
 	case *os.File:

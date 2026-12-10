@@ -103,7 +103,7 @@ func TestRenderArchiveLineWithIdentityIncludesDeploymentProvenance(t *testing.T)
 		DeploymentID: "dep-1", NodeID: "node-1", Region: "eu-fsn1", CommitSHA: "abc123",
 		DeploymentTag: "stable", DeploymentCreatedAt: "2026-09-22T08:00:00Z", ImageDigest: "sha256:deadbeef",
 	}
-	if !renderArchiveLineWithIdentity(rec, rec, "app-1", "instance-1", []byte(`{"seq":7,"stream":"stdout","ts":"2026-09-23T10:11:12Z","msg":"hello"}`), identity, nil) {
+	if !renderArchiveLineWithIdentity(rec, rec, "app-1", "instance-1", []byte(`{"seq":7,"stream":"stdout","ts":"2026-09-23T10:11:12Z","msg":"hello"}`), identity, nil, runtimeLogTimeBounds{}) {
 		t.Fatal("renderArchiveLineWithIdentity returned false")
 	}
 	out := rec.Body.String()
@@ -784,5 +784,31 @@ func TestArchiveStream_ReadErrorsAreLoggedByCause(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestArchiveStreamFiltersBusyDayBeforeSSE(t *testing.T) {
+	day := archiveTestDate()
+	line := strings.Repeat("x", 16384)
+	outside := `{"seq":1,"stream":"stdout","ts":"` + day + `T12:00:00.099Z","msg":"` + line + `"}`
+	lines := make([]string, 0, 302)
+	for i := 0; i < 300; i++ {
+		lines = append(lines, outside)
+	}
+	lines = append(lines,
+		`{"seq":301,"stream":"stdout","ts":"`+day+`T12:00:00.200Z","msg":"exclusive-end"}`,
+		`{"seq":302,"stream":"stdout","ts":"`+day+`T12:00:00.100Z","msg":"inclusive-start"}`)
+	body := gzipJSONL(t, lines)
+	srv := httptest.NewServer(archiveBucket(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+	h := &ArchiveLogsHandler{Scope: ownedArchiveScope(), S3: newArchiveTestClient(t, srv), Bucket: "test-bucket"}
+	got := driveStream(t, h, state.Account{ID: "acct-1", Plan: api.PlanHobby},
+		"archive=1&instance=inst-abc&date="+day+"&since="+day+"T12:00:00.100Z&until="+day+"T12:00:00.200Z")
+	if strings.Count(got, "event: log\n") != 1 || len(got) > 1024 ||
+		!strings.Contains(got, "inclusive-start") || strings.Contains(got, "exclusive-end") ||
+		!strings.Contains(got, "archive_complete") {
+		t.Fatalf("expected one bounded frame, got %d bytes", len(got))
 	}
 }

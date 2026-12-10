@@ -3641,6 +3641,11 @@ message RunSandboxFork {
 // UUID agentd chose.
 message RunSandboxPause {
   string capture_id = 1;
+  // delta_base_key is the mem key of the session's previous capture, the
+  // base its memory may upload as a delta against (ADR-20261122132055
+  // memory delta amendment). vmmd uses it only with sandbox_capture_deltas
+  // on, for a Diff capture over at most half the image.
+  string delta_base_key = 2;
 }
 
 // RunSandboxLocale is a browser session's locale, timezone and location
@@ -3787,6 +3792,14 @@ message RunSandboxStart {
   // dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
   // gregale-browser's start command.
   string browser_dialogs = 38;
+  // credentials_sealed are a session's brokered credentials and CA, sealed by
+  // apid to the fleet recipient bound to credentials_set, the id apid drew
+  // for the session's credentials, which a fork keeps (ADR-20261208174206
+  // §6). vmmd opens them, puts the
+  // placeholders and the CA in the guest (egress_trust) and the values in
+  // its agent egress registration; the guest never sees a value.
+  bytes credentials_sealed = 45;
+  string credentials_set = 46;
   // ADR-20261207161113 §3: guest-init starts a Docker Engine (docker_start)
   // after the boot or restore, before the session is ready. A session
   // restoring its own pause capture already runs it.
@@ -3873,6 +3886,13 @@ message RunSandboxAction {
   // exec is an exec session action's fields (ADR-20261207200000 §2):
   // exec, file_read, file_write or file_list.
   RunSandboxExecAction exec = 24;
+  // full_page makes the screenshot the whole page, not the viewport
+  // (ADR-20261208072512 §1).
+  bool full_page = 25;
+  // pdf is a pdf action's workspace file and print options as the JSON of
+  // api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
+  // api.ValidateSandboxBrowserPDF. Empty: the defaults.
+  bytes pdf = 26;
 }
 
 // RunSandboxStorageState is a storage state action's workspace file and, for
@@ -3985,6 +4005,9 @@ message RunSandboxActionDone {
   // screenshot_bytes is the size of the screenshot vmmd stored, or 0 when
   // none was asked or kept.
   int64 screenshot_bytes = 7;
+  // pdf_bytes is the size of a pdf action's PDF vmmd kept, or 0 when none
+  // was (ADR-20261208072512 §3).
+  int64 pdf_bytes = 8;
 }
 
 // RunSandboxTask is a sandbox task: a closed set of kinds, each a fixed
@@ -4153,6 +4176,9 @@ message RunSandboxPaused {
   // capture left it (ADR-20261122132055 §4), uploaded in the background with
   // the capture. Empty for a session without a volume.
   string volume_backup_id = 5;
+  // delta_base_key is the base the capture's memory upload was handed, or
+  // empty when it uploads whole (memory delta amendment).
+  string delta_base_key = 6;
 }
 
 message RunSandboxPauseRefused {
@@ -4188,6 +4214,9 @@ message RunSandboxBooted {
   // egress gateway through its customer egress proxy (ADR-20261202083459
   // §1); agentd closes a session with a proxy that boots without it.
   bool egress_proxy = 6;
+  // credential_broker: the VM's brokered credentials are registered and the
+  // guest trusts the session CA (ADR-20261208174206 §6).
+  bool credential_broker = 12;
 }
 
 // RunSandboxActivity reports the session's calls, at most once a second

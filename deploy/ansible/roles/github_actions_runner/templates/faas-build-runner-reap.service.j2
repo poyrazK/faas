@@ -1,0 +1,18 @@
+# Managed by Ansible (roles/github_actions_runner). Kills the build runner's
+# orphaned Go processes and writes its memory gauges; see the script header.
+[Unit]
+Description=Reap orphaned Go processes of {{ faas_runner_service }}
+After={{ faas_runner_service }}.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0022
+ExecStart={{ faas_runner_reap_script }}
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=-/var/lib/node_exporter/textfile_collector

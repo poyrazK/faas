@@ -184,6 +184,7 @@ class Sandbox:
         *,
         network: Optional[str] = None,
         egress_proxy: Optional[str] = None,
+        credentials: Optional[List[Dict[str, Any]]] = None,
         ram_mb: Optional[int] = None,
         lifetime: Optional[float] = None,
         ports: Optional[List[int]] = None,
@@ -228,6 +229,7 @@ class Sandbox:
             allow_internet_access=allow_internet_access,
             network=network,
             egress_proxy=egress_proxy,
+            credentials=credentials,
             ram_mb=ram_mb,
             lifetime=lifetime,
             snapshot_id=snapshot_id,
@@ -766,7 +768,74 @@ class Sandbox:
         finally:
             _remove_quietly(self.files, path)
 
+    # PDFs and full-page screenshots (ADR-20261208072512).
+
+    def browser_pdf(
+        self,
+        path: Optional[str] = None,
+        *,
+        format: Optional[str] = None,  # noqa: A002 - Playwright's name
+        width: Optional[str] = None,
+        height: Optional[str] = None,
+        landscape: bool = False,
+        scale: Optional[float] = None,
+        print_background: bool = False,
+        page_ranges: Optional[str] = None,
+        margin: Optional[Dict[str, str]] = None,
+        display_header_footer: bool = False,
+        header_template: Optional[str] = None,
+        footer_template: Optional[str] = None,
+        prefer_css_page_size: bool = False,
+        outline: bool = False,
+        tagged: bool = False,
+    ) -> Dict[str, Any]:
+        """Prints the browser's active tab to a PDF with Playwright's
+        page.pdf() options (format Letter..A6, or width and height as CSS
+        lengths such as "8.5in"; margin {top, right, bottom, left}). The file
+        is written under /workspace (/workspace/page.pdf by default), and
+        Gregale keeps a copy for a day after the session ends. Returns
+        {path, bytes, pdf_url, data}; data is the kept copy. Needs
+        browser=True."""
+        options = {
+            "path": path,
+            "format": format,
+            "width": width,
+            "height": height,
+            "landscape": landscape or None,
+            "scale": scale,
+            "print_background": print_background or None,
+            "page_ranges": page_ranges,
+            "margin": margin,
+            "display_header_footer": display_header_footer or None,
+            "header_template": header_template,
+            "footer_template": footer_template,
+            "prefer_css_page_size": prefer_css_page_size or None,
+            "outline": outline or None,
+            "tagged": tagged or None,
+        }
+        res = self._browser_action({"kind": "pdf", "pdf": {k: v for k, v in options.items() if v is not None}})
+        written = dict(res.get("result") or {})
+        if not res.get("pdf_url"):
+            raise SandboxException(f"the PDF was written to {written.get('path')} but Gregale could not keep a copy; read it with files.read")
+        data = self._conn.control_bytes("GET", f"/actions/{res['seq']}/pdf")
+        return {"path": written.get("path"), "bytes": written.get("bytes"), "pdf_url": res["pdf_url"], "data": data}
+
+    def browser_screenshot(self, *, full_page: bool = False) -> bytes:
+        """A JPEG of the browser's viewport, or with full_page=True of the
+        whole page (each side at most 16384 px; a page whose image is over
+        1 MiB is refused). Needs browser=True."""
+        res = self._browser_action({"kind": "snapshot", "screenshot": True, "full_page": full_page or None})
+        if not res.get("screenshot_url"):
+            too_large = (res.get("result") or {}).get("screenshot_too_large")
+            raise SandboxException("the page's image is over 1 MiB; take the viewport instead" if too_large else "the screenshot was not kept")
+        return self._conn.control_bytes("GET", f"/actions/{res['seq']}/screenshot")
+
     def _browser_capture(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        return dict(self._browser_action(body).get("result") or {})
+
+    def _browser_action(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        """Runs a browser action to its end and returns it; one that did
+        not exit 0 raises."""
         accepted = self._conn.control("POST", "/actions", json_body=body)
         seq = accepted["seq"]
         while True:
@@ -775,7 +844,7 @@ class Sandbox:
                 break
         if res.get("exit_code") != 0:
             raise SandboxException((res.get("output") or "").strip() or f"browser {body['kind']} failed")
-        return dict(res.get("result") or {})
+        return dict(res)
 
     def create_checkpoint(self, name: str, metadata: Optional[Dict[str, str]] = None, poll: float = 2.0) -> "CheckpointInfo":
         """Gregale only: captures this session's memory and disk once as a
@@ -859,6 +928,7 @@ def _create_body(
     allow_internet_access: Optional[bool] = None,
     network: Optional[str] = None,
     egress_proxy: Optional[str] = None,
+    credentials: Optional[List[Dict[str, Any]]] = None,
     ram_mb: Optional[int] = None,
     lifetime: Optional[float] = None,
     snapshot_id: Optional[str] = None,
@@ -892,6 +962,12 @@ def _create_body(
         if network not in (None, "web"):
             raise InvalidArgumentException("egress_proxy needs network='web'")
         network = "web"
+    if credentials:
+        # Brokered credentials (ADR-20261208174206): the gateway swaps a
+        # placeholder for the value, so it must see the session's traffic.
+        if network == "none":
+            raise InvalidArgumentException("credentials need network='web' or 'registries'")
+        network = network or "web"
     net: Optional[Dict[str, Any]] = None
     if network:
         net = {"mode": network, **({"egress_proxy": egress_proxy} if egress_proxy else {})}
@@ -919,6 +995,7 @@ def _create_body(
         ]
         if volumes
         else None,
+        "credentials": list(credentials) if credentials else None,
     }
 
 

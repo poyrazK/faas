@@ -179,6 +179,13 @@ type AgentRunUsage struct {
 	RecordedAt          pgtype.Timestamptz
 }
 
+type AgentSandboxSpend struct {
+	KeyID           pgtype.UUID
+	Month           pgtype.Date
+	SpentMillicents int64
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type AgentSandboxTaskCall struct {
 	SandboxID   pgtype.UUID
 	AccountID   pgtype.UUID
@@ -214,6 +221,7 @@ type ApiKey struct {
 	AccountID pgtype.UUID
 	OrgID     pgtype.UUID
 	Scopes    []string
+	Label     pgtype.Text
 	Status    string
 	ExpiresAt pgtype.Timestamptz
 }
@@ -652,7 +660,18 @@ type SandboxSession struct {
 	UserAgent                   pgtype.Text
 	BrowserCaptureBodies        bool
 	BrowserDialogs              pgtype.Text
+	CredentialsSealed           []byte
+	CredentialsSet              pgtype.UUID
+	Credentials                 []byte
 	Docker                      bool
+	CreatedByKeyID              pgtype.UUID
+}
+
+type SandboxSessionBudgetCharge struct {
+	SandboxID         pgtype.UUID
+	KeyID             pgtype.UUID
+	ChargedMillicents int64
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type SandboxSessionCapture struct {
@@ -673,6 +692,8 @@ type SandboxSessionCapture struct {
 	CreatedAt         pgtype.Timestamptz
 	ConsumedAt        pgtype.Timestamptz
 	CheckedAt         pgtype.Timestamptz
+	DeltaBase         pgtype.UUID
+	DeltaDepth        int16
 }
 
 type SandboxSessionDomain struct {

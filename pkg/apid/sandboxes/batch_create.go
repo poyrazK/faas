@@ -38,7 +38,7 @@ func (h *Handler) BatchCreate(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	var body batchBody
-	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
+	if !httpkit.DecodeJSONLimit(w, r, &body, int64(api.SandboxCreateRequestMaxBytes)) {
 		return
 	}
 	if body.Checkpoint != "" {

@@ -116429,8 +116429,14 @@ components:
       type: object
       required: [project_id, root_dir, ignored_paths, preview_enabled, preview_ttl_hours, preview_service_policy, production_trigger]
       properties:
+        native_preview_required:
+          type: boolean
+          description: Require an exact native response receipt for this app's GitHub preview check.
         ci_gate: { $ref: '#/components/schemas/GitHubCIGate' }
         project_id: { type: string, format: uuid }
+        workload_root_dir:
+          type: string
+          description: Repository-relative directory of this app's workload. An explicit workload directory takes precedence over the project root.
         root_dir:
           type: string
           maxLength: 255
@@ -116504,6 +116510,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        native_preview_required:
+          type: boolean
+          description: Set or clear this app's exact-release native check requirement.
         ci_gate: { $ref: '#/components/schemas/GitHubCIGate' }
         root_dir: { type: string, maxLength: 255 }
         ignored_paths:
@@ -121360,6 +121369,10 @@ components:
         id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
         slug: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$', example: "hello-world" }
         type: { type: string, enum: [app, function] , example: "app"}
+        managed_kind:
+          type: string
+          enum: [auth]
+          description: "auth for the app the account runs for Gregale Auth outside its plan's deployed apps. Omitted for every other app."
         project_id:
           type: string
           format: uuid
@@ -124112,6 +124125,10 @@ components:
           example: "hello-world"
           description: The tag- prefix is reserved for stable deployment-alias hostnames.
         type: { type: string, enum: [app, function] , example: "app"}
+        managed_kind:
+          type: string
+          enum: [auth]
+          description: "auth creates the app for Gregale Auth (gregale auth create). One such app per account runs outside the plan's deployed apps and deploys only with a ready auth database binding; a further one is created as a plain app. Requires Gregale Auth on the account."
         visibility: { type: string, enum: [public, internal], default: public, description: "Ingress exposure for the new app. Choose internal to make it service-only; available on every plan." }
         allowed_service_callers:
           type: array
@@ -141392,6 +141409,13 @@ components:
           not: { const: default }
           description: Project environment slug; the reserved app scope `default` cannot be used.
         protected: { type: boolean }
+        change_expiry_minutes:
+          type: integer
+          description: How long the environment's held changes wait for a decision, when it set its own expiry.
+        notify_channels:
+          type: array
+          items: { type: string }
+          description: Notification channels told about the environment's held changes.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         cloned_from: { type: string }
@@ -145604,12 +145628,27 @@ components:
         next_before: { type: string, description: Opaque cursor for the next older page. }
 
     UpdateProjectEnvironmentRequest:
-      description: Protection policy update for a project environment.
+      description: >-
+        Protection update for a project environment: whether it is protected,
+        its promotion backup policy, how long its held changes wait for a
+        decision, and which channels hear about them. Omitted fields stay as
+        they are; at least one is required.
       type: object
       minProperties: 1
       properties:
         promotion_backup_warn_before_seconds: { type: integer, minimum: 0 }
         protected: { type: boolean }
+        change_expiry_minutes:
+          type: integer
+          minimum: 0
+          maximum: 20160
+          description: How long a held change waits for a decision, 60 to 20160 minutes; 0 restores the default 72 hours.
+        notify_channels:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
+          description: Names of Slack or email notification channels told when a change is held, approved, rejected or expires; empty tells none.
         promotion_backup_max_age_seconds:
           description: Maximum original capture age for the latest verified portable backup at promotion admission. Zero disables the policy. A positive limit requires a protected environment and an administrator.
           type: integer
@@ -151909,7 +151948,7 @@ components:
         label: { type: string, maxLength: 100 }
         scopes:
           type: array
-          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request"] }
+          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request", "logs:read"] }
         status: { type: string, enum: [active, grace, revoked] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
@@ -151936,8 +151975,8 @@ components:
         agent: { type: boolean, description: "Mint an app-bound headless MCP credential. Omit for a standard deploy token." }
         scopes:
           type: array
-          description: "Requires agent=true. Agent and apps:read are included; omitted scopes also include deploy:write."
-          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request"] }
+          description: "Requires agent=true. Use logs:read alone for an app runtime logs-only token. Other sets include agent and apps:read; omitted scopes also include deploy:write."
+          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request", "logs:read"] }
         label: { type: string, maxLength: 100 }
         expires_at: { type: string, format: date-time, description: "Optional future expiry; defaults to 90 days and is capped at 365 days." }
 
@@ -152346,12 +152385,12 @@ components:
     # ─── Secrets ──────────────────────────────────────────────────────────
 
     PutAppSecretRequest:
-      description: "Set a secret: key name and plaintext (sealed at rest immediately, plaintext discarded after seal). secret_class is optional; omission preserves an existing class and defaults new rows to persistent. Ephemeral values prevent future init/warm captures for the app scope; older artifacts age out under normal snapshot garbage collection."
+      description: "Set a secret: key name and plaintext (sealed at rest immediately, plaintext discarded after seal). secret_class is optional; omission preserves an existing class and defaults new rows to persistent. Ephemeral values prevent future init/warm captures for the app scope; older artifacts age out under normal snapshot garbage collection. Build values reach builds only (Compose build.secrets), never the running app."
       type: object
       required: [value]
       properties:
         value: { type: string, description: 'Plaintext. Sealed server-side; never persisted in plaintext.' , example: "sk_test_secret_value"}
-        secret_class: { type: string, enum: [persistent, ephemeral], description: "Optional snapshot-retention policy. Ephemeral secrets cause their runtime VM to be destroyed instead of creating warm or init snapshots when parked; new requests cold-boot." }
+        secret_class: { type: string, enum: [persistent, ephemeral, build], description: "Optional delivery policy. Ephemeral secrets cause their runtime VM to be destroyed instead of creating warm or init snapshots when parked; new requests cold-boot. Build secrets reach builds only and are never delivered to the running app." }
 
     RotateAppSecretRequest:
       description: |
@@ -152401,7 +152440,7 @@ components:
           pattern: '^([a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?|__all__)$'
           maxLength: 40
           example: "prod"
-        secret_class: { type: string, enum: [persistent, ephemeral], description: "Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope." }
+        secret_class: { type: string, enum: [persistent, ephemeral, build], description: "Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope; build values reach builds only." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         kid: { type: string, description: "age-1.. recipient string of the host identity that sealed this row. Empty for rows sealed before migration 00166.", example: "age1q..." }
@@ -152476,7 +152515,7 @@ components:
           maxLength: 40
           example: "staging"
         key: { type: string, pattern: '^[A-Za-z][A-Za-z0-9_]*$', maxLength: 128, example: "DATABASE_URL" }
-        secret_class: { type: string, enum: [persistent, ephemeral], description: "Retention class applied to the named secret in this scope; ephemeral disables init and warm captures." }
+        secret_class: { type: string, enum: [persistent, ephemeral, build], description: "Class applied to the named secret in this scope; ephemeral disables init and warm captures, build keeps it out of the running app." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         kid: { type: string, description: "age-1.. recipient string of the host identity that sealed this row. Empty for rows sealed before migration 00166. Mirrors the `kid` field on the parent `AppSecretResponse` — see that schema for the cross-reference.", example: "age1q..." }
@@ -156382,8 +156421,8 @@ components:
           x-issue: "adr-92"
         secret_class:
           type: string
-          enum: [persistent, ephemeral]
-          description: "Retention treatment for this envelope: persistent values may be present in VM state, while ephemeral values prohibit init and warm snapshot publication for the app scope."
+          enum: [persistent, ephemeral, build]
+          description: "Retention treatment for this envelope: persistent values may be present in VM state, ephemeral values prohibit init and warm snapshot publication for the app scope, and build values reach builds only."
           x-since: "2026-09"
           x-issue: "secrets-ephemeral"
         ciphertext:

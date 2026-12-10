@@ -60,6 +60,13 @@ export type SandboxOpts = ConnectionOpts & {
    * (gregale sandbox browser proxies). Implies network web.
    */
   egressProxy?: string;
+  /**
+   * Brokered credentials (ADR-20261208174206): the session sees a
+   * placeholder in each env variable, and the egress gateway swaps the
+   * value in only on HTTPS requests to the credential's hosts. Implies
+   * network web unless network is registries.
+   */
+  credentials?: SandboxCredential[];
   /** VM memory, a multiple of 512 within the plan's limit. */
   ramMb?: number;
   /** The session's lifetime in ms, within the plan's limit. */
@@ -620,6 +627,22 @@ function sandboxOpts(a?: string | SandboxOpts, b?: SandboxOpts): SandboxOpts {
   return typeof a === 'string' ? { ...b, template: a } : (a ?? {});
 }
 
+/** One brokered credential (ADR-20261208174206 §1). */
+export type SandboxCredential = {
+  /** The guest variable that holds the placeholder. */
+  env: string;
+  /** Where the value may go: api.example.com, or *.example.com. */
+  hosts: string[];
+  /** A secret group value; give this or value. */
+  secret?: { group: string; key: string };
+  /** The value itself, sealed at once and never returned. */
+  value?: string;
+  /** Request headers the placeholder is swapped in besides Authorization. */
+  headers?: string[];
+  /** Query parameters the placeholder is swapped in. */
+  query?: string[];
+};
+
 /** The create request for opts, as POST /v1/sandboxes takes it. */
 function createBody(opts: SandboxOpts): Record<string, unknown> {
   const template = opts.template ?? 'base';
@@ -636,6 +659,11 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
     if (network !== undefined && network !== 'web') throw new InvalidArgumentError("egressProxy needs network 'web'");
     network = 'web';
+  }
+  if (opts.credentials?.length) {
+    // The gateway brokers only where it sees the traffic (ADR-20261208174206 §6).
+    if (network === 'none') throw new InvalidArgumentError("credentials need network 'web' or 'registries'");
+    network ??= 'web';
   }
   return {
     ...source,
@@ -661,5 +689,6 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     volumes: opts.volumes?.length
       ? opts.volumes.map((v) => ({ volume: v.volume, mount_path: v.mountPath, mode: v.mode ?? 'rw', version: v.version || undefined }))
       : undefined,
+    credentials: opts.credentials?.length ? opts.credentials : undefined,
   };
 }

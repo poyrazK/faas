@@ -216,9 +216,15 @@ func (h *Handler) startCheckpoint(r *http.Request, acct state.Account, store Che
 		return nil, api.ErrSandboxCheckpointNotReady(ref, k.State)
 	}
 	a, prob := h.checkpointStartAdmission(acct, k, body, idle, lifetime)
+	if prob == nil {
+		// New sessions, as a fork's: an agent key at its budget starts none
+		// (ADR-20261209153953 §4), and each records the key starting it.
+		prob = h.budgetGate(ctx, acct)
+	}
 	if prob != nil {
 		return nil, prob
 	}
+	a.CreatedByKeyID = creatorKeyID(ctx)
 	sessions, err := store.StartSandboxCheckpoint(ctx, a)
 	if err != nil {
 		return nil, h.checkpointProblem(acct, "sandbox.checkpoint.start", ref, err)

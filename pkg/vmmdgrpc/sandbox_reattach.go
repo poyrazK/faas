@@ -104,7 +104,7 @@ func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmm
 	}()
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: d.method, Actions: act.runAction != nil, EgressPolicy: true, Reattached: true,
-		EgressProxy: d.wake.EgressProxyID != "",
+		EgressProxy: d.wake.EgressProxyID != "", CredentialBroker: len(d.wake.CredentialsSealed) > 0,
 	}}}); err != nil {
 		detached = s.detachSandbox(d.wake, act, d.vmm, d.method)
 		return err

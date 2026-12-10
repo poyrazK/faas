@@ -1066,16 +1066,19 @@ var cliCommands = []cliCommand{
 				Short: "Manage app-to-bucket compute bindings",
 				Subcommands: []cliSub{
 					{Name: "list", Short: "List safe binding metadata", Positionals: []string{"<app>", "<bucket>"}, Examples: []string{"gregale app binding object-storage list my-api assets"}},
+					{Name: "audit", Short: "List bindings that still hand their app a stored key", Notes: []string{"Without <app> it checks every app you can see."}, Positionals: []string{"[<app>]"}, Examples: []string{"gregale app binding object-storage audit", "gregale app binding object-storage audit my-api --json"}},
 					{Name: "rotate", Short: "Rotate a binding credential and optionally wait for retirement", Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Flags: []cliFlag{
 						{Name: "wait", Short: "wait for the previous credential to retire"},
 						{Name: "wait-timeout", Short: "maximum time to wait for rotation (default 5m)", Value: "DURATION"},
 						{Name: "poll-interval", Short: "status polling interval while waiting (default 1s)", Value: "DURATION"},
 					}, Examples: []string{"gregale app binding object-storage rotate my-api assets BINDING_ID --wait"}},
-					{Name: "keyless", Short: "Switch a binding from a stored key to workload-identity credentials", Notes: []string{"Preview. The app's instances roll onto the keyless variables; the old key stops when the refresh finishes. Switching back means binding again without --keyless."}, Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Flags: []cliFlag{
+					{Name: "keyless", Short: "Switch a binding from a stored key to workload-identity credentials", Notes: []string{"Preview. The app's instances roll onto the keyless variables; the old key stops when the refresh finishes. Switching back means binding again without --keyless.", "With --all, give only <app>: every stored-key binding of the app switches after one confirmation."}, Positionals: []string{"<app>", "[<bucket>]", "[<binding-id>]"}, Flags: []cliFlag{
+						{Name: "all", Short: "switch every stored-key binding of the app"},
+						{Name: "yes", Short: "with --all, switch without asking"},
 						{Name: "wait", Short: "wait for the old key to retire"},
 						{Name: "wait-timeout", Short: "maximum time to wait for the switch (default 5m)", Value: "DURATION"},
 						{Name: "poll-interval", Short: "status polling interval while waiting (default 1s)", Value: "DURATION"},
-					}, Examples: []string{"gregale app binding object-storage keyless my-api assets BINDING_ID --wait"}},
+					}, Examples: []string{"gregale app binding object-storage convert my-api assets BINDING_ID --wait", "gregale app binding object-storage convert my-api --all --wait"}},
 					{Name: "revoke", Short: "Revoke a binding credential", Positionals: []string{"<app>", "<bucket>", "<binding-id>"}, Examples: []string{"gregale app binding object-storage revoke my-api assets BINDING_ID"}},
 				},
 			},
@@ -2611,7 +2614,7 @@ var cliCommands = []cliCommand{
 				{Name: "branch", Short: "production branch (defaults to the repository's default branch)", Value: "BRANCH"},
 				{Name: "deploy-branches", Short: "branch=scope mappings", Value: "MAPPINGS"},
 			}},
-			{Name: "setup", Short: "Bind GitHub, configure previews, and write an Actions workflow", Examples: []string{"gregale github setup my-api --repo acme/my-api --dry-run", "gregale github setup my-api --repo acme/my-api --verify-preview /healthz", "gregale github setup my-api --repo acme/my-api --wait-for CI"}, Positionals: []string{"<slug>"}, Flags: []cliFlag{
+			{Name: "setup", Short: "Bind GitHub, configure previews, and write an Actions workflow", Examples: []string{"gregale github setup my-api --repo acme/my-api --dry-run", "gregale github setup my-api --repo acme/my-api --verify-preview /healthz", "gregale github setup my-api --repo acme/my-api --native-preview-verification", "gregale github setup my-api --repo acme/my-api --wait-for CI"}, Positionals: []string{"<slug>"}, Flags: []cliFlag{
 				{Name: "repo", Short: "GitHub repository OWNER/NAME (required for a dry run)", Value: "OWNER/NAME"},
 				{Name: "production-branch", Short: "production branch (default: current binding or the repository's default branch)", Value: "BRANCH"},
 				{Name: "installation-id", Short: "GitHub App installation id (the app's, or the account's only one, when omitted)", Value: "ID"},
@@ -2624,6 +2627,7 @@ var cliCommands = []cliCommand{
 				{Name: "no-preview", Short: "disable pull-request previews"},
 				{Name: "browser-checks", Short: "run a repository-relative Playwright spec on every private PR deployment", Value: "SPEC"},
 				{Name: "require-preview-browser-check", Value: "SPEC", Short: "prepare an advisory Playwright check for the private PR preview environment, or clear it with an empty value"},
+				{Name: "native-preview-verification", Short: "enable native PR verification from an existing gregale.verify.yaml contract"},
 				{Name: "verify-preview", Short: "enable app-mode PR previews and verify this app-relative GET path in GitHub Actions", Value: "PATH"},
 				{Name: "verify-production", Short: "stage production releases at 0% and verify this app-relative GET path", Value: "PATH"},
 				{Name: "after-production-verified", Short: "run a GitHub Actions smoke job after exact production verification (requires --verify-production)"},
@@ -5751,7 +5755,7 @@ var cliCommands = []cliCommand{
 				{Name: "key", Short: "reuse this key when retrying the same submission", Value: "KEY"},
 				{Name: "timeout", Short: "command timeout within the plan", Value: "DURATION"},
 				{Name: "detach", Short: "return the job ID immediately", Bool: true},
-			}, Notes: []string{"A job definition supplies the command and job settings. Use --check, --detach, --out, or --key on the command line."}, Examples: []string{"gregale sandbox job run --repo acme/api --ref main --artifact test-results -- ./scripts/test", "gregale sandbox job run --source . --artifact test-results --out ./test-results -- ./scripts/test", "gregale sandbox job run --template project-test --source . -- ./scripts/test", "gregale sandbox job run --template project-test --source . --network web --allow-domain api.anthropic.com --secret ANTHROPIC_API_KEY=demo/test/ANTHROPIC_API_KEY -- ./scripts/integration-test", "gregale sandbox job run --check --template project-test --source . --network web --allow-domain api.anthropic.com --secret ANTHROPIC_API_KEY=demo/test/ANTHROPIC_API_KEY -- ./scripts/integration-test", "gregale sandbox job run --file sandbox-job.json --check", "gregale sandbox job run --file sandbox-job.json"}},
+			}, Notes: []string{"A job definition supplies the command and job settings. Use --check, --detach, --out, or --key on the command line."}, Examples: []string{"gregale sandbox job run --repo acme/api --ref main --artifact test-results -- ./scripts/test", "gregale sandbox job run --source . --artifact test-results --out ./test-results -- ./scripts/test", "gregale sandbox job run --template project-test --source . -- ./scripts/test", "gregale sandbox job run --template project-test --source . --network web --allow-domain api.anthropic.com --secret ANTHROPIC_API_KEY=demo/test/ANTHROPIC_API_KEY -- ./scripts/integration-test", "gregale sandbox job run --check --template project-test --source . --network web --allow-domain api.anthropic.com --secret ANTHROPIC_API_KEY=demo/test/ANTHROPIC_API_KEY -- ./scripts/integration-test", "gregale sandbox job run --file sandbox-job.json --check", "gregale sandbox job run --file sandbox-job.json", "gregale sandbox job run --source . --network web --secret GITHUB_TOKEN=demo/test/GITHUB_TOKEN@api.github.com -- ./scripts/release-notes"}},
 			{Name: "list", Short: "List recent sandbox jobs, newest first", Flags: []cliFlag{
 				{Name: "repo", Short: "repository in owner/name form", Value: "OWNER/REPO"},
 				{Name: "state", Short: "filter by job state", Value: "STATE"},
@@ -5840,7 +5844,13 @@ var cliCommands = []cliCommand{
 					ClosedSet: []string{"accept", "dismiss", "leave"}},
 				{Name: "docker", Short: "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)", Bool: true},
 				{Name: "storage-state", Short: "load these logins (a Playwright storageState file) into the browser once it runs", Value: "FILE"},
+				{Name: "credential", Short: "broker a secret group value: the guest sees a placeholder the egress proxy swaps on requests to HOSTS",
+					Value: "ENV=GROUP/KEY@HOSTS", Repeatable: true},
+				{Name: "credential-value", Short: "broker the local variable ENV's value the same way; it never goes in argv",
+					Value: "ENV@HOSTS", Repeatable: true},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
+				"gregale sandbox session create --network web --credential GITHUB_TOKEN=ci/GITHUB_TOKEN@github.com,api.github.com",
+				"OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com",
 				"gregale sandbox session create --docker",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
 				"gregale sandbox session create --network web --browser --device iphone-15",
@@ -6048,6 +6058,34 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The file holds the session's cookies and localStorage: keep it like a password."},
 				Flags:    []cliFlag{{Name: "output", Short: "write it to this file (mode 0600) instead of stdout", Value: "FILE"}},
 				Examples: []string{"gregale sandbox browser state export 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --output storage-state.json"}},
+			// ADR-20261208072512: PDFs and full-page screenshots.
+			{Name: "pdf", Short: "Print a browser session's active tab to a PDF and download it", Positionals: []string{"<sandbox-id>"},
+				Notes: []string{"The PDF is written into the session's workspace, and Gregale keeps a copy for a day after the session ends; the command downloads that copy.",
+					"The options are Playwright's page.pdf() options. Lengths are CSS lengths such as 1cm, 0.5in, 10mm or 20px."},
+				Flags: []cliFlag{
+					{Name: "output", Short: "download it to this file, - for stdout (default: the workspace file's name)", Value: "FILE"},
+					{Name: "path", Short: "where to write it in the session, under /workspace (default /workspace/page.pdf)", Value: "PATH"},
+					{Name: "format", Short: "paper format (default Letter)", Value: "FORMAT", ClosedSet: api.SandboxBrowserPDFFormats},
+					{Name: "width", Short: "paper width, with --height, in place of --format", Value: "LENGTH"},
+					{Name: "height", Short: "paper height, with --width", Value: "LENGTH"},
+					{Name: "landscape", Short: "landscape paper", Bool: true},
+					{Name: "scale", Short: "rendering scale, 0.1 to 2 (default 1)", Value: "N"},
+					{Name: "print-background", Short: "print background colours and images", Bool: true},
+					{Name: "page-ranges", Short: "pages to print, such as 1-5,8,11-13 (default all)", Value: "RANGES"},
+					{Name: "margin", Short: "margins: one length for all sides, or top,right,bottom,left as CSS shorthand", Value: "LENGTHS"},
+					{Name: "display-header-footer", Short: "print the header and footer templates", Bool: true},
+					{Name: "header-template", Short: "the header's HTML; class date, title, url, pageNumber or totalPages is filled in", Value: "HTML"},
+					{Name: "footer-template", Short: "the footer's HTML, as --header-template", Value: "HTML"},
+					{Name: "prefer-css-page-size", Short: "the page's CSS @page size wins over --format, --width and --height", Bool: true},
+					{Name: "outline", Short: "add bookmarks from the headings", Bool: true},
+					{Name: "tagged", Short: "write an accessible (tagged) PDF", Bool: true},
+				}, Examples: []string{"gregale sandbox browser pdf generate 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --format A4 --print-background --margin 1cm --output invoice.pdf"}},
+			{Name: "screenshot", Short: "Download a JPEG of a browser session's viewport, or of the whole page", Positionals: []string{"<sandbox-id>"},
+				Notes: []string{"A full page is at most 16384 px on a side; a taller page is cut to its top part. An image over 1 MiB is not kept."},
+				Flags: []cliFlag{
+					{Name: "full-page", Short: "the whole page, not the viewport", Bool: true},
+					{Name: "output", Short: "write it to this file, - for stdout (default screenshot-SEQ.jpg)", Value: "FILE"},
+				}, Examples: []string{"gregale sandbox browser screenshot capture 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --full-page --output page.jpg"}},
 			// ADR-20261205144118 §2: device presets for --device.
 			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",
@@ -6636,6 +6674,14 @@ var cliCommands = []cliCommand{
 			{Name: "date", Short: "UTC day for --archive: today, yesterday, or YYYY-MM-DD", Value: "DAY"},
 		},
 		Subcommands: []cliSub{
+			{Name: "export", Short: "Export retained project runtime logs for an exact time window", Examples: []string{
+				"gregale logs export --project shop --service api,billing --since 2026-12-08T12:00:00Z --until 2026-12-08T12:15:00Z",
+			}, Flags: []cliFlag{
+				{Name: "project", Short: "project slug", Value: "SLUG", Req: true},
+				{Name: "service", Short: "comma-separated service names", Value: "NAME,...", Req: true},
+				{Name: "since", Short: "inclusive RFC3339 timestamp", Value: "RFC3339", Req: true},
+				{Name: "until", Short: "exclusive RFC3339 timestamp", Value: "RFC3339", Req: true},
+			}},
 			{Name: "search", Short: "Search the app's log events by text, level, route and more", Notes: []string{
 				"Filters combine: text, level, route, HTTP status, release, request ID and trace ID.",
 			}, Positionals: []string{"[<slug>]"}, Examples: []string{
@@ -9190,7 +9236,10 @@ var cliCommands = []cliCommand{
 					{Name: "extend", Value: "DURATION", Short: "move the branch's expiry to this long from now"},
 					{Name: "reset", Bool: true, Short: "make the branch again from its parent"},
 				}},
-				{Name: "protect", Short: "Protect an environment"},
+				{Name: "protect", Short: "Protect an environment", Flags: []cliFlag{
+					{Name: "expires-in", Value: "DURATION", Short: "how long a held change waits for a decision, 1h to 336h, or default (72h)"},
+					{Name: "notify", Value: "CHANNEL,...", Short: "Slack or email channels told when a change is held, decided or expires; \"\" tells none"},
+				}},
 				{Name: "backup-check", Short: "Check verified PostgreSQL backup freshness across a destination environment", Positionals: []string{"<project>", "<environment>"}, Flags: []cliFlag{
 					{Name: "max-age", Value: "DURATION", Short: "explicit maximum archive capture age (defaults to the saved policy)"},
 					{Name: "database-id", Value: "UUID", Short: "database for the followed backup refresh"},
@@ -9226,7 +9275,10 @@ var cliCommands = []cliCommand{
 					"A protected environment holds a developer's or API key's deploy, staged with no traffic, until an owner or admin approves it.",
 				}, Subcommands: []cliSub{
 					{Name: "list", Aliases: []string{"ls"}, Short: "List held changes, newest first", Positionals: []string{"<project-slug>", "<environment-slug>"}},
-					{Name: "get", Aliases: []string{"show"}, Short: "Show a held change", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}},
+					{Name: "get", Aliases: []string{"show"}, Short: "Show a held change", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}, Flags: []cliFlag{
+						{Name: "wait", Bool: true, Short: "wait until the change is decided or expires; exits 3 while still pending"},
+						{Name: "timeout", Value: "DURATION", Short: "with --wait, stop waiting after this long"},
+					}},
 					{Name: "approve", Short: "Approve a held change and start its release", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}, Flags: []cliFlag{
 						{Name: "comment", Value: "TEXT", Short: "why you approve"},
 						{Name: "no-start", Bool: true, Short: "approve without starting the held release"},
@@ -9550,10 +9602,10 @@ var cliCommands = []cliCommand{
 				{Name: "delivery-status", Short: "filter runtime-start delivery; unknown includes missing or inconsistent current-version evidence", Value: "STATUS", ClosedSet: secretDeliveryFilterValues},
 				{Name: "app", Short: "app slug (defaults to linked project app)", Value: "slug"},
 				{Name: "scope", Short: "env scope filter (defaults to linked project environment)", Value: "SCOPE|__all__"},
-				{Name: "class", Short: "filter by snapshot-retention class", Value: "CLASS", ClosedSet: []string{api.SecretClassPersistent, api.SecretClassEphemeral}},
+				{Name: "class", Short: "filter by class (persistent, ephemeral or build)", Value: "CLASS", ClosedSet: secretClassValues},
 				{Name: "older-than", Short: "filter to secrets not updated within a duration (for example 90d or 2160h); unknown timestamps are excluded", Value: "DURATION"},
 			}},
-			{Name: "set", Short: "Set a sealed secret", Examples: []string{"gregale env set --file secrets.env --dry-run", "gregale env set --app my-api --interactive", "gregale env set --app my-api DATABASE_URL=\"$DATABASE_URL\"", "printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env set --app my-api --from-stdin", "gregale env set --app my-api DATABASE_URL=\"$DATABASE_URL\" --restart", "gregale env set --app my-api SESSION_TOKEN=\"$SESSION_TOKEN\" --class ephemeral"}, Positionals: []string{"[<slug>]", "[<KEY=VALUE>...]"}, Flags: []cliFlag{
+			{Name: "set", Short: "Set a sealed secret", Examples: []string{"gregale env set --file secrets.env --dry-run", "gregale env set --app my-api --interactive", "gregale env set --app my-api DATABASE_URL=\"$DATABASE_URL\"", "printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env set --app my-api --from-stdin", "gregale env set --app my-api DATABASE_URL=\"$DATABASE_URL\" --restart", "gregale env set --app my-api SESSION_TOKEN=\"$SESSION_TOKEN\" --class ephemeral", "gregale env set --app my-api NPM_TOKEN=\"$NPM_TOKEN\" --build-only"}, Positionals: []string{"[<slug>]", "[<KEY=VALUE>...]"}, Flags: []cliFlag{
 				{Name: "wait-for-ack", Short: "wait for application acknowledgements for all updated keys", Bool: true},
 				{Name: "timeout", Short: "restart and acknowledgement wait limit after saving (default 2m; requires --wait-for-ack)", Value: "DURATION"},
 				{Name: "dry-run", Short: "validate local input and preview keys and runtime options without API requests or changes", Bool: true},
@@ -9562,7 +9614,8 @@ var cliCommands = []cliCommand{
 				{Name: "from-stdin", Short: "read KEY=VALUE pairs from stdin"},
 				{Name: "file", Short: "read a private KEY=VALUE file; excludes stdin, interactive input, and positional pairs", Value: "PATH"},
 				{Name: "scope", Short: "env scope to write (defaults to linked project environment)", Value: "SCOPE"},
-				{Name: "class", Short: "retention: persistent by default; ephemeral values make every wake a slower cold start; omission keeps an existing class", Value: "CLASS", ClosedSet: []string{api.SecretClassPersistent, api.SecretClassEphemeral}},
+				{Name: "class", Short: "persistent by default; ephemeral values make every wake a slower cold start; build values reach builds only, never the app; omission keeps an existing class", Value: "CLASS", ClosedSet: secretClassValues},
+				{Name: "build-only", Short: "same as --class build: only builds read the secret (Compose build.secrets); the running app never receives it", Bool: true},
 				{Name: "restart", Short: "restart the app and apply updated secrets now"},
 				{Name: "no-guard", Short: "do not open a config guard for this change", Bool: true},
 				{Name: "plain", Short: "store KEY=VALUE as a readable, non-secret variable (shown by env list); refuses values that look like credentials", Bool: true},
@@ -9589,7 +9642,7 @@ var cliCommands = []cliCommand{
 			{Name: "list-all", Short: "List every secret across apps", Examples: []string{"gregale secrets list-all --class ephemeral", "gregale secrets list-all --older-than 90d"}, Flags: []cliFlag{
 				{Name: "before", Short: "pagination cursor from a previous call's next_before", Value: "slug|key"},
 				{Name: "limit", Short: "page size (1..100; server caps at 100)", Value: "N"},
-				{Name: "class", Short: "filter this page by snapshot-retention class", Value: "CLASS", ClosedSet: []string{api.SecretClassPersistent, api.SecretClassEphemeral}},
+				{Name: "class", Short: "filter this page by class (persistent, ephemeral or build)", Value: "CLASS", ClosedSet: secretClassValues},
 				{Name: "older-than", Short: "filter this page to secrets not updated within a duration; unknown timestamps are excluded", Value: "DURATION"},
 			}},
 			{Name: "audit", Short: "Audit secret value age without exposing values", Notes: []string{
