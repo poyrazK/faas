@@ -453,7 +453,11 @@ func (j *dataAPIAgentsSearchJourney) signedFileLink(t *testing.T) {
 	// Registered before enable: a bucket left behind makes the app
 	// undeletable, so cleanup must run whichever check below fails.
 	bucket := j.tg.slug("files")
-	t.Cleanup(func() { j.removeStorage(t, bucket) })
+	// The platform bucket's name: bucket below becomes the Data API's
+	// storage name (e2ej_..._files), which bucket purge/delete do not know,
+	// so cleanup left the bucket and the app could not be deleted.
+	platformBucket := bucket
+	t.Cleanup(func() { j.removeStorage(t, platformBucket) })
 	enabled := object(t, j.tg.ok(t, 5*time.Minute, "data-api", "storage", "enable", j.app, "--bucket", bucket).stdout)
 	buckets := asList(field(enabled, "buckets"))
 	if len(buckets) == 1 && str(buckets[0], "name") != "" {
