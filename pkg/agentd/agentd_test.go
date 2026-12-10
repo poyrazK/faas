@@ -63,7 +63,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
 			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
-		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);`); err != nil {
+		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);
+		CREATE TABLE api_keys (id uuid PRIMARY KEY);`); err != nil {
 		t.Fatal(err)
 	}
 	// The sandbox pin trigger reuses the production layer retention fence.
@@ -150,6 +151,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261209235620100_sandbox_credentials.sql", "20261209235620200_sandbox_credentials_validate.sql",
 		// ADR-20261122132055 memory delta amendment: capture delta bases.
 		"20261210095318100_sandbox_capture_delta_base.sql",
+		// ADR-20261209153953: creator key, budget charges.
+		"20261210135403100_sandbox_session_creator_key.sql",
 		// ADR-20261209094558 §1: checkpoints.
 		"20261210185718100_sandbox_checkpoints.sql", "20261210185718200_sandbox_checkpoints_validate.sql",
 		// ADR-20261209094558 §2: named volumes.
