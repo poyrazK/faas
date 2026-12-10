@@ -150,6 +150,9 @@ Platform events follow three rules:
   custom domain's hostname), the new state and short codes, never people's
   names, email or postal addresses, or text a person wrote such as issue
   titles or alert rule names. Read the rest from the API with the IDs.
+  The one exception is `gregale.sandboxes`: its events carry the sandbox's
+  `labels`, so a receiver can route by them without a lookup. Keep secrets
+  and personal data out of sandbox labels.
 
 Each transition is a new event with its own `id`: a deployment that goes live
 again after a rollback publishes a second `deployment.live`. You cannot publish
