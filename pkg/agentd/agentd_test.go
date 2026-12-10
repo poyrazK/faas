@@ -158,6 +158,11 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 			t.Fatalf("apply %s: %v", name, err)
 		}
 	}
+	// 20261130084554500, not applied here, drops the first kind CHECK; the
+	// later kinds (extract, ADR-20261210083758) pass only the versioned one.
+	if _, err := pool.Exec(ctx, `ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_check`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id) VALUES ($1)`, account); err != nil {
 		t.Fatal(err)
 	}

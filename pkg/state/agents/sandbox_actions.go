@@ -612,7 +612,8 @@ type SandboxNudge struct {
 // subscription parks its own. A full buffer drops a nudge: the lease
 // renewal and the action tick catch up.
 func (s *Store) SandboxSessionNudges(ctx context.Context, log *slog.Logger) (<-chan SandboxNudge, error) {
-	channels := []string{db.NotifySandboxSessionRequest, db.NotifySandboxActionCreated, db.NotifySandboxSessionClaimable}
+	channels := []string{db.NotifySandboxSessionRequest, db.NotifySandboxActionCreated, db.NotifySandboxSessionClaimable,
+		db.NotifySandboxExtractionDone}
 	notes, err := db.SubscribeWithReconnect(ctx, s.pool, channels, log)
 	if err != nil {
 		return nil, fmt.Errorf("listen for sandbox session nudges: %w", err)
