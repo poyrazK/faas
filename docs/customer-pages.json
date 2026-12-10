@@ -151,6 +151,7 @@
     {"path": "functions", "source": "docs/functions.md"},
     {"path": "gdpr", "source": "docs/account.md"},
     {"path": "handler-api", "source": "docs/handler-api.md"},
+    {"path": "image-runs", "source": "docs/image-runs.md"},
     {"path": "inbound-webhooks", "source": "docs/inbound-webhooks.md"},
     {"path": "issues", "source": "docs/issues.md", "unpublished": "preview capability; published when it reaches beta"},
     {"path": "issues-reference", "source": "docs/issues-reference.md", "unpublished": "preview capability; published with the issues page at beta"},

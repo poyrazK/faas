@@ -2966,7 +2966,7 @@
         "scale"
       ],
       "operator_flag": "FAAS_IMAGE_RUNS",
-      "docs_url": "/docs/executions",
+      "docs_url": "/docs/image-runs",
       "acceptance_test": "pkg/api/image_runs_test.go::TestValidateImageRunWorkdir",
       "routes": [
         "/v1/image-runs"

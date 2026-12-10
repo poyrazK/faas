@@ -1972,7 +1972,7 @@ See [Jobs](jobs.md).
 
 HTTP 402 Payment Required · Jobs unavailable on this plan
 
-See [Plans and pricing](plans.md).
+See [Plans and pricing](plans.md), [Image runs](image-runs.md).
 
 ### `json_error`
 
@@ -2235,6 +2235,10 @@ See [Deploys](deploys.md#revisions).
 ### `not_found`
 
 HTTP 404 Not Found or 410 Gone · Many operations send this code; the response's `title` and `detail` name the failure.
+
+### `not_implemented`
+
+HTTP 501 Not Implemented or 503 Service Unavailable · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `notification_channel_in_use`
 

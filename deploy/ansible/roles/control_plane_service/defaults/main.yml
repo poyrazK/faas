@@ -24,8 +24,11 @@ faas_dev_patch_delivery_enabled: true
 # the image-run migration and imaged are long deployed and the run-lifecycle
 # acceptance passed (docs/ops/evidence/20261210-run-lifecycle-functional).
 # Customers also need the image_runs capability flag (preview).
-# Interactive -it stays behind FAAS_INTERACTIVE_IMAGE_RUNS.
 faas_image_runs_enabled: true
+# ADR-1330 `gregale run -it --image`: attach stdin/TTY to an image run.
+# Needs faas_image_runs_enabled; TestInteractiveImageRunMetal passed
+# 2026-12-10 (pipes, tty, disconnect cancels the run).
+faas_interactive_image_runs_enabled: true
 faas_dev_bridge_gateway_url: http://127.0.0.1:8080
 faas_dev_bridge_database_url: postgres:///faas?host=/run/postgresql&user=faas
 # Managed meterd configuration is enabled by the manifest-generated
