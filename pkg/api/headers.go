@@ -106,6 +106,10 @@ const (
 	InvocationReplayGenerationHeader = "X-Faas-Invocation-Replay-Generation"
 	InvocationReplayedFromHeader     = "X-Faas-Invocation-Replayed-From"
 	InvocationReplayRootHeader       = "X-Faas-Invocation-Replay-Root"
+	// InvocationReplayOfHeader is "cron" on a replay of a cron run
+	// (ADR-20261026201726 amendment 2026-12-10), so a guest can run it as
+	// the scheduled job; any other replay never carries it.
+	InvocationReplayOfHeader = "X-Faas-Invocation-Replay-Of"
 	// DeadlineHeader carries the request budget left, in milliseconds, when
 	// the gateway hands a request to the guest (ADR-1150). The function
 	// runner bounds the invocation by it; handlers may read it to stop
@@ -461,5 +465,5 @@ func PlatformProvidedEnvKey(key string) bool {
 
 // IsInvocationAttemptHeader identifies volatile dispatch metadata, never guest identity or deduplication keys.
 func IsInvocationAttemptHeader(name string) bool {
-	return strings.EqualFold(name, InvocationAttemptHeader) || strings.EqualFold(name, InvocationReplayGenerationHeader) || strings.EqualFold(name, InvocationReplayedFromHeader) || strings.EqualFold(name, InvocationReplayRootHeader)
+	return strings.EqualFold(name, InvocationAttemptHeader) || strings.EqualFold(name, InvocationReplayGenerationHeader) || strings.EqualFold(name, InvocationReplayedFromHeader) || strings.EqualFold(name, InvocationReplayRootHeader) || strings.EqualFold(name, InvocationReplayOfHeader)
 }
