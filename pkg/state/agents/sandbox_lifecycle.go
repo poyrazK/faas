@@ -147,6 +147,14 @@ type SandboxCapture struct {
 	// with that backup.
 	VolumeBackupID string
 	HasVolume      bool
+	// DeltaBase is the capture whose memory this one's went up as a delta
+	// against, "" for a whole image; DeltaDepth is its place in the chain
+	// and DeltaChainKeys the mem keys of every base, nearest first, the
+	// shared store must hold too (ADR-20261122132055 memory delta
+	// amendment).
+	DeltaBase      string
+	DeltaDepth     int
+	DeltaChainKeys []string
 }
 
 // SandboxLease is what a renewal reports: the fields apid may change while
@@ -240,7 +248,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 	if row.State == SandboxResuming && row.CaptureID != "" {
 		resume = &SandboxCapture{ID: row.CaptureID, NodeID: row.CaptureNodeID, StorageKey: row.CaptureStorageKey,
 			VMStateStorageKey: row.CaptureVmstateStorageKey, FCVersion: row.CaptureFcVersion, MemBytes: row.CaptureMemBytes,
-			Remote: row.Durability == "remote"}
+			Remote: row.Durability == "remote", DeltaDepth: int(row.CaptureDeltaDepth)}
 	}
 	volumeBackup, forkOf := row.VolumeBackupID, ""
 	if row.ForkCaptureID != "" {
@@ -372,7 +380,7 @@ func (s *Store) RecordAbandonedSandboxCapture(ctx context.Context, sessionID str
 func (s *Store) MarkSandboxPaused(ctx context.Context, id, token string, c SandboxCapture, retention time.Duration, resume bool) error {
 	n, err := s.q.MarkSandboxSessionPaused(ctx, s.pool, sqlc.MarkSandboxSessionPausedParams{SessionID: id, LeaseToken: token, ResumeAfter: resume,
 		CaptureID: c.ID, NodeID: c.NodeID, StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey, FcVersion: c.FCVersion,
-		MemBytes: c.MemBytes, VmstateBytes: c.VMStateBytes, HasBacking: c.HasBacking, VolumeBackupID: c.VolumeBackupID,
+		MemBytes: c.MemBytes, VmstateBytes: c.VMStateBytes, HasBacking: c.HasBacking, VolumeBackupID: c.VolumeBackupID, DeltaBase: c.DeltaBase,
 		RetentionSeconds: retention.Seconds()})
 	return fenced(n, err, "mark session paused")
 }
@@ -402,7 +410,8 @@ func (s *Store) NodeOnlySandboxCaptures(ctx context.Context, limit int) ([]Sandb
 	out := make([]SandboxCapture, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SandboxCapture{ID: r.ID, SessionID: r.SessionID, AccountID: r.AccountID, StorageKey: r.StorageKey,
-			VMStateStorageKey: r.VmstateStorageKey, HasBacking: r.HasBacking, VolumeBackupID: r.VolumeBackupID, HasVolume: r.HasVolume})
+			VMStateStorageKey: r.VmstateStorageKey, HasBacking: r.HasBacking, VolumeBackupID: r.VolumeBackupID, HasVolume: r.HasVolume,
+			DeltaChainKeys: r.DeltaChainKeys})
 	}
 	return out, nil
 }

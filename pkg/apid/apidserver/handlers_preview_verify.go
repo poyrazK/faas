@@ -74,9 +74,9 @@ func (s *server) verifyPreview(w http.ResponseWriter, r *http.Request, acct stat
 		response.CheckedPath = request.Path
 	}
 	if response.Verified {
-		response.ReviewURL = api.PreviewDeploymentReviewURL(s.platformHost(), app.Slug, deployment)
+		response.ReviewURL = api.PreviewDeploymentReviewURL(dashboardAPIHost(s.platformHost()), app.Slug, deployment)
 		if current.Set.MemberCommit(app.ID) != request.CommitSHA {
-			response.ReviewURL = api.PreviewVerificationReviewURL(s.platformHost(), app.Slug, deployment, request.CommitSHA)
+			response.ReviewURL = api.PreviewVerificationReviewURL(dashboardAPIHost(s.platformHost()), app.Slug, deployment, request.CommitSHA)
 		}
 	}
 	if err := recorder.RecordReadyPRPreviewVerification(r.Context(), acct.ID, current, response); err != nil {

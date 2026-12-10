@@ -69,7 +69,7 @@ func (s *server) exchangePreviewEnvironmentBrowserCheck(ctx context.Context, acc
 		}) {
 		return response, previewVerificationChanged()
 	}
-	checks, err := state.ReadNativePRPreviewWorkloadVerifications(ctx, s.store, set, env.Members, s.platformHost())
+	checks, err := state.ReadNativePRPreviewWorkloadVerifications(ctx, s.store, set, env.Members, dashboardAPIHost(s.platformHost()))
 	if err != nil {
 		return response, api.ErrCapacity("could not read the workload response checks")
 	}

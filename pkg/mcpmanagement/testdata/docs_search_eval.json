@@ -29,8 +29,8 @@
     {"query": "how long are logs kept", "want": ["logs#retention"]},
     {"query": "alert me on Slack when errors spike", "want": ["alerts#notification-channels", "alerts#configure-an-alert"]},
     {"query": "connect Claude Code to Gregale", "want": ["agents#connect-an-agent-to-gregale", "agents#install-the-claude-code-plugin"]},
-    {"query": "give a coding agent its own API key", "want": ["agents#give-the-agent-its-own-key"]},
-    {"query": "run the CLI non-interactively in CI", "want": ["agents#run-the-cli-non-interactively"]},
+    {"query": "give a coding agent its own API key", "want": ["agents#give-the-agent-its-own-key", "agent-api-key"]},
+    {"query": "run the CLI non-interactively in CI", "want": ["agents#run-the-cli-non-interactively", "agent-cli"]},
     {"query": "static outbound IP address for an allowlist", "want": ["static-egress-ip"]},
     {"query": "can my app send email over SMTP port 25", "want": ["egress-denylist#blocked-ports"]},
     {"query": "websockets", "want": ["networking#public-websockets"]},
@@ -50,7 +50,7 @@
     {"query": "run my app locally", "want": ["gregale-dev#run-http-apps-locally"]},
     {"query": "where do I store user uploaded files", "want": ["storage"]},
     {"query": "spend cap", "want": ["billing#spend-cap", "cost-controls#set-your-spend-cap"]},
-    {"query": "upgrade my plan", "want": ["billing#upgrades", "billing#changing-plan"]},
+    {"query": "upgrade my plan", "want": ["billing#upgrades", "billing#changing-plan", "billing-change-plan"]},
     {"query": "export my data and delete my account", "want": ["account#export-and-deletion"]},
     {"query": "redirect one path to another at the edge", "want": ["edge-rules#redirect"]},
     {"query": "rate limit requests per IP", "want": ["edge-rules#limit", "edge-rules#throttle"]},
@@ -79,6 +79,13 @@
     {"query": "NPM_TOKEN only for the build", "want": ["secrets-build-only", "secrets#secrets-only-the-build-needs", "container-compatibility#build-time-secrets"]},
     {"query": "share a secret across several apps", "want": ["secret-groups", "secrets#secret-groups", "secrets#share-keys-across-apps"]},
     {"query": "mirror production traffic to a new version", "want": ["rollouts#traffic-mirroring"]},
-    {"query": "canary preset stages", "want": ["rollouts#canary-ladders"]}
+    {"query": "canary preset stages", "want": ["rollouts#canary-ladders"]},
+    {"query": "what happens if my payment fails", "want": ["billing-failed-payment", "billing#failed-payments"]},
+    {"query": "cancel my subscription", "want": ["billing-cancel", "billing#cancel-and-resume"]},
+    {"query": "my apps stopped with 402 admission_refused", "want": ["spend-cap-reached", "error-codes#admission_refused"]},
+    {"query": "export invoices for FinOps tools", "want": ["billing-focus-export", "billing#focus-invoice-export"]},
+    {"query": "require approval before an agent deletes an app", "want": ["agent-approval-settings"]},
+    {"query": "limit how much an AI agent can spend", "want": ["agent-budget"]},
+    {"query": "undo changes made by an AI agent", "want": ["agent-undo"]}
   ]
 }
