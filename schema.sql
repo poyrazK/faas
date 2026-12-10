@@ -72013,8 +72013,10 @@ CREATE TABLE public.sandbox_checkpoints (
     CONSTRAINT sandbox_checkpoints_check1 CHECK (((state <> 'ready'::text) OR ((capture_id IS NOT NULL) AND (ready_at IS NOT NULL)))),
     CONSTRAINT sandbox_checkpoints_kind_check CHECK ((kind = ANY (ARRAY['ephemeral'::text, 'persistent'::text]))),
     CONSTRAINT sandbox_checkpoints_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT sandbox_checkpoints_network_mode_check CHECK ((network_mode = ANY (ARRAY['none'::text, 'registries'::text, 'web'::text]))),
     CONSTRAINT sandbox_checkpoints_outcome_code_check CHECK (((outcome_code IS NULL) OR ((char_length(outcome_code) >= 1) AND (char_length(outcome_code) <= 64)))),
     CONSTRAINT sandbox_checkpoints_outcome_message_check CHECK (((outcome_message IS NULL) OR (char_length(outcome_message) <= 1024))),
+    CONSTRAINT sandbox_checkpoints_preset_check CHECK (((char_length(preset) >= 1) AND (char_length(preset) <= 64))),
     CONSTRAINT sandbox_checkpoints_ram_mb_check CHECK ((ram_mb > 0)),
     CONSTRAINT sandbox_checkpoints_state_check CHECK ((state = ANY (ARRAY['saving'::text, 'ready'::text, 'failed'::text])))
 );
@@ -72348,7 +72350,7 @@ CREATE TABLE public.sandbox_session_volume_attachments (
     version_id uuid,
     mount_path text NOT NULL,
     "position" smallint NOT NULL,
-    pause_version_missing boolean DEFAULT false NOT NULL,
+    pause_version_missing_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT sandbox_session_volume_attachments_check CHECK (((mode = 'ro'::text) OR (version_id IS NULL))),
     CONSTRAINT sandbox_session_volume_attachments_mode_check CHECK ((mode = ANY (ARRAY['rw'::text, 'ro'::text]))),
@@ -72640,6 +72642,7 @@ CREATE TABLE public.sandbox_volumes (
     latest_backup_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    node_copy_deleted_at timestamp with time zone,
     CONSTRAINT sandbox_volumes_node_id_check CHECK ((node_id <> ''::text)),
     CONSTRAINT sandbox_volumes_size_gb_check CHECK ((size_gb > 0))
 );
