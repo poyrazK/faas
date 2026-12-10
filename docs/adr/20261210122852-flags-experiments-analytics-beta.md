@@ -59,7 +59,7 @@ month and 0 days of analytics retention; Hobby 100,000 and 30 days; Pro
    - **Free:** flags, rules, rollouts, `flag inspect`, edge routing and flag
      notifications. No experiments and no analytics, because there are no
      events to measure them with. Creating an experiment, an ingest key or a
-     saved insight on Free answers `403` with the plan problem: the limit is
+     saved insight on Free answers `402 plan_feature_gated`: the limit is
      `FlagEventsPerMonth` (or `AnalyticsRetentionDays`), 0, and the upgrade
      link. Today an experiment can be created on Free and then never gets a
      conversion; the beta refuses it up front.
@@ -97,7 +97,7 @@ month and 0 days of analytics retention; Hobby 100,000 and 30 days; Pro
   - `TestFlagsAndExperiments`, all 19 checks, including `export_to_bucket`;
   - `TestFeatureFlagsJourney`, `TestFlagsSDKs` and `TestFlagNotifications`;
   - a Free-plan account: flags and edge routing work, and experiment, ingest
-    key and saved insight creation answer the `403` plan problem.
+    key and saved insight creation answer `402 plan_feature_gated`.
 - The cold tier is checked on production: a day older than 90 is archived,
   its event chart and download still work, and breakdowns answer
   `analytics_range_archived`.
