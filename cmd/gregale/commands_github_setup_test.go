@@ -161,6 +161,13 @@ func TestCmdGithubSetupDryRunGeneratesPreviewVerification(t *testing.T) {
 		receipt.PolicyPatch.PreviewEnabled == nil || !*receipt.PolicyPatch.PreviewEnabled || receipt.WorkflowWritten {
 		t.Fatalf("preview setup receipt = %+v", receipt)
 	}
+	if first := receipt.FirstPreview; first == nil || first.CheckName != "Gregale preview verification" ||
+		first.PullRequestsURL != "https://github.com/acme/api/pulls" || first.SourceRoot != "" ||
+		first.ConfigurationScope != api.PreviewEnvScope || first.Protection != "inherit_app_access" ||
+		first.ConfigurationCheck != "gregale env check --app api --scope pr-preview" ||
+		first.InspectCommand != `gregale preview get "$PR_URL" --app api` {
+		t.Fatalf("first preview handoff = %+v", first)
+	}
 	for _, want := range []string{
 		"types: [opened, reopened, synchronize, ready_for_review]",
 		"if: ${{ (github.event_name != 'pull_request')",
@@ -215,6 +222,25 @@ func TestCmdGithubSetupDryRunGeneratesPreviewVerification(t *testing.T) {
 	if receipt.VerifyProduction != "/healthz" || !strings.Contains(receipt.WorkflowContent, ".github/actions/stage-production@"+wire.GitSHA) ||
 		!strings.Contains(receipt.WorkflowContent, ".github/actions/preview-verify@"+sha) {
 		t.Fatalf("setup did not pin both Actions: %+v", receipt)
+	}
+}
+
+func TestGithubSetupPreviewHandoffPreservesAppliedRootAndProfile(t *testing.T) {
+	oldProfile := profileOverride
+	profileOverride = "preview-team"
+	t.Cleanup(func() { profileOverride = oldProfile })
+	receipt := githubSetupReceipt{
+		App: "api", Repo: "acme/api", VerifyPreview: "/healthz",
+		Policy: &api.GitHubDeploymentPolicy{ProjectID: "project", RootDir: "services/api", PreviewEnabled: true, PreviewMode: "app"},
+	}
+	first := githubSetupPreviewHandoff(receipt)
+	if first == nil || first.SourceRoot != "services/api" || first.WorkloadSelection != "project_preview_set" ||
+		first.InspectCommand != `gregale --profile 'preview-team' preview get "$PR_URL" --app api` {
+		t.Fatalf("first preview handoff = %+v", first)
+	}
+	receipt.VerifyPreview = ""
+	if first := githubSetupPreviewHandoff(receipt); first != nil {
+		t.Fatalf("setup without an HTTP check advertised verified previews: %+v", first)
 	}
 }
 
@@ -884,5 +910,15 @@ func TestCmdGithubSetupDryRunDoesNotWriteOrCallAPI(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Dependabot config .github/dependabot.yml:") || !strings.Contains(out.String(), "package-ecosystem: github-actions") || !strings.Contains(out.String(), "dependabot:        would be updated") {
 		t.Fatalf("dry-run did not preview the Dependabot config: %s", out.String())
+	}
+}
+
+func TestGithubSetupPreviewHandoffUsesExplicitWorkloadRoot(t *testing.T) {
+	receipt := githubSetupReceipt{
+		App: "api", Repo: "acme/api", VerifyPreview: "/healthz",
+		Policy: &api.GitHubDeploymentPolicy{ProjectID: "project", RootDir: "apps", WorkloadRootDir: "services/api"},
+	}
+	if handoff := githubSetupPreviewHandoff(receipt); handoff == nil || handoff.SourceRoot != "services/api" {
+		t.Fatalf("preview source root = %+v", handoff)
 	}
 }
