@@ -83,8 +83,9 @@ request check, the observation is now final for passive reads:
   `unknown` with check reason `request_health_plan_restricted`. Restart
   verification does the same for its health check.
 - `next` names `gregale_verify_application_response` with the exact app and
-  deployment ID and has no `after_seconds`. A connection without writes or
-  deploy access gets `request_access` instead.
+  deployment ID and has no `after_seconds`. A connection without writes
+  gets `request_access` instead; for agent keys, writes already require
+  `deploy:write`.
 - `gregale_watch_rollout` sets `request_health_unobservable` and returns
   instead of waiting. `completed` stays false, and `next_read` stays a
   read-only tool (`gregale_get_health`).

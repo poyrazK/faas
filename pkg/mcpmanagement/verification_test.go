@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -407,35 +408,51 @@ func TestAgentWorkflowVerificationPlanRestrictedRequestHealth(t *testing.T) {
 	}
 }
 
+// Agent keys carry deploy:write as AllowWrites, never in Capabilities, so the
+// realistic options must still reach the active check.
 func TestAgentWorkflowVerificationRestartPlanRestrictedHealth(t *testing.T) {
-	for _, scenario := range []string{"deploy_access", "no_deploy_access"} {
-		t.Run(scenario, func(t *testing.T) {
-			f := newVerificationFixture(t)
-			f.healthStatus, f.healthChecks = "unknown", planRestrictedChecks("request_plan_restricted")
-			backend := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
-			defer backend.Close()
-			opts := workflowOptions(backend, nil)
-			if scenario == "deploy_access" {
-				opts.Capabilities = append(opts.Capabilities, api.ScopeDeployWrite)
+	f := newVerificationFixture(t)
+	f.healthStatus, f.healthChecks = "unknown", planRestrictedChecks("request_plan_restricted")
+	backend := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
+	defer backend.Close()
+	agent := workflowAgent(t, backend, workflowOptions(backend, nil))
+	id := applyVerificationRestart(t, agent)
+	f.mu.Lock()
+	f.state = "completed"
+	f.mu.Unlock()
+	v := verificationOf(t, agent.call("gregale_verify_plan", map[string]any{"plan_id": id}, false), "unknown")
+	if v.Checks[1].Reason != reasonRequestHealthPlanRestricted || v.Next == nil || v.Next.AfterSeconds != nil {
+		t.Fatalf("plan-restricted restart health kept polling: %+v", v)
+	}
+	if v.Next.Action != "inspect" || v.Next.Tool != "gregale_verify_application_response" || v.Next.Arguments["deployment_id"] != "release-base" {
+		t.Fatalf("restart next does not target the serving release: %+v", *v.Next)
+	}
+}
+
+func TestAwaitActiveCheckRequiresWrites(t *testing.T) {
+	target := verificationTarget{app: "alpha", scope: "staging", project: "shop"}
+	for _, tc := range []struct {
+		name string
+		opts Options
+		want Recovery
+	}{
+		{name: "read_only", opts: Options{agentKey: true}, want: Recovery{Action: "request_access"}},
+		{name: "not_listed", opts: Options{agentKey: true, AllowWrites: true}, want: Recovery{Action: "inspect", Toolsets: []string{ToolsetCore}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &management{opts: tc.opts}
+			v := m.awaitActiveCheck(Verification{Status: "pending", Checks: []verificationCheck{{Status: "pending"}}}, 0, target, "release-new")
+			if v.Status != "unknown" || v.Checks[0].Reason != reasonRequestHealthPlanRestricted || v.Next == nil {
+				t.Fatalf("verification=%+v", v)
 			}
-			agent := workflowAgent(t, backend, opts)
-			id := applyVerificationRestart(t, agent)
-			f.mu.Lock()
-			f.state = "completed"
-			f.mu.Unlock()
-			v := verificationOf(t, agent.call("gregale_verify_plan", map[string]any{"plan_id": id}, false), "unknown")
-			if v.Checks[1].Reason != reasonRequestHealthPlanRestricted || v.Next == nil || v.Next.AfterSeconds != nil {
-				t.Fatalf("plan-restricted restart health kept polling: %+v", v)
-			}
-			if scenario == "no_deploy_access" {
-				if v.Next.Action != "request_access" || v.Next.Tool != "" {
-					t.Fatalf("active check offered without deploy access: %+v", *v.Next)
-				}
-				return
-			}
-			if v.Next.Tool != "gregale_verify_application_response" || v.Next.Arguments["deployment_id"] != "release-base" {
-				t.Fatalf("restart next does not target the serving release: %+v", *v.Next)
+			if v.Next.Action != tc.want.Action || v.Next.Tool != "" || !slices.Equal(v.Next.Toolsets, tc.want.Toolsets) {
+				t.Fatalf("next=%+v want=%+v", *v.Next, tc.want)
 			}
 		})
+	}
+	m := &management{opts: Options{AllowWrites: true}, toolNames: map[string]bool{"gregale_verify_application_response": true}}
+	v := m.awaitActiveCheck(Verification{Checks: []verificationCheck{{}}}, 0, target, "release-new")
+	if got := v.Next.Arguments; got["project"] != "shop" || got["environment"] != "staging" || got["deployment_id"] != "release-new" {
+		t.Fatalf("named environment not carried into the active check: %v", got)
 	}
 }

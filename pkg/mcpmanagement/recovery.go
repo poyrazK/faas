@@ -61,8 +61,6 @@ func (m *management) recoveryTool(r Recovery, tool string, args map[string]any) 
 		capability = api.ScopeStorageManage
 	case "gregale_plan_postgres":
 		capability = api.ScopeManagedPostgresManage
-	case "gregale_verify_application_response":
-		capability = api.ScopeDeployWrite
 	case "gregale_plan_redis":
 		// Registered only with both: the cache create needs deploy:write
 		// and the bind secrets:write.
