@@ -161,4 +161,3 @@ func TestMintSignInDropsTheAddedSandboxToolset(t *testing.T) {
 		t.Fatalf("capabilities %v, toolsets %v; want sandboxes gone from both", s.capabilities, s.toolsets)
 	}
 }
-
