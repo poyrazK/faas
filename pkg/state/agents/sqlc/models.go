@@ -607,6 +607,8 @@ type SandboxSessionCapture struct {
 	CreatedAt         pgtype.Timestamptz
 	ConsumedAt        pgtype.Timestamptz
 	CheckedAt         pgtype.Timestamptz
+	DeltaBase         pgtype.UUID
+	DeltaDepth        int16
 }
 
 type SandboxSessionDomain struct {
