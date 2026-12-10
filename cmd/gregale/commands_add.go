@@ -196,7 +196,7 @@ func cmdAddBucket(args []string) int {
 		return printErr("Could not attach object-storage bucket", fmt.Errorf("binding %s already exists with key prefix %q; use another --prefix, or delete it first", bindingPrefix, binding.KeyPrefix))
 	}
 	if bindingFound && *keyless && !binding.Keyless {
-		return printErr("Could not attach object-storage bucket", fmt.Errorf("binding %s already exists with a stored key; switch it with `gregale app binding object-storage keyless %s %s %s`", bindingPrefix, appName, bucket.Name, binding.ID))
+		return printErr("Could not attach object-storage bucket", fmt.Errorf("binding %s already exists with a stored key; switch it with `gregale app binding object-storage convert %s %s %s`", bindingPrefix, appName, bucket.Name, binding.ID))
 	}
 	if bindingFound && !*keyless && binding.Keyless {
 		return printErr("Could not attach object-storage bucket", fmt.Errorf("binding %s already exists without a stored key; pass --keyless, or delete it first to bind with a key", bindingPrefix))
@@ -232,6 +232,9 @@ func cmdAddBucket(args []string) int {
 	_, _ = fmt.Fprintf(osStdout, "Attached %s to app %s in %s as %s (%s).\n", bucket.Name, appName, bucket.Scope, bindingPrefix, *permission)
 	if binding.Keyless {
 		printKeylessBindingNote(bindingPrefix, binding.AWSSDKDefaults)
+	} else if bindingCreated && !discoveryCapabilityViewContext(ctx).hides(api.ObjectStorageKeylessCapability) {
+		// Only an account that can bind keyless hears about it (ADR-20261208152756 amendment 2).
+		_, _ = fmt.Fprintf(osStdout, "Tip: --keyless binds without a stored key; switch this one with `gregale app binding object-storage convert %s %s %s`.\n", appName, bucket.Name, binding.ID)
 	}
 	if bindingCreated {
 		// Like a secret change, a new binding is boot environment: running

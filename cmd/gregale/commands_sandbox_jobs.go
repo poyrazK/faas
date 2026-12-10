@@ -213,9 +213,19 @@ func sandboxJobSecretRefs(items []string) ([]api.SandboxJobSecretRef, error) {
 	for _, item := range items {
 		env, ref, ok := strings.Cut(item, "=")
 		if !ok {
-			return nil, errors.New("give --secret as ENV=PROJECT/ENVIRONMENT/KEY")
+			return nil, errors.New("give --secret as ENV=PROJECT/ENVIRONMENT/KEY[@HOST[,HOST]]")
 		}
-		refs = append(refs, api.SandboxJobSecretRef{Env: env, Reference: ref})
+		secret := api.SandboxJobSecretRef{Env: env, Reference: ref}
+		// ADR-20261208174206 §8: @hosts brokers the secret; the command sees
+		// a placeholder, swapped for the value only on requests to hosts.
+		if ref, hosts, brokered := strings.Cut(ref, "@"); brokered {
+			if hosts = strings.TrimSpace(hosts); hosts == "" {
+				return nil, errors.New("give the brokered secret's hosts after @, e.g. GITHUB_TOKEN=app/ci/GITHUB_TOKEN@api.github.com")
+			}
+			secret.Reference = ref
+			secret.Broker = &api.SandboxJobSecretBroker{Hosts: splitHosts(hosts)}
+		}
+		refs = append(refs, secret)
 	}
 	return refs, nil
 }

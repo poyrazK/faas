@@ -394,3 +394,8 @@ func SandboxImageIdentity(imageKey string) string {
 func SandboxScreenshot(accountID, sandboxID, actionID string) string {
 	return "sandbox-screenshots/" + accountID + "/" + sandboxID + "/" + actionID + ".jpg"
 }
+
+// SandboxPDF is where a pdf action's kept PDF lives (ADR-20261208072512 §3).
+func SandboxPDF(accountID, sandboxID, actionID string) string {
+	return "sandbox-pdfs/" + accountID + "/" + sandboxID + "/" + actionID + ".pdf"
+}
