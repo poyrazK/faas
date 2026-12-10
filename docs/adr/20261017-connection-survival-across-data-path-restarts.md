@@ -1061,7 +1061,7 @@ its own.
       leaf, outside `Roles()`, so a release that predates it still installs.
       The control plane issues it, like the secret-opener leaf. The node
       installs the key `root:faas-forward 0440` and reloads forwardd.
-    - **Registration.** Migration `20261210161754100` adds
+    - **Registration.** Migration `20261210180927100` adds
       `compute_nodes.forward_target_url`, with a CHECK for
       `tcp://host:port`. vmmd's registration writes it from
       `[compute_node].forward_target_url` or `FAAS_FORWARD_TARGET_URL`.

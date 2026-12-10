@@ -7337,6 +7337,7 @@ func (s *PgStore) DeleteGithubInstallBinding(ctx context.Context, appID string) 
 		     github_install_linked_at = null,
 		     github_production_trigger = null,
 		     github_ci_gate = null,
+		     github_native_preview_required = false,
 		     github_preview_enabled = null
 		 where id = $1`,
 		appID,
@@ -7666,6 +7667,7 @@ func (s *PgStore) RevokeGitHubInstallation(ctx context.Context, installationID i
 		       github_install_linked_at = null,
 		       github_production_trigger = null,
 		     github_ci_gate = null,
+		     github_native_preview_required = false,
 		       github_preview_enabled = null
 		 where github_install_id = $1`, installationID); err != nil {
 		return fmt.Errorf("state: clear GitHub bindings: %w", err)
@@ -7713,6 +7715,7 @@ func (s *PgStore) RemoveGitHubRepositories(ctx context.Context, installationID i
 		       github_install_linked_at = null,
 		       github_production_trigger = null,
 		     github_ci_gate = null,
+		     github_native_preview_required = false,
 		       github_preview_enabled = null
 		 where github_install_id = $1
 		   and github_repo_full_name = any($2::text[])`, installationID, repoFullNames); err != nil {
@@ -7842,6 +7845,21 @@ func (s *PgStore) SetGitHubAppProductionTrigger(ctx context.Context, appID, acco
 // without a project (ADR-20261101160300), in one statement. ErrNotFound when
 // the app is not bound to GitHub under accountID.
 func (s *PgStore) UpdateGitHubAppPolicy(ctx context.Context, appID, accountID string, patch GitHubAppPolicyPatch) error {
+	if patch.NativePreviewRequired == nil {
+		return updateGitHubAppPolicy(ctx, s.pool, appID, accountID, patch)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := updateGitHubAppPolicy(ctx, tx, appID, accountID, patch); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func updateGitHubAppPolicy(ctx context.Context, db sqlc.DBTX, appID, accountID string, patch GitHubAppPolicyPatch) error {
 	if appID == "" || accountID == "" {
 		return ErrNotFound
 	}
@@ -7859,21 +7877,81 @@ func (s *PgStore) UpdateGitHubAppPolicy(ctx context.Context, appID, accountID st
 	if patch.CIGate != nil {
 		ciGate = encodeGitHubCIGate(*patch.CIGate)
 	}
+	changedNative := false
+	if patch.NativePreviewRequired != nil {
+		var previous bool
+		err := db.QueryRow(ctx, `select github_native_preview_required from apps where id=$1 and account_id=$2
+			and github_install_id is not null for update`, appID, accountID).Scan(&previous)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		changedNative = previous != *patch.NativePreviewRequired
+	}
 	// NULL keeps each default: the webhook, and previews on.
-	tag, err := s.pool.Exec(ctx, `
+	tag, err := db.Exec(ctx, `
 		update apps
 		   set github_production_trigger = case when $3 then nullif($4, '') else github_production_trigger end,
 		       github_preview_enabled = case when $5 then nullif($6::boolean, true) else github_preview_enabled end,
-		       github_ci_gate = case when $7 then $8::jsonb else github_ci_gate end
+		       github_ci_gate = case when $7 then $8::jsonb else github_ci_gate end,
+		       github_native_preview_required = coalesce($9, github_native_preview_required)
 		 where id = $1
 		   and account_id = $2
 		   and github_install_id is not null`,
-		appID, accountID, patch.ProductionTrigger != nil, trigger, patch.PreviewEnabled != nil, previews, patch.CIGate != nil, ciGate)
+		appID, accountID, patch.ProductionTrigger != nil, trigger, patch.PreviewEnabled != nil, previews, patch.CIGate != nil, ciGate, patch.NativePreviewRequired)
 	if err != nil {
 		return fmt.Errorf("state: update GitHub app policy: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	if changedNative {
+		return requeueNativePreviewChecks(ctx, db, appID, accountID)
+	}
+	return nil
+}
+
+func requeueNativePreviewChecks(ctx context.Context, db sqlc.DBTX, appID, accountID string) error {
+	// The outbox identifies the check by a current-head deployment. Even
+	// when this workload is pinned, githubd rebuilds at least one member.
+	_, err := db.Exec(ctx, `
+		insert into github_check_updates (deployment_id)
+		select distinct latest.id
+		  from apps parent
+		  join pr_preview_sets p on p.account_id=parent.account_id and p.installation_id=parent.github_install_id
+		    and lower(p.repo_full_name)=lower(parent.github_repo_full_name) and p.closed_at is null
+		  join apps member on member.account_id=p.account_id and member.preview_of_slug=parent.slug
+		    and member.id::text=any(p.member_app_ids)
+		  join lateral (
+		    select d.id from deployments d
+		    where d.app_id::text=any(p.member_app_ids) and d.kind='preview' and d.commit_sha=p.commit_sha
+		      and d.deleted_at is null
+		      and (p.member_pins_head is distinct from p.commit_sha
+		        or coalesce(p.member_pins ->> d.app_id::text, p.commit_sha)=p.commit_sha)
+		    order by d.created_at desc, d.id desc limit 1
+		  ) latest on true
+		 where parent.id=$1 and parent.account_id=$2
+		union
+		select branch_head.id
+		  from apps parent
+		  join project_environment_branches b on b.project_id=parent.project_id and b.account_id=parent.account_id
+		    and b.pull_request_number is not null and b.expires_at>now()
+		  join project_environments e on e.id=b.environment_id
+		  join lateral (
+		    select d.id from deployments d join apps app on app.id=d.app_id
+		     where app.project_id=b.project_id and app.account_id=b.account_id and app.preview_of_slug is null
+		       and d.pr_number=b.pull_request_number and d.kind='preview' and d.scope=e.slug
+		       and d.deleted_at is null and d.commit_sha is not null
+		     order by d.created_at desc, d.id desc limit 1
+		  ) branch_head on true
+		 where parent.id=$1 and parent.account_id=$2
+		on conflict (deployment_id) do update
+		    set generation=github_check_updates.generation+1, status='pending', attempts=0,
+		        next_attempt_at=now(), last_error='', processed_at=null, updated_at=now()`, appID, accountID)
+	if err != nil {
+		return fmt.Errorf("state: requeue GitHub checks after native preview policy change: %w", err)
 	}
 	return nil
 }
@@ -7899,12 +7977,12 @@ func (s *PgStore) GetGithubInstallBindingForApp(ctx context.Context, appID, acco
 		`select id, github_install_id, github_repo_full_name, github_owner_id,
 		        github_repo_id, github_production_branch,
 		        github_install_binding_id, github_install_account_id, github_install_linked_at,
-		        coalesce(github_production_trigger, ''), coalesce(github_preview_enabled, true) = false, github_ci_gate
+		        coalesce(github_production_trigger, ''), coalesce(github_preview_enabled, true) = false, github_ci_gate, github_native_preview_required
 		 from apps
 		 where id = $1
 		   and account_id = $2
 		   and github_install_id is not null`, appID, accountID,
-	).Scan(&b.AppID, &installID, &b.RepoFullName, &ownerID, &repoID, &branch, &bindingID, &b.AccountID, &linkedAt, &b.ProductionTrigger, &b.PreviewsOff, &ciGate)
+	).Scan(&b.AppID, &installID, &b.RepoFullName, &ownerID, &repoID, &branch, &bindingID, &b.AccountID, &linkedAt, &b.ProductionTrigger, &b.PreviewsOff, &ciGate, &b.NativePreviewRequired)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return GitHubBinding{}, ErrNotFound

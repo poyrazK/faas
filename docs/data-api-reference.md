@@ -58,7 +58,7 @@ The planning model counts each Data API runtime at the connections it reports
 (its [engine pool](#engine-pool-size), including the reserved reader when
 coordinated refresh splits the pool). Unreported and planned runtimes count at
 the largest pool validly reported for the same binding, and never below two.
-With no valid report they count at two, or at eight when the app sets
+With no valid report they count at four, or at eight when the app sets
 `DATA_API_POOL`, whose sealed value the platform cannot read. Auth runtimes
 count at four each. It retains nonterminal resident states and parked instances,
 deduplicates app/scope/access consumers, and plans for the greater of observed
@@ -80,8 +80,8 @@ other reports remain planning observations. Compute class,
 Reports expire within 30 seconds, cap database/binding inventory at 100/1,024,
 and omit credentials, provider identities, node addresses and consumer app names.
 
-Each Data API runtime admits requests up to its configured engine pool (two
-by default, configurable from one to eight) and queues at most eight more in
+Each Data API runtime admits requests up to its configured engine pool (four
+by default from 448 MB of RAM, two below, configurable from one to eight) and queues at most eight more in
 arrival order. Coordinated refresh reserves one connection of that pool for
 its control reader and requires at least two configured connections.
 These bounds cover JWT verification, REST/RPC and authenticated schema/OpenAPI
@@ -114,18 +114,22 @@ durable counters, SQL execution timing or measurements of SQL pool wait.
 
 ## Engine pool size
 
-Each Data API instance runs its requests on a pool of engine connections: two by
-default. A busy API that answers `503 data_api_overloaded` while the database
+Each Data API instance runs its requests on a pool of engine connections: four
+by default on an app with 448 MB of RAM or more (every 512 MB app), two on a smaller app. A busy API that answers `503 data_api_overloaded` while the database
 has room can use more:
 
 ```sh
 gregale data-api configure shop-data --pool 6
 ```
 
-The pool takes 1 to 8 connections, and `--pool default` returns to two. A
-pool above two needs an app with at least 512 MB of RAM: the runtime peaks
-near 150 MB with the default pool, which fits a 256 MB app, and near 200 MB
-with eight connections, which does not. Requests in flight per instance follow it, and so do per-user concurrency
+The pool takes 1 to 8 connections, and `--pool default` returns to the default for the app's RAM. A
+pool above two needs an app with at least 448 MB of RAM: the runtime peaks
+near 150 MB with two connections, which fits a 256 MB app, and near 200 MB
+with eight connections, which does not. The runtime sees its VM's memory,
+which the guest kernel trims by a few tens of MB, so an app just above
+448 MB may run two connections by default while its per-instance
+concurrency is declared for four; a few more requests then wait inside the
+instance. Requests in flight per instance follow it, and so do per-user concurrency
 limits and the pool metrics in `data-api health`. The queue stays at eight
 waiters. Data API bindings connect through the provider's connection pooler,
 so a larger pool adds pooled client sessions rather than PostgreSQL server
@@ -138,16 +142,20 @@ report health from a runtime with another pool as inconsistent.
 ### Scale-out
 
 Each request waits on a few round trips to the database, so one instance
-serves about as many requests as its pool, whatever its CPU. `data-api
-create` therefore sets the app's per-instance concurrency to the pool plus
-two (four by default): once that many requests are in flight on an instance,
-the platform wakes another, up to your plan's concurrent-instance limit,
-instead of answering `503 data_api_overloaded`. `configure --pool N` moves it
-to N + 2. A value the app already declared is kept on create and deploy;
-change it with `gregale app scale shop-data --per-instance-concurrency N` (a Data
-API takes 1 to 10). More instances under load bill more GB-hours, and each
-opens its own pool, which the connection budget in `data-api health`
-already counts.
+serves about its pool divided by a request's time, whatever its CPU: on
+production about 18 requests a second with two connections and 35 with four.
+`data-api create` sets the app's per-instance concurrency to the pool plus
+two (six by default from 448 MB of RAM, four below). Once that many requests
+are in flight on an instance, the platform holds further requests in front of
+it, or wakes another instance when the app's `--max-concurrency` allows more
+than one (it is one unless you raise it), instead of the API answering
+`503 data_api_overloaded`. `configure --pool N` moves it to N + 2. Without a
+pool of your own, the default follows the app's RAM: `data-api deploy` and a
+RAM change move four or six to the default for the new size. Any other value
+you declared is kept on create, deploy and RAM changes; change it with
+`gregale app scale shop-data --per-instance-concurrency N` (a Data API takes 1
+to 10). More instances under load bill more GB-hours, and each opens its own
+pool, which the connection budget in `data-api health` already counts.
 
 ### Server-key limits
 
@@ -177,7 +185,7 @@ Set `DATA_API_USER_CONCURRENCY=1` in the deployment environment to limit each
 verified user to one concurrent authenticated request per runtime. The setting
 is optional and absent means disabled. It accepts decimal integers from one to
 eight. A value above the serving admission capacity, the
-[engine pool](#engine-pool-size) (two by default) less one with coordinated
+[engine pool](#engine-pool-size) (four by default from 448 MB of RAM, two below) less one with coordinated
 refresh, acts as that capacity. Invalid settings fail startup. Rebuild from the updated runtime template and
 fresh-restart after changing deployment settings.
 
@@ -4671,8 +4679,9 @@ The observations have deliberately separate meanings:
 | `admission` | Current `active`, `queued`, `capacity` and `queue_capacity` for this runtime. Full active capacity is evidence of admission saturation, not proof of SQL pool exhaustion. |
 | `pool` | An allowlisted observation from the engine's private loopback metrics endpoint, with its own `checked_at` timestamp. `state: "observed"` includes `capacity`, `available`, `waiting` and `timeouts_total`; `state: "unknown"` omits all counts and includes a fixed reason. |
 
-The engine pool has capacity two, or one with coordinated refresh (the separate
-refresh reader retains the other connection). `available` counts existing idle
+The engine pool's capacity is its [size](#engine-pool-size) (four by default
+from 448 MB of RAM, two below), less one with coordinated refresh (the separate
+refresh reader retains that connection). `available` counts existing idle
 connections in the engine's lazy pool. It is not unused configured capacity:
 `capacity - available` cannot be used as an active-connection count. Zero
 available connections alone does not change current health. Positive `waiting`
