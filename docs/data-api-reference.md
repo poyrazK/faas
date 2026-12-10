@@ -144,7 +144,7 @@ two (four by default): once that many requests are in flight on an instance,
 the platform wakes another, up to your plan's concurrent-instance limit,
 instead of answering `503 data_api_overloaded`. `configure --pool N` moves it
 to N + 2. A value the app already declared is kept on create and deploy;
-change it with `gregale app shop-data scale --per-instance-concurrency N` (a Data
+change it with `gregale app scale shop-data --per-instance-concurrency N` (a Data
 API takes 1 to 10). More instances under load bill more GB-hours, and each
 opens its own pool, which the connection budget in `data-api health`
 already counts.
