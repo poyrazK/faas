@@ -48199,6 +48199,7 @@ CREATE TABLE public.environment_changes (
     expires_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     decided_at timestamp with time zone,
+    expiry_notified_at timestamp with time zone,
     CONSTRAINT environment_changes_comment_check CHECK ((length(decision_comment) <= 1000)),
     CONSTRAINT environment_changes_decided_check CHECK (((state = 'pending'::text) = (decided_at IS NULL))),
     CONSTRAINT environment_changes_deploy_check CHECK (((kind <> 'deploy'::text) OR ((app_id IS NOT NULL) AND (deployment_id IS NOT NULL)))),
@@ -48520,7 +48521,11 @@ CREATE TABLE public.project_environments (
     promotion_backup_max_age_seconds bigint DEFAULT 0 NOT NULL,
     promotion_backup_policy_revision bigint DEFAULT 0 NOT NULL,
     promotion_backup_warn_before_seconds bigint DEFAULT 0 NOT NULL,
+    change_ttl_seconds integer,
+    change_notify_channel_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
     CONSTRAINT project_environments_backup_warn_before_check CHECK (((promotion_backup_warn_before_seconds >= 0) AND (promotion_backup_warn_before_seconds <= '9223372036'::bigint))),
+    CONSTRAINT project_environments_change_notify_check CHECK ((cardinality(change_notify_channel_ids) <= 5)),
+    CONSTRAINT project_environments_change_ttl_check CHECK (((change_ttl_seconds IS NULL) OR ((change_ttl_seconds >= 3600) AND (change_ttl_seconds <= 1209600)))),
     CONSTRAINT project_environments_promotion_backup_policy_check CHECK ((((promotion_backup_max_age_seconds >= 0) AND (promotion_backup_max_age_seconds <= '9223372036'::bigint)) AND (promotion_backup_policy_revision >= 0) AND ((promotion_backup_max_age_seconds = 0) OR (protected AND (promotion_backup_policy_revision > 0))))),
     CONSTRAINT project_environments_shared_secret_generation_check CHECK ((shared_secret_generation >= 0)),
     CONSTRAINT project_environments_slug_shape CHECK ((slug ~ '^[a-z0-9]([a-z0-9-]{0,31}[a-z0-9])?$'::text))
@@ -68132,9 +68137,9 @@ CREATE TABLE public.release_approval_events (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     delivered_at timestamp with time zone,
     CONSTRAINT release_approval_events_attempts_check CHECK (((attempts >= 0) AND (attempts <= 10))),
-    CONSTRAINT release_approval_events_cache_event_check CHECK (((event = ANY (ARRAY['requested'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'schedule_started'::text, 'schedule_blocked'::text])) OR ((event ~ '^cache_refresh_failed:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:'::text) AND (event = ((('cache_refresh_failed:'::text || split_part(event, ':'::text, 2)) || ':'::text) || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)) OR ((event = ('canary_cache_held:'::text || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)))),
     CONSTRAINT release_approval_events_cache_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'cache_pending'::text, 'delivered'::text, 'failed'::text]))),
     CONSTRAINT release_approval_events_channel_ids_check CHECK (((cardinality(channel_ids) >= 1) AND (cardinality(channel_ids) <= 5))),
+    CONSTRAINT release_approval_events_env_change_event_check CHECK (((event = ANY (ARRAY['requested'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'schedule_started'::text, 'schedule_blocked'::text, 'environment_change_requested'::text, 'environment_change_approved'::text, 'environment_change_rejected'::text, 'environment_change_expired'::text])) OR ((event ~ '^cache_refresh_failed:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:'::text) AND (event = ((('cache_refresh_failed:'::text || split_part(event, ':'::text, 2)) || ':'::text) || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)) OR ((event = ('canary_cache_held:'::text || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)))),
     CONSTRAINT release_approval_events_last_error_check CHECK ((length(last_error) <= 512)),
     CONSTRAINT release_approval_events_payload_check CHECK (((jsonb_typeof(payload) = 'object'::text) AND (octet_length((payload)::text) <= 8192)))
 );

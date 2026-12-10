@@ -7,3 +7,7 @@ Environment=FAAS_ENVIRONMENT={{ faas_environment }}
 # ADR-20261122132055. Use this managed drop-in so host-config rollback removes the setting.
 Environment=FAAS_SANDBOX_PERSISTENT=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_docker | default(false) | bool) %}
+# ADR-20261207161113 §1. Use this managed drop-in so host-config rollback removes the setting.
+Environment=FAAS_SANDBOX_DOCKER=1
+{% endif %}

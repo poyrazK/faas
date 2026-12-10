@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "5260b3a7b11a1dc9658aa0fb4a9af8d87f609cf564eb75a411bf9b1a4a66bb86",
+      "revision": "e2d8f79ad7ecb74def788bf06baef81aee5ba8a3404565b438a0fa6884483af3",
       "files": [
         "faas.rules.yml"
       ],
@@ -6307,11 +6307,11 @@
           "group_name": "faas_object_storage",
           "rule_name": "FaasWorkloadObjectCredentialsFailing",
           "definition": {
-            "expression_hash": "4beceaa48ad4f8533b8a8fd18ba9848666c4d56bbcf0f3dc735b201bdf88d1a4",
+            "expression_hash": "5a0d50bdfae2b8ed5e3f63a2432efb6af143df0847dc5c8290b8d4663e367c3f",
             "labels_hash": "0ace63790655153ccbb75cf6c11ec87887258af6b419183d05826e2494241f58",
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "69b8ad4c2796f5b83c0d0280257cfbe0880a4f518f8a505b34a2c42f8a514790"
+            "fingerprint": "f4f3516b512b61d185e74d9baf7dd03e486e3c3f68001464408e971a676da6ef"
           }
         },
         {
@@ -7722,7 +7722,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "125ff7115d4777b258da0b39a94860917b77f4bff9661152eb25828f3ff635a1",
+      "revision": "57d497d3771a0dcb98c1e6e5ffeee6f6cb12642f7f4d5ba7474079437d8ac7f7",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -14302,11 +14302,11 @@
           "group_name": "faas_object_storage",
           "rule_name": "FaasWorkloadObjectCredentialsFailing",
           "definition": {
-            "expression_hash": "4beceaa48ad4f8533b8a8fd18ba9848666c4d56bbcf0f3dc735b201bdf88d1a4",
+            "expression_hash": "5a0d50bdfae2b8ed5e3f63a2432efb6af143df0847dc5c8290b8d4663e367c3f",
             "labels_hash": "0ace63790655153ccbb75cf6c11ec87887258af6b419183d05826e2494241f58",
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "69b8ad4c2796f5b83c0d0280257cfbe0880a4f518f8a505b34a2c42f8a514790"
+            "fingerprint": "f4f3516b512b61d185e74d9baf7dd03e486e3c3f68001464408e971a676da6ef"
           }
         },
         {
