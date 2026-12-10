@@ -295,7 +295,7 @@ func TestProjectEnvironmentDatabaseCopyPointReusesCaptureAndRejectsMismatch(t *t
 		{"deleting target", []managedpostgres.Database{func() managedpostgres.Database { d := copyA; d.State = managedpostgres.StateDeleting; return d }()}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := projectEnvironmentDatabaseCopyPoint(copies, tc.rows)
+			got, err := projectEnvironmentDatabaseCopyPoint(copies, tc.rows, time.Now())
 			if tc.bad {
 				if !errors.Is(err, managedpostgres.ErrConflict) {
 					t.Fatalf("mismatched copy adopted: %v", err)
@@ -477,5 +477,35 @@ func TestProjectEnvironmentCloneFailureIsLogged(t *testing.T) {
 	}
 	if msg, _ := line["err"].(string); msg == "" {
 		t.Fatalf("log line has no error chain: %v", line)
+	}
+}
+
+// A fresh copy point is the moment of preparation, not a second before it:
+// writes committed just before the branch command belong in the copy.
+func TestProjectEnvironmentDatabaseCopyPointIsPreparationTime(t *testing.T) {
+	now := time.Date(2026, 12, 10, 20, 54, 46, 716000123, time.UTC)
+	got, err := projectEnvironmentDatabaseCopyPoint(map[string]projectEnvironmentDatabaseCopy{}, nil, now)
+	if err != nil || !got.Equal(now.Truncate(time.Microsecond)) {
+		t.Fatalf("copy point = %v, %v; want %v", got, err, now.Truncate(time.Microsecond))
+	}
+}
+
+func TestProjectEnvironmentDatabaseCopyPointSettlesBeforeUse(t *testing.T) {
+	point := time.Now()
+	if err := awaitProjectEnvironmentDatabaseCopyPoint(context.Background(), point); err != nil {
+		t.Fatal(err)
+	}
+	if age := time.Since(point); age < environmentDatabaseCopyPointSettle {
+		t.Fatalf("copy point used %v after capture; want at least %v", age, environmentDatabaseCopyPointSettle)
+	}
+	old := time.Now().Add(-time.Minute)
+	started := time.Now()
+	if err := awaitProjectEnvironmentDatabaseCopyPoint(context.Background(), old); err != nil || time.Since(started) > 100*time.Millisecond {
+		t.Fatalf("an adopted older point waited %v: %v", time.Since(started), err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := awaitProjectEnvironmentDatabaseCopyPoint(ctx, time.Now()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled wait = %v", err)
 	}
 }
