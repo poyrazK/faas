@@ -100,6 +100,35 @@ func TestExtendedMCPBrowserCodesKeepScopeHashBinding(t *testing.T) {
 	}
 }
 
+// ADR-20261208082038 amendment 2: sandboxes:write is bit 8, so its codes use
+// the three-digit MC3 form, bound to their scopes like the shorter forms.
+func TestSandboxMCPBrowserCodesUseThreeDigitScopes(t *testing.T) {
+	code, hash, err := apidserver.MintMCPAuthCodeForTest(api.CliAuthCodeRequest{Purpose: api.CliAuthPurposeMCP, Scopes: []string{api.ScopeUsageRead, api.ScopeSandboxesWrite}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(code, "MC3120-") {
+		t.Fatalf("prefix: %s", code[:7])
+	}
+	normalized, ok := apidserver.NormalizeCliAuthCodeForTest(code)
+	if !ok || !bytes.Equal(hash, normalized) {
+		t.Fatal("MC3 code does not normalize to its minted hash")
+	}
+	if other, ok := apidserver.NormalizeCliAuthCodeForTest(strings.Replace(code, "MC3120-", "MC3121-", 1)); !ok || bytes.Equal(hash, other) {
+		t.Fatal("scope alteration did not change the code binding")
+	}
+	got := apidserver.MCPCodeScopesForTest(code)
+	if !slices.Equal(got, []string{api.ScopeAppsRead, api.ScopeUsageRead, api.ScopeSandboxesWrite}) {
+		t.Fatalf("scopes = %v", got)
+	}
+	// Beyond the known bits, and a three-digit code with no bit 8, are not codes.
+	for _, bad := range []string{"MC3E00-", "MC30FF-"} {
+		if _, ok := apidserver.NormalizeCliAuthCodeForTest(bad + strings.Repeat("ab", 32)); ok {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}
+
 func TestLogsOnlyCredentialMintAndHandshake(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	app := apidserver.MustSeedApp(t, e, "support-app")
