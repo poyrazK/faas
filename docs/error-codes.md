@@ -152,7 +152,7 @@ See [Plans and pricing](plans.md#at-a-glance).
 
 HTTP 410 Gone · App deleted; App was deleted while wake was in flight
 
-See [Alerts](alerts.md), [Crons](crons.md).
+See [Verify and handle alert webhooks](alerts-webhooks.md), [Alerts](alerts.md), [Crons](crons.md).
 
 ### `app_has_borrowed_bucket_bindings`
 
