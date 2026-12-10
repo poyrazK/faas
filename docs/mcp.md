@@ -956,6 +956,12 @@ A typical loop:
    (`kind: persistent`) can instead be paused with its memory kept,
    resumed later, or forked into copies.
 
+A session records the API key that created it (`created_by_key_id`); list a
+key's sessions with `GET /v1/sandboxes?created_by_key=<key id>`. Revoking the
+key, or its expiry, closes every session it created within about 30 seconds
+. An agent key's sandbox use also counts against its
+[monthly budget](agent-budget-pricing.md#sandbox-sessions).
+
 For a single command with retained results, `gregale_start_sandbox_job` accepts a
 connected GitHub repository or a workspace `snapshot_id`, an argv, an optional
 result directory relative to the source, and an idempotency key. Set `template`
