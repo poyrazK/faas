@@ -45,6 +45,14 @@ import (
 // wrapping on the wire.
 const helloBody = "hello from faas"
 
+// firstDeployBaseScan is the extra time the first deploy on a fresh database
+// gets: imaged scans the shared runtime base once (pkg/imaged
+// loadOrRunProducedBaseScan) before the image is ready. Production keeps that
+// scan and reuses it, but every test starts without one; the scan took 66 s
+// on the nested-KVM grants host, past the 60 s deploy deadline. Only the
+// deploy→live wait gets it; parks and wakes keep their own limits.
+const firstDeployBaseScan = 3 * time.Minute
+
 // TestDeployWakeMetal runs the five-subtest acceptance:
 //
 //  1. deploy-then-parked              — apid → imaged → schedd → vmmd → parked
@@ -149,7 +157,7 @@ func TestDeployWakeMetal(t *testing.T) {
 
 	// -- 1. deploy-then-parked -------------------------------------------------
 	t.Run("deploy-then-parked", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second+firstDeployBaseScan)
 		defer cancel()
 		// Dump daemon logs on every exit path of subtest 1 — the whole
 		// point of this subtest on the Lima acceptance loop is the wire
@@ -157,7 +165,7 @@ func TestDeployWakeMetal(t *testing.T) {
 		// output; success path logs the daemon output so a green run is
 		// self-documenting in the test log.
 		defer h.DumpLogs(t)
-		dep, err := e2etest.WaitForDeploymentLive(ctx, t, pool, depResp.ID, 60*time.Second)
+		dep, err := e2etest.WaitForDeploymentLive(ctx, t, pool, depResp.ID, 60*time.Second+firstDeployBaseScan)
 		if err != nil {
 			if d, derr := state.NewPgStore(pool).DeploymentByID(ctx, depResp.ID); derr == nil {
 				t.Logf("deployment state at failure: status=%s error=%q", d.Status, d.Error)
