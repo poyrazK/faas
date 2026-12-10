@@ -259,6 +259,10 @@ const (
 	// through its customer egress proxy (ADR-20261202083459 §3); the session
 	// ends rather than waiting for a node that can.
 	CodeSandboxEgressProxyUnavailable = "egress_proxy_unavailable"
+	// CodeSandboxCredentialBrokerUnsupported: the node or the guest could
+	// not broker a session's credentials (ADR-20261208174206 §6); the
+	// session never runs with a value inside.
+	CodeSandboxCredentialBrokerUnsupported = "credential_broker_unsupported"
 	// CodeSandboxDockerUnavailable: a session that asked for Docker could
 	// not start its daemon (ADR-20261207161113 §1), for example an image
 	// without a Docker Engine; the session ends with the guest's reason.
@@ -455,6 +459,11 @@ type CreateSandboxRequest struct {
 	// volume within SandboxVolumeMaxGB (SandboxVolumeDefaultGB when 0).
 	VCPU     int `json:"vcpu,omitempty"`
 	VolumeGB int `json:"volume_gb,omitempty"`
+	// Credentials are brokered (ADR-20261208174206 §1): the guest sees only
+	// each one's placeholder, which the agent egress gateway's proxy swaps
+	// for the value on requests to its hosts. They need network web or
+	// registries.
+	Credentials []SandboxCredential `json:"credentials,omitempty"`
 	// Docker starts a Docker Engine in the session before it is ready
 	// (ADR-20261207161113 §1): images and containers live on the
 	// session's own disk, and the session needs SandboxDockerRAMMBMin.
@@ -899,6 +908,9 @@ type Sandbox struct {
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`
+	// Credentials are the session's brokered credentials, never their
+	// values (ADR-20261208174206 §1).
+	Credentials []SandboxCredentialView `json:"credentials,omitempty"`
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool `json:"docker,omitempty"`
 }
