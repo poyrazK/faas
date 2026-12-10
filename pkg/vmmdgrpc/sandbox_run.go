@@ -134,6 +134,11 @@ type sandboxActivity struct {
 	// successor: the stream ends Unavailable and the VM keeps running.
 	handoff   chan struct{}
 	handedOff atomic.Bool
+	// handingOff (under mu) fences a pause or fork while the handover is
+	// recorded; handoffUsage is the usage recorded for the successor, which
+	// the ending stream reports too, so the owner's total never goes back.
+	handingOff   bool
+	handoffUsage *fcvm.AgentRunUsage
 }
 
 // sandboxActivityOwner is one session VM's claim on its instance's activity
@@ -206,7 +211,7 @@ func (a *sandboxActivity) tryBegin() bool {
 func (a *sandboxActivity) beginPause() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.inFlight > 0 || a.pausing {
+	if a.inFlight > 0 || a.pausing || a.handingOff || a.handedOff.Load() {
 		return false
 	}
 	a.pausing = true

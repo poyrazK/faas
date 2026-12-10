@@ -42,6 +42,12 @@ func (s *Server) detachSandbox(wake fcvm.SandboxWakeRequest, act *sandboxActivit
 		return false
 	}
 	s.sandboxDetachMu.Lock()
+	// A session handed to the successor while its stream was ending stays
+	// running for it; HandOffSandboxes sets handedOff under this lock.
+	if act.handedOff.Load() {
+		s.sandboxDetachMu.Unlock()
+		return true
+	}
 	if s.sandboxStopping {
 		s.sandboxDetachMu.Unlock()
 		return false
@@ -70,6 +76,13 @@ func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmm
 	instance := start.GetInstance()
 	v, ok := s.sandboxDetached.Load(instance)
 	if !ok {
+		// A session handed to the successor is reattached there: tell the
+		// owner to try again rather than that its VM is gone.
+		if r, found := s.sandboxRuns.Load(instance); found {
+			if act := r.(*sandboxActivity); act.handedOff.Load() && act.sandboxID == start.GetSandboxId() && act.accountID == start.GetAccountId() {
+				return errSandboxHandedOff
+			}
+		}
 		return status.Error(codes.NotFound, "no detached VM of this session on this node")
 	}
 	d := v.(*detachedSandbox)

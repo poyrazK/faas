@@ -50,6 +50,23 @@ func TestClassifySandboxRecord(t *testing.T) {
 	}
 }
 
+// A registries or web session's namespace has no egress_db set
+// (applySandboxRegistriesEgress declares no database egress); adoption must
+// not refuse it for that, while an app's namespace still needs the set.
+func TestAdoptedSandboxEgressNeedsNoDatabaseSet(t *testing.T) {
+	out, _ := json.Marshal(map[string]any{"nftables": []any{
+		map[string]any{"set": map[string]any{"family": "ip", "table": "faas", "name": netns.EgressPortsSet, "elem": []uint16{80, 443}}},
+		map[string]any{"set": map[string]any{"family": "ip", "table": "faas", "name": netns.EgressResolvedSet}},
+	}})
+	snap, err := parseAdoptedEgress(out, "ip", time.Now(), false)
+	if err != nil || !snap.gated || !slices.Equal(snap.ports, []uint16{80, 443}) {
+		t.Fatalf("sandbox namespace: %+v, %v", snap, err)
+	}
+	if _, err := parseAdoptedEgress(out, "ip", time.Now(), true); err == nil {
+		t.Fatal("an app namespace without egress_db was accepted")
+	}
+}
+
 // The rollout's adoption check counts the sessions a candidate adopts.
 func TestCandidateMarksSandboxVerdicts(t *testing.T) {
 	f := newAdoptionFixture(t)
@@ -143,10 +160,12 @@ func TestSandboxAdoptionBlockOnlyWhenAdoptable(t *testing.T) {
 
 func TestDecodeSandboxAdoptionIsStrict(t *testing.T) {
 	tests := []struct{ name, block, account string }{
-		{"unknown field", `{"sandbox_id":"s1","usage_baseline":{}}`, "acct-1"},
-		{"no session", `{"network":"web"}`, "acct-1"},
-		{"no account", `{"sandbox_id":"s1"}`, ""},
-		{"bad network", `{"sandbox_id":"s1","network":"open"}`, "acct-1"},
+		{"unknown field", `{"sandbox_id":"s1","usage_baseline":{},"session":{}}`, "acct-1"},
+		{"no session", `{"network":"web","session":{}}`, "acct-1"},
+		{"no account", `{"sandbox_id":"s1","session":{}}`, ""},
+		{"bad network", `{"sandbox_id":"s1","network":"open","session":{}}`, "acct-1"},
+		{"no owner state", `{"sandbox_id":"s1"}`, "acct-1"},
+		{"null owner state", `{"sandbox_id":"s1","session":null}`, "acct-1"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

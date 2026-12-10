@@ -2722,9 +2722,10 @@ heartbeat:
 	// we don't want to drop before its replacement lease is acquired.
 	stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	// ADR-20261122132055 §7: sandbox sessions are not adopted; their owners
-	// pause persistent ones (kept on this node) and end the others while
-	// vmmd still serves their streams.
+	// ADR-20261122132055 §7: sandbox sessions the successor does not adopt
+	// are evacuated: their owners pause persistent ones (kept on this node)
+	// and end the others while vmmd still serves their streams. With
+	// adopt_sandbox_sessions, adoptable ones are handed off first (below).
 	// The planned-restart notice goes out before the wait, so wakes during
 	// it are retried, and again after it, since the wait can outlast the
 	// notice.
@@ -2743,8 +2744,10 @@ heartbeat:
 		//nolint:contextcheck // the caller ctx is already done; the notice is shutdown work.
 		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
 	}
-	// Streams the stop cuts from here on end their VMs: the successor
-	// adopts no session, so none is kept for a reattach.
+	// Streams the stop cuts from here on end their VMs, and VMs kept for a
+	// reattach are destroyed: the successor adopts only the sessions handed
+	// off above, which this must therefore follow (HandOffSandboxes takes
+	// them out of the detached set and detachSandbox keeps them).
 	//nolint:contextcheck // the caller ctx is already done; this is shutdown work.
 	impl.StopDetachingSandboxes(context.WithoutCancel(ctx))
 	localDataStopped := localData.stop(cfg.AdoptRunningVMs, log)

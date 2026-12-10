@@ -35,9 +35,9 @@ type sandboxAdopter interface {
 const sandboxAdoptStateVersion = 1
 
 // sandboxAdoptState is what a successor rebuilds a session's activity from.
-// It holds no secret: the start's commands, the sealed egress proxy and the
-// snapshot are cleared, and a session with an egress proxy is never
-// recorded.
+// It holds no secret: the start's commands, the sealed egress proxy and
+// credentials and the snapshot are cleared, and a session with an egress
+// proxy or a credential broker is never recorded.
 type sandboxAdoptState struct {
 	Version int                     `json:"v"`
 	Wake    fcvm.SandboxWakeRequest `json:"wake"`
@@ -69,7 +69,13 @@ func (s *Server) markSandboxAdoptable(wake fcvm.SandboxWakeRequest, act *sandbox
 	if !s.sandboxAdopt || !ok {
 		return
 	}
+	// The broker's registration is not journaled, so a session using it is
+	// evacuated as before.
+	if len(wake.CredentialsSealed) > 0 {
+		return
+	}
 	wake.StartCmd, wake.ReadyCmd, wake.EgressProxySealed, wake.Snapshot = "", "", nil, nil
+	wake.CredentialsSealed, wake.CredentialsSet = nil, ""
 	st := &sandboxAdoptState{Version: sandboxAdoptStateVersion, Wake: wake, Method: int32(method),
 		Volume: act.volume, VolumeBackupEveryMs: act.volumeBackupEvery.Milliseconds(), WebLog: act.webLog}
 	recorded, err := s.recordSandboxAdoption(adopter, act, st)
@@ -101,9 +107,8 @@ func (s *Server) endForHandoff(stream vmmdpb.Vmmd_RunSandboxServer, instance str
 	if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 		return err
 	}
-	if act.usage != nil {
-		u := act.usage.Snapshot()
-		if err := stream.Send(sandboxUsageEvent(&u)); err != nil {
+	if u := act.handoffUsage; u != nil {
+		if err := stream.Send(sandboxUsageEvent(u)); err != nil {
 			return err
 		}
 	}
@@ -137,27 +142,51 @@ func (s *Server) HandOffSandboxes(ctx context.Context) int {
 }
 
 func (s *Server) handOffSandbox(adopter sandboxAdopter, instance string, act *sandboxActivity) bool {
+	// Fence pauses and forks first, then refuse a session with a capture or
+	// backup in flight: ending its stream would lose the result, so it is
+	// evacuated as before.
 	act.mu.Lock()
 	st := act.adopt
+	busy := act.pausing || act.handingOff
+	if st != nil && !busy {
+		act.handingOff = true
+	}
 	act.mu.Unlock()
-	if st == nil || act.gone.Load() || act.closing.Load() || act.handedOff.Load() {
+	if st == nil || busy {
+		return false
+	}
+	unfence := func() {
+		act.mu.Lock()
+		act.handingOff = false
+		act.mu.Unlock()
+	}
+	if act.gone.Load() || act.closing.Load() || act.handedOff.Load() || act.forking.Load() || act.volumeBackingUp.Load() {
+		unfence()
 		return false
 	}
 	next := *st
 	if act.usage != nil {
+		// The same snapshot is the successor's base and the ending stream's
+		// last report. The VM's time between this and the successor's meter
+		// start (the stop's evacuation wait and the restart) is not metered.
 		u := act.usage.Snapshot()
 		next.Usage = &u
 	}
 	if recorded, err := s.recordSandboxAdoption(adopter, act, &next); err != nil || !recorded {
 		s.log.Warn("sandbox: session not handed over; it is evacuated", "instance", instance, "recorded", recorded, "err", err)
+		unfence()
 		return false
 	}
-	// A VM kept for a reattach leaves the set the stop destroys; its grace
-	// timer then finds it gone.
+	act.handoffUsage = next.Usage
+	// Under the detach lock: a stream ending now either detached the VM
+	// first, and it is taken back here, or sees handedOff and keeps it
+	// (detachSandbox). A kept VM's grace timer then finds it gone.
+	s.sandboxDetachMu.Lock()
 	if v, ok := s.sandboxDetached.Load(instance); ok && v.(*detachedSandbox).act == act {
 		s.sandboxDetached.CompareAndDelete(instance, v)
 	}
 	act.handedOff.Store(true)
+	s.sandboxDetachMu.Unlock()
 	act.detached.Store(true) // No longer evacuated or counted live.
 	close(act.handoff)
 	return true

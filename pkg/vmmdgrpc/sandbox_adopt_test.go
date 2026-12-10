@@ -142,6 +142,74 @@ func TestStoppingVMMDHandsAdoptableSandboxToSuccessor(t *testing.T) {
 	waitUntil(t, func() bool { _, destroyed, _, _ := vmm.state(); return len(destroyed) == 1 })
 }
 
+// adoptingUsageVMM is adoptingVMM with a session meter.
+type adoptingUsageVMM struct {
+	*adoptingVMM
+	meter *fakeSandboxMeter
+}
+
+func (v *adoptingUsageVMM) MeterSandbox(instance string) fcvm.SandboxUsageMeter {
+	if instance != "sbx-vm" {
+		return nil
+	}
+	return v.meter
+}
+
+// The handover's usage is both the successor's base and the ending stream's
+// last report, so the owner's total never goes back; and an owner that
+// reattaches to the stopping vmmd is told to try again, not that its VM is
+// gone.
+func TestHandedOffSandboxReportsItsBaseAndRefusesReattachUnavailable(t *testing.T) {
+	vmm := &adoptingUsageVMM{adoptingVMM: newAdoptingVMM(), meter: &fakeSandboxMeter{}}
+	srv := grpc.NewServer()
+	impl := vmmdgrpc.New(vmm, wire.NewOpsMetrics("vmmd_sandbox_adopt_usage_test"), "1.0.0", nil).WithAgentRuns(true).
+		WithSandboxReattachGrace(time.Minute).WithSandboxAdoption(true)
+	impl.Register(srv)
+	lis := bufconn.Listen(1 << 20)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(func() { srv.Stop(); _ = lis.Close() })
+	conn, err := grpc.NewClient("passthrough://bufnet", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	cli := vmmdpb.NewVmmdClient(conn)
+	stream, _, ev, err := openSandbox(t, cli, detachableStart())
+	if err != nil || ev.GetBooted() == nil {
+		t.Fatalf("boot = %v %v", ev, err)
+	}
+	waitUntil(t, func() bool { _, ok := vmm.record("sbx-vm"); return ok })
+	if n := impl.HandOffSandboxes(context.Background()); n != 1 {
+		t.Fatalf("handed off %d sessions, want 1", n)
+	}
+	var last *vmmdpb.AgentRunUsage
+	for {
+		ev, err := stream.Recv()
+		if err == nil {
+			if u := ev.GetUsage(); u != nil {
+				last = u
+			}
+			continue
+		}
+		if status.Code(err) != codes.Unavailable {
+			t.Fatalf("stream ended %v, want Unavailable", err)
+		}
+		break
+	}
+	a, _ := vmm.record("sbx-vm")
+	var st struct {
+		Usage *fcvm.AgentRunUsage `json:"usage"`
+	}
+	if err := json.Unmarshal(a.Session, &st); err != nil || st.Usage == nil || last == nil || last.GetMeasuredMs() != st.Usage.MeasuredMillis {
+		t.Fatalf("recorded base %+v, last reported usage %v (%v)", st.Usage, last, err)
+	}
+	_, _, _, err = openSandbox(t, cli, reattachStart("sbx-1"))
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("reattach to the stopping vmmd = %v, want Unavailable", err)
+	}
+}
+
 func TestSandboxNotDetachableIsNotRecordedForAdoption(t *testing.T) {
 	vmm := newAdoptingVMM()
 	cli, srv := newAdoptingServer(t, vmm)

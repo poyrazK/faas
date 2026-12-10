@@ -126,6 +126,11 @@ func decodeSandboxAdoption(a *resourceAdoption) (resourceAdoptionSandbox, error)
 	if b.SandboxID == "" || a.Instance.AccountID == "" {
 		return b, errors.New("sandbox block: no session or account")
 	}
+	// AdoptedSandboxes lists only sessions with the owner's state; one
+	// adopted without it would run with nothing to reattach or destroy it.
+	if s := bytes.TrimSpace(b.Session); len(s) == 0 || bytes.Equal(s, []byte("null")) {
+		return b, errors.New("sandbox block: no owner state")
+	}
 	switch b.Network {
 	case "", api.SandboxNetworkRegistries, api.SandboxNetworkWeb:
 	default:
