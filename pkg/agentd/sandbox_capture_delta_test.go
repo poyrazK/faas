@@ -42,15 +42,6 @@ func TestPausedSandboxCaptureChainsAMemoryDelta(t *testing.T) {
 			t.Fatal("nothing was claimed")
 		}
 	}
-	resume := func() <-chan bool {
-		t.Helper()
-		if _, err := store.ResumeSandbox(ctx, account, id); err != nil {
-			t.Fatal(err)
-		}
-		done := holdSandbox(t, sbx)
-		waitFor(t, "resumed", func() bool { return sandboxState(t, store, id).State == agentstore.SandboxReady })
-		return done
-	}
 	deltaOf := func(capture string) (base string, depth int) {
 		t.Helper()
 		if err := pool.QueryRow(ctx, `SELECT coalesce(delta_base::text, ''), delta_depth FROM sandbox_session_captures WHERE id=$1`,
@@ -75,7 +66,12 @@ func TestPausedSandboxCaptureChainsAMemoryDelta(t *testing.T) {
 
 	// Restored from it, the next pause names it, and agentd records the base
 	// vmmd used one deeper in the chain.
-	pauseAndWait(resume())
+	if _, err := store.ResumeSandbox(ctx, account, id); err != nil {
+		t.Fatal(err)
+	}
+	done = holdSandbox(t, sbx)
+	waitFor(t, "resumed", func() bool { return sandboxState(t, store, id).State == agentstore.SandboxReady })
+	pauseAndWait(done)
 	second := fake.pauses[1]
 	if fake.pauseBases[1] != memKey(first) {
 		t.Fatalf("second pause named base %q, want %q", fake.pauseBases[1], memKey(first))
@@ -112,7 +108,11 @@ func TestPausedSandboxCaptureChainsAMemoryDelta(t *testing.T) {
 	}
 
 	// Once the session ends, the sweep deletes the whole chain.
-	done = resume()
+	if _, err := store.ResumeSandbox(ctx, account, id); err != nil {
+		t.Fatal(err)
+	}
+	done = holdSandbox(t, sbx)
+	waitFor(t, "resumed", func() bool { return sandboxState(t, store, id).State == agentstore.SandboxReady })
 	if _, err := store.CloseSandbox(ctx, account, id); err != nil {
 		t.Fatal(err)
 	}
