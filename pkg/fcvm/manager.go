@@ -787,6 +787,10 @@ type Instance struct {
 	// ones a session reports.
 	webLog           []SandboxWebDomain
 	webRefusedLogged map[string]bool
+	// sandboxGrantNames are the names each granted address of a sandbox
+	// session's VM was resolved for, so a live policy change revokes only
+	// addresses no allowed name holds (ADR-20261210094342 §4).
+	sandboxGrantNames map[netip.Addr]map[string]struct{}
 	// TailCount (issue #667 / ADR-078) is the in-memory
 	// mirror of the per-instance `tail_count` SQL column.
 	// Incremented by the runner's WaitGroup each time a

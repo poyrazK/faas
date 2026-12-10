@@ -76,6 +76,11 @@ type sandboxActivity struct {
 	sandboxID string
 	accountID string
 	plan      api.Plan
+	// networkUpdated is set once a live network update applied, and
+	// brokerLive then says whether the VM holds brokered credentials, which
+	// a reattach reports in place of its start's (ADR-20261210094342 §3).
+	networkUpdated atomic.Bool
+	brokerLive     atomic.Bool
 
 	mu        sync.Mutex
 	inFlight  int
@@ -403,7 +408,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	releaseStart()
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
-		EgressProxy: wake.EgressProxyID != "", CredentialBroker: len(wake.CredentialsSealed) > 0,
+		EgressProxy: wake.EgressProxyID != "", CredentialBroker: len(wake.CredentialsSealed) > 0, NetworkUpdate: s.networkUpdates(),
 	}}}); err != nil {
 		opErr = err
 		return err
@@ -575,6 +580,8 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				return stream.Send(paused)
 			case msg.GetFork() != nil:
 				ev = s.forkSandbox(ctx, instance, act, msg.GetFork())
+			case msg.GetNetwork() != nil:
+				go s.runSandboxNetwork(ctx, instance, act, msg.GetNetwork())
 			case msg.GetPersistGrant() != nil:
 				act.persists.deliver(msg.GetPersistGrant().GetRequestId(), msg)
 			case msg.GetPersistRecorded() != nil:
