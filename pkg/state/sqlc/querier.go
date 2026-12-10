@@ -4071,6 +4071,11 @@ type Querier interface {
 	IssueCustomerAffectedTenants(ctx context.Context, db DBTX, arg IssueCustomerAffectedTenantsParams) ([]IssueCustomerAffectedTenantsRow, error)
 	IssueCustomerLinkCount(ctx context.Context, db DBTX, issueID pgtype.UUID) (int64, error)
 	IssueCustomerLinkDelete(ctx context.Context, db DBTX, arg IssueCustomerLinkDeleteParams) (int64, error)
+	// Links made together keep the order given (most events first for
+	// --affected): each row is a microsecond after the one before it, so lists
+	// and the issue.resolved event, which order by created_at, follow it.
+	// clock_timestamp, not now(), so manual links made first in the same
+	// transaction stay ahead of the affected ones.
 	IssueCustomerLinkInsert(ctx context.Context, db DBTX, arg IssueCustomerLinkInsertParams) (int64, error)
 	// The named tenants that belong to the account, and whether each is
 	// linked already. Unknown IDs are absent, so the caller can tell them apart.

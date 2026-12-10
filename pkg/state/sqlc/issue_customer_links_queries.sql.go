@@ -85,10 +85,13 @@ func (q *Queries) IssueCustomerLinkDelete(ctx context.Context, db DBTX, arg Issu
 }
 
 const issueCustomerLinkInsert = `-- name: IssueCustomerLinkInsert :execrows
-INSERT INTO issue_customer_links (issue_id, platform_tenant_id, account_id, app_id, source, linked_by_account_id)
-SELECT $1, t.id, t.account_id, $2, $3, $4
-FROM platform_tenants t
-WHERE t.account_id = $5 AND t.id = ANY($6::uuid[])
+INSERT INTO issue_customer_links (issue_id, platform_tenant_id, account_id, app_id, source, linked_by_account_id, created_at)
+SELECT $1, t.id, t.account_id, $2, $3, $4,
+       clock_timestamp() + make_interval(secs => g.ord / 1000000.0)
+FROM unnest($5::uuid[]) WITH ORDINALITY AS g(id, ord)
+JOIN platform_tenants t ON t.id = g.id
+WHERE t.account_id = $6
+ORDER BY g.ord
 ON CONFLICT (issue_id, platform_tenant_id) DO NOTHING
 `
 
@@ -97,18 +100,23 @@ type IssueCustomerLinkInsertParams struct {
 	AppID     pgtype.UUID
 	Source    string
 	Actor     pgtype.UUID
-	AccountID pgtype.UUID
 	TenantIds []pgtype.UUID
+	AccountID pgtype.UUID
 }
 
+// Links made together keep the order given (most events first for
+// --affected): each row is a microsecond after the one before it, so lists
+// and the issue.resolved event, which order by created_at, follow it.
+// clock_timestamp, not now(), so manual links made first in the same
+// transaction stay ahead of the affected ones.
 func (q *Queries) IssueCustomerLinkInsert(ctx context.Context, db DBTX, arg IssueCustomerLinkInsertParams) (int64, error) {
 	result, err := db.Exec(ctx, issueCustomerLinkInsert,
 		arg.IssueID,
 		arg.AppID,
 		arg.Source,
 		arg.Actor,
-		arg.AccountID,
 		arg.TenantIds,
+		arg.AccountID,
 	)
 	if err != nil {
 		return 0, err

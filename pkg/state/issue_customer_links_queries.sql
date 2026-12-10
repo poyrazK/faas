@@ -33,10 +33,18 @@ GROUP BY e.verified_platform_tenant_id
 ORDER BY events DESC, e.verified_platform_tenant_id;
 
 -- name: IssueCustomerLinkInsert :execrows
-INSERT INTO issue_customer_links (issue_id, platform_tenant_id, account_id, app_id, source, linked_by_account_id)
-SELECT sqlc.arg(issue_id), t.id, t.account_id, sqlc.arg(app_id), sqlc.arg(source), sqlc.narg(actor)
-FROM platform_tenants t
-WHERE t.account_id = sqlc.arg(account_id) AND t.id = ANY(sqlc.arg(tenant_ids)::uuid[])
+-- Links made together keep the order given (most events first for
+-- --affected): each row is a microsecond after the one before it, so lists
+-- and the issue.resolved event, which order by created_at, follow it.
+-- clock_timestamp, not now(), so manual links made first in the same
+-- transaction stay ahead of the affected ones.
+INSERT INTO issue_customer_links (issue_id, platform_tenant_id, account_id, app_id, source, linked_by_account_id, created_at)
+SELECT sqlc.arg(issue_id), t.id, t.account_id, sqlc.arg(app_id), sqlc.arg(source), sqlc.narg(actor),
+       clock_timestamp() + make_interval(secs => g.ord / 1000000.0)
+FROM unnest(sqlc.arg(tenant_ids)::uuid[]) WITH ORDINALITY AS g(id, ord)
+JOIN platform_tenants t ON t.id = g.id
+WHERE t.account_id = sqlc.arg(account_id)
+ORDER BY g.ord
 ON CONFLICT (issue_id, platform_tenant_id) DO NOTHING;
 
 -- name: IssueCustomerLinkDelete :execrows

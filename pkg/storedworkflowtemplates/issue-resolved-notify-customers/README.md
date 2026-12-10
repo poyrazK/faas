@@ -18,8 +18,9 @@ stop the others.
 1. Make an Auth admin key that can only send these updates:
    `gregale auth admin-key create AUTH_APP --scopes members:notify`.
 2. Create an outbound integration with your Auth app's origin (for example
-   `https://shop-auth.gregale.app`), method `POST` and path prefix
-   `/admin/v1/orgs/`. Set its credential to `Bearer` and the key from step 1.
+   `https://shop-auth.gregale.app`), method `POST` and
+   path prefix `/admin/v1/orgs`. Set its credential to `Bearer` and the key
+   from step 1.
 3. Bind the integration to the app whose issues you link, replace the example
    integration UUID in stored_workflow.yaml with its ID, and change the title
    and body to your words. The email's wording around them is your Auth app's
