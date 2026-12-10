@@ -403,7 +403,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	releaseStart()
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
-		EgressProxy: wake.EgressProxyID != "",
+		EgressProxy: wake.EgressProxyID != "", CredentialBroker: len(wake.CredentialsSealed) > 0,
 	}}}); err != nil {
 		opErr = err
 		return err
@@ -919,6 +919,10 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		return fcvm.SandboxWakeRequest{}, invalid("browser goes with a preset session, not image_key")
 	}
 	wake.EgressProxyID, wake.EgressProxySealed = start.GetEgressProxyId(), start.GetEgressProxySealed()
+	wake.CredentialsSealed, wake.CredentialsSet = start.GetCredentialsSealed(), start.GetCredentialsSet()
+	if len(wake.CredentialsSealed) > 0 && wake.Network != api.SandboxNetworkWeb && wake.Network != api.SandboxNetworkRegistries {
+		return fcvm.SandboxWakeRequest{}, invalid("credentials need network_mode web or registries")
+	}
 	if l := start.GetLocale(); l != nil {
 		// ADR-20261204171327 §3: the values reach a shell, so each is
 		// checked against its pattern again here.

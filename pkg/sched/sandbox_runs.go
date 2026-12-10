@@ -73,6 +73,10 @@ type SandboxAdmission struct {
 	// egress proxy, sealed by apid; vmmd opens it (ADR-20261202083459 §1).
 	EgressProxyID     string
 	EgressProxySealed []byte
+	// CredentialsSealed and CredentialsSet are the session's brokered
+	// credentials, sealed by apid; vmmd opens them (ADR-20261208174206 §6).
+	CredentialsSealed []byte
+	CredentialsSet    string
 	// Locale is a browser session's locale, timezone and location
 	// (ADR-20261204171327 §3).
 	Locale api.SandboxLocaleSettings
@@ -229,6 +233,9 @@ type SandboxBooted struct {
 	// EgressProxy: the VM leaves through its customer egress proxy
 	// (ADR-20261202083459 §1).
 	EgressProxy bool
+	// CredentialBroker: the VM's credentials are brokered and its guest
+	// trusts the session CA (ADR-20261208174206 §6).
+	CredentialBroker bool
 	// Reattached: the running VM took the new stream (ADR-20261122132055
 	// §7); nothing booted.
 	Reattached bool
@@ -372,6 +379,10 @@ type SandboxSpec struct {
 	// egress proxy (ADR-20261202083459 §1).
 	EgressProxyID     string
 	EgressProxySealed []byte
+	// CredentialsSealed and CredentialsSet are the session's brokered
+	// credentials (ADR-20261208174206 §6).
+	CredentialsSealed []byte
+	CredentialsSet    string
 	// Locale is the browser's locale, timezone and location
 	// (ADR-20261204171327 §3).
 	Locale api.SandboxLocaleSettings
@@ -714,6 +725,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
+		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
 		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Docker: a.Docker, Persistent: a.Persistent && a.Task == nil}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
@@ -915,6 +927,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		BrowserProfile: browserProfileToVMMProto(spec.BrowserProfile),
 		Recording:      browserRecordingToVMMProto(spec.BrowserRecording),
 		EgressProxyId:  spec.EgressProxyID, EgressProxySealed: spec.EgressProxySealed,
+		CredentialsSealed: spec.CredentialsSealed, CredentialsSet: spec.CredentialsSet,
 		Locale:               sandboxLocaleToVMMProto(spec.Locale),
 		Device:               sandboxDeviceToVMMProto(spec.Device),
 		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,
@@ -1002,7 +1015,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.Booted != nil {
 				b := event.GetBooted()
 				err = hooks.Booted(ctx, SandboxBooted{Method: b.GetMethod().String(), BootMs: b.GetBootMs(), Actions: b.GetActions(), EgressPolicy: b.GetEgressPolicy(),
-					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached()})
+					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached(), CredentialBroker: b.GetCredentialBroker()})
 			}
 		case event.GetActivity() != nil:
 			if hooks.Activity != nil {

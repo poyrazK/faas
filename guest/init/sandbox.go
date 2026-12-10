@@ -79,6 +79,36 @@ type sandboxManifest struct {
 // (ADR-20261207161113 §1): Docker starts before them.
 const sandboxDockerBootRelativePath = "etc/faas/sandbox-docker.json"
 
+// sandboxEgressTrustBootRelativePath is sandbox-egress-trust.json, staged
+// beside sandbox.json when a brokered session cold-boots with template
+// commands (ADR-20261208174206 §5): the CA and placeholders are installed
+// before Docker and the commands start. It holds no value.
+const sandboxEgressTrustBootRelativePath = "etc/faas/sandbox-egress-trust.json"
+
+// sandboxEgressTrustBoot is sandbox-egress-trust.json.
+type sandboxEgressTrustBoot struct {
+	EgressCA string            `json:"egress_ca"`
+	Env      map[string]string `json:"env,omitempty"`
+}
+
+// readSandboxEgressTrustBoot reads sandbox-egress-trust.json under root;
+// ok is false when vmmd staged none.
+func readSandboxEgressTrustBoot(root string) (sandboxEgressTrustBoot, bool, error) {
+	var b sandboxEgressTrustBoot
+	//nolint:forbidigo // the platform-staged file at a fixed guest path
+	data, err := os.ReadFile(filepath.Join(root, sandboxEgressTrustBootRelativePath))
+	if errors.Is(err, os.ErrNotExist) {
+		return b, false, nil
+	}
+	if err != nil {
+		return b, false, err
+	}
+	if err := json.Unmarshal(data, &b); err != nil {
+		return b, false, fmt.Errorf("decode %s: %w", sandboxEgressTrustBootRelativePath, err)
+	}
+	return b, true, nil
+}
+
 // sandboxDockerBoot is sandbox-docker.json.
 type sandboxDockerBoot struct {
 	RegistryMirror bool `json:"registry_mirror,omitempty"`
@@ -158,6 +188,11 @@ type sandboxServer struct {
 	// env is the session's environment (session_env), in memory only.
 	envMu sync.Mutex
 	env   map[string]string
+	// platformEnv is set by egress_trust (ADR-20261208174206 §5): the
+	// credential placeholders and the CA variables, beneath env.
+	platformEnv map[string]string
+	// fsRoot prefixes the guest paths egress_trust writes; tests move it.
+	fsRoot string
 	// forkedFrom is the source session when this session is a fork
 	// (forked); its commands get it as GREGALE_FORKED_FROM.
 	forkedFrom string
@@ -215,6 +250,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.forked(req.ForkedFrom), nil
 	case sandboxproto.OpGrowWorkspace:
 		return growSandboxLayer(ctx, s.log, req.DeviceBytes)
+	case sandboxproto.OpEgressTrust:
+		return s.egressTrust(req)
 	case sandboxproto.OpDockerStart:
 		return s.dockerStart(ctx, req)
 	case sandboxproto.OpCodeRun:
@@ -249,7 +286,7 @@ func (s *sandboxServer) templateStart(ctx context.Context, req sandboxproto.Requ
 	}
 	m := sandboxManifest{Kind: sandboxManifestKind, Version: sandboxManifestVersionCommands, StartCmd: req.StartCmd,
 		ReadyCmd: req.ReadyCmd, ReadyTimeoutMs: req.TimeoutMillis}
-	if err := runSandboxStartup(ctx, s.runner, m, s.workspace, s.home, out, s.log); err != nil {
+	if err := runSandboxStartup(ctx, s.runner, m, s.workspace, s.home, s.commandEnv(nil), out, s.log); err != nil {
 		return nil, sandboxError(sandboxproto.CodeStartFailed, "%v", err)
 	}
 	return struct{}{}, nil

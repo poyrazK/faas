@@ -104,6 +104,10 @@ const (
 	// image check (ADR-20261205140000): it may call only
 	// CheckRegistryImages.
 	ApidRegistryCheckClient = "apid-registry-check.faas"
+	// ApidSandboxCredentialsClient is apid's leaf for a sandbox session's
+	// secret group credentials (ADR-20261208174206 §4): it may call only
+	// SealSandboxCredential.
+	ApidSandboxCredentialsClient = "apid-sandbox-credentials.faas"
 )
 
 // FeatureDBLogin is the per-node database logins of ADR-20261110210000
@@ -203,6 +207,7 @@ func FeatureRoles(feature, boxRole string) []Role {
 			{CommonName: ApidPostgresVerifierClient, Kind: KindClient, Directory: "secretd-verifier", Filename: "apid", AltNames: ProductionSANs(ApidPostgresVerifierClient)},
 			{CommonName: ApidDeveloperExecClient, Kind: KindClient, Directory: "secretd-developer-exec", Filename: "apid", AltNames: ProductionSANs(ApidDeveloperExecClient)},
 			{CommonName: ApidRegistryCheckClient, Kind: KindClient, Directory: "secretd-registry-check", Filename: "apid", AltNames: ProductionSANs(ApidRegistryCheckClient)},
+			{CommonName: ApidSandboxCredentialsClient, Kind: KindClient, Directory: "secretd-sandbox-credentials", Filename: "apid", AltNames: ProductionSANs(ApidSandboxCredentialsClient)},
 		}
 		compute = []Role{{CommonName: VmmdSecretdClient, Kind: KindClient, Directory: SecretdClientDirectory, Filename: "vmmd", AltNames: ProductionSANs(VmmdSecretdClient)}}
 	case FeatureAgentd:

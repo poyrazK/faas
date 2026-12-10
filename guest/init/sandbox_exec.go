@@ -60,18 +60,20 @@ func (s *sandboxServer) forked(source string) sandboxproto.ForkedResult {
 	return sandboxproto.ForkedResult{Signaled: n}
 }
 
-// commandEnv is the session's environment under a command's own variables;
-// a fork's marker goes over both.
+// commandEnv is the platform environment (egress_trust) under the
+// session's, under a command's own variables; a fork's marker goes over
+// all.
 func (s *sandboxServer) commandEnv(requested map[string]string) map[string]string {
 	s.envMu.Lock()
 	defer s.envMu.Unlock()
-	if len(s.env) == 0 && s.forkedFrom == "" {
+	if len(s.env) == 0 && len(s.platformEnv) == 0 && s.forkedFrom == "" {
 		return requested
 	}
-	out := maps.Clone(s.env)
+	out := maps.Clone(s.platformEnv)
 	if out == nil {
 		out = map[string]string{}
 	}
+	maps.Copy(out, s.env)
 	maps.Copy(out, requested)
 	if s.forkedFrom != "" {
 		out[sandboxproto.ForkedFromEnv] = s.forkedFrom

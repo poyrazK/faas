@@ -6,6 +6,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/registrycreds"
+	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -57,6 +58,21 @@ func (s *server) configureRegistryCheck(ctx context.Context, getenv func(string)
 		return err
 	}
 	s.registryChecker = checker
+	return nil
+}
+
+// configureSandboxGroupCredentials dials secretd with the
+// sandbox-credentials leaf (ADR-20261208174206 §4). Without it (secretd off,
+// or the leaf not issued yet) sessions refuse secret group credentials.
+func (s *server) configureSandboxGroupCredentials(ctx context.Context, getenv func(string) string) error {
+	sealer, err := sandboxes.DialGroupSealer(ctx, sandboxes.GroupSealerConfig{
+		Target: getenv("FAAS_APID_SECRETD_TARGET"), CertPath: getenv("FAAS_APID_SANDBOX_CREDENTIALS_TLS_CERT_PATH"),
+		KeyPath: getenv("FAAS_APID_SANDBOX_CREDENTIALS_TLS_KEY_PATH"), CAPath: getenv("FAAS_APID_SECRETD_TLS_CA_PATH"),
+	})
+	if err != nil || sealer == nil {
+		return err
+	}
+	s.sandboxGroupSealer.Store(&sealer)
 	return nil
 }
 

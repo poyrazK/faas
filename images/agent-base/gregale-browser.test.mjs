@@ -1333,6 +1333,19 @@ test('the capture remembers visited origins and leaves the storage state tab out
   }
 });
 
+// ADR-20261208174206 §5: the browser trusts the session's broker CA by its
+// key hash when egress_trust wrote one, and adds nothing otherwise.
+test('egressTrustArgs trusts the broker CA only when its hash is there', async () => {
+  const { egressTrustArgs } = await import('./gregale-browser.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'egress-'));
+  const hash = 'n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=';
+  writeFileSync(join(dir, 'ok.spki'), hash + '\n');
+  writeFileSync(join(dir, 'bad.spki'), 'x --evil-flag\n');
+  assert.deepEqual(egressTrustArgs(join(dir, 'ok.spki')), [`--ignore-certificate-errors-spki-list=${hash}`]);
+  assert.deepEqual(egressTrustArgs(join(dir, 'bad.spki')), []);
+  assert.deepEqual(egressTrustArgs(join(dir, 'missing.spki')), []);
+});
+
 // ADR-20261208072512 §1: a full-page screenshot.
 test('act takes --full-page with a screenshot, not on mcp', () => {
   const shot = '/workspace/.gregale-screenshot-11111111-2222-3333-4444-555555555555.jpg';
