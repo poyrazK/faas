@@ -23,7 +23,7 @@ import (
 // arguments declared without a value; secrets are the top-level secret
 // definitions. Options are nil when the service declares none, or when its
 // build context has no Dockerfile and therefore builds with Railpack.
-func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env map[string]string, secrets map[string]any, context, dockerfile string) (*api.DockerfileBuildOptions, []string, error) {
+func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env map[string]string, secrets map[string]any, context, dockerfile string, serviceImage composeServiceImage) (*api.DockerfileBuildOptions, []string, error) {
 	declared, ok := build.(map[string]any)
 	if !ok {
 		return nil, nil, nil
@@ -59,7 +59,10 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 	warnings = append(warnings, sshWarnings...)
 	options := &api.DockerfileBuildOptions{Args: args, Secrets: buildSecrets, SSH: buildSSH, Inline: inline}
 	warnings = append(warnings, composeBuildTimeOptions(declared, options)...)
-	contexts, contextWarnings := composeBuildContexts(fsys, declared["additional_contexts"], context)
+	contexts, contextWarnings, err := composeBuildContexts(fsys, declared["additional_contexts"], context, serviceImage)
+	if err != nil {
+		return nil, nil, err
+	}
 	options.Contexts = contexts
 	warnings = append(warnings, contextWarnings...)
 	if raw, ok := declared["target"]; ok && raw != nil {

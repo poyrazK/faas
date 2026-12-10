@@ -1499,6 +1499,7 @@ var StartupCrashCauseHint = startupCrashCauseHint
 var WaitAppReadiness = waitAppReadiness
 var PrintSecretDeliveryOverview = printSecretDeliveryOverview
 var SecretDeliveryRowLabel = secretDeliveryRowLabel
+var SecretClassDeliveryStatus = secretClassDeliveryStatus
 var InspectRuntime = inspectRuntime
 var InspectResources = inspectResources
 var InspectUnavailable = inspectUnavailable
@@ -3749,3 +3750,29 @@ func DataAPIMoveNextFlags(args ...string) (again, state string) {
 func ReleaseFailureOutputForTest(ctx context.Context, client testReleaseTaskClient, slug, deploymentID string, secrets []string) string {
 	return testReleaseFailureOutput(ctx, client, slug, deploymentID, secrets)
 }
+
+var ServeCompletedRestart = serveCompletedRestart
+
+// SandboxCredentialFlags exposes sandboxCredentialFlags (ADR-20261208174206).
+func SandboxCredentialFlags(groups, inline []string, getenv func(string) (string, bool)) ([]api.SandboxCredential, error) {
+	return sandboxCredentialFlags(groups, inline, getenv)
+}
+
+// SandboxJobSecretRefs exposes sandboxJobSecretRefs.
+func SandboxJobSecretRefs(items []string) ([]api.SandboxJobSecretRef, error) {
+	return sandboxJobSecretRefs(items)
+}
+
+// RedactCommandOutput exposes redactCommandOutput.
+func RedactCommandOutput(line string) string { return redactCommandOutput(line) }
+
+// ReleaseOutputLines exposes releaseOutputLines.
+func ReleaseOutputLines(stdout, stderr string, truncated bool) []string {
+	return releaseOutputLines(stdout, stderr, truncated)
+}
+
+var (
+	SetDataAPIScaleOut            = setDataAPIScaleOut
+	ReportDataAPIScaleOut         = reportDataAPIScaleOut
+	ErrDataAPIScaleOutUnavailable = errDataAPIScaleOutUnavailable
+)

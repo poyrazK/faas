@@ -98,6 +98,12 @@ const (
 	// Scheduled release outcomes share the outbox (ADR-20261021152201).
 	ReleaseApprovalEventScheduleStarted = "schedule_started"
 	ReleaseApprovalEventScheduleBlocked = "schedule_blocked"
+	// Changes held in a protected project environment share the outbox
+	// (ADR-20261205155648).
+	ReleaseApprovalEventEnvironmentChangeRequested = "environment_change_requested"
+	ReleaseApprovalEventEnvironmentChangeApproved  = "environment_change_approved"
+	ReleaseApprovalEventEnvironmentChangeRejected  = "environment_change_rejected"
+	ReleaseApprovalEventEnvironmentChangeExpired   = "environment_change_expired"
 
 	ReleaseApprovalEventPending   = "pending"
 	ReleaseApprovalEventDelivered = "delivered"

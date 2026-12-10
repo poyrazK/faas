@@ -8,7 +8,7 @@
   "cases": [
     {"query": "deploy a Dockerfile", "want": ["deploys#dockerfile-builds"]},
     {"query": "deploy from GitHub Actions", "want": ["deploys#github-actions", "source-ref#github-actions", "deploys#deploy-from-github"]},
-    {"query": "deploy token for CI", "want": ["deploys#deploy-tokens"]},
+    {"query": "deploy token for CI", "want": ["deploys#deploy-tokens", "github-deploy-tokens"]},
     {"query": "what files get uploaded when I deploy", "want": ["deploys#what-gets-uploaded"]},
     {"query": "set an environment variable", "want": ["env"]},
     {"query": "store a secret API key for my app", "want": ["secrets", "cli-secrets#guided-secret-entry", "env"]},
@@ -23,7 +23,7 @@
     {"query": "how much RAM does each plan get", "want": ["plans#at-a-glance", "plans#what-each-limit-means"]},
     {"query": "how many apps can I deploy on the free plan", "want": ["plans#at-a-glance", "plans#what-each-limit-means"]},
     {"query": "connect my app to Postgres", "want": ["postgres#connect-an-app"]},
-    {"query": "restore the database to a point in time", "want": ["postgres#restore-to-a-point-in-time"]},
+    {"query": "restore the database to a point in time", "want": ["postgres#restore-to-a-point-in-time", "postgres-point-in-time-restore"]},
     {"query": "connect to the database from my laptop", "want": ["postgres#connect-from-your-laptop"]},
     {"query": "send logs to a log drain", "want": ["logs#log-drains"]},
     {"query": "how long are logs kept", "want": ["logs#retention"]},

@@ -498,7 +498,10 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			command, commandShell, process = builtServiceProcess(process, command, commandShell)
 			rawBuild, _ := rawService["build"].(map[string]any)
 			var buildWarnings []string
-			dockerfileBuild, buildWarnings, err = composeDockerfileBuild(fsys, s.Build, rawBuild, serviceEnv, topSecrets, ctx, df)
+			serviceImage := composeServiceImageResolver(name, func(target string) (string, bool, bool, error) {
+				return composeServiceImageOf(c.Services, target, activeProfiles, links.envFor(target, composeEnv), src)
+			})
+			dockerfileBuild, buildWarnings, err = composeDockerfileBuild(fsys, s.Build, rawBuild, serviceEnv, topSecrets, ctx, df, serviceImage)
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
 			}

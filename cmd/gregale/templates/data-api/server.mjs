@@ -99,11 +99,11 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     }
     // A drain schedule's platform cron (ADR-20261022121642 amendment 1) wakes
     // a parked API so changes other writers recorded meanwhile publish. Only
-    // invocations the platform dispatches carry x-faas-cron; the answer is
+    // invocations the platform dispatches qualify (platformCron); the answer is
     // delivery counts, and a drain publishes nothing that would not publish.
     // The same schedule embeds rows queued while parked (ADR-20261129170000
     // amendment 1); both drains share the wait.
-    if (req.method === 'POST' && req.url === changeHooksDrainPath && req.headers['x-faas-cron'] === 'true') {
+    if (req.method === 'POST' && req.url === changeHooksDrainPath && platformCron(req)) {
       if (!changes && !embedder) return problem(res, 409, 'data_api_change_hooks_off')
       const [state, embedded] = await Promise.all([changes?.drain(limits.changeHooksDrainWaitMs), embedder?.drain(limits.changeHooksDrainWaitMs)])
       const embeddings = embedded ? { embeddings: { tables: embedded.tables.map(t => ({ table: t.table, pending: t.pending, failed: t.failed })) } } : {}
@@ -116,7 +116,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     }
     // A scheduled job's platform cron names a job the owner defined; the
     // definition, not the request, chooses the function, args and subject.
-    if (req.method === 'POST' && req.url.startsWith('/__gregale/jobs/') && req.headers['x-faas-cron'] === 'true') {
+    if (req.method === 'POST' && req.url.startsWith('/__gregale/jobs/') && platformCron(req)) {
       const parsed = jobRequest(req.url)
       if (!parsed || !jobs) return problem(res, 404, 'data_api_job_unknown', { detail: 'no scheduled jobs are defined; add one with gregale data-api cron add' })
       return admitted(req, res, async () => {
@@ -211,7 +211,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     if (cap) {
       counted.capped = true
       res.setHeader('Retry-After', String(cap.retryAfter))
-      return problem(res, 429, 'data_api_monthly_cap_reached', { cap: cap.name, limit: cap.limit, observed: cap.observed, docs: 'https://gregale.dev/docs/data-api#usage-and-monthly-caps' })
+      return problem(res, 429, 'data_api_monthly_cap_reached', { cap: cap.name, limit: cap.limit, observed: cap.observed, docs: 'https://gregale.dev/docs/data-api-reference#usage-and-monthly-caps' })
     }
     const declared = Number(req.headers['content-length'] ?? 0)
     if (storage?.action === 'upload' || storage?.action === 'sessionPart') {
@@ -272,7 +272,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
             if(!deadline.check())return
             if(refusal){
               if(refusal.retry)res.setHeader('Retry-After',String(refusal.retry))
-              return problem(res,refusal.status,refusal.code,{reason:'shared_tenant',...(refusal.status===429?{limit:{requests:config.sharedBudget.requests,window_seconds:config.sharedBudget.window_seconds},observed:{available_requests:0},docs:'https://gregale.dev/docs/data-api#shared-request-budgets'}:{})})
+              return problem(res,refusal.status,refusal.code,{reason:'shared_tenant',...(refusal.status===429?{limit:{requests:config.sharedBudget.requests,window_seconds:config.sharedBudget.window_seconds},observed:{available_requests:0},docs:'https://gregale.dev/docs/data-api-reference#shared-request-budgets'}:{})})
             }
           }
           if ((config.readOnly === true || payload.gregale_read_only === true) && writes) return problem(res, 403, 'read_only_identity')
@@ -438,6 +438,16 @@ async function admitRefreshRequest(config, req, res, deadline, userLease) {
     problem(res, 503, 'data_api_refresh_unavailable')
     return false
   }
+}
+
+// platformCron reports a request the platform's cron dispatched. The gateway
+// delivers it with x-faas-invocation-source: cron and strips every other
+// x-faas-* header, including the x-faas-cron the scheduler stores, so
+// checking only that one sent every job and drain to 404 in production. A
+// public request can carry neither: the gateway strips inbound x-faas-*.
+// x-faas-cron still counts for local serving, which does not strip it.
+export function platformCron(req) {
+  return req.headers['x-faas-invocation-source'] === 'cron' || req.headers['x-faas-cron'] === 'true'
 }
 
 function problem(res, status, code, extra = {}) {

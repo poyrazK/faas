@@ -267,6 +267,7 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 		body += signerVars
 		body += renderWorkloadIdentityVars(m.WorkloadIdentity)
 		body += renderOutboundRelayVars(m.OutboundRelay, host)
+		body += renderAIGatewayVars(m.AIGateway, host)
 		if host.Role == roleComputeOnly && m.Egress.TenantGateway != nil {
 			gatewayVars, gwErr := renderTenantEgressGatewayVars(m.Egress.TenantGateway, canonicalComputeNodeName(host.Name, roleTemplating.Role(host.Role)))
 			if gwErr != nil {
@@ -535,6 +536,17 @@ func renderOutboundRelayVars(r manifest.OutboundRelay, host manifest.Host) strin
 		return "faas_vmmd_outbound_relay_tls_managed: true\n"
 	}
 	return ""
+}
+
+// renderAIGatewayVars serves the AI gateway's public host (ADR-1431) when the
+// manifest turns it on. The one control-plane switch drives the whole host:
+// the public_edge role adds it to Caddy, control_plane_service opens
+// outboundd's loopback listener behind it, and apid lists AI access tokens.
+func renderAIGatewayVars(a manifest.AIGateway, host manifest.Host) string {
+	if !a.PublicHost || host.Role != roleControlPlane {
+		return ""
+	}
+	return "faas_ai_gateway_public_enabled: true\n"
 }
 
 func renderScheddListenVars(m *manifest.Manifest) string {

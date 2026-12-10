@@ -15,6 +15,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
 	"github.com/onebox-faas/faas/pkg/apid/attention"
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
@@ -1937,14 +1938,36 @@ func (s *server) ConfigureCheckedReleaseCatalog(t *testing.T, accountID string) 
 // no auth credential mode, so the binding is reserved directly.
 func AddAuthBindingForTest(t *testing.T, e TestEnv, appID string) {
 	t.Helper()
+	addAuthBindingForTest(t, e, appID, managedpostgres.BindingStateProvisioning)
+}
+
+// AddReadyAuthBindingForTest gives appID a ready access=auth binding.
+func AddReadyAuthBindingForTest(t *testing.T, e TestEnv, appID string) {
+	t.Helper()
+	addAuthBindingForTest(t, e, appID, managedpostgres.BindingStateReady)
+}
+
+func addAuthBindingForTest(t *testing.T, e TestEnv, appID string, bindingState managedpostgres.BindingState) {
+	t.Helper()
 	store, _, databaseID := configureSourceRefManagedPostgres(t, sourceRefTestEnv{srv: e.s, store: e.store, acctID: e.acct.ID, appID: appID})
 	now := time.Now().UTC()
-	if _, _, err := store.ReserveBinding(context.Background(), managedpostgres.Binding{
+	binding, _, err := store.ReserveBinding(context.Background(), managedpostgres.Binding{
 		ID: "auth-binding-" + appID, AccountID: e.acct.ID, DatabaseID: databaseID, AppID: appID, Scope: api.DefaultEnvScope,
 		EnvironmentKey: "DATABASE_URL", Access: managedpostgres.CredentialAuth, CredentialGeneration: 1,
 		State: managedpostgres.BindingStateProvisioning, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("reserve auth binding: %v", err)
+	}
+	if bindingState != managedpostgres.BindingStateReady {
+		return
+	}
+	token := "auth-binding-lease-" + appID
+	if _, err := store.ClaimBinding(context.Background(), binding.AccountID, binding.ID, token, managedpostgres.BindingStateProvisioning, now, now.Add(time.Minute)); err != nil {
+		t.Fatalf("claim auth binding: %v", err)
+	}
+	if _, err := store.FinishBindingProvision(context.Background(), binding.ID, token, "auth-provider", "auth-secret", now); err != nil {
+		t.Fatalf("finish auth binding: %v", err)
 	}
 }
 
@@ -2974,4 +2997,22 @@ var ScanForAppStatefulShapeAtRoot = scanForAppStatefulShapeAtRoot
 func ResolveSourceDockerfileBuildOptions(sourcePath string, app state.App) (string, *api.DockerfileBuildOptions, bool, *api.Problem) {
 	build, ok, problem := resolveSourceDockerfileBuild(sourcePath, app.RootDir, app, nil)
 	return build.path, build.options, ok, problem
+}
+
+// SetAnalyticsArchiveForTest points the analytics cold tier at objects
+// (ADR 20261208165344).
+func (s *server) SetAnalyticsArchiveForTest(objects analyticsarchive.Objects) {
+	s.analyticsArchive = objects
+}
+
+// RunAnalyticsArchivePass runs one analytics archive pass at now.
+func RunAnalyticsArchivePass(s *server, now time.Time) {
+	s.runAnalyticsArchivePass(context.Background(), now, nil, &analyticsarchive.RunState{})
+}
+
+// Workload credential metrics (ADR-20261210085843).
+var WorkloadCredentialResult = workloadCredentialResult
+
+func RecordWorkloadCredential(reg prometheus.Registerer, grant, result string) {
+	newWorkloadCredentialMetrics(reg, "apid").record(grant, result)
 }

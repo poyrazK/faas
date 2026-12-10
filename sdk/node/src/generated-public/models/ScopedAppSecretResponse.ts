@@ -18,9 +18,9 @@ export type ScopedAppSecretResponse = {
   scope: string;
   key: string;
   /**
-   * Retention class applied to the named secret in this scope; ephemeral disables init and warm captures.
+   * Class applied to the named secret in this scope; ephemeral disables init and warm captures, build keeps it out of the running app.
    */
-  secret_class: 'persistent' | 'ephemeral';
+  secret_class: 'persistent' | 'ephemeral' | 'build';
   created_at: string;
   updated_at: string;
   /**

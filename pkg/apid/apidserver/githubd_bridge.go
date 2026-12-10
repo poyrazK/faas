@@ -535,6 +535,7 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	// A push held in a protected environment (ADR-20261205155648).
 	var push githubPush
 	var holdResult *state.DeploymentHoldResult
+	var hold *heldDeploy
 	kind := eventKindToDeploymentKind(req.EventKind)
 	activity := g.newDeploymentActivity(ctx, acct, app, req)
 	if steps := function.Plan.Spec.RepositoryDeferredSteps(); len(steps) > 0 {
@@ -625,7 +626,6 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 		// protected environment other than production. With protected
 		// environment approvals on, it is staged without traffic and held
 		// for an owner's or admin's approval instead (ADR-20261205155648).
-		var hold *heldDeploy
 		if g.pushHold != nil {
 			var p *api.Problem
 			push = githubPush{Scope: req.DeploymentScope, Login: deployedBy, CommitSHA: req.CommitSha}
@@ -690,7 +690,13 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	// A branch build serves the branch's copied settings: the pull request's
 	// gregale.yaml would otherwise change the production app's.
 	if g.applySettings != nil && manifest != nil && !req.EnvironmentBranch {
-		updated, undo, problem := g.applySettings(ctx, resource, app, pushSettingsManifest(manifest, params), sourcePush{Scope: req.DeploymentScope, Pusher: req.Pusher})
+		settings := pushSettingsManifest(manifest, params)
+		if hold != nil {
+			// A held push's function settings are refused if they would
+			// change anything, rather than dropped.
+			settings = manifest
+		}
+		updated, undo, problem := g.applySettings(ctx, resource, app, settings, sourcePush{Scope: req.DeploymentScope, Pusher: req.Pusher, HeldIn: hold.environmentSlug()})
 		if problem != nil {
 			if spooled != req.SourcePath {
 				_ = os.Remove(spooled)

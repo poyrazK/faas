@@ -2,6 +2,7 @@ package reposcan
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -22,7 +23,6 @@ func TestComposeBuildContexts(t *testing.T) {
         base: docker-image://alpine:3.20
         docs: "https://github.com/acme/docs.git#main:site"
         outside: ../../other-repo
-        db: service:db
         private: git@github.com:acme/x.git
         missing: ../libs/nope
         absolute: /srv/shared
@@ -35,7 +35,6 @@ func TestComposeBuildContexts(t *testing.T) {
 			},
 			[]string{
 				`build.additional_contexts.outside ignored: "../../other-repo" is outside the uploaded project or repository`,
-				"build.additional_contexts.db ignored: another service's image (service:) is not supported yet",
 				`build.additional_contexts.private ignored: "git@github.com:acme/x.git" is not supported`,
 				`build.additional_contexts.missing ignored: "../libs/nope" is not a directory in the source`,
 				`build.additional_contexts.absolute ignored: "/srv/shared" is outside the uploaded source`,
@@ -66,6 +65,55 @@ func TestComposeBuildContexts(t *testing.T) {
 				if !containsWarning(result.Warnings, want) {
 					t.Errorf("warnings %q lack %q", result.Warnings, want)
 				}
+			}
+		})
+	}
+}
+
+// adr: 20261209221722 — service:<name> reads an image-backed service's image;
+// unknown names and self-references refuse the scan.
+func TestComposeBuildContextsService(t *testing.T) {
+	services := `
+  tools:
+    image: ghcr.io/acme/tools:${TOOLS_TAG:-1.4}
+  worker:
+    build: ./worker
+  later:
+    image: alpine:3.20
+    profiles: [extra]
+`
+	for _, tc := range []struct {
+		name, source string
+		want         []api.DockerfileBuildContext
+		warning, err string
+	}{
+		{"image service", "service:tools", []api.DockerfileBuildContext{{Name: "ctx", Image: "ghcr.io/acme/tools:1.4"}}, "", ""},
+		{"built service", "service:worker", nil, "build.additional_contexts.ctx ignored: the service builds from source", ""},
+		{"unknown service", "service:nope", nil, "", "service:nope names no active service of this project"},
+		{"inactive profile", "service:later", nil, "", "service:later names no active service of this project"},
+		{"itself", "service:api", nil, "", "service:api is this service"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := "services:\n  api:\n    build:\n      context: ./web\n      additional_contexts:\n        ctx: " + tc.source + "\n    ports: [8080]\n" + services
+			result, err := scanCompose(t, body, "web/Dockerfile", "FROM scratch\n", "worker/Dockerfile", "FROM scratch\n")
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("scan error = %v, want %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []api.DockerfileBuildContext
+			if build := composeBuildWorkload(t, result, "api").DockerfileBuild; build != nil {
+				got = build.Contexts
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("Contexts = %+v, want %+v", got, tc.want)
+			}
+			if tc.warning != "" && !containsWarning(result.Warnings, tc.warning) {
+				t.Fatalf("warnings %q lack %q", result.Warnings, tc.warning)
 			}
 		})
 	}

@@ -73,11 +73,11 @@ created in; workload credentials live 30 minutes.
   `<PREFIX>_CREDENTIALS_URI`, as an SDK would, and lists the bucket with it, so
   verification proves the keyless path end to end. It accepts only the guest's
   own loopback URL.
-- An environment clone refuses an app holding a keyless binding during the
-  preview: clone capture copies the six keyed variables only, so it stops
-  with the `keyless_bucket_binding_unsupported` blocker. A shared or copied
-  bucket binding made for a new environment outside a captured clone stays
-  keyless, with the AWS SDK defaults when the source binding set them.
+- An environment clone copies a keyless binding as keyless (amendment 1):
+  capture records `keyless` and whether the binding owns the AWS SDK
+  defaults, and the copy sets the same variable set with a fresh,
+  undelivered key. A shared or copied bucket binding made for a new
+  environment outside a captured clone stays keyless the same way.
 - Environment qualification cannot reach a guest's loopback endpoint: for a
   keyless binding it checks the sealed variables and that the credentials URL
   names the bucket; the in-guest probe checks the credentials themselves.
@@ -154,3 +154,42 @@ its environment incomplete.
 - **Keyless by default.** Breaks code that runs outside Gregale with the
   binding's key and doubles the change in one release; revisit at GA.
 - **Any environment of the app.** Lets staging code reach production data.
+
+## Amendment 1 (2026-12-09): environment clones copy keyless bindings
+
+The preview refused a full environment clone of an app holding a keyless
+binding. Clone capture now records `keyless` on the frozen binding (present
+only when true, so keyed catalogues hash as before) and `aws_sdk_defaults`
+when the binding owns the unprefixed AWS SDK variables. The checkpoint
+expects that variable set, and the copy is created keyless with a fresh,
+undelivered key and the same variables. The `keyless_bucket_binding_unsupported`
+blocker is gone.
+
+The copy is made without the preview capability and same-name checks that
+`add bucket --keyless` runs. The source already holds a keyless binding the
+clone must reproduce. Refusing at copy time would stall a clone that capture
+accepted, and falling back to a keyed copy would hand a key to the guest. The
+copy's bucket is the clone's own fresh bucket, so the name check has nothing
+to compare against. Checkpoint clones carry the same flags on their credential
+slots and validate them, along with the key prefix, against the prepared copy.
+
+## Amendment 2 (2026-12-09): moving existing bindings off stored keys
+
+Switching meant finding each keyed binding by hand and running `keyless`
+once per binding. The CLI now helps, using the existing list and convert
+endpoints, with no new API:
+
+- `gregale app binding object-storage audit [<app>]` lists the active bindings
+  that still hand their app a stored key, for one app or every app the caller
+  can see.
+- `gregale app binding object-storage convert <app> --all` (the tree name of `keyless`, now aliased) switches each of
+  one app's stored-key bindings after one confirmation (`--yes` skips it).
+  Each conversion is its own rolling refresh, as a single switch is. A refused
+  binding does not stop the rest, and the command exits 1 when any binding did
+  not finish.
+- `gregale add bucket` without `--keyless` mentions the switch command after
+  creating a binding, but only for accounts that can see the keyless
+  capability.
+
+Both commands belong to the `object-storage-keyless-bindings` capability, so
+the CLI hides them where keyless bindings are not released.

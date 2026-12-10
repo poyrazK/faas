@@ -420,17 +420,30 @@ func configureDataAPI(ctx context.Context, client *api.Client, app api.AppRespon
 	publicAuth := openPublicAuthAfterTokenRemoval(app)
 	update := api.UpdateAppRequest{EgressPorts: &ports, RequireAuthn: &requireAuthn, PublicAuth: publicAuth, SetPublicAuth: publicAuth != nil}
 	setDataAPILifecycle(&update)
-	if _, err = client.UpdateApp(ctx, app.Slug, update); err != nil {
-		// A plan without extra egress ports reaches its database through the
-		// binding itself (ADR-20261026150000); keep the other settings.
+	// One instance serves only its engine pool's worth of requests (each
+	// waits on database round trips), so the API scales out past it instead
+	// of answering 503 (ADR-20261022203523 amendment 2). A value the app
+	// already declares stays.
+	update.ScalingPolicy = dataAPIScaleOutPolicy(app, 0, true)
+	for {
+		_, err = client.UpdateApp(ctx, app.Slug, update)
 		var apiErr *APIError
-		if !errors.As(err, &apiErr) || apiErr.Problem.Code != api.CodePlanEgressPortsNotAllowed {
+		switch {
+		case err == nil:
+		case update.ScalingPolicy != nil && dataAPIScaleOutRefused(err):
+			// An older control plane: the API works, it scales out later.
+			_ = reportDataAPIScaleOut(os.Stderr, app.Slug, errDataAPIScaleOutUnavailable)
+			update.ScalingPolicy = nil
+			continue
+		case update.EgressPorts != nil && errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodePlanEgressPortsNotAllowed:
+			// A plan without extra egress ports reaches its database through
+			// the binding itself (ADR-20261026150000); keep the other settings.
+			update.EgressPorts = nil
+			continue
+		default:
 			return err
 		}
-		update.EgressPorts = nil
-		if _, err = client.UpdateApp(ctx, app.Slug, update); err != nil {
-			return err
-		}
+		break
 	}
 	// --origins is optional: the runtime reads a missing
 	// DATA_API_ALLOWED_ORIGINS as "no browser origins". Writing it empty

@@ -128,10 +128,7 @@ func (r *flagExperimentReconciler) sweepAnalytics(ctx context.Context, now time.
 	if !ok {
 		return
 	}
-	retention := map[string]int{}
-	for _, p := range []api.Plan{api.PlanFree, api.PlanHobby, api.PlanPro, api.PlanScale} {
-		retention[string(p)] = p.AnalyticsRetentionDays()
-	}
+	retention := analyticsRetentionByPlan()
 	if _, err := store.SweepAnalyticsEvents(ctx, now, retention, api.AnalyticsSweepBatch, analyticsSweepBatches); err != nil {
 		r.warn(ctx, "product analytics: retention sweep failed", err)
 	}

@@ -235,16 +235,38 @@ func validateWorkerPlan(req *api.UpdateAppRequest, acct state.Account, limits ap
 // answered exactly like the unknown field it is to an N-1 apid. Keeping the
 // stored value, or clearing it to 0, is always allowed, so a read-modify-write
 // of another policy field never fails for an account that was delisted.
-func validatePerInstanceConcurrency(requested int, acct state.Account, app state.App) *api.Problem {
+//
+// A Data API app (its runtime's lifecycle hooks stored, or set by the same
+// request) may declare up to the largest engine pool plus
+// api.DataAPIPerInstanceHeadroom without the gate (ADR-20261022203523
+// amendment 2): its instance's throughput is its pool's, so it scales out
+// instead of shedding requests it cannot serve.
+func validatePerInstanceConcurrency(requested int, acct state.Account, app state.App, req *api.UpdateAppRequest) *api.Problem {
 	stored := 0
 	if app.ScalingPolicy != nil {
 		stored = app.ScalingPolicy.PerInstanceConcurrency
 	}
-	if requested != 0 && requested != stored && !api.PerInstanceConcurrencyEnabled(acct.ID) {
+	if requested != 0 && requested != stored && !api.PerInstanceConcurrencyEnabled(acct.ID) && !dataAPIPerInstanceAllowed(requested, app, req) {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
 			"Invalid scaling policy", "unknown field(s): per_instance_concurrency")
 	}
 	return api.ValidatePerInstanceConcurrency(acct.Plan, requested)
+}
+
+// dataAPIPerInstanceAllowed reports whether a Data API app may declare
+// requested without the per-instance concurrency gate.
+func dataAPIPerInstanceAllowed(requested int, app state.App, req *api.UpdateAppRequest) bool {
+	if requested < 1 || requested > api.DataAPIMaxPoolConnections+api.DataAPIPerInstanceHeadroom {
+		return false
+	}
+	before, after := app.Manifest.BeforeCheckpoint, app.Manifest.AfterRestore
+	if req != nil && req.BeforeCheckpoint != nil {
+		before = req.BeforeCheckpoint
+	}
+	if req != nil && req.AfterRestore != nil {
+		after = req.AfterRestore
+	}
+	return api.IsDataAPILifecycle(before, after)
 }
 
 func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api.Limits, app state.App) *api.Problem {
@@ -919,7 +941,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 				"Invalid scaling policy",
 				fmt.Sprintf("wake_max_queue_wait_seconds must be between 0 and %d", api.WakeQueueMaxWaitSeconds))
 		}
-		if problem := validatePerInstanceConcurrency(sp.PerInstanceConcurrency, acct, app); problem != nil {
+		if problem := validatePerInstanceConcurrency(sp.PerInstanceConcurrency, acct, app, req); problem != nil {
 			return problem
 		}
 		// Worker-class carve-out (PR-D): live here in the validator
@@ -3509,83 +3531,207 @@ func appRestartRefusal(app state.App) *api.Problem {
 }
 
 func (s *server) restartApp(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	fresh := false
-	if raw := r.URL.Query().Get("fresh"); raw != "" {
-		parsed, err := strconv.ParseBool(raw)
-		if err != nil {
-			api.WriteProblem(w, api.ErrValidation("fresh must be true or false"))
-			return
-		}
-		fresh = parsed
+	fresh, prob := restartFreshParam(r)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
 	}
 	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
 	if !ok {
+		return
+	}
+	refreshScope, prob := s.restartRefreshScope(r, app, fresh)
+	if prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
 	if app.Status != state.AppActive {
 		api.WriteProblem(w, appRestartRefusal(app))
 		return
 	}
-	claimed, err := claimAppRestart(r.Context(), s.store, app.ID)
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not restart app"))
-		return
-	}
-	if !claimed {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
-			"Restart already in progress", "wait for the accepted restart to finish before retrying"))
-		return
-	}
-	if fresh {
-		// Stamp the operation boundary in the API request, once. The durable
-		// scheduler handoff may replay; restamping there would make each retry's
-		// already-booted replacement look stale again.
-		if _, err := state.InvalidateAppSnapshots(r.Context(), s.store, app.ID); err != nil {
-			if releaseErr := releaseAppRestartClaim(r.Context(), s.store, app.ID); releaseErr != nil {
-				s.log.Error("runtime config restart: release failed claim", "app", app.ID, "err", releaseErr)
-			}
-			api.WriteProblem(w, api.ErrCapacity("could not invalidate application snapshots"))
+	if refreshScope != "" {
+		running, err := s.scopeHasResidentInstances(r.Context(), app.ID, refreshScope)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not read the environment's instances"))
+			return
+		}
+		if !running {
+			writeJSON(w, http.StatusOK, api.AppRestartNotRunningResponse{NotRunning: true})
 			return
 		}
 	}
+	if prob := s.claimRestart(r.Context(), app.ID, fresh, refreshScope); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	wakeID := s.newRestartWakeID(app.ID)
+	if prob := s.queueRestart(r.Context(), app, wakeID, fresh, refreshScope); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	s.auditRestart(r.Context(), acct, app, wakeID, fresh, refreshScope)
+	writeJSON(w, http.StatusAccepted, api.AppRestartResponse{WakeID: wakeID})
+}
+
+func restartFreshParam(r *http.Request) (bool, *api.Problem) {
+	raw := r.URL.Query().Get("fresh")
+	if raw == "" {
+		return false, nil
+	}
+	fresh, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, api.ErrValidation("fresh must be true or false")
+	}
+	return fresh, nil
+}
+
+// claimRestart takes the app's single-flight restart claim and, for a fresh
+// restart, stamps the operation boundary in the API request, once. The
+// durable scheduler handoff may replay; restamping there would make each
+// retry's already-booted replacement look stale again. A scoped restart
+// stamps and invalidates only its scope, so production keeps its snapshots
+// when staging restarts.
+func (s *server) claimRestart(ctx context.Context, appID string, fresh bool, scope string) *api.Problem {
+	claimed, err := claimAppRestart(ctx, s.store, appID)
+	if err != nil {
+		return api.ErrCapacity("could not restart app")
+	}
+	if !claimed {
+		return api.NewProblem(http.StatusConflict, api.CodeConflict,
+			"Restart already in progress", "wait for the accepted restart to finish before retrying")
+	}
+	if !fresh {
+		return nil
+	}
+	if scope != "" {
+		_, err = state.InvalidateAppSnapshotsInScope(ctx, s.store, appID, scope)
+	} else {
+		_, err = state.InvalidateAppSnapshots(ctx, s.store, appID)
+	}
+	if err != nil {
+		s.releaseRestartClaim(ctx, appID)
+		return api.ErrCapacity("could not invalidate application snapshots")
+	}
+	return nil
+}
+
+func (s *server) releaseRestartClaim(ctx context.Context, appID string) {
+	if err := releaseAppRestartClaim(ctx, s.store, appID); err != nil {
+		s.log.Error("runtime config restart: release failed claim", "app", appID, "err", err)
+	}
+}
+
+func (s *server) newRestartWakeID(appID string) string {
 	wakeUUID, err := uuid.NewV7()
 	if err != nil {
 		wakeUUID = uuid.New()
-		s.log.Warn("app restart: uuid.NewV7 failed, fell back to v4", "app", app.ID, "err", err)
+		s.log.Warn("app restart: uuid.NewV7 failed, fell back to v4", "app", appID, "err", err)
 	}
-	wakeID := wakeUUID.String()
+	return wakeUUID.String()
+}
+
+// queueRestart hands the claimed restart to schedd. A fresh restart is
+// durably queued and releases the claim when it cannot be; the plain restart
+// notification is a hint like the park/wake endpoints: the app remains safely
+// parked and the reaper reconciles that state, so its failure is logged and
+// the restart stays accepted.
+func (s *server) queueRestart(ctx context.Context, app state.App, wakeID string, fresh bool, scope string) *api.Problem {
 	channel := db.NotifyAppChanged
 	payload := fmt.Sprintf(`{"kind":"restart","slug":"%s","app_id":"%s","wake_id":"%s"}`,
 		app.Slug, app.ID, wakeID)
 	if fresh {
 		channel = db.NotifyRuntimeConfigRestart
-		payload = fmt.Sprintf(`{"app_id":"%s","wake_id":"%s"}`, app.ID, wakeID)
+		payload = runtimeConfigRestartPayload(app.ID, wakeID, scope)
 	}
-	if err := s.notif.Notify(r.Context(), channel, payload); err != nil {
-		if fresh {
-			if releaseErr := releaseAppRestartClaim(r.Context(), s.store, app.ID); releaseErr != nil {
-				s.log.Error("runtime config restart: release failed claim", "app", app.ID, "err", releaseErr)
-			}
-			api.WriteProblem(w, api.ErrCapacity("could not queue runtime configuration restart"))
-			return
-		}
-		// pg_notify is a hint like the existing park/wake endpoints. The
-		// app remains safely parked and the reaper reconciles that state;
-		// preserve the accepted response and log the transient failure.
-		s.log.Warn("app restart: notify schedd failed", "app", app.ID, "err", err)
+	err := s.notif.Notify(ctx, channel, payload)
+	if err == nil {
+		return nil
 	}
+	if fresh {
+		s.releaseRestartClaim(ctx, app.ID)
+		return api.ErrCapacity("could not queue runtime configuration restart")
+	}
+	s.log.Warn("app restart: notify schedd failed", "app", app.ID, "err", err)
+	return nil
+}
+
+func (s *server) auditRestart(ctx context.Context, acct state.Account, app state.App, wakeID string, fresh bool, scope string) {
 	auditKind := "app.restart_requested"
 	if fresh {
 		auditKind = "app.runtime_config_restart_requested"
 	}
-	s.audit.Emit(r.Context(), auditKind, &acct.ID, map[string]any{
+	s.audit.Emit(ctx, auditKind, &acct.ID, map[string]any{
 		"app_id":  app.ID,
 		"slug":    app.Slug,
 		"wake_id": wakeID,
 		"fresh":   fresh,
+		"scope":   scope,
 	})
-	s.log.Info("app restart requested", "app", app.ID, "account", acct.ID, "wake_id", wakeID, "fresh", fresh)
-	writeJSON(w, http.StatusAccepted, api.AppRestartResponse{WakeID: wakeID})
+	s.log.Info("app restart requested", "app", app.ID, "account", acct.ID, "wake_id", wakeID, "fresh", fresh, "scope", scope)
+}
+
+// restartRefreshScope resolves a fresh restart's optional ?scope= to the
+// deployment scope schedd refreshes, the way a secret write resolves it, so
+// `env set --env staging --restart` replaces staging's instances and leaves
+// production running. "" refreshes every live deployment: no scope was
+// named, or it names the default or preview lane, which a scoped refresh
+// does not select (schedd scopes refreshes to project environments only).
+func (s *server) restartRefreshScope(r *http.Request, app state.App, fresh bool) (string, *api.Problem) {
+	if r.URL.Query().Get("scope") == "" {
+		return "", nil
+	}
+	if !fresh {
+		return "", api.ErrValidation("scope applies only to a fresh restart; add fresh=true")
+	}
+	scope, _, prob := s.appScopeFromQuery(r, app, false)
+	if prob != nil {
+		return "", prob
+	}
+	if !api.ValidProjectEnvironmentSlug(scope) {
+		return "", nil
+	}
+	return scope, nil
+}
+
+// scopeHasResidentInstances reports whether a deployment of scope has an
+// instance a scoped runtime-config refresh would replace (schedd's
+// runtimeConfigResident states). With none, schedd's scoped refresh does no
+// work and no instance ever carries the wake id a caller would wait on. It
+// reads live rows only, not the app's retained wake history.
+func (s *server) scopeHasResidentInstances(ctx context.Context, appID, scope string) (bool, error) {
+	deployments, err := s.store.ListDeploymentsForApp(ctx, appID, 0, 0)
+	if err != nil {
+		return false, err
+	}
+	inScope := make(map[string]bool)
+	for _, deployment := range deployments {
+		if deployment.Scope == scope {
+			inScope[deployment.ID] = true
+		}
+	}
+	instances, err := state.ListLiveInstancesForApp(ctx, s.store, appID)
+	if err != nil {
+		return false, err
+	}
+	for _, instance := range instances {
+		if !inScope[instance.DeploymentID] {
+			continue
+		}
+		switch state.State(instance.State) {
+		case state.StateWaking, state.StateColdBooting, state.StateRunning, state.StateWarm, state.StateFrozen, state.StateDraining:
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func runtimeConfigRestartPayload(appID, wakeID, scope string) string {
+	payload := map[string]string{"app_id": appID, "wake_id": wakeID}
+	if scope != "" {
+		payload["scope"] = scope
+	}
+	raw, _ := json.Marshal(payload)
+	return string(raw)
 }
 
 type appStatusCompareAndSetter interface {
