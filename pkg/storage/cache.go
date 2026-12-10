@@ -226,10 +226,15 @@ type LocalCacheBackend struct {
 	mu       sync.Mutex
 	// driveDeltas makes Put upload snapshot drives as deltas against their
 	// layer (drive_delta_cache.go).
-	driveDeltas  atomic.Bool
-	touchQueue   chan string
-	touchPending sync.Map // cache path -> struct{}
-	chtimes      func(string, time.Time, time.Time) error
+	driveDeltas atomic.Bool
+	// memDeltaBases holds, under mu, the base of each local-only pause
+	// capture memory written with one, until PublishLocal uploads it as a
+	// delta (mem_delta.go). It is not persisted: after a restart the upload
+	// sends the whole image.
+	memDeltaBases map[string]string
+	touchQueue    chan string
+	touchPending  sync.Map // cache path -> struct{}
+	chtimes       func(string, time.Time, time.Time) error
 	// observer is the optional CacheObserver sink. The field is
 	// guarded by mu; readers take a copy under lock (see
 	// recordStaleFallback) so an operator-set observer is visible
@@ -768,7 +773,7 @@ func (c *LocalCacheBackend) fetchFromParent(ctx context.Context, key, parentKey 
 	}
 	defer func() { _ = rc.Close() }()
 	var src io.Reader = rc
-	if isSnapshotDriveKey(key) {
+	if isSnapshotDriveKey(key) || isMemDeltaKey(key) {
 		drive, cleanup, derr := c.fetchedDrive(ctx, key, rc)
 		if derr != nil {
 			return nil, fmt.Errorf("storage: cache: get %q: %w", key, derr)
@@ -1292,6 +1297,7 @@ func (c *LocalCacheBackend) evictCache(key string) {
 	defer c.mu.Unlock()
 	// A deferred fill of a deleted key must not be installed afterwards.
 	delete(c.pending, key)
+	delete(c.memDeltaBases, key)
 	path, metaPath := c.cacheFileFor(key)
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		_ = err

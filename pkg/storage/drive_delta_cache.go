@@ -37,7 +37,7 @@ func (c *LocalCacheBackend) DriveDeltas() bool { return c.driveDeltas.Load() }
 // than risk handing out the payload. The cost is one open and an 8-byte read
 // of a local file, for snapshot drive keys only.
 func isDriveDeltaPayload(key, path string) bool {
-	if !isSnapshotDriveKey(key) {
+	if !isSnapshotDriveKey(key) && !isMemDeltaKey(key) {
 		return false
 	}
 	f, err := os.Open(path) //nolint:forbidigo // path is the local parent's own file for key.
@@ -54,10 +54,13 @@ func isDriveDeltaPayload(key, path string) bool {
 }
 
 // putParent uploads the spooled artifact for key. A snapshot drive with a
-// layer goes up as a delta when deltas are on and the layer is on this node;
-// anything else, or any failure to build the delta, uploads the whole file.
+// layer goes up as a delta when deltas are on and the layer is on this node,
+// and a pause capture's memory with a base (vmmd hands one only with its
+// sandbox_capture_deltas switch on) goes up as a delta against it; anything
+// else, or any failure to build the delta, uploads the whole file.
 func (c *LocalCacheBackend) putParent(ctx context.Context, key, parentKey string, spool *os.File, src io.Reader) error {
-	if source, ok := src.(DriveDeltaSource); ok && c.driveDeltas.Load() && isSnapshotDriveKey(key) && source.BaseKey != "" {
+	source, ok := src.(DriveDeltaSource)
+	if ok && source.BaseKey != "" && (c.driveDeltas.Load() && isSnapshotDriveKey(key) || isMemDeltaKey(key)) {
 		delta, err := c.buildDriveDelta(ctx, key, spool, source.BaseKey)
 		if err == nil {
 			defer func() {
@@ -84,8 +87,8 @@ func (c *LocalCacheBackend) buildDriveDelta(ctx context.Context, key string, dri
 	if err := validateKey(baseKey); err != nil {
 		return nil, err
 	}
-	if isSnapshotDriveKey(baseKey) {
-		return nil, fmt.Errorf("base %q is itself a snapshot drive", baseKey)
+	if err := checkDeltaBase(key, baseKey); err != nil {
+		return nil, err
 	}
 	basePath, local, err := c.LocalPath(baseKey)
 	if err != nil {
@@ -148,8 +151,14 @@ func (c *LocalCacheBackend) rebuildDriveDelta(ctx context.Context, key string, r
 	if err != nil {
 		return nil, err
 	}
-	if isSnapshotDriveKey(h.baseKey) {
-		return nil, fmt.Errorf("storage: drive delta %q: base %q is a snapshot drive", key, h.baseKey)
+	if err := checkDeltaBase(key, h.baseKey); err != nil {
+		return nil, fmt.Errorf("storage: drive delta %q: %w", key, err)
+	}
+	// A memory delta's base may itself be a delta: fetching it rebuilds it
+	// first, at most SandboxCaptureDeltaChainMax deep.
+	ctx, err = deeperDeltaRebuild(ctx, key)
+	if err != nil {
+		return nil, err
 	}
 	basePath, local, err := c.LocalPath(h.baseKey)
 	if err == nil && !local {
