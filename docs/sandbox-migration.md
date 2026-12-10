@@ -280,7 +280,7 @@ gregale sandbox session network $SANDBOX_ID --allow github.com --allow pypi.org
 gregale sandbox session network $SANDBOX_ID --clear-credentials
 ```
 
-The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), `credentials`, or both. The TypeScript SDK has `sandbox.updateNetwork({ allow, deny, credentials })` and the Python SDK `sandbox.update_network(allow=..., deny=..., credentials=...)`.
+The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), `credentials`, or both. The TypeScript SDK has `sandbox.updateNetwork({ allow, deny, credentials })` the Python SDK `sandbox.update_network(allow=..., deny=..., credentials=...)`, and the OpenAI Agents SDK sandbox `session.updateNetwork({ allow, deny, credentials })`.
 
 - **Replacement.** `allow` and `deny` replace the session's rules whole; `credentials` replaces its credentials whole, and `[]` removes them. What you leave out is kept.
 - **Bounds.** The account's egress policy still bounds every rule. You can widen a session's rules up to the account's, never past them.
