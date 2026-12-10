@@ -26,7 +26,8 @@ class CreateDeployTokenRequest:
     agent: bool | Unset = UNSET
     """Mint an app-bound headless MCP credential. Omit for a standard deploy token."""
     scopes: list[CreateDeployTokenRequestScopesItem] | Unset = UNSET
-    """Requires agent=true. Agent and apps:read are included; omitted scopes also include deploy:write."""
+    """Requires agent=true. Use logs:read alone for an app runtime logs-only token. Other sets include agent and
+    apps:read; omitted scopes also include deploy:write."""
     label: str | Unset = UNSET
     expires_at: datetime.datetime | Unset = UNSET
     """Optional future expiry; defaults to 90 days and is capped at 365 days."""

@@ -18,7 +18,7 @@ var composeAppliedServiceKeys = map[string]bool{
 	"build": true, "command": true, "cpus": true, "depends_on": true, "deploy": true, "entrypoint": true,
 	"env_file": true, "environment": true, "expose": true, "healthcheck": true, "image": true,
 	"mem_limit": true, "ports": true, "profiles": true, "scale": true, "secrets": true, "configs": true,
-	"stop_grace_period": true, "stop_signal": true, "user": true, "working_dir": true,
+	"stop_grace_period": true, "stop_signal": true, "ulimits": true, "user": true, "working_dir": true,
 	"hostname": true, "extra_hosts": true,
 }
 
@@ -55,7 +55,6 @@ var composeServiceKeyReasons = map[string]string{
 	"security_opt":    composeKernelReason,
 	"devices":         composeKernelReason,
 	"sysctls":         composeKernelReason,
-	"ulimits":         composeKernelReason,
 	"pid":             composeKernelReason,
 	"ipc":             composeKernelReason,
 	"userns_mode":     composeKernelReason,
@@ -68,6 +67,14 @@ var composeServiceKeyReasons = map[string]string{
 	"mac_address":     composeGuestNetReason,
 	"pull_policy":     "images are pulled when a deployment starts; see `gregale deploy --image`",
 	"platform":        "services run on linux/amd64",
+}
+
+// composeAppliedBuildKeys are the build keys the builder applies
+// (ADR-20261019142544, ADR-20261208130000 and the ADRs they link).
+var composeAppliedBuildKeys = map[string]bool{
+	"context": true, "dockerfile": true, "dockerfile_inline": true, "args": true, "target": true,
+	"secrets": true, "ssh": true, "cache_from": true, "network": true, "extra_hosts": true,
+	"shm_size": true, "ulimits": true, "labels": true, "additional_contexts": true,
 }
 
 // composeServiceKeyWarnings reports the keys of one service that the scan
@@ -90,10 +97,12 @@ func composeServiceKeyWarnings(raw map[string]any) []string {
 	if build, ok := raw["build"].(map[string]any); ok {
 		for _, key := range slices.Sorted(maps.Keys(build)) {
 			switch {
-			case key == "context" || key == "dockerfile" || key == "args" || key == "target" || key == "secrets" || key == "ssh" || key == "dockerfile_inline" || strings.HasPrefix(key, "x-"):
+			case composeAppliedBuildKeys[key] || strings.HasPrefix(key, "x-"):
 				continue
+			case key == "cache_to":
+				warnings = append(warnings, "build.cache_to ignored: Gregale keeps its own build cache for each app")
 			default:
-				warnings = append(warnings, fmt.Sprintf("build.%s ignored: the builder uses only build.context, build.dockerfile, build.dockerfile_inline, build.args, build.target, build.secrets and build.ssh", key))
+				warnings = append(warnings, fmt.Sprintf("build.%s ignored: the builder uses only build.%s", key, strings.Join(slices.Sorted(maps.Keys(composeAppliedBuildKeys)), ", build.")))
 			}
 		}
 	}

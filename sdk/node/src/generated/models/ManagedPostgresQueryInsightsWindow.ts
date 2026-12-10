@@ -3,6 +3,6 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Time range in seconds to include in the statement statistics.
+ * Relative lookback in seconds. The server uses 3600 when the request has no window.
  */
 export type ManagedPostgresQueryInsightsWindow = number;

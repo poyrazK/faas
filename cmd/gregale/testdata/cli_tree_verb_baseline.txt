@@ -9,7 +9,6 @@ postgres cancel-query  # hyphenated cancel-query, verb cancel-query
 postgres errors  # verb errors
 postgres import-status  # hyphenated import-status, verb import-status
 postgres maintenance  # verb maintenance
-postgres queries  # verb queries
 postgres recovery-region  # hyphenated recovery-region, verb recovery-region
 postgres restore-drill  # hyphenated restore-drill, verb restore-drill
 postgres sessions  # verb sessions

@@ -98,6 +98,34 @@ func (q *Queries) BuildRunner(ctx context.Context, db DBTX, id pgtype.UUID) (Bui
 	return i, err
 }
 
+const consumerCredentialSealed = `-- name: ConsumerCredentialSealed :one
+SELECT c.account_id::text AS account_id, c.sealed_value FROM consumer_credentials c
+  JOIN api_consumers k ON k.id = c.consumer_id
+ WHERE c.consumer_id = $1::uuid AND c.name = $2::text
+   AND c.app_id = $3::uuid AND k.app_id = c.app_id
+   AND k.status = 'active' AND k.revoked_at IS NULL
+`
+
+type ConsumerCredentialSealedParams struct {
+	ConsumerID pgtype.UUID
+	Name       string
+	AppID      pgtype.UUID
+}
+
+type ConsumerCredentialSealedRow struct {
+	AccountID   string
+	SealedValue []byte
+}
+
+// An active consumer's value for one field of the named app
+// (ADR-20261206150000 §3), with the account it was sealed for.
+func (q *Queries) ConsumerCredentialSealed(ctx context.Context, db DBTX, arg ConsumerCredentialSealedParams) (ConsumerCredentialSealedRow, error) {
+	row := db.QueryRow(ctx, consumerCredentialSealed, arg.ConsumerID, arg.Name, arg.AppID)
+	var i ConsumerCredentialSealedRow
+	err := row.Scan(&i.AccountID, &i.SealedValue)
+	return i, err
+}
+
 const countDeveloperOpensSince = `-- name: CountDeveloperOpensSince :one
 SELECT count(*)::integer AS opens FROM secret_developer_open_audit
  WHERE user_id = $1::uuid AND opened_at >= $2::timestamptz
@@ -241,6 +269,30 @@ type InsertJobSecretOpenAuditParams struct {
 
 func (q *Queries) InsertJobSecretOpenAudit(ctx context.Context, db DBTX, arg InsertJobSecretOpenAuditParams) error {
 	_, err := db.Exec(ctx, insertJobSecretOpenAudit, arg.NodeID, arg.JobID, arg.Via)
+	return err
+}
+
+const insertSandboxCredentialSealAudit = `-- name: InsertSandboxCredentialSealAudit :exec
+INSERT INTO sandbox_credential_seal_audit (account_id, group_id, key, credential_set, created_by)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::uuid, $5::text)
+`
+
+type InsertSandboxCredentialSealAuditParams struct {
+	AccountID     pgtype.UUID
+	GroupID       pgtype.UUID
+	Key           string
+	CredentialSet pgtype.UUID
+	CreatedBy     string
+}
+
+func (q *Queries) InsertSandboxCredentialSealAudit(ctx context.Context, db DBTX, arg InsertSandboxCredentialSealAuditParams) error {
+	_, err := db.Exec(ctx, insertSandboxCredentialSealAudit,
+		arg.AccountID,
+		arg.GroupID,
+		arg.Key,
+		arg.CredentialSet,
+		arg.CreatedBy,
+	)
 	return err
 }
 
@@ -694,6 +746,31 @@ func (q *Queries) SecretGrantValid(ctx context.Context, db DBTX, arg SecretGrant
 	var valid bool
 	err := row.Scan(&valid)
 	return valid, err
+}
+
+const secretGroupValueSealed = `-- name: SecretGroupValueSealed :one
+SELECT g.id AS group_id, v.ciphertext FROM secret_groups g
+  JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = g.account_id
+ WHERE g.account_id = $1::uuid AND g.name = $2::text AND v.key = $3::text
+`
+
+type SecretGroupValueSealedParams struct {
+	AccountID pgtype.UUID
+	Name      string
+	Key       string
+}
+
+type SecretGroupValueSealedRow struct {
+	GroupID    pgtype.UUID
+	Ciphertext []byte
+}
+
+// A secret group value of the account's own group (ADR-20261208174206 §4).
+func (q *Queries) SecretGroupValueSealed(ctx context.Context, db DBTX, arg SecretGroupValueSealedParams) (SecretGroupValueSealedRow, error) {
+	row := db.QueryRow(ctx, secretGroupValueSealed, arg.AccountID, arg.Name, arg.Key)
+	var i SecretGroupValueSealedRow
+	err := row.Scan(&i.GroupID, &i.Ciphertext)
+	return i, err
 }
 
 const snapshotSealedKey = `-- name: SnapshotSealedKey :one

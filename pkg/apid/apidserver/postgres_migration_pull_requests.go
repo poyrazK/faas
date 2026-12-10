@@ -2,7 +2,9 @@ package apidserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -110,7 +112,7 @@ func (s *server) postgresMigrationPRSource(ctx context.Context, binding state.Gi
 	if problem != nil {
 		return postgresrehearsal.PRSource{}, ci.ErrGitHubUnavailable
 	}
-	source, readErr := postgresrehearsal.ReadPRSource(stream.Body, root, base)
+	source, readErr := postgresrehearsal.ReadPRSourceWithTrafficPreview(stream.Body, root, base)
 	if readErr != nil {
 		// The compressed stream is bounded by githubd. Drain it to collect
 		// the final commit identity and distinguish a malformed archive from
@@ -135,6 +137,51 @@ func (s *server) publishPostgresMigrationPR(ctx context.Context, binding state.G
 	req := &githubdpb.WritePostgresMigrationCheckRequest{AccountId: binding.AccountID, InstallationId: binding.InstallID,
 		RepoFullName: binding.RepoFullName, RepoId: binding.RepoID, PrNumber: pr.Number, BaseBranch: pr.BaseBranch,
 		BaseSha: pr.BaseSHA, HeadSha: pr.HeadSHA, BindingId: binding.BindingID, AppSlug: app.Slug, Status: view.Status, Code: view.Code}
+	req.AppRootSha256 = fmt.Sprintf("%x", sha256.Sum256([]byte(app.RootDir)))
+	if view.LockRisks != nil {
+		req.LockRisksAnalyzed, req.LockRisksTruncated = true, view.LockRisksTruncated
+		for _, risk := range *view.LockRisks {
+			req.LockRisks = append(req.LockRisks, &githubdpb.PostgresMigrationLockRisk{Code: risk.Code, Path: risk.Path, Line: int32(risk.Line)})
+		}
+	}
+	if probe := view.LockProbe; probe != nil {
+		req.LockProbe = &githubdpb.PostgresMigrationLockProbe{
+			Outcome: probe.Outcome, Code: probe.Code, Path: probe.Path, Line: int32(probe.Line),
+			Schema: probe.Schema, Table: probe.Table, LockBudgetMs: int32(probe.LockBudgetMS),
+		}
+	}
+	if traffic := view.Traffic; traffic != nil {
+		req.Traffic = &githubdpb.PostgresMigrationTraffic{
+			Outcome: traffic.Outcome, Code: traffic.Code, Path: traffic.Path, LockBudgetMs: int32(traffic.LockBudgetMS),
+			Baseline: postgresMigrationCheckTrafficPhase(traffic.Baseline), During: postgresMigrationCheckTrafficPhase(traffic.During),
+		}
+	}
+	if setup := view.TrafficSetup; setup != nil {
+		req.TrafficSetup = &githubdpb.PostgresMigrationTrafficSetup{
+			Status: setup.Status, Code: setup.Code, Path: setup.Path, Revision: setup.Revision,
+		}
+		if measurement := setup.Measurement; measurement != nil {
+			req.TrafficSetup.MeasurementStatus, req.TrafficSetup.MeasurementCode = measurement.Status, measurement.Code
+		}
+	}
+	req.TrafficBudget = postgresMigrationCheckTrafficBudget(view.TrafficBudget)
+	req.TrafficCoverage = postgresMigrationCheckTrafficCoverage(view.TrafficCoverage)
+	for _, workload := range view.TrafficWorkloads {
+		req.TrafficWorkloads = append(req.TrafficWorkloads, &githubdpb.PostgresMigrationTrafficWorkload{
+			Name: workload.Name, Status: workload.Status, Path: workload.Path,
+			Budget: postgresMigrationCheckTrafficBudget(workload.Budget), Coverage: postgresMigrationCheckTrafficCoverage(workload.TrafficCoverage),
+		})
+	}
+	if writers := view.WriterCompatibility; writers != nil {
+		wire := &githubdpb.PostgresMigrationWriterCompatibility{Status: writers.Status, Code: writers.Code,
+			Path: writers.Path, FixturePath: writers.FixturePath, RunId: writers.RunID}
+		for _, item := range writers.Cases {
+			wire.Cases = append(wire.Cases, &githubdpb.PostgresMigrationWriterCase{
+				Name: item.Name, Status: item.Status, Code: item.Code, Check: item.Check,
+			})
+		}
+		req.WriterCompatibility = wire
+	}
 	if view.Run != nil {
 		req.RunId = view.Run.RunID
 	}
@@ -142,6 +189,41 @@ func (s *server) publishPostgresMigrationPR(ctx context.Context, binding state.G
 		return ci.ErrGitHubUnavailable
 	}
 	return nil
+}
+
+func postgresMigrationCheckTrafficCoverage(coverage *api.PostgresMigrationTrafficCoverage) *githubdpb.PostgresMigrationTrafficCoverage {
+	if coverage == nil {
+		return nil
+	}
+	wire := &githubdpb.PostgresMigrationTrafficCoverage{ProbeLimit: int32(coverage.ProbeLimit), AnalysisCode: coverage.AnalysisCode}
+	for _, file := range coverage.Files {
+		wire.Files = append(wire.Files, &githubdpb.PostgresMigrationTrafficFile{
+			Path: file.Path, Status: file.Status, Code: file.Code, Budget: postgresMigrationCheckTrafficBudget(file.Budget),
+		})
+	}
+	return wire
+}
+
+func postgresMigrationCheckTrafficBudget(budget *api.PostgresMigrationTrafficBudget) *githubdpb.PostgresMigrationTrafficBudget {
+	if budget == nil {
+		return nil
+	}
+	return &githubdpb.PostgresMigrationTrafficBudget{Code: budget.Code, Path: budget.Path, Workload: budget.Workload,
+		Operation: budget.Operation, LimitMs: budget.LimitMS, ObservedMs: budget.ObservedMS}
+}
+
+func postgresMigrationCheckTrafficPhase(phase *api.PostgresMigrationTrafficPhase) *githubdpb.PostgresMigrationTrafficPhase {
+	if phase == nil {
+		return nil
+	}
+	sample := func(s *api.PostgresMigrationTrafficSample) *githubdpb.PostgresMigrationTrafficSample {
+		if s == nil {
+			return nil
+		}
+		return &githubdpb.PostgresMigrationTrafficSample{Status: s.Status, DurationMs: s.DurationMS,
+			LockWaitObserved: s.LockWaitObserved, BlockedByMigration: s.BlockedByMigration}
+	}
+	return &githubdpb.PostgresMigrationTrafficPhase{Read: sample(phase.Read), Write: sample(phase.Write)}
 }
 
 func (l *liveClient) WritePostgresMigrationCheck(ctx context.Context, req *githubdpb.WritePostgresMigrationCheckRequest) error {

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} — Gregale</title>
+  <style nonce="{{.Nonce}}">
+    :root { color-scheme: light dark; }
+    body { font: 1rem/1.5 system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 60rem; }
+    .runs { display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); }
+    code { overflow-wrap: anywhere; }
+    dd { margin: 0 0 .5rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>{{.Title}}</h1>
+    <p>{{.Data.Preview}}</p>
+    {{if .Data.Tracking}}<p>Fix commit <code>{{.Data.Recheck.FixCommitSHA}}</code></p>{{end}}
+    <p role="status">{{.Data.Detail}}</p>
+    <div class="runs">
+      <section><h2>Before</h2>{{template "preview_browser_fix_run" .Data.Before}}</section>
+      {{with .Data.After}}<section><h2>After</h2>{{template "preview_browser_fix_run" .}}</section>{{end}}
+    </div>
+    {{if and .Data.Tracking .Data.ComparisonURL}}<p><a href="{{.Data.ComparisonURL}}">Open exact comparison</a></p>{{end}}
+    {{if eq .Data.Outcome "pending"}}<p><a href="">Refresh comparison</a></p>{{end}}
+  </main>
+</body>
+</html>
+
+{{define "preview_browser_fix_run"}}
+<dl>
+  <dt>Check</dt><dd><code>{{.ID}}</code> · {{.Outcome}}</dd>
+  <dt>Commit</dt><dd><code>{{.CommitSHA}}</code></dd>
+  <dt>Spec</dt><dd><code>{{.Spec}}</code></dd>
+  {{if .FirstFailure}}<dt>First failure</dt><dd>{{.FirstFailure}}</dd>{{end}}
+  {{with .WorkflowURL .Repository}}<dt>GitHub Actions</dt><dd><a href="{{.}}">Open workflow run</a></dd>{{end}}
+  {{range .Workloads}}<dt>{{.ParentApp}}</dt><dd><code>{{.DeploymentID}}</code> · <code>{{.CommitSHA}}</code></dd>{{end}}
+</dl>
+{{end}}

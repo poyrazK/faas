@@ -18,6 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/meter"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -56,6 +57,14 @@ func (s *server) whoami(w http.ResponseWriter, r *http.Request, acct state.Accou
 		app, err := s.store.AppByID(r.Context(), p.Key.AppID)
 		if err != nil || app.AccountID != acct.ID {
 			api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Forbidden", "app-bound principal is no longer available"))
+			return
+		}
+		if api.IsAppLogsOnlyScope(p.Key.Scopes) {
+			writeJSON(w, http.StatusOK, struct {
+				ID        string              `json:"id"`
+				KeyScopes []string            `json:"key_scopes"`
+				KeyApp    api.AppAgentBinding `json:"key_app"`
+			}{acct.ID, p.Key.Scopes, api.AppAgentBinding{ID: app.ID, Slug: app.Slug}})
 			return
 		}
 		limits := s.accountResponse(r.Context(), acct, r).Limits
@@ -304,6 +313,9 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 	if prob == nil {
 		prob = s.blockedAppNameProblem(acct.ID, app.Slug)
 	}
+	if prob == nil {
+		app.ManagedKind, prob = s.createAppManagedKind(r, acct, req)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -395,6 +407,30 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 
 // buildApp applies defaults and validates a create request, returning the App to
 // persist or a *Problem describing the first violation.
+// createAppManagedKind validates CreateAppRequest.ManagedKind. Only "auth"
+// exists, for a plain app while the application_auth gate is on: it buys an
+// exemption from DeployedApps (ADR-20261206194000), so it is not offered
+// while Auth is dark.
+func (s *server) createAppManagedKind(r *http.Request, acct state.Account, req api.CreateAppRequest) (string, *api.Problem) {
+	switch req.ManagedKind {
+	case "":
+		return "", nil
+	case state.AppManagedKindAuth:
+		if req.Type != "" && req.Type != string(state.AppTypeApp) {
+			return "", api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
+				"Invalid managed kind", "managed_kind auth is only valid for type app")
+		}
+		if !s.applicationAuthEnabled(flagSubject(r, acct)) {
+			return "", api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
+				"Invalid managed kind", "Gregale Auth is not available to this account")
+		}
+		return state.AppManagedKindAuth, nil
+	default:
+		return "", api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
+			"Invalid managed kind", fmt.Sprintf("managed_kind must be auth or omitted, got %q", req.ManagedKind))
+	}
+}
+
 func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits api.Limits) (state.App, *api.Problem) {
 	if api.IsReservedAppSlug(req.Slug) {
 		return state.App{}, api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
@@ -1074,7 +1110,34 @@ func (s *server) loadAppAndPreflight(w http.ResponseWriter, r *http.Request, acc
 		s.notFound(w, "no such app")
 		return state.App{}, false, api.Limits{}
 	}
+	if p := s.authAppBindingProblem(r.Context(), acct, app); p != nil {
+		api.WriteProblem(w, p)
+		return state.App{}, false, api.Limits{}
+	}
 	return app, true, api.MustLimitsFor(acct.Plan)
+}
+
+// authAppBindingProblem keeps an app created for Gregale Auth, which runs
+// outside the plan's deployed apps, an Auth app: it deploys only while it
+// holds a ready access=auth database binding (ADR-20261206194000).
+func (s *server) authAppBindingProblem(ctx context.Context, acct state.Account, app state.App) *api.Problem {
+	if app.ManagedKind != state.AppManagedKindAuth {
+		return nil
+	}
+	if s.managedPostgresBindings != nil {
+		bindings, err := s.managedPostgresBindings.ListForApp(ctx, acct.ID, app.ID, "")
+		if err != nil {
+			s.log.Warn("auth app binding check failed", "app", app.ID, "err", err)
+			return api.ErrCapacity("could not check the Auth app's database binding; retry in a moment")
+		}
+		for _, binding := range bindings {
+			if binding.Access == string(managedpostgres.CredentialAuth) && binding.State == string(managedpostgres.BindingStateReady) {
+				return nil
+			}
+		}
+	}
+	return api.NewProblem(http.StatusConflict, api.CodeAuthAppBindingRequired, "Auth database binding required",
+		fmt.Sprintf("%s was created for Gregale Auth and deploys only with a ready auth binding to its database; run `gregale auth create %s --database DB --resume`", app.Slug, app.Slug))
 }
 
 // appResponse converts a state.App row into the wire DTO using a background
@@ -1161,9 +1224,10 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 	return api.AppResponse{
 		ServiceBindingFingerprint: state.ServiceBindingFingerprint(a),
 		ID:                        a.ID, Slug: a.Slug, Type: string(a.Type), WorkloadClass: string(a.WorkloadClass), Runtime: a.Runtime,
-		ProjectID:  a.ProjectID,
-		Visibility: string(api.NormalizeAppVisibility(a.Visibility)),
-		RAMMB:      a.RAMMB, VCPU: api.SizeVCPUs(a.RAMMB), CPUMillicores: effectiveAppCPUMillicores(a, plan),
+		ManagedKind: a.ManagedKind,
+		ProjectID:   a.ProjectID,
+		Visibility:  string(api.NormalizeAppVisibility(a.Visibility)),
+		RAMMB:       a.RAMMB, VCPU: api.SizeVCPUs(a.RAMMB), CPUMillicores: effectiveAppCPUMillicores(a, plan),
 		ResourceProfile: api.ResourceProfileForResources(a.RAMMB, effectiveAppCPUMillicores(a, plan)),
 		MaxConcurrency:  a.MaxConcurrency, IdleTimeoutS: a.IdleTimeoutS,
 		RequestTimeoutS:     a.Manifest.RequestTimeoutS,

@@ -643,6 +643,8 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 	if row.preserveExact {
 		return row, ""
 	}
+	// A bucket representative cannot be read as an individual request.
+	row.PublicRequestID = ""
 	row.LatencyMS = requestTelemetryLatencyBucketUpperBound(row.LatencyMS)
 	row.WakeWaitMS = requestTelemetryLatencyBucketUpperBound(row.WakeWaitMS)
 	row.GuestDurationMS = requestTelemetryLatencyBucketUpperBound(row.GuestDurationMS)

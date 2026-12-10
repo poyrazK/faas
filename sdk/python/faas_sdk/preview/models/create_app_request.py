@@ -24,6 +24,7 @@ from ..models.create_app_request_execution_mode import (
     CreateAppRequestExecutionMode,
     check_create_app_request_execution_mode,
 )
+from ..models.create_app_request_managed_kind import CreateAppRequestManagedKind, check_create_app_request_managed_kind
 from ..models.create_app_request_pause import CreateAppRequestPause, check_create_app_request_pause
 from ..models.create_app_request_release_policy import (
     CreateAppRequestReleasePolicy,
@@ -81,6 +82,10 @@ class CreateAppRequest:
     HTTP client spans to the debugger without an API key or code changes; apps that configure their own OTel
     exporter are left untouched."""
     type_: CreateAppRequestType | Unset = UNSET
+    managed_kind: CreateAppRequestManagedKind | Unset = UNSET
+    """auth creates the app for Gregale Auth (gregale auth create). One such app per account runs outside the
+    plan's deployed apps and deploys only with a ready auth database binding; a further one is created as a plain
+    app. Requires Gregale Auth on the account."""
     visibility: CreateAppRequestVisibility | Unset = "public"
     """Ingress exposure for the new app. Choose internal to make it service-only; available on every plan."""
     allowed_service_callers: list[str] | Unset = UNSET
@@ -258,6 +263,10 @@ class CreateAppRequest:
         type_: str | Unset = UNSET
         if not isinstance(self.type_, Unset):
             type_ = self.type_
+
+        managed_kind: str | Unset = UNSET
+        if not isinstance(self.managed_kind, Unset):
+            managed_kind = self.managed_kind
 
         visibility: str | Unset = UNSET
         if not isinstance(self.visibility, Unset):
@@ -449,6 +458,8 @@ class CreateAppRequest:
             field_dict["tracing"] = tracing
         if type_ is not UNSET:
             field_dict["type"] = type_
+        if managed_kind is not UNSET:
+            field_dict["managed_kind"] = managed_kind
         if visibility is not UNSET:
             field_dict["visibility"] = visibility
         if allowed_service_callers is not UNSET:
@@ -609,6 +620,13 @@ class CreateAppRequest:
             type_ = UNSET
         else:
             type_ = check_create_app_request_type(_type_)
+
+        _managed_kind = d.pop("managed_kind", UNSET)
+        managed_kind: CreateAppRequestManagedKind | Unset
+        if isinstance(_managed_kind, Unset):
+            managed_kind = UNSET
+        else:
+            managed_kind = check_create_app_request_managed_kind(_managed_kind)
 
         _visibility = d.pop("visibility", UNSET)
         visibility: CreateAppRequestVisibility | Unset
@@ -859,6 +877,7 @@ class CreateAppRequest:
             profiling=profiling,
             tracing=tracing,
             type_=type_,
+            managed_kind=managed_kind,
             visibility=visibility,
             allowed_service_callers=allowed_service_callers,
             allowed_service_call_scopes=allowed_service_call_scopes,

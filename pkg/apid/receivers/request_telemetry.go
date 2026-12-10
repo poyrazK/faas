@@ -408,8 +408,17 @@ func (r *requestTelemetryReceiver) insertGroup(ctx context.Context, pending []st
 		}
 	}
 	for i := range pending {
-		r.finishInsert(outs[i], r.store.InsertRequestTelemetryWithLogEvent(ctx, pending[i].Params, pending[i].EventID))
+		r.finishInsert(outs[i], r.insertTelemetry(ctx, pending[i]))
 	}
+}
+
+func (r *requestTelemetryReceiver) insertTelemetry(ctx context.Context, row state.RequestTelemetryInsert) error {
+	if row.PublicRequestID != "" {
+		if batch, ok := r.store.(state.RequestTelemetryBatchLogStore); ok {
+			return batch.InsertRequestTelemetryBatchWithLogEvents(ctx, []state.RequestTelemetryInsert{row})
+		}
+	}
+	return r.store.InsertRequestTelemetryWithLogEvent(ctx, row.Params, row.EventID)
 }
 
 // HandleOne processes a single record and returns its outcome. Never
@@ -418,7 +427,7 @@ func (r *requestTelemetryReceiver) insertGroup(ctx context.Context, pending []st
 func (r *requestTelemetryReceiver) HandleOne(ctx context.Context, req *apidpb.IncrementRequestTelemetryRequest) *apidpb.IncrementRequestTelemetryResponse {
 	out, pending := r.prepareOne(ctx, req)
 	if pending != nil {
-		r.finishInsert(out, r.store.InsertRequestTelemetryWithLogEvent(ctx, pending.Params, pending.EventID))
+		r.finishInsert(out, r.insertTelemetry(ctx, *pending))
 	}
 	r.countReceived(req, out)
 	return out
@@ -664,7 +673,12 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 	if sumMS, _, ok := exactRowLatency(req, count); ok {
 		latencySum = pgtype.Int8{Int64: sumMS, Valid: true}
 	}
-	return out, &state.RequestTelemetryInsert{EventID: eventID, Params: sqlc.InsertRequestTelemetryParams{
+	publicRequestID := req.GetPublicRequestId()
+	if _, minted := wire.RequestIDMintedAt(publicRequestID); !minted || len(publicRequestID) != 32 ||
+		strings.ToLower(publicRequestID) != publicRequestID || count != 1 || req.GetPlatformRefusal() {
+		publicRequestID = ""
+	}
+	return out, &state.RequestTelemetryInsert{EventID: eventID, PublicRequestID: publicRequestID, Params: sqlc.InsertRequestTelemetryParams{
 		AccountID:                   state.NewPgtypeUUID(accountID),
 		AppID:                       state.NewPgtypeUUID(appID),
 		DeploymentID:                state.NewPgtypeUUID(deploymentID),

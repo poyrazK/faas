@@ -55,7 +55,11 @@ One SecLang `SecRule` per rule (a chain counts as one):
 - `phase:1` (headers, URI) or `phase:2` (also the body: parsed, its first 12
   JSON values or form fields within 2 KiB; past that, the whole body up to
   64 KiB as one raw `REQUEST_BODY` value, so target `REQUEST_BODY` as well
-  as `ARGS` and write the regex to match the raw form);
+  as `ARGS` and write the regex to match the raw form; target `ARGS_NAMES`
+  too when the payload works in a key, and `FILES` for upload file names).
+  The gateway first undoes gzip, deflate and br, a declared UTF-16, UTF-32,
+  UTF-7 or other non-ASCII charset and a UTF-8 BOM, as Express does
+  (ADR-20261202210153 amendment 9), so rules see the body the app parses;
 - metadata, transforms and `chain` only. No `deny`, `block`, `ctl`,
   `setvar`, `nolog` or file operators: the rule's mode decides what a match
   does;

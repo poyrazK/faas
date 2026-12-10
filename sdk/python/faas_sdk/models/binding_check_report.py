@@ -49,9 +49,9 @@ class BindingCheckReport:
     requires one enabled push consumer with a healthy poll no older than thirty seconds; connectivity coverage
     remains partial."""
     object_storage_requirements: ObjectStorageReleaseRequirements | Unset = UNSET
-    """Managed environment prefix to required canary mode in the selected scope. Prefixes match
-    ^[A-Z][A-Z0-9_]{0,47}$. read covers listing; read_write requires byte transfer; write and read_write require
-    successful cleanup. No implicit probes or writes."""
+    """Managed environment prefix to required canary in the selected scope. Prefixes match ^[A-Z][A-Z0-9_]{0,47}$.
+    read covers listing; read_write requires byte transfer; write and read_write require successful cleanup. A
+    restored requirement records the reviewed probe fingerprint and expiry."""
     expected_deployment_id: UUID | Unset = UNSET
     require_application_ack: bool | Unset = UNSET
     """Whether this check required application self-attestations for current managed PostgreSQL/object-storage

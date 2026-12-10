@@ -1,3 +1,4 @@
+// adr: 20261017 connection survival §2 (instance activity holds)
 package activity
 
 import (

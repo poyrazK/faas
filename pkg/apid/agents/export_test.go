@@ -1,4 +1,13 @@
 package agents
 
+import "fmt"
+
 // RunSandboxActionCallbacks is the action delivery loop, for its test.
 var RunSandboxActionCallbacks = (*Handler).runSandboxActionCallbacks
+
+// DesktopToolSchema is gregale_desktop's description and input schema with
+// steps and text on or off, for its test.
+func DesktopToolSchema(steps, text bool) string {
+	t := desktopTool(desktopToolOptions{Steps: steps, Text: text})
+	return t.Description + fmt.Sprint(t.InputSchema)
+}

@@ -376,6 +376,9 @@ type Server struct {
 	// edgeHeaderSecrets opens sealed edge-rule request headers
 	// (ADR-20261110210000 slice 3i); nil refuses forwards that name one.
 	edgeHeaderSecrets EdgeHeaderSecretOpener
+	// consumerTickets issues fetch-mode consumer credential tickets
+	// (ADR-20261206150000 §5); nil refuses forwards that need one.
+	consumerTickets *ConsumerCredentialTickets
 	// bridgeStreamHeadroom is vmmd's bridge_stream_headroom switch
 	// (ADR-20261026120000); every stream bridge manager takes it.
 	bridgeStreamHeadroom bool
@@ -2675,6 +2678,13 @@ func toProblem(err error) *api.Problem {
 		return api.NewProblem(402, "financial_budget_held", "Compute budget held", "The workload cannot reserve its next compute execution window.")
 	}
 
+	if errors.Is(err, fcvm.ErrCredentialBrokerUnsupported) {
+		return api.NewProblem(409, api.CodeSandboxCredentialBrokerUnsupported,
+			"Credential broker unavailable", "the node could not broker the session's credentials")
+	}
+	if de := (*fcvm.SandboxDockerError)(nil); errors.As(err, &de) {
+		return api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", de.Detail)
+	}
 	if errors.Is(err, fcvm.ErrEgressProxyUnavailable) {
 		return api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable,
 			"Egress proxy unavailable", "the node could not send the session through its egress proxy")

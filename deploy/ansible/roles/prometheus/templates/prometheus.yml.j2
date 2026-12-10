@@ -44,6 +44,10 @@ rule_files:
   # ADR-1027 native database nodes (pgproxyd, vmmd, dbbackupd). Inert on
   # a fleet without database nodes: no series match.
   - /etc/prometheus/database_nodes.rules.yml
+{% if prom_object_storage_follower_targets | default([]) | length > 0 %}
+  - /etc/prometheus/object_node_follower_inventory.yml
+  - /etc/prometheus/object_node_follower.yaml
+{% endif %}
 
 # Alertmanager — loopback-only, dialed from the Prometheus binary on the
 # same box. Wired here so the operator's pager sees what the dashboard

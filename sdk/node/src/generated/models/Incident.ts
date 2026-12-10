@@ -3,11 +3,11 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * An alert rule's firing period, a route monitor incident, or a platform incident.
+ * An alert rule's firing period, a route monitor incident, a platform incident, or a recorded 5xx regression.
  */
 export type Incident = {
   id: string;
-  source: 'alert' | 'route_monitor' | 'platform';
+  source: 'alert' | 'route_monitor' | 'platform' | 'regression';
   status: 'open' | 'resolved';
   title: string;
   /**
@@ -25,7 +25,7 @@ export type Incident = {
    */
   metric?: string;
   /**
-   * The deployment a route monitor incident watched.
+   * The deployment affected by a route monitor incident or regression.
    */
   deployment_id?: string;
   /**

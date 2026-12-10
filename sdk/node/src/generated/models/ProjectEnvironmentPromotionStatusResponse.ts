@@ -2,13 +2,21 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { PostgresPromotionQueryCapture } from './PostgresPromotionQueryCapture.js';
 import type { ProjectEnvironmentPromotionReleaseGraphResponse } from './ProjectEnvironmentPromotionReleaseGraphResponse.js';
 import type { ProjectEnvironmentPromotionStatusWorkloadResponse } from './ProjectEnvironmentPromotionStatusWorkloadResponse.js';
+import type { ProjectPromotionBackupReceipt } from './ProjectPromotionBackupReceipt.js';
 import type { ProjectPromotionHealth } from './ProjectPromotionHealth.js';
+import type { ProjectPromotionPostgresSchemaReceipt } from './ProjectPromotionPostgresSchemaReceipt.js';
+import type { ProjectPromotionPostgresWriterReceipt } from './ProjectPromotionPostgresWriterReceipt.js';
 /**
  * Durable status for a project environment promotion operation.
  */
 export type ProjectEnvironmentPromotionStatusResponse = {
+  postgres_query_capture?: PostgresPromotionQueryCapture;
+  schema_receipt?: ProjectPromotionPostgresSchemaReceipt;
+  writer_receipt?: ProjectPromotionPostgresWriterReceipt;
+  backup_receipt?: ProjectPromotionBackupReceipt;
   health?: ProjectPromotionHealth;
   promotion_id: string;
   project_slug: string;

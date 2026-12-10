@@ -71,6 +71,7 @@ type promotionReleaseConfiguration struct {
 	Migration         *api.ProjectPromotionMigrationPolicy   `json:"migration,omitempty"`
 	DestinationConfig *projectReleaseConfigVersion           `json:"destination_config,omitempty"`
 	Hash              string                                 `json:"hash"`
+	BackupPolicy      *promotionBackupPolicySnapshot         `json:"backup_policy,omitempty"`
 	AccountID         string                                 `json:"account_id"`
 	ProjectID         string                                 `json:"project_id"`
 	From              string                                 `json:"from"`
@@ -446,6 +447,9 @@ func normalizePromotionArtifact(a projectCloneArtifact) projectCloneArtifact {
 
 func (capture promotionReleaseConfiguration) identity() (string, error) {
 	capture.Hash = ""
+	// Admission records the approved backup policy after the configuration
+	// preview. Dispatch compares that snapshot independently of this hash.
+	capture.BackupPolicy = nil
 	if capture.Secrets == nil {
 		return runtimeConfigurationHash(capture)
 	}

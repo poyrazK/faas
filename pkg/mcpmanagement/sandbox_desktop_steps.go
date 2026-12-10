@@ -26,7 +26,7 @@ import (
 
 // desktopStepPause is the wait after a step on a desktop whose image
 // predates act --wait, in place of the settle wait.
-const desktopStepPause = 300 * time.Millisecond
+var desktopStepPause = time.Duration(api.SandboxDesktopStepPauseMS) * time.Millisecond
 
 // desktopActStepsNote is the act tool description's word on action steps;
 // the eval's one-step variant leaves it out.
@@ -43,7 +43,7 @@ type desktopStepArgs struct {
 	Button        string   `json:"button,omitempty" jsonschema:"mouse_down's and mouse_up's button"`
 	Direction     string   `json:"direction,omitempty" jsonschema:"scroll's direction"`
 	Amount        int      `json:"amount,omitempty" jsonschema:"scroll's wheel clicks"`
-	Text          string   `json:"text,omitempty" jsonschema:"type's text, or element's set_text text"`
+	Text          string   `json:"text,omitempty" jsonschema:"type's text, element's set_text text, or the text a click kind without x and y clicks"`
 	Keys          []string `json:"keys,omitempty" jsonschema:"key's keys or chords"`
 	App           string   `json:"app,omitempty" jsonschema:"launch's program"`
 	Args          []string `json:"args,omitempty" jsonschema:"launch's program arguments"`
@@ -148,7 +148,7 @@ func (m *management) desktopStepsArgv(ctx context.Context, a actSandboxDesktopAr
 	if len(a.Steps) == 0 || len(a.Steps) > api.SandboxDesktopActionStepsMax {
 		return nil, invalid("invalid_argument", fmt.Sprintf("action steps needs 1 to %d steps; got %d", api.SandboxDesktopActionStepsMax, len(a.Steps)))
 	}
-	typed := 0
+	typed, textClicks := 0, 0
 	out := make([][][]string, 0, len(a.Steps))
 	for i, st := range a.Steps {
 		if st.Action == "steps" {
@@ -165,7 +165,12 @@ func (m *management) desktopStepsArgv(ctx context.Context, a actSandboxDesktopAr
 		if err != nil {
 			return nil, stepError(i, err)
 		}
-		typed += utf8.RuneCountInString(st.Text)
+		if argvs[len(argvs)-1][0] != "click-text" {
+			typed += utf8.RuneCountInString(st.Text)
+		} else if textClicks++; textClicks > api.SandboxDesktopStepsTextClicksMax {
+			// Each reads the screen's text (amendment 25).
+			return nil, invalid("invalid_argument", fmt.Sprintf("steps click by text at most %d times; click the rest in a later call", api.SandboxDesktopStepsTextClicksMax))
+		}
 		out = append(out, argvs)
 	}
 	if typed > api.SandboxDesktopMCPTypeMaxChars {

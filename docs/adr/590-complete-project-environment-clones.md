@@ -10334,3 +10334,27 @@ the reserved ceiling with the stable concurrency-limit code. Invariant 1 is
 unchanged: this only narrows admission.
 
 Verification: `TestStagesReserveTheLastSlotForProduction` (pkg/sched).
+
+## Amendment 2026-12-09: copied workloads go live dark without a prime
+
+The first full clone on production stalled in `copying`. Preparation created
+each copied deployment `pending` and handed it to schedd's `snapshot_prime`.
+imaged activates only a deployment it is `snapshotting`, so it refused every
+`deployment_ready` and `snapshot_written`, and each coordinator pass primed
+again: one copied request workload booted and parked about ninety VMs before
+the clone hit its deadline and compensated.
+
+Preparation now marks each attached deployment live dark itself, through the
+same `MarkDeploymentLiveDark` transaction dark promotions use: live, no route
+weight, no prime. The copied artifact is the one already live in the source,
+with its retained layers, so the stage's first request cold boots (ADR-005)
+and the stage then captures its own snapshots, as environment branches do
+(ADR-20261031193635). The workload resource is `ready` once its deployment is
+live; publication still waits for every data proof. A failed activation
+leaves the attached deployment `pending` and the next pass retries it, so the
+step stays idempotent. No schedd or imaged change is needed.
+
+Verification: `TestProjectEnvironmentCloneDeploymentPreparationActivatesDarkWithoutPrime`,
+`TestPGCloneCoordinatorResumesPreparationAcrossCommitFailure` and
+`TestPGCloneCoordinatorPublishesEmptyWorkCataloguesOnceWorkloadsAreLive`
+(pkg/apid/apidserver).

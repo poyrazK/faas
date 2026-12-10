@@ -55,6 +55,15 @@ SELECT s.ciphertext FROM edge_rule_header_secrets s
          THEN r.action->'headers'->'request_headers' ELSE '[]'::jsonb END) op
       WHERE r.app_id = s.app_id AND r.kind = 'headers' AND op->>'secret_id' = s.id::text);
 
+-- name: ConsumerCredentialSealed :one
+-- An active consumer's value for one field of the named app
+-- (ADR-20261206150000 §3), with the account it was sealed for.
+SELECT c.account_id::text AS account_id, c.sealed_value FROM consumer_credentials c
+  JOIN api_consumers k ON k.id = c.consumer_id
+ WHERE c.consumer_id = sqlc.arg(consumer_id)::uuid AND c.name = sqlc.arg(name)::text
+   AND c.app_id = sqlc.arg(app_id)::uuid AND k.app_id = c.app_id
+   AND k.status = 'active' AND k.revoked_at IS NULL;
+
 -- name: RegistryCredentialSealed :one
 -- The app's own credential for one registry host (ADR-20261110210000 slice
 -- 3j), else its project's (ADR-20261205140000).
@@ -254,3 +263,13 @@ VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(scope)::tex
 -- A person's env exec opens since a time, for the hourly limit.
 SELECT count(*)::integer AS opens FROM secret_developer_open_audit
  WHERE user_id = sqlc.arg(user_id)::uuid AND opened_at >= sqlc.arg(since)::timestamptz;
+
+-- name: SecretGroupValueSealed :one
+-- A secret group value of the account's own group (ADR-20261208174206 §4).
+SELECT g.id AS group_id, v.ciphertext FROM secret_groups g
+  JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = g.account_id
+ WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.name = sqlc.arg(name)::text AND v.key = sqlc.arg(key)::text;
+
+-- name: InsertSandboxCredentialSealAudit :exec
+INSERT INTO sandbox_credential_seal_audit (account_id, group_id, key, credential_set, created_by)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(group_id)::uuid, sqlc.arg(key)::text, sqlc.arg(credential_set)::uuid, sqlc.arg(created_by)::text);

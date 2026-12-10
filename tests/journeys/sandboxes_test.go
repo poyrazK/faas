@@ -35,6 +35,10 @@ import (
 //     sessions are off);
 //   - resume a paused session by calling it with its old token, while its
 //     public TCP port refuses connections until then;
+//   - run Docker in a session: pull and run an image, reach a container's
+//     published port through a preview URL, and keep pulled images across a
+//     persistent session's pause and resume (ADR-20261207161113; skipped
+//     where Docker is off);
 //   - close the session and see its data-plane token stop working.
 //
 // It skips when sandbox sessions are not released to the account or are
@@ -109,6 +113,9 @@ func TestSandboxes(t *testing.T) {
 	s.check("persistent_pause_resume_fork", j.keepingMainAlive(j.persistent))
 	s.check("implicit_resume", j.keepingMainAlive(j.implicitResume))
 	s.check("desktop_actions_and_live_view", j.keepingMainAlive(j.desktop))
+	s.check("docker_run_and_port", j.keepingMainAlive(j.docker))
+	s.check("docker_persistent_images", j.keepingMainAlive(j.dockerPersistent))
+	s.check("docker_job", j.keepingMainAlive(j.dockerJob))
 	s.step("close_session", j.close)
 }
 
@@ -480,7 +487,21 @@ func (j *sandboxJourney) previewPort(t *testing.T) {
 		t.Fatalf("start a server in the guest: %s", j.tg.redact(res.String()))
 	}
 	j.mustRun(t, "", `for i in $(seq 50); do node -e 'require("net").connect(8080).on("connect",()=>process.exit(0)).on("error",()=>process.exit(1))' && exit 0; sleep 0.2; done; exit 1`)
-	port := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+j.id+"/ports", map[string]any{"port": 8080, "visibility": "private"}, j.key)
+	get := j.exposePreview(t, j.id, 8080)
+	if status, body := get(true); status != http.StatusOK || body != "preview-ok" {
+		t.Errorf("preview with its token = %d %q, want 200 preview-ok", status, tail(body, 200))
+	}
+	if status, _ := get(false); status != http.StatusNotFound {
+		t.Errorf("preview without a token = %d, want 404", status)
+	}
+}
+
+// exposePreview exposes a guest port privately and returns a GET of its
+// preview URL, with or without the preview token. It skips where preview
+// URLs are off.
+func (j *sandboxJourney) exposePreview(t *testing.T, id string, guestPort int) func(withToken bool) (int, string) {
+	t.Helper()
+	port := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+id+"/ports", map[string]any{"port": guestPort, "visibility": "private"}, j.key)
 	if port.err == nil && problemCode(port.body) == "sandbox_previews_off" {
 		t.Skip("preview URLs are off on this installation (FAAS_SANDBOX_PREVIEW_DOMAIN unset)")
 	}
@@ -495,10 +516,10 @@ func (j *sandboxJourney) previewPort(t *testing.T) {
 		t.Fatalf("expose port answered %s", tail(string(port.body), 300))
 	}
 	j.tg.addSensitive(pv.PreviewToken)
-	get := func(token string) (int, string) {
+	return func(withToken bool) (int, string) {
 		req, _ := http.NewRequest(http.MethodGet, pv.URL, nil)
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
+		if withToken {
+			req.Header.Set("Authorization", "Bearer "+pv.PreviewToken)
 		}
 		resp, err := httpClient.Do(req)
 		if err != nil {
@@ -507,12 +528,6 @@ func (j *sandboxJourney) previewPort(t *testing.T) {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 		return resp.StatusCode, string(b)
-	}
-	if status, body := get(pv.PreviewToken); status != http.StatusOK || body != "preview-ok" {
-		t.Errorf("preview with its token = %d %q, want 200 preview-ok", status, tail(body, 200))
-	}
-	if status, _ := get(""); status != http.StatusNotFound {
-		t.Errorf("preview without a token = %d, want 404", status)
 	}
 }
 

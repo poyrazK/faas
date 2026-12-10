@@ -94,6 +94,43 @@ type SandboxActionArgs struct {
 	StorageState *api.SandboxBrowserStorageState `json:"storage_state,omitempty"`
 	// ADR-20261207200000 §2: an exec session action's fields.
 	Exec *api.SandboxExecAction `json:"exec,omitempty"`
+	// ADR-20261208072512: a screenshot of the whole page (§1), and a pdf
+	// action's file and print options (§2).
+	FullPage bool                   `json:"full_page,omitempty"`
+	PDF      *api.SandboxBrowserPDF `json:"pdf,omitempty"`
+	// ADR-20261124075005 amendment 23: a desktop_steps action's steps, in
+	// order; Screenshot and SettleMS above are the last step's.
+	Steps []SandboxDesktopStep `json:"steps,omitempty"`
+}
+
+// SandboxDesktopStep is one step of a desktop_steps action
+// (ADR-20261124075005 amendment 23): a step kind and that kind's fields,
+// as a desktop action of the kind takes them.
+type SandboxDesktopStep struct {
+	Kind          string   `json:"kind"`
+	X             *int     `json:"x,omitempty"`
+	Y             *int     `json:"y,omitempty"`
+	ToX           *int     `json:"to_x,omitempty"`
+	ToY           *int     `json:"to_y,omitempty"`
+	Button        string   `json:"button,omitempty"`
+	Double        bool     `json:"double,omitempty"`
+	Triple        bool     `json:"triple,omitempty"`
+	Direction     string   `json:"direction,omitempty"`
+	Amount        int      `json:"amount,omitempty"`
+	Text          string   `json:"text,omitempty"`
+	Keys          []string `json:"keys,omitempty"`
+	App           string   `json:"app,omitempty"`
+	AppArgs       []string `json:"app_args,omitempty"`
+	Target        string   `json:"target,omitempty"`
+	Ref           int      `json:"ref,omitempty"`
+	ElementAction string   `json:"element_action,omitempty"`
+}
+
+// Args is the step's fields as a desktop action's.
+func (st SandboxDesktopStep) Args() SandboxActionArgs {
+	return SandboxActionArgs{X: st.X, Y: st.Y, ToX: st.ToX, ToY: st.ToY, Button: st.Button, Double: st.Double, Triple: st.Triple,
+		Direction: st.Direction, Amount: st.Amount, Text: st.Text, Keys: st.Keys, App: st.App, AppArgs: st.AppArgs, Target: st.Target,
+		Ref: st.Ref, ElementAction: st.ElementAction}
 }
 
 // ValidateSandboxAction checks an action's fields for kind with the rules
@@ -113,6 +150,12 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 		return refusal
 	}
 	if refusal := api.ValidateSandboxBrowserStorageState(kind, a.StorageState); refusal != "" {
+		return refusal
+	}
+	if refusal := api.ValidateSandboxBrowserPDF(kind, a.PDF); refusal != "" {
+		return refusal
+	}
+	if refusal := api.ValidateSandboxBrowserFullPage(kind, a.Screenshot, a.FullPage); refusal != "" {
 		return refusal
 	}
 	switch kind {
@@ -196,7 +239,7 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			return kind + " reads the capture and takes no screenshot"
 		}
 		return api.ValidateSandboxBrowserCapture(kind, a.SandboxBrowserCapture)
-	case api.SandboxBrowserActionStorageStateImport, api.SandboxBrowserActionStorageStateExport:
+	case api.SandboxBrowserActionStorageStateImport, api.SandboxBrowserActionStorageStateExport, api.SandboxBrowserActionPDF:
 		if a.Screenshot {
 			return kind + " takes no screenshot"
 		}
@@ -223,6 +266,9 @@ type SandboxActionsFullError struct {
 	// CaptureReads: the session ran its capture reads, which count apart
 	// from its actions (ADR-20261206083500 amendment 1).
 	CaptureReads bool
+	// PDFs: the session ran its SandboxBrowserPDFsPerSessionMax pdf
+	// actions (ADR-20261208072512 §3).
+	PDFs bool
 }
 
 func (e *SandboxActionsFullError) Error() string { return ErrSandboxActionsFull.Error() }
@@ -260,7 +306,8 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 		return SandboxAction{}, false, fmt.Errorf("encode sandbox action: %w", err)
 	}
 	params := sqlc.InsertSandboxAPIActionParams{Kind: kind, Args: raw, IdempotencyKey: idempotencyKey, SessionID: sessionID,
-		AccountID: accountID, MaxActions: int32(maxActions), CaptureKinds: api.SandboxBrowserCaptureKinds}
+		AccountID: accountID, MaxActions: int32(maxActions), CaptureKinds: api.SandboxBrowserCaptureKinds,
+		MaxPdfs: int32(api.SandboxBrowserPDFsPerSessionMax)}
 	row, err := s.q.InsertSandboxAPIAction(ctx, s.pool, params)
 	// Two actions posted at once read the same max(seq); the one that loses
 	// the (session_id, seq) race takes the next seq. An Idempotency-Key
@@ -325,6 +372,8 @@ func (s *Store) apiActionRefusal(ctx context.Context, accountID, sessionID, kind
 		}
 	} else if limit := api.SessionActionsCap(maxActions, th.MaxActions); err == nil && th.Actions >= limit && live {
 		return &SandboxActionsFullError{Limit: limit}
+	} else if err == nil && kind == api.SandboxBrowserActionPDF && th.PDFs >= api.SandboxBrowserPDFsPerSessionMax && live {
+		return &SandboxActionsFullError{Limit: api.SandboxBrowserPDFsPerSessionMax, PDFs: true}
 	}
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
@@ -346,6 +395,8 @@ type SandboxActionSummary struct {
 	CreatedAt       time.Time
 	FinishedAt      *time.Time
 	ScreenshotBytes int64
+	// PDFBytes is a pdf action's kept PDF's size, or 0.
+	PDFBytes int64
 }
 
 // ListSandboxActions lists up to limit of the account's session's actions
@@ -365,7 +416,7 @@ func (s *Store) ListSandboxActions(ctx context.Context, accountID, sessionID str
 	out := make([]SandboxActionSummary, 0, len(rows))
 	for _, row := range rows {
 		a := SandboxActionSummary{ID: row.ID, Seq: int(row.Seq), Kind: row.Kind, State: row.State, CreatedAt: row.CreatedAt.Time.UTC(),
-			ScreenshotBytes: row.ScreenshotBytes}
+			ScreenshotBytes: row.ScreenshotBytes, PDFBytes: row.PdfBytes}
 		if err := json.Unmarshal(row.Args, &a.Args); err != nil {
 			return nil, fmt.Errorf("decode sandbox action %d: %w", row.Seq, err)
 		}
@@ -387,6 +438,20 @@ func (s *Store) ListSandboxActions(ctx context.Context, accountID, sessionID str
 type SandboxScreenshot struct {
 	Key   string
 	Bytes int64
+}
+
+// SandboxPDF is a pdf action's kept PDF: its artifact key and size
+// (ADR-20261208072512 §3). The zero value is none.
+type SandboxPDF struct {
+	Key   string
+	Bytes int64
+}
+
+// SandboxActionKept is what an action kept in the artifact store: its
+// screenshot, or a pdf action's PDF. The zero value is nothing.
+type SandboxActionKept struct {
+	Screenshot SandboxScreenshot
+	PDF        SandboxPDF
 }
 
 // SandboxAction is an action as agentd sends it to its session.
@@ -460,18 +525,22 @@ func (s *Store) StartSandboxAction(ctx context.Context, id, token string) (bool,
 	return n == 1, nil
 }
 
-// FinishSandboxAction records a running action's end, and its screenshot
-// if one was kept, under its session's lease. A nil exitCode is an action
+// FinishSandboxAction records a running action's end, and the screenshot
+// or PDF it kept, under its session's lease. A nil exitCode is an action
 // that never ran to its end.
-func (s *Store) FinishSandboxAction(ctx context.Context, id, token string, exitCode *int, output []byte, shot SandboxScreenshot) error {
+func (s *Store) FinishSandboxAction(ctx context.Context, id, token string, exitCode *int, output []byte, kept SandboxActionKept) error {
 	code := pgtype.Int4{}
 	if exitCode != nil {
 		code = pgtype.Int4{Int32: int32(*exitCode), Valid: true}
 	}
 	params := sqlc.FinishSandboxActionParams{ExitCode: code, Output: output, ID: id, LeaseToken: token}
-	if shot.Key != "" && shot.Bytes > 0 {
+	if shot := kept.Screenshot; shot.Key != "" && shot.Bytes > 0 {
 		params.ScreenshotKey = pgtype.Text{String: shot.Key, Valid: true}
 		params.ScreenshotBytes = pgtype.Int8{Int64: shot.Bytes, Valid: true}
+	}
+	if pdf := kept.PDF; pdf.Key != "" && pdf.Bytes > 0 {
+		params.PdfKey = pgtype.Text{String: pdf.Key, Valid: true}
+		params.PdfBytes = pgtype.Int8{Int64: pdf.Bytes, Valid: true}
 	}
 	// No row: the action is not running or the lease is gone, as before
 	// the session id was returned; nothing ended, so nothing is nudged.
@@ -602,6 +671,8 @@ type SandboxThread struct {
 	// CaptureReads counts (ADR-20261206083500 amendment 1).
 	Actions      int
 	CaptureReads int
+	// PDFs counts the session's pdf actions (ADR-20261208072512 §3).
+	PDFs int
 	// Record: the session records its browser (ADR-20261201081510 §2).
 	Record bool
 	// Desktop: the session is a gregale_desktop session, not a browser
@@ -680,7 +751,7 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 		return SandboxThread{}, fmt.Errorf("read browser session: %w", err)
 	}
 	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions),
-		CaptureReads: int(row.CaptureReads), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions),
+		CaptureReads: int(row.CaptureReads), PDFs: int(row.Pdfs), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions),
 		DesktopResolution: row.DesktopResolution, LastShot: row.LastShot, LastShotScaleFrom: row.LastShotScaleFrom,
 		KeptShotSeq: int(row.KeptShotSeq), KeptShotScaleFrom: row.KeptShotScaleFrom,
 		LastShotSeq: int(row.LastShotSeq), Browser: row.Browser, Exec: api.IsSandboxExecActionKind(row.FirstKind)}, nil
@@ -699,6 +770,8 @@ type SandboxActionEnd struct {
 	OutcomeCode  string
 	// ScreenshotBytes is the kept screenshot's size, or 0.
 	ScreenshotBytes int64
+	// PDFBytes is a pdf action's kept PDF's size, or 0.
+	PDFBytes int64
 }
 
 // UndeliveredSandboxActions lists up to limit ended actions not yet
@@ -712,8 +785,8 @@ func (s *Store) UndeliveredSandboxActions(ctx context.Context, limit int) ([]San
 	for _, row := range rows {
 		end := SandboxActionEnd{SandboxAction: SandboxAction{ID: row.ID, SessionID: row.SessionID, Seq: int(row.Seq), Kind: row.Kind},
 			AccountID: row.AccountID, Output: row.Output, SessionState: row.SessionState, OutcomeCode: row.OutcomeCode,
-			ScreenshotBytes: row.ScreenshotBytes,
-			Call:            SandboxTaskCall{EndpointID: row.EndpointID, ThreadID: row.ThreadID, ToolCallID: row.ToolCallID, IssuedAt: row.IssuedAt.Time.UTC()}}
+			ScreenshotBytes: row.ScreenshotBytes, PDFBytes: row.PdfBytes,
+			Call: SandboxTaskCall{EndpointID: row.EndpointID, ThreadID: row.ThreadID, ToolCallID: row.ToolCallID, IssuedAt: row.IssuedAt.Time.UTC()}}
 		if err := json.Unmarshal(row.Args, &end.Args); err != nil {
 			return nil, fmt.Errorf("decode sandbox action %s: %w", row.ID, err)
 		}
@@ -744,6 +817,7 @@ type SandboxActionResult struct {
 	ExitCode   *int
 	Output     []byte
 	Screenshot SandboxScreenshot
+	PDF        SandboxPDF
 }
 
 // SandboxActionResult reads the account's session id's action seq.
@@ -759,7 +833,8 @@ func (s *Store) SandboxActionResult(ctx context.Context, accountID, id string, s
 		return SandboxActionResult{}, fmt.Errorf("read sandbox action: %w", err)
 	}
 	out := SandboxActionResult{Kind: row.Kind, State: row.State, Output: row.Output,
-		Screenshot: SandboxScreenshot{Key: row.ScreenshotKey, Bytes: row.ScreenshotBytes}}
+		Screenshot: SandboxScreenshot{Key: row.ScreenshotKey, Bytes: row.ScreenshotBytes},
+		PDF:        SandboxPDF{Key: row.PdfKey, Bytes: row.PdfBytes}}
 	if err := json.Unmarshal(row.Args, &out.Args); err != nil {
 		return SandboxActionResult{}, fmt.Errorf("decode sandbox action: %w", err)
 	}
@@ -795,6 +870,30 @@ func (s *Store) ExpiredSandboxScreenshots(ctx context.Context, retention time.Du
 func (s *Store) ClearSandboxScreenshot(ctx context.Context, actionID string) error {
 	if err := s.q.ClearSandboxScreenshot(ctx, s.pool, actionID); err != nil {
 		return fmt.Errorf("clear sandbox screenshot: %w", err)
+	}
+	return nil
+}
+
+// ExpiredSandboxPDFs lists up to limit kept PDFs of sessions that ended at
+// least retention ago (ADR-20261208072512 §3), as ExpiredSandboxScreenshot
+// names a screenshot.
+func (s *Store) ExpiredSandboxPDFs(ctx context.Context, retention time.Duration, limit int) ([]ExpiredSandboxScreenshot, error) {
+	rows, err := s.q.ExpiredSandboxPDFs(ctx, s.pool, sqlc.ExpiredSandboxPDFsParams{RetentionS: int32(retention.Seconds()),
+		MaxRows: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("list expired sandbox pdfs: %w", err)
+	}
+	out := make([]ExpiredSandboxScreenshot, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, ExpiredSandboxScreenshot{ActionID: row.ID, Key: row.PdfKey})
+	}
+	return out, nil
+}
+
+// ClearSandboxPDF forgets a deleted PDF's key.
+func (s *Store) ClearSandboxPDF(ctx context.Context, actionID string) error {
+	if err := s.q.ClearSandboxPDF(ctx, s.pool, actionID); err != nil {
+		return fmt.Errorf("clear sandbox pdf: %w", err)
 	}
 	return nil
 }

@@ -8,11 +8,23 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 )
+
+func TestCredentialSQLErrorPreservesAuthenticationFailure(t *testing.T) {
+	err := credentialSQLError(&pgconn.PgError{Code: pgerrcode.InvalidPassword, Message: "private detail"})
+	if !errors.Is(err, pgerrors.ErrAuthenticationFailed) || !errors.Is(err, managedpostgres.ErrUnavailable) {
+		t.Fatalf("rejected login lost its safe classification: %v", err)
+	}
+	if again := credentialSQLError(err); !errors.Is(again, err) || !errors.Is(err, again) {
+		t.Fatalf("reclassifying a rejected login changed the error: %v", again)
+	}
+}
 
 type fakeCredentialRoles struct {
 	ensures, revokes, restrictions int

@@ -235,16 +235,38 @@ func validateWorkerPlan(req *api.UpdateAppRequest, acct state.Account, limits ap
 // answered exactly like the unknown field it is to an N-1 apid. Keeping the
 // stored value, or clearing it to 0, is always allowed, so a read-modify-write
 // of another policy field never fails for an account that was delisted.
-func validatePerInstanceConcurrency(requested int, acct state.Account, app state.App) *api.Problem {
+//
+// A Data API app (its runtime's lifecycle hooks stored, or set by the same
+// request) may declare up to the largest engine pool plus
+// api.DataAPIPerInstanceHeadroom without the gate (ADR-20261022203523
+// amendment 2): its instance's throughput is its pool's, so it scales out
+// instead of shedding requests it cannot serve.
+func validatePerInstanceConcurrency(requested int, acct state.Account, app state.App, req *api.UpdateAppRequest) *api.Problem {
 	stored := 0
 	if app.ScalingPolicy != nil {
 		stored = app.ScalingPolicy.PerInstanceConcurrency
 	}
-	if requested != 0 && requested != stored && !api.PerInstanceConcurrencyEnabled(acct.ID) {
+	if requested != 0 && requested != stored && !api.PerInstanceConcurrencyEnabled(acct.ID) && !dataAPIPerInstanceAllowed(requested, app, req) {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
 			"Invalid scaling policy", "unknown field(s): per_instance_concurrency")
 	}
 	return api.ValidatePerInstanceConcurrency(acct.Plan, requested)
+}
+
+// dataAPIPerInstanceAllowed reports whether a Data API app may declare
+// requested without the per-instance concurrency gate.
+func dataAPIPerInstanceAllowed(requested int, app state.App, req *api.UpdateAppRequest) bool {
+	if requested < 1 || requested > api.DataAPIMaxPoolConnections+api.DataAPIPerInstanceHeadroom {
+		return false
+	}
+	before, after := app.Manifest.BeforeCheckpoint, app.Manifest.AfterRestore
+	if req != nil && req.BeforeCheckpoint != nil {
+		before = req.BeforeCheckpoint
+	}
+	if req != nil && req.AfterRestore != nil {
+		after = req.AfterRestore
+	}
+	return api.IsDataAPILifecycle(before, after)
 }
 
 func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api.Limits, app state.App) *api.Problem {
@@ -919,7 +941,7 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 				"Invalid scaling policy",
 				fmt.Sprintf("wake_max_queue_wait_seconds must be between 0 and %d", api.WakeQueueMaxWaitSeconds))
 		}
-		if problem := validatePerInstanceConcurrency(sp.PerInstanceConcurrency, acct, app); problem != nil {
+		if problem := validatePerInstanceConcurrency(sp.PerInstanceConcurrency, acct, app, req); problem != nil {
 			return problem
 		}
 		// Worker-class carve-out (PR-D): live here in the validator
@@ -2479,6 +2501,74 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, promotionProblem)
 		return
 	}
+	_, supportsBackgroundCheck := s.store.(state.PromotionCheckStore)
+	percent := req.TrafficPercent
+	if (req.ComparisonRepair != nil && req.ComparisonRepair.Rollout == api.ReleaseAutomationBalanced) ||
+		(req.StagedPreviewRoute != nil && req.StagedPreviewRoute.Rollout == api.ReleaseAutomationBalanced) {
+		_, supported := s.store.(state.ComparisonCanaryStore)
+		_, probes := s.routeProbes.(routeProbeStatusSender)
+		if !supported || !probes || s.notif == nil || !s.canaryWorkerReady(r.Context()) {
+			api.WriteProblem(w, automaticStagedCanaryWorkerProblem())
+			return
+		}
+		percent = state.BalancedStagedRollout().FirstPercent
+	}
+	if !req.ValidQueuedRepair() {
+		api.WriteProblem(w, api.ErrValidation("select one valid incident, comparison, or failed-promotion repair"))
+		return
+	}
+	if repair := req.QueuedRepair(); repair != nil {
+		if promotionID == "" || req.ExpectedReview == nil ||
+			deploymentScope(d.Scope) != api.DefaultEnvScope || !supportsReleaseAutomation(app) {
+			api.WriteProblem(w, api.ErrValidation("repair verification requires a reviewed default production promotion"))
+			return
+		}
+		if !supportsBackgroundCheck {
+			api.WriteProblem(w, api.ErrCapacity("durable repair verification is unavailable"))
+			return
+		}
+		if repair.FromComparison != "" {
+			check, problem := s.comparisonRepairPromotionCheck(r, acct, app, d.ID, *repair, *req.ExpectedReview)
+			if problem != nil {
+				api.WriteProblem(w, problem)
+				return
+			}
+			guardCtx = state.ContextWithComparisonRepairCheck(guardCtx, check)
+		} else if repair.FromPromotion != "" {
+			check, _, problem := s.promotionRepairCheck(guardCtx, app, d, *repair)
+			if problem != nil {
+				api.WriteProblem(w, problem)
+				return
+			}
+			guardCtx = state.ContextWithPromotionRepairCheck(guardCtx, check)
+		} else if _, problem := s.regressionIncidentLimits(r, acct, app); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
+
+	checkPath := d.StagedResponsePath()
+	if promotionID != "" && req.QueuedRepair() == nil && checkPath != "" && !api.ValidStagedProductionVerificationPath(checkPath) {
+		api.WriteProblem(w, api.ErrValidation("stage this release with a concrete app-relative GET path without a query or fragment before verified promotion"))
+		return
+	}
+	queueProductionCheck := supportsBackgroundCheck && req.QueuedRepair() == nil && promotionID != "" &&
+		req.ExpectedReview != nil && deploymentScope(d.Scope) == api.DefaultEnvScope &&
+		d.Kind == state.DeploymentKindGitHub && supportsReleaseAutomation(app) && api.ValidStagedProductionVerificationPath(checkPath)
+	if selection := req.StagedPreviewRoute; selection != nil {
+		if !queueProductionCheck || !selection.Valid() {
+			api.WriteProblem(w, api.ErrValidation("a saved preview route requires a reviewed production promotion and the original GET path"))
+			return
+		}
+		if problem := s.authorizeStagedPreviewPromotion(r, acct, app, d, *selection); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		checkPath = selection.Path
+	}
+	if queueProductionCheck {
+		guardCtx = state.ContextWithReviewedProductionCheck(guardCtx, checkPath)
+	}
 	if promotionID != "" {
 		guardCtx = state.ContextWithDeploymentPromotion(guardCtx, promotionID, req)
 	}
@@ -2501,9 +2591,17 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 
 	prev := d.TrafficPercent
 	var updated state.Deployment
-	if req.ExpectedReview != nil && (req.TrafficPercent != 100 || req.ExpectedServingDeploymentID == nil || req.ExpectedReview.AppID != app.ID || req.ExpectedReview.Scope != d.Scope || req.ExpectedReview.EnvironmentID == "") {
-		api.WriteProblem(w, api.ErrValidation("reviewed promotion requires the exact named environment at 100% traffic and a serving guard"))
-		return
+	if review := req.ExpectedReview; review != nil {
+		scope := deploymentScope(d.Scope)
+		if req.TrafficPercent != 100 || req.ExpectedServingDeploymentID == nil || review.AppID != app.ID ||
+			review.Scope != scope || (review.EnvironmentID == "") != (scope == api.DefaultEnvScope) {
+			api.WriteProblem(w, api.ErrValidation("reviewed promotion requires the exact app and environment at 100% traffic and a serving guard"))
+			return
+		}
+		if scope == api.DefaultEnvScope && (promotionID == "" || !sameReleaseEvidenceID(review.LatestDeploymentID, d.ID)) {
+			api.WriteProblem(w, api.ErrValidation("reviewed default production promotion requires an attempt ID and the reviewed candidate"))
+			return
+		}
 	}
 	guardCtx, eventLoss, problem := releaseevents.PrepareLossPromotion(guardCtx, s.store, acct.ID, d, req.TrafficPercent, req.EventLossPolicy)
 	if problem != nil {
@@ -2515,7 +2613,7 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 	// could not run whole.
 	releaseLimit := api.TrafficSplitMaxReleases(app.MaxConcurrency, acct.Plan)
 	var gateProblem *api.Problem
-	gateProblem, err = s.withBindingReleaseTraffic(r, acct, app, d, req.TrafficPercent, func(ctx context.Context) error {
+	gateProblem, err = s.withBindingReleaseTraffic(r, acct, app, d, percent, func(ctx context.Context) error {
 		ctx = state.WithTrafficSplitReleaseLimit(ctx, releaseLimit)
 		ctx = state.WithExpectedTrafficWeights(ctx, req.ExpectedTraffic)
 		var writeErr error
@@ -2524,7 +2622,7 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			if !ok {
 				return state.ErrReleaseReviewChanged
 			}
-			updated, writeErr = store.UpdateDeploymentTrafficReviewed(ctx, id, req.TrafficPercent, *req.ExpectedServingDeploymentID, *req.ExpectedReview)
+			updated, writeErr = store.UpdateDeploymentTrafficReviewed(ctx, id, percent, *req.ExpectedServingDeploymentID, *req.ExpectedReview)
 		} else if req.ExpectedServingDeploymentID != nil {
 			updated, writeErr = s.store.UpdateDeploymentTraffic(ctx, id, req.TrafficPercent, *req.ExpectedServingDeploymentID)
 		} else {
@@ -2569,6 +2667,8 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			// for target=0 on a sole live row (legitimate Σ=0 —
 			// pinned by TestPg_UpdateDeploymentTraffic_SoleLiveRow).
 			api.WriteProblem(w, api.ErrTrafficPercentSumInvalid(0))
+		case errors.Is(err, state.ErrSafeReleaseLeaseUnavailable):
+			api.WriteProblem(w, automaticStagedCanaryWorkerProblem())
 		case trafficguard.PromotionProblem(err) != nil:
 			api.WriteProblem(w, trafficguard.PromotionProblem(err))
 		case promotionAttemptProblem(err) != nil:
@@ -2577,6 +2677,14 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			api.WriteProblem(w, api.ErrTrafficSplitChanged())
 		case errors.Is(err, state.ErrTrafficServingChanged):
 			api.WriteProblem(w, api.ErrTrafficServingChanged())
+		case errors.Is(err, state.ErrStagedGitHubCheckRequired):
+			api.WriteProblem(w, stagedGitHubCheckProblem("Refresh the release and retry promotion after its required job passes."))
+		case errors.Is(err, state.ErrDeploymentCheckPolicyChanged):
+			api.WriteProblem(w, deploymentCheckPolicyChangedProblem())
+		case errors.Is(err, state.ErrStagedPreviewRouteRequired):
+			api.WriteProblem(w, stagedPreviewRouteProblem("The saved preview route must pass on this exact staged release before it receives traffic."))
+		case errors.Is(err, state.ErrStagedBrowserCheckRequired):
+			api.WriteProblem(w, stagedBrowserGateProblem("The exact staged deployment must pass its browser check before it receives traffic."))
 		case errors.Is(err, state.ErrTrafficChangeDuringCanary):
 			api.WriteProblem(w, s.trafficChangeDuringCanaryProblem(guardCtx, app))
 		case errors.As(err, &limitErr):
@@ -2600,7 +2708,8 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			"prev":            prev,
 		})
 	}
-	// Notify the gateway so PR-B's refresh subscriber reloads
+	// Background checks publish the routing notification with the receipt.
+	// For other requests, notify the gateway so the refresh subscriber reloads
 	// weights within ~1s. Pre-PR-C (issue #556 PR-A) the handler
 	// emitted no notify and `faas traffic set` was silently a no-op
 	// for the running gateway until an unrelated `deployment_changed`
@@ -2610,7 +2719,7 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 	// the existing subscriber ignores the field, so this is purely
 	// additive. Failure is logged-and-continued — same contract as
 	// the audit emit above.
-	if s.notif != nil {
+	if s.notif != nil && req.QueuedRepair() == nil && !queueProductionCheck {
 		if err := s.notif.Notify(guardCtx, db.NotifyDeploymentChanged,
 			fmt.Sprintf(`{"kind":"traffic","app_id":"%s","deployment_id":"%s","traffic_percent":%d}`,
 				app.ID, updated.ID, req.TrafficPercent)); err != nil {
@@ -2662,6 +2771,23 @@ func (s *server) rollbackApp(w http.ResponseWriter, r *http.Request, acct state.
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
+	}
+	if req.PromotionAttemptID != "" || req.RestoreLastPassing {
+		mode := app.Manifest.ExecutionMode
+		if !api.ValidDeploymentAttemptID(req.PromotionAttemptID) || attempt == "" ||
+			(mode != "" && mode != api.ExecutionModeRequest) || !supportsReleaseAutomation(app) {
+			api.WriteProblem(w, api.ErrValidation("rollback verification requires an exact checked rollback from a failed public HTTP promotion"))
+			return
+		}
+		if _, ok := s.store.(state.RollbackCheckStore); !ok {
+			api.WriteProblem(w, api.ErrCapacity("durable rollback verification is unavailable"))
+			return
+		}
+		if req.ComparisonID != "" {
+			r = r.WithContext(state.ContextWithComparisonRollbackVerification(r.Context(), req.PromotionAttemptID, req.ComparisonID))
+		} else {
+			r = r.WithContext(state.ContextWithRollbackVerification(r.Context(), req.PromotionAttemptID, req.RestoreLastPassing))
+		}
 	}
 	if req.RestoreDatabases {
 		// The switch belongs to database-rollbacks (ADR-20261023181931, split
@@ -3405,83 +3531,207 @@ func appRestartRefusal(app state.App) *api.Problem {
 }
 
 func (s *server) restartApp(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	fresh := false
-	if raw := r.URL.Query().Get("fresh"); raw != "" {
-		parsed, err := strconv.ParseBool(raw)
-		if err != nil {
-			api.WriteProblem(w, api.ErrValidation("fresh must be true or false"))
-			return
-		}
-		fresh = parsed
+	fresh, prob := restartFreshParam(r)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
 	}
 	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
 	if !ok {
+		return
+	}
+	refreshScope, prob := s.restartRefreshScope(r, app, fresh)
+	if prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
 	if app.Status != state.AppActive {
 		api.WriteProblem(w, appRestartRefusal(app))
 		return
 	}
-	claimed, err := claimAppRestart(r.Context(), s.store, app.ID)
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not restart app"))
-		return
-	}
-	if !claimed {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
-			"Restart already in progress", "wait for the accepted restart to finish before retrying"))
-		return
-	}
-	if fresh {
-		// Stamp the operation boundary in the API request, once. The durable
-		// scheduler handoff may replay; restamping there would make each retry's
-		// already-booted replacement look stale again.
-		if _, err := state.InvalidateAppSnapshots(r.Context(), s.store, app.ID); err != nil {
-			if releaseErr := releaseAppRestartClaim(r.Context(), s.store, app.ID); releaseErr != nil {
-				s.log.Error("runtime config restart: release failed claim", "app", app.ID, "err", releaseErr)
-			}
-			api.WriteProblem(w, api.ErrCapacity("could not invalidate application snapshots"))
+	if refreshScope != "" {
+		running, err := s.scopeHasResidentInstances(r.Context(), app.ID, refreshScope)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not read the environment's instances"))
+			return
+		}
+		if !running {
+			writeJSON(w, http.StatusOK, api.AppRestartNotRunningResponse{NotRunning: true})
 			return
 		}
 	}
+	if prob := s.claimRestart(r.Context(), app.ID, fresh, refreshScope); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	wakeID := s.newRestartWakeID(app.ID)
+	if prob := s.queueRestart(r.Context(), app, wakeID, fresh, refreshScope); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	s.auditRestart(r.Context(), acct, app, wakeID, fresh, refreshScope)
+	writeJSON(w, http.StatusAccepted, api.AppRestartResponse{WakeID: wakeID})
+}
+
+func restartFreshParam(r *http.Request) (bool, *api.Problem) {
+	raw := r.URL.Query().Get("fresh")
+	if raw == "" {
+		return false, nil
+	}
+	fresh, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, api.ErrValidation("fresh must be true or false")
+	}
+	return fresh, nil
+}
+
+// claimRestart takes the app's single-flight restart claim and, for a fresh
+// restart, stamps the operation boundary in the API request, once. The
+// durable scheduler handoff may replay; restamping there would make each
+// retry's already-booted replacement look stale again. A scoped restart
+// stamps and invalidates only its scope, so production keeps its snapshots
+// when staging restarts.
+func (s *server) claimRestart(ctx context.Context, appID string, fresh bool, scope string) *api.Problem {
+	claimed, err := claimAppRestart(ctx, s.store, appID)
+	if err != nil {
+		return api.ErrCapacity("could not restart app")
+	}
+	if !claimed {
+		return api.NewProblem(http.StatusConflict, api.CodeConflict,
+			"Restart already in progress", "wait for the accepted restart to finish before retrying")
+	}
+	if !fresh {
+		return nil
+	}
+	if scope != "" {
+		_, err = state.InvalidateAppSnapshotsInScope(ctx, s.store, appID, scope)
+	} else {
+		_, err = state.InvalidateAppSnapshots(ctx, s.store, appID)
+	}
+	if err != nil {
+		s.releaseRestartClaim(ctx, appID)
+		return api.ErrCapacity("could not invalidate application snapshots")
+	}
+	return nil
+}
+
+func (s *server) releaseRestartClaim(ctx context.Context, appID string) {
+	if err := releaseAppRestartClaim(ctx, s.store, appID); err != nil {
+		s.log.Error("runtime config restart: release failed claim", "app", appID, "err", err)
+	}
+}
+
+func (s *server) newRestartWakeID(appID string) string {
 	wakeUUID, err := uuid.NewV7()
 	if err != nil {
 		wakeUUID = uuid.New()
-		s.log.Warn("app restart: uuid.NewV7 failed, fell back to v4", "app", app.ID, "err", err)
+		s.log.Warn("app restart: uuid.NewV7 failed, fell back to v4", "app", appID, "err", err)
 	}
-	wakeID := wakeUUID.String()
+	return wakeUUID.String()
+}
+
+// queueRestart hands the claimed restart to schedd. A fresh restart is
+// durably queued and releases the claim when it cannot be; the plain restart
+// notification is a hint like the park/wake endpoints: the app remains safely
+// parked and the reaper reconciles that state, so its failure is logged and
+// the restart stays accepted.
+func (s *server) queueRestart(ctx context.Context, app state.App, wakeID string, fresh bool, scope string) *api.Problem {
 	channel := db.NotifyAppChanged
 	payload := fmt.Sprintf(`{"kind":"restart","slug":"%s","app_id":"%s","wake_id":"%s"}`,
 		app.Slug, app.ID, wakeID)
 	if fresh {
 		channel = db.NotifyRuntimeConfigRestart
-		payload = fmt.Sprintf(`{"app_id":"%s","wake_id":"%s"}`, app.ID, wakeID)
+		payload = runtimeConfigRestartPayload(app.ID, wakeID, scope)
 	}
-	if err := s.notif.Notify(r.Context(), channel, payload); err != nil {
-		if fresh {
-			if releaseErr := releaseAppRestartClaim(r.Context(), s.store, app.ID); releaseErr != nil {
-				s.log.Error("runtime config restart: release failed claim", "app", app.ID, "err", releaseErr)
-			}
-			api.WriteProblem(w, api.ErrCapacity("could not queue runtime configuration restart"))
-			return
-		}
-		// pg_notify is a hint like the existing park/wake endpoints. The
-		// app remains safely parked and the reaper reconciles that state;
-		// preserve the accepted response and log the transient failure.
-		s.log.Warn("app restart: notify schedd failed", "app", app.ID, "err", err)
+	err := s.notif.Notify(ctx, channel, payload)
+	if err == nil {
+		return nil
 	}
+	if fresh {
+		s.releaseRestartClaim(ctx, app.ID)
+		return api.ErrCapacity("could not queue runtime configuration restart")
+	}
+	s.log.Warn("app restart: notify schedd failed", "app", app.ID, "err", err)
+	return nil
+}
+
+func (s *server) auditRestart(ctx context.Context, acct state.Account, app state.App, wakeID string, fresh bool, scope string) {
 	auditKind := "app.restart_requested"
 	if fresh {
 		auditKind = "app.runtime_config_restart_requested"
 	}
-	s.audit.Emit(r.Context(), auditKind, &acct.ID, map[string]any{
+	s.audit.Emit(ctx, auditKind, &acct.ID, map[string]any{
 		"app_id":  app.ID,
 		"slug":    app.Slug,
 		"wake_id": wakeID,
 		"fresh":   fresh,
+		"scope":   scope,
 	})
-	s.log.Info("app restart requested", "app", app.ID, "account", acct.ID, "wake_id", wakeID, "fresh", fresh)
-	writeJSON(w, http.StatusAccepted, api.AppRestartResponse{WakeID: wakeID})
+	s.log.Info("app restart requested", "app", app.ID, "account", acct.ID, "wake_id", wakeID, "fresh", fresh, "scope", scope)
+}
+
+// restartRefreshScope resolves a fresh restart's optional ?scope= to the
+// deployment scope schedd refreshes, the way a secret write resolves it, so
+// `env set --env staging --restart` replaces staging's instances and leaves
+// production running. "" refreshes every live deployment: no scope was
+// named, or it names the default or preview lane, which a scoped refresh
+// does not select (schedd scopes refreshes to project environments only).
+func (s *server) restartRefreshScope(r *http.Request, app state.App, fresh bool) (string, *api.Problem) {
+	if r.URL.Query().Get("scope") == "" {
+		return "", nil
+	}
+	if !fresh {
+		return "", api.ErrValidation("scope applies only to a fresh restart; add fresh=true")
+	}
+	scope, _, prob := s.appScopeFromQuery(r, app, false)
+	if prob != nil {
+		return "", prob
+	}
+	if !api.ValidProjectEnvironmentSlug(scope) {
+		return "", nil
+	}
+	return scope, nil
+}
+
+// scopeHasResidentInstances reports whether a deployment of scope has an
+// instance a scoped runtime-config refresh would replace (schedd's
+// runtimeConfigResident states). With none, schedd's scoped refresh does no
+// work and no instance ever carries the wake id a caller would wait on. It
+// reads live rows only, not the app's retained wake history.
+func (s *server) scopeHasResidentInstances(ctx context.Context, appID, scope string) (bool, error) {
+	deployments, err := s.store.ListDeploymentsForApp(ctx, appID, 0, 0)
+	if err != nil {
+		return false, err
+	}
+	inScope := make(map[string]bool)
+	for _, deployment := range deployments {
+		if deployment.Scope == scope {
+			inScope[deployment.ID] = true
+		}
+	}
+	instances, err := state.ListLiveInstancesForApp(ctx, s.store, appID)
+	if err != nil {
+		return false, err
+	}
+	for _, instance := range instances {
+		if !inScope[instance.DeploymentID] {
+			continue
+		}
+		switch state.State(instance.State) {
+		case state.StateWaking, state.StateColdBooting, state.StateRunning, state.StateWarm, state.StateFrozen, state.StateDraining:
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func runtimeConfigRestartPayload(appID, wakeID, scope string) string {
+	payload := map[string]string{"app_id": appID, "wake_id": wakeID}
+	if scope != "" {
+		payload["scope"] = scope
+	}
+	raw, _ := json.Marshal(payload)
+	return string(raw)
 }
 
 type appStatusCompareAndSetter interface {
@@ -6946,7 +7196,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		RolloutAbortedAt:     d.RolloutAbortedAt,
 		RolloutAbortedReason: d.RolloutAbortedReason,
 		RolloutDecision:      release.DecodeDecision(d.RolloutDecision),
-		APIHostingReceipt:    d.APIHostingReceipt,
+		APIHostingReceipt:    deploymentHostingReceipt(d),
 	}
 	if d.ServiceRolloutHandoff.Action != "" {
 		h := d.ServiceRolloutHandoff
@@ -8272,6 +8522,10 @@ func (s *server) streamDeploymentLogs(w http.ResponseWriter, r *http.Request, ac
 			}
 			limit = n
 		}
+	}
+	if buildID := r.URL.Query().Get("build_id"); buildID != "" {
+		s.streamExactBuildLogs(w, r, d.ID, buildID, beforeSeq, limit)
+		return
 	}
 	follow := r.URL.Query().Get("follow") != "0"
 

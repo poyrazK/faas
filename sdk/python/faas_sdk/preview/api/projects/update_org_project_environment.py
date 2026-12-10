@@ -76,6 +76,11 @@ def _parse_response(
 
         return response_429
 
+    if response.status_code == 503:
+        response_503 = Problem.from_dict(response.json())
+
+        return response_503
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -107,8 +112,10 @@ def sync_detailed(
         organization (str):
         slug (str):
         environment (str):
-        body (UpdateProjectEnvironmentRequest): Protection policy update for a project
-            environment.
+        body (UpdateProjectEnvironmentRequest): Protection update for a project environment:
+            whether it is protected, its promotion backup policy, how long its held changes wait for a
+            decision, and which channels hear about them. Omitted fields stay as they are; at least
+            one is required.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -146,8 +153,10 @@ def sync(
         organization (str):
         slug (str):
         environment (str):
-        body (UpdateProjectEnvironmentRequest): Protection policy update for a project
-            environment.
+        body (UpdateProjectEnvironmentRequest): Protection update for a project environment:
+            whether it is protected, its promotion backup policy, how long its held changes wait for a
+            decision, and which channels hear about them. Omitted fields stay as they are; at least
+            one is required.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -180,8 +189,10 @@ async def asyncio_detailed(
         organization (str):
         slug (str):
         environment (str):
-        body (UpdateProjectEnvironmentRequest): Protection policy update for a project
-            environment.
+        body (UpdateProjectEnvironmentRequest): Protection update for a project environment:
+            whether it is protected, its promotion backup policy, how long its held changes wait for a
+            decision, and which channels hear about them. Omitted fields stay as they are; at least
+            one is required.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -217,8 +228,10 @@ async def asyncio(
         organization (str):
         slug (str):
         environment (str):
-        body (UpdateProjectEnvironmentRequest): Protection policy update for a project
-            environment.
+        body (UpdateProjectEnvironmentRequest): Protection update for a project environment:
+            whether it is protected, its promotion backup policy, how long its held changes wait for a
+            decision, and which channels hear about them. Omitted fields stay as they are; at least
+            one is required.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

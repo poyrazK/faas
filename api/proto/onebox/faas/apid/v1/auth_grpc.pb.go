@@ -48,6 +48,7 @@ const (
 	Auth_RecordAgentActivity_FullMethodName      = "/onebox.faas.apid.v1.Auth/RecordAgentActivity"
 	Auth_EnrollOAuthConsumer_FullMethodName      = "/onebox.faas.apid.v1.Auth/EnrollOAuthConsumer"
 	Auth_ConsumerUpgradeLink_FullMethodName      = "/onebox.faas.apid.v1.Auth/ConsumerUpgradeLink"
+	Auth_ConsumerCredentialsLink_FullMethodName  = "/onebox.faas.apid.v1.Auth/ConsumerCredentialsLink"
 	Auth_LinkOAuthConsumer_FullMethodName        = "/onebox.faas.apid.v1.Auth/LinkOAuthConsumer"
 	Auth_ConsumerAccountTool_FullMethodName      = "/onebox.faas.apid.v1.Auth/ConsumerAccountTool"
 )
@@ -158,6 +159,11 @@ type AuthClient interface {
 	// only the consumer's plan change. Errors are InvalidArgument, NotFound
 	// (no such app on the account) and Unavailable.
 	ConsumerUpgradeLink(ctx context.Context, in *ConsumerUpgradeLinkRequest, opts ...grpc.CallOption) (*ConsumerUpgradeLinkResponse, error)
+	// ConsumerCredentialsLink returns the hosted page link where a consumer
+	// sets its upstream credentials for an app (ADR-20261206150000 §4), or an
+	// empty url when the app declares none. The gateway puts it in a "credential
+	// required" refusal. Same messages and errors as ConsumerUpgradeLink.
+	ConsumerCredentialsLink(ctx context.Context, in *ConsumerUpgradeLinkRequest, opts ...grpc.CallOption) (*ConsumerUpgradeLinkResponse, error)
 	// LinkOAuthConsumer points a verified OAuth caller of an app's MCP server
 	// at the consumer whose key the caller proved (ADR-20261124094745), and
 	// revokes the consumer the caller's first sign-in enrolled. The gateway
@@ -304,6 +310,16 @@ func (c *authClient) ConsumerUpgradeLink(ctx context.Context, in *ConsumerUpgrad
 	return out, nil
 }
 
+func (c *authClient) ConsumerCredentialsLink(ctx context.Context, in *ConsumerUpgradeLinkRequest, opts ...grpc.CallOption) (*ConsumerUpgradeLinkResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConsumerUpgradeLinkResponse)
+	err := c.cc.Invoke(ctx, Auth_ConsumerCredentialsLink_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *authClient) LinkOAuthConsumer(ctx context.Context, in *LinkOAuthConsumerRequest, opts ...grpc.CallOption) (*LinkOAuthConsumerResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(LinkOAuthConsumerResponse)
@@ -430,6 +446,11 @@ type AuthServer interface {
 	// only the consumer's plan change. Errors are InvalidArgument, NotFound
 	// (no such app on the account) and Unavailable.
 	ConsumerUpgradeLink(context.Context, *ConsumerUpgradeLinkRequest) (*ConsumerUpgradeLinkResponse, error)
+	// ConsumerCredentialsLink returns the hosted page link where a consumer
+	// sets its upstream credentials for an app (ADR-20261206150000 §4), or an
+	// empty url when the app declares none. The gateway puts it in a "credential
+	// required" refusal. Same messages and errors as ConsumerUpgradeLink.
+	ConsumerCredentialsLink(context.Context, *ConsumerUpgradeLinkRequest) (*ConsumerUpgradeLinkResponse, error)
 	// LinkOAuthConsumer points a verified OAuth caller of an app's MCP server
 	// at the consumer whose key the caller proved (ADR-20261124094745), and
 	// revokes the consumer the caller's first sign-in enrolled. The gateway
@@ -491,6 +512,9 @@ func (UnimplementedAuthServer) EnrollOAuthConsumer(context.Context, *EnrollOAuth
 }
 func (UnimplementedAuthServer) ConsumerUpgradeLink(context.Context, *ConsumerUpgradeLinkRequest) (*ConsumerUpgradeLinkResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ConsumerUpgradeLink not implemented")
+}
+func (UnimplementedAuthServer) ConsumerCredentialsLink(context.Context, *ConsumerUpgradeLinkRequest) (*ConsumerUpgradeLinkResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConsumerCredentialsLink not implemented")
 }
 func (UnimplementedAuthServer) LinkOAuthConsumer(context.Context, *LinkOAuthConsumerRequest) (*LinkOAuthConsumerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method LinkOAuthConsumer not implemented")
@@ -735,6 +759,24 @@ func _Auth_ConsumerUpgradeLink_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Auth_ConsumerCredentialsLink_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConsumerUpgradeLinkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthServer).ConsumerCredentialsLink(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Auth_ConsumerCredentialsLink_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthServer).ConsumerCredentialsLink(ctx, req.(*ConsumerUpgradeLinkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Auth_LinkOAuthConsumer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(LinkOAuthConsumerRequest)
 	if err := dec(in); err != nil {
@@ -825,6 +867,10 @@ var Auth_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ConsumerUpgradeLink",
 			Handler:    _Auth_ConsumerUpgradeLink_Handler,
+		},
+		{
+			MethodName: "ConsumerCredentialsLink",
+			Handler:    _Auth_ConsumerCredentialsLink_Handler,
 		},
 		{
 			MethodName: "LinkOAuthConsumer",

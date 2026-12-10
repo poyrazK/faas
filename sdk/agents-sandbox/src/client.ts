@@ -48,6 +48,14 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    */
   browser?: boolean;
   /**
+   * Boot with Docker Engine running in the session, so `docker build` and
+   * `docker run` work; container ports can be exposed like any other port.
+   * A session left at its default RAM is raised to 1024 MB; a smaller ramMb
+   * is refused. Image data lives on the session's disk, or on its volume in
+   * a persistent session.
+   */
+  docker?: boolean;
+  /**
    * Start the browser on a saved, account-scoped profile (needs browser).
    * read_write (default) saves it back at close, on saveBrowserProfile()
    * and when a person hands back control in the live view; one live session
@@ -133,7 +141,30 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   volumeGb?: number;
   /** A persistent session's vCPUs, within the plan. */
   vcpu?: number;
+  /**
+   * Brokered credentials (ADR-20261208174206): the session sees a
+   * placeholder in each env variable, and the egress gateway swaps the real
+   * value in only on HTTPS requests to the credential's hosts. Implies
+   * network 'web' unless network is 'registries'.
+   */
+  credentials?: GregaleSandboxCredential[];
 }
+
+/** One brokered credential (ADR-20261208174206 §1). */
+export type GregaleSandboxCredential = {
+  /** The guest variable that holds the placeholder. */
+  env: string;
+  /** Where the value may go: api.example.com, or *.example.com. */
+  hosts: string[];
+  /** A secret group value; give this or value. */
+  secret?: { group: string; key: string };
+  /** The value itself, sealed at once and never returned. */
+  value?: string;
+  /** Request headers the placeholder is swapped in besides Authorization. */
+  headers?: string[];
+  /** Query parameters the placeholder is swapped in. */
+  query?: string[];
+};
 
 /** A browser session's viewport (ADR-20261205144118 §1). */
 export type Viewport = {
@@ -390,6 +421,11 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     if (network !== undefined && network !== 'web') throw new TypeError("egressProxy needs network 'web'");
     network = 'web';
   }
+  if (options.credentials?.length) {
+    // The gateway brokers only where it sees the traffic (ADR-20261208174206 §6).
+    if (network === 'none') throw new TypeError("credentials need network 'web' or 'registries'");
+    network ??= 'web';
+  }
   return {
     preset: options.preset ?? 'codex',
     ram_mb: options.ramMb,
@@ -400,6 +436,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     tenant: options.tenant,
     snapshot_id: options.snapshotId,
     browser: options.browser || undefined,
+    docker: options.docker || undefined,
     kind: options.kind,
     volume_gb: options.volumeGb,
     vcpu: options.vcpu,
@@ -415,6 +452,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     user_agent: options.userAgent || undefined,
     capture_bodies: options.captureBodies || undefined,
     dialogs: options.dialogs || undefined,
+    credentials: options.credentials?.length ? options.credentials : undefined,
   };
 }
 

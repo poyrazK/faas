@@ -142,7 +142,7 @@ func (m *MemStore) CancelRuntimeUpgradeOperation(ctx context.Context, accountID,
 				m.enqueueBuildVMCleanupLocked(buildID, now)
 			}
 			b.Status, b.CancelledAt, b.CancelledByDeploymentCascade = BuildCancelled, &now, true
-			m.builds[buildID] = b
+			m.putBuildLocked(buildID, b)
 		}
 		op.Phase = RuntimeUpgradeCancelled
 	}

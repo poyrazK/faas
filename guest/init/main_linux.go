@@ -101,6 +101,11 @@ func main() {
 	if len(os.Args) > 0 && os.Args[0] == appTaskCopyOutHelperArg0 && os.Getpid() != 1 {
 		os.Exit(runCopyOutHelper(os.Args[1:]))
 	}
+	// Nor does the helper that sets an app's Compose ulimits and execs it
+	// (ADR-20261208170000).
+	if len(os.Args) > 0 && os.Args[0] == appUlimitHelperArg0 && os.Getpid() != 1 {
+		os.Exit(runUlimitExecHelper(os.Args[1:]))
+	}
 	// Nor does a debug session's helper (ADR-20261117070620).
 	if len(os.Args) > 0 && os.Args[0] == appTaskDebugHelperArg0 && os.Getpid() != 1 {
 		os.Exit(runAppTaskDebugHelper(os.Args[1:]))
@@ -782,6 +787,11 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 		cmd.Env = append(cmd.Env, SecretsReloadReadyEnv+"="+guestReadyPath)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: execProcessCredential(credential)}
+	// Compose ulimits (ADR-20261208170000): the app starts through a helper
+	// that sets them and execs it, under the same pid.
+	if err := applyAppUlimits(cmd, m.Ulimits); err != nil {
+		return fmt.Errorf("run app: ulimits: %w", err)
+	}
 	// ADR-051 Phase 4: expose the forked cmd to the supervisor so
 	// runCharacterizationForSup can read the PID via LastAppPID().
 	// The supervisor's Run() loop captures the cmd at every
@@ -1238,6 +1248,11 @@ func runBuildOnce(m api.BuildManifest) error {
 		if out, err := exec.Command("/bin/tar", "-xaf", m.SourceTarPath, "-C", m.BuildContext).CombinedOutput(); err != nil {
 			return writeAndPoweroff(m, fmt.Errorf("tar extract: %w (%s)", err, out), "")
 		}
+		// Staged local build contexts (ADR-20261209090000) leave the build
+		// context first, so flattening and the main context ignore them.
+		if err := extractBuildContexts(m.BuildContext, buildContextsRoot); err != nil {
+			return writeAndPoweroff(m, err, "")
+		}
 		// The legacy packer wraps a self-contained source directory in one
 		// transport directory. Only flatten when the build context and
 		// working directory are the same; a workspace build must preserve
@@ -1251,6 +1266,11 @@ func runBuildOnce(m api.BuildManifest) error {
 		// packages, without erasing executable bits or following symlinks.
 		if err := prepareBuildSourceModes(m.BuildContext); err != nil {
 			return writeAndPoweroff(m, fmt.Errorf("prepare source modes and times: %w", err), "")
+		}
+		if _, err := os.Stat(buildContextsRoot); err == nil {
+			if err := prepareBuildSourceModes(buildContextsRoot); err != nil {
+				return writeAndPoweroff(m, fmt.Errorf("prepare build context modes and times: %w", err), "")
+			}
 		}
 	}
 
@@ -2131,6 +2151,11 @@ func buildArgv(m api.BuildManifest) []string {
 			for i, key := range m.DockerfileBuild.SSH {
 				argv = append(argv, "--ssh", key.ID+"="+buildSSHKeyPath(i))
 			}
+			// build.cache_from, network, extra_hosts, shm_size, ulimits and
+			// labels (ADR-20261208130000).
+			argv = append(argv, m.DockerfileBuild.BuildKitArgs()...)
+			// build.additional_contexts (ADR-20261209090000).
+			argv = append(argv, buildContextArgs(m)...)
 		}
 		for _, key := range publicBuildURLKeys(m.PublicBuildURLs) {
 			argv = append(argv, "--opt", "build-arg:"+key+"="+m.PublicBuildURLs[key])

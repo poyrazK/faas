@@ -90,16 +90,21 @@ def sync_detailed(
     client: AuthenticatedClient,
     body: ObjectWorkloadCredentialRequest,
 ) -> Response[ObjectWorkloadCredentialResponse | Problem]:
-    """Trade a binding token for a one-hour S3 credential on a granted bucket.
+    """Trade a binding token for a 30-minute S3 credential on a granted bucket.
 
      Called by guest-init's loopback credential endpoint, not by customer
-    code. A live production instance presents its gregale:bindings
-    workload token and names a bucket its app's gregale.yaml `uses:`
-    grants (or omits the bucket when it holds exactly one bucket grant).
-    The answer is the AWS container credential shape, limited to the
-    grant's access and key prefix, and expires within the hour. Each
-    instance holds at most 8 live credentials per bucket. Gated by the
-    cross_app_bindings platform flag (off: 404).
+    code. A live instance presents its gregale:bindings workload token,
+    whose environment must match its deployment, and names a bucket. A
+    keyless compute binding the app holds in that environment answers
+    first (or the only one, when no bucket is named and the app has no
+    `uses:` bucket grants); otherwise, for production instances only, a
+    bucket its app's gregale.yaml `uses:` grants (or none named when it
+    holds exactly one bucket grant). The answer is the AWS container
+    credential shape, limited to the binding's or grant's access and key
+    prefix, and expires within 30 minutes. Each instance holds at most 8
+    live credentials per bucket. Keyless bindings are gated by the
+    object-storage-keyless-bindings capability and `uses:` grants by the
+    cross_app_bindings platform flag (neither: 404).
 
     Args:
         body (ObjectWorkloadCredentialRequest): Body for POST /v1/workload/object-
@@ -129,16 +134,21 @@ def sync(
     client: AuthenticatedClient,
     body: ObjectWorkloadCredentialRequest,
 ) -> ObjectWorkloadCredentialResponse | Problem | None:
-    """Trade a binding token for a one-hour S3 credential on a granted bucket.
+    """Trade a binding token for a 30-minute S3 credential on a granted bucket.
 
      Called by guest-init's loopback credential endpoint, not by customer
-    code. A live production instance presents its gregale:bindings
-    workload token and names a bucket its app's gregale.yaml `uses:`
-    grants (or omits the bucket when it holds exactly one bucket grant).
-    The answer is the AWS container credential shape, limited to the
-    grant's access and key prefix, and expires within the hour. Each
-    instance holds at most 8 live credentials per bucket. Gated by the
-    cross_app_bindings platform flag (off: 404).
+    code. A live instance presents its gregale:bindings workload token,
+    whose environment must match its deployment, and names a bucket. A
+    keyless compute binding the app holds in that environment answers
+    first (or the only one, when no bucket is named and the app has no
+    `uses:` bucket grants); otherwise, for production instances only, a
+    bucket its app's gregale.yaml `uses:` grants (or none named when it
+    holds exactly one bucket grant). The answer is the AWS container
+    credential shape, limited to the binding's or grant's access and key
+    prefix, and expires within 30 minutes. Each instance holds at most 8
+    live credentials per bucket. Keyless bindings are gated by the
+    object-storage-keyless-bindings capability and `uses:` grants by the
+    cross_app_bindings platform flag (neither: 404).
 
     Args:
         body (ObjectWorkloadCredentialRequest): Body for POST /v1/workload/object-
@@ -163,16 +173,21 @@ async def asyncio_detailed(
     client: AuthenticatedClient,
     body: ObjectWorkloadCredentialRequest,
 ) -> Response[ObjectWorkloadCredentialResponse | Problem]:
-    """Trade a binding token for a one-hour S3 credential on a granted bucket.
+    """Trade a binding token for a 30-minute S3 credential on a granted bucket.
 
      Called by guest-init's loopback credential endpoint, not by customer
-    code. A live production instance presents its gregale:bindings
-    workload token and names a bucket its app's gregale.yaml `uses:`
-    grants (or omits the bucket when it holds exactly one bucket grant).
-    The answer is the AWS container credential shape, limited to the
-    grant's access and key prefix, and expires within the hour. Each
-    instance holds at most 8 live credentials per bucket. Gated by the
-    cross_app_bindings platform flag (off: 404).
+    code. A live instance presents its gregale:bindings workload token,
+    whose environment must match its deployment, and names a bucket. A
+    keyless compute binding the app holds in that environment answers
+    first (or the only one, when no bucket is named and the app has no
+    `uses:` bucket grants); otherwise, for production instances only, a
+    bucket its app's gregale.yaml `uses:` grants (or none named when it
+    holds exactly one bucket grant). The answer is the AWS container
+    credential shape, limited to the binding's or grant's access and key
+    prefix, and expires within 30 minutes. Each instance holds at most 8
+    live credentials per bucket. Keyless bindings are gated by the
+    object-storage-keyless-bindings capability and `uses:` grants by the
+    cross_app_bindings platform flag (neither: 404).
 
     Args:
         body (ObjectWorkloadCredentialRequest): Body for POST /v1/workload/object-
@@ -200,16 +215,21 @@ async def asyncio(
     client: AuthenticatedClient,
     body: ObjectWorkloadCredentialRequest,
 ) -> ObjectWorkloadCredentialResponse | Problem | None:
-    """Trade a binding token for a one-hour S3 credential on a granted bucket.
+    """Trade a binding token for a 30-minute S3 credential on a granted bucket.
 
      Called by guest-init's loopback credential endpoint, not by customer
-    code. A live production instance presents its gregale:bindings
-    workload token and names a bucket its app's gregale.yaml `uses:`
-    grants (or omits the bucket when it holds exactly one bucket grant).
-    The answer is the AWS container credential shape, limited to the
-    grant's access and key prefix, and expires within the hour. Each
-    instance holds at most 8 live credentials per bucket. Gated by the
-    cross_app_bindings platform flag (off: 404).
+    code. A live instance presents its gregale:bindings workload token,
+    whose environment must match its deployment, and names a bucket. A
+    keyless compute binding the app holds in that environment answers
+    first (or the only one, when no bucket is named and the app has no
+    `uses:` bucket grants); otherwise, for production instances only, a
+    bucket its app's gregale.yaml `uses:` grants (or none named when it
+    holds exactly one bucket grant). The answer is the AWS container
+    credential shape, limited to the binding's or grant's access and key
+    prefix, and expires within 30 minutes. Each instance holds at most 8
+    live credentials per bucket. Keyless bindings are gated by the
+    object-storage-keyless-bindings capability and `uses:` grants by the
+    cross_app_bindings platform flag (neither: 404).
 
     Args:
         body (ObjectWorkloadCredentialRequest): Body for POST /v1/workload/object-

@@ -33,6 +33,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/buildpublisher"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/events"
@@ -185,7 +186,10 @@ type Config struct {
 // Builderd is the orchestrator. It is the cmd/builderd main loop.
 type Builderd struct {
 	executionEnvironmentsEnabled bool
-	executionEnvironmentStorage  storage.StorageBackend
+	// composeBuildOptions sends the Compose build-time options
+	// (WithComposeBuildOptions, ADR-20261208130000).
+	composeBuildOptions         bool
+	executionEnvironmentStorage storage.StorageBackend
 	// releasePaused reports the break-glass release pause (ADR
 	// 20261022140000); while it is true no queued build is claimed.
 	releasePaused func() bool
@@ -1072,13 +1076,20 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		b.markFailed(ctx, build, state.FailureInfra, "load public build URLs", buildStart)
 		return BuildResult{}, publicErr
 	}
-	dockerfileBuild, buildOptionsIgnored, buildOptionsErr := selectDockerfileBuild(app, dep, frozen != nil && frozen.Source != nil, fw)
+	dockerfileBuild, buildOptionsIgnored, buildTimeDeferred, buildOptionsErr := selectDockerfileBuild(app, dep, frozen != nil && frozen.Source != nil, fw, b.composeBuildOptions)
 	if buildOptionsErr != nil {
-		b.markFailed(ctx, build, state.FailureInfra, "invalid Compose build options: "+buildOptionsErr.Error(), buildStart)
+		reason := "invalid Compose build options: " + buildOptionsErr.Error()
+		if errors.Is(buildOptionsErr, errBuildContextsUnavailable) {
+			reason = buildOptionsErr.Error()
+		}
+		b.markFailed(ctx, build, state.FailureUserError, reason, buildStart)
 		return BuildResult{}, buildOptionsErr
 	}
 	if buildOptionsIgnored {
-		b.emitBuildLog(ctx, build.ID, "Compose build.args, build.target, build.secrets and build.ssh ignored: this service builds without a Dockerfile\n")
+		b.emitBuildLog(ctx, build.ID, "Compose build options ignored: this service builds without a Dockerfile\n")
+	}
+	if buildTimeDeferred {
+		b.emitBuildLog(ctx, build.ID, "Compose build.cache_from, network, extra_hosts, shm_size, ulimits and labels ignored: not enabled on this builder yet\n")
 	}
 	if dockerfileBuild != nil && dockerfileBuild.Target != "" {
 		b.emitBuildLog(ctx, build.ID, "building Dockerfile stage "+dockerfileBuild.Target+"\n")
@@ -1141,7 +1152,8 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		recipe.IssueSourceMapsDirectory = sourceMaps.Directory
 	}
 	buildEnvironment, cacheAvailable := b.resolveBuildEnvironment()
-	if reuseOptedIn && (reuseScope == "" || b.buildPublisher == nil) {
+	bypassBuildCache := dep.BypassesBuildCache()
+	if bypassBuildCache || reuseOptedIn && (reuseScope == "" || b.buildPublisher == nil) {
 		cacheAvailable = false
 	}
 	if cacheAvailable {
@@ -1163,7 +1175,15 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 			cached.Toolchain = trusted
 		}
 	}
-	b.observeCacheOutcome(ctx, build.ID, cacheOutcome, cacheKeySHA256)
+	if bypassBuildCache {
+		if err := b.recordBuildCacheBypass(ctx, build); err != nil {
+			b.markFailed(ctx, build, state.FailureInfra, "could not record clean build", buildStart)
+			return BuildResult{}, err
+		}
+		cacheOutcome = api.BuildCacheBypassed
+	} else {
+		b.observeCacheOutcome(ctx, build.ID, cacheOutcome, cacheKeySHA256)
+	}
 	if cacheHit {
 		if b.stopIfBuildCancelled(ctx, build) {
 			b.cache.ReleaseLease(cached.Path)
@@ -1284,6 +1304,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		DevWatchHost:           watch.Host,
 		DependencyCacheKey:     dependencyCacheKey,
 		DependencyCacheSeedKey: dependencyCacheSeedKey,
+		BypassBuildCache:       bypassBuildCache,
 		LayerCompression:       b.cfg.LayerCompression,
 		BuildKitSnapshotter:    b.cfg.BuildKitSnapshotter,
 		DeferCacheExport:       b.cfg.DeferCacheExport,
@@ -1299,6 +1320,12 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		// snapshot (ADR-20261022185329, ADR-20261026091500). The second VM
 		// of a deferred cache export gets neither, so such a build exports
 		// its cache inline.
+		vmReq.WarmScopeKey = ""
+		vmReq.DeferCacheExport = false
+	}
+	if bypassBuildCache {
+		vmReq.DependencyCacheKey = ""
+		vmReq.DependencyCacheSeedKey = ""
 		vmReq.WarmScopeKey = ""
 		vmReq.DeferCacheExport = false
 	}
@@ -1618,6 +1645,11 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		if failureCode == "" && fc == state.FailureUserError {
 			failureCode, failurePkg = classifyBuildOutput(out.LogTail)
 		}
+		if fc == state.FailureUserError && fw == FrameworkNode {
+			if step := apihostingreceipt.NPMBuildFailureSummary(out.LogTail); step != "" {
+				failureMsg += ": " + step
+			}
+		}
 		if failureCode != "" {
 			b.markFailedEx(ctx, build, fc, failureCode, failurePkg, failureMsg, buildStart)
 		} else {
@@ -1826,6 +1858,14 @@ func (b *Builderd) deferBehindIdenticalBuild(ctx context.Context, build state.Bu
 	return true
 }
 
+func (b *Builderd) recordBuildCacheBypass(ctx context.Context, build state.Build) error {
+	writer, ok := b.store.(buildCacheOutcomeWriter)
+	if !ok {
+		return errors.New("builderd: clean rebuild requires cache outcome storage")
+	}
+	return writer.SetBuildCacheOutcome(ctx, build.ID, api.BuildCacheBypassed, "")
+}
+
 // observeCacheOutcome persists the decision before the terminal build write
 // and increments the closed-set metric. Both are best-effort so a telemetry
 // failure cannot turn a valid build into a failed deployment.
@@ -1945,7 +1985,13 @@ func (b *Builderd) failBuild(ctx context.Context, claim state.Build, fc state.Fa
 	b.ops.ObserveBuildCount(string(fc))
 	b.ops.ObserveBuildDuration("failed", time.Since(buildStart))
 	b.log.Warn("builderd: build failed", "build", buildID, "deployment", depID, "failure_class", fc, "msg", msg)
-	b.emitBuildLog(ctx, buildID, "FAILED: "+msg+"\n")
+	line := "FAILED: " + msg + "\n"
+	if claim.Kind == state.DeploymentKindPreview {
+		// The preview failure transaction already persisted this line.
+		b.mirrorBuildLog(ctx, buildID, line)
+	} else {
+		b.emitBuildLog(ctx, buildID, line)
+	}
 	// ADR-117 §3: stamp the active stage as failed so the SSE
 	// `event: stage` consumer on /v1/deployments/{id}/logs emits
 	// `status:"failed"` for the row that was in flight when the
@@ -2173,10 +2219,27 @@ func (b *Builderd) requeueClaimAfterCancellation(ctx context.Context, claim stat
 	if current.Status != state.BuildRunning || !current.StartedAt.Equal(claim.StartedAt) {
 		return
 	}
-	if err := b.requeueClaim(recoveryCtx, claim, requeueCancellation); err != nil && !errors.Is(err, state.ErrNotFound) {
-		b.log.Warn("builderd: requeue cancelled claim", "build", claim.ID, "err", err)
+	const notice = "Gregale: The builder was interrupted. Gregale returned this build to the queue for an automatic retry. No manual redeploy is needed for this interruption.\n"
+	atomicStore, supportsNotice := b.store.(state.BuildInterruptionRecoveryStore)
+	if supportsNotice {
+		err = retryStateMutation(recoveryCtx, func() error {
+			return atomicStore.RequeueInterruptedBuild(recoveryCtx, claim, notice)
+		})
+		b.pipeline.observeRequeue(recoveryCtx, requeueCancellation, err)
+	} else {
+		// Legacy store adapters can recover the claim, but cannot publish a
+		// notice without breaking the atomicity guarantee.
+		err = b.requeueClaim(recoveryCtx, claim, requeueCancellation)
+	}
+	if err != nil {
+		if !errors.Is(err, state.ErrNotFound) {
+			b.log.Warn("builderd: requeue cancelled claim", "build", claim.ID, "err", err)
+		}
 		return
 	}
+	// Try projection immediately for the existing log readers. A different
+	// builder can finish it during a later reaper pass if this one is stopped.
+	projectBuildInterruptionNotices(recoveryCtx, b.store, claim.DeploymentID, b.log)
 	b.log.Info("builderd: requeued build after context cancellation", "build", claim.ID)
 }
 
@@ -2247,6 +2310,10 @@ func (b *Builderd) emitBuildLog(ctx context.Context, buildID, line string) {
 	} else if _, err := b.store.AppendDeploymentLog(ctx, build.DeploymentID, "build", line); err != nil {
 		b.log.Warn("builderd: persist build log", "build", buildID, "deployment", build.DeploymentID, "err", err)
 	}
+	b.mirrorBuildLog(ctx, buildID, line)
+}
+
+func (b *Builderd) mirrorBuildLog(ctx context.Context, buildID, line string) {
 	if err := appendLogBounded(ctx, b.store, buildID, line, b.cfg.SourceSpoolDir, b.cfg.BuildLogMaxBytes); err != nil {
 		b.log.Warn("builderd: append node-local log", "build", buildID, "err", err)
 	}

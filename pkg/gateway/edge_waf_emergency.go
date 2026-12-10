@@ -78,7 +78,7 @@ func (h *Handler) applyWAFEmergency(w http.ResponseWriter, r *http.Request, app 
 	}
 	sample := newWAFEmergencySample(r, app)
 	if readsBody {
-		sample.Body, sample.BodyTruncated = body.read(w, r, app, api.EdgeWAFEmergencyMaxBodyBytes)
+		body.inspect(w, r, app, api.EdgeWAFEmergencyMaxBodyBytes).apply(&sample)
 	}
 	res := h.wafEmergency.CheckEmergency(sample, app.WAFEmergencyExclusions)
 	outcome := res.Outcome

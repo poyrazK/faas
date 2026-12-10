@@ -24,6 +24,7 @@ import (
 	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/events"
 	"github.com/onebox-faas/faas/pkg/fcvm/activity"
@@ -1282,6 +1283,9 @@ type Manager struct {
 	// buildRegistryMirror, when set, serves builders their private
 	// registries through secretd instead (ADR-20261110210000 slice 3j-3).
 	buildRegistryMirror BuildRegistryMirror
+	// sandboxDockerMirror is set once RegisterSandboxDockerMirror serves
+	// the node's Docker Hub cache to Docker sessions.
+	sandboxDockerMirror bool
 	// requireSecretBinding refuses runtime envelopes that carry no account
 	// binding (ADR-20261023173624, contract step). Off until every stored
 	// envelope is bound.
@@ -4171,6 +4175,9 @@ type WakeRequest struct {
 	// public-names resolver). Empty is no network.
 	sandboxID      string
 	sandboxNetwork string
+	// sandboxDocker marks a session running Docker: its lease gets the
+	// Docker Hub cache's vsock port (ADR-20261207161113 §6).
+	sandboxDocker bool
 	// sandboxWarmCapture marks a warm snapshot capture's VM, which
 	// launches in its plan's sub-slice, not the sandbox slice
 	// (sandbox_slice.go).
@@ -4184,11 +4191,18 @@ type WakeRequest struct {
 	// registered with the agent egress gateway's proxy
 	// (ADR-20261202083459 §1).
 	sandboxEgressProxy string
+	// sandboxBroker is a session's opened credential broker, registered
+	// with the agent egress gateway's proxy (ADR-20261208174206 §6).
+	sandboxBroker *agentproxy.BrokerSpec
 	// sandboxManifest marks a session booted from an image: LayerKey is
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.
 	sandboxManifest string
-	RehearsalRunID  string // exact durable containment run; ordinary legacy callers may omit it
+	// sandboxDockerBoot is Lease.SandboxDockerBoot.
+	sandboxDockerBoot string
+	// sandboxEgressTrustBoot is Lease.SandboxEgressTrustBoot.
+	sandboxEgressTrustBoot string
+	RehearsalRunID         string // exact durable containment run; ordinary legacy callers may omit it
 	// EnvironmentBranchContained asks for the contained branch profile
 	// (ADR-20261031193635). It can only add containment: vmmd reads the
 	// deployment's policy either way, and refuses a mismatch.
@@ -5324,10 +5338,13 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.AccountID = req.AccountID
 	if req.sandboxID != "" {
 		lease.sandboxCLI = newSandboxCLIIdentity(req.sandboxID)
+		lease.sandboxDocker = req.sandboxDocker && !req.networkless()
 	}
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest
+	lease.SandboxDockerBoot = req.sandboxDockerBoot
+	lease.SandboxEgressTrustBoot = req.sandboxEgressTrustBoot
 	lease.Quarantine = req.Quarantine && !req.ExecutionOnly
 	if req.IdentityReload && !req.ExecutionOnly {
 		lease.restoreIdentity = newRestoreIdentityExpectation()

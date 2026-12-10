@@ -23,11 +23,18 @@ type cronActivation struct {
 	Status   string
 }
 
+// A canceled intent fences every replay of its old snapshot. A caller that
+// reads the new revision can prepare a fresh intent for the same submission.
+func matchesCronPreparation(prior *cronActivation, r api.DeploymentCronStagingRequest) bool {
+	return prior != nil && prior.Intent.SessionID == r.SessionID &&
+		(r.Operation != "prepare" || prior.Status != "canceled" || r.ExpectedRevision < prior.Revision)
+}
+
 func decideCronPreparation(current []api.DeploymentCronConfig, revision int64, prior *cronActivation, r api.DeploymentCronStagingRequest, accepted bool) (cronActivation, bool, error) {
 	if err := r.Validate(); err != nil {
 		return cronActivation{}, false, ErrInvalidArgument
 	}
-	if prior != nil && prior.Intent.SessionID == r.SessionID {
+	if matchesCronPreparation(prior, r) {
 		if prior.Intent.Fingerprint() != r.Fingerprint() {
 			return cronActivation{}, false, ErrDeploymentCronConflict
 		}
@@ -95,7 +102,7 @@ func (m *MemStore) prepareCronActivationLocked(appID string, p DeploymentCronSta
 			accepted = true
 		}
 	}
-	if (prior == nil || prior.Intent.SessionID != r.SessionID) && m.latestPolicyDeploymentLocked(appID) != r.ExpectedDeploymentID {
+	if !matchesCronPreparation(prior, r) && m.latestPolicyDeploymentLocked(appID) != r.ExpectedDeploymentID {
 		return DeploymentCronStagingResult{}, ErrDeploymentCronConflict
 	}
 	next, write, err := decideCronPreparation(cronIntents(m.httpCronsLocked(appID)), m.deploymentCronStates[appID].Revision, prior, r, accepted)
@@ -185,7 +192,7 @@ func (s *PgStore) prepareCronActivation(ctx context.Context, appID string, p Dep
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return DeploymentCronStagingResult{}, err
 	}
-	if (prior == nil || prior.Intent.SessionID != r.SessionID) && (snapshot.LatestDeploymentID != r.ExpectedDeploymentID || latest.ID != r.ExpectedDeploymentID) {
+	if !matchesCronPreparation(prior, r) && (snapshot.LatestDeploymentID != r.ExpectedDeploymentID || latest.ID != r.ExpectedDeploymentID) {
 		return DeploymentCronStagingResult{}, ErrDeploymentCronConflict
 	}
 	_, receiptErr := q.ReadDeploymentSubmission(ctx, tx, sqlc.ReadDeploymentSubmissionParams{AppID: appID, AttemptID: r.SessionID})

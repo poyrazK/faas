@@ -131,7 +131,8 @@ jobs:
       - name: free runner disk for the race builds
         run: |
           df -h / "$RUNNER_TEMP"
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          # Hosted runners now have ~85 GB free; the delete took ~100 s, so run it only when space is short.
+          if (( $(df --output=avail -BG / | tail -1 | tr -dc 0-9) < 30 )); then sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; fi
           df -h / "$RUNNER_TEMP"
       - name: compile portable and qualified test binaries
         env:

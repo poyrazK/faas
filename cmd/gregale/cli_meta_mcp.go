@@ -119,7 +119,7 @@ func mcpCLICommand() cliCommand {
 			{Name: "state-key-file", Short: "independent private 32-byte state encryption key file", Value: "PATH"},
 			{Name: "oauth-redirect-uri", Short: "allowed OAuth callback; repeat; omit loopback HTTP port for ephemeral ports", Value: "URI"},
 		}, Examples: []string{"gregale mcp serve --transport stdio", "gregale --profile staging mcp serve --timeout 15s"}},
-		{Name: "connect", Short: "Add Gregale's hosted MCP server to your agents", Notes: []string{"With no --client, connects the clients it finds on this machine, asking for each one in a terminal.", "The agent signs in through your browser the first time it connects; nothing secret is written. --headless mints an agent key instead and the config reads it from GREGALE_AGENT_KEY.", "Claude Code is configured with claude mcp add; Codex's ~/.codex/config.toml gets only its [mcp_servers.gregale] table; Cursor, VS Code, Windsurf and Antigravity get a gregale entry in their JSON config, keeping everything else; Antigravity signs in only through the browser, so --headless skips it. Claude Desktop adds remote servers only in its settings, so connect prints those steps.", "--check changes nothing: it checks the hosted endpoint, each client's gregale entry, this directory's .mcp.json, the agent key in GREGALE_AGENT_KEY, your connected agents and approval requests waiting for you, and names the fix for each problem. It exits 1 when a check fails."}, Examples: []string{"gregale mcp connect", "gregale mcp connect --client codex --toolsets core,operate", "gregale mcp connect --client claude-code --project", "gregale mcp connect --headless --yes", "gregale mcp connect --check", "gregale mcp connect --ci --repo acme/api"}, Flags: []cliFlag{
+		{Name: "connect", Short: "Add Gregale's hosted MCP server to your agents", Notes: []string{"With no --client, connects the clients it finds on this machine, asking for each one in a terminal.", "The agent signs in through your browser the first time it connects; nothing secret is written. --headless mints an agent key instead and the config reads it from GREGALE_AGENT_KEY. The key holds deploy:write, or only sandboxes:write when --toolsets is sandbox alone; --ci does the same unless --scopes names the scopes.", "Claude Code is configured with claude mcp add; Codex's ~/.codex/config.toml gets only its [mcp_servers.gregale] table; Cursor, VS Code, Windsurf and Antigravity get a gregale entry in their JSON config, keeping everything else; Antigravity signs in only through the browser, so --headless skips it. Claude Desktop adds remote servers only in its settings, so connect prints those steps.", "--check changes nothing: it checks the hosted endpoint, each client's gregale entry, this directory's .mcp.json, the agent key in GREGALE_AGENT_KEY, your connected agents and approval requests waiting for you, and names the fix for each problem. It exits 1 when a check fails."}, Examples: []string{"gregale mcp connect", "gregale mcp connect --client codex --toolsets core,operate", "gregale mcp connect --client claude-code --project", "gregale mcp connect --headless --yes", "gregale mcp connect --check", "gregale mcp connect --ci --repo acme/api", "gregale mcp connect --headless --toolsets sandbox --yes"}, Flags: []cliFlag{
 			{Name: "client", Short: "claude-code, codex, cursor, vscode, windsurf, antigravity or claude-desktop; repeatable (default: every client found)", Value: "NAME"},
 			{Name: "project", Short: "write this project's .mcp.json instead of the user-wide config", Bool: true},
 			{Name: "toolsets", Short: "MCP toolsets to list, comma-separated (default core)", Value: "LIST"},
@@ -130,7 +130,7 @@ func mcpCLICommand() cliCommand {
 			{Name: "check", Short: "only check why an agent does not see Gregale; changes nothing", Bool: true},
 			{Name: "ci", Short: "set up an agent in GitHub Actions: key, repository secret, workflow", Bool: true},
 			{Name: "repo", Short: "GitHub repository for --ci (default: the current clone's)", Value: "OWNER/NAME"},
-			{Name: "scopes", Short: "agent key scopes for --ci (default agent,deploy:write)", Value: "LIST"},
+			{Name: "scopes", Short: "agent key scopes for --ci (default: what --toolsets needs; agent,deploy:write for core)", Value: "LIST"},
 			{Name: "approvals", Short: "kinds of action the --ci key needs approval for (default: the account's, billing only unless changed; all; none)", Value: "LIST"},
 		}},
 		{Name: "approval-defaults", Short: "Show or choose what your agents ask a person to approve", Positionals: []string{"[<list>]"}, Notes: []string{"By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.", "Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.", "An organization's approval floor and an agent's monthly budget still apply whatever you choose.", "Changing it needs an admin credential; an agent key cannot."}, Examples: []string{"gregale mcp approval get", "gregale mcp approval set delete,production,billing", "gregale mcp approval set all", "gregale mcp approval set --reset"}, Flags: []cliFlag{
@@ -279,6 +279,41 @@ func mcpCLICommand() cliCommand {
 				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
 				{Name: "consumer", Short: "API consumer ID", Value: "ID", Req: true},
 				{Name: "key", Short: "key ID", Value: "ID", Req: true},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}},
+		}},
+		{Name: "credentials", Short: "Ask each consumer for their own upstream API key, sealed and sent per call", Notes: []string{
+			"A declared credential reaches the app as the Gregale-Credential-<name> request header (or a fetch ticket with --delivery fetch). Neither you nor the gateway can read a value.",
+			"A call missing a required credential is refused before the app wakes, unbilled, with a link where the consumer sets it.",
+			"Consumers run set, unset and status with their consumer key in GREGALE_CONSUMER_KEY; set reads the value from stdin or a prompt.",
+		}, Subcommands: []cliSub{
+			{Name: "declare", Short: "Declare or change a credential consumers supply", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "label", Short: "what consumers see", Value: "LABEL", Req: true},
+				{Name: "help-url", Short: "https page where consumers create it", Value: "URL"},
+				{Name: "pattern", Short: "regular expression a value must match", Value: "REGEX"},
+				{Name: "optional", Short: "let calls through without it"},
+				{Name: "delivery", Short: "header (default) or fetch", Value: "MODE"},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}, Examples: []string{"gregale mcp server credentials declare --app my-mcp github_token --label \"GitHub token\" --help-url https://github.com/settings/tokens --pattern '^gh[ps]_'"}},
+			{Name: "list", Short: "List declared credentials and how many consumers set each", Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}},
+			{Name: "remove", Short: "Remove a credential and every consumer's value", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}},
+			{Name: "set", Short: "Store your own value (consumer key in GREGALE_CONSUMER_KEY)", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}, Examples: []string{"printf %s \"$GITHUB_TOKEN\" | gregale mcp server credentials set --app my-mcp github_token"}},
+			{Name: "unset", Short: "Remove your value", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}},
+			{Name: "status", Short: "Show which credentials you set, and the page link", Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
 				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
 			}},
 		}},

@@ -266,12 +266,28 @@ test('Sandbox.create maps E2B options and waits for the VM', async () => {
   assert.deepEqual(fake.created, { template: 'my-template' });
 });
 
+test('Sandbox.create asks for Docker', async () => {
+  // adr: 20261207161113 §1
+  const { fake, opts } = setup();
+  await Sandbox.create('base', { ...opts, docker: true });
+  assert.deepEqual(fake.created, { preset: 'codex', docker: true });
+});
+
 test('Sandbox.create names an egress proxy on a web session', async () => {
   // adr: 20261202083459 §1
   const { fake, opts } = setup();
   await Sandbox.create('base', { ...opts, egressProxy: 'office' });
   assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', egress_proxy: 'office' } });
   await assert.rejects(Sandbox.create('base', { ...opts, network: 'none', egressProxy: 'office' }), (err) => err instanceof InvalidArgumentError);
+});
+
+test('Sandbox.create brokers credentials on a web session', async () => {
+  // adr: 20261208174206 §1, §6
+  const { fake, opts } = setup();
+  const credentials = [{ env: 'OPENAI_API_KEY', hosts: ['api.openai.com'], secret: { group: 'ai', key: 'OPENAI' } }];
+  await Sandbox.create('base', { ...opts, credentials });
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web' }, credentials });
+  await assert.rejects(Sandbox.create('base', { ...opts, network: 'none', credentials }), (err) => err instanceof InvalidArgumentError);
 });
 
 test('Sandbox.create caps the session\'s actions', async () => {

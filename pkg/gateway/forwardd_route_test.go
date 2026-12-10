@@ -1,3 +1,4 @@
+// adr: 20261017 connection survival §1, P2 slice 7a (prefer forwardd, per-forward fallback to vmmd)
 package gateway
 
 import (

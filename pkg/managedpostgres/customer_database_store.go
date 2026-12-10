@@ -40,6 +40,10 @@ func (s *MemoryStore) ListCustomerDatabases(ctx context.Context, accountID strin
 }
 
 func (s *PostgresStore) GetCustomerDatabase(ctx context.Context, accountID, databaseID string) (Database, error) {
+	return getPostgresCustomerDatabase(ctx, s.catalog, accountID, databaseID)
+}
+
+func getPostgresCustomerDatabase(ctx context.Context, db sqlc.DBTX, accountID, databaseID string) (Database, error) {
 	account, err := postgresUUID(accountID)
 	if err != nil {
 		return Database{}, err
@@ -48,7 +52,7 @@ func (s *PostgresStore) GetCustomerDatabase(ctx context.Context, accountID, data
 	if err != nil {
 		return Database{}, err
 	}
-	row, err := new(sqlc.Queries).GetManagedPostgresCustomerDatabase(ctx, s.catalog, sqlc.GetManagedPostgresCustomerDatabaseParams{AccountID: account, ID: id})
+	row, err := new(sqlc.Queries).GetManagedPostgresCustomerDatabase(ctx, db, sqlc.GetManagedPostgresCustomerDatabaseParams{AccountID: account, ID: id})
 	database := databaseFromSQL(row)
 	if err == nil && (isMigrationRehearsalDatabase(database) || !inOwnershipScope(ctx, database, accountID)) {
 		return Database{}, ErrNotFound
@@ -57,11 +61,15 @@ func (s *PostgresStore) GetCustomerDatabase(ctx context.Context, accountID, data
 }
 
 func (s *PostgresStore) ListCustomerDatabases(ctx context.Context, accountID string) ([]Database, error) {
+	return listPostgresCustomerDatabases(ctx, s.catalog, accountID)
+}
+
+func listPostgresCustomerDatabases(ctx context.Context, db sqlc.DBTX, accountID string) ([]Database, error) {
 	account, err := postgresUUID(accountID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := new(sqlc.Queries).ListManagedPostgresCustomerDatabases(ctx, s.catalog, sqlc.ListManagedPostgresCustomerDatabasesParams{AccountID: account, OwnerOrgID: databaseNullableUUID(Organization(ctx))})
+	rows, err := new(sqlc.Queries).ListManagedPostgresCustomerDatabases(ctx, db, sqlc.ListManagedPostgresCustomerDatabasesParams{AccountID: account, OwnerOrgID: databaseNullableUUID(Organization(ctx))})
 	if err != nil {
 		return nil, mapPostgresError(err)
 	}

@@ -105,6 +105,15 @@ type Handler struct {
 	// whose actions BrowserSessions records too; nil leaves the tool
 	// unlisted (ADR-20261124075005 amendment 4).
 	DesktopOpen DesktopOpener
+	// DesktopSteps offers gregale_desktop's steps action (ADR-20261124075005
+	// amendment 23), FAAS_AGENT_DESKTOP_STEPS; set once schedd, agentd and
+	// vmmd run them. Unset, the tool neither lists nor takes steps.
+	DesktopSteps bool
+	// DesktopText offers gregale_desktop's find_text action and clicks by
+	// text (ADR-20261124075005 amendment 25), FAAS_AGENT_DESKTOP_TEXT; set
+	// once schedd, agentd and vmmd run them and the desktop image has
+	// Tesseract. Unset, the tool neither lists nor takes them.
+	DesktopText bool
 	// ExecOpen admits gregale_sandbox's sessions (sandbox_tool.go), whose
 	// actions BrowserSessions records too; nil leaves the tool unlisted
 	// (ADR-20261207200000).

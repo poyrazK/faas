@@ -9,11 +9,11 @@ name: ci-light
 #
 #   ci-light.yml (this file)  golangci-lint (govet included) of changed
 #                             packages and `go vet` of the importers that use
-#                             a changed exported name; -race tests of changed
-#                             packages and the §6.2 invariants; for
+#                             a changed exported name; tests (no -race) of
+#                             changed packages and the §6.2 invariants; for
 #                             cmd/gregale, pkg/sched, pkg/state and
 #                             pkg/apid/apidserver only the tests related to
-#                             the change, without -race
+#                             the change
 #                             (scripts/ci/select_package_tests.py);
 #                             boot-contract, generated-code drift, policy
 #                             gates, version-skew (N±1) checks and migration
@@ -95,7 +95,8 @@ jobs:
       - name: free runner disk before restoring the lint cache
         run: |
           df -h .
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          # Hosted runners now have ~85 GB free; the delete took ~100 s, so run it only when space is short.
+          if (( $(df --output=avail -BG / | tail -1 | tr -dc 0-9) < 30 )); then sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; fi
           df -h .
       # The light tier owns the go-lint family (golangci-lint analysis cache
       # included): main pushes save it, pull requests only restore it.
@@ -150,9 +151,9 @@ jobs:
       # package (test files included). Type-checking their importers meant
       # compiling 200+ packages whenever pkg/api changed (25 minutes); the
       # mega tier (ci.yml) builds and vets the whole tree nightly.
-      # Same linter, rules and per-package invocation as the mega tier's
-      # sharded `Go lint` jobs (scripts/ci/lint_go_shard.py), restricted to the
-      # packages this change touches. The complete tree is linted nightly;
+      # Same linter and rules as the mega tier's sharded `Go lint` jobs
+      # (scripts/ci/lint_go_shard.py), restricted to the packages this change
+      # touches. The complete tree is linted nightly;
       # a lint-config change is validated here by
       # `config verify` and fully exercised by the next mega run.
       - name: install linter
@@ -174,9 +175,36 @@ jobs:
           GOMEMLIMIT: 10GiB
           GOGC: 100
           GOMAXPROCS: 4
+        # Packages whose every .go file is generated (sqlc, protobuf) are
+        # skipped on pull requests: nobody edits them by hand and
+        # pkg/state/sqlc alone took ~4 minutes. The mega tier lints them
+        # nightly. One package per invocation: a combined run measured no
+        # faster (the large packages' dependency chain serialises analysis).
         run: |
-          failed=()
+          pkgs=()
+          generated_pkgs=()
           for pkg in $PKGS; do
+            go_files=0
+            generated=true
+            for f in "$pkg"/*.go; do
+              [[ -f "$f" ]] || continue
+              go_files=$((go_files + 1))
+              head -n 5 "$f" | grep -q '^// Code generated' || { generated=false; break; }
+            done
+            if [[ "$GITHUB_EVENT_NAME" == pull_request && "$generated" == true && "$go_files" -gt 0 ]]; then
+              generated_pkgs+=("$pkg")
+            else
+              pkgs+=("$pkg")
+            fi
+          done
+          failed=()
+          # Generated packages still type-check and vet (seconds), so a broken
+          # regeneration or hand edit fails here rather than nightly.
+          if (( ${#generated_pkgs[@]} )); then
+            echo "Vetting generated (not linting): ${generated_pkgs[*]}"
+            go vet "${generated_pkgs[@]}" || failed+=("${generated_pkgs[@]}")
+          fi
+          for pkg in "${pkgs[@]}"; do
             echo "Checking $pkg"
             golangci-lint run --timeout=20m "$pkg" || failed+=("$pkg")
           done
@@ -335,13 +363,18 @@ jobs:
         run: make agent-eval-test
       - name: portable rehearsal fixture and evidence tests
         run: python3 scripts/ci/rehearsal-native_test.py
-      - name: deploy Action scripts (vendored CLI, push-head guard, environment preflight)
+      - name: Gregale Action scripts (vendored CLI, preflight, PostgreSQL recovery, baseline and migration)
         run: |
           make deploy-action-cli-check
           make verify-action-ref-contents-check
           make release-scripts-check
           make deploy-action-head-check
           make environment-preflight-action-check
+          make preview-verification-action-check
+          make postgres-recovery-action-check
+          make postgres-schema-baseline-action-check
+          make postgres-migration-action-check
+          python3 scripts/ci/postgres_promotion_verify_action_test.py
           make route-release-review-action-check
       - name: release-safety tool tests (migration lint, SLO gate, deploy preflight, post-deploy watch)
         run: |
@@ -395,8 +428,31 @@ jobs:
         run: make daemon-deps-check
       - name: MemStore stub guard
         run: make memstore-stubs-check
+      # The contract is FAAS_* string literals in daemon code checked against
+      # pkg/daemonunitspec and the deploy config. The literal scan is fast and
+      # always runs; the Go test (~2 min, mostly compile) runs only when that
+      # contract can have changed: a diff line naming FAAS_, a renamed or
+      # deleted Go file (cmd, guest, internal, pkg), or the contract package, platform flags, deploy
+      # config, its doc, the script or the module.
       - name: daemon environment contract
-        run: make env-contract-check
+        run: |
+          set -euo pipefail
+          # Diffs go to files first: `git diff | grep -q` under pipefail
+          # turns an early match on a large diff into SIGPIPE (141) = false.
+          git diff --name-only "$LIGHT_DIFF_BASE" HEAD > "$RUNNER_TEMP/env-names.txt"
+          git diff -U0 "$LIGHT_DIFF_BASE" HEAD | grep -vE '^(\+\+\+|---) ' > "$RUNNER_TEMP/env-diff.txt" || true
+          # A rename or delete moves a FAAS_ read to another owner with no
+          # +/- line; platformflags' Consumers also feed the owner check.
+          git diff --name-status -M "$LIGHT_DIFF_BASE" HEAD > "$RUNNER_TEMP/env-status.txt"
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] \
+            || grep -qE '^(pkg/daemonunitspec/|pkg/platformflags/|deploy/|docs/ops/env-contract\.md$|scripts/ci/check_env_contract\.sh$|Makefile$|go\.(mod|sum)$)' "$RUNNER_TEMP/env-names.txt" \
+            || grep -qE '^(R[0-9]*|D)[[:space:]]+(cmd|guest|internal|pkg)/' "$RUNNER_TEMP/env-status.txt" \
+            || grep -qE '^[-+].*FAAS_' "$RUNNER_TEMP/env-diff.txt"; then
+            make env-contract-check
+          else
+            bash scripts/ci/check_env_contract.sh
+            echo "no FAAS_* or contract change: skipped the daemonunitspec contract test"
+          fi
       # ADR-20261023115741: every customer entry point (route, CLI command,
       # manifest key, flag, SDK file, table, ...) maps to a row of
       # docs/ga-capability-inventory.md, so nothing ships without a tier and
@@ -483,7 +539,8 @@ jobs:
       - name: docs commands run as written
         run: |
           set -euo pipefail
-          if git diff --name-only "$LIGHT_DIFF_BASE" HEAD | grep -qE '^(docs/|cmd/gregale/|examples/|packaging/claude-plugin/)'; then
+          git diff --name-only "$LIGHT_DIFF_BASE" HEAD > "$RUNNER_TEMP/docs-names.txt"
+          if grep -qE '^(docs/|cmd/gregale/|examples/|packaging/claude-plugin/)' "$RUNNER_TEMP/docs-names.txt"; then
             make docs-commands-check
           else
             echo "no customer page or CLI change"
@@ -520,10 +577,14 @@ jobs:
         run: |
           set -euo pipefail
           base="$LIGHT_DIFF_BASE"
-          if git diff --name-only "$base" HEAD | grep -qE '^(migrations/|schema\.sql$|go\.(mod|sum)$)'; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
+          if git diff --quiet "$base" HEAD -- migrations/ schema.sql go.mod go.sum; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            diff_status=$?
+            if [[ "$diff_status" -ne 1 ]]; then
+              exit "$diff_status"
+            fi
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
           versions="$(git diff --name-only --diff-filter=A "$base" HEAD -- 'migrations/*.sql' \
             | sed -nE 's|.*/([0-9]+)_.*\.sql$|\1|p' | sort -u | paste -sd, -)"
@@ -550,11 +611,13 @@ jobs:
     name: "light: tests (shard ${{ matrix.shard }})"
     # Ubuntu 24.04 ships the PostgreSQL 16 clients used by the fixtures.
     runs-on: ubuntu-24.04
-    # Changed packages run in full with -race. Each shard also runs related
-    # tests of its large packages (cmd/gregale; pkg/sched and pkg/state;
-    # pkg/apid/apidserver; see SELECTIVE_SHARD in affected_packages.py),
-    # without -race. The mega tier (ci.yml) runs every suite in full with
-    # -race nightly and before every release. Main pushes also warm the
+    # Changed packages run in full, without -race. Each shard also runs
+    # related tests of its large packages (cmd/gregale; pkg/sched and
+    # pkg/state; pkg/apid/apidserver; see SELECTIVE_SHARD in
+    # affected_packages.py). The mega tier (ci.yml) runs every suite in full
+    # with -race nightly. In the week to 2026-12-08, 60 failed light test
+    # shards held 0 data-race reports: the race build roughly doubled the
+    # shards' time for no PR-time signal. Main pushes also warm the
     # large-package builds for PRs.
     # Cold native fixtures and large-package builds can exceed 20 minutes.
     # Use main's budget on PRs too; the Go test deadlines below stay bounded.
@@ -612,10 +675,12 @@ jobs:
       - name: free runner disk for the test builds
         run: |
           df -h / "$RUNNER_TEMP"
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          # Hosted runners now have ~85 GB free; the delete took ~100 s, so run it only when space is short.
+          if (( $(df --output=avail -BG / | tail -1 | tr -dc 0-9) < 30 )); then sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; fi
           df -h / "$RUNNER_TEMP"
       # Main pushes save one family per shard; pull requests only restore.
-      # The race-built pg shard 1 family is the cold-start fallback.
+      # The pg shard 1 family is the cold-start fallback: it is race-built,
+      # so it now supplies the module cache (~/go/pkg/mod), not test builds.
       - name: restore Go build + test cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -771,13 +836,13 @@ jobs:
       # shard 2b) nightly.
       # Two kinds of package per shard:
       #   - changed packages (and the §6.2 invariants in tests/property when
-      #     anything in their import tree changed) run in full with -race;
+      #     anything in their import tree changed) run in full;
       #   - the shard's pinned large packages (cmd/gregale; pkg/sched and
       #     pkg/state; pkg/apid/apidserver), when changed, run only the tests
-      #     scripts/ci/select_package_tests.py relates to the change, capped,
-      #     without -race. The mega tier runs those suites in full with -race.
-      # The race build of cmd/apid can exhaust hosted-runner memory, so race
-      # test binaries compile first under the mega pg shard 1 bounds.
+      #     scripts/ci/select_package_tests.py relates to the change, capped.
+      # Neither uses -race (see the job comment); the mega tier runs every
+      # suite in full with -race nightly. Test binaries compile first under
+      # bounded memory so the per-package deadlines cover only the tests.
       - name: tests (changed packages, invariants and related large-suite tests)
         env:
           GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1" "-gcflags=github.com/onebox-faas/faas/cmd/gregale=-dwarf=false -c=1"'
@@ -794,36 +859,32 @@ jobs:
           fi
           status=0
           if [[ -n "$PKGS" ]]; then
-            echo "::group::compile race test binaries (bounded memory)"
-            # Serial compilation uses a larger GC target to avoid spending
-            # the test allowance on compiler churn. Actual tests keep 2 GiB.
+            echo "::group::compile test binaries (bounded memory)"
+            # One package at a time: large test compiles (cmd/apid,
+            # apidserver) take several GB each beside two PostgreSQL services
+            # on a 16 GB runner.
             # shellcheck disable=SC2086 # space-separated package list
-            GOMEMLIMIT=5GiB GOGC=50 GOMAXPROCS=2 go test -race -p 1 -count=1 -run '^$' $PKGS
+            GOMEMLIMIT=5GiB GOGC=50 GOMAXPROCS=2 go test -p 1 -count=1 -run '^$' $PKGS
             echo "::endgroup::"
-            echo "testing with -race: $PKGS"
-            # The complete GitOps PostgreSQL suite exceeds 18m with GOGC=10
-            # beside other packages. Keep all tests and its 18m deadline,
-            # but run it alone with less GC churn under the same 2 GiB bound.
-            race_pkgs=()
+            echo "testing: $PKGS"
+            # The complete GitOps PostgreSQL suite is the longest single
+            # package; run it alone with its own deadline.
+            other_pkgs=()
             for pkg in $PKGS; do
               if [[ "$pkg" == ./pkg/environmentsync/pgintegration ]]; then
-                GOMEMLIMIT=2GiB GOGC=50 GOMAXPROCS=2 go test -race -count=1 -p 1 -timeout=18m "$pkg" || status=1
+                GOMEMLIMIT=2GiB GOGC=50 GOMAXPROCS=2 go test -count=1 -p 1 -timeout=18m "$pkg" || status=1
               else
-                race_pkgs+=("$pkg")
+                other_pkgs+=("$pkg")
               fi
             done
-            # cmd/gatewayd-internal reached its 754th test at the 18m
-            # deadline on a light runner. Give its full race suite 24m while
-            # retaining a 50m job limit and running every test.
-            # mcpmanagement's full protocol suite also exceeds 10m under
-            # this shard's 2 GiB / GOGC=10 race-test bounds. financialfixture
-            # builds a non-race meterd inside the test; the race-only cache
-            # makes that a cold build of ~8m before its scenarios start.
+            # Deadlines sized under -race (gatewayd-internal reached its 754th
+            # test at 18m; mcpmanagement's protocol suite and financialfixture's
+            # in-test meterd build exceeded 10m). Kept as upper bounds.
             package_timeout=10m
             if [[ " $PKGS " == *" ./pkg/mcpmanagement "* || " $PKGS " == *" ./pkg/e2etest/financialfixture "* ]]; then package_timeout=18m; fi
             if [[ " $PKGS " == *" ./cmd/gatewayd-internal "* ]]; then package_timeout=24m; fi
-            if (( ${#race_pkgs[@]} )); then
-              GOMEMLIMIT=2GiB GOGC=10 GOMAXPROCS=2 go test -race -count=1 -p 4 -timeout="$package_timeout" "${race_pkgs[@]}" || status=1
+            if (( ${#other_pkgs[@]} )); then
+              GOMEMLIMIT=2GiB GOGC=50 GOMAXPROCS=2 go test -count=1 -p 4 -timeout="$package_timeout" "${other_pkgs[@]}" || status=1
             fi
           fi
           for pkg in $LARGE; do

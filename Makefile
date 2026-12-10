@@ -564,6 +564,26 @@ release-scripts-check: ## Verify release.yml's moving Action tag (stable tags, f
 environment-preflight-action-check: ## Verify the OIDC capability and promotion gate contract in the environment preflight Action
 	@bash scripts/ci/test_environment_preflight_action.sh
 
+.PHONY: preview-verification-action-check
+preview-verification-action-check: ## Verify the protected preview and staged production Actions and release watch cards
+	@python3 -I scripts/ci/test_preview_verification_action.py
+	@python3 -IB scripts/ci/test_preview_browser_check_action.py
+	@python3 -I scripts/ci/test_staged_production_action.py
+	@node scripts/ci/rebuild-watch-card-test.mjs
+	@node scripts/ci/github-push-watch-card-test.mjs
+
+.PHONY: postgres-recovery-action-check
+postgres-recovery-action-check: ## Exercise the packaged PostgreSQL release check from a consumer checkout
+	@bash scripts/ci/test_postgres_recovery_action.sh
+
+.PHONY: postgres-schema-baseline-action-check
+postgres-schema-baseline-action-check: ## Verify PostgreSQL baseline PR checks from exact consumer commits
+	@python3 scripts/ci/test_postgres_schema_baseline_action.py
+
+.PHONY: postgres-migration-action-check
+postgres-migration-action-check: ## Verify the packaged PostgreSQL migration Action from a consumer checkout
+	@node --test scripts/ci/test_postgres_migration_action.mjs
+
 .PHONY: route-release-review-action-check
 route-release-review-action-check: ## Verify the settled window and saved artifact contract in the Routes review Action
 	@python3 -B scripts/ci/route_release_review_action_test.py
@@ -656,8 +676,8 @@ coverage: ## Aggregate coverage/cover-shard*.out and print a sorted table per pa
 
 
 .PHONY: migrations-check
-migrations-check: ## Static legacy-contiguity + timestamp-ID checks (no Postgres needed)
-	$(GO) test -tags no_pg -race -count=1 -run 'TestMigrations' ./migrations/...
+migrations-check: ## Static legacy-contiguity + timestamp-ID checks (no Postgres needed; no -race: static checks have no concurrency)
+	$(GO) test -tags no_pg -count=1 -run 'TestMigrations' ./migrations/...
 
 RNG_ADDON_ZIG_VERSION := 0.16.0
 RNG_ADDON_FLAGS := -target x86_64-linux-gnu -shared -fPIC -nostdlib -fno-stack-protector -O2 -Wl,--build-id=none -s
@@ -1987,6 +2007,10 @@ pre-pr: ## Pre-PR drift check: every regenerate-and-diff gate that runs in CI
 	@$(MAKE) egress-check
 	@echo "==> pre-pr: environment-preflight-action-check (OIDC scopes + promotion gate contract)"
 	@$(MAKE) environment-preflight-action-check
+	@echo "==> pre-pr: postgres-schema-baseline-action-check (reviewed digest manifest at PR head)"
+	@$(MAKE) postgres-schema-baseline-action-check
+	@echo "==> pre-pr: postgres-migration-action-check (exact PR commit-pair rehearsal)"
+	@$(MAKE) postgres-migration-action-check
 	@echo "==> pre-pr: sdk-gen (node + python SDK regenerated, no diff)"
 	@$(MAKE) sdk-gen
 	@echo "pre-pr: OK (every drift gate clean)"

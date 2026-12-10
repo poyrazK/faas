@@ -2685,6 +2685,13 @@ message EdgeSecretHeader {
   string secret_app_id = 3;
   // secret_id is the edge_rule_header_secrets row.
   string secret_id = 4;
+  // consumer_id and credential_name (ADR-20261206150000) name a consumer's
+  // upstream credential instead: secret_app_id is the instance's app and
+  // secret_id is empty, so a vmmd that predates them refuses the reference
+  // and the request fails closed. vmmd opens it with secretd's
+  // OpenConsumerCredential.
+  string consumer_id = 5;
+  string credential_name = 6;
 }
 
 // ForwardHTTPStreamResponse is one frame on the server→client
@@ -3779,6 +3786,18 @@ message RunSandboxStart {
   // dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
   // gregale-browser's start command.
   string browser_dialogs = 38;
+  // credentials_sealed are a session's brokered credentials and CA, sealed by
+  // apid to the fleet recipient bound to credentials_set, the id apid drew
+  // for the session's credentials, which a fork keeps (ADR-20261208174206
+  // §6). vmmd opens them, puts the
+  // placeholders and the CA in the guest (egress_trust) and the values in
+  // its agent egress registration; the guest never sees a value.
+  bytes credentials_sealed = 45;
+  string credentials_set = 46;
+  // ADR-20261207161113 §3: guest-init starts a Docker Engine (docker_start)
+  // after the boot or restore, before the session is ready. A session
+  // restoring its own pause capture already runs it.
+  bool docker = 39;
 }
 
 // RunSandboxAction is one browser action on a live session
@@ -3841,6 +3860,13 @@ message RunSandboxAction {
   // exec is an exec session action's fields (ADR-20261207200000 §2):
   // exec, file_read, file_write or file_list.
   RunSandboxExecAction exec = 24;
+  // full_page makes the screenshot the whole page, not the viewport
+  // (ADR-20261208072512 §1).
+  bool full_page = 25;
+  // pdf is a pdf action's workspace file and print options as the JSON of
+  // api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
+  // api.ValidateSandboxBrowserPDF. Empty: the defaults.
+  bytes pdf = 26;
 }
 
 // RunSandboxStorageState is a storage state action's workspace file and, for
@@ -3924,6 +3950,20 @@ message RunSandboxDesktopAction {
   // triple clicks three times (ADR-20261124075005 amendment 11); double
   // is set with it, so a peer older than the field double clicks.
   bool triple = 17;
+  // steps are a desktop_steps action's steps, in order (ADR-20261124075005
+  // amendment 23): vmmd runs each under act, the screen settling after
+  // it, stops at the first that fails, and answers JSON of how far they
+  // got. settle_ms is the last step's wait before the screenshot.
+  repeated RunSandboxDesktopStep steps = 18;
+}
+
+// RunSandboxDesktopStep is one step of a desktop_steps action: a step
+// kind, its text and direction, and the rest of its fields.
+message RunSandboxDesktopStep {
+  string kind = 1;
+  string text = 2;
+  string direction = 3;
+  RunSandboxDesktopAction desktop = 4;
 }
 
 // RunSandboxActionDone is an action's end: the command's exit code and
@@ -3939,6 +3979,9 @@ message RunSandboxActionDone {
   // screenshot_bytes is the size of the screenshot vmmd stored, or 0 when
   // none was asked or kept.
   int64 screenshot_bytes = 7;
+  // pdf_bytes is the size of a pdf action's PDF vmmd kept, or 0 when none
+  // was (ADR-20261208072512 §3).
+  int64 pdf_bytes = 8;
 }
 
 // RunSandboxTask is a sandbox task: a closed set of kinds, each a fixed
@@ -4128,6 +4171,9 @@ message RunSandboxBooted {
   // egress gateway through its customer egress proxy (ADR-20261202083459
   // §1); agentd closes a session with a proxy that boots without it.
   bool egress_proxy = 6;
+  // credential_broker: the VM's brokered credentials are registered and the
+  // guest trusts the session CA (ADR-20261208174206 §6).
+  bool credential_broker = 12;
 }
 
 // RunSandboxActivity reports the session's calls, at most once a second
@@ -4227,6 +4273,8 @@ message RunSandboxPersistDone {
   bool failed = 5;
   // sealed_key is a browser profile save's crashcrypt key, sealed.
   bytes sealed_key = 6;
+  // Present for workspace captures that measured the unpacked size.
+  optional int64 unpacked_bytes = 7;
 }
 
 // RunSandboxPersistRecorded: agentd recorded the snapshot as ready, or
@@ -4254,6 +4302,8 @@ message PersistSandboxWorkspaceRequest {
   // path is the directory to archive, relative to /workspace; empty is the
   // whole workspace.
   string path = 3;
+  // Optional job archive attempt, used to reconcile a lost response.
+  string archive_attempt_id = 4;
 }
 
 message PersistSandboxWorkspaceResponse {
@@ -4816,6 +4866,7 @@ message DatabaseControlRequest {
   DatabaseTableHealthOptions table_health_options = 15;
   string autovacuum_profile = 16;
   int64 autovacuum_revision = 17;
+  int32 session_pid = 18;
 }
 
 // DatabaseImport names an import's source. vmmd relays the guest's
@@ -4931,6 +4982,17 @@ message DatabaseActivitySample {
     repeated int32 blocking_pids = 2;
   }
   repeated BlockedSession blocked_sessions = 9;
+  message BlockerSession {
+    int32 pid = 1;
+    string state = 2;
+    optional int64 transaction_age_ms = 3;
+    bool waiting_on_lock = 4;
+    string application_name = 5;
+    string wait_event_type = 6;
+    string wait_event = 7;
+    google.protobuf.Timestamp backend_start = 8;
+  }
+  repeated BlockerSession blocker_sessions = 10;
 }
 
 message DatabaseSessionSample {
@@ -4944,8 +5006,10 @@ message DatabaseSessionSample {
     string wait_event = 5;
     string application_name = 6;
     string target_id = 7;
+    google.protobuf.Timestamp backend_start = 8;
   }
   repeated Session sessions = 3;
+  int32 selected_pid = 4;
 }
 
 message DatabaseAutovacuumSettings {

@@ -58,3 +58,25 @@ func TestProjectDependencyConditionReconcileChanges(t *testing.T) {
 		t.Fatalf("remove condition: %+v, %v", result, err)
 	}
 }
+
+func TestProjectDependencyBlockedOnlyByRefused(t *testing.T) {
+	app := state.App{Manifest: state.AppManifest{ProjectDependencyConditions: map[string]string{
+		"api": api.ComposeDependencyHealthy, "cache": api.ComposeDependencyHealthy, "docs": "service_started"}}}
+	selected := map[string]bool{"api": true, "cache": true, "docs": true}
+	for _, tc := range []struct {
+		name              string
+		accepted, refused map[string]bool
+		want              bool
+	}{
+		{name: "every blocker refused", accepted: map[string]bool{}, refused: map[string]bool{"api": true, "cache": true}, want: true},
+		{name: "one blocker failed otherwise", accepted: map[string]bool{}, refused: map[string]bool{"api": true}},
+		{name: "refused blocker, other accepted", accepted: map[string]bool{"cache": true}, refused: map[string]bool{"api": true}, want: true},
+		{name: "nothing blocks", accepted: map[string]bool{"api": true, "cache": true}, refused: map[string]bool{"docs": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ProjectDependencyBlockedOnlyByRefused(app, selected, tc.accepted, tc.refused); got != tc.want {
+				t.Fatalf("ProjectDependencyBlockedOnlyByRefused() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

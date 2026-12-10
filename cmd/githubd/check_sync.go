@@ -2,14 +2,18 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/onebox-faas/faas/pkg/githubscope"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/githubd"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/githubscope"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -17,18 +21,31 @@ import (
 // stable GitHub Check Run. Callers retry returned errors through the durable
 // check outbox; no status transition depends on a lossy LISTEN notification.
 func syncDeploymentCheck(ctx context.Context, pool *pgxpool.Pool, checks *githubd.ChecksAPI, deploymentID string) error {
+	return syncDeploymentCheckUpdate(ctx, pool, checks, githubd.CheckUpdate{DeploymentID: deploymentID})
+}
+
+func syncDeploymentCheckUpdate(ctx context.Context, pool *pgxpool.Pool, checks *githubd.ChecksAPI, update githubd.CheckUpdate) (syncErr error) {
+	deploymentID := update.DeploymentID
 	if deploymentID == "" {
 		return fmt.Errorf("githubd: deployment check: empty deployment id")
 	}
 	var commitSHA, kind, status, failure, repo, appSlug, previewOf, scope, appStatus, accountID, appID, projectID string
-	var rolloutState, rolloutAbortedReason string
+	var rolloutState, rolloutAbortedReason, browserSpec, fixPublication, fixAttempt string
+	var routeStages json.RawMessage
+	var stagedCheckSelector string
 	var canaryStep, canaryTotalSteps, trafficPercent int
 	var reason, tag, deployedBy string
 	var previewPRNumber, prNumber int
 	var installationID int64
 	err := pool.QueryRow(ctx, `
 		select a.account_id::text, a.id::text, coalesce(a.project_id::text, ''), coalesce(d.commit_sha, ''), d.kind, d.status, coalesce(d.error, ''), coalesce(d.scope, 'default'),
-		       coalesce(d.rollout_state, ''), coalesce(d.rollout_aborted_reason, ''),
+		       coalesce(d.rollout_state, ''), coalesce(d.rollout_aborted_reason, ''), coalesce(d.stage_state->>'staged_browser_check_spec', ''),
+		       coalesce(case when d.stage_state #>> '{staged_github_check,deployment_scoped}' = 'true'
+		                     then coalesce(d.stage_state #>> '{staged_github_check,deployment_selector}',
+		                                   d.stage_state #>> '{staged_github_check,policy,required_checks,0}') end, ''),
+		       coalesce(d.stage_state->>'preview_fix_failed_deployment_id', ''),
+		       coalesce(d.stage_state #>> '{preview_fix_publication,attempt_id}', ''),
+		       case when d.stage_state ? 'preview_route_publications' then d.stage_state end,
 		       coalesce(d.canary_step, 0), coalesce(d.canary_total_steps, 0), coalesce(d.traffic_percent, 0),
 		       coalesce(d.reason, ''), coalesce(d.tag, ''), coalesce(nullif(d.deployed_by, ''), d.pusher_login, ''), coalesce(d.pr_number, 0),
 		       coalesce(preview_set.repo_full_name, nullif(parent.github_repo_full_name, ''),
@@ -50,13 +67,37 @@ func syncDeploymentCheck(ctx context.Context, pool *pgxpool.Pool, checks *github
 			order by updated_at desc limit 1
 		) preview_set on true
 		where d.id = $1`, deploymentID).Scan(
-		&accountID, &appID, &projectID, &commitSHA, &kind, &status, &failure, &scope, &rolloutState, &rolloutAbortedReason,
+		&accountID, &appID, &projectID, &commitSHA, &kind, &status, &failure, &scope, &rolloutState, &rolloutAbortedReason, &browserSpec, &stagedCheckSelector, &fixPublication, &fixAttempt, &routeStages,
 		&canaryStep, &canaryTotalSteps, &trafficPercent, &reason, &tag, &deployedBy, &prNumber,
 		&repo, &appSlug, &previewOf, &previewPRNumber, &appStatus, &installationID)
 	if err != nil {
 		return fmt.Errorf("githubd: deployment check lookup %s: %w", deploymentID, err)
 	}
 	ctx = githubscope.WithAccount(ctx, accountID)
+	store := state.NewPgStore(pool)
+	originFix := previewFixPublication{DeploymentID: deploymentID, FailedID: fixPublication, AttemptID: fixAttempt}
+	routes, routeGeneration := (state.Deployment{StageState: routeStages}).PreviewRoutePublications()
+	if len(routes) != 0 {
+		defer func() {
+			if syncErr != nil {
+				syncErr = errors.Join(syncErr, finishPreviewRoutePublications(ctx, store, deploymentID, routes, apihostingreceipt.PreviewFixPublicationRetry))
+			}
+		}()
+		if status != string(state.DeployLive) || appStatus == string(state.AppDeleted) {
+			return errors.Join(originFix.finish(ctx, store, apihostingreceipt.PreviewFixPublicationSuperseded, ""),
+				finishPreviewRoutePublications(ctx, store, deploymentID, routes, apihostingreceipt.PreviewFixPublicationSuperseded))
+		}
+	}
+	if kind == string(state.DeploymentKindPreview) && api.ValidDeploymentResponseCheckID(fixPublication) {
+		defer func() {
+			if syncErr != nil {
+				syncErr = errors.Join(syncErr, originFix.finish(ctx, store, apihostingreceipt.PreviewFixPublicationRetry, ""))
+			}
+		}()
+		if status != string(state.DeployLive) || appStatus == string(state.AppDeleted) {
+			return originFix.finish(ctx, store, apihostingreceipt.PreviewFixPublicationSuperseded, "")
+		}
+	}
 	// Pre-annotation preview rows kept the PR number on the preview app;
 	// use it when the deployment row predates the annotation columns.
 	if prNumber <= 0 && previewPRNumber > 0 {
@@ -67,15 +108,20 @@ func syncDeploymentCheck(ctx context.Context, pool *pgxpool.Pool, checks *github
 		return err
 	}
 	if !project {
-		return nil
+		return errors.Join(originFix.finish(ctx, store, apihostingreceipt.PreviewFixPublicationRetry, ""),
+			finishPreviewRoutePublications(ctx, store, deploymentID, routes, apihostingreceipt.PreviewFixPublicationRetry))
 	}
 	// Preview-set history can retain its installation after account disconnect.
 	// An outbox notification must not recover that account's access from it.
-	if _, err := state.NewPgStore(pool).GitHubInstallForAccountInstallation(ctx, accountID, installationID); err != nil {
+	if _, err := store.GitHubInstallForAccountInstallation(ctx, accountID, installationID); err != nil {
 		if errors.Is(err, state.ErrNotFound) {
-			return nil
+			return errors.Join(originFix.finish(ctx, store, apihostingreceipt.PreviewFixPublicationRetry, ""),
+				finishPreviewRoutePublications(ctx, store, deploymentID, routes, apihostingreceipt.PreviewFixPublicationRetry))
 		}
 		return fmt.Errorf("githubd: verify check connection: %w", err)
+	}
+	if len(routes) != 0 && routeGeneration > 0 && routeGeneration == update.Generation {
+		return syncPreviewRouteEvidence(ctx, pool, store, checks, installationID, repo, commitSHA, prNumber, deploymentID, routes)
 	}
 	if appStatus == string(state.AppDeleted) && (kind == string(state.DeploymentKindPreview) || previewOf != "") {
 		preview := tornDownPreview{
@@ -112,34 +158,76 @@ func syncDeploymentCheck(ctx context.Context, pool *pgxpool.Pool, checks *github
 		environmentURL = branch
 	}
 	environment := githubDeploymentEnvironment(kind, scope, appSlug, previewOf)
-	if err := checks.WriteGitHubDeploymentStatus(ctx, githubd.GitHubDeploymentUpdate{
-		LocalDeploymentID:     deploymentID,
-		InstallationID:        installationID,
-		RepoFullName:          repo,
-		CommitSHA:             commitSHA,
-		Ref:                   commitSHA,
-		Environment:           environment,
-		Status:                status,
-		RolloutState:          rolloutState,
-		CanaryStep:            canaryStep,
-		CanaryTotalSteps:      canaryTotalSteps,
-		TrafficPercent:        trafficPercent,
-		RolloutAbortedReason:  rolloutAbortedReason,
-		Description:           fmt.Sprintf("Gregale deployment %s for %s", deploymentID, appSlug),
-		DeployedBy:            deployedBy,
-		PRNumber:              prNumber,
-		Reason:                reason,
-		Tag:                   tag,
-		TargetURL:             deploymentURL,
-		EnvironmentURL:        environmentURL,
-		LogURL:                logsURL,
-		TransientEnvironment:  kind == string(state.DeploymentKindPreview) || previewOf != "",
-		ProductionEnvironment: kind == string(state.DeploymentKindGitHub) && scope == string(state.DefaultEnvScope),
-	}); err != nil && !errors.Is(err, githubd.ErrGitHubDeploymentsForbidden) {
-		// An App without the Deployments permission loses only the PR's
-		// environment link; the Check Run and comment below need only Checks
-		// and Issues. ChecksAPI counts and logs the refusal.
-		return err
+	// Browser receipts and their progress also refresh this check. The live
+	// Deployment Status already triggered the workflow that produced them.
+	var browserCheck *api.PreviewBrowserCheck
+	if (kind == string(state.DeploymentKindPreview) || browserSpec != "") && status == string(state.DeployLive) {
+		browserCheck, err = state.NewPgStore(pool).PreviewBrowserCheck(ctx, deploymentID)
+		if err != nil {
+			return err
+		}
+	}
+	task := ""
+	if browserSpec != "" {
+		task = githubd.DeploymentTaskStageBrowser
+	}
+	var environmentBrowserTriggered bool
+	if previewPRNumber > 0 && status == string(state.DeployLive) {
+		if err := pool.QueryRow(ctx, `select exists (select 1 from pr_preview_environment_browser_checks
+            where trigger_deployment_id = $1)`, deploymentID).Scan(&environmentBrowserTriggered); err != nil {
+			return err
+		}
+	}
+	if browserCheck == nil && !environmentBrowserTriggered {
+		var checkApp string
+		var checkReady bool
+		if stagedCheckSelector != "" && kind == string(state.DeploymentKindGitHub) && scope == api.DefaultEnvScope && previewOf == "" {
+			checkApp = appSlug
+			if status == string(state.DeployLive) && trafficPercent == 0 {
+				dep, err := store.DeploymentByID(ctx, deploymentID)
+				if err != nil {
+					return err
+				}
+				staging := apihostingreceipt.StagedDeploymentResponse(api.DeploymentResponse{
+					ID: dep.ID, AppID: dep.AppID, CommitSHA: dep.CommitSHA, Status: string(dep.Status), SourceURL: dep.SourceURL,
+					StageState: dep.StageState, APIHostingReceipt: dep.APIHostingReceipt,
+				})
+				checkReady = staging != nil && staging.Status == "verified"
+			}
+		}
+		if err := checks.WriteGitHubDeploymentStatus(ctx, githubd.GitHubDeploymentUpdate{
+			LocalDeploymentID:     deploymentID,
+			Task:                  task,
+			InstallationID:        installationID,
+			RepoFullName:          repo,
+			CommitSHA:             commitSHA,
+			Ref:                   commitSHA,
+			Environment:           environment,
+			Status:                status,
+			RolloutState:          rolloutState,
+			CanaryStep:            canaryStep,
+			CanaryTotalSteps:      canaryTotalSteps,
+			TrafficPercent:        trafficPercent,
+			RolloutAbortedReason:  rolloutAbortedReason,
+			Description:           fmt.Sprintf("Gregale deployment %s for %s", deploymentID, appSlug),
+			DeployedBy:            deployedBy,
+			PRNumber:              prNumber,
+			Reason:                reason,
+			Tag:                   tag,
+			TargetURL:             deploymentURL,
+			EnvironmentURL:        environmentURL,
+			LogURL:                logsURL,
+			TransientEnvironment:  kind == string(state.DeploymentKindPreview) || previewOf != "",
+			ProductionEnvironment: kind == string(state.DeploymentKindGitHub) && scope == string(state.DefaultEnvScope),
+			StagedCheckApp:        checkApp,
+			StagedCheckSelector:   stagedCheckSelector,
+			StagedCheckReady:      checkReady,
+		}); err != nil && !errors.Is(err, githubd.ErrGitHubDeploymentsForbidden) {
+			// An App without the Deployments permission loses only the PR's
+			// environment link; the Check Run and comment below need only Checks
+			// and Issues. ChecksAPI counts and logs the refusal.
+			return err
+		}
 	}
 	summary := fmt.Sprintf("Gregale deployment %s is %s.", deploymentID, status)
 	if canaryTotalSteps > 0 && (rolloutState == "pending" || rolloutState == "rolling_out") {
@@ -172,18 +260,80 @@ func syncDeploymentCheck(ctx context.Context, pool *pgxpool.Pool, checks *github
 				return err
 			}
 			if !setCheck.CurrentHead {
+				if api.ValidDeploymentResponseCheckID(fixPublication) || len(routes) != 0 {
+					return errors.Join(originFix.finish(ctx, store, apihostingreceipt.PreviewFixPublicationSuperseded, ""),
+						finishPreviewRoutePublications(ctx, store, deploymentID, routes, apihostingreceipt.PreviewFixPublicationSuperseded))
+				}
+				if status == string(state.DeployFailed) && (setCheck.SupersededBy != "" || setCheck.ClosedHead) {
+					dep, err := state.NewPgStore(pool).DeploymentByID(ctx, deploymentID)
+					if err != nil && !errors.Is(err, state.ErrNotFound) {
+						return err
+					}
+					if dep.ID == deploymentID && dep.CommitSHA == commitSHA && dep.PRNumber == prNumber {
+						if proof := state.NativePRPreviewDeploymentVerification(dep, appSlug, githubd.PlatformDomain()); proof != nil && proof.Diagnostics != nil {
+							// The release already reached a definitive response verdict.
+							// An outbox retry after a push must keep its diagnostic link.
+							failed := previewSetCheck{Phase: githubdgrpc.CheckPhaseFailed, RootSlug: appSlug}
+							failed = withPreviewVerification(failed, dep.AppID, commitSHA,
+								[]previewMemberStatus{{AppID: dep.AppID, DeploymentID: dep.ID}}, *proof)
+							return checks.WritePreviewCheckForInstallation(ctx, installationID, repo, commitSHA, failed.Phase, "", strings.TrimSpace(failed.Summary))
+						}
+						repair, err := previewBuildRepairSummary(ctx, store, dep, repo, commitSHA, prNumber)
+						if err != nil {
+							return err
+						}
+						if repair != "" {
+							return checks.WritePreviewCheckForInstallation(ctx, installationID, repo, commitSHA,
+								githubdgrpc.CheckPhaseFailed, "", strings.TrimSpace(repair))
+						}
+					}
+				}
 				// A stale deployment (or a preview from before revision sets were
 				// recorded) must not overwrite the current PR-level check, but
 				// the check of a commit no open PR previews any more is
 				// completed rather than left pending.
 				return writeInactivePreviewCheck(ctx, checks, installationID, repo, commitSHA, status, domain, setCheck)
 			}
+			if api.ValidDeploymentResponseCheckID(fixPublication) && !slices.ContainsFunc(setCheck.FixPublications, func(fix previewFixPublication) bool {
+				return fix.Route == nil && fix.DeploymentID == deploymentID && fix.PRNumber == prNumber
+			}) {
+				return originFix.finish(ctx, store, apihostingreceipt.PreviewFixPublicationSuperseded, "")
+			}
+			if len(routes) != 0 && !slices.ContainsFunc(setCheck.FixPublications, func(fix previewFixPublication) bool {
+				return fix.Route != nil && fix.DeploymentID == deploymentID && fix.PRNumber == prNumber
+			}) {
+				return finishPreviewRoutePublications(ctx, store, deploymentID, routes, apihostingreceipt.PreviewFixPublicationSuperseded)
+			}
 			phase, summary = setCheck.Phase, setCheck.Summary
 			if setCheck.RootSlug != "" {
 				environmentURL = fmt.Sprintf("https://%s.%s", setCheck.RootSlug, domain)
 			}
 		}
-		if err := checks.WritePreviewCheckForInstallation(ctx, installationID, repo, commitSHA, phase,
+		var publications []previewFixPublication
+		if len(setCheck.FixPublications) != 0 {
+			projected, eligible, stale, err := previewFixCheckSummary(ctx, store, checks, installationID, repo, commitSHA, prNumber, summary, setCheck.FixPublications)
+			if err != nil {
+				return err
+			}
+			if stale {
+				return finishPreviewRoutePublications(ctx, store, deploymentID, routes, apihostingreceipt.PreviewFixPublicationSuperseded)
+			}
+			summary = projected
+			publications = eligible
+		}
+		if len(publications) != 0 {
+			checkURL, writeErr := checks.UpdatePreviewCheckWithFix(ctx, installationID, repo, commitSHA, phase, environmentURL, summary)
+			result := apihostingreceipt.PreviewFixPublicationPublished
+			if writeErr != nil {
+				result = apihostingreceipt.PreviewFixPublicationRetry
+			}
+			for _, fix := range publications {
+				writeErr = errors.Join(writeErr, fix.finish(ctx, store, result, checkURL))
+			}
+			if writeErr != nil {
+				return writeErr
+			}
+		} else if err := checks.WritePreviewCheckForInstallation(ctx, installationID, repo, commitSHA, phase,
 			environmentURL, summary); err != nil {
 			return err
 		}
@@ -214,11 +364,43 @@ func syncDeploymentCheck(ctx context.Context, pool *pgxpool.Pool, checks *github
 			if reasonText != "" {
 				body += "\nReason: " + reasonText
 			}
+			if setCheck.RootSlug == appSlug {
+				feedbackURL := api.PreviewFeedbackReviewURL(githubd.PlatformDomain(), commentSlug, setCheck.FeedbackDeploymentID)
+				if feedbackURL != "" {
+					if count, err := state.NewPgStore(pool).CountOpenPRPreviewFeedback(ctx, appID); err == nil {
+						body += previewFeedbackComment(count, feedbackURL)
+					}
+				}
+			}
 			_ = checks.UpsertPreviewComment(ctx, installationID, repo, previewPRNumber, marker, body)
 		}
 		return nil
 	}
+	if browserSpec != "" {
+		// The scoped GitHub check is shared by same-SHA rebuilds. Only the
+		// latest revision may publish its browser result to that check.
+		var latest bool
+		if err := pool.QueryRow(ctx, `
+			select id::text = $1 from deployments where app_id = $2::uuid and scope = $3
+			order by created_at desc, id desc limit 1`, deploymentID, appID, scope).Scan(&latest); err != nil {
+			return err
+		}
+		if !latest {
+			return nil
+		}
+	}
+	if browserSpec != "" && status == string(state.DeployLive) {
+		if browserCheck == nil {
+			summary += "\n\nRequired production browser check pending."
+		} else {
+			summary += previewBrowserCheckSummary(*browserCheck, repo)
+		}
+	}
 	return checks.WriteScopedAppCheck(ctx, installationID, repo, commitSHA, appSlug, scope, phase, "", summary)
+}
+
+func previewFeedbackComment(unresolved int, dashboardURL string) string {
+	return fmt.Sprintf("\n\nPreview feedback: **%d unresolved** · [Review feedback](%s)", unresolved, dashboardURL)
 }
 
 // pullRequestBranchURL is the stable branch URL of a pull request build of a

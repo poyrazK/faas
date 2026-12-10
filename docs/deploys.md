@@ -8,7 +8,6 @@ gregale deploy --path services/api
 gregale deploy --tarball build/source.tar.gz
 gregale deploy --image ghcr.io/acme/api@sha256:...
 ```
-
 ## What gets uploaded
 
 By default `gregale deploy` uploads the committed `HEAD` of the selected
@@ -52,7 +51,6 @@ otherwise (`--source=worktree` includes uncommitted changes). Before upload:
   to upload one of these files anyway, add a negated rule such as `!.npmrc`
   to `.gregaleignore`. A secret found in a file that stays local neither
   warns nor fails `--secret-scan=strict`.
-
 ### Inspect the payload before uploading
 
 ```bash
@@ -83,7 +81,6 @@ JSON includes `source_mode`, `commit` for HEAD, `file_count`, `included_bytes`,
 Account upload limits, remote configuration and runtime readiness are unchecked;
 `account_limit_checked` is false. Ordinary `--dry-run` without `--explain-files`
 continues to compare authenticated remote state.
-
 ### Check PostgreSQL capacity during a rollout
 
 ```sh
@@ -102,7 +99,6 @@ projected headroom or shortfall and the budget expiry for each database. An
 unverified candidate, a stale budget, or overlap already present in the
 database-wide budget yields `unknown`. The estimate covers the additional
 rollout replica. It leaves sleeping databases idle and is advisory.
-
 ### Limits
 
 | Limit | Free | Hobby | Pro | Scale |
@@ -115,7 +111,6 @@ rollout replica. It leaves sleeping databases idle and is advisory.
 
 A deploy over a limit fails before upload with the limit and the observed
 size. Large source uploads resume after a dropped connection.
-
 ### Accept-time checks
 
 Every source deploy, from the CLI, the API, a GitHub push or a project, is
@@ -136,9 +131,14 @@ checked before a build starts:
   in those directories are fine. Keep data in managed Postgres or object
   storage.
 
+A GitHub push these checks refuse is not retried: the same commit gets the
+same answer. The commit gets a failed `gregale / <app>` check naming the file
+and line, and the organization's activity feed records the refusal. Fix the
+file and push again.
 ### Dockerfile builds
 
-A `Dockerfile` at the source root is built with BuildKit. To use another
+To deploy any Dockerfile app, keep the `Dockerfile` at the source root:
+Gregale builds it with BuildKit. To use another
 Dockerfile or pass build options, declare them in `gregale.yaml`:
 
 ```yaml
@@ -157,7 +157,6 @@ Secret values never reach the image or the build log. A `HEALTHCHECK` command
 in the Dockerfile gates readiness: the deployment serves only after it passes,
 and an instance whose check keeps failing restarts. Use `HEALTHCHECK NONE` to
 opt out.
-
 ### Retries and retention
 
 `gregale release retry` rebuilds from the uploaded source for 24 hours after
@@ -174,7 +173,111 @@ seconds, for up to 5 minutes from the first refusal, and only then fails the
 deployment with `release_infrastructure_failed`. One-off commands such as
 `gregale app exec`, and command crons, do not wait; they fail at once with
 `capacity_unavailable`.
+### Follow a GitHub PR preview
 
+`gregale release follow --preview` waits for a preview of the commit you just
+pushed and can print its build logs. See
+[Create and follow a pull-request preview](pr-preview-create.md#follow-a-push-until-its-preview-is-ready).
+### Follow a GitHub push
+
+`gregale release follow` waits for the deployment a push starts and follows it
+to a verified release, including pushes deployed by GitHub Actions and
+CI-gated deploys. See [Follow a GitHub push to its release](github-follow-push.md).
+### Rebuild a GitHub release
+
+Open a GitHub deployment in the dashboard and select **Rebuild**, or use
+the exact deployment ID from the CLI. A rebuild fetches the original full
+commit through the app's bound GitHub installation, even if the branch has
+advanced. The review shows the build root, cache choice, serving predecessor,
+and the new release's required checks.
+
+When `gregale release follow` stops at an exact failed build, it prints a
+command to review that deployment. With `--json`, the same command and
+pinned selectors are in `rebuild_review`. The MCP release card also offers
+**Review rebuild**, followed by **Start rebuild** and the exact receipt watch.
+
+```sh
+gregale release rebuild DEPLOYMENT_ID --cache bypass
+gregale release rebuild DEPLOYMENT_ID --rebuild REBUILD_ID --apply
+gregale release rebuild DEPLOYMENT_ID --rebuild REBUILD_ID
+```
+
+The default cache mode is `reuse`. Choose `bypass` to build with fresh
+artifact and dependency caches and a cold builder. The receipt reports
+`build_cache_status: bypassed` once the builder records that decision.
+A rebuild still resolves mutable dependencies using the repository's build
+instructions.
+
+Use the original rebuild ID to recover after an interrupted submission.
+Reading the receipt shows the exact new deployment and build. If submission
+stopped before queuing the build, apply the same saved review to resume it.
+The dashboard keeps the receipt ID in the address bar, so reopening the
+page resumes the same rebuild. Hosted MCP exposes
+`gregale_plan_deployment_rebuild` and `gregale_apply_deployment_rebuild`
+in the release toolset and `gregale_get_deployment_rebuild` in core.
+
+To follow the exact build through staging from the saved receipt, add
+`--follow`. `--timeout` sets the observation deadline, which defaults to
+10 minutes. After an interrupt or a timeout, reuse the same command.
+
+```sh
+gregale release rebuild DEPLOYMENT_ID --rebuild REBUILD_ID --follow
+```
+
+The watch reports the build step when available, the builder's cache
+decision, and any failed build step or required check. A verified result uses
+the stored HTTP evidence for the exact rebuilt deployment. The watch stops
+at verified staging, a terminal failure, or a gate that requires action.
+The output links to that release. Hosted MCP shows the same read in a
+live card on clients that support MCP Apps. Text clients can repeat
+`gregale_get_deployment_rebuild` with the same IDs for the structured
+`observation`. Build-step names follow existing build-log permissions.
+
+For public HTTP apps, the watch prints a guarded `gregale release traffic promote`
+command for the latest verified production candidate while its recorded
+predecessor still owns traffic. The command includes both deployment IDs and
+`--verify-production`. On the MCP card, open **Review promotion** to inspect
+the same traffic change before confirming it. Gregale applies the existing
+production approval rules. Reopen the rebuild watch to recover the promotion
+attempt and the canonical production response.
+
+If that response failed on the rebuilt release while it still serves
+production, **Review rollback** shows the failed GET and the recorded
+predecessor before approval. The watch recovers the accepted operation ID
+and reports the traffic switch and the restored release's HTTP check
+separately. Follow the printed `release rollback status --operation` command
+to resume from a terminal.
+
+The rebuild watch also prints `gregale release diagnose --from-promotion`
+for the original failed request. On either MCP card, **Investigate failed
+check** reads the original request ID and correlated runtime logs using the
+existing diagnostic permissions. The recorded failure stays visible after
+rollback and when its request evidence is unavailable. Investigation reads
+stored evidence and sends no request to the app.
+
+After the reviewed `release submit-fix --from-promotion` creates and
+registers a draft, reopen the same rebuild to find **Continue repair**.
+The watch links the draft and reports the reviewed commit, exact private
+deployment, and the result of the original GET. A newer pull request head
+needs its own review and preview check. From the CLI, use the printed
+verification command or run `release submit-fix --from-promotion ATTEMPT --status`.
+
+After merge, **Continue repair** follows the exact staged release through the
+retained preview receipt. **Review repair promotion** uses the existing traffic
+guard and approval. The CLI prints the equivalent
+`release verify-fix --app APP --from-promotion ATTEMPT --promote` command.
+The accepted promotion queues the original production GET. Reopen the same
+rebuild watch to see its attempt and the release that answered.
+
+Open a saved rebuild and its repair from a GitHub PR or a Gregale dashboard
+release link with `gregale release open LINK`. Add `--watch` to follow the
+selected rebuild. If several rebuilds share the source, the CLI lists the exact
+builds and how to choose one with `--rebuild ID`.
+
+Rebuilds currently support single-app HTTP projects with a bound GitHub
+repository, an unchanged build root, and one serving production release
+on a plan that supports traffic splitting. The new deployment starts at
+zero traffic. It must pass its own staging checks and be promoted explicitly.
 ## Waiting and resuming
 
 While a build runs, its log gets one `build step:` line for each new BuildKit
@@ -249,191 +352,39 @@ With `--json`, the receipt keeps the existing deployment/provenance fields and
 adds `release_summary` with `previous_deployment_id`, `changes`,
 `rollback_target_id`, and `rollback_command`. A queued `--no-wait` deploy has
 no release summary yet because the new release is not live.
-
 ## Deploy from GitHub
 
 Connect GitHub once, bind an app to a repository, and every push to the app's
 production branch deploys it. Gregale reports each deployment as a `gregale`
 Check Run on the pushed commit.
 
-1. **Connect GitHub.** In the dashboard, open **Account → Connect GitHub**, or
-   run `gregale github connect`. GitHub asks you to authorize Gregale and, if
-   the Gregale GitHub App is not installed on your account or organization
-   yet, to install it and choose its repositories. It does not matter whether
-   you signed in to Gregale with GitHub, Google or a password.
-2. **Bind an app.** In the dashboard, **New app** creates an app bound to a
-   repository; an existing app's page has **Bind a repository**. From the
-   CLI:
-
-   ```bash
-   gregale github repos my-api                       # repositories the installation can see
-   gregale github link my-api --repo acme/my-api      # production branch: the repository's default
-   gregale github link my-api --repo acme/my-api --branch release
-   gregale github status my-api
-   ```
-
-3. **Push.** A push to the production branch builds and deploys the app. Put
-   `[skip deploy]` in the commit message to skip one push. Several apps can be
-   bound to one repository; each push deploys every one bound to the pushed
-   branch, and, for a project, the project's apps whose source changed. An
-   app bound on its own deploys beside a project bound to the same
-   repository.
-
-Without `--branch`, the production branch is the repository's default branch
-on GitHub at the time you bind.
-
-**Pull-request previews.** A pull request into a bound branch gets a preview
-of every app bound to that branch, at `pr-<number>-<app>`. Closing the pull
-request tears them down. Turn an app's previews off with `gregale github setup
-my-api --no-preview` or `PATCH /v1/apps/my-api/github/deployment-policy`
-with `{"preview_enabled": false}`.
-
-A new commit on the pull request rebuilds only the preview services whose
-files changed since the previous commit, by the same rule as production
-pushes: a file outside every service's directory rebuilds them all, and
-ignored paths are left out. The other services keep serving the build they
-already have, and take only the deploys the rebuilt services need. A service
-whose preview is not live, and every service when the previous commit's
-preview failed or the pull request was just opened or reopened, rebuilds.
-
-**Release tags.** A tag push deploys the apps bound to the branch whose head
-the tag points at; a tag on an older commit deploys nothing. A project's tags
-deploy its production branch. Annotated tags (`git tag -a`) and lightweight
-tags both deploy the commit they point at.
-
-**Several installations.** If your GitHub user can connect more than one
-installation (your personal account and an organization, say), Connect GitHub
-asks which one. Connect another later the same way. With several connected,
-name one with `--installation-id` (`gregale github status` lists them).
-
-**Who can connect.** A personal installation can be connected by its owner;
-an organization's installation by an admin of the organization. Each
-installation belongs to one Gregale account.
-
-If GitHub shows only other people's personal installations, Connect GitHub
-continues with installing Gregale on your own account. Connection failures in
-Settings → Integrations explain the reason and next step. **Install on GitHub**
-starts a fresh installation request when you need to choose another account;
-the return to Gregale remains verified.
-
-**Deploy from GitHub Actions instead.** `gregale github setup my-api --repo
-acme/my-api` binds the app, writes a deploy workflow, and hands production
-deploys to the workflow (`production_trigger: actions`), so a push deploys
-once. Preview lifetime, bot and draft pull requests, a root directory,
-ignored paths and branch mappings are project settings: they need an app that
-belongs to a project.
-
-**Deploy only after CI passes.** A push the GitHub App deploys does not wait
-for your tests. To deploy only commits your CI passed, name your CI
-workflow (its `name:` field): `gregale github setup my-api --repo acme/my-api
---wait-for CI`. Setup checks that a workflow of that name in
-`.github/workflows` runs on pushes to the deploy branches and refuses
-otherwise. The workflow then deploys a branch push once that
-workflow's run for the commit succeeds; a failed run, a pull request run and
-a run from a fork deploy nothing. If runs finish out of order, a commit that
-is no longer the branch head is skipped, so production never goes back to an
-older commit. Release tags and manual runs still deploy directly.
-
-**Renames.** Renaming or transferring the repository, or renaming the user or
-organization, keeps the binding.
-
-**When it does not deploy.** `gregale github status my-api` shows the binding,
-its health and the recent GitHub events that reached the app, with the reason
-an event deployed nothing (for example, production deploys come from your
-GitHub Actions workflow, or nothing deploys that branch). `gregale github
-sync my-api` rechecks access after you change the installation's
-repositories on GitHub.
-
-| Error | Meaning |
-|---|---|
-| `github_org_admin_required` | Only an admin of the organization can connect its installation. |
-| `github_installation_owner_required` | A personal installation can be connected only by its owner. |
-| `github_permission_pending` | An organization owner has not accepted a permission the Gregale GitHub App asks for. |
-| `github_account_conflict` | The installation is connected to another Gregale account. |
-| `github_installation_required` | Several installations are connected; pass `--installation-id`. |
-| `github_repo_not_accessible` | The installation cannot see the repository; add it to the installation on GitHub. |
-
-## GitHub Actions
-
-Print a workflow starter with:
-
 ```bash
-gregale deploy --github
+gregale github connect
+gregale github link my-api --repo acme/my-api
 ```
 
-The starter deploys pushes to the repository's default branch. If the
-Gregale GitHub App also deploys the repository's pushes, each push deploys
-twice; use `gregale github setup` instead, which writes a workflow and hands
-production deploys to it.
+Pull requests into a bound branch get [preview environments](preview-environments.md).
 
-The generated workflow uses an immutable deploy Action SHA from the CLI
-release, and Dependabot can update it from the accompanying `# v0` comment.
-Pass `--pin-action` to resolve the current `v0` tag during generation. Connect
-a repository with `gregale connect` when pushes should deploy automatically.
+- [Connect a GitHub repository and deploy on push](github-connect-repository.md)
+- [Deploy from GitHub Actions or after CI passes](github-deploy-after-ci.md)
+- [Deploy from any CI with a deploy token](github-deploy-tokens.md)
+- [Follow a GitHub push to its release](github-follow-push.md)
+- [Troubleshoot GitHub deploys](github-troubleshooting.md)
+## GitHub Actions
 
-GitHub Actions OIDC deployments are tied to the repository connected through
-the GitHub App installation. Gregale records GitHub's owner and repository IDs
-when the repository is bound. If an existing connection predates this identity
-check and the workflow uses GitHub's immutable subject format, rebind the
-repository through the GitHub installation before deploying. A transfer to a
-different owner also requires a rebind; a repository rename keeps the same
-identity.
-
-A repository connected through a project works the same way. Gregale asks
-GitHub for the repository's ID through the project's installation each time
-the workflow signs in, so the installation must still have access to the
-repository.
-
+`gregale github setup my-api --repo acme/my-api` writes a deploy workflow and
+hands production deploys to it; `--wait-for CI` deploys only commits your CI
+passed. `gregale deploy --github` prints a starter workflow. See
+[Deploy from GitHub Actions or after CI passes](github-deploy-after-ci.md).
 ### Deploy tokens
 
-Other CI systems deploy with a deploy token: a credential bound to one app.
-It deploys that app and applies the configuration a deploy carries (app
-settings, crons, queue bindings, routes, edge rules, inbound webhooks). It
-cannot delete or rename the app, add log drains, mirrors or outbound webhooks,
-mint consumer keys, AI access tokens or issue ingest tokens, or read the app's
-debug requests, crash snapshots or forks; those answer `403` and need an API
-key. The OIDC bearer the deploy Action uses has the same limits. Browser sessions with MFA enabled need verification from the last
-five minutes when minting or rotating one. CLI requests use their scoped
-bearer credential. The token is shown once;
-store it as `GREGALE_TOKEN` in the CI secret store.
-
-A deploy token can also manage its app's edge rules, but only for that app's
-own hosts: a rule's `match_host` must be `@app`, the app's
-`<slug>.gregale.app` host or one of its custom domains. The same goes for
-`routes` and `async_routes` in a `gregale.yaml` it deploys. A rule that covers
-other hosts (`*`, a wildcard, another app's host), or a route that sends
-another app's host to this app, needs an account API key, because edge rules
-apply to every host they cover across your apps. A route rule written with a
-deploy token may serve only the token's app: routing its hosts to another app
-needs an account API key too. For the same reason a deploy token cannot
-change, delete or roll back over a rule an account credential wrote for wider
-hosts, even when the rule is listed under its app: that answers 403 naming the
-rule's host, and an account API key makes the change.
+Other CI systems deploy with a deploy token, a credential bound to one app:
 
 ```bash
 gregale app deploy-token create --app my-api --label ci   # default expiry: 90 days
-gregale app deploy-token list --app my-api
-gregale app deploy-token rotate <token-id> --app my-api   # the old token stops working
-gregale app deploy-token delete <token-id> --app my-api
 ```
 
-With the token in `GREGALE_TOKEN`, `gregale deploy --name my-api … --wait` reads
-the app, deploys it and follows the deployment to the end. The token reaches
-no other app, and it cannot read build logs: the wait reports the
-deployment's status and failure reason instead. Use a key with `apps:read`
-and `gregale logs my-api --deployment <id>` to read the build. A key created
-with only `deploy:write` and the deploy Action's OIDC credential work the
-same way, for any app in the account.
-
-These credentials deploy a `gregale.yaml` with workflows, companions,
-extensions, crons and queue bindings; Gregale checks the plan limits when it
-creates the deployment. A function-set deploy with crons needs a
-`deploy:write` key or the OIDC credential, since a deploy token reaches only
-its app's routes. Attaching databases or binding buckets grants the app a
-credential, so a manifest with a `databases` block needs `postgres:manage`
-and one with a `buckets` block needs `storage:manage`. The deploy stops before
-it uploads and names the missing scope.
-
+See [Deploy from any CI with a deploy token](github-deploy-tokens.md).
 ## Revisions
 
 Every deploy creates an immutable revision, numbered per app and shown as
@@ -486,7 +437,6 @@ concurrency).
 Revision numbers are per app, so `v41` of one app is unrelated to `v41` of
 another. Numbers may skip values: preview deploys and retries consume them
 too.
-
 ## Cancel
 
 `gregale release cancel <id>` stops a deployment that is still pending,
@@ -497,7 +447,6 @@ building, imaging or snapshotting. A live deployment cannot be cancelled
 `gregale release hide <id>` hides a finished deployment from lists. It does
 not stop anything, so a deployment that is still in progress is refused with
 `deployment_hide_in_flight`: cancel it first, then hide it.
-
 ## Deployment aliases
 
 A deployment alias gives one exact revision a stable hostname of its own:
@@ -512,7 +461,6 @@ aliases on Free, 10 on Hobby, 25 on Pro and 50 on Scale. Setting a new alias
 above the limit fails with `plan_limit_deployment_aliases` (403), which reports
 the limit and the current count; re-pointing an existing alias always works,
 so delete one (`gregale release alias delete`) to make room.
-
 ## More on this topic
 
 - [Safe releases](releases.md) — Safe changes, database releases and rollbacks, release gates, and the release page.

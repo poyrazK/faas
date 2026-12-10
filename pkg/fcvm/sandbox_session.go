@@ -13,7 +13,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
@@ -143,6 +145,13 @@ type SandboxWakeRequest struct {
 	// the guest. A node without the agent gateway refuses the session.
 	EgressProxyID     string
 	EgressProxySealed []byte
+	// CredentialsSealed are the session's brokered credentials and CA,
+	// sealed by apid to the fleet recipient bound to CredentialsSet
+	// (ADR-20261208174206 §6). vmmd opens them, registers them with the
+	// agent egress gateway's proxy and installs the CA and placeholders in
+	// the guest; a node or guest that cannot refuses the session.
+	CredentialsSealed []byte
+	CredentialsSet    string
 	// Locale is a browser session's locale, timezone and location, which
 	// gregale-browser's start command carries (ADR-20261204171327 §3).
 	Locale api.SandboxLocaleSettings
@@ -155,6 +164,9 @@ type SandboxWakeRequest struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
 	Dialogs string
+	// Docker starts the session's Docker Engine (docker_start) after the
+	// boot or restore, before it is ready (ADR-20261207161113 §3).
+	Docker bool
 }
 
 // WakeSandbox cold-boots one sandbox session VM on the execution-only path
@@ -196,7 +208,11 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	// The desktop base's commands have no manifest: the platform sandbox
 	// layer is its drive1 (ADR-20261124075005 amendment 2).
 	desktopBase := req.ImageKey == "" && storagekey.IsSandboxDesktopBase(req.BaseKey)
-	var manifest string
+	var manifest, dockerBoot string
+	// A session in network mode none is offline: vmmd offers it no Docker
+	// Hub cache, whose fetches leave from the host (ADR-20261207161113 §1,
+	// §6). It runs images it loads or its template already holds.
+	mirror := m.sandboxDockerMirror && req.Network != api.SandboxNetworkNone
 	if req.ImageKey != "" {
 		layer = req.ImageKey
 		encoded, err := sandboxManifest(req.StartCmd, req.ReadyCmd, req.ReadyTimeout)
@@ -204,6 +220,10 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 			return nil, fmt.Errorf("fcvm: sandbox manifest: %w", err)
 		}
 		manifest = string(encoded)
+		dockerBoot, err = sandboxDockerBoot(req.Docker, req.StartCmd != "" || req.ReadyCmd != "", mirror)
+		if err != nil {
+			return nil, fmt.Errorf("fcvm: sandbox docker boot: %w", err)
+		}
 	} else if (req.StartCmd != "" || req.ReadyCmd != "") && !desktopBase {
 		return nil, errors.New("fcvm: sandbox commands need an image drive or the desktop base")
 	}
@@ -213,6 +233,20 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	upstream, err := m.sandboxEgressProxy(req)
 	if err != nil {
 		return nil, err
+	}
+	creds, err := m.openSandboxCredentials(req)
+	if err != nil {
+		return nil, err
+	}
+	var broker *agentproxy.BrokerSpec
+	if creds != nil {
+		broker = creds.broker
+	}
+	// A cold boot runs an image's template commands before egress_trust
+	// below: guest-init installs the trust from this file first.
+	trustBoot, err := sandboxEgressTrustBoot(creds, manifest != "" && (req.StartCmd != "" || req.ReadyCmd != ""))
+	if err != nil {
+		return nil, fmt.Errorf("fcvm: sandbox egress trust boot: %w", err)
 	}
 	// Every session restored from a snapshot tracks dirty pages
 	// (ADR-20261124075005 amendment 6), ephemeral ones too: any running
@@ -228,11 +262,12 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxWarmCapture: req.warmCapture,
 		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
-		sandboxManifest: manifest, AccountID: req.AccountID, Plan: req.Plan,
+		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, sandboxEgressTrustBoot: trustBoot, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxLayerBytes: layerBytes,
-		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream,
+		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream, sandboxBroker: broker,
+		sandboxDocker: req.Docker && req.Network != api.SandboxNetworkNone,
 	})
 	if err != nil {
 		return nil, err
@@ -247,11 +282,38 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		inst.Net.SandboxWeb != (network == api.SandboxNetworkWeb) {
 		return destroy(fmt.Errorf("fcvm: sandbox wake did not produce a %s sandbox VM", req.Network))
 	}
-	if err := awaitSandboxListener(ctx, dialer, req.Instance, agentRunDialWindow+req.ReadyTimeout); err != nil {
+	listenWait := agentRunDialWindow + req.ReadyTimeout
+	if dockerBoot != "" {
+		// A cold boot starts Docker before the commands.
+		listenWait += sandboxDockerStartBudget()
+	}
+	if err := awaitSandboxListener(ctx, dialer, req.Instance, listenWait); err != nil {
 		return destroy(err)
 	}
 	if layerBytes > 0 {
 		m.growSandboxWorkspace(ctx, dialer, req.Instance, inst.Method == WakeRestore, layerBytes)
+	}
+	// Before any browser, desktop or template command vmmd starts, on every
+	// boot and restore: the guest trusts the CA and holds the placeholders,
+	// or the session ends (ADR-20261208174206 §5). A cold boot's manifest
+	// commands ran after guest-init installed them from trustBoot; this
+	// finds them installed.
+	if creds != nil {
+		if err := installSandboxEgressTrust(ctx, dialer, req.Instance, creds); err != nil {
+			return destroy(err)
+		}
+	}
+	// Docker starts on the grown drive and before a template's commands,
+	// which may use it (ADR-20261207161113 §3). A restored pause capture
+	// already runs it. A cold boot with commands started it from
+	// sandbox-docker.json before them; docker_start then reads that start's
+	// outcome.
+	if req.Docker && (!req.SessionCapture || inst.Method != WakeRestore) {
+		version, err := startSandboxDocker(ctx, dialer, req.Instance, mirror)
+		if err != nil {
+			return destroy(err)
+		}
+		m.log.Info("fcvm: sandbox docker started", "instance", req.Instance, "version", version)
 	}
 	// A cold boot ran the commands from its manifest; a warm snapshot was
 	// captured before them. The browser's and the desktop base's commands
@@ -557,17 +619,39 @@ func (m *Manager) sandboxWebEgressRefusal() error {
 }
 
 // SandboxTaskResult is a sandbox task command's end (ADR-20261116182615 §3):
-// its exit code and standard output, capped at the task's limit.
+// its exit code and standard output, capped at the task's limit, and the
+// start of its standard error.
 type SandboxTaskResult struct {
 	ExitCode  int
 	Output    []byte
 	TimedOut  bool
 	Truncated bool
+	// Stderr is the last api.SandboxTaskStderrMaxBytes of standard error,
+	// starting on a UTF-8 boundary, which a failed session action answers
+	// when it printed nothing else: gregale-browser and gregale-desktop
+	// print why last, after any noise from the programs they run.
+	// StderrCut is whether earlier standard error was dropped.
+	Stderr    []byte
+	StderrCut bool
+}
+
+// keepStderrTail appends data to the standard error kept so far and keeps
+// its last api.SandboxTaskStderrMaxBytes, from a rune's first byte.
+func keepStderrTail(kept, data []byte, cut bool) ([]byte, bool) {
+	kept = append(kept, data...)
+	over := len(kept) - api.SandboxTaskStderrMaxBytes
+	if over <= 0 {
+		return kept, cut
+	}
+	for over < len(kept) && !utf8.RuneStart(kept[over]) {
+		over++
+	}
+	return append([]byte(nil), kept[over:]...), true
 }
 
 // RunSandboxTask runs argv in sandboxID's VM as the session's user, bounded
-// by timeout, and returns its exit code and at most maxOutput bytes of its
-// standard output. Standard error is discarded.
+// by timeout, and returns its exit code, at most maxOutput bytes of its
+// standard output and the start of its standard error.
 func (m *Manager) RunSandboxTask(ctx context.Context, instance, sandboxID string, argv []string, timeout time.Duration, maxOutput int64) (SandboxTaskResult, error) {
 	if len(argv) == 0 || timeout <= 0 || maxOutput <= 0 {
 		return SandboxTaskResult{}, errors.New("fcvm: incomplete sandbox task")
@@ -581,6 +665,10 @@ func (m *Manager) RunSandboxTask(ctx context.Context, instance, sandboxID string
 	defer func() { _ = conn.Close() }()
 	var out SandboxTaskResult
 	collect := func(stream uint32, data []byte) error {
+		if stream == sandboxproto.FrameStderr {
+			out.Stderr, out.StderrCut = keepStderrTail(out.Stderr, data, out.StderrCut)
+			return nil
+		}
 		if stream != sandboxproto.FrameStdout {
 			return nil
 		}

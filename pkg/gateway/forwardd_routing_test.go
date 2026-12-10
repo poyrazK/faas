@@ -1,3 +1,4 @@
+// adr: 20261017 connection survival §1, P2 slice 7 (forwardd routing modes and targets)
 package gateway_test
 
 import (

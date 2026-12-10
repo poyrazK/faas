@@ -10,15 +10,27 @@ import (
 // Rebuilt under the process lock; never a persisted source of recovery proof.
 // Entries are counted at journal publication, including uncertain decisions.
 type journalRetentionIndex struct {
-	through int64
-	valid   bool
-	refs    map[string]int64
-	pending map[string]string
-	pins    map[string]int64
+	through  int64
+	valid    bool
+	refs     map[string]journalBlobRef
+	pending  map[string]string
+	pins     map[string]int64
+	receipts map[string]journalReceiptRef
+}
+
+type journalBlobRef struct {
+	count        int64
+	size         int64
+	lastSequence int64
+}
+
+type journalReceiptRef struct {
+	sequence int64
+	hash     string
 }
 
 func (s *Store) initRetentionIndex() {
-	s.retentionIndex = &journalRetentionIndex{through: s.replication.BaseSequence, valid: true, refs: make(map[string]int64), pending: make(map[string]string), pins: make(map[string]int64)}
+	s.retentionIndex = &journalRetentionIndex{through: s.replication.BaseSequence, valid: true, refs: make(map[string]journalBlobRef), pending: make(map[string]string), pins: make(map[string]int64)}
 }
 
 func (s *Store) trackRetentionEntry(e JournalEntry) {
@@ -34,7 +46,19 @@ func (s *Store) trackRetentionEntry(e JournalEntry) {
 	}
 	i.through = e.Sequence
 	if e.Blob != nil {
-		i.refs[e.Blob.SHA256]++
+		ref := i.refs[e.Blob.SHA256]
+		if ref.count != 0 && ref.size != e.Blob.Size {
+			i.valid = false
+		}
+		ref.count++
+		ref.size, ref.lastSequence = e.Blob.Size, e.Sequence
+		i.refs[e.Blob.SHA256] = ref
+	}
+	if policy := s.replication.Durability; policy != nil && policy.Mode == DurabilityReplica && strings.HasPrefix(e.Path, "receipts/") {
+		if i.receipts == nil {
+			i.receipts = make(map[string]journalReceiptRef)
+		}
+		i.receipts[e.Path] = journalReceiptRef{sequence: e.Sequence, hash: e.Hash}
 	}
 }
 

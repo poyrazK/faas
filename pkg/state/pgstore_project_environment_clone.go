@@ -467,7 +467,8 @@ func insertClonedProjectEnvironment(ctx context.Context, tx pgx.Tx, clone Projec
 	row := tx.QueryRow(ctx, `
 		insert into project_environments (account_id, project_id, slug, protected)
 		values ($1, $2, $3, $4)
-		returning id, account_id, project_id, slug, protected, created_at, updated_at
+		returning id, account_id, project_id, slug, protected, created_at, updated_at,
+		          promotion_backup_max_age_seconds, promotion_backup_policy_revision, promotion_backup_warn_before_seconds
 	`, clone.AccountID, clone.ProjectID, clone.TargetSlug, clone.TargetProtected)
 	created, err := scanProjectEnvironment(row)
 	return created, mapErr(err)

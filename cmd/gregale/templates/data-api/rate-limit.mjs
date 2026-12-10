@@ -42,7 +42,7 @@ export function admitServerKeyRate(limiter, slot, res, problem) {
   res.setHeader('Retry-After', String(refusal.retry_after_seconds))
   res.setHeader('Connection', 'close')
   problem(res, 429, 'data_api_rate_limited', { ...refusal, limit: { per_second: refusal.per_second, burst: refusal.burst }, observed: { available_requests: 0 },
-    docs: 'https://gregale.dev/docs/data-api#server-key-limits' })
+    docs: 'https://gregale.dev/docs/data-api-reference#server-key-limits' })
   return false
 }
 

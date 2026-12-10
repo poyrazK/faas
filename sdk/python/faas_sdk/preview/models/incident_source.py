@@ -1,10 +1,11 @@
 from typing import Literal
 
-IncidentSource = Literal["alert", "platform", "route_monitor"]
+IncidentSource = Literal["alert", "platform", "regression", "route_monitor"]
 
 INCIDENT_SOURCE_VALUES: set[IncidentSource] = {
     "alert",
     "platform",
+    "regression",
     "route_monitor",
 }
 

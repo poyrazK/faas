@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -20,6 +20,10 @@ from ..models.project_environment_promotion_summary_response_verification_status
     check_project_environment_promotion_summary_response_verification_status,
 )
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.postgres_promotion_capture_history_item import PostgresPromotionCaptureHistoryItem
+
 
 T = TypeVar("T", bound="ProjectEnvironmentPromotionSummaryResponse")
 
@@ -45,6 +49,9 @@ class ProjectEnvironmentPromotionSummaryResponse:
     verification_status: ProjectEnvironmentPromotionSummaryResponseVerificationStatus | Unset = UNSET
     verification_error: str | Unset = UNSET
     verification_completed_at: datetime.datetime | Unset = UNSET
+    postgres_capture: PostgresPromotionCaptureHistoryItem | Unset = UNSET
+    """Recorded PostgreSQL capture and delivery evidence for one promotion. Present when PostgreSQL history is
+    requested."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -88,6 +95,10 @@ class ProjectEnvironmentPromotionSummaryResponse:
         if not isinstance(self.verification_completed_at, Unset):
             verification_completed_at = self.verification_completed_at.isoformat()
 
+        postgres_capture: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.postgres_capture, Unset):
+            postgres_capture = self.postgres_capture.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -118,11 +129,15 @@ class ProjectEnvironmentPromotionSummaryResponse:
             field_dict["verification_error"] = verification_error
         if verification_completed_at is not UNSET:
             field_dict["verification_completed_at"] = verification_completed_at
+        if postgres_capture is not UNSET:
+            field_dict["postgres_capture"] = postgres_capture
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.postgres_promotion_capture_history_item import PostgresPromotionCaptureHistoryItem
+
         d = dict(src_dict)
         promotion_id = d.pop("promotion_id")
 
@@ -178,6 +193,13 @@ class ProjectEnvironmentPromotionSummaryResponse:
         else:
             verification_completed_at = datetime.datetime.fromisoformat(_verification_completed_at)
 
+        _postgres_capture = d.pop("postgres_capture", UNSET)
+        postgres_capture: PostgresPromotionCaptureHistoryItem | Unset
+        if isinstance(_postgres_capture, Unset):
+            postgres_capture = UNSET
+        else:
+            postgres_capture = PostgresPromotionCaptureHistoryItem.from_dict(_postgres_capture)
+
         project_environment_promotion_summary_response = cls(
             promotion_id=promotion_id,
             project_slug=project_slug,
@@ -195,6 +217,7 @@ class ProjectEnvironmentPromotionSummaryResponse:
             verification_status=verification_status,
             verification_error=verification_error,
             verification_completed_at=verification_completed_at,
+            postgres_capture=postgres_capture,
         )
 
         project_environment_promotion_summary_response.additional_properties = d

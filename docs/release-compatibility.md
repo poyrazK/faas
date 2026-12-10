@@ -138,6 +138,14 @@ after a release whose gregalectl reads it has shipped; rolling back past that
 release means removing the key first. Feature stages in the manifest, such as
 `service_tcp` (ADR-576), turn on one stage per rollout and off in reverse.
 
+vmmd's resource journal follows it too. The reader refuses an unknown
+adoption kind or field, and a vmmd that cannot read its journal does not
+start. So a new kind or block is read (and its VM killed) one release before
+any release writes it. Sandbox session adoption (ADR-20261122132055 amendment
+"adoption across a vmmd restart") reads kind `sandbox` first and keeps its
+`sandbox` block raw, so the writer can add fields to it without another
+reader release.
+
 **Headers and trailers between gateways are part of the N±1 contract.**
 gatewayd-public runs on the control-plane host and moves with the
 control-plane stage, so for a whole rollout it sits in front of N-1 compute
@@ -596,6 +604,22 @@ root), as the other `gregalectl release` commands do.
   - a refused deploy (`--expect-current` mismatch);
   - a compute host's activation whose deployctl died before it finished:
     only finished activations are spooled.
+
+## Template-backed sandbox jobs
+
+Apply the database migration and upgrade all sandbox `agentd` and `schedd`
+replicas before setting `FAAS_SANDBOX_JOB_TEMPLATES=1` on `apid`. During a
+rollback of either worker, disable template job admission and allow pending
+template jobs to finish before replacing the workers.
+
+## Sandbox job secret references
+
+Apply the vault migration and upgrade every `apid` replica before enabling
+`FAAS_SANDBOX_JOB_SECRETS=1`. The flag enables provisioning and admission.
+Updated replicas still process admitted jobs, enforce output access, and accept
+revocation with the flag off. Before reverting to a release without these
+checks, disable new admissions, drain jobs with bindings, and delete or let
+their reports expire.
 
 ## Not covered yet
 

@@ -398,7 +398,7 @@ func (s *Server) DatabaseControl(ctx context.Context, req *vmmdpb.DatabaseContro
 	control := dbguest.Request{Op: dbguest.Op(req.GetOp()), SQL: req.GetSql(), Replication: dbguest.ReplicationMode(req.GetReplication()), Drill: req.GetDrill(),
 		VerificationID: req.GetVerificationId(), SourceWritesPaused: req.GetSourceWritesPaused(), DiagnosticDatabase: req.GetDiagnosticDatabase(),
 		EnableExtension: req.GetEnableExtension(), TableHealthOptions: diagnosticspb.DecodeTableHealthOptions(req.GetTableHealthOptions()),
-		AutovacuumProfile: dbguest.AutovacuumProfile(req.GetAutovacuumProfile()), AutovacuumRevision: req.GetAutovacuumRevision()}
+		AutovacuumProfile: dbguest.AutovacuumProfile(req.GetAutovacuumProfile()), AutovacuumRevision: req.GetAutovacuumRevision(), SessionPID: req.GetSessionPid()}
 	if a := req.GetActivation(); a != nil {
 		control.Activation = &dbmigration.Activation{
 			SwitchID: a.GetSwitchId(), OperationID: a.GetOperationId(), SourcePin: a.GetSourcePin(),
