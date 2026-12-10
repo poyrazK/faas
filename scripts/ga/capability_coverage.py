@@ -403,6 +403,8 @@ PRIORITY_RULES = [
     (r"^/v1/sales/inquiries(?:/|$)|^sales-(?:inquiries|intake)(?:-|$)", "Website sales inquiries"),
     (r"^/v1/sales(?:/|$)|^/dashboard/sales$|^sales(?:-|$)", "Sales workspace and lead management"),
     (r"^docs-and-trust$", "Docs site and trust pages"),
+    # The AI budget alert guide is an alert rule guide, not a billing budget.
+    (r"^alerts-ai-budget$", "Alerts, notification channels"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
     # ADR-20261208115402: managed prompts and access tokens stay preview while
     # the AI gateway is beta, so they have their own inventory row.
