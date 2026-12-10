@@ -43,6 +43,9 @@ gregale deploy --repo octo/shop --ref main --project
 
 ## Deploy part of a project
 
+Add `--only api,web` or `--exclude worker` to deploy part of the project, and
+`--diff` to see the plan without changing anything:
+
 ```sh
 gregale deploy --only api,web        # just these services
 gregale deploy --exclude worker      # everything except this one

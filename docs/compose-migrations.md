@@ -63,7 +63,8 @@ services:
 ```
 
 `npm run migrate` runs once before each `api` release goes live, in the `api`
-image with its variables and secrets. `migrate` is not deployed as a service.
+image with its variables and secrets, and `migrate` is not deployed as a
+service.
 Every deploy of `api` runs it, GitHub pushes included. Other services that
 waited for `migrate` no longer wait, and the plan names them. The dry run
 prints the command under its owner as `release: <command>`.

@@ -10,7 +10,7 @@ Gregale looks for services in this order and uses the first source it finds:
 
 | Source | What becomes a service |
 |---|---|
-| **Compose** (`compose.yaml` or `docker-compose.yml`) | Each service with `build:` or a stateless `image:`. A `compose.override.yaml` is applied, as `docker compose up` would. |
+| **Compose** (`compose.yaml` or `docker-compose.yml`, plus `compose.override.yaml` as `docker compose up` applies it) | Each service with `build:` or a stateless `image:` |
 | **Workspaces** | Members of `package.json` workspaces, `pnpm-workspace.yaml`, `go.work`, Cargo, Nx or Turborepo that have a Dockerfile or a language marker. |
 | **Folders** | Each member of `services/`, `apps/`, `packages/` or `cmd/` that has a Dockerfile or a language marker. |
 | **Go commands** | In a Go module with `go.mod` at the root and no `main` package there, each `cmd/<name>` main package, once there are two or more. |

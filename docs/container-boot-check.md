@@ -12,16 +12,14 @@ gregale doctor --image ghcr.io/acme/api:1.2 --boot
 gregale deploy check --image ghcr.io/acme/api:1.2 --boot --env-file .env
 ```
 
-The container runs as linux/amd64 with `PORT` set to the serving port: the
-single exposed TCP port, otherwise 8080. The check reports whether it:
-
-- started, or crashed, with its last output;
-- answered `GET /` on `0.0.0.0:$PORT`;
-- was still running 10 seconds after it started.
+The container runs as linux/amd64 with `PORT` set to the serving port (the
+single exposed TCP port, otherwise 8080). The check reports whether the
+container started or crashed (with its last output), answered `GET /` on
+`0.0.0.0:$PORT`, and was still running 10 seconds after it started.
 
 When nothing answers, it reads the container's listening sockets and names
 the mistake, such as a server bound to `127.0.0.1` or to a port other than
-`$PORT`. That diagnosis needs `cat` in the image.
+`$PORT`; that diagnosis needs `cat` in the image.
 
 Pass the variables the app needs to start with `--env-file`, in Docker's
 env-file format. Use test values: the process runs for real.
@@ -113,8 +111,10 @@ image with `gregale deploy --local-image`.
 gregale deploy --local-image team/api:dev --boot --healthcheck-path /healthz
 ```
 
-The same checks run before the image is saved or uploaded. A failure stops the
-deploy and nothing is uploaded; warnings are printed and the deploy goes on.
+The same checks run before the image is saved or uploaded. A crash, a
+listener on the wrong address or port, an out-of-memory kill or a failing
+health check stops the deploy with the findings, and nothing is uploaded;
+warnings are printed and the deploy goes on.
 `--boot-env-file FILE` passes variables to the local container only. Pressing
 Ctrl-C stops the deploy.
 
@@ -151,8 +151,8 @@ the injected variable works either way.
 
 ## Before you rely on it
 
-On an Apple silicon Mac, Docker runs amd64 images under emulation, so startup
-is slower than on Gregale. Set `GREGALE_DOCKER=podman` to use another
+On an Apple silicon Mac, Docker runs the amd64 image under emulation, so
+startup is slower than on Gregale. Set `GREGALE_DOCKER=podman` to use another
 Docker-compatible client. The container is removed afterwards, and nothing
 runs on Gregale.
 

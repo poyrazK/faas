@@ -20,7 +20,8 @@ services:
       DATABASE_URL: postgres://app:secret@db:5432/app
 ```
 
-In a project called `shop`, this creates the database `shop-db`.
+In a project called `shop`, the database is named `<project>-<service>`
+(for example `shop-db`).
 
 - **Which services get it:** each service whose Compose variable points at
   the database gets that variable bound, such as `DATABASE_URL` above. A
