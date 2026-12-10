@@ -2219,10 +2219,27 @@ func (b *Builderd) requeueClaimAfterCancellation(ctx context.Context, claim stat
 	if current.Status != state.BuildRunning || !current.StartedAt.Equal(claim.StartedAt) {
 		return
 	}
-	if err := b.requeueClaim(recoveryCtx, claim, requeueCancellation); err != nil && !errors.Is(err, state.ErrNotFound) {
-		b.log.Warn("builderd: requeue cancelled claim", "build", claim.ID, "err", err)
+	const notice = "Gregale: The builder was interrupted. Gregale returned this build to the queue for an automatic retry. No manual redeploy is needed for this interruption.\n"
+	atomicStore, supportsNotice := b.store.(state.BuildInterruptionRecoveryStore)
+	if supportsNotice {
+		err = retryStateMutation(recoveryCtx, func() error {
+			return atomicStore.RequeueInterruptedBuild(recoveryCtx, claim, notice)
+		})
+		b.pipeline.observeRequeue(recoveryCtx, requeueCancellation, err)
+	} else {
+		// Legacy store adapters can recover the claim, but cannot publish a
+		// notice without breaking the atomicity guarantee.
+		err = b.requeueClaim(recoveryCtx, claim, requeueCancellation)
+	}
+	if err != nil {
+		if !errors.Is(err, state.ErrNotFound) {
+			b.log.Warn("builderd: requeue cancelled claim", "build", claim.ID, "err", err)
+		}
 		return
 	}
+	// Try projection immediately for the existing log readers. A different
+	// builder can finish it during a later reaper pass if this one is stopped.
+	projectBuildInterruptionNotices(recoveryCtx, b.store, claim.DeploymentID, b.log)
 	b.log.Info("builderd: requeued build after context cancellation", "build", claim.ID)
 }
 

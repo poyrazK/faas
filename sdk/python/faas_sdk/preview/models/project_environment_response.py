@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -33,6 +33,10 @@ class ProjectEnvironmentResponse:
     promotion_backup_warn_before_seconds: int | Unset = UNSET
     promotion_backup_policy: ProjectPromotionBackupPolicy | Unset = UNSET
     """An environment's revisioned portable backup requirement for new promotion admissions."""
+    change_expiry_minutes: int | Unset = UNSET
+    """How long the environment's held changes wait for a decision, when it set its own expiry."""
+    notify_channels: list[str] | Unset = UNSET
+    """Notification channels told about the environment's held changes."""
     cloned_from: str | Unset = UNSET
     clone: ProjectEnvironmentCloneResponse | Unset = UNSET
     """Non-secret copy counts for an environment clone. Managed database or bucket data appears as shared only
@@ -62,6 +66,12 @@ class ProjectEnvironmentResponse:
         promotion_backup_policy: dict[str, Any] | Unset = UNSET
         if not isinstance(self.promotion_backup_policy, Unset):
             promotion_backup_policy = self.promotion_backup_policy.to_dict()
+
+        change_expiry_minutes = self.change_expiry_minutes
+
+        notify_channels: list[str] | Unset = UNSET
+        if not isinstance(self.notify_channels, Unset):
+            notify_channels = self.notify_channels
 
         cloned_from = self.cloned_from
 
@@ -93,6 +103,10 @@ class ProjectEnvironmentResponse:
             field_dict["promotion_backup_warn_before_seconds"] = promotion_backup_warn_before_seconds
         if promotion_backup_policy is not UNSET:
             field_dict["promotion_backup_policy"] = promotion_backup_policy
+        if change_expiry_minutes is not UNSET:
+            field_dict["change_expiry_minutes"] = change_expiry_minutes
+        if notify_channels is not UNSET:
+            field_dict["notify_channels"] = notify_channels
         if cloned_from is not UNSET:
             field_dict["cloned_from"] = cloned_from
         if clone is not UNSET:
@@ -133,6 +147,10 @@ class ProjectEnvironmentResponse:
         else:
             promotion_backup_policy = ProjectPromotionBackupPolicy.from_dict(_promotion_backup_policy)
 
+        change_expiry_minutes = d.pop("change_expiry_minutes", UNSET)
+
+        notify_channels = cast(list[str], d.pop("notify_channels", UNSET))
+
         cloned_from = d.pop("cloned_from", UNSET)
 
         _clone = d.pop("clone", UNSET)
@@ -165,6 +183,8 @@ class ProjectEnvironmentResponse:
             updated_at=updated_at,
             promotion_backup_warn_before_seconds=promotion_backup_warn_before_seconds,
             promotion_backup_policy=promotion_backup_policy,
+            change_expiry_minutes=change_expiry_minutes,
+            notify_channels=notify_channels,
             cloned_from=cloned_from,
             clone=clone,
             clone_operation=clone_operation,

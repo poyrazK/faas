@@ -1610,6 +1610,7 @@ type App struct {
 	OwnerHomeNodeID                   pgtype.UUID
 	RouteOfAppID                      pgtype.UUID
 	GithubCiGate                      []byte
+	ManagedKind                       pgtype.Text
 }
 
 type AppApiRoute struct {
@@ -6129,6 +6130,7 @@ type EnvironmentChange struct {
 	ExpiresAt            pgtype.Timestamptz
 	CreatedAt            pgtype.Timestamptz
 	DecidedAt            pgtype.Timestamptz
+	ExpiryNotifiedAt     pgtype.Timestamptz
 }
 
 type EnvironmentDeploymentCronActivation struct {
@@ -15370,6 +15372,8 @@ type ProjectEnvironment struct {
 	PromotionBackupMaxAgeSeconds     int64
 	PromotionBackupPolicyRevision    int64
 	PromotionBackupWarnBeforeSeconds int64
+	ChangeTtlSeconds                 pgtype.Int4
+	ChangeNotifyChannelIds           []pgtype.UUID
 }
 
 type ProjectEnvironmentApproval struct {
