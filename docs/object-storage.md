@@ -1341,7 +1341,7 @@ Or `gregale add bucket segments --app store --permission write --key-prefix v1/L
 - Until key-scoped bindings are released to your account, a binding with
   `key_prefix` is refused with `403 object_storage_key_scopes_unavailable`.
 
-### Keyless bindings (preview)
+### Keyless bindings (beta)
 
 A keyless binding gives your app the same bucket, permission and key prefix
 without a stored key. Your app trades its workload identity for a credential
@@ -1411,8 +1411,11 @@ bindings, the defaults belong to the first; name the bucket on the second's
   defaults when the source binding set them.
 - If gregale.yaml declares the bucket, set `keyless: true` on its entry after
   switching, or the next deploy refuses the mismatch.
-- Until keyless bindings are released to your account, `keyless` is refused
-  with `403 object_storage_keyless_unavailable`.
+- Keyless bindings need the Hobby plan or higher. On the Free plan, `keyless`
+  is refused with `403 object_storage_keyless_unavailable`.
+- New bindings still hold a stored key unless you pass `--keyless` or set
+  `keyless: true`; keyless becomes the default no earlier than general
+  availability.
 
 ## API keys and bucket grants
 

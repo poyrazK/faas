@@ -23,13 +23,14 @@ import (
 // trades its workload identity for short-lived credentials at the guest's
 // loopback endpoint instead of holding a stored key.
 
-// keylessProblem refuses a keyless binding where the preview is not
-// released.
+// keylessProblem refuses a keyless binding where the capability is not
+// released: the Free plan, or an account an operator switched it off for
+// (ADR-20261210085843).
 func (s *Service) keylessProblem(acct state.Account, app state.App) *api.Problem {
 	host, ok := s.Host.(CapabilityHost)
 	if !ok || !host.CapabilityEnabledFor(api.ObjectStorageKeylessCapability, acct, app) {
 		return api.NewProblem(http.StatusForbidden, "object_storage_keyless_unavailable", "Keyless bindings are not available",
-			"keyless bucket bindings are in preview and not available to this account yet; bind with a stored key, or ask support to enable them")
+			"keyless bucket bindings are not available to this account (they need the Hobby plan or higher); bind with a stored key")
 	}
 	return nil
 }

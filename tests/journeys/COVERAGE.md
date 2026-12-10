@@ -191,8 +191,9 @@ production on v0.1.18-rc.401 (2026-12-09), the evidence for the beta flip
 Many back-to-back handoffs under write load stay with the metal soak
 `TestManagedRedisHandoffSoakMetal` (`FAAS_E2E_REDIS_SOAK=1`).
 
-Keyless bucket bindings (ADR-20261208152756) are a preview behind the
-`object-storage-keyless-bindings` capability, so they are not a GA row either.
+Keyless bucket bindings (ADR-20261208152756, row 180) are beta behind the
+`object-storage-keyless-bindings` capability (ADR-20261210085843), so they are
+not a GA row either.
 `TestKeylessBucketBinding` skips while `add bucket --keyless` answers
 `object_storage_keyless_unavailable`. It deploys `testdata/keyless-bucket`, an
 app whose `@aws-sdk/client-s3` client sets only path-style addressing, binds a

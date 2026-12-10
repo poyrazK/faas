@@ -4063,7 +4063,7 @@
       "name": "Keyless bucket bindings",
       "category": "data",
       "description": "Bind a bucket without a stored key: the app gets 30-minute credentials from its workload identity, in the environment it was bound in.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",

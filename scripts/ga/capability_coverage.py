@@ -409,6 +409,9 @@ PRIORITY_RULES = [
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
     (r"^security-headers$", "Edge rules (incl"),
     (r"^signed-urls$", "Object storage"),
+    # ADR-20261210085843: keyless bindings are beta while the rest of object
+    # storage is GA, so they have their own inventory row.
+    (r"keyless|^/v1/workload/object-storage/credentials$|^bindings object-storage (keyless|audit)$", "Keyless bucket bindings"),
     # ADR-20261121230052: these object-storage sub-features stay preview while
     # the rest of object storage is GA, so they have their own inventory row.
     (r"^(object-versioning|object-protection|object-lifecycle|bucket-encryption|bucket-cors|bucket-access-grants)$", "Bucket versioning, Object Lock"),
