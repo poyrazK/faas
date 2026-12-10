@@ -175,7 +175,7 @@ func (s *Server) AdoptSandboxes(ctx context.Context) int {
 	}
 	kept := 0
 	for _, a := range adopter.AdoptedSandboxes() {
-		if err := s.adoptSandbox(vmm, a); err != nil {
+		if err := s.adoptSandbox(vmm, a); err != nil { //nolint:contextcheck // the reattach grace timer outlives startup's ctx by design, as for any detached session
 			s.log.Warn("sandbox: adopted session not kept; destroying it", "instance", a.Instance, "sandbox_id", a.SandboxID, "err", err)
 			destroyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandboxDestroyTimeout)
 			_ = vmm.Destroy(destroyCtx, a.Instance)
