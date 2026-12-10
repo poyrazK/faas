@@ -43,7 +43,7 @@ func (s *Sandboxes) checkpointDue(ss *session, now time.Time) bool {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if ss.forking && now.Sub(ss.forkAsked) > sandboxForkTimeout {
-		ss.forking, ss.forkCheckpoint, ss.forkID, ss.forkRetryAt = false, false, "", now.Add(sandboxForkRetry)
+		ss.forkTimedOut(now)
 	}
 	return ss.lease.CheckpointRequested && !ss.lease.ForkRequested && ss.ready && ss.end == nil && !ss.forking &&
 		!ss.pausing && !ss.paused && !now.Before(ss.forkRetryAt)
@@ -54,7 +54,7 @@ func (s *Sandboxes) checkpoint(ctx context.Context, ss *session, send func(*sche
 	captureID := uuid.NewString()
 	ss.mu.Lock()
 	ss.forking, ss.forkCheckpoint, ss.forkID, ss.forkAsked = true, true, captureID, s.now()
-	ss.checkpointAskedAt = time.Now()
+	ss.checkpointAskedAt = ss.lease.RenewedAt
 	ss.mu.Unlock()
 	s.log.Info("agentd: capturing sandbox checkpoint", "sandbox_id", ss.claim.ID, "capture_id", captureID)
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Fork{Fork: &scheddpb.SandboxRunFork{

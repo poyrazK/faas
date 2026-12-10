@@ -125,7 +125,8 @@ func (h *Handler) GetCheckpoint(w http.ResponseWriter, r *http.Request, acct sta
 
 // DeleteCheckpoint handles DELETE /v1/sandbox-checkpoints/{id}: sessions
 // already started from it keep running; its capture is swept once none is
-// still starting from it.
+// still starting from it. A checkpoint of a session linked to an app is
+// deleted only by a caller who could take or start it.
 func (h *Handler) DeleteCheckpoint(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	store, ok := h.checkpoints(w)
 	if !ok {
@@ -133,6 +134,10 @@ func (h *Handler) DeleteCheckpoint(w http.ResponseWriter, r *http.Request, acct 
 	}
 	ref := r.PathValue("id")
 	k, err := store.SandboxCheckpoint(r.Context(), acct.ID, ref)
+	if err == nil && k.RequiresAppRead && !CanAccessLinkedApp(r, acct) {
+		api.WriteProblem(w, linkedAppAccessDenied())
+		return
+	}
 	if err == nil {
 		err = store.DeleteSandboxCheckpoint(r.Context(), acct.ID, k.ID)
 	}
@@ -180,7 +185,7 @@ func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, a
 	// checkpoint's.
 	rest := in
 	rest.Checkpoint, rest.Kind, rest.Labels, rest.IdleTimeoutS, rest.LifetimeS = "", "", nil, 0, 0
-	if !reflect.DeepEqual(rest, api.CreateSandboxRequest{}) || len(body.Manifest) > 0 || len(body.Env) > 0 {
+	if !unsetFields(&rest) || len(body.Manifest) > 0 || len(body.Env) > 0 {
 		api.WriteProblem(w, api.ErrValidation("a session from a checkpoint takes the checkpoint's shape: give only checkpoint, kind, labels, idle_timeout_s and lifetime_s"))
 		return
 	}
@@ -309,5 +314,35 @@ func checkpointView(k agentstore.SandboxCheckpoint) api.SandboxCheckpoint {
 func (h *Handler) auditCheckpoint(ctx context.Context, action string, k agentstore.SandboxCheckpoint) {
 	if h.Audit != nil {
 		h.Audit(ctx, action, k.AccountID, map[string]any{"checkpoint_id": k.ID, "checkpoint": k.Name, "source_sandbox_id": k.SourceID})
+	}
+}
+
+// unsetFields reports whether every field of req is unset. An empty list or
+// map, or an empty object, counts as unset: an SDK may always send one.
+func unsetFields(req *api.CreateSandboxRequest) bool {
+	v := reflect.ValueOf(req).Elem()
+	for i := range v.NumField() {
+		if !unsetValue(v.Field(i)) {
+			return false
+		}
+	}
+	return true
+}
+
+func unsetValue(f reflect.Value) bool {
+	switch f.Kind() {
+	case reflect.Slice, reflect.Map:
+		return f.Len() == 0
+	case reflect.Pointer:
+		return f.IsNil() || unsetValue(f.Elem())
+	case reflect.Struct:
+		for i := range f.NumField() {
+			if !unsetValue(f.Field(i)) {
+				return false
+			}
+		}
+		return true
+	default:
+		return f.IsZero()
 	}
 }

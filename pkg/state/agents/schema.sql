@@ -447,6 +447,7 @@ CREATE TABLE sandbox_session_volume_attachments (
  version_id uuid,
  mount_path text NOT NULL,
  position smallint NOT NULL,
+ pause_version_missing boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (session_id, volume_id)
 );

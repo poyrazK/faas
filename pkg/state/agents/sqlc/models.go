@@ -711,14 +711,15 @@ type SandboxSessionUsage struct {
 }
 
 type SandboxSessionVolumeAttachment struct {
-	SessionID pgtype.UUID
-	VolumeID  pgtype.UUID
-	AccountID pgtype.UUID
-	Mode      string
-	VersionID pgtype.UUID
-	MountPath string
-	Position  int16
-	CreatedAt pgtype.Timestamptz
+	SessionID           pgtype.UUID
+	VolumeID            pgtype.UUID
+	AccountID           pgtype.UUID
+	Mode                string
+	VersionID           pgtype.UUID
+	MountPath           string
+	Position            int16
+	PauseVersionMissing bool
+	CreatedAt           pgtype.Timestamptz
 }
 
 type SandboxStorageHour struct {

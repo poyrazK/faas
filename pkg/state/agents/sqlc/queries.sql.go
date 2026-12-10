@@ -1713,7 +1713,9 @@ UPDATE sandbox_checkpoints k SET state='failed',
  WHERE src.id=k.source_session_id AND k.state='saving'
    AND ((k.capture_id IS NULL AND (src.state IN ('closed','expired','failed')
        OR k.created_at < now()-make_interval(secs=>$1::double precision)))
-     OR (k.capture_id IS NOT NULL AND k.created_at < now()-make_interval(secs=>$2::double precision)))
+     -- The upload window runs from the capture, however long it took.
+     OR (k.capture_id IS NOT NULL AND coalesce((SELECT c.created_at FROM sandbox_session_captures c WHERE c.id=k.capture_id), k.created_at)
+         < now()-make_interval(secs=>$2::double precision)))
 RETURNING k.id, k.source_session_id
 ), cleared AS (
   UPDATE sandbox_sessions sb SET checkpoint_requested_at=NULL, updated_at=now()
@@ -5747,21 +5749,22 @@ func (q *Queries) ListSandboxSessionDomains(ctx context.Context, db DBTX, arg Li
 
 const listSandboxSessionVolumeAttachments = `-- name: ListSandboxSessionVolumeAttachments :many
 SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::text, '')::text AS version_id, a.mount_path,
-  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id
+  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing
  FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
  WHERE a.session_id=$1::text::uuid
  ORDER BY a.position
 `
 
 type ListSandboxSessionVolumeAttachmentsRow struct {
-	VolumeID        string
-	Name            string
-	Mode            string
-	VersionID       string
-	MountPath       string
-	Position        int16
-	SizeGb          int32
-	LatestVersionID string
+	VolumeID            string
+	Name                string
+	Mode                string
+	VersionID           string
+	MountPath           string
+	Position            int16
+	SizeGb              int32
+	LatestVersionID     string
+	PauseVersionMissing bool
 }
 
 // A session's named volumes in drive order, with what vmmd needs to
@@ -5784,6 +5787,7 @@ func (q *Queries) ListSandboxSessionVolumeAttachments(ctx context.Context, db DB
 			&i.Position,
 			&i.SizeGb,
 			&i.LatestVersionID,
+			&i.PauseVersionMissing,
 		); err != nil {
 			return nil, err
 		}
@@ -7014,6 +7018,17 @@ func (q *Queries) LockSandboxNamedVolume(ctx context.Context, db DBTX, arg LockS
 	return i, err
 }
 
+const lockSandboxNamedVolumeVersion = `-- name: LockSandboxNamedVolumeVersion :exec
+SELECT id FROM sandbox_named_volume_versions WHERE id=$1::text::uuid FOR UPDATE
+`
+
+// Waits out a create that attaches or copies the version (it holds the row
+// FOR SHARE), so the next statement sees what it wrote.
+func (q *Queries) LockSandboxNamedVolumeVersion(ctx context.Context, db DBTX, versionID string) error {
+	_, err := db.Exec(ctx, lockSandboxNamedVolumeVersion, versionID)
+	return err
+}
+
 const lockSandboxTCPPublicPorts = `-- name: LockSandboxTCPPublicPorts :exec
 SELECT pg_advisory_xact_lock(hashtext('sandbox_tcp_public_ports')::bigint)
 `
@@ -7205,13 +7220,56 @@ func (q *Queries) MarkSandboxForkCaptureUploaded(ctx context.Context, db DBTX, c
 	return result.RowsAffected(), nil
 }
 
-const markSandboxNamedVolumeVersionDeleted = `-- name: MarkSandboxNamedVolumeVersionDeleted :exec
-UPDATE sandbox_named_volume_versions SET state='deleted', deleted_at=now() WHERE id=$1::text::uuid
+const markSandboxNamedVolumeVersionDeleted = `-- name: MarkSandboxNamedVolumeVersionDeleted :execrows
+UPDATE sandbox_named_volume_versions x SET state='deleted', deleted_at=now()
+  FROM sandbox_named_volumes v
+ WHERE x.id=$1::text::uuid AND v.id=x.volume_id AND x.state='stored'
+   AND (v.deleted_at IS NOT NULL OR (
+        x.id IS DISTINCT FROM v.latest_version_id
+    AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
+                     WHERE a.version_id=x.id AND s.closed_at IS NULL)))
+   AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
+                    WHERE c.version_id=x.id AND k.deleted_at IS NULL)
 `
 
-func (q *Queries) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, db DBTX, versionID string) error {
-	_, err := db.Exec(ctx, markSandboxNamedVolumeVersionDeleted, versionID)
-	return err
+// The sweep's conditions again, after the lock: a version attached, copied
+// or made newest since it was listed stays.
+func (q *Queries) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, db DBTX, versionID string) (int64, error) {
+	result, err := db.Exec(ctx, markSandboxNamedVolumeVersionDeleted, versionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markSandboxPauseVersions = `-- name: MarkSandboxPauseVersions :execrows
+WITH att AS (
+  UPDATE sandbox_session_volume_attachments
+     SET pause_version_missing = NOT (volume_id::text = ANY($1::text[]))
+   WHERE session_id=$2::text::uuid AND mode='rw'
+  RETURNING volume_id
+)
+UPDATE sandbox_named_volumes v SET version_requested_at=NULL, updated_at=now()
+  FROM att WHERE v.id=att.volume_id AND v.version_requested_at IS NOT NULL
+`
+
+type MarkSandboxPauseVersionsParams struct {
+	Recorded  []string
+	SessionID string
+}
+
+// A pause stored a version of each volume in recorded and none of the
+// session's other written volumes: their copies stay on the pause's node,
+// and the resume runs there (ADR-20261209094558 §2.5). A paused writer
+// answers no request: the pause's version, or the one before it, is its
+// newest.
+func (q *Queries) MarkSandboxPauseVersions(ctx context.Context, db DBTX, arg MarkSandboxPauseVersionsParams) (int64, error) {
+	result, err := db.Exec(ctx, markSandboxPauseVersions, arg.Recorded, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markSandboxSessionPaused = `-- name: MarkSandboxSessionPaused :execrows
@@ -8666,7 +8724,8 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>$1::doubl
   (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
   (checkpoint_requested_at IS NOT NULL)::boolean AS checkpoint_requested,
   EXISTS (SELECT 1 FROM sandbox_named_volumes v WHERE v.writer_session_id=sandbox_sessions.id
-           AND v.version_requested_at IS NOT NULL AND v.deleted_at IS NULL)::boolean AS volume_version_requested
+           AND v.version_requested_at IS NOT NULL AND v.deleted_at IS NULL)::boolean AS volume_version_requested,
+  now()::timestamptz AS renewed_at
 `
 
 type RenewSandboxSessionLeaseParams struct {
@@ -8684,6 +8743,7 @@ type RenewSandboxSessionLeaseRow struct {
 	ForkRequested          bool
 	CheckpointRequested    bool
 	VolumeVersionRequested bool
+	RenewedAt              pgtype.Timestamptz
 }
 
 // Renewing also records the last call agentd has seen, so last_activity_at
@@ -8704,6 +8764,7 @@ func (q *Queries) RenewSandboxSessionLease(ctx context.Context, db DBTX, arg Ren
 		&i.ForkRequested,
 		&i.CheckpointRequested,
 		&i.VolumeVersionRequested,
+		&i.RenewedAt,
 	)
 	return i, err
 }
@@ -8824,10 +8885,12 @@ func (q *Queries) RequestSandboxCheckpoint(ctx context.Context, db DBTX, arg Req
 }
 
 const requestSandboxNamedVolumeVersion = `-- name: RequestSandboxNamedVolumeVersion :one
-UPDATE sandbox_named_volumes SET version_requested_at=coalesce(version_requested_at, now()), updated_at=now()
- WHERE id=$1::text::uuid AND account_id=$2::text::uuid
-   AND deleted_at IS NULL AND writer_session_id IS NOT NULL
-RETURNING version_requested_at
+UPDATE sandbox_named_volumes v SET version_requested_at=coalesce(v.version_requested_at, now()), updated_at=now()
+  FROM sandbox_sessions s
+ WHERE v.id=$1::text::uuid AND v.account_id=$2::text::uuid
+   AND v.deleted_at IS NULL AND s.id=v.writer_session_id
+   AND s.state IN ('queued','starting','ready','frozen','resuming')
+RETURNING v.version_requested_at
 `
 
 type RequestSandboxNamedVolumeVersionParams struct {
@@ -8836,7 +8899,9 @@ type RequestSandboxNamedVolumeVersionParams struct {
 }
 
 // apid asks the volume's writer for a version now (ADR-20261209094558 §2.3):
-// the writer's lease renewal reports it to agentd. No row: no writer.
+// the writer's lease renewal reports it to agentd. No row: no writer that
+// runs or will, so no renewal would report it; a paused writer's newest
+// version is its pause's.
 func (q *Queries) RequestSandboxNamedVolumeVersion(ctx context.Context, db DBTX, arg RequestSandboxNamedVolumeVersionParams) (pgtype.Timestamptz, error) {
 	row := db.QueryRow(ctx, requestSandboxNamedVolumeVersion, arg.VolumeID, arg.AccountID)
 	var version_requested_at pgtype.Timestamptz
@@ -9656,6 +9721,7 @@ SELECT v.id::text AS volume_id, v.size_gb
  FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
  WHERE x.id=$1::text::uuid AND x.state='stored'
    AND v.account_id=$2::text::uuid AND v.deleted_at IS NULL
+ FOR SHARE OF x
 `
 
 type SandboxNamedVolumeVersionSourceParams struct {
@@ -10113,7 +10179,8 @@ func (q *Queries) StartSandboxSession(ctx context.Context, db DBTX, arg StartSan
 
 const storedSandboxNamedVolumeVersion = `-- name: StoredSandboxNamedVolumeVersion :one
 SELECT EXISTS (SELECT 1 FROM sandbox_named_volume_versions
- WHERE id=$1::text::uuid AND volume_id=$2::text::uuid AND state='stored')::boolean
+ WHERE id=$1::text::uuid AND volume_id=$2::text::uuid AND state='stored'
+ FOR SHARE)::boolean
 `
 
 type StoredSandboxNamedVolumeVersionParams struct {
@@ -10121,7 +10188,9 @@ type StoredSandboxNamedVolumeVersionParams struct {
 	VolumeID  string
 }
 
-// Whether version is a stored version of the volume.
+// Whether version is a stored version of the volume. The row stays locked
+// until the attachment commits, so the sweep sees the attachment before it
+// deletes the version.
 func (q *Queries) StoredSandboxNamedVolumeVersion(ctx context.Context, db DBTX, arg StoredSandboxNamedVolumeVersionParams) (bool, error) {
 	row := db.QueryRow(ctx, storedSandboxNamedVolumeVersion, arg.VersionID, arg.VolumeID)
 	var column_1 bool

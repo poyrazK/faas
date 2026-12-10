@@ -165,6 +165,10 @@ type SandboxLease struct {
 	VolumeVersionRequested bool
 	IdleTimeout            time.Duration
 	ExpiresAt              time.Time
+	// RenewedAt is the database's clock at the renewal: a capture or
+	// version asked for after it answers every request made by then, with
+	// no skew between agentd's clock and apid's rows.
+	RenewedAt time.Time
 }
 
 // ClaimSandbox moves the oldest claimable queued session to starting under
@@ -299,7 +303,8 @@ func (s *Store) RenewSandbox(ctx context.Context, id, token string, ttl time.Dur
 	}
 	return SandboxLease{CloseRequested: row.CloseRequested, PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
 		CheckpointRequested: row.CheckpointRequested, VolumeVersionRequested: row.VolumeVersionRequested,
-		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC()}, nil
+		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC(),
+		RenewedAt: row.RenewedAt.Time.UTC()}, nil
 }
 
 // MarkSandboxResumed moves a resumed session to ready on its new VM

@@ -1,7 +1,7 @@
 // adr: 20261209094558 §1.4 — a session from a checkpoint is the
 // checkpoint's: create refuses any other field instead of dropping it; a
 // checkpoint of a session linked to an app starts only for a caller who may
-// read the app; a persistent start stays within the plan's persistent shape.
+// read the app, and only such a caller deletes it; a persistent start stays within the plan's persistent shape.
 package sandboxes_test
 
 import (
@@ -18,6 +18,7 @@ type checkpointStore struct {
 	*fakeStore
 	k       agentstore.SandboxCheckpoint
 	started *agentstore.SandboxCheckpointStart
+	deleted bool
 }
 
 func (c *checkpointStore) CreateSandboxCheckpoint(context.Context, agentstore.SandboxCheckpointCreate) (agentstore.SandboxCheckpoint, error) {
@@ -32,7 +33,10 @@ func (c *checkpointStore) SandboxCheckpoints(context.Context, string) ([]agentst
 	return []agentstore.SandboxCheckpoint{c.k}, nil
 }
 
-func (c *checkpointStore) DeleteSandboxCheckpoint(context.Context, string, string) error { return nil }
+func (c *checkpointStore) DeleteSandboxCheckpoint(context.Context, string, string) error {
+	c.deleted = true
+	return nil
+}
 
 func (c *checkpointStore) StartSandboxCheckpoint(_ context.Context, a agentstore.SandboxCheckpointStart) ([]agentstore.Sandbox, error) {
 	c.started = &a
@@ -77,6 +81,10 @@ func TestCreateFromCheckpointRefusesOtherFields(t *testing.T) {
 	if _, code := f.create(t, pro(), `{"checkpoint":"warm","labels":{"run":"1"},"idle_timeout_s":120}`); code != http.StatusCreated {
 		t.Fatalf("the accepted fields = %d", code)
 	}
+	// Empty lists and objects an SDK always sends are not fields set.
+	if _, code := f.create(t, pro(), `{"checkpoint":"warm","volumes":[],"ports":[],"network":{}}`); code != http.StatusCreated {
+		t.Fatalf("empty collections = %d", code)
+	}
 }
 
 func TestCheckpointOfLinkedAppNeedsAppRead(t *testing.T) {
@@ -93,6 +101,9 @@ func TestCheckpointOfLinkedAppNeedsAppRead(t *testing.T) {
 	}
 	if cs.started != nil {
 		t.Fatalf("a refused start started %+v", cs.started)
+	}
+	if code := f.call(t, f.h.DeleteCheckpoint, pro(), http.MethodDelete, "/v1/sandbox-checkpoints/warm", "", "warm", &p); code != http.StatusForbidden || cs.deleted {
+		t.Fatalf("delete without app read = %d deleted=%v", code, cs.deleted)
 	}
 }
 

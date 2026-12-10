@@ -212,8 +212,8 @@ func TestSandboxNamedVolumeVersions(t *testing.T) {
 	if err != nil || len(old) != 1 || old[0].VersionID != first || old[0].VolumeID != vol.ID {
 		t.Fatalf("superseded = %+v, %v", old, err)
 	}
-	if err := s.MarkSandboxNamedVolumeVersionDeleted(ctx, first); err != nil {
-		t.Fatal(err)
+	if marked, err := s.MarkSandboxNamedVolumeVersionDeleted(ctx, first); err != nil || !marked {
+		t.Fatalf("mark superseded = %v, %v", marked, err)
 	}
 	if vs, _ := s.SandboxNamedVolumeVersions(ctx, account, vol.ID, 10); len(vs) != 1 || vs[0].ID != last {
 		t.Fatalf("versions = %+v", vs)

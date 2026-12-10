@@ -293,26 +293,36 @@ func (s *Server) backupNamedVolumesInBackground(ctx context.Context, instance st
 		return
 	}
 	go func() {
-		defer act.namedBackingUp.Store(false)
-		for {
-			requested := act.namedVersionWanted.Swap(false)
-			if requested {
-				s.syncSandboxGuest(ctx, instance, act)
-			}
-			for _, ev := range s.backupNamedVolumes(ctx, act, false, requested) {
-				select {
-				case act.outbox <- ev:
-				case <-act.done:
-					return
-				case <-ctx.Done():
-					return
-				}
-			}
-			if !act.namedVersionWanted.Load() {
+		for s.backupNamedVolumesOnce(ctx, instance, act) {
+			act.namedBackingUp.Store(false)
+			// A request that came as this backup ended found it running and
+			// left it to this one: take it, unless another backup has.
+			if !act.namedVersionWanted.Load() || !act.namedBackingUp.CompareAndSwap(false, true) {
 				return
 			}
 		}
+		act.namedBackingUp.Store(false)
 	}()
+}
+
+// backupNamedVolumesOnce takes one background backup, synced first when a
+// version was asked for, and sends its versions on. It reports false when
+// the session ended meanwhile.
+func (s *Server) backupNamedVolumesOnce(ctx context.Context, instance string, act *sandboxActivity) bool {
+	requested := act.namedVersionWanted.Swap(false)
+	if requested {
+		s.syncSandboxGuest(ctx, instance, act)
+	}
+	for _, ev := range s.backupNamedVolumes(ctx, act, false, requested) {
+		select {
+		case act.outbox <- ev:
+		case <-act.done:
+			return false
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
 }
 
 // sandboxEventSender is the stream a session's events go out on.

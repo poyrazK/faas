@@ -23,21 +23,23 @@ import (
 )
 
 // sessionNamedVolumes reads the named volumes a session attached, for its
-// start.
-func (s *Sandboxes) sessionNamedVolumes(ctx context.Context, sessionID string) ([]*scheddpb.SandboxRunNamedVolume, error) {
+// start. pinned: a written one's last pause stored no version, so only the
+// pause's node holds the copy the capture expects.
+func (s *Sandboxes) sessionNamedVolumes(ctx context.Context, sessionID string) (out []*scheddpb.SandboxRunNamedVolume, pinned bool, err error) {
 	atts, err := s.store.SandboxVolumeAttachments(ctx, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(atts) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
-	out := make([]*scheddpb.SandboxRunNamedVolume, 0, len(atts))
+	out = make([]*scheddpb.SandboxRunNamedVolume, 0, len(atts))
 	for _, a := range atts {
+		pinned = pinned || a.Mode == "rw" && a.PauseVersionMissing
 		out = append(out, &scheddpb.SandboxRunNamedVolume{VolumeId: a.VolumeID, Mode: a.Mode, VersionId: a.VersionID,
 			MountPath: a.MountPath, SizeGb: int32(a.SizeGB), LatestVersionId: a.LatestVersionID}) //nolint:gosec // G115: bounded volume size.
 	}
-	return out, nil
+	return out, pinned, nil
 }
 
 // sandboxVolumeVersionRetry is how long agentd waits for the versions it
@@ -59,7 +61,7 @@ func (s *Sandboxes) volumeVersionDue(ss *session, now time.Time) bool {
 // session writes.
 func (s *Sandboxes) askVolumeVersion(ss *session, now time.Time, send func(*scheddpb.SandboxRunRequest) error) {
 	ss.mu.Lock()
-	ss.versionAsked, ss.versionPending = now, true
+	ss.versionAsked, ss.versionPending, ss.versionRequestedBy = now, true, ss.lease.RenewedAt
 	ss.mu.Unlock()
 	s.log.Info("agentd: asking for named volume versions", "sandbox_id", ss.claim.ID)
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_VolumeVersion{VolumeVersion: &scheddpb.SandboxRunVolumeVersion{}}}); err != nil {
@@ -77,7 +79,7 @@ func (s *Sandboxes) recordNamedVolumeVersion(ctx context.Context, ss *session, n
 		Pause: b.GetPause()}
 	if b.GetRequested() {
 		ss.mu.Lock()
-		rec.Requested, rec.RequestedBefore = true, ss.versionAsked
+		rec.Requested, rec.RequestedBefore = true, ss.versionRequestedBy
 		ss.versionPending = false
 		// The renewal that asked is stale until the next one.
 		ss.lease.VolumeVersionRequested = false
@@ -95,6 +97,11 @@ func (s *Sandboxes) recordNamedVolumeVersion(ctx context.Context, ss *session, n
 		return
 	}
 	s.metrics.volumeBackedUp(time.Duration(b.GetBackupMs())*time.Millisecond, b.GetUploadedBytes())
+	if b.GetPause() {
+		ss.mu.Lock()
+		ss.pauseVersions = append(ss.pauseVersions, b.GetNamedVolumeId())
+		ss.mu.Unlock()
+	}
 	if previous != "" {
 		// The writer moved: the copy it left on its old node is stale, and
 		// vmmd there refuses the delete while a session writes it.
@@ -120,13 +127,20 @@ func (s *Sandboxes) sweepNamedVolumes(ctx context.Context) error {
 		return errors.Join(append(errs, err)...)
 	}
 	for _, v := range old {
-		key := volbackup.ManifestKey(v.AccountID, v.VolumeID, v.VersionID)
-		if err := s.scfg.Workspaces.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
-			errs = append(errs, fmt.Errorf("delete named volume version %s: %w", v.VersionID, err))
+		// Marked first: a create that attached the version meanwhile keeps
+		// it, and none attaches it once marked.
+		marked, err := s.store.MarkSandboxNamedVolumeVersionDeleted(ctx, v.VersionID)
+		if err != nil {
+			errs = append(errs, err)
 			continue
 		}
-		if err := s.store.MarkSandboxNamedVolumeVersionDeleted(ctx, v.VersionID); err != nil {
-			errs = append(errs, err)
+		if !marked {
+			continue
+		}
+		key := volbackup.ManifestKey(v.AccountID, v.VolumeID, v.VersionID)
+		if err := s.scfg.Workspaces.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			// The row says deleted: nothing reads the manifest again.
+			s.log.Warn("agentd: delete named volume version manifest", "version_id", v.VersionID, "err", err)
 		}
 	}
 	if err := s.copyNamedVolumes(ctx); err != nil {

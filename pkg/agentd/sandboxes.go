@@ -80,10 +80,11 @@ type SandboxStore interface {
 	MarkSandboxVolumeBackupDeleted(ctx context.Context, backupID string) error
 	DeleteSandboxVolume(ctx context.Context, sessionID string) error
 	SandboxVolumeAttachments(ctx context.Context, sessionID string) ([]agentstore.SandboxVolumeAttachment, error)
+	MarkSandboxPauseVersions(ctx context.Context, sessionID string, recorded []string) error
 	RecordSandboxNamedVolumeVersion(ctx context.Context, sessionID, token string, v agentstore.SandboxNamedVolumeVersionRecord) (bool, string, error)
 	ReleaseEndedSandboxNamedVolumeWriters(ctx context.Context) (int, error)
 	SupersededSandboxNamedVolumeVersions(ctx context.Context, keepHours, limit int) ([]agentstore.SandboxNamedVolumeVersionRef, error)
-	MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, versionID string) error
+	MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, versionID string) (bool, error)
 	DeletedSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeCopy, error)
 	ClearSandboxNamedVolumeNode(ctx context.Context, volumeID string) error
 	PendingSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeCopyJob, error)
@@ -377,6 +378,10 @@ type session struct {
 	pauseAsked   time.Time
 	paused       bool
 	pauseRetryAt time.Time
+	// pauseVersions are the named volumes the pause stored a version of;
+	// a written one missing pins the resume to this node
+	// (ADR-20261209094558 §2.5).
+	pauseVersions []string
 	// lateCaptureID is a pause agentd stopped waiting for: vmmd may still
 	// capture it, so its Paused is taken until 3× PauseTimeout after
 	// lateAsked.
@@ -400,15 +405,21 @@ type session struct {
 	forkID      string
 	forkAsked   time.Time
 	forkRetryAt time.Time
-	// checkpointAskedAt is the wall-clock time agentd asked for a
-	// checkpoint capture: only checkpoints apid made by then take it
-	// (ADR-20261209094558 §1.2).
+	// lateForkID is a capture agentd stopped waiting for: vmmd may still
+	// answer it, and its objects are then recorded abandoned.
+	lateForkID string
+	// checkpointAskedAt is the database time of the renewal that reported
+	// the request a checkpoint capture answers: only checkpoints apid made
+	// by then take it (ADR-20261209094558 §1.2).
 	checkpointAskedAt time.Time
 	// versionAsked is when agentd last asked vmmd for named volume versions
 	// apid requested (ADR-20261209094558 §2.3); versionPending holds until
-	// a requested version is recorded.
-	versionAsked   time.Time
-	versionPending bool
+	// a requested version is recorded. versionRequestedBy is the database
+	// time of the renewal that reported the request: the version answers
+	// the requests made by then.
+	versionAsked       time.Time
+	versionPending     bool
+	versionRequestedBy time.Time
 	// forkCheckpoint: the capture being taken is a checkpoint's
 	// (ADR-20261209094558).
 	forkCheckpoint bool
@@ -538,7 +549,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 			start.VolumeBackupIntervalMs = int64(api.SandboxVolumeBackupSec) * 1000
 		}
 	}
-	if start.NamedVolumes, err = s.sessionNamedVolumes(ctx, claim.ID); err != nil {
+	var pinned bool
+	if start.NamedVolumes, pinned, err = s.sessionNamedVolumes(ctx, claim.ID); err != nil {
 		s.log.Warn("agentd: sandbox start waits for its named volumes", "sandbox_id", claim.ID, "err", err)
 		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
 		return
@@ -569,8 +581,10 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		if c := claim.Resume; c != nil {
 			// Until the shared store holds the capture, only its node can
 			// restore it (ADR-20261122132055 §2).
+			// A named volume its pause stored no version of is only on the
+			// capture's node too (ADR-20261209094558 §2.5).
 			start.Resume = &scheddpb.SandboxRunResume{StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey,
-				FcVersion: c.FCVersion, MemBytes: c.MemBytes, NodeId: c.NodeID, RequireNode: !c.Remote}
+				FcVersion: c.FCVersion, MemBytes: c.MemBytes, NodeId: c.NodeID, RequireNode: !c.Remote || pinned}
 		}
 	}
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Start{Start: start}}); err != nil {
@@ -1019,7 +1033,7 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 	}
 	captureID := uuid.NewString()
 	ss.mu.Lock()
-	ss.pausing, ss.captureID, ss.pauseAsked = true, captureID, s.now()
+	ss.pausing, ss.captureID, ss.pauseAsked, ss.pauseVersions = true, captureID, s.now(), nil
 	ss.mu.Unlock()
 	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "capture_id", captureID)
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Pause{Pause: &scheddpb.SandboxRunPause{CaptureId: captureID}}}); err != nil {
@@ -1059,6 +1073,14 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 			ID: id, NodeID: node, Reason: agentstore.SandboxVolumeBackupPause, Uploading: true}); err != nil {
 			return err
 		}
+	}
+	// A written named volume the pause stored no version of stays only on
+	// this node: the resume runs here (ADR-20261209094558 §2.5).
+	ss.mu.Lock()
+	versions := ss.pauseVersions
+	ss.mu.Unlock()
+	if err := s.store.MarkSandboxPauseVersions(context.WithoutCancel(ctx), ss.claim.ID, versions); err != nil {
+		return err
 	}
 	// An evacuated session resumes as soon as it can: on another node once
 	// its capture is uploaded, or on this one after vmmd's restart (§7).

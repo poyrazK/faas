@@ -69,6 +69,10 @@ CREATE TABLE IF NOT EXISTS sandbox_session_volume_attachments (
  -- Its drive's place among the session's attachments, as guest-init's
  -- drive table lists them.
  position smallint NOT NULL CHECK (position BETWEEN 0 AND 15),
+ -- A writer's last pause stored no version of it: only the node that holds
+ -- the writer's copy resumes the session, as its capture's memory expects
+ -- that copy (ADR-20261209094558 §2.5).
+ pause_version_missing boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (session_id, volume_id),
  UNIQUE (session_id, position),

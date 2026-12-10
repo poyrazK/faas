@@ -159,6 +159,9 @@ type SandboxVolumeAttachment struct {
 	// LatestVersionID is the newest stored version, which a writer
 	// prepares the volume from when its node's copy is older.
 	LatestVersionID string
+	// PauseVersionMissing: the writer's last pause stored no version, so
+	// only the pause's node holds the copy its capture expects.
+	PauseVersionMissing bool
 }
 
 // CreateSandboxNamedVolume inserts an empty named volume.
@@ -431,9 +434,26 @@ func (s *Store) SandboxVolumeAttachments(ctx context.Context, sessionID string) 
 	out := make([]SandboxVolumeAttachment, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SandboxVolumeAttachment{VolumeID: r.VolumeID, Name: r.Name, Mode: r.Mode, VersionID: r.VersionID,
-			MountPath: r.MountPath, Position: int(r.Position), SizeGB: int(r.SizeGb), LatestVersionID: r.LatestVersionID})
+			MountPath: r.MountPath, Position: int(r.Position), SizeGB: int(r.SizeGb), LatestVersionID: r.LatestVersionID,
+			PauseVersionMissing: r.PauseVersionMissing})
 	}
 	return out, nil
+}
+
+// MarkSandboxPauseVersions records which written volumes a pause stored a
+// version of: a resume of a session missing one runs on the pause's node
+// (ADR-20261209094558 §2.5).
+func (s *Store) MarkSandboxPauseVersions(ctx context.Context, sessionID string, recorded []string) error {
+	if !isUUID(sessionID) {
+		return nil
+	}
+	if recorded == nil {
+		recorded = []string{}
+	}
+	if _, err := s.q.MarkSandboxPauseVersions(ctx, s.pool, sqlc.MarkSandboxPauseVersionsParams{SessionID: sessionID, Recorded: recorded}); err != nil {
+		return fmt.Errorf("mark sandbox pause versions: %w", err)
+	}
+	return nil
 }
 
 // carriedVolumes checks what a fork or checkpoint of the session carries
@@ -524,7 +544,8 @@ func (s *Store) RequestSandboxNamedVolumeVersion(ctx context.Context, accountID,
 	}
 	at, err := s.q.RequestSandboxNamedVolumeVersion(ctx, s.pool, sqlc.RequestSandboxNamedVolumeVersionParams{VolumeID: v.ID, AccountID: accountID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// The writer released the volume meanwhile: read what it left.
+		// The writer released the volume meanwhile, or is paused or
+		// ending: read the newest version it left.
 		v, err = s.SandboxNamedVolume(ctx, accountID, ref)
 		return v, false, err
 	}
@@ -569,13 +590,23 @@ func (s *Store) SupersededSandboxNamedVolumeVersions(ctx context.Context, keepHo
 	return out, nil
 }
 
-// MarkSandboxNamedVolumeVersionDeleted records a version whose manifest
-// the sweep deleted.
-func (s *Store) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, versionID string) error {
-	if err := s.q.MarkSandboxNamedVolumeVersionDeleted(ctx, s.pool, versionID); err != nil {
-		return fmt.Errorf("mark sandbox volume version deleted: %w", err)
+// MarkSandboxNamedVolumeVersionDeleted marks a version the sweep listed
+// deleted, before its manifest goes, unless a create attached or copied it,
+// or it became the newest, since. It reports whether it did.
+func (s *Store) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, versionID string) (bool, error) {
+	var n int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.q.LockSandboxNamedVolumeVersion(ctx, tx, versionID); err != nil {
+			return err
+		}
+		var err error
+		n, err = s.q.MarkSandboxNamedVolumeVersionDeleted(ctx, tx, versionID)
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("mark sandbox volume version deleted: %w", err)
 	}
-	return nil
+	return n > 0, nil
 }
 
 // SandboxNamedVolumeCopy is a deleted volume's writer copy on a node.
