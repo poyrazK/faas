@@ -163,3 +163,21 @@ Every run requires no keyless `unavailable`. The metric is platform-wide and
 carries no app; while the capability is in preview only test accounts hold
 keyless bindings, so the keyless series is the run's own. Failures on other
 grants are printed, not failed on.
+
+## Amendment 2 (2026-12-10): the gate's journeys, and clones before the flip
+
+The production journey named in Decision 4 now has two tests:
+
+- `TestKeylessBucketBinding` binds keyless, round-trips, and revokes. It then
+  binds the bucket again with a stored key, checks that `audit` lists it,
+  switches it with `convert --all --yes --wait`, and round-trips again with a
+  workload credential and no key in the app's environment.
+- `TestKeylessBucketClone` makes a full environment clone of a project whose
+  production workload holds a keyless binding. It checks that the clone's
+  workload has no stored key and reads and writes its own bucket with a
+  workload credential.
+
+Full environment clone admission (ADR-590) is off on production. The owner
+decided to keep the clone step in the gate: the flip waits until admission is
+back on and `TestKeylessBucketClone` passes on production. It is not deferred
+to GA, and evidence from a test box does not replace it.
