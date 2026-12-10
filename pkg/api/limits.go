@@ -19179,6 +19179,15 @@ const (
 	// at peak with the default pool, 197 MB at peak with 8 connections, before
 	// guest overhead: the default fits a 256 MB app, a larger pool does not.
 	DataAPILargePoolMinRAMMB = 512
+	// Requests one Data API instance takes before the platform adds another
+	// (scaling_policy.per_instance_concurrency, ADR-20261022203523 amendment
+	// 2): the engine pool plus this headroom, so the pool stays busy while
+	// the next instance wakes. Each request waits on several database round
+	// trips, so an instance's throughput is the pool's, not its CPU's; extra
+	// requests queued inside one instance only add latency. Data API apps may
+	// declare up to DataAPIMaxPoolConnections plus this headroom without the
+	// per-instance concurrency account gate.
+	DataAPIPerInstanceHeadroom = 2
 	// Read-only connection-budget planning, not SQL quotas or reservations.
 	DataAPIConnectionBudgetMaxDatabases      = 100
 	DataAPIConnectionBudgetMaxBindings       = 1024
