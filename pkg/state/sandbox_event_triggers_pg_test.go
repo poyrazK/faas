@@ -80,9 +80,12 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 	setState("sandbox_sessions", box, "pausing")  // nothing
 	setState("sandbox_sessions", box, "paused")   // sandbox.paused
 	setState("sandbox_sessions", box, "resuming") // nothing
+	setState("sandbox_sessions", box, "paused")   // a resume whose lease ran out: still the same pause, nothing
+	setState("sandbox_sessions", box, "resuming") // nothing
 	setState("sandbox_sessions", box, "ready")    // sandbox.resumed
-	exec(`UPDATE pg_temp.sandbox_sessions SET state = 'expired', outcome_code = 'ttl_elapsed' WHERE id = $1`, box) // sandbox.ended
-	setState("sandbox_sessions", box, "closed")                                                                    // already ended: nothing
+	// sandbox.ended
+	exec(`UPDATE pg_temp.sandbox_sessions SET state = 'expired', outcome_code = 'ttl_elapsed' WHERE id = $1`, box)
+	setState("sandbox_sessions", box, "closed") // already ended: nothing
 	// A session without labels publishes no labels key.
 	session(bare, `{}`)
 	setState("sandbox_sessions", bare, "ready")
@@ -95,6 +98,10 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 	exec(`INSERT INTO pg_temp.sandbox_actions (id, session_id, account_id, kind, state, exit_code) VALUES ($1, $2, $3, 'exec', 'pending', 0)`, action, box, acct.ID)
 	setState("sandbox_actions", action, "running") // nothing
 	setState("sandbox_actions", action, "done")    // sandbox.action.finished
+	// An action ended while still pending (its session ended) never ran.
+	abandoned := uuid.New()
+	exec(`INSERT INTO pg_temp.sandbox_actions (id, session_id, account_id, kind, state) VALUES ($1, $2, $3, 'click', 'pending')`, abandoned, box, acct.ID)
+	setState("sandbox_actions", abandoned, "done") // nothing
 
 	exec(`INSERT INTO pg_temp.sandbox_browser_recordings (id, account_id, sandbox_id, state) VALUES ($1, $2, $3, 'recording')`, recording, acct.ID, box)
 	setState("sandbox_browser_recordings", recording, "finished") // sandbox.recording.finished

@@ -28,8 +28,12 @@ func TestSandboxEvents(t *testing.T) {
 	}) {
 		return
 	}
+	// The receiver and its key must outlive this step's subtest: later steps
+	// create the session it reports on. hooks stays false when the account
+	// cannot create account webhooks, and the webhook check then skips.
+	top, hooks := t, false
 	if !s.step("account_receiver", func(t *testing.T) {
-		key := tg.scopedKey(t, "sbxev-hooks")
+		key, _ := tg.scopedKeyWithID(t, top, "sbxev-hooks")
 		res := tg.apiCall(http.MethodPost, "/v1/account/release-webhooks", map[string]any{
 			"target_url":      tg.appURL(slug) + "/",
 			"webhook_secret":  "e2e-" + tg.runID + "-sandbox-events",
@@ -45,7 +49,8 @@ func TestSandboxEvents(t *testing.T) {
 		if res.err != nil || res.status/100 != 2 || json.Unmarshal(res.body, &hook) != nil || hook.ID == "" {
 			t.Fatalf("create account receiver: %s", tg.redact(res.String()))
 		}
-		t.Cleanup(func() { tg.apiCall(http.MethodDelete, "/v1/account/release-webhooks/"+hook.ID, nil, key) })
+		top.Cleanup(func() { tg.apiCall(http.MethodDelete, "/v1/account/release-webhooks/"+hook.ID, nil, key) })
+		hooks = true
 	}) {
 		return
 	}
@@ -59,6 +64,9 @@ func TestSandboxEvents(t *testing.T) {
 
 	for _, want := range []string{"via=bus type=sandbox.ready", "via=bus type=sandbox.ended", "via=webhook type=sandbox.ended"} {
 		s.check(strings.NewReplacer("via=", "", " type=", "_", ".", "_").Replace(want), func(t *testing.T) {
+			if strings.HasPrefix(want, "via=webhook") && !hooks {
+				t.Skip("no account receiver: this account cannot create account webhooks")
+			}
 			line := "e2e-sandbox-event " + want + " sandbox=" + j.id + " label=" + j.label
 			eventually(t, line, 5*time.Minute, 5*time.Second, func() (bool, string) {
 				res := tg.run(t, time.Minute, "logs", slug, "--grep", j.id, "--since", "30m")

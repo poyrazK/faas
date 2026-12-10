@@ -134,7 +134,10 @@ sent as you set them, so keep secrets out of them. The idle freeze between
 calls sends nothing. `sandbox.action.finished` fires once per action, so
 subscribe to it only if you need every step. Sandbox deliveries have no
 `app_id`. The same events reach your
-[event bus](events.md#platform-events) as source `gregale.sandboxes`, and each
-delivery's event ID matches the bus event's `id`.
+[event bus](events.md#platform-events) as source `gregale.sandboxes`. A
+webhook delivery carries its own ID, not the bus event's `id`: deduplicate
+each path on its own (webhooks by `X-Faas-Delivery-Id`), or match the two by
+the IDs in the payload. An action cancelled before it starts sends nothing; an
+action cut off by its session ending has no `exit_code`.
 
 A receiver's filter takes up to 24 events.

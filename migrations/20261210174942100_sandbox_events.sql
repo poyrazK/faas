@@ -81,7 +81,9 @@ BEGIN
         typ := 'sandbox.ready';
     ELSIF NEW.state = 'ready' AND OLD.state IN ('paused', 'resuming') THEN
         typ := 'sandbox.resumed';
-    ELSIF NEW.state = 'paused' THEN
+    ELSIF NEW.state = 'paused' AND OLD.state <> 'resuming' THEN
+        -- A resume whose lease ran out goes back to paused
+        -- (ReturnExpiredResumingSandboxSessions): still the same pause.
         typ := 'sandbox.paused';
     ELSIF NEW.state IN ('closed', 'expired', 'failed') AND OLD.state NOT IN ('closed', 'expired', 'failed') THEN
         typ := 'sandbox.ended';
@@ -134,13 +136,15 @@ CREATE OR REPLACE TRIGGER sandbox_jobs_platform_events
 AFTER UPDATE OF state ON sandbox_jobs
 FOR EACH ROW EXECUTE FUNCTION publish_sandbox_job_events();
 
--- Actions: done. Never the action's input or output.
+-- Actions: done after running. Never the action's input or output.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION publish_sandbox_action_events() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-    IF NEW.state <> 'done' OR OLD.state = 'done' THEN
+    -- An action ended while still pending (EndOpenSandboxActions, as its
+    -- session ends or is claimed again) never ran: nothing finished.
+    IF NEW.state <> 'done' OR OLD.state IN ('done', 'pending') THEN
         RETURN NULL;
     END IF;
     PERFORM publish_sandbox_event(NEW.account_id, 'sandbox.action.finished', jsonb_build_object(
