@@ -217,7 +217,8 @@ bindings are not released to the account. A full clone also refuses an
 unversioned bucket (`object_versioning_required`), and the production storage
 region has no versioning, so on production it skips. It is a GA check, not a
 beta gate step (ADR-20261210085843 amendment 3); until then
-`TestPGFullCloneCopiesKeylessBindingKeyless` covers the copy against Postgres.
+`TestPGFullCloneCopiesKeylessBindingKeyless` covers the copy against Postgres,
+up to the bucket publication proof that full clones still lack.
 gregale.yaml `keyless: true`, staging bindings and the 30-minute credential
 expiry are not run either.
 

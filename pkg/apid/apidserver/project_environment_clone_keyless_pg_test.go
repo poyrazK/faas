@@ -4,6 +4,7 @@
 package apidserver_test
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -16,10 +17,12 @@ import (
 
 // ADR-20261208152756 amendment 1, ADR-20261210085843 amendment 3: a full
 // environment clone of a workload that holds a keyless bucket binding runs
-// end to end (admission, capture, object copy, credentials, publication)
-// and the stage's copy is keyless. Its bucket is the clone's own, its
-// variables are the keyless set with the AWS SDK defaults, and no access key
-// variable reaches the stage.
+// admission, capture, object copy and credential preparation, and the stage's
+// copy is keyless: its bucket is the clone's own, its variables are the
+// keyless set with the AWS SDK defaults, and no access key variable reaches
+// the stage. Publication itself still waits at the independent bucket proof
+// (ADR-590, ErrProjectEnvironmentCloneResourcePublicationProof) for keyed and
+// keyless bindings alike, so the clone stops there, live dark.
 func TestPGFullCloneCopiesKeylessBindingKeyless(t *testing.T) {
 	f := apidserver.NewKeylessCloneSourceFixture(t)
 	*(*f.Srv()).CloneDataPointSettle() = 0
@@ -30,40 +33,42 @@ func TestPGFullCloneCopiesKeylessBindingKeyless(t *testing.T) {
 
 	d.open(runtimeconfig.KeyFullEnvironmentClones, fullCloneAdmissionKey)
 	op := d.admitted("stage", "keyless")
-	current := d.step(op.OperationID)
+	var stepErr error
 	for range 20 {
-		if current.Status == state.CloneOperationReady || current.Status == state.CloneOperationFailed || current.Status == state.CloneOperationCompensated {
+		if _, err := (*d.f.Pool()).Exec(ctx, "update project_environment_clone_operations set next_attempt_at=clock_timestamp() where id=$1 and lease_token is null", op.OperationID); err != nil {
+			t.Fatal(err)
+		}
+		if stepErr = (*f.Srv()).ProcessNextProjectEnvironmentClone(ctx, store); errors.Is(stepErr, state.ErrProjectEnvironmentCloneResourcePublicationProof) {
 			break
 		}
-		current = d.step(op.OperationID)
 	}
-	if current.Status != state.CloneOperationReady || current.ErrorCode != "" {
-		t.Fatalf("the keyless clone did not finish ready: status %s, error %q, resources %+v", current.Status, current.ErrorCode, current.Resources)
-	}
-
-	buckets, err := store.ListObjectBuckets(ctx, d.acct.ID, app.ID)
+	current, err := store.ProjectEnvironmentCloneOperationByID(ctx, d.acct.ID, d.project.ID, op.OperationID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var source, copied state.ObjectBucket
-	for _, b := range buckets {
-		switch b.Scope {
-		case "production":
-			source = b
-		case "stage":
-			copied = b
+	if !errors.Is(stepErr, state.ErrProjectEnvironmentCloneResourcePublicationProof) || current.Status != state.CloneOperationCopying || current.ErrorCode != "" {
+		t.Fatalf("the keyless clone did not reach the bucket publication gate: last step %v, status %s, error %q, resources %+v", stepErr, current.Status, current.ErrorCode, current.Resources)
+	}
+
+	var copied state.ProjectEnvironmentCloneResource
+	for _, r := range current.Resources {
+		if r.Status != "ready" {
+			t.Fatalf("resource not ready at the gate: %+v", r)
+		}
+		if r.Kind == "object_storage" {
+			copied = r
 		}
 	}
-	if source.ID == "" || copied.ID == "" || copied.ID == source.ID || copied.PhysicalName == source.PhysicalName {
-		t.Fatalf("the stage has no bucket of its own: %+v", buckets)
+	if copied.TargetID == "" || copied.TargetID == copied.SourceID {
+		t.Fatalf("the stage has no bucket of its own: %+v", current.Resources)
 	}
-	credentials, err := store.ListObjectS3Credentials(ctx, d.acct.ID, copied.ID)
+	credentials, err := store.ListObjectS3Credentials(ctx, d.acct.ID, copied.TargetID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var binding state.ObjectS3Credential
 	for _, c := range credentials {
-		if c.ManagedAppID == app.ID && c.ManagedScope == "stage" && c.Status == "active" {
+		if c.ManagedAppID == app.ID && c.ManagedScope == "stage" && c.Status != "revoked" {
 			binding = c
 		}
 	}
