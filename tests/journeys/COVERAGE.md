@@ -29,6 +29,19 @@ scenario tests turned off), `passing_run` (a warm real-VM run of the probe repor
 restored profiles, services, chaos, managed PostgreSQL and buckets, suites
 and the contained rehearsal features.
 
+Customer 360 (ADR-20261209093623, internal behind `customer-360`) has
+`TestCustomer360` (full tier; skips while `customer-360`, `issues` or
+`issue-ingest` is hidden): `customer_added` (a stable `e2e-customer-360`
+tenant), `status_changes_recorded` (suspend and resume), `issue_reported`,
+`issue_linked` (`debug issue customers link --customer ref:...`; linking
+again adds nothing), `overview_lists_linked_issue` (`api tenant overview
+--external-ref`), `ranking_lists_customer`, `issue_resolved`, `timeline`
+(`platform_tenant.status_changed` and the resolved issue) and
+`issue_unlinked`. Not covered: usage, cost, health and users (they need
+tenant-attributed traffic through a consumer key or JWT rule), Auth
+organization linking, the `issue.resolved` event's `linked_customers` and the
+`issue-resolved-notify-customers` starter.
+
 Gregale Flags (inventory row 154, internal behind `customer_flags`) has
 `TestFeatureFlagsJourney`: a project app evaluating flags with the Node
 runtime SDK, a customer rule served to one verified customer (API key),
