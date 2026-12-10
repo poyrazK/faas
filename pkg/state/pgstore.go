@@ -13370,7 +13370,7 @@ func (s *PgStore) prepareDeploymentRollbackOnce(ctx context.Context, appID, targ
 		       ) || case when stage_state ? 'mcp_deploy_behavior'
 		                 then jsonb_build_object('mcp_deploy_behavior', stage_state->'mcp_deploy_behavior')
 		                 else '{}'::jsonb end,
-		       api_hosting_receipt = case when stage_state ? 'mcp_deploy_behavior' then null else api_hosting_receipt end
+		       api_hosting_receipt = case when stage_state ? 'mcp_deploy_behavior' then '{}'::jsonb else api_hosting_receipt end
 		 where id = $1 and app_id = $2
 		   and (status = 'superseded' or (status = 'live' and traffic_percent = 0))
 		 returning `+deploymentSelectColumnsWithRootfs,

@@ -50,3 +50,47 @@ func TestMCPDeployBehaviorPromotionNeedsExactPlatformReceipt(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPBehaviorRollbackPreparationKeepsRequirement(t *testing.T) {
+	ctx := t.Context()
+	m := NewMemStore()
+	account, err := m.CreateAccount(ctx, "mcp-gate@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := m.CreateApp(ctx, App{AccountID: account.ID, Slug: "mcp-gate", Type: AppTypeApp, Status: AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := strings.Repeat("a", 64)
+	stage, err := json.Marshal(StageState{MCPDeployBehavior: &api.MCPDeployBehaviorSpec{Endpoint: "/mcp", SHA256: hash, Fixtures: json.RawMessage(`{}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := apihostingreceipt.Encode(apihostingreceipt.Receipt{
+		SchemaVersion: apihostingreceipt.SchemaVersion, DeploymentID: "candidate", AppID: app.ID,
+		Profile: frameworkprofile.Profile{Version: "1"}, Smoke: apihostingreceipt.SmokeResult{Status: apihostingreceipt.SmokeVerified,
+			MCPDeployBehavior: &apihostingreceipt.MCPBehaviorReport{ChecksSHA256: hash, Passed: 1, Results: []apihostingreceipt.MCPBehaviorResult{{Status: "passed"}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*m.Deployments())["candidate"] = Deployment{ID: "candidate", AppID: app.ID, Kind: DeploymentKindImage, Status: DeploySuperseded, StageState: stage, APIHostingReceipt: baseline}
+	(*m.Deployments())["stable"] = Deployment{ID: "stable", AppID: app.ID, Kind: DeploymentKindImage, Status: DeployLive, TrafficPercent: 100, RolloutState: "complete"}
+	prepared, err := m.PrepareDeploymentRollback(ctx, app.ID, "candidate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.MCPDeployBehavior() == nil || len(prepared.APIHostingReceipt) != 0 {
+		t.Fatalf("prepared rollback lost its requirement or retained stale evidence: %+v", prepared)
+	}
+	if err := m.UpdateDeploymentStatus(ctx, prepared.ID, DeployLive, ""); !errors.Is(err, ErrMCPDeployBehaviorRequired) {
+		t.Fatalf("status update with missing evidence: %v", err)
+	}
+	if err := m.MarkDeploymentLive(ctx, prepared.ID); !errors.Is(err, ErrMCPDeployBehaviorRequired) {
+		t.Fatalf("activation with missing evidence: %v", err)
+	}
+	if (*m.Deployments())["stable"].TrafficPercent != 100 {
+		t.Fatal("the previous release stopped serving")
+	}
+}
