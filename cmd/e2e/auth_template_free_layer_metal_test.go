@@ -24,6 +24,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 // authTemplateSource is the Auth template as `gregale auth create` uploads
@@ -88,7 +89,9 @@ func TestAuthTemplateFitsFreeLayerMetal(t *testing.T) {
 			t.Fatalf("read deployment %s: %v", depID, err)
 		}
 		dep = got
-		if dep.RootfsBytes > 0 {
+		// Build completion first records the builder's OCI export in the
+		// rootfs columns; imaged then replaces them with the app layer.
+		if dep.RootfsKey == storagekey.AppLayer(app.slug, depID) && dep.RootfsBytes > 0 {
 			break
 		}
 		if dep.Status == state.DeployFailed {
