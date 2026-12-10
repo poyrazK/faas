@@ -184,6 +184,7 @@ class Sandbox:
         *,
         network: Optional[str] = None,
         egress_proxy: Optional[str] = None,
+        credentials: Optional[List[Dict[str, Any]]] = None,
         ram_mb: Optional[int] = None,
         lifetime: Optional[float] = None,
         ports: Optional[List[int]] = None,
@@ -226,6 +227,7 @@ class Sandbox:
             allow_internet_access=allow_internet_access,
             network=network,
             egress_proxy=egress_proxy,
+            credentials=credentials,
             ram_mb=ram_mb,
             lifetime=lifetime,
             snapshot_id=snapshot_id,
@@ -886,6 +888,7 @@ def _create_body(
     allow_internet_access: Optional[bool] = None,
     network: Optional[str] = None,
     egress_proxy: Optional[str] = None,
+    credentials: Optional[List[Dict[str, Any]]] = None,
     ram_mb: Optional[int] = None,
     lifetime: Optional[float] = None,
     snapshot_id: Optional[str] = None,
@@ -912,6 +915,12 @@ def _create_body(
         if network not in (None, "web"):
             raise InvalidArgumentException("egress_proxy needs network='web'")
         network = "web"
+    if credentials:
+        # Brokered credentials (ADR-20261208174206): the gateway swaps a
+        # placeholder for the value, so it must see the session's traffic.
+        if network == "none":
+            raise InvalidArgumentException("credentials need network='web' or 'registries'")
+        network = network or "web"
     net: Optional[Dict[str, Any]] = None
     if network:
         net = {"mode": network, **({"egress_proxy": egress_proxy} if egress_proxy else {})}
@@ -933,6 +942,7 @@ def _create_body(
         "device": device or None,
         "viewport": _viewport(viewport, mobile),
         "user_agent": user_agent or None,
+        "credentials": list(credentials) if credentials else None,
     }
 
 

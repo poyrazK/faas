@@ -257,6 +257,23 @@ function chromiumUserAgent(path) {
   return userAgent;
 }
 
+// EGRESS_CA_SPKI is where guest-init's egress_trust writes the session's
+// broker CA key hash (ADR-20261208174206 §5).
+export const EGRESS_CA_SPKI = '/etc/gregale/egress-ca.spki';
+
+// egressTrustArgs trusts the session's broker CA, so the agent egress
+// gateway can terminate TLS for the session's brokered hosts. Without
+// brokered credentials there is no file and no flag.
+export function egressTrustArgs(path = EGRESS_CA_SPKI) {
+  let hash = '';
+  try {
+    hash = readFileSync(path, 'utf8').trim();
+  } catch {
+    return [];
+  }
+  return /^[A-Za-z0-9+/]{43}=$/.test(hash) ? [`--ignore-certificate-errors-spki-list=${hash}`] : [];
+}
+
 // launch starts Chromium with CDP on CDP_PORT.
 function launch(profile, extra, settings = localeSettings()) {
   mkdirSync(profile, { recursive: true });
@@ -267,7 +284,7 @@ function launch(profile, extra, settings = localeSettings()) {
     '--no-default-browser-check', windowSizeArg(settings), '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-domain-reliability', '--metrics-recording-only', '--no-pings', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${CDP_PORT}`,
     '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...browserIdentityArgs(chromiumUserAgent(chromiumPath())),
-    ...localeArgs(settings), ...extra, 'about:blank'];
+    ...localeArgs(settings), ...egressTrustArgs(), ...extra, 'about:blank'];
   const env = { ...process.env, ...localeEnv(settings) };
   return spawn(chromiumPath(), args, { stdio: ['ignore', 'inherit', 'inherit'], env });
 }

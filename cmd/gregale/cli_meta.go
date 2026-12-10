@@ -5754,7 +5754,7 @@ var cliCommands = []cliCommand{
 				{Name: "key", Short: "reuse this key when retrying the same submission", Value: "KEY"},
 				{Name: "timeout", Short: "command timeout within the plan", Value: "DURATION"},
 				{Name: "detach", Short: "return the job ID immediately", Bool: true},
-			}, Notes: []string{"A job definition supplies the command and job settings. Use --check, --detach, --out, or --key on the command line."}, Examples: []string{"gregale sandbox job run --repo acme/api --ref main --artifact test-results -- ./scripts/test", "gregale sandbox job run --source . --artifact test-results --out ./test-results -- ./scripts/test", "gregale sandbox job run --template project-test --source . -- ./scripts/test", "gregale sandbox job run --template project-test --source . --network web --allow-domain api.anthropic.com --secret ANTHROPIC_API_KEY=demo/test/ANTHROPIC_API_KEY -- ./scripts/integration-test", "gregale sandbox job run --check --template project-test --source . --network web --allow-domain api.anthropic.com --secret ANTHROPIC_API_KEY=demo/test/ANTHROPIC_API_KEY -- ./scripts/integration-test", "gregale sandbox job run --file sandbox-job.json --check", "gregale sandbox job run --file sandbox-job.json"}},
+			}, Notes: []string{"A job definition supplies the command and job settings. Use --check, --detach, --out, or --key on the command line."}, Examples: []string{"gregale sandbox job run --repo acme/api --ref main --artifact test-results -- ./scripts/test", "gregale sandbox job run --source . --artifact test-results --out ./test-results -- ./scripts/test", "gregale sandbox job run --template project-test --source . -- ./scripts/test", "gregale sandbox job run --template project-test --source . --network web --allow-domain api.anthropic.com --secret ANTHROPIC_API_KEY=demo/test/ANTHROPIC_API_KEY -- ./scripts/integration-test", "gregale sandbox job run --check --template project-test --source . --network web --allow-domain api.anthropic.com --secret ANTHROPIC_API_KEY=demo/test/ANTHROPIC_API_KEY -- ./scripts/integration-test", "gregale sandbox job run --file sandbox-job.json --check", "gregale sandbox job run --file sandbox-job.json", "gregale sandbox job run --source . --network web --secret GITHUB_TOKEN=demo/test/GITHUB_TOKEN@api.github.com -- ./scripts/release-notes"}},
 			{Name: "list", Short: "List recent sandbox jobs, newest first", Flags: []cliFlag{
 				{Name: "repo", Short: "repository in owner/name form", Value: "OWNER/REPO"},
 				{Name: "state", Short: "filter by job state", Value: "STATE"},
@@ -5841,7 +5841,13 @@ var cliCommands = []cliCommand{
 					ClosedSet: []string{"accept", "dismiss", "leave"}},
 				{Name: "docker", Short: "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)", Bool: true},
 				{Name: "storage-state", Short: "load these logins (a Playwright storageState file) into the browser once it runs", Value: "FILE"},
+				{Name: "credential", Short: "broker a secret group value: the guest sees a placeholder the egress proxy swaps on requests to HOSTS",
+					Value: "ENV=GROUP/KEY@HOSTS", Repeatable: true},
+				{Name: "credential-value", Short: "broker the local variable ENV's value the same way; it never goes in argv",
+					Value: "ENV@HOSTS", Repeatable: true},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
+				"gregale sandbox session create --network web --credential GITHUB_TOKEN=ci/GITHUB_TOKEN@github.com,api.github.com",
+				"OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com",
 				"gregale sandbox session create --docker",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
 				"gregale sandbox session create --network web --browser --device iphone-15",
@@ -6618,6 +6624,14 @@ var cliCommands = []cliCommand{
 			{Name: "date", Short: "UTC day for --archive: today, yesterday, or YYYY-MM-DD", Value: "DAY"},
 		},
 		Subcommands: []cliSub{
+			{Name: "export", Short: "Export retained project runtime logs for an exact time window", Examples: []string{
+				"gregale logs export --project shop --service api,billing --since 2026-12-08T12:00:00Z --until 2026-12-08T12:15:00Z",
+			}, Flags: []cliFlag{
+				{Name: "project", Short: "project slug", Value: "SLUG", Req: true},
+				{Name: "service", Short: "comma-separated service names", Value: "NAME,...", Req: true},
+				{Name: "since", Short: "inclusive RFC3339 timestamp", Value: "RFC3339", Req: true},
+				{Name: "until", Short: "exclusive RFC3339 timestamp", Value: "RFC3339", Req: true},
+			}},
 			{Name: "search", Short: "Search the app's log events by text, level, route and more", Notes: []string{
 				"Filters combine: text, level, route, HTTP status, release, request ID and trace ID.",
 			}, Positionals: []string{"[<slug>]"}, Examples: []string{

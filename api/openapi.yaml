@@ -151909,7 +151909,7 @@ components:
         label: { type: string, maxLength: 100 }
         scopes:
           type: array
-          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request"] }
+          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request", "logs:read"] }
         status: { type: string, enum: [active, grace, revoked] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
@@ -151936,8 +151936,8 @@ components:
         agent: { type: boolean, description: "Mint an app-bound headless MCP credential. Omit for a standard deploy token." }
         scopes:
           type: array
-          description: "Requires agent=true. Agent and apps:read are included; omitted scopes also include deploy:write."
-          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request"] }
+          description: "Requires agent=true. Use logs:read alone for an app runtime logs-only token. Other sets include agent and apps:read; omitted scopes also include deploy:write."
+          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request", "logs:read"] }
         label: { type: string, maxLength: 100 }
         expires_at: { type: string, format: date-time, description: "Optional future expiry; defaults to 90 days and is capped at 365 days." }
 
