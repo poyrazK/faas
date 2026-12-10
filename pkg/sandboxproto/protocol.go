@@ -117,6 +117,10 @@ const (
 	// (SandboxWorkspaceMaxMB): the session's /workspace and every other
 	// write live on it. Only vmmd sends it, right after the boot or restore.
 	OpGrowWorkspace = "grow_workspace"
+	// OpEgressTrust installs a session's broker CA in the guest's trust
+	// stores and its credential placeholders in the platform environment
+	// (ADR-20261208174206 §5). Only vmmd sends it.
+	OpEgressTrust = "egress_trust"
 	// OpDockerStart starts the session's Docker Engine (ADR-20261207161113
 	// §3): guest-init puts /var/lib/docker on drive1 beside the root
 	// overlay, enables the cgroup controllers, writes daemon.json and runs
@@ -130,7 +134,7 @@ const ForkedFromEnv = "GREGALE_FORKED_FROM"
 
 // IsHostOnly reports whether only vmmd may send op, never a caller.
 func IsHostOnly(op string) bool {
-	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpDockerStart
+	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpEgressTrust || op == OpDockerStart
 }
 
 // Command users (ADR-20261027090013 §10).
@@ -274,6 +278,18 @@ type Request struct {
 
 	// forked: the fork's source session.
 	ForkedFrom string `json:"forked_from,omitempty"`
+
+	// egress_trust: the session's broker CA, PEM; its placeholders are Env.
+	EgressCA string `json:"egress_ca,omitempty"`
+}
+
+// EgressTrustMaxCABytes is api.SandboxEgressTrustCAMaxBytes.
+var EgressTrustMaxCABytes = api.SandboxEgressTrustCAMaxBytes
+
+// EgressTrustResult answers egress_trust: the system bundles the CA was
+// added to.
+type EgressTrustResult struct {
+	Bundles []string `json:"bundles"`
 }
 
 // ForkedResult answers forked: how many running commands got SIGUSR2.
@@ -360,6 +376,13 @@ func (r Request) Validate() error {
 	case OpForked:
 		if !forkSourceRE.MatchString(r.ForkedFrom) {
 			err = errors.New("forked_from must be a session id")
+		}
+	case OpEgressTrust:
+		switch {
+		case !strings.HasPrefix(r.EgressCA, "-----BEGIN CERTIFICATE-----") || len(r.EgressCA) > EgressTrustMaxCABytes:
+			err = errors.New("egress_ca must be one PEM certificate")
+		default:
+			err = validEnv(r.Env)
 		}
 	case OpGrowWorkspace:
 		if r.DeviceBytes < 0 {
