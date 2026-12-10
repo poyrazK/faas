@@ -156,3 +156,15 @@ func (s *Store) SweepOrphanSandboxExtractions(ctx context.Context) (int64, error
 	}
 	return n, nil
 }
+
+// SandboxExtractIntegration reports whether integrationID is one of the
+// account's enabled customer AI integrations, which an extract action names
+// (ADR-20261210083758 §1). outboundd checks again as it calls.
+func (s *Store) SandboxExtractIntegration(ctx context.Context, accountID, integrationID string) (bool, error) {
+	rows, err := s.q.ListAgentModelIntegrations(ctx, s.pool, sqlc.ListAgentModelIntegrationsParams{AccountID: accountID,
+		Ids: []string{integrationID}})
+	if err != nil {
+		return false, fmt.Errorf("read extract integration: %w", err)
+	}
+	return len(rows) == 1, nil
+}

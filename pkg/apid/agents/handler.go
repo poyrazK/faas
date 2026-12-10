@@ -98,6 +98,10 @@ type Handler struct {
 	// without both the tool answers that browser sessions are off.
 	BrowserOpen     BrowserOpener
 	BrowserSessions BrowserSessionStore
+	// BrowserExtract offers gregale_browser's extract action
+	// (ADR-20261210083758), FAAS_SANDBOX_BROWSER_EXTRACT. Unset, the tool
+	// neither lists nor takes it.
+	BrowserExtract bool
 	// SandboxActionInterval is how often ended actions are looked for
 	// besides agentd's end notifications; 250 ms when zero.
 	SandboxActionInterval time.Duration

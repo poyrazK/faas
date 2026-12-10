@@ -77,6 +77,9 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	args, p := apiActionArgs(body, sb.NetworkMode, api.SandboxBrowserActionTimeoutSec[acct.Plan.PlanIndex()])
 	if p == nil {
+		p = h.extractRefusal(r.Context(), store, acct.ID, body.Kind, args)
+	}
+	if p == nil {
 		var key string
 		if key, p = actionIdempotencyKey(r); p == nil {
 			limit := api.SandboxBrowserActionsMax[acct.Plan.PlanIndex()]
@@ -120,7 +123,8 @@ func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore
 func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec int) (agentstore.SandboxActionArgs, *api.Problem) {
 	args := agentstore.SandboxActionArgs{URL: body.URL, Ref: body.Ref, Submit: body.Submit, Key: body.Key, Direction: body.Direction,
 		MaxChars: body.MaxChars, Screenshot: body.Screenshot, Values: body.Values, WaitFor: body.WaitFor, WaitMS: body.WaitMS,
-		Paths: body.Paths, Tab: body.Tab, Dialog: body.Dialog, StorageState: body.StorageState, FullPage: body.FullPage, PDF: body.PDF}
+		Paths: body.Paths, Tab: body.Tab, Dialog: body.Dialog, StorageState: body.StorageState, FullPage: body.FullPage, PDF: body.PDF,
+		Extract: body.Extract}
 	if body.Text != nil {
 		args.Text = *body.Text
 	}
@@ -205,6 +209,10 @@ func actionsFullProblem(plan api.Plan, planLimit int, err error) *api.Problem {
 	if full != nil && full.PDFs {
 		// ADR-20261208072512 §3: pdf actions have their own cap.
 		return api.ErrAgentLimit(plan, "SandboxBrowserPDFsPerSessionMax", full.Limit, full.Limit+1)
+	}
+	if full != nil && full.Extracts {
+		// ADR-20261210083758 §5: extract actions have their own cap.
+		return api.ErrAgentLimit(plan, "SandboxBrowserExtractsPerSessionMax", full.Limit, full.Limit+1)
 	}
 	if full == nil || full.Limit >= planLimit {
 		return api.ErrAgentLimit(plan, "SandboxBrowserActionsMax", planLimit, planLimit+1)
