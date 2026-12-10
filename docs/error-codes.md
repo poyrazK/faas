@@ -322,6 +322,10 @@ HTTP 410 Gone · Approval expired; Approved advance expired
 
 HTTP 428 Precondition Required or 429 Too Many Requests · Approval required; Canary advance already approved; Too many requests awaiting approval
 
+### `auth_app_binding_required`
+
+HTTP 409 Conflict · Auth database binding required
+
 ### `auth_rate_limited`
 
 HTTP 429 Too Many Requests · Too many codes; Too many failed authentication attempts; Too many MFA disable emails

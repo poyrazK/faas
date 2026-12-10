@@ -4,6 +4,7 @@ package main_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,8 @@ type capacityAPI struct {
 	lists   int
 	// ramMB is the app's RAM; 0 leaves it unreported.
 	ramMB int
+	// perInstance is the app's per_instance_concurrency, which --pool moves.
+	perInstance int
 }
 
 func newCapacityAPI(t *testing.T, present ...string) *capacityAPI {
@@ -37,7 +40,16 @@ func newCapacityAPI(t *testing.T, present ...string) *capacityAPI {
 		body, _ := io.ReadAll(r.Body)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/shop-data":
-			_ = json.NewEncoder(w).Encode(api.AppResponse{Slug: "shop-data", RAMMB: c.ramMB})
+			_ = json.NewEncoder(w).Encode(api.AppResponse{Slug: "shop-data", RAMMB: c.ramMB, ScalingPolicy: &api.ScalingPolicy{PerInstanceConcurrency: c.perInstance}})
+		case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/shop-data":
+			var req api.UpdateAppRequest
+			if err := json.Unmarshal(body, &req); err != nil || req.ScalingPolicy == nil {
+				t.Errorf("app write without a scaling policy: %v %s", err, body)
+			} else {
+				c.perInstance = req.ScalingPolicy.PerInstanceConcurrency
+				c.writes = append(c.writes, fmt.Sprintf("scale %d", c.perInstance))
+			}
+			_ = json.NewEncoder(w).Encode(api.AppResponse{Slug: "shop-data"})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/shop-data/secrets":
 			c.lists++
 			_ = json.NewEncoder(w).Encode(api.AppSecretListResponse{Secrets: c.present})
@@ -85,8 +97,8 @@ func TestDataAPIConfigureCapacitySettings(t *testing.T) {
 		args  []string
 		write string
 	}{
-		{[]string{"--pool", "6"}, "PUT DATA_API_POOL=6|restart"},
-		{[]string{"--pool", "default", "--no-restart"}, "DELETE DATA_API_POOL="},
+		{[]string{"--pool", "6"}, "PUT DATA_API_POOL=6|scale 8|restart"},
+		{[]string{"--pool", "default", "--no-restart"}, "DELETE DATA_API_POOL=|scale 4"},
 		{[]string{"--server-key-concurrency", "3", "--no-restart"}, "PUT DATA_API_SERVER_KEY_CONCURRENCY=3"},
 		{[]string{"--server-key-concurrency", "default", "--no-restart"}, "DELETE DATA_API_SERVER_KEY_CONCURRENCY="},
 		// The new rate is written before anything is removed.
@@ -121,11 +133,11 @@ func TestDataAPIConfigurePoolGuardsTheRefreshReader(t *testing.T) {
 	// The runtime treats a per-user limit above the pool as the pool, so a
 	// pool change beside one needs no warning.
 	code, errors, writes = configureCapacity(t, c, "--pool", "default")
-	if code != 0 || strings.Join(writes, "|") != "DELETE DATA_API_POOL=|restart" || strings.Contains(errors, "DATA_API_USER_CONCURRENCY") {
+	if code != 0 || strings.Join(writes, "|") != "DELETE DATA_API_POOL=|scale 4|restart" || strings.Contains(errors, "DATA_API_USER_CONCURRENCY") {
 		t.Fatalf("pool beside user limits: %d %s %v", code, errors, writes)
 	}
 	plain := newCapacityAPI(t, "DATA_API_USER_CONCURRENCY")
-	if code, errors, writes := configureCapacity(t, plain, "--pool", "1", "--no-restart"); code != 0 || strings.Join(writes, "|") != "PUT DATA_API_POOL=1" || plain.lists != 1 {
+	if code, errors, writes := configureCapacity(t, plain, "--pool", "1", "--no-restart"); code != 0 || strings.Join(writes, "|") != "PUT DATA_API_POOL=1|scale 3" || plain.lists != 1 {
 		t.Fatalf("one-connection pool without refresh: %d %s %v (%d lists)", code, errors, writes, plain.lists)
 	}
 }
@@ -146,7 +158,7 @@ func TestDataAPIConfigureLargePoolNeedsRAM(t *testing.T) {
 		}
 	}
 	c.ramMB = api.DataAPILargePoolMinRAMMB
-	if code, errors, writes := configureCapacity(t, c, "--pool", "8", "--no-restart"); code != 0 || strings.Join(writes, "|") != "PUT DATA_API_POOL=8" {
+	if code, errors, writes := configureCapacity(t, c, "--pool", "8", "--no-restart"); code != 0 || strings.Join(writes, "|") != "PUT DATA_API_POOL=8|scale 10" {
 		t.Fatalf("a large pool on %d MB: %d %s %v", api.DataAPILargePoolMinRAMMB, code, errors, writes)
 	}
 }

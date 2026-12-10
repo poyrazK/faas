@@ -1376,7 +1376,9 @@ from apps where account_id = $1 order by created_at desc;
 
 -- name: CountDeployedApps :one
 select count(*) from apps where account_id = $1 and status in ('active', 'evicted_cold')
-  and not (preview_of_slug is not null and coalesce(preview_pr_number, 0) = 0);
+  and not (preview_of_slug is not null and coalesce(preview_pr_number, 0) = 0)
+  -- ADR-20261206194000: the exempt Gregale Auth app is not a deployed app.
+  and managed_kind is null;
 
 -- name: UpdateApp :one
 update apps set
