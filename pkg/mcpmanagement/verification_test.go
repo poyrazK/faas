@@ -25,6 +25,7 @@ type verificationFixture struct {
 	changeConfigAfterHealth atomic.Bool
 	recreateAfterHealth     atomic.Bool
 	healthReads             atomic.Int64
+	healthChecks            []api.AppHealthCheck
 }
 
 func newVerificationFixture(t *testing.T) *verificationFixture {
@@ -60,7 +61,7 @@ func (f *verificationFixture) serveHTTP(w http.ResponseWriter, r *http.Request) 
 		}
 		f.operation.base.mu.Unlock()
 		f.mu.Lock()
-		out := api.AppHealthResponse{AppID: appID, Scope: "default", Status: f.healthStatus, LatestDeploymentID: "release-base", ServingDeploymentIDs: []string{"release-base"}, EvaluatedAt: f.evaluated.UTC().Format(time.RFC3339Nano), ValidForSeconds: 120}
+		out := api.AppHealthResponse{AppID: appID, Scope: "default", Status: f.healthStatus, LatestDeploymentID: "release-base", ServingDeploymentIDs: []string{"release-base"}, EvaluatedAt: f.evaluated.UTC().Format(time.RFC3339Nano), ValidForSeconds: 120, Checks: f.healthChecks}
 		f.mu.Unlock()
 		if f.revokeAfterHealth.Load() {
 			f.deny.Store(true)
@@ -333,5 +334,108 @@ func TestVerificationContractsAbortDoesNotVerifyCandidateReadiness(t *testing.T)
 		result: &api.DeploymentResponse{ID: "aborted-candidate", AppID: "app-one", Scope: "default", Status: "cancelled"}})
 	if v.Status != "unknown" || v.Goal != "manual_review" || v.Next != nil || v.Checks[0].ResourceID != "aborted-candidate" {
 		t.Fatal("service abort was mistaken for candidate activation")
+	}
+}
+
+func planRestrictedChecks(requestReason string) []api.AppHealthCheck {
+	return []api.AppHealthCheck{{Code: "deployment", Status: "pass"}, {Code: "readiness", Status: "pass"}, {Code: "requests", Status: "unknown", Reason: requestReason}}
+}
+
+// Free plans cannot observe request health. Verification of a fully serving
+// release ends with an active-check next instead of polling forever, and it
+// never claims "verified" (ADR-20261103202626, amendment 2026-12-10).
+func TestAgentWorkflowVerificationPlanRestrictedRequestHealth(t *testing.T) {
+	for _, scenario := range []string{"plan_restricted", "evidence_unavailable"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, _, _ := newReleaseFixture(t, true)
+			reason := "request_plan_restricted"
+			if scenario == "evidence_unavailable" {
+				reason = "request_evidence_unavailable"
+			}
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/apps/alpha/health" {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					health := watchHealthy(time.Now())
+					health.AppID, health.Scope, health.Status = f.app.ID, "default", "unknown"
+					health.LatestDeploymentID, health.ServingDeploymentIDs = f.latest, []string{f.current}
+					health.Checks = planRestrictedChecks(reason)
+					_ = json.NewEncoder(w).Encode(health)
+					return
+				}
+				f.serveHTTP(w, r)
+			}))
+			defer backend.Close()
+			agent := workflowAgent(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetAll}})
+			id := planID(t, agent.call("gregale_plan_deploy", map[string]any{"app": "alpha", "reason": "verify free release", "image": testImage}, false))
+			agent.call("gregale_apply_deploy", map[string]any{"plan_id": id}, false)
+			f.mu.Lock()
+			d := f.deployments["release-new"]
+			d.RolloutState = "complete"
+			f.deployments[d.ID] = d
+			f.mu.Unlock()
+			agent.call("gregale_promote_deployment", map[string]any{"plan_id": id}, false)
+			f.mu.Lock()
+			writes := f.writes
+			f.mu.Unlock()
+			want := "unknown"
+			if scenario == "evidence_unavailable" {
+				want = "pending"
+			}
+			v := verificationOf(t, agent.call("gregale_verify_plan", map[string]any{"plan_id": id}, false), want)
+			if v.Next == nil {
+				t.Fatal("unfinished verification dropped its next step")
+			}
+			if scenario == "evidence_unavailable" {
+				if v.Checks[0].Reason != "exact_release_readiness_unconfirmed" || v.Next.Tool != "gregale_verify_plan" || v.Next.AfterSeconds == nil || *v.Next.AfterSeconds != 2 {
+					t.Fatalf("transient request evidence stopped polling: %+v next=%+v", v, *v.Next)
+				}
+				return
+			}
+			if v.Checks[0].Reason != reasonRequestHealthPlanRestricted || v.Next.Action != "inspect" || v.Next.Tool != "gregale_verify_application_response" || v.Next.AfterSeconds != nil {
+				t.Fatalf("plan-restricted release kept polling: %+v next=%+v", v, *v.Next)
+			}
+			if v.Next.Arguments["app"] != "alpha" || v.Next.Arguments["deployment_id"] != "release-new" || len(v.Next.Arguments) != 2 {
+				t.Fatalf("active check does not target the exact release: %v", v.Next.Arguments)
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.writes != writes {
+				t.Fatal("verification changed customer intent")
+			}
+		})
+	}
+}
+
+func TestAgentWorkflowVerificationRestartPlanRestrictedHealth(t *testing.T) {
+	for _, scenario := range []string{"deploy_access", "no_deploy_access"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newVerificationFixture(t)
+			f.healthStatus, f.healthChecks = "unknown", planRestrictedChecks("request_plan_restricted")
+			backend := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
+			defer backend.Close()
+			opts := workflowOptions(backend, nil)
+			if scenario == "deploy_access" {
+				opts.Capabilities = append(opts.Capabilities, api.ScopeDeployWrite)
+			}
+			agent := workflowAgent(t, backend, opts)
+			id := applyVerificationRestart(t, agent)
+			f.mu.Lock()
+			f.state = "completed"
+			f.mu.Unlock()
+			v := verificationOf(t, agent.call("gregale_verify_plan", map[string]any{"plan_id": id}, false), "unknown")
+			if v.Checks[1].Reason != reasonRequestHealthPlanRestricted || v.Next == nil || v.Next.AfterSeconds != nil {
+				t.Fatalf("plan-restricted restart health kept polling: %+v", v)
+			}
+			if scenario == "no_deploy_access" {
+				if v.Next.Action != "request_access" || v.Next.Tool != "" {
+					t.Fatalf("active check offered without deploy access: %+v", *v.Next)
+				}
+				return
+			}
+			if v.Next.Tool != "gregale_verify_application_response" || v.Next.Arguments["deployment_id"] != "release-base" {
+				t.Fatalf("restart next does not target the serving release: %+v", *v.Next)
+			}
+		})
 	}
 }

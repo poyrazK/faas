@@ -50,7 +50,7 @@ func recoveryForError(p ToolError) Recovery {
 }
 
 func (m *management) recoveryTool(r Recovery, tool string, args map[string]any) Recovery {
-	if (strings.HasPrefix(tool, "gregale_apply_") || tool == "gregale_promote_deployment" || tool == "gregale_start_job" || tool == "gregale_cancel_job_run") && !m.opts.AllowWrites {
+	if (strings.HasPrefix(tool, "gregale_apply_") || tool == "gregale_promote_deployment" || tool == "gregale_start_job" || tool == "gregale_cancel_job_run" || tool == "gregale_verify_application_response") && !m.opts.AllowWrites {
 		return Recovery{Action: "request_access"}
 	}
 	capability := ""
@@ -61,6 +61,8 @@ func (m *management) recoveryTool(r Recovery, tool string, args map[string]any) 
 		capability = api.ScopeStorageManage
 	case "gregale_plan_postgres":
 		capability = api.ScopeManagedPostgresManage
+	case "gregale_verify_application_response":
+		capability = api.ScopeDeployWrite
 	case "gregale_plan_redis":
 		// Registered only with both: the cache create needs deploy:write
 		// and the bind secrets:write.
