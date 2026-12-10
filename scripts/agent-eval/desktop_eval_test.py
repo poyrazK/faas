@@ -159,6 +159,10 @@ class CommandTest(unittest.TestCase):
             de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "no-text", 2.0, None)
             config = json.loads((Path(d) / "mcp.json").read_text())
         self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-no-text"])
+        with tempfile.TemporaryDirectory() as d:
+            de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "no-choose-file", 2.0, None)
+            config = json.loads((Path(d) / "mcp.json").read_text())
+        self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-no-choose-file"])
 
 
 class HostedTest(unittest.TestCase):
