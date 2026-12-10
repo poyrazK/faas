@@ -81,6 +81,9 @@ type AdoptionVerdict struct {
 	Resolved string
 	// Admission is set for an adopted guest booted under an ADR-595 receipt.
 	Admission *AdoptionAdmission
+	// Sandbox marks a sandbox session record (ADR-20261122132055 amendment
+	// "adoption across a vmmd restart"), adopted or killed.
+	Sandbox bool
 }
 
 // AdoptionAdmission is the serving receipt an adopted guest carries and the

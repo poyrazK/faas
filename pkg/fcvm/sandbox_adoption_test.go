@@ -50,6 +50,29 @@ func TestClassifySandboxRecord(t *testing.T) {
 	}
 }
 
+// The rollout's adoption check counts the sessions a candidate adopts.
+func TestCandidateMarksSandboxVerdicts(t *testing.T) {
+	f := newAdoptionFixture(t)
+	block := f.block()
+	block.Kind = adoptionKindSandbox
+	block.Sandbox = json.RawMessage(`{"sandbox_id":"sbx-1"}`)
+	f.must(f.journal.recordAdoption(f.lease, f.process, block))
+	items, err := f.classifier().inventory(t.Context(), f.journal)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("inventory = %+v, %v", items, err)
+	}
+	sameJail := func(string) string { return f.jailRoot }
+	for _, adopt := range []bool{true, false} {
+		v := CandidateAdoptionVerdicts(items, sameJail, false, adopt)
+		if len(v) != 1 || !v[0].Adoptable || !v[0].Sandbox {
+			t.Fatalf("adopt=%v: verdicts = %+v", adopt, v)
+		}
+		if killed := v[0].Resolved == AdoptionResolvedKilled; killed == adopt {
+			t.Errorf("adopt=%v: resolved %q", adopt, v[0].Resolved)
+		}
+	}
+}
+
 func sandboxAdoptionInstance() *Instance {
 	inst := &Instance{
 		Lease: journalTestLease(idLive, 3), Plan: api.PlanPro, AccountID: "acct-1",

@@ -359,6 +359,13 @@ gateway holds no database credentials and signs nothing, so it asks apid.
 - **agentd.** An ephemeral session without a task whose stream ends `Unavailable` while ready is left for a reattach instead of failing `vm_lost`. The lease sweep keeps it within `SandboxReattachGraceSec` past its lease, and the detached-session claim takes it over (`FailExpiredLiveSandboxSessions` and `ClaimDetachedSandboxSession` take an `ephemeral_detach` argument; no migration). A reattach that finds no VM ends it `vm_lost`, as before.
 - **Mixed switches.** schedd on and agentd off: the VM waits the grace on its node, then is destroyed, and the session ends with its stream as before. agentd on and schedd off: the reattach is refused as invalid and the session ends `vm_lost`.
 
+**Step 4 as built (rollout plumbing, all off).**
+
+- **vmmd.** `vmmd_adopt_sandbox_sessions` (default false, needs `vmmd_adopt_running_vms`) renders `FAAS_VMMD_ADOPT_SANDBOX_SESSIONS` in the role's `99-faas-adoption.conf` and node_join's `zz-faas-adoption.conf`, and in the environment of both adoption checks, so the candidate judges sessions as the restarted vmmd will.
+- **agentd.** `faas_agentd_sandbox_ephemeral_detach` (default false) renders `FAAS_SANDBOX_EPHEMERAL_DETACH` in `50-faas-agentd.conf`. schedd's copy is set in its agent drop-in, like its other sandbox switches.
+- **Adoption check.** `vmmd adoption-check` reports `sandboxes`, the sessions the candidate adopts; a session it would kill is listed in `killed` and does not force a drain.
+- **Turning on.** Once rc.402 is every node's rollback floor: agentd and schedd first, then one node's vmmd switch (host_vars), then the rest.
+
 ## Open questions
 
 1. **Prices:** GB-month for stored bytes and the free allowance, alongside `k` and the 256 MB floor.

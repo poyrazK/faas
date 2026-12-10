@@ -127,6 +127,7 @@ func CandidateAdoptionVerdicts(items []AdoptionInventoryRecord, chrootRoot func(
 			v := AdoptionVerdict{Instance: id, Adoptable: true, Resolved: resolved}
 			if r.Adoption != nil {
 				v.AppID = r.Adoption.Instance.AppID
+				v.Sandbox = r.Adoption.Kind == adoptionKindSandbox
 			}
 			out = append(out, v)
 		}
