@@ -19,6 +19,18 @@ func (s *server) platformHost() string {
 	return s.domain
 }
 
+// dashboardAPIHost is the authenticated dashboard origin served by the API gateway.
+func dashboardAPIHost(platform string) string {
+	if platform == "" {
+		return ""
+	}
+	return "api." + platform
+}
+
+func isDashboardLinkHost(candidate, platform string) bool {
+	return platform != "" && (strings.EqualFold(candidate, dashboardAPIHost(platform)) || strings.EqualFold(candidate, platform))
+}
+
 // platformDomainFromConfig is the configured platform domain, or empty when
 // it follows the apps domain or the layout does not resolve (run() has
 // already refused to start on that).
