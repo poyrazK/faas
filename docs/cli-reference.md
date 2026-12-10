@@ -11544,6 +11544,15 @@ Create a receiver; omitted signing secret is generated and shown once
 | `--retry-policy <POLICY>` | delivery retry policy | one of `default` · `aggressive` · `none` |
 | `--delivery-format <FORMAT>` | delivery envelope | one of `json` · `cloudevents` |
 
+Examples:
+
+```sh
+gregale webhook account create --target-url https://ops.example.com/hooks --event deployment.live --event deployment.failed
+gregale webhook account create --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
+```
+
+Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished); a filter names up to 24.
+
 #### webhook account get
 
 Show one receiver with a masked signing secret
