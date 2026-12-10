@@ -15,7 +15,7 @@ import sys
 
 # gregale_desktop.SERVED_COMMANDS; a test keeps the two the same.
 SERVED_COMMANDS = {"act", "screenshot", "click", "move", "down", "up", "drag", "scroll", "type", "key", "cursor",
-                   "size", "launch", "open", "windows", "window", "tree", "element", "clipboard", "find-text", "click-text"}
+                   "size", "launch", "open", "windows", "window", "tree", "element", "clipboard", "find-text", "click-text", "choose-file"}
 SERVER_SOCKET = "gregale-desktop.sock"
 
 

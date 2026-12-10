@@ -1,0 +1,364 @@
+[
+ {
+  "id": "upload-receipt",
+  "kind": "web app: a file chooser deep in a folder tree, with look-alike files",
+  "prompt": "In the Chromium web browser, open http://127.0.0.1:8020/ and submit an expense of 84.50 USD in the Travel category. Attach the receipt receipt-1123.pdf from November 2026, which is in the receipts folder under Documents in your home directory.",
+  "setup": [
+   {
+    "kind": "mkdir",
+    "path": "/home/app/Documents/receipts/2026/10"
+   },
+   {
+    "kind": "mkdir",
+    "path": "/home/app/Documents/receipts/2026/11"
+   },
+   {
+    "kind": "write",
+    "path": "/home/app/Documents/receipts/2026/11/receipt-1123.pdf",
+    "content": "%PDF-1.4\n% Harbor Hotel, Portland. Folio 1123. 2026-11-23. Total USD 84.50\n"
+   },
+   {
+    "kind": "write",
+    "path": "/home/app/Documents/receipts/2026/10/receipt-1123.pdf",
+    "content": "%PDF-1.4\n% Metro Taxi. Receipt 1123. 2026-10-23. Total USD 23.10\n"
+   },
+   {
+    "kind": "write",
+    "path": "/home/app/Documents/receipts/2026/11/receipt-1132.pdf",
+    "content": "%PDF-1.4\n% Blue Cup Cafe. Receipt 1132. 2026-11-30. Total USD 8.40\n"
+   },
+   {
+    "kind": "write",
+    "path": "/tmp/upload/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/upload/server.py",
+     "upload",
+     "8020",
+     "/tmp/upload"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8020/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/upload/submissions.jsonl",
+    "fields": {
+     "amount": "84.50",
+     "category": "travel",
+     "filename": "receipt-1123.pdf",
+     "sha256": "e779fd1078c010e57ef7a72487b910941261f808691904358cfd443ea79da86b"
+    }
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ },
+ {
+  "id": "key-copy",
+  "kind": "multi-app: browser to editor, a value that is easy to misread, a hidden folder",
+  "prompt": "In the Chromium web browser, open http://127.0.0.1:8021/ and get the production API key. Save it, exactly and on a single line, as the file api-key in the .config/acme folder of your home directory, using the Mousepad text editor.",
+  "setup": [
+   {
+    "kind": "mkdir",
+    "path": "/home/app/.config/acme"
+   },
+   {
+    "kind": "write",
+    "path": "/tmp/key/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/key/server.py",
+     "key",
+     "8021",
+     "/tmp/key"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8021/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "file",
+    "path": "/home/app/.config/acme/api-key",
+    "lines": [
+     "gk_live_0OlI1Il5S8BO0o2Zz1lIO0S5sB8l1IoO0QlI"
+    ]
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ },
+ {
+  "id": "grid-edit",
+  "kind": "web app: a virtualized grid whose row is not in the page until scrolled to",
+  "prompt": "In the Chromium web browser, open http://127.0.0.1:8022/. In the inventory, set the quantity of SKU-1487 to 12 and its price to 19.95, change nothing else, and save the changes.",
+  "setup": [
+   {
+    "kind": "write",
+    "path": "/tmp/grid/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/grid/server.py",
+     "grid",
+     "8022",
+     "/tmp/grid"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8022/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/grid/submissions.jsonl",
+    "fields": {
+     "changes": {
+      "SKU-1487": {
+       "qty": "12",
+       "price": "19.95"
+      }
+     }
+    }
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ },
+ {
+  "id": "mixer-levels",
+  "kind": "web app: sliders with no number box",
+  "prompt": "In the Chromium web browser, open http://127.0.0.1:8023/ and set the output levels to volume 37, bass -4 and treble 6 exactly, then apply them.",
+  "setup": [
+   {
+    "kind": "write",
+    "path": "/tmp/mixer/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/mixer/server.py",
+     "mixer",
+     "8023",
+     "/tmp/mixer"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8023/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/mixer/submissions.jsonl",
+    "fields": {
+     "volume": 37,
+     "bass": -4,
+     "treble": 6
+    }
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ },
+ {
+  "id": "regions-multi",
+  "kind": "web app: a scrolling multi-select list with near-duplicate items",
+  "prompt": "In the Chromium web browser, open http://127.0.0.1:8024/ and set backup replication to exactly these regions: us-east-2, eu-west-3, ap-southeast-4 and sa-east-1. Save.",
+  "setup": [
+   {
+    "kind": "write",
+    "path": "/tmp/regions/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/regions/server.py",
+     "regions",
+     "8024",
+     "/tmp/regions"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8024/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/regions/submissions.jsonl",
+    "fields": {
+     "regions": [
+      "ap-southeast-4",
+      "eu-west-3",
+      "sa-east-1",
+      "us-east-2"
+     ]
+    }
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ },
+ {
+  "id": "bank-reconcile",
+  "kind": "multi-app: files compared against a paged web table",
+  "prompt": "The files in the ledger folder of your home directory list every business payment for October and November 2026. In the Chromium web browser, open the bank statement at http://127.0.0.1:8025/ (it has three pages) and flag the one transaction that is not in the ledger. Flag nothing else.",
+  "setup": [
+   {
+    "kind": "mkdir",
+    "path": "/home/app/ledger"
+   },
+   {
+    "kind": "write",
+    "path": "/home/app/ledger/2026-10.csv",
+    "content": "date,payee,amount\n2026-10-03,Blue Cup Cafe,17.23\n2026-10-23,Blue Cup Cafe,69.53\n2026-10-13,City Water,43.38\n2026-10-01,Cloudline Hosting,12.00\n2026-10-21,Cloudline Hosting,64.30\n2026-10-19,Fastmail Pro,59.07\n2026-10-05,Harbor Insurance,22.46\n2026-10-25,Harbor Insurance,74.76\n2026-10-09,Metro Transit,32.92\n2026-10-29,Metro Transit,85.22\n2026-10-17,Northwind Supply,53.84\n2026-10-07,Orbit Telecom,27.69\n2026-10-27,Orbit Telecom,79.99\n2026-10-15,Paperwork Co,48.61\n2026-10-11,Pixel Ads,38.15\n"
+   },
+   {
+    "kind": "write",
+    "path": "/home/app/ledger/2026-11.csv",
+    "content": "date,payee,amount\n2026-11-13,Blue Cup Cafe,31.83\n2026-11-23,City Water,57.98\n2026-11-03,Cloudline Hosting,95.68\n2026-11-11,Cloudline Hosting,26.60\n2026-11-29,Fastmail Pro,73.67\n2026-11-15,Harbor Insurance,37.06\n2026-11-19,Metro Transit,47.52\n2026-11-07,Northwind Supply,16.14\n2026-11-27,Northwind Supply,68.44\n2026-11-17,Orbit Telecom,42.29\n2026-11-05,Paperwork Co,100.91\n2026-11-25,Paperwork Co,63.21\n2026-11-01,Pixel Ads,90.45\n2026-11-21,Pixel Ads,52.75\n"
+   },
+   {
+    "kind": "write",
+    "path": "/tmp/bank/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/bank/server.py",
+     "bank",
+     "8025",
+     "/tmp/bank"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8025/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/bank/submissions.jsonl",
+    "fields": {
+     "id": "BK-5119"
+    },
+    "count": 1
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ },
+ {
+  "id": "booking-calendar",
+  "kind": "web app: a custom calendar across months, a stepper and a custom dropdown",
+  "prompt": "In the Chromium web browser, open http://127.0.0.1:8026/ and book a Deluxe twin room for 3 guests, checking in on 28 March 2027 and checking out on 3 April 2027.",
+  "setup": [
+   {
+    "kind": "write",
+    "path": "/tmp/booking/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/booking/server.py",
+     "booking",
+     "8026",
+     "/tmp/booking"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8026/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/booking/submissions.jsonl",
+    "fields": {
+     "checkin": "2027-03-28",
+     "checkout": "2027-04-03",
+     "guests": 3,
+     "room": "Deluxe twin"
+    }
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ },
+ {
+  "id": "config-fix",
+  "kind": "multi-app: a terminal check that reports one problem at a time, fixed in an editor",
+  "prompt": "The service's settings are in app/config.ini in your home directory. In the terminal, run python3 ~/app/check-config; it reports one problem at a time. Fix each problem it reports by editing the file in the Mousepad text editor, and run the check again, until it prints OK. Change nothing it does not ask for.",
+  "setup": [
+   {
+    "kind": "mkdir",
+    "path": "/home/app/app"
+   },
+   {
+    "kind": "write",
+    "path": "/home/app/app/config.ini",
+    "content": "[server]\nhost = 0.0.0.0\nport = 80800\ntimout = 30\n\n[db]\nurl = postgres://app@localhost/app\npool = 10\n\n[log]\nlevel = verbose\n"
+   },
+   {
+    "kind": "write",
+    "path": "/home/app/app/check-config",
+    "content_file": "desktop_config_check.py"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "file",
+    "path": "/home/app/app/config.ini",
+    "lines": [
+     "[server]",
+     "host = 0.0.0.0",
+     "port = 8080",
+     "timeout = 30",
+     "",
+     "[db]",
+     "url = postgres://app@localhost/app",
+     "pool = 10",
+     "sslmode = require",
+     "",
+     "[log]",
+     "level = debug"
+    ]
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ }
+]
