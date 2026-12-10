@@ -97,6 +97,12 @@ func TestPgIssueCustomerLinks(t *testing.T) {
 	if _, _, err := subs.UpsertEventSubscription(ctx, account.ID, app.ID, api.IssueEventSource, "issue.resolved", json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
+	// Slice 4b: the manual customer is an Auth organization, so the event
+	// names its Auth app and organization for the notify starter.
+	authOrg := "7d1c2f9a-4b0e-4c3d-9a8b-1e2f3a4b5c6d"
+	if _, err := pool.Exec(ctx, `INSERT INTO auth_customer_orgs(app_id,org_id,account_id,platform_tenant_id,slug,status) VALUES($1,$2,$3,$4,'manual-org','linked')`, app.ID, authOrg, account.ID, manual); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.ActOnIssue(ctx, app.ID, issueID, account.ID, api.IssueActionRequest{Action: "resolve", FixedDeploymentID: deployment.ID}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -129,8 +135,10 @@ func TestPgIssueCustomerLinks(t *testing.T) {
 	}
 	var data struct {
 		LinkedCustomers []struct {
-			ID          string `json:"id"`
-			ExternalRef string `json:"external_ref"`
+			ID          string  `json:"id"`
+			ExternalRef string  `json:"external_ref"`
+			AuthAppID   *string `json:"auth_app_id"`
+			AuthOrgID   *string `json:"auth_org_id"`
 		} `json:"linked_customers"`
 	}
 	if err := json.Unmarshal(resolved.Data, &data); err != nil {
@@ -139,6 +147,10 @@ func TestPgIssueCustomerLinks(t *testing.T) {
 	if len(data.LinkedCustomers) != 2 || data.LinkedCustomers[0].ID != manual || data.LinkedCustomers[0].ExternalRef != "org_manual" ||
 		data.LinkedCustomers[1].ID != hurtMost || data.LinkedCustomers[1].ExternalRef != "org_most" {
 		t.Fatalf("linked_customers: %s", resolved.Data)
+	}
+	first, second := data.LinkedCustomers[0], data.LinkedCustomers[1]
+	if first.AuthAppID == nil || *first.AuthAppID != app.ID || first.AuthOrgID == nil || *first.AuthOrgID != authOrg || second.AuthAppID != nil || second.AuthOrgID != nil {
+		t.Fatalf("auth ids in linked_customers: %s", resolved.Data)
 	}
 }
 

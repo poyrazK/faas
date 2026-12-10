@@ -29,15 +29,23 @@ COMMENT ON TABLE issue_customer_links IS
   'Customers (platform tenants) an owner linked to an issue (ADR-20261209093623 slice 4).';
 
 -- The linked customers of an issue, oldest link first, for issue.resolved.
--- NULL when there are none, so the event key is left out.
+-- NULL when there are none, so the event key is left out. A customer that an
+-- Auth app's organization link made also carries that app and organization
+-- (IDs only), so a workflow can notify the organization through the app.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION issue_linked_customers(issue uuid) RETURNS jsonb
     LANGUAGE sql STABLE
     AS $$
-    SELECT jsonb_agg(jsonb_build_object('id', t.id, 'external_ref', t.external_ref)
+    SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', t.id, 'external_ref', t.external_ref,
+                         'auth_app_id', o.app_id, 'auth_org_id', o.org_id))
                      ORDER BY l.created_at, t.id)
     FROM issue_customer_links l
     JOIN platform_tenants t ON t.id = l.platform_tenant_id AND t.account_id = l.account_id
+    LEFT JOIN LATERAL (
+        SELECT a.app_id, a.org_id FROM auth_customer_orgs a
+        WHERE a.platform_tenant_id = t.id AND a.account_id = t.account_id AND a.status = 'linked'
+        ORDER BY a.updated_at DESC, a.app_id LIMIT 1
+    ) o ON true
     WHERE l.issue_id = issue
 $$;
 -- +goose StatementEnd

@@ -1288,6 +1288,7 @@ email, so templates cannot add markup. Separate paragraphs with a blank line.
 | `security_notice` | a password, address, phone, sign-in method or second factor changes | `{{app}}` `{{email}}` `{{event}}` |
 | `organization_invitation` | a member invites someone to an organization | `{{app}}` `{{email}}` `{{org}}` `{{link}}` |
 | `new_device` | the account signs in from a new network and device ([alerts](#new-device-alerts)) | `{{app}}` `{{email}}` `{{device}}` `{{network}}` `{{time}}` |
+| `customer_update` | you send an organization's owners and admins an update ([customer updates](#customer-updates)) | `{{app}}` `{{email}}` `{{org}}` `{{title}}` `{{body}}` |
 
 When an email carries a link or code and your body does not place
 `{{link}}` or `{{code}}`, it is added at the end. Subjects take at most 150
@@ -1305,6 +1306,32 @@ gregale auth emails reset shop-auth signup
 A preview renders with example values and, with `--send-to`, goes out through
 your provider; it saves nothing. Saved templates apply to the next email, with
 no restart. They are kept in your database, in `gregale_auth.email_templates`.
+
+### Customer updates
+
+To tell a customer organization about something that affected it, such as an
+incident that is now fixed, send its owners and admins a `customer_update`
+email through your provider:
+
+```sh
+curl -X POST https://shop-auth.gregale.app/admin/v1/orgs/$ORG_ID/notify \
+  -H "Authorization: Bearer $AUTH_ADMIN_KEY" -H 'Content-Type: application/json' \
+  -d '{"title": "Checkout is fixed", "body": "Some checkouts failed between 09:10 and 09:40 UTC. They work again.", "idempotency_key": "incident-42"}'
+```
+
+`title` becomes the subject (at most 150 characters, one line) and `body` the
+text (at most 4,000 bytes); your `customer_update` template places them. Pass
+`roles` (up to 10) to mail other roles instead of `owner` and `admin`. Each
+member is mailed once, up to 500 of them, and the reply says how many were.
+Retrying with the same `idempotency_key` sends each email with the same
+provider key, so providers that honour idempotency keys send nothing twice.
+Without a provider the route answers `409 email_provider_unconfigured`.
+
+A key made with `--scopes members:notify` can send these and do nothing else,
+which suits a workflow. The `issue-resolved-notify-customers` workflow starter
+uses it to mail the organizations [linked to an issue](platform-tenants.md#link-an-issue-to-the-customers-it-hurt)
+when the issue is resolved. An Auth app that predates this scope ignores a key
+that holds it, so update the app before you make such a key.
 
 ## Hosted pages
 
@@ -1609,6 +1636,7 @@ can do everything unless you narrow it with `--scopes`:
 | `oauth-clients` | OAuth server clients |
 | `service-accounts` | Organizations' service accounts |
 | `emails` | Email templates |
+| `members:notify` | Mailing an organization's owners and admins a customer update (`POST /admin/v1/orgs/{id}/notify`), nothing else |
 
 ```sh
 gregale auth admin-key create shop-auth --scopes users:read --expires-in 30

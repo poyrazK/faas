@@ -336,8 +336,16 @@ with the limit, and `--affected` links as many as fit and reports the rest
 as `skipped`. Linking a linked customer again changes nothing.
 
 When the issue resolves, the `gregale.issues` `issue.resolved` event carries
-`linked_customers`: each customer's tenant `id` and `external_ref`, never a
-name. A customer unlinked before the issue resolves is left out.
+`linked_customers`: each customer's tenant `id` and `external_ref`, and for a
+customer that is an [Auth organization](#make-auth-organizations-your-customers)
+its `auth_app_id` and `auth_org_id`, never a name. A customer unlinked before
+the issue resolves is left out. The `issue-resolved-notify-customers` workflow
+starter mails those organizations' owners and admins through your Auth app
+([customer updates](application-auth.md#customer-updates)):
+
+```sh
+gregale workflow stored init --template issue-resolved-notify-customers
+```
 
 ## Make Auth organizations your customers
 

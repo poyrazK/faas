@@ -218,8 +218,15 @@ shown and no exchange rate is applied. A part that cannot be read is named in
 4. **Issue links and notice:** 4a (built): `issue_customer_links`,
    `gregale debug issue customers link|unlink|list` and its endpoints,
    `linked_customers` on `issue.resolved`, and linked issues marked (and
-   listed when the customer has no events of its own) in the 360 view. 4b:
-   the Auth notify endpoint and email type, and the starter.
+   listed when the customer has no events of its own) in the 360 view. 4b
+   (built): each `linked_customers` entry also names the customer's linked
+   Auth app and organization (`auth_app_id`, `auth_org_id`) when it has one;
+   the Auth app template serves `POST /admin/v1/orgs/{id}/notify` under a new
+   admin key scope `members:notify`, mailing the organization's owners and
+   admins (or the roles the request names) the `customer_update` email
+   (`{{app}}` `{{email}}` `{{org}}` `{{title}}` `{{body}}`) through the
+   owner's provider; and the `issue-resolved-notify-customers` starter calls
+   it once per linked organization through a managed integration.
 
    As built, 4a refines §4 in two places. The command sits with the other
    issue commands as `gregale debug issue customers` rather than
@@ -227,6 +234,10 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    `--customer` link that would pass it links nothing (`409` with the
    limit), and `--affected` links the customers with the most events first,
    as many as fit, and reports the rest as `skipped`.
+   4b follows the template's existing route names: the endpoint is
+   `/admin/v1/orgs/{id}/notify`, not `/admin/v1/organizations/{org}/notify`.
+   A request's `idempotency_key` derives each recipient's provider key, so a
+   retried workflow step sends nothing twice where the provider honours keys.
 
 Each slice ships behind the `customer-360` capability (internal, under
 `platform-tenants`; its platform flag is off by default) and adds a journey
