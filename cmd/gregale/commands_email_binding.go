@@ -17,7 +17,7 @@ const emailBindingUsage = "usage: gregale email binding <list|create|delete> [--
 
 func cmdEmailBinding(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, emailBindingUsage, emailDocSlug)
+		PrintUsage(os.Stderr, emailBindingUsage, "email")
 		return 1
 	}
 	switch cliTreeStandardVerb(args[0]) {
@@ -28,7 +28,7 @@ func cmdEmailBinding(args []string) int {
 	case "delete":
 		return cmdEmailBindingDelete(args[1:])
 	default:
-		PrintUsage(os.Stderr, emailBindingUsage, emailDocSlug)
+		PrintUsage(os.Stderr, emailBindingUsage, "email")
 		return 1
 	}
 }
@@ -45,12 +45,12 @@ func cmdEmailBindingList(args []string) int {
 	fs := newFlagSet("email binding list", flag.ContinueOnError)
 	app := fs.String("app", "", "app whose bindings to list")
 	if err := fs.Parse(args); err != nil {
-		PrintUsage(os.Stderr, "usage: gregale email binding list [--app APP]", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email binding list [--app APP]", "email")
 		return 1
 	}
 	fillLinkedApp(app)
 	if fs.NArg() != 0 || *app == "" {
-		PrintUsage(os.Stderr, "usage: gregale email binding list [--app APP]", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email binding list [--app APP]", "email")
 		return 1
 	}
 	client, err := authedClient()
@@ -87,12 +87,12 @@ func cmdEmailBindingCreate(args []string) int {
 	app, environment := emailBindingFlags(fs)
 	noEnv := fs.Bool("no-env", false, "don't set GREGALE_EMAIL_URL on the app")
 	if err := fs.Parse(args); err != nil {
-		PrintUsage(os.Stderr, usage, emailDocSlug)
+		PrintUsage(os.Stderr, usage, "email")
 		return 1
 	}
 	fillLinkedApp(app)
 	if fs.NArg() != 0 || *app == "" {
-		PrintUsage(os.Stderr, usage, emailDocSlug)
+		PrintUsage(os.Stderr, usage, "email")
 		return 1
 	}
 	client, err := authedClient()
@@ -135,12 +135,12 @@ func cmdEmailBindingDelete(args []string) int {
 	fs := newFlagSet("email binding delete", flag.ContinueOnError)
 	app, environment := emailBindingFlags(fs)
 	if err := fs.Parse(args); err != nil {
-		PrintUsage(os.Stderr, usage, emailDocSlug)
+		PrintUsage(os.Stderr, usage, "email")
 		return 1
 	}
 	fillLinkedApp(app)
 	if fs.NArg() != 0 || *app == "" {
-		PrintUsage(os.Stderr, usage, emailDocSlug)
+		PrintUsage(os.Stderr, usage, "email")
 		return 1
 	}
 	client, err := authedClient()

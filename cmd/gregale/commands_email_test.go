@@ -43,7 +43,7 @@ func TestCmdEmailRoutes(t *testing.T) {
 			response: `{"id":"d2","name":"abc.test.example","status":"verified","test":true}`, method: "POST", path: "/v1/email/test-domain", wantOut: "Test domain"},
 		{name: "message list", args: []string{"message", "list", "--status", "bounced", "--limit", "5"},
 			response: `{"messages":[{"id":"m1","created_at":"2026-12-10T10:00:00Z","recipients":[{"status":"accepted"},{"status":"bounced"},{"status":"accepted"}]}],"next":"c2"}`,
-			method: "GET", path: "/v1/email/messages", query: "limit=5&status=bounced", wantOut: "2 accepted, 1 bounced"},
+			method:   "GET", path: "/v1/email/messages", query: "limit=5&status=bounced", wantOut: "2 accepted, 1 bounced"},
 		{name: "message events", args: []string{"message", "events", "m1"},
 			response: `{"events":[{"id":"e1","recipient_id":"r1","kind":"accepted","code":"smtp_250"}]}`, method: "GET", path: "/v1/email/messages/m1/events", wantOut: "smtp_250"},
 		{name: "suppression release", args: []string{"suppression", "rm", "a@example.org"},
@@ -51,14 +51,14 @@ func TestCmdEmailRoutes(t *testing.T) {
 			wantBody: `"address":"a@example.org"`, wantOut: "no longer suppressed"},
 		{name: "binding list", args: []string{"binding", "list", "--app", "web"},
 			response: `{"bindings":[{"app":"web","environment":"production","created_at":"2026-12-10T10:00:00Z"}]}`,
-			method: "GET", path: "/v1/email/bindings", query: "app=web", wantOut: "production"},
+			method:   "GET", path: "/v1/email/bindings", query: "app=web", wantOut: "production"},
 		{name: "binding create", args: []string{"binding", "create", "--app", "web", "--environment", "staging", "--no-env"},
 			response: `{"app":"web","environment":"staging"}`, method: "PUT", path: "/v1/email/bindings/web/staging", wantOut: "staging deployments"},
 		{name: "binding delete", args: []string{"binding", "delete", "--app", "web"},
 			response: `{}`, method: "DELETE", path: "/v1/email/bindings/web/production", wantOut: "no longer send email"},
 		{name: "usage", args: []string{"usage"},
 			response: `{"plan":"pro","allowance":50000,"month":12,"daily_limit":400,"standing":{"state":"warned","reason":"bounce_rate"}}`,
-			method: "GET", path: "/v1/email/usage", wantOut: "warned (bounce_rate)"},
+			method:   "GET", path: "/v1/email/usage", wantOut: "warned (bounce_rate)"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,5 +103,24 @@ func TestCmdEmailSendKeepsIdempotencyKeyAndRefusesMixedBatch(t *testing.T) {
 		return main.CmdEmail([]string{"send", "--from", "o@shop.test", "--to", "a@example.org"})
 	}); code == 0 {
 		t.Fatal("a send without subject and text was accepted")
+	}
+}
+
+// adr: 20261209094951 — `gregale email usage --json` prints the usage object.
+func TestCmdEmailUsageJSON(t *testing.T) {
+	main.AuthedFakeAPI(t, `{"plan":"pro","allowance":50000,"month":12,"daily_limit":400}`, 200)
+	prev := *main.JsonOutput
+	*main.JsonOutput = true
+	defer func() { *main.JsonOutput = prev }()
+	var out bytes.Buffer
+	if code := main.CaptureStdoutSwap(t, &out, func() int { return main.CmdEmail([]string{"usage"}) }); code != 0 {
+		t.Fatalf("exit = %d, out %s", code, out.String())
+	}
+	var got api.EmailUsage
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("--json output is not email usage: %v\n%s", err, out.String())
+	}
+	if got.Plan != "pro" || got.Allowance != 50000 || got.Month != 12 || got.DailyLimit != 400 {
+		t.Fatalf("usage = %+v", got)
 	}
 }

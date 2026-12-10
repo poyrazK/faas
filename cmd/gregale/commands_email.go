@@ -20,12 +20,11 @@ const (
 	emailDomainUsage      = "usage: gregale email domain <list|create|get|verify|delete>"
 	emailMessageUsage     = "usage: gregale email message <list|get|events>"
 	emailSuppressionUsage = "usage: gregale email suppression <list|create|delete>"
-	emailDocSlug          = "email"
 )
 
 func cmdEmail(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, emailUsage, emailDocSlug)
+		PrintUsage(os.Stderr, emailUsage, "email")
 		return 1
 	}
 	switch args[0] {
@@ -42,14 +41,14 @@ func cmdEmail(args []string) int {
 	case "usage":
 		return cmdEmailUsage(args[1:])
 	default:
-		PrintUsage(os.Stderr, emailUsage, emailDocSlug)
+		PrintUsage(os.Stderr, emailUsage, "email")
 		return 1
 	}
 }
 
 func cmdEmailDomain(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, emailDomainUsage, emailDocSlug)
+		PrintUsage(os.Stderr, emailDomainUsage, "email")
 		return 1
 	}
 	switch cliTreeStandardVerb(args[0]) {
@@ -64,14 +63,14 @@ func cmdEmailDomain(args []string) int {
 	case "delete":
 		return cmdEmailDomainDelete(args[1:])
 	default:
-		PrintUsage(os.Stderr, emailDomainUsage, emailDocSlug)
+		PrintUsage(os.Stderr, emailDomainUsage, "email")
 		return 1
 	}
 }
 
 func cmdEmailMessage(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, emailMessageUsage, emailDocSlug)
+		PrintUsage(os.Stderr, emailMessageUsage, "email")
 		return 1
 	}
 	switch cliTreeStandardVerb(args[0]) {
@@ -82,14 +81,14 @@ func cmdEmailMessage(args []string) int {
 	case "events":
 		return cmdEmailMessageEvents(args[1:])
 	default:
-		PrintUsage(os.Stderr, emailMessageUsage, emailDocSlug)
+		PrintUsage(os.Stderr, emailMessageUsage, "email")
 		return 1
 	}
 }
 
 func cmdEmailSuppression(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, emailSuppressionUsage, emailDocSlug)
+		PrintUsage(os.Stderr, emailSuppressionUsage, "email")
 		return 1
 	}
 	switch cliTreeStandardVerb(args[0]) {
@@ -100,7 +99,7 @@ func cmdEmailSuppression(args []string) int {
 	case "delete":
 		return cmdEmailSuppressionChange(args[1:], true)
 	default:
-		PrintUsage(os.Stderr, emailSuppressionUsage, emailDocSlug)
+		PrintUsage(os.Stderr, emailSuppressionUsage, "email")
 		return 1
 	}
 }
@@ -149,7 +148,7 @@ func cmdEmailSend(args []string) int {
 	fs.StringVar(&in.key, "idempotency-key", "", "key that makes a retry return the first message")
 	fs.StringVar(&in.batch, "batch", "", "JSON file of up to 100 messages to send in one request")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		PrintUsage(os.Stderr, usage, emailDocSlug)
+		PrintUsage(os.Stderr, usage, "email")
 		return 1
 	}
 	if in.batch != "" {
@@ -237,7 +236,7 @@ func cmdEmailDomainList(args []string) int {
 	fs := newFlagSet("email domain list", flag.ContinueOnError)
 	page := emailPageFlags(fs)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		PrintUsage(os.Stderr, "usage: gregale email domain list [--limit N] [--cursor CURSOR]", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email domain list [--limit N] [--cursor CURSOR]", "email")
 		return 1
 	}
 	client, err := authedClient()
@@ -269,7 +268,7 @@ func cmdEmailDomainCreate(args []string) int {
 	fs := newFlagSet("email domain create", flag.ContinueOnError)
 	test := fs.Bool("test", false, "use your Gregale test domain, which sends only to your own address")
 	if err := fs.Parse(append(flags, positional...)); err != nil || (*test) == (fs.NArg() == 1) || fs.NArg() > 1 {
-		PrintUsage(os.Stderr, usage, emailDocSlug)
+		PrintUsage(os.Stderr, usage, "email")
 		return 1
 	}
 	client, err := authedClient()
@@ -292,7 +291,7 @@ func cmdEmailDomainCreate(args []string) int {
 func cmdEmailDomainRead(args []string, verb string) int {
 	fs := newFlagSet("email domain "+verb, flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale email domain "+verb+" ID", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email domain "+verb+" ID", "email")
 		return 1
 	}
 	client, err := authedClient()
@@ -339,7 +338,7 @@ func printEmailDomain(d api.EmailDomain) int {
 func cmdEmailDomainDelete(args []string) int {
 	fs := newFlagSet("email domain delete", flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale email domain delete ID", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email domain delete ID", "email")
 		return 1
 	}
 	client, err := authedClient()
@@ -361,7 +360,7 @@ func cmdEmailMessageList(args []string) int {
 	page := emailPageFlags(fs)
 	status := fs.String("status", "", "only messages with a recipient in this status (for example bounced)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		PrintUsage(os.Stderr, "usage: gregale email message list [--status STATUS] [--limit N] [--cursor CURSOR]", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email message list [--status STATUS] [--limit N] [--cursor CURSOR]", "email")
 		return 1
 	}
 	client, err := authedClient()
@@ -407,7 +406,7 @@ func emailRecipientSummary(recipients []api.EmailRecipient) string {
 func cmdEmailMessageGet(args []string) int {
 	fs := newFlagSet("email message get", flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale email message get ID", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email message get ID", "email")
 		return 1
 	}
 	client, err := authedClient()
@@ -432,7 +431,7 @@ func cmdEmailMessageGet(args []string) int {
 func cmdEmailMessageEvents(args []string) int {
 	fs := newFlagSet("email message events", flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale email message events ID", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email message events ID", "email")
 		return 1
 	}
 	client, err := authedClient()
@@ -457,7 +456,7 @@ func cmdEmailSuppressionList(args []string) int {
 	fs := newFlagSet("email suppression list", flag.ContinueOnError)
 	page := emailPageFlags(fs)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		PrintUsage(os.Stderr, "usage: gregale email suppression list [--limit N] [--cursor CURSOR]", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email suppression list [--limit N] [--cursor CURSOR]", "email")
 		return 1
 	}
 	client, err := authedClient()
@@ -491,7 +490,7 @@ func cmdEmailSuppressionChange(args []string, release bool) int {
 	}
 	fs := newFlagSet("email suppression "+verb, flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale email suppression "+verb+" ADDRESS", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email suppression "+verb+" ADDRESS", "email")
 		return 1
 	}
 	client, err := authedClient()
@@ -520,7 +519,7 @@ func cmdEmailSuppressionChange(args []string, release bool) int {
 func cmdEmailUsage(args []string) int {
 	fs := newFlagSet("email usage", flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		PrintUsage(os.Stderr, "usage: gregale email usage", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email usage", "email")
 		return 1
 	}
 	client, err := authedClient()

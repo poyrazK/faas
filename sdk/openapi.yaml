@@ -223,7 +223,7 @@ tags:
   - name: audit
     description: Customer-facing security event timeline. Append-only; read-only.
   - name: email
-    description: Preview transactional email from the account's verified domains (ADR-20261209094951).
+    description: Preview transactional email from the account's verified domains.
   - name: secrets
     description: Per-app sealed secrets, injected into authorized app VMs at wake.
   - name: registry

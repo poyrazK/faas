@@ -5465,6 +5465,20 @@
     "kind": "operational"
   },
   {
+    "table": "customer_email_bindings",
+    "columns": [
+      "app_id",
+      "created_at",
+      "environment"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app",
+      "strategy": "production_only"
+    }
+  },
+  {
     "table": "customer_operation_webhook_bindings",
     "columns": [
       "account_id",
@@ -9935,7 +9949,8 @@
       "producer_id",
       "sealed_payload",
       "send_at",
-      "sender_address"
+      "sender_address",
+      "sender_app"
     ],
     "kind": "operational"
   },
