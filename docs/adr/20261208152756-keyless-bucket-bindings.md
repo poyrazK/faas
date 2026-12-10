@@ -172,3 +172,24 @@ accepted, and falling back to a keyed copy would hand a key to the guest. The
 copy's bucket is the clone's own fresh bucket, so the name check has nothing
 to compare against. Checkpoint clones carry the same flags on their credential
 slots and validate them, along with the key prefix, against the prepared copy.
+
+## Amendment 2 (2026-12-09): moving existing bindings off stored keys
+
+Switching meant finding each keyed binding by hand and running `keyless`
+once per binding. The CLI now helps, using the existing list and convert
+endpoints, with no new API:
+
+- `gregale app binding object-storage audit [<app>]` lists the active bindings
+  that still hand their app a stored key, for one app or every app the caller
+  can see.
+- `gregale app binding object-storage convert <app> --all` (the tree name of `keyless`, now aliased) switches each of
+  one app's stored-key bindings after one confirmation (`--yes` skips it).
+  Each conversion is its own rolling refresh, as a single switch is. A refused
+  binding does not stop the rest, and the command exits 1 when any binding did
+  not finish.
+- `gregale add bucket` without `--keyless` mentions the switch command after
+  creating a binding, but only for accounts that can see the keyless
+  capability.
+
+Both commands belong to the `object-storage-keyless-bindings` capability, so
+the CLI hides them where keyless bindings are not released.
