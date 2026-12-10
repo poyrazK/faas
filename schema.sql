@@ -32049,7 +32049,7 @@ CREATE TABLE public.app_secrets (
     CONSTRAINT app_secrets_managed_postgres_owner_chk CHECK ((((managed_postgres_binding_id IS NULL) AND (managed_credential_ref IS NULL) AND (managed_credential_generation IS NULL)) OR ((managed_postgres_binding_id IS NOT NULL) AND (managed_credential_ref IS NOT NULL) AND (managed_credential_generation >= 1)))),
     CONSTRAINT app_secrets_runtime_reload_observation_consistent CHECK ((((last_runtime_reload_version IS NULL) AND (last_runtime_reload_revision IS NULL) AND (last_runtime_reload_projection IS NULL) AND (last_runtime_reload_signal IS NULL) AND (last_runtime_reload_at IS NULL) AND (last_runtime_reload_error_code IS NULL) AND (last_runtime_reload_instance_id IS NULL)) OR ((last_runtime_reload_version IS NOT NULL) AND (last_runtime_reload_revision IS NOT NULL) AND (last_runtime_reload_projection IS NOT NULL) AND (last_runtime_reload_signal IS NOT NULL) AND (last_runtime_reload_at IS NOT NULL) AND (last_runtime_reload_instance_id IS NOT NULL) AND (last_runtime_reload_version >= 1) AND (last_runtime_reload_version <= delivery_version) AND (last_runtime_reload_revision ~ '^[a-f0-9]{64}$'::text) AND (last_runtime_reload_projection = ANY (ARRAY['updated'::text, 'unchanged'::text, 'failed'::text])) AND (last_runtime_reload_signal = ANY (ARRAY['sent'::text, 'queued'::text, 'failed'::text, 'not_attempted'::text])) AND (last_runtime_reload_at IS NOT NULL) AND (last_runtime_reload_instance_id IS NOT NULL) AND (((last_runtime_reload_projection = 'failed'::text) AND (last_runtime_reload_signal = 'not_attempted'::text) AND (last_runtime_reload_error_code IS NOT NULL) AND (last_runtime_reload_error_code = 'projection_failed'::text)) OR ((last_runtime_reload_projection = 'updated'::text) AND (last_runtime_reload_signal = ANY (ARRAY['sent'::text, 'not_attempted'::text])) AND (last_runtime_reload_error_code IS NULL)) OR ((last_runtime_reload_projection = 'updated'::text) AND (last_runtime_reload_signal = 'queued'::text) AND (last_runtime_reload_error_code IS NULL)) OR ((last_runtime_reload_projection = 'updated'::text) AND (last_runtime_reload_signal = 'failed'::text) AND (last_runtime_reload_error_code IS NOT NULL) AND (last_runtime_reload_error_code = 'signal_failed'::text)) OR ((last_runtime_reload_projection = 'unchanged'::text) AND (last_runtime_reload_signal = 'not_attempted'::text) AND (last_runtime_reload_error_code IS NULL)))))),
     CONSTRAINT app_secrets_scope_shape CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
-    CONSTRAINT app_secrets_secret_class_shape CHECK ((secret_class = ANY (ARRAY['persistent'::text, 'ephemeral'::text]))),
+    CONSTRAINT app_secrets_secret_class_v2_chk CHECK ((secret_class = ANY (ARRAY['persistent'::text, 'ephemeral'::text, 'build'::text]))),
     CONSTRAINT app_secrets_secret_version_positive CHECK (((secret_version IS NULL) OR (secret_version >= 1))),
     CONSTRAINT app_secrets_value_hash_shape CHECK (((value_hash IS NULL) OR (length(value_hash) <= 16)))
 );
@@ -40051,7 +40051,7 @@ CREATE TABLE public.app_config_guard_secrets (
     CONSTRAINT app_config_guard_secrets_check CHECK ((existed = (ciphertext IS NOT NULL))),
     CONSTRAINT app_config_guard_secrets_check1 CHECK ((existed = (secret_class IS NOT NULL))),
     CONSTRAINT app_config_guard_secrets_config_key_v2_check CHECK (((config_key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(config_key) <= 128))),
-    CONSTRAINT app_config_guard_secrets_secret_class_check CHECK (((secret_class IS NULL) OR (secret_class = ANY (ARRAY['persistent'::text, 'ephemeral'::text]))))
+    CONSTRAINT app_config_guard_secrets_secret_class_v2_chk CHECK (((secret_class IS NULL) OR (secret_class = ANY (ARRAY['persistent'::text, 'ephemeral'::text, 'build'::text]))))
 );
 
 
@@ -41288,7 +41288,7 @@ CREATE TABLE public.app_secret_versions (
     CONSTRAINT app_secret_versions_key_check CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
     CONSTRAINT app_secret_versions_replaced_by_check CHECK ((replaced_by = ANY (ARRAY['set'::text, 'delete'::text]))),
     CONSTRAINT app_secret_versions_scope_check CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
-    CONSTRAINT app_secret_versions_secret_class_check CHECK ((secret_class = ANY (ARRAY['persistent'::text, 'ephemeral'::text]))),
+    CONSTRAINT app_secret_versions_secret_class_v2_chk CHECK ((secret_class = ANY (ARRAY['persistent'::text, 'ephemeral'::text, 'build'::text]))),
     CONSTRAINT app_secret_versions_value_hash_check CHECK (((value_hash IS NULL) OR (length(value_hash) <= 16)))
 );
 
@@ -46317,7 +46317,7 @@ CREATE TABLE public.deploy_tokens (
     CONSTRAINT deploy_tokens_expiry_chk CHECK ((expires_at > created_at)),
     CONSTRAINT deploy_tokens_hash_credhash_chk CHECK ((octet_length(token_sha256) = ANY (ARRAY[32, 33]))),
     CONSTRAINT deploy_tokens_label_len_chk CHECK ((length(label) <= 100)),
-    CONSTRAINT deploy_tokens_preview_request_scopes_chk CHECK (((cardinality(scopes) > 0) AND (((NOT ('agent'::text = ANY (scopes))) AND (scopes <@ ARRAY['deploy:write'::text])) OR (('agent'::text = ANY (scopes)) AND ('apps:read'::text = ANY (scopes)) AND (scopes <@ ARRAY['agent'::text, 'apps:read'::text, 'deploy:write'::text, 'env:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'usage:read'::text, 'previews:request'::text]))))),
+    CONSTRAINT deploy_tokens_logs_only_scopes_chk CHECK (((cardinality(scopes) > 0) AND ((scopes = ARRAY['logs:read'::text]) OR ((NOT ('agent'::text = ANY (scopes))) AND (scopes <@ ARRAY['deploy:write'::text])) OR (('agent'::text = ANY (scopes)) AND ('apps:read'::text = ANY (scopes)) AND (scopes <@ ARRAY['agent'::text, 'apps:read'::text, 'deploy:write'::text, 'env:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'usage:read'::text, 'previews:request'::text]))))),
     CONSTRAINT deploy_tokens_status_chk CHECK ((status = ANY (ARRAY['active'::text, 'grace'::text, 'revoked'::text])))
 );
 
@@ -71740,11 +71740,15 @@ CREATE TABLE public.sandbox_actions (
     screenshot_key text,
     screenshot_bytes bigint,
     idempotency_key text,
+    pdf_key text,
+    pdf_bytes bigint,
     CONSTRAINT sandbox_actions_args_check CHECK (((jsonb_typeof(args) = 'object'::text) AND (octet_length((args)::text) <= 8192))),
     CONSTRAINT sandbox_actions_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
-    CONSTRAINT sandbox_actions_kind_v9_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
+    CONSTRAINT sandbox_actions_kind_v10_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
     CONSTRAINT sandbox_actions_origin_check CHECK ((((endpoint_id IS NOT NULL) AND (thread_id IS NOT NULL) AND (tool_call_id IS NOT NULL) AND (issued_at IS NOT NULL) AND (idempotency_key IS NULL)) OR ((endpoint_id IS NULL) AND (thread_id IS NULL) AND (tool_call_id IS NULL) AND (issued_at IS NULL) AND (idempotency_key IS NOT NULL) AND ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))))),
     CONSTRAINT sandbox_actions_output_check CHECK (((output IS NULL) OR (octet_length(output) <= 262144))),
+    CONSTRAINT sandbox_actions_pdf_bytes_check CHECK (((pdf_bytes IS NULL) OR ((pdf_bytes >= 1) AND (pdf_bytes <= 26214400)))),
+    CONSTRAINT sandbox_actions_pdf_key_check CHECK (((pdf_key IS NULL) OR (pdf_key ~ '^sandbox-pdfs/[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f-]{36}\.pdf$'::text))),
     CONSTRAINT sandbox_actions_seq_check CHECK ((seq >= 1)),
     CONSTRAINT sandbox_actions_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text]))),
     CONSTRAINT sandbox_actions_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
@@ -71972,6 +71976,37 @@ CREATE TABLE public.sandbox_cli_apps (
     app_id uuid NOT NULL,
     issuer_key_id uuid,
     issued_by_account_session boolean DEFAULT false NOT NULL
+);
+
+
+--
+-- Name: sandbox_credential_seal_audit; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_credential_seal_audit (
+    id bigint NOT NULL,
+    account_id uuid NOT NULL,
+    group_id uuid NOT NULL,
+    key text NOT NULL,
+    credential_set uuid NOT NULL,
+    created_by text NOT NULL,
+    sealed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_credential_seal_audit_created_by_check CHECK ((created_by ~ '^(key|account):[0-9A-Za-z_-]{1,64}$'::text)),
+    CONSTRAINT sandbox_credential_seal_audit_key_check CHECK (((length(key) >= 1) AND (length(key) <= 128)))
+);
+
+
+--
+-- Name: sandbox_credential_seal_audit_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_credential_seal_audit ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_credential_seal_audit_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -72289,9 +72324,14 @@ CREATE TABLE public.sandbox_sessions (
     template_ready_cmd text,
     template_ready_timeout_s integer,
     docker boolean DEFAULT false NOT NULL,
+    credentials_sealed bytea,
+    credentials_set uuid,
+    credentials jsonb,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
+    CONSTRAINT sandbox_sessions_credentials_check CHECK (((credentials IS NULL) OR (jsonb_typeof(credentials) = 'array'::text))),
+    CONSTRAINT sandbox_sessions_credentials_sealed_check CHECK (((credentials_sealed IS NULL) OR ((octet_length(credentials_sealed) >= 1) AND (octet_length(credentials_sealed) <= 262144)))),
     CONSTRAINT sandbox_sessions_desktop_resolution_check CHECK (((desktop_resolution IS NULL) OR (desktop_resolution ~ '^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$'::text))),
     CONSTRAINT sandbox_sessions_device_check CHECK (((device IS NULL) OR (device ~ '^[a-z0-9][a-z0-9-]{0,31}$'::text))),
     CONSTRAINT sandbox_sessions_durability_check CHECK (((durability IS NULL) OR (durability = ANY (ARRAY['node'::text, 'remote'::text])))),
@@ -72376,6 +72416,27 @@ COMMENT ON COLUMN public.sandbox_sessions.desktop_resolution IS 'ADR-20261124075
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.egress_proxy_id IS 'ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.credentials_sealed; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.credentials_sealed IS 'ADR-20261208174206 the brokered credentials and broker CA, sealed to the fleet recipient bound to credentials_set; only vmmd opens it.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.credentials_set; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.credentials_set IS 'ADR-20261208174206 the credential set id the sealed credentials are bound to; a fork keeps its source''s.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.credentials; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.credentials IS 'ADR-20261208174206 the brokered credentials as GET shows them: variable, hosts, header and query names, placeholder, source; never a value.';
 
 
 --
@@ -91451,6 +91512,14 @@ ALTER TABLE ONLY public.sandbox_cli_apps
 
 
 --
+-- Name: sandbox_credential_seal_audit sandbox_credential_seal_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_credential_seal_audit
+    ADD CONSTRAINT sandbox_credential_seal_audit_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_egress_policies sandbox_egress_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105748,6 +105817,13 @@ CREATE INDEX sandbox_actions_open_idx ON public.sandbox_actions USING btree (ses
 
 
 --
+-- Name: sandbox_actions_pdfs_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_actions_pdfs_idx ON public.sandbox_actions USING btree (session_id) WHERE (pdf_key IS NOT NULL);
+
+
+--
 -- Name: sandbox_actions_screenshots_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -105871,6 +105947,13 @@ CREATE INDEX sandbox_browser_recordings_expires_idx ON public.sandbox_browser_re
 --
 
 CREATE INDEX sandbox_cli_apps_app_idx ON public.sandbox_cli_apps USING btree (app_id);
+
+
+--
+-- Name: sandbox_credential_seal_audit_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_credential_seal_audit_account_idx ON public.sandbox_credential_seal_audit USING btree (account_id, sealed_at);
 
 
 --

@@ -151931,7 +151931,7 @@ components:
         label: { type: string, maxLength: 100 }
         scopes:
           type: array
-          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request"] }
+          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request", "logs:read"] }
         status: { type: string, enum: [active, grace, revoked] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
@@ -151958,8 +151958,8 @@ components:
         agent: { type: boolean, description: "Mint an app-bound headless MCP credential. Omit for a standard deploy token." }
         scopes:
           type: array
-          description: "Requires agent=true. Agent and apps:read are included; omitted scopes also include deploy:write."
-          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request"] }
+          description: "Requires agent=true. Use logs:read alone for an app runtime logs-only token. Other sets include agent and apps:read; omitted scopes also include deploy:write."
+          items: { type: string, enum: [agent, "apps:read", "deploy:write", "env:write", "secrets:request", "storage:manage", "usage:read", "previews:request", "logs:read"] }
         label: { type: string, maxLength: 100 }
         expires_at: { type: string, format: date-time, description: "Optional future expiry; defaults to 90 days and is capped at 365 days." }
 
@@ -152368,12 +152368,12 @@ components:
     # ─── Secrets ──────────────────────────────────────────────────────────
 
     PutAppSecretRequest:
-      description: "Set a secret: key name and plaintext (sealed at rest immediately, plaintext discarded after seal). secret_class is optional; omission preserves an existing class and defaults new rows to persistent. Ephemeral values prevent future init/warm captures for the app scope; older artifacts age out under normal snapshot garbage collection."
+      description: "Set a secret: key name and plaintext (sealed at rest immediately, plaintext discarded after seal). secret_class is optional; omission preserves an existing class and defaults new rows to persistent. Ephemeral values prevent future init/warm captures for the app scope; older artifacts age out under normal snapshot garbage collection. Build values reach builds only (Compose build.secrets), never the running app."
       type: object
       required: [value]
       properties:
         value: { type: string, description: 'Plaintext. Sealed server-side; never persisted in plaintext.' , example: "sk_test_secret_value"}
-        secret_class: { type: string, enum: [persistent, ephemeral], description: "Optional snapshot-retention policy. Ephemeral secrets cause their runtime VM to be destroyed instead of creating warm or init snapshots when parked; new requests cold-boot." }
+        secret_class: { type: string, enum: [persistent, ephemeral, build], description: "Optional delivery policy. Ephemeral secrets cause their runtime VM to be destroyed instead of creating warm or init snapshots when parked; new requests cold-boot. Build secrets reach builds only and are never delivered to the running app." }
 
     RotateAppSecretRequest:
       description: |
@@ -152423,7 +152423,7 @@ components:
           pattern: '^([a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?|__all__)$'
           maxLength: 40
           example: "prod"
-        secret_class: { type: string, enum: [persistent, ephemeral], description: "Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope." }
+        secret_class: { type: string, enum: [persistent, ephemeral, build], description: "Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope; build values reach builds only." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         kid: { type: string, description: "age-1.. recipient string of the host identity that sealed this row. Empty for rows sealed before migration 00166.", example: "age1q..." }
@@ -152498,7 +152498,7 @@ components:
           maxLength: 40
           example: "staging"
         key: { type: string, pattern: '^[A-Za-z][A-Za-z0-9_]*$', maxLength: 128, example: "DATABASE_URL" }
-        secret_class: { type: string, enum: [persistent, ephemeral], description: "Retention class applied to the named secret in this scope; ephemeral disables init and warm captures." }
+        secret_class: { type: string, enum: [persistent, ephemeral, build], description: "Class applied to the named secret in this scope; ephemeral disables init and warm captures, build keeps it out of the running app." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         kid: { type: string, description: "age-1.. recipient string of the host identity that sealed this row. Empty for rows sealed before migration 00166. Mirrors the `kid` field on the parent `AppSecretResponse` — see that schema for the cross-reference.", example: "age1q..." }
@@ -156404,8 +156404,8 @@ components:
           x-issue: "adr-92"
         secret_class:
           type: string
-          enum: [persistent, ephemeral]
-          description: "Retention treatment for this envelope: persistent values may be present in VM state, while ephemeral values prohibit init and warm snapshot publication for the app scope."
+          enum: [persistent, ephemeral, build]
+          description: "Retention treatment for this envelope: persistent values may be present in VM state, ephemeral values prohibit init and warm snapshot publication for the app scope, and build values reach builds only."
           x-since: "2026-09"
           x-issue: "secrets-ephemeral"
         ciphertext:

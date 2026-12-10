@@ -19067,6 +19067,8 @@ type SandboxAction struct {
 	ScreenshotBytes pgtype.Int8
 	// ADR-20261128180713 §3: an HTTP API action's Idempotency-Key, unique per session; NULL for a gregale_browser tool call.
 	IdempotencyKey pgtype.Text
+	PdfKey         pgtype.Text
+	PdfBytes       pgtype.Int8
 }
 
 // ADR-20261202083459 CAPTCHAs browser sessions reached; agentd inserts, meterd delivers and records the outcome.
@@ -19165,6 +19167,16 @@ type SandboxCliApp struct {
 	AppID                  pgtype.UUID
 	IssuerKeyID            pgtype.UUID
 	IssuedByAccountSession bool
+}
+
+type SandboxCredentialSealAudit struct {
+	ID            int64
+	AccountID     pgtype.UUID
+	GroupID       pgtype.UUID
+	Key           string
+	CredentialSet pgtype.UUID
+	CreatedBy     string
+	SealedAt      pgtype.Timestamptz
 }
 
 // ADR-20261117091026 account default web-mode domain policy, written by apid.
@@ -19314,6 +19326,12 @@ type SandboxSession struct {
 	TemplateReadyCmd            pgtype.Text
 	TemplateReadyTimeoutS       pgtype.Int4
 	Docker                      bool
+	// ADR-20261208174206 the brokered credentials and broker CA, sealed to the fleet recipient bound to credentials_set; only vmmd opens it.
+	CredentialsSealed []byte
+	// ADR-20261208174206 the credential set id the sealed credentials are bound to; a fork keeps its source's.
+	CredentialsSet pgtype.UUID
+	// ADR-20261208174206 the brokered credentials as GET shows them: variable, hosts, header and query names, placeholder, source; never a value.
+	Credentials []byte
 }
 
 type SandboxSessionCapture struct {

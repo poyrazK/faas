@@ -672,6 +672,10 @@ HTTP 422 Unprocessable Entity · CORS preset too large
 
 See [Plans and pricing](plans.md).
 
+### `credential_broker_unsupported`
+
+HTTP 409 Conflict · Credential broker unavailable
+
 ### `cron_fire_now_busy`
 
 HTTP 429 Too Many Requests · Cron run already pending
@@ -2433,6 +2437,34 @@ HTTP 403 Forbidden · The model has no price, so the integration's cost caps can
 ### `outbound_ai_moderation_unavailable`
 
 The request could not be checked against the moderation policy
+
+### `outbound_ai_prompt_limit`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_prompt_not_found`
+
+AI prompt not found; AI prompt version not found
+
+### `outbound_ai_prompt_request_invalid`
+
+The prompt request is invalid
+
+### `outbound_ai_prompt_target_unavailable`
+
+The prompt version's target is unavailable
+
+### `outbound_ai_prompt_unavailable`
+
+AI prompt is temporarily unavailable
+
+### `outbound_ai_prompt_variable_missing`
+
+A prompt variable is missing
+
+### `outbound_ai_prompts_unavailable`
+
+The response's `title` and `detail` describe the failure.
 
 ### `outbound_ai_realtime_policy_unenforceable`
 
@@ -4362,6 +4394,10 @@ HTTP 403 Forbidden · Run attribution refused
 
 HTTP 409 Conflict · Run control changed
 
+### `runtime_logs_unavailable`
+
+HTTP 404 Not Found · No retained runtime logs
+
 ## S
 
 ### `safe_release_unavailable`
@@ -4443,6 +4479,10 @@ HTTP 409 Conflict · Secret group is linked
 ### `secret_group_ownership_required`
 
 HTTP 409 Conflict · Organization billing adoption required
+
+### `secret_group_value_not_found`
+
+HTTP 404 Not Found · Secret group value not found
 
 ### `secret_invalid_key`
 
