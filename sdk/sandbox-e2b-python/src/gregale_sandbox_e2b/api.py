@@ -130,6 +130,13 @@ class Api:
         finally:
             res.close()
 
+    def control_bytes(self, method: str, path: str, **args: Any) -> bytes:
+        res = self.send(method, path, self._api_key, accept="application/octet-stream", **args)
+        try:
+            return bytes(res.read())
+        finally:
+            res.close()
+
     def data(self, method: str, path: str, token: str, **args: Any) -> Response:
         return self.send(method, path, token, **args)
 

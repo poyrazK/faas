@@ -499,7 +499,8 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s)
+  template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
+  credentials_sealed,credentials_set,credentials)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
@@ -513,7 +514,8 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(pinned_template_rootfs_key)::text,sqlc.narg(pinned_template_start_cmd)::text,
   sqlc.narg(pinned_template_ready_cmd)::text,sqlc.narg(pinned_template_ready_timeout_s)::integer,sqlc.narg(pinned_registry_rootfs_key)::text,
   sqlc.narg(template_build_id)::text::uuid,sqlc.narg(template_start_cmd)::text,
-  sqlc.narg(template_ready_cmd)::text,sqlc.narg(template_ready_timeout_s)::integer)
+  sqlc.narg(template_ready_cmd)::text,sqlc.narg(template_ready_timeout_s)::integer,
+  sqlc.narg(credentials_sealed)::bytea,sqlc.narg(credentials_set)::text::uuid,sqlc.narg(credentials)::jsonb)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -535,7 +537,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
-  requires_app_read,
+  requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -557,7 +559,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
-  requires_app_read,
+  requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -675,6 +677,8 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
   coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
   coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
+  coalesce(sb.credentials_sealed, ''::bytea)::bytea AS credentials_sealed,
+  coalesce(sb.credentials_set::text, '')::text AS credentials_set,
   coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m,
   coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
   coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies,
@@ -1143,19 +1147,24 @@ SELECT state, (task_kind IS NOT NULL)::boolean AS is_task,
 -- A fork is a new session with its source's machine, network, image and
 -- volume size, action cap (ADR-20261203195815 §4), locale, timezone and
 -- location (ADR-20261204171327 §1), device (ADR-20261205144118 §1) and
--- body capture (ADR-20261206083500 §3) and dialog policy
--- (ADR-20261206152828 §2), queued until its capture is uploaded.
+-- body capture (ADR-20261206083500 §3), dialog policy
+-- (ADR-20261206152828 §2) and brokered credentials (ADR-20261208174206
+-- §6), queued until its capture is uploaded.
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key)
+  browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  credentials_sealed,credentials_set,credentials)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid,
   src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_dialogs,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
-  src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key
+  src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
+  -- ADR-20261208174206 §6: the fork restores its source's memory, so it
+  -- trusts the same CA and holds the same placeholders.
+  src.credentials_sealed,src.credentials_set,src.credentials
  FROM sandbox_sessions src WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
 RETURNING id::text AS id;
 
@@ -1638,6 +1647,7 @@ UPDATE sandbox_actions a SET state='running', started_at=now()
 UPDATE sandbox_actions a SET state='done', exit_code=sqlc.narg(exit_code)::integer, output=sqlc.narg(output)::bytea, finished_at=now(),
   args=a.args #- '{exec,env}',
   screenshot_key=sqlc.narg(screenshot_key)::text, screenshot_bytes=sqlc.narg(screenshot_bytes)::bigint,
+  pdf_key=sqlc.narg(pdf_key)::text, pdf_bytes=sqlc.narg(pdf_bytes)::bigint,
   -- An HTTP API action (ADR-20261128180713 §3) answers no thread: its
   -- caller reads it, so it is settled as it ends.
   delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
@@ -1669,6 +1679,8 @@ SELECT count(*) FILTER (WHERE endpoint_id IS NOT NULL)::integer AS to_deliver FR
 SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind <> ALL(sqlc.arg(capture_kinds)::text[]))::integer AS actions,
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = ANY(sqlc.arg(capture_kinds)::text[]))::integer AS capture_reads,
+  -- ADR-20261208072512 §3: pdf actions have their own cap.
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'pdf')::integer AS pdfs,
   sb.record,
   (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions,
   coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
@@ -1699,7 +1711,7 @@ SELECT a.id::text AS id, a.session_id::text AS session_id, a.account_id::text AS
   coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
   coalesce(a.tool_call_id, '')::text AS tool_call_id, coalesce(a.issued_at, a.created_at)::timestamptz AS issued_at, a.exit_code, a.output,
   sb.state AS session_state, coalesce(sb.outcome_code, '')::text AS outcome_code,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
  WHERE a.state = 'done' AND a.delivered_at IS NULL AND a.endpoint_id IS NOT NULL
  ORDER BY a.finished_at, a.id LIMIT sqlc.arg(max_rows)::integer;
@@ -1712,8 +1724,9 @@ UPDATE sandbox_actions SET delivered_at = now() WHERE id = sqlc.arg(id)::text::u
 -- next, once per Idempotency-Key, while the session is live and has fewer
 -- than max_actions of its kind. A capture read counts only capture reads,
 -- against max_actions alone; any other action counts the others, against
--- the session's own max_actions too (ADR-20261206083500 amendment 1). The
--- count is checked in the same statement that takes the seq: two actions
+-- the session's own max_actions too (ADR-20261206083500 amendment 1). A
+-- pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
+-- §3). The count is checked in the same statement that takes the seq: two actions
 -- racing for the last one read the same max(seq), so one of them fails on
 -- (session_id, seq) and retries against the new count. A session that
 -- ended or is full inserts nothing (no row, like a repeat).
@@ -1723,13 +1736,15 @@ SELECT sb.id, sb.account_id, n.next_seq,
  FROM sandbox_sessions sb
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY(sqlc.arg(capture_kinds)::text[])) AS capture_reads,
-   count(*) FILTER (WHERE a.kind <> ALL(sqlc.arg(capture_kinds)::text[])) AS actions
+   count(*) FILTER (WHERE a.kind <> ALL(sqlc.arg(capture_kinds)::text[])) AS actions,
+   count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
  AND CASE WHEN sqlc.arg(kind)::text = ANY(sqlc.arg(capture_kinds)::text[])
    THEN n.capture_reads < sqlc.arg(max_actions)::integer
    ELSE n.actions < least(sqlc.arg(max_actions)::integer, coalesce(sb.max_actions, sqlc.arg(max_actions)::integer)) END
+ AND (sqlc.arg(kind)::text <> 'pdf' OR n.pdfs < sqlc.arg(max_pdfs)::integer)
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq;
 
@@ -1742,7 +1757,7 @@ SELECT id::text AS id, seq, kind, args FROM sandbox_actions
 -- ADR-20261128180713 §3: a session's actions, newest first, for GET
 -- /v1/sandboxes/{id}/actions.
 SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id, coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a
  WHERE a.session_id = sqlc.arg(session_id)::text::uuid AND a.account_id = sqlc.arg(account_id)::text::uuid
  AND a.seq < sqlc.arg(before_seq)::integer
@@ -1751,7 +1766,8 @@ SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
 -- name: GetSandboxAction :one
 -- One action of the account's session, for GET /v1/sandboxes/{id}/actions/{seq}.
 SELECT a.kind, a.args, a.state, a.exit_code, a.output, coalesce(a.screenshot_key, '')::text AS screenshot_key,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, coalesce(a.pdf_key, '')::text AS pdf_key,
+  coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a
  WHERE a.session_id = sqlc.arg(session_id)::text::uuid AND a.account_id = sqlc.arg(account_id)::text::uuid
  AND a.seq = sqlc.arg(seq)::integer;
@@ -1767,6 +1783,18 @@ SELECT a.id::text AS id, a.screenshot_key::text AS screenshot_key
 
 -- name: ClearSandboxScreenshot :exec
 UPDATE sandbox_actions SET screenshot_key = NULL WHERE id = sqlc.arg(id)::text::uuid;
+
+-- name: ExpiredSandboxPDFs :many
+-- ADR-20261208072512 §3: pdf actions' kept PDFs of sessions that ended at
+-- least retention_s ago, for agentd's sweep to delete.
+SELECT a.id::text AS id, a.pdf_key::text AS pdf_key
+ FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
+ WHERE a.pdf_key IS NOT NULL AND sb.closed_at IS NOT NULL
+ AND sb.closed_at < now() - make_interval(secs => sqlc.arg(retention_s)::integer)
+ ORDER BY sb.closed_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ClearSandboxPDF :exec
+UPDATE sandbox_actions SET pdf_key = NULL WHERE id = sqlc.arg(id)::text::uuid;
 -- name: GetSandboxEgressPolicy :one
 -- ADR-20261117091026 §2: the account's default web-mode domain policy.
 SELECT allow_rules, deny_rules, updated_at FROM sandbox_egress_policies WHERE account_id = sqlc.arg(account_id)::text::uuid;

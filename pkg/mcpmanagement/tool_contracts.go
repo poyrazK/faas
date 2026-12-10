@@ -156,6 +156,13 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		}
 	}
 	switch {
+	case name == listProjectServicesTool:
+		required = []string{"project", "services"}
+		add("string", "project")
+		props["services"] = map[string]any{"type": "array", "items": map[string]any{
+			"type": "object", "required": []string{"service", "app"},
+			"properties": map[string]any{"service": map[string]any{"type": "string"}, "app": map[string]any{"type": "string"}},
+		}}
 	case name == openReleaseTool:
 		required = []string{"status"}
 		add("string", "status", "id", "app", "original_deployment_id", "source_url")

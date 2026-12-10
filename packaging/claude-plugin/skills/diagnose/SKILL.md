@@ -62,6 +62,10 @@ found in them.
 
 ## 4. Did a release cause it?
 
+  For a Compose project, if `gregale_list_project_services` is available, use it
+  with the project slug, then call `gregale_get_logs` with `project` and one
+  `service` instead of `app`. Keep the exact deployment ID when required by
+  the connection.
 - `gregale_list_regressions`: latency or error regressions Gregale detected,
   with their deployment (`gregale --non-interactive --json debug regressions <app>`).
 - `gregale_compare_deployments`: per-route latency of the current and the

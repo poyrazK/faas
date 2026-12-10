@@ -733,6 +733,19 @@ never stored in the image, its cache or Gregale's records; a build whose
 secret is not set fails with its name. Builds with secrets run on a fresh
 builder. At most 16 secrets per build (`DockerfileBuildSecretsMax`).
 
+A token only the build needs can stay out of the running app, as with
+Docker: set it build-only.
+
+```sh
+gregale env set NPM_TOKEN="$NPM_TOKEN" --build-only
+```
+
+Builds read a build-only secret by its name, even when the deployment selects
+other secrets explicitly; the app, its companions and release tasks never
+receive it. Flagging a secret the app already has takes effect when its
+instances next restart (a cold wake, a deploy or `--restart`); the command
+says which keys that affects. `gregale env list` shows the class.
+
 ### Inline Dockerfiles
 
 `build.dockerfile_inline` writes the Dockerfile in the Compose file instead of
@@ -790,7 +803,7 @@ set. The Dockerfile checks host keys itself, as with Docker (the
 inside the builder VM, kept in its memory, and forwarded through BuildKit's
 SSH mount, so they never reach the image, its cache or Gregale's records.
 Like build secrets, the key is an ordinary app secret, so the running app
-also has it in its environment.
+also has it in its environment unless you set it with `--build-only`.
 Builds with SSH keys run on a fresh builder. At most 8 keys per build
 (`DockerfileBuildSSHMax`).
 

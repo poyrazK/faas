@@ -196,23 +196,77 @@ func (s *SandboxJobSecretService) commandEnv(ctx context.Context, account string
 	env := make(map[string]string, len(input.SecretBindings))
 	resolved := make([]api.SandboxJobSecretBinding, 0, len(input.SecretBindings))
 	for _, binding := range input.SecretBindings {
-		record, err := s.Vault.ReadSandboxJobSecret(ctx, account, binding.BindingID)
-		if err != nil {
-			return nil, nil, api.ErrSandboxJobSecretUnavailable()
+		if binding.Broker != nil {
+			// A brokered secret is the session's credential: the guest
+			// already holds its placeholder in Env (ADR-20261208174206 §8).
+			record, err := s.Vault.ReadSandboxJobSecret(ctx, account, binding.BindingID)
+			if err != nil {
+				return nil, nil, api.ErrSandboxJobSecretUnavailable()
+			}
+			binding.Version = record.Version
+			resolved = append(resolved, binding)
+			continue
 		}
-		namespace, value, err := s.Open(record.Ciphertext)
-		valid := err == nil && namespace == sandboxJobSecretNamespace(account, record.EnvironmentID, record.Key)
-		if valid {
-			env[binding.Env] = string(value)
+		value, version, prob := s.open(ctx, account, binding.BindingID)
+		if prob != nil {
+			return nil, nil, prob
 		}
+		env[binding.Env] = string(value)
 		clear(value)
-		if !valid {
-			return nil, nil, api.ErrSandboxJobSecretUnavailable()
-		}
-		binding.Version = record.Version
+		binding.Version = version
 		resolved = append(resolved, binding)
 	}
 	return env, resolved, nil
+}
+
+// open reads and opens one bound secret's value.
+func (s *SandboxJobSecretService) open(ctx context.Context, account, bindingID string) ([]byte, int64, *api.Problem) {
+	record, err := s.Vault.ReadSandboxJobSecret(ctx, account, bindingID)
+	if err != nil {
+		return nil, 0, api.ErrSandboxJobSecretUnavailable()
+	}
+	namespace, value, err := s.Open(record.Ciphertext)
+	if err != nil || namespace != sandboxJobSecretNamespace(account, record.EnvironmentID, record.Key) {
+		clear(value)
+		return nil, 0, api.ErrSandboxJobSecretUnavailable()
+	}
+	return value, record.Version, nil
+}
+
+// jobCredentials makes a job's brokered secrets credentials of its session
+// (ADR-20261208174206 §8), once bind has resolved their bindings. A check
+// opens no secret: it validates the bindings with a stand-in value.
+func (h *Handler) jobCredentials(r *http.Request, acct state.Account, req *agentstore.SandboxJobInput, a *agentstore.SandboxAdmission,
+	check bool) *api.Problem {
+	var creds []api.SandboxCredential
+	defer func() {
+		for i := range creds {
+			creds[i].Value = ""
+		}
+	}()
+	for _, binding := range req.SecretBindings {
+		if binding.Broker == nil {
+			continue
+		}
+		s := h.JobSecrets
+		if s == nil || s.Vault == nil || s.Open == nil {
+			return api.ErrSandboxJobSecretUnavailable()
+		}
+		if check {
+			creds = append(creds, *binding.SandboxCredential(strings.Repeat("x", api.SandboxCredentialValueMinBytes)))
+			continue
+		}
+		value, _, prob := s.open(r.Context(), acct.ID, binding.BindingID)
+		if prob != nil {
+			return prob
+		}
+		creds = append(creds, *binding.SandboxCredential(string(value)))
+		clear(value)
+	}
+	if len(creds) == 0 {
+		return nil
+	}
+	return h.credentials(r.Context(), acct, creds, credentialCaller{By: sessionCreator(r, acct), Check: check}, a)
 }
 
 func (h *Handler) sandboxJobUsesSecrets(ctx context.Context, account, sandbox string) (bool, error) {

@@ -28,6 +28,10 @@ type SandboxClaim struct {
 	// deleted since: the session must not start.
 	EgressProxyID     string
 	EgressProxySealed []byte
+	// CredentialsSealed and CredentialsSet are the session's brokered
+	// credentials, sealed by apid; vmmd opens them (ADR-20261208174206 §6).
+	CredentialsSealed []byte
+	CredentialsSet    string
 	Plan              string
 	RAMMB             int
 	// Network is the session's network mode (ADR-20261027090013 §6).
@@ -247,7 +251,8 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 			Remote: row.CaptureUploaded}
 		volumeBackup, forkOf = row.CaptureVolumeBackupID, row.CaptureSessionID
 	}
-	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed, ForkOf: forkOf, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
+	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed,
+		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet, ForkOf: forkOf, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
 		VolumeGB: int(row.VolumeGb), VolumeBackupID: volumeBackup, VolumeNodeID: row.VolumeNodeID,
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,

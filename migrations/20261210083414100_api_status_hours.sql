@@ -1,4 +1,4 @@
--- filename: 20261209185118100_api_status_hours.sql
+-- filename: 20261210083414100_api_status_hours.sql
 -- ADR-20261209184217: an app's call status per UTC hour, for the seller's
 -- status view and the opt-in public block on an MCP listing. apid folds
 -- consumer usage events into it from memory (additive upserts), on every

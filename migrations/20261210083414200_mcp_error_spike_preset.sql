@@ -1,4 +1,4 @@
--- filename: 20261210015500100_mcp_error_spike_preset.sql
+-- filename: 20261210083414200_mcp_error_spike_preset.sql
 -- migration-compat: expand
 -- ADR-20261209184217 §4: the mcp_error_spike preset over the existing MCP
 -- protocol error-rate metric (alert_rules already accepts it, see
