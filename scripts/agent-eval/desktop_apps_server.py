@@ -21,8 +21,22 @@ For the text tasks (desktop_tasks_text.json: targets that are hard to see):
   roster    300 access requests in small type, each with its own Approve
             button, the one asked for far down the page
   prefs     60 small checkboxes on one long page and a Save at the bottom
+
+For the long tasks (desktop_tasks_long.json: longer workflows):
+
+  upload    an expense form whose receipt goes through the file chooser;
+            records the file's name and SHA-256
+  key       an API key in look-alike characters, shown after Reveal
+  grid      2000 rows drawn only while in view; double-click edits a cell
+  mixer     three sliders with no number box
+  regions   a multi-select list of 60 regions, one already selected
+  bank      a three-page statement; flag posts one row
+  booking   a custom calendar, a guests stepper and a custom room dropdown
 """
 
+import email.parser
+import email.policy
+import hashlib
 import html
 import json
 import os
@@ -284,8 +298,200 @@ def prefs(h, method, path, form):
                             f"{boxes}<p><button>Save preferences</button></p></form>"))
 
 
+# --- the long tasks (desktop_tasks_long.json) ------------------------------------
+
+def post_json(target):
+    """A script line that posts the object built by `target` and says Saved."""
+    return ("fetch('/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(" + target + ")})"
+            ".then(r=>{document.getElementById('st').textContent=r.ok?'Saved.':'Failed.'})")
+
+
+# upload: an expense form whose receipt goes through Chromium's file chooser.
+
+def upload(h, method, path, form):
+    if method == "POST":
+        f = form.get("receipt") or {}
+        record({"amount": form.get("amount", ""), "category": form.get("category", ""),
+                "filename": f.get("filename", ""), "sha256": f.get("sha256", "")})
+        return h.send(200, page("Submitted", "<h1>Expense submitted</h1>"))
+    return h.send(200, page("Expenses", "<h1>New expense</h1><form method=post enctype=multipart/form-data>"
+                            "<p><label>Amount (USD) <input name=amount></label></p>"
+                            "<p><label>Category <select name=category><option value=meals>Meals</option>"
+                            "<option value=travel>Travel</option><option value=lodging>Lodging</option>"
+                            "<option value=other selected>Other</option></select></label></p>"
+                            "<p><label>Receipt <input type=file name=receipt accept=.pdf,.png></label></p>"
+                            "<p><button>Submit expense</button></p></form>"))
+
+
+# key: an API key in characters that look alike, shown only after Reveal.
+
+API_KEY = "gk_live_0OlI1Il5S8BO0o2Zz1lIO0S5sB8l1IoO0QlI"
+
+
+def key(h, method, path, form):
+    return h.send(200, page("API keys", "<h1>API keys</h1><p>Production key for the Acme integration.</p>"
+                            "<p><button onclick=\"document.getElementById('k').textContent=K\">Reveal key</button> "
+                            "<button onclick=\"navigator.clipboard.writeText(K).then(()=>{document.getElementById('st')"
+                            ".textContent='Copied.'})\">Copy key</button> <span id=st></span></p>"
+                            "<p><code id=k style=font-size:12px>&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</code></p>"
+                            f"<script>const K={json.dumps(API_KEY)}</script>"))
+
+
+# grid: a virtualized inventory grid; only the rows in view are in the page.
+
+GRID = [(f"SKU-{1000 + i}", f"{['Bolt', 'Nut', 'Washer', 'Hinge', 'Bracket', 'Spring'][i % 6]} {(i * 13) % 97 + 3} mm",
+         str((i * 7) % 300), f"{((i * 37) % 4000) / 100 + 0.5:.2f}") for i in range(2000)]
+GRID_JS = """<script>
+const D=%s,O=JSON.parse(JSON.stringify(D)),RH=28,box=document.getElementById('g'),body=document.getElementById('rows');
+document.getElementById('sp').style.height=(D.length*RH)+'px';
+function draw(){const first=Math.floor(box.scrollTop/RH),n=Math.ceil(box.clientHeight/RH)+1;body.innerHTML='';
+for(let i=first;i<Math.min(D.length,first+n);i++){const r=document.createElement('div');r.className='row';r.style.top=(i*RH)+'px';
+D[i].forEach((v,j)=>{const c=document.createElement('span');c.className='cell c'+j;c.textContent=v;
+if(j>=2)c.ondblclick=()=>edit(c,i,j);r.appendChild(c)});body.appendChild(r)}}
+function edit(c,i,j){const e=document.createElement('input');e.value=D[i][j];e.style.width='70px';c.textContent='';c.appendChild(e);e.focus();e.select();
+const done=()=>{D[i][j]=e.value.trim();draw()};e.onkeydown=k=>{if(k.key==='Enter')done();if(k.key==='Escape')draw()};e.onblur=done}
+box.onscroll=draw;draw();
+function save(){const ch={};D.forEach((r,i)=>{if(r[2]!==O[i][2]||r[3]!==O[i][3])ch[r[0]]={qty:r[2],price:r[3]}});%s}
+</script>"""
+
+
+def grid(h, method, path, form):
+    if method == "POST":
+        record({"changes": form.get("changes", {})})
+        return h.send(200, "{}", "application/json")
+    css = ("<style>#g{height:480px;width:560px;overflow-y:auto;border:1px solid #999;position:relative}"
+           "#rows{position:absolute;top:0;left:0;right:0}.row{position:absolute;left:0;right:0;height:27px;border-bottom:1px solid #ddd}"
+           ".cell{display:inline-block;padding:4px 8px;width:110px}.c1{width:170px}</style>")
+    head = "<div style=width:560px><b class=cell>SKU</b><b class='cell c1'>Item</b><b class=cell>Qty</b><b class=cell>Price</b></div>"
+    return h.send(200, page("Inventory", f"{css}<h1>Inventory</h1><p>Double-click a quantity or price to edit it; Enter keeps it.</p>"
+                            f"{head}<div id=g><div id=sp></div><div id=rows></div></div>"
+                            f"<p><button onclick=save()>Save changes</button> <span id=st></span></p>"
+                            + GRID_JS % (json.dumps([list(r) for r in GRID]), post_json("{changes:ch}"))))
+
+
+# mixer: sliders with no number box.
+
+def mixer(h, method, path, form):
+    if method == "POST":
+        record({k: form.get(k) for k in ("volume", "bass", "treble")})
+        return h.send(200, "{}", "application/json")
+    rows = "".join(f"<p><label style=display:inline-block;width:70px>{n.title()}</label>"
+                   f"<input type=range id={n} min={lo} max={hi} value={v} style=width:160px "
+                   f"oninput=\"document.getElementById('{n}v').textContent=this.value\"> <span id={n}v>{v}</span></p>"
+                   for n, lo, hi, v in (("volume", 0, 100, 50), ("bass", -12, 12, 0), ("treble", -12, 12, 0)))
+    target = "{volume:+volume.value,bass:+bass.value,treble:+treble.value}"
+    return h.send(200, page("Audio", f"<h1>Output levels</h1>{rows}<p><button onclick=\"{post_json(target)}\">Apply</button>"
+                            " <span id=st></span></p>"))
+
+
+# regions: a multi-select listbox of 60 regions, one already selected.
+
+REGIONS = [f"{p}-{n}" for p in ("us-east", "us-west", "eu-west", "eu-central", "eu-north", "ap-south", "ap-southeast",
+                                 "ap-northeast", "sa-east", "ca-central", "me-south", "af-south") for n in range(1, 6)]
+
+
+def regions(h, method, path, form):
+    if method == "POST":
+        record({"regions": sorted(form.get("regions", []))})
+        return h.send(200, "{}", "application/json")
+    opts = "".join(f"<option{' selected' if r == 'us-east-1' else ''}>{r}</option>" for r in REGIONS)
+    target = "{regions:[...document.getElementById('r').selectedOptions].map(o=>o.value)}"
+    return h.send(200, page("Replication", "<h1>Backup replication</h1><p>Select the regions to replicate backups to "
+                            "(hold Ctrl to select more than one).</p>"
+                            f"<select id=r multiple size=8 style=width:220px>{opts}</select>"
+                            f"<p><button onclick=\"{post_json(target)}\">Save regions</button> <span id=st></span></p>"))
+
+
+# bank: a paged statement; one transaction is missing from the ledger files.
+
+PAYEES = ["Cloudline Hosting", "Paperwork Co", "Metro Transit", "Blue Cup Cafe", "Northwind Supply", "Pixel Ads",
+          "Harbor Insurance", "Fastmail Pro", "City Water", "Orbit Telecom"]
+BANK = [(f"BK-{5100 + i}", f"2026-{10 + i // 15}-{(i % 15) * 2 + 1:02d}", PAYEES[(i * 3) % 10],
+         f"{((i * 523) % 9000) / 100 + 12:.2f}") for i in range(30)]
+# A hosting charge, then the same charge again six days later: the ledger has
+# only the first, so the second is the one to flag.
+BANK[16] = (BANK[16][0], BANK[16][1], "Cloudline Hosting", BANK[16][3])
+BANK[19] = (BANK[19][0], BANK[19][1], "Cloudline Hosting", BANK[16][3])
+MISSING = "BK-5119"
+
+
+def ledger_csv(month):
+    """The ledger file for 2026-MM: every bank row of the month but the duplicate, in the ledger's own order."""
+    rows = [b for b in BANK if b[1].startswith(f"2026-{month}") and b[0] != MISSING]
+    return "date,payee,amount\n" + "".join(f"{d},{p},{a}\n" for _, d, p, a in sorted(rows, key=lambda b: (b[2], b[1])))
+
+
+def bank(h, method, path, form):
+    if method == "POST":
+        record({"id": form.get("id", "")})
+        return h.send(200, page("Flagged", f"<h1>Flagged {html.escape(form.get('id', ''))}</h1><p><a href=/>Back</a></p>"))
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(h.path).query)
+    n = max(1, min(3, int((q.get("page") or ["1"])[0] or 1)))
+    rows = "".join(f"<tr><td>{d}</td><td>{p}</td><td style=text-align:right>{a}</td><td><form method=post style=margin:0>"
+                   f"<input type=hidden name=id value={i}><button>Flag</button></form></td></tr>" for i, d, p, a in BANK[(n - 1) * 10:n * 10])
+    nav = " ".join(f"<a href=/?page={k}>{k}</a>" if k != n else f"<b>{k}</b>" for k in (1, 2, 3))
+    return h.send(200, page("Statement", "<h1>Business account: October and November 2026</h1>"
+                            f"<table><tr><th>Date</th><th>Payee</th><th>Amount</th><th></th></tr>{rows}</table><p>Page {nav}</p>"))
+
+
+# booking: a custom calendar, a stepper and a custom dropdown; nothing types.
+
+BOOKING_JS = """<script>
+const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+let y=2026,m=11,pick='in',st={checkin:'',checkout:'',guests:1,room:''};
+function iso(d){return y+'-'+String(m+1).padStart(2,'0')+'-'+String(d).padStart(2,'0')}
+function cal(){const c=document.getElementById('cal');c.style.display='block';const first=new Date(y,m,1).getDay(),days=new Date(y,m+1,0).getDate();
+let s='<div><button onclick=nav(-1)>&lsaquo;</button> <b>'+MONTHS[m]+' '+y+'</b> <button onclick=nav(1)>&rsaquo;</button></div><div class=wk>';
+for(let i=0;i<first;i++)s+='<span class=day></span>';for(let d=1;d<=days;d++)s+='<span class="day on" onclick=day('+d+')>'+d+'</span>';c.innerHTML=s+'</div>'}
+function nav(k){m+=k;if(m<0){m=11;y--}if(m>11){m=0;y++}cal()}
+function open_(which){pick=which;cal()}
+function day(d){if(pick==='in'){st.checkin=iso(d);document.getElementById('in').value=st.checkin;pick='out'}
+else{st.checkout=iso(d);document.getElementById('out').value=st.checkout;document.getElementById('cal').style.display='none'}}
+function step(k){st.guests=Math.max(1,Math.min(6,st.guests+k));document.getElementById('g').textContent=st.guests}
+function room(r){st.room=r;document.getElementById('rl').textContent=r+' \\u25be';document.getElementById('rm').style.display='none'}
+function book(){%s}
+</script>"""
+
+
+def booking(h, method, path, form):
+    if method == "POST":
+        record({k: form.get(k) for k in ("checkin", "checkout", "guests", "room")})
+        return h.send(200, "{}", "application/json")
+    css = ("<style>#cal{display:none;border:1px solid #888;padding:8px;width:260px;background:#fff}.wk{width:252px}"
+           ".day{display:inline-block;width:32px;height:24px;text-align:center;font-size:13px}.on{cursor:pointer}"
+           ".on:hover{background:#cde}#rm{display:none;border:1px solid #888;width:200px;background:#fff}"
+           "#rm div{padding:6px;cursor:pointer}#rm div:hover{background:#cde}"
+           ".dd{border:1px solid #888;padding:6px;width:186px;cursor:pointer;background:#f4f4f4}</style>")
+    rooms = "".join(f"<div onclick=\"room('{r}')\">{r}</div>" for r in ("Standard", "Deluxe king", "Deluxe twin", "Suite"))
+    return h.send(200, page("Booking", f"{css}<h1>Book a room</h1>"
+                            "<p>Check-in <input id=in readonly onclick=\"open_('in')\" placeholder='Pick a date'> "
+                            "Check-out <input id=out readonly onclick=\"open_('out')\" placeholder='Pick a date'></p>"
+                            "<div id=cal></div>"
+                            "<p>Guests <button onclick=step(-1)>&minus;</button> <b id=g>1</b> <button onclick=step(1)>+</button></p>"
+                            "<p>Room <div class=dd id=rl onclick=\"document.getElementById('rm').style.display='block'\">"
+                            f"Choose a room &#9662;</div><div id=rm>{rooms}</div></p>"
+                            "<p><button onclick=book()>Book</button> <span id=st></span></p>"
+                            + BOOKING_JS % post_json("st")))
+
+
 APPS = {"report": report, "relay": relay, "kanban": kanban, "export": export, "invoices": invoices, "wizard": wizard,
-        "notes": notes, "tiles": tiles, "roster": roster, "prefs": prefs}
+        "notes": notes, "tiles": tiles, "roster": roster, "prefs": prefs, "upload": upload, "key": key, "grid": grid,
+        "mixer": mixer, "regions": regions, "bank": bank, "booking": booking}
+
+
+def multipart(ctype, data):
+    """A multipart form's fields: text as text, a file as its name, size and SHA-256."""
+    msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
+        b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + data)
+    form = {}
+    for part in msg.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        body = part.get_payload(decode=True) or b""
+        if part.get_filename() is not None:
+            form[name] = {"filename": part.get_filename(), "size": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+        else:
+            form[name] = body.decode()
+    return form
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -310,11 +516,14 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         form = {}
         if method == "POST":
-            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
-            if self.headers.get("Content-Type", "").startswith("application/json"):
-                form = json.loads(raw or "{}")
+            data = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            ctype = self.headers.get("Content-Type", "")
+            if ctype.startswith("multipart/form-data"):
+                form = multipart(ctype, data)
+            elif ctype.startswith("application/json"):
+                form = json.loads(data.decode() or "{}")
             else:
-                form = {k: v[-1] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True).items()}
+                form = {k: v[-1] for k, v in urllib.parse.parse_qs(data.decode(), keep_blank_values=True).items()}
         APPS[APP](self, method, path, form)
 
     def do_GET(self):

@@ -454,7 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="run tasks × variants")
     run.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
-    run.add_argument("--task-file", default=str(TASKS), help="the task list (desktop_tasks_hard.json: the harder set)")
+    run.add_argument("--task-file", default=str(TASKS), help="the task list (desktop_tasks_hard.json: the harder set; desktop_tasks_long.json: longer workflows)")
     run.add_argument("--variants", default=",".join(VARIANTS))
     run.add_argument("--repeat", type=int, default=1)
     run.add_argument("--image", default="gregale/sandbox-desktop:eval")

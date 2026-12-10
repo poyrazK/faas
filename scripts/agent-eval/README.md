@@ -262,6 +262,14 @@ it with `tree` on an image built with `tesseract-ocr`.
 `desktop_tasks_text.json` (`--task-file`) holds targets that are hard to see,
 where text answers should matter: labels drawn on a canvas, one row's button
 far down 300 rows of small type, and two checkboxes among 60.
+`desktop_tasks_long.json` holds longer tasks aimed at what still breaks
+desktop agents once the hard set passes: Chromium's file chooser deep in a
+folder tree with look-alike files, a key in look-alike characters saved to a
+hidden folder, a virtualized grid whose row is not in the page until scrolled
+to, sliders with no number box, a scrolling multi-select list, a ledger in
+files reconciled against a paged statement, a custom calendar across months,
+and a terminal check that reports one config problem at a time. Its web apps
+are in `desktop_apps_server.py`, and the check script is `desktop_config_check.py`.
 
 ```sh
 docker build -f images/sandbox-desktop.Dockerfile -t gregale/sandbox-desktop:eval .   # on the desktop host
