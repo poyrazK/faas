@@ -571,16 +571,25 @@ export function securityConfig(env) {
 
 // AUTH_EMAIL_* select the HTTPS email provider. Without them, flows that send
 // email fail with email_provider_unconfigured instead of trying SMTP.
+// "gregale" is Gregale's own email (ADR-20261209094951 §6): no API key; the
+// app sends with its workload identity through an email binding.
 export function emailConfig(env) {
   const provider = env.AUTH_EMAIL_PROVIDER ?? ''
   if (provider === '') {
     if (env.AUTH_EMAIL_API_KEY || env.AUTH_EMAIL_FROM) throw new Error('AUTH_EMAIL_PROVIDER is required with AUTH_EMAIL_API_KEY or AUTH_EMAIL_FROM')
     return null
   }
-  if (!['resend', 'postmark'].includes(provider)) throw new Error('AUTH_EMAIL_PROVIDER must be resend or postmark')
-  if (typeof env.AUTH_EMAIL_API_KEY !== 'string' || env.AUTH_EMAIL_API_KEY.length < 8 || /\s/.test(env.AUTH_EMAIL_API_KEY)) throw new Error('AUTH_EMAIL_API_KEY is required')
+  if (!['resend', 'postmark', 'gregale'].includes(provider)) throw new Error('AUTH_EMAIL_PROVIDER must be resend, postmark or gregale')
   const from = env.AUTH_EMAIL_FROM ?? ''
   if (!/^([^<>\r\n]{1,100} <[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+>|[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+)$/.test(from)) throw new Error('AUTH_EMAIL_FROM must be an address or "Name <address>"')
+  if (provider === 'gregale') {
+    if (env.AUTH_EMAIL_API_KEY) throw new Error('AUTH_EMAIL_API_KEY is not used with the gregale provider')
+    const url = env.GREGALE_EMAIL_URL || (env.GREGALE_API_URL ? `${env.GREGALE_API_URL.replace(/\/+$/, '')}/v1/email` : '')
+    if (!/^https?:\/\/[^\s]+$/.test(url)) throw new Error('the gregale email provider needs GREGALE_EMAIL_URL or GREGALE_API_URL')
+    if (!/^http:\/\/127\.0\.0\.1:\d+\/\S*$/.test(env.FAAS_WORKLOAD_IDENTITY_ENDPOINT ?? '')) throw new Error('the gregale email provider needs the workload identity endpoint')
+    return { provider, from, url: url.replace(/\/+$/, ''), identity: env.FAAS_WORKLOAD_IDENTITY_ENDPOINT }
+  }
+  if (typeof env.AUTH_EMAIL_API_KEY !== 'string' || env.AUTH_EMAIL_API_KEY.length < 8 || /\s/.test(env.AUTH_EMAIL_API_KEY)) throw new Error('AUTH_EMAIL_API_KEY is required')
   return { provider, apiKey: env.AUTH_EMAIL_API_KEY, from }
 }
 

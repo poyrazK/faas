@@ -172,16 +172,49 @@ const providers = {
     headers: { 'X-Postmark-Server-Token': config.apiKey, Accept: 'application/json' },
     body: { From: config.from, To: m.to, Subject: m.subject, TextBody: m.text, HtmlBody: m.html, MessageStream: 'outbound' },
   }),
+  // Gregale's own email (ADR-20261209094951 §6): a gregale:email workload
+  // token from the guest's loopback identity endpoint, no stored key.
+  gregale: (config, m, idempotencyKey, token) => ({
+    url: `${config.url}/messages`,
+    headers: { Authorization: `Bearer ${token}`, ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
+    body: { from: config.from, to: [m.to], subject: m.subject, text: m.text, html: m.html },
+  }),
+}
+
+// emailAudience is the workload token audience Gregale's email accepts.
+export const emailAudience = 'gregale:email'
+
+// workloadToken caches the identity endpoint's token until a minute before
+// it expires; a fetch failure is the provider being unavailable.
+function workloadToken(config, fetchImpl) {
+  let cached = null
+  return async () => {
+    if (cached && cached.until > Date.now()) return cached.token
+    let body
+    try {
+      const url = new URL(config.identity)
+      url.searchParams.set('audience', emailAudience)
+      const response = await fetchImpl(url.toString(), { signal: AbortSignal.timeout(limits.emailTimeoutMs), redirect: 'error' })
+      body = response.ok ? await response.json() : null
+    } catch {
+      body = null
+    }
+    if (typeof body?.access_token !== 'string' || body.access_token === '') throw new EmailError(503, 'email_provider_unavailable')
+    const seconds = Number.isFinite(body.expires_in) ? body.expires_in : 300
+    cached = { token: body.access_token, until: Date.now() + Math.max(0, seconds - 60) * 1000 }
+    return cached.token
+  }
 }
 
 // createMailer returns null when no provider is configured.
 export function createMailer(config, fetchImpl = fetch) {
   if (!config?.provider) return null
   const build = providers[config.provider]
+  const token = config.provider === 'gregale' ? workloadToken(config, fetchImpl) : async () => null
   return {
     async send(m, idempotencyKey) {
       if (typeof m.to !== 'string' || !m.to.includes('@')) throw new EmailError(400, 'missing_recipient')
-      const request = build(config, m, idempotencyKey)
+      const request = build(config, m, idempotencyKey, await token())
       let response
       try {
         response = await fetchImpl(request.url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...request.headers }, body: JSON.stringify(request.body), signal: AbortSignal.timeout(limits.emailTimeoutMs), redirect: 'error' })

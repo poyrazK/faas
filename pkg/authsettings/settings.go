@@ -367,11 +367,12 @@ func (c Change) Secrets() (map[string]string, []string, error) {
 		if c.Email.Provider == "" {
 			unset = append(unset, EmailSecrets...)
 		} else {
-			email, err := c.Email.secrets()
+			email, removed, err := c.Email.secrets()
 			if err != nil {
 				return nil, nil, err
 			}
 			maps.Copy(set, email)
+			unset = append(unset, removed...)
 		}
 	}
 	if c.SSO != nil {
