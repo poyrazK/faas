@@ -1,10 +1,10 @@
--- filename: 20261210174926100_sandbox_network_revision.sql
+-- filename: 20261210204506100_sandbox_network_revision.sql
 -- migration-compat: expand
 
 -- +goose Up
 -- New columns on sandbox_sessions with constant defaults, added without
 -- rewriting rows; their CHECK is NOT VALID, so adding it locks
--- sandbox_sessions briefly without scanning it. 20261210174926200 validates
+-- sandbox_sessions briefly without scanning it. 20261210204506200 validates
 -- it.
 SET LOCAL lock_timeout = '5s';
 -- ADR-20261210094342 §3: a running session's network policy can change.
