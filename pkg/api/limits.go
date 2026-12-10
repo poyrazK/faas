@@ -12934,6 +12934,17 @@ var (
 	SandboxBrowserExtractDataMaxBytes        = 64 << 10
 	SandboxBrowserExtractTimeoutSec          = 120
 	SandboxBrowserExtractsPerSessionMax      = 50
+	// The model name is at most SandboxBrowserExtractModelMaxChars and a
+	// schema nests at most SandboxBrowserExtractSchemaMaxDepth deep; a
+	// failure's detail is cut to SandboxBrowserExtractErrorDetailMaxBytes and
+	// quotes at most SandboxBrowserExtractInvalidAnswerMaxBytes of an answer
+	// that did not match; each outboundd runs SandboxExtractWorkersPerNode
+	// extractions at a time, so one slow provider does not hold the queue.
+	SandboxBrowserExtractModelMaxChars         = 200
+	SandboxBrowserExtractSchemaMaxDepth        = 16
+	SandboxBrowserExtractErrorDetailMaxBytes   = 2_000
+	SandboxBrowserExtractInvalidAnswerMaxBytes = 4 << 10
+	SandboxExtractWorkersPerNode               = 8
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.

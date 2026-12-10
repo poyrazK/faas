@@ -59,12 +59,31 @@ func (s *Sandboxes) handOffExtraction(ctx context.Context, as *actionSession, id
 		return false, extractFailure(api.CodeSandboxExtractFailed, "the action is no longer this session's")
 	}
 	s.actions.mu.Lock()
-	if as.running == id {
+	running := as.running == id
+	if running {
 		as.extracting = true
 		as.deadline = s.now().Add(extractTimeout() + sandboxActionSlack)
 	}
 	s.actions.mu.Unlock()
+	if !running {
+		// The action ended meanwhile (it ran out of time): nobody reads an
+		// answer, so the model is not asked.
+		s.dropExtraction(ctx, id)
+		return false, extractFailure(api.CodeSandboxExtractTimeout, "the action ended before the page reached the model")
+	}
 	return true, nil
+}
+
+// dropExtraction deletes an action's extraction row, if it has one, so
+// outboundd never asks the model for an answer nobody reads.
+func (s *Sandboxes) dropExtraction(ctx context.Context, actionID string) {
+	store := s.extractionStore()
+	if store == nil {
+		return
+	}
+	if err := store.DeleteSandboxExtraction(context.WithoutCancel(ctx), actionID); err != nil {
+		s.log.Warn("agentd: delete sandbox extraction", "action_id", actionID, "err", err)
+	}
 }
 
 // endExtractions ends the actions of sessions whose extraction has its
@@ -92,9 +111,7 @@ func (s *Sandboxes) endExtractions(ctx context.Context, sessions []*actionSessio
 		}
 		code, output := extractEnd(e)
 		s.endAction(ctx, as, e.ActionID, &code, output, agentstore.SandboxActionKept{})
-		if err := store.DeleteSandboxExtraction(context.WithoutCancel(ctx), e.ActionID); err != nil {
-			s.log.Warn("agentd: delete sandbox extraction", "action_id", e.ActionID, "err", err)
-		}
+		s.dropExtraction(ctx, e.ActionID)
 	}
 }
 

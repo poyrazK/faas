@@ -179,13 +179,20 @@ func (s *Sandboxes) PumpActionsOnce(ctx context.Context) error {
 	}
 	s.actions.mu.Unlock()
 	for _, as := range overdue {
-		if as.extracting {
+		s.actions.mu.Lock()
+		running, extracting, extract := as.running, as.extracting, as.extract != nil
+		s.actions.mu.Unlock()
+		if extracting {
 			code := 1
-			s.endAction(ctx, as, as.running, &code, extractFailure(api.CodeSandboxExtractTimeout,
+			s.endAction(ctx, as, running, &code, extractFailure(api.CodeSandboxExtractTimeout,
 				"the model did not answer within the extraction's time"), agentstore.SandboxActionKept{})
-			continue
+		} else {
+			s.endAction(ctx, as, running, nil, []byte("the action did not finish within its timeout"), agentstore.SandboxActionKept{})
 		}
-		s.endAction(ctx, as, as.running, nil, []byte("the action did not finish within its timeout"), agentstore.SandboxActionKept{})
+		if extract {
+			// An extraction handed off just now is no longer read.
+			s.dropExtraction(ctx, running)
+		}
 	}
 	s.endExtractions(ctx, extracting)
 	if len(idle) == 0 {

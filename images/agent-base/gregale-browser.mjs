@@ -88,7 +88,7 @@
 //                                            case (ADR-20261208072512 §2)
 //   gregale-browser act extract [--selector-b64 B64]
 //                                            print the active tab, or the
-//                                            selector's first element, as
+//                                            elements a selector matches, as
 //                                            {url, title, text, truncated}
 //                                            in compact Markdown for an
 //                                            extraction (ADR-20261210083758
@@ -5116,7 +5116,7 @@ async function pdfActMain(argv) {
 
 // --- Extraction (ADR-20261210083758 §2) -------------------------------------
 
-// act extract reads the active tab, or the first element a selector
+// act extract reads the active tab, or every element a selector
 // matches, as compact Markdown for the model call outboundd makes; no model
 // is called here.
 
@@ -5179,12 +5179,14 @@ export function extractArgs(argv) {
 export function extractScript(selector, maxChars = EXTRACT_MAX_CHARS) {
   return `(() => {
   const selector = ${JSON.stringify(String(selector || ''))}, maxChars = ${Number(maxChars)};
-  let root = document.body || document.documentElement;
+  let roots = [document.body || document.documentElement];
   if (selector) {
-    let found = null;
-    try { found = document.querySelector(selector); } catch (e) { return { bad_selector: String(e && e.message || e) }; }
-    if (!found) return { no_match: true };
-    root = found;
+    let found = [];
+    try { found = Array.from(document.querySelectorAll(selector)); } catch (e) { return { bad_selector: String(e && e.message || e) }; }
+    // A match inside another match is read with it, not twice.
+    found = found.filter((el) => !found.some((other) => other !== el && other.contains(el)));
+    if (!found.length) return { no_match: true };
+    roots = found;
   }
   const out = [];
   let size = 0, truncated = false;
@@ -5193,7 +5195,7 @@ export function extractScript(selector, maxChars = EXTRACT_MAX_CHARS) {
     if (size + s.length > maxChars) { out.push(s.slice(0, maxChars - size)); size = maxChars; truncated = true; return; }
     out.push(s); size += s.length;
   };
-  const clean = (v) => String(v || '').replace(/\\s+/g, ' ').trim();
+  const clean = (v) => String(v || '').replace(/\\u0000/g, '').replace(/\\s+/g, ' ').trim();
   const abs = (href) => { try { return new URL(href, document.baseURI).href; } catch (e) { return ''; } };
   const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'CANVAS', 'IFRAME', 'OBJECT', 'EMBED', 'HEAD', 'META', 'LINK']);
   const block = new Set(['P', 'DIV', 'SECTION', 'ARTICLE', 'MAIN', 'HEADER', 'FOOTER', 'NAV', 'ASIDE', 'UL', 'OL', 'TABLE',
@@ -5259,8 +5261,15 @@ export function extractScript(selector, maxChars = EXTRACT_MAX_CHARS) {
       if (block.has(tag)) push('\\n');
     }
   };
-  walk(root, 0);
-  const text = out.join('').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+  if (selector) {
+    // Each match is read with its own element (a matched heading keeps its
+    // #), the matches apart.
+    roots.forEach((r, i) => { if (i) push('\\n\\n'); walk({ childNodes: [r] }, 0); });
+  } else {
+    walk(roots[0], 0);
+  }
+  // Postgres keeps no NUL in text.
+  const text = out.join('').replace(/\\u0000/g, '').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
   return { url: String(location.href).slice(0, 8192), title: clean(document.title).slice(0, 1000), text, truncated };
 })()`;
 }

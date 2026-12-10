@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -77,6 +78,10 @@ type Message struct {
 	Content string `json:"content"`
 }
 
+// pageClose finds what could read as the page block's end: "</page" in
+// any case, with any spacing after the "<" or "/".
+var pageClose = regexp.MustCompile(`(?i)<\s*/\s*page`)
+
 // Messages are the first call's messages (§3): the fixed system prompt, and
 // the instruction with the page as the user's message.
 func Messages(instruction string, page api.SandboxBrowserExtractPage) []Message {
@@ -91,8 +96,8 @@ func Messages(instruction string, page api.SandboxBrowserExtractPage) []Message 
 		b.WriteString("(The page text was cut at its end.)\n")
 	}
 	b.WriteString("\n<page>\n")
-	// The page cannot close its own block.
-	b.WriteString(strings.ReplaceAll(page.Text, "</page>", "</ page>"))
+	// The page cannot close its own block, in any case or spacing.
+	b.WriteString(pageClose.ReplaceAllString(page.Text, "&lt;/page"))
 	b.WriteString("\n</page>")
 	return []Message{{Role: "system", Content: SystemPrompt}, {Role: "user", Content: b.String()}}
 }
@@ -180,6 +185,10 @@ func Check(answer string, schema *Schema) (json.RawMessage, string) {
 	if err := schema.Validate(value); err != nil {
 		return nil, detail(err)
 	}
+	if hasNUL(value) {
+		// Postgres keeps no NUL in jsonb.
+		return nil, "it has a NUL character (\\u0000) in a string"
+	}
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, []byte(text)); err != nil {
 		return nil, "it is not JSON"
@@ -219,4 +228,25 @@ func Cut(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// hasNUL reports whether a decoded JSON value has a NUL in a string or key.
+func hasNUL(v any) bool {
+	switch t := v.(type) {
+	case string:
+		return strings.ContainsRune(t, 0)
+	case []any:
+		for _, e := range t {
+			if hasNUL(e) {
+				return true
+			}
+		}
+	case map[string]any:
+		for k, e := range t {
+			if strings.ContainsRune(k, 0) || hasNUL(e) {
+				return true
+			}
+		}
+	}
+	return false
 }

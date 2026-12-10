@@ -7,6 +7,7 @@ package outbound
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -114,5 +115,24 @@ func TestSandboxExtractWorker(t *testing.T) {
 	}
 	if row, ok := backend.AIUsageRollup("mine", AIUsageCallerSandboxExtract, "gpt-4o-mini"); !ok || row.Requests != 4 {
 		t.Fatalf("sandbox_extract rollup = %+v, %v", row, ok)
+	}
+}
+
+type unreadableResolver struct{}
+
+func (unreadableResolver) Integration(context.Context, string) (Integration, error) {
+	return Integration{}, errors.New("connection refused")
+}
+
+// An integration that could not be read is not reported as missing.
+func TestSandboxExtractWorkerUnreadableIntegration(t *testing.T) {
+	store := &fakeExtractStore{done: map[string]SandboxExtractResult{},
+		jobs: []SandboxExtractJob{{ActionID: "a", AccountID: uuid.NewString(), IntegrationID: uuid.NewString(), CreatedAt: time.Now()}}}
+	worker := &SandboxExtractWorker{Store: store, Handler: &Handler{Resolver: unreadableResolver{}}}
+	if processed, err := worker.ProcessOne(context.Background()); !processed || err != nil {
+		t.Fatalf("ProcessOne = %v, %v", processed, err)
+	}
+	if r := store.done["a"]; r.ErrorCode != api.CodeSandboxExtractFailed || r.Usage.Calls != 0 {
+		t.Fatalf("unreadable integration = %+v", r)
 	}
 }

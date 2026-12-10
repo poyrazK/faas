@@ -51,7 +51,7 @@ names, the same way agent runs do (ADR-20261027090010 §7).
   (2,000) characters.
 - `selector` is an optional CSS selector, at most
   `SandboxBrowserExtractSelectorMaxChars` (500) characters. The extraction
-  reads only the first element it matches.
+  reads every element it matches (a match inside another is read once, with it).
 - `integration_id` must be one of the account's customer AI integrations,
   and `model` (1–200 characters) a model it serves. apid checks the
   integration when the action is created. The model is checked when the

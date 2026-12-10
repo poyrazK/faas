@@ -26,7 +26,7 @@ type SandboxBrowserExtract struct {
 	Model string `json:"model"`
 	// Instruction says what to extract, beside the schema.
 	Instruction string `json:"instruction,omitempty"`
-	// Selector narrows the page to the first element it matches.
+	// Selector narrows the page to the elements it matches.
 	Selector string `json:"selector,omitempty"`
 	// Schema is a JSON Schema (draft 2020-12) whose top level is an object.
 	Schema json.RawMessage `json:"schema"`
@@ -83,12 +83,6 @@ const (
 // sandboxExtractIntegrationID is an AI gateway integration ID: a UUID.
 var sandboxExtractIntegrationID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// SandboxBrowserExtractModelMaxChars bounds extract.model.
-const SandboxBrowserExtractModelMaxChars = 200
-
-// SandboxBrowserExtractSchemaMaxDepth bounds how deep a schema nests (§1).
-const SandboxBrowserExtractSchemaMaxDepth = 16
-
 // ValidateSandboxBrowserExtract says why e is not what kind takes, or "".
 // Store, apid and vmmd apply the same rules; apid and outboundd also
 // compile the schema (sandboxextract.CompileSchema).
@@ -116,6 +110,9 @@ func ValidateSandboxBrowserExtract(kind string, e *SandboxBrowserExtract) string
 		return "extract.schema is a JSON Schema whose top level is an object"
 	case len(e.Schema) > SandboxBrowserExtractSchemaMaxBytes:
 		return "extract.schema is at most " + strconv.Itoa(SandboxBrowserExtractSchemaMaxBytes) + " bytes"
+	case bytes.Contains(e.Schema, []byte(`\u0000`)):
+		// Postgres keeps no NUL in jsonb.
+		return `extract.schema has a NUL character (\u0000)`
 	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(e.Schema, &top); err != nil {

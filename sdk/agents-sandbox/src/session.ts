@@ -129,6 +129,11 @@ export type GregaleStorageStateLoaded = { cookies: number; origins: number; skip
 /** The largest storage state a session imports or exports: 4 MiB. */
 const STORAGE_STATE_MAX_BYTES = 4 << 20;
 
+// How long extract() waits for its action: the page read (an action's
+// usual 120 s wait), the model's answer (pkg/api's
+// SandboxBrowserExtractTimeoutSec, 120 s) and agentd's slack.
+const EXTRACT_TIMEOUT_MS = 120_000 + 120_000 + 30_000;
+
 /**
  * A JavaScript dialog a page action's result reports (ADR-20261206152828
  * §4): `result.dialogs` lists those that opened during the action, and
@@ -1172,7 +1177,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    * `sandbox_extract_invalid_output`) in the error's details.
    */
   async extract<T = unknown>(options: GregaleExtractOptions): Promise<GregaleExtracted<T>> {
-    const res = await this.browserAction({ kind: 'extract', extract: options });
+    const res = await this.browserAction({ kind: 'extract', extract: options }, { timeoutMs: EXTRACT_TIMEOUT_MS });
     if (res.exitCode !== 0 || res.result === undefined) {
       let failed: { code?: string; detail?: string } = {};
       try {

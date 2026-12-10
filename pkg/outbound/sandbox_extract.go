@@ -12,11 +12,13 @@ package outbound
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -59,19 +61,33 @@ type SandboxExtractWorker struct {
 	// Interval regardless.
 	Wake     <-chan struct{}
 	Interval time.Duration
-	Log      *slog.Logger
-	Now      func() time.Time
+	// Workers is how many extractions run at a time, so one slow provider
+	// does not hold every account's queue; api.SandboxExtractWorkersPerNode
+	// when zero.
+	Workers int
+	Log     *slog.Logger
+	Now     func() time.Time
 }
 
 // sandboxExtractCode is a code sandbox_extractions.error_code keeps.
 var sandboxExtractCode = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
 
-// sandboxExtractInvalidAnswerMaxBytes bounds the answer an invalid_output
-// failure quotes (§3).
-const sandboxExtractInvalidAnswerMaxBytes = 4 << 10
-
-// Run processes extractions until ctx ends.
+// Run processes extractions with Workers loops until ctx ends; each claims
+// its own row (FOR UPDATE SKIP LOCKED).
 func (w *SandboxExtractWorker) Run(ctx context.Context) {
+	workers := w.Workers
+	if workers <= 0 {
+		workers = api.SandboxExtractWorkersPerNode
+	}
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() { w.loop(ctx) })
+	}
+	wg.Wait()
+}
+
+// loop claims and runs extractions one at a time until ctx ends.
+func (w *SandboxExtractWorker) loop(ctx context.Context) {
 	interval := w.Interval
 	if interval <= 0 {
 		interval = 2 * time.Second
@@ -108,14 +124,24 @@ func (w *SandboxExtractWorker) ProcessOne(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	result := w.extract(ctx, job)
-	if err := w.Store.CompleteSandboxExtraction(context.WithoutCancel(ctx), job.ActionID, result); err != nil {
+	err = w.Store.CompleteSandboxExtraction(context.WithoutCancel(ctx), job.ActionID, result)
+	if err != nil && result.ErrorCode == "" {
+		// The answer could not be kept: the action still ends now, with why,
+		// rather than at its timeout as if the model never answered.
+		failed := sandboxExtractFailure(api.CodeSandboxExtractFailed, "the model's answer could not be kept", result.Usage)
+		failed.AIRequestID = result.AIRequestID
+		if retryErr := w.Store.CompleteSandboxExtraction(context.WithoutCancel(ctx), job.ActionID, failed); retryErr == nil {
+			return true, fmt.Errorf("keep sandbox extraction %s's answer: %w", job.ActionID, err)
+		}
+	}
+	if err != nil {
 		return true, fmt.Errorf("complete sandbox extraction %s: %w", job.ActionID, err)
 	}
 	return true, nil
 }
 
 func sandboxExtractFailure(code, detail string, usage api.SandboxBrowserExtractUsage) SandboxExtractResult {
-	return SandboxExtractResult{ErrorCode: code, ErrorDetail: sandboxextract.Cut(detail, 2000), Usage: usage}
+	return SandboxExtractResult{ErrorCode: code, ErrorDetail: sandboxextract.Cut(detail, api.SandboxBrowserExtractErrorDetailMaxBytes), Usage: usage}
 }
 
 // extract asks the model, once more when its first answer does not match
@@ -124,6 +150,9 @@ func (w *SandboxExtractWorker) extract(ctx context.Context, job SandboxExtractJo
 	var usage api.SandboxBrowserExtractUsage
 	integration, err := w.Handler.Resolver.Integration(ctx, job.IntegrationID)
 	principal := internalPrincipal{accountID: job.AccountID, caller: AIUsageCallerSandboxExtract}
+	if err != nil && !errors.Is(err, ErrIntegrationNotFound) {
+		return sandboxExtractFailure(api.CodeSandboxExtractFailed, "the AI integration could not be read; retry the extract", usage)
+	}
 	if err != nil || !internalAllowed(integration, principal) {
 		return sandboxExtractFailure(api.CodeSandboxExtractIntegration,
 			"the AI integration "+job.IntegrationID+" is not one of this account's AI gateway integrations", usage)
@@ -165,7 +194,7 @@ func (w *SandboxExtractWorker) extract(ctx context.Context, job SandboxExtractJo
 		}
 		answer, err := sandboxextract.ParseResponse(call.body)
 		if err != nil {
-			return SandboxExtractResult{ErrorCode: api.CodeSandboxExtractFailed, ErrorDetail: sandboxextract.Cut(err.Error(), 2000),
+			return SandboxExtractResult{ErrorCode: api.CodeSandboxExtractFailed, ErrorDetail: sandboxextract.Cut(err.Error(), api.SandboxBrowserExtractErrorDetailMaxBytes),
 				AIRequestID: requestID, Usage: usage}
 		}
 		data, problem := sandboxextract.Check(answer.Text, schema)
@@ -179,7 +208,7 @@ func (w *SandboxExtractWorker) extract(ctx context.Context, job SandboxExtractJo
 		// The detail quotes the answer, cut to 4 KiB (§3).
 		return SandboxExtractResult{ErrorCode: api.CodeSandboxExtractInvalidOutput, AIRequestID: requestID, Usage: usage,
 			ErrorDetail: "the model's answer does not match the schema (" + sandboxextract.Cut(problem, 500) + "); its answer: " +
-				sandboxextract.Cut(answer.Text, sandboxExtractInvalidAnswerMaxBytes)}
+				sandboxextract.Cut(answer.Text, api.SandboxBrowserExtractInvalidAnswerMaxBytes)}
 	}
 	return sandboxExtractFailure(api.CodeSandboxExtractFailed, "the model did not answer", usage)
 }

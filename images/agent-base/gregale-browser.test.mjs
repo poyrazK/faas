@@ -1475,6 +1475,12 @@ function fakeDOM(body, { title = 'Shop', href = 'https://shop.example/p/1' } = {
       }
       return all.find((e) => matches(e, sel)) || null;
     },
+    querySelectorAll(sel) {
+      if (sel.includes('!')) {
+        throw new SyntaxError(`'${sel}' is not a valid selector`);
+      }
+      return all.filter((e) => matches(e, sel));
+    },
   };
   return { document, location: { href }, getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), CSS: { escape: (s) => s }, URL };
 }
@@ -1485,6 +1491,12 @@ function el(tag, attrs = {}, ...kids) {
     value: attrs.value, checked: attrs.checked === true,
     childNodes: kids.map((k) => (typeof k === 'string' ? { nodeType: 3, nodeValue: k } : k)),
     getAttribute(n) { return n in attrs ? String(attrs[n]) : null; },
+    contains(other) {
+      for (let p = other; p; p = p.parentElement) {
+        if (p === this) return true;
+      }
+      return false;
+    },
     checkVisibility() { return attrs.style !== 'display:none'; },
     closest(t) {
       for (let p = this; p; p = p.parentElement) {
@@ -1546,6 +1558,17 @@ test('act extract narrows to a selector, says when nothing matches, and cuts lon
   // The selector is data: a quote cannot end its string literal.
   assert.doesNotThrow(() => new Function(capture.extractScript('"]); throw new Error("x"); (["')));
   assert.deepEqual(runExtract(fakeDOM(page), '"]); throw 1; (["', 100_000), { no_match: true });
+});
+
+test('act extract reads every match of its selector once, and drops NUL', () => {
+  const page = el('body', {},
+    el('div', { class: 'item' }, el('h2', {}, 'First'), el('p', { class: 'item' }, 'nested')),
+    el('p', {}, 'between'),
+    el('div', { class: 'item' }, el('h2', {}, 'Second'), 'a\u0000b'));
+  const out = runExtract(fakeDOM(page), '.item', 100_000);
+  assert.ok(out.text.includes('## First') && out.text.includes('## Second'), out.text);
+  assert.equal(out.text.split('nested').length, 2, out.text);
+  assert.ok(!out.text.includes('between') && !out.text.includes('\u0000') && out.text.includes('ab'), out.text);
 });
 
 test('extract pages are cut to their byte cap on a character boundary', () => {
