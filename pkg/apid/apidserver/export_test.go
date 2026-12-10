@@ -2533,9 +2533,9 @@ func CapabilitiesWithReleasePhase(enabled bool) *httptest.ResponseRecorder {
 // account with the cluster workload-identity verifier set or nil.
 // CapabilitiesWithInstallationGates runs GET /v1/capabilities for a Scale
 // account with the given installation gates.
-func CapabilitiesWithInstallationGates(crashSnapshots, forks, profiling bool) *httptest.ResponseRecorder {
+func CapabilitiesWithInstallationGates(crashSnapshots, forks, profiling, imageRuns bool) *httptest.ResponseRecorder {
 	recorder := httptest.NewRecorder()
-	s := &server{crashSnapshotsEnabled: crashSnapshots, appForksEnabled: forks}
+	s := &server{crashSnapshotsEnabled: crashSnapshots, appForksEnabled: forks, imageRunsEnabled: imageRuns}
 	s.profileCaptures.Enabled = profiling
 	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanScale})
 	return recorder
