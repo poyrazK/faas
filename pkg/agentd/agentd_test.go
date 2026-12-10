@@ -145,9 +145,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261124075005 amendment 25: desktop_find_text (kind CHECK v9).
 		"20261209161822100_sandbox_desktop_find_text.sql", "20261209161822200_sandbox_desktop_find_text_validate.sql",
 		// ADR-20261209094558 §1: checkpoints.
-		"20261209165446100_sandbox_checkpoints.sql", "20261209165446200_sandbox_checkpoints_validate.sql",
+		"20261210185718100_sandbox_checkpoints.sql", "20261210185718200_sandbox_checkpoints_validate.sql",
 		// ADR-20261209094558 §2: named volumes.
-		"20261209165446300_sandbox_named_volumes.sql"} {
+		"20261210185718300_sandbox_named_volumes.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
