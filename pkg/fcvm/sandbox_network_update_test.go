@@ -1,3 +1,6 @@
+// adr: 20261210094342 §4 — a live network update revokes only addresses no
+// allowed name holds, cuts their flows and those of changed credential hosts,
+// lets deny win, and keeps registries grants and overflowing addresses.
 package fcvm
 
 import (
