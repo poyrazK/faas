@@ -26,8 +26,10 @@ func (s *server) workloadObjectCredentials() http.Handler {
 	return middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
+			started := time.Now()
 			caller, instanceID, acct, scope, problem := s.verifyWorkloadCaller(r)
 			if problem != nil {
+				s.workloadCredentialMetrics.record("none", workloadCallerResult(r, problem, time.Since(started)))
 				api.WriteProblem(w, problem)
 				return
 			}
@@ -37,16 +39,22 @@ func (s *server) workloadObjectCredentials() http.Handler {
 			keyless := s.object.KeylessReleased(acct, caller)
 			uses := production && s.platformFlagFor(platformflags.CrossAppBindings, appFlagSubject(acct, caller))
 			if !keyless && !production {
+				s.workloadCredentialMetrics.record("none", "caller_refused")
 				api.WriteProblem(w, stageBindingRefused())
 				return
 			}
 			if (!keyless && !uses) || !s.capabilityAllowedFor(r, acct) {
+				s.workloadCredentialMetrics.record("none", "caller_refused")
 				writeMissingRoute(w, r)
 				return
 			}
-			s.requireAPIRequestBudget(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-				s.issueWorkloadObjectCredential(w, r, acct, workloadCaller{app: caller, instanceID: instanceID, scope: scope, keyless: keyless, uses: uses})
-			})(w, r, acct)
+			if problem := s.takeAPIRequestBudget(acct); problem != nil {
+				s.workloadCredentialMetrics.record("none", "limit")
+				api.WriteProblem(w, problem)
+				return
+			}
+			s.issueWorkloadObjectCredential(w, r, acct, workloadCaller{app: caller, instanceID: instanceID, scope: scope,
+				keyless: keyless, uses: uses, started: started})
 		}))
 }
 
@@ -58,11 +66,13 @@ type workloadCaller struct {
 	scope      string
 	keyless    bool
 	uses       bool
+	started    time.Time
 }
 
 func (s *server) issueWorkloadObjectCredential(w http.ResponseWriter, r *http.Request, acct state.Account, c workloadCaller) {
 	var req api.ObjectWorkloadCredentialRequest
 	if !decodeJSONLimit(w, r, &req, 4096) {
+		s.workloadCredentialMetrics.record("none", "caller_refused")
 		return
 	}
 	caller := c.app
@@ -73,7 +83,7 @@ func (s *server) issueWorkloadObjectCredential(w http.ResponseWriter, r *http.Re
 			return
 		}
 		if err != nil {
-			s.workloadCredentialMetrics.record("keyless", workloadCredentialResult(err))
+			s.workloadCredentialMetrics.record("keyless", workloadCredentialResultFor(r, err, time.Since(c.started)))
 			api.WriteProblem(w, workloadCredentialProblem(caller, req.Bucket, "", err))
 			return
 		}
@@ -92,7 +102,7 @@ func (s *server) issueWorkloadObjectCredential(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	s.workloadCredentialMetrics.record("uses", workloadCredentialResult(err))
+	s.workloadCredentialMetrics.record("uses", workloadCredentialResultFor(r, err, time.Since(c.started)))
 	api.WriteProblem(w, workloadCredentialProblem(caller, req.Bucket, grant.App, err))
 }
 

@@ -19377,6 +19377,8 @@ type SandboxSessionCapture struct {
 	VolumeBackupID    pgtype.UUID
 	Purpose           string
 	UploadedAt        pgtype.Timestamptz
+	DeltaBase         pgtype.UUID
+	DeltaDepth        int16
 }
 
 // ADR-20261117091026 domains a web-mode sandbox session was granted or refused, written by agentd from vmmd's domain log.

@@ -3016,3 +3016,10 @@ var WorkloadCredentialResult = workloadCredentialResult
 func RecordWorkloadCredential(reg prometheus.Registerer, grant, result string) {
 	newWorkloadCredentialMetrics(reg, "apid").record(grant, result)
 }
+
+// Amendment 1 of ADR-20261210085843: caller checks and canceled requests.
+var (
+	WorkloadStoreFailed         = workloadStoreFailed
+	WorkloadCallerResult        = workloadCallerResult
+	WorkloadCredentialResultFor = workloadCredentialResultFor
+)

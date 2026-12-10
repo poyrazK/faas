@@ -128,9 +128,13 @@ func (e *Engine) accountCapabilityAllowed(acct state.Account, capability string)
 }
 
 // invocationCapability is the capability whose flag gates an invocation's
-// delivery, by the invocation's source.
-func invocationCapability(source state.InvocationSource) string {
-	switch source {
+// delivery, by the invocation's source. A replay of a cron run is the cron's
+// work, so crons gates it rather than async-invocations.
+func invocationCapability(inv state.Invocation) string {
+	if state.IsCronReplay(inv) {
+		return "crons"
+	}
+	switch inv.Source {
 	case state.InvocationCron:
 		return "crons"
 	case state.InvocationDelayedTask:

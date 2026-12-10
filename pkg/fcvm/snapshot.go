@@ -336,6 +336,12 @@ type SnapshotSpec struct {
 	// resumes (a sandbox fork clones the session's volume there,
 	// ADR-20261122132055 §3). Its error fails the capture.
 	whilePaused func() error
+	// memDeltaBase is a sandbox pause capture's delta base, the mem key of
+	// the session's previous capture (ADR-20261122132055 memory delta
+	// amendment); memDeltaUsed, when set, receives the base the memory
+	// upload was handed ("" when it uploads whole).
+	memDeltaBase string
+	memDeltaUsed *string
 }
 
 // SnapshotInfo is the result of a snapshot create.

@@ -2462,7 +2462,10 @@ function your API exposes, with fixed arguments:
   (no such job, or a function the API does not expose). `--alert CHANNEL`
   (a notification channel's id or name, from `gregale alert channel create`) sends an
   alert after `--alert-after N` failed runs in 24 hours (default 1); `--alert
-  off` removes it.
+  off` removes it. Replaying a failed run (`gregale invocation get --replay
+  INVOCATION_ID`) runs the job again with its current definition: once, like
+  the run itself, and counted toward `--alert-after`. A removed or disabled
+  cron's run is not replayed. Only replays of the job's own cron runs run it.
 - **Changing a job.** Rerun `cron add` with the same job name. The definition
   is a sealed app secret (`DATA_API_JOB_<JOB>`), so the API restarts to read
   it, or reads it on its next wake when parked. Jobs need a runtime from
