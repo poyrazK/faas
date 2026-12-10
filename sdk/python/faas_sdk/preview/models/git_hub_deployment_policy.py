@@ -48,6 +48,8 @@ class GitHubDeploymentPolicy:
     """
     production_trigger: GitHubDeploymentPolicyProductionTrigger = "webhook"
     """The single production deploy authority; GitHub App PR previews continue in either mode."""
+    native_preview_required: bool | Unset = UNSET
+    """Require an exact native response receipt for this app's GitHub preview check."""
     ci_gate: GitHubCIGate | Unset = UNSET
     """The upstream CI workflow file and the deploy workflow file for GitHub CI-gated releases."""
     workload_root_dir: str | Unset = UNSET
@@ -88,6 +90,8 @@ class GitHubDeploymentPolicy:
 
         production_trigger: str = self.production_trigger
 
+        native_preview_required = self.native_preview_required
+
         ci_gate: dict[str, Any] | Unset = UNSET
         if not isinstance(self.ci_gate, Unset):
             ci_gate = self.ci_gate.to_dict()
@@ -121,6 +125,8 @@ class GitHubDeploymentPolicy:
                 "production_trigger": production_trigger,
             }
         )
+        if native_preview_required is not UNSET:
+            field_dict["native_preview_required"] = native_preview_required
         if ci_gate is not UNSET:
             field_dict["ci_gate"] = ci_gate
         if workload_root_dir is not UNSET:
@@ -159,6 +165,8 @@ class GitHubDeploymentPolicy:
 
         production_trigger = check_git_hub_deployment_policy_production_trigger(d.pop("production_trigger"))
 
+        native_preview_required = d.pop("native_preview_required", UNSET)
+
         _ci_gate = d.pop("ci_gate", UNSET)
         ci_gate: GitHubCIGate | Unset
         if isinstance(_ci_gate, Unset):
@@ -193,6 +201,7 @@ class GitHubDeploymentPolicy:
             preview_ttl_hours=preview_ttl_hours,
             preview_service_policy=preview_service_policy,
             production_trigger=production_trigger,
+            native_preview_required=native_preview_required,
             ci_gate=ci_gate,
             workload_root_dir=workload_root_dir,
             preview_bot_prs=preview_bot_prs,

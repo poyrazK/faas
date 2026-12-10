@@ -1773,6 +1773,11 @@ func (s *server) updateApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 		s.updateEnvironmentAppSettings(w, r, acct, app, environment, params)
 		return
 	}
+	if req.RAMMB != nil && req.ScalingPolicy == nil {
+		if policy := s.dataAPIScalingAfterRAM(r.Context(), app, *req.RAMMB); policy != nil {
+			params.ScalingPolicy, params.SetScalingPolicy = policy, true
+		}
+	}
 	configActivityAtomic := false
 	params.TouchDeploymentPolicies = req.Profiling != nil || req.Tracing != nil
 	params = guardedDeploySettingsParams(req, acct, params)
