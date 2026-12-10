@@ -86,6 +86,13 @@
 //                                            in /workspace with Playwright's
 //                                            page.pdf() options in snake
 //                                            case (ADR-20261208072512 §2)
+//   gregale-browser act extract [--selector-b64 B64]
+//                                            print the active tab, or the
+//                                            selector's first element, as
+//                                            {url, title, text, truncated}
+//                                            in compact Markdown for an
+//                                            extraction (ADR-20261210083758
+//                                            §2); no model is called here
 //   gregale-browser act <kind> ... --screenshot PATH --full-page
 //                                            the screenshot is the whole
 //                                            page (ADR-20261208072512 §1)
@@ -5107,6 +5114,242 @@ async function pdfActMain(argv) {
   process.exit(code);
 }
 
+// --- Extraction (ADR-20261210083758 §2) -------------------------------------
+
+// act extract reads the active tab, or the first element a selector
+// matches, as compact Markdown for the model call outboundd makes; no model
+// is called here.
+
+// EXTRACT_MAX_CHARS is api.SandboxBrowserExtractPageMaxChars,
+// EXTRACT_MAX_BYTES api.SandboxBrowserExtractPageMaxBytes and
+// EXTRACT_SELECTOR_MAX_CHARS api.SandboxBrowserExtractSelectorMaxChars.
+export const EXTRACT_MAX_CHARS = 100_000;
+export const EXTRACT_MAX_BYTES = 192 << 10;
+export const EXTRACT_SELECTOR_MAX_CHARS = 500;
+// EXTRACT_SELECTOR_NO_MATCH is api.CodeSandboxExtractSelectorNoMatch.
+export const EXTRACT_SELECTOR_NO_MATCH = 'sandbox_extract_selector_no_match';
+
+// extractArgs reads act extract's flags: --selector-b64, --timeout and
+// --action-id.
+export function extractArgs(argv) {
+  if (argv[0] !== 'extract') {
+    throw new Error('gregale-browser act: kind must be extract');
+  }
+  const out = { kind: 'extract', timeout: 30, selector: '' };
+  const flags = argv.slice(1);
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    const raw = flags[++i];
+    switch (flag) {
+      case '--selector-b64': {
+        const v = Buffer.from(raw || '', 'base64').toString('utf8');
+        if (v === '' || [...v].length > EXTRACT_SELECTOR_MAX_CHARS || /[\u0000-\u001f\u007f]/.test(v)) {
+          throw new Error(`gregale-browser act extract: the selector is 1 to ${EXTRACT_SELECTOR_MAX_CHARS} printable characters`);
+        }
+        out.selector = v;
+        break;
+      }
+      case '--timeout': {
+        const v = Number(raw);
+        if (!Number.isInteger(v) || v < 1) {
+          throw new Error('gregale-browser act: --timeout needs a positive integer');
+        }
+        out.timeout = v;
+        break;
+      }
+      case '--action-id':
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw || '')) {
+          throw new Error('gregale-browser act: --action-id must be a UUID');
+        }
+        out.actionId = raw;
+        break;
+      case '--max-chars':
+        break;
+      default:
+        throw new Error(`gregale-browser act: unknown flag ${flag}`);
+    }
+  }
+  return out;
+}
+
+// extractScript is the page script that reads the page as Markdown. The
+// selector reaches it as a JSON string literal, never as code; maxChars is
+// a number act checked. It answers {url, title, text, truncated}, or
+// {no_match: true} when the selector matches nothing.
+export function extractScript(selector, maxChars = EXTRACT_MAX_CHARS) {
+  return `(() => {
+  const selector = ${JSON.stringify(String(selector || ''))}, maxChars = ${Number(maxChars)};
+  let root = document.body || document.documentElement;
+  if (selector) {
+    let found = null;
+    try { found = document.querySelector(selector); } catch (e) { return { bad_selector: String(e && e.message || e) }; }
+    if (!found) return { no_match: true };
+    root = found;
+  }
+  const out = [];
+  let size = 0, truncated = false;
+  const push = (s) => {
+    if (truncated || !s) return;
+    if (size + s.length > maxChars) { out.push(s.slice(0, maxChars - size)); size = maxChars; truncated = true; return; }
+    out.push(s); size += s.length;
+  };
+  const clean = (v) => String(v || '').replace(/\\s+/g, ' ').trim();
+  const abs = (href) => { try { return new URL(href, document.baseURI).href; } catch (e) { return ''; } };
+  const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'CANVAS', 'IFRAME', 'OBJECT', 'EMBED', 'HEAD', 'META', 'LINK']);
+  const block = new Set(['P', 'DIV', 'SECTION', 'ARTICLE', 'MAIN', 'HEADER', 'FOOTER', 'NAV', 'ASIDE', 'UL', 'OL', 'TABLE',
+    'FORM', 'FIELDSET', 'BLOCKQUOTE', 'PRE', 'FIGURE', 'DL', 'DT', 'DD', 'ADDRESS', 'DETAILS', 'SUMMARY']);
+  const hidden = (el) => {
+    if (el.hidden || el.getAttribute('aria-hidden') === 'true') return true;
+    if (typeof el.checkVisibility === 'function') return !el.checkVisibility({ checkOpacity: false, checkVisibilityCSS: true });
+    const cs = getComputedStyle(el);
+    return cs.display === 'none' || cs.visibility === 'hidden';
+  };
+  const labelOf = (el) => {
+    if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) return clean(l.innerText); }
+    const p = el.closest('label'); if (p) return clean(p.innerText);
+    return clean(el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || '');
+  };
+  const inline = (node) => {
+    let s = '';
+    for (const c of node.childNodes) {
+      if (c.nodeType === 3) { s += c.nodeValue; continue; }
+      if (c.nodeType !== 1 || skip.has(c.tagName) || hidden(c)) continue;
+      if (c.tagName === 'BR') { s += '\\n'; continue; }
+      if (c.tagName === 'A' && c.getAttribute('href')) {
+        const t = clean(inline(c)); const h = abs(c.getAttribute('href'));
+        s += t && h && !h.startsWith('javascript:') ? ' [' + t + '](' + h + ') ' : ' ' + t + ' ';
+        continue;
+      }
+      if (c.tagName === 'IMG') { const a = clean(c.getAttribute('alt')); if (a) s += ' ![' + a + '] '; continue; }
+      if (c.tagName === 'INPUT' || c.tagName === 'TEXTAREA' || c.tagName === 'SELECT') { s += ' ' + control(c) + ' '; continue; }
+      s += inline(c);
+    }
+    return s;
+  };
+  const control = (el) => {
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (type === 'hidden' || type === 'password') return '';
+    let v = el.tagName === 'SELECT' ? Array.from(el.selectedOptions || []).map((o) => clean(o.textContent)).join(', ')
+      : (type === 'checkbox' || type === 'radio') ? (el.checked ? 'checked' : 'unchecked') : String(el.value || '');
+    return '[' + (labelOf(el) || type || el.tagName.toLowerCase()) + ': ' + clean(v).slice(0, 200) + ']';
+  };
+  const walk = (el, depth) => {
+    if (truncated || depth > 200) return;
+    for (const c of el.childNodes) {
+      if (truncated) return;
+      if (c.nodeType === 3) { const t = clean(c.nodeValue); if (t) push(t + ' '); continue; }
+      if (c.nodeType !== 1 || skip.has(c.tagName) || hidden(c)) continue;
+      const tag = c.tagName;
+      if (/^H[1-6]$/.test(tag)) { push('\\n\\n' + '#'.repeat(Number(tag[1])) + ' ' + clean(inline(c)) + '\\n\\n'); continue; }
+      if (tag === 'LI') { push('\\n- ' + clean(inline(c))); continue; }
+      if (tag === 'TR') {
+        const cells = Array.from(c.children).filter((x) => x.tagName === 'TD' || x.tagName === 'TH').map((x) => clean(inline(x)).replace(/\\|/g, '/'));
+        if (cells.length) push('\\n| ' + cells.join(' | ') + ' |');
+        continue;
+      }
+      if (tag === 'P' || tag === 'BLOCKQUOTE' || tag === 'PRE' || tag === 'DT' || tag === 'DD' || tag === 'SUMMARY' || tag === 'FIGCAPTION') {
+        push('\\n\\n' + clean(inline(c)) + '\\n'); continue;
+      }
+      if (tag === 'A' || tag === 'IMG' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'LABEL' ||
+        tag === 'SPAN' || tag === 'STRONG' || tag === 'EM' || tag === 'B' || tag === 'I' || tag === 'CODE' || tag === 'SMALL' || tag === 'TIME') {
+        const t = clean(inline({ childNodes: [c] })); if (t) push(t + ' '); continue;
+      }
+      if (block.has(tag)) push('\\n');
+      walk(c, depth + 1);
+      if (block.has(tag)) push('\\n');
+    }
+  };
+  walk(root, 0);
+  const text = out.join('').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+  return { url: String(location.href).slice(0, 8192), title: clean(document.title).slice(0, 1000), text, truncated };
+})()`;
+}
+
+// fitExtractBytes cuts text to at most max UTF-8 bytes on a character
+// boundary; truncated is set when it cut.
+export function fitExtractBytes(page, max = EXTRACT_MAX_BYTES) {
+  if (Buffer.byteLength(page.text, 'utf8') <= max) {
+    return page;
+  }
+  let text = Buffer.from(page.text, 'utf8').subarray(0, max).toString('utf8');
+  if (text.endsWith('�')) {
+    text = text.slice(0, -1);
+  }
+  return { ...page, text, truncated: true };
+}
+
+// readExtractPage reads the session's active tab for act extract.
+async function readExtractPage(port, args, dialogs) {
+  const { state, pages } = await syncTabs(port);
+  const target = pages.find((p) => p.id === state.active);
+  if (!target) {
+    throw new Error('the session has no open tab to read');
+  }
+  if (dialogs && (await dialogs.open(target.id).catch(() => null))) {
+    throw new Error("the tab has a JavaScript dialog open; answer it with a page action's dialog first");
+  }
+  const ws = await connect(target);
+  const cdp = cdpSession(ws);
+  try {
+    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression: extractScript(args.selector), returnByValue: true });
+    if (exceptionDetails || !result || typeof result.value !== 'object' || result.value === null) {
+      throw new Error('the page refused the extraction script');
+    }
+    const v = result.value;
+    if (v.bad_selector !== undefined) {
+      throw new Error(`the selector is not valid CSS: ${String(v.bad_selector).slice(0, 200)}`);
+    }
+    if (v.no_match) {
+      return { no_match: true };
+    }
+    return fitExtractBytes({ url: String(v.url || ''), title: String(v.title || ''), text: String(v.text || ''), truncated: v.truncated === true });
+  } finally {
+    ws.close();
+  }
+}
+
+// extractActMain is act extract. It prints the page as JSON; a selector
+// that matches nothing prints {code, detail} and exits 1.
+async function extractActMain(argv) {
+  let code = 0;
+  let began = false;
+  let args;
+  let timer;
+  try {
+    args = extractArgs(argv);
+    if (!(await waitFor(CDP_PORT, 2))) {
+      throw new Error('the session browser is not running');
+    }
+    if (heldControl()) {
+      console.log('a person is controlling this browser in its live view; try again after they hand back');
+      process.exit(ACT_HUMAN_CONTROL);
+    }
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`gregale-browser act extract: no answer within ${args.timeout} s`)), args.timeout * 1000);
+    });
+    recordEvent('action', { action_id: args.actionId, kind: 'extract' });
+    began = true;
+    const dialogs = dialogClient();
+    const since = await dialogs.last().catch(() => null);
+    const out = await Promise.race([readExtractPage(CDP_PORT, args, since === null ? null : dialogs), late]);
+    if (out.no_match) {
+      process.stdout.write(JSON.stringify({ code: EXTRACT_SELECTOR_NO_MATCH, detail: `the selector ${JSON.stringify(args.selector)} matched nothing on the page` }) + '\n');
+      code = 1;
+    } else {
+      process.stdout.write(JSON.stringify(out) + '\n');
+    }
+  } catch (err) {
+    console.log(err.message);
+    code = 1;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (began) {
+    recordEvent('action_end', { action_id: args.actionId, exit_code: code });
+  }
+  process.exit(code);
+}
+
 async function main(argv) {
   if (argv[0] === 'act' && CAPTURE_KINDS.includes(argv[1])) {
     await captureActMain(argv.slice(1));
@@ -5118,6 +5361,10 @@ async function main(argv) {
   }
   if (argv[0] === 'act' && argv[1] === 'pdf') {
     await pdfActMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'act' && argv[1] === 'extract') {
+    await extractActMain(argv.slice(1));
     return;
   }
   if (argv[0] === 'act') {

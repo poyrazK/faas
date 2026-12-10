@@ -1439,3 +1439,119 @@ test('a PDF stream is read to its end, refused past the cap, and closed either w
   assert.equal(readFileSync(join(dir, 'sub', 'a.pdf'), 'utf8'), '%PDF');
   assert.deepEqual(readdirSync(join(dir, 'sub')), ['a.pdf']);
 });
+
+// ADR-20261210083758 §2: act extract.
+test('act extract reads its selector as base64 and refuses bad flags', () => {
+  const sel = Buffer.from('main .price').toString('base64');
+  const a = capture.extractArgs(['extract', '--selector-b64', sel, '--timeout', '20', '--max-chars', '4000']);
+  assert.deepEqual({ kind: a.kind, selector: a.selector, timeout: a.timeout }, { kind: 'extract', selector: 'main .price', timeout: 20 });
+  assert.equal(capture.extractArgs(['extract']).selector, '');
+  assert.throws(() => capture.extractArgs(['extract', '--selector-b64', Buffer.from('a\nb').toString('base64')]), /printable/);
+  assert.throws(() => capture.extractArgs(['extract', '--selector-b64', Buffer.from('a'.repeat(501)).toString('base64')]), /1 to 500/);
+  assert.throws(() => capture.extractArgs(['extract', '--bogus', 'x']), /unknown flag/);
+});
+
+// fakeDOM is just enough of a DOM for extractScript.
+function fakeDOM(body, { title = 'Shop', href = 'https://shop.example/p/1' } = {}) {
+  const all = [];
+  const wire = (node, parent) => {
+    node.parentElement = parent;
+    all.push(node);
+    node.children = node.childNodes.filter((c) => c.nodeType === 1);
+    for (const c of node.children) wire(c, node);
+  };
+  wire(body, null);
+  const matches = (node, sel) => sel.split(/\s+/).at(-1).split('.').every((part, i) =>
+    i === 0 ? part === '' || node.tagName === part.toUpperCase() : (node.attrs.class || '').split(' ').includes(part));
+  const document = {
+    body, title, baseURI: href,
+    querySelector(sel) {
+      if (sel.startsWith('label[for=')) {
+        const id = /"(.*)"/.exec(sel)[1];
+        return all.find((e) => e.tagName === 'LABEL' && e.attrs.for === id) || null;
+      }
+      if (sel.includes('!')) {
+        throw new SyntaxError(`'${sel}' is not a valid selector`);
+      }
+      return all.find((e) => matches(e, sel)) || null;
+    },
+  };
+  return { document, location: { href }, getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), CSS: { escape: (s) => s }, URL };
+}
+
+function el(tag, attrs = {}, ...kids) {
+  const e = {
+    nodeType: 1, tagName: tag.toUpperCase(), attrs, hidden: attrs.hidden === true, id: attrs.id || '', name: attrs.name || '',
+    value: attrs.value, checked: attrs.checked === true,
+    childNodes: kids.map((k) => (typeof k === 'string' ? { nodeType: 3, nodeValue: k } : k)),
+    getAttribute(n) { return n in attrs ? String(attrs[n]) : null; },
+    checkVisibility() { return attrs.style !== 'display:none'; },
+    closest(t) {
+      for (let p = this; p; p = p.parentElement) {
+        if (p.tagName === t.toUpperCase()) return p;
+      }
+      return null;
+    },
+    get innerText() { return this.childNodes.map((c) => (c.nodeType === 3 ? c.nodeValue : c.innerText)).join(''); },
+    get textContent() { return this.innerText; },
+  };
+  if (attrs.options) {
+    e.selectedOptions = attrs.options.map((o) => ({ textContent: o }));
+  }
+  return e;
+}
+
+const runExtract = (dom, selector, max) => new Function('document', 'location', 'getComputedStyle', 'CSS', 'URL',
+  `return ${capture.extractScript(selector, max)};`)(dom.document, dom.location, dom.getComputedStyle, dom.CSS, dom.URL);
+
+test('act extract reads the page as compact Markdown', () => {
+  const page = el('body', {},
+    el('nav', {}, el('a', { href: '/' }, 'Home')),
+    el('main', {},
+      el('h1', {}, 'Blue kettle'),
+      el('p', {}, 'Price: ', el('strong', {}, '19.99 EUR'), el('br'), 'In stock'),
+      el('img', { alt: 'A blue kettle' }),
+      el('ul', {}, el('li', {}, '1.7 l'), el('li', {}, 'Steel')),
+      el('table', {}, el('tr', {}, el('th', {}, 'Size'), el('th', {}, 'Price')), el('tr', {}, el('td', {}, 'S|M'), el('td', {}, '19.99'))),
+      el('label', { for: 'qty' }, 'Quantity'), el('input', { id: 'qty', value: '2' }),
+      el('input', { type: 'password', value: 'secret' }),
+      el('select', { name: 'color', options: ['Blue'] }),
+      el('div', { style: 'display:none' }, 'hidden text'),
+      el('script', {}, 'alert(1)'),
+      el('a', { href: 'javascript:void(0)' }, 'Buy'),
+      el('a', { href: '/reviews' }, 'Reviews')));
+  const out = runExtract(fakeDOM(page), '', 100_000);
+  assert.equal(out.url, 'https://shop.example/p/1');
+  assert.equal(out.title, 'Shop');
+  assert.equal(out.truncated, false);
+  for (const want of ['[Home](https://shop.example/)', '# Blue kettle', 'Price: 19.99 EUR', 'In stock', '![A blue kettle]', '- 1.7 l',
+    '- Steel', '| Size | Price |', '| S/M | 19.99 |', '[Quantity: 2]', '[color: Blue]', '[Reviews](https://shop.example/reviews)']) {
+    assert.ok(out.text.includes(want), `missing ${want} in:\n${out.text}`);
+  }
+  for (const gone of ['hidden text', 'alert(1)', 'secret', 'javascript:']) {
+    assert.ok(!out.text.includes(gone), `${gone} leaked into:\n${out.text}`);
+  }
+  assert.ok(!/\n{3,}/.test(out.text));
+});
+
+test('act extract narrows to a selector, says when nothing matches, and cuts long pages', () => {
+  const page = el('body', {}, el('p', {}, 'outside'), el('main', {}, el('p', { class: 'price' }, 'inside ', 'x'.repeat(50))));
+  const narrowed = runExtract(fakeDOM(page), 'main', 100_000);
+  assert.ok(narrowed.text.startsWith('inside') && !narrowed.text.includes('outside'), narrowed.text);
+  assert.deepEqual(runExtract(fakeDOM(page), 'article', 100_000), { no_match: true });
+  assert.match(runExtract(fakeDOM(page), 'a!b', 100_000).bad_selector, /not a valid selector/);
+  const cut = runExtract(fakeDOM(page), '', 20);
+  assert.equal(cut.truncated, true);
+  assert.ok(cut.text.length <= 20);
+  // The selector is data: a quote cannot end its string literal.
+  assert.doesNotThrow(() => new Function(capture.extractScript('"]); throw new Error("x"); (["')));
+  assert.deepEqual(runExtract(fakeDOM(page), '"]); throw 1; (["', 100_000), { no_match: true });
+});
+
+test('extract pages are cut to their byte cap on a character boundary', () => {
+  const p = capture.fitExtractBytes({ url: 'u', title: 't', text: 'é'.repeat(10), truncated: false }, 5);
+  assert.equal(p.text, 'éé');
+  assert.equal(p.truncated, true);
+  const same = { url: 'u', title: 't', text: 'ok', truncated: false };
+  assert.equal(capture.fitExtractBytes(same, 5), same);
+});
