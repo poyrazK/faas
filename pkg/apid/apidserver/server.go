@@ -332,6 +332,9 @@ type server struct {
 	// sandboxAPI serves the sandbox session routes; nil until
 	// configureSandboxes runs.
 	sandboxAPI *sandboxes.Handler
+	// sandboxKeys closes the sessions of dead or over-budget keys and
+	// charges agent budgets (ADR-20261209153953); nil without a sandbox store.
+	sandboxKeys sandboxKeyGuardStore
 	// realtimeRollout is who sees the realtime preview until an operator
 	// writes the realtime_preview platform flag (ADR-20261019102657).
 	realtimeRollout               managedrealtime.PreviewGate
@@ -363,6 +366,9 @@ type server struct {
 	// analyticsArchive is the same bucket for the analytics cold tier (ADR
 	// 20261208165344); nil keeps every analytics day in Postgres.
 	analyticsArchive analyticsarchive.Objects
+	// cohortWake wakes this replica's cohort refresher when a cohort is
+	// created or its refresh requested (ADR 20261119102741 §3).
+	cohortWake chan struct{}
 	// purgeDeletedApp runs the grace sweep's purge for one app whose restore
 	// window the owner closed (POST /v1/deleted-apps/{id}/purge). Nil where
 	// no sweep runs: the purge then waits for the sweep elsewhere.
@@ -391,6 +397,7 @@ type server struct {
 	managedPostgresSQLProber  *managedpostgres.SQLProber
 	store                     state.Store
 	domainVerificationMetrics *domainVerificationMetrics
+	workloadCredentialMetrics *workloadCredentialMetrics
 	log                       *slog.Logger
 	// devSourceCacheLocks serializes one developer app's reconstruction with
 	// its best-effort cache replacement; different apps never wait on each
@@ -1008,6 +1015,7 @@ func (s *server) WithOpsMetrics(ctx context.Context, ops *wire.OpsMetrics) *serv
 	s.configureInternalCIHealthMetrics(ctx)
 	if ops == nil {
 		s.domainVerificationMetrics = nil
+		s.workloadCredentialMetrics = nil
 		s.supportSignals.Store(nil)
 		s.metricsDiscoveryMetrics = nil
 		s.prewarmMetrics = nil
@@ -1017,6 +1025,7 @@ func (s *server) WithOpsMetrics(ctx context.Context, ops *wire.OpsMetrics) *serv
 		s.durable.Metrics = nil
 	} else if s.metricsDiscoveryMetrics == nil || s.metricsDiscoveryMetrics.registry != ops.Registry() {
 		s.domainVerificationMetrics = newDomainVerificationMetrics(ops.Registry(), ops.MetricPrefix())
+		s.workloadCredentialMetrics = newWorkloadCredentialMetrics(ops.Registry(), ops.MetricPrefix())
 		s.supportSignals.Store(newSupportSignalMetrics(ops.Registry(), ops.MetricPrefix()))
 		s.metricsDiscoveryMetrics = newMetricsDiscoveryMetrics(ops.Registry(), ops.MetricPrefix())
 		s.prewarmMetrics = wire.NewPrewarmMetrics(ops.Registry())
@@ -1780,6 +1789,7 @@ func newServerWithDeps(
 	// resulting reconcile rows carry actor="apid" in events.actor.
 	aud := newAuditor(store, log, nil)
 	s := &server{
+		cohortWake:             make(chan struct{}, 1),
 		devBridgeObserver:      devbridge.NewObserver(api.DevBridgeObservedSessions, api.DevBridgeInspectionRecords, api.DevBridgeInspectionPathBytes),
 		store:                  store,
 		log:                    log,

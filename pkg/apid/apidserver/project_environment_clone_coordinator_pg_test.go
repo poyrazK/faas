@@ -53,7 +53,7 @@ type cloneCoordinatorFixture struct {
 	store    *cloneCoordinatorFailureStore
 	pool     *pgxpool.Pool
 	lease    state.ProjectEnvironmentCloneLease
-	notifier *clonePrimeNotifier
+	notifier *capturingNotifier
 	database *cloneDatabaseDeadlineProvider
 	objects  *capturedObjectWorkerProvider
 	apps     []state.App
@@ -159,7 +159,7 @@ func newCloneSourceFixture(t *testing.T, data cloneSourceData, fences bool) clon
 	if err != nil {
 		t.Fatal(err)
 	}
-	notifier := &clonePrimeNotifier{}
+	notifier := &capturingNotifier{}
 	srv := newServer(store, slog.New(slog.NewTextHandler(io.Discard, nil)), "gregale.dev", notifier)
 	// The fixture's data point is already past; restore without the settle.
 	srv.cloneDataPointSettle = 0
@@ -288,7 +288,7 @@ func (f cloneCoordinatorFixture) targets(t *testing.T) []state.ProjectEnvironmen
 	return views
 }
 
-func TestPGCloneCoordinatorResumesPreparationAcrossCommitAndHandoffFailures(t *testing.T) {
+func TestPGCloneCoordinatorResumesPreparationAcrossCommitFailure(t *testing.T) {
 	f := newCloneCoordinatorFixture(t, true)
 	f.makeRunnable(t)
 	f.store.loseMaterializationAck = true
@@ -302,17 +302,14 @@ func TestPGCloneCoordinatorResumesPreparationAcrossCommitAndHandoffFailures(t *t
 	}
 	for _, view := range f.targets(t) {
 		if view.TargetDeploymentID != "" {
-			t.Fatal("deployment primed before configuration acknowledgement")
+			t.Fatal("deployment prepared before configuration acknowledgement")
 		}
 	}
 	f.retryNow(t)
-	f.notifier.fail = true
-	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err == nil {
-		t.Fatal("missing deployment handoff failure")
-	}
-	f.retryNow(t)
-	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err != nil {
-		t.Fatal(err)
+	// Preparation makes every workload live dark in this pass; publication
+	// still waits for the independent data proofs.
+	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); !errors.Is(err, state.ErrProjectEnvironmentCloneResourcePublicationProof) {
+		t.Fatalf("missing data-publication gate after preparation: %v", err)
 	}
 	after, err := f.store.ProjectEnvironmentBySlug(t.Context(), op.AccountID, op.ProjectID, op.TargetEnvironment)
 	if err != nil || after.ID != env.ID {
@@ -322,9 +319,12 @@ func TestPGCloneCoordinatorResumesPreparationAcrossCommitAndHandoffFailures(t *t
 		if view.TargetDeploymentID == "" {
 			t.Fatal("coordinator omitted workload")
 		}
-		if err := f.store.MarkDeploymentLiveDark(t.Context(), view.TargetDeploymentID); err != nil {
-			t.Fatal(err)
+		if d, err := f.store.DeploymentByID(t.Context(), view.TargetDeploymentID); err != nil || d.Status != state.DeployLive || d.TrafficPercent != 0 {
+			t.Fatalf("clone workload not live dark: %+v, %v", d, err)
 		}
+	}
+	if len(f.notifier.emitted) != 0 {
+		t.Fatalf("clone workloads were handed to a prime: %+v", f.notifier.emitted)
 	}
 	f.retryNow(t)
 	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); !errors.Is(err, state.ErrProjectEnvironmentCloneResourcePublicationProof) {
@@ -400,29 +400,26 @@ func TestPGCloneCredentialPreparationRequiresDurableRestoreReceipt(t *testing.T)
 
 // The source has no work policies, producer bindings or queue bindings; its
 // explicitly empty catalogues publish once every workload is live
-// (ADR-20261024123122).
-func TestPGCloneCoordinatorWaitsForEveryWorkloadThenPublishesEmptyWorkCatalogues(t *testing.T) {
+// (ADR-20261024123122). Preparation makes every workload live dark itself
+// (ADR-590 amendment 2026-12-09).
+func TestPGCloneCoordinatorPublishesEmptyWorkCataloguesOnceWorkloadsAreLive(t *testing.T) {
 	f := newCloneCoordinatorFixture(t, false)
 	f.makeRunnable(t)
 	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err != nil {
 		t.Fatal(err)
 	}
 	views := f.targets(t)
-	if err := f.store.MarkDeploymentLiveDark(t.Context(), views[0].TargetDeploymentID); err != nil {
-		t.Fatal(err)
+	if len(views) != 2 {
+		t.Fatalf("targets = %+v", views)
 	}
-	f.retryNow(t)
-	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err != nil {
-		t.Fatal(err)
+	for _, view := range views {
+		if d, err := f.store.DeploymentByID(t.Context(), view.TargetDeploymentID); err != nil || d.Status != state.DeployLive {
+			t.Fatalf("workload %s not live: %+v, %v", view.WorkloadSlug, d, err)
+		}
 	}
 	op := f.lease.Operation
-	current, err := f.store.ProjectEnvironmentCloneOperationByID(t.Context(), op.AccountID, op.ProjectID, op.ID)
-	if err != nil || current.Status != state.CloneOperationCopying || current.TargetReleaseSetID != "" {
-		t.Fatalf("partial workload roster published: %+v, %v", current, err)
-	}
-	if err := f.store.MarkDeploymentLiveDark(t.Context(), views[1].TargetDeploymentID); err != nil {
-		t.Fatal(err)
-	}
+	var current state.ProjectEnvironmentCloneOperation
+	var err error
 	for range 3 {
 		f.retryNow(t)
 		if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err != nil {

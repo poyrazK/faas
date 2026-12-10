@@ -322,6 +322,10 @@ HTTP 410 Gone · Approval expired; Approved advance expired
 
 HTTP 428 Precondition Required or 429 Too Many Requests · Approval required; Canary advance already approved; Too many requests awaiting approval
 
+### `auth_app_binding_required`
+
+HTTP 409 Conflict · Auth database binding required
+
 ### `auth_rate_limited`
 
 HTTP 429 Too Many Requests · Too many codes; Too many failed authentication attempts; Too many MFA disable emails
@@ -1390,7 +1394,7 @@ See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubles
 
 HTTP 409 Conflict · GitHub deployment connection could not be saved
 
-See [Deploys](deploys.md).
+See [Deploys](deploys.md), [Troubleshoot GitHub deploys](github-troubleshooting.md).
 
 ### `github_actions_write_required`
 
@@ -1442,13 +1446,13 @@ HTTP 403 Forbidden · Only the owner can connect this installation
 
 Sign in to GitHub as that user, or install the Gregale GitHub App on your own account.
 
-See [Deploys](deploys.md).
+See [Deploys](deploys.md), [Troubleshoot GitHub deploys](github-troubleshooting.md).
 
 ### `github_installation_required`
 
 HTTP 409 Conflict · Choose a GitHub installation
 
-See [Deploys](deploys.md).
+See [Deploys](deploys.md), [Troubleshoot GitHub deploys](github-troubleshooting.md).
 
 ### `github_integration_unavailable`
 
@@ -1464,7 +1468,7 @@ HTTP 403 Forbidden · Organization admin required
 
 Ask an organization admin to connect GitHub, or to make you an admin.
 
-See [Deploys](deploys.md).
+See [Deploys](deploys.md), [Troubleshoot GitHub deploys](github-troubleshooting.md).
 
 ### `github_permission_pending`
 
@@ -1472,7 +1476,7 @@ HTTP 403 Forbidden · GitHub permission not accepted
 
 Ask an organization owner to review the pending permission request in the organization's GitHub App settings.
 
-See [Deploys](deploys.md).
+See [Deploys](deploys.md), [Troubleshoot GitHub deploys](github-troubleshooting.md).
 
 ### `github_pull_request_write_required`
 
@@ -1486,7 +1490,7 @@ HTTP 403 Forbidden · GitHub repair permission required
 
 HTTP 403 Forbidden · Repository is not accessible
 
-See [Deploys](deploys.md).
+See [Troubleshoot GitHub deploys](github-troubleshooting.md).
 
 ### `github_unreachable`
 
@@ -2968,7 +2972,7 @@ See [Plans and pricing](plans.md).
 
 ### `plan_feature_gated`
 
-HTTP 402 Payment Required or 403 Forbidden · Many operations send this code; the response's `title` and `detail` name the failure.
+HTTP 402 Payment Required · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `plan_feature_unavailable`
 
@@ -3580,7 +3584,7 @@ HTTP 409 Conflict · Production promotion is blocked
 
 HTTP 403 Forbidden · Preview dependency denied
 
-See [Internal services](internal-services.md), [PR preview environments](preview-environments.md).
+See [Internal services](internal-services.md), [Reach other services from a PR preview](pr-preview-service-calls.md).
 
 ### `preview_production_predecessor_unavailable`
 
@@ -3605,6 +3609,10 @@ HTTP 409 Conflict · Preview request comparison unavailable
 ### `preview_route_publication_unavailable`
 
 HTTP 409 Conflict · Route comparison cannot be published
+
+### `preview_verification_requires_root`
+
+HTTP 409 Conflict · GitHub Actions verification requires the preview root
 
 ### `preview_verification_target_changed`
 
@@ -3690,9 +3698,7 @@ HTTP 409 Conflict · Many operations send this code; the response's `title` and 
 
 HTTP 409 Conflict · Protected environment; Protected environment approval required
 
-Change it in the source environment and promote, or run `gregale project apply` and approve the plan. Deleting or rotating a secret stays open for incident response.
-
-Deploy the app instead to ask for approval, or ask an owner or admin.
+See [Release approvals, freezes and schedules](release-controls.md#protected-environments).
 
 ### `project_environment_config_changed`
 
@@ -5275,6 +5281,10 @@ HTTP 404 Not Found · Granted bucket not found
 ### `workload_bucket_required`
 
 HTTP 400 Bad Request · Bucket required
+
+### `workload_caller_unavailable`
+
+HTTP 503 Service Unavailable · Workload caller check unavailable
 
 ### `workload_credential_limit`
 

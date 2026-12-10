@@ -34,7 +34,10 @@ type Metrics struct {
 	// (ADR-20261027090016 amendment 3).
 	deadlineCredit prometheus.Counter
 	// Persistent session pauses and resumes (ADR-20261122132055, Metrics).
-	sandboxPause       prometheus.Histogram
+	sandboxPause prometheus.Histogram
+	// sandboxDeltaDepth is each pause capture's place in its memory delta
+	// chain, 0 for a whole image (memory delta amendment).
+	sandboxDeltaDepth  prometheus.Histogram
 	sandboxResume      *prometheus.HistogramVec
 	sandboxResumedCold *prometheus.CounterVec
 	// Workspace volume backups taken while sessions run
@@ -172,6 +175,11 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Help:    "Time vmmd took to capture a persistent sandbox session and end its VM (ADR-20261122132055 §2).",
 			Buckets: []float64{.25, .5, 1, 2, 5, 10, 30, 60, 120},
 		}),
+		sandboxDeltaDepth: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "sandbox_capture_delta_depth",
+			Help:    "Place of each persistent sandbox pause capture in its memory delta chain, 0 for a whole image (ADR-20261122132055 memory delta amendment).",
+			Buckets: []float64{0, 1, 2, 3, 4, 5, 6, 7, 8},
+		}),
 		sandboxResume: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "sandbox_session_resume_seconds",
 			Help:    "Time from a paused sandbox session's claim to its VM up, by source: node (its capture on its own node), remote (another node) or cold (no capture restored).",
@@ -224,7 +232,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	}
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
-		m.sandboxPause, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
+		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
 		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
@@ -350,6 +358,14 @@ func (m *Metrics) sandboxPausedIn(took time.Duration) {
 		return
 	}
 	m.sandboxPause.Observe(took.Seconds())
+}
+
+// sandboxCaptureDepth records a pause capture's memory delta chain depth.
+func (m *Metrics) sandboxCaptureDepth(depth int) {
+	if m == nil {
+		return
+	}
+	m.sandboxDeltaDepth.Observe(float64(depth))
 }
 
 // volumeBackedUp records one backup of a running session's volume.

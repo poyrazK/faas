@@ -2958,9 +2958,14 @@
       "id": "image-runs",
       "name": "Image runs",
       "category": "runtime",
-      "description": "Run a container image interactively.",
-      "maturity": "internal",
-      "plans": [],
+      "description": "Run one command from a container image in a fresh, disposable microVM (`gregale run --image`).",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "operator_flag": "FAAS_IMAGE_RUNS",
       "docs_url": "/docs/executions",
       "acceptance_test": "pkg/api/image_runs_test.go::TestValidateImageRunWorkdir",
       "routes": [
@@ -4097,7 +4102,8 @@
         "/v1/orgs/{}/apps/{}/buckets/{}/compute-bindings/{}/keyless"
       ],
       "cli": [
-        "bindings object-storage keyless"
+        "bindings object-storage keyless",
+        "bindings object-storage audit"
       ]
     },
     {

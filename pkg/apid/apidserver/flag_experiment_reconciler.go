@@ -78,7 +78,6 @@ func (r *flagExperimentReconciler) runPass(ctx context.Context, now time.Time) {
 	// their plan's retention go even while analytics or flags are off.
 	r.sweepAnalytics(ctx, now)
 	r.server.foldRequestEvents(ctx, now)
-	r.refreshCohorts(ctx, now)
 	if !r.server.platformFlagOn(platformflags.CustomerFlags) {
 		return
 	}

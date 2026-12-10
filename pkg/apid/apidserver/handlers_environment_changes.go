@@ -166,15 +166,6 @@ func (s *server) decideEnvironmentChange(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.ErrCapacity("could not record the decision"))
 		return
 	}
-	event := "environment.change_rejected"
-	if approve {
-		event = "environment.change_approved"
-	}
-	if s.audit != nil {
-		s.audit.Emit(r.Context(), event, &acct.ID, map[string]any{
-			"change": decided.ID, "deployment": decided.DeploymentID, "environment_id": decided.EnvironmentID,
-			"requested_by": decided.RequestedByPrincipal, "actor": decided.DecidedByPrincipal,
-		})
-	}
-	writeJSON(w, http.StatusOK, api.DecideEnvironmentChangeResponse{Change: s.environmentChangeView(r.Context(), decided, s.changeAppSlug(r, decided))})
+	view := s.recordEnvironmentDecision(r.Context(), acct, decided, s.changeAppSlug(r, decided), approve)
+	writeJSON(w, http.StatusOK, api.DecideEnvironmentChangeResponse{Change: view})
 }

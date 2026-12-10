@@ -2,6 +2,9 @@ package fcvm
 
 import (
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -44,5 +47,39 @@ func TestExecutionTemplatePrivatePublicationCannotOverwriteOrEscape(t *testing.T
 	}
 	if _, err := native.Get(t.Context(), key); !storage.IsNotFound(err) {
 		t.Fatal("manager did not forward private artifact retirement")
+	}
+}
+
+// adr: 171
+// A snapshot drive paired with its app layer for delta storage (#7339) is
+// published into the template's private tree as the complete drive.
+func TestExecutionTemplatePublicationStoresDeltaPairedDriveWhole(t *testing.T) {
+	v, _, native := nativeSnapshotTreesFixture(t)
+	mem := state.SnapshotCaptureMemKey(uuid.Nil.String(), "", uuid.NewString())
+	backend, err := v.executionTemplateStorage(t.Context(), mem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drivePath := filepath.Join(t.TempDir(), "drive.ext4")
+	if err := os.WriteFile(drivePath, []byte("complete drive bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(drivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	driveKey := state.SnapshotDriveKey(state.Snapshot{StorageKey: mem})
+	if err := backend.Put(t.Context(), driveKey, storage.WithDriveDeltaBase(f, "layers/app.ext4")); err != nil {
+		t.Fatalf("delta-paired drive refused: %v", err)
+	}
+	reader, err := native.Get(t.Context(), driveKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+	got, err := io.ReadAll(reader)
+	if err != nil || string(got) != "complete drive bytes" {
+		t.Fatalf("stored drive = %q, %v; want the complete drive", got, err)
 	}
 }

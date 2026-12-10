@@ -583,6 +583,14 @@ func RunFlagExperimentPass(s *server, now time.Time) {
 	events, _ := s.store.(state.FlagEventStore)
 	r := &flagExperimentReconciler{server: s, store: s.store.(state.FlagExperimentStore), events: events}
 	r.runPass(context.Background(), now)
+	// Cohorts refresh in their own loop (startCohortRefresher); a test pass
+	// runs it too.
+	r.refreshCohorts(context.Background(), now)
+}
+
+// StartCohortRefresher starts the cohort refresher loop until ctx ends.
+func StartCohortRefresher(ctx context.Context, s *server) {
+	startCohortRefresher(ctx, s, nil)
 }
 
 func FeatureFlagRequiredCapabilities(config flags.Config) []string {
@@ -1938,14 +1946,36 @@ func (s *server) ConfigureCheckedReleaseCatalog(t *testing.T, accountID string) 
 // no auth credential mode, so the binding is reserved directly.
 func AddAuthBindingForTest(t *testing.T, e TestEnv, appID string) {
 	t.Helper()
+	addAuthBindingForTest(t, e, appID, managedpostgres.BindingStateProvisioning)
+}
+
+// AddReadyAuthBindingForTest gives appID a ready access=auth binding.
+func AddReadyAuthBindingForTest(t *testing.T, e TestEnv, appID string) {
+	t.Helper()
+	addAuthBindingForTest(t, e, appID, managedpostgres.BindingStateReady)
+}
+
+func addAuthBindingForTest(t *testing.T, e TestEnv, appID string, bindingState managedpostgres.BindingState) {
+	t.Helper()
 	store, _, databaseID := configureSourceRefManagedPostgres(t, sourceRefTestEnv{srv: e.s, store: e.store, acctID: e.acct.ID, appID: appID})
 	now := time.Now().UTC()
-	if _, _, err := store.ReserveBinding(context.Background(), managedpostgres.Binding{
+	binding, _, err := store.ReserveBinding(context.Background(), managedpostgres.Binding{
 		ID: "auth-binding-" + appID, AccountID: e.acct.ID, DatabaseID: databaseID, AppID: appID, Scope: api.DefaultEnvScope,
 		EnvironmentKey: "DATABASE_URL", Access: managedpostgres.CredentialAuth, CredentialGeneration: 1,
 		State: managedpostgres.BindingStateProvisioning, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("reserve auth binding: %v", err)
+	}
+	if bindingState != managedpostgres.BindingStateReady {
+		return
+	}
+	token := "auth-binding-lease-" + appID
+	if _, err := store.ClaimBinding(context.Background(), binding.AccountID, binding.ID, token, managedpostgres.BindingStateProvisioning, now, now.Add(time.Minute)); err != nil {
+		t.Fatalf("claim auth binding: %v", err)
+	}
+	if _, err := store.FinishBindingProvision(context.Background(), binding.ID, token, "auth-provider", "auth-secret", now); err != nil {
+		t.Fatalf("finish auth binding: %v", err)
 	}
 }
 
@@ -2511,9 +2541,9 @@ func CapabilitiesWithReleasePhase(enabled bool) *httptest.ResponseRecorder {
 // account with the cluster workload-identity verifier set or nil.
 // CapabilitiesWithInstallationGates runs GET /v1/capabilities for a Scale
 // account with the given installation gates.
-func CapabilitiesWithInstallationGates(crashSnapshots, forks, profiling bool) *httptest.ResponseRecorder {
+func CapabilitiesWithInstallationGates(crashSnapshots, forks, profiling, imageRuns bool) *httptest.ResponseRecorder {
 	recorder := httptest.NewRecorder()
-	s := &server{crashSnapshotsEnabled: crashSnapshots, appForksEnabled: forks}
+	s := &server{crashSnapshotsEnabled: crashSnapshots, appForksEnabled: forks, imageRunsEnabled: imageRuns}
 	s.profileCaptures.Enabled = profiling
 	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanScale})
 	return recorder
@@ -2987,3 +3017,17 @@ func (s *server) SetAnalyticsArchiveForTest(objects analyticsarchive.Objects) {
 func RunAnalyticsArchivePass(s *server, now time.Time) {
 	s.runAnalyticsArchivePass(context.Background(), now, nil, &analyticsarchive.RunState{})
 }
+
+// Workload credential metrics (ADR-20261210085843).
+var WorkloadCredentialResult = workloadCredentialResult
+
+func RecordWorkloadCredential(reg prometheus.Registerer, grant, result string) {
+	newWorkloadCredentialMetrics(reg, "apid").record(grant, result)
+}
+
+// Amendment 1 of ADR-20261210085843: caller checks and canceled requests.
+var (
+	WorkloadStoreFailed         = workloadStoreFailed
+	WorkloadCallerResult        = workloadCallerResult
+	WorkloadCredentialResultFor = workloadCredentialResultFor
+)

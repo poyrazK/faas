@@ -265,7 +265,8 @@ func (h *Handler) pollJobCommand(ctx context.Context, job *agentstore.SandboxJob
 		return nil
 	}
 	// Older guests omitted zero exit codes from finished command results.
-	exitCode, _ := out.Exited()
+	exitCode, observed := out.Exited()
+	job.Progress.ExitCodeObserved = observed
 	job.Progress.ExitCode = &exitCode
 	job.Progress.Signal = out.Signal
 	outcome := jobCommandOutcome(job)
@@ -470,6 +471,7 @@ func (h *Handler) finishJob(job *agentstore.SandboxJob, state string, problem *a
 		job.Progress.Failure = sandboxJobFailure(job, problem)
 	}
 	now := h.now()
+	job.Progress.Outcome = sandboxJobTerminalOutcome(job, state)
 	finishJobPhase(job, state, now)
 	startJobPhase(job, api.SandboxJobPhaseCleanup, now)
 	job.State = api.SandboxJobClosing
