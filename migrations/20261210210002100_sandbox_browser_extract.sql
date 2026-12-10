@@ -1,4 +1,4 @@
--- filename: 20261210180956100_sandbox_browser_extract.sql
+-- filename: 20261210210002100_sandbox_browser_extract.sql
 -- migration-compat: expand
 
 -- +goose Up
