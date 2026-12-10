@@ -159,7 +159,11 @@ type server struct {
 	envExec envvars.Opener
 	// registryChecker resolves a project deploy's registry images through
 	// secretd (ADR-20261205140000); nil skips the check.
-	registryChecker          registrycreds.Checker
+	registryChecker registrycreds.Checker
+	// sandboxGroupSealer has secretd seal secret group values for sandbox
+	// sessions (ADR-20261208174206 §4); nil refuses group credentials. Set
+	// once at startup, after the sandbox handler is built.
+	sandboxGroupSealer       atomic.Pointer[sandboxes.GroupCredentialSealer]
 	apiSandboxProbeClient    *http.Client
 	apiSandboxReceiverClient *http.Client
 	privateTools             *toolregistry.PrivateExecutor
@@ -2378,7 +2382,7 @@ func (s *server) handler() http.Handler {
 	// whole account, so it requires the admin scope; the read-only
 	// /v1/account carries the method default (read or admin).
 	mux.HandleFunc("GET /v1/capabilities", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getCapabilities)))
-	mux.HandleFunc("GET /v1/account", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.whoami))))
+	mux.HandleFunc("GET /v1/account", s.authLimited(s.requireMFA(s.requireScope(api.ScopeAdmin, api.ScopeAppsRead, api.ScopeLogsRead)(s.whoami))))
 	// ADR-20261112210000 — what may stop the calling account from working.
 	mux.HandleFunc("GET /v1/account/health", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAccountHealth))))
 	// Issue #1278: account-wide unified failed-events ledger. This includes

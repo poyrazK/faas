@@ -1531,6 +1531,10 @@ message SandboxRunStart {
   string browser_dialogs = 35;
   // A pinned template job cold-boots image_key instead of using a mutable warm slot.
   bool pinned_template_build = 36;
+  // credentials_sealed and credentials_set are the session's brokered
+  // credentials (ADR-20261208174206 §6), relayed to vmmd as they are.
+  bytes credentials_sealed = 45;
+  string credentials_set = 46;
   // ADR-20261207161113 §3: start a Docker Engine in the session before it
   // is ready.
   bool docker = 37;
@@ -2034,6 +2038,10 @@ message AgentRunBooted {
   // (ADR-20261202083459 §1); agentd closes a session with a proxy that
   // boots without it.
   bool egress_proxy = 7;
+  // credential_broker relays vmmd's RunSandboxBooted.credential_broker
+  // (ADR-20261208174206 §6); agentd closes a session with credentials that
+  // boots without it.
+  bool credential_broker = 12;
 }
 
 message AgentRunOutput {

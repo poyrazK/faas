@@ -95,7 +95,7 @@ func TestSandboxOpensAndActsForItsThread(t *testing.T) {
 	if code := f.invokeAs(t, sandboxInvocation(token, "t-1", "call_1", openArgs), &caller); code != http.StatusOK {
 		t.Fatalf("open = %d", code)
 	}
-	if want := (agentstore.ExecOpen{Image: "python:3.13-slim", Network: "web", RAMMB: 1024, LifetimeS: 900}); open.open != want ||
+	if want := (agentstore.ExecOpen{Image: "python:3.13-slim", Network: "web", RAMMB: 1024, LifetimeS: 900}); !reflect.DeepEqual(open.open, want) ||
 		open.call.ToolCallID != "call_1" || open.call.ThreadID != "t-1" || len(f.inbox.messages) != 0 {
 		t.Fatalf("open %+v, inbox %d", open, len(f.inbox.messages))
 	}

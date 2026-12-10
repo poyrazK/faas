@@ -190,6 +190,10 @@ type Lease struct {
 	// SandboxManifest when a docker session boots with template commands
 	// (ADR-20261207161113 §1); "" otherwise.
 	SandboxDockerBoot string
+	// SandboxEgressTrustBoot is /etc/faas/sandbox-egress-trust.json, staged
+	// beside SandboxManifest when a brokered session boots with template
+	// commands (ADR-20261208174206 §5); "" otherwise.
+	SandboxEgressTrustBoot string
 	// cacheExportManifest is a deferred cache export run's build.json
 	// (WakeRequest.CacheExportManifest), staged before boot. Only boot reads
 	// it, so the native launch journal does not carry it. A string keeps
