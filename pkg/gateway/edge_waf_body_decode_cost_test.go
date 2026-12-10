@@ -27,7 +27,7 @@ func brotliWindow(t testing.TB, p []byte, lgwin int) []byte {
 	return b.Bytes()
 }
 
-// ADR-20261202210153 amendment 10: the window a stream declares is read
+// adr: 20261202210153 amendment 10 — the window a stream declares is read
 // from its header, for every window the format allows.
 func TestBrotliWindowBits(t *testing.T) {
 	for lgwin := 10; lgwin <= 24; lgwin++ {
@@ -44,7 +44,8 @@ func TestBrotliWindowBits(t *testing.T) {
 	}
 }
 
-// A stream declaring a window past the bound is not decoded: decoding it
+// adr: 20261202210153 amendment 10 — a stream declaring a window past the
+// bound is not decoded: decoding it
 // would fill the window before yielding output. It is scored as sent. A
 // window at the bound still decodes.
 func TestDecodeWAFBrotliWindowBound(t *testing.T) {
@@ -70,8 +71,9 @@ func TestDecodeWAFBrotliWindowBound(t *testing.T) {
 	}
 }
 
-// The decode is charged to the budget of the check that asked for it, and a
-// check whose budget is spent scores the body as sent.
+// adr: 20261202210153 amendment 10 — the decode is charged to the budget of
+// the check that asked for it, and a check whose budget is spent scores the
+// body as sent.
 func TestWAFInlineBodyDecodeBudget(t *testing.T) {
 	sent := gzipBytes(t, `{"q":"`+strings.Repeat("a", 1024)+`"}`)
 	newReq := func() *http.Request {

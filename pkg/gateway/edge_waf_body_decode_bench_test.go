@@ -14,6 +14,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+// adr: 20261202210153 amendments 9 and 10
+//
 // BenchmarkDecodeWAFBody measures the worst cases a client can make the
 // gateway decode before an in-path check (ADR-20261202210153 amendment 9):
 // bodies that inflate to the read bound, two codings, and charsets. It
