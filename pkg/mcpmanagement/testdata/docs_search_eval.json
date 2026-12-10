@@ -52,9 +52,9 @@
     {"query": "spend cap", "want": ["billing#spend-cap", "cost-controls#set-your-spend-cap"]},
     {"query": "upgrade my plan", "want": ["billing#upgrades", "billing#changing-plan"]},
     {"query": "export my data and delete my account", "want": ["account#export-and-deletion"]},
-    {"query": "redirect one path to another at the edge", "want": ["edge-rules#redirect"]},
-    {"query": "rate limit requests per IP", "want": ["edge-rules#limit", "edge-rules#throttle"]},
-    {"query": "CORS headers", "want": ["edge-rules#cors"]},
+    {"query": "redirect one path to another at the edge", "want": ["edge-rules#redirect", "edge-redirects"]},
+    {"query": "rate limit requests per IP", "want": ["edge-rules#limit", "edge-rules#throttle", "edge-rate-limits"]},
+    {"query": "CORS headers", "want": ["edge-rules#cors", "edge-cors"]},
     {"query": "cache responses at the edge", "want": ["cache", "edge-rules#cache"]},
     {"query": "deploy a docker compose project with several services", "want": ["multi-service-apps"]},
     {"query": "send traces with OpenTelemetry", "want": ["tracing", "runtimes/trace-propagation#export-spans-to-gregale", "runtimes/trace-propagation"]},
@@ -71,9 +71,13 @@
     {"query": "transfer organization ownership", "want": ["account#changing-roles-removing-members-and-ownership"]},
     {"query": "when does my API key expire", "want": ["auth#expiry-and-rotation", "auth#api-keys"]},
     {"query": "API key scopes", "want": ["auth#api-keys"]},
-    {"query": "only allow my office IP addresses to reach the app", "want": ["auth#app-access-control"]},
+    {"query": "only allow my office IP addresses to reach the app", "want": ["auth#app-access-control", "edge-ip-rules"]},
     {"query": "password protect my app with basic auth", "want": ["auth#app-access-control"]},
     {"query": "mirror production traffic to a new version", "want": ["rollouts#traffic-mirroring"]},
-    {"query": "canary preset stages", "want": ["rollouts#canary-ladders"]}
+    {"query": "canary preset stages", "want": ["rollouts#canary-ladders"]},
+    {"query": "block requests from a country", "want": ["edge-geo-blocking", "edge-rules#geo"]},
+    {"query": "add a web application firewall to my app", "want": ["waf", "security#web-application-firewall"]},
+    {"query": "limit failed login attempts", "want": ["login-rate-limits"]},
+    {"query": "require a JWT before requests reach my API", "want": ["edge-jwt", "edge-rules#jwt"]}
   ]
 }
