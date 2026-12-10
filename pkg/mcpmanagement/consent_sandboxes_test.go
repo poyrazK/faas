@@ -126,3 +126,39 @@ func TestSignInWithoutSandboxesOnAnOlderAPI(t *testing.T) {
 		t.Fatalf("mints = %v", mints)
 	}
 }
+
+// A current apid's scope refusal names the grantable scopes: that is not an
+// older apid, so the sign-in fails rather than quietly dropping sandboxes.
+func TestCurrentAPIScopeRefusalIsNotAFallback(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid authorization", "scopes must each be a grantable MCP scope, listed once"))
+	}))
+	defer backend.Close()
+	_, _, _, err := mintNativeCodeOrWithoutSandboxes(context.Background(), api.NewClient(backend.URL, ""), false, []string{api.ScopeSandboxesWrite})
+	if err == nil {
+		t.Fatal("a current apid's scope refusal was taken for an older apid")
+	}
+}
+
+// When an older apid drops sandboxes, the toolset the choice added goes too.
+func TestMintSignInDropsTheAddedSandboxToolset(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var input api.CliAuthCodeRequest
+		_ = json.NewDecoder(req.Body).Decode(&input)
+		if slices.Contains(input.Scopes, api.ScopeSandboxesWrite) {
+			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid authorization", "purpose must be empty, mcp-read, or mcp-write"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.CliAuthCodeResponse{Code: "MCP20-x", URL: "https://console.example/cli-auth"})
+	}))
+	defer backend.Close()
+	r := &remoteServer{opts: HTTPOptions{AllowWrites: true, Toolsets: []string{ToolsetAll}}}
+	s, invalid, err := r.mintSignIn(context.Background(), api.NewClient(backend.URL, ""), false, []string{api.ScopeUsageRead, api.ScopeSandboxesWrite}, "")
+	if invalid != nil || err != nil {
+		t.Fatalf("mintSignIn = %v, %v", invalid, err)
+	}
+	if slices.Contains(s.capabilities, api.ScopeSandboxesWrite) || slices.Contains(s.toolsets, ToolsetSandbox) {
+		t.Fatalf("capabilities %v, toolsets %v; want sandboxes gone from both", s.capabilities, s.toolsets)
+	}
+}
+

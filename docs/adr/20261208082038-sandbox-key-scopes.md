@@ -137,5 +137,8 @@ hosted bridge then signs in without the sandbox capability, and the review
 page does not list it. While apid replicas of N and N-1 both serve, an `MC3`
 code minted on N and approved or exchanged on N-1 fails as an invalid code;
 the person starts the connection again. The window lasts one apid rollout
-and only affects people who ticked sandboxes. Codes without the sandbox
+and only affects people who ticked sandboxes. In the same window, an
+organization's default policy read from apid N lists `sandboxes:write`; a
+client that saves that list back to an N-1 replica gets 400 for the unknown
+scope and saves again after the rollout. Codes without the sandbox
 capability are unchanged.

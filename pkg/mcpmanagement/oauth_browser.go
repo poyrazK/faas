@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const flowCookieName = "__Host-gregale-mcp-flow"
@@ -18,10 +20,13 @@ type consentView struct {
 	// OfferSandboxes: the bridge allows writes and the sandbox toolset, so a
 	// sandboxes:write capability gives the agent the sandbox write tools.
 	OfferSandboxes bool
-	Client         string
-	Redirect       string
-	APIBase        string
-	Account        string
+	// Sandboxes: the sign-in carries sandboxes:write, which only an
+	// all-apps grant outside an organization can use.
+	Sandboxes bool
+	Client    string
+	Redirect  string
+	APIBase   string
+	Account   string
 	// ConsentAction is the consent endpoint, under /mcp on the hosted bridge.
 	ConsentAction string
 	// Capabilities describe the extra scopes chosen before sign-in.
@@ -105,7 +110,7 @@ func (r *remoteServer) renderConsent(w http.ResponseWriter, flow *authorizationR
 		oauthError(w, 400, "access_denied", "Client registration expired; start a new connection")
 		return
 	}
-	view := consentView{MaximumToolsets: r.opts.Toolsets, ConsentAction: r.issuer + "/oauth/consent", Capabilities: consentPermissions(flow.Capabilities, flow.ConnectGrant), Client: client.Name, Redirect: flow.Redirect, APIBase: r.opts.APIBase, Account: account, RequestID: flow.ID, CSRF: csrf, Writes: slices.Contains(flow.Scopes, scopeWrite), Invocations: slices.Contains(flow.Scopes, scopeInvoke), Publishing: slices.Contains(flow.Scopes, scopePublish), PrivateInvocations: slices.Contains(flow.Scopes, scopePrivateInvoke), Native: r.opts.Onboarding == "browser", OfferSandboxes: r.offersSandboxes(), LoginURL: flow.NativeURL, ClientHost: clientHost(client), SameTab: r.opts.Hosted}
+	view := consentView{MaximumToolsets: r.opts.Toolsets, ConsentAction: r.issuer + "/oauth/consent", Capabilities: consentPermissions(flow.Capabilities, flow.ConnectGrant), Client: client.Name, Redirect: flow.Redirect, APIBase: r.opts.APIBase, Account: account, RequestID: flow.ID, CSRF: csrf, Writes: slices.Contains(flow.Scopes, scopeWrite), Invocations: slices.Contains(flow.Scopes, scopeInvoke), Publishing: slices.Contains(flow.Scopes, scopePublish), PrivateInvocations: slices.Contains(flow.Scopes, scopePrivateInvoke), Native: r.opts.Onboarding == "browser", OfferSandboxes: r.offersSandboxes(), Sandboxes: slices.Contains(flow.Capabilities, api.ScopeSandboxesWrite), LoginURL: flow.NativeURL, ClientHost: clientHost(client), SameTab: r.opts.Hosted}
 	if r.opts.Hosted {
 		view.APIBase = r.opts.ResourceURL
 	}

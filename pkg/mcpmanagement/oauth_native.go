@@ -130,22 +130,12 @@ func (r *remoteServer) startNativeLogin(ctx context.Context, w http.ResponseWrit
 			chosen = readOnlyCapabilities(chosen)
 		}
 	}
-	capabilities, err := chosenCapabilities(chosen, writes)
-	if err != nil {
-		oauthError(w, 400, "invalid_request", err.Error())
+	signIn, invalid, err := r.mintSignIn(ctx, client, writes, chosen, toolsetSpec)
+	if invalid != nil {
+		oauthError(w, 400, "invalid_request", invalid.Error())
 		return
 	}
-	capabilities, toolsetSpec = r.sandboxChoice(capabilities, toolsetSpec)
-	toolsets, err := connectionToolsets(toolsetSpec, r.opts.Toolsets)
-	if err != nil {
-		oauthError(w, 400, "invalid_request", err.Error())
-		return
-	}
-	requested := slices.Contains(capabilities, api.ScopeSandboxesWrite)
-	code, connectGrant, capabilities, err := mintNativeCodeOrWithoutSandboxes(ctx, client, writes, capabilities)
-	if err == nil && requested && !slices.Contains(capabilities, api.ScopeSandboxesWrite) {
-		r.opts.Telemetry.consentStep("sandboxes_unavailable")
-	}
+	code, connectGrant, capabilities, toolsets := signIn.code, signIn.connectGrant, signIn.capabilities, signIn.toolsets
 	login, parseErr := url.Parse(code.URL)
 	// The API controls its console origin; never render credential-bearing,
 	// script or arbitrary non-browser redirect schemes.
@@ -215,12 +205,41 @@ func mintNativeCode(ctx context.Context, client *api.Client, writes bool, capabi
 // review page does not list sandboxes.
 func mintNativeCodeOrWithoutSandboxes(ctx context.Context, client *api.Client, writes bool, capabilities []string) (api.CliAuthCodeResponse, bool, []string, error) {
 	code, connectGrant, err := mintNativeCode(ctx, client, writes, capabilities)
-	if !refusedCode(err) || !slices.Contains(capabilities, api.ScopeSandboxesWrite) {
+	if !olderAPIRefusedScopes(err) || !slices.Contains(capabilities, api.ScopeSandboxesWrite) {
 		return code, connectGrant, capabilities, err
 	}
 	capabilities = slices.DeleteFunc(slices.Clone(capabilities), func(c string) bool { return c == api.ScopeSandboxesWrite })
 	code, connectGrant, err = mintNativeCode(ctx, client, writes, capabilities)
 	return code, connectGrant, capabilities, err
+}
+
+// nativeSignIn is a minted sign-in code with the capabilities it carries
+// and the connection's toolsets.
+type nativeSignIn struct {
+	code                   api.CliAuthCodeResponse
+	connectGrant           bool
+	capabilities, toolsets []string
+}
+
+// mintSignIn checks the chosen capabilities and toolsets and mints the
+// sign-in code. invalid is the person's choice refused; err is apid's
+// failure. When an older apid refuses sandboxes:write, the code goes
+// without it and so does the sandbox toolset sandboxChoice added.
+func (r *remoteServer) mintSignIn(ctx context.Context, client *api.Client, writes bool, chosen []string, spec string) (s nativeSignIn, invalid, err error) {
+	capabilities, invalid := chosenCapabilities(chosen, writes)
+	if invalid != nil {
+		return s, invalid, nil
+	}
+	capabilities, sandboxSpec := r.sandboxChoice(capabilities, spec)
+	if s.toolsets, invalid = connectionToolsets(sandboxSpec, r.opts.Toolsets); invalid != nil {
+		return s, invalid, nil
+	}
+	s.code, s.connectGrant, s.capabilities, err = mintNativeCodeOrWithoutSandboxes(ctx, client, writes, capabilities)
+	if err == nil && slices.Contains(capabilities, api.ScopeSandboxesWrite) && !slices.Contains(s.capabilities, api.ScopeSandboxesWrite) {
+		r.opts.Telemetry.consentStep("sandboxes_unavailable")
+		s.toolsets, invalid = connectionToolsets(spec, r.opts.Toolsets)
+	}
+	return s, invalid, err
 }
 
 // sandboxChoice applies a ticked "Start sandboxes": a bridge that does not
@@ -244,6 +263,15 @@ func (r *remoteServer) sandboxChoice(capabilities []string, toolsetSpec string) 
 		}
 	}
 	return capabilities, strings.Join(append(sets, ToolsetSandbox), ",")
+}
+
+// olderAPIRefusedScopes reports whether apid refused the code request the
+// way an apid before ADR-20261208082038 amendment 2 refuses sandboxes:write:
+// a 400 that does not name the grantable scopes, as a current apid's scope
+// refusal does.
+func olderAPIRefusedScopes(err error) bool {
+	var refused *api.APIError
+	return refusedCode(err) && errors.As(err, &refused) && !strings.Contains(refused.Problem.Detail, "grantable MCP scope")
 }
 
 // refusedCode reports whether apid refused a sign-in code request as

@@ -18,6 +18,15 @@ import (
 // changes the lookup identity, so neither browser nor exchange can widen a code.
 var errBrowserAuthInput = errors.New("invalid browser authorization request")
 
+// errBrowserAuthScopes refuses an MCP code request whose scopes are not
+// MCPCodeScopes, each once. Its problem detail names the grantable scopes,
+// which an apid before ADR-20261208082038 amendment 2 never says, so the
+// hosted bridge can tell that apid's refusal of sandboxes:write apart.
+var errBrowserAuthScopes = fmt.Errorf("%w: scopes", errBrowserAuthInput)
+
+// browserAuthScopesDetail is errBrowserAuthScopes' problem detail.
+const browserAuthScopesDetail = "scopes must each be a grantable MCP scope, listed once"
+
 // mintBrowserAuthCode mints the code the request asks for; device reports a
 // CLI login code to bind to a device code (H67). deviceCodes says whether the
 // store can bind one. Only a device-bound login code is short: a person types
@@ -72,7 +81,7 @@ func mintMCPAuthCode(input api.CliAuthCodeRequest) (string, []byte, error) {
 	case api.CliAuthPurposeMCP:
 		bits, ok := mcpScopeBits(input.Scopes)
 		if !ok {
-			return "", nil, errBrowserAuthInput
+			return "", nil, errBrowserAuthScopes
 		}
 		// One hex digit names the scope set (ADR-20261026195952).
 		prefix = "MCP" + strings.ToUpper(strconv.FormatUint(uint64(bits), 16))
