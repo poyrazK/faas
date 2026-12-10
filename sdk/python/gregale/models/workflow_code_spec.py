@@ -17,7 +17,7 @@ T = TypeVar("T", bound="WorkflowCodeSpec")
 @_attrs_define
 class WorkflowCodeSpec:
     """A code-first workflow's entry handler. Exactly one of run or path. Gregale POSTs the run's journal to it at every
-    durable boundary; the SDKs (@gregale/sdk-node/workflows, faas_sdk.workflows) answer with the operations the code
+    durable boundary; the SDKs (@gregale/sdk-node/workflows, gregale.workflows) answer with the operations the code
     reaches next. A code workflow has an empty steps list.
 
     """

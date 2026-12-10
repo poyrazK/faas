@@ -7,7 +7,7 @@ https://gregale.dev/docs/sdks; ``faas_sdk`` on PyPI is not Gregale's)::
 
 Then verify tokens and check permissions::
 
-    from faas_sdk.preview.auth import AuthClient, bearer_token, resource
+    from gregale.preview.auth import AuthClient, bearer_token, resource
 
     auth = AuthClient("https://shop-auth.gregale.app")
     claims = auth.verify(bearer_token(request.headers.get("Authorization")))
@@ -242,7 +242,7 @@ def _ecdsa():
         from cryptography.hazmat.primitives.asymmetric import ec
         from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
     except ImportError as exc:  # pragma: no cover - exercised only without the extra
-        raise ImportError("faas_sdk.preview.auth needs the 'auth' extra: install gregale-sdk[auth] as https://gregale.dev/docs/sdks shows") from exc
+        raise ImportError("gregale.preview.auth needs the 'auth' extra: install gregale-sdk[auth] as https://gregale.dev/docs/sdks shows") from exc
     return InvalidSignature, hashes, ec, encode_dss_signature
 
 

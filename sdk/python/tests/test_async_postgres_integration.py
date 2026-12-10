@@ -175,7 +175,7 @@ def test_real_asgi_rotation_revocation_and_open_transaction(tmp_path, monkeypatc
                                 assert not old.closed
                                 assert (await client.get("/db-time")).status_code == 200
                                 publish("c", {})
-                                from faas_sdk.secret_reload_runtime import SecretReloadError
+                                from gregale.secret_reload_runtime import SecretReloadError
 
                                 with pytest.raises(SecretReloadError):
                                     await coordinator.reload()
@@ -199,7 +199,7 @@ def test_real_validator_and_transaction_cancellation_leave_no_lease_or_ack(tmp_p
     example = load_example(monkeypatch)
 
     async def scenario():
-        from faas_sdk.secret_reload_runtime import SecretReloadError
+        from gregale.secret_reload_runtime import SecretReloadError
 
         async with database() as (admin, _role, _table, first_uri, _second_uri, _second):
             async with acknowledgement_server() as (endpoint, acks):

@@ -343,8 +343,8 @@ func pythonFunctionTypes(callees []typedCallee) string {
 	b.WriteString("from __future__ import annotations\n\n")
 	b.WriteString("from collections.abc import Mapping\n")
 	b.WriteString("from typing import Any, Literal, NotRequired, Protocol, TypedDict, cast\n\n")
-	b.WriteString("from faas_sdk.functions_runtime import FunctionClient, FunctionInvocation, WorkflowRun\n")
-	b.WriteString("from faas_sdk.functions_runtime import functions as _functions\n\n")
+	b.WriteString("from gregale.functions_runtime import FunctionClient, FunctionInvocation, WorkflowRun\n")
+	b.WriteString("from gregale.functions_runtime import functions as _functions\n\n")
 	for _, def := range p.defs {
 		b.WriteString(def + "\n")
 	}

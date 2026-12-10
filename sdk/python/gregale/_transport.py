@@ -1,4 +1,4 @@
-"""faas_sdk._transport - BaseTransport chain (retry -> logging -> rfc7807 -> idempotency).
+"""gregale._transport - BaseTransport chain (retry -> logging -> rfc7807 -> idempotency).
 
 The chain is composed outermost -> innermost, mirroring the Go
 SDK's `RoundTripper` stack in `sdk/go/transport.go` and the Node

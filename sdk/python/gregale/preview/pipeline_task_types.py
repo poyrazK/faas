@@ -70,7 +70,7 @@ def generate_pipeline_task_types(value: Any, tool: str, language: Language) -> s
     tuple_names = py_names + ("," if py_names else "")
     return (
         header
-        + "from typing import Never\nfrom faas_sdk.preview import PipelineTaskClient, PipelineTaskTransport\n"
+        + "from typing import Never\nfrom gregale.preview import PipelineTaskClient, PipelineTaskTransport\n"
         + f"\n# Pipeline Task binding SHA-256 {fingerprint}\n"
         + body
         + reply
@@ -99,7 +99,7 @@ def _main() -> None:
     except Exception as error:
         detail = " " + str(error) if isinstance(error, PipelineTaskManifestError) else ""
         raise SystemExit(
-            "Use python -m faas_sdk.preview.pipeline_task_types MANIFEST TOOL|family:NAME typescript|python OUTPUT [--check]."
+            "Use python -m gregale.preview.pipeline_task_types MANIFEST TOOL|family:NAME typescript|python OUTPUT [--check]."
             + detail
         ) from None
 

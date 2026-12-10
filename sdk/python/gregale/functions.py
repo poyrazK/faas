@@ -6,7 +6,7 @@ module. Keep every argument a literal: strings, numbers, booleans, None,
 lists and dicts. Put values that change between deploys in env or secrets.
 Fields that gregale.yaml also sets take its value.
 
-    from faas_sdk import function
+    from gregale import function
 
     @function(cron="0 8 * * *", ram_mb=512)
     def handler(event, ctx):

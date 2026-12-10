@@ -1,7 +1,7 @@
-"""faas_sdk.preview._wrapper - the preview `FaaSClient` (ADR-20261023115741).
+"""gregale.preview._wrapper - the preview `FaaSClient` (ADR-20261023115741).
 
-`faas_sdk.FaaSClient` covers generally available and beta capabilities. This
-subclass, exported as `FaaSClient` from `faas_sdk.preview`, adds the
+`gregale.FaaSClient` covers generally available and beta capabilities. This
+subclass, exported as `FaaSClient` from `gregale.preview`, adds the
 disposable Runs helpers, a preview capability apid serves only to the
 accounts it is released to.
 """
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 
 class FaaSClient(_BaseFaaSClient):
-    """`faas_sdk.FaaSClient` plus the preview disposable Runs helpers."""
+    """`gregale.FaaSClient` plus the preview disposable Runs helpers."""
 
     def task(self, name: str, version: int, decode_result: Callable[[Any], TaskOutput]) -> Task[Any, TaskOutput]:
         from .tasks import Task

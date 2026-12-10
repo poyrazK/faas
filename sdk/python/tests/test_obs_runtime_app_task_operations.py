@@ -1,5 +1,5 @@
 import pytest
-from faas_sdk.preview.models import ObsRuntimeAppTaskOperations, ObsRuntimeBuilds
+from gregale.preview.models import ObsRuntimeAppTaskOperations, ObsRuntimeBuilds
 
 OPS = ("restore", "renew", "execute", "destroy", "complete")
 OUTCOMES = ("success", "error", "canceled", "lease_lost", "empty", "cancellation_pending", "capacity")

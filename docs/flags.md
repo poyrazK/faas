@@ -368,7 +368,7 @@ replaces the response evidence header before response headers are sent:
 
 ~~~python
 import os
-from faas_sdk.preview import GregaleFlags, GregaleFlagsMiddleware
+from gregale.preview import GregaleFlags, GregaleFlagsMiddleware
 
 flags = GregaleFlags(api_url=os.environ["GREGALE_API_URL"])
 async def on_startup():
@@ -412,7 +412,7 @@ or proof of a business side effect.
 
 ~~~python
 import httpx
-from faas_sdk.preview import AsyncGregaleFlagsTransport
+from gregale.preview import AsyncGregaleFlagsTransport
 
 service_client = httpx.AsyncClient(transport=AsyncGregaleFlagsTransport(flags))
 ~~~

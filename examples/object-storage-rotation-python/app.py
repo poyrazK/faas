@@ -4,7 +4,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from faas_sdk.async_secret_reload_runtime import AsyncSecretReloadCoordinator
+from gregale.async_secret_reload_runtime import AsyncSecretReloadCoordinator
 from fastapi import FastAPI, HTTPException
 from storage import StorageService, make_binding
 

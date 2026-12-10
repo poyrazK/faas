@@ -1,6 +1,6 @@
-"""faas_sdk._rfc7807 - RFC 7807 problem-decoding and sentinels.
+"""gregale._rfc7807 - RFC 7807 problem-decoding and sentinels.
 
-Lives outside `faas_sdk.errors` (which is owned by the generator and
+Lives outside `gregale.errors` (which is owned by the generator and
 ships a thin `UnexpectedStatus` only). This module defines the public
 `FaasError` surface and the four canonical sentinels.
 

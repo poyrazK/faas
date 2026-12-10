@@ -22,7 +22,7 @@ const next = await toolkit.resolveWorkInboxFollowUp(entry, access, {
 ```
 
 ```python
-from faas_sdk.preview import ApplicationToolkit, WorkInboxFollowUpOptions
+from gregale.preview import ApplicationToolkit, WorkInboxFollowUpOptions
 
 toolkit = ApplicationToolkit(
     mounts,

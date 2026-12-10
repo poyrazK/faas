@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-import faas_sdk as public
-import faas_sdk.preview as preview
-from faas_sdk import SourcePreparationError, SourcePreparationOptions, inspect_source, prepare_source
+import gregale as public
+import gregale.preview as preview
+from gregale import SourcePreparationError, SourcePreparationOptions, inspect_source, prepare_source
 
 SDK = Path(__file__).resolve().parents[1]
 CONTRACT = SDK / "request-contracts/source-preparation.json"

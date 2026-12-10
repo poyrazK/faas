@@ -1,4 +1,4 @@
-"""Generate job types: python -m faas_sdk.job_types CONTRACT.json LANGUAGE OUTPUT."""
+"""Generate job types: python -m gregale.job_types CONTRACT.json LANGUAGE OUTPUT."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def _render_job_types(
     if output_type != output_name:
         declarations.append(output_name + ": TypeAlias = " + output_type)
     return (
-        "# Generated from a Gregale job contract.\n# ruff: noqa: F401\nimport json\nfrom typing import Literal, NotRequired, TypeAlias, TypedDict\nfrom faas_sdk.job_runtime import JobContract\n",
+        "# Generated from a Gregale job contract.\n# ruff: noqa: F401\nimport json\nfrom typing import Literal, NotRequired, TypeAlias, TypedDict\nfrom gregale.job_runtime import JobContract\n",
         "\n".join(declarations) + "\n"
         + f"{contract_name}: JobContract[{input_name}, {output_name}] = JobContract(json.loads({compact(compact(spec))}))\n",
     )
@@ -106,5 +106,5 @@ if __name__ == "__main__":
         )
     except Exception:
         raise SystemExit(
-            "Use python -m faas_sdk.job_types CONTRACT.json typescript|python OUTPUT; unsupported schema keywords are refused."
+            "Use python -m gregale.job_types CONTRACT.json typescript|python OUTPUT; unsupported schema keywords are refused."
         ) from None
