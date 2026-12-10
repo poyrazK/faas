@@ -12,15 +12,16 @@ import (
 
 // Hunt 34 H34-16/16b: `feature list` showed crash snapshots, production forks
 // and on-demand profiling as available on an installation that refused every
-// request for them. Each follows its installation gate.
+// request for them. Each follows its installation gate, as do image runs
+// (FAAS_IMAGE_RUNS, whose route answers 501 while it is off).
 func TestCapabilitiesFollowInstallationGates(t *testing.T) {
 	for _, on := range []bool{true, false} {
-		recorder := apidserver.CapabilitiesWithInstallationGates(on, on, on)
+		recorder := apidserver.CapabilitiesWithInstallationGates(on, on, on, on)
 		var response api.CapabilitiesResponse
 		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 			t.Fatalf("status %d: %v", recorder.Code, err)
 		}
-		for _, key := range []string{"crash-snapshots", "production-forks", "profile-captures"} {
+		for _, key := range []string{"crash-snapshots", "production-forks", "profile-captures", "image-runs"} {
 			found := false
 			for _, capability := range response.Capabilities {
 				if capability.Key != key {
