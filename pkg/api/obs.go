@@ -48,7 +48,7 @@ type ObsOverviewResponse struct {
 // ObsCodingAgent is one coding agent's share of recent deploys and new
 // accounts: whether the coding-agent acquisition channel brings customers.
 // Agent is the name the Gregale CLI reported in its User-Agent and apid
-// recorded as audit_log.data.actor_agent (ADR-20261112223000 amendment 1);
+// recorded as events.data.actor_agent (ADR-20261112223000 amendment 1);
 // apid keeps only names in api.CodingAgents, so the list is short. Deploys
 // with no agent (people, CI, the dashboard, older CLIs, DO_NOT_TRACK) are not
 // listed. Deploys24h counts deployments over ObsOverviewAuditWindow; the
