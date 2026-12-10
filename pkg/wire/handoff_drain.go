@@ -64,3 +64,15 @@ const (
 	HandoffStatusStarted = "hand-off started"
 	HandoffStatusFailed  = "hand-off failed at"
 )
+
+// RestartDrain returns the context a generation that is stopping without a
+// hand-off (a plain restart or stop) finishes its requests in. It ends
+// streams at once, so SSE and WebSocket clients and long polls reconnect to
+// the next process instead of holding the drain for its whole bound, and the
+// context ends one grace from now. A socket-activated daemon's listening
+// socket queues new connections until the next process accepts them, so
+// every second this drain runs is a second its public path stalls.
+func RestartDrain(stopping context.Context, grace time.Duration, endStreams func()) (context.Context, context.CancelFunc) {
+	endStreams()
+	return context.WithTimeout(context.WithoutCancel(stopping), grace)
+}

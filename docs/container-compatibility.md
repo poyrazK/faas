@@ -232,6 +232,34 @@ Source-built services pass `build.args` and `build.target` to their
 Dockerfile build, as `docker compose build` does. See
 [build arguments and targets](compose-build-options.md#build-arguments-and-targets).
 
+### Build on a Gregale runner base
+
+A Dockerfile can build on the same runner base Gregale boots, so the app's layer
+holds only what the Dockerfile adds. Declare `ARG GREGALE_RUNNER_<RUNTIME>`
+before the first `FROM` and build from it:
+
+```dockerfile
+ARG GREGALE_RUNNER_NODE24
+FROM ${GREGALE_RUNNER_NODE24}
+WORKDIR /app
+COPY . .
+RUN npm ci --omit=dev
+CMD ["node", "server.js"]
+```
+
+The builder fills the argument with the runner base's digest-pinned reference.
+`GREGALE_RUNNER_NODE22` (Alpine), `GREGALE_RUNNER_NODE24`,
+`GREGALE_RUNNER_PYTHON312` and `GREGALE_RUNNER_PYTHON313` are available. When the
+image's final stage builds on that base, the base stays on the node's shared
+drive. The app layer, which counts against your plan's app layer limit, then
+holds only your files: an app that adds a few MB to Node fits the Free plan's
+256 MB. A final stage on another image builds and deploys as any other image.
+
+Declare one runner base per Dockerfile. A name Gregale doesn't know, such as
+`GREGALE_RUNNER_NODE18`, fails the build and lists the names that work.
+`GREGALE_RUNNER_*` arguments are reserved: setting one in `build.args` fails the
+scan.
+
 ### Build-time secrets
 
 `build.secrets` mounts app secrets into `RUN --mount=type=secret` steps. The

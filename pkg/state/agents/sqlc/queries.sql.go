@@ -1076,6 +1076,11 @@ func (q *Queries) DeleteSandboxPort(ctx context.Context, db DBTX, arg DeleteSand
 const deleteSandboxSessionCapture = `-- name: DeleteSandboxSessionCapture :execrows
 DELETE FROM sandbox_session_captures cap WHERE cap.id=$1::text::uuid AND cap.state='consumed'
  AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=cap.id AND f.state IN ('queued','starting'))
+ AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures d WHERE d.delta_base=cap.id)
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.id=cap.session_id AND sb.state IN ('ready','frozen','pausing')
+   AND cap.purpose='pause' AND cap.fc_version <> ''
+   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures n WHERE n.session_id=cap.session_id AND n.purpose='pause' AND n.fc_version <> ''
+     AND (n.created_at, n.id) > (cap.created_at, cap.id)))
 `
 
 func (q *Queries) DeleteSandboxSessionCapture(ctx context.Context, db DBTX, captureID string) (int64, error) {
@@ -2631,6 +2636,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(cap.volume_backup_id::text, '')::text AS capture_volume_backup_id,
   coalesce(cap.session_id::text, '')::text AS capture_session_id,
   (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
+  coalesce(cap.delta_depth, 0)::integer AS capture_delta_depth,
   coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
   coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
   coalesce(sb.credentials_sealed, ''::bytea)::bytea AS credentials_sealed,
@@ -2703,6 +2709,7 @@ type GetSandboxSessionClaimRow struct {
 	CaptureVolumeBackupID    string
 	CaptureSessionID         string
 	CaptureUploaded          bool
+	CaptureDeltaDepth        int32
 	EgressProxyID            string
 	EgressProxySealed        []byte
 	CredentialsSealed        []byte
@@ -2774,6 +2781,7 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.CaptureVolumeBackupID,
 		&i.CaptureSessionID,
 		&i.CaptureUploaded,
+		&i.CaptureDeltaDepth,
 		&i.EgressProxyID,
 		&i.EgressProxySealed,
 		&i.CredentialsSealed,
@@ -4370,6 +4378,11 @@ const listConsumedSandboxSessionCaptures = `-- name: ListConsumedSandboxSessionC
 SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.created_at FROM sandbox_session_captures cap
  WHERE cap.state='consumed' AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f
    WHERE f.fork_capture_id=cap.id AND f.state IN ('queued','starting'))
+ AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures d WHERE d.delta_base=cap.id)
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.id=cap.session_id AND sb.state IN ('ready','frozen','pausing')
+   AND cap.purpose='pause' AND cap.fc_version <> ''
+   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures n WHERE n.session_id=cap.session_id AND n.purpose='pause' AND n.fc_version <> ''
+     AND (n.created_at, n.id) > (cap.created_at, cap.id)))
  ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id LIMIT $1::integer
 `
 
@@ -4384,7 +4397,10 @@ type ListConsumedSandboxSessionCapturesRow struct {
 // Captures a resume used or a session's end left: the sweep deletes their
 // objects once their node's upload is over, then the row. Oldest capture
 // first: those are past any upload. A fork capture waits for the forks that
-// still restore it.
+// still restore it. A capture another names as its delta base stays, and
+// so does a running session's newest capture: the VM was restored from it,
+// so its next pause may upload as a delta against it (ADR-20261122132055
+// memory delta amendment).
 func (q *Queries) ListConsumedSandboxSessionCaptures(ctx context.Context, db DBTX, maxRows int32) ([]ListConsumedSandboxSessionCapturesRow, error) {
 	rows, err := db.Query(ctx, listConsumedSandboxSessionCaptures, maxRows)
 	if err != nil {
@@ -4506,13 +4522,24 @@ func (q *Queries) ListLiveAgentGitHubSubscriptions(ctx context.Context, db DBTX,
 }
 
 const listNodeOnlySandboxCaptures = `-- name: ListNodeOnlySandboxCaptures :many
+WITH RECURSIVE picked AS (
+  SELECT cap.id, cap.delta_base, cap.checked_at, cap.created_at FROM sandbox_session_captures cap JOIN sandbox_sessions sb ON sb.id=cap.session_id
+   WHERE cap.state='live' AND sb.state='paused' AND sb.durability='node'
+   ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id LIMIT $1::integer
+), chain(capture_id, id, storage_key, delta_base, depth) AS (
+  -- The bases a delta capture rebuilds from (memory delta amendment).
+  SELECT p.id, b.id, b.storage_key, b.delta_base, 1 FROM picked p JOIN sandbox_session_captures b ON b.id=p.delta_base
+  UNION ALL
+  SELECT chain.capture_id, b.id, b.storage_key, b.delta_base, chain.depth + 1
+    FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
+)
 SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
   cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
-  (vol.session_id IS NOT NULL)::boolean AS has_volume
-  FROM sandbox_session_captures cap JOIN sandbox_sessions sb ON sb.id=cap.session_id
+  (vol.session_id IS NOT NULL)::boolean AS has_volume,
+  coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
+  FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
   LEFT JOIN sandbox_volumes vol ON vol.session_id=cap.session_id
- WHERE cap.state='live' AND sb.state='paused' AND sb.durability='node'
- ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id LIMIT $1::integer
+ ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id
 `
 
 type ListNodeOnlySandboxCapturesRow struct {
@@ -4524,6 +4551,7 @@ type ListNodeOnlySandboxCapturesRow struct {
 	HasBacking        bool
 	VolumeBackupID    string
 	HasVolume         bool
+	DeltaChainKeys    []string
 }
 
 // Live captures of paused sessions the shared store may not hold yet
@@ -4547,6 +4575,7 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 			&i.HasBacking,
 			&i.VolumeBackupID,
 			&i.HasVolume,
+			&i.DeltaChainKeys,
 		); err != nil {
 			return nil, err
 		}
@@ -5992,12 +6021,23 @@ func (q *Queries) ListUndeliveredWorkflowAgentRuns(ctx context.Context, db DBTX,
 }
 
 const listUnuploadedSandboxForkCaptures = `-- name: ListUnuploadedSandboxForkCaptures :many
-SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
-  cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id
-  FROM sandbox_session_captures cap WHERE cap.uploaded_at IS NULL
+WITH RECURSIVE picked AS (
+  SELECT cap.id, cap.delta_base FROM sandbox_session_captures cap WHERE cap.uploaded_at IS NULL
    AND ((cap.purpose='fork' AND cap.state='live')
      OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=cap.id AND f.state='queued'))
- ORDER BY cap.created_at, cap.id LIMIT $1::integer
+   ORDER BY cap.created_at, cap.id LIMIT $1::integer
+), chain(capture_id, id, storage_key, delta_base, depth) AS (
+  -- The bases a delta capture rebuilds from (memory delta amendment).
+  SELECT p.id, b.id, b.storage_key, b.delta_base, 1 FROM picked p JOIN sandbox_session_captures b ON b.id=p.delta_base
+  UNION ALL
+  SELECT chain.capture_id, b.id, b.storage_key, b.delta_base, chain.depth + 1
+    FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
+)
+SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
+  cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
+  coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
+  FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
+ ORDER BY cap.created_at, cap.id
 `
 
 type ListUnuploadedSandboxForkCapturesRow struct {
@@ -6008,6 +6048,7 @@ type ListUnuploadedSandboxForkCapturesRow struct {
 	VmstateStorageKey string
 	HasBacking        bool
 	VolumeBackupID    string
+	DeltaChainKeys    []string
 }
 
 // Captures forks wait for that the shared store may not hold yet: a live
@@ -6031,6 +6072,7 @@ func (q *Queries) ListUnuploadedSandboxForkCaptures(ctx context.Context, db DBTX
 			&i.VmstateStorageKey,
 			&i.HasBacking,
 			&i.VolumeBackupID,
+			&i.DeltaChainKeys,
 		); err != nil {
 			return nil, err
 		}
@@ -6393,16 +6435,20 @@ const markSandboxSessionPaused = `-- name: MarkSandboxSessionPaused :execrows
 WITH session AS (
   SELECT id, account_id FROM sandbox_sessions
    WHERE id=$3::text::uuid AND lease_token=$4::text AND state='pausing'
+), base AS (
+  SELECT b.id, b.delta_depth FROM sandbox_session_captures b JOIN session ON b.session_id=session.id
+   WHERE b.id=NULLIF($5::text, '')::uuid
 ), capture AS (
   INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
-    mem_bytes, vmstate_bytes, has_backing, volume_backup_id)
-  SELECT $5::text::uuid, id, account_id, $6::text, $7::text,
-    $8::text, $9::text, $10::bigint, $11::bigint,
-    $12::boolean, NULLIF($13::text, '')::uuid
-  FROM session
+    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth)
+  SELECT $6::text::uuid, session.id, session.account_id, $7::text, $8::text,
+    $9::text, $10::text, $11::bigint, $12::bigint,
+    $13::boolean, NULLIF($14::text, '')::uuid,
+    base.id, coalesce(base.delta_depth + 1, 0)::smallint
+  FROM session LEFT JOIN base ON true
   RETURNING session_id
 ), forks AS (
-  UPDATE sandbox_sessions f SET fork_capture_id=$5::text::uuid, updated_at=now()
+  UPDATE sandbox_sessions f SET fork_capture_id=$6::text::uuid, updated_at=now()
    WHERE f.forked_from IN (SELECT session_id FROM capture) AND f.fork_capture_id IS NULL AND f.state='queued'
 )
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, fork_requested_at=NULL, durability='node',
@@ -6417,6 +6463,7 @@ type MarkSandboxSessionPausedParams struct {
 	RetentionSeconds  float64
 	SessionID         string
 	LeaseToken        string
+	DeltaBase         string
 	CaptureID         string
 	NodeID            string
 	StorageKey        string
@@ -6430,12 +6477,16 @@ type MarkSandboxSessionPausedParams struct {
 
 // The VM is captured and gone: the session keeps its capture, holds no lease
 // and no VM, and expires retention_seconds from now unless it resumes.
+// delta_base is the session's capture its memory went up
+// as a delta against (ADR-20261122132055 memory delta amendment), ” for a
+// whole image; the capture sits one deeper in the chain.
 func (q *Queries) MarkSandboxSessionPaused(ctx context.Context, db DBTX, arg MarkSandboxSessionPausedParams) (int64, error) {
 	result, err := db.Exec(ctx, markSandboxSessionPaused,
 		arg.ResumeAfter,
 		arg.RetentionSeconds,
 		arg.SessionID,
 		arg.LeaseToken,
+		arg.DeltaBase,
 		arg.CaptureID,
 		arg.NodeID,
 		arg.StorageKey,
