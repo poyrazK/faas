@@ -203,8 +203,15 @@ func (r *flagExperimentReconciler) fillPreValues(ctx context.Context, as state.F
 	return nil
 }
 
-// cohortRefreshBatch bounds the cohorts one pass recomputes.
-const cohortRefreshBatch = 20
+// cohortRefreshBatch bounds the cohorts one pass claims and recomputes,
+// so a pass stays short and a requested refresh waits at most for the
+// pass in progress: requested and new cohorts are claimed first.
+const cohortRefreshBatch = 5
+
+// cohortRefreshLease is how long a claim holds: every cohort of a batch
+// at its query timeout, plus slack. A replica that dies mid-pass releases
+// its cohorts when the lease lapses.
+const cohortRefreshLease = cohortRefreshBatch*api.AnalyticsQueryTimeout + time.Minute
 
 // refreshCohorts recomputes cohorts whose refresh was requested or is an
 // hour old (ADR 20261119102741 §3). A cohort of an account without product
@@ -215,9 +222,9 @@ func (r *flagExperimentReconciler) refreshCohorts(ctx context.Context, now time.
 	if !ok || !ok2 {
 		return
 	}
-	due, err := cohorts.DueAnalyticsCohorts(ctx, now.Add(-api.AnalyticsCohortRefreshInterval), cohortRefreshBatch)
+	due, err := cohorts.ClaimAnalyticsCohorts(ctx, now, now.Add(-api.AnalyticsCohortRefreshInterval), cohortRefreshLease, cohortRefreshBatch)
 	if err != nil {
-		r.warn(ctx, "analytics cohorts: list due failed", err)
+		r.warn(ctx, "analytics cohorts: claim due failed", err)
 		return
 	}
 	for _, c := range due {
