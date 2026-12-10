@@ -41,6 +41,15 @@ func (s *PgStore) updateTrafficDeploymentStatus(ctx context.Context, id string, 
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if status == DeployLive {
+		d := Deployment{ID: id}
+		if err := tx.QueryRow(ctx, "select app_id, stage_state, api_hosting_receipt from deployments where id = $1 for update", id).Scan(&d.AppID, &d.StageState, &d.APIHostingReceipt); err != nil {
+			return mapErr(err)
+		}
+		if err := d.requireMCPDeployBehaviorReceipt(); err != nil {
+			return err
+		}
+	}
 	queries := sqlc.New()
 	changed, err := queries.UpdateTrafficDeploymentStatus(ctx, tx, sqlc.UpdateTrafficDeploymentStatusParams{
 		DeploymentID: mustPgUUID(id), Status: string(status), Error: pgtype.Text{String: errMsg, Valid: errMsg != ""},

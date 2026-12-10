@@ -87,7 +87,7 @@ func printMCPBehaviorDiagnostics(out mcpDeployBehaviorReceipt) {
 	}
 	for _, result := range out.Results {
 		if result.Status != mcphosting.BehaviorPassed && result.Code != mcphosting.CaseNotRun {
-			PrintWarn(osStderr, "MCP behavior check %q for tool %q: %s", result.Name, result.Target, behaviorResultLine(result.Name, result.Code, result.Path))
+			PrintWarn(osStderr, "MCP behavior check %q for tool %q: %s at %q", result.Name, result.Target, result.Code, result.Path)
 		}
 	}
 	PrintWarn(osStderr, "This command did not promote candidate %s (%s).", out.DeploymentID, out.Code)

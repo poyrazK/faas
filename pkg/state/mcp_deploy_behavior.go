@@ -34,8 +34,15 @@ func (d Deployment) PublicStageState() json.RawMessage {
 }
 
 func (d Deployment) checkMCPDeployBehaviorTraffic(percent int) error {
+	if percent <= d.TrafficPercent {
+		return nil
+	}
+	return d.requireMCPDeployBehaviorReceipt()
+}
+
+func (d Deployment) requireMCPDeployBehaviorReceipt() error {
 	spec := d.MCPDeployBehavior()
-	if spec == nil || percent <= d.TrafficPercent {
+	if spec == nil {
 		return nil
 	}
 	receipt, err := apihostingreceipt.Decode(d.APIHostingReceipt)
