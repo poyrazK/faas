@@ -26,16 +26,31 @@ UPDATE analytics_cohorts SET refresh_requested_at = sqlc.arg(now)::timestamptz
 WHERE environment_id = sqlc.arg(environment_id)::uuid AND key = sqlc.arg(key)::text
 RETURNING *;
 
--- name: DueAnalyticsCohorts :many
--- Cohorts whose refresh was requested or whose last refresh is older than
--- stale_before, oldest request first, with the account's plan.
-SELECT c.*, a.plan::text AS plan
-FROM analytics_cohorts c
-JOIN accounts a ON a.id = c.account_id
-WHERE c.refreshed_at IS NULL OR c.refresh_requested_at > c.refreshed_at
-   OR c.refreshed_at < sqlc.arg(stale_before)::timestamptz
-ORDER BY c.refresh_requested_at, c.id
-LIMIT sqlc.arg(max_rows)::int;
+-- name: ClaimAnalyticsCohorts :many
+-- Claims cohorts whose refresh was requested or whose last refresh is older
+-- than stale_before and that no replica holds: requested and new cohorts
+-- first, then the stalest. A claim lasts until claimed_until; finishing or
+-- failing the refresh clears it.
+WITH due AS (
+    SELECT c.id
+    FROM analytics_cohorts c
+    WHERE (c.refreshed_at IS NULL OR c.refresh_requested_at > c.refreshed_at
+           OR c.refreshed_at < sqlc.arg(stale_before)::timestamptz)
+      AND (c.refresh_claimed_until IS NULL OR c.refresh_claimed_until < sqlc.arg(now)::timestamptz)
+    ORDER BY (c.refreshed_at IS NULL OR c.refresh_requested_at > c.refreshed_at) DESC,
+             c.refresh_requested_at, c.id
+    LIMIT sqlc.arg(max_rows)::int
+    FOR UPDATE SKIP LOCKED
+), claimed AS (
+    UPDATE analytics_cohorts c SET refresh_claimed_until = sqlc.arg(claimed_until)::timestamptz
+    FROM due WHERE c.id = due.id
+    RETURNING c.*
+)
+SELECT claimed.*, a.plan::text AS plan
+FROM claimed
+JOIN accounts a ON a.id = claimed.account_id
+ORDER BY (claimed.refreshed_at IS NULL OR claimed.refresh_requested_at > claimed.refreshed_at) DESC,
+         claimed.refresh_requested_at, claimed.id;
 
 -- name: DeleteAnalyticsCohortMembers :exec
 DELETE FROM analytics_cohort_members WHERE cohort_id = sqlc.arg(cohort_id)::uuid;
@@ -55,13 +70,15 @@ SET members = (SELECT count(*) FROM analytics_cohort_members m WHERE m.cohort_id
     -- At least the request this refresh served, so clock skew between apid
     -- and Postgres cannot leave the cohort due; a later request stays due.
     refreshed_at = GREATEST(sqlc.arg(now)::timestamptz, sqlc.arg(served_request)::timestamptz),
-    refresh_error = sqlc.arg(refresh_error)::text
+    refresh_error = sqlc.arg(refresh_error)::text,
+    refresh_claimed_until = NULL
 WHERE id = sqlc.arg(id)::uuid;
 
 -- name: FailAnalyticsCohortRefresh :exec
 UPDATE analytics_cohorts
 -- A failed refresh waits for the hourly retry, not the next pass.
-SET refreshed_at = GREATEST(sqlc.arg(now)::timestamptz, refresh_requested_at), refresh_error = sqlc.arg(refresh_error)::text
+SET refreshed_at = GREATEST(sqlc.arg(now)::timestamptz, refresh_requested_at), refresh_error = sqlc.arg(refresh_error)::text,
+    refresh_claimed_until = NULL
 WHERE id = sqlc.arg(id)::uuid;
 
 -- name: AnalyticsCohortsForDeploymentCustomer :many

@@ -1120,8 +1120,9 @@ gregale flag rule create power-tools --id power --attr cohort=power-buyers --pro
 
 Gregale recomputes a cohort when it is created, hourly, and on
 `gregale insight cohort refresh`; a new cohort or a requested refresh is
-computed within about 15 seconds, and a rule that targets it applies on the
-next request after that. A cohort keeps at most Hobby 1,000 / Pro
+usually computed within about 15 seconds (longer while many cohorts are
+being recomputed at once), and a rule that targets it applies on the next
+request after that. A cohort keeps at most Hobby 1,000 / Pro
 10,000 / Scale 100,000 customers (lowest customer IDs first; `truncated`
 says when more matched), and an environment has at most 20 cohorts. Members
 are verified customers; subjects cannot be cohort members.
