@@ -217,17 +217,17 @@ func cmdEmailSendBatch(path string) int {
 	return 0
 }
 
-// emailPageFlags adds --limit and --after.
+// emailPageFlags adds --limit and --cursor.
 func emailPageFlags(fs *flag.FlagSet) *api.EmailPage {
 	page := &api.EmailPage{}
 	fs.IntVar(&page.Limit, "limit", 0, "items per page, up to 100 (default 50)")
-	fs.StringVar(&page.After, "after", "", "cursor printed after the previous page")
+	fs.StringVar(&page.After, "cursor", "", "cursor printed after the previous page")
 	return page
 }
 
 func printEmailNext(next string) {
 	if next != "" {
-		_, _ = fmt.Fprintf(osStdout, "More: --after %s\n", next)
+		_, _ = fmt.Fprintf(osStdout, "More: --cursor %s\n", next)
 	}
 }
 
@@ -235,7 +235,7 @@ func cmdEmailDomainList(args []string) int {
 	fs := newFlagSet("email domain list", flag.ContinueOnError)
 	page := emailPageFlags(fs)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		PrintUsage(os.Stderr, "usage: gregale email domain list [--limit N] [--after CURSOR]", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email domain list [--limit N] [--cursor CURSOR]", emailDocSlug)
 		return 1
 	}
 	client, err := authedClient()
@@ -359,7 +359,7 @@ func cmdEmailMessageList(args []string) int {
 	page := emailPageFlags(fs)
 	status := fs.String("status", "", "only messages with a recipient in this status (for example bounced)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		PrintUsage(os.Stderr, "usage: gregale email message list [--status STATUS] [--limit N] [--after CURSOR]", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email message list [--status STATUS] [--limit N] [--cursor CURSOR]", emailDocSlug)
 		return 1
 	}
 	client, err := authedClient()
@@ -455,7 +455,7 @@ func cmdEmailSuppressionList(args []string) int {
 	fs := newFlagSet("email suppression list", flag.ContinueOnError)
 	page := emailPageFlags(fs)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		PrintUsage(os.Stderr, "usage: gregale email suppression list [--limit N] [--after CURSOR]", emailDocSlug)
+		PrintUsage(os.Stderr, "usage: gregale email suppression list [--limit N] [--cursor CURSOR]", emailDocSlug)
 		return 1
 	}
 	client, err := authedClient()

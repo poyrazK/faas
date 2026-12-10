@@ -10229,6 +10229,6 @@ const postgresSessionNote = "Needs interactive sessions; where they are off, run
 func emailPageCliFlags() []cliFlag {
 	return []cliFlag{
 		{Name: "limit", Short: "items per page, up to 100 (default 50)", Value: "N"},
-		{Name: "after", Short: "cursor printed after the previous page", Value: "CURSOR"},
+		{Name: "cursor", Short: "cursor printed after the previous page", Value: "CURSOR"},
 	}
 }
