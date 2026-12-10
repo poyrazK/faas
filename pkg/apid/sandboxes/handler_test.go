@@ -40,6 +40,10 @@ type fakeStore struct {
 	admitted     agentstore.SandboxAdmission
 	// egress is the account's default egress policy.
 	egress agentstore.SandboxEgressPolicy
+	// network is each session's network revisions (ADR-20261210094342);
+	// networkApplies has the "VM" apply each change at once.
+	network        map[string]*agentstore.SandboxNetworkState
+	networkApplies bool
 	queued int // queued agent runs, which share the cap
 	err    error
 	// resumeErr fails ResumeSandbox, as the store refuses a plan without

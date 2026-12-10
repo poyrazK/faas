@@ -1,0 +1,130 @@
+package fcvm
+
+import (
+	"net/netip"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/agentproxy"
+	"github.com/onebox-faas/faas/pkg/netns"
+)
+
+func sbnWebInstance() *Instance {
+	return &Instance{Net: netns.Config{SandboxWeb: true}, resolvedEgress: map[netip.Addr]time.Time{}}
+}
+
+func sbnGrant(inst *Instance, name string, addrs ...string) {
+	var as []netip.Addr
+	for _, a := range addrs {
+		ip := netip.MustParseAddr(a)
+		as = append(as, ip)
+		inst.resolvedEgress[ip] = time.Now().Add(time.Minute)
+	}
+	recordSandboxGrantNames(inst, name, as)
+}
+
+func sbnAddrs(ss ...string) []netip.Addr {
+	out := make([]netip.Addr, 0, len(ss))
+	for _, s := range ss {
+		out = append(out, netip.MustParseAddr(s))
+	}
+	return out
+}
+
+func TestPlanSandboxNetworkRevokesOnlyAddressesNoAllowedNameHolds(t *testing.T) {
+	inst := sbnWebInstance()
+	grant(inst, "github.com", "192.0.2.1")
+	grant(inst, "evil.example", "192.0.2.2")
+	// A CDN edge shared by an allowed and a refused name stays.
+	grant(inst, "pypi.org", "192.0.2.3")
+	grant(inst, "cdn.evil.example", "192.0.2.3")
+
+	plan := planSandboxNetwork(inst, []string{"github.com", "pypi.org"}, nil, nil)
+
+	if want := addrs("192.0.2.2"); !slices.Equal(plan.revoke, want) || !slices.Equal(plan.cut, want) {
+		t.Fatalf("revoke %v cut %v, want %v for both", plan.revoke, plan.cut, want)
+	}
+	if !slices.Equal(inst.webAllow, []string{"github.com", "pypi.org"}) {
+		t.Fatalf("policy not swapped: %v", inst.webAllow)
+	}
+	if _, ok := inst.sandboxGrantNames[netip.MustParseAddr("192.0.2.3")]["cdn.evil.example"]; ok {
+		t.Fatal("a refused name stayed recorded on a kept address")
+	}
+}
+
+func TestPlanSandboxNetworkDenyWins(t *testing.T) {
+	inst := sbnWebInstance()
+	grant(inst, "api.github.com", "192.0.2.1")
+	plan := planSandboxNetwork(inst, nil, []string{"api.github.com"}, nil)
+	if !slices.Equal(plan.revoke, addrs("192.0.2.1")) {
+		t.Fatalf("denied name not revoked: %v", plan.revoke)
+	}
+}
+
+func TestPlanSandboxNetworkWideningRevokesNothing(t *testing.T) {
+	inst := sbnWebInstance()
+	inst.webAllow = []string{"github.com"}
+	grant(inst, "github.com", "192.0.2.1")
+	plan := planSandboxNetwork(inst, []string{"github.com", "pypi.org"}, nil, nil)
+	if len(plan.revoke)+len(plan.cut) != 0 {
+		t.Fatalf("widening revoked %v cut %v", plan.revoke, plan.cut)
+	}
+}
+
+func TestPlanSandboxNetworkCutsChangedCredentialHosts(t *testing.T) {
+	inst := sbnWebInstance()
+	grant(inst, "api.github.com", "192.0.2.1")
+	grant(inst, "pypi.org", "192.0.2.2")
+	plan := planSandboxNetwork(inst, nil, nil, []string{"*.github.com"})
+	if len(plan.revoke) != 0 {
+		t.Fatalf("an allowed credential host was revoked: %v", plan.revoke)
+	}
+	if !slices.Equal(plan.cut, addrs("192.0.2.1")) {
+		t.Fatalf("cut %v, want the old credential's host only", plan.cut)
+	}
+}
+
+func TestPlanSandboxNetworkSkipsExpiredAddresses(t *testing.T) {
+	inst := sbnWebInstance()
+	grant(inst, "evil.example", "192.0.2.2")
+	delete(inst.resolvedEgress, netip.MustParseAddr("192.0.2.2"))
+	plan := planSandboxNetwork(inst, []string{"github.com"}, nil, nil)
+	if len(plan.revoke)+len(plan.cut) != 0 {
+		t.Fatalf("an expired address was revoked or cut: %v %v", plan.revoke, plan.cut)
+	}
+}
+
+func TestPlanSandboxNetworkRegistriesKeepsGrants(t *testing.T) {
+	inst := &Instance{Net: netns.Config{SandboxRegistries: true}, resolvedEgress: map[netip.Addr]time.Time{}}
+	grant(inst, "github.com", "192.0.2.1")
+	plan := planSandboxNetwork(inst, nil, nil, []string{"github.com"})
+	if len(plan.revoke) != 0 || !slices.Equal(plan.cut, addrs("192.0.2.1")) {
+		t.Fatalf("registries mode: revoke %v cut %v", plan.revoke, plan.cut)
+	}
+}
+
+func TestRecordSandboxGrantNamesOverflowKeepsAddress(t *testing.T) {
+	inst := sbnWebInstance()
+	for i := 0; i <= sandboxGrantNamesPerAddr; i++ {
+		grant(inst, "n"+string(rune('a'+i%26))+string(rune('a'+i/26))+".example", "192.0.2.9")
+	}
+	plan := planSandboxNetwork(inst, []string{"github.com"}, nil, nil)
+	if len(plan.revoke) != 0 {
+		t.Fatalf("an address with more names than kept was revoked: %v", plan.revoke)
+	}
+}
+
+func TestSameBroker(t *testing.T) {
+	a := &agentproxy.BrokerSpec{CACertPEM: "a"}
+	switch {
+	case !sameBroker(nil, nil):
+		t.Fatal("nil and nil differ")
+	case sameBroker(a, nil), sameBroker(nil, a):
+		t.Fatal("a broker and none are the same")
+	case !sameBroker(a, &agentproxy.BrokerSpec{CACertPEM: "a"}):
+		t.Fatal("one CA is two sets")
+	case sameBroker(a, &agentproxy.BrokerSpec{CACertPEM: "b"}):
+		t.Fatal("two CAs are one set")
+	}
+}

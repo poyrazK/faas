@@ -165,6 +165,10 @@ type Handler struct {
 	// policies (ADR-20261117091026 §3). Off, a non-empty one is
 	// sandbox_unsupported.
 	EgressPolicy bool
+	// NetworkUpdate is FAAS_SANDBOX_NETWORK_UPDATE: PATCH
+	// /v1/sandboxes/{id}/network changes a running session's network
+	// (ADR-20261210094342 §7), on once vmmd, schedd and agentd carry it.
+	NetworkUpdate bool
 	// EgressProxies is FAAS_SANDBOX_EGRESS_PROXIES: customer egress
 	// proxies (ADR-20261202083459 §1), on once vmmd, schedd and agentd
 	// carry them. SealEgressProxy seals a proxy URL to the fleet recipient
