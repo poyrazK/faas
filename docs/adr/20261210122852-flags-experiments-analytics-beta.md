@@ -1,0 +1,137 @@
+# ADR-20261210122852: Feature flags, experiments and product analytics join beta
+
+- **Status:** proposed (owner decisions 2026-12-10: straight from internal to
+  beta, every piece together, all plans with Free limited to flags, stable SDK
+  imports)
+- **Date:** 2026-12-10
+- **Amends:** the tier of row 154 in `docs/ga-capability-inventory.md`; the
+  maturity of `feature-flags`, `product-analytics`, `saved-insights` and
+  `flag-notifications` in `pkg/productcap/catalog.json`
+- **Related:** ADR-20261207194149 (Issues beta), ADR-20261209125254 (Data API
+  beta), whose flip process this follows
+
+## Context
+
+Gregale's flags line is built and merged, and runs on production for the owner
+account only. All four capabilities are `internal`, below preview:
+
+- **Flags** (ADR-377, ADR-20261114150000): customer-aware flags with rules,
+  attributes, sticky percentage rollouts, a kill switch and `flag inspect`,
+  read at runtime by the Node, Python and Go SDKs. Staged rollouts with a
+  guard metric (`flag rollout set --stages`, ADR-20261205221000).
+- **Experiments** (ADR-20261115163113, ADR-20261116190208,
+  ADR-20261119102741, ADR-20261119173702): `track()` conversions, sequential
+  (mSPRT) results with CUPED, guardrails that stop a breaching variant,
+  holdouts, layers and bandits.
+- **Edge flag routing** (ADR-20261124212701): the gateway serves a variant's
+  path for apps without an SDK.
+- **Product analytics** (ADR-20261117084505, ADR-20261205221000,
+  ADR-20261208165344): raw events with event series, funnels, retention,
+  cohorts as flag targets and breakdowns by served variant. Events come from
+  `track()`, ingest keys (`POST /v1/events`) and request events, and leave
+  through download, daily bucket files and a signed webhook stream. Days past
+  90 are sealed in the archive bucket.
+- **Saved insights** (ADR-20261122190000) and **flag notifications**
+  (ADR-20261125085913): saved queries with digests and alerts, and experiment
+  decisions and a weekly flag digest sent to notification channels.
+
+Production evidence so far (`TestFlagsAndExperiments` with the analytics flags
+turned on for the owner only): 16/17 on 2026-12-08, and 18/19 on
+2026-12-10 (rc.401). The one failure was the bucket file losing its gzip on
+download, fixed by #8679 (unreleased). Cohort targeting took about 5 minutes on
+both runs before the gateway applied a new cohort.
+
+The plan quotas already decide what each plan can do: Free has 0 events a
+month and 0 days of analytics retention; Hobby 100,000 and 30 days; Pro
+1,000,000 and 90; Scale 5,000,000 and 365 (ADR-20261117084505 amendment 1).
+
+## Decision
+
+1. **Beta, all of it, in one step.** `feature-flags`, `product-analytics`,
+   `saved-insights` and `flag-notifications` move from `internal` to `beta` in
+   `pkg/productcap/catalog.json`. They are on for every account on their plans
+   through the tier default; there is no preview stage. The platform flags
+   follow: `customer_flags`, `edge_flags` and `flag_notifications` default on;
+   `product_analytics` and `saved_insights` default on for Hobby, Pro and Scale
+   through their plan attribute. Edge flag routing ships as part of
+   `feature-flags` and gets no capability of its own.
+2. **Plans.**
+   - **Free:** flags, rules, rollouts, `flag inspect`, edge routing and flag
+     notifications. No experiments and no analytics, because there are no
+     events to measure them with. Creating an experiment, an ingest key or a
+     saved insight on Free answers `402 plan_feature_gated`: the limit is
+     `FlagEventsPerMonth` (or `AnalyticsRetentionDays`), 0, and the upgrade
+     link. Today an experiment can be created on Free and then never gets a
+     conversion; the beta refuses it up front.
+   - **Hobby, Pro, Scale:** everything, bounded by the existing per-plan
+     quotas. No new limit is added.
+3. **Stable SDK imports.** The flags clients move out of the preview entry
+   points:
+   - Node: `@gregale/sdk-node/flags` (from `@gregale/sdk-node/preview`);
+   - Python: `faas_sdk.flags` (from `faas_sdk.preview`);
+   - Go: package `flags` (from `preview`).
+
+   The preview paths keep re-exporting the same names, marked deprecated, for
+   at least one release cycle after the beta release, so existing code keeps
+   working. The examples, templates, `gregale flag init` and the docs use the
+   stable paths.
+4. **Docs.** `docs/flags.md` (about 1,400 lines) splits like the Data API
+   pages:
+   - `docs/flags.md`: the task guide (quickstart, flags and rollouts,
+     experiments, analytics, export, notifications, limits by plan);
+   - `docs/flags-reference.md`: every command, setting, route, error code and
+     limit;
+   - `docs/ops/flags-operator-notes.md`: operator-only material, unpublished.
+
+   Both new pages pass the published-page checks. Inventory row 154 moves to
+   beta and gains the analytics, saved insights and notifications rows.
+5. **The flip is a separate change.** The change that implements items 1–4
+   lands only after every check below has passed. This ADR is then marked
+   accepted.
+
+## Checks before the flip
+
+- A release containing #8679 (bucket files stay gzip) is live on production.
+- On that release, these production journeys are green with the platform flags
+  on for the owner, with no known-failure entries left for them:
+  - `TestFlagsAndExperiments`, all 19 checks, including `export_to_bucket`;
+  - `TestFeatureFlagsJourney`, `TestFlagsSDKs` and `TestFlagNotifications`;
+  - a Free-plan account: flags and edge routing work, and experiment, ingest
+    key and saved insight creation answer `402 plan_feature_gated`.
+- The cold tier is checked on production: a day older than 90 is archived,
+  its event chart and download still work, and breakdowns answer
+  `analytics_range_archived`.
+- A production load run, approved by the owner before it starts, on a
+  Scale-plan account. Evidence goes in
+  `docs/ops/evidence/<date>-flags-analytics-prod-load/`. It shows:
+  - runtime flag reads from many instances at once with no 5xx and the SDKs
+    staying fresh;
+  - `POST /v1/events` and `track()` at the ingest key's rate limit with no
+    5xx, then `429` with `Retry-After` above it;
+  - events over the monthly quota dropped and counted, never stored or billed;
+  - event counts in series and export matching the events sent;
+  - the control plane's Postgres staying healthy throughout.
+- The cohort delay is measured. Either a new cohort applies at the gateway
+  within 60 seconds, or the guide states the delay and its bound.
+- The SDK packages with the stable paths are published (npm, PyPI, Go tag).
+- The split pages exist, pass the docs checks, and are served at
+  `https://gregale.dev/docs/flags` and `/docs/flags-reference`.
+- No stored operator value on the five platform flags overrides the tier
+  default.
+
+## Consequences
+
+- Every account gets flags on day one, including Free, which makes flags an
+  on-ramp. Measurement starts at Hobby, where the event quota pays for it.
+- Raw analytics events become customer data for every paid account. Postgres
+  carries 90 hot days, bounded by the quotas (about 6.5 GB for a Scale
+  environment at its cap); older days live in the archive bucket. Account
+  export still does not include analytics events, and the guide says so.
+- The quotas remain provisional until the financial model carries an
+  analytics storage row (owner action); changing them later needs an
+  amendment, as with any plan limit.
+- The deprecated preview SDK paths have to be removed in a later release. A
+  removal date goes in the release notes when the flip ships.
+- Beta keeps the right to change command and API names. The stable SDK paths
+  mean the runtime client's API (`variant`, `enabled`, `track`, `used`,
+  middleware) is held to backward compatibility from the flip on.
