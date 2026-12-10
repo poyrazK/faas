@@ -51,6 +51,56 @@ func TestOffersSandboxesNeedsWritesAndTheToolset(t *testing.T) {
 	}
 }
 
+func TestSandboxChoice(t *testing.T) {
+	offering := &remoteServer{opts: HTTPOptions{AllowWrites: true, Toolsets: []string{ToolsetAll}}}
+	notOffering := &remoteServer{opts: HTTPOptions{AllowWrites: true, Toolsets: []string{ToolsetCore}}}
+	ticked := []string{api.ScopeUsageRead, api.ScopeSandboxesWrite}
+	for _, tc := range []struct {
+		name     string
+		r        *remoteServer
+		caps     []string
+		spec     string
+		wantCaps []string
+		wantSpec string
+	}{
+		{"default toolsets gain sandbox", offering, ticked, "", ticked, "core,sandbox"},
+		{"chosen toolsets gain sandbox", offering, ticked, "core,release", ticked, "core,release,sandbox"},
+		{"sandbox already chosen", offering, ticked, "core,sandbox", ticked, "core,sandbox"},
+		{"all", offering, ticked, "all", ticked, "all"},
+		{"not ticked", offering, []string{api.ScopeUsageRead}, "", []string{api.ScopeUsageRead}, ""},
+		{"not offered: dropped", notOffering, ticked, "", []string{api.ScopeUsageRead}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caps, spec := tc.r.sandboxChoice(tc.caps, tc.spec)
+			if !slices.Equal(caps, tc.wantCaps) || spec != tc.wantSpec {
+				t.Fatalf("sandboxChoice = %v %q, want %v %q", caps, spec, tc.wantCaps, tc.wantSpec)
+			}
+		})
+	}
+}
+
+// A sandboxes:write grant reaches the sandbox tools without deploy consent;
+// app and organization consent still do not delegate them.
+func TestSandboxAccessWithSandboxWrites(t *testing.T) {
+	inspect := &EnvironmentConsent{Named: map[string]EnvironmentGrant{}}
+	for _, tc := range []struct {
+		name string
+		opts Options
+		ok   bool
+	}{
+		{"inspect-only grant", Options{Environments: inspect}, false},
+		{"inspect-only grant with sandboxes:write", Options{Environments: inspect, SandboxWrites: true}, true},
+		{"app consent with sandboxes:write", Options{AllowedApps: map[string]string{"a": "a"}, SandboxWrites: true}, false},
+		{"org with sandboxes:write", Options{Org: "acme", SandboxWrites: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := (&management{opts: tc.opts}).sandboxAccess(); (err == nil) != tc.ok {
+				t.Fatalf("sandboxAccess = %v, want ok=%v", err, tc.ok)
+			}
+		})
+	}
+}
+
 func TestSignInWithoutSandboxesOnAnOlderAPI(t *testing.T) {
 	var mints [][]string
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

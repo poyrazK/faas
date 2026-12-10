@@ -6316,7 +6316,8 @@ Operate it with:
   The `gregale_management_mcp_*` series have no account, grant or app labels.
 - **Sign-up funnel:** `gregale_management_mcp_consent_total{step}` counts
   connections reaching each consent step (`started`, `sign_in_started`,
-  `signed_in`, `approved`, `denied`). apid's `apid_signups_total{method,source}`
+  `signed_in`, `approved`, `denied`); `sandboxes_unavailable` counts sign-ins
+  that went on without a ticked sandbox capability because apid refused it. apid's `apid_signups_total{method,source}`
   counts new accounts; `source="agent"` marks sign-ups that continued to an
   agent's approval. Each new account also gets an `auth.signup` audit event.
 - **Alerts:** `FaasHostedMCPDown`, `FaasHostedMCPRestarting` and

@@ -135,12 +135,17 @@ func (r *remoteServer) startNativeLogin(ctx context.Context, w http.ResponseWrit
 		oauthError(w, 400, "invalid_request", err.Error())
 		return
 	}
+	capabilities, toolsetSpec = r.sandboxChoice(capabilities, toolsetSpec)
 	toolsets, err := connectionToolsets(toolsetSpec, r.opts.Toolsets)
 	if err != nil {
 		oauthError(w, 400, "invalid_request", err.Error())
 		return
 	}
+	requested := slices.Contains(capabilities, api.ScopeSandboxesWrite)
 	code, connectGrant, capabilities, err := mintNativeCodeOrWithoutSandboxes(ctx, client, writes, capabilities)
+	if err == nil && requested && !slices.Contains(capabilities, api.ScopeSandboxesWrite) {
+		r.opts.Telemetry.consentStep("sandboxes_unavailable")
+	}
 	login, parseErr := url.Parse(code.URL)
 	// The API controls its console origin; never render credential-bearing,
 	// script or arbitrary non-browser redirect schemes.
@@ -216,6 +221,29 @@ func mintNativeCodeOrWithoutSandboxes(ctx context.Context, client *api.Client, w
 	capabilities = slices.DeleteFunc(slices.Clone(capabilities), func(c string) bool { return c == api.ScopeSandboxesWrite })
 	code, connectGrant, err = mintNativeCode(ctx, client, writes, capabilities)
 	return code, connectGrant, capabilities, err
+}
+
+// sandboxChoice applies a ticked "Start sandboxes": a bridge that does not
+// offer it drops the capability, as a stale or crafted form may post it;
+// one that does adds the sandbox toolset, so the connection lists the tools
+// the capability allows.
+func (r *remoteServer) sandboxChoice(capabilities []string, toolsetSpec string) ([]string, string) {
+	if !slices.Contains(capabilities, api.ScopeSandboxesWrite) {
+		return capabilities, toolsetSpec
+	}
+	if !r.offersSandboxes() {
+		return slices.DeleteFunc(slices.Clone(capabilities), func(c string) bool { return c == api.ScopeSandboxesWrite }), toolsetSpec
+	}
+	sets := strings.Split(toolsetSpec, ",")
+	if strings.TrimSpace(toolsetSpec) == "" {
+		sets = []string{ToolsetCore}
+	}
+	for _, set := range sets {
+		if set = strings.TrimSpace(set); set == ToolsetSandbox || set == ToolsetAll {
+			return capabilities, toolsetSpec
+		}
+	}
+	return capabilities, strings.Join(append(sets, ToolsetSandbox), ",")
 }
 
 // refusedCode reports whether apid refused a sign-in code request as

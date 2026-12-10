@@ -41,6 +41,9 @@ type mcpConnectCIOptions struct {
 	Repo      string
 	Scopes    []string
 	Approvals *[]string
+	// ScopesFlag and ApprovalsFlag are --scopes and --approvals as given,
+	// "" when left out, for the sandbox hint's rerun.
+	ScopesFlag, ApprovalsFlag string
 	// Toolsets is the agent's MCP catalog, sent as a header; empty is core.
 	Toolsets string
 	Force    bool
@@ -159,6 +162,25 @@ func mintAgentKey(label string, scopes []string, approvals *[]string) (api.APIKe
 	return key, err
 }
 
+// ciSandboxRerun is the --ci rerun that adds sandboxes to this setup: the
+// same repository, scopes and approvals, and --force so the kept workflow
+// is replaced. Explicit scopes gain sandboxes:write unless they already
+// reach sandboxes.
+func ciSandboxRerun(repo string, opts mcpConnectCIOptions) string {
+	rerun := "--ci --repo " + repo
+	if opts.ScopesFlag != "" {
+		scopes := opts.ScopesFlag
+		if !slices.Contains(opts.Scopes, api.ScopeDeployWrite) && !slices.Contains(opts.Scopes, api.ScopeSandboxesWrite) {
+			scopes += "," + api.ScopeSandboxesWrite
+		}
+		rerun += " --scopes " + scopes
+	}
+	if opts.ApprovalsFlag != "" {
+		rerun += " --approvals " + opts.ApprovalsFlag
+	}
+	return rerun + " --force"
+}
+
 func printMCPConnectCI(res mcpConnectCIResult, opts mcpConnectCIOptions, workflow string) int {
 	res.Next = []string{
 		"gh secret set ANTHROPIC_API_KEY --repo " + res.Repo + "   # the workflow's agent is Claude Code; swap it for yours",
@@ -168,7 +190,7 @@ func printMCPConnectCI(res mcpConnectCIResult, opts mcpConnectCIOptions, workflo
 	if res.WorkflowStatus == "kept" {
 		res.Next[1] = ciWorkflowPath + " already exists and was kept; --force replaces it"
 	}
-	if hint := sandboxToolsetHint(opts.Toolsets, "--ci --force"); hint != "" {
+	if hint := sandboxToolsetHint(opts.Toolsets, ciSandboxRerun(res.Repo, opts)); hint != "" {
 		res.Next = append(res.Next, hint)
 	}
 	if jsonOutput {

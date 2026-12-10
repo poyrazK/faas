@@ -118,6 +118,7 @@ func cmdMCPConnect(args []string) int {
 			ciScopes = listed
 		}
 		return runMCPConnectCI(mcpConnectCIOptions{Repo: strings.TrimSpace(*repo), Scopes: ciScopes, Approvals: cats,
+			ScopesFlag: strings.TrimSpace(*scopes), ApprovalsFlag: strings.TrimSpace(*approvals),
 			Toolsets: strings.TrimSpace(*toolsets), Force: *force, DryRun: *dryRun, URL: strings.TrimRight(apiBase(), "/") + "/mcp"})
 	}
 	opts := mcpConnectOptions{URL: strings.TrimRight(apiBase(), "/") + "/mcp", Toolsets: strings.TrimSpace(*toolsets),
@@ -150,7 +151,12 @@ func cmdMCPConnect(args []string) int {
 		summary.Tools = mcpHeadlessToolCount(opts, key)
 	}
 	if opts.Headless {
-		summary.SandboxHint = sandboxToolsetHint(opts.Toolsets, "--headless")
+		// The rerun replaces this connection: same clients, --force.
+		rerun := "--client " + strings.Join(selected, ",")
+		if opts.Project {
+			rerun += " --project"
+		}
+		summary.SandboxHint = sandboxToolsetHint(opts.Toolsets, rerun+" --headless --force")
 	}
 	return printMCPConnectSummary(summary, key, opts)
 }

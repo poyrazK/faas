@@ -234,7 +234,7 @@ func TestMCPConnectHeadlessProjectDryRun(t *testing.T) {
 		t.Fatalf("headless output:\n%s", out)
 	}
 	// Sandboxes stay opt-in, but a headless agent is told how to add them.
-	if !strings.Contains(out, "rerun with --headless --toolsets core,sandbox") {
+	if !strings.Contains(out, "rerun with --client claude-code,codex --headless --force --toolsets core,sandbox") {
 		t.Fatalf("headless output lacks the sandbox hint:\n%s", out)
 	}
 	if code, out, _ := f.run(t, "--client", "claude-code", "--headless", "--force", "--toolsets", "core,sandbox"); code != 0 || strings.Contains(out, "no sandbox tools") {
@@ -670,7 +670,7 @@ func TestMCPConnectCI(t *testing.T) {
 			t.Fatalf("workflow lacks %q:\n%s", want, workflow)
 		}
 	}
-	if !strings.Contains(out, "gh workflow run gregale-agent.yml --repo acme/api") || !strings.Contains(out, "rerun with --ci --force --toolsets core,sandbox") {
+	if !strings.Contains(out, "gh workflow run gregale-agent.yml --repo acme/api") || !strings.Contains(out, "rerun with --ci --repo acme/api --force --toolsets core,sandbox") {
 		t.Fatalf("output:\n%s", out)
 	}
 
