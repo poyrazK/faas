@@ -112,7 +112,7 @@ func (j *sandboxJourney) mcpExtract(ctx context.Context, t *testing.T, session *
 		}
 		t.Fatalf("an extract through another account's integration should be refused: %s", tail(problem, 500))
 	}
-	integration := j.probeAIIntegration(t)
+	integration := j.probeAIIntegration(t) //nolint:contextcheck // the harness's CLI and API calls carry their own timeouts, like every sharedProbe caller
 	raw, problem := browserExtract(ctx, t, session, id, integration)
 	if problem != "" {
 		t.Fatalf("gregale_sandbox_browser_extract failed: %s", tail(problem, 500))
