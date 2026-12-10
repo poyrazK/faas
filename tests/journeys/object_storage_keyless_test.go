@@ -169,15 +169,7 @@ func (j *keylessJourney) noStoredKey(t *testing.T) {
 // roundtrip writes and reads an object through the app's AWS SDK client,
 // which resolved a workload credential (GRGW…) from the guest endpoint.
 func (j *keylessJourney) roundtrip(t *testing.T) {
-	body := "keyless " + j.tg.slug("object")
-	r := get(j.base + "/roundtrip?" + url.Values{"key": {"e2e/keyless.txt"}, "body": {body}}.Encode())
-	if r.status != http.StatusOK {
-		t.Fatalf("the app's S3 round trip failed: %s", r.String())
-	}
-	doc := jsonBody(t, r)
-	if str(doc, "body") != body || str(doc, "access_key_prefix") != "GRGW" {
-		t.Fatalf("the app's S3 round trip returned %s, want body %q from a GRGW workload credential", compact(doc), body)
-	}
+	keylessRoundtrip(t, j.tg, j.base, "e2e/keyless.txt")
 }
 
 // revoke deletes the binding: its variables go, its workload credentials
