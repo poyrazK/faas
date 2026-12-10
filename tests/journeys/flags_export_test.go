@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"bytes"
 	"compress/gzip"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -161,9 +162,14 @@ func (j *flagsJourney) exportToBucket(t *testing.T) {
 		t.Fatalf("get %s: %v", file, err)
 	}
 	defer obj.Body.Close()
-	zr, err := gzip.NewReader(obj.Body)
+	got, err := io.ReadAll(obj.Body)
 	if err != nil {
-		t.Fatalf("%s is not gzip: %v", file, err)
+		t.Fatalf("read %s: %v", file, err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(got))
+	if err != nil {
+		t.Fatalf("%s is not gzip (%v): Content-Type %q, Content-Encoding %q, first bytes %q", file, err,
+			aws.ToString(obj.ContentType), aws.ToString(obj.ContentEncoding), tail(string(got[:min(len(got), 80)]), 80))
 	}
 	raw, err := io.ReadAll(zr)
 	if err != nil {
