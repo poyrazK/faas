@@ -10,6 +10,10 @@ export type GitHubDeploymentPolicy = {
   ci_gate?: GitHubCIGate;
   project_id: string;
   /**
+   * Repository-relative directory of this app's workload. An explicit workload directory takes precedence over the project root.
+   */
+  workload_root_dir?: string;
+  /**
    * Repository-relative root used when the project has a root workload.
    */
   root_dir: string;

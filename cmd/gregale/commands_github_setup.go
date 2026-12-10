@@ -37,6 +37,7 @@ type githubSetupReceipt struct {
 	Rollout              string                           `json:"rollout"`
 	WaitFor              string                           `json:"wait_for,omitempty"`
 	VerifyPreview        string                           `json:"verify_preview,omitempty"`
+	FirstPreview         *githubSetupFirstPreview         `json:"first_preview,omitempty"`
 	RequireBrowserCheck  string                           `json:"require_browser_check,omitempty"`
 	BrowserChecks        string                           `json:"browser_checks,omitempty"`
 	VerifyProduction     string                           `json:"verify_production,omitempty"`
@@ -319,6 +320,7 @@ func cmdGithubSetup(args []string) int {
 			receipt.ActionUpdatesChanged = actionUpdates.Changed
 			receipt.ActionUpdatesContent = string(actionUpdates.Desired)
 		}
+		receipt.FirstPreview = githubSetupPreviewHandoff(receipt)
 		return renderGithubSetupReceipt(receipt, existing, exists)
 	}
 
@@ -406,6 +408,11 @@ func cmdGithubSetup(args []string) int {
 	}
 	if !validGithubSetupBranch(branch) {
 		return printErr("Invalid production branch", errors.New("the bound or requested branch contains an unsupported character"))
+	}
+	if verification.Path != "" && currentPolicy.ProjectID == "" && bindInstallation > 0 {
+		if err := client.CheckGitHubPreviewRoot(ctx, positional[0], repoName, branch, bindInstallation); err != nil {
+			return printErr("Could not prepare GitHub Actions preview verification", err)
+		}
 	}
 	workflowBranches := parsedBranches
 	if workflowBranches == nil {
@@ -514,6 +521,8 @@ func cmdGithubSetup(args []string) int {
 		receipt.Policy = &policy
 	}
 
+	receipt.FirstPreview = githubSetupPreviewHandoff(receipt)
+
 	return renderGithubSetupReceipt(receipt, existing, exists)
 }
 
@@ -551,7 +560,7 @@ func githubRepositoryDefaultBranch(ctx context.Context, client *Client, installa
 	for _, candidate := range repos {
 		if strings.EqualFold(candidate.FullName, repo) {
 			if candidate.DefaultBranch == "" {
-				break
+				return "", fmt.Errorf("%s has no default branch; push an initial commit or pass --production-branch", repo)
 			}
 			if !validGithubSetupBranch(candidate.DefaultBranch) {
 				return "", fmt.Errorf("the default branch of %s contains an unsupported character; pass --production-branch", repo)
@@ -559,7 +568,7 @@ func githubRepositoryDefaultBranch(ctx context.Context, client *Client, installa
 			return candidate.DefaultBranch, nil
 		}
 	}
-	return "", fmt.Errorf("the GitHub installation cannot see %s, or it has no default branch; pass --production-branch", repo)
+	return "", fmt.Errorf("the GitHub installation cannot see %s; add this repository to that installation and retry setup", repo)
 }
 
 const githubActionPinResolveTimeout = 20 * time.Second
@@ -1019,9 +1028,6 @@ func renderGithubSetupReceipt(receipt githubSetupReceipt, existing []byte, exist
 	if receipt.WaitFor != "" {
 		_, _ = fmt.Fprintf(osStdout, "  wait_for:          %s\n", receipt.WaitFor)
 	}
-	if receipt.VerifyPreview != "" {
-		_, _ = fmt.Fprintf(osStdout, "  verify_preview:    %s\n", receipt.VerifyPreview)
-	}
 	if receipt.BrowserChecks != "" {
 		_, _ = fmt.Fprintf(osStdout, "  browser_checks:    %s\n", receipt.BrowserChecks)
 	}
@@ -1077,10 +1083,13 @@ func renderGithubSetupReceipt(receipt githubSetupReceipt, existing []byte, exist
 		}
 		_, _ = fmt.Fprintf(osStdout, "  preview_bots:      %t\n  preview_drafts:    %t\n", receipt.Policy.PreviewBotPRs, receipt.Policy.PreviewDraftPRs)
 	}
+	if receipt.FirstPreview != nil {
+		receipt.FirstPreview.write(receipt)
+	}
 	switch {
-	case receipt.WorkflowWritten && receipt.ActionUpdatesWritten:
+	case receipt.WorkflowWritten && receipt.ActionUpdatesWritten && receipt.FirstPreview == nil:
 		_, _ = fmt.Fprintf(osStdout, "  next:              commit and push %s and %s to activate deploys and pin updates\n", receipt.WorkflowPath, receipt.ActionUpdatesPath)
-	case receipt.WorkflowWritten:
+	case receipt.WorkflowWritten && receipt.FirstPreview == nil:
 		_, _ = fmt.Fprintf(osStdout, "  next:              commit and push %s to activate production deploys\n", receipt.WorkflowPath)
 	case receipt.ActionUpdatesWritten:
 		_, _ = fmt.Fprintf(osStdout, "  next:              commit and push %s to enable automatic Action updates\n", receipt.ActionUpdatesPath)
