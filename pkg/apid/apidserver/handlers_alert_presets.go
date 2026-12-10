@@ -320,7 +320,12 @@ func (s *server) persistInstantiatedAlertRule(ctx context.Context, acct state.Ac
 	if a, _, ok := middleware.AccountFromCtx(ctx); ok {
 		actor = a
 	}
+	// An MCP protocol preset (mcp_error_spike, ADR-20261209184217) takes
+	// the metric's default traffic gate and sustain; other metrics get 0.
+	mcpMinCalls, mcpForMinutes := api.MCPProtocolAlertDefaults(preset.Metric, nil, nil)
 	row, err := s.store.CreateAlertRuleIfUnderQuota(ctx, state.AlertRule{
+		MCPMinCalls:        mcpMinCalls,
+		MCPForMinutes:      mcpForMinutes,
 		AccountID:          acct.ID,
 		AppID:              app.ID,
 		CreatedByAccountID: actor.ID,

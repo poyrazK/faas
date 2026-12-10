@@ -89,9 +89,12 @@ start time only, never the rule or values). The listing JSON gains the same
   already reports deployment status), an uptime line in
   `gregale mcp server stats`, and the management MCP tool
   `gregale_get_mcp_server_status`.
-- A new alert preset `mcp_error_spike` (the alert rules system meterd
-  runs): error rate over 15 minutes above a threshold (default 5 %, with at
-  least 50 calls). `gregale mcp server listing set --status public` offers
+- A new alert preset `mcp_error_spike` over the existing
+  `mcp_protocol_error_rate_pct` metric (vmmd's per-call MCP outcomes, the
+  rule evaluator's traffic gate and sustain): more than 5 % of calls
+  failed over 15 minutes, with at least 20 calls, for 10 minutes. The
+  hourly `api_status_hours` cannot resolve 15 minutes, and a second
+  error-rate metric would disagree with the one sellers already alert on. `gregale mcp server listing set --status public` offers
   to enable it; it routes like any alert rule (email, webhook, PagerDuty).
 
 ### 5. Consumer email
@@ -119,8 +122,10 @@ per app. Webhooks (`mcp.contract.changed`, team events) still fire.
 
 New in `pkg/api/limits.go`: `APIStatusRetentionDays = 90`,
 `APIStatusMinDailyCalls = 20`, `APIStatusFlushInterval = 1m`,
-`APIStatusMaxPendingRows = 50,000`, `MCPErrorSpikeDefaultPercent = 5`,
-`MCPErrorSpikeMinCalls = 50`, `ConsumerEmailsPerAppPerDay = 1000`. All
+`APIStatusMaxPendingRows = 50,000`, `APIStatusDefaultDays = 7`,
+`ConsumerEmailsPerAppPerDay = 1000`. The error-spike preset's 5 % and
+15 minutes live in its catalog row, its 20 calls and 10 minutes in the
+existing `MCPProtocolDefaultMinCalls` / `MCPProtocolDefaultForMinutes`. All
 plans. Status storage and consumer email are not billed.
 
 ## Slices

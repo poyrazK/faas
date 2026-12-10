@@ -225,6 +225,19 @@ var catalog = map[string]row{
 				"• `gregale redis get <name>` shows memory used, keys and evictions\n• give keys a TTL so old ones expire\n• raise the limit with `gregale redis resize <name> --memory <MB>`"
 		},
 	},
+	"mcp_error_spike": {
+		Explanation: Explanation{
+			Title:   "MCP server error spike",
+			Hint:    "more than 5% of the MCP server's calls failed over the last 15 minutes",
+			Why:     "vmmd counts every MCP call the server handles by outcome; JSON-RPC, tool, authorization, internal and timeout errors made up more than 5% of calls in the rolling 15-minute window, with at least 20 calls, for 10 minutes in a row",
+			Fix:     "• `gregale mcp server insights --app <slug>` shows calls and failures per tool\n• `gregale mcp server uptime --app <slug>` shows availability and latency your customers saw\n• `gregale logs <slug>` shows the errors; roll back with `gregale rollback <slug>` if a release caused them",
+			DocsURL: "/docs/api-monetization#server-status",
+		},
+		Observed: func(observed float64) (why, fix string) {
+			return fmt.Sprintf("vmmd counts every MCP call the server handles by outcome; %.1f%% of calls in the rolling 15-minute window failed, above the 5%% threshold for 10 minutes in a row", observed),
+				"• `gregale mcp server insights --app <slug>` shows calls and failures per tool\n• `gregale mcp server uptime --app <slug>` shows availability and latency your customers saw\n• `gregale logs <slug>` shows the errors; roll back with `gregale rollback <slug>` if a release caused them"
+		},
+	},
 	"cert_expiring_14d": {
 		Explanation: Explanation{
 			Title:   "TLS certificate expires within 14 days",
