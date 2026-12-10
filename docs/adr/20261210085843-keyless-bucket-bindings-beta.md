@@ -114,3 +114,40 @@ What is missing for beta:
   that reads a stored key, and the migration commands make opting in cheap.
 - **Pro and Scale only.** Rejected. Hobby already has compute bucket
   bindings, and keyless is the safer kind.
+
+## Amendment 1 (2026-12-10): what the metric and alert count
+
+A review of the first version found that the alert and the load run did not
+measure what this ADR says they gate. This amendment replaces the parts of
+Decision 3 and 4 below; the rest stands.
+
+- **Missing buckets are not a platform failure.** A bucket that was deleted
+  or is not ready yet is the customer's state, so `bucket_not_found` leaves
+  the alert. The alert counts `unavailable` only.
+- **The ratio is over answers apid could give.** The denominator is `issued`
+  plus `unavailable`, so a burst of refusals no longer hides a failure, and
+  the alert also needs more than 0.01 `unavailable` per second so one failed
+  request on a quiet node does not page.
+- **Every request is counted.** Requests apid refused before it knew the
+  grant (a bad workload token, an instance in the wrong stage, a missing
+  route) were not counted at all. They now count with grant `none`:
+  - `caller_refused` when the caller is not a live instance of the app;
+  - `unavailable` when apid could not read the store to check the caller.
+    The caller check used to answer 403 when Postgres failed, so an outage
+    looked like refusals and the alert stayed silent. It now answers 503
+    `workload_caller_unavailable` for every workload binding route.
+- **Client cancels are not failures.** A request whose client went away
+  counts as `canceled`, not `unavailable`.
+
+The metric is now `grant` in `keyless`, `uses`, `none` and `result` in
+`issued`, `not_granted`, `bucket_required`, `bucket_not_found`, `limit`,
+`caller_refused`, `canceled`, `unavailable`: 24 series, all present from
+startup.
+
+**The load run.** guest-init caches a workload credential until 5 minutes
+before it expires, so an instance asks apid about once every 25 minutes, not
+once per round trip. The run's traffic tests the loopback endpoint and the S3
+gateway's credential check; apid sees one fetch per instance. `run.sh` takes
+`APP` and restarts the app before the run, so its fresh instances must fetch,
+and only then requires keyless credentials issued. Every run requires no
+`unavailable`.

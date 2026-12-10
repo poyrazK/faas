@@ -389,22 +389,26 @@ only after those checks pass. Verify that its buckets report
 
 ## Workload credentials failing
 
-`FaasWorkloadObjectCredentialsFailing` fires when more than 5% of
-`POST /v1/workload/object-storage/credentials` requests fail for 10 minutes
-(ADR-20261210085843). These requests serve keyless bucket bindings and
+`FaasWorkloadObjectCredentialsFailing` fires when apid could not answer more
+than 5% of the `POST /v1/workload/object-storage/credentials` requests it
+should have answered, for 10 minutes (ADR-20261210085843 amendment 1). The
+ratio is `unavailable` over `issued` plus `unavailable`. These requests serve keyless bucket bindings and
 `uses:` grants. An app keeps its current 30-minute credential, so nothing
 breaks right away, but apps lose bucket access as their credentials expire.
 
 Check:
 
-- `sum by (grant, result) (rate(apid_workload_object_credentials_total[10m]))`:
-  is it `unavailable` (apid could not store or seal the credential) or
-  `bucket_not_found` (a granted or bound bucket is missing or not ready)?
+- `sum by (grant, result) (rate(apid_workload_object_credentials_total[10m]))`.
+  `unavailable` with grant `none` means apid could not read the store to
+  check the calling instance (those requests answer 503
+  `workload_caller_unavailable`); with grant `keyless` or `uses` it means
+  apid could not store or seal the credential.
 - apid logs for `workload` and `object storage` errors, and Postgres health.
   Issuing writes an `object_storage_workload_credentials` row.
-- `not_granted`, `bucket_required` and `limit` are customer configuration.
-  They are left out of the alert ratio. A sudden jump in them after a release
-  points at a binding or manifest regression rather than at storage.
+- `not_granted`, `bucket_required`, `bucket_not_found`, `limit`,
+  `caller_refused` and `canceled` are customer state or callers going away.
+  They are left out of the alert. A sudden jump in them after a release
+  points at a binding, manifest or token regression rather than at storage.
 
 Recover: fix the store or object-storage outage. Apps fetch a new credential
 on their next refresh; nothing needs restarting.

@@ -1,12 +1,17 @@
 package apidserver_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/object"
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -42,11 +47,67 @@ func TestWorkloadCredentialMetricsCountByGrantAndResult(t *testing.T) {
 	}
 	// Every grant×result series exists from the start, so rate() and the
 	// alert see zeroes rather than gaps.
-	if n := len(families[0].GetMetric()); n != 12 {
-		t.Fatalf("series = %d, want 12 pre-initialized", n)
+	if n := len(families[0].GetMetric()); n != 24 {
+		t.Fatalf("series = %d, want 24 pre-initialized", n)
 	}
 	if got := testutil.ToFloat64(counterFor(t, reg, "keyless", "issued")); got != 2 {
 		t.Fatalf("keyless issued = %v, want 2", got)
+	}
+}
+
+// ADR-20261210085843 amendment 1: a store failure while checking the caller
+// is an outage (503, "unavailable"), not a refusal; missing rows and refusals
+// stay refusals, and abandoned requests count as "canceled".
+func TestWorkloadCallerChecksSeparateOutagesFromRefusals(t *testing.T) {
+	storeDown := errors.New("pq: connection refused")
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{nil, false},
+		{state.ErrNotFound, false},
+		{fmt.Errorf("instance: %w", state.ErrNotFound), false},
+		{state.ErrConflict, false},
+		{storeDown, true},
+	} {
+		if got := apidserver.WorkloadStoreFailed(tc.err); got != tc.want {
+			t.Errorf("WorkloadStoreFailed(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
+
+	live := httptest.NewRequest(http.MethodPost, "/v1/workload/object-storage/credentials", nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	gone := live.WithContext(ctx)
+	for _, tc := range []struct {
+		r      *http.Request
+		status int
+		want   string
+	}{
+		{live, http.StatusForbidden, "caller_refused"},
+		{live, http.StatusUnauthorized, "caller_refused"},
+		{live, http.StatusServiceUnavailable, "unavailable"},
+		{gone, http.StatusServiceUnavailable, "canceled"},
+	} {
+		problem := api.NewProblem(tc.status, "x", "x", "x")
+		if got := apidserver.WorkloadCallerResult(tc.r, problem); got != tc.want {
+			t.Errorf("WorkloadCallerResult(status %d, canceled %v) = %q, want %q", tc.status, tc.r.Context().Err() != nil, got, tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		r    *http.Request
+		err  error
+		want string
+	}{
+		{live, storeDown, "unavailable"},
+		{gone, storeDown, "canceled"},
+		{live, fmt.Errorf("issue: %w", context.Canceled), "canceled"},
+		{gone, nil, "issued"},
+	} {
+		if got := apidserver.WorkloadCredentialResultFor(tc.r, tc.err); got != tc.want {
+			t.Errorf("WorkloadCredentialResultFor(%v) = %q, want %q", tc.err, got, tc.want)
+		}
 	}
 }
 

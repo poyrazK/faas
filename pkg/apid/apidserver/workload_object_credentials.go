@@ -28,6 +28,7 @@ func (s *server) workloadObjectCredentials() http.Handler {
 			w.Header().Set("Cache-Control", "no-store")
 			caller, instanceID, acct, scope, problem := s.verifyWorkloadCaller(r)
 			if problem != nil {
+				s.workloadCredentialMetrics.record("none", workloadCallerResult(r, problem))
 				api.WriteProblem(w, problem)
 				return
 			}
@@ -37,10 +38,12 @@ func (s *server) workloadObjectCredentials() http.Handler {
 			keyless := s.object.KeylessReleased(acct, caller)
 			uses := production && s.platformFlagFor(platformflags.CrossAppBindings, appFlagSubject(acct, caller))
 			if !keyless && !production {
+				s.workloadCredentialMetrics.record("none", "caller_refused")
 				api.WriteProblem(w, stageBindingRefused())
 				return
 			}
 			if (!keyless && !uses) || !s.capabilityAllowedFor(r, acct) {
+				s.workloadCredentialMetrics.record("none", "caller_refused")
 				writeMissingRoute(w, r)
 				return
 			}
@@ -73,7 +76,7 @@ func (s *server) issueWorkloadObjectCredential(w http.ResponseWriter, r *http.Re
 			return
 		}
 		if err != nil {
-			s.workloadCredentialMetrics.record("keyless", workloadCredentialResult(err))
+			s.workloadCredentialMetrics.record("keyless", workloadCredentialResultFor(r, err))
 			api.WriteProblem(w, workloadCredentialProblem(caller, req.Bucket, "", err))
 			return
 		}
@@ -92,7 +95,7 @@ func (s *server) issueWorkloadObjectCredential(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	s.workloadCredentialMetrics.record("uses", workloadCredentialResult(err))
+	s.workloadCredentialMetrics.record("uses", workloadCredentialResultFor(r, err))
 	api.WriteProblem(w, workloadCredentialProblem(caller, req.Bucket, grant.App, err))
 }
 

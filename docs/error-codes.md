@@ -5228,6 +5228,10 @@ HTTP 404 Not Found · Granted bucket not found
 
 HTTP 400 Bad Request · Bucket required
 
+### `workload_caller_unavailable`
+
+HTTP 503 Service Unavailable · Workload caller check unavailable
+
 ### `workload_credential_limit`
 
 HTTP 429 Too Many Requests · Too many workload credentials
