@@ -100,19 +100,21 @@ FROM samples;
 
 -- name: OperatorOverviewCodingAgents :many
 -- Deploys and new accounts by the coding agent the Gregale CLI reported
--- (ADR-20261112223000 amendment 1: audit_log.data->>'actor_agent'). Deploys
--- read the audit window through audit_log_received_at_idx; new accounts start
--- from the beta funnel cohort and reach their audit rows through
--- audit_log_account_idx, so neither scans the whole log. A deployment emits
--- one of these kinds; DISTINCT deployment_id keeps a repeat from counting twice.
+-- (ADR-20261112223000 amendment 1: data->>'actor_agent' on the deploy audit
+-- rows). pkg/audit writes those rows to events, with the account as subject;
+-- audit_log holds operator actions only, so reading it here counted nothing.
+-- Deploys read the window through events_kind_at_idx; new accounts start from
+-- the beta funnel cohort and reach their rows through events_subject_at_id_idx,
+-- so neither scans the whole table. A deployment emits several of these kinds;
+-- DISTINCT deployment_id keeps a repeat from counting twice.
 WITH recent AS (
-    SELECT l.data->>'actor_agent' AS agent,
-           count(DISTINCT l.data->>'deployment_id')::bigint AS deploys
-    FROM audit_log l
-    WHERE l.received_at >= sqlc.arg(audit_since)::timestamptz
-      AND l.received_at <= sqlc.arg(observed_at)::timestamptz
-      AND l.kind IN ('app.deployed', 'deploy.local_tarball', 'deploy.source_ref', 'upload.session_committed')
-      AND l.data ? 'actor_agent'
+    SELECT e.data->>'actor_agent' AS agent,
+           count(DISTINCT e.data->>'deployment_id')::bigint AS deploys
+    FROM events e
+    WHERE e.kind IN ('app.deployed', 'deploy.local_tarball', 'deploy.source_ref', 'upload.session_committed')
+      AND e.at >= sqlc.arg(audit_since)::timestamptz
+      AND e.at <= sqlc.arg(observed_at)::timestamptz
+      AND e.data ? 'actor_agent'
     GROUP BY 1
 ), cohort AS MATERIALIZED (
     SELECT id, created_at, plan
@@ -120,13 +122,15 @@ WITH recent AS (
     WHERE created_at >= sqlc.arg(cohort_since)::timestamptz
       AND created_at <= sqlc.arg(observed_at)::timestamptz
 ), cohort_agents AS (
-    SELECT DISTINCT l.data->>'actor_agent' AS agent, c.id AS account_id, c.created_at, c.plan
+    SELECT DISTINCT e.data->>'actor_agent' AS agent, c.id AS account_id, c.created_at, c.plan
     FROM cohort c
-    JOIN audit_log l ON l.account_id = c.id
-    WHERE l.received_at >= c.created_at
-      AND l.received_at <= sqlc.arg(observed_at)::timestamptz
-      AND l.kind IN ('app.deployed', 'deploy.local_tarball', 'deploy.source_ref', 'upload.session_committed')
-      AND l.data ? 'actor_agent'
+    JOIN events e ON e.subject = c.id
+    WHERE e.at >= c.created_at
+      -- Implied by the cohort bound; stated so the scan stays inside it.
+      AND e.at >= sqlc.arg(cohort_since)::timestamptz
+      AND e.at <= sqlc.arg(observed_at)::timestamptz
+      AND e.kind IN ('app.deployed', 'deploy.local_tarball', 'deploy.source_ref', 'upload.session_committed')
+      AND e.data ? 'actor_agent'
 ), cohort_outcomes AS (
     SELECT ca.agent, ca.plan,
            EXISTS (
