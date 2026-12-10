@@ -265,7 +265,8 @@ func (h *Handler) pollJobCommand(ctx context.Context, job *agentstore.SandboxJob
 		return nil
 	}
 	// Older guests omitted zero exit codes from finished command results.
-	exitCode, _ := out.Exited()
+	exitCode, observed := out.Exited()
+	job.Progress.ExitCodeObserved = observed
 	job.Progress.ExitCode = &exitCode
 	job.Progress.Signal = out.Signal
 	outcome := jobCommandOutcome(job)

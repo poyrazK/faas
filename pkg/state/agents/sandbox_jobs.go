@@ -25,6 +25,7 @@ var (
 const SandboxJobLease = 3 * time.Minute
 
 // SandboxJobProgress is the last worker checkpoint and retained log bytes.
+// ExitCodeObserved distinguishes a guest receipt from the legacy inferred zero.
 type SandboxJobProgress struct {
 	Secrets                  []api.SandboxJobSecretBinding        `json:"secrets,omitempty"`
 	Timeline                 []api.SandboxJobPhase                `json:"timeline,omitempty"`
@@ -33,6 +34,7 @@ type SandboxJobProgress struct {
 	Handle                   string                               `json:"handle,omitempty"`
 	Logs                     api.SandboxJobLogs                   `json:"logs,omitempty"`
 	ExitCode                 *int                                 `json:"exit_code,omitempty"`
+	ExitCodeObserved         bool                                 `json:"exit_code_observed,omitempty"`
 	Signal                   int                                  `json:"signal,omitempty"`
 	Archive                  *api.PersistSandboxWorkspaceResponse `json:"archive,omitempty"`
 	ArchiveAttemptSnapshotID string                               `json:"archive_attempt_snapshot_id,omitempty"`

@@ -548,7 +548,7 @@ func TestSandboxJobRecoversDurableArtifactWithoutGatewayReceipt(t *testing.T) {
 			f.store.sessions[0].State = agentstore.SandboxReady
 			exit := 0
 			job := agentstore.SandboxJob{ID: jobID, AccountID: account, SandboxID: sb.ID, State: api.SandboxJobArchiving,
-				Progress: agentstore.SandboxJobProgress{Checkout: &api.SandboxCheckout{Workdir: "/workspace/project"}, ExitCode: &exit}}
+				Progress: agentstore.SandboxJobProgress{Checkout: &api.SandboxCheckout{Workdir: "/workspace/project"}, ExitCode: &exit, ExitCodeObserved: true}}
 			job.Request.Artifact = "result"
 
 			saveSnapshot := func(id, status string) {
@@ -615,7 +615,7 @@ func TestSandboxJobFailsPromptlyWhenArchiveRequestWasNotSent(t *testing.T) {
 	f.store.sessions[0].State = agentstore.SandboxReady
 	exit := 0
 	job := agentstore.SandboxJob{ID: jobID, AccountID: account, SandboxID: sb.ID, State: api.SandboxJobArchiving,
-		Progress: agentstore.SandboxJobProgress{Checkout: &api.SandboxCheckout{Workdir: "/workspace/project"}, ExitCode: &exit}}
+		Progress: agentstore.SandboxJobProgress{Checkout: &api.SandboxCheckout{Workdir: "/workspace/project"}, ExitCode: &exit, ExitCodeObserved: true}}
 	job.Request.Artifact = "result"
 	jobs := &sandboxJobFixtureStore{sessions: f.store, job: job}
 	f.h.Jobs = jobs
@@ -638,13 +638,20 @@ func TestSandboxJobFailsPromptlyWhenArchiveRequestWasNotSent(t *testing.T) {
 func TestSandboxJobOutcomeFromStatusReceipt(t *testing.T) {
 	for _, tc := range []struct {
 		name, state, wantState, category, command, retry string
-		pin, loseVM                                      bool
+		pin, loseVM, omitExit                            bool
+		startHook, readyHook                             string
+		template                                         bool
 	}{
-		{"valid zero", api.SandboxJobRunning, api.SandboxJobSucceeded, api.SandboxJobOutcomeSuccess, api.SandboxJobCommandCompleted, api.SandboxJobRetryNotRecommended, true, false},
-		{"lost before dispatch with pinned source", api.SandboxJobReady, api.SandboxJobFailed, api.SandboxJobOutcomeInfrastructure, api.SandboxJobCommandNotStarted, api.SandboxJobRetryIfSourceRetained, true, true},
-		{"lost before dispatch without pinned source", api.SandboxJobQueued, api.SandboxJobFailed, api.SandboxJobOutcomeInfrastructure, api.SandboxJobCommandNotStarted, api.SandboxJobRetryReviewRequired, false, true},
-		{"lost after acknowledged dispatch", api.SandboxJobRunning, api.SandboxJobFailed, api.SandboxJobOutcomeInfrastructure, api.SandboxJobCommandStarted, api.SandboxJobRetryReviewRequired, true, true},
-		{"dispatch acknowledgment missing", api.SandboxJobStarting, api.SandboxJobFailed, api.SandboxJobOutcomeUnknown, api.SandboxJobCommandUnknown, api.SandboxJobRetryReviewRequired, true, false},
+		{"valid zero", api.SandboxJobRunning, api.SandboxJobSucceeded, api.SandboxJobOutcomeSuccess, api.SandboxJobCommandCompleted, api.SandboxJobRetryNotRecommended, true, false, false, "", "", false},
+		{"lost before dispatch with pinned source", api.SandboxJobReady, api.SandboxJobFailed, api.SandboxJobOutcomeInfrastructure, api.SandboxJobCommandNotStarted, api.SandboxJobRetryIfSourceRetained, true, true, false, "", "", false},
+		{"lost before dispatch without pinned source", api.SandboxJobQueued, api.SandboxJobFailed, api.SandboxJobOutcomeInfrastructure, api.SandboxJobCommandNotStarted, api.SandboxJobRetryReviewRequired, false, true, false, "", "", false},
+		{"lost after acknowledged dispatch", api.SandboxJobRunning, api.SandboxJobFailed, api.SandboxJobOutcomeInfrastructure, api.SandboxJobCommandStarted, api.SandboxJobRetryReviewRequired, true, true, false, "", "", false},
+		{"legacy success without exit evidence", api.SandboxJobRunning, api.SandboxJobSucceeded, api.SandboxJobOutcomeUnknown, api.SandboxJobCommandStarted, api.SandboxJobRetryReviewRequired, true, false, true, "", "", false},
+		{"lost after template startup", api.SandboxJobReady, api.SandboxJobFailed, api.SandboxJobOutcomeInfrastructure, api.SandboxJobCommandNotStarted, api.SandboxJobRetryReviewRequired, true, true, false, "true", "", true},
+		{"lost after template readiness hook", api.SandboxJobReady, api.SandboxJobFailed, api.SandboxJobOutcomeInfrastructure, api.SandboxJobCommandNotStarted, api.SandboxJobRetryReviewRequired, true, true, false, "", "true", true},
+		{"lost with hookless pinned template", api.SandboxJobReady, api.SandboxJobFailed, api.SandboxJobOutcomeInfrastructure, api.SandboxJobCommandNotStarted, api.SandboxJobRetryIfSourceRetained, true, true, false, "", "", true},
+		{"lost with unverified template hooks", api.SandboxJobReady, api.SandboxJobFailed, api.SandboxJobOutcomeInfrastructure, api.SandboxJobCommandNotStarted, api.SandboxJobRetryReviewRequired, true, true, false, "", "", true},
+		{"dispatch acknowledgment missing", api.SandboxJobStarting, api.SandboxJobFailed, api.SandboxJobOutcomeUnknown, api.SandboxJobCommandUnknown, api.SandboxJobRetryReviewRequired, true, false, false, "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -663,6 +670,15 @@ func TestSandboxJobOutcomeFromStatusReceipt(t *testing.T) {
 			if tc.pin {
 				job.Request.SnapshotID = uuid.NewString()
 			}
+			if tc.template {
+				job.Request.Template = "example"
+				if tc.name != "lost with unverified template hooks" {
+					job.Request.TemplateBuild = &agentstore.SandboxJobTemplateBuild{
+						BuildID:             uuid.NewString(),
+						SandboxTemplateSpec: agentstore.SandboxTemplateSpec{StartCmd: tc.startHook, ReadyCmd: tc.readyHook},
+					}
+				}
+			}
 			if tc.state == api.SandboxJobRunning {
 				job.Progress.Handle = handle
 			}
@@ -674,9 +690,13 @@ func TestSandboxJobOutcomeFromStatusReceipt(t *testing.T) {
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
-				exit := 0
+				command := sandboxproto.Command{Handle: handle}
+				if !tc.omitExit {
+					exit := 0
+					command.ExitCode = &exit
+				}
 				_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{
-					Command: sandboxproto.Command{Handle: handle, ExitCode: &exit},
+					Command: command,
 					Stdout:  []byte("{\"score\":0}\n"), StdoutOffset: int64(len("{\"score\":0}\n")),
 				})
 			}))
@@ -699,9 +719,13 @@ func TestSandboxJobOutcomeFromStatusReceipt(t *testing.T) {
 				got.State != tc.wantState || got.Outcome == nil || *got.Outcome != want {
 				t.Fatalf("receipt = %d %+v, outcome %+v; want %+v", code, got, got.Outcome, want)
 			}
+			if tc.template && tc.retry == api.SandboxJobRetryReviewRequired &&
+				(got.Failure == nil || !strings.Contains(got.Failure.NextAction, "template startup effects")) {
+				t.Fatalf("human retry guidance disagrees with receipt: %+v", got.Failure)
+			}
 			if tc.wantState == api.SandboxJobSucceeded {
 				saved, err := f.h.Jobs.SandboxJob(t.Context(), account, jobID)
-				if err != nil || got.ExitCode == nil || *got.ExitCode != 0 || string(saved.Progress.Logs.Stdout) != "{\"score\":0}\n" {
+				if err != nil || saved.Progress.ExitCodeObserved == tc.omitExit || got.ExitCode == nil || *got.ExitCode != 0 || string(saved.Progress.Logs.Stdout) != "{\"score\":0}\n" {
 					t.Fatalf("valid zero was lost: exit %v, stdout %q, error %v", got.ExitCode, saved.Progress.Logs.Stdout, err)
 				}
 			} else if got.ExitCode != nil {

@@ -1164,12 +1164,15 @@ and MCP job status. Use `category` to distinguish `success`, `command`,
 `infrastructure`, `report`, `setup`, `cancelled`, and `unknown`.
 `command_status` is `not_started`, `started`, `completed`, or `unknown`.
 A lost dispatch acknowledgment is `unknown`, not evidence the command did
-not run. Report-save failure can accompany a completed command with exit code
-zero. The job outcome is not itself an evaluation score.
+not run. If a legacy guest omits its exit code, the top-level job state
+and exit code retain their old defaults, but the structured outcome does not
+confirm success. Report-save failure can accompany a completed command with exit
+code zero. The job outcome is not itself an evaluation score.
 
 Only `retry_disposition: retry_if_source_retained` identifies a known
-pre-dispatch infrastructure failure with pinned source. It does not guarantee
-that the source, template, authorization, or capacity is still available.
+pre-dispatch infrastructure failure with pinned source and no template startup
+or readiness hooks that may have run. It does not guarantee that the source,
+template, authorization, or capacity is still available.
 Do not automatically rerun a receipt marked `review_required` or one that
 has no `outcome`. Older receipts may not include it. Nothing is rerun
 automatically by Gregale.
