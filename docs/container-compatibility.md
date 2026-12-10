@@ -920,6 +920,16 @@ image of `base`'s live deployment in that environment. If `base` fails to
 build, `api` fails with its name and does not build. Waits end after 30
 minutes.
 
+`base` above never runs. Gregale builds it, keeps its image and ends its
+deployment as `built`, with no VM, snapshot, URL or billed time, when
+another build reads it and either it sets `deploy.replicas: 0` (or
+`scale: 0`) or it has no `ports`, `expose`, `command` or `healthcheck`, no
+schedule, and no service `depends_on` it. A service that does any of those
+deploys and runs as well. When `base` is unchanged, `api` reads the image of
+its newest `built` deployment. An hour after a newer deployment of `base`
+replaces one, and once no unfinished build reads it, Gregale deletes the older
+image.
+
 ### Hostname and extra hosts
 
 `hostname` names the service's guest, and each `extra_hosts` entry becomes a

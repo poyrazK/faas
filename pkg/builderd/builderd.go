@@ -2206,7 +2206,7 @@ func (b *Builderd) completeBuild(ctx context.Context, build state.Build, dep sta
 		BuildkitVer: result.BuildkitVer, RailpackVer: result.RailpackVer,
 		BaseDigest: result.BuilderBaseDigest, RuntimeBaseRef: result.RuntimeBaseRef,
 		StartedAt: build.StartedAt, FinishedAt: time.Now(), FrameworkVer: frameworkVer,
-		DevPatch: result.DevPatch,
+		DevPatch: result.DevPatch, BuildOnly: buildOnly(app, dep),
 	}
 	if err := retryStateMutation(ctx, func() error {
 		if result.IssueSourceMaps != nil {
@@ -2237,7 +2237,7 @@ func (b *Builderd) completeBuild(ctx context.Context, build state.Build, dep sta
 	if result.IssueSourceMaps != nil {
 		b.emitBuildLog(ctx, build.ID, fmt.Sprintf("source maps ready (%d maps)\n", len(result.IssueSourceMaps.Manifest.Artifacts)))
 	}
-	if b.notif != nil {
+	if b.notif != nil && !prov.BuildOnly {
 		if err := b.notif.Notify(ctx, db.NotifySnapshotBoot, b.snapshotBootPayload(app.ID, dep.ID)); err != nil {
 			b.log.Warn("builderd: image notification failed; durable imaged poll will recover", "build", build.ID, "err", err)
 		}

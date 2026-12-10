@@ -69,7 +69,8 @@ func (p *Pinner) Pins(ctx context.Context, app state.App) (pins []state.Deployme
 }
 
 // servingPin pins a service the apply leaves unchanged to its live
-// deployment in the scope, whose build kept its image.
+// deployment in the scope, or else its latest built one; either build kept
+// its image.
 func (p *Pinner) servingPin(ctx context.Context, service string) (state.DeploymentDependencyPin, string, error) {
 	if !p.appsLoaded {
 		apps, err := p.store.ListApps(ctx, p.accountID)
@@ -83,13 +84,25 @@ func (p *Pinner) servingPin(ctx context.Context, service string) (state.Deployme
 			continue
 		}
 		dep, err := p.store.LiveDeploymentForScope(ctx, app.ID, p.scope)
-		if errors.Is(err, state.ErrNotFound) || errors.Is(err, pgx.ErrNoRows) {
-			break
+		if notFound(err) {
+			// A base image nothing runs ends its deployment as built
+			// (amendment 2).
+			built, ok := p.store.(state.BuiltDeploymentStore)
+			if !ok {
+				break
+			}
+			if dep, err = built.LatestBuiltDeploymentForScope(ctx, app.ID, p.scope); notFound(err) {
+				break
+			}
 		}
 		if err != nil {
 			return state.DeploymentDependencyPin{}, "", fmt.Errorf("live deployment of %s: %w", app.Slug, err)
 		}
 		return state.DeploymentDependencyPin{Service: app.WorkloadName, AppID: app.ID, DeploymentID: dep.ID, Kind: state.DependencyPinImage}, "", nil
 	}
-	return state.DeploymentDependencyPin{}, fmt.Sprintf("service %q, whose image this build reads, has no live deployment here; deploy it too", service), nil
+	return state.DeploymentDependencyPin{}, fmt.Sprintf("service %q, whose image this build reads, has no live or built deployment here; deploy it too", service), nil
+}
+
+func notFound(err error) bool {
+	return errors.Is(err, state.ErrNotFound) || errors.Is(err, pgx.ErrNoRows)
 }

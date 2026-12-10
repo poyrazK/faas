@@ -113,10 +113,13 @@ func composeServiceImageResolver(self string, lookup func(name string) (image st
 // service's build reads as service:<name>, so its build keeps the image for
 // them (ADR-20261209221722).
 func markComposeImageExports(seeds []workloadSeed) error {
-	referenced := map[string]bool{}
+	referenced, dependedOn := map[string]bool{}, map[string]bool{}
 	for _, s := range seeds {
 		for _, name := range s.dockerfileBuild.ServiceContexts() {
 			referenced[name] = true
+		}
+		for _, name := range s.dependsOn {
+			dependedOn[name] = true
 		}
 	}
 	for i := range seeds {
@@ -132,12 +135,26 @@ func markComposeImageExports(seeds []workloadSeed) error {
 			options = &api.DockerfileBuildOptions{}
 		}
 		options.ExportImage = true
+		options.BuildOnly = composeBaseOnly(seeds[i], dependedOn)
 		seeds[i].dockerfileBuild = options
 	}
 	if missing := slices.Sorted(maps.Keys(referenced)); len(missing) > 0 {
 		return fmt.Errorf("service:%s names a service this project does not build", missing[0])
 	}
 	return nil
+}
+
+// composeBaseOnly reports a service other builds read whose image never
+// serves: scaled to zero, or with no ports, no expose, no command, no
+// healthcheck, no schedule, and nothing that depends on it. Compose would
+// start it and let it exit; Gregale builds it and runs nothing
+// (ADR-20261209221722 amendment 2).
+func composeBaseOnly(s workloadSeed, dependedOn map[string]bool) bool {
+	if s.scaledToZero {
+		return true
+	}
+	return len(s.ports) == 0 && s.internalPorts == nil && len(s.command) == 0 && s.healthcheck == nil &&
+		s.readinessCheck == nil && s.schedule == "" && len(s.schedules) == 0 && !dependedOn[s.name]
 }
 
 // composeBuildContextEntries reads the map form (name: source) and the list

@@ -21957,6 +21957,16 @@ const (
 	DockerfileBuildServiceImageMaxBytes int64 = 4 << 30
 )
 
+// BuildOnlyRetireAfter is how long a build-only deployment's kept image and
+// layer outlive the newer deployment that replaced it, once no unfinished
+// build reads them (ADR-20261209221722 amendment 2). It covers an apply that
+// pinned the old image just before the newer one finished.
+const BuildOnlyRetireAfter = time.Hour
+
+// BuildOnlyRetireBatch caps the build-only deployments one imaged GC tick
+// retires.
+const BuildOnlyRetireBatch = 50
+
 // SecretFilesMax caps the Compose secrets one service writes to
 // /run/secrets (ADR-20261023090000). guest-init sizes the tmpfs it mounts
 // there from it and the largest plan's SecretValueMaxBytes.

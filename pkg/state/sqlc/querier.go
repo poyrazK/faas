@@ -4338,6 +4338,9 @@ type Querier interface {
 	LatestAppConfigRevision(ctx context.Context, db DBTX, arg LatestAppConfigRevisionParams) (AppConfigRevision, error)
 	// ADR-20261026163015: the newest anchor, or no row before the first.
 	LatestAuditLogAnchor(ctx context.Context, db DBTX) ([]AuditLogAnchor, error)
+	// The newest build-only deployment of an app in a scope
+	// (ADR-20261209221722 amendment 2).
+	LatestBuiltDeploymentForScope(ctx context.Context, db DBTX, arg LatestBuiltDeploymentForScopeParams) (string, error)
 	LatestComparisonRepairPromotionAttempt(ctx context.Context, db DBTX, arg LatestComparisonRepairPromotionAttemptParams) (string, error)
 	LatestDefaultDeploymentPromotionAttempt(ctx context.Context, db DBTX, arg LatestDefaultDeploymentPromotionAttemptParams) (string, error)
 	LatestDeployment(ctx context.Context, db DBTX, appID pgtype.UUID) (LatestDeploymentRow, error)
@@ -5181,6 +5184,9 @@ type Querier interface {
 	// The edge's read: a bucket's rules with its account's plan, which decides
 	// whether they may render (a downgrade stops renders at once).
 	ListRenderableObjectDeriveRules(ctx context.Context, db DBTX, arg ListRenderableObjectDeriveRulesParams) ([]ListRenderableObjectDeriveRulesRow, error)
+	// Build-only deployments a newer deployment of their app and scope replaced
+	// before replaced_before, that no unfinished build still reads.
+	ListReplacedBuiltDeployments(ctx context.Context, db DBTX, arg ListReplacedBuiltDeploymentsParams) ([]ListReplacedBuiltDeploymentsRow, error)
 	// Account-wide `gregale trace` lookup: the newest retained row per app for
 	// one public trace id, in a single read through request_telemetry_trace_idx.
 	// The caller validates the id as 32 lowercase hex characters, so the row-UUID
@@ -9332,6 +9338,7 @@ type Querier interface {
 	RetireAbortedPromotionCandidates(ctx context.Context, db DBTX, promotionID string) error
 	RetireAppTaskNetwork(ctx context.Context, db DBTX, taskID string) error
 	RetireAutoRollbackDeploymentSiblings(ctx context.Context, db DBTX, arg RetireAutoRollbackDeploymentSiblingsParams) error
+	RetireBuiltDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (int64, error)
 	RetireCheckedRollbackSiblings(ctx context.Context, db DBTX, arg RetireCheckedRollbackSiblingsParams) error
 	RetireCloneCheckpointCaptureSnapshot(ctx context.Context, db DBTX, arg RetireCloneCheckpointCaptureSnapshotParams) (int64, error)
 	RetireCloneCheckpointPgCopyDatabase(ctx context.Context, db DBTX, arg RetireCloneCheckpointPgCopyDatabaseParams) (int64, error)

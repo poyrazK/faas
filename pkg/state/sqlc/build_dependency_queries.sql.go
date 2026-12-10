@@ -20,6 +20,74 @@ func (q *Queries) DeferBuildDependencyClaim(ctx context.Context, db DBTX, id pgt
 	return err
 }
 
+const latestBuiltDeploymentForScope = `-- name: LatestBuiltDeploymentForScope :one
+SELECT d.id::text FROM deployments d
+WHERE d.app_id=$1::uuid AND d.scope=$2::text
+ AND d.status='built' AND d.deleted_at IS NULL
+ORDER BY d.created_at DESC, d.id DESC LIMIT 1
+`
+
+type LatestBuiltDeploymentForScopeParams struct {
+	AppID pgtype.UUID
+	Scope string
+}
+
+// The newest build-only deployment of an app in a scope
+// (ADR-20261209221722 amendment 2).
+func (q *Queries) LatestBuiltDeploymentForScope(ctx context.Context, db DBTX, arg LatestBuiltDeploymentForScopeParams) (string, error) {
+	row := db.QueryRow(ctx, latestBuiltDeploymentForScope, arg.AppID, arg.Scope)
+	var d_id string
+	err := row.Scan(&d_id)
+	return d_id, err
+}
+
+const listReplacedBuiltDeployments = `-- name: ListReplacedBuiltDeployments :many
+SELECT d.id::text AS deployment_id, a.slug::text AS app_slug, coalesce(d.rootfs_key,'')::text AS rootfs_key
+FROM deployments d JOIN apps a ON a.id=d.app_id
+WHERE d.status='built' AND d.deleted_at IS NULL AND a.status<>'deleted'
+ AND EXISTS (SELECT 1 FROM deployments n WHERE n.app_id=d.app_id AND n.scope=d.scope
+   AND n.deleted_at IS NULL AND n.status IN ('built','live','superseded')
+   AND n.created_at<$1::timestamptz
+   AND (n.created_at>d.created_at OR (n.created_at=d.created_at AND n.id>d.id)))
+ AND NOT EXISTS (SELECT 1 FROM deployment_build_dependency_gates g JOIN deployments r ON r.id=g.deployment_id
+   WHERE r.status IN ('pending','building') AND r.deleted_at IS NULL
+     AND g.progress->'dependencies' @> jsonb_build_array(jsonb_build_object('deployment_id', d.id::text)))
+ORDER BY d.created_at, d.id LIMIT $2::int
+`
+
+type ListReplacedBuiltDeploymentsParams struct {
+	ReplacedBefore pgtype.Timestamptz
+	BatchLimit     int32
+}
+
+type ListReplacedBuiltDeploymentsRow struct {
+	DeploymentID string
+	AppSlug      string
+	RootfsKey    string
+}
+
+// Build-only deployments a newer deployment of their app and scope replaced
+// before replaced_before, that no unfinished build still reads.
+func (q *Queries) ListReplacedBuiltDeployments(ctx context.Context, db DBTX, arg ListReplacedBuiltDeploymentsParams) ([]ListReplacedBuiltDeploymentsRow, error) {
+	rows, err := db.Query(ctx, listReplacedBuiltDeployments, arg.ReplacedBefore, arg.BatchLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReplacedBuiltDeploymentsRow{}
+	for rows.Next() {
+		var i ListReplacedBuiltDeploymentsRow
+		if err := rows.Scan(&i.DeploymentID, &i.AppSlug, &i.RootfsKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const projectBuildDependencyGate = `-- name: ProjectBuildDependencyGate :exec
 UPDATE deployments SET stage_state=jsonb_set(stage_state,'{build_dependency_gate}',$2::jsonb,true) WHERE id=$1
 `
@@ -110,6 +178,19 @@ func (q *Queries) ReadBuildDependencyTarget(ctx context.Context, db DBTX, arg Re
 		&i.Built,
 	)
 	return i, err
+}
+
+const retireBuiltDeployment = `-- name: RetireBuiltDeployment :execrows
+UPDATE deployments SET deleted_at=now(), deleted_by_principal='system'
+WHERE id=$1::uuid AND status='built' AND deleted_at IS NULL
+`
+
+func (q *Queries) RetireBuiltDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, retireBuiltDeployment, deploymentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const writeBuildDependencyGate = `-- name: WriteBuildDependencyGate :exec

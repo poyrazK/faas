@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
@@ -77,6 +79,42 @@ func (h *Handler) retryLayerArtifactDeletions(ctx context.Context) error {
 	for _, claim := range claims {
 		if err := h.deleteLayerArtifact(ctx, backend, claim.StorageKey); err != nil {
 			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// collectReplacedBuiltDeployments deletes the kept image and layers of
+// build-only deployments a newer deployment replaced (ADR-20261209221722
+// amendment 2). They never snapshot, so the rollback-window GC never reaches
+// them. A deployment is retired only once its artifacts are gone, so a failed
+// delete is retried on the next tick.
+func (h *Handler) collectReplacedBuiltDeployments(ctx context.Context, now time.Time) error {
+	st, ok := h.store.(state.BuiltDeploymentStore)
+	if !ok {
+		return nil
+	}
+	replaced, err := st.ListReplacedBuiltDeployments(ctx, now.Add(-api.BuildOnlyRetireAfter), api.BuildOnlyRetireBatch)
+	if err != nil || len(replaced) == 0 {
+		return err
+	}
+	backend, err := h.storageFor()
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, r := range replaced {
+		dep := state.Deployment{ID: r.DeploymentID, RootfsKey: r.RootfsKey}
+		if err := h.deleteDeploymentLayers(ctx, backend, dep, r.AppSlug); err != nil {
+			failures = append(failures, fmt.Errorf("deployment %s: %w", r.DeploymentID, err))
+			continue
+		}
+		if err := backend.Delete(ctx, storagekey.AppBuildImage(r.AppSlug, r.DeploymentID)); err != nil && !storage.IsNotFound(err) {
+			failures = append(failures, fmt.Errorf("deployment %s image: %w", r.DeploymentID, err))
+			continue
+		}
+		if _, err := st.RetireBuiltDeployment(ctx, r.DeploymentID); err != nil {
+			failures = append(failures, fmt.Errorf("retire deployment %s: %w", r.DeploymentID, err))
 		}
 	}
 	return errors.Join(failures...)

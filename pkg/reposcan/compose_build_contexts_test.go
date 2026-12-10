@@ -150,6 +150,37 @@ func TestComposeBuildContextsServiceCycle(t *testing.T) {
 	}
 }
 
+// adr: 20261209221722 amendment 2 — a referenced built service that never
+// serves is built only; anything that makes it run keeps it a workload.
+func TestComposeBuildContextsBaseOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, base, extra string
+		buildOnly         bool
+	}{
+		{"bare base", "", "", true},
+		{"ports", "    ports: [9000]\n", "", false},
+		{"expose", "    expose: [9000]\n", "", false},
+		{"command", "    command: [\"run\"]\n", "", false},
+		{"healthcheck", "    healthcheck:\n      test: [\"CMD\", \"true\"]\n", "", false},
+		{"depended on", "", "    depends_on: [base]\n", false},
+		{"scaled to zero", "    ports: [9000]\n    deploy:\n      replicas: 0\n", "", true},
+		{"scale 0", "    command: [\"run\"]\n    scale: 0\n", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := "services:\n  api:\n    build:\n      context: ./web\n      additional_contexts:\n        base: service:base\n    ports: [8080]\n" +
+				"  base:\n    build: ./base\n" + tc.base + "  other:\n    image: alpine:3.20\n" + tc.extra
+			result, err := scanCompose(t, body, "web/Dockerfile", "FROM base\n", "base/Dockerfile", "FROM scratch\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := composeBuildWorkload(t, result, "base").DockerfileBuild
+			if base == nil || !base.ExportImage || base.BuildOnly != tc.buildOnly {
+				t.Fatalf("base options = %+v, want ExportImage and BuildOnly=%v", base, tc.buildOnly)
+			}
+		})
+	}
+}
+
 func TestComposeBuildContextsCap(t *testing.T) {
 	build := "build:\n      context: ./web\n      additional_contexts:\n"
 	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"} {

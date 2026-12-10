@@ -23,9 +23,16 @@ import (
 // stored image to read.
 var errServiceImageUnavailable = errors.New("service image unavailable")
 
+// buildOnly reports a deployment that ends once its image is kept: nothing
+// images or runs it (ADR-20261209221722 amendment 2).
+func buildOnly(app state.App, dep state.Deployment) bool {
+	options := declaredDockerfileBuild(app, dep)
+	return options != nil && options.BuildOnly
+}
+
 // exportBuildImage stores the build's OCI archive when its options ask for it.
 func (b *Builderd) exportBuildImage(ctx context.Context, app state.App, dep state.Deployment, layerPath string) error {
-	if options := declaredDockerfileBuild(app, dep); options == nil || !options.ExportImage {
+	if options := declaredDockerfileBuild(app, dep); options == nil || (!options.ExportImage && !options.BuildOnly) {
 		return nil
 	}
 	if b.sourceStorage == nil {

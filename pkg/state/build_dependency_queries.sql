@@ -31,3 +31,30 @@ WHERE d.id=sqlc.arg(dependency_id)::uuid AND a.id=sqlc.arg(dependency_app_id)::u
  AND a.workload_class<>'job' AND coalesce(a.manifest->>'execution_mode','')<>'job'
  AND d.scope=candidate.scope AND d.environment_workload_runtime IS NULL
 FOR SHARE OF d;
+
+-- name: LatestBuiltDeploymentForScope :one
+-- The newest build-only deployment of an app in a scope
+-- (ADR-20261209221722 amendment 2).
+SELECT d.id::text FROM deployments d
+WHERE d.app_id=sqlc.arg(app_id)::uuid AND d.scope=sqlc.arg(scope)::text
+ AND d.status='built' AND d.deleted_at IS NULL
+ORDER BY d.created_at DESC, d.id DESC LIMIT 1;
+
+-- name: ListReplacedBuiltDeployments :many
+-- Build-only deployments a newer deployment of their app and scope replaced
+-- before replaced_before, that no unfinished build still reads.
+SELECT d.id::text AS deployment_id, a.slug::text AS app_slug, coalesce(d.rootfs_key,'')::text AS rootfs_key
+FROM deployments d JOIN apps a ON a.id=d.app_id
+WHERE d.status='built' AND d.deleted_at IS NULL AND a.status<>'deleted'
+ AND EXISTS (SELECT 1 FROM deployments n WHERE n.app_id=d.app_id AND n.scope=d.scope
+   AND n.deleted_at IS NULL AND n.status IN ('built','live','superseded')
+   AND n.created_at<sqlc.arg(replaced_before)::timestamptz
+   AND (n.created_at>d.created_at OR (n.created_at=d.created_at AND n.id>d.id)))
+ AND NOT EXISTS (SELECT 1 FROM deployment_build_dependency_gates g JOIN deployments r ON r.id=g.deployment_id
+   WHERE r.status IN ('pending','building') AND r.deleted_at IS NULL
+     AND g.progress->'dependencies' @> jsonb_build_array(jsonb_build_object('deployment_id', d.id::text)))
+ORDER BY d.created_at, d.id LIMIT sqlc.arg(batch_limit)::int;
+
+-- name: RetireBuiltDeployment :execrows
+UPDATE deployments SET deleted_at=now(), deleted_by_principal='system'
+WHERE id=sqlc.arg(deployment_id)::uuid AND status='built' AND deleted_at IS NULL;

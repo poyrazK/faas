@@ -66,7 +66,11 @@ func (s *PgStore) completeBuild(ctx context.Context, claim Build, path, key stri
 	if tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, `update deployments set rootfs_path=$2,rootfs_key=$3,rootfs_bytes=$4 where id=$1`, claim.DeploymentID, path, key, bytes); err != nil {
+	// A build-only deployment ends here as built (ADR-20261209221722
+	// amendment 2): nothing lists it for imaging and it never takes traffic.
+	if _, err := tx.Exec(ctx, `update deployments set rootfs_path=$2,rootfs_key=$3,rootfs_bytes=$4,
+  status=case when $5 then 'built' else status end,
+  traffic_percent=case when $5 then 0 else traffic_percent end where id=$1`, claim.DeploymentID, path, key, bytes, prov.BuildOnly); err != nil {
 		return err
 	}
 	if err := createBuildProvenance(ctx, tx, prov); err != nil {

@@ -45,6 +45,10 @@ type DockerfileBuildOptions struct {
 	// the services that read it as a service:<name> context
 	// (ADR-20261209221722). Builderd acts on it; the guest never sees it.
 	ExportImage bool `json:"export_image,omitempty"`
+	// BuildOnly ends the deployment once its image is built and kept: a base
+	// image other services read and nothing runs (ADR-20261209221722
+	// amendment 2). It implies ExportImage; the guest never sees it.
+	BuildOnly bool `json:"build_only,omitempty"`
 }
 
 // DockerfileBuildNetworkNone cuts a build's RUN steps off the network.
@@ -106,24 +110,24 @@ func (o *DockerfileBuildOptions) Clone() *DockerfileBuildOptions {
 	}
 	return &DockerfileBuildOptions{Args: maps.Clone(o.Args), Target: o.Target, Secrets: slices.Clone(o.Secrets), SSH: slices.Clone(o.SSH), Inline: o.Inline,
 		CacheFrom: slices.Clone(o.CacheFrom), Network: o.Network, ExtraHosts: CloneHostEntries(o.ExtraHosts), ShmSizeMB: o.ShmSizeMB,
-		Ulimits: slices.Clone(o.Ulimits), Labels: maps.Clone(o.Labels), Contexts: slices.Clone(o.Contexts), ExportImage: o.ExportImage}
+		Ulimits: slices.Clone(o.Ulimits), Labels: maps.Clone(o.Labels), Contexts: slices.Clone(o.Contexts), ExportImage: o.ExportImage, BuildOnly: o.BuildOnly}
 }
 
 // IsZero reports options that change nothing about the build.
 func (o *DockerfileBuildOptions) IsZero() bool {
 	return o == nil || (len(o.Args) == 0 && o.Target == "" && len(o.Secrets) == 0 && len(o.SSH) == 0 && o.Inline == "" &&
 		len(o.CacheFrom) == 0 && o.Network == "" && len(o.ExtraHosts) == 0 && o.ShmSizeMB == 0 && len(o.Ulimits) == 0 && len(o.Labels) == 0 &&
-		len(o.Contexts) == 0 && !o.ExportImage)
+		len(o.Contexts) == 0 && !o.ExportImage && !o.BuildOnly)
 }
 
-// ForGuest returns the options the builder guest receives: ExportImage is
-// builderd's to act on. Nil when nothing else is left.
+// ForGuest returns the options the builder guest receives: ExportImage and
+// BuildOnly are builderd's to act on. Nil when nothing else is left.
 func (o *DockerfileBuildOptions) ForGuest() *DockerfileBuildOptions {
-	if o == nil || !o.ExportImage {
+	if o == nil || (!o.ExportImage && !o.BuildOnly) {
 		return o
 	}
 	guest := o.Clone()
-	guest.ExportImage = false
+	guest.ExportImage, guest.BuildOnly = false, false
 	if guest.IsZero() {
 		return nil
 	}

@@ -101,6 +101,37 @@ imaged converts it, and only the ext4 app layer is stored. Owner decision
   reads another image under the name. The builder gate
   (`FAAS_BUILDER_COMPOSE_BUILD_OPTIONS`) still holds every named context.
 
+## Amendment 2 (2026-12-10): build-only deployments end as `built`
+
+Owner decision (2026-12-10): a base-only service keeps its app, and its
+deployment gets a new terminal status instead of a separate build record.
+
+- The scan marks a service other services name as `service:<name>` with
+  `build_only` (beside `export_image`) when Compose would not keep it
+  running: `deploy.replicas: 0` or `scale: 0`, or no `ports`, no `expose`, no
+  `command`, no `healthcheck`, no schedule, and no service that `depends_on`
+  it. A service that serves keeps the slice 2 behaviour.
+- Builderd strips `build_only` with `export_image` before the guest sees the
+  options, keeps the image archive as in amendment 1, and completes the build
+  with `BuildOnly`. `CompleteBuild` then ends the deployment in the same
+  transaction as `built` with zero traffic, and builderd sends no imaging
+  notification. Imaged lists only pending or building deployments for
+  imaging, so nothing images, snapshots, routes or bills a `built`
+  deployment. `built` is terminal; clients treat it as success.
+- Migration `20261210170017` widens `deployments_status_check` (`NOT VALID`,
+  then validated). Every deployment trigger ignores the new status: none acts
+  on a change to anything but live, failed or cancelled.
+- When project apply leaves such a service unchanged, an image pin falls back
+  from its live deployment to its newest `built` one in the environment.
+- A `built` deployment never snapshots, so the rollback-window GC never
+  reaches it. Imaged's GC tick deletes the archive and layer of a `built`
+  deployment once a newer built, live or superseded deployment of its app and
+  environment is older than `BuildOnlyRetireAfter` (1 h) and no pending or
+  building deployment's build gate pins it, then soft-deletes the row.
+- Known limit: a service that served before it became base-only keeps its
+  last live deployment until that is retired by other means; the new `built`
+  deployment does not supersede it.
+
 ## Alternatives
 
 - **Build the dependency again inside the dependent's builder VM.** No

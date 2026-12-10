@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/buildimagepins"
@@ -11,9 +12,25 @@ import (
 )
 
 type fakeStore struct {
-	apps []state.App
-	live map[string]string // app id -> live deployment id
+	apps  []state.App
+	live  map[string]string // app id -> live deployment id
+	built map[string]string // app id -> latest built deployment id
 }
+
+type builtStore struct{ fakeStore }
+
+func (f builtStore) LatestBuiltDeploymentForScope(_ context.Context, appID, _ string) (state.Deployment, error) {
+	if id, ok := f.built[appID]; ok {
+		return state.Deployment{ID: id, AppID: appID, Status: state.DeployBuilt}, nil
+	}
+	return state.Deployment{}, state.ErrNotFound
+}
+
+func (builtStore) ListReplacedBuiltDeployments(context.Context, time.Time, int) ([]state.ReplacedBuiltDeployment, error) {
+	return nil, nil
+}
+
+func (builtStore) RetireBuiltDeployment(context.Context, string) (bool, error) { return false, nil }
 
 func (f fakeStore) ListApps(context.Context, string) ([]state.App, error) { return f.apps, nil }
 
@@ -61,11 +78,27 @@ func TestPins(t *testing.T) {
 		t.Fatalf("refusal = %q", refusal)
 	}
 	// Unchanged and never deployed here.
-	if _, refusal, _ := p.Pins(ctx, reader("nope")); !strings.Contains(refusal, "no live deployment") {
+	if _, refusal, _ := p.Pins(ctx, reader("nope")); !strings.Contains(refusal, "no live or built deployment") {
 		t.Fatalf("refusal = %q", refusal)
 	}
 	// A build without service contexts has no pins.
 	if pins, refusal, err := p.Pins(ctx, state.App{}); pins != nil || refusal != "" || err != nil {
 		t.Fatalf("plain build: %v %q %v", pins, refusal, err)
+	}
+}
+
+// adr: 20261209221722 amendment 2 — an unchanged base image nothing runs pins
+// its latest built deployment.
+func TestPinsBuilt(t *testing.T) {
+	ctx := context.Background()
+	base := state.App{ID: "app-base", WorkloadName: "base", ProjectID: "p1"}
+	store := builtStore{fakeStore{apps: []state.App{base}, built: map[string]string{"app-base": "dep-built"}}}
+	pins, refusal, err := buildimagepins.New(store, "acct", "p1", "", nil).Pins(ctx, reader("base"))
+	if err != nil || refusal != "" || len(pins) != 1 || pins[0].DeploymentID != "dep-built" {
+		t.Fatalf("Pins = %+v %q %v", pins, refusal, err)
+	}
+	// A store without built deployments refuses as before.
+	if _, refusal, _ := buildimagepins.New(store.fakeStore, "acct", "p1", "", nil).Pins(ctx, reader("base")); refusal == "" {
+		t.Fatal("pinned without a live or built deployment")
 	}
 }

@@ -605,6 +605,7 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			extraHosts:          extraHosts,
 			ulimits:             ulimits,
 			resources:           resources,
+			scaledToZero:        composeScaledToZero(s),
 			command:             command,
 			commandShell:        commandShell,
 			dependsOn:           dependencyNames(s.DependsOn),
