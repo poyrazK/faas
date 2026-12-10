@@ -19372,6 +19372,8 @@
     "table": "project_environments",
     "columns": [
       "account_id",
+      "change_notify_channel_ids",
+      "change_ttl_seconds",
       "created_at",
       "id",
       "project_id",
@@ -26077,6 +26079,7 @@
       "deployment_id",
       "environment_id",
       "expires_at",
+      "expiry_notified_at",
       "id",
       "kind",
       "project_id",

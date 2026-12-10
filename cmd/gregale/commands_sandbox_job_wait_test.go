@@ -96,7 +96,7 @@ func TestSandboxJobCLIWaitReconnectsAfterInterrupt(t *testing.T) {
 		}
 	})
 
-	start := []string{"--json", "sandbox", "job", "run", "--repo", "acme/api", "--artifact", "test-results", "--detach", "--", "./scripts/test"}
+	start := []string{"--json", "sandbox-jobs", "run", "--repo", "acme/api", "--artifact", "test-results", "--detach", "--", "./scripts/test"}
 	var accepted api.SandboxJob
 	if code := main.Run(start); code != 0 || json.Unmarshal(stdout.Bytes(), &accepted) != nil || accepted.ID != jobID {
 		t.Fatalf("detached run exited %d, output %s %s", code, stdout, stderr)
