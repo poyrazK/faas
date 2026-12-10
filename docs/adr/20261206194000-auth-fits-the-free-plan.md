@@ -49,3 +49,12 @@ An Auth app keeps the plan's RAM. On Free it runs at 256 MB, verified as above.
 1. This ADR, plus §1: migration, sqlc counts, MemStore, apid create and deploy admission, CLI `managed_kind`, limits entry, docs (`docs/application-auth.md`, plan limits page).
 2. §2 builderd: reserved build arg, shared runtime for declared `GREGALE_RUNNER_*`, metal test that a Dockerfile `FROM ${GREGALE_RUNNER_NODE22}` deploys two-drive.
 3. Auth template on `GREGALE_RUNNER_NODE22`. A prod canary on a Free fixture account (enabled by platform flag for that account only) checks that the layer is ≤ 256 MB and that a second app deploys beside it.
+
+## Amendment 1 (2026-12-10): how slice 2 reads and fills the argument
+
+- builderd reads the Dockerfile (inline, or the file at the build's Dockerfile path under the source root, up to 64 KiB) and takes the `ARG` names declared before the first `FROM`, the only ones a `FROM` can use. Parser directives, comments, line continuations and the `escape` directive follow BuildKit's rules.
+- The names are `GREGALE_RUNNER_NODE22`, `GREGALE_RUNNER_NODE24`, `GREGALE_RUNNER_PYTHON312` and `GREGALE_RUNNER_PYTHON313`, the runner bases a container app may claim (`state.SharedSourceAppRuntime`). Another `GREGALE_RUNNER_*` name, a different spelling, or two different bases fails the build as the customer's error and lists the names. Reading no Dockerfile leaves the build as it was.
+- builderd adds the argument to the build options the guest acknowledges and the cache recipe hashes. A base release therefore changes the recipe and rebuilds. The guest already forwards every build argument, so builder images need no change.
+- The build claims the runtime (`Runtime`, `RuntimeBaseRef`, the shared-runtime flag) only for a non-function, non-job app whose own runtime is empty or the same, and while `FAAS_SOURCE_APP_SHARED_RUNTIME` is on. Otherwise the argument is still filled and imaged treats the image as before. A claimed image whose final stage doesn't build on the base takes the existing full-rootfs fallback (ADR-147).
+- Unlike Railpack source builds, a Dockerfile may name the musl `node22` runner. The customer's own steps run on it, so Railpack's glibc toolchain doesn't apply. Slice 3 checks the Auth template's steps on `node22` (BusyBox `sha256sum`), or moves it to `GREGALE_RUNNER_NODE24`.
+- The reserved prefix is enforced in `api.DockerfileBuildOptions.Validate`, which Compose workload admission and builderd both call, and ignores case.
