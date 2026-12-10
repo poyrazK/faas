@@ -2135,6 +2135,7 @@ CREATE TABLE public.apps (
     route_of_app_id uuid,
     github_ci_gate jsonb,
     managed_kind text,
+    github_native_preview_required boolean DEFAULT false NOT NULL,
     CONSTRAINT apps_app_cpu_policy_revision_positive CHECK ((app_cpu_policy_revision > 0)),
     CONSTRAINT apps_app_protocol_chk CHECK ((app_protocol = ANY (ARRAY['http1'::text, 'http2'::text, 'grpc'::text]))),
     CONSTRAINT apps_autoscale_target_cpu_pct_range CHECK (((autoscale_target_cpu_pct IS NULL) OR ((autoscale_target_cpu_pct >= 0) AND (autoscale_target_cpu_pct <= 100)))),
@@ -30394,7 +30395,9 @@ CREATE FUNCTION public.publish_sandbox_action_events() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-    IF NEW.state <> 'done' OR OLD.state = 'done' THEN
+    -- An action ended while still pending (EndOpenSandboxActions, as its
+    -- session ends or is claimed again) never ran: nothing finished.
+    IF NEW.state <> 'done' OR OLD.state IN ('done', 'pending') THEN
         RETURN NULL;
     END IF;
     PERFORM publish_sandbox_event(NEW.account_id, 'sandbox.action.finished', jsonb_build_object(
@@ -30509,7 +30512,9 @@ BEGIN
         typ := 'sandbox.ready';
     ELSIF NEW.state = 'ready' AND OLD.state IN ('paused', 'resuming') THEN
         typ := 'sandbox.resumed';
-    ELSIF NEW.state = 'paused' THEN
+    ELSIF NEW.state = 'paused' AND OLD.state <> 'resuming' THEN
+        -- A resume whose lease ran out goes back to paused
+        -- (ReturnExpiredResumingSandboxSessions): still the same pause.
         typ := 'sandbox.paused';
     ELSIF NEW.state IN ('closed', 'expired', 'failed') AND OLD.state NOT IN ('closed', 'expired', 'failed') THEN
         typ := 'sandbox.ended';
