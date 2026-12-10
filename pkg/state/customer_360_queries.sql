@@ -17,7 +17,9 @@ GROUP BY app_id;
 
 -- name: Customer360Issues :many
 -- Issues whose verified customer includes the tenant in the window, by
--- canonical issue, most recent first.
+-- canonical issue, and issues the owner linked to the tenant (slice 4)
+-- that are open or resolved in the window, most recent first. A linked
+-- issue with no events of the tenant sorts by its last occurrence.
 WITH hits AS (
   SELECT COALESCE(l.canonical_issue_id, e.issue_id) AS issue_id,
          count(*)::bigint AS events, max(e.occurred_at)::timestamptz AS last_event_at
@@ -27,12 +29,23 @@ WITH hits AS (
     AND e.received_at >= sqlc.arg(since)
     AND e.verified_platform_tenant_id = sqlc.arg(tenant_id)
   GROUP BY 1
+), linked AS (
+  SELECT l.issue_id FROM issue_customer_links l
+  WHERE l.account_id = sqlc.arg(account_id) AND l.platform_tenant_id = sqlc.arg(tenant_id)
+    AND l.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+), candidates AS (
+  SELECT issue_id FROM hits UNION SELECT issue_id FROM linked
 )
 SELECT i.id, i.app_id, i.environment, i.title, i.state, i.first_seen_at, i.last_seen_at, i.resolved_at,
-       h.events, h.last_event_at
-FROM hits h JOIN app_issues i ON i.id = h.issue_id
+       COALESCE(h.events, 0)::bigint AS events, COALESCE(h.last_event_at, i.last_seen_at)::timestamptz AS last_event_at,
+       (lk.issue_id IS NOT NULL)::boolean AS linked
+FROM candidates c
+JOIN app_issues i ON i.id = c.issue_id
+LEFT JOIN hits h ON h.issue_id = c.issue_id
+LEFT JOIN linked lk ON lk.issue_id = c.issue_id
 WHERE i.account_id = sqlc.arg(account_id)
-ORDER BY h.last_event_at DESC, i.id
+  AND (h.issue_id IS NOT NULL OR i.state <> 'resolved' OR i.resolved_at >= sqlc.arg(since))
+ORDER BY COALESCE(h.last_event_at, i.last_seen_at) DESC, i.id
 LIMIT sqlc.arg(row_limit);
 
 -- name: Customer360TenantUsage :many

@@ -220,24 +220,35 @@ WITH hits AS (
          count(*)::bigint AS events, max(e.occurred_at)::timestamptz AS last_event_at
   FROM issue_events e
   LEFT JOIN issue_group_links l ON l.issue_id = e.issue_id
-  WHERE e.app_id = ANY($3::uuid[])
-    AND e.received_at >= $4
+  WHERE e.app_id = ANY($4::uuid[])
+    AND e.received_at >= $2
     AND e.verified_platform_tenant_id = $5
   GROUP BY 1
+), linked AS (
+  SELECT l.issue_id FROM issue_customer_links l
+  WHERE l.account_id = $1 AND l.platform_tenant_id = $5
+    AND l.app_id = ANY($4::uuid[])
+), candidates AS (
+  SELECT issue_id FROM hits UNION SELECT issue_id FROM linked
 )
 SELECT i.id, i.app_id, i.environment, i.title, i.state, i.first_seen_at, i.last_seen_at, i.resolved_at,
-       h.events, h.last_event_at
-FROM hits h JOIN app_issues i ON i.id = h.issue_id
+       COALESCE(h.events, 0)::bigint AS events, COALESCE(h.last_event_at, i.last_seen_at)::timestamptz AS last_event_at,
+       (lk.issue_id IS NOT NULL)::boolean AS linked
+FROM candidates c
+JOIN app_issues i ON i.id = c.issue_id
+LEFT JOIN hits h ON h.issue_id = c.issue_id
+LEFT JOIN linked lk ON lk.issue_id = c.issue_id
 WHERE i.account_id = $1
-ORDER BY h.last_event_at DESC, i.id
-LIMIT $2
+  AND (h.issue_id IS NOT NULL OR i.state <> 'resolved' OR i.resolved_at >= $2)
+ORDER BY COALESCE(h.last_event_at, i.last_seen_at) DESC, i.id
+LIMIT $3
 `
 
 type Customer360IssuesParams struct {
 	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
 	RowLimit  int32
 	AppIds    []pgtype.UUID
-	Since     pgtype.Timestamptz
 	TenantID  pgtype.UUID
 }
 
@@ -252,16 +263,19 @@ type Customer360IssuesRow struct {
 	ResolvedAt  pgtype.Timestamptz
 	Events      int64
 	LastEventAt pgtype.Timestamptz
+	Linked      bool
 }
 
 // Issues whose verified customer includes the tenant in the window, by
-// canonical issue, most recent first.
+// canonical issue, and issues the owner linked to the tenant (slice 4)
+// that are open or resolved in the window, most recent first. A linked
+// issue with no events of the tenant sorts by its last occurrence.
 func (q *Queries) Customer360Issues(ctx context.Context, db DBTX, arg Customer360IssuesParams) ([]Customer360IssuesRow, error) {
 	rows, err := db.Query(ctx, customer360Issues,
 		arg.AccountID,
+		arg.Since,
 		arg.RowLimit,
 		arg.AppIds,
-		arg.Since,
 		arg.TenantID,
 	)
 	if err != nil {
@@ -282,6 +296,7 @@ func (q *Queries) Customer360Issues(ctx context.Context, db DBTX, arg Customer36
 			&i.ResolvedAt,
 			&i.Events,
 			&i.LastEventAt,
+			&i.Linked,
 		); err != nil {
 			return nil, err
 		}

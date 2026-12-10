@@ -260,7 +260,8 @@ GET /v1/account/customers/ref:customer-42?month=2026-11
   **Margin** is revenue minus cost, shown only when both are in the same
   currency.
 - **Issues:** issues whose events were verified to this customer this month,
-  with this customer's event count.
+  with this customer's event count, and issues linked to the customer (see
+  below) that are open or resolved this month, marked `linked`.
 - **Health:** per app, the customer's error rate next to the app's from
   every caller, and its compute time per request next to the app's request
   time per request. The verdict is `worse` when the customer's error rate is
@@ -306,6 +307,37 @@ account has more.
 
 A part that could not be read is named in `unavailable` instead of being
 shown as empty.
+
+### Link an issue to the customers it hurt
+
+Link an issue to customers so that, when it is resolved, a workflow can
+tell them it is fixed. `--affected` links every verified customer the issue
+has hurt so far, most events first; `--customer` names one by tenant UUID or
+`ref:<external_ref>` and repeats:
+
+```sh
+gregale debug issue customers link --app my-api --issue <issue-uuid> --affected
+gregale debug issue customers link --app my-api --issue <issue-uuid> --customer ref:customer-42
+gregale debug issue customers list --app my-api --issue <issue-uuid>
+gregale debug issue customers unlink --app my-api --issue <issue-uuid> --customer ref:customer-42
+```
+
+```http
+GET    /v1/apps/my-api/issues/{issue-uuid}/customers
+POST   /v1/apps/my-api/issues/{issue-uuid}/customers   {"customers":["ref:customer-42"],"affected":true}
+DELETE /v1/apps/my-api/issues/{issue-uuid}/customers/ref:customer-42
+```
+
+Linking needs deploy-write permission and MFA. Links belong to the issue a
+merged group shows (the canonical issue) and stay when the issue reopens.
+An issue holds at most 100 linked customers (`IssueCustomerLinksMax`): a
+`--customer` link that would pass that links nothing and answers `409`
+with the limit, and `--affected` links as many as fit and reports the rest
+as `skipped`. Linking a linked customer again changes nothing.
+
+When the issue resolves, the `gregale.issues` `issue.resolved` event carries
+`linked_customers`: each customer's tenant `id` and `external_ref`, never a
+name. A customer unlinked before the issue resolves is left out.
 
 ## Make Auth organizations your customers
 

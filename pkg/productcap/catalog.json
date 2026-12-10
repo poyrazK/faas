@@ -1326,11 +1326,13 @@
       "parent": "platform-tenants",
       "routes": [
         "/v1/account/customers",
-        "/v1/apps/{}/auth-customers"
+        "/v1/apps/{}/auth-customers",
+        "/v1/apps/{}/issues/{}/customers"
       ],
       "cli": [
         "platform-tenants overview",
-        "platform-tenants ranking"
+        "platform-tenants ranking",
+        "issues customers"
       ]
     },
     {

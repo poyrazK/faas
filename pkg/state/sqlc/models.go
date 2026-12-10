@@ -9223,6 +9223,17 @@ type IssueCompoundAlertReceipt struct {
 	LastAlertAt pgtype.Timestamptz
 }
 
+// Customers (platform tenants) an owner linked to an issue (ADR-20261209093623 slice 4).
+type IssueCustomerLink struct {
+	IssueID           pgtype.UUID
+	PlatformTenantID  pgtype.UUID
+	AccountID         pgtype.UUID
+	AppID             pgtype.UUID
+	Source            string
+	LinkedByAccountID pgtype.UUID
+	CreatedAt         pgtype.Timestamptz
+}
+
 type IssueEvent struct {
 	ID                       pgtype.UUID
 	AppID                    pgtype.UUID

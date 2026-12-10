@@ -1380,7 +1380,9 @@ type Querier interface {
 	// (the minute tier is kept only 48 hours), so it covers a whole month.
 	Customer360AppTraffic(ctx context.Context, db DBTX, arg Customer360AppTrafficParams) ([]Customer360AppTrafficRow, error)
 	// Issues whose verified customer includes the tenant in the window, by
-	// canonical issue, most recent first.
+	// canonical issue, and issues the owner linked to the tenant (slice 4)
+	// that are open or resolved in the window, most recent first. A linked
+	// issue with no events of the tenant sorts by its last occurrence.
 	Customer360Issues(ctx context.Context, db DBTX, arg Customer360IssuesParams) ([]Customer360IssuesRow, error)
 	// The tenant's usage per app over the window.
 	Customer360TenantUsage(ctx context.Context, db DBTX, arg Customer360TenantUsageParams) ([]Customer360TenantUsageRow, error)
@@ -4064,6 +4066,19 @@ type Querier interface {
 	IssueCreateSplitGroup(ctx context.Context, db DBTX, arg IssueCreateSplitGroupParams) (AppIssue, error)
 	IssueCreateSplitRule(ctx context.Context, db DBTX, arg IssueCreateSplitRuleParams) (IssueSplitRule, error)
 	IssueCreateTrackerLink(ctx context.Context, db DBTX, arg IssueCreateTrackerLinkParams) (IssueTrackerLink, error)
+	// Verified customers the issue (and the issues merged into it) hurt that
+	// are not linked yet, most events first.
+	IssueCustomerAffectedTenants(ctx context.Context, db DBTX, arg IssueCustomerAffectedTenantsParams) ([]IssueCustomerAffectedTenantsRow, error)
+	IssueCustomerLinkCount(ctx context.Context, db DBTX, issueID pgtype.UUID) (int64, error)
+	IssueCustomerLinkDelete(ctx context.Context, db DBTX, arg IssueCustomerLinkDeleteParams) (int64, error)
+	IssueCustomerLinkInsert(ctx context.Context, db DBTX, arg IssueCustomerLinkInsertParams) (int64, error)
+	// The named tenants that belong to the account, and whether each is
+	// linked already. Unknown IDs are absent, so the caller can tell them apart.
+	IssueCustomerLinkKnownTenants(ctx context.Context, db DBTX, arg IssueCustomerLinkKnownTenantsParams) ([]IssueCustomerLinkKnownTenantsRow, error)
+	// ADR-20261209093623 slice 4: customers (platform tenants) linked to a
+	// canonical issue. apid is the only writer; callers lock the app first
+	// (IssueLockApp), which serializes the cap check against concurrent links.
+	IssueCustomerLinkList(ctx context.Context, db DBTX, arg IssueCustomerLinkListParams) ([]IssueCustomerLinkListRow, error)
 	// Both correlation hints must agree with any retained request evidence.
 	IssueDebugRequest(ctx context.Context, db DBTX, arg IssueDebugRequestParams) ([]pgtype.UUID, error)
 	IssueDeleteImpactAlertPolicy(ctx context.Context, db DBTX, appID pgtype.UUID) error

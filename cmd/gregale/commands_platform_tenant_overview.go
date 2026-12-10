@@ -109,10 +109,14 @@ func printCustomer360(out api.Customer360Response) {
 	if len(out.Issues) > 0 {
 		_, _ = fmt.Fprintln(osStdout)
 		tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "ISSUE\tAPP\tSTATE\tEVENTS\tLAST\tTITLE")
+		_, _ = fmt.Fprintln(tw, "ISSUE\tAPP\tSTATE\tEVENTS\tLAST\tLINKED\tTITLE")
 		for _, i := range out.Issues {
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\n", i.ID, firstNonEmpty(i.AppName, i.AppID), i.State, i.Events,
-				i.LastEventAt.Format(time.RFC3339), i.Title)
+			linked := "-"
+			if i.Linked {
+				linked = "yes"
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n", i.ID, firstNonEmpty(i.AppName, i.AppID), i.State, i.Events,
+				i.LastEventAt.Format(time.RFC3339), linked, i.Title)
 		}
 		_ = tw.Flush()
 	}

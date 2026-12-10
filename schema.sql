@@ -23754,6 +23754,21 @@ END $$;
 
 
 --
+-- Name: issue_linked_customers(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.issue_linked_customers(issue uuid) RETURNS jsonb
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT jsonb_agg(jsonb_build_object('id', t.id, 'external_ref', t.external_ref)
+                     ORDER BY l.created_at, t.id)
+    FROM issue_customer_links l
+    JOIN platform_tenants t ON t.id = l.platform_tenant_id AND t.account_id = l.account_id
+    WHERE l.issue_id = issue
+$$;
+
+
+--
 -- Name: issue_slack_revoke_mfa_links(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -30224,7 +30239,8 @@ BEGIN
             CASE NEW.state WHEN 'resolved' THEN 'issue.resolved' WHEN 'ignored' THEN 'issue.ignored'
                            ELSE 'issue.reopened' END,
             base || jsonb_strip_nulls(jsonb_build_object('state', NEW.state,
-                'fixed_deployment_id', CASE WHEN NEW.state = 'resolved' THEN NEW.fixed_deployment_id END)),
+                'fixed_deployment_id', CASE WHEN NEW.state = 'resolved' THEN NEW.fixed_deployment_id END,
+                'linked_customers', CASE WHEN NEW.state = 'resolved' THEN issue_linked_customers(NEW.id) END)),
             environment, producer);
     END IF;
     IF NEW.assignee_account_id IS DISTINCT FROM OLD.assignee_account_id
@@ -54097,6 +54113,29 @@ CREATE TABLE public.issue_compound_alert_receipts (
     CONSTRAINT issue_compound_alert_receipts_rule_hash_check CHECK ((rule_hash ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT issue_compound_alert_receipts_rule_key_check CHECK ((rule_key ~ '^[a-z0-9][a-z0-9-]{0,47}$'::text))
 );
+
+
+--
+-- Name: issue_customer_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_customer_links (
+    issue_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    source text NOT NULL,
+    linked_by_account_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT issue_customer_links_source_chk CHECK ((source = ANY (ARRAY['manual'::text, 'affected'::text])))
+);
+
+
+--
+-- Name: TABLE issue_customer_links; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.issue_customer_links IS 'Customers (platform tenants) an owner linked to an issue (ADR-20261209093623 slice 4).';
 
 
 --
@@ -83776,6 +83815,14 @@ ALTER TABLE ONLY public.issue_compound_alert_receipts
 
 
 --
+-- Name: issue_customer_links issue_customer_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_customer_links
+    ADD CONSTRAINT issue_customer_links_pkey PRIMARY KEY (issue_id, platform_tenant_id);
+
+
+--
 -- Name: issue_event_usage issue_event_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99903,6 +99950,13 @@ CREATE UNIQUE INDEX invoices_provider_charge_idx ON public.invoices USING btree 
 --
 
 CREATE INDEX issue_activity_list_idx ON public.issue_activity USING btree (issue_id, created_at DESC, id DESC);
+
+
+--
+-- Name: issue_customer_links_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_customer_links_tenant_idx ON public.issue_customer_links USING btree (platform_tenant_id, issue_id);
 
 
 --
@@ -125908,6 +125962,30 @@ ALTER TABLE ONLY public.issue_compound_alert_receipts
 
 ALTER TABLE ONLY public.issue_compound_alert_receipts
     ADD CONSTRAINT issue_compound_alert_receipts_issue_id_fkey FOREIGN KEY (issue_id) REFERENCES public.app_issues(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_customer_links issue_customer_links_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_customer_links
+    ADD CONSTRAINT issue_customer_links_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_customer_links issue_customer_links_issue_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_customer_links
+    ADD CONSTRAINT issue_customer_links_issue_id_fkey FOREIGN KEY (issue_id) REFERENCES public.app_issues(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_customer_links issue_customer_links_platform_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_customer_links
+    ADD CONSTRAINT issue_customer_links_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
 
 
 --

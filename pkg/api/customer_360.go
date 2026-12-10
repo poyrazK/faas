@@ -195,6 +195,10 @@ type Customer360Issue struct {
 	// Events and LastEventAt count only this customer's events.
 	Events      int64     `json:"events"`
 	LastEventAt time.Time `json:"last_event_at"`
+	// Linked marks an issue the owner linked to this customer (slice 4).
+	// A linked issue with no events of the customer is listed too; its
+	// LastEventAt is the issue's last occurrence.
+	Linked bool `json:"linked,omitempty"`
 }
 
 // Customer360 timeline kinds.

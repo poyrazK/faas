@@ -20953,6 +20953,16 @@ const (
 	IssueTrackerLinkTitleMaxBytes = 256
 )
 
+// IssueCustomerLinksMax caps the customers (platform tenants) linked to one
+// canonical issue (ADR-20261209093623 slice 4). The issue.resolved event
+// carries every link, so the cap also bounds that payload; `--affected`
+// links the most-hurt customers first and reports the rest as skipped.
+// IssueCustomerLinkBatchMax caps the customers named in one link request.
+const (
+	IssueCustomerLinksMax     = 100
+	IssueCustomerLinkBatchMax = 100
+)
+
 // Provider ticket creation bounds apply before external dispatch.
 const (
 	IssueTrackerTicketBodyMaxBytes    = 16 << 10

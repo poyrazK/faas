@@ -80,6 +80,8 @@ type Customer360Issue struct {
 	// Events and LastEventAt count only this tenant's events.
 	Events      int64
 	LastEventAt time.Time
+	// Linked marks an issue the owner linked to the tenant (slice 4).
+	Linked bool
 }
 
 var _ Customer360Store = (*PgStore)(nil)
@@ -134,7 +136,7 @@ func (s *PgStore) Customer360Issues(ctx context.Context, accountID, tenantID str
 	for _, r := range rows {
 		out = append(out, Customer360Issue{ID: issueID(r.ID), AppID: issueID(r.AppID), Environment: r.Environment,
 			Title: r.Title, State: r.State, FirstSeenAt: r.FirstSeenAt.Time.UTC(), LastSeenAt: r.LastSeenAt.Time.UTC(),
-			ResolvedAt: issueTimePtr(r.ResolvedAt), Events: r.Events, LastEventAt: r.LastEventAt.Time.UTC()})
+			ResolvedAt: issueTimePtr(r.ResolvedAt), Events: r.Events, LastEventAt: r.LastEventAt.Time.UTC(), Linked: r.Linked})
 	}
 	return out, nil
 }

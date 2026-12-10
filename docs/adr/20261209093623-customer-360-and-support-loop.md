@@ -215,9 +215,18 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    ID has no audited user takes the digest from the one exact telemetry row
    of its trace that names its tenant. Requests that are neither audited nor
    kept as exact telemetry carry no user, so the count stays a lower bound.
-4. **Issue links and notice:** `issue_customer_links`, `issue link|unlink`,
-   `linked_customers` on `issue.resolved`, the Auth notify endpoint and
-   email type, and the starter.
+4. **Issue links and notice:** 4a (built): `issue_customer_links`,
+   `gregale debug issue customers link|unlink|list` and its endpoints,
+   `linked_customers` on `issue.resolved`, and linked issues marked (and
+   listed when the customer has no events of its own) in the 360 view. 4b:
+   the Auth notify endpoint and email type, and the starter.
+
+   As built, 4a refines §4 in two places. The command sits with the other
+   issue commands as `gregale debug issue customers` rather than
+   `gregale issue link`. The cap is `api.IssueCustomerLinksMax` (100): a
+   `--customer` link that would pass it links nothing (`409` with the
+   limit), and `--affected` links the customers with the most events first,
+   as many as fit, and reports the rest as `skipped`.
 
 Each slice ships behind the `customer-360` capability (internal, under
 `platform-tenants`; its platform flag is off by default) and adds a journey

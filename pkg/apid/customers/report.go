@@ -58,7 +58,7 @@ func Build(in Inputs) api.Customer360Response {
 	for _, issue := range in.Issues {
 		out.Issues = append(out.Issues, api.Customer360Issue{ID: issue.ID, AppID: issue.AppID, AppName: in.AppNames[issue.AppID],
 			Environment: issue.Environment, Title: issue.Title, State: issue.State, FirstSeenAt: issue.FirstSeenAt,
-			ResolvedAt: issue.ResolvedAt, Events: issue.Events, LastEventAt: issue.LastEventAt})
+			ResolvedAt: issue.ResolvedAt, Events: issue.Events, LastEventAt: issue.LastEventAt, Linked: issue.Linked})
 	}
 	out.Timeline = timeline(in)
 	if in.UserHash != "" && !slices.Contains(in.Unavailable, PartUsers) {

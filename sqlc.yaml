@@ -407,6 +407,7 @@ sql:
       - "pkg/state/customer_360_queries.sql"
       - "pkg/state/auth_customer_queries.sql"
       - "pkg/state/customer_users_queries.sql"
+      - "pkg/state/issue_customer_links_queries.sql"
       - "pkg/state/issue_release_health_queries.sql"
       - "pkg/state/issue_saved_views_queries.sql"
       - "pkg/state/issue_slack_oauth_queries.sql"
