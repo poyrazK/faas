@@ -198,7 +198,7 @@ HTTP 403 Forbidden · App too large
 
 The built app is larger than your plan's app filesystem
 
-See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Next.js app](deploy-nextjs.md), [Deploy a Spring Boot app](deploy-spring-boot.md).
+See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Fix a container that runs in Docker but not on Gregale](container-troubleshooting.md), [Deploy a Next.js app](deploy-nextjs.md).
 
 ### `app_log_drain_invalid`
 
@@ -1528,7 +1528,7 @@ HTTP 403 Forbidden · Egress denied
 
 HTTP 422 Unprocessable Entity
 
-See [Container compatibility](container-compatibility.md).
+See [Container compatibility](container-compatibility.md), [Fix a container that runs in Docker but not on Gregale](container-troubleshooting.md).
 
 ### `image_not_found`
 
@@ -3774,7 +3774,7 @@ HTTP 409 Conflict · Rollback undo unavailable
 
 HTTP 409 Conflict · No workloads selected
 
-See [Deploy a multi-service app](multi-service-apps.md).
+See [Deploy a Docker Compose project or monorepo](compose-deploy.md).
 
 ### `project_services_call_each_other`
 
@@ -4660,7 +4660,7 @@ See [Deploy from a GitHub source ref](source-ref.md#failure-modes).
 
 HTTP 413 Request Entity Too Large · Source too large; Entry too large; Image too large
 
-See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md).
+See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Docker image](container-deploy-image.md), [Fix a container that runs in Docker but not on Gregale](container-troubleshooting.md).
 
 ### `stage_dependency_restore_failed`
 
