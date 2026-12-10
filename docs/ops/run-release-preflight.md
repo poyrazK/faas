@@ -65,6 +65,17 @@ Generate a draft using the actual release paths and qualified source commit:
   > /var/lib/faas/run-release/plan.json
 ```
 
+**Code-runs preview exception (ADR-171 amendment 1).** Until bare-metal
+qualification exists, the code-runs preview may use a reviewed native-recovery
+summary recorded on a nested-KVM host. Add `--evidence-policy
+preview-virtualized` to `prepare`; the plan records it and the preflight result
+carries a passing `evidence_policy` check marked `PREVIEW EXCEPTION`. Only
+`bare_metal_host`, `p0_3_complete`, `runtime_release_eligibility` and the
+evidence host's `virtualization` are relaxed; the summary must still pass
+functionally on KVM and match the source commit, every release pin, all
+required scenarios, the leak exits and the ledger counts, and the **target**
+node must still be bare metal. Beta or GA requires a plan without the policy.
+
 `prepare` hashes files and emits JSON. It does not approve artifacts, execute
 the referenced rollback binary or attest qualification. Review the paths,
 source identity, hashes and release signatures independently before using
