@@ -118,8 +118,9 @@ deployment gets a new terminal status instead of a separate build record.
   notification. Imaged lists only pending or building deployments for
   imaging, so nothing images, snapshots, routes or bills a `built`
   deployment. `built` is terminal; clients treat it as success.
-- Migration `20261210170017` widens `deployments_status_check` (`NOT VALID`,
-  then validated). Every deployment trigger ignores the new status: none acts
+- Migrations `20261210170017100`–`300` replace `deployments_status_check`
+  with the wider `deployments_status_v2_check` (added `NOT VALID`, validated,
+  then the old check dropped). Every deployment trigger ignores the new status: none acts
   on a change to anything but live, failed or cancelled.
 - When project apply leaves such a service unchanged, an image pin falls back
   from its live deployment to its newest `built` one in the environment.
