@@ -8009,7 +8009,7 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "domain", Short: "Add, verify and remove sending domains", Subcommands: []cliSub{
 				{Name: "list", Short: "List sending domains", Flags: emailPageCliFlags()},
-				{Name: "create", Short: "Add a sending domain and print its DNS records, or set up the test domain", Positionals: []string{"[domain]"}, Flags: []cliFlag{
+				{Name: "create", Short: "Add a sending domain and show its DNS records, or use the test domain", Positionals: []string{"[domain]"}, Flags: []cliFlag{
 					{Name: "test", Short: "use your Gregale test domain, which sends only to your own verified address"},
 				}, Examples: []string{"gregale email domain create shop.example", "gregale email domain create --test"}},
 				{Name: "get", Short: "Show a domain and its DNS records", Positionals: []string{"<id>"}},
@@ -8027,6 +8027,22 @@ var cliCommands = []cliCommand{
 				{Name: "list", Short: "List suppressed addresses", Flags: emailPageCliFlags()},
 				{Name: "create", Short: "Stop sending to an address", Positionals: []string{"<address>"}},
 				{Name: "delete", Short: "Send to an address again; spam complaints stay suppressed", Positionals: []string{"<address>"}},
+			}},
+			{Name: "binding", Short: "Let an app send email with its workload identity, without an API key", Subcommands: []cliSub{
+				{Name: "list", Short: "List an app's email bindings", Flags: []cliFlag{
+					{Name: "app", Short: "app whose bindings to list (defaults to the linked app)", Value: "APP"},
+				}},
+				{Name: "create", Short: "Bind email to an app in one environment and set GREGALE_EMAIL_URL", Flags: []cliFlag{
+					{Name: "app", Short: "app that sends the email (defaults to the linked app)", Value: "APP"},
+					{Name: "environment", Short: "environment whose deployments may send (default production)", Value: "ENV"},
+					{Name: "no-env", Short: "don't set GREGALE_EMAIL_URL on the app"},
+				}, Notes: []string{
+					"The app sends to $GREGALE_EMAIL_URL/messages with a workload token for the gregale:email audience from $FAAS_WORKLOAD_IDENTITY_ENDPOINT; a token from another environment is refused.",
+				}, Examples: []string{"gregale email binding create --app web", "gregale email binding create --app web --env staging"}},
+				{Name: "delete", Short: "Stop an app sending email with its workload identity", Flags: []cliFlag{
+					{Name: "app", Short: "app that loses the binding (defaults to the linked app)", Value: "APP"},
+					{Name: "environment", Short: "environment of the binding (default production)", Value: "ENV"},
+				}},
 			}},
 			{Name: "usage", Short: "Show this month's emails, today's limit and your sending standing"},
 		},

@@ -37,15 +37,18 @@ func (s *server) registerCustomerEmailRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/email/domains/{id}/verify", write(s.verifyEmailDomain))
 	mux.HandleFunc("DELETE /v1/email/domains/{id}", write(s.disableEmailDomain))
 	mux.HandleFunc("POST /v1/email/test-domain", write(s.createEmailTestDomain))
-	mux.HandleFunc("POST /v1/email/messages", write(s.sendEmail))
+	mux.HandleFunc("POST /v1/email/messages", s.emailWorkloadRoute(write(s.sendEmail), s.sendEmail))
 	mux.HandleFunc("GET /v1/email/messages", read(s.listEmailMessages))
-	mux.HandleFunc("POST /v1/email/batch", write(s.sendEmailBatch))
+	mux.HandleFunc("POST /v1/email/batch", s.emailWorkloadRoute(write(s.sendEmailBatch), s.sendEmailBatch))
 	mux.HandleFunc("GET /v1/email/suppressions", read(s.listEmailSuppressions))
 	mux.HandleFunc("POST /v1/email/suppressions", write(s.addEmailSuppression))
 	mux.HandleFunc("POST /v1/email/suppressions/release", write(s.releaseEmailSuppression))
 	mux.HandleFunc("GET /v1/email/messages/{id}", read(s.getEmailMessage))
 	mux.HandleFunc("GET /v1/email/messages/{id}/events", read(s.listEmailEvents))
 	mux.HandleFunc("GET /v1/email/usage", read(s.getEmailUsage))
+	mux.HandleFunc("GET /v1/email/bindings", read(s.listEmailBindings))
+	mux.HandleFunc("PUT /v1/email/bindings/{app}/{environment}", write(s.putEmailBinding))
+	mux.HandleFunc("DELETE /v1/email/bindings/{app}/{environment}", write(s.deleteEmailBinding))
 }
 
 // customerEmail refuses accounts whose plan includes no email and

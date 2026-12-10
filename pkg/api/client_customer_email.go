@@ -146,3 +146,22 @@ func (c *Client) ReleaseEmailSuppression(ctx context.Context, address string) (E
 	err := c.do(ctx, http.MethodPost, "/v1/email/suppressions/release", EmailSuppressionRequest{Address: address}, &out)
 	return out, err
 }
+
+// ListEmailBindings lists an app's keyless email bindings.
+func (c *Client) ListEmailBindings(ctx context.Context, app string) (ListEmailBindingsResponse, error) {
+	var out ListEmailBindingsResponse
+	err := c.do(ctx, http.MethodGet, "/v1/email/bindings?app="+url.QueryEscape(app), nil, &out)
+	return out, err
+}
+
+// BindEmail lets app's instances in environment send email keyless.
+func (c *Client) BindEmail(ctx context.Context, app, environment string) (EmailBinding, error) {
+	var out EmailBinding
+	err := c.do(ctx, http.MethodPut, "/v1/email/bindings/"+url.PathEscape(app)+"/"+url.PathEscape(environment), nil, &out)
+	return out, err
+}
+
+// UnbindEmail removes app's keyless email binding in environment.
+func (c *Client) UnbindEmail(ctx context.Context, app, environment string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/email/bindings/"+url.PathEscape(app)+"/"+url.PathEscape(environment), nil, nil)
+}

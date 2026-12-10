@@ -182,3 +182,21 @@ type EmailSuppressionStatus struct {
 	Suppressed bool   `json:"suppressed"`
 	Reason     string `json:"reason,omitempty"`
 }
+
+// CustomerEmailURLEnv names the customer email API base URL in a bound
+// app's environment (ADR-20261209094951 §6). The app authenticates with a
+// gregale:email workload token from FAAS_WORKLOAD_IDENTITY_ENDPOINT.
+const CustomerEmailURLEnv = "GREGALE_EMAIL_URL"
+
+// EmailBinding lets an app's instances in one environment send email with a
+// workload token instead of an API key.
+type EmailBinding struct {
+	App         string    `json:"app"`
+	Environment string    `json:"environment"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// ListEmailBindingsResponse is GET /v1/email/bindings?app=SLUG.
+type ListEmailBindingsResponse struct {
+	Bindings []EmailBinding `json:"bindings"`
+}

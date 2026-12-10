@@ -107,6 +107,38 @@ The response (`200 OK`) lists one result per message, in request order:
 `message` when it was accepted, or `error` (a problem with the codes below)
 when it was refused. A refused message doesn't stop the others.
 
+## Send from an app without an API key
+
+Bind email to an app and its instances send with their workload identity
+instead of a stored API key:
+
+```bash
+gregale email binding create --app web                          # production
+gregale email binding create --app web --env staging    # one more environment
+```
+
+The binding sets `GREGALE_EMAIL_URL` on the app; it applies from the next
+deployment or restart. In the app, fetch a token for the `gregale:email`
+audience from the workload identity endpoint and send with it:
+
+```js
+const id = await fetch(`${process.env.FAAS_WORKLOAD_IDENTITY_ENDPOINT}?audience=gregale:email`).then((r) => r.json());
+await fetch(`${process.env.GREGALE_EMAIL_URL}/messages`, {
+  method: "POST",
+  headers: { Authorization: `Bearer ${id.access_token}`, "Content-Type": "application/json", "Idempotency-Key": `welcome-${user.id}` },
+  body: JSON.stringify({ from: "hello@shop.example", to: [user.email], subject: "Welcome", text: "Thanks for signing up." }),
+});
+```
+
+- A binding serves one environment. An instance of another environment, or
+  of an app without a binding, is refused with `email_binding_missing`.
+- The token sends single messages and batches. Domains, suppressions and
+  usage need an API key.
+- `from` can be any verified domain of the account.
+- `gregale email binding list --app web` lists the bindings and
+  `gregale email binding delete --app web` removes one. Removing it stops the
+  app sending at once; `GREGALE_EMAIL_URL` stays set until you unset it.
+
 ## Message log
 
 `GET /v1/email/messages` lists your messages newest first, each with its
@@ -213,6 +245,7 @@ applies. Contact support to have a paused account reviewed.
 | 429 | `email_daily_ramp` | A new sender's daily limit is reached; retry tomorrow. |
 | 403 | `email_paused` | Sending is paused for this account; see `standing` in the usage. |
 | 403 | `email_held` | Sending is held while the account is under abuse review. |
+| 403 | `email_binding_missing` | The app sending with its workload identity has no email binding in its environment. |
 | 400 | `email_batch_size` | A batch has no messages or more than 100. |
 | 409 | `email_suppression_protected` | A spam complaint suppression can't be released. |
 | 404 | `email_not_found` | No such domain, message or suppressed address in this account. |

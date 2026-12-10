@@ -183,7 +183,27 @@ maild changes from one configured namespace to a namespace per request:
 - **App binding (keyless).** An app binds email the way it binds other
   resources. The app gets `GREGALE_EMAIL_URL` and authenticates with a
   workload identity token for the `gregale:email` audience. No API key is
-  stored in the app's environment.
+  stored in the app's environment. Decided for slice 6:
+  - *Opt-in per app and environment.* A binding is a
+    `customer_email_bindings` row (app, environment), written only by apid
+    through `PUT|DELETE /v1/email/bindings/{app}/{environment}` and
+    `gregale email binding create|delete`. Production scopes are stored as
+    `production`. An app without a binding in the environment its
+    deployment runs is refused (`email_binding_missing`), so no app sends
+    mail its owner did not opt in. Unlike `uses:` grants, a binding serves
+    stage environments too, like keyless bucket bindings
+    (ADR-20261208152756).
+  - *What a token may do.* Send (`POST /v1/email/messages`,
+    `POST /v1/email/batch`) and, from slice 6b, read the messages its own app
+    sent and their events. Domains, suppressions, usage and bindings stay
+    API-key routes. The token's Idempotency-Key is scoped to the app, so
+    two apps of one account never replay each other's sends.
+  - *Sender.* Any verified domain of the account (or the test domain); a
+    binding does not pin a From domain.
+  - *Variable.* `gregale email binding create` sets `GREGALE_EMAIL_URL`
+    (the API's `/v1/email`) in the binding's environment unless
+    `--no-env`. The app fetches its token from
+    `$FAAS_WORKLOAD_IDENTITY_ENDPOINT?audience=gregale:email`.
 - **Private SMTP submission.** outboundd on each compute node accepts SMTP
   submission from that node's app VMs only (STARTTLS on 587 at the address
   apps already use for `GREGALE_OUTBOUND_URL`). It identifies the app from

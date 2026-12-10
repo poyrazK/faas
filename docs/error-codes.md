@@ -1042,6 +1042,10 @@ HTTP 429 Too Many Requests · Monthly email allowance reached
 
 HTTP 400 Bad Request · Batch size out of range
 
+### `email_binding_missing`
+
+HTTP 403 Forbidden · Email binding missing
+
 ### `email_daily_ramp`
 
 HTTP 429 Too Many Requests · New sender daily limit reached

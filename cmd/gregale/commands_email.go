@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	emailUsage            = "usage: gregale email <send|domain|message|suppression|usage>"
+	emailUsage            = "usage: gregale email <send|domain|message|suppression|binding|usage>"
 	emailDomainUsage      = "usage: gregale email domain <list|create|get|verify|delete>"
 	emailMessageUsage     = "usage: gregale email message <list|get|events>"
 	emailSuppressionUsage = "usage: gregale email suppression <list|create|delete>"
@@ -37,6 +37,8 @@ func cmdEmail(args []string) int {
 		return cmdEmailMessage(args[1:])
 	case "suppression", "suppressions":
 		return cmdEmailSuppression(args[1:])
+	case "binding", "bindings":
+		return cmdEmailBinding(args[1:])
 	case "usage":
 		return cmdEmailUsage(args[1:])
 	default:

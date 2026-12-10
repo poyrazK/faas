@@ -91448,6 +91448,64 @@ paths:
         '402': { $ref: '#/components/responses/PaymentRequired' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/email/bindings:
+    get:
+      tags: [email]
+      operationId: listEmailBindings
+      summary: List an app's keyless email bindings.
+      description: The environments whose deployments of the app may send email with a gregale:email workload token.
+      parameters:
+        - { name: app, in: query, required: true, description: Slug of the app whose bindings to list., schema: { type: string } }
+      responses:
+        '200':
+          description: The bindings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEmailBindingsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/bindings/{app}/{environment}:
+    parameters:
+      - { name: app, in: path, required: true, description: Slug of the app that sends., schema: { type: string } }
+      - { name: environment, in: path, required: true, description: "The environment; production and default both name the production lane.", schema: { type: string } }
+    put:
+      tags: [email]
+      operationId: putEmailBinding
+      summary: Bind email to an app in one environment.
+      description: Lets the app's deployments in the environment send email with a gregale:email workload token instead of an API key. Idempotent.
+      responses:
+        '200':
+          description: The binding already existed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailBinding' }
+        '201':
+          description: The binding was added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailBinding' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [email]
+      operationId: deleteEmailBinding
+      summary: Remove an app's email binding in one environment.
+      description: The app's workload tokens from that environment stop sending at once.
+      responses:
+        '204': { description: The binding was removed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/email/suppressions:
     get:
       tags: [email]
@@ -143282,6 +143340,24 @@ components:
       required: [address]
       properties:
         address: { type: string, format: email }
+
+    EmailBinding:
+      description: An app's keyless email binding in one environment.
+      type: object
+      required: [app, environment, created_at]
+      properties:
+        app: { type: string }
+        environment: { type: string, description: "production for the production lane, else the environment's name." }
+        created_at: { type: string, format: date-time }
+
+    ListEmailBindingsResponse:
+      description: An app's keyless email bindings.
+      type: object
+      required: [bindings]
+      properties:
+        bindings:
+          type: array
+          items: { $ref: '#/components/schemas/EmailBinding' }
 
     EmailSuppressionStatus:
       description: "An address's suppression after a change."
