@@ -72345,7 +72345,7 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_locale_check CHECK (((locale IS NULL) OR (locale ~ '^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$'::text))),
     CONSTRAINT sandbox_sessions_max_actions_check CHECK (((max_actions IS NULL) OR (max_actions > 0))),
     CONSTRAINT sandbox_sessions_network_mode_check CHECK ((network_mode = ANY (ARRAY['none'::text, 'registries'::text, 'web'::text]))),
-    CONSTRAINT sandbox_sessions_network_revision_check CHECK ((((network_revision >= 0) AND (network_applied_revision >= 0)) AND (network_applied_revision <= network_revision))),
+    CONSTRAINT sandbox_sessions_network_revision_check CHECK (((network_revision >= 0) AND (network_applied_revision >= 0) AND (network_applied_revision <= network_revision))),
     CONSTRAINT sandbox_sessions_node_id_check CHECK (((node_id IS NULL) OR ((char_length(node_id) >= 1) AND (char_length(node_id) <= 128)))),
     CONSTRAINT sandbox_sessions_outcome_code_check CHECK (((outcome_code IS NULL) OR (outcome_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT sandbox_sessions_outcome_message_check CHECK (((outcome_message IS NULL) OR (char_length(outcome_message) <= 2048))),
