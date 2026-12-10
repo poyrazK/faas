@@ -2924,7 +2924,7 @@ See [Plans and pricing](plans.md).
 
 ### `plan_feature_gated`
 
-HTTP 402 Payment Required or 403 Forbidden · Many operations send this code; the response's `title` and `detail` name the failure.
+HTTP 402 Payment Required · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `plan_feature_unavailable`
 
