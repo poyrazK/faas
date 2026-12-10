@@ -67575,7 +67575,7 @@ func (q *Queries) LockProjectEnvironmentCloneGitSources(ctx context.Context, db 
 }
 
 const lockProjectEnvironmentCloneMaterializedEnvironment = `-- name: LockProjectEnvironmentCloneMaterializedEnvironment :one
-SELECT id, account_id, project_id, slug, protected, created_at, updated_at, shared_secret_generation, secret_group_presence_changed_at, promotion_backup_max_age_seconds, promotion_backup_policy_revision, promotion_backup_warn_before_seconds FROM project_environments WHERE id=$1 AND account_id=$2 AND project_id=$3 AND slug=$4 FOR UPDATE
+SELECT id, account_id, project_id, slug, protected, created_at, updated_at, shared_secret_generation, secret_group_presence_changed_at, promotion_backup_max_age_seconds, promotion_backup_policy_revision, promotion_backup_warn_before_seconds, change_ttl_seconds, change_notify_channel_ids FROM project_environments WHERE id=$1 AND account_id=$2 AND project_id=$3 AND slug=$4 FOR UPDATE
 `
 
 type LockProjectEnvironmentCloneMaterializedEnvironmentParams struct {
@@ -67606,6 +67606,8 @@ func (q *Queries) LockProjectEnvironmentCloneMaterializedEnvironment(ctx context
 		&i.PromotionBackupMaxAgeSeconds,
 		&i.PromotionBackupPolicyRevision,
 		&i.PromotionBackupWarnBeforeSeconds,
+		&i.ChangeTtlSeconds,
+		&i.ChangeNotifyChannelIds,
 	)
 	return i, err
 }

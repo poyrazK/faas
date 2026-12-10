@@ -8,6 +8,9 @@
 //                            error and the identity and runtime statuses
 //   GET /checkout            checks the "checkout" variant flag, marks it used
 //   GET /checkout?convert=1  also tracks an order_completed conversion
+//   POST /hooks/analytics    records an analytics export webhook delivery
+//   GET /hooks/analytics     {"deliveries": [...]}: the recorded deliveries,
+//                            raw body and signature headers, newest last
 //
 // /checkout answers the served variant, its reason and the verified customer,
 // and returns the request's flag evidence so the gateway records the exposure.
@@ -49,6 +52,30 @@ async function debug() {
   return out;
 }
 
+// deliveries holds the last analytics webhook deliveries this instance got.
+// The journey verifies their signatures itself, with the secret it was shown.
+const deliveries = [];
+
+function hook(req, res) {
+  if (req.method !== "POST") {
+    send(res, 200, { deliveries });
+    return;
+  }
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    deliveries.push({
+      id: req.headers["x-faas-delivery-id"] || "",
+      timestamp: req.headers["x-faas-webhook-timestamp"] || "",
+      signature: req.headers["x-faas-webhook-signature"] || "",
+      headers: Object.keys(req.headers).sort(),
+      body: Buffer.concat(chunks).toString("utf8"),
+    });
+    if (deliveries.length > 20) deliveries.shift();
+    send(res, 200, { ok: true });
+  });
+}
+
 function send(res, status, body, headers = {}) {
   res.writeHead(status, { "content-type": "application/json", ...headers });
   res.end(JSON.stringify(body));
@@ -58,6 +85,10 @@ http
   .createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     const customer = req.headers["x-faas-platform-tenant-id"] || "";
+    if (url.pathname === "/hooks/analytics") {
+      hook(req, res);
+      return;
+    }
     if (url.pathname === "/debug") {
       debug().then((body) => send(res, 200, body), (err) => send(res, 500, { error: String(err) }));
       return;

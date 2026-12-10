@@ -1084,7 +1084,8 @@ type Querier interface {
 	CountExclusiveWorkPending(ctx context.Context, db DBTX, accountID string) (int64, error)
 	// A failed_invocations rule narrowed to one cron (ADR-045 amendment 1):
 	// that cron's failed and dead-lettered invocations in production, or in the
-	// rule's stage when environment_id is set.
+	// rule's stage when environment_id is set. A replay of a cron run keeps
+	// its cron_id and counts (ADR-20261026201726 amendment 2026-12-10).
 	CountFailedCronInvocations(ctx context.Context, db DBTX, arg CountFailedCronInvocationsParams) (int64, error)
 	// One stage's failed invocations of one app, for the stage's alert rules.
 	CountFailedInvocationsInEnvironmentSince(ctx context.Context, db DBTX, arg CountFailedInvocationsInEnvironmentSinceParams) (int64, error)
