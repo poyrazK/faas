@@ -3558,6 +3558,10 @@ HTTP 409 Conflict · Preview request comparison unavailable
 
 HTTP 409 Conflict · Route comparison cannot be published
 
+### `preview_verification_requires_root`
+
+HTTP 409 Conflict · GitHub Actions verification requires the preview root
+
 ### `preview_verification_target_changed`
 
 HTTP 409 Conflict · Preview target changed
