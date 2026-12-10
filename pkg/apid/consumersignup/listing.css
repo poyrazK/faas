@@ -32,3 +32,9 @@ ul.plans li, ul.tools li {
 ul.plans li strong, ul.tools li code { display: block; margin-bottom: 4px; }
 ul.tools li code { font-weight: 600; overflow-wrap: anywhere; }
 ul.plans li span, ul.tools li span { display: block; color: var(--muted); font-size: 14px; }
+
+ol.strip { display: flex; gap: 1px; list-style: none; padding: 0; margin: 8px 0; height: 28px; }
+ol.strip li { flex: 1; border-radius: 1px; background: var(--line); }
+ol.strip li.good { background: #2e9d5b; }
+ol.strip li.fair { background: #d9a400; }
+ol.strip li.poor { background: #d0453a; }

@@ -58338,6 +58338,7 @@ CREATE TABLE public.mcp_listings (
     tool_scan_reviewed_by text DEFAULT ''::text NOT NULL,
     behavior_checks jsonb,
     behavior_checks_sha256 text DEFAULT ''::text NOT NULL,
+    show_status boolean DEFAULT false NOT NULL,
     CONSTRAINT mcp_listings_endpoint_check CHECK (((endpoint ~~ 'https://%'::text) AND (char_length(endpoint) <= 2048))),
     CONSTRAINT mcp_listings_registry_name_check CHECK (((registry_name = ''::text) OR (registry_name ~ '^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$'::text))),
     CONSTRAINT mcp_listings_summary_check CHECK ((char_length(summary) <= 500)),

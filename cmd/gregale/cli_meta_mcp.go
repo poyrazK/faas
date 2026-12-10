@@ -328,7 +328,8 @@ func mcpCLICommand() cliCommand {
 		}},
 		{Name: "listing", Short: "Publish a sold server's public page with plans and install links", Subcommands: []cliSub{
 			{Name: "publish", Short: "List the live server's tools and publish or refresh the page", Notes: []string{
-				"Republish after changing tools: the page shows the tools as of the last publish. A republish keeps the title, summary, registry name and usage setting unless you pass them; --summary \"\" clears the summary and --show-usage=false hides the count.",
+				"Republish after changing tools: the page shows the tools as of the last publish. A republish keeps the title, summary, registry name, usage and status settings unless you pass them; --summary \"\" clears the summary and --show-usage=false hides the count.",
+				"--show-status puts the server's last 30 days of availability, errors and p50/p95 latency, a 90-day daily strip and any open readiness incident on the page. It comes from customers' real calls, never call counts; days under 20 calls show no percentage. Needs the server status release.",
 				"The app needs sign-up set up (gregale api consumer signup set) and API monetization on the account.",
 				"Publishing also stores the tools as a contract: a production deploy that removes a tool or narrows its input is refused until gregale mcp server contract allow records why. A server that checks credentials itself needs --probe-secret naming an app secret with a bearer token.",
 				"Publishing scans the tools for prompt injection; high-severity findings refuse the publish unless --scan-review says why they are safe. The page shows the scan result.",
@@ -339,6 +340,7 @@ func mcpCLICommand() cliCommand {
 				{Name: "summary", Short: "one or two sentences on what the server does", Value: "TEXT"},
 				{Name: "registry-name", Short: "MCP registry name, such as io.github.<user>/<server>; serves server.json", Value: "NAME"},
 				{Name: "show-usage", Short: "show the open customer count on the page"},
+				{Name: "show-status", Short: "show availability, errors and latency from real calls on the page"},
 				{Name: "probe-secret", Short: "app secret with a bearer token the deploy gate sends to list a candidate's tools", Value: "NAME"},
 				{Name: "scan-review", Short: "why high-severity tool scan findings are safe (audited)", Value: "TEXT"},
 				{Name: "checks", Short: "behavior checks file every production deploy must pass", Value: "PATH"},

@@ -61,6 +61,9 @@ type Host interface {
 	AppHosts(ctx context.Context, app state.App) []string
 	// ClientIP is the request's client address behind the trusted proxy.
 	ClientIP(r *http.Request) string
+	// ServerStatusReleased reports whether the mcp_server_status flag
+	// releases server status to the account (ADR-20261209184217).
+	ServerStatusReleased(ctx context.Context, accountID string) bool
 }
 
 // Service serves sign-up settings, the public sign-up API and page, and

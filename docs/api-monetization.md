@@ -1100,7 +1100,11 @@ and shows:
   with their current prices, and a sign-up link while sign-up is open;
 - one-click install links for Cursor and VS Code, and a client
   configuration to paste into other MCP clients;
-- with `--show-usage`, the number of open customers.
+- with `--show-usage`, the number of open customers;
+- with `--show-status`, the [server status](#server-status) of the last
+  30 days (availability, errors, p50/p95 latency), a 90-day daily strip
+  and any open readiness incident. Percentages only: call counts stay
+  private. It needs the server status release.
 
 The page serves only while the app takes sign-ups. Its JSON is at
 `GET /v1/consumer-signup/my-mcp/listing`, which needs no credential. The

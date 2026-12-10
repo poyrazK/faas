@@ -2301,11 +2301,15 @@ const (
 	// than APIStatusMinDailyCalls counted calls shows "not enough calls".
 	// A status read spans at most APIStatusRetentionDays days, by default
 	// APIStatusDefaultDays.
-	APIStatusRetentionDays  = 90
-	APIStatusDefaultDays    = 7
-	APIStatusMinDailyCalls  = 20
-	APIStatusFlushInterval  = time.Minute
-	APIStatusMaxPendingRows = 50_000
+	APIStatusRetentionDays = 90
+	APIStatusDefaultDays   = 7
+	// The public listing block (§3) shows MCPListingStatusWindowDays of
+	// availability and latency and a MCPListingStatusStripDays daily strip.
+	MCPListingStatusWindowDays = 30
+	MCPListingStatusStripDays  = 90
+	APIStatusMinDailyCalls     = 20
+	APIStatusFlushInterval     = time.Minute
+	APIStatusMaxPendingRows    = 50_000
 )
 
 // Call outcomes a consumer usage event reports for the app's status

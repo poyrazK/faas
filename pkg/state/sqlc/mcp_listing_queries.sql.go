@@ -49,7 +49,7 @@ func (q *Queries) DeleteMCPListing(ctx context.Context, db DBTX, arg DeleteMCPLi
 }
 
 const getMCPListing = `-- name: GetMCPListing :one
-SELECT app_id, account_id, title, summary, endpoint, tools, registry_name, show_usage, version, published_at, updated_at, contract, contract_sha256, probe_secret, tool_scan, tool_scan_at, tool_scan_high, tool_scan_review, tool_scan_reviewed_by, behavior_checks, behavior_checks_sha256 FROM mcp_listings WHERE account_id = $1 AND app_id = $2
+SELECT app_id, account_id, title, summary, endpoint, tools, registry_name, show_usage, version, published_at, updated_at, contract, contract_sha256, probe_secret, tool_scan, tool_scan_at, tool_scan_high, tool_scan_review, tool_scan_reviewed_by, behavior_checks, behavior_checks_sha256, show_status FROM mcp_listings WHERE account_id = $1 AND app_id = $2
 `
 
 type GetMCPListingParams struct {
@@ -82,6 +82,7 @@ func (q *Queries) GetMCPListing(ctx context.Context, db DBTX, arg GetMCPListingP
 		&i.ToolScanReviewedBy,
 		&i.BehaviorChecks,
 		&i.BehaviorChecksSha256,
+		&i.ShowStatus,
 	)
 	return i, err
 }
@@ -89,11 +90,11 @@ func (q *Queries) GetMCPListing(ctx context.Context, db DBTX, arg GetMCPListingP
 const putMCPListing = `-- name: PutMCPListing :one
 INSERT INTO mcp_listings (app_id, account_id, title, summary, endpoint, tools, registry_name, show_usage,
     contract, contract_sha256, probe_secret, tool_scan, tool_scan_at, tool_scan_high, tool_scan_review, tool_scan_reviewed_by,
-    behavior_checks, behavior_checks_sha256)
+    behavior_checks, behavior_checks_sha256, show_status)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     CASE WHEN $12::jsonb IS NULL THEN NULL ELSE now() END,
     $13, $14, $15,
-    $16, $17)
+    $16, $17, $18)
 ON CONFLICT (app_id) DO UPDATE SET
     title = excluded.title, summary = excluded.summary, endpoint = excluded.endpoint, tools = excluded.tools,
     registry_name = excluded.registry_name, show_usage = excluded.show_usage,
@@ -101,9 +102,10 @@ ON CONFLICT (app_id) DO UPDATE SET
     tool_scan = excluded.tool_scan, tool_scan_at = excluded.tool_scan_at, tool_scan_high = excluded.tool_scan_high,
     tool_scan_review = excluded.tool_scan_review, tool_scan_reviewed_by = excluded.tool_scan_reviewed_by,
     behavior_checks = excluded.behavior_checks, behavior_checks_sha256 = excluded.behavior_checks_sha256,
+    show_status = excluded.show_status,
     version = mcp_listings.version + 1, published_at = now(), updated_at = now()
 WHERE mcp_listings.account_id = excluded.account_id
-RETURNING app_id, account_id, title, summary, endpoint, tools, registry_name, show_usage, version, published_at, updated_at, contract, contract_sha256, probe_secret, tool_scan, tool_scan_at, tool_scan_high, tool_scan_review, tool_scan_reviewed_by, behavior_checks, behavior_checks_sha256
+RETURNING app_id, account_id, title, summary, endpoint, tools, registry_name, show_usage, version, published_at, updated_at, contract, contract_sha256, probe_secret, tool_scan, tool_scan_at, tool_scan_high, tool_scan_review, tool_scan_reviewed_by, behavior_checks, behavior_checks_sha256, show_status
 `
 
 type PutMCPListingParams struct {
@@ -124,6 +126,7 @@ type PutMCPListingParams struct {
 	ToolScanReviewedBy   string
 	BehaviorChecks       []byte
 	BehaviorChecksSha256 string
+	ShowStatus           bool
 }
 
 func (q *Queries) PutMCPListing(ctx context.Context, db DBTX, arg PutMCPListingParams) (McpListing, error) {
@@ -145,6 +148,7 @@ func (q *Queries) PutMCPListing(ctx context.Context, db DBTX, arg PutMCPListingP
 		arg.ToolScanReviewedBy,
 		arg.BehaviorChecks,
 		arg.BehaviorChecksSha256,
+		arg.ShowStatus,
 	)
 	var i McpListing
 	err := row.Scan(
@@ -169,6 +173,7 @@ func (q *Queries) PutMCPListing(ctx context.Context, db DBTX, arg PutMCPListingP
 		&i.ToolScanReviewedBy,
 		&i.BehaviorChecks,
 		&i.BehaviorChecksSha256,
+		&i.ShowStatus,
 	)
 	return i, err
 }

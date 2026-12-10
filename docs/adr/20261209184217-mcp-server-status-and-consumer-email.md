@@ -75,11 +75,16 @@ Definitions, per window:
 ### 3. Public status block (opt-in)
 
 `mcp_listings.show_status boolean NOT NULL DEFAULT false`, set with
-`gregale mcp server listing set --status public|private`. When true, the
-public listing page shows 30-day availability, a 90-day daily bar strip,
-p50/p95 latency, and whether a readiness incident is open (its scope and
-start time only, never the rule or values). The listing JSON gains the same
-`status` object, `omitempty` when private.
+`gregale mcp server listing publish --show-status` beside `--show-usage`
+(a republish keeps it; `--show-status=false` hides it). Turning it on needs
+the `mcp_server_status` release; a listing already showing it keeps it
+through a republish, and the page hides the block while the release is off.
+When shown, the public listing page shows 30-day availability, error rate
+and p50/p95 latency, a 90-day daily strip, and whether a readiness incident
+is open (its scope and first firing only, never the rule or values). Call
+counts are never public: they are the seller's usage, which `--show-usage`
+governs. The listing JSON gains the same `status` object, `omitempty` when
+private.
 
 ### 4. Seller view and alerts
 

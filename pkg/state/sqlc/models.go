@@ -11612,6 +11612,7 @@ type McpListing struct {
 	ToolScanReviewedBy   string
 	BehaviorChecks       []byte
 	BehaviorChecksSha256 string
+	ShowStatus           bool
 }
 
 type McpOauthRetirement struct {

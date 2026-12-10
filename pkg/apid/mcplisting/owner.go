@@ -27,6 +27,9 @@ type Host interface {
 	Audit(ctx context.Context, event, accountID string, fields map[string]any)
 	// PublicOrigin is the https origin the public listing is served from.
 	PublicOrigin() string
+	// ServerStatusReleased reports whether the mcp_server_status flag
+	// releases server status to the account (ADR-20261209184217).
+	ServerStatusReleased(ctx context.Context, accountID string) bool
 }
 
 // Owner serves GET, PUT and DELETE /v1/apps/{slug}/mcp-listing.
@@ -92,6 +95,14 @@ func (o Owner) Put(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	listing, prev, problem := o.validate(r.Context(), req, app, acct)
 	if problem != nil {
 		api.WriteProblem(w, problem)
+		return
+	}
+	// Turning the status block on needs the release; a listing already
+	// showing it keeps it through a republish (the page hides it while the
+	// release is off).
+	if listing.ShowStatus && (prev == nil || !prev.ShowStatus) && !o.Host.ServerStatusReleased(r.Context(), app.AccountID) {
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Server status unavailable", "public server status is not enabled for this account").
+			WithHint("Publish without show_status; an operator releases server status account by account."))
 		return
 	}
 	stored, err := store.PutMCPListing(r.Context(), listing)

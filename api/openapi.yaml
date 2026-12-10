@@ -157054,6 +157054,7 @@ components:
           items: { $ref: '#/components/schemas/MCPListingTool' }
         registry_name: { type: string, description: "MCP registry name, such as io.github.<user>/<server>; enables server.json." }
         show_usage: { type: boolean, description: "Show the open customer count on the page." }
+        show_status: { type: boolean, description: "Show availability, errors and latency from real calls on the page (needs the server status release to turn on)." }
         contract:
           type: object
           additionalProperties: true
@@ -157080,6 +157081,7 @@ components:
           items: { $ref: '#/components/schemas/MCPListingTool' }
         registry_name: { type: string }
         show_usage: { type: boolean }
+        show_status: { type: boolean }
         version: { type: integer, description: "Bumped on every publish." }
         published_at: { type: string, format: date-time }
         page_url: { type: string, description: "The public listing page." }
@@ -157166,6 +157168,45 @@ components:
           description: "Tool contract changes shipped since the listing was published, newest first."
           items: { $ref: '#/components/schemas/MCPContractChangelogEntry' }
         tool_scan: { $ref: '#/components/schemas/MCPToolScanBadge' }
+        status: { $ref: '#/components/schemas/MCPListingStatus' }
+    MCPListingStatus:
+      description: "The server's record from customers' real calls, when the seller shows it: percentages and latency only, never call counts."
+      type: object
+      required: [window, days]
+      properties:
+        window: { $ref: '#/components/schemas/MCPListingStatusSpan' }
+        days:
+          type: array
+          maxItems: 90
+          description: "The last 90 UTC days, oldest first."
+          items: { $ref: '#/components/schemas/MCPListingStatusDay' }
+        incident: { $ref: '#/components/schemas/MCPListingIncident' }
+    MCPListingStatusSpan:
+      description: "The last 30 UTC days. Percentages are left out when enough_calls is false (under 20 calls a day)."
+      type: object
+      required: [days, enough_calls]
+      properties:
+        days: { type: integer }
+        enough_calls: { type: boolean }
+        availability_percent: { type: number, format: double }
+        error_percent: { type: number, format: double }
+        p50_ms: { type: integer }
+        p95_ms: { type: integer }
+    MCPListingStatusDay:
+      description: "One UTC day of the status strip."
+      type: object
+      required: [date, enough_calls]
+      properties:
+        date: { type: string, format: date }
+        enough_calls: { type: boolean }
+        availability_percent: { type: number, format: double }
+    MCPListingIncident:
+      description: "An open readiness incident: its scope and when it started, never its rule or values."
+      type: object
+      required: [started_at]
+      properties:
+        scope: { type: string }
+        started_at: { type: string, format: date-time }
     MCPContractChange:
       description: "One difference between a candidate's MCP catalog and the promised contract."
       type: object

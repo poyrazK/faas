@@ -106,7 +106,44 @@
     $("published").textContent = "Tools as of " + new Date(l.published_at).toLocaleDateString();
     renderChangelog(l.changelog || []);
     renderToolScan(l.tool_scan);
+    renderStatus(l.status);
     $("listing-view").hidden = false;
+  }
+
+  // ADR-20261209184217: the record from customers' real calls.
+  function pct(v) {
+    return (Math.floor(v * 100) / 100).toFixed(2) + "%";
+  }
+  function renderStatus(s) {
+    if (!s) return;
+    const w = s.window || {};
+    if (w.enough_calls) {
+      let text = pct(w.availability_percent || 0) + " available, " + pct(w.error_percent || 0) + " errors over " + w.days + " days";
+      if (w.p50_ms) text += " · p50 " + w.p50_ms + " ms, p95 " + w.p95_ms + " ms";
+      $("status-summary").textContent = text;
+    } else {
+      $("status-summary").textContent = "Not enough calls in the last " + (w.days || 30) + " days to show a record.";
+    }
+    for (const d of s.days || []) {
+      const li = document.createElement("li");
+      let level = "none";
+      let label = d.date + ": not enough calls";
+      if (d.enough_calls) {
+        const a = d.availability_percent || 0;
+        level = a >= 99.9 ? "good" : a >= 99 ? "fair" : "poor";
+        label = d.date + ": " + pct(a) + " available";
+      }
+      li.className = level;
+      li.title = label;
+      li.setAttribute("aria-label", label);
+      $("status-strip").appendChild(li);
+    }
+    if (s.incident) {
+      const since = new Date(s.incident.started_at).toLocaleString();
+      $("status-incident").textContent = "Open incident" + (s.incident.scope ? " (" + s.incident.scope + ")" : "") + " since " + since + ".";
+      $("status-incident").hidden = false;
+    }
+    $("status-section").hidden = false;
   }
 
   // ADR-20261128135329: the tool safety scan badge.

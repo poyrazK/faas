@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/mcpcontract"
 	"github.com/onebox-faas/faas/pkg/apid/mcplisting"
+	"github.com/onebox-faas/faas/pkg/apistatus"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -81,6 +83,9 @@ func (s *Service) Listing(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Changelog = s.listingChangelog(r.Context(), app)
 	out.ToolScan = s.listingToolScan(r.Context(), app, listing)
+	if listing.ShowStatus && s.Host.ServerStatusReleased(r.Context(), app.AccountID) {
+		out.Status = s.listingStatus(r.Context(), app)
+	}
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
@@ -116,6 +121,58 @@ func (s *Service) listingToolScan(ctx context.Context, app state.App, listing st
 		return mcplisting.ToolScanBadge(baseline.ToolScan, baseline.ToolScanAt, source)
 	}
 	return mcplisting.ToolScanBadge(listing.ToolScan, listing.ToolScanAt, api.MCPToolScanSourceListing)
+}
+
+// listingStatus is the public status block (ADR-20261209184217 §3): the
+// record from real calls and an open readiness incident's scope and start.
+// The page is still worth serving without it, so a read error leaves it out.
+func (s *Service) listingStatus(ctx context.Context, app state.App) *api.MCPListingStatus {
+	store, ok := s.Host.Store().(state.APIStatusStore)
+	if !ok {
+		return nil
+	}
+	status, err := apistatus.ReadPublic(ctx, store, app.ID, s.now())
+	if err != nil {
+		return nil
+	}
+	if incidents, ok := s.Host.Store().(state.MCPReadinessIncidentStore); ok {
+		if timeline, err := incidents.ListMCPReadinessIncidents(ctx, app.AccountID, app.ID, "", "", 50); err == nil {
+			status.Incident = OpenIncident(timeline.Events)
+		}
+	}
+	return &status
+}
+
+// OpenIncident is the most recently started readiness incident whose
+// newest event fired and did not resolve, from events newest first; nil
+// when none is open.
+func OpenIncident(events []api.MCPReadinessIncidentEvent) *api.MCPListingIncident {
+	type seen struct {
+		open    bool
+		scope   string
+		started time.Time
+	}
+	byID := map[string]*seen{}
+	order := []string{}
+	for _, e := range events {
+		inc, ok := byID[e.IncidentID]
+		if !ok {
+			// The first (newest) event decides whether the incident is open.
+			inc = &seen{open: e.Event == "alert.fired"}
+			byID[e.IncidentID] = inc
+			order = append(order, e.IncidentID)
+		}
+		if e.Event == "alert.fired" {
+			inc.scope, inc.started = e.ReadinessScope, e.OccurredAt
+		}
+	}
+	var out *api.MCPListingIncident
+	for _, id := range order {
+		if inc := byID[id]; inc.open && (out == nil || inc.started.After(out.StartedAt)) {
+			out = &api.MCPListingIncident{Scope: inc.scope, StartedAt: inc.started.UTC()}
+		}
+	}
+	return out
 }
 
 // ListingPage serves a published listing's page.

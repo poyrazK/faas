@@ -28,6 +28,9 @@ type PutMCPListingRequest struct {
 	RegistryName string `json:"registry_name,omitempty"`
 	// ShowUsage shows the open customer count on the public page.
 	ShowUsage bool `json:"show_usage,omitempty"`
+	// ShowStatus shows the server's availability, error rate and latency
+	// from real calls on the public page (ADR-20261209184217).
+	ShowStatus bool `json:"show_status,omitempty"`
 	// Contract is the live server's format-2 catalog contract
 	// (mcphosting.MarshalContract) the CLI took with the tools. Production
 	// deploys are then checked against it (ADR-20261127191645). Without
@@ -63,6 +66,7 @@ type MCPListingResponse struct {
 	Tools        []MCPListingTool `json:"tools"`
 	RegistryName string           `json:"registry_name,omitempty"`
 	ShowUsage    bool             `json:"show_usage"`
+	ShowStatus   bool             `json:"show_status,omitempty"`
 	Version      int              `json:"version"`
 	PublishedAt  time.Time        `json:"published_at"`
 	// PageURL is the public page; ServerJSONURL is set with a registry name.
@@ -161,6 +165,45 @@ type PublicMCPListingResponse struct {
 	// ToolScan is the tool safety scan badge of the tools the server serves
 	// now (ADR-20261128135329).
 	ToolScan *MCPToolScanBadge `json:"tool_scan,omitempty"`
+	// Status is the server's record from its consumers' real calls, only
+	// when the seller shows it (ADR-20261209184217 §3).
+	Status *MCPListingStatus `json:"status,omitempty"`
+}
+
+// MCPListingStatus is the public status block: percentages and latency
+// only, never call counts (those are the seller's usage to show or not).
+type MCPListingStatus struct {
+	// Window is the last MCPListingStatusWindowDays UTC days, today to date.
+	Window MCPListingStatusSpan `json:"window"`
+	// Days are the last MCPListingStatusStripDays UTC days, oldest first.
+	Days []MCPListingStatusDay `json:"days"`
+	// Incident is an open readiness incident: its scope and start only.
+	Incident *MCPListingIncident `json:"incident,omitempty"`
+}
+
+// MCPListingStatusSpan is the status of a span. The percentages are zero
+// when EnoughCalls is false (fewer than APIStatusMinDailyCalls a day).
+type MCPListingStatusSpan struct {
+	Days                int     `json:"days"`
+	EnoughCalls         bool    `json:"enough_calls"`
+	AvailabilityPercent float64 `json:"availability_percent,omitempty"`
+	ErrorPercent        float64 `json:"error_percent,omitempty"`
+	P50MS               int     `json:"p50_ms,omitempty"`
+	P95MS               int     `json:"p95_ms,omitempty"`
+}
+
+// MCPListingStatusDay is one UTC day of the strip.
+type MCPListingStatusDay struct {
+	// Date is YYYY-MM-DD.
+	Date                string  `json:"date"`
+	EnoughCalls         bool    `json:"enough_calls"`
+	AvailabilityPercent float64 `json:"availability_percent,omitempty"`
+}
+
+// MCPListingIncident is an open readiness incident as the public sees it.
+type MCPListingIncident struct {
+	Scope     string    `json:"scope,omitempty"`
+	StartedAt time.Time `json:"started_at"`
 }
 
 // GetMCPListing reads an app's published listing.
