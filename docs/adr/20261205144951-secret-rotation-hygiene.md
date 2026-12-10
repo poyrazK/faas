@@ -185,3 +185,21 @@ modeled on `managed_postgres_awake` (one sealed snapshot per email), not
 
 Each slice has unit tests; the journey `TestSecretRotation` (set a policy,
 see the age and status, audit) lands with slice 3.
+
+## Amendment 1 (2026-12-10): the digest goes through the platform mailer
+
+§5 queued the weekly digest in the internal mail producer outbox, which only
+maild delivers. Production sends Gregale's own mail through the platform
+mailer (`FAAS_MAIL_TRANSPORT=resend`) and runs no maild, so a digest queued
+there would never be delivered, and with the outbox gate off nothing was
+queued at all.
+
+When the outbox is off apid now mails the digest itself: it claims the
+owner, recipient and week in `secret_rotation_digest_notices`, sends through
+the platform mailer with a stable idempotency key, and deletes the claim if
+the send fails so the next hourly pass retries it. The claim keeps the
+once-per-week guarantee across passes and across apid replicas. The same
+accounts are skipped as before (not active, past due or suspended, or being
+deleted). With `FAAS_INTERNAL_MAIL_SECRET_ROTATION_DUE_OUTBOX_ENABLED=1` the
+outbox path is unchanged. The `secret_rotation_digest_enabled` runtime flag
+still turns the sweep on and off.

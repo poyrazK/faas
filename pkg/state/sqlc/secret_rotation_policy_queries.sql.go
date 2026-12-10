@@ -11,6 +11,34 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimSecretRotationDigestNotice = `-- name: ClaimSecretRotationDigestNotice :execrows
+INSERT INTO secret_rotation_digest_notices (owner_account_id, recipient_account_id, week_start, mailed_at)
+VALUES ($1::uuid, $2::uuid, $3::date, $4::timestamptz)
+ON CONFLICT DO NOTHING
+`
+
+type ClaimSecretRotationDigestNoticeParams struct {
+	OwnerAccountID     pgtype.UUID
+	RecipientAccountID pgtype.UUID
+	WeekStart          pgtype.Date
+	MailedAt           pgtype.Timestamptz
+}
+
+// Claims one weekly digest for a direct send (ADR-20261205144951 amendment
+// 2026-12-10); zero rows when this owner, recipient and week was mailed.
+func (q *Queries) ClaimSecretRotationDigestNotice(ctx context.Context, db DBTX, arg ClaimSecretRotationDigestNoticeParams) (int64, error) {
+	result, err := db.Exec(ctx, claimSecretRotationDigestNotice,
+		arg.OwnerAccountID,
+		arg.RecipientAccountID,
+		arg.WeekStart,
+		arg.MailedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countSecretRotationPolicies = `-- name: CountSecretRotationPolicies :one
 SELECT count(*)::integer FROM secret_rotation_policies WHERE account_id = $1::uuid
 `
@@ -139,6 +167,33 @@ SELECT pg_advisory_xact_lock(hashtextextended('secret_rotation_policies:' || $1:
 func (q *Queries) LockSecretRotationPolicies(ctx context.Context, db DBTX, accountID pgtype.UUID) error {
 	_, err := db.Exec(ctx, lockSecretRotationPolicies, accountID)
 	return err
+}
+
+const releaseSecretRotationDigestNotice = `-- name: ReleaseSecretRotationDigestNotice :execrows
+DELETE FROM secret_rotation_digest_notices
+WHERE owner_account_id = $1::uuid AND recipient_account_id = $2::uuid
+  AND week_start = $3::date AND mailed_at = $4::timestamptz
+`
+
+type ReleaseSecretRotationDigestNoticeParams struct {
+	OwnerAccountID     pgtype.UUID
+	RecipientAccountID pgtype.UUID
+	WeekStart          pgtype.Date
+	MailedAt           pgtype.Timestamptz
+}
+
+// Gives a claim back after its send failed, so the next pass retries it.
+func (q *Queries) ReleaseSecretRotationDigestNotice(ctx context.Context, db DBTX, arg ReleaseSecretRotationDigestNoticeParams) (int64, error) {
+	result, err := db.Exec(ctx, releaseSecretRotationDigestNotice,
+		arg.OwnerAccountID,
+		arg.RecipientAccountID,
+		arg.WeekStart,
+		arg.MailedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const secretRotationPolicyExists = `-- name: SecretRotationPolicyExists :one

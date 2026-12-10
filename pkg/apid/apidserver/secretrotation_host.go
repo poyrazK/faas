@@ -71,16 +71,16 @@ func (s *server) runSecretRotationDigest(ctx context.Context) {
 	digest.Run(ctx, secretRotationDigestInterval)
 }
 
-// noticeSecretRotationDue queues one recipient's digest. With the outbox off
-// there is nothing to queue and nothing to retry.
+// noticeSecretRotationDue queues one recipient's digest in the internal mail
+// outbox when it is on, and otherwise mails it through the platform mailer
+// (amendment 2026-12-10, account_digest_mail.go).
 func (s *server) noticeSecretRotationDue(ctx context.Context, recipient string, notice secretrotation.DigestNotice) error {
-	if s.deletionMailOutbox == nil {
-		return nil
+	if s.deletionMailOutbox != nil {
+		err := s.deletionMailOutbox.NoticeSecretRotationDue(ctx, recipient, mailoutbox.SecretRotationDueNotice{
+			OwnerAccountID: notice.OwnerAccountID, WeekStart: notice.WeekStart, Digest: notice.Digest, RecordedAt: notice.RecordedAt})
+		if !errors.Is(err, internalmail.ErrDisabled) {
+			return err
+		}
 	}
-	err := s.deletionMailOutbox.NoticeSecretRotationDue(ctx, recipient, mailoutbox.SecretRotationDueNotice{
-		OwnerAccountID: notice.OwnerAccountID, WeekStart: notice.WeekStart, Digest: notice.Digest, RecordedAt: notice.RecordedAt})
-	if errors.Is(err, internalmail.ErrDisabled) {
-		return nil
-	}
-	return err
+	return s.mailSecretRotationDigest(ctx, recipient, notice)
 }

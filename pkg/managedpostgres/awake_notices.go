@@ -114,3 +114,40 @@ func (c *UsageCollector) noticeAwake(ctx context.Context) {
 		}
 	}
 }
+
+// AwakeNoticeMailClaimer is an optional store capability for mailing awake
+// notices directly through the platform mailer (ADR-20261125231222
+// amendment 2026-12-10). Claim marks one unmailed notice mailed at the given
+// time and reports false when it was already mailed; Release clears that
+// mark after the send failed, so the next pass retries the notice.
+type AwakeNoticeMailClaimer interface {
+	ClaimAwakeNoticeMail(ctx context.Context, databaseID string, weekStart, at time.Time) (bool, error)
+	ReleaseAwakeNoticeMail(ctx context.Context, databaseID string, weekStart, at time.Time) error
+}
+
+var _ AwakeNoticeMailClaimer = (*PostgresStore)(nil)
+
+// ClaimAwakeNoticeMail implements AwakeNoticeMailClaimer.
+func (s *PostgresStore) ClaimAwakeNoticeMail(ctx context.Context, databaseID string, weekStart, at time.Time) (bool, error) {
+	id, err := postgresUUID(databaseID)
+	if err != nil || weekStart.IsZero() || at.IsZero() {
+		return false, ErrInvalid
+	}
+	n, err := sqlc.New().ClaimManagedPostgresAwakeNoticeMail(ctx, s.catalog, sqlc.ClaimManagedPostgresAwakeNoticeMailParams{
+		DatabaseID: id, WeekStart: pgtype.Date{Time: weekStart.UTC(), Valid: true}, MailedAt: pgtype.Timestamptz{Time: at.UTC(), Valid: true}})
+	if err != nil {
+		return false, mapPostgresError(err)
+	}
+	return n == 1, nil
+}
+
+// ReleaseAwakeNoticeMail implements AwakeNoticeMailClaimer.
+func (s *PostgresStore) ReleaseAwakeNoticeMail(ctx context.Context, databaseID string, weekStart, at time.Time) error {
+	id, err := postgresUUID(databaseID)
+	if err != nil || weekStart.IsZero() || at.IsZero() {
+		return ErrInvalid
+	}
+	_, err = sqlc.New().ReleaseManagedPostgresAwakeNoticeMail(ctx, s.catalog, sqlc.ReleaseManagedPostgresAwakeNoticeMailParams{
+		DatabaseID: id, WeekStart: pgtype.Date{Time: weekStart.UTC(), Valid: true}, MailedAt: pgtype.Timestamptz{Time: at.UTC(), Valid: true}})
+	return mapPostgresError(err)
+}

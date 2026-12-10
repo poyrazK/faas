@@ -288,9 +288,12 @@ type server struct {
 	// workloadVerifier is the cluster workload trust (ADR-1141); nil when unset.
 	workloadVerifier *workloadidentity.Verifier
 	// totp limits TOTP guesses per account (totp_guard.go).
-	totp                        *totpGuard
-	objectStorage               *objectstorage.Registry
-	managedPostgres             *managedpostgres.Service
+	totp            *totpGuard
+	objectStorage   *objectstorage.Registry
+	managedPostgres *managedpostgres.Service
+	// managedPostgresAwakeClaimer claims awake notices mailed through the
+	// platform mailer (account_digest_mail.go); nil without managed Postgres.
+	managedPostgresAwakeClaimer managedpostgres.AwakeNoticeMailClaimer
 	postgresExports             *postgresexport.Service
 	postgresBackupSchedules     *postgresexport.BackupSchedules
 	postgresBackupVerifications *postgresexport.BackupVerifications
