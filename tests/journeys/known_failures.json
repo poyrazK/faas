@@ -66,12 +66,7 @@
   },
   {
     "step": "TestDisposableCodeRuns/code_runs_enabled",
-    "bug": "code runs (`gregale run --runtime`, ADR-171) are off on production: FAAS_EXECUTION_API_ENABLED=0 until the ADR-171 metal isolation suite exists and passes",
-    "since": "2026-12-10"
-  },
-  {
-    "step": "TestImageRuns/image_runs_enabled",
-    "bug": "image runs (`gregale run --image`, ADR-1161) are off on production: FAAS_IMAGE_RUNS=0 (faas_image_runs_enabled false); the image-run metal tests pass on main 8e3d2b19a6",
+    "bug": "code runs (`gregale run --runtime`, ADR-171) are off on production: FAAS_EXECUTION_API_ENABLED=0 until the run-lifecycle native qualification passes on a bare-metal host (vmmd run-release preflight) and ADR-171 is accepted",
     "since": "2026-12-10"
   }
 ]
