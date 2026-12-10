@@ -22,6 +22,10 @@ import (
 type SandboxClaim struct {
 	ID        string
 	AccountID string
+	// NetworkAppliedRevision is the network revision the session's VM last
+	// applied (ADR-20261210094342 §3): what a reattached VM still runs. A
+	// booted VM runs SandboxLease.NetworkRevision as of the claim.
+	NetworkAppliedRevision int64
 	// EgressProxyID and EgressProxySealed are a web session's customer
 	// egress proxy, its URL sealed to the fleet recipient
 	// (ADR-20261202083459 §1). An id without a sealed URL is a proxy
@@ -160,6 +164,9 @@ type SandboxLease struct {
 	ForkRequested bool
 	IdleTimeout   time.Duration
 	ExpiresAt     time.Time
+	// NetworkRevision is the session's network policy revision
+	// (ADR-20261210094342 §3); agentd sends the VM a newer one.
+	NetworkRevision int64
 }
 
 // ClaimSandbox moves the oldest claimable queued session to starting under
@@ -262,8 +269,9 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		NetworkAppliedRevision: row.NetworkAppliedRevision,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
-			ExpiresAt: row.ExpiresAt.Time.UTC()}}, nil
+			ExpiresAt: row.ExpiresAt.Time.UTC(), NetworkRevision: row.NetworkRevision}}, nil
 }
 
 // MarkSandboxPlaced records the node schedd placed the session on, before
@@ -293,7 +301,8 @@ func (s *Store) RenewSandbox(ctx context.Context, id, token string, ttl time.Dur
 		return SandboxLease{}, fmt.Errorf("renew session lease: %w", err)
 	}
 	return SandboxLease{CloseRequested: row.CloseRequested, PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
-		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC()}, nil
+		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC(),
+		NetworkRevision: row.NetworkRevision}, nil
 }
 
 // MarkSandboxResumed moves a resumed session to ready on its new VM

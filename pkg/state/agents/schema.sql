@@ -329,7 +329,11 @@ CREATE TABLE sandbox_sessions (
  credentials_sealed bytea CHECK (credentials_sealed IS NULL OR octet_length(credentials_sealed) BETWEEN 1 AND 262144),
  credentials_set uuid,
  credentials jsonb CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array'),
- docker boolean NOT NULL DEFAULT false
+ docker boolean NOT NULL DEFAULT false,
+ network_revision bigint NOT NULL DEFAULT 0,
+ network_applied_revision bigint NOT NULL DEFAULT 0,
+ network_live_update boolean NOT NULL DEFAULT false,
+ CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 
 CREATE TABLE sandbox_session_captures (

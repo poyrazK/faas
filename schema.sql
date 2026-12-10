@@ -72322,6 +72322,9 @@ CREATE TABLE public.sandbox_sessions (
     credentials_sealed bytea,
     credentials_set uuid,
     credentials jsonb,
+    network_revision bigint DEFAULT 0 NOT NULL,
+    network_applied_revision bigint DEFAULT 0 NOT NULL,
+    network_live_update boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
@@ -72342,6 +72345,7 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_locale_check CHECK (((locale IS NULL) OR (locale ~ '^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$'::text))),
     CONSTRAINT sandbox_sessions_max_actions_check CHECK (((max_actions IS NULL) OR (max_actions > 0))),
     CONSTRAINT sandbox_sessions_network_mode_check CHECK ((network_mode = ANY (ARRAY['none'::text, 'registries'::text, 'web'::text]))),
+    CONSTRAINT sandbox_sessions_network_revision_check CHECK ((((network_revision >= 0) AND (network_applied_revision >= 0)) AND (network_applied_revision <= network_revision))),
     CONSTRAINT sandbox_sessions_node_id_check CHECK (((node_id IS NULL) OR ((char_length(node_id) >= 1) AND (char_length(node_id) <= 128)))),
     CONSTRAINT sandbox_sessions_outcome_code_check CHECK (((outcome_code IS NULL) OR (outcome_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT sandbox_sessions_outcome_message_check CHECK (((outcome_message IS NULL) OR (char_length(outcome_message) <= 2048))),
@@ -72432,6 +72436,27 @@ COMMENT ON COLUMN public.sandbox_sessions.credentials_set IS 'ADR-20261208174206
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.credentials IS 'ADR-20261208174206 the brokered credentials as GET shows them: variable, hosts, header and query names, placeholder, source; never a value.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_revision; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_revision IS 'ADR-20261210094342 the session''s network policy revision; apid bumps it with each PATCH /v1/sandboxes/{id}/network.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_applied_revision; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_applied_revision IS 'ADR-20261210094342 the network revision the session''s VM runs, recorded by agentd.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_live_update; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_live_update IS 'ADR-20261210094342 whether the running VM''s node applies live network updates, recorded by agentd at boot.';
 
 
 --

@@ -19329,6 +19329,12 @@ type SandboxSession struct {
 	CredentialsSet pgtype.UUID
 	// ADR-20261208174206 the brokered credentials as GET shows them: variable, hosts, header and query names, placeholder, source; never a value.
 	Credentials []byte
+	// ADR-20261210094342 the session's network policy revision; apid bumps it with each PATCH /v1/sandboxes/{id}/network.
+	NetworkRevision int64
+	// ADR-20261210094342 the network revision the session's VM runs, recorded by agentd.
+	NetworkAppliedRevision int64
+	// ADR-20261210094342 whether the running VM's node applies live network updates, recorded by agentd at boot.
+	NetworkLiveUpdate bool
 }
 
 type SandboxSessionCapture struct {

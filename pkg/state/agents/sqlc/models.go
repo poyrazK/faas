@@ -587,6 +587,9 @@ type SandboxSession struct {
 	CredentialsSet              pgtype.UUID
 	Credentials                 []byte
 	Docker                      bool
+	NetworkRevision             int64
+	NetworkAppliedRevision      int64
+	NetworkLiveUpdate           bool
 }
 
 type SandboxSessionCapture struct {

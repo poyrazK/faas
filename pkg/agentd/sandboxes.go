@@ -386,6 +386,8 @@ type session struct {
 	forkID      string
 	forkAsked   time.Time
 	forkRetryAt time.Time
+	// network is the VM's network revisions (ADR-20261210094342 §3).
+	network sessionNetwork
 }
 
 type sessionEnd struct{ state, code, message string }
@@ -757,6 +759,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 					return err
 				}
 			}
+			s.networkBooted(ctx, ss, ev.GetBooted().GetNetworkUpdate())
 			ss.mu.Lock()
 			ss.ready, ss.lastActivity = true, s.now()
 			ss.mu.Unlock()
@@ -837,6 +840,8 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			s.evacuate(ss, ev.GetEvacuate().GetReason(), send)
 		case ev.GetVolumeBackup() != nil:
 			s.recordVolumeBackup(ctx, ss, ev.GetVolumeBackup())
+		case ev.GetNetworkApplied() != nil:
+			s.networkApplied(ctx, ss, ev.GetNetworkApplied(), send)
 		}
 	}
 }
@@ -905,6 +910,7 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 		if s.forkDue(ss, now) {
 			s.fork(ss, send)
 		}
+		s.syncNetwork(ctx, ss, send, closeVM)
 		sendFreeze := func() {
 			ss.mu.Lock()
 			ss.freezing = true
