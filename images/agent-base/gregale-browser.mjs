@@ -5278,6 +5278,22 @@ export function fitExtractBytes(page, max = EXTRACT_MAX_BYTES) {
   return { ...page, text, truncated: true };
 }
 
+// EXTRACT_OUTPUT_MAX is how large act extract's JSON may be: under
+// api.SandboxTaskOutputMaxBytes, the action output vmmd relays.
+export const EXTRACT_OUTPUT_MAX = 240 << 10;
+
+// fitExtractOutput cuts the page text until the page's JSON, escapes and
+// all, is at most max bytes.
+export function fitExtractOutput(page, max = EXTRACT_OUTPUT_MAX) {
+  let p = fitExtractBytes(page);
+  for (let size = Buffer.byteLength(JSON.stringify(p)); size > max; size = Buffer.byteLength(JSON.stringify(p))) {
+    // Escapes grow text in JSON; cut in proportion, a little under.
+    const raw = Buffer.byteLength(p.text, 'utf8');
+    p = fitExtractBytes(p, Math.max(0, Math.min(raw - 1, Math.floor((raw * max) / size) - 64)));
+  }
+  return p;
+}
+
 // readExtractPage reads the session's active tab for act extract.
 async function readExtractPage(port, args, dialogs) {
   const { state, pages } = await syncTabs(port);
@@ -5302,7 +5318,7 @@ async function readExtractPage(port, args, dialogs) {
     if (v.no_match) {
       return { no_match: true };
     }
-    return fitExtractBytes({ url: String(v.url || ''), title: String(v.title || ''), text: String(v.text || ''), truncated: v.truncated === true });
+    return fitExtractOutput({ url: String(v.url || ''), title: String(v.title || ''), text: String(v.text || ''), truncated: v.truncated === true });
   } finally {
     ws.close();
   }

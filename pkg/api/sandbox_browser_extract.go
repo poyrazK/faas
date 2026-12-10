@@ -110,8 +110,8 @@ func ValidateSandboxBrowserExtract(kind string, e *SandboxBrowserExtract) string
 	case utf8.RuneCountInString(e.Instruction) > SandboxBrowserExtractInstructionMaxChars || !utf8.ValidString(e.Instruction) ||
 		strings.ContainsRune(e.Instruction, 0):
 		return "extract.instruction is at most " + strconv.Itoa(SandboxBrowserExtractInstructionMaxChars) + " characters of UTF-8"
-	case utf8.RuneCountInString(e.Selector) > SandboxBrowserExtractSelectorMaxChars || !printableLine(e.Selector) && e.Selector != "":
-		return "extract.selector is a CSS selector of at most " + strconv.Itoa(SandboxBrowserExtractSelectorMaxChars) + " characters"
+	case e.Selector != "" && ValidateSandboxBrowserExtractSelector(e.Selector) != "":
+		return ValidateSandboxBrowserExtractSelector(e.Selector)
 	case len(e.Schema) == 0:
 		return "extract.schema is a JSON Schema whose top level is an object"
 	case len(e.Schema) > SandboxBrowserExtractSchemaMaxBytes:
@@ -126,6 +126,16 @@ func ValidateSandboxBrowserExtract(kind string, e *SandboxBrowserExtract) string
 	}
 	if jsonDepth(e.Schema) > SandboxBrowserExtractSchemaMaxDepth*2 {
 		return "extract.schema nests deeper than " + strconv.Itoa(SandboxBrowserExtractSchemaMaxDepth) + " levels"
+	}
+	return ""
+}
+
+// ValidateSandboxBrowserExtractSelector says why sel is not a selector an
+// extract takes, or "": 1 to SandboxBrowserExtractSelectorMaxChars
+// printable characters. vmmd checks it again before the guest gets it.
+func ValidateSandboxBrowserExtractSelector(sel string) string {
+	if sel == "" || utf8.RuneCountInString(sel) > SandboxBrowserExtractSelectorMaxChars || !printableLine(sel) {
+		return "extract.selector is a CSS selector of 1 to " + strconv.Itoa(SandboxBrowserExtractSelectorMaxChars) + " printable characters"
 	}
 	return ""
 }

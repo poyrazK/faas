@@ -16150,9 +16150,13 @@ type RunSandboxAction struct {
 	// pdf is a pdf action's workspace file and print options as the JSON of
 	// api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
 	// api.ValidateSandboxBrowserPDF. Empty: the defaults.
-	Pdf           []byte `protobuf:"bytes,26,opt,name=pdf,proto3" json:"pdf,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Pdf []byte `protobuf:"bytes,26,opt,name=pdf,proto3" json:"pdf,omitempty"`
+	// extract_selector narrows an extract action's page to the first element
+	// it matches (ADR-20261210083758 §2); empty reads the whole page. The
+	// integration, model and schema never reach the VM.
+	ExtractSelector string `protobuf:"bytes,27,opt,name=extract_selector,json=extractSelector,proto3" json:"extract_selector,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *RunSandboxAction) Reset() {
@@ -16365,6 +16369,13 @@ func (x *RunSandboxAction) GetPdf() []byte {
 		return x.Pdf
 	}
 	return nil
+}
+
+func (x *RunSandboxAction) GetExtractSelector() string {
+	if x != nil {
+		return x.ExtractSelector
+	}
+	return ""
 }
 
 // RunSandboxStorageState is a storage state action's workspace file and, for
@@ -28837,7 +28848,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x0fbrowser_dialogs\x18& \x01(\tR\x0ebrowserDialogs\x12-\n" +
 	"\x12credentials_sealed\x18- \x01(\fR\x11credentialsSealed\x12'\n" +
 	"\x0fcredentials_set\x18. \x01(\tR\x0ecredentialsSet\x12\x16\n" +
-	"\x06docker\x18' \x01(\bR\x06docker\"\x90\a\n" +
+	"\x06docker\x18' \x01(\bR\x06docker\"\xbb\a\n" +
 	"\x10RunSandboxAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +
@@ -28868,7 +28879,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\rstorage_state\x18\x17 \x01(\v2+.onebox.faas.vmmd.v1.RunSandboxStorageStateR\fstorageState\x12=\n" +
 	"\x04exec\x18\x18 \x01(\v2).onebox.faas.vmmd.v1.RunSandboxExecActionR\x04exec\x12\x1b\n" +
 	"\tfull_page\x18\x19 \x01(\bR\bfullPage\x12\x10\n" +
-	"\x03pdf\x18\x1a \x01(\fR\x03pdf\"D\n" +
+	"\x03pdf\x18\x1a \x01(\fR\x03pdf\x12)\n" +
+	"\x10extract_selector\x18\x1b \x01(\tR\x0fextractSelector\"D\n" +
 	"\x16RunSandboxStorageState\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06remove\x18\x02 \x01(\bR\x06remove\"D\n" +

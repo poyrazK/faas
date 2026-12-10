@@ -1555,3 +1555,11 @@ test('extract pages are cut to their byte cap on a character boundary', () => {
   const same = { url: 'u', title: 't', text: 'ok', truncated: false };
   assert.equal(capture.fitExtractBytes(same, 5), same);
 });
+
+test('extract output stays within the action output cap, escapes and all', () => {
+  const page = { url: 'u', title: 't', text: '"\n'.repeat(150_000), truncated: false };
+  const p = capture.fitExtractOutput(page, 100_000);
+  assert.ok(Buffer.byteLength(JSON.stringify(p)) <= 100_000);
+  assert.equal(p.truncated, true);
+  assert.ok(p.text.length > 10_000);
+});

@@ -1185,6 +1185,9 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 	if len(a.GetPdf()) > 0 && a.GetKind() != api.SandboxBrowserActionPDF {
 		return nil, 0, 0, a.GetKind() + " takes no pdf"
 	}
+	if a.GetExtractSelector() != "" && a.GetKind() != api.SandboxBrowserActionExtract {
+		return nil, 0, 0, a.GetKind() + " takes no extract selector"
+	}
 	if d := a.GetDialog(); d != nil {
 		// ADR-20261206152828 §3: flags, before any "--" value.
 		answer := api.SandboxBrowserDialogAnswer{Accept: d.GetAccept(), Text: d.GetText()}
@@ -1341,6 +1344,18 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			return nil, 0, 0, "pdf's options could not be encoded"
 		}
 		argv = append(argv, "--path", path, "--", string(opts))
+	case api.SandboxBrowserActionExtract:
+		// ADR-20261210083758 §2: only the selector reaches the guest, as
+		// base64 so no selector reads as a flag.
+		if a.GetScreenshot() {
+			return nil, 0, 0, "extract takes no screenshot"
+		}
+		if sel := a.GetExtractSelector(); sel != "" {
+			if problem := api.ValidateSandboxBrowserExtractSelector(sel); problem != "" {
+				return nil, 0, 0, problem
+			}
+			argv = append(argv, "--selector-b64", base64.StdEncoding.EncodeToString([]byte(sel)))
+		}
 	case api.SandboxBrowserActionMCP:
 		// ADR-20261202083459 §4: the tool is a flag from a closed set; its
 		// arguments are one JSON object after "--", with only the names

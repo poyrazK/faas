@@ -3855,6 +3855,10 @@ message RunSandboxAction {
   // api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
   // api.ValidateSandboxBrowserPDF. Empty: the defaults.
   bytes pdf = 26;
+  // extract_selector narrows an extract action's page to the first element
+  // it matches (ADR-20261210083758 §2); empty reads the whole page. The
+  // integration, model and schema never reach the VM.
+  string extract_selector = 27;
 }
 
 // RunSandboxStorageState is a storage state action's workspace file and, for
