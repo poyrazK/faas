@@ -386,3 +386,25 @@ survives create collisions and stale replacements, and that an absent key and
 a matching ETag accept their respective guarded writes. Enroll the backend
 only after those checks pass. Verify that its buckets report
 `conditional_multipart: true` in the management bucket catalog.
+
+## Workload credentials failing
+
+`FaasWorkloadObjectCredentialsFailing` fires when more than 5% of
+`POST /v1/workload/object-storage/credentials` requests fail for 10 minutes
+(ADR-20261210085843). These requests serve keyless bucket bindings and
+`uses:` grants. An app keeps its current 30-minute credential, so nothing
+breaks right away, but apps lose bucket access as their credentials expire.
+
+Check:
+
+- `sum by (grant, result) (rate(apid_workload_object_credentials_total[10m]))`:
+  is it `unavailable` (apid could not store or seal the credential) or
+  `bucket_not_found` (a granted or bound bucket is missing or not ready)?
+- apid logs for `workload` and `object storage` errors, and Postgres health.
+  Issuing writes an `object_storage_workload_credentials` row.
+- `not_granted`, `bucket_required` and `limit` are customer configuration.
+  They are left out of the alert ratio. A sudden jump in them after a release
+  points at a binding or manifest regression rather than at storage.
+
+Recover: fix the store or object-storage outage. Apps fetch a new credential
+on their next refresh; nothing needs restarting.
