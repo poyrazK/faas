@@ -446,8 +446,14 @@ async function admitRefreshRequest(config, req, res, deadline, userLease) {
 // checking only that one sent every job and drain to 404 in production. A
 // public request can carry neither: the gateway strips inbound x-faas-*.
 // x-faas-cron still counts for local serving, which does not strip it.
+// An owner's replay of a failed cron run arrives as source replay with the
+// gateway's x-faas-invocation-replay-of: cron and runs the job again. A replay
+// of anything else (an async invoke someone aimed at a job path) never carries
+// it. The job definition, not the request, still chooses what runs.
 export function platformCron(req) {
-  return req.headers['x-faas-invocation-source'] === 'cron' || req.headers['x-faas-cron'] === 'true'
+  const source = req.headers['x-faas-invocation-source']
+  if (source === 'replay') return req.headers['x-faas-invocation-replay-of'] === 'cron' && Boolean(req.headers['x-faas-invocation-replayed-from'])
+  return source === 'cron' || req.headers['x-faas-cron'] === 'true'
 }
 
 function problem(res, status, code, extra = {}) {
