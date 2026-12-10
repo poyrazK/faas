@@ -1,7 +1,7 @@
--- filename: 20261210190000200_org_agent_policy_scopes_v2_validate.sql
+-- filename: 20261210204129400_org_agent_policy_scopes_v2_validate.sql
 -- migration-compat: expand
 -- ADR-20261208082038 amendment 2: validates the wider allowed_scopes CHECK
--- added NOT VALID by 20261210190000100, then drops the four-scope one it
+-- added NOT VALID by 20261210204129300, then drops the four-scope one it
 -- replaces. Each step is its own transaction, so the validation scans under a
 -- lock that never blocks writes.
 -- +goose NO TRANSACTION

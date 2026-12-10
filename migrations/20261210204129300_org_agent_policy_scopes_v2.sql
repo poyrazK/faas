@@ -1,4 +1,4 @@
--- filename: 20261210190000100_org_agent_policy_scopes_v2.sql
+-- filename: 20261210204129300_org_agent_policy_scopes_v2.sql
 -- migration-compat: expand
 
 -- +goose Up
@@ -7,7 +7,7 @@
 -- allowed only the original four, so a policy listing env:write, usage:read
 -- or data:read failed to save, and sandboxes:write is now grantable too. The
 -- wider CHECK is added NOT VALID (every stored row already satisfies it);
--- 20261210190000200 validates it and drops the old one.
+-- 20261210204129400 validates it and drops the old one.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 DO $scopes$

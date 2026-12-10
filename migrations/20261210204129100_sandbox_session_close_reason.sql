@@ -1,10 +1,10 @@
--- filename: 20261210164500100_sandbox_session_close_reason.sql
+-- filename: 20261210204129100_sandbox_session_close_reason.sql
 -- migration-compat: expand
 
 -- +goose Up
 -- New nullable columns on sandbox_sessions, added bare; their CHECKs are NOT
 -- VALID, so adding them locks sandbox_sessions briefly without scanning it.
--- 20261210164500200 validates them.
+-- 20261210204129200 validates them.
 SET LOCAL lock_timeout = '5s';
 -- ADR-20261209153953 amendment 1: why apid asked agentd to close a running or
 -- paused session (a revoked or expired key, an exhausted agent budget). The
