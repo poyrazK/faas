@@ -591,6 +591,9 @@ type SandboxSession struct {
 	UserAgent                   pgtype.Text
 	BrowserCaptureBodies        bool
 	BrowserDialogs              pgtype.Text
+	CredentialsSealed           []byte
+	CredentialsSet              pgtype.UUID
+	Credentials                 []byte
 	Docker                      bool
 	CreatedByKeyID              pgtype.UUID
 }

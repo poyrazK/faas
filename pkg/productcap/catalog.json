@@ -185,7 +185,7 @@
       "name": "AI managed prompts",
       "category": "data",
       "description": "Version prompts apps call by name, with canaries, rollback and evaluations.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3407,7 +3407,7 @@
       "name": "Redis-compatible cache (Valkey)",
       "category": "data",
       "description": "Create a Redis-compatible Valkey cache that scales to zero and bind it to an app.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",

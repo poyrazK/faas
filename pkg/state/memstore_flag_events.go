@@ -29,6 +29,8 @@ type memFlagEvents struct {
 	rolloutArms map[string][2]flags.Arm
 	// Event sources and export (ADR 20261205221000).
 	sources *memAnalyticsSources
+	// archive is the analytics cold tier (ADR 20261208165344).
+	archive *memAnalyticsArchive
 }
 
 type flagConversionKeyMem struct {

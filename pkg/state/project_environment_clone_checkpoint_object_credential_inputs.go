@@ -28,6 +28,10 @@ type ProjectEnvironmentCloneCheckpointObjectCredentialSlot struct {
 	// KeyPrefix keeps the source binding's object key scope (ADR-20261106114500).
 	KeyPrefix  string
 	SecretKeys []string
+	// Keyless copies keep their key undelivered (ADR-20261208152756
+	// amendment 1); omitted when false so earlier reservations hash the same.
+	Keyless        bool `json:",omitempty"`
+	AWSSDKDefaults bool `json:",omitempty"`
 }
 type ProjectEnvironmentCloneCheckpointObjectCredentialInputStore interface {
 	ProjectEnvironmentCloneCheckpointObjectCredentialInputs(context.Context, ProjectEnvironmentCloneLease, ProjectEnvironmentCloneCheckpointReleaseObservation) (ProjectEnvironmentCloneCheckpointObjectCredentialInputs, error)
@@ -82,7 +86,7 @@ func checkpointObjectCredentialInputs(op ProjectEnvironmentCloneOperation, views
 					return zero, ErrConflict
 				}
 				credentials[c.ID] = true
-				slot := ProjectEnvironmentCloneCheckpointObjectCredentialSlot{SourceCredentialID: c.ID, Label: c.Label, Permission: c.Permission, ManagedAppID: c.ManagedAppID, ManagedPrefix: c.ManagedPrefix, KeyPrefix: c.KeyPrefix, SecretKeys: []string{}}
+				slot := ProjectEnvironmentCloneCheckpointObjectCredentialSlot{SourceCredentialID: c.ID, Label: c.Label, Permission: c.Permission, ManagedAppID: c.ManagedAppID, ManagedPrefix: c.ManagedPrefix, KeyPrefix: c.KeyPrefix, Keyless: c.Keyless, AWSSDKDefaults: c.Keyless && c.AWSSDKDefaults, SecretKeys: []string{}}
 				if c.ManagedAppID == "" {
 					if c.ManagedScope != "" || c.ManagedPrefix != "" {
 						return zero, ErrConflict
@@ -92,8 +96,7 @@ func checkpointObjectCredentialInputs(op ProjectEnvironmentCloneOperation, views
 						return zero, ErrConflict
 					}
 					slot.TargetScope = op.TargetEnvironment
-					for _, suffix := range []string{"_ENDPOINT", "_REGION", "_BUCKET", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_ADDRESSING_STYLE"} {
-						key := c.ManagedPrefix + suffix
+					for _, key := range cloneCredentialSecretKeys(c) {
 						if slots[key] {
 							return zero, ErrConflict
 						}

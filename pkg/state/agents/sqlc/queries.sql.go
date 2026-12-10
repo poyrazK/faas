@@ -612,6 +612,15 @@ func (q *Queries) ClearSandboxBrowserChallengeChannels(ctx context.Context, db D
 	return err
 }
 
+const clearSandboxPDF = `-- name: ClearSandboxPDF :exec
+UPDATE sandbox_actions SET pdf_key = NULL WHERE id = $1::text::uuid
+`
+
+func (q *Queries) ClearSandboxPDF(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, clearSandboxPDF, id)
+	return err
+}
+
 const clearSandboxScreenshot = `-- name: ClearSandboxScreenshot :exec
 UPDATE sandbox_actions SET screenshot_key = NULL WHERE id = $1::text::uuid
 `
@@ -1478,6 +1487,46 @@ func (q *Queries) ExpireRejectedSandboxSnapshot(ctx context.Context, db DBTX, ar
 	return err
 }
 
+const expiredSandboxPDFs = `-- name: ExpiredSandboxPDFs :many
+SELECT a.id::text AS id, a.pdf_key::text AS pdf_key
+ FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
+ WHERE a.pdf_key IS NOT NULL AND sb.closed_at IS NOT NULL
+ AND sb.closed_at < now() - make_interval(secs => $1::integer)
+ ORDER BY sb.closed_at LIMIT $2::integer
+`
+
+type ExpiredSandboxPDFsParams struct {
+	RetentionS int32
+	MaxRows    int32
+}
+
+type ExpiredSandboxPDFsRow struct {
+	ID     string
+	PdfKey string
+}
+
+// ADR-20261208072512 §3: pdf actions' kept PDFs of sessions that ended at
+// least retention_s ago, for agentd's sweep to delete.
+func (q *Queries) ExpiredSandboxPDFs(ctx context.Context, db DBTX, arg ExpiredSandboxPDFsParams) ([]ExpiredSandboxPDFsRow, error) {
+	rows, err := db.Query(ctx, expiredSandboxPDFs, arg.RetentionS, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExpiredSandboxPDFsRow{}
+	for rows.Next() {
+		var i ExpiredSandboxPDFsRow
+		if err := rows.Scan(&i.ID, &i.PdfKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const expiredSandboxScreenshots = `-- name: ExpiredSandboxScreenshots :many
 SELECT a.id::text AS id, a.screenshot_key::text AS screenshot_key
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
@@ -1794,12 +1843,13 @@ const finishSandboxAction = `-- name: FinishSandboxAction :one
 UPDATE sandbox_actions a SET state='done', exit_code=$1::integer, output=$2::bytea, finished_at=now(),
   args=a.args #- '{exec,env}',
   screenshot_key=$3::text, screenshot_bytes=$4::bigint,
+  pdf_key=$5::text, pdf_bytes=$6::bigint,
   -- An HTTP API action (ADR-20261128180713 §3) answers no thread: its
   -- caller reads it, so it is settled as it ends.
   delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
  FROM sandbox_sessions sb
- WHERE a.id=$5::text::uuid AND a.state='running' AND sb.id=a.session_id
- AND sb.lease_token=$6::text
+ WHERE a.id=$7::text::uuid AND a.state='running' AND sb.id=a.session_id
+ AND sb.lease_token=$8::text
  RETURNING a.session_id::text AS session_id, (a.endpoint_id IS NOT NULL)::boolean AS deliver
 `
 
@@ -1808,6 +1858,8 @@ type FinishSandboxActionParams struct {
 	Output          []byte
 	ScreenshotKey   pgtype.Text
 	ScreenshotBytes pgtype.Int8
+	PdfKey          pgtype.Text
+	PdfBytes        pgtype.Int8
 	ID              string
 	LeaseToken      string
 }
@@ -1827,6 +1879,8 @@ func (q *Queries) FinishSandboxAction(ctx context.Context, db DBTX, arg FinishSa
 		arg.Output,
 		arg.ScreenshotKey,
 		arg.ScreenshotBytes,
+		arg.PdfKey,
+		arg.PdfBytes,
 		arg.ID,
 		arg.LeaseToken,
 	)
@@ -2288,7 +2342,8 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 
 const getSandboxAction = `-- name: GetSandboxAction :one
 SELECT a.kind, a.args, a.state, a.exit_code, a.output, coalesce(a.screenshot_key, '')::text AS screenshot_key,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, coalesce(a.pdf_key, '')::text AS pdf_key,
+  coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a
  WHERE a.session_id = $1::text::uuid AND a.account_id = $2::text::uuid
  AND a.seq = $3::integer
@@ -2308,6 +2363,8 @@ type GetSandboxActionRow struct {
 	Output          []byte
 	ScreenshotKey   string
 	ScreenshotBytes int64
+	PdfKey          string
+	PdfBytes        int64
 }
 
 // One action of the account's session, for GET /v1/sandboxes/{id}/actions/{seq}.
@@ -2322,6 +2379,8 @@ func (q *Queries) GetSandboxAction(ctx context.Context, db DBTX, arg GetSandboxA
 		&i.Output,
 		&i.ScreenshotKey,
 		&i.ScreenshotBytes,
+		&i.PdfKey,
+		&i.PdfBytes,
 	)
 	return i, err
 }
@@ -2514,7 +2573,8 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
-  requires_app_read, coalesce(created_by_key_id::text, '')::text AS created_by_key_id,
+  requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
+  coalesce(created_by_key_id::text, '')::text AS created_by_key_id,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -2579,6 +2639,7 @@ type GetSandboxSessionRow struct {
 	BrowserDialogs       string
 	Docker               bool
 	RequiresAppRead      bool
+	Credentials          []byte
 	CreatedByKeyID       string
 	StoredBytes          int64
 }
@@ -2636,6 +2697,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.BrowserDialogs,
 		&i.Docker,
 		&i.RequiresAppRead,
+		&i.Credentials,
 		&i.CreatedByKeyID,
 		&i.StoredBytes,
 	)
@@ -2677,6 +2739,8 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
   coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
   coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
+  coalesce(sb.credentials_sealed, ''::bytea)::bytea AS credentials_sealed,
+  coalesce(sb.credentials_set::text, '')::text AS credentials_set,
   coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m,
   coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
   coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies,
@@ -2747,6 +2811,8 @@ type GetSandboxSessionClaimRow struct {
 	CaptureUploaded          bool
 	EgressProxyID            string
 	EgressProxySealed        []byte
+	CredentialsSealed        []byte
+	CredentialsSet           string
 	Locale                   string
 	Timezone                 string
 	GeoLatitude              pgtype.Float8
@@ -2816,6 +2882,8 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.CaptureUploaded,
 		&i.EgressProxyID,
 		&i.EgressProxySealed,
+		&i.CredentialsSealed,
+		&i.CredentialsSet,
 		&i.Locale,
 		&i.Timezone,
 		&i.GeoLatitude,
@@ -3434,13 +3502,15 @@ SELECT sb.id, sb.account_id, n.next_seq,
  FROM sandbox_sessions sb
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY($4::text[])) AS capture_reads,
-   count(*) FILTER (WHERE a.kind <> ALL($4::text[])) AS actions
+   count(*) FILTER (WHERE a.kind <> ALL($4::text[])) AS actions,
+   count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = $5::text::uuid AND sb.account_id = $6::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
  AND CASE WHEN $1::text = ANY($4::text[])
    THEN n.capture_reads < $7::integer
    ELSE n.actions < least($7::integer, coalesce(sb.max_actions, $7::integer)) END
+ AND ($1::text <> 'pdf' OR n.pdfs < $8::integer)
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq
 `
@@ -3453,6 +3523,7 @@ type InsertSandboxAPIActionParams struct {
 	SessionID      string
 	AccountID      string
 	MaxActions     int32
+	MaxPdfs        int32
 }
 
 type InsertSandboxAPIActionRow struct {
@@ -3464,8 +3535,9 @@ type InsertSandboxAPIActionRow struct {
 // next, once per Idempotency-Key, while the session is live and has fewer
 // than max_actions of its kind. A capture read counts only capture reads,
 // against max_actions alone; any other action counts the others, against
-// the session's own max_actions too (ADR-20261206083500 amendment 1). The
-// count is checked in the same statement that takes the seq: two actions
+// the session's own max_actions too (ADR-20261206083500 amendment 1). A
+// pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
+// §3). The count is checked in the same statement that takes the seq: two actions
 // racing for the last one read the same max(seq), so one of them fails on
 // (session_id, seq) and retries against the new count. A session that
 // ended or is full inserts nothing (no row, like a repeat).
@@ -3478,6 +3550,7 @@ func (q *Queries) InsertSandboxAPIAction(ctx context.Context, db DBTX, arg Inser
 		arg.SessionID,
 		arg.AccountID,
 		arg.MaxActions,
+		arg.MaxPdfs,
 	)
 	var i InsertSandboxAPIActionRow
 	err := row.Scan(&i.ID, &i.Seq)
@@ -3642,7 +3715,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  created_by_key_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
@@ -3650,6 +3723,9 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.netw
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_dialogs,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
+  -- ADR-20261208174206 §6: the fork restores its source's memory, so it
+  -- trusts the same CA and holds the same placeholders.
+  src.credentials_sealed,src.credentials_set,src.credentials,
   $5::text::uuid
  FROM sandbox_sessions src WHERE src.id=$6::text::uuid AND src.account_id=$7::text::uuid
 RETURNING id::text AS id
@@ -3668,8 +3744,9 @@ type InsertSandboxForkParams struct {
 // A fork is a new session with its source's machine, network, image and
 // volume size, action cap (ADR-20261203195815 §4), locale, timezone and
 // location (ADR-20261204171327 §1), device (ADR-20261205144118 §1) and
-// body capture (ADR-20261206083500 §3) and dialog policy
-// (ADR-20261206152828 §2), queued until its capture is uploaded.
+// body capture (ADR-20261206083500 §3), dialog policy
+// (ADR-20261206152828 §2) and brokered credentials (ADR-20261208174206
+// §6), queued until its capture is uploaded.
 func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSandboxForkParams) (string, error) {
 	row := db.QueryRow(ctx, insertSandboxFork,
 		arg.Kind,
@@ -3732,7 +3809,8 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,created_by_key_id)
+  template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
+  credentials_sealed,credentials_set,credentials,created_by_key_id)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -3746,7 +3824,9 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $40::text,$41::text,
   $42::text,$43::integer,$44::text,
   $45::text::uuid,$46::text,
-  $47::text,$48::integer,$49::text::uuid)
+  $47::text,$48::integer,
+  $49::bytea,$50::text::uuid,$51::jsonb,
+  $52::text::uuid)
 RETURNING id::text AS id
 `
 
@@ -3799,6 +3879,9 @@ type InsertSandboxSessionParams struct {
 	TemplateStartCmd            pgtype.Text
 	TemplateReadyCmd            pgtype.Text
 	TemplateReadyTimeoutS       pgtype.Int4
+	CredentialsSealed           []byte
+	CredentialsSet              pgtype.Text
+	Credentials                 []byte
 	CreatedByKeyID              pgtype.Text
 }
 
@@ -3852,6 +3935,9 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.TemplateStartCmd,
 		arg.TemplateReadyCmd,
 		arg.TemplateReadyTimeoutS,
+		arg.CredentialsSealed,
+		arg.CredentialsSet,
+		arg.Credentials,
 		arg.CreatedByKeyID,
 	)
 	var id string
@@ -4617,7 +4703,7 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 
 const listSandboxActions = `-- name: ListSandboxActions :many
 SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id, coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a
  WHERE a.session_id = $1::text::uuid AND a.account_id = $2::text::uuid
  AND a.seq < $3::integer
@@ -4641,6 +4727,7 @@ type ListSandboxActionsRow struct {
 	FinishedAt      pgtype.Timestamptz
 	ScreenshotBytes int64
 	ID              string
+	PdfBytes        int64
 }
 
 // ADR-20261128180713 §3: a session's actions, newest first, for GET
@@ -4669,6 +4756,7 @@ func (q *Queries) ListSandboxActions(ctx context.Context, db DBTX, arg ListSandb
 			&i.FinishedAt,
 			&i.ScreenshotBytes,
 			&i.ID,
+			&i.PdfBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -5099,7 +5187,8 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
-  requires_app_read, coalesce(created_by_key_id::text, '')::text AS created_by_key_id,
+  requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
+  coalesce(created_by_key_id::text, '')::text AS created_by_key_id,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -5173,6 +5262,7 @@ type ListSandboxSessionsRow struct {
 	BrowserDialogs       string
 	Docker               bool
 	RequiresAppRead      bool
+	Credentials          []byte
 	CreatedByKeyID       string
 	StoredBytes          int64
 }
@@ -5244,6 +5334,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.BrowserDialogs,
 			&i.Docker,
 			&i.RequiresAppRead,
+			&i.Credentials,
 			&i.CreatedByKeyID,
 			&i.StoredBytes,
 		); err != nil {
@@ -5866,7 +5957,7 @@ SELECT a.id::text AS id, a.session_id::text AS session_id, a.account_id::text AS
   coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
   coalesce(a.tool_call_id, '')::text AS tool_call_id, coalesce(a.issued_at, a.created_at)::timestamptz AS issued_at, a.exit_code, a.output,
   sb.state AS session_state, coalesce(sb.outcome_code, '')::text AS outcome_code,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
  WHERE a.state = 'done' AND a.delivered_at IS NULL AND a.endpoint_id IS NOT NULL
  ORDER BY a.finished_at, a.id LIMIT $1::integer
@@ -5888,6 +5979,7 @@ type ListUndeliveredSandboxActionsRow struct {
 	SessionState    string
 	OutcomeCode     string
 	ScreenshotBytes int64
+	PdfBytes        int64
 }
 
 // Ended gregale_browser actions whose result apid has not yet published
@@ -5918,6 +6010,7 @@ func (q *Queries) ListUndeliveredSandboxActions(ctx context.Context, db DBTX, ma
 			&i.SessionState,
 			&i.OutcomeCode,
 			&i.ScreenshotBytes,
+			&i.PdfBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -8272,6 +8365,8 @@ const sandboxActionThread = `-- name: SandboxActionThread :one
 SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind <> ALL($1::text[]))::integer AS actions,
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = ANY($1::text[]))::integer AS capture_reads,
+  -- ADR-20261208072512 §3: pdf actions have their own cap.
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'pdf')::integer AS pdfs,
   sb.record,
   (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions,
   coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
@@ -8307,6 +8402,7 @@ type SandboxActionThreadRow struct {
 	ThreadID          string
 	Actions           int32
 	CaptureReads      int32
+	Pdfs              int32
 	Record            bool
 	Desktop           bool
 	MaxActions        int32
@@ -8333,6 +8429,7 @@ func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxA
 		&i.ThreadID,
 		&i.Actions,
 		&i.CaptureReads,
+		&i.Pdfs,
 		&i.Record,
 		&i.Desktop,
 		&i.MaxActions,

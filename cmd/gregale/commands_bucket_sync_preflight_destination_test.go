@@ -20,6 +20,10 @@ func TestBucketSyncPreflightChecksDestination(t *testing.T) {
 	bucket := uuid.NewString()
 	checked := make(chan []string, 3)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/apps/demo/buckets" {
+			writeBucketSyncVerifiedCatalog(w, bucket)
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/apps/demo/buckets/"+bucket+"/objects/sync-head" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)

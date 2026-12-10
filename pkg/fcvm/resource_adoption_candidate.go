@@ -153,6 +153,7 @@ func decodeResourceJournalRecord(raw []byte) (resourceJournalRecord, error) {
 	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return r, errors.New("trailing resource journal data")
 	}
+	r.restorePrivateLease()
 	return r, r.validate()
 }
 
