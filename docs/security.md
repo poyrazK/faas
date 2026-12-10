@@ -4,6 +4,15 @@ Gregale isolates workloads in Firecracker-backed microVMs and applies tenant, ne
 
 Use scoped, expiring tokens; MFA for interactive accounts; secret storage for credentials; and digest-pinned images for production. Review audit events after identity, billing, registry, or egress changes. Do not put secrets in source, logs, alert URLs, support tickets, or image layers.
 
+## Guides
+
+- [Add a web application firewall (WAF) to your app](waf.md)
+- [Fix WAF false positives](waf-false-positives.md)
+- [Block bots and scrapers with a browser challenge](browser-challenge.md)
+- [Add security headers like HSTS and X-Frame-Options](security-headers.md)
+- [Limit failed login attempts](login-rate-limits.md)
+- [Block deploys that fail security checks](deploy-security-guard.md)
+
 ## App deploy guard
 
 Every app exposes a read-only security posture report at
