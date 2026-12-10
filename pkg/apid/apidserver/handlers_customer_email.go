@@ -38,13 +38,13 @@ func (s *server) registerCustomerEmailRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/email/domains/{id}", write(s.disableEmailDomain))
 	mux.HandleFunc("POST /v1/email/test-domain", write(s.createEmailTestDomain))
 	mux.HandleFunc("POST /v1/email/messages", s.emailWorkloadRoute(write(s.sendEmail), s.sendEmail))
-	mux.HandleFunc("GET /v1/email/messages", read(s.listEmailMessages))
+	mux.HandleFunc("GET /v1/email/messages", s.emailWorkloadRoute(read(s.listEmailMessages), s.listEmailMessages))
 	mux.HandleFunc("POST /v1/email/batch", s.emailWorkloadRoute(write(s.sendEmailBatch), s.sendEmailBatch))
 	mux.HandleFunc("GET /v1/email/suppressions", read(s.listEmailSuppressions))
 	mux.HandleFunc("POST /v1/email/suppressions", write(s.addEmailSuppression))
 	mux.HandleFunc("POST /v1/email/suppressions/release", write(s.releaseEmailSuppression))
-	mux.HandleFunc("GET /v1/email/messages/{id}", read(s.getEmailMessage))
-	mux.HandleFunc("GET /v1/email/messages/{id}/events", read(s.listEmailEvents))
+	mux.HandleFunc("GET /v1/email/messages/{id}", s.emailWorkloadRoute(read(s.getEmailMessage), s.getEmailMessage))
+	mux.HandleFunc("GET /v1/email/messages/{id}/events", s.emailWorkloadRoute(read(s.listEmailEvents), s.listEmailEvents))
 	mux.HandleFunc("GET /v1/email/usage", read(s.getEmailUsage))
 	mux.HandleFunc("GET /v1/email/bindings", read(s.listEmailBindings))
 	mux.HandleFunc("PUT /v1/email/bindings/{app}/{environment}", write(s.putEmailBinding))
@@ -285,8 +285,12 @@ func (s *server) emailHoldProblem(ctx context.Context, acct state.Account, ns st
 }
 
 func (s *server) admitEmail(ctx context.Context, acct state.Account, ns, key string, req api.SendEmailRequest) (api.EmailMessage, error) {
+	sender := senderAppID(ctx)
+	if sender != "" {
+		key = bindingIdempotencyKey(sender, key)
+	}
 	m, err := s.customerEmailClient.Send(ctx, ns, customeremail.SendOptions{IdempotencyKey: key,
-		MonthlyLimit: api.CustomerEmailMonthlyAllowance(acct.Plan), OwnAddress: acct.Email, AccountCreated: acct.CreatedAt}, req)
+		MonthlyLimit: api.CustomerEmailMonthlyAllowance(acct.Plan), OwnAddress: acct.Email, AccountCreated: acct.CreatedAt, SenderApp: sender}, req)
 	if err != nil {
 		return api.EmailMessage{}, err
 	}
@@ -350,6 +354,9 @@ func (s *server) getEmailMessage(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	m, err := s.customerEmailClient.Message(r.Context(), ns, r.PathValue("id"))
+	if err == nil {
+		err = ownEmailMessage(r.Context(), m.SenderApp)
+	}
 	if err != nil {
 		writeCustomerEmailProblem(w, err)
 		return
@@ -361,6 +368,16 @@ func (s *server) listEmailEvents(w http.ResponseWriter, r *http.Request, acct st
 	ns, ok := s.emailNamespace(w, acct)
 	if !ok {
 		return
+	}
+	if _, ok := emailSenderFrom(r.Context()); ok {
+		m, err := s.customerEmailClient.Message(r.Context(), ns, r.PathValue("id"))
+		if err == nil {
+			err = ownEmailMessage(r.Context(), m.SenderApp)
+		}
+		if err != nil {
+			writeCustomerEmailProblem(w, err)
+			return
+		}
 	}
 	events, err := s.customerEmailClient.Events(r.Context(), ns, r.PathValue("id"))
 	if err != nil {

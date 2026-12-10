@@ -91,10 +91,60 @@ func TestCustomerEmailKeylessBinding(t *testing.T) {
 		t.Fatalf("keyless send: %d %s", code, body)
 	}
 	f.mu.Lock()
-	lastKey := f.keys[len(f.keys)-1]
+	lastKey, lastSender := f.keys[len(f.keys)-1], f.senders[len(f.senders)-1]
 	f.mu.Unlock()
-	if lastKey == "welcome-1" || !strings.HasPrefix(lastKey, "binding:") {
-		t.Fatalf("workload Idempotency-Key reached maild unscoped: %q", lastKey)
+	if lastKey == "welcome-1" || !strings.HasPrefix(lastKey, "binding:") || lastSender != app.ID {
+		t.Fatalf("workload send reached maild with key %q, sender %q", lastKey, lastSender)
+	}
+	// Batch items carry their own keys; those are scoped to the app too.
+	batch := api.SendEmailBatchRequest{Messages: []api.SendEmailBatchItem{{IdempotencyKey: "batch-1", SendEmailRequest: send}}}
+	if rec := e.do(t, http.MethodPost, "/v1/email/batch", batch, production); rec.Code != http.StatusOK {
+		t.Fatalf("keyless batch: %d %s", rec.Code, rec.Body.String())
+	}
+	f.mu.Lock()
+	lastKey = f.keys[len(f.keys)-1]
+	f.mu.Unlock()
+	if lastKey == "batch-1" || !strings.HasPrefix(lastKey, "binding:") {
+		t.Fatalf("batch item key reached maild unscoped: %q", lastKey)
+	}
+
+	// Reads: the log lists only this app's sends, and another app's message
+	// answers as missing.
+	if rec := e.do(t, http.MethodGet, "/v1/email/messages", nil, production); rec.Code != http.StatusOK {
+		t.Fatalf("keyless message log: %d %s", rec.Code, rec.Body.String())
+	}
+	f.mu.Lock()
+	lastQuery := f.queries[len(f.queries)-1]
+	f.messageSender = app.ID
+	f.mu.Unlock()
+	if !strings.Contains(lastQuery, "sender_app="+app.ID) {
+		t.Fatalf("keyless message log query = %q", lastQuery)
+	}
+	for _, path := range []string{"/v1/email/messages/m1", "/v1/email/messages/m1/events"} {
+		if rec := e.do(t, http.MethodGet, path, nil, production); rec.Code != http.StatusOK {
+			t.Fatalf("own %s: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	f.mu.Lock()
+	f.messageSender = "00000000-0000-0000-0000-000000000001"
+	f.mu.Unlock()
+	for _, path := range []string{"/v1/email/messages/m1", "/v1/email/messages/m1/events"} {
+		if rec := e.do(t, http.MethodGet, path, nil, production); rec.Code != http.StatusNotFound {
+			t.Fatalf("another app's %s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		// An API key reads every message of the account.
+		if rec := e.do(t, http.MethodGet, path, nil, nil); rec.Code != http.StatusOK {
+			t.Fatalf("API key %s: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := e.do(t, http.MethodGet, "/v1/email/messages", nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("API key message log: %d", rec.Code)
+	}
+	f.mu.Lock()
+	lastQuery = f.queries[len(f.queries)-1]
+	f.mu.Unlock()
+	if strings.Contains(lastQuery, "sender_app") {
+		t.Fatalf("API key message log filtered by app: %q", lastQuery)
 	}
 	// Another audience, or an environment the instance doesn't run, is refused.
 	if code, body := sendAs(token("production", workloadidentity.BindingsAudience)); code != http.StatusUnauthorized {

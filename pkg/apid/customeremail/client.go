@@ -185,6 +185,9 @@ type SendOptions struct {
 	OwnAddress string
 	// AccountCreated feeds the trust rule that picks the sending pool.
 	AccountCreated time.Time
+	// SenderApp is the app whose workload token sends (a keyless email
+	// binding); empty for API-key sends.
+	SenderApp string
 }
 
 // Send admits a message under the account's monthly limit.
@@ -197,6 +200,9 @@ func (c *Client) Send(ctx context.Context, ns string, opts SendOptions, req api.
 	}
 	if !opts.AccountCreated.IsZero() {
 		header.Set(internalmail.TenantAccountCreatedHeader, opts.AccountCreated.UTC().Format(time.RFC3339))
+	}
+	if opts.SenderApp != "" {
+		header.Set(internalmail.TenantSenderAppHeader, opts.SenderApp)
 	}
 	send := internalmail.SendRequest{From: req.From, To: req.To, Subject: req.Subject, Text: req.Text, HTML: req.HTML, Headers: req.Headers}
 	var out internalmail.MessageResponse
@@ -261,8 +267,11 @@ func (c *Client) MarkNotified(ctx context.Context, ns string, revision int64) er
 
 // Messages lists the namespace's messages newest first, filtered by a
 // recipient status when status is set.
-func (c *Client) Messages(ctx context.Context, ns, after, status string, limit int) (internalmail.OperatorPage[internalmail.MessageResponse], error) {
+func (c *Client) Messages(ctx context.Context, ns, after, status, senderApp string, limit int) (internalmail.OperatorPage[internalmail.MessageResponse], error) {
 	q := url.Values{"limit": {strconv.Itoa(limit)}}
+	if senderApp != "" {
+		q.Set(internalmail.TenantSenderAppQuery, senderApp)
+	}
 	if after != "" {
 		q.Set("after", after)
 	}

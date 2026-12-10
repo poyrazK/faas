@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/customeremail"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -28,6 +29,28 @@ type emailSender struct {
 }
 
 type emailSenderKey struct{}
+
+// emailSenderFrom is the app a workload-token request runs for; ok is false
+// for API keys.
+func emailSenderFrom(ctx context.Context) (emailSender, bool) {
+	c, ok := ctx.Value(emailSenderKey{}).(emailSender)
+	return c, ok
+}
+
+// senderAppID is the sending app's ID, or "" for an API key.
+func senderAppID(ctx context.Context) string {
+	sender, _ := emailSenderFrom(ctx)
+	return sender.App.ID
+}
+
+// ownEmailMessage refuses a workload token another app's message, as a
+// message that does not exist.
+func ownEmailMessage(ctx context.Context, sentBy string) error {
+	if sender, ok := emailSenderFrom(ctx); ok && sender.App.ID != sentBy {
+		return &customeremail.Error{Status: http.StatusNotFound}
+	}
+	return nil
+}
 
 func (s *server) emailBindingStore(w http.ResponseWriter) (state.CustomerEmailBindingStore, bool) {
 	store, ok := s.store.(state.CustomerEmailBindingStore)
@@ -140,7 +163,8 @@ func emailBindingMissing(app state.App, environment string) *api.Problem {
 // workload tokens. A token must come from a live instance of an app that
 // holds an email binding in the environment its deployment runs in; the
 // handler then runs as the app's resource account, with the caller's
-// Idempotency-Key scoped to the app. Every other credential takes keyed.
+// idempotency keys scoped to the app and its reads limited to the app's own
+// messages. Every other credential takes keyed.
 func (s *server) emailWorkloadRoute(keyed http.HandlerFunc, next accountHandler) http.HandlerFunc {
 	workload := middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
@@ -172,12 +196,9 @@ func (s *server) emailWorkloadRoute(keyed http.HandlerFunc, next accountHandler)
 				api.WriteProblem(w, emailBindingMissing(caller, environment))
 				return
 			}
+			// admitEmail scopes each idempotency key to the app, so apps of
+			// one account never replay each other's sends.
 			r = r.WithContext(context.WithValue(r.Context(), emailSenderKey{}, emailSender{App: caller, InstanceID: instanceID}))
-			if key := r.Header.Get("Idempotency-Key"); key != "" {
-				// Apps of one account must not replay each other's sends.
-				r.Header = r.Header.Clone()
-				r.Header.Set("Idempotency-Key", bindingIdempotencyKey(caller.ID, key))
-			}
 			s.requireAPIRequestBudget(s.customerEmail(next))(w, r, acct)
 		}))
 	return func(w http.ResponseWriter, r *http.Request) {

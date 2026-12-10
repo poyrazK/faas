@@ -27,8 +27,8 @@ FROM internal_mail_recipients r JOIN internal_mail_messages m ON m.id=r.message_
 WHERE r.namespace=$1;
 
 -- name: CreateMessage :one
-INSERT INTO internal_mail_messages(id,namespace,domain_id,idempotency_key,sealed_payload,payload_fingerprint,producer_id,sender_address,send_at,expires_at,pool)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *;
+INSERT INTO internal_mail_messages(id,namespace,domain_id,idempotency_key,sealed_payload,payload_fingerprint,producer_id,sender_address,send_at,expires_at,pool,sender_app)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,sqlc.narg(sender_app)::uuid) RETURNING *;
 
 -- name: CreateRecipient :exec
 INSERT INTO internal_mail_recipients(id,namespace,message_id,address,next_attempt_at,recovery_id,suppression_revision)
@@ -314,10 +314,11 @@ WHERE namespace=$1 AND revision=sqlc.arg(revision)::bigint;
 -- name: TenantMessages :many
 -- A customer's message log, newest first. The cursor is the last row's
 -- (created_at, id).
-SELECT m.id,m.domain_id,m.created_at,m.payload_pruned_at,m.send_at,m.expires_at FROM internal_mail_messages m
+SELECT m.id,m.domain_id,m.created_at,m.payload_pruned_at,m.send_at,m.expires_at,m.sender_app FROM internal_mail_messages m
 WHERE m.namespace=sqlc.arg(namespace)
   AND (NOT sqlc.arg(has_after)::boolean OR (m.created_at,m.id) < (sqlc.arg(after_created)::timestamptz,sqlc.arg(after_id)::uuid))
   AND (sqlc.arg(status)::text='' OR EXISTS (SELECT 1 FROM internal_mail_recipients r WHERE r.namespace=m.namespace AND r.message_id=m.id AND r.status=sqlc.arg(status)))
+  AND (sqlc.narg(sender_app)::uuid IS NULL OR m.sender_app=sqlc.narg(sender_app)::uuid)
 ORDER BY m.created_at DESC,m.id DESC LIMIT sqlc.arg(page_limit);
 
 -- name: TenantMessageRecipients :many

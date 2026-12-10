@@ -600,3 +600,8 @@ DO $$ BEGIN
   GRANT SELECT, INSERT, UPDATE, DELETE ON internal_mail_tenant_standing, internal_mail_tenant_ramp TO faas_runtime;
  END IF;
 END $$;
+
+-- The app whose workload token sent a customer message (ADR-20261209094951
+-- §6). A keyless email binding reads only its own app's messages. NULL for
+-- API-key sends and platform mail.
+ALTER TABLE internal_mail_messages ADD COLUMN IF NOT EXISTS sender_app uuid;

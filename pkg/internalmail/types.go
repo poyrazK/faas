@@ -86,6 +86,9 @@ type Message struct {
 	CreatedAt          time.Time  `json:"created_at"`
 	// Pool is a tenant message's sending pool; empty for platform mail.
 	Pool string `json:"pool,omitempty"`
+	// SenderApp is the app whose workload token sent a tenant message;
+	// empty for API-key sends and platform mail.
+	SenderApp string `json:"sender_app,omitempty"`
 	MessageTiming
 }
 

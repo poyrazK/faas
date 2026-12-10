@@ -247,6 +247,13 @@ func (s *Service) postTenantSend(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx = withAccountCreated(ctx, created)
 	}
+	if values := r.Header.Values(TenantSenderAppHeader); len(values) > 0 {
+		if len(values) != 1 || !canonicalSenderApp(values[0]) {
+			respond(w, nil, ErrInvalid, 0)
+			return
+		}
+		ctx = withSenderApp(ctx, values[0])
+	}
 	s.postMessage(w, r.WithContext(ctx))
 }
 

@@ -381,8 +381,9 @@ func (s *Service) submitMessage(ctx context.Context, key string, request SendReq
 	if s.isTestDomain(d) && !testRecipientsAllowed(ctx, request.To) {
 		return MessageResponse{}, ErrTestRecipient
 	}
-	var pool string
+	var pool, senderApp string
 	if s.tenantNamespace != "" {
+		senderApp = senderAppFrom(ctx)
 		if pool, err = s.tenantPool(ctx, d); err != nil {
 			return MessageResponse{}, err
 		}
@@ -408,7 +409,7 @@ func (s *Service) submitMessage(ctx context.Context, key string, request SendReq
 	if !s.enabled() {
 		return MessageResponse{}, ErrDisabled
 	}
-	m, created, err := s.enqueueMail(ctx, Message{ID: id, DomainID: d.ID, ProducerID: producerID, SenderAddress: senderAddress, IdempotencyKey: key, SealedPayload: sealed, PayloadFingerprint: fingerprint, Pool: pool, MessageTiming: request.MessageTiming}, recipients)
+	m, created, err := s.enqueueMail(ctx, Message{ID: id, DomainID: d.ID, ProducerID: producerID, SenderAddress: senderAddress, IdempotencyKey: key, SealedPayload: sealed, PayloadFingerprint: fingerprint, Pool: pool, SenderApp: senderApp, MessageTiming: request.MessageTiming}, recipients)
 	if err != nil {
 		return MessageResponse{}, err
 	}

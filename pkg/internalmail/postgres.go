@@ -212,7 +212,7 @@ func (s *PGStore) enqueueMessage(ctx context.Context, m Message, recipients []Re
 			return Message{}, false, err
 		}
 	}
-	r, err := s.queries.CreateMessage(ctx, tx, q.CreateMessageParams{ID: pgID(m.ID), Namespace: s.namespace, DomainID: pgID(m.DomainID), IdempotencyKey: m.IdempotencyKey, SealedPayload: m.SealedPayload, PayloadFingerprint: m.PayloadFingerprint, ProducerID: m.ProducerID, SenderAddress: m.SenderAddress, SendAt: sqlTime(m.SendAt), ExpiresAt: sqlTime(m.ExpiresAt), Pool: m.Pool})
+	r, err := s.queries.CreateMessage(ctx, tx, q.CreateMessageParams{ID: pgID(m.ID), Namespace: s.namespace, DomainID: pgID(m.DomainID), IdempotencyKey: m.IdempotencyKey, SealedPayload: m.SealedPayload, PayloadFingerprint: m.PayloadFingerprint, ProducerID: m.ProducerID, SenderAddress: m.SenderAddress, SendAt: sqlTime(m.SendAt), ExpiresAt: sqlTime(m.ExpiresAt), Pool: m.Pool, SenderApp: pgID(m.SenderApp)})
 	if err != nil {
 		return Message{}, false, storeError(err)
 	}
@@ -558,7 +558,7 @@ func domainRow(r q.InternalMailDomain) Domain {
 	return d
 }
 func messageRow(r q.InternalMailMessage) Message {
-	m := Message{ID: idString(r.ID), DomainID: idString(r.DomainID), ProducerID: r.ProducerID, SenderAddress: r.SenderAddress, IdempotencyKey: r.IdempotencyKey, SealedPayload: r.SealedPayload, PayloadFingerprint: r.PayloadFingerprint, CreatedAt: r.CreatedAt.Time, Pool: r.Pool, MessageTiming: MessageTiming{SendAt: timePointer(r.SendAt), ExpiresAt: timePointer(r.ExpiresAt)}}
+	m := Message{ID: idString(r.ID), DomainID: idString(r.DomainID), ProducerID: r.ProducerID, SenderAddress: r.SenderAddress, IdempotencyKey: r.IdempotencyKey, SealedPayload: r.SealedPayload, PayloadFingerprint: r.PayloadFingerprint, CreatedAt: r.CreatedAt.Time, Pool: r.Pool, SenderApp: idString(r.SenderApp), MessageTiming: MessageTiming{SendAt: timePointer(r.SendAt), ExpiresAt: timePointer(r.ExpiresAt)}}
 	if r.PayloadPrunedAt.Valid {
 		at := r.PayloadPrunedAt.Time
 		m.PayloadPrunedAt = &at

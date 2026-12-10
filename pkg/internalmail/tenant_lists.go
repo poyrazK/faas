@@ -37,9 +37,10 @@ func parseTenantMessageCursor(after string) (time.Time, string, error) {
 	return created, id, nil
 }
 
-// tenantMessages lists messages newest first, each with its recipients.
-func (s *PGStore) tenantMessages(ctx context.Context, list OperatorList) (OperatorPage[MessageResponse], error) {
-	params := q.TenantMessagesParams{Namespace: s.namespace, Status: list.Status, PageLimit: int32(list.Limit + 1)}
+// tenantMessages lists messages newest first, each with its recipients;
+// only senderApp's sends when it is set.
+func (s *PGStore) tenantMessages(ctx context.Context, list OperatorList, senderApp string) (OperatorPage[MessageResponse], error) {
+	params := q.TenantMessagesParams{Namespace: s.namespace, Status: list.Status, PageLimit: int32(list.Limit + 1), SenderApp: pgID(senderApp)}
 	if list.After != "" {
 		created, id, err := parseTenantMessageCursor(list.After)
 		if err != nil {
@@ -55,7 +56,7 @@ func (s *PGStore) tenantMessages(ctx context.Context, list OperatorList) (Operat
 	ids := make([]pgtype.UUID, 0, len(rows))
 	index := map[string]int{}
 	for _, r := range rows {
-		m := Message{ID: idString(r.ID), DomainID: idString(r.DomainID), CreatedAt: r.CreatedAt.Time, PayloadPrunedAt: timePointer(r.PayloadPrunedAt),
+		m := Message{ID: idString(r.ID), DomainID: idString(r.DomainID), CreatedAt: r.CreatedAt.Time, PayloadPrunedAt: timePointer(r.PayloadPrunedAt), SenderApp: idString(r.SenderApp),
 			MessageTiming: MessageTiming{SendAt: timePointer(r.SendAt), ExpiresAt: timePointer(r.ExpiresAt)}}
 		index[m.ID] = len(items)
 		items = append(items, MessageResponse{Message: m, Recipients: []Recipient{}})
@@ -78,12 +79,22 @@ func (s *Service) getTenantMessages(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, ErrInvalid, 0)
 		return
 	}
-	list, err := operatorList(r, false, true)
+	query := r.URL.Query()
+	senders := query[TenantSenderAppQuery]
+	if len(senders) > 1 || len(senders) == 1 && !canonicalSenderApp(senders[0]) {
+		respond(w, nil, ErrInvalid, 0)
+		return
+	}
+	senderApp := query.Get(TenantSenderAppQuery)
+	query.Del(TenantSenderAppQuery)
+	listReq := r.Clone(r.Context())
+	listReq.URL.RawQuery = query.Encode()
+	list, err := operatorList(listReq, false, true)
 	if err != nil {
 		respond(w, nil, err, 0)
 		return
 	}
-	page, err := store.tenantMessages(r.Context(), list)
+	page, err := store.tenantMessages(r.Context(), list, senderApp)
 	respond(w, page, err, http.StatusOK)
 }
 

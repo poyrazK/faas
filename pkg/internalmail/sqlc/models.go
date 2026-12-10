@@ -151,6 +151,7 @@ type InternalMailMessage struct {
 	SendAt             pgtype.Timestamptz
 	ExpiresAt          pgtype.Timestamptz
 	Pool               string
+	SenderApp          pgtype.UUID
 }
 
 type InternalMailOperation struct {

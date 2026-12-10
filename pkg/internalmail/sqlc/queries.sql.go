@@ -254,8 +254,8 @@ func (q *Queries) CreateDomain(ctx context.Context, db DBTX, arg CreateDomainPar
 }
 
 const createMessage = `-- name: CreateMessage :one
-INSERT INTO internal_mail_messages(id,namespace,domain_id,idempotency_key,sealed_payload,payload_fingerprint,producer_id,sender_address,send_at,expires_at,pool)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, namespace, domain_id, idempotency_key, sealed_payload, created_at, payload_fingerprint, payload_pruned_at, producer_id, sender_address, send_at, expires_at, pool
+INSERT INTO internal_mail_messages(id,namespace,domain_id,idempotency_key,sealed_payload,payload_fingerprint,producer_id,sender_address,send_at,expires_at,pool,sender_app)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::uuid) RETURNING id, namespace, domain_id, idempotency_key, sealed_payload, created_at, payload_fingerprint, payload_pruned_at, producer_id, sender_address, send_at, expires_at, pool, sender_app
 `
 
 type CreateMessageParams struct {
@@ -270,6 +270,7 @@ type CreateMessageParams struct {
 	SendAt             pgtype.Timestamptz
 	ExpiresAt          pgtype.Timestamptz
 	Pool               string
+	SenderApp          pgtype.UUID
 }
 
 func (q *Queries) CreateMessage(ctx context.Context, db DBTX, arg CreateMessageParams) (InternalMailMessage, error) {
@@ -285,6 +286,7 @@ func (q *Queries) CreateMessage(ctx context.Context, db DBTX, arg CreateMessageP
 		arg.SendAt,
 		arg.ExpiresAt,
 		arg.Pool,
+		arg.SenderApp,
 	)
 	var i InternalMailMessage
 	err := row.Scan(
@@ -301,6 +303,7 @@ func (q *Queries) CreateMessage(ctx context.Context, db DBTX, arg CreateMessageP
 		&i.SendAt,
 		&i.ExpiresAt,
 		&i.Pool,
+		&i.SenderApp,
 	)
 	return i, err
 }
@@ -717,7 +720,7 @@ func (q *Queries) MarkTenantStandingNotified(ctx context.Context, db DBTX, arg M
 }
 
 const message = `-- name: Message :one
-SELECT id, namespace, domain_id, idempotency_key, sealed_payload, created_at, payload_fingerprint, payload_pruned_at, producer_id, sender_address, send_at, expires_at, pool FROM internal_mail_messages WHERE namespace=$1 AND id=$2
+SELECT id, namespace, domain_id, idempotency_key, sealed_payload, created_at, payload_fingerprint, payload_pruned_at, producer_id, sender_address, send_at, expires_at, pool, sender_app FROM internal_mail_messages WHERE namespace=$1 AND id=$2
 `
 
 type MessageParams struct {
@@ -742,12 +745,13 @@ func (q *Queries) Message(ctx context.Context, db DBTX, arg MessageParams) (Inte
 		&i.SendAt,
 		&i.ExpiresAt,
 		&i.Pool,
+		&i.SenderApp,
 	)
 	return i, err
 }
 
 const messageByKey = `-- name: MessageByKey :one
-SELECT id, namespace, domain_id, idempotency_key, sealed_payload, created_at, payload_fingerprint, payload_pruned_at, producer_id, sender_address, send_at, expires_at, pool FROM internal_mail_messages WHERE namespace=$1 AND producer_id=$2 AND idempotency_key=$3
+SELECT id, namespace, domain_id, idempotency_key, sealed_payload, created_at, payload_fingerprint, payload_pruned_at, producer_id, sender_address, send_at, expires_at, pool, sender_app FROM internal_mail_messages WHERE namespace=$1 AND producer_id=$2 AND idempotency_key=$3
 `
 
 type MessageByKeyParams struct {
@@ -773,6 +777,7 @@ func (q *Queries) MessageByKey(ctx context.Context, db DBTX, arg MessageByKeyPar
 		&i.SendAt,
 		&i.ExpiresAt,
 		&i.Pool,
+		&i.SenderApp,
 	)
 	return i, err
 }
@@ -1175,11 +1180,12 @@ func (q *Queries) TenantMessageRecipients(ctx context.Context, db DBTX, arg Tena
 }
 
 const tenantMessages = `-- name: TenantMessages :many
-SELECT m.id,m.domain_id,m.created_at,m.payload_pruned_at,m.send_at,m.expires_at FROM internal_mail_messages m
+SELECT m.id,m.domain_id,m.created_at,m.payload_pruned_at,m.send_at,m.expires_at,m.sender_app FROM internal_mail_messages m
 WHERE m.namespace=$1
   AND (NOT $2::boolean OR (m.created_at,m.id) < ($3::timestamptz,$4::uuid))
   AND ($5::text='' OR EXISTS (SELECT 1 FROM internal_mail_recipients r WHERE r.namespace=m.namespace AND r.message_id=m.id AND r.status=$5))
-ORDER BY m.created_at DESC,m.id DESC LIMIT $6
+  AND ($6::uuid IS NULL OR m.sender_app=$6::uuid)
+ORDER BY m.created_at DESC,m.id DESC LIMIT $7
 `
 
 type TenantMessagesParams struct {
@@ -1188,6 +1194,7 @@ type TenantMessagesParams struct {
 	AfterCreated pgtype.Timestamptz
 	AfterID      pgtype.UUID
 	Status       string
+	SenderApp    pgtype.UUID
 	PageLimit    int32
 }
 
@@ -1198,6 +1205,7 @@ type TenantMessagesRow struct {
 	PayloadPrunedAt pgtype.Timestamptz
 	SendAt          pgtype.Timestamptz
 	ExpiresAt       pgtype.Timestamptz
+	SenderApp       pgtype.UUID
 }
 
 // A customer's message log, newest first. The cursor is the last row's
@@ -1209,6 +1217,7 @@ func (q *Queries) TenantMessages(ctx context.Context, db DBTX, arg TenantMessage
 		arg.AfterCreated,
 		arg.AfterID,
 		arg.Status,
+		arg.SenderApp,
 		arg.PageLimit,
 	)
 	if err != nil {
@@ -1225,6 +1234,7 @@ func (q *Queries) TenantMessages(ctx context.Context, db DBTX, arg TenantMessage
 			&i.PayloadPrunedAt,
 			&i.SendAt,
 			&i.ExpiresAt,
+			&i.SenderApp,
 		); err != nil {
 			return nil, err
 		}

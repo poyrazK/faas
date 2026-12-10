@@ -132,8 +132,10 @@ await fetch(`${process.env.GREGALE_EMAIL_URL}/messages`, {
 
 - A binding serves one environment. An instance of another environment, or
   of an app without a binding, is refused with `email_binding_missing`.
-- The token sends single messages and batches. Domains, suppressions and
-  usage need an API key.
+- The token sends single messages and batches, and reads the messages its
+  own app sent: `GET $GREGALE_EMAIL_URL/messages` lists only those, and
+  another app's message answers `404`. Domains, suppressions and usage need
+  an API key.
 - `from` can be any verified domain of the account.
 - `gregale email binding list --app web` lists the bindings and
   `gregale email binding delete --app web` removes one. Removing it stops the

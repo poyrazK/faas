@@ -31,6 +31,9 @@ type fakeMaild struct {
 	owners   []string
 	created  []string
 	queries  []string
+	senders  []string
+	// messageSender is the sender_app of message m1.
+	messageSender string
 
 	suppressionRequests []internalmail.TenantSuppressionRequest
 }
@@ -74,6 +77,7 @@ func startFakeMaild(t *testing.T) (*fakeMaild, string) {
 			f.keys = append(f.keys, r.Header.Get("Idempotency-Key"))
 			f.owners = append(f.owners, r.Header.Get(internalmail.TenantTestRecipientHeader))
 			f.created = append(f.created, r.Header.Get(internalmail.TenantAccountCreatedHeader))
+			f.senders = append(f.senders, r.Header.Get(internalmail.TenantSenderAppHeader))
 			if f.refuse == "test_domain_recipient" || f.refuse == "tenant_paused" {
 				w.WriteHeader(http.StatusForbidden)
 				_ = json.NewEncoder(w).Encode(map[string]any{"code": f.refuse})
@@ -101,6 +105,11 @@ func startFakeMaild(t *testing.T) (*fakeMaild, string) {
 			f.queries = append(f.queries, r.URL.RawQuery)
 			_ = json.NewEncoder(w).Encode(internalmail.OperatorPage[internalmail.MessageResponse]{Next: "cursor-2", Items: []internalmail.MessageResponse{
 				{Message: internalmail.Message{ID: "m2", DomainID: "d1"}, Recipients: []internalmail.Recipient{{ID: "r2", Address: "a@example.org", Status: "bounced", Code: "dsn_5.1.1"}}}}})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/messages/m1/events"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"events": []internalmail.Event{{ID: "e1", RecipientID: "r1", Kind: "accepted"}}})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/messages/m1"):
+			_ = json.NewEncoder(w).Encode(internalmail.MessageResponse{Message: internalmail.Message{ID: "m1", DomainID: "d1", SenderApp: f.messageSender},
+				Recipients: []internalmail.Recipient{{ID: "r1", Address: "buyer@example.org", Status: "accepted"}}})
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/suppressions"):
 			_ = json.NewEncoder(w).Encode(internalmail.OperatorPage[internalmail.Suppression]{Items: []internalmail.Suppression{{Address: "a@example.org", Reason: "bounced"}}})
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/suppressions"):

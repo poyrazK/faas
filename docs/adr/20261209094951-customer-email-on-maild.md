@@ -194,10 +194,14 @@ maild changes from one configured namespace to a namespace per request:
     stage environments too, like keyless bucket bindings
     (ADR-20261208152756).
   - *What a token may do.* Send (`POST /v1/email/messages`,
-    `POST /v1/email/batch`) and, from slice 6b, read the messages its own app
-    sent and their events. Domains, suppressions, usage and bindings stay
-    API-key routes. The token's Idempotency-Key is scoped to the app, so
-    two apps of one account never replay each other's sends.
+    `POST /v1/email/batch`) and read the messages its own app sent and their
+    events. maild records the sending app on each message
+    (`internal_mail_messages.sender_app`, NULL for API-key sends) and lists
+    only that app's messages for a token; another app's message answers as
+    missing. Domains, suppressions, usage and bindings stay API-key routes.
+    Every idempotency key a token sends (the header and each batch item's)
+    is scoped to the app, so two apps of one account never replay each
+    other's sends.
   - *Sender.* Any verified domain of the account (or the test domain); a
     binding does not pin a From domain.
   - *Variable.* `gregale email binding create` sets `GREGALE_EMAIL_URL`

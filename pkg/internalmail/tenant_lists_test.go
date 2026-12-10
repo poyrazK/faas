@@ -32,8 +32,15 @@ func TestPGTenantMessageLogAndSuppressions(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sent []MessageResponse
+	// The last message comes from an app's workload token (a keyless email
+	// binding); the others from API keys.
+	senderApp := uuid.NewString()
 	for i, to := range []string{"one@example.net", "two@example.net", "three@example.net"} {
-		m, err := a.Submit(t.Context(), "log-"+to, SendRequest{From: "notify@customer.test", To: []string{to}, Subject: "Order", Text: "Shipped"})
+		ctx := t.Context()
+		if i == 2 {
+			ctx = withSenderApp(ctx, senderApp)
+		}
+		m, err := a.Submit(ctx, "log-"+to, SendRequest{From: "notify@customer.test", To: []string{to}, Subject: "Order", Text: "Shipped"})
 		if err != nil {
 			t.Fatal(i, err)
 		}
@@ -95,6 +102,22 @@ func TestPGTenantMessageLogAndSuppressions(t *testing.T) {
 	}
 	if code := call(http.MethodGet, "/messages?after=garbage", nil, nil); code != http.StatusBadRequest {
 		t.Fatalf("bad cursor = %d", code)
+	}
+	// A binding's app sees only its own sends.
+	if sent[2].SenderApp != senderApp || sent[0].SenderApp != "" {
+		t.Fatalf("sender apps = %q %q", sent[2].SenderApp, sent[0].SenderApp)
+	}
+	var own OperatorPage[MessageResponse]
+	if code := call(http.MethodGet, "/messages?limit=10&sender_app="+senderApp, nil, &own); code != http.StatusOK || len(own.Items) != 1 ||
+		own.Items[0].ID != sent[2].ID || own.Items[0].SenderApp != senderApp {
+		t.Fatalf("own messages = %d %+v", code, own)
+	}
+	var other OperatorPage[MessageResponse]
+	if code := call(http.MethodGet, "/messages?sender_app="+uuid.NewString(), nil, &other); code != http.StatusOK || len(other.Items) != 0 {
+		t.Fatalf("another app's messages = %d %+v", code, other)
+	}
+	if code := call(http.MethodGet, "/messages?sender_app=web", nil, nil); code != http.StatusBadRequest {
+		t.Fatalf("bad sender app = %d", code)
 	}
 	if raw, _ := json.Marshal(page); bytes.Contains(raw, []byte("Shipped")) || bytes.Contains(raw, []byte("sealed")) {
 		t.Fatalf("content in the message log: %s", raw)

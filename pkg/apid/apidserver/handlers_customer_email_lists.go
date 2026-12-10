@@ -39,7 +39,7 @@ func (s *server) listEmailMessages(w http.ResponseWriter, r *http.Request, acct 
 	if !ok {
 		return
 	}
-	page, err := s.customerEmailClient.Messages(r.Context(), ns, r.URL.Query().Get("after"), r.URL.Query().Get("status"), limit)
+	page, err := s.customerEmailClient.Messages(r.Context(), ns, r.URL.Query().Get("after"), r.URL.Query().Get("status"), senderAppID(r.Context()), limit)
 	if err != nil {
 		writeCustomerEmailProblem(w, err)
 		return
