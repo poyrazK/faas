@@ -3108,7 +3108,7 @@ gregale github repos my-api --installation-id 12345
 
 Bind GitHub, configure previews, and write an Actions workflow
 
-`gregale github setup [--repo <OWNER/NAME>] [--production-branch <BRANCH>] [--installation-id <ID>] [--deploy-branches <MAPPINGS>] [--pinned-sha <SHA>] [--pin-action] [--enable-action-updates] [--workflow <PATH>] [--preview] [--no-preview] [--browser-checks <SPEC>] [--require-preview-browser-check <SPEC>] [--verify-preview <PATH>] [--verify-production <PATH>] [--after-production-verified] [--require-github-check <WORKFLOW:JOB>] [--require-deployment-check <WORKFLOW:JOB>] [--require-browser-check <SPEC>] [--preview-action-sha <SHA>] [--preview-ttl-hours <HOURS>] [--preview-bots] [--no-preview-bots] [--preview-drafts] [--no-preview-drafts] [--preview-service-policy <POLICY>] [--root-dir <DIR>] [--ignore <PATHS>] [--rollout <MODE>] [--wait-for <WORKFLOW>] [--dry-run] [--force] <slug>`
+`gregale github setup [--repo <OWNER/NAME>] [--production-branch <BRANCH>] [--installation-id <ID>] [--deploy-branches <MAPPINGS>] [--pinned-sha <SHA>] [--pin-action] [--enable-action-updates] [--workflow <PATH>] [--preview] [--no-preview] [--browser-checks <SPEC>] [--require-preview-browser-check <SPEC>] [--native-preview-verification] [--verify-preview <PATH>] [--verify-production <PATH>] [--after-production-verified] [--require-github-check <WORKFLOW:JOB>] [--require-deployment-check <WORKFLOW:JOB>] [--require-browser-check <SPEC>] [--preview-action-sha <SHA>] [--preview-ttl-hours <HOURS>] [--preview-bots] [--no-preview-bots] [--preview-drafts] [--no-preview-drafts] [--preview-service-policy <POLICY>] [--root-dir <DIR>] [--ignore <PATHS>] [--rollout <MODE>] [--wait-for <WORKFLOW>] [--dry-run] [--force] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3124,6 +3124,7 @@ Bind GitHub, configure previews, and write an Actions workflow
 | `--no-preview` | disable pull-request previews |  |
 | `--browser-checks <SPEC>` | run a repository-relative Playwright spec on every private PR deployment |  |
 | `--require-preview-browser-check <SPEC>` | prepare an advisory Playwright check for the private PR preview environment, or clear it with an empty value |  |
+| `--native-preview-verification` | enable native PR verification from an existing gregale.verify.yaml contract |  |
 | `--verify-preview <PATH>` | enable app-mode PR previews and verify this app-relative GET path in GitHub Actions |  |
 | `--verify-production <PATH>` | stage production releases at 0% and verify this app-relative GET path |  |
 | `--after-production-verified` | run a GitHub Actions smoke job after exact production verification (requires --verify-production) |  |
@@ -3149,6 +3150,7 @@ Examples:
 ```sh
 gregale github setup my-api --repo acme/my-api --dry-run
 gregale github setup my-api --repo acme/my-api --verify-preview /healthz
+gregale github setup my-api --repo acme/my-api --native-preview-verification
 gregale github setup my-api --repo acme/my-api --wait-for CI
 ```
 

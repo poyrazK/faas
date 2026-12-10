@@ -7,6 +7,10 @@ import type { GitHubCIGate } from './GitHubCIGate.js';
  * Customer-owned project-level GitHub deployment behaviour.
  */
 export type GitHubDeploymentPolicy = {
+  /**
+   * Require an exact native response receipt for this app's GitHub preview check.
+   */
+  native_preview_required?: boolean;
   ci_gate?: GitHubCIGate;
   project_id: string;
   /**
