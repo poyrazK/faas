@@ -89,7 +89,7 @@ func (s *Store) ClaimSandboxExtraction(ctx context.Context) (SandboxExtraction, 
 	}
 	return SandboxExtraction{ActionID: row.ActionID, SessionID: row.SessionID, AccountID: row.AccountID,
 		IntegrationID: row.IntegrationID, Model: row.Model, Schema: row.Schema, Instruction: row.Instruction,
-		Page: api.SandboxBrowserExtractPage{URL: row.PageUrl, Title: row.PageTitle, Text: row.PageText, Truncated: row.PageTruncated},
+		Page:      api.SandboxBrowserExtractPage{URL: row.PageUrl, Title: row.PageTitle, Text: row.PageText, Truncated: row.PageTruncated},
 		CreatedAt: row.CreatedAt.Time}, true, nil
 }
 
