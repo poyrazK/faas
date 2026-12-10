@@ -20,8 +20,8 @@ class DeploymentDependencyPin:
     app_id: str
     deployment_id: str
     kind: DeploymentDependencyPinKind | Unset = UNSET
-    """Absent for a dependency that must serve. image (build gates only, ADR-20261209221722): the build reads that
-    deployment's built image and waits only for its build to succeed."""
+    """Absent for a dependency that must serve. image (build gates only): the build reads that deployment's built
+    image and waits only for its build to succeed."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

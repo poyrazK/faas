@@ -25,7 +25,7 @@ var errServiceImageUnavailable = errors.New("service image unavailable")
 
 // exportBuildImage stores the build's OCI archive when its options ask for it.
 func (b *Builderd) exportBuildImage(ctx context.Context, app state.App, dep state.Deployment, layerPath string) error {
-	if !declaredDockerfileBuild(app, dep).ExportImage {
+	if options := declaredDockerfileBuild(app, dep); options == nil || !options.ExportImage {
 		return nil
 	}
 	if b.sourceStorage == nil {

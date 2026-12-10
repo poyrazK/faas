@@ -10,7 +10,7 @@ export type DeploymentDependencyPin = {
   app_id: string;
   deployment_id: string;
   /**
-   * Absent for a dependency that must serve. image (build gates only, ADR-20261209221722): the build reads that deployment's built image and waits only for its build to succeed.
+   * Absent for a dependency that must serve. image (build gates only): the build reads that deployment's built image and waits only for its build to succeed.
    */
   kind?: 'image';
 };
