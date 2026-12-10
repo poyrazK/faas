@@ -121,6 +121,7 @@ without a webhook receiver
 | `gregale.budgets` | `budget.threshold_crossed`, `budget.stopped` | A financial budget crosses a threshold, or stops work | `policy_id`, `revision`, `period_start`; `threshold_millicents`, or `period_end` and `resume_rule` |
 | `gregale.postgres` | `postgres.ready`, `postgres.failed`, `postgres.deleted` | A managed database becomes ready (after it is created, and again after each change such as a resize; `previous_state` tells them apart), fails or is deleted | `database_id`, `state`, `previous_state`; `error_code` on failure |
 | `gregale.domains` | `domain.verified`, `domain.certificate_issued`, `domain.certificate_failed` | A custom domain verifies, or its certificate is issued or fails | `app_id`, `domain`; `cert_expires_at` when issued |
+| `gregale.email` | `email.delivered`, `email.bounced`, `email.complained`, `email.deferred`, `email.expired`, `email.suppressed` | A recipient of a message sent with [Gregale email](email.md) is accepted by the receiving server, bounces, complains, is deferred for a retry, expires undelivered or is skipped as suppressed | `message_id`, `recipient_id`, `domain`; `code` (a machine code such as `dsn_5.1.1` or `smtp_450`) when there is one |
 | `gregale.storage` | `object.created`, `object.removed` | See [object storage events](object-storage.md#events-and-notifications) | |
 
 `environment` is `production` for production deployments and issues,
