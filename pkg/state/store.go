@@ -377,6 +377,8 @@ var ErrRolloutAmbiguous = errors.New("state: rollouts are in progress in more th
 // The store applies all requested gates with the expected-step CAS, traffic
 // rebalance, rollout completion, and audit insert atomically.
 type CanaryAdvanceParams struct {
+	ComparisonAdvance   *api.ComparisonCanaryAdvanceGuard
+	ComparisonApproval  *ComparisonAdvanceExecutionClaim
 	ProfileGateOverride *api.ProfileGateOverride
 	ProfileGateDecision *api.ProfileCanaryGateDecision
 	// Only the worker may request a preplanned zero-traffic recovery.
@@ -572,6 +574,14 @@ const (
 	// sandbox templates (their build apps) than Limits.SandboxTemplatesMax
 	// (ADR-20261027090013).
 	QuotaErrorKindSandboxTemplates QuotaErrorKind = "sandbox_templates"
+	// QuotaErrorKindRedisCaches trips when an account would hold more managed
+	// Redis caches (their apps) than api.RedisCachesMax (ADR-20261116192126
+	// amendment 4).
+	QuotaErrorKindRedisCaches QuotaErrorKind = "redis_caches"
+	// QuotaErrorKindConsumerCredentialFields trips when an app would declare
+	// more than api.ConsumerCredentialFieldsMax consumer credential fields
+	// (ADR-20261206150000).
+	QuotaErrorKindConsumerCredentialFields QuotaErrorKind = "consumer_credential_fields"
 )
 
 type QuotaError struct {
@@ -601,6 +611,10 @@ func (e *QuotaError) Error() string {
 			return fmt.Sprintf("state: cron runs too often for the plan (limit=%d/hour, observed=%d/hour)", e.Limit, e.Observed)
 		}
 		return fmt.Sprintf("state: cron quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
+	case QuotaErrorKindConsumerCredentialFields:
+		return fmt.Sprintf("state: consumer credential field quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
+	case QuotaErrorKindRedisCaches:
+		return fmt.Sprintf("state: Redis cache quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
 	case QuotaErrorKindOpenAPIImports:
 		if e.NotAllowed {
 			return "state: openapi_imports not allowed on this plan"
@@ -1131,6 +1145,9 @@ type DeploymentActivationLocker interface {
 // customer-intent tables through the methods it is given.
 type Store interface {
 	OrgAccessStore
+	// WAFEmergencyExclusionReader is required so gatewayd-internal reads
+	// customers' exclusions from any store (ADR-20261202210153).
+	WAFEmergencyExclusionReader
 	OperatorObservabilityReader
 	OperatorAlertHistoryStore
 	OperatorAlertTriageWriter
@@ -2641,6 +2658,7 @@ type Store interface {
 	ProjectEnvironmentBySlug(ctx context.Context, accountID, projectID, slug string) (ProjectEnvironment, error)
 	CreateProjectEnvironment(ctx context.Context, env ProjectEnvironment) (ProjectEnvironment, error)
 	UpdateProjectEnvironmentProtection(ctx context.Context, accountID, projectID, slug string, protected bool) (ProjectEnvironment, error)
+	UpdateProjectEnvironmentProtectionSettings(ctx context.Context, accountID, projectID, slug string, update ProjectEnvironmentProtectionUpdate) (ProjectEnvironment, error)
 	// DeleteProjectEnvironment removes an unprotected, non-production
 	// environment when it has no live releases. Scoped app variables and
 	// ordinary secrets plus related configuration/approval rows are removed;
@@ -6762,6 +6780,10 @@ type Store interface {
 	// cardinality, and split-window regression calculations.
 	ListRequestTelemetryDependencySpans(ctx context.Context, arg sqlc.ListRequestTelemetryDependencySpansParams) ([]sqlc.ListRequestTelemetryDependencySpansRow, error)
 
+	// ListReleaseCompareTraceSamples reads a bounded set of individually
+	// retained requests for one exact deployment, route, and interval.
+	ListReleaseCompareTraceSamples(ctx context.Context, arg sqlc.ListReleaseCompareTraceSamplesParams) ([]sqlc.ListReleaseCompareTraceSamplesRow, error)
+
 	// RequestTelemetryCoverage backs GET /v1/apps/{slug}/debug/coverage.
 	// It reports weighted observed rows and the optional debugger signals
 	// attached to them. The query intentionally has no inferred denominator
@@ -7156,7 +7178,14 @@ type CustomerEventFilter struct {
 	KindPrefix       string
 	AppID            string
 	Since            time.Time
-	Limit            int
+	// Until, when set, is the exclusive upper bound on event time, so a
+	// past window is not crowded out by newer events.
+	Until time.Time
+	Limit int
+	// AppScopedOnly keeps events that carry data.app_id and are not
+	// sign-in (auth.*) events, inside the query so the limit counts only
+	// them (prod hunt r90: a caller without admin reads app events only).
+	AppScopedOnly bool
 }
 
 const (

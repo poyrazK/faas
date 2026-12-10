@@ -38,6 +38,19 @@ permissions so an agent can follow its work. Existing `apps:read` keys retain
 Runs read access, and existing `deploy:write` keys retain submit/cancel access.
 Both scopes remain account-wide; they do not bind a key to an individual run.
 
+For an agent that only needs a sandbox, mint a key with `sandboxes:write`:
+
+```sh
+gregale key create sandbox-agent --scopes sandboxes:write
+```
+
+`sandboxes:write` creates, drives and closes sandbox sessions, runs
+disposable sandbox jobs, and manages their snapshots, browser and desktop profiles, recordings and egress proxies;
+it includes `sandboxes:read`. It cannot deploy, and a sandbox linked to an app
+still needs `apps:read`. Creating or deleting a sandbox template needs
+`deploy:write`. Existing `apps:read` and `deploy:write` keys keep their
+sandbox access.
+
 For an agent that uses Gregale's hosted MCP server without a browser, such as
 one in CI, mint an agent key:
 
@@ -124,6 +137,7 @@ can. Common scopes:
 | `env:read` / `env:write` | Read or change configuration variables. |
 | `usage:read` | Read usage and cost. |
 | `runs:read` / `runs:write` | Inspect, or submit and cancel, disposable runs. |
+| `sandboxes:read` / `sandboxes:write` | Inspect, or create, drive and close, sandbox sessions and their snapshots, profiles, recordings and egress proxies. |
 | `agent` | Open the hosted MCP server; see [headless agents](mcp.md#headless-agents-with-an-agent-key). |
 
 Scopes limit what a key can do through the Gregale API, not traffic to your
@@ -240,6 +254,17 @@ signed in to that Gregale account, click **Verify email**, and wait for
 **Sign in with the correct account** to return to the confirmation page.
 Then run `gregale login` again if you were authorizing the CLI.
 
+Without a browser (a CI job, or a coding agent that signed up with
+`gregale signup --password-stdin` and reads its own mailbox), pass the link to
+the CLI: `gregale account email verify 'https://…/v1/auth/verify-email?token=…'`
+(its path or the bare token work too; copy it from the decoded mail, not the
+raw quoted-printable source). It calls `POST /v1/auth/verify-email/confirm`
+with the CLI's own full-access key, which proves the account the way the
+signed-in browser does. A link sent for a different account is refused and
+stays usable, and so is a link from another Gregale than the one the CLI uses
+(`verification_link_other_server`): the token only ever goes to the CLI's own
+API.
+
 If someone else signed up with your address, use **Forgot password** or
 request a sign-in link to claim the account. Send a new 24-hour verification
 link from the CLI verification prompt, the account page, or with
@@ -318,6 +343,10 @@ permissions; see [the Action guide](../.github/actions/environment-preflight/REA
 PR previews (`GET /v1/preview/{slug}` and its environment), and nothing else.
 Under a policy Gregale created it is issued to any run of the repository,
 pull request runs included, for an app bound to it.
+`capability: preview-verify` grants `previews:verify` for one recorded PR
+preview. Exchange from a GitHub `pull_request` workflow and name its parent
+app in `app`. The signed PR ref selects the preview. Use the PR head SHA with
+[the preview verification command](preview-environments.md#verify-a-protected-pr-preview).
 
 For GitHub Actions, first-use account lookup accepts both the legacy
 `repo:OWNER/REPO:...` subject and GitHub's immutable

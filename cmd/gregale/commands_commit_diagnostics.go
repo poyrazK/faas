@@ -116,6 +116,8 @@ func commitRecoveryAction(code string) string {
 		return "Inspect blocked events, correct unaccepted rows and request replay."
 	case "replay_pending":
 		return "Inspect pending replays and event leases. The relay retries deferred replays on later source polls."
+	case "receipt_capacity":
+		return "Contact Gregale support to review the account receipt limit. Keep pending events for automatic retry."
 	case "handoff_pending":
 		return "Check destination readiness, Operations capacity and platform database health."
 	case "healthy":
@@ -210,14 +212,16 @@ func inspectCommitEvent(ctx context.Context, client commitReadClient, sourceID, 
 		return out, err
 	}
 	sourceFresh := commitwork.ObservationFresh(source.LastCheckedAt, now, source.PollIntervalMS)
-	blockedObserved := source.RelayStatus == "blocked_events" ||
-		(source.RelayStatus == "replay_pending" && source.BlockedEvents != nil && *source.BlockedEvents > 0)
+	blockedObserved := source.RelayStatus == "blocked_events"
+	if source.BlockedEvents != nil {
+		blockedObserved = *source.BlockedEvents > 0
+	}
 	for _, item := range blocked.Items {
 		if item.EventID == event {
 			out.Blocked = &item
 			out.DatabaseCommit = "observed"
 			out.Observation = "The relay previously observed this committed row; the blocked snapshot may be stale."
-			if sourceFresh && blockedObserved && commitwork.ObservationFresh(&item.ObservedAt, now, source.PollIntervalMS) {
+			if source.Enabled && sourceFresh && blockedObserved && commitwork.ObservationFresh(&item.ObservedAt, now, source.PollIntervalMS) {
 				out.Acceptance = "blocked"
 				out.Action = "Correct the unaccepted source row and request replay with the same event ID."
 				if item.Code == "event_schema_rejected" {

@@ -2064,6 +2064,17 @@ message InstanceStats {
   // connections (idle_inbound_flows_only_enabled). Absent on older nodes
   // and when the reader cannot split directions; zero is a real value.
   google.protobuf.Int64Value open_inbound_conns = 32;
+  // True when vmmd could not read conntrack for this sample: open_conns is
+  // then 0 but not a real zero, and open_inbound_conns is unset. False on
+  // older nodes, whose open_conns keeps its old meaning.
+  bool open_conns_unavailable = 33;
+  // ADR-20261205174347 §4: the VM cgroup's guest memory, anon + shmem +
+  // zswap pool bytes from memory.stat. Unlike resident_bytes
+  // (memory.current) it leaves out host page cache of the VM's drives,
+  // which is reclaimable and can double a sandbox session's figure, and it
+  // keeps a compressed guest's pool. Absent on older nodes and when
+  // memory.stat cannot be read. Additive.
+  google.protobuf.Int64Value charge_bytes = 34;
 }
 
 message HTTPAdmissionEnforcement {
@@ -2670,6 +2681,13 @@ message EdgeSecretHeader {
   string secret_app_id = 3;
   // secret_id is the edge_rule_header_secrets row.
   string secret_id = 4;
+  // consumer_id and credential_name (ADR-20261206150000) name a consumer's
+  // upstream credential instead: secret_app_id is the instance's app and
+  // secret_id is empty, so a vmmd that predates them refuses the reference
+  // and the request fails closed. vmmd opens it with secretd's
+  // OpenConsumerCredential.
+  string consumer_id = 5;
+  string credential_name = 6;
 }
 
 // ForwardHTTPStreamResponse is one frame on the server→client
@@ -3612,6 +3630,29 @@ message RunSandboxPause {
   string capture_id = 1;
 }
 
+// RunSandboxLocale is a browser session's locale, timezone and location
+// (ADR-20261204171327 §3): empty strings and has_geo false are unset.
+message RunSandboxLocale {
+  string locale = 1;
+  string timezone = 2;
+  bool has_geo = 3;
+  double latitude = 4;
+  double longitude = 5;
+  int32 accuracy_m = 6;
+}
+
+// RunSandboxDevice is the device a browser session's pages render as
+// (ADR-20261205144118 §3): has_viewport false and an empty user_agent are
+// unset.
+message RunSandboxDevice {
+  bool has_viewport = 1;
+  int32 width = 2;
+  int32 height = 3;
+  double scale = 4;
+  bool mobile = 5;
+  string user_agent = 6;
+}
+
 message RunSandboxStart {
   string instance = 1;
   string sandbox_id = 2;
@@ -3709,6 +3750,42 @@ message RunSandboxStart {
   // browser_profile is the session's browser profile, loaded before booted
   // and saved on a clean close when read_write (ADR-20261128180713 §2).
   RunSandboxBrowserProfile browser_profile = 31;
+  // recording records the session's browser (ADR-20261201081510 §1); vmmd
+  // uploads each closed segment through a browser_recording persist.
+  RunSandboxRecording recording = 32;
+  // egress_proxy_id and egress_proxy_sealed are a web session's customer
+  // egress proxy (ADR-20261202083459 §1): its URL sealed by apid to the
+  // fleet recipient, bound to the id. vmmd opens it and registers it with
+  // the agent egress gateway's proxy; a node that cannot refuses the
+  // session (egress_proxy_unavailable), never sending it out unproxied.
+  string egress_proxy_id = 33;
+  bytes egress_proxy_sealed = 34;
+  // ADR-20261204171327 §3: the browser's locale, timezone and location,
+  // which vmmd puts in gregale-browser's start command.
+  RunSandboxLocale locale = 35;
+  // ADR-20261205144118 §3: the browser's viewport and user agent, which
+  // vmmd puts in gregale-browser's start command.
+  RunSandboxDevice device = 36;
+  // ADR-20261206083500 §3: the browser keeps bodies in its network capture,
+  // up to the plan's budget; vmmd puts both in gregale-browser's start
+  // command.
+  bool browser_capture_bodies = 37;
+  // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
+  // dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
+  // gregale-browser's start command.
+  string browser_dialogs = 38;
+  // credentials_sealed are a session's brokered credentials and CA, sealed by
+  // apid to the fleet recipient bound to credentials_set, the id apid drew
+  // for the session's credentials, which a fork keeps (ADR-20261208174206
+  // §6). vmmd opens them, puts the
+  // placeholders and the CA in the guest (egress_trust) and the values in
+  // its agent egress registration; the guest never sees a value.
+  bytes credentials_sealed = 45;
+  string credentials_set = 46;
+  // ADR-20261207161113 §3: guest-init starts a Docker Engine (docker_start)
+  // after the boot or restore, before the session is ready. A session
+  // restoring its own pause capture already runs it.
+  bool docker = 39;
 }
 
 // RunSandboxAction is one browser action on a live session
@@ -3750,6 +3827,131 @@ message RunSandboxAction {
   int64 wait_ms = 15;
   repeated string paths = 16;
   int32 tab = 17;
+  // desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4):
+  // vmmd runs gregale-desktop act with the command they make, then a
+  // screenshot. Its text is type's, its direction scroll's.
+  RunSandboxDesktopAction desktop = 18;
+  // mcp_tool and mcp_arguments are an mcp action's Playwright MCP call
+  // (ADR-20261202083459 §4): one of api.SandboxBrowserMCPTools and its
+  // arguments as JSON object text. vmmd checks them with
+  // api.ValidateSandboxBrowserMCPCall and passes the arguments after "--".
+  string mcp_tool = 19;
+  string mcp_arguments = 20;
+  // capture is a capture read's fields (ADR-20261206083500 §4).
+  RunSandboxCaptureRead capture = 21;
+  // dialog answers the tab's open JavaScript dialog, or the first one the
+  // action opens (ADR-20261206152828 §3).
+  RunSandboxDialogAnswer dialog = 22;
+  // storage_state is a storage_state_import's or storage_state_export's
+  // workspace file (ADR-20261206194509 §2).
+  RunSandboxStorageState storage_state = 23;
+  // exec is an exec session action's fields (ADR-20261207200000 §2):
+  // exec, file_read, file_write or file_list.
+  RunSandboxExecAction exec = 24;
+  // full_page makes the screenshot the whole page, not the viewport
+  // (ADR-20261208072512 §1).
+  bool full_page = 25;
+  // pdf is a pdf action's workspace file and print options as the JSON of
+  // api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
+  // api.ValidateSandboxBrowserPDF. Empty: the defaults.
+  bytes pdf = 26;
+}
+
+// RunSandboxStorageState is a storage state action's workspace file and, for
+// an import, whether to delete it once read (ADR-20261206194509 §2). vmmd
+// validates it with api.ValidateSandboxBrowserStorageState.
+message RunSandboxStorageState {
+  string path = 1;
+  bool remove = 2;
+}
+
+// RunSandboxDialogAnswer is an action's answer to a JavaScript dialog
+// (ADR-20261206152828 §3): OK (accept) or Cancel, and a prompt's text with
+// OK. vmmd validates it with api.ValidateSandboxBrowserDialogAnswer.
+message RunSandboxDialogAnswer {
+  bool accept = 1;
+  string text = 2;
+}
+
+// RunSandboxExecAction is an exec session action's fields (ADR-20261207200000
+// §2): exec's argv (shell runs as sh -c), workdir, env and timeout_s;
+// file_read's path; file_write's path, content and mode; file_list's path
+// and depth. vmmd checks them with api.ValidateSandboxExecAction.
+message RunSandboxExecAction {
+  repeated string argv = 1;
+  string shell = 2;
+  string workdir = 3;
+  map<string, string> env = 4;
+  int32 timeout_s = 5;
+  string path = 6;
+  bytes content = 7;
+  uint32 mode = 8;
+  int32 depth = 9;
+}
+
+// RunSandboxCaptureRead is a capture read's fields (ADR-20261206083500 §4): network's
+// limit, after, url_contains and errors_only; console's limit, after and
+// level; network_body's entry; har's path. vmmd validates them with
+// api.ValidateSandboxBrowserCapture.
+message RunSandboxCaptureRead {
+  int32 limit = 1;
+  int64 after = 2;
+  string url_contains = 3;
+  bool errors_only = 4;
+  string level = 5;
+  int64 entry = 6;
+  string path = 7;
+}
+
+// RunSandboxDesktopAction is a desktop action's fields.
+message RunSandboxDesktopAction {
+  // x and y are the screen point of a click, move, drag start or scroll
+  // (has_point); to_x and to_y a drag's end.
+  int32 x = 1;
+  int32 y = 2;
+  bool has_point = 3;
+  int32 to_x = 4;
+  int32 to_y = 5;
+  // button is left, middle or right; double has a click click twice.
+  string button = 6;
+  bool double = 7;
+  // amount is a scroll's wheel clicks, its direction the action's.
+  int32 amount = 8;
+  // keys are key's keys or chords (e.g. ctrl+l), pressed in order.
+  repeated string keys = 9;
+  // app and app_args are launch's program and arguments.
+  string app = 10;
+  repeated string app_args = 11;
+  // target is open's file path or URL.
+  string target = 12;
+  // settle_ms bounds the wait after the command before the screenshot; the
+  // guest ends it early once the screen is quiet (ADR-20261124075005
+  // amendment 14).
+  int32 settle_ms = 13;
+  // ADR-20261124075005 amendment 9: ref is an element of the last tree and
+  // element_action what an element action does to it (set_text's text is
+  // the action's); scope is what a tree reads, window or all, its program
+  // filter in app.
+  int32 ref = 14;
+  string element_action = 15;
+  string scope = 16;
+  // triple clicks three times (ADR-20261124075005 amendment 11); double
+  // is set with it, so a peer older than the field double clicks.
+  bool triple = 17;
+  // steps are a desktop_steps action's steps, in order (ADR-20261124075005
+  // amendment 23): vmmd runs each under act, the screen settling after
+  // it, stops at the first that fails, and answers JSON of how far they
+  // got. settle_ms is the last step's wait before the screenshot.
+  repeated RunSandboxDesktopStep steps = 18;
+}
+
+// RunSandboxDesktopStep is one step of a desktop_steps action: a step
+// kind, its text and direction, and the rest of its fields.
+message RunSandboxDesktopStep {
+  string kind = 1;
+  string text = 2;
+  string direction = 3;
+  RunSandboxDesktopAction desktop = 4;
 }
 
 // RunSandboxActionDone is an action's end: the command's exit code and
@@ -3765,6 +3967,9 @@ message RunSandboxActionDone {
   // screenshot_bytes is the size of the screenshot vmmd stored, or 0 when
   // none was asked or kept.
   int64 screenshot_bytes = 7;
+  // pdf_bytes is the size of a pdf action's PDF vmmd kept, or 0 when none
+  // was (ADR-20261208072512 §3).
+  int64 pdf_bytes = 8;
 }
 
 // RunSandboxTask is a sandbox task: a closed set of kinds, each a fixed
@@ -3950,6 +4155,13 @@ message RunSandboxBooted {
   bool egress_policy = 4;
   // reattached: a start with reattach took over the running VM.
   bool reattached = 5;
+  // egress_proxy is set when the session's VM is registered with the agent
+  // egress gateway through its customer egress proxy (ADR-20261202083459
+  // §1); agentd closes a session with a proxy that boots without it.
+  bool egress_proxy = 6;
+  // credential_broker: the VM's brokered credentials are registered and the
+  // guest trusts the session CA (ADR-20261208174206 §6).
+  bool credential_broker = 12;
 }
 
 // RunSandboxActivity reports the session's calls, at most once a second
@@ -3982,13 +4194,49 @@ message RunSandboxBrowserProfile {
   string storage_key = 3;
   bytes sealed_key = 4;
   int64 max_bytes = 5;
+  // "desktop" for a desktop profile, a desktop user's home
+  // (ADR-20261124075005 amendment 10); empty is a browser profile. vmmd
+  // refuses a kind that does not match the session.
+  string kind = 6;
+  // owner_id is the profile's owner namespace: the session's account for a
+  // personal profile, the organization for an org one
+  // (ADR-20261203195815 §1). storage_key sits under it. Empty means the
+  // session's account (callers before the field).
+  string owner_id = 7;
+}
+
+// A browser session's recording (ADR-20261201081510 §1): max_bytes is what
+// it may still store, 0 once it reached its plan's cap (the recorder then
+// keeps the action log only). A VM booted into a recording the session
+// already has continues it: first_segment numbers its next segment and
+// offset_ms continues its clock.
+message RunSandboxRecording {
+  int64 max_bytes = 1;
+  int32 first_segment = 2;
+  int64 offset_ms = 3;
 }
 
 message RunSandboxPersistRequested {
   string request_id = 1;
   // kind is what the persist writes: empty is a workspace, browser_profile
-  // a browser profile save (ADR-20261128180713 §2).
+  // a browser profile save (ADR-20261128180713 §2), browser_recording a
+  // recording segment (ADR-20261201081510 §4).
   string kind = 2;
+  // segment is the recording segment a browser_recording persist uploads.
+  RunSandboxRecordingSegment segment = 3;
+}
+
+// RunSandboxRecordingSegment is one closed recording segment: its number
+// (from 1), the milliseconds it covers since the recording started, its
+// frames, its size in the guest, and whether the recorder stopped taking
+// frames at the cap.
+message RunSandboxRecordingSegment {
+  int32 n = 1;
+  int64 start_ms = 2;
+  int64 end_ms = 3;
+  int32 frames = 4;
+  int64 bytes = 5;
+  bool truncated = 6;
 }
 
 // RunSandboxPersistGrant is agentd's answer: a snapshot reserved under
@@ -4013,6 +4261,8 @@ message RunSandboxPersistDone {
   bool failed = 5;
   // sealed_key is a browser profile save's crashcrypt key, sealed.
   bytes sealed_key = 6;
+  // Present for workspace captures that measured the unpacked size.
+  optional int64 unpacked_bytes = 7;
 }
 
 // RunSandboxPersistRecorded: agentd recorded the snapshot as ready, or
@@ -4040,6 +4290,8 @@ message PersistSandboxWorkspaceRequest {
   // path is the directory to archive, relative to /workspace; empty is the
   // whole workspace.
   string path = 3;
+  // Optional job archive attempt, used to reconcile a lost response.
+  string archive_attempt_id = 4;
 }
 
 message PersistSandboxWorkspaceResponse {
@@ -4598,6 +4850,7 @@ message DatabaseControlRequest {
   DatabaseTableHealthOptions table_health_options = 15;
   string autovacuum_profile = 16;
   int64 autovacuum_revision = 17;
+  int32 session_pid = 18;
 }
 
 // DatabaseImport names an import's source. vmmd relays the guest's
@@ -4713,6 +4966,17 @@ message DatabaseActivitySample {
     repeated int32 blocking_pids = 2;
   }
   repeated BlockedSession blocked_sessions = 9;
+  message BlockerSession {
+    int32 pid = 1;
+    string state = 2;
+    optional int64 transaction_age_ms = 3;
+    bool waiting_on_lock = 4;
+    string application_name = 5;
+    string wait_event_type = 6;
+    string wait_event = 7;
+    google.protobuf.Timestamp backend_start = 8;
+  }
+  repeated BlockerSession blocker_sessions = 10;
 }
 
 message DatabaseSessionSample {
@@ -4726,8 +4990,10 @@ message DatabaseSessionSample {
     string wait_event = 5;
     string application_name = 6;
     string target_id = 7;
+    google.protobuf.Timestamp backend_start = 8;
   }
   repeated Session sessions = 3;
+  int32 selected_pid = 4;
 }
 
 message DatabaseAutovacuumSettings {

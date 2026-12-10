@@ -79,6 +79,126 @@ across restarts. Framework config edits are handled by the framework's watcher.
 Project tools in `node_modules/.bin`, `.venv/bin`, and `venv/bin` are on PATH;
 install your application's dependencies before starting it.
 
+### Reproduce a GitHub PR preview
+
+Run from a clean checkout of the preview's repository at the full PR head SHA.
+Your Gregale session needs read access to the preview.
+
+```sh
+gregale dev --local --from-preview pr-42-shop-api --head "$PR_HEAD_SHA" --env-file .env.dev
+```
+
+The CLI checks the repository and head, then starts the preview's workload
+directory. Use `--path` to select a checkout from another directory. Missing
+configuration is reported by key name before the app starts. Supply local test
+values through the shell or `--env-file`. The selected env file may be untracked.
+Its values stay on your machine, and the CLI fetches no remote secret values or
+remote dev-session bindings. Add `--offline --postgres` to provide a local
+`DATABASE_URL`.
+
+Omit `--env-file` when you already have the required values or the preview has
+no requirements. Once the app is running, source edits reload as usual.
+
+Use the deployment ID to select an earlier release after the PR advances.
+The CLI checks the deployment's recorded repository, commit, and workload
+directory against your checkout. It reads the required input names from
+that checkout's declarations.
+
+You can also paste the signed-in deployment or failed-request link. It selects
+the same exact release, including after the PR advances.
+
+```sh
+gregale --json dev --local --from-preview "$FAILED_RELEASE_URL" --check
+```
+
+```sh
+gregale --json dev --local --from-preview pr-42-shop-api --deployment "$DEPLOYMENT_ID" --check
+```
+
+For a local HTTP app, `--check` runs the deployment's recorded GET once and
+stops the app. The command succeeds when the local and recorded HTTP statuses
+match, including when both are failures. The JSON result identifies the
+selected deployment, commit, path, and both statuses. Omit `--check` to keep
+local dev running.
+
+### Check a preview fix before deploying
+
+Prepare a separate checkout at the failed release's commit. The dashboard
+regression page and MCP fix handoff provide the command.
+
+```sh
+gregale --json preview checkout "$FAILED_RELEASE_URL" --path ../preview-repair --fetch --reproduce
+# Edit the workload in the repair checkout.
+gregale --json dev --local --from-preview "$FAILED_RELEASE_URL" --path ../preview-repair --check-fix
+```
+
+The repair checkout has its own Git metadata and a detached HEAD.
+`--fetch` lets you start from an empty directory or a shallow clone by
+fetching the recorded commit directly into the repair checkout when needed.
+For private repositories, configure a local Git HTTPS credential helper with
+access to the repository. Use `--source` to select an existing local
+checkout of the repository from a different directory. The JSON result includes
+the workload directory, the recorded and observed HTTP statuses, and the
+fix check command using the new checkout's absolute path. Supply local
+test values in the shell or with `--env-file`. If the check is blocked or
+the HTTP status differs, use `resume_command` to retry the prepared
+checkout. A matched failure such as HTTP 503 exits successfully.
+When the fix is ready, commit it and run the returned `submit_fix_command`.
+Sign in with the GitHub CLI for the PR lookup and configure Git HTTPS
+credentials that can push to the repository.
+
+```sh
+gregale preview fix submit "$FAILED_RELEASE_URL" --path ../preview-repair --json
+```
+
+Review the repository, PR branch, live head, and the exact commit to push.
+Run the returned `apply_command` to approve the fast-forward push and start
+tracking. If the command is interrupted, retry that same command. If the PR
+head changes before the fix lands, run `submit-fix` again to review the change.
+Submission supports open same-repository PRs from a feature branch.
+
+Add `--publish-comparison` when creating the plan to review GitHub publication
+alongside the push. After you run the approved command, Gregale waits for
+verification in the background and updates the existing preview check with
+the verdict and signed-in comparison link. The tracking link reports the
+publication status. If the PR head moves first, the link still opens the
+selected releases and the newer check keeps its own result.
+
+If you already pushed the fix yourself, use `track_fix_command` to track it.
+Save the returned `tracking_url`. It opens the pending status and then the
+comparison for the first preview deployment of that fix commit. Reopening the
+same link with `gregale preview fix track "$TRACKING_URL" --json` keeps the
+selected deployment through later rebuilds and PR pushes.
+
+For Node app previews with a recorded npm process failure, the same checkout
+command replays `npm ci` and `npm run build` in a temporary source copy.
+The workload must have a package lock and a build script. The command uses
+the local Node toolchain and reports the recorded step, both exit codes, and
+local build output in `build_reproduction`. Use the returned check command
+to retry, or run `gregale preview build check "$FAILED_RELEASE_URL" --path
+../preview-repair --fix` after editing. The local replay uses a separate npm
+cache and does not pass the shell's environment values into the build.
+After pushing, `track-fix` or `verify-fix` can reopen the two deployment IDs and report
+`build_verified` when the fix's build stage completed.
+The failed commit's **gregale-preview** check links directly to **Start repair**
+for supported npm failures. On the signed-in comparison page for the current
+live fix, **Publish comparison to PR** adds the build verdict and exact release
+link to the fix commit's existing check.
+
+The CLI uses the failed release's workload directory and checks that the
+local `gregale.verify.yaml` has the same canonical digest. It runs the
+selected GET once and stops the app. If the check uses header secrets,
+supply local test values through the shell or `--env-file`.
+For checkout and preflight errors, the CLI includes the expected repository,
+commit and workload directory alongside the missing input or runtime.
+
+Exit 0 means the local check got a 2xx response. Exit 1 means the response
+failed the check or the CLI could not complete it. JSON identifies the
+baseline deployment and commit, local commit and uncommitted changes,
+request path, recorded status, and local status when observed.
+A missing, invalid, or changed contract returns `status: "contract_changed"`
+with a reason before the app starts.
+
 ### Tool checks before start and reload
 
 Before connecting remote resources or starting/resetting offline Docker
@@ -136,6 +256,76 @@ the underlying setting; an empty or comment-only file clears all file
 overrides. Invalid, missing, or symlinked files leave the current processes
 running and report an error without echoing values. Fix the file and save to
 retry. `--no-reload` disables these CLI restarts too.
+
+## Run a Compose project locally
+
+In a directory whose Compose file has a service with a Dockerfile or an
+image, `--local` runs the whole project with your local Docker, wired the way
+Gregale wires it:
+
+```sh
+gregale dev --local                    # datastores from your developer session
+gregale dev --local --offline          # every datastore in a local container
+gregale dev --local --offline --reset  # same, with their data wiped first
+```
+
+- **Containers.** Each Dockerfile or image service runs as Gregale starts it
+  (linux/amd64, `PORT`, its Compose `command`, `entrypoint`, `user`,
+  `working_dir` and memory limit) on one project network. Its serving port is
+  published at `http://localhost:<port>`: `--port` (default 8787) for the
+  first service, the next free ports for the others. Their logs are printed
+  with the service name in front.
+- **Source services.** A service with neither (Gregale builds it from
+  source) runs on this machine like a [local HTTP app](#run-http-apps-locally),
+  with its development or start command.
+- **Datastores.** By default a Compose Postgres service is replaced by your
+  developer session's Postgres (see [the session's data](#the-sessions-data-for-a-compose-project)
+  below), and the session's buckets are given to every service. Any other datastore, and
+  Postgres when the session has none, runs from its Compose definition in a
+  local container. `--offline` (or `--no-remote`) runs every datastore
+  locally. Local datastores keep their data in a Docker volume between runs;
+  `--reset` wipes it.
+- **Environment.** Each service gets its Compose `environment:`, a URL to
+  each datastore it uses under the key it uses (`DATABASE_URL`, `REDIS_URL`),
+  `GREGALE_SERVICE_<NAME>_URL` and `_HOST` for each service it depends on,
+  your developer session's values, then the `--env-file` (default
+  `dev.env_file`), which wins.
+- **Reload.** Saving a file in a build service's context (`.dockerignore` is
+  honoured) rebuilds that image and restarts only its container. A failed
+  build keeps the previous container running. Saving the env file restarts
+  every container. `--no-reload` turns this off.
+
+Ctrl-C removes the containers and the project network; datastore volumes
+stay. Service URLs use each service's own port, not Gregale's service proxy,
+and there is no pause, snapshot or memory accounting: check those with
+`gregale dev`. A Compose value that names a sibling by host name
+(`API_URL: http://api:8080`) works between containers but not from a
+source service; use `GREGALE_SERVICE_API_URL` there. `--watch-command`,
+`--postgres` and `--bucket` are for a single app or functions and are refused
+by `gregale dev --local` in a Compose project. A Compose file of datastores
+only keeps the single-app behaviour above.
+
+### The session's data for a Compose project
+
+Without `--local`, `gregale dev --postgres` or `gregale dev --bucket NAME` in
+the Compose project's directory creates (or renews) that directory's
+developer session with a database and buckets, and deploys nothing:
+
+```sh
+gregale dev --postgres --bucket uploads   # once, or to renew the session
+gregale dev --local                       # runs the project against them
+gregale dev --stop                        # removes the session, its database and buckets
+```
+
+`gregale dev --local` then connects to the session's database with a login
+of its own: a `read_write` login as `DATABASE_URL` and a `migration` login as
+`MIGRATION_DATABASE_URL`, through a local relay that verifies the database's
+TLS. The logins are dropped when you stop, and expire at the end of the
+session's lease or after 12 hours, whichever is first. A session holds at
+most 4 of them at a time. The session expires at the end of its lease (set
+it with `--ttl`) and takes its database and buckets with it; run the command
+again to renew it. `--debug`, `--watch`, `--go-command`, `--postgres-seed`
+and `--once` need a deployed app and are refused here.
 
 ## Run functions locally
 

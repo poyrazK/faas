@@ -8,6 +8,7 @@ import type { SecretRuntimeReloadObservation } from './SecretRuntimeReloadObserv
  * A sealed secret envelope: key name, sealed ciphertext (server can't read it), version, and timestamps. Scope is the env-scope the row belongs to. Older clients see scope='default' echoed on every row.
  */
 export type AppSecretResponse = {
+  value_changed_at?: string;
   /**
    * Present on writes: the config revision recorded and the config guard watching it.
    */
@@ -15,9 +16,9 @@ export type AppSecretResponse = {
   key: string;
   scope: string;
   /**
-   * Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope.
+   * Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope; build values reach builds only.
    */
-  secret_class: 'persistent' | 'ephemeral';
+  secret_class: 'persistent' | 'ephemeral' | 'build';
   created_at: string;
   updated_at: string;
   /**

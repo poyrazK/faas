@@ -24,6 +24,10 @@ type createBody struct {
 	api.CreateSandboxRequest
 	Manifest json.RawMessage `json:"manifest"`
 	Env      json.RawMessage `json:"env"`
+	// desktop marks a create that named preset desktop: a preset session on
+	// the shared desktop base (ADR-20261124075005 amendment 2).
+	desktop bool
+	// Only job admission pins a build. Ordinary sessions follow the live template.
 }
 
 // notYet names each field sessions do not take yet, and what to use.
@@ -49,6 +53,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		}
 	}
 	in := body.CreateSandboxRequest
+	if _, reserved := in.Labels[repairSession]; reserved {
+		return agentstore.SandboxAdmission{}, api.ErrValidation("the label is reserved for Gregale")
+	}
 	a := agentstore.SandboxAdmission{AccountID: acct.ID, Kind: in.Kind, Preset: in.Preset, Labels: in.Labels,
 		QueuedMax: api.AgentRunQueuedPerAccount[idx]}
 	if in.SnapshotID != "" {
@@ -58,6 +65,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		}
 		a.WorkspaceSnapshotID = id.String()
 	}
+	// proxyCountry is the named egress proxy's country, whose locale and
+	// timezone are the session's defaults (ADR-20261204171327 §2).
+	var proxyCountry string
 	checks := []func() *api.Problem{
 		func() *api.Problem { return h.validKind(acct.Plan, &a) },
 		func() *api.Problem {
@@ -68,9 +78,25 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return validTenant(&a, in.Tenant) },
 		func() *api.Problem { return validNetwork(&a, in.Network, h.WebNetwork) },
 		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network) },
+		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network, &proxyCountry) },
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
 		func() *api.Problem { return h.validBrowser(acct, &a, in) },
-		func() *api.Problem { return h.validBrowserProfile(acct, &a, in.BrowserProfile) },
+		func() *api.Problem {
+			return validDesktop(acct, h.ephemeralShape(acct.Plan), &a, in, body.desktop, h.PreviewDomain != "")
+		},
+		func() *api.Problem { return h.validBrowserProfile(ctx, acct, &a, in.BrowserProfile) },
+		func() *api.Problem { return h.validDesktopProfile(acct, &a, in.DesktopProfile, body.desktop) },
+		func() *api.Problem { return h.validRecord(acct, &a, in.Record) },
+		func() *api.Problem { return validMaxActions(acct.Plan, &a, in.MaxActions) },
+		func() *api.Problem {
+			return validLocale(&a, sessionLocaleInput{Locale: in.Locale, Timezone: in.Timezone, Geolocation: in.Geolocation}, proxyCountry)
+		},
+		func() *api.Problem {
+			return validDevice(&a, sessionDeviceInput{Device: in.Device, Viewport: in.Viewport, UserAgent: in.UserAgent})
+		},
+		func() *api.Problem { return validCaptureBodies(acct.Plan, &a, in.CaptureBodies) },
+		func() *api.Problem { return validDialogs(&a, in.Dialogs) },
+		func() *api.Problem { return h.validDocker(acct.Plan, h.ephemeralShape(acct.Plan), &a, in) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {
@@ -99,6 +125,25 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 	return a, nil
 }
 
+// validMaxActions admits a session's own action cap (ADR-20261203195815
+// §4): 1 to the plan's SandboxBrowserActionsMax, on a session that runs
+// actions.
+func validMaxActions(plan api.Plan, a *agentstore.SandboxAdmission, n int) *api.Problem {
+	limit := api.SandboxBrowserActionsMax[plan.PlanIndex()]
+	switch {
+	case n == 0:
+		return nil
+	case !a.Browser && a.Preset != api.SandboxPresetDesktop:
+		return api.ErrValidation("max_actions goes with browser: true or preset desktop")
+	case n < 1:
+		return api.ErrValidation(fmt.Sprintf("max_actions must be at least 1; got %d", n))
+	case n > limit:
+		return api.ErrAgentLimit(plan, "SandboxBrowserActionsMax", limit, n)
+	}
+	a.MaxActions = n
+	return nil
+}
+
 // validPorts checks the ports exposed at create as the ports route does,
 // each once and at most the plan's SandboxExposedPortsMax.
 func (h *Handler) validPorts(acct state.Account, a *agentstore.SandboxAdmission, ports []api.ExposeSandboxPortRequest) *api.Problem {
@@ -119,6 +164,9 @@ func (h *Handler) validPorts(acct state.Account, a *agentstore.SandboxAdmission,
 		}
 		if prob := portRequestProblem(acct, p); prob != nil {
 			return prob
+		}
+		if p.WantsTCP() {
+			return api.ErrSandboxUnsupported("ports[].tcp", "expose a public TCP port once the session is up, with POST /v1/sandboxes/{id}/ports")
 		}
 		if seen[p.Port] {
 			return api.ErrValidation(fmt.Sprintf("port %d is listed twice", p.Port))
@@ -149,9 +197,12 @@ func (h *Handler) validBrowser(acct state.Account, a *agentstore.SandboxAdmissio
 		return nil
 	}
 	for _, p := range a.Ports {
-		if p.Port == api.SandboxBrowserCDPPort {
-			return nil
+		if api.IsSandboxBrowserControlPort(p.Port) && p.Visibility == api.SandboxPortPublic {
+			return privateControlPortProblem()
 		}
+	}
+	if hasPort(a.Ports, api.SandboxBrowserCDPPort) {
+		return nil
 	}
 	if max := api.SandboxExposedPortsMax[acct.Plan.PlanIndex()]; len(a.Ports) >= max {
 		return api.ErrAgentLimit(acct.Plan, "SandboxExposedPortsMax", max, len(a.Ports)+1)
@@ -284,9 +335,11 @@ func validPreset(plan api.Plan, shape api.SandboxEphemeralShape, a *agentstore.S
 			return api.ErrValidation("name one of preset, image or template")
 		}
 		a.Preset = api.SandboxPresetTemplate
-	case a.Preset == api.SandboxPresetUbuntu:
-		// Only platformImage lets ubuntu through as a preset: with the
-		// Ubuntu base on (ADR-20261128180407 amendment 2).
+	case a.Preset == api.SandboxPresetUbuntu, a.Preset == api.SandboxPresetDesktop:
+		// Only platformImage lets ubuntu through as a preset, with the
+		// Ubuntu base on (ADR-20261128180407 amendment 2), and only desktop
+		// lets desktop through, with the desktop base on (ADR-20261124075005
+		// amendment 2).
 	default:
 		preset, ok := agentpresets.Lookup(a.Preset)
 		if !ok {

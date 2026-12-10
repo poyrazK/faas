@@ -402,6 +402,10 @@ go-env: ## Machine setup (once, owner's call): bare go/gopls/golangci-lint use G
 trimpath-check: ## Static gate: no runtime.Caller(0) to find source files (module-relative under -trimpath; see GO_DEV_GOFLAGS)
 	@bash scripts/ci/check_trimpath_safe.sh $(CURDIR)
 
+.PHONY: node-trace-bundle
+node-trace-bundle: ## Rebuild pkg/sharedruntime/nodetrace/trace.cjs (ADR-20261130205742) from its lockfile; needs node + npm
+	cd pkg/sharedruntime/nodetrace && npm ci --no-audit --no-fund --ignore-scripts && node build.mjs
+
 .PHONY: clean-tmp
 clean-tmp: ## Free disk: remove go-build work dirs idle >2h in $$TMPDIR (left by killed builds); never clears the shared GOCACHE
 	@bash scripts/clean-tmp.sh
@@ -474,6 +478,11 @@ cloudflare-ranges-check: ## Compare the pinned Cloudflare ranges with Cloudflare
 ai-prices-check: ## Compare the AI gateway price catalog with LiteLLM's newest prices (network; ADR-994)
 	bash scripts/ci/check_ai_price_catalog.sh "$(CURDIR)"
 
+.PHONY: test-ai-sdk-compat
+test-ai-sdk-compat: ## Official OpenAI/Anthropic/Gemini SDKs through the AI gateway against a provider stand-in (needs Node + npm; network for npm ci)
+	cd pkg/outbound/testdata/sdk_compat && npm ci --no-audit --no-fund --ignore-scripts
+	GREGALE_AI_SDK_COMPAT=1 $(GO_TEST) -count=1 -v -run '^TestOfficialSDKsThroughTheGateway$$' ./pkg/outbound/
+
 .PHONY: cloudflare-ranges-check-test
 cloudflare-ranges-check-test: ## Exercise the Cloudflare range check offline
 	bash scripts/ci/check_cloudflare_ranges_test.sh
@@ -508,6 +517,7 @@ migrations-land: ## Merge origin/main into a migration-carrying branch: take mai
 .PHONY: agent-eval-test
 agent-eval-test: ## Unit tests of agent-eval and first-hour acceptance; no live runs (ADR-20261026152009)
 	python3 scripts/agent-eval/agent_eval_test.py
+	python3 scripts/agent-eval/desktop_eval_test.py
 	python3 -I scripts/first-hour/baseline_test.py
 	python3 -I scripts/first-hour/qualify_release_test.py
 	python3 -I scripts/first-hour/onboarding_test.py
@@ -553,6 +563,30 @@ release-scripts-check: ## Verify release.yml's moving Action tag (stable tags, f
 .PHONY: environment-preflight-action-check
 environment-preflight-action-check: ## Verify the OIDC capability and promotion gate contract in the environment preflight Action
 	@bash scripts/ci/test_environment_preflight_action.sh
+
+.PHONY: preview-verification-action-check
+preview-verification-action-check: ## Verify the protected preview and staged production Actions and release watch cards
+	@python3 -I scripts/ci/test_preview_verification_action.py
+	@python3 -IB scripts/ci/test_preview_browser_check_action.py
+	@python3 -I scripts/ci/test_staged_production_action.py
+	@node scripts/ci/rebuild-watch-card-test.mjs
+	@node scripts/ci/github-push-watch-card-test.mjs
+
+.PHONY: postgres-recovery-action-check
+postgres-recovery-action-check: ## Exercise the packaged PostgreSQL release check from a consumer checkout
+	@bash scripts/ci/test_postgres_recovery_action.sh
+
+.PHONY: postgres-schema-baseline-action-check
+postgres-schema-baseline-action-check: ## Verify PostgreSQL baseline PR checks from exact consumer commits
+	@python3 scripts/ci/test_postgres_schema_baseline_action.py
+
+.PHONY: postgres-migration-action-check
+postgres-migration-action-check: ## Verify the packaged PostgreSQL migration Action from a consumer checkout
+	@node --test scripts/ci/test_postgres_migration_action.mjs
+
+.PHONY: route-release-review-action-check
+route-release-review-action-check: ## Verify the settled window and saved artifact contract in the Routes review Action
+	@python3 -B scripts/ci/route_release_review_action_test.py
 
 .PHONY: canary-alert-test
 canary-alert-test: ## Exercise the synthetic-canary Alertmanager payload against a fixture receiver
@@ -642,8 +676,8 @@ coverage: ## Aggregate coverage/cover-shard*.out and print a sorted table per pa
 
 
 .PHONY: migrations-check
-migrations-check: ## Static legacy-contiguity + timestamp-ID checks (no Postgres needed)
-	$(GO) test -tags no_pg -race -count=1 -run 'TestMigrations' ./migrations/...
+migrations-check: ## Static legacy-contiguity + timestamp-ID checks (no Postgres needed; no -race: static checks have no concurrency)
+	$(GO) test -tags no_pg -count=1 -run 'TestMigrations' ./migrations/...
 
 RNG_ADDON_ZIG_VERSION := 0.16.0
 RNG_ADDON_FLAGS := -target x86_64-linux-gnu -shared -fPIC -nostdlib -fno-stack-protector -O2 -Wl,--build-id=none -s
@@ -793,9 +827,8 @@ e2e: ## End-to-end tests in cmd/e2e (needs Postgres reachable; metal subset via 
 	# reruns + cold-cache cold-runner edge cases.
 	$(GO) test -race -count=1 -timeout=20m ./cmd/e2e/...
 
-# E2E_GENERAL_RUN narrows e2e-general to one group (the e2e-general workflow
-# runs the two groups as separate jobs).
-E2E_GENERAL_RUN ?= ^TestE2E_(NormalPath|Routes)_
+# E2E_GENERAL_RUN narrows e2e-general to one test group.
+E2E_GENERAL_RUN ?= ^TestE2E_(NormalPath|Routes|RouteReleaseGateModes)_
 
 .PHONY: e2e-general
 e2e-general: ## Focused KVM-free general-path and routes acceptance gate (real daemons + Postgres; needs DATABASE_URL).
@@ -1267,6 +1300,10 @@ bootstrap-tenant-egress-gateway: ansible-preflight ## ADR-372: converge the tena
 bootstrap-agent-egress-gateway: ansible-preflight ## ADR-20261117185346: converge the agent egress gateway, then register every compute node with it.
 	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/agent_egress_gateway.yml
 
+.PHONY: bootstrap-gateway-observability
+bootstrap-gateway-observability: ansible-preflight ## ADR-20261117185346 amendment 2026-11-19: wg-obs, Alloy and scrape targets for the egress gateway hosts.
+	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/gateway_observability.yml
+
 .PHONY: bootstrap-postgres-standby
 bootstrap-postgres-standby: ## ADR-1344 §8: seed and converge the warm-standby PostgreSQL replica (converge the control plane first).
 	$(ANSIBLE_PLAYBOOK) -i $(ANSIBLE_INVENTORY) deploy/ansible/postgres_standby.yml
@@ -1533,7 +1570,7 @@ sqlc-check: sqlc ## CI gate: verify checked-in sqlc output matches what would be
 	  cp pkg/mcpmanagement/statepg/queries.sql pkg/mcpmanagement/statepg/schema.sql "$$tmp/pkg/mcpmanagement/statepg/"; \
 	  mkdir -p "$$tmp/pkg/ci/db"; \
 	  cp pkg/ci/db/*.sql "$$tmp/pkg/ci/db/"; \
-	  for source_package in pkg/state/toolpublicationdb pkg/referrals pkg/apid/support pkg/edgecert/certpg pkg/signd/signpg pkg/secretd/secretpg pkg/neond/neondpg pkg/releasehistory pkg/state/accountrisk pkg/state/signupfacts pkg/state/abusestrikes pkg/state/supportgrants pkg/state/realtimettl pkg/state/realtimebulk pkg/state/livekeys pkg/state/agents pkg/state/dataapiusage pkg/state/dataapibudget pkg/state/orgaccess pkg/state/resourceownership pkg/state/appquota pkg/state/applabels pkg/state/resourcelabels pkg/state/scenariopg pkg/state/scenariopgfault pkg/state/scenarioobj pkg/rehearsalpg/runtime pkg/managedpostgres/credentialprobe pkg/tasktoolbinding/probedb; do \
+	  for source_package in pkg/state/toolpublicationdb pkg/referrals pkg/apid/support pkg/edgecert/certpg pkg/signd/signpg pkg/secretd/secretpg pkg/neond/neondpg pkg/releasehistory pkg/state/accountrisk pkg/state/signupfacts pkg/state/abusestrikes pkg/state/supportgrants pkg/state/realtimettl pkg/state/realtimebulk pkg/state/livekeys pkg/state/agents pkg/state/dataapiusage pkg/state/dataapimcp pkg/state/dataapibudget pkg/state/orgaccess pkg/state/resourceownership pkg/state/orgmoves pkg/state/envchanges pkg/state/appquota pkg/state/applabels pkg/state/resourcelabels pkg/state/scenariopg pkg/state/scenariopgfault pkg/state/scenarioobj pkg/rehearsalpg/runtime pkg/managedpostgres/credentialprobe pkg/tasktoolbinding/probedb; do \
 	    mkdir -p "$$tmp/$$source_package"; \
 	    cp "$$source_package/queries.sql" "$$source_package/schema.sql" "$$tmp/$$source_package/"; \
 	  done; \
@@ -1552,7 +1589,7 @@ sqlc-check: sqlc ## CI gate: verify checked-in sqlc output matches what would be
 	  mkdir -p "$$tmp/pkg/managedpostgres/connectioncapacity"; \
 	  cp pkg/managedpostgres/connectioncapacity/queries.sql pkg/managedpostgres/connectioncapacity/schema.sql "$$tmp/pkg/managedpostgres/connectioncapacity/"; \
 	  (cd "$$tmp" && $(SQLC) generate); \
-	  for package in pkg/state/toolpublicationdb pkg/state/responsecachepublicationdb pkg/referrals/sqlc pkg/state/accountrisk/sqlc pkg/state/signupfacts/sqlc pkg/state/abusestrikes/sqlc pkg/state/supportgrants/sqlc pkg/apid/support/sqlc pkg/edgecert/certpg/sqlc pkg/signd/signpg/sqlc pkg/secretd/secretpg/sqlc pkg/apid/mailoutbox/sqlc pkg/releasehistory/sqlc pkg/internalmail/sqlc pkg/productemail/sqlc pkg/mcpmanagement/statepg/sqlc pkg/ci/db/sqlc pkg/state/realtimettl/sqlc pkg/state/realtimebulk/sqlc pkg/state/livekeys/sqlc pkg/state/agents/sqlc pkg/state/dataapibudget/sqlc pkg/state/orgaccess/sqlc pkg/state/resourceownership/sqlc pkg/state/appquota/sqlc pkg/state/scenariopg/sqlc pkg/state/scenariopgfault/sqlc pkg/state/scenarioobj/sqlc pkg/rehearsalpg/runtime/sqlc pkg/state/sqlc pkg/db/migrationsqlc pkg/managedpostgres/connectionfence/sqlc pkg/managedpostgres/copyinventory/sqlc pkg/managedpostgres/copyroles/sqlc pkg/managedpostgres/copydatabases/sqlc pkg/managedpostgres/copycontents/sqlc pkg/managedpostgres/credentialdelivery/sqlc pkg/managedpostgres/credentialprobe/sqlc pkg/tasktoolbinding/probedb pkg/managedpostgres/connectioncapacity/sqlc pkg/connectioncapacity/sqlc pkg/datapipeline/sqlc pkg/e2etest/migrationprobe/sqlc; do \
+	  for package in pkg/state/toolpublicationdb pkg/state/responsecachepublicationdb pkg/referrals/sqlc pkg/state/accountrisk/sqlc pkg/state/signupfacts/sqlc pkg/state/abusestrikes/sqlc pkg/state/supportgrants/sqlc pkg/apid/support/sqlc pkg/edgecert/certpg/sqlc pkg/signd/signpg/sqlc pkg/secretd/secretpg/sqlc pkg/apid/mailoutbox/sqlc pkg/releasehistory/sqlc pkg/internalmail/sqlc pkg/productemail/sqlc pkg/mcpmanagement/statepg/sqlc pkg/ci/db/sqlc pkg/state/realtimettl/sqlc pkg/state/realtimebulk/sqlc pkg/state/livekeys/sqlc pkg/state/agents/sqlc pkg/state/dataapibudget/sqlc pkg/state/orgaccess/sqlc pkg/state/envchanges/sqlc pkg/state/resourceownership/sqlc pkg/state/appquota/sqlc pkg/state/scenariopg/sqlc pkg/state/scenariopgfault/sqlc pkg/state/scenarioobj/sqlc pkg/rehearsalpg/runtime/sqlc pkg/state/sqlc pkg/db/migrationsqlc pkg/managedpostgres/connectionfence/sqlc pkg/managedpostgres/copyinventory/sqlc pkg/managedpostgres/copyroles/sqlc pkg/managedpostgres/copydatabases/sqlc pkg/managedpostgres/copycontents/sqlc pkg/managedpostgres/credentialdelivery/sqlc pkg/managedpostgres/credentialprobe/sqlc pkg/tasktoolbinding/probedb pkg/managedpostgres/connectioncapacity/sqlc pkg/connectioncapacity/sqlc pkg/datapipeline/sqlc pkg/e2etest/migrationprobe/sqlc; do \
 	    diff -r "$$package" "$$tmp/$$package" || \
 	      { echo "sqlc-check: generated $$package is out of sync; run 'make sqlc-generate' and commit the diff"; exit 1; }; \
 	  done
@@ -1970,6 +2007,10 @@ pre-pr: ## Pre-PR drift check: every regenerate-and-diff gate that runs in CI
 	@$(MAKE) egress-check
 	@echo "==> pre-pr: environment-preflight-action-check (OIDC scopes + promotion gate contract)"
 	@$(MAKE) environment-preflight-action-check
+	@echo "==> pre-pr: postgres-schema-baseline-action-check (reviewed digest manifest at PR head)"
+	@$(MAKE) postgres-schema-baseline-action-check
+	@echo "==> pre-pr: postgres-migration-action-check (exact PR commit-pair rehearsal)"
+	@$(MAKE) postgres-migration-action-check
 	@echo "==> pre-pr: sdk-gen (node + python SDK regenerated, no diff)"
 	@$(MAKE) sdk-gen
 	@echo "pre-pr: OK (every drift gate clean)"

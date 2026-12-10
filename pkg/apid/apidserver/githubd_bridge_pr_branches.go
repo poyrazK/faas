@@ -9,7 +9,9 @@ import (
 
 	githubdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/githubd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -99,24 +101,37 @@ func (s *server) pullRequestBranchProject(ctx context.Context, req pullRequestBr
 	return ctx, project, acct, nil
 }
 
+// environmentBranchesCapability owns environment branches in the product
+// catalog; its platform flag decides who may branch.
+const environmentBranchesCapability = "environment-branches"
+
 // pullRequestBranchesOn reports whether the project's pull requests are
-// previewed as branches, or why not.
-func (s *server) pullRequestBranchesOn(ctx context.Context, project state.Project) (string, error) {
+// previewed as branches, or why not. Branch mode is a new project's default
+// (ADR-20261113121342 amendment 2026-12-03), so a pull request whose
+// platform or account has no environment branches gets an app preview with
+// no reason (quiet = true): its check run and comment stay as they were.
+func (s *server) pullRequestBranchesOn(ctx context.Context, project state.Project, acct state.Account) (reason string, quiet bool, err error) {
 	if !s.environmentBranchPRPreviewsEnabled() {
-		return "Branch previews are not enabled on this platform, so this pull request gets an app preview.", nil
+		return "branch previews are not enabled on this platform", true, nil
+	}
+	// The route gate hides branch routes from accounts without the
+	// capability; a pull request reaches this bridge without a route.
+	subject := platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan), OrgID: project.OrgID}
+	if s.capGate != nil && !s.capGate.Enabled(environmentBranchesCapability, subject) {
+		return "environment branches are not enabled for the account", true, nil
 	}
 	policies, ok := s.store.(state.GitHubDeployPolicyStore)
 	if !ok {
-		return "Branch previews are unavailable, so this pull request gets an app preview.", nil
+		return "Branch previews are unavailable, so this pull request gets an app preview.", false, nil
 	}
 	policy, err := policies.GetGitHubDeployPolicy(ctx, project.ID, project.AccountID)
 	if err != nil {
-		return "", status.Errorf(codes.Unavailable, "GitHub deployment policy: %v", err)
+		return "", false, status.Errorf(codes.Unavailable, "GitHub deployment policy: %v", err)
 	}
 	if policy.PreviewMode != state.PreviewModeBranch {
-		return "The project previews pull requests as apps.", nil
+		return "The project previews pull requests as apps.", false, nil
 	}
-	return "", nil
+	return "", false, nil
 }
 
 func (s *server) ensurePullRequestBranch(ctx context.Context, req pullRequestBranchRequest) (*githubdpb.EnsurePullRequestBranchResponse, error) {
@@ -124,10 +139,17 @@ func (s *server) ensurePullRequestBranch(ctx context.Context, req pullRequestBra
 	if err != nil {
 		return nil, err
 	}
-	if reason, err := s.pullRequestBranchesOn(ctx, project); err != nil || reason != "" {
-		if err != nil {
-			return nil, err
+	reason, quiet, err := s.pullRequestBranchesOn(ctx, project, acct)
+	switch {
+	case err != nil:
+		return nil, err
+	case quiet:
+		// ready=false with no reason: githubd makes a plain app preview.
+		if s.log != nil {
+			s.log.Debug("githubd bridge: pull request gets an app preview", "project_id", project.ID, "pr", req.pullRequest, "reason", reason)
 		}
+		return &githubdpb.EnsurePullRequestBranchResponse{}, nil
+	case reason != "":
 		return pullRequestBranchFallback(reason)
 	}
 	store, ok := s.store.(state.ProjectEnvironmentBranchStore)
@@ -264,6 +286,18 @@ func (s *server) pullRequestBranchBuild(ctx context.Context, app state.App, scop
 		return status.Errorf(codes.Unavailable, "EnqueueBuild: branch lookup: %v", err)
 	case branch.PullRequestNumber != pullRequest:
 		return status.Errorf(codes.FailedPrecondition, "EnqueueBuild: environment %s was not made for pull request #%d", scope, pullRequest)
+	}
+	// The branch never gets production's secrets; a pr-preview change made
+	// after it was made reaches this build (ADR-20261113121342 amendment
+	// 2026-12-03b). The production store always implements previewconfig.Store.
+	if configStore, ok := s.store.(previewconfig.Store); ok {
+		synced, err := previewconfig.SyncBranch(ctx, configStore, app, scope)
+		if err != nil {
+			return status.Errorf(codes.Unavailable, "EnqueueBuild: pr-preview values for the branch: %v", err)
+		}
+		if synced.Skipped && s.log != nil {
+			s.log.Warn("environment branch: pr-preview values skipped; the project has an environment named pr-preview", notifyAppField, app.ID)
+		}
 	}
 	if err := s.reopenPullRequestBranchData(ctx, app, branch); err != nil && s.log != nil {
 		// Best effort: the build goes ahead with the branch's bindings as

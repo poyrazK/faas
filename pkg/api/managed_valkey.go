@@ -124,16 +124,12 @@ var ManagedValkeyClientDeniedCommands = append([]string{
 // after the window starts empty, like any cache cold boot.
 const ManagedValkeyHandoffWindowS = 15 * 60
 
-// ManagedValkeyCachesFor is the number of caches a plan includes. Free has
-// none (owner, 2026-11-16: Hobby and up).
+// ManagedValkeyCachesFor is the number of caches a plan includes
+// (RedisCachesMax). Free has none (owner, 2026-11-16: Hobby and up).
 func ManagedValkeyCachesFor(plan Plan) int {
 	switch plan {
-	case PlanHobby:
-		return 1
-	case PlanPro:
-		return 3
-	case PlanScale:
-		return 10
+	case PlanFree, PlanHobby, PlanPro, PlanScale:
+		return RedisCachesMax[plan.PlanIndex()]
 	default:
 		return 0
 	}
@@ -161,6 +157,16 @@ func ManagedValkeyMaxMemoryFor(plan Plan) int {
 // ManagedValkeyVMRAMMB is the instance RAM for a cache of memoryMB.
 func ManagedValkeyVMRAMMB(memoryMB int) int {
 	return memoryMB + ManagedValkeyVMOverheadMB + memoryMB/ManagedValkeyFragmentationDivisor
+}
+
+// ManagedValkeyAlwaysOnGBHours is the GB-h a cache of memoryMB uses in an
+// average month (AgentBudgetHoursPerMonth) if it never parks: billing
+// counts its VM's RAM plus 8 MB per running second, like any app (spec
+// §4.7). Rounded to the nearest GB-h; create and get print it so the cost of
+// a long idle timeout is visible (ADR-20261116192126 amendment 4).
+func ManagedValkeyAlwaysOnGBHours(memoryMB int) int64 {
+	mbHours := int64(ManagedValkeyVMRAMMB(memoryMB)+8) * AgentBudgetHoursPerMonth
+	return (mbHours + 512) / 1024
 }
 
 // ManagedValkeyHost is a cache's private service host name.
@@ -295,14 +301,14 @@ func IsManagedValkeyHandoffCommand(entrypoint []string) bool {
 
 // ErrManagedValkeyNotInPlan is the plan refusal for managed caches.
 func ErrManagedValkeyNotInPlan(plan Plan) *Problem {
-	return NewProblem(403, CodeManagedRedisNotInPlan, "Managed Redis is not included in this plan",
-		fmt.Sprintf("The %s plan includes no managed Redis caches; upgrade to Hobby or above.", plan))
+	return NewProblem(403, CodeManagedRedisNotInPlan, "Redis-compatible caches are not included in this plan",
+		fmt.Sprintf("The %s plan includes no Redis-compatible caches; upgrade to Hobby or above.", plan))
 }
 
 // ErrManagedValkeyLimit is the per-plan cache count refusal.
 func ErrManagedValkeyLimit(plan Plan, limit int) *Problem {
-	return NewProblem(403, CodeManagedRedisLimit, "Managed Redis cache limit reached",
-		fmt.Sprintf("The %s plan includes %d managed Redis cache(s); delete one or upgrade.", plan, limit)).
+	return NewProblem(403, CodeManagedRedisLimit, "Redis cache limit reached",
+		fmt.Sprintf("The %s plan includes %d Redis-compatible cache(s); delete one or upgrade.", plan, limit)).
 		WithLimit(int64(limit), int64(limit+1))
 }
 
@@ -320,16 +326,20 @@ const (
 
 // RedisCache is one managed cache on the wire.
 type RedisCache struct {
-	Name           string    `json:"name"`
-	AppID          string    `json:"app_id"`
-	MemoryMB       int       `json:"memory_mb"`
-	EvictionPolicy string    `json:"eviction_policy"`
-	IdleTimeoutS   int       `json:"idle_timeout_s"`
-	Engine         string    `json:"engine"`
-	Host           string    `json:"host"`
-	Port           int       `json:"port"`
-	Status         string    `json:"status"`
-	CreatedAt      time.Time `json:"created_at"`
+	Name           string `json:"name"`
+	AppID          string `json:"app_id"`
+	MemoryMB       int    `json:"memory_mb"`
+	EvictionPolicy string `json:"eviction_policy"`
+	IdleTimeoutS   int    `json:"idle_timeout_s"`
+	Engine         string `json:"engine"`
+	Host           string `json:"host"`
+	Port           int    `json:"port"`
+	Status         string `json:"status"`
+	// State says whether the cache's VM is running, starting or parked
+	// (prod hunt 2026-12-05: Status is the app's status, which reads
+	// "active" for a parked cache). Empty from an older apid.
+	State     string    `json:"state,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 	// BoundApps are the apps bound to the cache, sorted. Only GET
 	// /v1/redis/{name} fills it.
 	BoundApps []string `json:"bound_apps,omitempty"`
@@ -390,6 +400,9 @@ type UpdateRedisCacheRequest struct {
 type RedisCacheChange struct {
 	Cache        RedisCache `json:"cache"`
 	DeploymentID string     `json:"deployment_id"`
+	// UpToDate answers an update of a cache that already runs the current
+	// Valkey release: nothing was deployed and no connection was closed.
+	UpToDate bool `json:"up_to_date,omitempty"`
 }
 
 // BindRedisCacheRequest is POST /v1/redis/{name}/bindings.
@@ -404,6 +417,11 @@ type BindRedisCacheRequest struct {
 	// A deploy removes only manifest bindings (ADR-20261116192126
 	// amendment 3).
 	Source string `json:"source,omitempty"`
+	// Environment is the project environment the binding serves; empty is
+	// production. The variable is set in that environment only, and only
+	// that environment's deployments may connect (ADR-20261116192126
+	// amendment 5).
+	Environment string `json:"environment,omitempty"`
 }
 
 // Sources of a cache binding.
@@ -419,6 +437,9 @@ type RedisCacheBindingInfo struct {
 	EnvKey string `json:"env_key,omitempty"`
 	// Source is cli, compose or manifest.
 	Source string `json:"source"`
+	// Environment is the environment the binding serves; empty is
+	// production.
+	Environment string `json:"environment,omitempty"`
 }
 
 // managedValkeyBindingDeniedEnvKeys are variables the runtime, the shell or
@@ -447,9 +468,10 @@ func ValidateManagedValkeyBindingEnvKey(key string) *Problem {
 // RedisCacheBinding is the result of a binding. Binding also grants the app
 // the call to the cache (ADR-20261124174500).
 type RedisCacheBinding struct {
-	Cache  string `json:"cache"`
-	App    string `json:"app"`
-	EnvKey string `json:"env_key"`
+	Cache       string `json:"cache"`
+	App         string `json:"app"`
+	EnvKey      string `json:"env_key"`
+	Environment string `json:"environment,omitempty"`
 }
 
 // RedisCacheUnbinding answers DELETE /v1/redis/{name}/bindings/{app}: the
@@ -472,4 +494,14 @@ func ManagedValkeyEffectiveIdleTimeoutS(configured int) int {
 		return ManagedValkeyDefaultIdleTimeoutS
 	}
 	return min(max(configured, ManagedValkeyMinIdleTimeoutS), ManagedValkeyMaxIdleTimeoutS)
+}
+
+// RedisBindingEnvironment is the environment name a client sees for a
+// binding scope: empty for production.
+func RedisBindingEnvironment(scope string) string {
+	switch scope {
+	case "", DefaultEnvScope, "production":
+		return ""
+	}
+	return scope
 }

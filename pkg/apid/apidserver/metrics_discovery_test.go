@@ -297,6 +297,7 @@ func TestComputeDaemonMetricsDiscoveryUsesCanonicalPorts(t *testing.T) {
 		{name: "cloudflared", path: apidserver.CloudflaredMetricsDiscoveryPath, handler: srv.CloudflaredMetricsDiscovery, want: "192.0.2.2:20241", job: "cloudflared"},
 		{name: "s3-gatewayd-compute", path: apidserver.S3GatewayComputeMetricsDiscoveryPath, handler: srv.S3GatewayComputeMetricsDiscovery, want: "192.0.2.2:9096", job: "s3-gatewayd-compute"},
 		{name: "cloudflared-s3", path: apidserver.CloudflaredS3MetricsDiscoveryPath, handler: srv.CloudflaredS3MetricsDiscovery, want: "192.0.2.2:20242", job: "cloudflared-s3"},
+		{name: "agentproxyd-node", path: apidserver.AgentproxydNodeMetricsDiscoveryPath, handler: srv.AgentproxydNodeMetricsDiscovery, want: "192.0.2.2:9473", job: "agentproxyd"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -324,7 +325,7 @@ func TestComputeDaemonMetricsDiscoveryUsesCanonicalPorts(t *testing.T) {
 func TestComputeMetricsDiscoveryRecordsProducerHealth(t *testing.T) {
 	store := state.NewMemStore()
 	validTarget := "tcp://fsn-2.gregale.dev:8080"
-	if _, err := store.UpsertComputeNodeFromOperator(context.Background(), state.ComputeNode{
+	valid, err := store.UpsertComputeNodeFromOperator(t.Context(), state.ComputeNode{
 		Name:               "fsn-2.faas",
 		TargetURL:          "tcp://vmmd-2.gregale.dev:50051",
 		GatewayTargetURL:   &validTarget,
@@ -332,7 +333,8 @@ func TestComputeMetricsDiscoveryRecordsProducerHealth(t *testing.T) {
 		MemMB:              8192,
 		MaxConcurrency:     16,
 		AdmissionCeilingMB: 4096,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("upsert valid node: %v", err)
 	}
 	invalidTarget := "tcp://127.0.0.1:8080"
@@ -364,6 +366,7 @@ func TestComputeMetricsDiscoveryRecordsProducerHealth(t *testing.T) {
 		`apid_discovery_test_metrics_discovery_registry_nodes{job="gatewayd-internal"} 2`,
 		`apid_discovery_test_metrics_discovery_targets{job="gatewayd-internal"} 1`,
 		`apid_discovery_test_metrics_discovery_invalid_targets{job="gatewayd-internal"} 1`,
+		fmt.Sprintf(`apid_discovery_test_metrics_discovery_gateway_target{node_id=%q,target="fsn-2.gregale.dev:8080"} 1`, valid.ID),
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("metrics body missing %q:\n%s", want, body)
@@ -384,6 +387,36 @@ func TestComputeMetricsDiscoveryRecordsProducerHealth(t *testing.T) {
 	if !strings.Contains(body, `apid_discovery_test_metrics_discovery_requests_total{job="gatewayd-internal",outcome="forbidden"} 1`) {
 		t.Errorf("metrics body missing forbidden request count:\n%s", body)
 	}
+	// A snapshot with the same size can describe a different gateway.
+	if err := store.SetComputeNodeActive(t.Context(), valid.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := store.UpsertComputeNodeFromOperator(t.Context(), state.ComputeNode{
+		Name: "fsn-3.faas", TargetURL: "tcp://vmmd-3.gregale.dev:50051", GatewayTargetURL: &validTarget,
+		VPCPUs: 4, MemMB: 8192, MaxConcurrency: 16, AdmissionCeilingMB: 4096,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	srv.MetricsDiscoveryHandler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("replacement discovery status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	body = scrapeDiscoveryMetrics(t, ops)
+	for _, observation := range []struct {
+		nodeID string
+		want   bool
+	}{
+		{valid.ID, false},
+		{replacement.ID, true},
+	} {
+		sample := fmt.Sprintf(`apid_discovery_test_metrics_discovery_gateway_target{node_id=%q,target="fsn-2.gregale.dev:8080"} 1`, observation.nodeID)
+		if strings.Contains(body, sample) != observation.want {
+			t.Errorf("gateway snapshot presence for %s differs from expected %t", observation.nodeID, observation.want)
+		}
+	}
+
 }
 
 func scrapeDiscoveryMetrics(t *testing.T, ops *wire.OpsMetrics) string {

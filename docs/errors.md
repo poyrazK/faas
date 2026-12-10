@@ -67,6 +67,7 @@ The build or the app's start failed. `app_runtime_oom` can also appear for a rel
 | `app_runtime_oom` | The kernel killed the app for using more memory than its plan allows (the detail carries the peak). A deployment that is starting or rolling out fails and the previous release keeps serving; a live release is not failed and the instance is replaced | Raise the app's memory to at least the reported peak plus 8 MB with `gregale app <app> --ram <MB>` (your account plan sets the per-app maximum), or lower its peak memory. `gregale inspect <app>` lists kills from the last 24 hours. |
 | `app_startup_crash` | The app process exited before it became ready (the detail carries its last output lines) | Fix the error in that output; `gregale logs APP` has the full startup log. |
 | `function_init_failed` | A function's `init` hook threw, so its worker never became ready (the detail carries its error). An `init` that never finishes fails as `app_startup_timeout` | Fix the error in that output; `gregale dev --local` runs `init` the same way. See [functions](functions.md). |
+| `function_handler_not_found` | The app is a function, and the deployed source has no handler file at the path its runtime calls (the detail names it). A repository with a Dockerfile, or one that starts its own server, is a web app | Deploy it as a new web app (choose Web app or API when creating it in the dashboard, or `gregale deploy --app --name <new-slug>`), or add the handler file, or name yours with `--handler` as a path from the source root (`--handler api/index.js`). See [functions](functions.md). |
 | `execution_mode_conflict` | The app's startup behavior contradicts its `execution_mode` (a worker bound a port or exited, a job served; a worker with a push queue binding may listen for its deliveries) | Set `execution_mode` to match the app, or change its start command. |
 
 ### Requests, limits and quotas
@@ -108,6 +109,7 @@ Gregale could not get a response from the app or a platform service, so it answe
 | `unauthorized` (401) | The dashboard session or API credential is missing or expired | Sign in again or refresh the API credential, then retry. |
 | `oauth_provider_unavailable` (503) | A third-party sign-in or GitHub connection provider is unavailable on this Gregale installation | Use another sign-in method if available, retry later, or contact support to enable the provider. |
 | `verification_link_invalid` (410) | A verification link is malformed, expired, or already used | Request a new verification email and open its latest link. |
+| `verification_link_other_server` (409) | A verification link was mailed by another Gregale than the one the CLI uses (staging vs production); the link is not used up | Sign in to the Gregale that sent the email, or set `GREGALE_API_URL`, then run the command again. |
 
 ### Events and logs
 

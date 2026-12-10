@@ -7,6 +7,7 @@ package sandboxdata_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -73,8 +74,13 @@ func TestPersistAnswersTheRecordedSnapshot(t *testing.T) {
 	if p := f.vmmd.persists[0]; p.GetInstance() != "vm-1" || p.GetSandboxId() != "sbx-1" || p.GetPath() != "out" {
 		t.Fatalf("vmmd request %+v", p)
 	}
-	if rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/workspace:persist", f.token(t, placed()), nil); rec.Code != http.StatusCreated {
+	const attempt = "cc9e83d0-f35a-423f-b616-849119e5d0df"
+	if rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/workspace:persist", f.token(t, placed()), nil,
+		api.SandboxJobArchiveAttemptHeader, attempt); rec.Code != http.StatusCreated {
 		t.Fatalf("persist without a body = %d %s", rec.Code, rec.Body)
+	}
+	if got := f.vmmd.persists[1].GetArchiveAttemptId(); got != attempt {
+		t.Fatalf("archive attempt = %q, want %q", got, attempt)
 	}
 	if rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/workspace:persist", f.token(t, placed()), strings.NewReader(`{"path":"../x"}`)); rec.Code != http.StatusForbidden || len(f.vmmd.persists) != 2 {
 		t.Fatalf("persist outside the workspace = %d %s", rec.Code, rec.Body)
@@ -100,5 +106,79 @@ func TestPersistKeepsTheRefusal(t *testing.T) {
 		if rec.Code != tc.status || problemCode(t, rec) != tc.code {
 			t.Errorf("%s: persist = %d %s, want %d %s", tc.name, rec.Code, rec.Body, tc.status, tc.code)
 		}
+	}
+}
+
+// A persist whose token names no VM waits for the session's VM, as a call
+// does, instead of dialing no node; without a resumer it is the retryable 409.
+func TestPersistWithAnUnplacedToken(t *testing.T) {
+	c := placed()
+	c.NodeID, c.InstanceID = "", ""
+	f := newFixture(t)
+	if rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/workspace:persist", f.token(t, c), nil); rec.Code != http.StatusConflict ||
+		problemCode(t, rec) != api.CodeSandboxNotReady {
+		t.Fatalf("no resumer = %d %s", rec.Code, rec.Body)
+	}
+	res := &fakeResumer{pending: 1}
+	f = newFixture(t, withResumer(res))
+	res.fresh = f.token(t, placed())
+	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/workspace:persist", f.token(t, c), nil)
+	if rec.Code != http.StatusCreated || rec.Header().Get(api.SandboxTokenHeader) != res.fresh {
+		t.Fatalf("resumed persist = %d %s", rec.Code, rec.Body)
+	}
+	if len(f.vmmd.persists) != 1 || f.vmmd.persists[0].GetInstance() != "vm-1" {
+		t.Fatalf("vmmd persists %+v", f.vmmd.persists)
+	}
+}
+
+func TestWorkspaceImportUsesExclusiveArchiveOperation(t *testing.T) {
+	f := newFixture(t)
+	c := placed()
+	c.WorkspaceMaxBytes = 8
+	base := "/v1/sandboxes/sbx-1/workspace:import"
+	token := f.token(t, c)
+	for _, name := range []string{"", "/workspace", "/tmp"} {
+		rec := f.do(t, http.MethodPost, base+"?path="+name, token, strings.NewReader("tar.gz"))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("import at %q = %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if len(f.vmmd.requests()) != 0 {
+		t.Fatal("invalid imports reached the guest")
+	}
+	rec := f.do(t, http.MethodPost, base+"?path=/workspace/nested/fixture", token, strings.NewReader("tar.gz"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import = %d %s", rec.Code, rec.Body)
+	}
+	req := f.vmmd.requests()[0]
+	if req.Op != sandboxproto.OpArchiveInstall || req.Path != "/workspace/nested/fixture" || req.MaxBytes != 8 || req.MaxEntries != api.SandboxArchiveEntriesMax {
+		t.Fatalf("guest request %+v", req)
+	}
+}
+
+type interruptedWorkspaceUpload struct{}
+
+func (interruptedWorkspaceUpload) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestWorkspaceImportRefusesInterruptedAndOversizedUploads(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		body   io.Reader
+		status int
+		code   string
+	}{
+		{"interrupted", io.MultiReader(strings.NewReader("data"), interruptedWorkspaceUpload{}), http.StatusBadRequest, api.CodeValidation},
+		{"known size over cap", strings.NewReader("more than eight"), http.StatusRequestEntityTooLarge, api.CodeSandboxTooLarge},
+		{"stream over cap", io.MultiReader(strings.NewReader("more than eight")), http.StatusRequestEntityTooLarge, api.CodeSandboxTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			c := placed()
+			c.WorkspaceMaxBytes = 8
+			rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/workspace:import?path=fixtures", f.token(t, c), tc.body)
+			if rec.Code != tc.status || problemCode(t, rec) != tc.code {
+				t.Fatalf("import = %d %s", rec.Code, rec.Body)
+			}
+		})
 	}
 }

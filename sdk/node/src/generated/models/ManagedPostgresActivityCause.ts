@@ -6,11 +6,11 @@
  * One cause's share of a period's starts and awake time.
  */
 export type ManagedPostgresActivityCause = {
-  cause: 'app_wake' | 'cron' | 'request' | 'app_start' | 'running_app' | 'external';
+  cause: 'app_wake' | 'cron' | 'request' | 'platform' | 'app_start' | 'running_app' | 'external';
   app_id?: string;
   app_slug?: string;
   /**
-   * The cron's path for a cron cause.
+   * The cron's path for a cron cause; for a platform cause, why Gregale booted the app (snapshot_refresh).
    */
   detail?: string;
   starts: number;

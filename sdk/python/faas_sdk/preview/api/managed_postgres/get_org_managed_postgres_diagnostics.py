@@ -59,7 +59,7 @@ def sync_detailed(
     """Diagnose a native PostgreSQL primary for the organization.
 
      On the organization's database, reads one bounded activity sample from the running primary. A parked
-    database stays asleep and reports its state.
+    database stays asleep and reports its state. Requires account-wide PostgreSQL read access.
 
     Args:
         organization (str):
@@ -94,7 +94,7 @@ def sync(
     """Diagnose a native PostgreSQL primary for the organization.
 
      On the organization's database, reads one bounded activity sample from the running primary. A parked
-    database stays asleep and reports its state.
+    database stays asleep and reports its state. Requires account-wide PostgreSQL read access.
 
     Args:
         organization (str):
@@ -124,7 +124,7 @@ async def asyncio_detailed(
     """Diagnose a native PostgreSQL primary for the organization.
 
      On the organization's database, reads one bounded activity sample from the running primary. A parked
-    database stays asleep and reports its state.
+    database stays asleep and reports its state. Requires account-wide PostgreSQL read access.
 
     Args:
         organization (str):
@@ -157,7 +157,7 @@ async def asyncio(
     """Diagnose a native PostgreSQL primary for the organization.
 
      On the organization's database, reads one bounded activity sample from the running primary. A parked
-    database stays asleep and reports its state.
+    database stays asleep and reports its state. Requires account-wide PostgreSQL read access.
 
     Args:
         organization (str):

@@ -44,6 +44,10 @@ rule_files:
   # ADR-1027 native database nodes (pgproxyd, vmmd, dbbackupd). Inert on
   # a fleet without database nodes: no series match.
   - /etc/prometheus/database_nodes.rules.yml
+{% if prom_object_storage_follower_targets | default([]) | length > 0 %}
+  - /etc/prometheus/object_node_follower_inventory.yml
+  - /etc/prometheus/object_node_follower.yaml
+{% endif %}
 
 # Alertmanager — loopback-only, dialed from the Prometheus binary on the
 # same box. Wired here so the operator's pager sees what the dashboard
@@ -61,6 +65,9 @@ scrape_configs:
       - targets: ["{{ tgt.host }}:{{ tgt.port }}"]
         labels:
           job: "{{ tgt.job }}"
+{% if tgt.job == 'gatewayd-internal' %}
+          gateway_topology: "single-box"
+{% endif %}
 {% if tgt.metrics_path is defined %}
     metrics_path: "{{ tgt.metrics_path }}"
 {% endif %}
@@ -155,6 +162,25 @@ scrape_configs:
     target_limit: {{ prom_compute_metrics_target_limit }}
     metrics_path: "/metrics"
 {% endif %}
+{% if faas_agentproxyd_node_scrape | default(false) | bool %}
+  # ADR-20261117185346 N6: agentproxyd in a compute node's faas-agentgw
+  # namespace, through the node's metrics relay. apid labels the targets
+  # job="agentproxyd", the gateway hosts' job, so the egress gateway alerts
+  # cover both; the node is the gateway's name.
+  - job_name: "agentproxyd-node"
+    http_sd_configs:
+      - url: "{{ prom_compute_agentproxyd_discovery_url }}"
+        refresh_interval: "{{ prom_compute_metrics_discovery_refresh_interval }}"
+    target_limit: {{ prom_compute_metrics_target_limit }}
+    metrics_path: "/metrics"
+    relabel_configs:
+      - source_labels: [node]
+        # to_json: a regex's backslashes are not YAML double-quote escapes.
+        regex: {{ faas_agentproxyd_node_scrape_nodes | to_json }}
+        action: keep
+      - source_labels: [node]
+        target_label: gateway
+{% endif %}
 {% if prom_promtail_enabled | default(false) | bool %}
   # Issue #274: discover every compute-host Promtail endpoint from the same
   # active registry, but through a separate HTTP-SD endpoint so the gateway
@@ -180,6 +206,21 @@ scrape_configs:
           node: "{{ tgt.node }}"
 {% endfor %}
 {% endfor %}
+{% endif %}
+{% if (faas_box_role | default('single-box')) == 'control-plane' and (prom_promtail_enabled | default(false) | bool) %}
+  # ADR-20261117185346 amendment 2026-11-19: the egress gateway hosts sit
+  # outside the private network. Prometheus reaches them over wg-obs, at
+  # tunnel addresses gateway_observability.yml writes here. A fleet without
+  # gateways has no targets; one without platform logs has no gateway jobs,
+  # because wg-obs needs Loki.
+  - job_name: "promtail-egress-gateway"
+    file_sd_configs:
+      - files: ["/etc/prometheus/file_sd/egress-gateway-shippers.json"]
+    metrics_path: "/metrics"
+  - job_name: "agentproxyd"
+    file_sd_configs:
+      - files: ["/etc/prometheus/file_sd/agentproxyd.json"]
+    metrics_path: "/metrics"
 {% endif %}
 {% if prom_loki_metrics_target | default('') | length > 0 %}
   # Dedicated Loki meta-monitoring. The /metrics endpoint is intentionally

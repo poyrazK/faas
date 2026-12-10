@@ -48,6 +48,10 @@ type ServiceOptions struct {
 	// FreePlan reports whether a usage subject is on the Free plan, for the
 	// fleet's paid reserve. Nil reserves nothing.
 	FreePlan func(context.Context, string) (bool, error)
+
+	// AdmitScheduledRestoreDrill checks the current billing subject and
+	// source spec when a recurring restore drill is configured or is due.
+	AdmitScheduledRestoreDrill func(context.Context, string, Database) error
 }
 
 type Service struct {
@@ -71,6 +75,8 @@ type Service struct {
 	maxDatabasesPerAccount func(context.Context, string) (int, error)
 	maxBranchesPerAccount  func(context.Context, string) (int, error)
 	freePlan               func(context.Context, string) (bool, error)
+
+	admitScheduledRestoreDrill func(context.Context, string, Database) error
 
 	// wakeStarter, when running, re-reads its app list after a database
 	// opts in here.
@@ -188,6 +194,8 @@ func NewService(registry *Registry, store Store, options ServiceOptions) (*Servi
 		maxDatabasesPerAccount: options.MaxDatabasesPerAccount,
 		maxBranchesPerAccount:  options.MaxBranchesPerAccount,
 		freePlan:               options.FreePlan,
+
+		admitScheduledRestoreDrill: options.AdmitScheduledRestoreDrill,
 	}, nil
 }
 
@@ -685,9 +693,16 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 	if err := backend.Capabilities.Supports(database.Spec); err != nil {
 		return Database{}, s.releaseKnownError(ctx, database, StateFailed, "unsupported", err, time.Hour)
 	}
-	providerContext, cancel := context.WithTimeout(ctx, providerTimeout)
+	timedContext, stageTimes := WithStageTimes(ctx)
+	providerContext, cancel := context.WithTimeout(timedContext, providerTimeout)
 	defer cancel()
 	var observed ObservedDatabase
+	if database.RestoreSourceResourceID != "" {
+		defer logRestorePass(ctx, &database, &observed, time.Now(), stageTimes)
+	}
+	// hadVerification: the provider was handed a recorded verification, so
+	// any verification it returns is a confirmation, not a new proof.
+	hadVerification := false
 	if database.ProviderResourceID == "" {
 		if err := s.store.BeginAccounting(ctx, database.ID, leaseToken, s.now()); err != nil {
 			return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, err)
@@ -700,11 +715,13 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 			request := RestoreRequest{ResourceID: database.ID, SourceResourceID: database.RestoreSourceResourceID,
 				Spec: database.Spec, PointInTime: database.RestorePointInTime, IdempotencyKey: "restore-" + database.ID,
 				FromRecoveryArchive: database.RestoreFromRecovery, RecoveryTimeline: database.RestoreRecoveryTimeline}
+			restoreStarted := time.Now()
 			if receipts, ok := backend.Provider.(RestoreCreationProvider); ok {
 				observed, err = s.reconcileRestoreCreation(providerContext, receipts, database, request)
 			} else {
 				observed, err = backend.Provider.Restore(providerContext, request)
 			}
+			TimeStage(providerContext, "provider_restore", restoreStarted)
 		} else {
 			observed, err = backend.Provider.Provision(providerContext, ProvisionRequest{
 				ResourceID:     database.ID,
@@ -718,11 +735,14 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 			if recordedErr != nil {
 				return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, recordedErr)
 			}
+			hadVerification = recorded != nil
+			inspectStarted := time.Now()
 			observed, err = inspector.InspectRestore(providerContext, database.ProviderResourceID, RestoreRequest{
 				ResourceID: database.ID, SourceResourceID: database.RestoreSourceResourceID,
 				Spec: database.Spec, PointInTime: database.RestorePointInTime, IdempotencyKey: "restore-" + database.ID,
 				Verification: recorded,
 			})
+			TimeStage(providerContext, "provider_inspect", inspectStarted)
 		} else if inspector, ok := backend.Provider.(ProvisionInspector); ok && database.RestoreSourceResourceID == "" {
 			observed, err = inspector.InspectProvision(providerContext, database.ProviderResourceID)
 		} else {
@@ -757,8 +777,15 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 		}
 		database.ProviderResourceID = observed.ProviderResourceID
 	}
+	recordStarted := time.Now()
 	if err := s.recordRestoreVerification(ctx, database, observed); err != nil {
 		return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, err)
+	}
+	TimeStage(providerContext, "record_verification", recordStarted)
+	if !hadVerification {
+		confirmStarted := time.Now()
+		observed = s.confirmNewRestoreVerification(providerContext, backend, database, observed)
+		TimeStage(providerContext, "confirm_verification", confirmStarted)
 	}
 	switch observed.Status {
 	case ProviderStatusPending:

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -46,14 +47,23 @@ func (d *quotaRehearsalDatabases) CreateMigrationRehearsalDatabase(ctx context.C
 	return database, err
 }
 
-func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
+func openMigrationPullRequestTest(t *testing.T) (*pgxpool.Pool, testMigrationDatabases) {
+	t.Helper()
 	catalog, backend := openMigrationRehearsalTest(t)
-	ctx := t.Context()
-	if _, err := catalog.Exec(ctx, "CREATE TABLE apps (id uuid PRIMARY KEY)"); err != nil {
+	if _, err := catalog.Exec(t.Context(), "CREATE TABLE apps (id uuid PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
 	}
 	applyRehearsalTestMigration(t, catalog, "20261129232821200_managed_postgres_rehearsal_pull_requests.sql")
 	applyRehearsalTestMigration(t, catalog, "20261129232821400_postgres_rehearsal_retry_generation.sql")
+	applyRehearsalTestMigration(t, catalog, "20261208201531270_postgres_migration_lock_risks.sql")
+	applyRehearsalTestMigration(t, catalog, "20261208201531280_postgres_migration_lock_probes.sql")
+	applyRehearsalTestMigration(t, catalog, "20261208201531300_postgres_migration_traffic_setup.sql")
+	return catalog, backend
+}
+
+func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
+	catalog, backend := openMigrationPullRequestTest(t)
+	ctx := t.Context()
 	app := state.App{ID: uuid.NewString(), AccountID: uuid.NewString(), Slug: "orders", RootDir: "apps/orders"}
 	binding := state.GitHubBinding{AppID: app.ID, AccountID: app.AccountID, BindingID: uuid.NewString(), InstallID: 17,
 		RepoID: 39, RepoFullName: "acme/orders", ProductionBranch: "main"}
@@ -83,6 +93,13 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 			source := postgresrehearsal.PRSource{Migrations: map[string]string{"001.sql": baseSQL}}
 			if base {
 				source.Config = &postgresrehearsal.PRConfig{SourceDatabaseID: sourceDB}
+				source.LockProbe = sha == firstBase
+				if sha == firstBase {
+					source.Traffic = &postgresrehearsal.TrafficWorkload{
+						ReadSQL:  "SELECT fulfillment_note FROM orders WHERE id = 1",
+						WriteSQL: "UPDATE orders SET fulfillment_note = 'synthetic' WHERE id = 1",
+					}
+				}
 				source.Fixture = "INSERT INTO orders VALUES (1, 'synthetic');"
 				source.Smoke = "SELECT fulfillment_note = 'synthetic' FROM orders WHERE id = 1"
 				if sha == secondBase {
@@ -90,7 +107,8 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 				}
 			} else {
 				source.Migrations["002.sql"] = "ALTER TABLE orders ADD COLUMN shipping_note text; UPDATE orders SET shipping_note = fulfillment_note;"
-				source.Smoke = "SELECT shipping_note = 'synthetic' FROM orders WHERE id = 1"
+				source.Migrations["003.sql"] = "-- Index the shipping note\nCREATE INDEX shipping_note_lookup ON orders (shipping_note);"
+				source.Smoke = "SELECT shipping_note = 'synthetic' AND to_regclass('public.shipping_note_lookup') IS NOT NULL FROM orders WHERE id = 1"
 				if root == "apps/checkout" {
 					source.Smoke = "SELECT shipping_note = 'expected by checkout' FROM orders WHERE id = 1"
 				}
@@ -106,8 +124,8 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 			}
 			return databases.major, nil
 		},
-		Start: func(ctx context.Context, app state.App, plan api.PostgresMigrationRehearsalRequest) (api.PostgresMigrationRehearsal, error) {
-			return store.Start(ctx, app.AccountID, app.ID, plan, func() error {
+		Start: func(ctx context.Context, app state.App, plan api.PostgresMigrationRehearsalRequest, options HostedMigrationOptions) (api.PostgresMigrationRehearsal, error) {
+			return store.StartHosted(ctx, app.AccountID, app.ID, plan, options, func() error {
 				if !migrationBindingReady {
 					return api.NewProblem(409, "rehearsal_migration_binding_required", "Migration binding required", "")
 				}
@@ -166,11 +184,47 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	}
 	poll()
 	poll()
+	queued := read()
+	if queued.Status != "queued" || queued.LockProbe != nil || queued.Traffic != nil || queued.LockRisks == nil || len(*queued.LockRisks) != 1 {
+		t.Fatalf("queued rehearsal lacked lock advisory: %+v", queued)
+	}
+	if setup := queued.TrafficSetup; setup == nil || setup.Status != api.PostgresMigrationTrafficSetupEnabled ||
+		setup.Measurement == nil || setup.Measurement.Status != api.PostgresMigrationTrafficWaitingForRehearsal ||
+		setup.Measurement.Code != "traffic_measurement_waiting" {
+		t.Fatalf("queued rehearsal should explain missing traffic evidence: %+v", setup)
+	}
+	if risk := (*queued.LockRisks)[0]; risk.Code != api.PostgresMigrationIndexBuildBlocksWrites ||
+		risk.Path != "apps/orders/migrations/003.sql" || risk.Line != 2 || risk.Table != "orders" {
+		t.Fatalf("unexpected queued advisory: %+v", risk)
+	}
+	if last := published[len(published)-1]; last.BaseSHA != firstBase || last.LockRisks == nil ||
+		len(*last.LockRisks) != 1 || (*last.LockRisks)[0] != (*queued.LockRisks)[0] {
+		t.Fatalf("GitHub projection lacked the queued advisory: %+v", last)
+	}
 	execute()
 	poll()
 	first := read()
 	if first.Status != "passed" || first.Run == nil || first.Run.CleanedAt == nil || started != 1 {
 		t.Fatalf("initial result: %+v, starts=%d", first, started)
+	}
+	if first.AppRoot != app.RootDir || first.Run.TestedPostgresMajor != 16 {
+		t.Fatalf("completed run lacked the verified replay directory or version: %+v", first)
+	}
+	if probe := first.LockProbe; probe == nil || probe.Outcome != api.PostgresMigrationContentionObserved ||
+		probe.Schema != "public" || probe.Table != "orders" || probe.Path != "apps/orders/migrations/003.sql" ||
+		probe.Line != 2 || probe.LockBudgetMS != api.PostgresMigrationLockBudgetMS {
+		t.Fatalf("expected PostgreSQL to confirm the synthetic writer blocked the index: %+v", probe)
+	}
+	if probe := published[len(published)-1].LockProbe; probe == nil || *probe != *first.LockProbe {
+		t.Fatalf("check did not receive the verified probe result: %+v", probe)
+	}
+	if traffic, checkTraffic := first.Traffic, published[len(published)-1].Traffic; traffic == nil ||
+		traffic.Path != "apps/orders/migrations/003.sql" || traffic.Baseline == nil || checkTraffic == nil ||
+		checkTraffic.Outcome != traffic.Outcome || checkTraffic.Path != traffic.Path {
+		t.Fatalf("verified pair did not expose retained traffic evidence: API %+v, check %+v", traffic, checkTraffic)
+	}
+	if setup := first.TrafficSetup; setup == nil || setup.Measurement == nil || setup.Measurement.Status != first.Traffic.Outcome {
+		t.Fatalf("completed rehearsal should explain its measured outcome: %+v", setup)
 	}
 	if verdict := postgresrehearsal.AssessPullRequest(first, firstBase, head).Readiness; !verdict.Passed || verdict.Status != "passed" {
 		t.Fatalf("real SQL evidence did not clear the gate: %+v", verdict)
@@ -199,8 +253,15 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 
 	live.BaseSHA = secondBase
 	stale := read()
-	if stale.Status != "checking" || stale.Run != nil || stale.HeadSHA != head || stale.BaseSHA != secondBase {
+	if stale.Status != "checking" || stale.Run != nil || stale.AppRoot != "" || stale.LockRisks != nil || stale.LockProbe != nil || stale.Traffic != nil ||
+		stale.HeadSHA != head || stale.BaseSHA != secondBase {
 		t.Fatalf("previous result remained current: %+v", stale)
+	}
+	if setup := stale.TrafficSetup; setup == nil || setup.Status != api.PostgresMigrationTrafficSetupChecking || setup.Measurement != nil {
+		t.Fatalf("previous traffic setup remained current after a base advance: %+v", setup)
+	}
+	if budget := stale.TrafficBudget; budget == nil || budget.Code != api.PostgresMigrationTrafficBudgetPending || budget.Path != "" {
+		t.Fatalf("previous traffic decision remained current after a base advance: %+v", budget)
 	}
 	if verdict := postgresrehearsal.AssessPullRequest(stale, secondBase, head).Readiness; verdict.Passed || verdict.Status != "pending" {
 		t.Fatalf("the gate stopped waiting for the live pair: %+v", verdict)
@@ -211,7 +272,8 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	}
 	publishErr = errors.New("GitHub Checks unavailable")
 	poll()
-	if last := published[len(published)-1]; last.Status != "checking" || last.BaseSHA != secondBase || last.HeadSHA != head || last.Run != nil || started != 1 {
+	if last := published[len(published)-1]; last.Status != "checking" || last.BaseSHA != secondBase || last.HeadSHA != head ||
+		last.Run != nil || last.LockRisks != nil || last.LockProbe != nil || last.Traffic != nil || started != 1 {
 		t.Fatalf("previous green check was not invalidated first: %+v, starts=%d", last, started)
 	}
 	poll()
@@ -222,7 +284,7 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	execute()
 	poll()
 	second := read()
-	if second.Status != "failed" || second.Run == nil || second.Run.Step != "base_smoke" ||
+	if second.Status != "failed" || second.LockProbe != nil || second.Run == nil || second.Run.Step != "base_smoke" ||
 		second.Run.BaseSmoke == nil || second.Run.BaseSmoke.SQLState != "42703" ||
 		second.Run.CleanedAt == nil || second.Run.RunID == first.Run.RunID ||
 		second.Run.DatabaseID == first.Run.DatabaseID || started != 2 {
@@ -237,7 +299,9 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	poll()
 	poll()
 	returned := read()
-	if returned.Status != "passed" || returned.Run == nil || returned.Run.RunID != first.Run.RunID || started != 2 {
+	if returned.Status != "passed" || returned.Run == nil || returned.Run.RunID != first.Run.RunID ||
+		returned.LockRisks == nil || len(*returned.LockRisks) != 1 || returned.LockProbe == nil ||
+		*returned.LockProbe != *first.LockProbe || started != 2 {
 		t.Fatalf("returning to an earlier pair duplicated its run: %+v, starts=%d", returned, started)
 	}
 	if run, err := store.Get(ctx, app.AccountID, app.ID, second.Run.RunID); err != nil || run.Status != "failed" {
@@ -247,8 +311,11 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 	apps.app.RootDir = "apps/checkout"
 	migrationBindingReady = false
 	pending := read()
-	if pending.Status != "checking" || pending.Code != "rehearsal_source_changed" || pending.Run != nil {
+	if pending.Status != "checking" || pending.Code != "rehearsal_source_changed" || pending.Run != nil || pending.LockRisks != nil {
 		t.Fatalf("old source directory's evidence was reused: %+v", pending)
+	}
+	if setup := pending.TrafficSetup; setup == nil || setup.Status != api.PostgresMigrationTrafficSetupChecking || setup.Path != "" {
+		t.Fatalf("old app directory's traffic setup was reused: %+v", setup)
 	}
 	poll()
 	if last := published[len(published)-1]; last.Status != "checking" || last.Code != "rehearsal_source_changed" || last.Run != nil {
@@ -336,7 +403,7 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 		upgraded.Run == nil || upgraded.Run.RunID == retried.Run.RunID || upgraded.Run.DatabaseID == retried.Run.DatabaseID {
 		t.Fatalf("the source upgrade did not start fresh evidence for the same commits: %+v", upgraded)
 	}
-	if run, err := store.get(ctx, app.AccountID, app.ID, upgraded.Run.RunID); err != nil || run.testedMajor != 17 {
+	if run, err := store.get(ctx, app.AccountID, app.ID, upgraded.Run.RunID); err != nil || run.TestedPostgresMajor != 17 {
 		t.Fatalf("the upgraded rehearsal did not record its major version: %+v, %v", run, err)
 	}
 
@@ -363,8 +430,99 @@ func TestPostgresMigrationPullRequestBaseAdvance(t *testing.T) {
 		retested.Run.RunID == failed.Run.RunID || retested.BaseSHA != failed.BaseSHA || retested.HeadSHA != failed.HeadSHA {
 		t.Fatalf("the same commits did not get a new verdict on the upgraded version: %+v", retested)
 	}
-	if run, err := store.get(ctx, app.AccountID, app.ID, retested.Run.RunID); err != nil || run.testedMajor != 18 {
+	if run, err := store.get(ctx, app.AccountID, app.ID, retested.Run.RunID); err != nil || run.TestedPostgresMajor != 18 {
 		t.Fatalf("the replacement verdict did not record the new version: %+v, %v", run, err)
+	}
+}
+
+func TestPostgresMigrationPullRequestTrafficSetupOnly(t *testing.T) {
+	catalog, _ := openMigrationPullRequestTest(t)
+	ctx := t.Context()
+	app := state.App{ID: uuid.NewString(), AccountID: uuid.NewString(), Slug: "orders", RootDir: "apps/orders"}
+	binding := state.GitHubBinding{AppID: app.ID, AccountID: app.AccountID, BindingID: uuid.NewString(),
+		InstallID: 17, RepoID: 39, RepoFullName: "acme/orders", ProductionBranch: "main"}
+	if _, err := catalog.Exec(ctx, "INSERT INTO apps(id) VALUES($1)", app.ID); err != nil {
+		t.Fatal(err)
+	}
+	rollout, err := ParseRollout("pilot", app.AccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, head, activatedBase := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	live := ci.PullRequestState{Number: 7, State: "open", BaseBranch: "main", BaseSHA: base, HeadSHA: head,
+		BaseRepositoryID: binding.RepoID, HeadRepositoryID: binding.RepoID, BaseRepository: binding.RepoFullName, HeadRepository: binding.RepoFullName}
+	db := uuid.NewString()
+	var published api.PostgresMigrationPullRequest
+	sourceReads := 0
+	p := MigrationPullRequests{
+		Runs: NewMigrationRehearsalStore(catalog), Apps: rehearsalAppFixture{app, binding}, Rollout: rollout,
+		Resolve: func(context.Context, state.GitHubBinding, int64) (ci.PullRequestState, error) { return live, nil },
+		Source: func(_ context.Context, _ state.GitHubBinding, sha, _ string, isBase bool) (postgresrehearsal.PRSource, error) {
+			sourceReads++
+			source := postgresrehearsal.PRSource{Migrations: map[string]string{"001.sql": "CREATE TABLE orders(id int);"}}
+			if isBase {
+				source.Config = &postgresrehearsal.PRConfig{SourceDatabaseID: db}
+				if sha == activatedBase {
+					source.Traffic = &postgresrehearsal.TrafficWorkload{ReadSQL: "SELECT id FROM orders", WriteSQL: "UPDATE orders SET id=1"}
+				}
+			} else {
+				source.CandidateTraffic.Present = true
+			}
+			return source, nil
+		},
+		Start: func(context.Context, state.App, api.PostgresMigrationRehearsalRequest, HostedMigrationOptions) (api.PostgresMigrationRehearsal, error) {
+			t.Fatal("setup-only PR should not reserve a rehearsal")
+			return api.PostgresMigrationRehearsal{}, nil
+		},
+		Publish: func(_ context.Context, _ state.GitHubBinding, _ state.App, _ ci.PullRequestState, view api.PostgresMigrationPullRequest) error {
+			published = view
+			return nil
+		},
+	}
+	poll := func() {
+		t.Helper()
+		if err := p.Track(ctx, binding, live.Number); err != nil {
+			t.Fatal(err)
+		}
+		if worked, err := p.next(ctx); err != nil || !worked {
+			t.Fatalf("reconciliation: worked=%t, err=%v", worked, err)
+		}
+	}
+	read := func() api.PostgresMigrationPullRequest {
+		t.Helper()
+		before := sourceReads
+		out, err := p.Get(ctx, app, binding, live.Number)
+		if err != nil || sourceReads != before {
+			t.Fatalf("status should read retained evidence: %+v, %v", out, err)
+		}
+		return out
+	}
+	poll()
+	poll()
+	pending := read()
+	if setup := pending.TrafficSetup; pending.Status != "skipped" || pending.Code != "no_new_migrations" ||
+		setup == nil || setup.Status != api.PostgresMigrationTrafficSetupPendingBaseMerge || setup.Code != "traffic_workload_pending_base_merge" ||
+		setup.Revision != "head" || setup.Path != "apps/orders/.gregale/postgres-migration-traffic.json" ||
+		published.TrafficSetup == nil || published.TrafficSetup.Status != setup.Status {
+		t.Fatalf("setup-only PR did not surface merge guidance: %+v, check %+v", pending, published)
+	}
+
+	live.BaseSHA = activatedBase
+	if setup := read().TrafficSetup; setup == nil || setup.Status != api.PostgresMigrationTrafficSetupChecking || setup.Measurement != nil {
+		t.Fatalf("old setup was exposed after a same-head base advance: %+v", setup)
+	}
+	poll()
+	if setup := published.TrafficSetup; setup == nil || setup.Status != api.PostgresMigrationTrafficSetupChecking {
+		t.Fatalf("check did not switch to diagnostics for the new pair: %+v", published)
+	}
+	poll()
+	active := read()
+	if setup := active.TrafficSetup; active.Status != "skipped" || active.Code != "no_new_migrations" || setup == nil ||
+		setup.Status != api.PostgresMigrationTrafficSetupEnabled || setup.Revision != "base" || setup.Measurement == nil ||
+		setup.Measurement.Status != api.PostgresMigrationTrafficNotMeasured || setup.Measurement.Code != "no_new_migrations" ||
+		published.TrafficSetup == nil || published.TrafficSetup.Measurement == nil ||
+		published.TrafficSetup.Measurement.NextAction != setup.Measurement.NextAction {
+		t.Fatalf("enabled setup should explain why there is no measurement: %+v, check %+v", active, published)
 	}
 }
 

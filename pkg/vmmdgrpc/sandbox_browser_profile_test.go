@@ -27,6 +27,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 // profileVMM is a browser guest that copies, loads and reports hand-backs,
@@ -40,6 +41,8 @@ type profileVMM struct {
 	copied string
 	// oldGuest answers like a guest-init older than Request.Area.
 	oldGuest bool
+	// failLoad fails profile-load, as an image without it does.
+	failLoad bool
 }
 
 // DialSandboxSession serves the session; an old guest refuses every request
@@ -76,6 +79,9 @@ func (v *profileVMM) RunSandboxTask(_ context.Context, _, _ string, argv []strin
 	v.mu.Unlock()
 	if slices.Contains(argv, "profile-handback") {
 		return fcvm.SandboxTaskResult{Output: []byte(`{"handback":false}`)}, nil
+	}
+	if slices.Contains(argv, "profile-load") && v.failLoad {
+		return fcvm.SandboxTaskResult{ExitCode: 2}, nil
 	}
 	if slices.Contains(argv, "profile-save") && v.copied != "" {
 		return fcvm.SandboxTaskResult{Output: []byte(v.copied)}, nil
@@ -272,23 +278,35 @@ func TestSessionBootsOnItsSavedProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (crashcrypt.Backend{Inner: store, Identity: identity, Chunked: true}).Put(context.Background(), profileKey(saveID),
-		strings.NewReader("a profile archive")); err != nil {
-		t.Fatal(err)
+	// An organization profile's saves sit under the organization
+	// (ADR-20261203195815 §1), which agentd names as the profile's owner.
+	org := uuid.NewString()
+	orgKey := strings.Replace(profileKey(saveID), "acct-1", org, 1)
+	for _, key := range []string{profileKey(saveID), orgKey} {
+		if err := (crashcrypt.Backend{Inner: store, Identity: identity, Chunked: true}).Put(context.Background(), key,
+			strings.NewReader("a profile archive")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cli := newWorkspaceClient(t, vmm, store)
 	otherAccount := strings.Replace(profileKey(saveID), "acct-1", "acct-2", 1)
 	for _, tc := range []struct {
 		name   string
 		key    string
+		owner  string
 		sealed []byte
 		code   codes.Code
 	}{
-		{"saved profile", profileKey(saveID), sealed, codes.OK},
-		{"another account's archive", otherAccount, sealed, codes.InvalidArgument},
-		{"a key sealed for another save", profileKey(uuid.NewString()), sealed, codes.Unavailable},
+		{"saved profile", profileKey(saveID), "", sealed, codes.OK},
+		{"organization profile", orgKey, org, sealed, codes.OK},
+		{"organization archive without its owner", orgKey, "", sealed, codes.InvalidArgument},
+		{"archive outside the named owner", profileKey(saveID), org, sealed, codes.InvalidArgument},
+		{"another account's archive", otherAccount, "", sealed, codes.InvalidArgument},
+		{"a key sealed for another save", profileKey(uuid.NewString()), "", sealed, codes.Unavailable},
 	} {
-		_, ev, err := openProfileSession(t, cli, profileStart("read_only", tc.key, tc.sealed))
+		start := profileStart("read_only", tc.key, tc.sealed)
+		start.GetStart().GetBrowserProfile().OwnerId = tc.owner
+		_, ev, err := openProfileSession(t, cli, start)
 		if tc.code == codes.OK {
 			if err != nil || ev.GetBooted() == nil {
 				t.Fatalf("%s: first event = %v, %v", tc.name, ev, err)
@@ -302,11 +320,100 @@ func TestSessionBootsOnItsSavedProfile(t *testing.T) {
 			t.Fatalf("%s: start = %v, want browser_profile_unavailable", tc.name, err)
 		}
 	}
-	if len(vmm.extracted) != 1 || vmm.extracted[0] != "a profile archive" {
+	if len(vmm.extracted) != 2 || vmm.extracted[0] != "a profile archive" || vmm.extracted[1] != "a profile archive" {
 		t.Fatalf("unpacked %q", vmm.extracted)
 	}
-	if got := vmm.commands(); len(got) != 1 || got[0] != "gregale-browser profile-load" {
+	if got := vmm.commands(); len(got) != 2 || got[0] != "gregale-browser profile-load" || got[1] != got[0] {
 		t.Fatalf("guest commands %v", got)
+	}
+}
+
+// desktopProfileStart is a desktop session holding a desktop profile
+// (ADR-20261124075005 amendment 10).
+func desktopProfileStart(mode, key string, sealed []byte) *vmmdpb.RunSandboxRequest {
+	start := profileStart(mode, key, sealed)
+	start.GetStart().Browser = false
+	start.GetStart().BaseKey = storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
+	start.GetStart().BrowserProfile.Kind = "desktop"
+	return start
+}
+
+// A desktop profile loads and saves through gregale-desktop, within the
+// plan's desktop profile size, and refuses a session of the other kind.
+func TestDesktopProfileUsesTheDesktopHelper(t *testing.T) {
+	store := &memStorage{blob: map[string][]byte{}}
+	vmm := newProfileVMM(t)
+	saveID := uuid.NewString()
+	identity, sealed, err := vmm.SealBrowserProfileKey(saveID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (crashcrypt.Backend{Inner: store, Identity: identity, Chunked: true}).Put(context.Background(), profileKey(saveID),
+		strings.NewReader("a home archive")); err != nil {
+		t.Fatal(err)
+	}
+	cli := newWorkspaceClient(t, vmm, store)
+	browserOnDesktop := desktopProfileStart("read_only", "", nil)
+	browserOnDesktop.GetStart().BrowserProfile.Kind = ""
+	desktopOnBrowser := profileStart("read_only", "", nil)
+	desktopOnBrowser.GetStart().BrowserProfile.Kind = "desktop"
+	badKind := desktopProfileStart("read_only", "", nil)
+	badKind.GetStart().BrowserProfile.Kind = "home"
+	for name, start := range map[string]*vmmdpb.RunSandboxRequest{
+		"a browser profile on a desktop": browserOnDesktop, "a desktop profile on a browser": desktopOnBrowser, "an unknown kind": badKind,
+	} {
+		if _, _, err := openProfileSession(t, cli, start); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("%s: start = %v, want InvalidArgument", name, err)
+		}
+	}
+	// Over a browser profile's size but within Pro's desktop profile size.
+	vmm.copied = fmt.Sprintf(`{"bytes":%d,"entries":10}`, int64(api.SandboxBrowserProfileMaxMB[api.PlanPro.PlanIndex()])<<20+1)
+	stream, ev, err := openProfileSession(t, cli, desktopProfileStart("read_write", profileKey(saveID), sealed))
+	if err != nil || ev.GetBooted() == nil {
+		t.Fatalf("first event = %v, %v", ev, err)
+	}
+	if len(vmm.extracted) != 1 || vmm.extracted[0] != "a home archive" {
+		t.Fatalf("unpacked %q", vmm.extracted)
+	}
+	next := uuid.NewString()
+	done := agentdSide(t, stream, &vmmdpb.RunSandboxPersistGrant{SnapshotId: next, StorageKey: profileKey(next), MaxBytes: 1 << 20}, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := cli.SaveSandboxBrowserProfile(ctx, &vmmdpb.SaveSandboxBrowserProfileRequest{Instance: "sbx-vm", SandboxId: "sbx-1"}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	<-done
+	want := []string{"gregale-desktop profile-load", "gregale-desktop profile-save", "gregale-desktop profile-save-clear"}
+	if got := vmm.commands(); !slices.Equal(got, want) {
+		t.Fatalf("guest commands %v, want %v", got, want)
+	}
+	// Past the plan's desktop profile size, the save is refused.
+	vmm.copied = fmt.Sprintf(`{"bytes":%d,"entries":10}`, int64(api.SandboxDesktopProfileMaxMB[api.PlanPro.PlanIndex()])<<20+1)
+	_, err = cli.SaveSandboxBrowserProfile(ctx, &vmmdpb.SaveSandboxBrowserProfileRequest{Instance: "sbx-vm", SandboxId: "sbx-1"})
+	if p, _ := grpcerr.FromStatus(err); p == nil || p.Code != api.CodeSandboxTooLarge || !strings.Contains(p.Detail, "SandboxDesktopProfileMaxMB") {
+		t.Fatalf("an oversized desktop profile save = %v", err)
+	}
+}
+
+// A desktop image too old for profile-load fails the start as a desktop
+// profile problem.
+func TestDesktopProfileLoadFailureNamesTheDesktop(t *testing.T) {
+	store := &memStorage{blob: map[string][]byte{}}
+	vmm := newProfileVMM(t)
+	vmm.failLoad = true
+	saveID := uuid.NewString()
+	identity, sealed, err := vmm.SealBrowserProfileKey(saveID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (crashcrypt.Backend{Inner: store, Identity: identity, Chunked: true}).Put(context.Background(), profileKey(saveID),
+		strings.NewReader("a home archive")); err != nil {
+		t.Fatal(err)
+	}
+	cli := newWorkspaceClient(t, vmm, store)
+	_, _, err = openProfileSession(t, cli, desktopProfileStart("read_only", profileKey(saveID), sealed))
+	if p, _ := grpcerr.FromStatus(err); p == nil || p.Code != api.CodeDesktopProfileUnavailable {
+		t.Fatalf("start = %v, want desktop_profile_unavailable", err)
 	}
 }
 

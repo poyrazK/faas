@@ -16,7 +16,6 @@ package sandboxpreview
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -33,7 +32,8 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/gateway"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxstream"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 )
 
@@ -46,9 +46,12 @@ const CookieName = "__Host-gregale_preview"
 
 // Route is what serving a session's preview hosts needs.
 type Route struct {
-	AccountID  string
-	Plan       api.Plan
-	Live       bool
+	AccountID string
+	Plan      api.Plan
+	Live      bool
+	// Paused: the session is paused or pausing, so it runs on no VM until
+	// something resumes it. A resuming session is not paused.
+	Paused     bool
 	NodeID     string
 	InstanceID string
 	// Ports maps each exposed port to its visibility.
@@ -74,13 +77,26 @@ type Nodes interface {
 }
 
 // Handler serves preview hosts under Domain. Now is time.Now unless set.
+// Resumer, when set, resumes a paused session for a private port's request
+// that carries the port's preview token (resume.go); nil keeps such a
+// request's 503.
+//
+// Admit, when set, enrolls a request for a live session's exposed port under
+// the session's account traffic security scope and stamps the snapshot on
+// the response (ADR-570): the public hop refuses a successful compute-owned
+// answer without one, the token redirect included, so a production gateway
+// must set it. It returns the context the request runs on, which ends when
+// the account is revoked, and the release to run once the response is
+// complete, or ok=false after writing the refusal.
 type Handler struct {
-	Domain string
-	Routes Routes
-	Tokens Tokens
-	Nodes  Nodes
-	Log    *slog.Logger
-	Now    func() time.Time
+	Domain  string
+	Routes  Routes
+	Tokens  Tokens
+	Nodes   Nodes
+	Resumer Resumer
+	Admit   func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool)
+	Log     *slog.Logger
+	Now     func() time.Time
 
 	once    sync.Once
 	proxy   *httputil.ReverseProxy
@@ -107,6 +123,10 @@ type sessionUse struct {
 type target struct {
 	sandboxID, nodeID, instanceID string
 	port                          int
+	// token is a private port's preview token; retried marks a request
+	// already sent again after the session was found elsewhere.
+	token   string
+	retried bool
 }
 
 type targetKey struct{}
@@ -142,40 +162,140 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if h.Admit != nil {
+		ctx, release, ok := h.Admit(r.Context(), w, r, route.AccountID)
+		if !ok {
+			return
+		}
+		defer release()
+		r = r.WithContext(ctx)
+	}
 	// A public port's requests are view: nobody proved they may control
 	// what it serves (ADR-20261128180713 §1).
-	mode := sandboxtoken.PreviewModeView
+	token, mode := "", sandboxtoken.PreviewModeView
 	if visibility != api.SandboxPortPublic {
-		claims, ok := h.authorize(w, r, id, port, route)
-		if !ok {
+		var claims sandboxtoken.PreviewClaims
+		if token, claims, ok = h.authorize(w, r, id, port, route); !ok {
 			return
 		}
 		mode = claims.EffectiveMode()
 	}
-	if route.NodeID == "" || route.InstanceID == "" {
-		w.Header().Set("Retry-After", "1")
-		writeUnavailable(w, "the sandbox session is still starting")
+	// The rate limit comes before any wait for a resume, so a flood of
+	// requests to a paused session is throttled like one to a running one.
+	if !h.allowed(w, id, route) {
 		return
 	}
-	idx := route.Plan.PlanIndex()
-	if !h.allow(id, api.SandboxPreviewRequestsPerSec[idx]) {
-		w.Header().Set("Retry-After", "1")
-		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeAgentLimit, "Preview rate limit reached",
-			"the session's previews got more requests than SandboxPreviewRequestsPerSec allows").
-			WithLimit(int64(api.SandboxPreviewRequestsPerSec[idx]), int64(api.SandboxPreviewRequestsPerSec[idx])+1))
+	route, ok = h.placement(w, r, id, token, route)
+	if !ok {
 		return
 	}
 	stripPlatform(r)
 	r.Header.Set(sandboxtoken.PreviewModeHeader, mode)
-	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port})
+	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port, token: token})
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// allowed applies the session's preview rate limit, answering 429 past it.
+func (h *Handler) allowed(w http.ResponseWriter, id string, route Route) bool {
+	idx := route.Plan.PlanIndex()
+	if h.allow(id, api.SandboxPreviewRequestsPerSec[idx]) {
+		return true
+	}
+	w.Header().Set("Retry-After", "1")
+	api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeAgentLimit, "Preview rate limit reached",
+		"the session's previews got more requests than SandboxPreviewRequestsPerSec allows").
+		WithLimit(int64(api.SandboxPreviewRequestsPerSec[idx]), int64(api.SandboxPreviewRequestsPerSec[idx])+1).WithDocs(api.PlansDocsURL))
+	return false
+}
+
+// placement answers the route with a VM to send the request to, waiting
+// for a private request's resume; or writes the answer and returns false.
+func (h *Handler) placement(w http.ResponseWriter, r *http.Request, id, token string, route Route) (Route, bool) {
+	if token == "" && route.Paused {
+		// A pausing session may still name its VM; a public request is
+		// not sent there to miss and re-read the route.
+		writePaused(w, id)
+		return route, false
+	}
+	if route.NodeID == "" || route.InstanceID == "" {
+		return h.waitPlaced(w, r, id, token, route)
+	}
+	return route, true
+}
+
+// missed answers a request whose cached route led to a VM the node no
+// longer runs: the session paused or moved within RouteCacheTTL. The route
+// is dropped, so the next request reads it again. A private port's request
+// without a body resumes the session and is sent once more; any other is
+// asked to retry.
+func (h *Handler) missed(w http.ResponseWriter, r *http.Request) {
+	t, _ := r.Context().Value(targetKey{}).(target)
+	h.forget(t.sandboxID)
+	bodyless := r.ContentLength == 0 && (r.Body == nil || r.Body == http.NoBody)
+	if t.token == "" {
+		// A public port: a session pausing is answered as paused, not with
+		// an immediate retry that would only miss again.
+		if route, found, err := h.route(r.Context(), t.sandboxID); err == nil && found && route.Paused {
+			writePaused(w, t.sandboxID)
+			return
+		}
+	}
+	if t.token == "" || t.retried || !bodyless || h.Resumer == nil {
+		w.Header().Set("Retry-After", "0")
+		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox moved",
+			"the session no longer runs on the VM the preview reached; retry"))
+		return
+	}
+	route, found, err := h.route(r.Context(), t.sandboxID)
+	if err != nil || !found || !route.Live {
+		writeUnavailable(w, "the sandbox session is not running")
+		return
+	}
+	route.NodeID, route.InstanceID = "", ""
+	route, ok := h.waitPlaced(w, r, t.sandboxID, t.token, route)
+	if !ok {
+		return
+	}
+	t.nodeID, t.instanceID, t.retried = route.NodeID, route.InstanceID, true
+	h.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, t)))
+}
+
+// forget drops a session's cached route.
+func (h *Handler) forget(id string) {
+	h.mu.Lock()
+	delete(h.routes, id)
+	h.mu.Unlock()
+}
+
+// waitPlaced waits for a session with no VM to run on one. A private port's
+// request resumes a paused session; a public port's never does (anyone can
+// reach it). A waiting request holds one of the session's
+// SandboxPreviewConnsPerSession, so a burst cannot park unbounded requests.
+func (h *Handler) waitPlaced(w http.ResponseWriter, r *http.Request, id, token string, route Route) (Route, bool) {
+	if token == "" && route.Paused {
+		writePaused(w, id)
+		return route, false
+	}
+	if token == "" || h.Resumer == nil {
+		w.Header().Set("Retry-After", "1")
+		writeUnavailable(w, "the sandbox session is still starting")
+		return route, false
+	}
+	if !h.acquireConn(id) {
+		w.Header().Set("Retry-After", "1")
+		writeUnavailable(w, "the sandbox session is resuming and has its most waiting requests; retry")
+		return route, false
+	}
+	defer h.releaseConn(id)
+	return h.resume(w, r, id, token, route)
 }
 
 // authorize checks a private port's preview token: a bearer token, the
 // preview cookie, or the query parameter a browser opens the URL with once,
 // which is swapped for the cookie by a redirect. A token for another
-// session, port or account answers like an absent route.
-func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, port int, route Route) (sandboxtoken.PreviewClaims, bool) {
+// session, port or account answers like an absent route. It returns the
+// valid token and its claims.
+func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, port int, route Route) (string, sandboxtoken.PreviewClaims, bool) {
 	valid := func(token string) (sandboxtoken.PreviewClaims, bool) {
 		if h.Tokens == nil || token == "" {
 			return sandboxtoken.PreviewClaims{}, false
@@ -187,7 +307,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, p
 		c, ok := valid(token)
 		if !ok {
 			http.NotFound(w, r)
-			return sandboxtoken.PreviewClaims{}, false
+			return "", sandboxtoken.PreviewClaims{}, false
 		}
 		http.SetCookie(w, &http.Cookie{Name: CookieName, Value: token, Path: "/", Secure: true, HttpOnly: true,
 			SameSite: http.SameSiteLaxMode, Expires: c.ExpiresAt, MaxAge: max(1, int(c.ExpiresAt.Sub(h.now()).Seconds()))})
@@ -200,21 +320,21 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, p
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		http.Redirect(w, r, next.RequestURI(), http.StatusSeeOther)
-		return sandboxtoken.PreviewClaims{}, false
+		return "", sandboxtoken.PreviewClaims{}, false
 	}
 	if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		if c, ok := valid(bearer); ok {
 			r.Header.Del("Authorization")
-			return c, true
+			return bearer, c, true
 		}
 	}
 	if cookie, err := r.Cookie(CookieName); err == nil {
 		if c, ok := valid(cookie.Value); ok {
-			return c, true
+			return cookie.Value, c, true
 		}
 	}
 	http.NotFound(w, r)
-	return sandboxtoken.PreviewClaims{}, false
+	return "", sandboxtoken.PreviewClaims{}, false
 }
 
 // stripPlatform removes what is the platform's from a request before the
@@ -259,6 +379,12 @@ func (h *Handler) init() {
 		Transport:     transport,
 		FlushInterval: -1,
 		ErrorHandler:  h.proxyError,
+		// The snapshot header is the gateway's: a guest's copy would
+		// forge or double the one Admit stamped, so it never passes.
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Header.Del(gateway.TrafficSecurityHeader)
+			return nil
+		},
 	}
 	h.routes = map[string]cachedRoute{}
 	h.session = map[string]*sessionUse{}
@@ -281,30 +407,13 @@ func (h *Handler) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 		return nil, errNodeUnreachable
 	}
 	// The call outlives the dial: it ends when the connection closes.
-	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	fail := func(err error) (net.Conn, error) {
-		cancel()
+	conn, err := sandboxstream.Dial(ctx, client, t.instanceID, t.sandboxID, t.port, func() { _ = closer.Close(); release() })
+	if err != nil {
 		_ = closer.Close()
 		release()
 		return nil, err
 	}
-	stream, err := client.SandboxCall(callCtx)
-	if err != nil {
-		return fail(err)
-	}
-	req := sandboxproto.Request{Op: sandboxproto.OpPortConnect, Port: t.port}
-	if err := req.Validate(); err != nil {
-		return fail(err)
-	}
-	body, err := json.Marshal(req)
-	if err != nil {
-		return fail(err)
-	}
-	start := &vmmdpb.SandboxCallStart{Instance: t.instanceID, SandboxId: t.sandboxID, Request: body}
-	if err := stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Start{Start: start}}); err != nil {
-		return fail(err)
-	}
-	return &streamConn{stream: stream, cancel: cancel, ended: make(chan struct{}), onClose: func() { _ = closer.Close(); release() }}, nil
+	return conn, nil
 }
 
 var (
@@ -314,14 +423,16 @@ var (
 
 func (h *Handler) proxyError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, errPortClosed):
+	case errors.Is(err, sandboxstream.ErrNoSession):
+		h.missed(w, r)
+	case errors.Is(err, sandboxstream.ErrPortClosed):
 		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeSandboxPortClosed, "Nothing listens on the port",
 			"the sandbox session exposes this port, but nothing in it listens there; start the server on 0.0.0.0 or 127.0.0.1"))
 	case errors.Is(err, errConnCap):
 		w.Header().Set("Retry-After", "1")
 		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeAgentLimit, "Preview connection cap reached",
 			"the session's previews hold SandboxPreviewConnsPerSession connections").
-			WithLimit(int64(api.SandboxPreviewConnsPerSession), int64(api.SandboxPreviewConnsPerSession)))
+			WithLimit(int64(api.SandboxPreviewConnsPerSession), int64(api.SandboxPreviewConnsPerSession)).WithDocs(api.PlansDocsURL))
 	case errors.Is(err, context.Canceled):
 		// The client went away.
 	default:
@@ -421,6 +532,14 @@ func (h *Handler) releaseConn(id string) {
 	if s, ok := h.session[id]; ok && s.conns > 0 {
 		s.conns--
 	}
+}
+
+// writePaused answers a public port of a paused session. A public port never
+// resumes a session, so there is no Retry-After: retrying cannot help.
+func writePaused(w http.ResponseWriter, id string) {
+	api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox paused",
+		"the session is paused, and a public port does not resume it; resume it with POST /v1/sandboxes/"+id+
+			"/resume, or open one of its private ports' previews"))
 }
 
 func writeUnavailable(w http.ResponseWriter, detail string) {

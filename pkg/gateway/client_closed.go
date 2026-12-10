@@ -26,16 +26,19 @@ func observedStatus(r *http.Request, status int) int {
 		// (ADR-20261125230541): metrics, telemetry and diagnostics agree.
 		return http.StatusTooManyRequests
 	}
+	if refused, ok := r.Context().Value(mcpRefusedStatusKey{}).(int); ok && status == http.StatusOK {
+		// A missing-credential refusal in JSON-RPC is the 428 it replaces
+		// (ADR-20261206150000 §4).
+		return refused
+	}
 	rec, _ := r.Context().Value(responseRecorderKey{}).(*statusRecorder)
 	if rec != nil && rec.responseTruncated {
 		// The body was cut at the cap after the status went out
 		// (truncated_response_telemetry.go): the client never got this response.
 		return http.StatusBadGateway
 	}
-	if rec != nil && rec.ResponseWriter != nil && rec.wroteHeader && status == http.StatusOK {
-		if mapped, ok := grpcObservedStatus(rec.Header()); ok {
-			return mapped
-		}
+	if rec != nil && rec.ResponseWriter != nil && rec.wroteHeader {
+		return grpcObservedStatus(r, status, rec.Header())
 	}
 	if rec == nil || rec.wroteHeader {
 		return status

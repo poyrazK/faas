@@ -388,12 +388,25 @@ var cliCommands = []cliCommand{
 	{
 		Name:    dispatchObjectStorage,
 		DocSlug: "object-storage",
-		Short:   "Inspect bucket placement capacity and reconcile the object bucket catalog after a database restore",
+		Short:   "Inspect bucket placement, reconcile bucket catalogs after restores, and recover multipart uploads",
 		Subcommands: []cliSub{
 			{Name: "headroom", Short: "Report configured bucket capacity and remaining placements, read-only", Flags: []cliFlag{{Name: "config", Short: "provider registry JSON"}, {Name: "provider-env", Short: "provider credential env file"}, {Name: "pg-dsn", Short: "PostgreSQL DSN"}, {Name: "db-env", Short: "file containing DATABASE_URL"}, {Name: "json", Short: "emit structured JSON"}}},
 			{Name: "reconcile", Short: "List each backend's Gregale buckets and report catalog disagreements, read-only (exit 4 on findings)", Flags: []cliFlag{{Name: "config", Short: "provider registry JSON"}, {Name: "provider-env", Short: "provider credential env file"}, {Name: "pg-dsn", Short: "PostgreSQL DSN"}, {Name: "db-env", Short: "file containing DATABASE_URL"}, {Name: "json", Short: "emit structured JSON"}}},
 			{Name: "hold", Short: "Turn s3_enabled off directly in the database, without apid, right after a restore", Flags: []cliFlag{{Name: "pg-dsn", Short: "PostgreSQL DSN"}, {Name: "db-env", Short: "file containing DATABASE_URL"}}},
 			{Name: "accept", Short: "Accept the database's PostgreSQL timeline for serving S3 after a restore has been reconciled", Flags: []cliFlag{{Name: "pg-dsn", Short: "PostgreSQL DSN"}, {Name: "db-env", Short: "file containing DATABASE_URL"}, {Name: "by", Short: "who accepts, for the record"}}},
+			{Name: "multipart-recovery", Short: "List the multipart recovery queue for one backend", Flags: []cliFlag{
+				{Name: "backend", Short: "storage backend ID", Req: true},
+				{Name: "limit", Short: "maximum rows (1..100)"},
+				{Name: "offset", Short: "next offset from the previous page"},
+				{Name: "json", Short: "emit structured JSON"},
+			}},
+			{Name: "retry-multipart", Short: "Advance one eligible retry", Flags: []cliFlag{
+				{Name: "upload-id", Short: "Gregale multipart upload UUID", Req: true},
+				{Name: "operation", Short: "operation from multipart-recovery", Req: true},
+				{Name: "expected-retry-at", Short: "retry_at from multipart-recovery", Req: true},
+				{Name: "reason", Short: "audit reason slug", Req: true},
+				{Name: "yes", Short: "acknowledge advancing this retry", Req: true},
+			}},
 		},
 	},
 	{
@@ -977,6 +990,52 @@ var cliCommands = []cliCommand{
 			{Name: "remove", Short: "Remove an address no live app pins", Flags: []cliFlag{
 				{Name: "ip", Short: "the public IPv4 address", Req: true},
 				{Name: "yes", Short: "acknowledge the removal", Req: true},
+				{Name: "trace-id", Short: "OTel 32-char-hex trace id (auto-generated when empty)"},
+			}},
+		},
+	},
+	{
+		Name:    dispatchWAFEmergency,
+		DocSlug: "waf-emergency",
+		Short:   "Platform WAF rules for a new exploit, checked in-path for every app (ADR-20261202210153)",
+		Subcommands: []cliSub{
+			{Name: "list", Short: "List the emergency rules, their modes and the setting's apply status"},
+			{Name: "library", Short: "List the starter rules for widely exploited CVEs shipped in this binary, or print one", Flags: []cliFlag{
+				{Name: "id", Short: "print this library rule's SecRule"},
+			}},
+			{Name: "stats", Short: "Show each rule's matches by action and app, with a hint per app, and the check's skips and p95", Flags: []cliFlag{
+				{Name: "window", Short: "window to report, 5m to 168h (default 24h)"},
+				{Name: "id", Short: "show one rule only"},
+				{Name: "admin-token", Short: obsAdminTokenUsage},
+				{Name: "timeout", Short: "HTTP timeout (default 30s)"},
+			}},
+			{Name: "check", Short: "Compile one rule file without writing it", Flags: []cliFlag{
+				{Name: "id", Short: "rule id, GM-0001 to GM-9999", Req: true},
+				{Name: "rule-file", Short: "file holding one SecRule (- for stdin)", Req: true},
+			}},
+			{Name: "add", Short: "Add a rule (observe by default); --replace changes an existing one", Flags: []cliFlag{
+				{Name: "from-library", Short: "add the library rule with this id instead of --id, --title, --reference and --rule-file"},
+				{Name: "id", Short: "rule id, GM-0001 to GM-9999 (unless --from-library)"},
+				{Name: "title", Short: "what the rule stops, shown to customers (unless --from-library)"},
+				{Name: "reference", Short: "CVE or advisory, shown to customers (unless --from-library)"},
+				{Name: "rule-file", Short: "file holding one SecRule, - for stdin (unless --from-library)"},
+				{Name: "mode", Short: "observe, block or off"},
+				{Name: "replace", Short: "replace the rule with this id"},
+				{Name: "reason", Short: "audit reason (3..500 characters)", Req: true},
+				{Name: "yes", Short: "acknowledge the change to every app's traffic", Req: true},
+				{Name: "trace-id", Short: "OTel 32-char-hex trace id (auto-generated when empty)"},
+			}},
+			{Name: "mode", Short: "Set a rule to observe, block or off (the kill switch)", Flags: []cliFlag{
+				{Name: "id", Short: "rule id", Req: true},
+				{Name: "mode", Short: "observe, block or off", Req: true},
+				{Name: "reason", Short: "audit reason (3..500 characters)", Req: true},
+				{Name: "yes", Short: "acknowledge the change to every app's traffic", Req: true},
+				{Name: "trace-id", Short: "OTel 32-char-hex trace id (auto-generated when empty)"},
+			}},
+			{Name: "remove", Short: "Remove a rule", Flags: []cliFlag{
+				{Name: "id", Short: "rule id", Req: true},
+				{Name: "reason", Short: "audit reason (3..500 characters)", Req: true},
+				{Name: "yes", Short: "acknowledge the change to every app's traffic", Req: true},
 				{Name: "trace-id", Short: "OTel 32-char-hex trace id (auto-generated when empty)"},
 			}},
 		},

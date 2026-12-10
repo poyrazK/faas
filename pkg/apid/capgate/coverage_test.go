@@ -33,11 +33,11 @@ var legacyPolicyRoutes = []string{
 var (
 	handleCall    = regexp.MustCompile(`\.Handle(?:Func)?\(\s*"([^"]+)"(?:\s*\+\s*([A-Za-z_][A-Za-z0-9_.]*))?`)
 	routeTable    = regexp.MustCompile(`^"((?:GET|POST|PUT|PATCH|DELETE|HEAD) /v1/[^"]+)":`)
-	pathConstDecl = regexp.MustCompile(`^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"(/[^"]*)"`)
+	pathConstDecl = regexp.MustCompile(`^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:([A-Za-z_][A-Za-z0-9_]*)\s*\+\s*)?"(/[^"]*)"`)
 )
 
-// pathConstants maps identifiers declared as string paths in pkg/apid and
-// pkg/api, so `"GET "+cliAuthPath` registrations resolve to their path.
+// pathConstants resolves literal paths and suffixes appended to previously
+// declared paths in pkg/apid and pkg/api.
 func pathConstants(t *testing.T, root string) map[string]string {
 	out := map[string]string{}
 	for _, dir := range []string{filepath.Join(root, "pkg", "apid"), filepath.Join(root, "pkg", "api")} {
@@ -51,7 +51,10 @@ func pathConstants(t *testing.T, root string) map[string]string {
 			}
 			for _, line := range strings.Split(string(body), "\n") {
 				if m := pathConstDecl.FindStringSubmatch(line); m != nil {
-					out[m[1]] = m[2]
+					prefix := out[m[2]]
+					if m[2] == "" || prefix != "" {
+						out[m[1]] = prefix + m[3]
+					}
 				}
 			}
 			return nil

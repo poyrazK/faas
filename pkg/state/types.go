@@ -1384,9 +1384,10 @@ func (k ConsumerKey) Active(now time.Time) bool {
 }
 
 type APIKey struct {
-	HostingSiteID      string   `json:"-"`
-	HostingOIDCTrustID string   `json:"-"`
-	HostingOperations  []string `json:"-"`
+	GitHubPush         GitHubPushRunIdentity `json:"-"`
+	HostingSiteID      string                `json:"-"`
+	HostingOIDCTrustID string                `json:"-"`
+	HostingOperations  []string              `json:"-"`
 	ID                 string
 	AccountID          string
 	// RunsPrincipalID is a stable, internal key-family identity used to
@@ -1851,6 +1852,13 @@ type App struct {
 	// job), counts against SandboxTemplatesMax instead of DeployedApps and
 	// stays out of ListApps and ListAppsByOrg. Set only at create.
 	SandboxTemplate bool
+	// ManagedCache marks a managed Redis cache's app (ADR-20261116192126
+	// amendment 4): it counts against api.RedisCachesMax instead of
+	// DeployedApps. The cache create path sets it so admission picks that
+	// pool, and PlanSubjectApps sets it from the cache rows; other reads
+	// leave it false, because PgStore counts caches by their
+	// managed_valkey_caches row.
+	ManagedCache bool
 	// RouteOfAppID names the source app when this app is a route split's
 	// route app: it serves only through that app's route rule
 	// (ADR-20261121170000 amendment 6). "" for every other app.
@@ -2159,9 +2167,10 @@ type WorkerScaling struct {
 type AppManifest struct {
 	// APISandboxSourceDeploymentID identifies an owner-created shareable sandbox.
 	// It is set only during sandbox provisioning.
-	APISandboxSourceDeploymentID string `json:"api_sandbox_source_deployment_id,omitempty"`
-	APISandboxPartner            bool   `json:"api_sandbox_partner,omitempty"`
-	APISandboxRun                bool   `json:"api_sandbox_run,omitempty"`
+	APISandboxSourceDeploymentID string                   `json:"api_sandbox_source_deployment_id,omitempty"`
+	APISandboxPartner            bool                     `json:"api_sandbox_partner,omitempty"`
+	APISandboxRun                bool                     `json:"api_sandbox_run,omitempty"`
+	APISandboxReplay             *APISandboxReplayBinding `json:"api_sandbox_replay,omitempty"`
 	// DeclaredAccess is the public-URL access the app's project service
 	// declares in gregale.yaml or Compose ("public" or "key",
 	// ADR-20261124090000). A deploy that finds it set but no declaration
@@ -2212,6 +2221,16 @@ type AppManifest struct {
 	// /run/secrets in its main workload (ADR-20261023090000). imaged copies
 	// them into the guest manifest; they name app secrets, never values.
 	ProjectSecretFiles []api.SecretFile `json:"project_secret_files,omitempty"`
+	// ProjectConfigFiles are a Compose service's configs with their content,
+	// baked into its main workload's app layer (ADR-20261206120000).
+	ProjectConfigFiles []api.ConfigFile `json:"project_config_files,omitempty"`
+	// ProjectHostname and ProjectExtraHosts are a Compose service's hostname
+	// and extra_hosts, which its guest applies (ADR-20261208090000).
+	ProjectHostname   string          `json:"project_hostname,omitempty"`
+	ProjectExtraHosts []api.HostEntry `json:"project_extra_hosts,omitempty"`
+	// ProjectUlimits are a Compose service's ulimits, which its guest sets
+	// on the app process (ADR-20261208170000).
+	ProjectUlimits []api.Ulimit `json:"project_ulimits,omitempty"`
 	// ProjectReleaseCommand is the command of the Compose service this app
 	// waits for with service_completed_successfully (ADR-20261102192943).
 	// A deploy whose source declares no release command (gregale.yaml
@@ -2336,8 +2355,8 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
-		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
+	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
+		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.Profiling == nil && m.Tracing == nil &&
 		m.StartupDeadlineS == 0 && m.MaxRetries == 0 && m.RequestTimeoutS == 0 && m.FunctionConcurrency == 0 &&
@@ -2368,6 +2387,10 @@ func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {
 	existing.ProjectImageProcess = desired.ProjectImageProcess.Clone()
 	existing.ProjectDependencyConditions = maps.Clone(desired.ProjectDependencyConditions)
 	existing.ProjectSecretFiles = api.CloneSecretFiles(desired.ProjectSecretFiles)
+	existing.ProjectConfigFiles = api.CloneConfigFiles(desired.ProjectConfigFiles)
+	existing.ProjectHostname = desired.ProjectHostname
+	existing.ProjectExtraHosts = api.CloneHostEntries(desired.ProjectExtraHosts)
+	existing.ProjectUlimits = api.CloneUlimits(desired.ProjectUlimits)
 	existing.ServiceBindings = append([]api.AppServiceBinding(nil), desired.ServiceBindings...)
 	existing.ServiceReliability = desired.ServiceReliability
 	existing.ServiceBindingPolicy = desired.ServiceBindingPolicy
@@ -2693,6 +2716,7 @@ func ScalingPolicyOrDefault(p *ScalingPolicy) ScalingPolicy {
 // on" pill has a single source. OwnerID and RepoID are captured from the
 // installation's GitHub repository catalog and pin immutable OIDC identity.
 type GitHubBinding struct {
+	CIGate           api.GitHubCIGate
 	AppID            string
 	AccountID        string
 	BindingID        string
@@ -2771,6 +2795,7 @@ type Deployment struct {
 	// production manifest deploy declares (ADR-20261101030512). nil records
 	// no intent; an empty slice declares none.
 	eventSubscriptionIntent *[]string
+	eventSubscriptionConfig *DeploymentEventSubscriptionConfig
 	releaseWorkerAttempt    string
 	releaseConfigAttempt    string
 	retryDeploymentID       string
@@ -3076,6 +3101,7 @@ type Deployment struct {
 	RolloutState         string     `json:"rollout_state,omitempty"`
 	RolloutStartedAt     *time.Time `json:"rollout_started_at,omitempty"`
 	RolloutCompletedAt   *time.Time `json:"rollout_completed_at,omitempty"`
+	PromotedAt           *time.Time `json:"promoted_at,omitempty"`
 	RolloutAbortedAt     *time.Time `json:"rollout_aborted_at,omitempty"`
 	RolloutAbortedReason string     `json:"rollout_aborted_reason,omitempty"`
 	// RolloutDecision is the api.RolloutDecision recorded with the latest
@@ -3447,15 +3473,33 @@ func (d Deployment) DeploymentAliasActive() bool {
 // the shape so unit tests can exercise the read path without
 // spinning Postgres.
 type StageState struct {
-	RetryIntent         *DeploymentRetryIntent       `json:"retry_intent,omitempty"`
-	BuildDependencyGate *BuildDependencyGate         `json:"build_dependency_gate,omitempty"`
-	DependencyGate      *DeploymentDependencyGate    `json:"dependency_gate,omitempty"`
-	HostingVerification *HostingVerificationProgress `json:"hosting_verification,omitempty"`
-	RetryRequestedStage StageName                    `json:"retry_requested_stage,omitempty"`
-	RetryRestartReason  string                       `json:"retry_restart_reason,omitempty"`
-	Current             StageName                    `json:"current"`
-	CurrentStartedAt    *time.Time                   `json:"current_started_at,omitempty"`
-	History             []StageStateItem             `json:"history"`
+	Rebuild                      *api.DeploymentRebuildSource        `json:"rebuild,omitempty"`
+	PreviewResponseContractSHA   string                              `json:"preview_response_contract_sha256,omitempty"`
+	PreviewVerification          *api.PreviewVerificationResponse    `json:"preview_verification,omitempty"`
+	PreviewFixFailedDeploymentID string                              `json:"preview_fix_failed_deployment_id,omitempty"`
+	PreviewFixPublication        json.RawMessage                     `json:"preview_fix_publication,omitempty"`
+	PreviewRoutePublications     json.RawMessage                     `json:"preview_route_publications,omitempty"`
+	StagedPreviewRoutes          map[string]StagedPreviewRouteRecord `json:"staged_preview_route_checks,omitempty"`
+	PreviewRouteCheckGeneration  int64                               `json:"preview_route_check_generation,omitempty"`
+	StagedPredecessorID          string                              `json:"staged_predecessor_deployment_id,omitempty"`
+	StagedResponsePath           string                              `json:"staged_response_path,omitempty"`
+	StagedVerificationWorkflow   bool                                `json:"staged_verification_workflow,omitempty"`
+	StagedGitHubCheck            *StagedGitHubCheck                  `json:"staged_github_check,omitempty"`
+	StagedCheckPolicyRevision    int64                               `json:"staged_check_policy_revision,omitempty"`
+	StagedBrowserCheckSpec       string                              `json:"staged_browser_check_spec,omitempty"`
+	StagedBrowserCheck           *api.PreviewBrowserCheck            `json:"staged_browser_check,omitempty"`
+	RetryIntent                  *DeploymentRetryIntent              `json:"retry_intent,omitempty"`
+	BuildDependencyGate          *BuildDependencyGate                `json:"build_dependency_gate,omitempty"`
+	DependencyGate               *DeploymentDependencyGate           `json:"dependency_gate,omitempty"`
+	HostingVerification          *HostingVerificationProgress        `json:"hosting_verification,omitempty"`
+	RetryRequestedStage          StageName                           `json:"retry_requested_stage,omitempty"`
+	RetryRestartReason           string                              `json:"retry_restart_reason,omitempty"`
+	Current                      StageName                           `json:"current"`
+	CurrentStartedAt             *time.Time                          `json:"current_started_at,omitempty"`
+	History                      []StageStateItem                    `json:"history"`
+
+	// A reused deployment can have a separate receipt for each PR head.
+	PreviewVerificationsByHead map[string]api.PreviewVerificationResponse `json:"preview_verifications_by_head,omitempty"`
 }
 
 // StageStateItem is one closed stage transition in the
@@ -4014,11 +4058,12 @@ const (
 	AlertMetricWorkflowWaitingAge     AlertMetric = "workflow_waiting_age_seconds"
 	AlertMetricWorkflowDueAge         AlertMetric = "workflow_due_age_seconds"
 	// ADR-746: guest log lines vmmd classified as error / warn in the window.
-	AlertMetricLogErrorLines    AlertMetric = "log_error_lines"
-	AlertMetricLogWarnLines     AlertMetric = "log_warn_lines"
-	AlertMetricEdgeRuleHits     AlertMetric = "edge_rule_hits"     // ADR-1192
-	AlertMetricEdgeRuleLogHits  AlertMetric = "edge_rule_log_hits" // ADR-1192
-	AlertMetricEdgeRuleActivity AlertMetric = "edge_rule_activity" // ADR-1192 amendment
+	AlertMetricLogErrorLines     AlertMetric = "log_error_lines"
+	AlertMetricLogWarnLines      AlertMetric = "log_warn_lines"
+	AlertMetricEdgeRuleHits      AlertMetric = "edge_rule_hits"     // ADR-1192
+	AlertMetricEdgeRuleLogHits   AlertMetric = "edge_rule_log_hits" // ADR-1192
+	AlertMetricEdgeRuleActivity  AlertMetric = "edge_rule_activity" // ADR-1192 amendment
+	AlertMetricCacheRefreshWakes AlertMetric = api.AlertMetricCacheRefreshWakes
 	// AlertMetricRouteInsightsDetected counts the app's route insights that
 	// became active in the window (ADR-20261020161310).
 	AlertMetricRouteInsightsDetected AlertMetric = "route_insights_detected"
@@ -4234,7 +4279,7 @@ func IsValidAlertAction(v string) bool {
 // ignore a FailureSource change, which is a footgun — the field
 // exists nowhere on this struct on purpose.
 type UpdateAlertRuleParams struct {
-	PromotionChannelIDs             *[]string // bound atomically when switching an observation to notifications
+	ChannelIDs                      *[]string // nil leaves the bindings unchanged
 	MCPMinCalls, MCPForMinutes      *int
 	PostDeployRollbackWindowSeconds *int
 	Name                            *string
@@ -4292,6 +4337,8 @@ type AlertRule struct {
 	Enabled            bool
 	ObserveOnly        bool
 	EnvironmentScope   string
+	// EnvironmentScopeID identifies the named environment selected for anomaly evaluation.
+	EnvironmentScopeID string
 	Metric             AlertMetric
 	Comparison         AlertComparison
 	Threshold          float64
@@ -4320,9 +4367,15 @@ type AlertRule struct {
 	State                      AlertState
 	LastFiredAt                time.Time // zero until first fire
 	LastEvaluatedAt            time.Time
+	anomalyCheckedAt           time.Time
+	anomalyEpisodeChannels     *bool
 	AnomalyEvaluation          api.AlertAnomalyEvaluation
 	ObservedIncidents          []api.AlertObservedIncident
 	observationChecks          []alertObservationCheck
+	observationStartedAt       time.Time
+	observationScheduleAt      time.Time
+	observationEndedAt         time.Time
+	observationIntervalSeconds int32
 	CreatedAt                  time.Time
 	UpdatedAt                  time.Time
 }
@@ -4354,7 +4407,9 @@ type AlertDelivery struct {
 	ObservedValue           float64
 	FiredAt                 time.Time
 	DeliveredAt             time.Time // zero until status=delivered
-	IsTest                  bool      // true iff row written by Dispatcher.DispatchTest
+	webhookURL              *string   // nil for deliveries recorded before the destination was journaled
+	webhookRecovered        bool
+	IsTest                  bool // true iff row written by Dispatcher.DispatchTest
 }
 
 // AlertDeliveryRow embeds AlertDelivery with a pinned list return —
@@ -4466,59 +4521,79 @@ const (
 	AppWebhookEventBuildFailed                             AppWebhookEvent = "build.failed"
 	AppWebhookEventDeploymentLive                          AppWebhookEvent = "deployment.live"
 	AppWebhookEventDeploymentFailed                        AppWebhookEvent = "deployment.failed"
-	AppWebhookEventRolloutCompleted                        AppWebhookEvent = "rollout.completed"
-	AppWebhookEventRolloutAborted                          AppWebhookEvent = "rollout.aborted"
-	AppWebhookEventErrorNew                                AppWebhookEvent = "error.new"
-	AppWebhookEventJobFinished                             AppWebhookEvent = "job.finished"
-	AppWebhookEventOperationFinished                       AppWebhookEvent = "operation.finished"
-	AppWebhookEventPreviewCreated                          AppWebhookEvent = "preview.created"
-	AppWebhookEventBudgetThreshold                         AppWebhookEvent = "budget.threshold"
-	AppWebhookEventUsageStatementFinalized                 AppWebhookEvent = "usage_statement.finalized"
-	AppWebhookEventPlatformTenantStatementFinalized        AppWebhookEvent = "platform_tenant.statement.finalized"
-	AppWebhookEventDebugRegressionDetected                 AppWebhookEvent = "debug.regression.detected"
-	AppWebhookEventDebugRegressionResolved                 AppWebhookEvent = "debug.regression.resolved"
-	AppWebhookEventRouteInsightDetected                    AppWebhookEvent = "routes.insight.detected"
-	AppWebhookEventRouteInsightResolved                    AppWebhookEvent = "routes.insight.resolved"
-	AppWebhookEventRouteMonitorViolated                    AppWebhookEvent = "routes.monitor.violated"
-	AppWebhookEventRouteMonitorEscalated                   AppWebhookEvent = "routes.monitor.escalated"
-	AppWebhookEventRouteMonitorRecovered                   AppWebhookEvent = "routes.monitor.recovered"
-	AppWebhookEventRouteHealthAborted                      AppWebhookEvent = "routes.health.aborted"
-	AppWebhookEventRouteHealthBlocked                      AppWebhookEvent = "routes.health.blocked"
-	AppWebhookEventRouteHealthResumed                      AppWebhookEvent = "routes.health.resumed"
-	AppWebhookEventProfileRouteRegressed                   AppWebhookEvent = "profile.route_regressed"
-	AppWebhookEventProfileRouteRecovered                   AppWebhookEvent = "profile.route_recovered"
-	AppWebhookEventProfileCaptureReady                     AppWebhookEvent = "profile.capture_ready"
-	AppWebhookEventProfileCaptureOOMLinked                 AppWebhookEvent = "profile.capture_oom_linked"
-	AppWebhookEventRouteRequirementsChanged                AppWebhookEvent = "routes.requirements.changed"
-	AppWebhookEventRouteRequirementsViolated               AppWebhookEvent = "routes.requirements.violated"
-	AppWebhookEventRouteRequirementsRecovered              AppWebhookEvent = "routes.requirements.recovered"
-	AppWebhookEventIssueCreated                            AppWebhookEvent = "issue.created"
-	AppWebhookEventIssueAssigned                           AppWebhookEvent = "issue.assigned"
-	AppWebhookEventIssueResolved                           AppWebhookEvent = "issue.resolved"
-	AppWebhookEventIssueReopened                           AppWebhookEvent = "issue.reopened"
-	AppWebhookEventIssueIgnored                            AppWebhookEvent = "issue.ignored"
-	AppWebhookEventIssueRegressed                          AppWebhookEvent = "issue.regressed"
-	AppWebhookEventIssueImpactThresholdReached             AppWebhookEvent = "issue.impact_threshold_reached"
-	AppWebhookEventRecoveryCompleted                       AppWebhookEvent = "event_recovery.completed"
-	AppWebhookEventRecoveryCancelled                       AppWebhookEvent = "event_recovery.cancelled"
-	AppWebhookEventRecoveryExpired                         AppWebhookEvent = "event_recovery.expired"
-	AppWebhookEventRecoveryExecutionFinished               AppWebhookEvent = "event_recovery.execution_finished"
-	AppWebhookEventWorkflowFinished                        AppWebhookEvent = "workflow.finished"
-	AppWebhookEventOutboundAIBudgetThreshold               AppWebhookEvent = "outbound.ai_budget.threshold"
-	AppWebhookEventOutboundAIQualityDrift                  AppWebhookEvent = "outbound.ai_quality.drift"
-	AppWebhookEventRecoveryQueueBlocked                    AppWebhookEvent = "stored_workflow.recovery_queue_blocked"
-	AppWebhookEventRecoveryHealthAlert                     AppWebhookEvent = "stored_workflow.recovery_health_alert"
-	AppWebhookEventRecoveryHealthRecovered                 AppWebhookEvent = "stored_workflow.recovery_health_recovered"
-	AppWebhookEventRecoveryPolicyPaused                    AppWebhookEvent = "stored_workflow.recovery_policy_paused"
-	AppWebhookEventRecoveryReviewFinished                  AppWebhookEvent = "stored_workflow.recovery_review_finished"
-	AppWebhookEventRecoveryReviewReady                     AppWebhookEvent = "stored_workflow.recovery_review_ready"
-	AppWebhookEventRecoveryExecutionAttention              AppWebhookEvent = "event_recovery.execution_attention"
-	AppWebhookEventRecoveryPollingStatus                   AppWebhookEvent = "stored_workflow.recovery_polling_status"
-	AppWebhookEventEnvironmentGitOpsChanged                AppWebhookEvent = "environment.gitops.changed"
-	AppWebhookEventIssueTrackerSyncAttention               AppWebhookEvent = "issue.tracker_sync.attention"
-	AppWebhookEventIssueTrackerSyncRecovered               AppWebhookEvent = "issue.tracker_sync.recovered"
-	AppWebhookEventIssueFrequencyThresholdReached          AppWebhookEvent = "issue.frequency_threshold_reached"
-	AppWebhookEventIssueCompoundThresholdReached           AppWebhookEvent = "issue.compound_threshold_reached"
+	AppWebhookEventReleaseEventLoss                        AppWebhookEvent = api.ReleaseEventLossWebhookEvent
+	AppWebhookEventReleaseRoutingDrift                     AppWebhookEvent = api.ReleaseEventRoutingDriftWebhook
+	AppWebhookEventReleaseRoutingRestored                  AppWebhookEvent = api.ReleaseEventRoutingRestoredWebhook
+	AppWebhookEventReleaseRoutingReceiptUpdated            AppWebhookEvent = api.ReleaseEventRoutingReceiptUpdatedWebhook
+	AppWebhookEventReleaseRoutingRecoveryFinished          AppWebhookEvent = api.ReleaseEventRoutingRecoveryFinishedWebhook
+	AppWebhookEventReleaseRoutingRetryBatchFinished        AppWebhookEvent = api.ReleaseEventRoutingRetryBatchFinishedWebhook
+	AppWebhookEventReleaseRoutingRetryHandlerFinished      AppWebhookEvent = api.ReleaseEventRoutingRetryHandlerFinishedWebhook
+
+	AppWebhookEventReleaseRoutingHandlerRetrySelectionFinished  AppWebhookEvent = api.ReleaseEventRoutingHandlerRetrySelectionFinishedWebhook
+	AppWebhookEventReleaseRoutingHandlerRetryProtectionExpiring AppWebhookEvent = api.ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook
+
+	AppWebhookEventRolloutCompleted                 AppWebhookEvent = "rollout.completed"
+	AppWebhookEventRolloutAborted                   AppWebhookEvent = "rollout.aborted"
+	AppWebhookEventRolloutOutcomeRecorded           AppWebhookEvent = api.RolloutOutcomeRecordedWebhookEvent
+	AppWebhookEventRolloutInvestigationReady        AppWebhookEvent = api.RolloutInvestigationReadyWebhookEvent
+	AppWebhookEventErrorNew                         AppWebhookEvent = "error.new"
+	AppWebhookEventJobFinished                      AppWebhookEvent = "job.finished"
+	AppWebhookEventOperationFinished                AppWebhookEvent = "operation.finished"
+	AppWebhookEventPreviewCreated                   AppWebhookEvent = "preview.created"
+	AppWebhookEventBudgetThreshold                  AppWebhookEvent = "budget.threshold"
+	AppWebhookEventUsageStatementFinalized          AppWebhookEvent = "usage_statement.finalized"
+	AppWebhookEventPlatformTenantStatementFinalized AppWebhookEvent = "platform_tenant.statement.finalized"
+	AppWebhookEventDebugRegressionDetected          AppWebhookEvent = "debug.regression.detected"
+	AppWebhookEventDebugRegressionResolved          AppWebhookEvent = "debug.regression.resolved"
+	AppWebhookEventRouteInsightDetected             AppWebhookEvent = "routes.insight.detected"
+	AppWebhookEventRouteInsightResolved             AppWebhookEvent = "routes.insight.resolved"
+	AppWebhookEventRouteMonitorViolated             AppWebhookEvent = "routes.monitor.violated"
+	AppWebhookEventRouteMonitorEscalated            AppWebhookEvent = "routes.monitor.escalated"
+	AppWebhookEventRouteMonitorRecovered            AppWebhookEvent = "routes.monitor.recovered"
+	AppWebhookEventRouteHealthAborted               AppWebhookEvent = "routes.health.aborted"
+	AppWebhookEventRouteHealthBlocked               AppWebhookEvent = "routes.health.blocked"
+	AppWebhookEventRouteHealthResumed               AppWebhookEvent = "routes.health.resumed"
+	AppWebhookEventProfileRouteRegressed            AppWebhookEvent = "profile.route_regressed"
+	AppWebhookEventProfileRouteRecovered            AppWebhookEvent = "profile.route_recovered"
+	AppWebhookEventProfileCaptureReady              AppWebhookEvent = "profile.capture_ready"
+	AppWebhookEventProfileCaptureOOMLinked          AppWebhookEvent = "profile.capture_oom_linked"
+	AppWebhookEventRouteRequirementsChanged         AppWebhookEvent = "routes.requirements.changed"
+	AppWebhookEventRouteRequirementsViolated        AppWebhookEvent = "routes.requirements.violated"
+	AppWebhookEventRouteRequirementsRecovered       AppWebhookEvent = "routes.requirements.recovered"
+	AppWebhookEventIssueCreated                     AppWebhookEvent = "issue.created"
+	AppWebhookEventIssueAssigned                    AppWebhookEvent = "issue.assigned"
+	AppWebhookEventIssueResolved                    AppWebhookEvent = "issue.resolved"
+	AppWebhookEventIssueReopened                    AppWebhookEvent = "issue.reopened"
+	AppWebhookEventIssueIgnored                     AppWebhookEvent = "issue.ignored"
+	AppWebhookEventIssueRegressed                   AppWebhookEvent = "issue.regressed"
+	AppWebhookEventIssueImpactThresholdReached      AppWebhookEvent = "issue.impact_threshold_reached"
+	AppWebhookEventRecoveryCompleted                AppWebhookEvent = "event_recovery.completed"
+	AppWebhookEventRecoveryCancelled                AppWebhookEvent = "event_recovery.cancelled"
+	AppWebhookEventRecoveryExpired                  AppWebhookEvent = "event_recovery.expired"
+	AppWebhookEventRecoveryExecutionFinished        AppWebhookEvent = "event_recovery.execution_finished"
+	AppWebhookEventWorkflowFinished                 AppWebhookEvent = "workflow.finished"
+	AppWebhookEventOutboundAIBudgetThreshold        AppWebhookEvent = "outbound.ai_budget.threshold"
+	AppWebhookEventOutboundAIQualityDrift           AppWebhookEvent = "outbound.ai_quality.drift"
+	AppWebhookEventRecoveryQueueBlocked             AppWebhookEvent = "stored_workflow.recovery_queue_blocked"
+	AppWebhookEventRecoveryHealthAlert              AppWebhookEvent = "stored_workflow.recovery_health_alert"
+	AppWebhookEventRecoveryHealthRecovered          AppWebhookEvent = "stored_workflow.recovery_health_recovered"
+	AppWebhookEventRecoveryPolicyPaused             AppWebhookEvent = "stored_workflow.recovery_policy_paused"
+	AppWebhookEventRecoveryReviewFinished           AppWebhookEvent = "stored_workflow.recovery_review_finished"
+	AppWebhookEventRecoveryReviewReady              AppWebhookEvent = "stored_workflow.recovery_review_ready"
+	AppWebhookEventRecoveryExecutionAttention       AppWebhookEvent = "event_recovery.execution_attention"
+	AppWebhookEventRecoveryPollingStatus            AppWebhookEvent = "stored_workflow.recovery_polling_status"
+	AppWebhookEventEnvironmentGitOpsChanged         AppWebhookEvent = "environment.gitops.changed"
+	// AppWebhookEventDataAPIChange is a Data API row change selected by a
+	// webhook's data_change rules (ADR-20261129210000).
+	AppWebhookEventDataAPIChange                    AppWebhookEvent = "data_api.change"
+	AppWebhookEventIssueTrackerSyncAttention        AppWebhookEvent = "issue.tracker_sync.attention"
+	AppWebhookEventIssueTrackerSyncRecovered        AppWebhookEvent = "issue.tracker_sync.recovered"
+	AppWebhookEventIssueFrequencyThresholdReached   AppWebhookEvent = "issue.frequency_threshold_reached"
+	AppWebhookEventIssueCompoundThresholdReached    AppWebhookEvent = "issue.compound_threshold_reached"
+	AppWebhookEventPostgresBackupFirstRun           AppWebhookEvent = api.PostgresBackupFirstRunWebhookEvent
+	AppWebhookEventPostgresBackupFirstRunOverdue    AppWebhookEvent = api.PostgresBackupFirstRunOverdueWebhookEvent
+	AppWebhookEventPostgresPromotionQueryRegression AppWebhookEvent = api.PostgresPromotionQueryRegressionWebhookEvent
+	AppWebhookEventPostgresBackupScheduleRecovery   AppWebhookEvent = api.PostgresBackupScheduleRecoveryWebhookEvent
 )
 
 // AllAppWebhookEvents is the canonical closed vocabulary shared by
@@ -4552,10 +4627,22 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventBuildFailed,
 	AppWebhookEventDeploymentLive,
 	AppWebhookEventDeploymentFailed,
+	AppWebhookEventReleaseEventLoss,
+	AppWebhookEventReleaseRoutingDrift,
+	AppWebhookEventReleaseRoutingRestored,
+	AppWebhookEventReleaseRoutingReceiptUpdated,
+	AppWebhookEventReleaseRoutingRecoveryFinished,
+	AppWebhookEventReleaseRoutingHandlerRetryProtectionExpiring,
 	AppWebhookEventRolloutCompleted,
 	AppWebhookEventRolloutAborted,
+	AppWebhookEventRolloutOutcomeRecorded,
+	AppWebhookEventRolloutInvestigationReady,
 	AppWebhookEventErrorNew,
 	AppWebhookEventJobFinished,
+	AppWebhookEventPostgresBackupFirstRun,
+	AppWebhookEventPostgresBackupFirstRunOverdue,
+	AppWebhookEventPostgresPromotionQueryRegression,
+	AppWebhookEventPostgresBackupScheduleRecovery,
 	AppWebhookEventOperationFinished,
 	AppWebhookEventPreviewCreated,
 	AppWebhookEventBudgetThreshold,
@@ -4602,6 +4689,7 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventIssueCompoundThresholdReached,
 	AppWebhookEventWorkflowFinished, AppWebhookEventStoredWorkflowPaused,
 	AppWebhookEventEnvironmentGitOpsChanged,
+	AppWebhookEventDataAPIChange,
 }
 
 // ValidAppWebhookEvent reports whether event is in the closed
@@ -4679,6 +4767,10 @@ type UpdateAppWebhookParams struct {
 	// it. A rotation inside the window replaces the previous secret with
 	// the one it retires. Ignored without WebhookSecretSealed.
 	PreviousSecretUntil *time.Time
+	// DataChange replaces the Data API change rules; ClearDataChange
+	// removes them (ADR-20261129210000).
+	DataChange      *api.AppWebhookDataChange
+	ClearDataChange bool
 }
 
 // AppWebhookPreviousSecretStore reads the secret a rotation replaced while
@@ -4725,6 +4817,9 @@ type AppWebhook struct {
 	CreatedByAccountID string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	// DataChange holds the Data API change rules of a webhook that selects
+	// data_api.change (ADR-20261129210000); nil otherwise.
+	DataChange *api.AppWebhookDataChange
 }
 
 // ManagedRealtimeEndpoint is the durable control-plane description of one
@@ -4864,6 +4959,10 @@ type AppWebhookDelivery struct {
 	DeliveredAt      *time.Time // nil until status=succeeded
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	// SourceEventID, when set, makes the enqueue idempotent per webhook:
+	// recording the same source event again returns
+	// ErrAppWebhookDeliveryRecorded. Write input only.
+	SourceEventID string `json:"-"`
 
 	// AdmissionMaxPending and AdmissionMaxBacklogBytes are the producer's
 	// caps on the account's undelivered deliveries (ADR-20261101093517):
@@ -4883,6 +4982,10 @@ type AppWebhookOutboxFullError struct {
 	Limit    int64
 	Observed int64
 }
+
+// ErrAppWebhookDeliveryRecorded reports that a delivery for this source
+// event and webhook already exists. It unwraps to ErrConflict.
+var ErrAppWebhookDeliveryRecorded = fmt.Errorf("%w: delivery already recorded for this source event", ErrConflict)
 
 func (e *AppWebhookOutboxFullError) Error() string { return ErrQuotaExceeded.Error() }
 func (e *AppWebhookOutboxFullError) Unwrap() error { return ErrQuotaExceeded }
@@ -7790,10 +7893,12 @@ type Session struct {
 const (
 	SecretClassPersistent = "persistent"
 	SecretClassEphemeral  = "ephemeral"
+	// SecretClassBuild is build-only: builds read it, runtime delivery skips it.
+	SecretClassBuild = "build"
 )
 
 func validSecretClass(value string) bool {
-	return value == SecretClassPersistent || value == SecretClassEphemeral
+	return value == SecretClassPersistent || value == SecretClassEphemeral || value == SecretClassBuild
 }
 
 type AppSecret struct {
@@ -7853,6 +7958,9 @@ type AppSecret struct {
 	// native credential sink retains it in memory; PostgreSQL qualification
 	// reads the authoritative binding catalog under row locks.
 	ManagedPostgresDatabaseID string
+	// ManagedPostgresDatabaseName is the owned resource name read with the
+	// delivered secret for release history.
+	ManagedPostgresDatabaseName string
 	// ManagedPostgresAccess is delivery metadata projected from the binding
 	// catalog by scoped reads. It is never inferred from an environment key.
 	ManagedPostgresAccess       string
@@ -7886,6 +7994,10 @@ type AppSecret struct {
 	LastRuntimeReloadInstanceID string
 	CreatedAt                   time.Time
 	UpdatedAt                   time.Time
+	// ValueChangedAt is when the value last changed: not a reseal, not the
+	// same value set again (ADR-20261205144951). Zero for a value last
+	// written before it; readers use UpdatedAt then.
+	ValueChangedAt time.Time
 }
 
 type SecretDeliveryStatus string
@@ -8105,6 +8217,14 @@ type AccountAppSecret struct {
 	ValueHash   string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	// ValueChangedAt: see AppSecret.ValueChangedAt (falls back to UpdatedAt).
+	ValueChangedAt time.Time
+	// Managed marks a credential the platform rotates (managed Postgres,
+	// object storage); rotation reports leave it out.
+	Managed bool
+	// AppDeleted marks a secret of an app in its delete grace period;
+	// rotation reports leave it out (ADR-20261205144951).
+	AppDeleted bool
 }
 
 // AppEnv is one row of customer runtime env vars (issue #395 / ADR-045).
@@ -8351,13 +8471,16 @@ type Project struct {
 // promotion step. The registry makes environment identity and protection
 // policy explicit without changing deploy or routing behavior.
 type ProjectEnvironment struct {
-	ID        string
-	AccountID string
-	ProjectID string
-	Slug      string
-	Protected bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	PromotionBackupWarnBeforeSeconds int64
+	PromotionBackupMaxAgeSeconds     int64
+	PromotionBackupPolicyRevision    int64
+	ID                               string
+	AccountID                        string
+	ProjectID                        string
+	Slug                             string
+	Protected                        bool
+	CreatedAt                        time.Time
+	UpdatedAt                        time.Time
 }
 
 // ProjectEnvironmentApproval binds a short-lived approval credential to the
@@ -8411,6 +8534,8 @@ var ErrProjectEnvironmentConfigChanged = errors.New("state: project environment 
 type ProjectEnvironmentPromotion struct {
 	Approval         *PromotionApprovalIntent
 	ConsumedApproval *ProjectEnvironmentApproval
+	WriterEvidence   *ProjectPromotionWriterEvidence
+	SchemaEvidence   *ProjectPromotionSchemaEvidence
 	// Admission-only policy. Durable progress belongs to the health store.
 	ReleaseSecrets               map[string]map[string]string
 	Workers                      bool
@@ -9935,16 +10060,17 @@ type OIDCTrustPolicy struct {
 // audit-only key that lets a customer correlate a row to an IdP
 // log entry when investigating a deploy.
 type OIDCExchangedToken struct {
-	ID        string
-	AccountID string
-	TokenHash []byte
-	Scopes    []string
-	ExpiresAt time.Time
-	IssuerURL string
-	Subject   string
-	Audience  []string
-	JTI       string
-	CreatedAt time.Time
+	GitHubPush GitHubPushRunIdentity
+	ID         string
+	AccountID  string
+	TokenHash  []byte
+	Scopes     []string
+	ExpiresAt  time.Time
+	IssuerURL  string
+	Subject    string
+	Audience   []string
+	JTI        string
+	CreatedAt  time.Time
 	// AppID binds the bearer to one app (ADR-20261101100000): set for a
 	// deploy bearer minted under a trust policy Gregale created, and
 	// enforced like a per-app deploy token. Empty is account-wide.
@@ -9975,11 +10101,12 @@ func (e OIDCExchangedToken) ToAPIKey() APIKey {
 		scopes = []string{api.ScopeDeployWrite}
 	}
 	return APIKey{
-		ID:        e.ID,
-		AccountID: e.AccountID,
-		Scopes:    scopes,
-		Status:    string(APIKeyStatusActive),
-		AppID:     e.AppID,
+		GitHubPush: e.GitHubPush,
+		ID:         e.ID,
+		AccountID:  e.AccountID,
+		Scopes:     scopes,
+		Status:     string(APIKeyStatusActive),
+		AppID:      e.AppID,
 	}
 }
 

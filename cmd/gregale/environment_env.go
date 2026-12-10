@@ -21,7 +21,8 @@ import (
 const environmentEnvUsage = "usage: gregale environment env list <project-slug> <environment-slug>\n" +
 	"       gregale environment env set <project-slug> <environment-slug> (KEY=VALUE ...|--from-stdin|--file PATH) [--plain]\n" +
 	"       gregale environment env push <project-slug> <environment-slug> --file PATH [--plain]\n" +
-	"       gregale environment env unset <project-slug> <environment-slug> KEY ... [--plain]"
+	"       gregale environment env unset <project-slug> <environment-slug> KEY ... [--plain]\n" +
+	"       gregale environment env history <project-slug> <environment-slug> [--limit N]"
 
 // environmentEnvRetries bounds how often a plain write re-reads the document
 // after someone else changed it.
@@ -41,6 +42,8 @@ func cmdEnvironmentEnv(args []string) int {
 		return environmentEnvSet(args[1:], true)
 	case "unset", "rm":
 		return environmentEnvUnset(args[1:])
+	case "history":
+		return environmentEnvHistory(args[1:])
 	}
 	printCommandValidation(os.Stderr, "gregale environment env: unknown subcommand %q\n", args[0])
 	PrintUsage(os.Stderr, environmentEnvUsage, "projects environments")
@@ -50,6 +53,20 @@ func cmdEnvironmentEnv(args []string) int {
 // environmentEnvTarget checks the project and environment positionals.
 func environmentEnvTarget(positional []string, min int) bool {
 	if len(positional) < min || !api.ValidProjectSlug(positional[0]) || !api.ValidProjectEnvironmentSlug(positional[1]) {
+		PrintUsage(os.Stderr, environmentEnvUsage, "projects environments")
+		return false
+	}
+	return true
+}
+
+// environmentEnvExactTarget checks a command that takes only the project and
+// environment, saying which argument was unexpected.
+func environmentEnvExactTarget(positional []string) bool {
+	if !environmentEnvTarget(positional, 2) {
+		return false
+	}
+	if len(positional) > 2 {
+		printCommandValidation(os.Stderr, "gregale environment env: unexpected argument %q\n", positional[2])
 		PrintUsage(os.Stderr, environmentEnvUsage, "projects environments")
 		return false
 	}
@@ -72,7 +89,7 @@ type environmentEnvPlainVariable struct {
 func environmentEnvList(args []string) int {
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("environment env list", flag.ContinueOnError)
-	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) || !environmentEnvTarget(positional, 2) || len(positional) != 2 {
+	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) || !environmentEnvExactTarget(positional) {
 		return 1
 	}
 	client, err := authedClient()
@@ -160,7 +177,7 @@ func environmentEnvSetSealed(client *api.Client, project, environment string, pa
 		}
 	}
 	// One kind per key: drop plain copies of the keys just sealed.
-	removed, err := editEnvironmentConfig(client, project, environment, func(doc map[string]json.RawMessage) bool {
+	removed, err := editEnvironmentConfig(context.Background(), client, project, environment, func(doc map[string]json.RawMessage) bool {
 		changed := false
 		for _, pair := range pairs {
 			if _, ok := doc[pair.Key]; ok && api.ProjectEnvironmentConfigEnvKey(pair.Key) {
@@ -199,7 +216,7 @@ func environmentEnvSetPlain(client *api.Client, project, environment string, pai
 	if err := refusePlainCredentials(values); err != nil {
 		return printErr("Refusing to store a credential as plain", fmt.Errorf("%w; nothing was written", err))
 	}
-	_, err := editEnvironmentConfig(client, project, environment, func(doc map[string]json.RawMessage) bool {
+	_, err := editEnvironmentConfig(context.Background(), client, project, environment, func(doc map[string]json.RawMessage) bool {
 		for _, pair := range pairs {
 			raw, _ := json.Marshal(pair.Value)
 			doc[pair.Key] = raw
@@ -261,7 +278,7 @@ func environmentEnvUnset(args []string) int {
 		return environmentEnvUnsetJSON(keys, false)
 	}
 	var missing string
-	_, err = editEnvironmentConfig(client, project, environment, func(doc map[string]json.RawMessage) bool {
+	_, err = editEnvironmentConfig(context.Background(), client, project, environment, func(doc map[string]json.RawMessage) bool {
 		// Every key must be a plain variable before anything is removed, so
 		// a typo removes nothing; document-only entries are not variables.
 		missing = ""
@@ -307,8 +324,7 @@ func environmentEnvUnsetJSON(keys []string, plain bool) int {
 // stores it only if nobody changed it in between, retrying on a conflict. It
 // returns the keys whose entries edit changed or removed. edit reports whether
 // it changed anything; when it did not, nothing is written.
-func editEnvironmentConfig(client *api.Client, project, environment string, edit func(map[string]json.RawMessage) bool) (map[string]bool, error) {
-	ctx := context.Background()
+func editEnvironmentConfig(ctx context.Context, client *api.Client, project, environment string, edit func(map[string]json.RawMessage) bool) (map[string]bool, error) {
 	for attempt := 0; ; attempt++ {
 		current, err := client.GetProjectEnvironmentConfig(ctx, project, environment)
 		if err != nil {
@@ -363,4 +379,50 @@ func environmentEnvKeys(pairs []secretsPair, plain bool) []environmentEnvKey {
 		out = append(out, environmentEnvKey{Key: pair.Key, Kind: kind})
 	}
 	return out
+}
+
+// environmentEnvHistory lists the environment's configuration versions,
+// newest first, with the plain keys each added, changed or removed. Sealed
+// variables keep their own versions, so they are not listed here.
+func environmentEnvHistory(args []string) int {
+	flags, positional := splitArgsForFlags(args)
+	fs := newFlagSet("environment env history", flag.ContinueOnError)
+	limit := fs.Int("limit", api.ProjectEnvironmentConfigVersionsListDefault, fmt.Sprintf("most versions to list, newest first (1-%d)", api.ConfigRevisionsListMax))
+	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) || !environmentEnvExactTarget(positional) {
+		return 1
+	}
+	if *limit < 1 || *limit > api.ConfigRevisionsListMax {
+		printCommandValidation(os.Stderr, "gregale environment env history: --limit must be between 1 and %d\n", api.ConfigRevisionsListMax)
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	project, environment := positional[0], positional[1]
+	out, err := client.ListProjectEnvironmentConfigVersions(context.Background(), project, environment, *limit)
+	if err != nil {
+		return printErr("Could not list configuration versions", err)
+	}
+	if out.Versions == nil {
+		out.Versions = []api.ProjectEnvironmentConfigVersion{}
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(out))
+	}
+	_, _ = fmt.Fprintf(osStdout, "Configuration history of %s/%s\n", project, environment)
+	if len(out.Versions) == 0 {
+		_, _ = fmt.Fprintln(osStdout, "  none")
+		return 0
+	}
+	for _, version := range out.Versions {
+		_, _ = fmt.Fprintf(osStdout, "  v%d  %s\n", version.Version, version.CreatedAt)
+		if len(version.Changes) == 0 {
+			_, _ = fmt.Fprintln(osStdout, "    no key changes")
+		}
+		for _, change := range version.Changes {
+			_, _ = fmt.Fprintf(osStdout, "    %-8s %s\n", change.Kind, change.Key)
+		}
+	}
+	return 0
 }

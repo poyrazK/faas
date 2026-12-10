@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,9 +41,11 @@ type mcpConnectCIOptions struct {
 	Repo      string
 	Scopes    []string
 	Approvals *[]string
-	Force     bool
-	DryRun    bool
-	URL       string
+	// Toolsets is the agent's MCP catalog, sent as a header; empty is core.
+	Toolsets string
+	Force    bool
+	DryRun   bool
+	URL      string
 }
 
 type mcpConnectCIResult struct {
@@ -79,7 +82,7 @@ func runMCPConnectCI(opts mcpConnectCIOptions) int {
 		return printErr("Secret already set", fmt.Errorf("%s already has %s; pass --force to mint a new key and replace it (revoke the old key with gregale mcp connection revoke)", opts.Repo, ciSecretName))
 	}
 	res := mcpConnectCIResult{Repo: opts.Repo, Secret: ciSecretName, Workflow: ciWorkflowPath, DryRun: opts.DryRun}
-	workflow := ciWorkflow(opts.URL)
+	workflow := ciWorkflow(opts.URL, opts.Toolsets)
 	exists := fileExists(ciWorkflowPath)
 	switch {
 	case exists && !opts.Force:
@@ -139,7 +142,7 @@ func ciKeyLabel(repo string) string {
 }
 
 // mintAgentKey creates an agent key; nil approvals keeps the server's
-// default of every kind.
+// default: the account's, billing only unless a person changed it.
 func mintAgentKey(label string, scopes []string, approvals *[]string) (api.APIKeyResponse, error) {
 	client, err := authedClient()
 	if err != nil {
@@ -147,7 +150,13 @@ func mintAgentKey(label string, scopes []string, approvals *[]string) (api.APIKe
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return client.CreateKeyWith(ctx, api.CreateKeyRequest{Label: label, Scopes: scopes, ApprovalCategories: approvals})
+	key, err := client.CreateKeyWith(ctx, api.CreateKeyRequest{Label: label, Scopes: scopes, ApprovalCategories: approvals})
+	if err != nil && slices.Contains(scopes, api.ScopeSandboxesWrite) && strings.Contains(err.Error(), "unknown scope") {
+		// An API from before sandbox-only keys (ADR-20261208082038): say so
+		// rather than widening the key to deploy:write.
+		return key, fmt.Errorf("%w; this Gregale API does not offer sandbox-only keys yet: retry after its next release, or list another toolset with sandbox to get a deploy:write key", err)
+	}
+	return key, err
 }
 
 func printMCPConnectCI(res mcpConnectCIResult, opts mcpConnectCIOptions, workflow string) int {
@@ -183,10 +192,14 @@ func printMCPConnectCI(res mcpConnectCIResult, opts mcpConnectCIOptions, workflo
 
 // ciWorkflow is the GitHub Actions workflow: run on demand with a task, check
 // the key opens an MCP session, then give Claude Code Gregale's tools.
-func ciWorkflow(url string) string {
-	return strings.ReplaceAll(`# Written by gregale mcp connect --ci. An agent works on Gregale with the
-# agent key in the GREGALE_AGENT_KEY secret. Risky requests (deletes,
-# production changes, credentials, billing) wait for a person to approve
+func ciWorkflow(url, toolsets string) string {
+	headers := `"Authorization": "Bearer ${GREGALE_AGENT_KEY}"`
+	if toolsets != "" {
+		headers += `, "Gregale-MCP-Toolsets": "` + toolsets + `"`
+	}
+	return strings.NewReplacer("{{URL}}", url, "{{HEADERS}}", headers).Replace(`# Written by gregale mcp connect --ci. An agent works on Gregale with the
+# agent key in the GREGALE_AGENT_KEY secret. Requests of the kinds the key
+# asks approval for (billing changes by default) wait for a person to approve
 # them in Gregale; the agent prints the review link.
 name: Gregale agent
 
@@ -229,8 +242,8 @@ jobs:
           npm install -g @anthropic-ai/claude-code
           cat > "$RUNNER_TEMP/mcp.json" <<'JSON'
           {"mcpServers": {"gregale": {"type": "http", "url": "{{URL}}",
-            "headers": {"Authorization": "Bearer ${GREGALE_AGENT_KEY}"}}}}
+            "headers": {{{HEADERS}}}}}}
           JSON
           claude -p "$TASK" --mcp-config "$RUNNER_TEMP/mcp.json" --allowedTools "mcp__gregale"
-`, "{{URL}}", url)
+`)
 }

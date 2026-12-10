@@ -20,9 +20,9 @@ class DataAPIChangeEvent:
 
     id: str
     type_: str
-    """SCHEMA.TABLE.inserted"""
+    """SCHEMA.TABLE.inserted, .updated or .deleted."""
     data: Any
-    """The change"""
+    """The change, at most 64 KiB of JSON."""
     schema_version: str | Unset = UNSET
     """Version captured with this row change; unchanged on retry."""
     time: datetime.datetime | Unset = UNSET

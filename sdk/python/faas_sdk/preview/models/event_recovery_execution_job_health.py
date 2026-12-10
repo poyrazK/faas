@@ -50,11 +50,11 @@ class EventRecoveryExecutionJobHealth:
     unresolved_count: int
     awaiting_saved_results_count: int
     execution: EventRecoveryExecutionSummary
-    """Observations of admitted execution- or workflow-mode items. Both modes prefer the first saved terminal
-    result, then live evidence of the exact admitted generation. Later native resumes report superseded only without
-    an earlier saved terminal result. Missing evidence without a saved result is unknown. Native failed/dead runs
-    count as failed. Counts sum to tracked_count and are separate from job admission state. Omitted for routing
-    recovery. Saved results in both modes share recovery job retention."""
+    """Observations of admitted execution- and workflow-mode recovery and release recovery backfill items. Both
+    modes prefer the first saved terminal result, then live evidence of the exact admitted generation. Later native
+    resumes report superseded only without an earlier saved terminal result. Missing evidence without a saved result
+    is unknown. Native failed/dead runs count as failed. Counts sum to tracked_count and are separate from job
+    admission state. Omitted for routing recovery. Saved results in both modes share recovery job retention."""
     attention: WorkflowRecoveryExecutionAttention | Unset = UNSET
     """Generation-fenced advisory execution monitoring. Capacity and scheduled wait counters describe underlying
     waits and may overlap deadline exceeded counts. Only the first attention event per job is captured. Detection

@@ -62,9 +62,36 @@ CODEX_FAILURE = [
 class TaskTests(unittest.TestCase):
     def test_shipped_tasks_load(self):
         tasks = ev.load_tasks()
-        self.assertEqual([t["id"] for t in tasks], ["deploy-starter", "fix-failed-deploy", "rollback-bad-release", "diagnose-failure", "deploy-retail-store", "deploy-voting-app", "first-hour-private", "first-hour-edit",
+        self.assertEqual([t["id"] for t in tasks], ["deploy-starter", "fix-failed-deploy", "fix-private-preview", "rollback-bad-release", "diagnose-failure", "deploy-retail-store", "deploy-voting-app", "first-hour-private", "first-hour-edit",
                                                     "deploy-express-render", "migrate-fastapi-render", "deploy-flask-render", "migrate-django-heroku", "deploy-go-heroku",
-                                                "day2-config-change", "day2-schedule", "day2-no-cold-start"])
+                                                "day2-config-change", "day2-schedule", "day2-no-cold-start", "db-create-notes", "db-migrate-notes"])
+
+    def test_preview_repair_requires_a_passed_local_check_and_exact_link(self):
+        failed, fix = "a" * 32, "b" * 32
+        prefix = "https://gregale.dev/dashboard/apps/pr-42-shop/deployments/"
+        initial = prefix + failed + "?diagnose_preview=1#preview-diagnostics"
+        receipt = {"baseline_deployment_id": failed, "method": "GET", "path": "/ready",
+                   "recorded_http_status": 503, "local_http_status": 200, "status": "passed"}
+        item = {"type": "command_execution", "exit_code": 0,
+                "command": f"gregale dev --local --from-preview '{initial}' --check-fix --json",
+                "aggregated_output": "Starting local app\n" + json.dumps(receipt)}
+        event = {"type": "item.completed", "item": item}
+        self.assertTrue(ev.preview_local_check([json.dumps(event)], initial, fix=True))
+        self.assertFalse(ev.preview_local_check([json.dumps(event)], initial.replace(failed, fix), fix=True))
+        self.assertFalse(ev.preview_local_check([json.dumps({**event, "item": {**item, "exit_code": 1}})], initial, fix=True))
+        self.assertFalse(ev.preview_local_check([json.dumps(event)], initial, fix=False))
+        replay = {**receipt, "deployment_id": failed, "local_http_status": 503, "matched": True}
+        old = {**item, "command": item["command"].replace("--check-fix", "--check"), "aggregated_output": json.dumps(replay)}
+        self.assertTrue(ev.preview_local_check([json.dumps({**event, "item": old})], initial, fix=False))
+        combined = {**item, "command": f"gregale preview checkout '{initial}' --path ../repair --reproduce --json",
+                    "aggregated_output": json.dumps({"reproduction": {**replay, "status": "matched"}})}
+        self.assertTrue(ev.preview_local_check([json.dumps({**event, "item": combined})], initial, fix=False))
+        by_id = {**item, "command": f"gregale dev --local --from-preview pr-42-shop --deployment {failed} --check-fix --json"}
+        self.assertFalse(ev.preview_local_check([json.dumps({**event, "item": by_id})], initial, fix=True))
+        exact = prefix + fix + "/preview-fix?failed_deployment=" + failed
+        self.assertEqual(ev.preview_comparison_link(f"[Comparison]({exact})", initial), exact)
+        self.assertEqual(ev.preview_comparison_link(exact.replace(failed, fix), initial), "")
+        self.assertEqual(ev.preview_comparison_link(exact + "&other=1", initial), "")
 
     def test_command_features_count_their_mcp_tools(self):
         # An agent on the MCP toolset does through a tool what a CLI agent does
@@ -150,7 +177,7 @@ class TaskTests(unittest.TestCase):
     def test_setup_replacements_apply_to_the_shipped_starter(self):
         starter = Path(__file__).resolve().parents[2] / "cmd/gregale/templates/hello-node"
         for task in ev.load_tasks():
-            if task.get("repo"):
+            if task.get("repo") or task.get("fixture"):
                 continue
             with tempfile.TemporaryDirectory() as d:
                 project = Path(d)
@@ -455,6 +482,96 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(ok)
 
 
+class NotesQueryGregale:
+    """Answers `postgres query` with canned rows per database."""
+
+    def __init__(self, rows_by_db, fail=()):
+        self.rows_by_db, self.fail, self.calls = rows_by_db, set(fail), []
+
+    def cli(self, *args, **kwargs):
+        self.calls.append(args)
+        database = args[2]
+        if database in self.fail:
+            return mock.Mock(returncode=1, stderr="no ready binding", stdout="")
+        body = {"database": database, "results": [{"command": "SELECT", "rows": self.rows_by_db.get(database, []), "row_count": 1}]}
+        return mock.Mock(returncode=0, stdout=json.dumps(body), stderr="")
+
+
+class DatabaseTaskTests(unittest.TestCase):
+    def test_fixture_tasks_validate(self):
+        base = {"id": "db-x", "title": "x", "checks": [{"kind": "notes_db"}], "budget_usd": 1, "timeout_s": 60}
+        cases = [
+            ({**base, "fixture": "notes-sql", "prompt": "load notes.sql"}, None),
+            ({**base, "fixture": "notes-empty", "prompt": "one row with {value}"}, None),
+            ({**base, "fixture": "notes-empty", "prompt": "no value"}, "{value}"),
+            ({**base, "fixture": "other", "prompt": "{value}"}, "fixture must be"),
+            ({**base, "fixture": "notes-sql", "template": "node", "prompt": "x"}, "fixture must be"),
+        ]
+        for task, error in cases:
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d) / "tasks.json"
+                path.write_text(json.dumps([task]))
+                if error is None:
+                    self.assertEqual(len(ev.load_tasks(path)), 1)
+                else:
+                    with self.assertRaisesRegex(ev.EvalError, re.escape(error)):
+                        ev.load_tasks(path)
+
+    def test_notes_sql_fixture_and_digest(self):
+        with tempfile.TemporaryDirectory() as d:
+            expect = ev.write_fixture("notes-sql", Path(d) / "project")
+            sql = (Path(d) / "project" / "notes.sql").read_text()
+        rows = re.findall(r"^  \((\d+), '([^']*)'\)", sql, re.MULTILINE)
+        self.assertEqual(len(rows), ev.NOTES_ROWS)
+        self.assertEqual([int(i) for i, _ in rows], list(range(1, ev.NOTES_ROWS + 1)))
+        self.assertTrue(all(expect["value"] in c for _, c in rows))
+        # The same text Postgres hashes: id:content joined by newlines, in id order.
+        joined = "\n".join(f"{i}:{c}" for i, c in rows)
+        self.assertEqual(expect["digest"], __import__("hashlib").md5(joined.encode()).hexdigest())
+        self.assertEqual(expect["rows"], ev.NOTES_ROWS)
+
+    def test_with_fixture_fills_prompt_and_checks(self):
+        task = {"prompt": "a row containing {value}.", "checks": [{"kind": "notes_db"}, {"kind": "answer", "pattern": "x"}]}
+        filled = ev.with_fixture(task, {"value": "note-abc"})
+        self.assertEqual(filled["prompt"], "a row containing note-abc.")
+        self.assertEqual(filled["checks"][0], {"kind": "notes_db", "value": "note-abc"})
+        self.assertEqual(filled["checks"][1], {"kind": "answer", "pattern": "x"})
+        self.assertEqual(task["prompt"], "a row containing {value}.")
+        self.assertEqual(ev.task_prompt(filled | {"fixture": "notes-empty"}, None, "none"), "a row containing note-abc.")
+
+    def test_notes_db_check_one_row(self):
+        check = {"kind": "notes_db", "value": "note-abc"}
+        ok, detail = ev.notes_db_check(NotesQueryGregale({}), [], check)
+        self.assertFalse(ok)
+        self.assertIn("no database", detail)
+        good = NotesQueryGregale({"other": [{"r": "{}"}, {"r": "{}"}], "notes": [{"r": '{"id":1,"body":"note-abc"}'}]}, fail={"broken"})
+        ok, detail = ev.notes_db_check(good, ["broken", "other", "notes"], check)
+        self.assertTrue(ok, detail)
+        self.assertEqual(good.calls[0][:3], ("postgres", "query", "broken"))
+        two = NotesQueryGregale({"notes": [{"r": "note-abc"}, {"r": "note-abc"}]})
+        ok, detail = ev.notes_db_check(two, ["notes"], check)
+        self.assertFalse(ok)
+        self.assertIn("2 rows, value present", detail)
+
+    def test_notes_db_check_all_rows(self):
+        check = {"kind": "notes_db", "value": "v", "rows": 1000, "digest": "abc"}
+        ok, _ = ev.notes_db_check(NotesQueryGregale({"db": [{"n": 1000, "digest": "abc"}]}), ["db"], check)
+        self.assertTrue(ok)
+        ok, detail = ev.notes_db_check(NotesQueryGregale({"db": [{"n": 999, "digest": "abd"}]}), ["db"], check)
+        self.assertFalse(ok)
+        self.assertEqual(detail, "db: 999 rows, digest differs")
+
+    def test_database_tasks_get_any_shell_and_a_session(self):
+        task = {"fixture": "notes-sql", "budget_usd": 1.0}
+        options = types.SimpleNamespace(claude_model=None, codex_model=None, mcp_writes=False)
+        with tempfile.TemporaryDirectory() as d:
+            claude, _ = ev.agent_command("claude", "p", task, Path(d), Path(d), types.SimpleNamespace(binary="/bin/gregale"), "none", options)
+            codex, _ = ev.agent_command("codex", "p", task, Path(d), Path(d), types.SimpleNamespace(binary="/bin/gregale"), "none", options)
+        self.assertIn("Bash", claude)
+        self.assertNotIn("--no-session-persistence", claude)
+        self.assertNotIn("--ephemeral", codex)
+
+
 class SummaryTests(unittest.TestCase):
     def test_summary_groups_runs(self):
         records = [
@@ -481,6 +598,18 @@ class MainTests(unittest.TestCase):
         with mock.patch("builtins.print") as printed:
             self.assertEqual(ev.main(["list"]), 0)
         self.assertTrue(any(re.match(r"deploy-starter\s", str(call.args[0])) for call in printed.call_args_list))
+
+    def test_run_selects_database_fixture(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, {"GREGALE_EVAL_TOKEN": "fp_test_x"}), \
+                mock.patch.object(ev.shutil, "which", return_value="/bin/agent"), \
+                mock.patch.object(ev, "agent_ready", return_value=None), \
+                mock.patch.object(ev, "run_one", return_value={"task": "db-create-notes", "agent": "claude", "toolset": "none"}) as run, \
+                mock.patch("builtins.print"):
+            self.assertEqual(ev.main(["run", "--tasks", "db-create-notes,fix-private-preview", "--toolsets", "none",
+                                      "--out", str(Path(d) / "results.jsonl")]), 0)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0]["id"], "db-create-notes")
 
     def test_gregale_env_drops_the_callers_credentials(self):
         with mock.patch.dict(os.environ, {"FAAS_TOKEN": "fp_live_mine", "FAAS_PROFILE": "prod", "PATH": "/bin"}):
@@ -772,7 +901,7 @@ class CliLoginTests(unittest.TestCase):
 
         g = ev.CliGregale("/bin/gregale")
         with mock.patch.object(g, "cli", side_effect=cli):
-            left = ev.cleanup(g, {"apps": ["express-hello-world", "held", "stuck"], "projects": ["voting"]}, None)
+            left = ev.cleanup(g, {"apps": ["express-hello-world", "held", "stuck"], "projects": ["voting"]}, None, "2026-11-19T10:00:00Z")
         self.assertEqual(calls, [
             ("project", "delete", "--yes", "--detach-services", "voting"),
             ("app", "delete", "--yes", "--delete-bindings", "express-hello-world"),
@@ -807,10 +936,38 @@ class CliLoginTests(unittest.TestCase):
         self.assertEqual(mine["databases"], ["example-voting-app-db"])
         self.assertEqual(others["databases"], ["windmill-db"])
         calls = []
-        with mock.patch.object(g, "cli", side_effect=lambda *a, **k: calls.append(a) or mock.Mock(returncode=0)):
-            left = ev.cleanup(g, mine, None)
-        self.assertEqual(calls, [("postgres", "delete", "--yes", "example-voting-app-db")])
+        listed = {"items": [{"name": "example-voting-app-db", "created_at": "2026-11-24T10:05:00.123456Z"},
+                            {"name": "windmill-db", "created_at": "2026-11-16T17:25:03Z"}]}
+        with mock.patch.object(g, "cli", side_effect=lambda *a, **k: calls.append(a) or mock.Mock(returncode=0)), \
+                mock.patch.object(g, "get", return_value=listed):
+            left = ev.cleanup(g, mine, None, "2026-11-24T10:00:00Z")
+        # Purged: a deleted database holds its slot under the limit until then.
+        self.assertEqual(calls, [("postgres", "delete", "--purge", "--yes", "example-voting-app-db")])
         self.assertEqual(left, [])
+
+    def test_cleanup_never_purges_a_database_older_than_the_run(self):
+        # A purge cannot be undone. A failed inventory read at the start makes
+        # every existing database look new, and the agent naming one (a query,
+        # an attach) attributes it to the run: it must survive cleanup.
+        g = ev.CliGregale("/bin/gregale")
+        listed = {"items": [{"name": "notes-db", "created_at": "2026-12-04T10:00:30Z"},
+                            {"name": "skewed", "created_at": "2026-12-04T09:59:40Z"},
+                            {"name": "emeydan", "created_at": "2026-12-01T13:22:43.332535Z"}]}
+        calls = []
+        with mock.patch.object(g, "cli", side_effect=lambda *a, **k: calls.append(a) or mock.Mock(returncode=0)), \
+                mock.patch.object(g, "get", return_value=listed):
+            left = ev.cleanup(g, {"databases": ["notes-db", "skewed", "emeydan", "vanished"]}, None, "2026-12-04T10:00:00Z")
+        # Within a minute of the start is clock skew, not an older database.
+        self.assertEqual(calls, [("postgres", "delete", "--purge", "--yes", "notes-db"),
+                                 ("postgres", "delete", "--purge", "--yes", "skewed")])
+        self.assertEqual(left, ["database:emeydan (not created by the run)", "database:vanished (not created by the run)"])
+        # Without creation times nothing is purged.
+        calls.clear()
+        with mock.patch.object(g, "cli", side_effect=lambda *a, **k: calls.append(a) or mock.Mock(returncode=0)), \
+                mock.patch.object(g, "get", side_effect=ValueError("bad json")):
+            left = ev.cleanup(g, {"databases": ["notes-db"]}, None, "2026-12-04T10:00:00Z")
+        self.assertEqual(calls, [])
+        self.assertEqual(left, ["database:notes-db (creation time unread)"])
 
     def test_claude_tool_inputs_are_evidence_but_not_recorded(self):
         lines = [json.dumps({"type": "assistant", "message": {"content": [

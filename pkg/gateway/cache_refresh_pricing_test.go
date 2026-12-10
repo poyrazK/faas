@@ -132,7 +132,7 @@ func TestCacheRefreshOnlyWhenAwakePricing(t *testing.T) {
 	for outcome, want := range map[string]float64{
 		cacheActivityEdgeResponse: 6, cacheActivityOriginRequest: 4, cacheActivityRefreshWake: 0,
 	} {
-		got := testutil.ToFloat64(h.metrics.responseCacheRuleActivity.WithLabelValues(b.app.ID, rule.ID, outcome))
+		_, got := cacheActivitySample(t, h.metrics, b.app.ID, rule.ID, outcome)
 		if got != want {
 			t.Errorf("pricing rule %s = %g, want %g", outcome, got, want)
 		}

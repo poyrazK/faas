@@ -1,0 +1,36 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# ADR-20261117185346 amendment 2026-12-06: the node-placed agent gateway's
+# namespace and its two links. `up` is idempotent; `down` deletes the
+# namespace, which takes both veth pairs with it.
+set -euo pipefail
+ns={{ faas_agent_egress_node_netns }}
+case "${1:-}" in
+up)
+  [ -e "/run/netns/$ns" ] || ip netns add "$ns"
+  ip -n "$ns" link set lo up
+  if ! ip link show {{ faas_agent_egress_node_underlay_iface }} >/dev/null 2>&1; then
+    ip link add {{ faas_agent_egress_node_underlay_iface }} type veth peer name {{ faas_agent_egress_node_underlay_peer_iface }} netns "$ns"
+  fi
+  if ! ip link show {{ faas_agent_egress_node_uplink_iface }} >/dev/null 2>&1; then
+    ip link add {{ faas_agent_egress_node_uplink_iface }} type veth peer name {{ faas_agent_egress_node_uplink_peer_iface }} netns "$ns"
+  fi
+  ip addr replace {{ faas_agent_egress_node_underlay_host }} dev {{ faas_agent_egress_node_underlay_iface }}
+  ip addr replace {{ faas_agent_egress_node_uplink_host }} dev {{ faas_agent_egress_node_uplink_iface }}
+  ip link set {{ faas_agent_egress_node_underlay_iface }} up
+  ip link set {{ faas_agent_egress_node_uplink_iface }} up
+  ip -n "$ns" addr replace {{ faas_agent_egress_node_underlay_gateway }} dev {{ faas_agent_egress_node_underlay_peer_iface }}
+  ip -n "$ns" addr replace {{ faas_agent_egress_node_uplink_gateway }} dev {{ faas_agent_egress_node_uplink_peer_iface }}
+  ip -n "$ns" link set {{ faas_agent_egress_node_underlay_peer_iface }} up
+  ip -n "$ns" link set {{ faas_agent_egress_node_uplink_peer_iface }} up
+  ip -n "$ns" route replace default via {{ faas_agent_egress_node_uplink_host | regex_replace('/.*$', '') }} dev {{ faas_agent_egress_node_uplink_peer_iface }}
+  ip netns exec "$ns" sysctl -qw net.ipv4.ip_forward=1
+  ;;
+down)
+  ip netns del "$ns" 2>/dev/null || true
+  ;;
+*)
+  echo "usage: $0 up|down" >&2
+  exit 2
+  ;;
+esac

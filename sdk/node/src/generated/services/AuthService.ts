@@ -4,6 +4,8 @@
 /* eslint-disable */
 import type { AuthCapabilities } from '../models/AuthCapabilities.js';
 import type { CSRFTokenResponse } from '../models/CSRFTokenResponse.js';
+import type { EmailVerificationConfirmRequest } from '../models/EmailVerificationConfirmRequest.js';
+import type { EmailVerificationConfirmResponse } from '../models/EmailVerificationConfirmResponse.js';
 import type { EmailVerificationResendResponse } from '../models/EmailVerificationResendResponse.js';
 import type { MagicLinkSignupRequest } from '../models/MagicLinkSignupRequest.js';
 import type { OAuthTokenExchangeResponse } from '../models/OAuthTokenExchangeResponse.js';
@@ -14,10 +16,12 @@ import type { PasswordLoginResponse } from '../models/PasswordLoginResponse.js';
 import type { PasswordResetConfirm } from '../models/PasswordResetConfirm.js';
 import type { PasswordResetRequest } from '../models/PasswordResetRequest.js';
 import type { PasswordSignupRequest } from '../models/PasswordSignupRequest.js';
+import type { PreviewBrowserCheckGrant } from '../models/PreviewBrowserCheckGrant.js';
 import type { ProgrammaticAuthResponse } from '../models/ProgrammaticAuthResponse.js';
 import type { SessionListResponse } from '../models/SessionListResponse.js';
 import type { SessionsRevokeAllResponse } from '../models/SessionsRevokeAllResponse.js';
 import type { SetPasswordRequest } from '../models/SetPasswordRequest.js';
+import type { StagedDeploymentCheckAccess } from '../models/StagedDeploymentCheckAccess.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
@@ -926,6 +930,47 @@ export class AuthService {
     });
   }
   /**
+   * Verify the email address with the token from the mailed link.
+   * The browser-free way to spend a verification link: send the `token`
+   * query value of the mailed link with the account's own full-access API
+   * key. The token proves the mailbox and the key proves the account, as
+   * a signed-in browser does on the link page. A token issued for another
+   * account is refused with `403` and is not spent, as is a link from
+   * another Gregale (`409`) when `link_host` is sent. Only these token
+   * refusals (`403`, `410`) count toward the per-IP limit shared with the
+   * sign-in routes. Available after the 30-day verification period ends,
+   * when other routes answer `email_verification_required`.
+   *
+   * @returns EmailVerificationConfirmResponse The address is verified, or already was.
+   * @throws ApiError
+   */
+  public static verifyEmailWithKey({
+    requestBody,
+  }: {
+    requestBody: EmailVerificationConfirmRequest,
+  }): CancelablePromise<EmailVerificationConfirmResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/auth/verify-email/confirm',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `The link was mailed by another Gregale (\`verification_link_other_server\`); the token is not spent.`,
+        410: `The token is invalid, expired or already used.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * Revoke every session except the calling one.
    * From a browser session: revokes every other browser session of the
    * calling account and keeps the caller's. CSRF: action
@@ -1007,15 +1052,19 @@ export class AuthService {
    * `subject_token` (a JWT), `subject_token_type` set to the registered
    * JWT identifier, and one `audience`; it returns an opaque deploy bearer
    * as an OAuth `access_token`. The legacy JSON shape remains supported.
+   * The JSON `production-smoke` capability records a smoke attempt from an
+   * authenticated GitHub Actions deployment-status run and returns no bearer.
+   * The `staged-deployment-check` capability returns temporary access for
+   * the configured job of the exact GitHub deployment status.
    *
-   * @returns any Exchanged. The bearer is in the response body.
+   * @returns any Exchanged. Returns a bearer or temporary access for a deployment check.
    * @throws ApiError
    */
   public static oidcExchange({
     requestBody,
   }: {
     requestBody: OIDCExchangeRequest,
-  }): CancelablePromise<(OIDCExchangeResponse | OAuthTokenExchangeResponse)> {
+  }): CancelablePromise<(OIDCExchangeResponse | OAuthTokenExchangeResponse | PreviewBrowserCheckGrant | StagedDeploymentCheckAccess)> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/auth/oidc/exchange',
@@ -1024,6 +1073,8 @@ export class AuthService {
       errors: {
         400: `Malformed request body, empty fields, or an invalid RFC 8693 token-exchange request.`,
         401: `JWT signature / issuer / audience / subject failed verification, OR no account is bound to the (issuer, subject) pair.`,
+        403: `The signed workflow is ineligible for the requested check.`,
+        409: `The report does not match its deployment event or workflow attempt.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

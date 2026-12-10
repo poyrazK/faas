@@ -40,14 +40,31 @@ type Nodes interface {
 // TokenVerifier checks session tokens; *sandboxtoken.Verifier implements it.
 type TokenVerifier interface {
 	Verify(token string, now time.Time) (sandboxtoken.Claims, error)
+	VerifyFile(token string, now time.Time) (sandboxtoken.FileClaims, error)
 }
 
 // Handler serves the data-plane routes. Now is time.Now unless set.
+// Resumer, when set, resumes a paused or moved session for a call whose
+// token no longer reaches its VM (ADR-20261122132055 §1); nil keeps such a
+// call's 404 or 409.
+//
+// Admit, when set, enrolls a verified call under its account's traffic
+// security scope and stamps the snapshot on the response (ADR-570): the
+// public hop refuses a successful compute-owned answer without one, so a
+// production gateway must set it. It returns the context the call runs on,
+// which ends when the account is revoked, and the release to run once the
+// response is complete, or ok=false after writing the refusal.
 type Handler struct {
-	Tokens TokenVerifier
-	Nodes  Nodes
-	Log    *slog.Logger
-	Now    func() time.Time
+	Tokens  TokenVerifier
+	Nodes   Nodes
+	Resumer Resumer
+	Admit   func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool)
+	Log     *slog.Logger
+	Now     func() time.Time
+
+	tcp       tcpConns
+	tcpTiming tcpTiming
+	resumes   resumeAsks
 }
 
 const (
@@ -68,27 +85,35 @@ const (
 
 // Routes registers the data-plane routes.
 func (h *Handler) Routes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/sandboxes/{id}/exec", h.exec)
-	mux.HandleFunc("GET /v1/sandboxes/{id}/exec", h.execList)
-	mux.HandleFunc("GET /v1/sandboxes/{id}/exec/{handle}", h.execOutput)
-	mux.HandleFunc("DELETE /v1/sandboxes/{id}/exec/{handle}", h.execKill)
-	mux.HandleFunc("POST /v1/sandboxes/{id}/exec/{handle}/input", h.execInput)
-	mux.HandleFunc("PUT /v1/sandboxes/{id}/env", h.sessionEnv)
-	mux.HandleFunc("POST /v1/sandboxes/{id}/code", h.codeRun)
-	mux.HandleFunc("POST /v1/sandboxes/{id}/code/contexts", h.codeContextCreate)
-	mux.HandleFunc("GET /v1/sandboxes/{id}/code/contexts", h.codeContextList)
-	mux.HandleFunc("POST /v1/sandboxes/{id}/code/contexts/{context}/restart", h.codeContextAction(sandboxproto.CodeActionRestart))
-	mux.HandleFunc("DELETE /v1/sandboxes/{id}/code/contexts/{context}", h.codeContextAction(sandboxproto.CodeActionRemove))
-	mux.HandleFunc("GET /v1/sandboxes/{id}/files", h.fileRead)
-	mux.HandleFunc("PUT /v1/sandboxes/{id}/files", h.fileWrite)
-	mux.HandleFunc("GET /v1/sandboxes/{id}/files:list", h.fileList)
-	mux.HandleFunc("GET /v1/sandboxes/{id}/files:stat", h.fileStat)
-	mux.HandleFunc("POST /v1/sandboxes/{id}/files:remove", h.fileChange(sandboxproto.OpFileRemove))
-	mux.HandleFunc("POST /v1/sandboxes/{id}/files:mkdir", h.fileChange(sandboxproto.OpFileMkdir))
-	mux.HandleFunc("POST /v1/sandboxes/{id}/files:rename", h.fileChange(sandboxproto.OpFileRename))
-	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:hydrate", h.workspaceHydrate)
-	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:persist", h.workspacePersist)
-	mux.HandleFunc("POST /v1/sandboxes/{id}/browser-profile:save", h.browserProfileSave)
+	mux.HandleFunc("POST /v1/sandboxes/{id}/exec", withCallState(h.exec))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/exec", withCallState(h.execList))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/exec/{handle}", withCallState(h.execOutput))
+	mux.HandleFunc("DELETE /v1/sandboxes/{id}/exec/{handle}", withCallState(h.execKill))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/exec/{handle}/input", withCallState(h.execInput))
+	mux.HandleFunc("PUT /v1/sandboxes/{id}/env", withCallState(h.sessionEnv))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/code", withCallState(h.codeRun))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/code/contexts", withCallState(h.codeContextCreate))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/code/contexts", withCallState(h.codeContextList))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/code/contexts/{context}/restart", withCallState(h.codeContextAction(sandboxproto.CodeActionRestart)))
+	mux.HandleFunc("DELETE /v1/sandboxes/{id}/code/contexts/{context}", withCallState(h.codeContextAction(sandboxproto.CodeActionRemove)))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/files", withCallState(h.fileRead))
+	mux.HandleFunc("PUT /v1/sandboxes/{id}/files", withCallState(h.fileWrite))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/files:download", withCallState(h.linkDownload))
+	mux.HandleFunc("PUT /v1/sandboxes/{id}/files:upload", withCallState(h.linkUpload))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:upload", withCallState(h.linkUpload))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/files:list", withCallState(h.fileList))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/files:stat", withCallState(h.fileStat))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:remove", withCallState(h.fileChange(sandboxproto.OpFileRemove)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:mkdir", withCallState(h.fileChange(sandboxproto.OpFileMkdir)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:rename", withCallState(h.fileChange(sandboxproto.OpFileRename)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:hydrate", withCallState(h.workspaceHydrate))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:import", withCallState(h.workspaceImport))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:persist", withCallState(h.workspacePersist))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/tcp/{port}", withCallState(h.tcpTunnel))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/browser-profile:save", withCallState(h.browserProfileSave))
+	// A desktop profile saves through the same node call
+	// (ADR-20261124075005 amendment 10).
+	mux.HandleFunc("POST /v1/sandboxes/{id}/desktop-profile:save", withCallState(h.browserProfileSave))
 }
 
 // claims verifies the call's session token for the session in its path.
@@ -105,63 +130,197 @@ func (h *Handler) claims(w http.ResponseWriter, r *http.Request) (sandboxtoken.C
 		http.NotFound(w, r)
 		return sandboxtoken.Claims{}, false
 	}
-	if !c.Placed() {
+	st := callStateFrom(r.Context())
+	if st != nil {
+		st.token = token
+	}
+	// A token read before the session booted, or while it was paused,
+	// names no VM: with a resumer the call waits for one.
+	if !c.Placed() && !h.canResume(st) {
 		w.Header().Set("Retry-After", "1")
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox not ready",
 			"the session is still starting; read it again for a token that reaches its VM"))
 		return sandboxtoken.Claims{}, false
 	}
+	if !h.admit(w, r, c.AccountID) {
+		return sandboxtoken.Claims{}, false
+	}
 	return c, true
+}
+
+// admit enrolls the request under accountID once (ADR-570), however many of
+// its calls verify a token. Revoking the account ends the request: its
+// context, set up by withCallState, is cancelled with the revocation.
+func (h *Handler) admit(w http.ResponseWriter, r *http.Request, accountID string) bool {
+	st := callStateFrom(r.Context())
+	if h.Admit == nil || st == nil || st.admitted {
+		return true
+	}
+	ctx, release, ok := h.Admit(r.Context(), w, r, accountID)
+	if !ok {
+		return false
+	}
+	st.admitted = true
+	if ctx.Err() != nil && st.cancel != nil {
+		// Already revoked: end the request now, not when AfterFunc's
+		// goroutine gets to it.
+		st.cancel(context.Cause(ctx))
+	}
+	stop := context.AfterFunc(ctx, func() {
+		if st.cancel != nil {
+			st.cancel(context.Cause(ctx))
+		}
+	})
+	st.cleanups = append(st.cleanups, func() {
+		stop()
+		release()
+	})
+	return true
 }
 
 // call runs one operation on the session's VM. upload, when set, is sent as
 // the operation's data; onFrame sees each stream and data frame. It returns
-// the result's JSON, or the problem to answer.
+// the result's JSON, or the problem to answer. A call that finds no VM where
+// its token points resumes the session first (resume.go).
 func (h *Handler) call(ctx context.Context, c sandboxtoken.Claims, req sandboxproto.Request, upload io.Reader,
 	onFrame func(frameType uint32, body []byte) error) (json.RawMessage, *api.Problem) {
-	if err := req.Validate(); err != nil {
-		return nil, api.ErrValidation(strings.TrimPrefix(err.Error(), sandboxproto.ErrInvalidRequest.Error()+": "))
+	raw, prob, _ := h.callGuest(ctx, c, req, upload, onFrame)
+	return raw, prob
+}
+
+// reach finds the session's VM as a call does, resuming a paused session.
+// Any answer from the guest, an error included, proves the VM is there, so
+// the probe does not depend on what the image's filesystem holds.
+func (h *Handler) reach(ctx context.Context, c sandboxtoken.Claims) *api.Problem {
+	_, prob, guest := h.callGuest(ctx, c, sandboxproto.Request{Op: sandboxproto.OpFileStat, Path: "."}, nil, nil)
+	if guest {
+		return nil
 	}
+	return prob
+}
+
+// callGuest is call; guest reports that the problem is the guest's own
+// error answer.
+func (h *Handler) callGuest(ctx context.Context, c sandboxtoken.Claims, req sandboxproto.Request, upload io.Reader,
+	onFrame func(frameType uint32, body []byte) error) (raw json.RawMessage, prob *api.Problem, guest bool) {
+	if err := req.Validate(); err != nil {
+		return nil, api.ErrValidation(strings.TrimPrefix(err.Error(), sandboxproto.ErrInvalidRequest.Error()+": ")), false
+	}
+	st := callStateFrom(ctx)
+	if st != nil && st.claims != nil {
+		// An earlier call of this request resumed the session.
+		c = *st.claims
+	}
+	if !c.Placed() {
+		if !h.canResume(st) {
+			return nil, api.NewProblem(http.StatusConflict, api.CodeSandboxNotReady, "Sandbox not ready",
+				"the session is still starting; read it again for a token that reaches its VM"), false
+		}
+		resumed, prob := h.resume(ctx, st, c, nil)
+		if prob != nil {
+			return nil, prob, false
+		}
+		c = resumed
+	}
+	// body tracks whether the upload was read: one never read (the node
+	// was not reached) can still go to the session's new VM.
+	var body *readTracker
+	if upload != nil {
+		body = &readTracker{r: upload}
+		upload = body
+	}
+	raw, prob, missed, guest := h.callOnce(ctx, c, req, upload, onFrame)
+	if !missed || !h.canResume(st) {
+		if !missed {
+			markAnswered(st)
+		}
+		return raw, prob, guest
+	}
+	resumed, rprob := h.resume(ctx, st, c, prob)
+	if rprob != nil {
+		return nil, rprob, false
+	}
+	if body != nil && body.read {
+		// The upload went to the old VM's stream and cannot be replayed.
+		st.w.Header().Set("Retry-After", "0")
+		again := "send the upload again with the token in " + api.SandboxTokenHeader
+		if st.link != "" {
+			again = "send the upload to the same link again"
+		}
+		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxNotReady, "Sandbox resumed",
+			"the session resumed on another VM; "+again), false
+	}
+	raw, prob, missed, guest = h.callOnce(ctx, resumed, req, upload, onFrame)
+	if !missed {
+		markAnswered(st)
+	}
+	return raw, prob, guest
+}
+
+// readTracker records whether its reader was read at all.
+type readTracker struct {
+	r    io.Reader
+	read bool
+}
+
+func (t *readTracker) Read(p []byte) (int, error) {
+	t.read = true
+	return t.r.Read(p)
+}
+
+// callOnce runs the operation on the VM c names. missed reports that no VM
+// answered there before any frame: the node is gone or does not run it.
+// guest reports that prob is the guest's error answer.
+func (h *Handler) callOnce(ctx context.Context, c sandboxtoken.Claims, req sandboxproto.Request, upload io.Reader,
+	onFrame func(frameType uint32, body []byte) error) (raw json.RawMessage, prob *api.Problem, missed, guest bool) {
 	dialCtx, cancel := context.WithTimeout(ctx, nodeDialTimeout)
 	client, closer, ok := h.Nodes.ClientFor(dialCtx, c.NodeID)
 	cancel()
 	if !ok {
-		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeInternal, "Node unreachable", "the node running this session is not reachable")
+		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeInternal, "Node unreachable", "the node running this session is not reachable"), true, false
 	}
 	defer func() { _ = closer.Close() }()
 	callCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	stream, err := client.SandboxCall(callCtx)
 	if err != nil {
-		return nil, callProblem(err)
+		return nil, callProblem(err), false, false
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return nil, api.ErrInternal("encode the sandbox request")
+		return nil, api.ErrInternal("encode the sandbox request"), false, false
 	}
 	start := &vmmdpb.SandboxCallStart{Instance: c.InstanceID, SandboxId: c.SandboxID, Request: body}
 	if err := stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Start{Start: start}}); err != nil {
-		return nil, callProblem(err)
+		return nil, callProblem(err), false, false
 	}
 	// The upload is sent before the answer is read, so the request body is
 	// never read after the handler returns; an early guest refusal ends the
 	// stream, which stops the upload.
-	sendInput(stream, upload)
+	if err := sendInput(stream, upload); err != nil && req.Op == sandboxproto.OpArchiveInstall {
+		var limitErr *http.MaxBytesError
+		if errors.As(err, &limitErr) {
+			return nil, workspaceImportTooLarge(limitErr.Limit, limitErr.Limit+1), false, false
+		}
+		return nil, api.ErrValidation("the directory upload ended before all bytes arrived"), false, false
+	}
+	framed := false
 	for {
 		ev, err := stream.Recv()
 		if err != nil {
-			return nil, callProblem(err)
+			return nil, callProblem(err), !framed && status.Code(err) == codes.NotFound, false
 		}
 		f := ev.GetFrame()
 		switch f.GetType() {
 		case sandboxproto.FrameResult:
-			return f.GetBody(), nil
+			return f.GetBody(), nil, false, false
 		case sandboxproto.FrameError:
-			return nil, guestProblem(f.GetBody())
+			return nil, guestProblem(f.GetBody()), false, true
 		default:
+			framed = true
 			if onFrame != nil {
 				if err := onFrame(f.GetType(), f.GetBody()); err != nil {
-					return nil, api.ErrInternal("the response could not be written")
+					return nil, api.ErrInternal("the response could not be written"), false, false
 				}
 			}
 		}
@@ -169,11 +328,11 @@ func (h *Handler) call(ctx context.Context, c sandboxtoken.Claims, req sandboxpr
 }
 
 // sendInput streams upload as data frames and a data-end frame, then ends
-// the caller's side of the stream.
-func sendInput(stream vmmdpb.Vmmd_SandboxCallClient, upload io.Reader) {
+// the caller's side of the stream. It reports errors reading the upload.
+func sendInput(stream vmmdpb.Vmmd_SandboxCallClient, upload io.Reader) error {
 	defer func() { _ = stream.CloseSend() }()
 	if upload == nil {
-		return
+		return nil
 	}
 	buf := make([]byte, sandboxproto.ChunkBytes)
 	for {
@@ -181,16 +340,16 @@ func sendInput(stream vmmdpb.Vmmd_SandboxCallClient, upload io.Reader) {
 		if n > 0 {
 			frame := &vmmdpb.SandboxFrame{Type: sandboxproto.FrameData, Body: append([]byte(nil), buf[:n]...)}
 			if stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Frame{Frame: frame}}) != nil {
-				return
+				return nil
 			}
 		}
 		if errors.Is(err, io.EOF) {
 			end := &vmmdpb.SandboxFrame{Type: sandboxproto.FrameDataEnd}
 			_ = stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Frame{Frame: end}})
-			return
+			return nil
 		}
 		if err != nil {
-			return
+			return err
 		}
 	}
 }
@@ -220,7 +379,7 @@ func guestProblem(body []byte) *api.Problem {
 // limitProblem refuses a value over the plan cap the token carries.
 func limitProblem(field string, max, observed int64) *api.Problem {
 	return api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Sandbox limit reached",
-		fmt.Sprintf("%s is %d; the plan allows at most %d", field, observed, max)).WithLimit(max, observed)
+		fmt.Sprintf("%s is %d; the plan allows at most %d", field, observed, max)).WithLimit(max, observed).WithDocs(api.PlansDocsURL)
 }
 
 func (h *Handler) now() time.Time {

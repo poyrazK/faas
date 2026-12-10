@@ -46,6 +46,7 @@ const (
 
 // target is the deployed Gregale the journeys run against.
 type target struct {
+	fastAPIRelease  *fastAPIReleaseFixture
 	api             string
 	appsDomain      string
 	token           string
@@ -125,6 +126,9 @@ func TestMain(m *testing.M) {
 func loadTarget(getenv func(string) string) (*target, error) {
 	api := strings.TrimRight(getenv("GREGALE_E2E_API"), "/")
 	if api == "" {
+		if getenv("GREGALE_E2E_FASTAPI_RELEASE_REPO") != "" {
+			return nil, fmt.Errorf("the hosted FastAPI journey requires GREGALE_E2E_API")
+		}
 		if getenv("GREGALE_E2E_MCP_TOOL_LIFECYCLE") == "1" || getenv("GREGALE_E2E_MCP_HOSTED_TOOL_LIFECYCLE") == "1" || getenv("GREGALE_E2E_MCP_PRIVATE_TOOL_LIFECYCLE") == "1" {
 			return nil, fmt.Errorf("the preview MCP tool journey requires an explicit GREGALE_E2E_API target")
 		}
@@ -169,6 +173,9 @@ func loadTarget(getenv func(string) string) (*target, error) {
 		return nil, fmt.Errorf("GREGALE_E2E_TIER %q: want %s or %s", t.tier, tierSmoke, tierFull)
 	}
 	if err := loadMCPToolJourney(t, getenv); err != nil {
+		return nil, err
+	}
+	if err := loadFastAPIReleaseFixture(t, getenv); err != nil {
 		return nil, err
 	}
 	if t.runID == "" {

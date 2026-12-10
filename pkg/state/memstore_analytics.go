@@ -13,12 +13,14 @@ import (
 // AnalyticsRequestsByFlag reports errMemStoreRequestTelemetry.
 
 type memAnalyticsEvent struct {
+	id                                   int64
 	accountID, environmentID, customerID string
 	subjectHash                          []byte
 	name                                 string
 	at                                   time.Time
 	value                                int64
 	properties, flags                    map[string]string
+	source                               string
 }
 
 func (e memAnalyticsEvent) unit(kind string) (AnalyticsUnitRef, bool) {
@@ -71,8 +73,10 @@ func (m *MemStore) memAddAnalyticsLocked(in FlagEventIngest, events []FlagConver
 		if flags == nil {
 			flags = map[string]string{}
 		}
-		fe.analytics = append(fe.analytics, memAnalyticsEvent{accountID: in.Scope.AccountID, environmentID: in.Scope.EnvironmentID,
-			customerID: e.CustomerID, subjectHash: subject, name: e.Name, at: e.At.UTC(), value: e.Value, properties: props, flags: flags})
+		fe.analyticsSeq++
+		fe.analytics = append(fe.analytics, memAnalyticsEvent{id: fe.analyticsSeq, accountID: in.Scope.AccountID, environmentID: in.Scope.EnvironmentID,
+			customerID: e.CustomerID, subjectHash: subject, name: e.Name, at: e.At.UTC(), value: e.Value, properties: props, flags: flags,
+			source: in.analyticsSource()})
 	}
 }
 

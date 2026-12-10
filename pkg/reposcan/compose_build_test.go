@@ -155,7 +155,7 @@ func TestComposeDockerfileBuildWithoutDockerfileWarns(t *testing.T) {
 	if got := composeBuildWorkload(t, result, "api").DockerfileBuild; got != nil {
 		t.Fatalf("DockerfileBuild = %+v, want nil for a Railpack build", got)
 	}
-	if !containsWarning(result.Warnings, "api: build.args, build.target and build.secrets ignored: the build context has no Dockerfile, so it builds with Railpack") {
+	if !containsWarning(result.Warnings, "api: build options ignored: the build context has no Dockerfile, so it builds with Railpack") {
 		t.Fatalf("warnings = %q", result.Warnings)
 	}
 }
@@ -237,7 +237,7 @@ func TestComposeBuildSecrets(t *testing.T) {
 		if got := composeBuildWorkload(t, result, "web").DockerfileBuild; got != nil {
 			t.Fatalf("Railpack build kept %+v", got)
 		}
-		if !containsWarning(result.Warnings, "build.args, build.target and build.secrets ignored") {
+		if !containsWarning(result.Warnings, "build options ignored") {
 			t.Fatalf("warnings = %q", result.Warnings)
 		}
 	})

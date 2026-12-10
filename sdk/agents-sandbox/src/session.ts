@@ -27,6 +27,7 @@ import {
   type WriteStdinArgs,
 } from '@openai/agents-core/sandbox';
 import { GregaleApiError, type SandboxApi, type SandboxPortView, type SandboxView } from './api.js';
+import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording, type GregaleRecordingEvent } from './recording.js';
 import { gzipped, tar, type TarEntry } from './tar.js';
 
 /** The workspace every Gregale session has. */
@@ -51,7 +52,14 @@ export type GregaleBrowserAction = {
     | 'upload'
     | 'tab_open'
     | 'tab_switch'
-    | 'tab_close';
+    | 'tab_close'
+    | 'network'
+    | 'console'
+    | 'network_body'
+    | 'har'
+    | 'storage_state_import'
+    | 'storage_state_export'
+    | 'pdf';
   url?: string;
   ref?: number;
   text?: string;
@@ -65,7 +73,151 @@ export type GregaleBrowserAction = {
   tab?: number;
   maxChars?: number;
   screenshot?: boolean;
+  /**
+   * With `screenshot`: the whole page, not the viewport (ADR-20261208072512
+   * §1); each side at most 16384 px, the JPEG within 1 MiB.
+   */
+  fullPage?: boolean;
+  /** A pdf action's file and print options (ADR-20261208072512 §2). */
+  pdf?: GregalePdfOptions;
+  /** The capture reads' fields (ADR-20261206083500 §4). */
+  limit?: number;
+  after?: number;
+  urlContains?: string;
+  errorsOnly?: boolean;
+  level?: 'all' | 'warning' | 'error';
+  entry?: number;
+  path?: string;
+  /**
+   * Answers the tab's open JavaScript dialog, or the first one the action
+   * opens (ADR-20261206152828 §3): OK with `accept`, and `text` for a
+   * prompt. Not on capture reads.
+   */
+  dialog?: { accept: boolean; text?: string };
+  /**
+   * The workspace file a storage state action reads or writes
+   * (ADR-20261206194509 §2); `remove` deletes an imported one once read.
+   */
+  storageState?: { path?: string; remove?: boolean };
 };
+
+/**
+ * A browser's logins in Playwright's storageState format (ADR-20261206194509
+ * §1): its cookies, and the localStorage of each origin. It holds session
+ * cookies: keep it like a password.
+ */
+export type GregaleStorageState = {
+  cookies: Array<{
+    name: string;
+    value: string;
+    domain: string;
+    path: string;
+    expires: number;
+    httpOnly: boolean;
+    secure: boolean;
+    sameSite: 'Strict' | 'Lax' | 'None';
+  }>;
+  origins: Array<{ origin: string; localStorage: Array<{ name: string; value: string }> }>;
+};
+
+/** What a storage state import applied; expired or malformed cookies are skipped. */
+export type GregaleStorageStateLoaded = { cookies: number; origins: number; skipped: number };
+
+/** The largest storage state a session imports or exports: 4 MiB. */
+const STORAGE_STATE_MAX_BYTES = 4 << 20;
+
+/**
+ * A JavaScript dialog a page action's result reports (ADR-20261206152828
+ * §4): `result.dialogs` lists those that opened during the action, and
+ * `result.dialog_open` is one still open on the action's tab.
+ */
+export type GregaleBrowserDialog = {
+  type: 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+  message: string;
+  url?: string;
+  default_prompt?: string;
+  answer: 'accepted' | 'dismissed' | 'open';
+  by?: 'policy' | 'action' | 'person' | 'client';
+  tab?: number;
+};
+
+/** One request in a browser session's network capture; secret header values read [redacted]. */
+export type GregaleNetworkEntry = {
+  seq: number;
+  tab?: number;
+  state: 'pending' | 'done' | 'failed';
+  method: string;
+  url: string;
+  url_truncated?: boolean;
+  type?: string;
+  status?: number;
+  status_text?: string;
+  mime_type?: string;
+  error?: string;
+  from_cache?: boolean;
+  initiator?: string;
+  started_at: string;
+  duration_ms?: number;
+  encoded_bytes?: number;
+  request_headers?: Record<string, string>;
+  response_headers?: Record<string, string>;
+  request_body_bytes?: number;
+  has_body?: boolean;
+};
+
+/** A page of a browser session's requests; read the next with `after: nextAfter`. */
+export type GregaleNetworkPage = { entries: GregaleNetworkEntry[]; nextAfter: number; dropped: number; pending: number };
+
+/** One console message, uncaught exception (`source: exception`) or browser log entry. */
+export type GregaleConsoleEntry = {
+  seq: number;
+  tab?: number;
+  time: string;
+  level: string;
+  source: 'console' | 'exception' | 'log';
+  text: string;
+  text_truncated?: boolean;
+  url?: string;
+  line?: number;
+};
+
+/** A page of a browser session's console; read the next with `after: nextAfter`. */
+export type GregaleConsolePage = { entries: GregaleConsoleEntry[]; nextAfter: number; dropped: number };
+
+/** One request's kept body: text, or base64 when `encoding` says so. */
+export type GregaleNetworkBody = { entry: number; mimeType: string; encoding: 'text' | 'base64'; body: string; truncated: boolean };
+
+/**
+ * Print options for `pdf()` (ADR-20261208072512 §2): Playwright's
+ * `page.pdf()` options. Lengths are CSS lengths such as `1cm`, `0.5in`,
+ * `10mm` or `20px`.
+ */
+export type GregalePdfOptions = {
+  /** Where to write it under /workspace; /workspace/page.pdf by default. */
+  path?: string;
+  format?: 'Letter' | 'Legal' | 'Tabloid' | 'Ledger' | 'A0' | 'A1' | 'A2' | 'A3' | 'A4' | 'A5' | 'A6';
+  width?: string;
+  height?: string;
+  landscape?: boolean;
+  /** 0.1 to 2. */
+  scale?: number;
+  printBackground?: boolean;
+  /** Such as `1-5, 8, 11-13`. */
+  pageRanges?: string;
+  margin?: { top?: string; right?: string; bottom?: string; left?: string };
+  displayHeaderFooter?: boolean;
+  /** HTML; elements with class date, title, url, pageNumber or totalPages are filled in. */
+  headerTemplate?: string;
+  footerTemplate?: string;
+  preferCSSPageSize?: boolean;
+  /** Bookmarks from the headings. */
+  outline?: boolean;
+  /** An accessible (tagged) PDF. */
+  tagged?: boolean;
+};
+
+/** A printed PDF: the workspace file, its bytes, and the kept copy's URL. */
+export type GregalePdf = { path: string; bytes: number; pdfUrl: string; data: Uint8Array };
 
 /** A browser action's end: the page snapshot as `result`, or why it failed. */
 export type GregaleBrowserActionResult = {
@@ -75,6 +227,8 @@ export type GregaleBrowserActionResult = {
   result?: unknown;
   output?: string;
   screenshotUrl?: string;
+  /** Serves a pdf action's kept PDF for a day after the session ends. */
+  pdfUrl?: string;
 };
 
 /** A live view link for a person, valid until `expiresAt`. */
@@ -88,7 +242,32 @@ type ActionResultView = {
   result?: unknown;
   output?: string;
   screenshot_url?: string;
+  pdf_url?: string;
 };
+
+/** The pdf field of an action's body, in the API's snake case. */
+function pdfBody(p: GregalePdfOptions | undefined): Record<string, unknown> | undefined {
+  if (p === undefined) {
+    return undefined;
+  }
+  return {
+    path: p.path,
+    format: p.format,
+    width: p.width,
+    height: p.height,
+    landscape: p.landscape,
+    scale: p.scale,
+    print_background: p.printBackground,
+    page_ranges: p.pageRanges,
+    margin: p.margin,
+    display_header_footer: p.displayHeaderFooter,
+    header_template: p.headerTemplate,
+    footer_template: p.footerTemplate,
+    prefer_css_page_size: p.preferCSSPageSize,
+    outline: p.outline,
+    tagged: p.tagged,
+  };
+}
 
 function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
   return {
@@ -106,7 +285,23 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     tab: a.tab,
     max_chars: a.maxChars,
     screenshot: a.screenshot,
+    full_page: a.fullPage,
+    pdf: pdfBody(a.pdf),
+    limit: a.limit,
+    after: a.after,
+    url_contains: a.urlContains,
+    errors_only: a.errorsOnly,
+    level: a.level,
+    entry: a.entry,
+    path: a.path,
+    dialog: a.dialog,
+    storage_state: a.storageState,
   };
+}
+
+/** A fresh temporary workspace path for a storage state file (ADR-20261206194509 §5). */
+function storageStateTemp(): string {
+  return `${WORKSPACE_ROOT}/.gregale-storage-state-${randomBytes(8).toString('hex')}.json`;
 }
 
 /** The guest port the sandbox browser serves its DevTools protocol on. */
@@ -176,6 +371,9 @@ type Process = { handle: string; stdoutOffset: number; stderrOffset: number; sta
 const PAUSED_STATES = new Set(['pausing', 'paused', 'resuming']);
 const LIVE_STATES = new Set(['queued', 'starting', 'ready', 'frozen', ...PAUSED_STATES]);
 const PLACED_STATES = new Set(['ready', 'frozen']);
+// A call's token works in these: a paused session's token names no VM, and
+// the data plane resumes the session on the call (ADR-20261122132055).
+const CALLABLE_STATES = new Set([...PLACED_STATES, ...PAUSED_STATES]);
 const DEFAULT_YIELD_MS = 10_000;
 const POLL_MS = 200;
 const TOKEN_MARGIN_MS = 60_000;
@@ -185,6 +383,45 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** A shell word, single-quoted. */
 export function shellQuote(word: string): string {
   return `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
+/** A signed link to one workspace file (GregaleSandboxSession.fileLink). */
+export interface GregaleFileLink {
+  /** Absolute URL; it carries the link's token. */
+  url: string;
+  /** The file, relative to /workspace. */
+  path: string;
+  op: 'read' | 'write';
+  /** RFC 3339. */
+  expiresAt: string;
+}
+
+/**
+ * A guest port's public TCP port (GregaleSandboxSession.exposeTcpPort). It is
+ * open to anyone who knows the address, whatever the preview's visibility,
+ * and needs no token. A paused session refuses its connections until it
+ * resumes; a connection never resumes it.
+ */
+export interface GregaleTcpPort {
+  /** The guest port. */
+  port: number;
+  /** Where a client connects: host and publicPort, and both as host:port. */
+  host: string;
+  publicPort: number;
+  address: string;
+}
+
+/** Splits a host:port address; an IPv6 host comes in brackets. */
+export function splitTcpAddress(address: string): { host: string; port: number } {
+  const at = address.lastIndexOf(':');
+  const port = Number(address.slice(at + 1));
+  const host = address.slice(0, at);
+  const bracketed = /^\[([^\]]+)\]$/.exec(host);
+  // An IPv6 host must come in brackets, or its last group reads as the port.
+  if (at <= 0 || !Number.isInteger(port) || port <= 0 || port > 65535 || (!bracketed && host.includes(':'))) {
+    throw new SandboxError(`the API answered a TCP address that is not host:port: ${address}`, 'provider_error', { address });
+  }
+  return { host: bracketed ? bracketed[1]! : host, port };
 }
 
 /** The workspace-relative path of p, or undefined when p is outside it. */
@@ -286,6 +523,11 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
 
   /** Waits until the session runs on a node, or fails if it ended. */
   async waitReady(): Promise<void> {
+    await this.#waitFor(PLACED_STATES);
+  }
+
+  /** Waits until a read mints a token in one of states, or fails if the session ended. */
+  async #waitFor(states: Set<string>): Promise<void> {
     const deadline = Date.now() + (this.#options.readyTimeoutMs ?? 120_000);
     let delay = 250;
     for (;;) {
@@ -296,7 +538,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
           { sandboxId: this.sandboxId, state: view.state },
         );
       }
-      if (PLACED_STATES.has(view.state) && this.#token) return;
+      if (states.has(view.state) && this.#token) return;
       if (Date.now() >= deadline) {
         throw new SandboxLifecycleError(`Gregale sandbox ${this.sandboxId} did not start within ${this.#options.readyTimeoutMs ?? 120_000} ms`, {
           sandboxId: this.sandboxId,
@@ -392,25 +634,46 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       throw new SandboxLifecycleError(`Gregale sandbox ${this.sandboxId} is closed`, { sandboxId: this.sandboxId });
     }
     if (!this.#token || this.#token.expires - TOKEN_MARGIN_MS <= Date.now()) {
-      await this.waitReady();
+      // Not waitReady: a paused session would never get there, while its
+      // fresh token makes the call resume it.
+      await this.#waitFor(CALLABLE_STATES);
     }
     return this.#token!.value;
   }
 
   /**
-   * A data-plane call. A token the data plane no longer takes (expired, or
-   * minted before the session was placed) is re-minted once.
+   * A data-plane call. A fresh token an answer carries (the call resumed the
+   * session, or found it moved; ADR-20261122132055 §1) is kept for the next
+   * calls. A token the data plane no longer takes (expired, or minted before
+   * the session was placed) is re-minted once, unless the refusal itself
+   * carried a fresh one (an upload that met the old VM), which the retry uses.
    */
   async #call(method: string, path: string, args: Parameters<SandboxApi['data']>[3] = {}): Promise<Response> {
     const url = `/v1/sandboxes/${this.sandboxId}${path}`;
     try {
-      return await this.#api.data(method, url, await this.#currentToken(), args);
+      return this.#adopt(await this.#api.data(method, url, await this.#currentToken(), args));
     } catch (err) {
-      const stale = err instanceof GregaleApiError && ((err.status === 404 && err.code === '') || err.code === 'sandbox_not_ready');
+      if (!(err instanceof GregaleApiError)) throw err;
+      const fresh = this.#adoptHeaders(err.headers);
+      const stale = (err.status === 404 && err.code === '') || err.code === 'sandbox_not_ready';
       if (!stale) throw err;
-      this.#token = undefined;
-      return await this.#api.data(method, url, await this.#currentToken(), args);
+      if (!fresh) this.#token = undefined;
+      return this.#adopt(await this.#api.data(method, url, await this.#currentToken(), args));
     }
+  }
+
+  #adopt(res: Response): Response {
+    this.#adoptHeaders(res.headers);
+    return res;
+  }
+
+  /** Keeps a fresh token from an answer's headers; reports whether there was one. */
+  #adoptHeaders(headers?: Headers): boolean {
+    const value = headers?.get('X-Gregale-Sandbox-Token');
+    const expires = Date.parse(headers?.get('X-Gregale-Sandbox-Token-Expires-At') ?? '');
+    if (!value || Number.isNaN(expires)) return false;
+    this.#token = { value, expires };
+    return true;
   }
 
   async #json<T>(method: string, path: string, args: Parameters<SandboxApi['data']>[3] = {}): Promise<T> {
@@ -745,6 +1008,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
           ...(res.result !== undefined ? { result: res.result } : {}),
           ...(res.output ? { output: res.output } : {}),
           ...(res.screenshot_url ? { screenshotUrl: res.screenshot_url } : {}),
+          ...(res.pdf_url ? { pdfUrl: res.pdf_url } : {}),
         };
       }
       if (Date.now() >= deadline) {
@@ -753,6 +1017,114 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
         });
       }
     }
+  }
+
+  /**
+   * Lists the browser's recent requests in the order they last changed
+   * (ADR-20261206083500): method, URL, status, timing, sizes and headers,
+   * secret values redacted. Page on with `after: page.nextAfter`; a request
+   * listed while pending is listed again once it ends, so keep entries by
+   * `seq`. Each read counts against the session's capture reads.
+   */
+  async browserNetwork(
+    options: { limit?: number; after?: number; urlContains?: string; errorsOnly?: boolean } = {},
+  ): Promise<GregaleNetworkPage> {
+    const r = await this.#captureRead<{ entries: GregaleNetworkEntry[]; next_after: number; dropped: number; pending: number }>({
+      kind: 'network',
+      ...options,
+    });
+    return { entries: r.entries, nextAfter: r.next_after, dropped: r.dropped, pending: r.pending };
+  }
+
+  /** Lists the browser's recent console messages, uncaught exceptions and log entries, oldest first. */
+  async browserConsole(options: { limit?: number; after?: number; level?: 'all' | 'warning' | 'error' } = {}): Promise<GregaleConsolePage> {
+    const r = await this.#captureRead<{ entries: GregaleConsoleEntry[]; next_after: number; dropped: number }>({ kind: 'console', ...options });
+    return { entries: r.entries, nextAfter: r.next_after, dropped: r.dropped };
+  }
+
+  /** Reads one request's response body (at most 128 KiB); needs a session created with captureBodies. */
+  async browserNetworkBody(entry: number): Promise<GregaleNetworkBody> {
+    const r = await this.#captureRead<{ entry: number; mime_type?: string; encoding: 'text' | 'base64'; body: string; truncated?: boolean }>({
+      kind: 'network_body',
+      entry,
+    });
+    return { entry: r.entry, mimeType: r.mime_type ?? '', encoding: r.encoding, body: r.body, truncated: r.truncated === true };
+  }
+
+  /**
+   * Writes the browser's captured requests as a HAR 1.2 file in the
+   * workspace and returns where; read it with `readFile`.
+   */
+  async browserHar(path?: string): Promise<{ path: string; entries: number; bytes: number }> {
+    return await this.#captureRead<{ path: string; entries: number; bytes: number }>({ kind: 'har', ...(path ? { path } : {}) });
+  }
+
+  /**
+   * Loads logins into the browser (ADR-20261206194509): a Playwright
+   * storageState, as an object or its JSON text. Cookies and localStorage
+   * are applied on top of the browser's own. The file passes through a
+   * temporary workspace file the action deletes; Gregale keeps no copy.
+   */
+  async loadStorageState(state: GregaleStorageState | string): Promise<GregaleStorageStateLoaded> {
+    const text = typeof state === 'string' ? state : JSON.stringify(state);
+    const data = new TextEncoder().encode(text);
+    if (data.length > STORAGE_STATE_MAX_BYTES) {
+      throw new SandboxError(`the storage state is ${data.length} bytes, over 4 MiB`, 'runtime_error', { bytes: data.length });
+    }
+    const path = storageStateTemp();
+    await this.writeFile(path, data);
+    try {
+      return await this.#captureRead<GregaleStorageStateLoaded>({ kind: 'storage_state_import', storageState: { path, remove: true } });
+    } catch (err) {
+      // A refused or failed action may not have read (and removed) it.
+      await this.#remove(path).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  /**
+   * Returns the browser's logins as a Playwright storageState: its cookies
+   * and the localStorage of the origins it has visited. Pass it to
+   * Playwright's `newContext({ storageState })` or another session's
+   * `loadStorageState`. It holds session cookies: keep it like a password.
+   */
+  async storageState(): Promise<GregaleStorageState> {
+    const path = storageStateTemp();
+    try {
+      await this.#captureRead<unknown>({ kind: 'storage_state_export', storageState: { path } });
+      const data = await this.readFile({ path, maxBytes: STORAGE_STATE_MAX_BYTES });
+      return JSON.parse(new TextDecoder().decode(data)) as GregaleStorageState;
+    } finally {
+      await this.#remove(path).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Prints the browser's active tab to a PDF (ADR-20261208072512), with
+   * Playwright's `page.pdf()` options. The file is written into the
+   * workspace (`/workspace/page.pdf` by default), and Gregale keeps a copy
+   * for a day after the session ends at `pdfUrl`; `data` is that copy.
+   */
+  async pdf(options: GregalePdfOptions = {}): Promise<GregalePdf> {
+    const res = await this.browserAction({ kind: 'pdf', pdf: options });
+    if (res.exitCode !== 0 || res.result === undefined) {
+      throw new SandboxError(res.output || 'browser pdf failed', 'runtime_error', { seq: res.seq });
+    }
+    const written = res.result as { path: string; bytes: number };
+    if (!res.pdfUrl) {
+      throw new SandboxError(`the PDF was written to ${written.path} but Gregale could not keep a copy; read it with readFile`,
+        'runtime_error', { seq: res.seq, path: written.path });
+    }
+    const data = await this.#api.controlBytes('GET', res.pdfUrl);
+    return { path: written.path, bytes: written.bytes, pdfUrl: res.pdfUrl, data };
+  }
+
+  async #captureRead<T>(action: GregaleBrowserAction): Promise<T> {
+    const res = await this.browserAction(action);
+    if (res.exitCode !== 0 || res.result === undefined) {
+      throw new SandboxError(res.output || `browser ${action.kind} failed`, 'runtime_error', { seq: res.seq });
+    }
+    return res.result as T;
   }
 
   /**
@@ -776,6 +1148,27 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    */
   async saveBrowserProfile(): Promise<{ bytes: number; sha256: string }> {
     return await this.#json<{ bytes: number; sha256: string }>('POST', '/browser-profile:save');
+  }
+
+  /**
+   * Saves the desktop profile this desktop session holds read_write now,
+   * rather than at close or hand-back.
+   */
+  async saveDesktopProfile(): Promise<{ bytes: number; sha256: string }> {
+    return await this.#json<{ bytes: number; sha256: string }>('POST', '/desktop-profile:save');
+  }
+
+  /**
+   * This session's browser recording, for a session created with record:
+   * its segments and the replay page (playerUrl, relative to the API base).
+   */
+  async recording(): Promise<GregaleBrowserRecording> {
+    return browserRecording(await this.#api.control<BrowserRecordingView>('GET', `/v1/sandboxes/${this.sandboxId}/recording`));
+  }
+
+  /** The recording's events in order, each action joined to its result. */
+  async recordingTimeline(): Promise<{ events: GregaleRecordingEvent[] }> {
+    return await this.#api.control<{ events: GregaleRecordingEvent[] }>('GET', `/v1/sandboxes/${this.sandboxId}/recording/timeline`);
   }
 
   // ---- ports -----------------------------------------------------------
@@ -806,6 +1199,32 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   }
 
   /**
+   * Gregale only: a short-lived signed URL that reads (`op: 'read'`, the
+   * default) or writes (`op: 'write'`) one file inside /workspace with no API
+   * key or session token, for a browser, a CI job or an end user
+   * (ADR-20261027090013 item 15). GET a read link; PUT the bytes, or POST
+   * them raw or as a form's file, to a write link. `expiresInS` defaults to
+   * 900 and is at most 86,400. A link stops working when the session ends;
+   * a request on it resumes a paused persistent session. The URL carries
+   * its token, so it is never kept in the session's state.
+   */
+  async fileLink(path: string, options: { op?: 'read' | 'write'; expiresInS?: number } = {}): Promise<GregaleFileLink> {
+    const rel = workspaceRelative(path);
+    if (rel === undefined || rel === '.') {
+      throw new SandboxError(`a file link reaches one file inside ${WORKSPACE_ROOT}; ${path} is not one`, 'workspace_read_not_found', { path });
+    }
+    const view = await this.#api.control<{ path: string; op: 'read' | 'write'; url: string; expires_at: string }>(
+      'POST',
+      `/v1/sandboxes/${this.sandboxId}/file-links`,
+      { json: { path: rel, op: options.op, expires_in_s: options.expiresInS } },
+    );
+    // apid answers an absolute path; it goes under the API base as data calls
+    // do, so a base with a path prefix (a proxy) keeps it.
+    const url = view.url.startsWith('/') ? `${this.#api.apiBase.replace(/\/+$/, '')}${view.url}` : view.url;
+    return { url, path: view.path, op: view.op, expiresAt: view.expires_at };
+  }
+
+  /**
    * Exposes a guest port at its preview URL. A private port's endpoint
    * carries its preview token in `query`; it is not kept in the session's
    * state, so a serialized run never holds it.
@@ -823,6 +1242,47 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       ...(view.preview_token ? { query: `gregale_preview_token=${encodeURIComponent(view.preview_token)}`, token: view.preview_token } : {}),
       ...(view.preview_token_expires_at ? { tokenExpiresAt: view.preview_token_expires_at } : {}),
     };
+  }
+
+  /**
+   * Gives a guest port a public TCP port on the edge, for Postgres, Redis, a
+   * language server or SSH, within the plan's SandboxTCPPublicPortsMax. The
+   * port is also exposed at its preview URL, with the session's
+   * portVisibility. Calling it again answers the port the guest port holds.
+   * The public port is given up by releaseTcpPort, or when the session ends.
+   */
+  async exposeTcpPort(port: number): Promise<GregaleTcpPort> {
+    const view = await this.#exposeTcp(port, true, this.#options.portVisibility ?? 'private');
+    if (!view.tcp_address) {
+      throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port; the port stays exposed at its preview URL`, 'exposed_port_unavailable', { port });
+    }
+    const { host, port: publicPort } = splitTcpAddress(view.tcp_address);
+    return { port, host, publicPort, address: view.tcp_address };
+  }
+
+  /**
+   * Gives up a guest port's public TCP port; its preview URL stays, with its
+   * visibility. A port not exposed, or holding no TCP port, is left alone.
+   * The public port may go to another session at once.
+   */
+  async releaseTcpPort(port: number): Promise<void> {
+    let current: SandboxPortView;
+    try {
+      current = await this.#api.control<SandboxPortView>('GET', `/v1/sandboxes/${this.sandboxId}/ports/${port}`);
+    } catch (err) {
+      if (err instanceof GregaleApiError && err.status === 404) return;
+      throw err;
+    }
+    if (!current.tcp_address) return;
+    const view = await this.#exposeTcp(port, false, current.visibility);
+    if (view.tcp_address) {
+      // An apid that ignores tcp keeps the port open to anyone.
+      throw new SandboxError(`this Gregale did not give up sandbox port ${port}'s public TCP port ${view.tcp_address}`, 'provider_error', { port });
+    }
+  }
+
+  #exposeTcp(port: number, tcp: boolean, visibility: 'private' | 'public'): Promise<SandboxPortView> {
+    return this.#api.control<SandboxPortView>('POST', `/v1/sandboxes/${this.sandboxId}/ports`, { json: { port, visibility, tcp } });
   }
 }
 

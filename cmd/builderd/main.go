@@ -372,7 +372,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// "default-local" in LoadConfig; multi-node deployments
 		// override per-builder via the toml field.
 		BuilderNodeID: cfg.BuilderNodeID,
-	}, log).WithOpsMetrics(ops).WithPipelineMetrics(ops.Registry()).WithEvents(eventsPlatform).WithSourceStorage(sourceStorage).WithExecutionEnvironments(os.Getenv("FAAS_EXECUTION_ENVIRONMENTS_ENABLED") == "1", environmentStorage).WithValidatorBuild(validatorArtifacts.Build)
+	}, log).WithOpsMetrics(ops).WithPipelineMetrics(ops.Registry()).WithEvents(eventsPlatform).WithSourceStorage(sourceStorage).WithExecutionEnvironments(os.Getenv("FAAS_EXECUTION_ENVIRONMENTS_ENABLED") == "1", environmentStorage).WithComposeBuildOptions(os.Getenv("FAAS_BUILDER_COMPOSE_BUILD_OPTIONS") == "1").WithValidatorBuild(validatorArtifacts.Build)
 	// ADR-20261118154632 amendment 1: the guaranteed builds this node's build
 	// slice and tenant fence are sized for.
 	b.WithReservedSlots(cfg.BuilderReservedSlots)
@@ -871,11 +871,19 @@ func (d dbNotifier) Notify(ctx context.Context, channel, payload string) error {
 func startReleasePauseWatcher(ctx context.Context, store *state.PgStore, pool *pgxpool.Pool, b *builderdpkg.Builderd, log *slog.Logger) {
 	paused := runtimeconfig.NewBoolFlag(false)
 	b.WithReleasePause(paused.Load)
-	watcher := runtimeconfig.New(store, pool, []string{runtimeconfig.KeyPlatformReleasePause},
-		func(_ context.Context, _ string, value json.RawMessage, _ int64) error {
+	// ADR-20261204195146: developer builds prefer their owner node while
+	// imaged may hand their layers off before the upload.
+	devOwnerAffinity := runtimeconfig.NewBoolFlag(false)
+	b.WithDeveloperOwnerAffinity(devOwnerAffinity.Load)
+	watcher := runtimeconfig.New(store, pool, []string{runtimeconfig.KeyPlatformReleasePause, runtimeconfig.KeyDevLayerUploadAsync},
+		func(_ context.Context, key string, value json.RawMessage, _ int64) error {
 			on, err := runtimeconfig.Bool(value)
 			if err != nil {
 				return err
+			}
+			if key == runtimeconfig.KeyDevLayerUploadAsync {
+				devOwnerAffinity.Store(on)
+				return nil
 			}
 			if on != paused.Load() {
 				log.Warn("builderd: break-glass release pause changed", "paused", on)

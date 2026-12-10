@@ -20,6 +20,10 @@ T = TypeVar("T", bound="DebugTelemetryListFilters")
 class DebugTelemetryListFilters:
     """Normalized server-side filters echoed by a request telemetry page."""
 
+    route: str | Unset = UNSET
+    """Requested route label."""
+    exact_route: bool | Unset = UNSET
+    warm_only: bool | Unset = UNSET
     deployment_id: UUID | Unset = UNSET
     status: int | Unset = UNSET
     method: DebugTelemetryListFiltersMethod | Unset = UNSET
@@ -31,6 +35,12 @@ class DebugTelemetryListFilters:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        route = self.route
+
+        exact_route = self.exact_route
+
+        warm_only = self.warm_only
+
         deployment_id: str | Unset = UNSET
         if not isinstance(self.deployment_id, Unset):
             deployment_id = str(self.deployment_id)
@@ -52,6 +62,12 @@ class DebugTelemetryListFilters:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if route is not UNSET:
+            field_dict["route"] = route
+        if exact_route is not UNSET:
+            field_dict["exact_route"] = exact_route
+        if warm_only is not UNSET:
+            field_dict["warm_only"] = warm_only
         if deployment_id is not UNSET:
             field_dict["deployment_id"] = deployment_id
         if status is not UNSET:
@@ -72,6 +88,12 @@ class DebugTelemetryListFilters:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+        route = d.pop("route", UNSET)
+
+        exact_route = d.pop("exact_route", UNSET)
+
+        warm_only = d.pop("warm_only", UNSET)
+
         _deployment_id = d.pop("deployment_id", UNSET)
         deployment_id: UUID | Unset
         if isinstance(_deployment_id, Unset):
@@ -97,6 +119,9 @@ class DebugTelemetryListFilters:
         min_latency_ms = d.pop("min_latency_ms", UNSET)
 
         debug_telemetry_list_filters = cls(
+            route=route,
+            exact_route=exact_route,
+            warm_only=warm_only,
             deployment_id=deployment_id,
             status=status,
             method=method,

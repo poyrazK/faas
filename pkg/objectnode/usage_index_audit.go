@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
-	"strconv"
 
-	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectinventory"
 	bolt "go.etcd.io/bbolt"
 )
@@ -100,9 +98,9 @@ func (s *Store) auditUsageUpload(ctx context.Context, upload MultipartUpload, pa
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			n, err := strconv.ParseInt(string(k[len(prefix):]), 10, 64)
+			_, err := usagePartNumber(k[len(prefix):])
 			o, exists, readErr := readUsageObject(b, k)
-			if err != nil || n < 1 || n > api.MaxMultipartParts || string(k[len(prefix):]) != fmtSequence(n) || readErr != nil || !exists || addInventoryBytes(&total, o.Size) != nil {
+			if err != nil || readErr != nil || !exists || addInventoryBytes(&total, o.Size) != nil {
 				return ErrCatalogIndex
 			}
 			count++

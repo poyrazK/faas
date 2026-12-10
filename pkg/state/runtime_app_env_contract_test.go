@@ -218,3 +218,32 @@ func testProjectEnvironmentDeleteIgnoresDeletedApps(t *testing.T, store runtimeA
 		t.Fatalf("a deleted app's deployment still held its environment: %v", err)
 	}
 }
+
+// Prod hunt r89: a confirmed environment delete stops and removes the
+// environment's deployments instead of refusing while one is live.
+func TestMemProjectEnvironmentDeleteRetiresDeployments(t *testing.T) {
+	testProjectEnvironmentDeleteRetiresDeployments(t, state.NewMemStore())
+}
+
+func TestPgProjectEnvironmentDeleteRetiresDeployments(t *testing.T) {
+	store, _, _ := pgStoreWithPool(t)
+	testProjectEnvironmentDeleteRetiresDeployments(t, store)
+}
+
+func testProjectEnvironmentDeleteRetiresDeployments(t *testing.T, store runtimeAppEnvTestStore) {
+	f := seedRuntimeAppEnv(t, store)
+	ctx := t.Context()
+	if err := store.MarkDeploymentLive(ctx, f.deployments["stage"].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteProjectEnvironment(state.WithEnvironmentDeleteRetiresDeployments(ctx), f.account.ID, f.project.ID, "stage"); err != nil {
+		t.Fatalf("confirmed delete refused: %v", err)
+	}
+	got, err := store.DeploymentByID(ctx, f.deployments["stage"].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != state.DeploySuperseded || got.TrafficPercent != 0 {
+		t.Fatalf("stage deployment = %s/%d%%, want superseded with no traffic", got.Status, got.TrafficPercent)
+	}
+}

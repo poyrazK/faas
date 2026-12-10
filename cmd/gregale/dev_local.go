@@ -29,10 +29,11 @@ import (
 
 	"github.com/onebox-faas/faas/guest/runners/local"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/previewrepro"
 )
 
 const (
-	devLocalUsage        = "usage: gregale dev --local [--path DIR] [--name PROJECT] [--port N] [--env-file PATH] [--watch-command CMD] [--no-remote | --offline [--postgres] [--bucket NAME]... [--reset]] [--no-reload]"
+	devLocalUsage        = "usage: gregale dev --local [--from-preview SLUG --head SHA | --from-preview SLUG --deployment ID [--check | --check-fix] | --from-preview REVIEW_URL [--check | --check-fix]] [--path DIR] [--name PROJECT] [--port N] [--env-file PATH] [--watch-command CMD] [--no-remote | --offline [--postgres] [--bucket NAME]... [--reset]] [--no-reload]"
 	devLocalDefaultPort  = 8787
 	devLocalTokenHeader  = "X-Gregale-Local-Token"
 	devLocalTriggerPath  = "/__gregale/trigger"
@@ -83,6 +84,11 @@ func hasLocalFlag(args []string) ([]string, bool) {
 func cmdDevLocal(args []string) int {
 	fs := newFlagSet("dev --local", flag.ContinueOnError)
 	sourcePath := fs.String("path", "", "source directory (relative to the current directory)")
+	fromPreview := fs.String("from-preview", "", "recorded GitHub PR preview slug or exact deployment review link")
+	previewHead := fs.String("head", "", "full PR head SHA, or an optional commit assertion with an exact deployment or link")
+	previewDeployment := fs.String("deployment", "", "exact PR preview deployment to reproduce")
+	checkPreview := fs.Bool("check", false, "run the deployment's recorded HTTP check once and exit")
+	checkFix := fs.Bool("check-fix", false, "run the failed deployment's HTTP check against the local working tree")
 	name := fs.String("name", "", "developer-session project name whose database and buckets to use")
 	port := fs.Int("port", devLocalDefaultPort, "local port")
 	envFile := fs.String("env-file", "", "local KEY=VALUE file (default: dev.env_file); changes restart the app or functions")
@@ -91,13 +97,36 @@ func cmdDevLocal(args []string) int {
 	noRemote := fs.Bool("no-remote", false, "do not connect to the developer session's database and buckets")
 	offline := fs.Bool("offline", false, "run Postgres and buckets in Docker instead of using the developer session")
 	postgres := fs.Bool("postgres", false, "with --offline, start Postgres and set DATABASE_URL")
-	reset := fs.Bool("reset", false, "with --offline, wipe the local database and bucket files first")
+	reset := fs.Bool("reset", false, "with --offline (or in a Compose project), wipe the local datastore data first")
 	sleepScale := fs.Float64("workflow-sleep-scale", 0, "multiply workflow sleeps and event timeouts by this (0: sleeps finish at once, waits last until an event)")
 	var buckets devBucketNames
 	fs.Var(&buckets, "bucket", "with --offline, a local bucket; repeatable")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 0 {
 		PrintUsage(osStderr, devLocalUsage, "dev")
 		return 1
+	}
+	explicit := flagSetWasSet(fs)
+	reproducing := explicit["from-preview"] || explicit["head"] || explicit["deployment"]
+	reviewLink := strings.Contains(*fromPreview, "://")
+	if reviewLink && explicit["deployment"] {
+		return printErr("Invalid flags", errors.New("the review link supplies the deployment ID. Omit --deployment"))
+	}
+	if *checkPreview && *checkFix {
+		return printErr("Invalid flags", errors.New("choose either --check or --check-fix"))
+	}
+	oneShot := *checkPreview || *checkFix
+	if oneShot && (*fromPreview == "" || (!reviewLink && *previewDeployment == "")) {
+		return printErr("Invalid flags", errors.New("--check and --check-fix require --from-preview with a review link or a slug and --deployment"))
+	}
+	if oneShot && !explicit["port"] {
+		*port = 0
+	}
+	if reproducing && *name != "" {
+		return printErr("Invalid flags", errors.New("--from-preview runs locally without a developer session; omit --name"))
+	}
+	if dir, err := devLocalDir(*sourcePath); !reproducing && err == nil && devComposeApplies(dir) {
+		return cmdDevLocalCompose(fs, dir, devComposeFlags{sourcePath: *sourcePath, name: *name, port: *port,
+			offline: *offline, reset: *reset, noRemote: *noRemote, noReload: *noReload}, *envFile)
 	}
 	if (*postgres || len(buckets) > 0 || *reset) && !*offline {
 		return printErr("Invalid flags", errors.New("--postgres, --bucket and --reset go with --offline; without it the developer session's database and buckets are used"))
@@ -111,21 +140,86 @@ func cmdDevLocal(args []string) int {
 	if *port < 0 || *port > 65535 {
 		return printErr("Invalid port", errors.New("--port must be between 0 and 65535"))
 	}
-	projectDir, envPath, fileEnv, err := devLocalInputs(*sourcePath, *envFile, flagSetWasSet(fs)["env-file"])
+	// SIGHUP stops the app process group the same way as Ctrl-C.
+	ctx, stop := signal.NotifyContext(context.Background(), testTerminationSignals()...)
+	defer stop()
+	var plan *api.PreviewReproductionPlan
+	var releasePlan *previewrepro.DeploymentPlan
+	var checkout, localHead string
+	shellEnv := os.Environ()
+	if reproducing {
+		var err error
+		if reviewLink || explicit["deployment"] {
+			releasePlan, err = resolveDevLocalPreviewDeployment(ctx, *fromPreview, *previewDeployment, *previewHead)
+			if err == nil {
+				plan = &releasePlan.PreviewReproductionPlan
+				if *checkFix {
+					checkout, *sourcePath, localHead, err = devLocalPreviewCheckout(*sourcePath, *plan)
+				} else {
+					checkout, *sourcePath, err = matchDevLocalPreviewCheckout(*sourcePath, *plan)
+				}
+			}
+		} else {
+			plan, checkout, *sourcePath, err = resolveDevLocalPreview(ctx, *fromPreview, *previewHead, *sourcePath)
+		}
+		if err != nil {
+			return printDevLocalPreviewError("Could not reproduce the preview", err, plan)
+		}
+		if *checkPreview && releasePlan.RecordedCheck == nil {
+			return printErr("Could not check the preview", errors.New("this deployment has no recorded HTTP check with a path"))
+		}
+		if *checkFix && releasePlan.CheckFixCommand == "" {
+			return printErr("Could not check the fix", errors.New("select a deployment with a recorded failed preview HTTP check and path"))
+		}
+		*noRemote = !*offline
+		shellEnv = environWithout(shellEnv, tokenEnvVar, legacyTokenEnvVar)
+	}
+	projectDir, envPath, fileEnv, err := devLocalInputs(*sourcePath, *envFile, explicit["env-file"])
 	if err != nil {
-		return printErr("Could not start locally", err)
+		return printDevLocalPreviewError("Could not start locally", err, plan)
+	}
+	var offlineOpts devOfflineOptions
+	if *offline {
+		offlineOpts, err = offlineOptionsFor(projectDir, *postgres, buckets, *reset)
+		if err != nil {
+			return printErr("Invalid flags", err)
+		}
+	}
+	progressOut := osStdout
+	if oneShot {
+		progressOut = osStderr
+	}
+	var fix *devLocalPreviewFix
+	if plan != nil {
+		if *checkFix {
+			fix, err = prepareDevLocalPreviewFix(*releasePlan, checkout, projectDir, localHead, devLocalEnv(shellEnv, nil, fileEnv))
+			if err != nil {
+				return printDevLocalPreviewError("Could not check the fix", err, plan)
+			}
+			if fix.result.Status != "" {
+				return fix.printResult()
+			}
+		} else if err := requireCleanDevLocalPreviewCheckout(checkout, envPath); err != nil {
+			return printDevLocalPreviewError("Could not reproduce the preview", err, plan)
+		}
+		if err := checkDevLocalPreviewInputs(*plan, checkout, projectDir, shellEnv, fileEnv, offlineOpts.Postgres); err != nil {
+			return printDevLocalPreviewError("Could not load local preview inputs", err, plan)
+		}
+		if *checkFix {
+			PrintProgress(progressOut, "Checking the local working tree for %s at %s from %s", plan.PreviewSlug, localHead, plan.SourceRoot)
+		} else {
+			PrintProgress(progressOut, "Reproducing %s at %s from %s", plan.PreviewSlug, plan.CommitSHA, plan.SourceRoot)
+		}
 	}
 	fns, app, err := planDevLocalWorkload(projectDir, *watchCommand)
 	if err != nil {
-		return printErr("Could not start locally", err)
+		return printDevLocalPreviewError("Could not start locally", err, plan)
 	}
-	// A closed terminal (SIGHUP) stops like Ctrl-C. The app runs in its own
-	// process group, so the hangup never reaches it; without this the CLI
-	// died with no cleanup and left the app holding its port.
-	ctx, stop := signal.NotifyContext(context.Background(), testTerminationSignals()...)
-	defer stop()
-	if err := devLocalPreflight(ctx, projectDir, fns, app, devLocalEnv(os.Environ(), nil, fileEnv)); err != nil {
-		return printErr("Local preflight failed", err)
+	if oneShot && app == nil {
+		return printErr("Could not check the preview", errors.New("--check and --check-fix require a local HTTP app"))
+	}
+	if err := devLocalPreflight(ctx, projectDir, fns, app, devLocalEnv(shellEnv, nil, fileEnv)); err != nil {
+		return printDevLocalPreviewError("Local preflight failed", err, plan)
 	}
 	cacheDir, err := localCacheDir(projectDir)
 	if err != nil {
@@ -134,30 +228,55 @@ func cmdDevLocal(args []string) int {
 	remote := &devLocalRemote{Env: map[string]string{}}
 	switch {
 	case *offline:
-		opts, err := offlineOptionsFor(projectDir, *postgres, buckets, *reset)
-		if err != nil {
-			return printErr("Invalid flags", err)
-		}
-		if remote, err = startDevLocalOffline(ctx, projectDir, opts, osStderr); err != nil {
+		if remote, err = startDevLocalOffline(ctx, projectDir, offlineOpts, osStderr); err != nil {
 			return printErr("Could not start local resources", err)
 		}
 	case !*noRemote:
 		remote = attachDevLocalRemote(ctx, *sourcePath, *name, osStderr)
 	}
 	defer remote.close()
-	envConfig := devLocalEnvConfig{path: envPath, base: devLocalEnv(os.Environ(), remote.Env, nil)}
+	envConfig := devLocalEnvConfig{path: envPath, base: devLocalEnv(shellEnv, remote.Env, nil)}
 	baseEnv, err := envConfig.load()
 	if err != nil {
 		return printErr("Could not read local config", err)
 	}
 	if app != nil {
-		printDevLocalRemote(osStdout, remote, baseEnv, nil)
-		err := serveDevLocalApp(ctx, devLocalAppOptions{
+		printDevLocalRemote(progressOut, remote, baseEnv, nil)
+		opts := devLocalAppOptions{
 			root: projectDir, command: *watchCommand, plan: *app, env: baseEnv, envConfig: envConfig,
-			port: *port, noReload: *noReload, out: osStdout, errOut: osStderr,
-		})
-		if err != nil {
+			port: *port, noReload: *noReload || oneShot, out: progressOut, errOut: osStderr,
+		}
+		if *checkPreview {
+			checked, err := serveDevLocalPreviewCheck(ctx, opts, *releasePlan)
+			if err != nil {
+				return printErr("Local app stopped", err)
+			}
+			if checked.LocalHTTPStatus == 0 {
+				return 130
+			}
+			if jsonOutput {
+				if code := jsonOut(writeJSON(checked)); code != 0 {
+					return code
+				}
+			} else {
+				_, _ = fmt.Fprintf(osStdout, "GET %s · recorded HTTP %d · local HTTP %d\n", checked.Path, checked.RecordedHTTPStatus, checked.LocalHTTPStatus)
+			}
+			if !checked.Matched {
+				return 1
+			}
+			return 0
+		}
+		if fix != nil {
+			opts.check = fix.check
+		}
+		if err := serveDevLocalApp(ctx, opts); err != nil {
 			return printErr("Local app stopped", err)
+		}
+		if fix != nil {
+			if fix.result.LocalHTTPStatus == 0 {
+				return 130
+			}
+			return fix.printResult()
 		}
 		return 0
 	}
@@ -221,6 +340,52 @@ func cmdDevLocal(args []string) int {
 	<-watchDone
 	_, _ = fmt.Fprintln(osStdout, "\nStopped.")
 	return 0
+}
+
+// cmdDevLocalCompose runs `dev --local` in a Compose project
+// (ADR-20261202123558) with the flags it takes.
+func cmdDevLocalCompose(fs *flag.FlagSet, dir string, flags devComposeFlags, envFile string) int {
+	set := flagSetWasSet(fs)
+	for _, name := range []string{"watch-command", "workflow-sleep-scale", "postgres", "bucket"} {
+		if set[name] {
+			return printErr("Invalid flags", fmt.Errorf("--%s is for a single app or functions; in a Compose project each service runs as it is declared (use --offline to run its datastores locally)", name))
+		}
+	}
+	if flags.name != "" && (flags.offline || flags.noRemote) {
+		return printErr("Invalid flags", errors.New("--name picks the developer session to connect to; it does nothing with --offline or --no-remote"))
+	}
+	if flags.offline && flags.noRemote {
+		return printErr("Invalid flags", errors.New("--offline already skips the developer session; drop --no-remote"))
+	}
+	if flags.port < 0 || flags.port > 65535 {
+		return printErr("Invalid port", errors.New("--port must be between 0 and 65535"))
+	}
+	_, envPath, _, err := devLocalInputs(flags.sourcePath, envFile, set["env-file"])
+	if err != nil {
+		return printErr("Could not start locally", err)
+	}
+	flags.dir, flags.envPath, flags.out, flags.errOut = dir, envPath, osStdout, osStderr
+	ctx, stop := signal.NotifyContext(context.Background(), testTerminationSignals()...)
+	defer stop()
+	if err := cmdDevCompose(ctx, flags); err != nil {
+		return printErr("Could not run the Compose project", err)
+	}
+	return 0
+}
+
+// devLocalDir is the absolute project directory of --path.
+func devLocalDir(sourcePath string) (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	dir := sourcePath
+	if dir == "" {
+		dir = cwd
+	} else if !filepath.IsAbs(dir) {
+		dir = filepath.Join(cwd, dir)
+	}
+	return filepath.Abs(dir)
 }
 
 // devLocalInputs resolves the project directory and reads the --env-file

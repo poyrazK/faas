@@ -28,6 +28,25 @@ func (m *management) projectSavedAppPlan(p *releasePlan) (map[string]any, error)
 		if policy := p.RolloutPolicy; policy != nil {
 			out["rollout_policy"] = m.savedRolloutPolicy(policy)
 		}
+	case comparisonAdvanceAction:
+		if !validComparisonAdvancePlan(p) {
+			return nil, invalid("invalid_plan", "saved comparison canary advance review is missing")
+		}
+		out["comparison_advance"] = p.ComparisonAdvance
+	case comparisonAbortAction:
+		if !validComparisonAbortPlan(p) {
+			return nil, invalid("invalid_plan", "saved comparison canary abort review is missing")
+		}
+		out["comparison_abort"] = p.ComparisonAbort
+	case "local_deploy":
+		if !isFirstDeployProposal(p) {
+			return nil, invalid("invalid_plan", "saved plan action is unsupported")
+		}
+		source := p.LocalSource
+		out["local_source"] = map[string]any{
+			"new_app": true, "create_only": source.CreateOnly, "uploaded": source.Uploaded,
+			"files": source.Files, "bytes": source.Bytes, "fingerprint": source.Fingerprint,
+		}
 	case "route_budgets":
 		if p.Budgets == nil {
 			return nil, invalid("invalid_plan", "saved route budget review is missing")
@@ -69,6 +88,12 @@ func (m *management) projectSavedEnvironmentPlan(p *environmentPlan) map[string]
 	if p.Action == "environment_rollback" {
 		delete(out, "changes")
 		out["change_coverage"] = "promotion_reference_only"
+	}
+	if p.PostgresWriter != nil && m.hasCapability(api.ScopeManagedPostgresRead) {
+		out["postgres_writer"] = p.PostgresWriter
+	}
+	if p.PostgresSchema != nil && m.canReadPromotionSchema() {
+		out["postgres_schema"] = p.PostgresSchema
 	}
 	if p.PromotionID != "" {
 		out["promotion_id"] = p.PromotionID

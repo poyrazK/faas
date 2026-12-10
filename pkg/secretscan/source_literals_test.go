@@ -43,6 +43,8 @@ func TestSourceEntropyScansCredentialTokens(t *testing.T) {
 		`{"token": "` + secret + `"}`,
 		`token: ` + secret,
 		secret,
+		// A dotted token with digits is not a property path.
+		`jwt: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV`,
 	} {
 		got := ScanFile("source.js", []byte(line))
 		if len(got) != 1 || got[0].Provider != "high_entropy" {
@@ -54,6 +56,10 @@ func TestSourceEntropyScansCredentialTokens(t *testing.T) {
 		`ctx.log.info("function invoked", { event, invocation_id: ctx.invocation_id, runtime: process.env.FAAS_RUNTIME });`,
 		`const result = JSON.stringify({ invocation_id: ctx.invocation_id });`,
 		`size=$(curl -s ${HDR[@]+"${HDR[@]}"} -o /dev/null -D - --data-binary @"$IMG" "$BASE/process/thumbnail?max=64" | grep -i x-image-size | tr -d '\r' | awk '{print $2}')`,
+		// A multer option and a JSX closing tag (compose deploy, 2026-12-01).
+		`  files: STORAGE_CONFIG.maxImagesPerListing`,
+		`    </DropdownMenuPrimitive.CheckboxItem>`,
+		`const limit = "STORAGE_CONFIG.maxImagesPerListing";`,
 	} {
 		if got := ScanFile("handler.js", []byte(line)); len(got) != 0 {
 			t.Errorf("code flagged: %+v", got)

@@ -343,6 +343,11 @@
     # policy rules exempt them from the gateway tunnel.
     - role: tenant_egress_client
       when: faas_join_converge_roles | default(none) is none or 'tenant_egress_client' in faas_join_converge_roles
+    # ADR-20261117185346 amendment 2026-12-06: the agent gateway on the host
+    # egress.agent_gateway.node names, before the client that dials it; it
+    # removes an earlier one everywhere else.
+    - role: agent_egress_node_gateway
+      when: faas_join_converge_roles | default(none) is none or 'agent_egress_node_gateway' in faas_join_converge_roles
     # ADR-20261117185346: the agent tunnel beside the tenant one; a no-op
     # without egress.agent_gateway.
     - role: agent_egress_client

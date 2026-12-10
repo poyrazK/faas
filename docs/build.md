@@ -37,7 +37,7 @@ image. Add `gregale.issue-source-maps.json` at the selected workload root:
 
 Configure the bundler to emit flat Source Map v3 files in that final directory,
 then deploy normally. The build publishes sanitized maps before it can become
-ready. See [automatic build source maps](issues.md#publish-source-maps-from-node-builds)
+ready. See [automatic build source maps](issues-reference.md#publish-source-maps-from-node-builds)
 for limits, supported paths and rollout requirements.
 
 ## Limits
@@ -89,3 +89,38 @@ in `.yarnrc.yml`. Any other app also carries Node and its package manager
 in its layer. Next.js, Nuxt and Bun apps have their own rules: see
 [Deploy Next.js](deploy-nextjs.md), [Deploy Nuxt](deploy-nuxt.md) and
 [Deploy Bun](deploy-bun.md).
+
+#### Only the dependencies the app loads
+
+A Node app built from source on Node 24 ships only the `node_modules` files
+its start command and its release command load. After the build, Gregale
+traces the files those commands load, the way Next.js traces its standalone
+server, and the app layer keeps those files, the native packages they need
+for Linux, and everything outside `node_modules` (your sources, the build
+output, `public/`, migrations). Build tools, type packages, test tools and
+dependencies the server never loads stay out, so the layer, and the
+snapshot every wake restores, is often a tenth of the installed size.
+
+The build log says what was traced:
+
+```
+Node dependency trace: the app loads 19 MB of its 147 MB of node_modules (439 paths), traced from "npm run start"
+```
+
+Next.js apps that ship a standalone server, Nuxt apps that ship their Nitro
+output, Bun apps and Yarn Plug'n'Play installs are not traced. A start or
+release command the build cannot read as plain words (a pipe, a redirect,
+quotes, `node -e`) ships all of `node_modules`, and the build log says why.
+
+A module the app loads by a name built at runtime, for example a plugin
+system that reads package names from a config file, can be missed. The app
+then fails on start with `Cannot find module`, and `gregale deploy` names
+the module. To ship all of `node_modules`, set this in `gregale.yaml`:
+
+```yaml
+trace_dependencies: false
+```
+
+Commands you run with `gregale app exec` use the same app layer: one that
+needs a package the server never loads needs `trace_dependencies: false`
+too.

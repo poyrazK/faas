@@ -22,6 +22,8 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/agentd"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/grpcerr"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -81,7 +83,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	start := first.GetStart()
 	f.mu.Lock()
 	f.starts = append(f.starts, start)
-	script := f.scripts[start.GetSandboxId()]
+	script, ok := f.scripts[start.GetSandboxId()]
+	if !ok {
+		// "*" is the script of every session without its own.
+		script = f.scripts["*"]
+	}
 	f.mu.Unlock()
 	switch script {
 	case "full":
@@ -90,6 +96,14 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		return status.Error(codes.FailedPrecondition, "outside the plan")
 	case "no-workspace":
 		return status.Error(codes.DataLoss, "the workspace could not be unpacked")
+	case "no-egress-proxy":
+		// vmmd refused the boot: the node cannot use the session's customer
+		// egress proxy (ADR-20261202083459 §3).
+		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable, "Egress proxy unavailable", "no gateway"))
+	}
+	if script == "docker-refused" && start.GetResume() != nil {
+		// Docker did not start on the resumed VM (ADR-20261207161113 §1).
+		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", "dockerd exited before it was ready"))
 	}
 	if script == "capture-node-busy" && start.GetResume() != nil {
 		return status.Error(codes.Unavailable, "the capture's node cannot take it now")
@@ -301,6 +315,12 @@ func newSandboxes(t *testing.T, store *agentstore.Store, fake *fakeSandboxSchedd
 // renews only when nudged within a test's time.
 func newSandboxesLease(t *testing.T, store *agentstore.Store, fake *fakeSandboxSchedd, scfg agentd.SandboxConfig, ttl time.Duration) *agentd.Sandboxes {
 	t.Helper()
+	return newSandboxesPoll(t, store, fake, scfg, ttl, 10*time.Millisecond)
+}
+
+// newSandboxesPoll is newSandboxesLease with a claim poll of its own.
+func newSandboxesPoll(t *testing.T, store *agentstore.Store, fake *fakeSandboxSchedd, scfg agentd.SandboxConfig, ttl, poll time.Duration) *agentd.Sandboxes {
+	t.Helper()
 	srv := grpc.NewServer()
 	scheddpb.RegisterScheddServer(srv, fake)
 	lis := bufconn.Listen(1 << 20)
@@ -314,7 +334,7 @@ func newSandboxesLease(t *testing.T, store *agentstore.Store, fake *fakeSandboxS
 	t.Cleanup(func() { _ = conn.Close() })
 	client := scheddpb.NewScheddClient(conn)
 	replica := agentd.New(store, client, agentd.Config{Owner: "agentd-test", LeaseTTL: ttl,
-		PollInterval: 10 * time.Millisecond}, nil)
+		PollInterval: poll}, nil)
 	if scfg.Tick == 0 {
 		scfg.Tick = 20 * time.Millisecond
 	}
@@ -424,6 +444,7 @@ func TestSandboxOutcomesBeforeAndAfterBoot(t *testing.T) {
 	}{
 		{"full", agentstore.SandboxQueued, ""},
 		{"reject", agentstore.SandboxFailed, "rejected"},
+		{"no-egress-proxy", agentstore.SandboxFailed, "egress_proxy_unavailable"},
 		{"lose-vm", agentstore.SandboxFailed, "vm_lost"},
 	} {
 		t.Run(tc.script, func(t *testing.T) {
@@ -564,6 +585,125 @@ func TestSandboxActionsRunInOrderAndEndWithTheSession(t *testing.T) {
 	}
 	if state, exit, _ := actionState(pending.ID); state != agentstore.SandboxActionDone || exit != nil {
 		t.Fatalf("a pending action at the session's end = %s %v", state, exit)
+	}
+}
+
+// adr: 20261124075005 — when an action ends, the session's next pending one
+// goes out at once, not on the pump's next tick: an agent waits on each
+// action before its next step.
+func TestSandboxNextActionGoesOutWhenOneEnds(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	const endpoint = "66666666-6666-6666-6666-666666666666"
+	if _, err := pool.Exec(ctx, `INSERT INTO managed_realtime_endpoints VALUES ($1)`, endpoint); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: account, Kind: "ephemeral", Preset: "codex",
+		RAMMB: 1024, NetworkMode: "web", Browser: true, IdleTimeoutSec: 600, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	act := func(call, kind string, args agentstore.SandboxActionArgs) agentstore.SandboxAction {
+		a, _, err := store.CreateSandboxAction(ctx, account, sb.ID, kind, args, agentstore.SandboxTaskCall{EndpointID: endpoint,
+			ThreadID: "thread-1", ToolCallID: call, IssuedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	first := act("call_1", "navigate", agentstore.SandboxActionArgs{URL: "https://example.com/"})
+	second := act("call_2", "click", agentstore.SandboxActionArgs{Ref: 4})
+	fake := &fakeSandboxSchedd{scripts: map[string]string{sb.ID: "actions"}}
+	// The pump's own tick never comes: only the first action's end can send
+	// the second. Run starts the pump that waits for it.
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{ActionTick: time.Hour})
+	runCtx, stop := context.WithCancel(ctx)
+	ran := make(chan error, 1)
+	go func() { ran <- sbx.Run(runCtx) }()
+	defer func() {
+		stop()
+		<-ran
+	}()
+	// The session is ready a moment before the pump holds it: pump until the
+	// first action has gone out, as the pump's own tick would.
+	waitFor(t, "the first action sent", func() bool {
+		if err := sbx.PumpActionsOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var state string
+		if err := pool.QueryRow(ctx, `SELECT state FROM sandbox_actions WHERE id=$1`, first.ID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state != agentstore.SandboxActionPending
+	})
+	waitFor(t, "the second action, sent when the first ended", func() bool {
+		var state string
+		if err := pool.QueryRow(ctx, `SELECT state FROM sandbox_actions WHERE id=$1`, second.ID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state == agentstore.SandboxActionDone
+	})
+	if _, err := store.CloseSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// adr: 20261124075005 amendment 20 — an action apid records on a held,
+// idle session goes out as its notification arrives, not on the pump's
+// next tick.
+func TestSandboxNewActionGoesOutOnItsNotification(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	const endpoint = "77777777-7777-7777-7777-777777777777"
+	if _, err := pool.Exec(ctx, `INSERT INTO managed_realtime_endpoints VALUES ($1)`, endpoint); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: account, Kind: "ephemeral", Preset: "codex",
+		RAMMB: 1024, NetworkMode: "web", Browser: true, IdleTimeoutSec: 600, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	act := func(call, kind string, args agentstore.SandboxActionArgs) agentstore.SandboxAction {
+		a, _, err := store.CreateSandboxAction(ctx, account, sb.ID, kind, args, agentstore.SandboxTaskCall{EndpointID: endpoint,
+			ThreadID: "thread-1", ToolCallID: call, IssuedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	actionState := func(id string) string {
+		var state string
+		if err := pool.QueryRow(ctx, `SELECT state FROM sandbox_actions WHERE id=$1`, id).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	first := act("call_1", "navigate", agentstore.SandboxActionArgs{URL: "https://example.com/"})
+	fake := &fakeSandboxSchedd{scripts: map[string]string{sb.ID: "actions"}}
+	// The pump's own tick never comes: once the first action has ended,
+	// only the second's notification can send it.
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{ActionTick: time.Hour})
+	runCtx, stop := context.WithCancel(ctx)
+	ran := make(chan error, 1)
+	go func() { ran <- sbx.Run(runCtx) }()
+	defer func() {
+		stop()
+		<-ran
+	}()
+	// Pumping until the first action goes out shows the session is held.
+	waitFor(t, "the first action sent", func() bool {
+		if err := sbx.PumpActionsOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return actionState(first.ID) != agentstore.SandboxActionPending
+	})
+	waitFor(t, "the first action's end", func() bool { return actionState(first.ID) == agentstore.SandboxActionDone })
+	second := act("call_2", "click", agentstore.SandboxActionArgs{Ref: 4})
+	waitWithin(t, 5*time.Second, "the second action, sent on its notification", func() bool {
+		return actionState(second.ID) == agentstore.SandboxActionDone
+	})
+	if _, err := store.CloseSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
 	}
 }
 

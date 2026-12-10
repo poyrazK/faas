@@ -129,23 +129,28 @@ func coverageUnknownVerdict(complete *bool, gaps []string) (*bool, []string) {
 }
 
 func requestAnalyticsCompletenessFrom(ctx context.Context, reader requestAnalyticsCompletenessReader, log *slog.Logger, appID string, window requestAnalyticsWindow) (*bool, []string) {
+	complete, gaps, err := readRequestAnalyticsCompleteness(ctx, reader, appID, window)
+	if err != nil && log != nil {
+		log.Warn("request analytics completeness check failed", "app_id", appID, "err", err)
+	}
+	return complete, gaps
+}
+
+func readRequestAnalyticsCompleteness(ctx context.Context, reader requestAnalyticsCompletenessReader, appID string, window requestAnalyticsWindow) (*bool, []string, error) {
 	until := window.Until
 	if settled := window.AsOf.Add(-api.RequestAnalyticsSettleLag); until.After(settled) {
 		until = settled
 	}
 	if !until.After(window.From) {
 		complete := false
-		return &complete, []string{"telemetry_ingestion_pending"}
+		return &complete, []string{"telemetry_ingestion_pending"}, nil
 	}
 	gaps, err := reader.RequestTelemetryCompleteness(ctx, appID, window.From, until)
 	if err != nil {
-		if log != nil {
-			log.Warn("request analytics completeness check failed", "app_id", appID, "err", err)
-		}
-		return nil, nil
+		return nil, nil, err
 	}
 	complete := len(gaps) == 0
-	return &complete, gaps
+	return &complete, gaps, nil
 }
 
 // getAppRequestAnalytics serves the bounded, aggregated request analytics
@@ -290,6 +295,16 @@ func parseRequestAnalyticsWindow(r *http.Request, now time.Time, retention time.
 }
 
 func parseRequestAnalyticsWindowWithDefault(r *http.Request, now time.Time, retention time.Duration, defaultSince string) (requestAnalyticsWindow, error) {
+	window, err := parseRequestAnalyticsWindowInput(r, now, retention, defaultSince)
+	if err != nil {
+		return window, err
+	}
+	window.From, window.Until = analyticsrollup.AlignWindow(window.From, window.Until, window.AsOf, retention)
+	window.Since = window.Until.Sub(window.From)
+	return window, nil
+}
+
+func parseRequestAnalyticsWindowInput(r *http.Request, now time.Time, retention time.Duration, defaultSince string) (requestAnalyticsWindow, error) {
 	now = now.UTC()
 	until := now
 	if raw := r.URL.Query().Get("until"); raw != "" {
@@ -329,7 +344,6 @@ func parseRequestAnalyticsWindowWithDefault(r *http.Request, now time.Time, rete
 			windowClamped = true
 		}
 	}
-	from, until = analyticsrollup.AlignWindow(from, until, now, retention)
 	return requestAnalyticsWindow{
 		From:           from,
 		Until:          until,

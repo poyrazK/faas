@@ -16,12 +16,14 @@ import (
 )
 
 type logsArgs struct {
-	App          string `json:"app" jsonschema:"Gregale app slug"`
-	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Optional deployment ID; subject to plan permissions"`
-	Limit        int    `json:"limit,omitempty" jsonschema:"Maximum log entries from 1 to 100; default 20"`
-	Level        string `json:"level,omitempty" jsonschema:"Optional severity floor: info, warn, or error"`
-	Grep         string `json:"grep,omitempty" jsonschema:"Literal substring filter up to 256 bytes"`
-	Since        string `json:"since,omitempty" jsonschema:"Optional RFC3339 timestamp lower bound"`
+	App          string `json:"app,omitempty" jsonschema:"App slug"`
+	Project      string `json:"project,omitempty" jsonschema:"Project slug"`
+	Service      string `json:"service,omitempty" jsonschema:"Compose service name"`
+	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Exact deployment; requires log access"`
+	Limit        int    `json:"limit,omitempty" jsonschema:"1–100 (default 20)"`
+	Level        string `json:"level,omitempty" jsonschema:"info, warn, or error"`
+	Grep         string `json:"grep,omitempty" jsonschema:"Literal substring, ≤256 bytes"`
+	Since        string `json:"since,omitempty" jsonschema:"RFC3339 lower bound"`
 }
 
 type logEntry struct {
@@ -40,6 +42,7 @@ type logSnapshot struct {
 	Note       string `json:"note,omitempty"`
 	// endReason is the stream's terminal reason, such as archive_missing.
 	endReason string
+	ended     bool
 }
 
 // errNoRunningInstance is the live stream's degraded frame for an app with no
@@ -51,6 +54,10 @@ func validateLogs(args logsArgs) error {
 	if err := validateSegment(args.App, "app"); err != nil {
 		return err
 	}
+	return validateLogFilters(args)
+}
+
+func validateLogFilters(args logsArgs) error {
 	if args.DeploymentID != "" {
 		if err := validateSegment(args.DeploymentID, "deployment_id"); err != nil {
 			return err
@@ -73,6 +80,9 @@ func validateLogs(args logsArgs) error {
 func (m *management) getLogs(ctx context.Context, args logsArgs) (any, error) {
 	if m.opts.Environments != nil && args.DeploymentID == "" {
 		return nil, invalid("deployment_required", "environment-restricted connections require an exact consented deployment ID for logs")
+	}
+	if args.Project != "" || args.Service != "" {
+		return m.getProjectServiceLogs(ctx, args)
 	}
 	if err := validateLogs(args); err != nil {
 		return nil, err
@@ -213,6 +223,7 @@ func appendLogEvent(result *logSnapshot, event api.Event, limit int, clean func(
 		}
 		return invalid("logs_unavailable", "The log stream is degraded because the scheduler is temporarily unavailable; retry shortly")
 	case "end":
+		result.ended = true
 		var end struct {
 			Reason string `json:"reason"`
 		}

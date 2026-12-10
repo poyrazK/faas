@@ -59,6 +59,10 @@ prom_compute_cloudflared_discovery_url: "http://127.0.0.1:9101/v1/internal/metri
 # its compute nodes (faas_object_gateway_on_compute_nodes).
 prom_compute_s3_gateway_discovery_url: "http://127.0.0.1:9101/v1/internal/metrics/s3-gatewayd-compute-targets"
 prom_compute_cloudflared_s3_discovery_url: "http://127.0.0.1:9101/v1/internal/metrics/cloudflared-s3-targets"
+# ADR-20261117185346 N6: scraped only while the manifest places agent egress
+# gateways on compute nodes with the proxy on (faas_agentproxyd_node_scrape);
+# faas_agentproxyd_node_scrape_nodes keeps the nodes that run one.
+prom_compute_agentproxyd_discovery_url: "http://127.0.0.1:9101/v1/internal/metrics/agentproxyd-node-targets"
 prom_compute_metrics_discovery_refresh_interval: "15s"
 # The supported fleet shape is one control plane with up to 1,000 compute
 # nodes. Keep the bound in the rendered scrape job as a second line of
@@ -116,6 +120,8 @@ prom_alertmanager_url: "http://127.0.0.1:9094"
 #   no separate metrics port; webhook + /metrics on the same listener).
 # - gatewayd-public control listener :9092 (the public HTTP listener is
 #   separate; see gatewayd_public_service/files/faas-gatewayd-public.service).
+# - gatewayd-internal serves cache metrics on its 9090 control listener on
+#   single-box hosts. Split compute targets are discovered by the control plane.
 # - meterd MetricsAddr is operator-supplied TOML. The ports
 #   here match the production deployment on the EX44:
 #   - meterd 9106 — deploy/digitalocean/config/meterd.toml pins it.
@@ -134,6 +140,10 @@ prom_targets:
   - job: gatewayd
     host: 127.0.0.1
     port: 9092
+  - job: gatewayd-internal
+    host: 127.0.0.1
+    port: 9090
+    box_roles: [single-box]
   - job: schedd
     host: 127.0.0.1
     port: 9103

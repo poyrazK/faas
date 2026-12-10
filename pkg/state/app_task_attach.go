@@ -13,6 +13,10 @@ import (
 type AppTaskInteractive struct {
 	TTY         bool
 	TokenSHA256 []byte
+	// RedisReadOnly marks a `gregale redis connect` read-only session: the
+	// service proxy holds this task VM's managed cache connections to read
+	// commands (ADR-20261116192126 amendment 6).
+	RedisReadOnly bool
 }
 
 // AppTaskAttach is the stored interactive-session record of one app task.
@@ -24,6 +28,7 @@ type AppTaskAttach struct {
 	NodeID         string
 	NodeRecordedAt *time.Time
 	CreatedAt      time.Time
+	RedisReadOnly  bool
 }
 
 // AppTaskAttachTarget is what a gateway needs to route one attach.
@@ -32,6 +37,9 @@ type AppTaskAttachTarget struct {
 	TaskStatus AppTaskStatus
 	TTY        bool
 	NodeID     string
+	// RedisReadOnly lets a read-scoped caller attach (a read-only cache
+	// session); every other session needs deploy:write.
+	RedisReadOnly bool
 }
 
 const maxAppTaskAttachNodeIDBytes = 255
@@ -55,10 +63,13 @@ func validateAppTaskInteractive(params CreateAppTaskParams) error {
 	if params.Interactive == nil {
 		return nil
 	}
-	if params.Kind != AppTaskKindManual || params.RequireLiveDeployment || params.CronID != "" || params.ScheduledFor != nil ||
+	if params.Kind != AppTaskKindManual && params.Kind != AppTaskKindSchema || params.RequireLiveDeployment || params.CronID != "" || params.ScheduledFor != nil ||
 		params.ExclusiveOperationID != "" || params.BindingVerification != nil || params.FailureRules != nil ||
 		params.OccurrenceID != "" || params.StartDeadlineAt != nil || params.RetryMax != 0 {
-		return fmt.Errorf("%w: interactive sessions are plain manual tasks", ErrAppTaskInvalid)
+		return fmt.Errorf("%w: interactive sessions are plain manual or schema tasks", ErrAppTaskInvalid)
+	}
+	if params.Interactive.RedisReadOnly && (params.Interactive.TTY || params.Kind != AppTaskKindManual) {
+		return fmt.Errorf("%w: a read-only cache session is a non-tty manual task", ErrAppTaskInvalid)
 	}
 	if len(params.Interactive.TokenSHA256) != sha256.Size {
 		return fmt.Errorf("%w: attach token digest must be SHA-256", ErrAppTaskInvalid)
@@ -74,7 +85,7 @@ func cloneAppTaskInteractive(value *AppTaskInteractive) *AppTaskInteractive {
 	if value == nil {
 		return nil
 	}
-	return &AppTaskInteractive{TTY: value.TTY, TokenSHA256: append([]byte(nil), value.TokenSHA256...)}
+	return &AppTaskInteractive{TTY: value.TTY, TokenSHA256: append([]byte(nil), value.TokenSHA256...), RedisReadOnly: value.RedisReadOnly}
 }
 
 func cloneAppTaskAttach(value AppTaskAttach) AppTaskAttach {

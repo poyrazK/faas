@@ -246,6 +246,10 @@ func interpolateComposeCandidate(candidate *composeCandidate, values map[string]
 		{name: "stop_grace_period", value: &candidate.StopGracePeriod},
 		{name: "env_file", value: &candidate.EnvFile},
 		{name: "secrets", value: &candidate.Secrets},
+		{name: "configs", value: &candidate.Configs},
+		{name: "hostname", value: &candidate.Hostname},
+		{name: "extra_hosts", value: &candidate.ExtraHosts},
+		{name: "ulimits", value: &candidate.Ulimits},
 		{name: "deploy", value: &candidate.Deploy},
 		{name: "scale", value: &candidate.Scale},
 		{name: "mem_limit", value: &candidate.MemLimit},
@@ -473,6 +477,39 @@ func composeInterpolationEnd(input string, start int) (int, bool) {
 	return 0, false
 }
 
+// composeMissingVariableError is a `${VAR:?}` or `${VAR?}` interpolation
+// whose variable is unset (or empty for `:?`).
+type composeMissingVariableError struct{ source, service, field, variable string }
+
+// Error names where Compose reads the value: `gregale scan` reads the local
+// .env, but a deploy leaves .env out of the upload unless .gregaleignore
+// re-includes it, so the same file can pass a scan and fail a deploy.
+func (e *composeMissingVariableError) Error() string {
+	return fmt.Sprintf("reposcan: %s: service %s field %s requires variable %s; set it in .env next to the Compose file "+
+		"(a deploy uploads .env only when .gregaleignore re-includes it with !.env) or give it a default with ${%s:-value}",
+		e.source, e.service, e.field, e.variable, e.variable)
+}
+
 func missingComposeVariable(source, service, field, variable string) error {
-	return fmt.Errorf("reposcan: %s: service %s field %s requires variable %s", source, service, field, variable)
+	return &composeMissingVariableError{source: source, service: service, field: field, variable: variable}
+}
+
+// skippedDatastoreCandidate is the image of a service Gregale replaces with
+// a managed datastore, when its required variables are missing. Gregale
+// does not run that container, so only its image is read; a Redis
+// `command: redis-server --requirepass ${REDIS_PASSWORD:?}` must not fail
+// the scan of the services that are deployed.
+func skippedDatastoreCandidate(raw composeCandidate, values map[string]string, source, service string, err error) (composeCandidate, bool) {
+	var missing *composeMissingVariableError
+	if !errors.As(err, &missing) || raw.Build != nil {
+		return composeCandidate{}, false
+	}
+	image, imageErr := interpolateComposeString(raw.Image, values, source, service, "image")
+	if imageErr != nil {
+		return composeCandidate{}, false
+	}
+	if _, managed := denylistKind(image); !managed {
+		return composeCandidate{}, false
+	}
+	return composeCandidate{Image: image, Profiles: raw.Profiles}, true
 }

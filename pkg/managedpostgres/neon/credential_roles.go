@@ -2,19 +2,21 @@ package neon
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 	"github.com/onebox-faas/faas/pkg/pipelineread"
 )
 
@@ -90,9 +92,14 @@ func (m *sqlCredentialRoles) connection(ctx context.Context, material managedpos
 }
 
 func credentialSQLError(err error) error {
+	var pgErr *pgconn.PgError
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, pgerrors.ErrAuthenticationFailed):
+		return pgerrors.ErrAuthenticationFailed
+	case errors.As(err, &pgErr) && (pgErr.Code == pgerrcode.InvalidPassword || pgErr.Code == pgerrcode.InvalidAuthorizationSpecification):
+		return pgerrors.ErrAuthenticationFailed
 	case errors.Is(err, context.Canceled):
 		return context.Canceled
 	case errors.Is(err, context.DeadlineExceeded):
@@ -102,6 +109,10 @@ func credentialSQLError(err error) error {
 	case errors.Is(err, managedpostgres.ErrInvalid):
 		return managedpostgres.ErrInvalid
 	default:
+		// Callers only see "unavailable"; keep the cause (a SQLSTATE, or a
+		// compute still starting) for the operator. pgconn never puts the
+		// password in an error.
+		slog.Warn("neon credential SQL failed", "err", err)
 		return managedpostgres.ErrUnavailable
 	}
 }
@@ -165,6 +176,9 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 		return err
 	}
 	defer func() { _ = conn.Close(ctx) }()
+	if pipelinedEnsure(role) {
+		return ensurePipelined(ctx, conn, role)
+	}
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return err
@@ -187,27 +201,12 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 		return err
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		var entropy [32]byte
-		if _, err := rand.Read(entropy[:]); err != nil {
+		create, err := createLoginStatements(role)
+		if err != nil {
 			return err
 		}
-		password := "Ga!" + hex.EncodeToString(entropy[:])
-		limit := int64(-1)
-		if role.connectionLimit > 0 {
-			limit = role.connectionLimit
-		}
-		if err := execStatements(ctx, tx,
-			"CREATE ROLE "+roleIdentifier(role.name)+" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT "+strconv.FormatInt(limit, 10)+" PASSWORD '"+password+"'",
-			"COMMENT ON ROLE "+roleIdentifier(role.name)+" IS '"+role.marker+"'"); err != nil {
+		if err := execStatements(ctx, tx, create...); err != nil {
 			return err
-		}
-		if role.access == managedpostgres.CredentialMigration {
-			if _, err := tx.Exec(ctx, "GRANT "+roleIdentifier(role.schemaOwner)+" TO "+roleIdentifier(role.name)); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, "ALTER ROLE "+roleIdentifier(role.name)+" SET role TO "+roleIdentifier(role.schemaOwner)); err != nil {
-				return err
-			}
 		}
 		if role.access == managedpostgres.CredentialDataAPI {
 			if err := configureDataAPILogin(ctx, tx, role); err != nil {
@@ -237,13 +236,13 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 		return managedpostgres.ErrConflict
 	}
 	if role.session {
-		if _, err := tx.Exec(ctx, "ALTER ROLE "+roleIdentifier(role.name)+" CONNECTION LIMIT "+strconv.FormatInt(role.connectionLimit, 10)); err != nil {
+		if _, err := tx.Exec(ctx, sessionLimitStatement(role)); err != nil {
 			return err
 		}
 	}
 	if role.connectionLimit > 0 {
 		var limit int64
-		if err := tx.QueryRow(ctx, `SELECT rolconnlimit::bigint FROM pg_roles WHERE rolname=$1`, role.name).Scan(&limit); err != nil {
+		if err := tx.QueryRow(ctx, connectionLimitSQL, role.name).Scan(&limit); err != nil {
 			return err
 		}
 		if limit != role.connectionLimit {
@@ -252,9 +251,7 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 	}
 	if role.access == managedpostgres.CredentialReadWrite || role.access == managedpostgres.CredentialReadOnly {
 		var unsafePrivileges bool
-		if err := tx.QueryRow(ctx, `SELECT has_database_privilege($1, $2, 'CREATE') OR has_database_privilege($1, $2, 'TEMPORARY')
- OR has_schema_privilege($1, 'public', 'CREATE') OR EXISTS (SELECT 1 FROM pg_shdepend WHERE refclassid='pg_authid'::regclass
- AND refobjid=(SELECT oid FROM pg_roles WHERE rolname=$1) AND deptype='o')`, role.name, role.database).Scan(&unsafePrivileges); err != nil {
+		if err := tx.QueryRow(ctx, unsafePrivilegesSQL, role.name, role.database).Scan(&unsafePrivileges); err != nil {
 			return err
 		}
 		if unsafePrivileges {
@@ -262,19 +259,7 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 		}
 		name := roleIdentifier(role.name)
 		owner := roleIdentifier(role.schemaOwner)
-		queries := []string{
-			"GRANT CONNECT ON DATABASE " + roleIdentifier(role.database) + " TO " + name,
-			"GRANT USAGE ON SCHEMA public TO " + name,
-			"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO " + name,
-			"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO " + name,
-			"ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO " + name,
-			"ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO " + name,
-			// PUBLIC has no EXECUTE on the owner's functions (initializeCredentialSchema),
-			// so the app's own login gets it on those in public: an app calls the
-			// functions its migrations made (ADR-20261123112326).
-			"GRANT EXECUTE ON ALL ROUTINES IN SCHEMA public TO " + name,
-			"ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO " + name,
-		}
+		queries := runtimeGrantStatements(role)
 		if role.access == managedpostgres.CredentialReadOnly {
 			queries = []string{
 				"GRANT CONNECT ON DATABASE " + roleIdentifier(role.database) + " TO " + name,
@@ -288,20 +273,13 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 				return err
 			}
 		}
-		if err := execStatements(ctx, tx, queries...); err != nil {
-			return err
-		}
-		if err := revokeCaptureTables(ctx, tx, role.name); err != nil {
+		if err := execStatements(ctx, tx, append(queries, revokeCaptureTablesStatement(role.name))...); err != nil {
 			return err
 		}
 		// GRANT may emit only a warning when an older object's owner differs.
 		// Never deliver a credential that silently lacks its promised data access.
 		var missingPrivileges bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
- WHERE n.nspname='public' AND NOT (c.relname = ANY($3)) AND
- ((c.relkind IN ('r','p','v','m','f') AND (NOT has_table_privilege($1,c.oid,'SELECT') OR
- (NOT $2 AND (NOT has_table_privilege($1,c.oid,'INSERT') OR NOT has_table_privilege($1,c.oid,'UPDATE') OR NOT has_table_privilege($1,c.oid,'DELETE')))))
- OR (c.relkind='S' AND (NOT has_sequence_privilege($1,c.oid,'SELECT') OR (NOT $2 AND NOT has_sequence_privilege($1,c.oid,'USAGE'))))))`, role.name, role.access == managedpostgres.CredentialReadOnly, captureTables).Scan(&missingPrivileges); err != nil {
+		if err := tx.QueryRow(ctx, missingPrivilegesSQL, role.name, role.access == managedpostgres.CredentialReadOnly, captureTables).Scan(&missingPrivileges); err != nil {
 			return err
 		}
 		if missingPrivileges {
@@ -382,8 +360,19 @@ type sqlRoleInfo struct {
 }
 
 func credentialRoleInfo(ctx context.Context, tx pgx.Tx, name string) (sqlRoleInfo, error) {
+	return scanCredentialRoleInfo(tx.QueryRow(ctx, credentialRoleInfoSQL, name))
+}
+
+// scanCredentialRoleInfo reads one row of credentialRoleInfoSQL.
+func scanCredentialRoleInfo(row pgx.Row) (sqlRoleInfo, error) {
 	var info sqlRoleInfo
-	err := tx.QueryRow(ctx, `SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolinherit,
+	err := row.Scan(&info.login, &info.superuser, &info.createDB, &info.createRole, &info.replication, &info.bypassRLS,
+		&info.inherit, &info.marker, &info.configuration, &info.memberships, &info.inheritedMembership, &info.customMarkers, &info.customNames)
+	return info, err
+}
+
+// credentialRoleInfoSQL reads what sqlRoleInfo holds for the role named $1.
+const credentialRoleInfoSQL = `SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolinherit,
  COALESCE(shobj_description(r.oid, 'pg_authid'), ''), COALESCE(rolconfig, ARRAY[]::text[]),
  ARRAY(SELECT parent.rolname::text FROM pg_auth_members m JOIN pg_roles parent ON parent.oid = m.roleid WHERE m.member = r.oid
    AND COALESCE(shobj_description(parent.oid, 'pg_authid'), '') NOT LIKE 'gregale:custom-role:v1:%' ORDER BY parent.rolname),
@@ -392,10 +381,7 @@ func credentialRoleInfo(ctx context.Context, tx pgx.Tx, name string) (sqlRoleInf
    AND COALESCE(shobj_description(parent.oid, 'pg_authid'), '') LIKE 'gregale:custom-role:v1:%' ORDER BY parent.rolname),
  ARRAY(SELECT parent.rolname::text FROM pg_auth_members m JOIN pg_roles parent ON parent.oid = m.roleid WHERE m.member = r.oid
    AND COALESCE(shobj_description(parent.oid, 'pg_authid'), '') LIKE 'gregale:custom-role:v1:%' ORDER BY parent.rolname)
- FROM pg_roles r WHERE rolname = $1`, name).Scan(&info.login, &info.superuser, &info.createDB, &info.createRole, &info.replication, &info.bypassRLS,
-		&info.inherit, &info.marker, &info.configuration, &info.memberships, &info.inheritedMembership, &info.customMarkers, &info.customNames)
-	return info, err
-}
+ FROM pg_roles r WHERE rolname = $1`
 
 func (i sqlRoleInfo) matches(role credentialRole) bool {
 	if !i.login || i.superuser || i.createDB || i.createRole || i.replication || i.bypassRLS || i.inherit || i.inheritedMembership || i.marker != role.marker {
@@ -439,34 +425,15 @@ func (i sqlRoleInfo) defaultCustomRole() string {
 // captureTables mirrors commit.CaptureTables: the Postgres change outbox
 // (ADR-20261112140000) is readable and writable only by its owner and its
 // relay, so an app login's "every public table" grant leaves it out.
-var captureTables = []string{"gregale_outbox", "gregale_commit_binding"}
-
-func revokeCaptureTables(ctx context.Context, tx pgx.Tx, name string) error {
-	for _, table := range captureTables {
-		var present bool
-		if err := tx.QueryRow(ctx, `SELECT to_regclass('public.' || quote_ident($1)) IS NOT NULL`, table).Scan(&present); err != nil {
-			return err
-		}
-		if !present {
-			continue
-		}
-		if _, err := tx.Exec(ctx, "REVOKE ALL ON public."+roleIdentifier(table)+" FROM "+roleIdentifier(name)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+var captureTables = []string{"gregale_outbox", "gregale_commit_binding", "gregale_changes_heads", "gregale_changes_row_lanes"}
 
 func initializeCredentialSchema(ctx context.Context, tx pgx.Tx, role credentialRole) error {
-	owner := roleIdentifier(role.schemaOwner)
 	var exists bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, role.schemaOwner).Scan(&exists); err != nil {
 		return err
 	}
 	if !exists {
-		if err := execStatements(ctx, tx,
-			"CREATE ROLE "+owner+" NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
-			"COMMENT ON ROLE "+owner+" IS 'gregale:schema-owner:v1'"); err != nil {
+		if err := execStatements(ctx, tx, createSchemaOwnerStatements(role)...); err != nil {
 			return err
 		}
 	}
@@ -474,31 +441,16 @@ func initializeCredentialSchema(ctx context.Context, tx pgx.Tx, role credentialR
 	if err != nil {
 		return err
 	}
-	if info.login || info.superuser || info.createDB || info.createRole || info.replication || info.bypassRLS || info.inherit || len(info.memberships) != 0 || len(info.configuration) != 0 || info.marker != "gregale:schema-owner:v1" {
+	if !info.isSchemaOwner() {
 		return managedpostgres.ErrConflict
 	}
-	queries := []string{
-		"GRANT " + owner + " TO CURRENT_USER",
-		// TEMPORARY lets migrations use pg_temp helpers (Windmill's
-		// migrations define pg_temp functions). Only the migration login is a
-		// member of the owner; runtime logins stay without it
-		// (ADR-20261116213000, amendment 1).
-		"GRANT CONNECT, CREATE, TEMPORARY ON DATABASE " + roleIdentifier(role.database) + " TO " + owner,
-		"ALTER SCHEMA public OWNER TO " + owner,
-		"REVOKE CREATE ON SCHEMA public FROM PUBLIC",
-		"REVOKE CREATE, TEMPORARY ON DATABASE " + roleIdentifier(role.database) + " FROM PUBLIC",
-		"ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC",
-		"ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC",
-	}
-	if err := execStatements(ctx, tx, queries...); err != nil {
+	if err := execStatements(ctx, tx, schemaStatements(role)...); err != nil {
 		return err
 	}
 	// A pre-existing SECURITY DEFINER function exposed to PUBLIC would bypass
 	// the intended runtime boundary. Reject it rather than modify customer code.
 	var unsafeFunction bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace,
- LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
- WHERE n.nspname = 'public' AND p.prosecdef AND a.grantee = 0 AND a.privilege_type = 'EXECUTE')`).Scan(&unsafeFunction); err != nil {
+	if err := tx.QueryRow(ctx, unsafeFunctionSQL).Scan(&unsafeFunction); err != nil {
 		return err
 	}
 	if unsafeFunction {

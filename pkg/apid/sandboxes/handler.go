@@ -11,15 +11,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/labels"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -30,6 +35,7 @@ import (
 // Store is the state the handlers need; *agentstore.Store implements it.
 type Store interface {
 	CreateSandbox(ctx context.Context, a agentstore.SandboxAdmission) (agentstore.Sandbox, error)
+	SandboxCLIAppGrantsEnabled(ctx context.Context) (bool, error)
 	Sandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	Sandboxes(ctx context.Context, accountID string, f agentstore.SandboxFilter) ([]agentstore.Sandbox, error)
 	UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec int, expiresAt time.Time) (agentstore.Sandbox, error)
@@ -42,7 +48,9 @@ type Store interface {
 	SandboxSnapshot(ctx context.Context, accountID, id string) (agentstore.SandboxSnapshot, error)
 	SandboxSnapshots(ctx context.Context, accountID string, f agentstore.SandboxSnapshotFilter) ([]agentstore.SandboxSnapshot, error)
 	RequestSandboxSnapshotDelete(ctx context.Context, accountID, id string) error
-	ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max int) (agentstore.SandboxPort, error)
+	CancelSandboxSnapshot(ctx context.Context, accountID, id string) error
+	ExposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max int, releaseTCP bool) (agentstore.SandboxPort, error)
+	ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int) (agentstore.SandboxPort, error)
 	SandboxPorts(ctx context.Context, accountID, sandboxID string) ([]agentstore.SandboxPort, error)
 	UnexposeSandboxPort(ctx context.Context, accountID, sandboxID string, port int) error
 }
@@ -50,24 +58,54 @@ type Store interface {
 // Handler serves the sandbox routes. Without a store or a token signer they
 // answer capacity_unavailable. Now is time.Now unless set.
 type Handler struct {
-	Store  Store
-	Tokens *sandboxtoken.Issuer
-	Audit  func(ctx context.Context, action, accountID string, fields map[string]any)
-	Log    *slog.Logger
-	Now    func() time.Time
+	SourceSnapshots   SandboxSourceStore
+	WorkspaceCaptures WorkspaceCaptureStore
+	Jobs              SandboxJobStore
+	JobSecrets        *SandboxJobSecretService
+	// JobTemplates is enabled after agentd and schedd honor pinned builds.
+	JobTemplates bool
+	JobClient    *api.Client
+	JobAccount   func(context.Context, string) (state.Account, error)
+	// PersistJobWorkspace uses the private compute gateway for job archives.
+	PersistJobWorkspace func(context.Context, string, string, string, string) (api.PersistSandboxWorkspaceResponse, error)
+	// OpenCheckout and PublishCheckout import source from a connected GitHub
+	// installation into the account's workspace using its sandbox token.
+	OpenCheckout     func(context.Context, state.Account, api.SandboxCheckoutRequest, int64) (CheckoutArchive, *api.Problem)
+	CheckJobCheckout func(context.Context, state.Account, api.SandboxCheckoutRequest) (api.SandboxCheckoutRequest, *api.Problem)
+	PublishCheckout  func(context.Context, string, string, string, io.Reader) error
+	Store            Store
+	Tokens           *sandboxtoken.Issuer
+	Audit            func(ctx context.Context, action, accountID string, fields map[string]any)
+	Log              *slog.Logger
+	Now              func() time.Time
 	// PreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN: preview hosts are
 	// <port>-<sandbox id>.<domain>. Without it the port routes answer
 	// sandbox_previews_off.
 	PreviewDomain string
+	// TCPHost is FAAS_SANDBOX_TCP_HOST: the edge host public sandbox TCP
+	// ports listen on (ADR-20261027090013 item 17). Without it tcp: true is
+	// sandbox_unsupported.
+	TCPHost string
 	// EnsureImage gets or creates the image-run runner job caching a
 	// seller image and returns its ID and the normalized reference. Nil
 	// makes image sessions sandbox_unsupported.
 	EnsureImage func(ctx context.Context, acct state.Account, src api.SandboxImageSource) (jobID, ref string, prob *api.Problem)
 	// TemplateApps creates and deletes sandbox templates' build apps.
 	TemplateApps TemplateApps
+	// Channels reads the account's notification channels, which CAPTCHA
+	// alerts bind to (ADR-20261202083459 §3).
+	Channels ChannelLister
+	// Orgs resolves an organization and the caller's membership for its
+	// browser profiles (ADR-20261203195815 §2); nil refuses them.
+	Orgs OrgProfileOrgs
+	// OrgAudit records organization authorization denials (authz.denied).
+	OrgAudit authz.AuditEmitter
 	// Browser is FAAS_SANDBOX_BROWSER: it admits browser: true
 	// (ADR-20261116182615 §1). Off, browser is sandbox_unsupported.
 	Browser bool
+	// Docker is FAAS_SANDBOX_DOCKER: it admits docker: true
+	// (ADR-20261207161113 §1). Off, docker is sandbox_unsupported.
+	Docker bool
 	// BrowserActions is FAAS_SANDBOX_BROWSER_ACTIONS_API: the HTTP browser
 	// actions routes (ADR-20261128180713 §3), once vmmd, schedd and agentd
 	// carry the new kinds. Off, they are sandbox_unsupported.
@@ -82,6 +120,16 @@ type Handler struct {
 	// loads and saves profiles and agentd reserves their saves. Off, they
 	// are sandbox_unsupported.
 	BrowserProfiles bool
+	// DesktopProfiles is FAAS_SANDBOX_DESKTOP_PROFILES: desktop_profile at
+	// create and the /v1/desktop-profiles routes (ADR-20261124075005
+	// amendment 10), once the desktop image, vmmd and agentd load and save
+	// them. Off, they are sandbox_unsupported.
+	DesktopProfiles bool
+	// BrowserRecording is FAAS_SANDBOX_BROWSER_RECORDING: record at create
+	// and the recording routes (ADR-20261201081510), once vmmd uploads
+	// recordings and agentd reserves their segments. Off, they are
+	// sandbox_unsupported.
+	BrowserRecording bool
 	// WebNetwork is FAAS_SANDBOX_WEB_NETWORK: it admits network.mode web
 	// (ADR-20261112121456 §6). Off, web is sandbox_unsupported.
 	WebNetwork bool
@@ -105,6 +153,11 @@ type Handler struct {
 	// plan (ADR-20261128180407 §3); nil or a disabled shape keeps today's
 	// caps.
 	EphemeralShape func(api.Plan) api.SandboxEphemeralShape
+	// DesktopBase is FAAS_SANDBOX_DESKTOP_BASE=1: preset desktop is a preset
+	// session booting the desktop base that agent-pool imaged stages
+	// (ADR-20261124075005 amendment 2). Off, the preset is
+	// sandbox_unsupported.
+	DesktopBase bool
 	// Files is the artifact store gregale_browser's screenshots are kept in
 	// (ADR-20261117065818 §5); nil: they cannot be read from this host.
 	Files storage.StorageBackend
@@ -112,6 +165,26 @@ type Handler struct {
 	// policies (ADR-20261117091026 §3). Off, a non-empty one is
 	// sandbox_unsupported.
 	EgressPolicy bool
+	// EgressProxies is FAAS_SANDBOX_EGRESS_PROXIES: customer egress
+	// proxies (ADR-20261202083459 §1), on once vmmd, schedd and agentd
+	// carry them. SealEgressProxy seals a proxy URL to the fleet recipient
+	// under namespace; nil refuses registering one.
+	EgressProxies   bool
+	SealEgressProxy func(namespace string, plain []byte) ([]byte, error)
+	// Credentials is FAAS_SANDBOX_CREDENTIALS: brokered credentials
+	// (ADR-20261208174206), on once agentproxyd, vmmd, schedd and agentd
+	// carry them. SealCredentials seals a session's credentials to the
+	// fleet recipient under namespace; SealGroupCredential has secretd seal
+	// one secret group value the same way (nil refuses group sources).
+	Credentials         bool
+	SealCredentials     func(namespace string, plain []byte) ([]byte, error)
+	SealGroupCredential GroupCredentialSealer
+
+	captureSlotsOnce sync.Once
+	captureSlots     chan struct{}
+
+	// implicitResumes throttles implicit resume requests per session.
+	implicitResumes resumeThrottle
 }
 
 // platformImage turns a preset the platform serves from its own image into
@@ -156,20 +229,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	var body createBody
-	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
+	if !httpkit.DecodeJSONLimit(w, r, &body, int64(api.SandboxCreateRequestMaxBytes)) {
 		return
 	}
-	if prob := h.platformImage(&body); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	admission, prob := h.admission(r.Context(), acct, body)
-	if prob == nil && body.Image != "" {
-		prob = h.image(r.Context(), acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
-	}
-	if prob == nil && body.Template != "" {
-		prob = h.template(r.Context(), acct, body.Template, &admission)
-	}
+	admission, prob := h.createAdmission(r, acct, &body)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -183,11 +246,110 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	httpkit.WriteJSON(w, http.StatusCreated, h.view(acct, sb, true))
 }
 
+// groupCredentialAccess is what using a secret group in a session needs
+// (ADR-20261208174206 §4): what linking a group needs, the secrets:write
+// scope (a dashboard session acts as admin). An organization's or an app's
+// key is refused: organization groups need org.manage_secret_groups, which
+// sessions do not check yet.
+func groupCredentialAccess(r *http.Request) *api.Problem {
+	_, key, _ := middleware.AccountFromContext(r)
+	if key == nil {
+		return nil
+	}
+	if key.AppID != "" || key.OrgID != "" {
+		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Secret groups unavailable to this key",
+			"a session's secret group credentials need a personal API key; organization and app keys cannot use them yet")
+	}
+	if !slices.ContainsFunc(key.Scopes, func(s string) bool { return slices.Contains(api.ScopesSecretsWriteSurface, s) }) {
+		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Insufficient scope",
+			"a session's secret group credentials need the secrets:write scope, as linking a group does")
+	}
+	return nil
+}
+
+// sessionCreator names who creates a session for secretd's record of a
+// group credential open (ADR-20261208174206 §4): the API key, else the
+// account.
+func sessionCreator(r *http.Request, acct state.Account) string {
+	if _, key, _ := middleware.AccountFromContext(r); key != nil {
+		return "key:" + key.ID
+	}
+	return "account:" + acct.ID
+}
+
+// createAdmission checks a create request and returns the session to admit:
+// the platform image, the plan, then the seller image and the template.
+func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *createBody) (agentstore.SandboxAdmission, *api.Problem) {
+	ctx := r.Context()
+	if prob := h.platformImage(body); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
+	if prob := h.desktop(body); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
+	admission, prob := h.admission(ctx, acct, *body)
+	admission.AppReadAllowed = CanAccessLinkedApp(r, acct)
+	if prob == nil && body.CLIApp != "" {
+		if admission.TenantID != "" || !admission.AppReadAllowed {
+			return agentstore.SandboxAdmission{}, linkedAppAccessDenied()
+		}
+		active, err := h.Store.SandboxCLIAppGrantsEnabled(ctx)
+		if err != nil {
+			return agentstore.SandboxAdmission{}, h.problem(acct, "sandbox.cli.activation", err)
+		}
+		if !active {
+			return agentstore.SandboxAdmission{}, sandboxCLIAppGrantsDisabled()
+		}
+		admission.CLIApp = body.CLIApp
+		if _, key, _ := middleware.AccountFromContext(r); key != nil {
+			admission.CLIAppIssuerKeyID = key.ID
+		}
+	}
+	if prob == nil && body.Template != "" {
+		t, templateProblem := h.readyTemplate(ctx, acct, body.Template)
+		prob = templateProblem
+		if prob == nil {
+			admission.ImageRef, admission.TemplateID = api.SandboxTemplateRefPrefix+body.Template, t.ID
+			admission.TemplatePin = &agentstore.SandboxTemplatePin{RootfsKey: t.LiveRootfsKey, SandboxTemplateSpec: t.SandboxTemplateSpec}
+		}
+	}
+	// Credentials after every check but the image cache, which may evict
+	// another image: secretd records each group value it seals, which a
+	// request refused later should not leave behind.
+	if prob == nil {
+		prob = h.credentials(ctx, acct, body.Credentials, credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}, &admission)
+	}
+	if prob == nil && body.Image != "" {
+		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
+	}
+	return admission, prob
+}
+
 // image caches a seller image for the session after every other check
 // passed, since ensuring may evict another cached image.
 func (h *Handler) image(ctx context.Context, acct state.Account, src api.SandboxImageSource, a *agentstore.SandboxAdmission) *api.Problem {
 	if h.EnsureImage == nil {
 		return api.ErrSandboxUnsupported("image", "seller images need image runs, which are off on this control-plane host; name a preset")
+	}
+	if src.Pull == api.ImageRunPullAlways {
+		if a.CLIApp != "" {
+			return protectedSandboxPullAlways()
+		}
+		if a.WorkspaceSnapshotID != "" {
+			snapshot, err := h.Store.SandboxSnapshot(ctx, acct.ID, a.WorkspaceSnapshotID)
+			if errors.Is(err, agentstore.ErrNotFound) {
+				err = agentstore.ErrSnapshotUnavailable
+			}
+			if err != nil {
+				return h.problem(acct, "sandbox.snapshot.restore", err)
+			}
+			if snapshot.RequiresAppRead {
+				if !a.AppReadAllowed || a.TenantID != "" {
+					return linkedAppAccessDenied()
+				}
+				return protectedSandboxPullAlways()
+			}
+		}
 	}
 	jobID, ref, prob := h.EnsureImage(ctx, acct, src)
 	if prob != nil {
@@ -197,24 +359,27 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 	return nil
 }
 
-// template points the session at a template with a finished build.
-func (h *Handler) template(ctx context.Context, acct state.Account, name string, a *agentstore.SandboxAdmission) *api.Problem {
+func protectedSandboxPullAlways() *api.Problem {
+	return api.ErrSandboxUnsupported("pull", "refresh the registry image separately, then create the protected sandbox with the default pull policy")
+}
+
+// readyTemplate resolves the account's newest available build.
+func (h *Handler) readyTemplate(ctx context.Context, acct state.Account, name string) (agentstore.SandboxTemplate, *api.Problem) {
 	store, ok := h.Store.(TemplateStore)
 	if !ok {
-		return api.ErrSandboxUnsupported("template", "sandbox templates are unavailable on this control-plane host; name a preset")
+		return agentstore.SandboxTemplate{}, api.ErrSandboxUnsupported("template", "sandbox templates are unavailable on this control-plane host; name a preset")
 	}
 	t, err := store.SandboxTemplate(ctx, acct.ID, name)
 	if errors.Is(err, agentstore.ErrNotFound) {
-		return api.ErrSandboxTemplateNotFound(name)
+		return t, api.ErrSandboxTemplateNotFound(name)
 	}
 	if err != nil {
-		return h.problem(acct, "sandbox.template.read", err)
+		return t, h.problem(acct, "sandbox.template.read", err)
 	}
 	if !t.Ready() {
-		return api.ErrSandboxTemplateNotReady(name)
+		return t, api.ErrSandboxTemplateNotReady(name)
 	}
-	a.ImageRef, a.TemplateID = api.SandboxTemplateRefPrefix+name, t.ID
-	return nil
+	return t, nil
 }
 
 // List handles GET /v1/sandboxes, filtered by state and by a label
@@ -228,24 +393,57 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 		api.WriteProblem(w, prob)
 		return
 	}
-	limit := f.Limit
-	f.Limit++
-	rows, err := h.Store.Sandboxes(r.Context(), acct.ID, f)
+	out, err := h.listPage(r.Context(), acct, f, selector)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.list", err))
 		return
 	}
-	out := api.SandboxList{Items: []api.Sandbox{}}
-	for i, sb := range rows {
-		if i == limit {
-			out.NextBefore = rows[i-1].ID
-			break
-		}
-		if selector.Matches(sb.Labels) {
-			out.Items = append(out.Items, h.view(acct, sb, false))
-		}
-	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// sandboxListScanMax bounds the rows one filtered page reads. A selector
+// that matches rarely answers a shorter page with next_before set, and the
+// next page goes on from where this one stopped.
+const sandboxListScanMax = 1000
+
+// listPage reads rows in batches until the page holds f.Limit sessions the
+// selector matches, so a selector filters before the page is cut, not after.
+func (h *Handler) listPage(ctx context.Context, acct state.Account, f agentstore.SandboxFilter, selector labels.Selector) (api.SandboxList, error) {
+	out := api.SandboxList{Items: []api.Sandbox{}}
+	limit, batch := f.Limit, f.Limit+1
+	if !selector.Empty() {
+		batch = max(batch, 100)
+	}
+	var lastItem string
+	scanned := 0
+	for {
+		rows, err := h.Store.Sandboxes(ctx, acct.ID, agentstore.SandboxFilter{State: f.State, Before: f.Before, Limit: batch})
+		if err != nil {
+			return out, err
+		}
+		for i := range rows {
+			scanned++
+			if RepairSession(rows[i]) || !selector.Matches(rows[i].Labels) {
+				continue
+			}
+			if len(out.Items) == limit {
+				// One more match exists: the next page starts after the last item.
+				out.NextBefore = lastItem
+				return out, nil
+			}
+			out.Items = append(out.Items, h.view(acct, rows[i], false))
+			lastItem = rows[i].ID
+		}
+		if len(rows) < batch {
+			return out, nil
+		}
+		last := rows[len(rows)-1]
+		if scanned >= sandboxListScanMax {
+			out.NextBefore = last.ID
+			return out, nil
+		}
+		f.Before = &last
+	}
 }
 
 // Get handles GET /v1/sandboxes/{id}. A live session's view carries a
@@ -254,12 +452,40 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 	if !h.configured(w) {
 		return
 	}
-	sb, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.get", err))
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.get")
+	if !ok {
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, h.view(acct, sb, true))
+}
+
+// CanAccessLinkedApp reports whether the caller can read a personal app
+// through a sandbox. It also partitions idempotent creation responses.
+func CanAccessLinkedApp(r *http.Request, acct state.Account) bool {
+	actor, key, ok := middleware.AccountFromContext(r)
+	return ok && actor.ID == acct.ID && middleware.HasScope(r, api.ScopesReadSurface...) &&
+		(key == nil || key.ID != "" && key.HostingSiteID == "" && key.PlatformTenantID == "" &&
+			key.AppID == "" && !key.ProjectLimited && key.OrgRole == "")
+}
+
+func linkedAppAccessDenied() *api.Problem {
+	return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Sandbox CLI app access denied",
+		"access to a sandbox linked to an app requires personal account access and app read scope")
+}
+
+// executionSandbox protects routes that grant entry to, or expose data
+// from, a sandbox whose guest processes can use the linked app.
+func (h *Handler) executionSandbox(w http.ResponseWriter, r *http.Request, acct state.Account, operation string) (agentstore.Sandbox, bool) {
+	sb, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, operation, err))
+		return agentstore.Sandbox{}, false
+	}
+	if sb.RequiresAppRead && !CanAccessLinkedApp(r, acct) {
+		api.WriteProblem(w, linkedAppAccessDenied())
+		return agentstore.Sandbox{}, false
+	}
+	return sb, true
 }
 
 // Update handles PATCH /v1/sandboxes/{id}: a live session's idle timeout
@@ -434,12 +660,23 @@ var sandboxStates = map[string]bool{agentstore.SandboxQueued: true, agentstore.S
 // live session; it ends with the session at the latest. A placed session's
 // token names its node and instance, and carries the plan's command caps.
 func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool) api.Sandbox {
+	return h.viewUntil(acct, sb, withToken, time.Time{})
+}
+
+// viewUntil is view with the token expiring by notAfter when it is set.
+func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
 	out := api.Sandbox{ID: sb.ID, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
 		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
-		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser,
+		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,
 		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, StoredBytes: sb.StoredBytes}
+	out.Locale, out.Timezone, out.Geolocation = localeView(sb.Locale)
+	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
+	out.CaptureBodies = sb.CaptureBodies
+	out.Dialogs = sb.Dialogs
+	out.Credentials = sb.Credentials
+	out.Docker = sb.Docker
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name
 	} else {
@@ -459,11 +696,14 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 	if sb.ExpiresAt.Before(expires) {
 		expires = sb.ExpiresAt
 	}
+	if !notAfter.IsZero() && notAfter.Before(expires) {
+		expires = notAfter.UTC()
+	}
 	idx := acct.Plan.PlanIndex()
 	token, err := h.Tokens.Sign(sandboxtoken.Claims{SandboxID: sb.ID, AccountID: sb.AccountID, TenantID: sb.TenantID,
 		NodeID: sb.NodeID, InstanceID: sb.InstanceID, IssuedAt: now, ExpiresAt: expires,
 		ExecTimeoutMaxMillis: int64(api.SandboxExecTimeoutMaxSec[idx]) * 1000, ExecOutputMaxBytes: int64(api.SandboxExecOutputMaxBytes[idx]),
-		WorkspaceMaxBytes: int64(api.SandboxWorkspaceMaxMB[idx]) << 20})
+		WorkspaceMaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[idx]) << 20})
 	if err != nil {
 		if h.Log != nil {
 			h.Log.Error("sign sandbox token", "sandbox_id", sb.ID, "err", err)
@@ -489,6 +729,18 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxEnded, "Sandbox ended", "the session closed, expired or failed")
 	case errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
+	case errors.Is(err, agentstore.ErrSandboxCLIApp):
+		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Sandbox CLI app unavailable", "cli_app must name an app in your personal account")
+	case errors.Is(err, agentstore.ErrSandboxCLIAppGrantsDisabled):
+		return sandboxCLIAppGrantsDisabled()
+	case errors.Is(err, agentstore.ErrSandboxAppReadRequired):
+		return linkedAppAccessDenied()
+	case errors.Is(err, agentstore.ErrSandboxBootImageUnavailable):
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxBootImageUnavailable, "Sandbox boot image unavailable",
+			"retry after an immutable build is ready")
+	case errors.Is(err, agentstore.ErrEgressProxyGone):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxEgressProxyNotFound, "Egress proxy not found",
+			"the session's egress proxy was deleted while it was being created; list them with GET /v1/sandbox-egress-proxies")
 	case errors.Is(err, agentstore.ErrSnapshotUnavailable):
 		return api.NewProblem(http.StatusNotFound, api.CodeSandboxSnapshotNotFound, "Snapshot not found",
 			"the account has no such snapshot ready to start from; it may have expired or been deleted")
@@ -497,13 +749,25 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrSandboxNotForkable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotForkable, "Sandbox cannot be forked",
 			"only a running session, or a paused one with a capture, forks; not a task or a closing session")
-	case errors.As(err, new(*agentstore.BrowserProfileInUseError)), errors.Is(err, agentstore.ErrBrowserProfileDeleting):
+	case errors.As(err, new(*agentstore.BrowserProfileInUseError)), errors.Is(err, agentstore.ErrBrowserProfileDeleting),
+		errors.As(err, new(*agentstore.ProfileKindError)):
 		return browserProfileProblem(err)
+	case errors.Is(err, agentstore.ErrBrowserProfileNotFound):
+		return api.NewProblem(http.StatusNotFound, api.CodeBrowserProfileNotFound, "Browser profile not found",
+			"the organization has no such browser profile; an owner or admin creates it first")
 	case errors.Is(err, agentstore.ErrSandboxNotPausable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotPausable, "Sandbox cannot be paused or resumed",
 			"only a running persistent session pauses, and only a paused one resumes")
+	case errors.Is(err, agentstore.ErrSandboxPlanNoPersistent):
+		// The session stays paused with its capture, so an upgrade resumes it.
+		return api.ErrAgentLimit(acct.Plan, "SandboxPersistentMax", api.SandboxPersistentMax[acct.Plan.PlanIndex()], 1)
 	}
 	return httpkit.CustomerInternalProblem(h.Log, operation, "the sandbox request could not be completed", "retry the request", err)
+}
+
+func sandboxCLIAppGrantsDisabled() *api.Problem {
+	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxCLIAppGrantsDisabled,
+		"Sandbox CLI app grants are disabled", "retry after the operator enables sandbox CLI app grants")
 }
 
 func (h *Handler) audit(ctx context.Context, action string, sb agentstore.Sandbox) {

@@ -292,8 +292,13 @@ func classifyRecord(r resourceJournalRecord) (resolved string, refused AdoptionV
 	}
 	// An app task, execution or builder is killed, not adopted: the one
 	// stream or call that owned it ended with the predecessor
-	// (AdoptionResolvedKilled).
-	kill := a.Kind == adoptionKindAppTask || a.Kind == adoptionKindExecution || a.Kind == adoptionKindBuilder
+	// (AdoptionResolvedKilled). So is a sandbox session in this release: it
+	// reads the kind so that the release which adopts sessions can roll
+	// back to it (ADR-20261122132055 amendment "adoption across a vmmd
+	// restart"); the session's owner reattaches, gets NotFound, and resumes
+	// a persistent session from its volume.
+	kill := a.Kind == adoptionKindAppTask || a.Kind == adoptionKindExecution || a.Kind == adoptionKindBuilder ||
+		a.Kind == adoptionKindSandbox
 	if a.Kind != adoptionKindApp && a.Kind != adoptionKindJob && !kill {
 		return "", refuse(id, adoptionRefusedKind, "kind "+a.Kind+" is not adoptable"), false
 	}
@@ -416,7 +421,7 @@ func (c adoptionClassifier) checkCgroup(r resourceJournalRecord) (repair bool, _
 	}
 	parents := []string{BuilderCgroupParent, BorrowedBuilderCgroupParent}
 	if !r.Lease.IsBuilder {
-		parents = []string{ParentCgroupFor(r.Lease.Plan), CgroupMountRoot}
+		parents = []string{ParentCgroupFor(r.Lease.Plan), CgroupMountRoot, SandboxCgroupParent}
 	}
 	scope := ""
 	for _, parent := range parents {

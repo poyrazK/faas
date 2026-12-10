@@ -31,10 +31,13 @@ var memDispatched = map[string]bool{
 	"CountDeploymentOutcomesSince":           true,
 	"UpdateAlertDeliveryStatus":              true,
 	"ClaimAlertFire":                         true,
+	"ListEnabledAlertRules":                  true,
+	"RecordAlertAnomalyEvaluation":           true,
 	"ListDeploymentPromotions":               true,
 	"AdmitExecution":                         true,
 	"CompleteSnapshotPrimeHandoff":           true,
 	"GetEdgeRuleByID":                        true,
+	"GetCurrentBaseImageProducer":            true,
 	"LookupEventSchemaForPublish":            true,
 	"LookupPublishedEventAcceptance":         true,
 	"ListEdgeRulesForApp":                    true,
@@ -58,6 +61,9 @@ var memDispatched = map[string]bool{
 	"AppTaskByID":                            true,
 	"LiveDeployment":                         true,
 	"GetObjectBucketVersioning":              true,
+	"DispatchTrackedObjectUpload":            true,
+	"FinishObjectURLDownload":                true,
+	"ListObjectMultipartPartRecovery":        true,
 	"RuntimeConfigReceiptRequired":           true,
 	"ResolveEnvironmentGitOpsServiceBinding": true,
 
@@ -364,6 +370,24 @@ func (s *Mem) ClaimAlertFire(ctx context.Context, ruleID, idempotencyKey string,
 	return s.MemStore.ClaimAlertFire(ctx, ruleID, idempotencyKey, payload, observed, at)
 }
 
+func (s *Mem) ListEnabledAlertRules(ctx context.Context) ([]state.AlertRule, error) {
+	if override, ok := s.over.(interface {
+		ListEnabledAlertRules(context.Context) ([]state.AlertRule, error)
+	}); ok {
+		return override.ListEnabledAlertRules(ctx)
+	}
+	return s.MemStore.ListEnabledAlertRules(ctx)
+}
+
+func (s *Mem) RecordAlertAnomalyEvaluation(ctx context.Context, rule state.AlertRule, at time.Time, evidence api.AlertAnomalyEvaluation) (bool, error) {
+	if override, ok := s.over.(interface {
+		RecordAlertAnomalyEvaluation(context.Context, state.AlertRule, time.Time, api.AlertAnomalyEvaluation) (bool, error)
+	}); ok {
+		return override.RecordAlertAnomalyEvaluation(ctx, rule, at, evidence)
+	}
+	return s.MemStore.RecordAlertAnomalyEvaluation(ctx, rule, at, evidence)
+}
+
 func (s *Mem) ListDeploymentPromotions(ctx context.Context, accountID, appID, scope string, before time.Time, limit int) ([]state.DeploymentPromotion, error) {
 	if override, ok := s.over.(state.DeploymentPromotionHistoryStore); ok {
 		return override.ListDeploymentPromotions(ctx, accountID, appID, scope, before, limit)
@@ -378,6 +402,15 @@ func (s *Mem) GetEdgeRuleByID(ctx context.Context, id string) (state.EdgeRule, e
 		return over.GetEdgeRuleByID(ctx, id)
 	}
 	return s.MemStore.GetEdgeRuleByID(ctx, id)
+}
+
+func (s *Mem) GetCurrentBaseImageProducer(ctx context.Context, storageKey string) (state.BaseImageProducer, error) {
+	if over, ok := s.over.(interface {
+		GetCurrentBaseImageProducer(context.Context, string) (state.BaseImageProducer, error)
+	}); ok {
+		return over.GetCurrentBaseImageProducer(ctx, storageKey)
+	}
+	return s.MemStore.GetCurrentBaseImageProducer(ctx, storageKey)
 }
 
 func (s *Mem) ListEdgeRulesForApp(ctx context.Context, app string) ([]state.EdgeRule, error) {
@@ -495,6 +528,33 @@ func (s *Mem) GetObjectBucketVersioning(ctx context.Context, account, app, bucke
 		return o.GetObjectBucketVersioning(ctx, account, app, bucket)
 	}
 	return s.MemStore.GetObjectBucketVersioning(ctx, account, app, bucket)
+}
+
+func (s *Mem) DispatchTrackedObjectUpload(ctx context.Context, account, bucket, id string) (state.ObjectUploadCompletion, error) {
+	if o, ok := s.over.(interface {
+		DispatchTrackedObjectUpload(context.Context, string, string, string) (state.ObjectUploadCompletion, error)
+	}); ok {
+		return o.DispatchTrackedObjectUpload(ctx, account, bucket, id)
+	}
+	return s.MemStore.DispatchTrackedObjectUpload(ctx, account, bucket, id)
+}
+
+func (s *Mem) FinishObjectURLDownload(ctx context.Context, id string) error {
+	if o, ok := s.over.(interface {
+		FinishObjectURLDownload(context.Context, string) error
+	}); ok {
+		return o.FinishObjectURLDownload(ctx, id)
+	}
+	return s.MemStore.FinishObjectURLDownload(ctx, id)
+}
+
+func (s *Mem) ListObjectMultipartPartRecovery(ctx context.Context, after string, limit int32) ([]state.ObjectMultipartPartRecoveryCandidate, error) {
+	if o, ok := s.over.(interface {
+		ListObjectMultipartPartRecovery(context.Context, string, int32) ([]state.ObjectMultipartPartRecoveryCandidate, error)
+	}); ok {
+		return o.ListObjectMultipartPartRecovery(ctx, after, limit)
+	}
+	return s.MemStore.ListObjectMultipartPartRecovery(ctx, after, limit)
 }
 
 func (s *Mem) LiveDeployment(ctx context.Context, appID string) (state.Deployment, error) {
@@ -3655,6 +3715,7 @@ var storeDispatched = map[string]bool{
 	"ListMirrorRules":                               true,
 	"ListOrphanedAppsPage":                          true,
 	"ListPublicStatusEvents":                        true,
+	"ListRequestTelemetryByApp":                     true,
 	"ListRequestTelemetryByPlatformTenant":          true,
 	"MarkSnapshotStale":                             true,
 	"Ping":                                          true,
@@ -3674,6 +3735,7 @@ var storeDispatched = map[string]bool{
 	"ListAppTrustedSignersForApp":                   true,
 	"ListDeploymentsForOperator":                    true,
 	"ProjectByOrgSlug":                              true,
+	"ProjectEnvironmentBySlug":                      true,
 	"ListProjectsForOrg":                            true,
 }
 
@@ -3900,6 +3962,15 @@ func (s *Store) ListPublicStatusEvents(p0 context.Context, p1 state.StatusEventL
 		return o.ListPublicStatusEvents(p0, p1)
 	}
 	return s.Store.ListPublicStatusEvents(p0, p1)
+}
+
+func (s *Store) ListRequestTelemetryByApp(ctx context.Context, query sqlc.ListRequestTelemetryByAppParams) ([]sqlc.ListRequestTelemetryByAppRow, error) {
+	if o, ok := s.over.(interface {
+		ListRequestTelemetryByApp(context.Context, sqlc.ListRequestTelemetryByAppParams) ([]sqlc.ListRequestTelemetryByAppRow, error)
+	}); ok {
+		return o.ListRequestTelemetryByApp(ctx, query)
+	}
+	return s.Store.ListRequestTelemetryByApp(ctx, query)
 }
 
 func (s *Store) ListRequestTelemetryByPlatformTenant(p0 context.Context, p1 sqlc.ListRequestTelemetryByPlatformTenantParams) ([]sqlc.ListRequestTelemetryByPlatformTenantRow, error) {
@@ -5037,6 +5108,15 @@ func (s *Store) ListDeploymentsForOperator(p0 context.Context, p1 state.Operator
 		return o.ListDeploymentsForOperator(p0, p1)
 	}
 	return s.Store.ListDeploymentsForOperator(p0, p1)
+}
+
+func (s *Store) ProjectEnvironmentBySlug(ctx context.Context, accountID, projectID, slug string) (state.ProjectEnvironment, error) {
+	if over, ok := s.over.(interface {
+		ProjectEnvironmentBySlug(context.Context, string, string, string) (state.ProjectEnvironment, error)
+	}); ok {
+		return over.ProjectEnvironmentBySlug(ctx, accountID, projectID, slug)
+	}
+	return s.Store.ProjectEnvironmentBySlug(ctx, accountID, projectID, slug)
 }
 
 func (s *Store) ProjectByOrgSlug(ctx context.Context, orgID, slug string) (state.Project, error) {

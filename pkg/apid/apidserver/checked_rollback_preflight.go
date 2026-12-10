@@ -33,6 +33,14 @@ func (s *server) preflightCheckedRollback(w http.ResponseWriter, r *http.Request
 		TargetDeploymentID: &target, ExpectedCurrentDeploymentID: &current, AcknowledgeReleases: acknowledge,
 	})
 	if problem != nil {
+		// A blocker for an old pair is not guidance about the current
+		// release. Check the serving fence even when inspection stops early.
+		if store, ok := s.store.(state.CheckedRollbackPreflightStore); ok && selection.target.ID != "" && selection.currentID != "" {
+			err := store.CheckRollbackPreflight(r.Context(), app.AccountID, app.ID, selection.target.ID, selection.currentID)
+			if errors.Is(err, state.ErrCheckedRollbackChanged) {
+				problem = rollbackPreflightProblem(err)
+			}
+		}
 		api.WriteProblem(w, problem)
 		return
 	}

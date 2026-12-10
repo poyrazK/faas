@@ -56,7 +56,7 @@ func (f *fakeSandboxRunner) RunSandbox(ctx context.Context, a sched.SandboxAdmis
 	_ = hooks.Booted(ctx, sched.SandboxBooted{Method: "WAKE_COLD_BOOT", BootMs: 700})
 	_ = hooks.Activity(ctx, sched.SandboxActivity{LastCallEnded: time.UnixMilli(1_800_000_000_000)})
 	if f.persist {
-		_ = hooks.PersistRequested(ctx, "req-1", "")
+		_ = hooks.PersistRequested(ctx, sched.SandboxPersistRequest{RequestID: "req-1"})
 	}
 	for {
 		select {
@@ -184,6 +184,9 @@ func TestRunSandboxStatusCodes(t *testing.T) {
 		{"no capacity", &fakeSandboxRunner{err: api.NewProblem(503, api.CodeCapacity, "Full", "no node")}, codes.ResourceExhausted},
 		{"outside the plan", &fakeSandboxRunner{err: &sched.AgentRunInvalidError{Reason: "x"}}, codes.FailedPrecondition},
 		{"workspace unavailable", &fakeSandboxRunner{err: api.NewProblem(409, api.CodeSandboxWorkspaceUnavailable, "x", "gone")}, codes.DataLoss},
+		// ADR-20261202083459 §3: agentd ends the session on the Problem's code;
+		// an older agentd reads FailedPrecondition and ends it too.
+		{"egress proxy unavailable", &fakeSandboxRunner{err: api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable, "x", "no gateway")}, codes.FailedPrecondition},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stream, err := sandboxScheddClient(t, tc.runner).RunSandbox(context.Background())

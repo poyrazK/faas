@@ -55,12 +55,14 @@ class ScopedAppSecretResponse:
     scope: str
     key: str
     secret_class: ScopedAppSecretResponseSecretClass
-    """Retention class applied to the named secret in this scope; ephemeral disables init and warm captures."""
+    """Class applied to the named secret in this scope; ephemeral disables init and warm captures, build keeps it
+    out of the running app."""
     created_at: datetime.datetime
     updated_at: datetime.datetime
     delivery_version: int
     """Opaque monotonic version of the runtime value."""
     delivery_status: ScopedAppSecretResponseDeliveryStatus
+    value_changed_at: datetime.datetime | Unset = UNSET
     kid: str | Unset = UNSET
     """age-1.. recipient string of the host identity that sealed this row. Empty for rows sealed before migration
     00166. Mirrors the `kid` field on the parent `AppSecretResponse` — see that schema for the cross-reference."""
@@ -104,6 +106,10 @@ class ScopedAppSecretResponse:
         delivery_version = self.delivery_version
 
         delivery_status: str = self.delivery_status
+
+        value_changed_at: str | Unset = UNSET
+        if not isinstance(self.value_changed_at, Unset):
+            value_changed_at = self.value_changed_at.isoformat()
 
         kid = self.kid
 
@@ -169,6 +175,8 @@ class ScopedAppSecretResponse:
                 "delivery_status": delivery_status,
             }
         )
+        if value_changed_at is not UNSET:
+            field_dict["value_changed_at"] = value_changed_at
         if kid is not UNSET:
             field_dict["kid"] = kid
         if value_hash is not UNSET:
@@ -222,6 +230,13 @@ class ScopedAppSecretResponse:
         delivery_version = d.pop("delivery_version")
 
         delivery_status = check_scoped_app_secret_response_delivery_status(d.pop("delivery_status"))
+
+        _value_changed_at = d.pop("value_changed_at", UNSET)
+        value_changed_at: datetime.datetime | Unset
+        if isinstance(_value_changed_at, Unset):
+            value_changed_at = UNSET
+        else:
+            value_changed_at = datetime.datetime.fromisoformat(_value_changed_at)
 
         kid = d.pop("kid", UNSET)
 
@@ -315,6 +330,7 @@ class ScopedAppSecretResponse:
             updated_at=updated_at,
             delivery_version=delivery_version,
             delivery_status=delivery_status,
+            value_changed_at=value_changed_at,
             kid=kid,
             value_hash=value_hash,
             delivered_version=delivered_version,

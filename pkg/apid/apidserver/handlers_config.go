@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/configguard"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -51,6 +52,24 @@ func configGuardDTO(g state.ConfigGuard) *api.ConfigGuard {
 // configRevisionScope resolves the app and scope of a config request, or
 // writes the problem and returns ok=false.
 func (s *server) configRevisionScope(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, string, state.ConfigRevisionStore, bool) {
+	app, requested, store, ok := s.configRevisionRequestedScope(w, r, acct)
+	if !ok {
+		return state.App{}, "", nil, false
+	}
+	// "production" resolves to the scope serving it, as the single-key
+	// writes do: their values and revisions live there, so history, undo,
+	// rollback and batches must read and write the same scope.
+	scope, prob := s.appValueScope(r.Context(), app, requested)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return state.App{}, "", nil, false
+	}
+	return app, scope, store, true
+}
+
+// configRevisionRequestedScope is configRevisionScope without resolving
+// production: env exec reads the project environment by the name requested.
+func (s *server) configRevisionRequestedScope(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, string, state.ConfigRevisionStore, bool) {
 	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
 	if !ok {
 		return state.App{}, "", nil, false
@@ -276,10 +295,10 @@ func (s *server) planConfigRollback(ctx context.Context, acct state.Account, app
 		ExpectedVariables: variables, ExpectedSecrets: secrets,
 		Variables: configVariableRestores(configguard.VariablesToward(target.Variables, variables)), Secrets: restoredSecrets, ExpectedRevision: req.ExpectedRevision,
 		ExpectedAppID: req.ExpectedAppID, ExpectedEnvironmentID: req.ExpectedEnvironmentID, RequestID: req.RequestID, ReceiptProof: req.ReceiptProof}
-	if err := s.restoreOneKindPerKey(ctx, app, scope, &restore, variables, secrets, target.Secrets); err != nil {
+	if err := envvars.RestoreOneKindPerKey(ctx, s.store, app, scope, &restore, variables, secrets, target.Secrets); err != nil {
 		return state.ConfigRestore{}, api.ConfigRollbackResponse{}, api.ErrCapacity("could not read config")
 	}
-	if problem := s.restoreSecretQuota(ctx, acct, app, restore, secrets); problem != nil {
+	if problem := envvars.RestoreSecretQuota(ctx, s.store, acct, app, restore, secrets); problem != nil {
 		return state.ConfigRestore{}, api.ConfigRollbackResponse{}, problem
 	}
 	return restore, out, nil

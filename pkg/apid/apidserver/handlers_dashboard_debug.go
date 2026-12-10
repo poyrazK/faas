@@ -257,6 +257,8 @@ func (s *server) renderAppDebug(w http.ResponseWriter, r *http.Request, log *slo
 		DeploymentID:      filters.DeploymentID,
 		StatusFilter:      int32(filters.Status),
 		MinStatus:         int32(filters.MinStatus),
+		ExactRoute:        filters.ExactRoute,
+		WarmOnly:          filters.WarmOnly,
 		Method:            filters.Method,
 		ColdBootFilter:    filters.sqlColdBootFilter(),
 		ConsumerID:        filters.sqlConsumerID(),
@@ -972,6 +974,15 @@ func debugTelemetryFilterValues(since, route, cursor string, filters debugTeleme
 	if filters.MinLatencyMS != 0 {
 		values.Set("min_latency_ms", strconv.Itoa(filters.MinLatencyMS))
 	}
+	if filters.MinStatus > 0 {
+		values.Set("min_status", strconv.Itoa(filters.MinStatus))
+	}
+	if filters.ExactRoute {
+		values.Set("exact_route", "true")
+	}
+	if filters.WarmOnly {
+		values.Set("warm_only", "true")
+	}
 	if cursor != "" {
 		values.Set("cursor", cursor)
 	}
@@ -1151,13 +1162,13 @@ func (s *server) populateDashboardDebugCompare(ctx context.Context, log *slog.Lo
 		until = time.Now().UTC()
 	}
 	from := until.Add(-since)
-	sourceStats, err := s.fetchRouteStats(ctx, app.ID, stringToPgUUID(sourceID), from, until, compare.Route)
+	sourceStats, err := s.fetchRouteStats(ctx, app.ID, stringToPgUUID(sourceID), from, until, compare.Route, false)
 	if err != nil {
 		log.Warn("dashboard renderAppDebug: compare source", "app_id", app.ID, "deployment_id", sourceID, "err", err)
 		compare.ErrorMessage = "Deployment comparison is temporarily unavailable."
 		return
 	}
-	mirrorStats, err := s.fetchRouteStats(ctx, app.ID, stringToPgUUID(mirrorID), from, until, compare.Route)
+	mirrorStats, err := s.fetchRouteStats(ctx, app.ID, stringToPgUUID(mirrorID), from, until, compare.Route, false)
 	if err != nil {
 		log.Warn("dashboard renderAppDebug: compare mirror", "app_id", app.ID, "deployment_id", mirrorID, "err", err)
 		compare.ErrorMessage = "Deployment comparison is temporarily unavailable."

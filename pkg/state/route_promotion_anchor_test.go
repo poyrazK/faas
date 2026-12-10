@@ -90,14 +90,14 @@ func TestRouteLabelPinsUnionGuardAndMonitor(t *testing.T) {
 	if _, err := s.SetRouteHealthGate(t.Context(), a.ID, app.ID, api.SetRouteHealthGateRequest{Mode: "report", ExpectedRevision: &zero, Routes: []api.RouteHealthRoute{{Method: "GET", Path: "/items"}, {Method: "POST", Path: "/checkout"}}}); err != nil {
 		t.Fatal(err)
 	}
-	labels, err := s.RouteLabelPins(t.Context(), app.ID)
+	labels, err := s.RouteLabelPins(t.Context(), app.ID, "production")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"GET /items", "POST /checkout"}; !slices.Equal(labels, want) {
+	if want := []state.RouteLabelPin{{Label: "GET /items", AppPin: true}, {Label: "POST /checkout", AppPin: true}}; !slices.Equal(labels, want) {
 		t.Fatalf("pins = %v, want %v with the monitor's POST /checkout counted once", labels, want)
 	}
-	if other, err := s.RouteLabelPins(t.Context(), a.ID); err != nil || len(other) != 0 {
+	if other, err := s.RouteLabelPins(t.Context(), a.ID, "production"); err != nil || len(other) != 0 {
 		t.Fatalf("pins for an id that is no app = %v, %v", other, err)
 	}
 }

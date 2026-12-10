@@ -307,6 +307,20 @@ launch: until they reach yours, creating a rule in either mode, or switching
 one to it, returns `422` with code `edge_feature_unavailable`, and existing
 warn and block rules only observe.
 
+The quickest start is the `inspect-attacks` recipe: one rule on every path
+in `observe` mode, which records detections and never blocks.
+`gregale edge rule suggest` (and the dashboard's "Suggested for this app")
+offers it when your app takes POST, PUT, PATCH or DELETE requests or is being
+probed by scanners. Once a WAF rule has run unchanged for a week, is at least
+14 days old, and its review shows nothing that looks like a false positive,
+the same places offer to switch it to block:
+
+```
+gregale edge rule recipe apply inspect-attacks --app my-site
+gregale edge rule waf review --app my-site
+gregale edge rule suggest --app my-site        # lists "WAF rules ready to block"
+```
+
 Strict inspection reaches accounts one by one too. It covers the in-path
 PHP, Node.js, Java, prototype pollution, session fixation and method checks,
 and URLs over 8 KiB counting as a detection (below). Until it reaches yours,
@@ -363,9 +377,10 @@ request path, after the request is served, and only a sample of them under
 load, and body detections are reported, never blocked. Once they reach
 yours, `warn` and `block` also check the body before your app wakes: its
 first 12 JSON values or form fields, within its first 2 KiB. Your app still
-receives the whole body. Each checked field costs about 0.05 ms, so the
+receives the whole body. A gzip, deflate or br body is inflated and a
+UTF-16 or other declared charset decoded before the check. Each checked field costs about 0.05 ms, so the
 bound keeps the check within about 2 ms. Fields past the twelfth, content past
-2 KiB, compressed bodies (`Content-Encoding`),
+2 KiB,
 gRPC streams to gRPC apps and WebSocket upgrades are still only sampled and
 reported. A `block` rule with a penalty can box a client those sampled
 detections name (see [Penalty box](#penalty-box)). Either way, protect body fields
@@ -457,6 +472,65 @@ WebDAV or other methods).
 produces more false positives; it is available in `observe` only. The
 `edge_waf_detections` alert preset notifies you of bursts, and blocked
 requests also count toward `edge_rejection_pressure`.
+
+### Gregale emergency rules
+
+When an exploit for widely used software is published, Gregale can add an
+emergency rule (`GM-0001`, `GM-0002`, ...) that checks every app's requests
+for it, on every plan and whether or not the app has a `waf` rule. A rule in
+observe records its matches; a rule in block answers 403 naming the rule.
+Gregale usually starts a rule in observe and blocks once it has checked the
+rule does not catch normal traffic. The rules run before your app's own edge
+rules. Rules that read the body check its first 64 KiB, however many fields
+it has (unlike `kind=waf`'s 12 fields within 2 KiB above); content past
+64 KiB is not checked. Both read the body as your app would: a gzip,
+deflate or br body is inflated, and a body in another declared charset
+(UTF-16, for example) is decoded, before it is checked; the bytes as sent
+are checked too, in case your app does not decode them. Your app still
+receives the bytes the client sent.
+
+Each client network (/24, IPv6 /48) gets a share of the checking time your
+app has for these rules. While a rule in block applies to your app, a
+network that sends more than its share gets 429
+`waf_emergency_network_limited` with `Retry-After: 1`, so a flood cannot
+carry an exploit past the check. During a flood, all the /48s of one IPv6
+/32 share four networks' worth. If your own backend sends thousands of
+requests a second to the app from one network, turn the rule off for that
+app (below).
+
+Matches appear in `gregale edge rule events` and the WAF review as
+"Gregale emergency rule GM-NNNN". List the active rules, how often each
+matched your app's requests (observed or blocked, over `--window` 1h, 24h or
+7d) and what your app excludes:
+
+```
+gregale edge rule emergency list --app my-api --window 7d
+```
+
+Open a rule's example requests in the WAF review:
+
+```
+gregale edge rule waf review --app my-api --rule GM-0001
+```
+
+If a rule refuses requests your app needs, turn it off for that app; the
+change reaches every gateway within seconds:
+
+```
+gregale edge rule emergency disable GM-0001 --app my-api
+gregale edge rule emergency enable GM-0001 --app my-api
+```
+
+An app can turn off at most 50 rules; rules Gregale has since removed do
+not count. A turned-off rule does not protect that app, so patch the
+affected software instead. Turning a rule off or on also empties the app's
+edge response cache.
+
+The list shows the rules the gateways run. A new or changed rule reaches
+every gateway within seconds; if the gateways cannot load a change, they keep
+running the rules they had, and so does the list. A rule that reads
+request bodies sees them only on accounts where in-path body inspection for
+WAF rules has been released, as for your own `waf` rules.
 
 ## Browser challenge
 
@@ -695,10 +769,10 @@ Some details to know:
 - Removing the penalty, disabling the rule, or switching it to log mode lets
   its clients go. A log-mode rule never boxes anyone.
 - A `waf` rule in block mode refuses only what its in-path check sees: with
-  in-path body checks, the first 12 fields of an uncompressed body. Once
+  in-path body checks, the first 12 fields of the (inflated) body. Once
   sampled detections are released to your account (after in-path body
   checks), an attack the rule let through (past those
-  fields, in a compressed body, or when the check was skipped under load)
+  fields, or when the check was skipped under load)
   that the sampled check finds later also counts as a refusal, so a client
   that keeps sending one is boxed. Its request was already served; the box
   refuses the ones after it. Only sampled requests are checked, so under

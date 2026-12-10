@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -71,11 +72,11 @@ func (s *server) capabilityPathHidden(r *http.Request) bool {
 }
 
 // capabilityAllowed hides an authenticated route whose capability flag is
-// off for the caller. It runs before app and organization resources are
-// resolved, so a hidden route never reveals whether the resource exists.
+// off for the caller. Most routes run it before resolving resources. Routes
+// needing organization context for session rollout run it after access checks.
 func (s *server) capabilityAllowed(next accountHandler) accountHandler {
 	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-		if !s.capabilityAllowedFor(r, acct) {
+		if !s.capabilityAllowedFor(r, actorAccount(r, acct)) {
 			if eventPublishRoutes[r.Pattern] {
 				api.WriteProblem(w, api.ErrEventsPaused(true))
 				return
@@ -128,6 +129,23 @@ func (s *server) deploymentBodyCapabilityAllowed(r *http.Request, acct state.Acc
 	}
 	return s.capGate.Enabled(capability, flagSubject(r, acct))
 }
+
+// scenarioRegistrationCapabilityAllowed decides PUT /v1/dev/test-runs/{run_id}
+// by its body. The route belongs to developer environments, because
+// `gregale dev --all` joins its group's namespace through it with members
+// only. A `gregale test` run sets ScenarioTest, so even a members-only run
+// is gated. Any other enrollment (capture, containment, faults, cold start,
+// suspend/resume, managed work, commands, simulation) is a scenario test and
+// needs the scenario-tests flag, like the rest of /v1/dev/test-runs.
+func (s *server) scenarioRegistrationCapabilityAllowed(r *http.Request, acct state.Account, req api.RegisterScenarioTestRequest) bool {
+	if s.capGate == nil || reflect.DeepEqual(req, api.RegisterScenarioTestRequest{Members: req.Members}) {
+		return true
+	}
+	return s.capGate.Enabled(scenarioTestsCapability, flagSubject(r, acct))
+}
+
+// scenarioTestsCapability owns scenario test runs and rehearsals.
+const scenarioTestsCapability = "scenario-tests"
 
 // capabilityGateKey is what the gate decides a request by: the matched
 // pattern for a specific route, the request path for a subtree pattern such

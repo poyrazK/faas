@@ -1,6 +1,7 @@
 package managedpostgres
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -69,4 +70,19 @@ func withLoggableReason(normalized, providerErr error) error {
 		return &reasonedError{err: normalized, reason: reason}
 	}
 	return normalized
+}
+
+// providerFailureClass names a provider failure the sentinels flatten: a
+// deadline or cancellation reads as "unavailable" to callers, but for an
+// operator it separates a slow dependency from a refusal. Empty when the
+// error is neither.
+func providerFailureClass(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return ""
+	}
 }

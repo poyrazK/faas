@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -41,11 +42,11 @@ func (s *server) undoAppSecret(w http.ResponseWriter, r *http.Request, acct stat
 		Source: state.ConfigSourceRollback, RestoredRevision: restored},
 		ExpectedVariables: variables, ExpectedSecrets: secrets,
 		Secrets: []state.ConfigGuardSecret{pick.GuardSecret()}}
-	if err := s.restoreOneKindPerKey(r.Context(), app, scope, &restore, variables, secrets, nil); err != nil {
+	if err := envvars.RestoreOneKindPerKey(r.Context(), s.store, app, scope, &restore, variables, secrets, nil); err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not read config"))
 		return
 	}
-	if problem := s.restoreSecretQuota(r.Context(), acct, app, restore, secrets); problem != nil {
+	if problem := envvars.RestoreSecretQuota(r.Context(), s.store, acct, app, restore, secrets); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -65,28 +66,7 @@ func (s *server) secretUndoTarget(r *http.Request, store state.ConfigRevisionSto
 	if !ok {
 		return nil, 0, api.ErrCapacity("secret history is unavailable")
 	}
-	list, err := versions.ListAppSecretVersions(r.Context(), acct.ID, app.ID, scope, key)
-	if err != nil {
-		return nil, 0, api.ErrCapacity("could not read retained secret versions")
-	}
-	revisions, err := store.ListConfigRevisions(r.Context(), app.ID, scope, api.ConfigRevisionsRetained)
-	if err != nil {
-		return nil, 0, api.ErrCapacity("could not read config history")
-	}
-	// Newest first: the first differing value that a retained revision
-	// recorded wins, so an older value still restores when the newest one's
-	// revision has aged out of the window.
-	for i := range list {
-		if list[i].ValueHash == "" || list[i].ValueHash == current {
-			continue
-		}
-		for _, rev := range revisions {
-			if rev.Secrets[key].ValueHash == list[i].ValueHash {
-				return &list[i], rev.Revision, nil
-			}
-		}
-	}
-	return nil, 0, api.ErrSecretVersionNotRetained(key)
+	return envvars.UndoTarget(r.Context(), versions, store, acct.ID, app.ID, scope, key, current)
 }
 
 // purgeSecretHistory serves DELETE …/secrets/{key}?purge_history=true after a
@@ -123,4 +103,45 @@ func (s *server) purgeRemovedSecretHistory(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// purgeAppSecretHistory serves DELETE /v1/apps/{slug}/secrets/{key}/versions
+// (ADR-20261128195037, amendment 2026-12-07) through envvars.PurgeHistory.
+// The scope resolves as the other secret writes do (production to the scope
+// serving it), so the purge reaches the values those writes retained.
+func (s *server) purgeAppSecretHistory(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	key := r.PathValue("key")
+	if prob := api.ValidateSecretKey(key); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
+	}
+	requested, _, prob := scopeFromQuery(r, false)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	scope, prob := s.appValueScope(r.Context(), app, requested)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	versions, ok := s.store.(state.SecretVersionStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("secret history is unavailable"))
+		return
+	}
+	projects, _ := s.store.(envvars.ProjectSecretLister)
+	out, err := envvars.PurgeHistory(r.Context(), versions, projects, acct.ID, app, requested, scope, key)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not purge the key's retained versions; retry"))
+		return
+	}
+	s.audit.Emit(r.Context(), "secret.history_purged", &acct.ID, map[string]any{
+		"app_id": app.ID, "scope": scope, "name": key, "versions": out.Purged,
+	})
+	writeJSON(w, http.StatusOK, out)
 }

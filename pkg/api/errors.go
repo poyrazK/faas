@@ -47,6 +47,9 @@ import (
 // pkg/api for api.Plans, creating a cycle).
 const docsBase = "https://gregale.dev/docs"
 
+// PlansDocsURL is the plan limits page every limit problem links to.
+const PlansDocsURL = docsBase + "/plans"
+
 const CodeApplicationStandardVersionStale = "application_standard_version_stale"
 
 const CodeApplicationStandardsPending = "application_standards_pending"
@@ -88,18 +91,22 @@ func AsProblem(err error) *Problem {
 // §Conventions, UX spec §7). Every limit error carries the limit, the observed
 // value, and a docs URL so the surface never has to invent copy.
 type Problem struct {
-	RunBudget        *RunBudgetRefusal   `json:"run_budget,omitempty"`
-	ConditionField   string              `json:"condition_field,omitempty"`
-	ConditionIndex   *int                `json:"condition_index,omitempty"`
-	FieldExists      *bool               `json:"field_exists,omitempty"`
-	EntityKey        string              `json:"entity_key,omitempty"`
-	ExpectedVersion  *int64              `json:"expected_version,omitempty"`
-	CurrentVersion   *int64              `json:"current_version,omitempty"`
-	EntityExists     *bool               `json:"entity_exists,omitempty"`
-	MessageIndex     *int                `json:"message_index,omitempty"`
-	ExpectedSequence *int64              `json:"expected_sequence,omitempty"`
-	CurrentSequence  *int64              `json:"current_sequence,omitempty"`
-	BindingsCheck    *BindingCheckReport `json:"bindings_check,omitempty"`
+	ConfigurationPreflight *SourceConfigurationPreflight              `json:"configuration_preflight,omitempty"`
+	EventLossPromotion     *EventLossPromotionReport                  `json:"event_loss_promotion,omitempty"`
+	RunBudget              *RunBudgetRefusal                          `json:"run_budget,omitempty"`
+	ConditionField         string                                     `json:"condition_field,omitempty"`
+	ConditionIndex         *int                                       `json:"condition_index,omitempty"`
+	FieldExists            *bool                                      `json:"field_exists,omitempty"`
+	EntityKey              string                                     `json:"entity_key,omitempty"`
+	ExpectedVersion        *int64                                     `json:"expected_version,omitempty"`
+	CurrentVersion         *int64                                     `json:"current_version,omitempty"`
+	EntityExists           *bool                                      `json:"entity_exists,omitempty"`
+	MessageIndex           *int                                       `json:"message_index,omitempty"`
+	ExpectedSequence       *int64                                     `json:"expected_sequence,omitempty"`
+	CurrentSequence        *int64                                     `json:"current_sequence,omitempty"`
+	BindingsCheck          *BindingCheckReport                        `json:"bindings_check,omitempty"`
+	PromotionBackupGate    *ProjectPromotionBackupGate                `json:"promotion_backup_gate,omitempty"`
+	PromotionSchemaCheck   *ProjectPromotionPostgresSchemaObservation `json:"promotion_schema_check,omitempty"`
 	// CrossedReleases and RestorePoints explain rollback_crosses_release
 	// (ADR-1448).
 	CrossedReleases []RollbackCrossedRelease `json:"crossed_releases,omitempty"`
@@ -143,9 +150,9 @@ type Problem struct {
 	// DocsURL points the user at the single next action.
 	DocsURL string `json:"docs_url,omitempty"`
 	// RetryAfterSeconds is populated by SDK clients from the HTTP Retry-After
-	// header when it contains a delta in seconds. Keeping the value in the
-	// decoded Problem lets JSON-mode callers act on back-pressure without
-	// reaching into transport-specific response headers.
+	// header, including HTTP dates converted to a delay. Keeping the value
+	// in the decoded Problem lets JSON-mode callers act on back-pressure
+	// without reaching into transport-specific response headers.
 	RetryAfterSeconds *int64 `json:"retry_after_seconds,omitempty"`
 	// CheckoutURL is the provider-neutral hosted checkout URL for a paid
 	// upgrade. PaddleCheckoutURL remains below for backwards compatibility
@@ -154,6 +161,10 @@ type Problem struct {
 	// UpgradeURL opens the API's hosted upgrade page for the consumer that
 	// reached its plan's limit (ADR-20261124094745).
 	UpgradeURL string `json:"upgrade_url,omitempty"`
+	// SetupURL opens the hosted credentials page and Credential names the
+	// missing field, on consumer_credential_required (ADR-20261206150000).
+	SetupURL   string `json:"setup_url,omitempty"`
+	Credential string `json:"credential,omitempty"`
 	// BillingPortalURL is set on payment_required (CodePayment) errors
 	// when the customer must manage an existing subscription. It may be a
 	// provider-created session URL or an operator-controlled URL with the
@@ -486,6 +497,9 @@ func (p *Problem) HasHeader(key string) []string {
 const (
 	CodeProjectEnvironmentApprovalRequired = "project_environment_approval_required"
 	CodeProjectEnvironmentApprovalInvalid  = "project_environment_approval_invalid"
+	CodePromotionBackupRequired            = "promotion_backup_required"
+	CodePromotionBackupUnavailable         = "promotion_backup_evidence_unavailable"
+	CodePromotionBackupPolicyChanged       = "promotion_backup_policy_changed"
 	CodePlanLimitApps                      = "plan_limit_apps"
 	CodePlanLimitDeveloperApps             = "plan_limit_developer_apps"
 	CodePlanLimitDeveloperLease            = "plan_limit_developer_lease"
@@ -1072,6 +1086,11 @@ const (
 	// with the same code. ADR-038 §Consequences Compatibility.
 	CodeSigInvalid       = "sig_invalid"
 	CodeNoRollbackTarget = "no_rollback_target"
+	// CodeLayerLost is returned by schedd when a developer deployment's app
+	// layer was handed off before its upload and its only copy is gone
+	// (ADR-20261204195146). The developer's next sync builds a new
+	// deployment.
+	CodeLayerLost = "layer_lost"
 	// CodeRollbackTargetNotFound is returned when the caller passes an
 	// explicit target_deployment_id that doesn't match any deployment of
 	// this app (or doesn't exist at all). Distinct from
@@ -1397,6 +1416,10 @@ const (
 	CodePlanJobRegistryCredentialNotAllowed = "plan_job_registry_credentials_not_allowed" // 403, Free
 	CodePlanJobRegistryCredentialQuota      = "plan_job_registry_credential_quota"        // 413, per-job cap reached
 	CodeJobRegistryCredentialNotFound       = "job_registry_credential_not_found"         // 400, DELETE absent
+	// ADR-20261205140000: project registry credentials and the deploy's
+	// pull check.
+	CodePlanProjectRegistryCredentialQuota = "plan_project_registry_credential_quota" // 413, per-project cap reached
+	CodeRegistryImageUnavailable           = "registry_image_unavailable"             // 422, an image: service cannot be pulled
 
 	// Plan-tier feature gates (M8 §6.5). Distinct from CodePlanLimit*
 	// because the failure mode is "your plan doesn't unlock this knob
@@ -1995,6 +2018,13 @@ const (
 	// FunctionInitFailedMarker line in the workload output names it; it is
 	// otherwise an app_startup_crash, and customer-caused like one.
 	CodeFunctionInitFailed = "function_init_failed"
+	// CodeFunctionHandlerNotFound means a function deployment's source has
+	// no file at the handler path its runtime calls. Before it had a code,
+	// it reached the customer as deploy_failed with the raw rootfs error
+	// (prod 2026-11-30: a Python repository with a Dockerfile, created as a
+	// Node function, failed looking for /app/handler.js). Customer-caused:
+	// the source and the app's type decide the handler file.
+	CodeFunctionHandlerNotFound = "function_handler_not_found"
 	// CodeFunctionInputInvalid is a function adapter's 422 for a typed-client
 	// call whose body does not match the function's input schema
 	// (ADR-20261111150000); the detail names the failing path.
@@ -2040,6 +2070,11 @@ const (
 	// promoted (ADR-20261129075023). The hosting receipt lists the failed
 	// checks.
 	CodeMCPBehaviorFailed = "mcp_behavior_failed"
+	// CodeMCPProbeSecretMissing means a sold MCP server's listing names a
+	// probe secret (--probe-secret) that the production deployment's
+	// environment does not hold, so the tool contract gate could not list
+	// the candidate's tools and the candidate was not promoted.
+	CodeMCPProbeSecretMissing = "mcp_probe_secret_missing"
 	// CodePromotionRolledBack means an environment promotion was rolled back
 	// and this release, the first in its environment, had no earlier release
 	// to restore, so it was retired. The release itself did not fail.
@@ -2156,10 +2191,13 @@ const (
 	// consumed its verification link.
 	CodeEmailVerificationRequired = "email_verification_required"
 	CodeVerificationLinkInvalid   = "verification_link_invalid"
-	CodePasswordTooWeak           = "password_too_weak"
-	CodeResetTokenInvalid         = "reset_token_invalid"
-	CodeResetTokenExpired         = "reset_token_expired"
-	CodeAccountExists             = "account_exists"
+	// CodeVerificationLinkOtherServer refuses a verification link mailed
+	// by another Gregale (staging vs prod), without spending its token.
+	CodeVerificationLinkOtherServer = "verification_link_other_server"
+	CodePasswordTooWeak             = "password_too_weak"
+	CodeResetTokenInvalid           = "reset_token_invalid"
+	CodeResetTokenExpired           = "reset_token_expired"
+	CodeAccountExists               = "account_exists"
 
 	// CodeOAuthProviderUnavailable is the 503 returned by the
 	// /v1/auth/{google,github}{,/callback} handlers when the
@@ -2600,12 +2638,14 @@ func StatusForCode(code string) int {
 		CodeAppStartupTimeout,
 		CodeAppStartupCrash,
 		CodeFunctionInitFailed,
+		CodeFunctionHandlerNotFound,
 		CodeExecutionModeConflict,
 		CodeDeploymentSmokeFailed,
 		CodeDeploymentVerificationContractFailed,
 		CodeMCPContractBreaking,
 		CodeMCPToolScanBlocked,
 		CodeMCPBehaviorFailed,
+		CodeMCPProbeSecretMissing,
 		CodeReleaseCommandFailed,
 		CodeReleasePhaseUnavailable,
 		CodeReleaseOutcomeUncertain:
@@ -2655,6 +2695,10 @@ func StatusForCode(code string) int {
 		return http.StatusRequestEntityTooLarge
 	case CodeJobRegistryCredentialNotFound:
 		return http.StatusBadRequest
+	case CodePlanProjectRegistryCredentialQuota:
+		return http.StatusRequestEntityTooLarge
+	case CodeRegistryImageUnavailable:
+		return http.StatusUnprocessableEntity
 	// ADR-098: data-placement hints (issue #395 mirror + Free gate).
 	// CodePlanDataUpstreamsNotAllowed = 402 (plan doesn't unlock the
 	// surface, like CodePlanWebhooksNotAllowed). CodePlanLimitDataUpstreams
@@ -2849,6 +2893,8 @@ func StatusForCode(code string) int {
 		return http.StatusBadRequest
 	case CodeResetTokenInvalid, CodeResetTokenExpired, CodeVerificationLinkInvalid:
 		return http.StatusGone
+	case CodeVerificationLinkOtherServer:
+		return http.StatusConflict
 	// Organizations (issue #190 / IAM-6 / ADR-061). 404 for slug
 	// not-found matches the IDOR convention used by LoadApp
 	// (cross-tenant access returns 404, never 403). 422 for slug
@@ -3140,6 +3186,16 @@ func ErrAppLayerTooManyEntries(l Limits, limit int) *Problem {
 		fmt.Sprintf("image layers contain more than %d files, directories and links in total; %s plan builds stop at that limit.", limit, l.Plan)).
 		WithLimit(int64(limit), int64(limit)+1).
 		WithDocs(docsBase + "/build#limits")
+}
+
+// ErrFunctionHandlerNotFound is returned when a function build's source has
+// no file at handlerPath, the guest path its runtime calls. The pkg/whycopy
+// row explains the function/web app split and the fix.
+func ErrFunctionHandlerNotFound(handlerPath string) *Problem {
+	return NewProblem(http.StatusUnprocessableEntity, CodeFunctionHandlerNotFound,
+		"Function handler not found",
+		fmt.Sprintf("this app is a function, so the build looks for its handler file at %s; the deployed source has no file there.", handlerPath)).
+		WithDocs(docsBase + "/functions")
 }
 
 // ErrPlanLimitConcurrency is returned when waking another instance would exceed
@@ -3484,13 +3540,11 @@ func ErrNotificationChannelInUseBy(rules, releases []string) *Problem {
 		WithDocs("https://gregale.dev/docs/alerts#notification-channels")
 }
 
-// ErrPagerDutyKeyHasOpenIncidents refuses replacing a PagerDuty routing key
-// while rules using the channel are firing (ADR-20261109153000): their
-// resolves would go to the new key's service and leave the incidents the
-// old key opened open for good.
+// ErrPagerDutyKeyHasOpenIncidents keeps a destination available until its
+// incidents have received their terminal events.
 func ErrPagerDutyKeyHasOpenIncidents(rules []string) *Problem {
 	return NewProblem(http.StatusConflict, CodeNotificationChannelInUse, "Channel has open incidents",
-		fmt.Sprintf("%d alert rule(s) using this channel are firing: %s. Their PagerDuty incidents were opened with the current routing key and are closed with it. Wait for them to recover, or disable the rules to close the incidents now, then replace the key.",
+		fmt.Sprintf("%d alert rule(s) have pending PagerDuty incidents on this channel: %s. Their resolves use the current routing key. Wait for those incidents to close before replacing the key or deleting the channel.",
 			len(rules), strings.Join(rules, ", "))).
 		WithDocs("https://gregale.dev/docs/alerts#notification-channels")
 }
@@ -3882,8 +3936,9 @@ func ErrDevSourceBaseMissing() *Problem {
 func ErrStatelessOnlyViolation(kind, detail string) *Problem {
 	return NewProblem(http.StatusUnprocessableEntity, CodeStatelessOnlyViolation,
 		"Stateless-only platform",
-		fmt.Sprintf("%s: %s — this platform is stateless in year one; "+
-			"use a managed service (S3/R2/Neon/Upstash/MongoDB Atlas).",
+		fmt.Sprintf("%s: %s — Gregale apps keep no data on local disk between wakes; "+
+			"put files in object storage (`gregale add bucket`) and databases in "+
+			"managed PostgreSQL (`gregale add postgres`, Hobby plan and up) or another hosted service.",
 			kind, detail)).
 		// Every WithDocs() in this file is sourced from
 		// docsBase (the package-local constant), which is
@@ -3892,6 +3947,18 @@ func ErrStatelessOnlyViolation(kind, detail string) *Problem {
 		// is added by PR-B (Wave 0, faas init + reference
 		// templates) — until then the URL 404s, consistent
 		// with every other docs URL in the file.
+		WithDocs(docsBase + "/storage")
+}
+
+// ErrStatelessDatastore is the stateless_only_violation for a deploy whose
+// image or final Dockerfile stage runs a datastore (postgres, redis, …).
+// detail already names the datastore and carries its remediation hint from
+// pkg/statefuldenylist, so unlike ErrStatelessOnlyViolation it adds no
+// generic managed-service advice that would repeat the hint.
+func ErrStatelessDatastore(kind, detail string) *Problem {
+	return NewProblem(http.StatusUnprocessableEntity, CodeStatelessOnlyViolation,
+		"Stateless-only platform",
+		fmt.Sprintf("%s: %s.", kind, detail)).
 		WithDocs(docsBase + "/storage")
 }
 
@@ -4797,6 +4864,11 @@ const (
 	// CodeWAFBlocked is the 403 a blocking kind=waf edge rule sends. It
 	// answered insufficient_scope, the API-key scope code (Hunt 33 H33-18).
 	CodeWAFBlocked = "waf_blocked"
+	// CodeWAFEmergencyNetworkLimited is the 429 a client network gets while
+	// it is over its share of an app's WAF emergency check budget and a
+	// block-mode emergency rule applies to the app (ADR-20261202210153
+	// amendment 4).
+	CodeWAFEmergencyNetworkLimited = "waf_emergency_network_limited"
 	// CodeRequestValidationFailed is the 422 a kind=validate edge
 	// rule emits when the inbound request body fails the customer's
 	// JSON Schema. Carries Problem.Errors (Cloudflare / Stripe shape)
@@ -6198,7 +6270,7 @@ func ErrAPIKeyExpired() *Problem {
 func ErrAPIKeyRevoked() *Problem {
 	return NewProblem(http.StatusUnauthorized, CodeAPIKeyRevoked,
 		"API key revoked",
-		"this API key has been revoked; create a new one with `gregale key create`").
+		"this API key has been revoked; sign in again with `gregale login` (or, for a CI or automation key, create a new one with `gregale key create`)").
 		WithDocs(docsBase + "/auth#expiry-and-rotation")
 }
 
@@ -6346,6 +6418,25 @@ func ErrPlanRegistryCredentialQuota(l Limits, observed int) *Problem {
 		"Per-app registry credential quota reached",
 		fmt.Sprintf("the %s plan caps private-registry credentials at %d per app; got %d. Delete one before adding another.", l.Plan, l.RegistryCredentialMax, observed)).
 		WithLimit(int64(l.RegistryCredentialMax), int64(observed)).
+		WithDocs(docsBase + "/registry-credentials")
+}
+
+// ErrPlanProjectRegistryCredentialQuota is returned when a project already
+// holds the plan's RegistryCredentialMax credentials (ADR-20261205140000).
+func ErrPlanProjectRegistryCredentialQuota(l Limits, observed int) *Problem {
+	return NewProblem(http.StatusRequestEntityTooLarge, CodePlanProjectRegistryCredentialQuota,
+		"Per-project registry credential quota reached",
+		fmt.Sprintf("the %s plan caps private-registry credentials at %d per project; got %d. Delete one before adding another.", l.Plan, l.RegistryCredentialMax, observed)).
+		WithLimit(int64(l.RegistryCredentialMax), int64(observed)).
+		WithDocs(docsBase + "/registry-credentials")
+}
+
+// ErrRegistryImageUnavailable is returned when a project deploy's check finds
+// that a registry refuses an image: service's pull or does not serve the
+// image (ADR-20261205140000). detail names each service, image and fix.
+func ErrRegistryImageUnavailable(detail string) *Problem {
+	return NewProblem(http.StatusUnprocessableEntity, CodeRegistryImageUnavailable,
+		"An image cannot be pulled", detail).
 		WithDocs(docsBase + "/registry-credentials")
 }
 
@@ -6891,7 +6982,7 @@ func ErrSidecarStatefulDenied(name, image string) *Problem {
 
 // ErrSidecarStatefulDeniedWithHint is the API-gate sidecar variant
 // of ErrSidecarStatefulDenied that surfaces the remediation hint
-// from pkg/statefuldenylist.Set ("use Neon", "use Upstash", …) in
+// from pkg/statefuldenylist.Set ("use Gregale managed PostgreSQL", "use Upstash", …) in
 // the RFC 7807 Detail field. The customer-facing copy is the hint
 // (so the dashboard / CLI can render actionable remediation);
 // name + image are present in the body so audit-log consumers can
@@ -7733,6 +7824,16 @@ func ErrVerificationLinkInvalid() *Problem {
 		WithDocs(docsBase + "/auth#email-verification")
 }
 
+// ErrVerificationLinkOtherServer refuses a link whose host is not one this
+// server mails links from. The token is not spent.
+func ErrVerificationLinkOtherServer(linkHost, ownHost string) *Problem {
+	return NewProblem(http.StatusConflict, CodeVerificationLinkOtherServer,
+		"Verification link from another Gregale",
+		fmt.Sprintf("this link is from %s, but this server sends its links from %s", linkHost, ownHost)).
+		WithHint("Sign in to the Gregale that sent the email (or set GREGALE_API_URL), then run the command again.").
+		WithDocs(docsBase + "/auth#email-verification")
+}
+
 // ErrPasswordTooWeak is the 400 returned by POST /signup and POST
 // /auth/reset when the password fails the NIST-style floor (≥12 chars,
 // no complexity rules). The Detail names the rule so the form can
@@ -8016,7 +8117,7 @@ func ErrOrgInvitationExpired() *Problem {
 func ErrOrgLastOwner() *Problem {
 	return NewProblem(http.StatusConflict, CodeOrgLastOwner,
 		"Cannot remove the last owner",
-		"transfer ownership to another member before removing or demoting this role.").
+		"make another member an owner, or transfer ownership, before removing, demoting or leaving as the last owner.").
 		WithDocs(docsBase + "/orgs#changing-roles-removing-members-and-ownership")
 }
 

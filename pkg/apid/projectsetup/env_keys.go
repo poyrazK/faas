@@ -18,12 +18,15 @@ type EnvKeyReader interface {
 // UnsetEnvKeys lists the runtime keys a workload names (its detected
 // environment keys and declared required secrets) that will have no value in
 // scope: neither configured on the existing app nor provided by the platform.
-// Only key names are compared; no value enters the result.
+// A platform key the app may set itself (api.AppSettablePlatformEnvKey) stays
+// in, so a Compose value of it can be imported; SplitEnvImport drops it again
+// when there is nothing to import. Only key names are compared; no value
+// enters the result.
 func UnsetEnvKeys(ctx context.Context, store EnvKeyReader, accountID, scope string, app *state.App, keys ...[]string) ([]string, error) {
 	wanted := map[string]bool{}
 	for _, group := range keys {
 		for _, key := range group {
-			if !PlatformProvidedEnvKey(key) {
+			if !PlatformOwnedEnvKey(key) {
 				wanted[key] = true
 			}
 		}
@@ -59,4 +62,11 @@ func UnsetEnvKeys(ctx context.Context, store EnvKeyReader, accountID, scope stri
 // port, platform settings, service URLs and identity headers.
 func PlatformProvidedEnvKey(key string) bool {
 	return api.PlatformProvidedEnvKey(key)
+}
+
+// PlatformOwnedEnvKey reports the platform keys an app cannot set from its
+// Compose or Kubernetes environment: every PlatformProvidedEnvKey except the
+// app-settable ones (GREGALE_API_URL).
+func PlatformOwnedEnvKey(key string) bool {
+	return api.PlatformProvidedEnvKey(key) && !api.AppSettablePlatformEnvKey(key)
 }

@@ -66,6 +66,56 @@ func TestBrowserProfileHolders(t *testing.T) {
 	}
 }
 
+// TestDesktopProfileKinds: desktop profiles (ADR-20261124075005 amendment
+// 10) are rows of their own kind, counted, listed and deleted apart from
+// browser profiles, with names both kinds share.
+func TestDesktopProfileKinds(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	desktop := func(name string) (agents.Sandbox, error) {
+		return s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{DesktopResolution: "1024x768",
+			BrowserProfile: &agents.BrowserProfileClaim{Name: name, Mode: agents.BrowserProfileReadWrite, Kind: agents.ProfileKindDesktop, Max: 1}}))
+	}
+	if _, err := profileSession(t, s, "shop", agents.BrowserProfileReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := desktop("work")
+	if err != nil {
+		t.Fatalf("a desktop profile beside a browser one, each within its own count: %v", err)
+	}
+	if got, err := s.SessionBrowserProfile(ctx, sb.ID); err != nil || got.Kind != agents.ProfileKindDesktop {
+		t.Fatalf("desktop session's profile %+v, %v", got, err)
+	}
+	var kind *agents.ProfileKindError
+	var pe *agents.ProfileError
+	if _, err := desktop("shop"); !errors.As(err, &kind) || kind.Kind != agents.ProfileKindBrowser || !errors.As(err, &pe) ||
+		pe.Kind != agents.ProfileKindDesktop {
+		t.Fatalf("a desktop session naming a browser profile = %v", err)
+	}
+	if _, err := profileSession(t, s, "work", agents.BrowserProfileReadOnly); !errors.As(err, &kind) || kind.Kind != agents.ProfileKindDesktop {
+		t.Fatalf("a browser session naming a desktop profile = %v", err)
+	}
+	var limit *agents.LimitError
+	if _, err := desktop("home"); !errors.As(err, &limit) || limit.Limit != "SandboxDesktopProfilesMax" {
+		t.Fatalf("past the plan's desktop profiles = %v", err)
+	}
+	if list, err := s.Profiles(ctx, account, agents.ProfileKindDesktop, 10); err != nil || len(list) != 1 || list[0].Name != "work" ||
+		list[0].InUseBy != sb.ID {
+		t.Fatalf("desktop profiles %+v, %v", list, err)
+	}
+	if list, err := s.BrowserProfiles(ctx, account, 10); err != nil || len(list) != 1 || list[0].Name != "shop" {
+		t.Fatalf("browser profiles %+v, %v", list, err)
+	}
+	if err := s.DeleteProfile(ctx, account, agents.ProfileKindDesktop, "shop"); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("a desktop delete of a browser profile = %v", err)
+	}
+	var inUse *agents.BrowserProfileInUseError
+	if err := s.DeleteProfile(ctx, account, agents.ProfileKindDesktop, "work"); !errors.As(err, &inUse) || !errors.As(err, &pe) ||
+		pe.Kind != agents.ProfileKindDesktop {
+		t.Fatalf("delete a held desktop profile = %v", err)
+	}
+}
+
 func TestBrowserProfileSaves(t *testing.T) {
 	pool, s := agentdFixture(t)
 	ctx := context.Background()
@@ -201,5 +251,48 @@ func TestStorageMeterCountsSavedProfiles(t *testing.T) {
 	hours, err := s.SandboxStorageHours(ctx, account, time.Now().Add(-2*time.Hour), time.Now().Add(time.Hour))
 	if err != nil || len(hours) != 1 || hours[0].BrowserProfileBytes != 4096 || hours[0].PausedSessions != 0 {
 		t.Fatalf("hours %+v, %v", hours, err)
+	}
+}
+
+func TestDesktopProfileRestoreInheritsAppRead(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO apps (account_id, slug) VALUES ($1, 'mine')`, account); err != nil {
+		t.Fatal(err)
+	}
+	setSandboxCLIAppGrants(t, pool, true)
+	claim := agents.BrowserProfileClaim{Name: "desktop", Mode: agents.BrowserProfileReadWrite, Kind: agents.ProfileKindDesktop, Max: 1}
+	admission := sandboxAdmission(agents.SandboxAdmission{Preset: "desktop", DesktopResolution: "1024x768", BrowserProfile: &claim})
+	linked := admission
+	linked.CLIApp, linked.AppReadAllowed = "mine", true
+	writer := admitSandbox(t, s, linked)
+	claim.Mode = agents.BrowserProfileReadOnly
+	reader := admitSandbox(t, s, admission)
+	profile, err := s.SessionBrowserProfile(ctx, writer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save, err := s.ReserveBrowserProfileSave(ctx, agents.BrowserProfileSaveReservation{SaveID: uuid.NewString(), AccountID: account,
+		ProfileID: profile.ProfileID, SandboxID: writer.ID, MaxBytes: 100, QuotaBytes: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteBrowserProfileSave(ctx, save.ID, writer.ID, 50, digest, []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := s.SessionBrowserProfile(ctx, reader.ID); err != nil || !got.RestoreDenied || got.StorageKey != "" || len(got.SealedKey) != 0 {
+		t.Fatalf("already admitted session must be denied the protected generation: %+v, %v", got, err)
+	}
+	if _, err := s.CreateSandbox(ctx, admission); !errors.Is(err, agents.ErrSandboxAppReadRequired) {
+		t.Fatalf("restore without app read = %v", err)
+	}
+	admission.AppReadAllowed = true
+	restored := admitSandbox(t, s, admission)
+	if !restored.RequiresAppRead {
+		t.Fatal("restored session did not inherit protection")
+	}
+	if got, err := s.SessionBrowserProfile(ctx, restored.ID); err != nil || got.RestoreDenied || got.StorageKey != save.StorageKey {
+		t.Fatalf("authorized restore = %+v, %v", got, err)
 	}
 }

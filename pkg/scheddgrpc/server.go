@@ -1538,10 +1538,11 @@ func nodeTelemetryFromProto(in []*scheddpb.InstanceTelemetry) []sched.NodeTeleme
 			continue
 		}
 		item := sched.NodeTelemetry{
-			InstanceID:       row.GetInstanceId(),
-			InflightRequests: row.GetInflightRequests(),
-			OpenConns:        row.GetOpenConns(),
-			FlowSummaries:    flowSummariesFromProto(row.GetInstanceId(), row.GetFlowSummaries()),
+			InstanceID:           row.GetInstanceId(),
+			InflightRequests:     row.GetInflightRequests(),
+			OpenConns:            row.GetOpenConns(),
+			OpenConnsUnavailable: row.GetOpenConnsUnavailable(),
+			FlowSummaries:        flowSummariesFromProto(row.GetInstanceId(), row.GetFlowSummaries()),
 
 			EgressNewDestinationsLimitPerMin: row.GetEgressNewDestinationsLimitPerMin(),
 			EgressFloodDropsLimitPerMin:      row.GetEgressFloodDropsLimitPerMin(),
@@ -1568,6 +1569,10 @@ func nodeTelemetryFromProto(in []*scheddpb.InstanceTelemetry) []sched.NodeTeleme
 		if value := row.GetResidentBytes(); value != nil {
 			v := value.GetValue()
 			item.ResidentBytes = &v
+		}
+		if value := row.GetChargeBytes(); value != nil {
+			v := value.GetValue()
+			item.ChargeBytes = &v
 		}
 		if value := row.GetCpuPct(); value != nil {
 			v := value.GetValue()

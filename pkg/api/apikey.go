@@ -305,10 +305,12 @@ func ConstantTimeEqualHash(a, b []byte) bool {
 //	               /v1/deployments/{id}, /v1/deployments/{id}/logs,
 //	               /v1/apps/{slug}/instances, /v1/apps/{slug}/logs,
 //	               /v1/apps/{slug}/secrets (list only), /v1/keys,
-//	               /v1/audit-events, /v1/audit-events/{id},
+//	               /v1/audit-events, /v1/audit-events/{id} (app-scoped
+//	               events only; admin reads the whole account),
 //	               /v1/invocations, /v1/invocations/{id},
 //	               /v1/delayed-tasks/{id}, /v1/account,
-//	               /v1/account/export, /v1/crons, /v1/domains.
+//	               /v1/crons, /v1/domains. /v1/account/export is
+//	               admin-only (prod hunt r90).
 //	deploy:write — POST/PATCH/DELETE on /v1/apps, /v1/apps/{slug},
 //	               /v1/domains, /v1/crons, /v1/invocations/queues/*,
 //	               /v1/delayed-tasks, /v1/account/restore,
@@ -358,6 +360,11 @@ const (
 	// without granting deployment or secret-management permissions.
 	ScopeRunsRead  = "runs:read"
 	ScopeRunsWrite = "runs:write"
+	// Sandbox credentials let an agent use sandbox sessions and their
+	// account kit without deploy authority (ADR-20261208082038);
+	// sandboxes:write includes reads.
+	ScopeSandboxesRead  = "sandboxes:read"
+	ScopeSandboxesWrite = "sandboxes:write"
 	// Issue #395 / ADR-045: env:read scopes the GET endpoint;
 	// env:write scopes PUT/DELETE. Distinct codes from secrets:* so
 	// the secret-quota bypass argument is closed — a customer can't
@@ -422,6 +429,10 @@ const (
 	// qualification without gaining deployment or secret access.
 	ScopeProjectEnvironmentRead    = "project_environments:read"
 	ScopeProjectEnvironmentQualify = "project_environments:qualify"
+	// ScopeProtectedEnvironmentDirect lets an organization key whose role is
+	// owner or admin change a protected project environment at once instead
+	// of being held for approval. Only owners and admins may mint it.
+	ScopeProtectedEnvironmentDirect = "protected_environments:direct"
 	// ScopeGithubManage controls customer-facing GitHub installation and
 	// repository binding operations. It is intentionally separate from
 	// deploy:write so a CI key cannot silently take over a source-control
@@ -433,6 +444,16 @@ const (
 	// stored key (ADR-20261102203228). It is not in validScopes: no API key
 	// carries it.
 	ScopePreviewsRead = "previews:read"
+	// ScopePreviewsVerify is issued only by OIDC and binds to a single PR preview app.
+	ScopePreviewsVerify = "previews:verify"
+	// ScopePreviewsRequest is minted only in an app-bound agent token.
+	ScopePreviewsRequest = "previews:request"
+	// ScopeLogsWindowRead is issued only to an app-bound OIDC bearer. It
+	// permits one bounded runtime-log query, never tails or other read APIs.
+	ScopeLogsWindowRead = "logs_window:read"
+	// ScopeLogsRead is minted only as the sole scope of an app-bound token.
+	// It is not in the account-key scope vocabulary.
+	ScopeLogsRead = "logs:read"
 	// Reserved for synthetic principals backed by platform_tenant_access_tokens.
 	// They are deliberately excluded from validScopes and cannot be minted as
 	// account-wide API-key scopes.
@@ -456,37 +477,40 @@ const (
 // validScopes is the closed set of scope strings the API accepts. The
 // order is not significant — callers can pass scopes in any order.
 var validScopes = map[string]struct{}{
-	ScopeAdmin:                     {},
-	ScopeAppsRead:                  {},
-	ScopeDeployWrite:               {},
-	ScopeSecretsRead:               {},
-	ScopeSecretsWrite:              {},
-	ScopeSecretsRequest:            {},
-	ScopeAgent:                     {},
-	ScopeUsageRead:                 {},
-	ScopeRunsRead:                  {},
-	ScopeRunsWrite:                 {},
-	ScopeEnvRead:                   {},
-	ScopeEnvWrite:                  {},
-	ScopeRegistryCredentialsRead:   {},
-	ScopeRegistryCredentialsWrite:  {},
-	ScopeUpstreamsWrite:            {},
-	ScopeMetricsWrite:              {},
-	ScopeDelayedTasksRead:          {},
-	ScopeDelayedTasksWrite:         {},
-	ScopeEventsPublish:             {},
-	ScopeQueuesSend:                {},
-	ScopeAppsInvoke:                {},
-	ScopeQueuesConsume:             {},
-	ScopeStorageManage:             {},
-	ScopeStorageRead:               {},
-	ScopeStorageWrite:              {},
-	ScopeManagedPostgresManage:     {},
-	ScopeManagedPostgresRead:       {},
-	ScopeDataRead:                  {},
-	ScopeProjectEnvironmentRead:    {},
-	ScopeProjectEnvironmentQualify: {},
-	ScopeGithubManage:              {},
+	ScopeAdmin:                      {},
+	ScopeAppsRead:                   {},
+	ScopeDeployWrite:                {},
+	ScopeSecretsRead:                {},
+	ScopeSecretsWrite:               {},
+	ScopeSecretsRequest:             {},
+	ScopeAgent:                      {},
+	ScopeUsageRead:                  {},
+	ScopeRunsRead:                   {},
+	ScopeRunsWrite:                  {},
+	ScopeSandboxesRead:              {},
+	ScopeSandboxesWrite:             {},
+	ScopeEnvRead:                    {},
+	ScopeEnvWrite:                   {},
+	ScopeRegistryCredentialsRead:    {},
+	ScopeRegistryCredentialsWrite:   {},
+	ScopeUpstreamsWrite:             {},
+	ScopeMetricsWrite:               {},
+	ScopeDelayedTasksRead:           {},
+	ScopeDelayedTasksWrite:          {},
+	ScopeEventsPublish:              {},
+	ScopeQueuesSend:                 {},
+	ScopeAppsInvoke:                 {},
+	ScopeQueuesConsume:              {},
+	ScopeStorageManage:              {},
+	ScopeStorageRead:                {},
+	ScopeStorageWrite:               {},
+	ScopeManagedPostgresManage:      {},
+	ScopeManagedPostgresRead:        {},
+	ScopeDataRead:                   {},
+	ScopeProjectEnvironmentRead:     {},
+	ScopeProjectEnvironmentQualify:  {},
+	ScopeGithubManage:               {},
+	ScopeProtectedEnvironmentDirect: {},
 }
 
 // IsValidScope reports whether s is in the allowed scope vocabulary.
@@ -576,6 +600,12 @@ var (
 	// ScopesRunsWriteSurface retains deploy:write compatibility and allows a
 	// purpose-built runs:write key to submit or cancel disposable executions.
 	ScopesRunsWriteSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeRunsWrite}
+
+	// ScopesSandboxesReadSurface and ScopesSandboxesWriteSurface are the
+	// sandbox session routes and their account kit (ADR-20261208082038).
+	// They keep apps:read and deploy:write compatibility.
+	ScopesSandboxesReadSurface  = []string{ScopeAdmin, ScopeAppsRead, ScopeSandboxesRead, ScopeSandboxesWrite}
+	ScopesSandboxesWriteSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeSandboxesWrite}
 
 	// ScopesDeploymentReadSurface: read one deployment by opaque ID.
 	// deploy:write is admitted so a least-privilege CI token can poll the

@@ -33,7 +33,7 @@ Each step can be backed out on its own (see "Backing out").
 - **Agent addresses.** One or more extra public IPv4 addresses, bound as
   secondary addresses on the gateway's public NIC. They carry only agent
   traffic. Never rotate them to get around a block.
-- **Accept ADR-20261117185346.** It is still `proposed`. Its §4 rollout
+- **Accept ADR-20261117185346.** Done: accepted 2026-12-02. Its §4 rollout
   condition (metal check) is met: see "Evidence" below.
 - **Which fleet.** Edit the manifest the fleet is deployed from. After the OVH
   cutover that is `deploy/manifest/production/ovh-live.template.yaml`.

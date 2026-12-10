@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"time"
@@ -20,6 +21,10 @@ type AppChangeRow struct {
 	Kind         string
 	DeploymentID string
 	RuleID       string
+	// Phase and ErrorCode come from a deployment audit row's data, so a
+	// failed rollback reads as failed (prod hunt r94).
+	Phase     string
+	ErrorCode string
 }
 
 // AppChangeSourceStore exposes the per-app, time-windowed reads the change
@@ -46,7 +51,7 @@ func (s *PgStore) ListAppDeploymentAuditBetween(ctx context.Context, accountID, 
 	}
 	out := make([]AppChangeRow, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, AppChangeRow{ID: row.ID, At: row.At.Time, Kind: row.Kind, DeploymentID: row.DeploymentID})
+		out = append(out, AppChangeRow{ID: row.ID, At: row.At.Time, Kind: row.Kind, DeploymentID: row.DeploymentID, Phase: row.Phase, ErrorCode: row.ErrorCode})
 	}
 	return out, nil
 }
@@ -83,7 +88,12 @@ func (m *MemStore) ListAppDeploymentAuditBetween(_ context.Context, accountID, a
 		if !ok || row.At.Before(since) || !row.At.Before(until) {
 			continue
 		}
-		out = append(out, AppChangeRow{ID: row.ID, At: row.At, Kind: string(row.Kind), DeploymentID: dep})
+		var data struct {
+			Phase     string `json:"phase"`
+			ErrorCode string `json:"error_code"`
+		}
+		_ = json.Unmarshal(row.Data, &data)
+		out = append(out, AppChangeRow{ID: row.ID, At: row.At, Kind: string(row.Kind), DeploymentID: dep, Phase: data.Phase, ErrorCode: data.ErrorCode})
 	}
 	return newestAppChanges(out, limit), nil
 }

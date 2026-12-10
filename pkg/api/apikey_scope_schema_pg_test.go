@@ -68,6 +68,22 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// v7 (protected environment approvals) adds protected_environments:direct.
+	constraintFailure(insert(ScopeProtectedEnvironmentDirect))
+	upV7, downV7 := read("20261206125541200_api_key_protected_environments_scope.sql")
+	for range 2 {
+		if _, err := pool.Exec(ctx, upV7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// v8 (ADR-20261208082038) adds sandboxes:read and sandboxes:write.
+	constraintFailure(insert(ScopeSandboxesWrite))
+	upV8, downV8 := read("20261209132050100_api_key_sandboxes_scopes.sql")
+	for range 2 {
+		if _, err := pool.Exec(ctx, upV8); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for scope := range validScopes {
 		if err := insert(scope); err != nil {
 			t.Errorf("API accepts %s but migrated DB rejects it: %v", scope, err)
@@ -77,6 +93,26 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO api_keys(scopes) VALUES('{}')`); err == nil {
 		t.Fatal("empty scope set accepted")
 	}
+	if _, err := pool.Exec(ctx, downV8); err == nil {
+		t.Fatal("rollback allowed active sandboxes keys")
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM api_keys WHERE scopes && ARRAY['sandboxes:read', 'sandboxes:write']`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, downV8); err != nil {
+		t.Fatal(err)
+	}
+	constraintFailure(insert(ScopeSandboxesWrite))
+	if _, err := pool.Exec(ctx, downV7); err == nil {
+		t.Fatal("rollback allowed active protected_environments:direct keys")
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM api_keys WHERE scopes && ARRAY['protected_environments:direct']`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, downV7); err != nil {
+		t.Fatal(err)
+	}
+	constraintFailure(insert(ScopeProtectedEnvironmentDirect))
 	if _, err := pool.Exec(ctx, downV6); err == nil {
 		t.Fatal("rollback allowed active apps:invoke keys")
 	}

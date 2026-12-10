@@ -152,7 +152,16 @@ func (s *Server) PersistSandboxWorkspace(ctx context.Context, req *vmmdpb.Persis
 	if err := s.prepareGuest(ctx, instance); err != nil {
 		return nil, status.Error(codes.Unavailable, "the sandbox is frozen or resuming; retry")
 	}
-	grant, err := s.persistGrant(ctx, act)
+	requestID := uuid.NewString()
+	if attemptID := req.GetArchiveAttemptId(); attemptID != "" {
+		if uuid.Validate(attemptID) != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid sandbox archive attempt ID")
+		}
+		// Each invocation gets its own stream request even when it retries
+		// the same logical archive attempt.
+		requestID = sandboxproto.JobArchiveRequestPrefix + attemptID + "/" + requestID
+	}
+	grant, err := s.persistGrant(ctx, act, requestID)
 	if err != nil {
 		return nil, err
 	}
@@ -170,8 +179,7 @@ func (s *Server) PersistSandboxWorkspace(ctx context.Context, req *vmmdpb.Persis
 
 // persistGrant asks agentd for a reservation; a refusal is agentd's
 // problem, which reaches the caller as it is.
-func (s *Server) persistGrant(ctx context.Context, act *sandboxActivity) (*vmmdpb.RunSandboxPersistGrant, error) {
-	requestID := uuid.NewString()
+func (s *Server) persistGrant(ctx context.Context, act *sandboxActivity, requestID string) (*vmmdpb.RunSandboxPersistGrant, error) {
 	msg, err := act.exchange(ctx, requestID, &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_PersistRequested{
 		PersistRequested: &vmmdpb.RunSandboxPersistRequested{RequestId: requestID}}}, sandboxGrantTimeout)
 	if err != nil {
@@ -204,8 +212,30 @@ func checkPersistGrant(msg *vmmdpb.RunSandboxRequest, requestID string) (*vmmdpb
 // writeWorkspaceArchive streams the guest's archive of path into the
 // granted key. A failure deletes whatever was written.
 func (s *Server) writeWorkspaceArchive(ctx context.Context, instance, sandboxID, path string, grant *vmmdpb.RunSandboxPersistGrant) (sandboxproto.ArchiveResult, error) {
-	req := sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Path: path, MaxBytes: grant.GetMaxBytes()}
-	return s.writeGuestArchive(ctx, instance, sandboxID, req, s.sandboxStorage, grant.GetStorageKey())
+	req := sandboxproto.Request{
+		Op: sandboxproto.OpArchiveCreate, Path: path, MaxBytes: grant.GetMaxBytes(), IncludeUnpackedBytes: true,
+	}
+	result, err := s.writeGuestArchive(ctx, instance, sandboxID, req, s.sandboxStorage, grant.GetStorageKey())
+	// Older guests decode requests strictly and reject the additional field
+	// before streaming. Retry with their original request shape.
+	if p, ok := grpcerr.FromStatus(err); ok && p != nil && p.Code == api.CodeValidation && p.Detail == "the request is not valid JSON" {
+		req.IncludeUnpackedBytes = false
+		result, err = s.writeGuestArchive(ctx, instance, sandboxID, req, s.sandboxStorage, grant.GetStorageKey())
+	}
+	if err != nil {
+		return result, err
+	}
+	// Restore counts every entry, including empty files and directories.
+	// Check the receipt before agentd can mark the archive ready.
+	if result.Entries > api.SandboxArchiveEntriesMax {
+		s.deleteArchive(ctx, s.sandboxStorage, grant.GetStorageKey())
+		problem := sandboxproto.Problem(sandboxproto.ErrorFrame{
+			Code:    sandboxproto.CodeTooLarge,
+			Message: fmt.Sprintf("the archive has more than %d entries", api.SandboxArchiveEntriesMax),
+		})
+		return sandboxproto.ArchiveResult{}, grpcerr.ToStatus(problem)
+	}
+	return result, nil
 }
 
 // writeGuestArchive streams the guest's archive_create req into key in
@@ -262,19 +292,24 @@ func (s *Server) persistFailed(ctx context.Context, act *sandboxActivity, grant 
 	_, _ = act.exchange(context.WithoutCancel(ctx), grant.GetRequestId(), done, sandboxRecordTimeout)
 }
 
-// persistRecord reports the written archive and waits for agentd's record;
-// an archive agentd did not record is deleted.
+// persistRecord reports the written archive and waits for agentd's record.
+// An unanswered report may have committed. The snapshot sweep owns cleanup
+// if that reservation never becomes ready.
 func (s *Server) persistRecord(ctx context.Context, act *sandboxActivity, grant *vmmdpb.RunSandboxPersistGrant, result sandboxproto.ArchiveResult) error {
 	done := &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_PersistDone{PersistDone: &vmmdpb.RunSandboxPersistDone{
-		RequestId: grant.GetRequestId(), SnapshotId: grant.GetSnapshotId(), Bytes: result.Bytes, Sha256: result.SHA256}}}
+		RequestId: grant.GetRequestId(), SnapshotId: grant.GetSnapshotId(), Bytes: result.Bytes, Sha256: result.SHA256, UnpackedBytes: result.UnpackedBytes}}}
 	msg, err := act.exchange(ctx, grant.GetRequestId(), done, sandboxRecordTimeout)
-	if err == nil && msg.GetPersistRecorded().GetRecorded() {
-		return nil
-	}
-	s.deleteArchive(ctx, s.sandboxStorage, grant.GetStorageKey())
 	if err != nil {
 		return sandboxExchangeStatus(err)
 	}
+	recorded := msg.GetPersistRecorded()
+	if recorded == nil {
+		return status.Error(codes.Unavailable, "agentd did not confirm the snapshot record")
+	}
+	if recorded.GetRecorded() {
+		return nil
+	}
+	s.deleteArchive(ctx, s.sandboxStorage, grant.GetStorageKey())
 	return grpcerr.ToStatus(api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxWorkspaceUnavailable, "Workspace not persisted",
 		"the snapshot could not be recorded; persist again"))
 }
@@ -326,7 +361,7 @@ func (s *Server) hydrateSandboxWorkspace(ctx context.Context, wake fcvm.SandboxW
 		return unavailable("the session's VM is unreachable")
 	}
 	req := sandboxproto.Request{Op: sandboxproto.OpArchiveExtract, Path: ".",
-		MaxBytes: int64(api.SandboxWorkspaceMaxMB[wake.Plan.PlanIndex()]) << 20, MaxEntries: api.SandboxArchiveEntriesMax}
+		MaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[wake.Plan.PlanIndex()]) << 20, MaxEntries: api.SandboxArchiveEntriesMax}
 	client, err := sandboxproto.Start(ctx, conn, req)
 	if err != nil {
 		_ = conn.Close()

@@ -36,9 +36,20 @@ RUN apt-get update && \
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+# The npm bundled with Node 22 carries flagged dependencies (cross-spawn,
+# brace-expansion, pacote, ip-address, picomatch); replace it with the
+# checksummed npm agent-base pins.
+ARG NPM_VERSION=11.21.2
+ARG NPM_SHA256=8ad8563b81e71b90ef405b140bccf3ba9b5e7884ab210bd49ee4e2f4bc6f61f5
 RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
     ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
     ln -sf ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack && \
+    cd /tmp && \
+    npm pack "npm@${NPM_VERSION}" --silent && \
+    echo "${NPM_SHA256}  /tmp/npm-${NPM_VERSION}.tgz" | sha256sum -c - && \
+    npm install -g --offline --no-audit --no-fund "/tmp/npm-${NPM_VERSION}.tgz" && \
+    test "$(npm --version)" = "${NPM_VERSION}" && \
+    npm cache clean --force && rm -rf /root/.npm /tmp/npm-*.tgz && \
     node --version && npm --version
 
 # Ubuntu's image has user ubuntu at uid 1000; guest-init runs commands as
@@ -51,4 +62,27 @@ RUN usermod -l app -d /home/app -m ubuntu && \
     mkdir -p /workspace && \
     chown 1000:1000 /workspace
 
+# ADR-20261207161113 §2: the Docker Engine guest-init starts for docker: true
+# sessions, with legacy iptables (the guest kernel has no NFT_MASQ). After
+# the user rename, so app joins the docker group.
+ARG DOCKER_VERSION=29.10.1
+ARG DOCKER_SHA256=061642059fa7f2ed9b2f04a327a951cff4249585cf04b2661c2a6539197c9962
+ARG DOCKER_COMPOSE_VERSION=5.8.1
+ARG DOCKER_COMPOSE_SHA256=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+ARG DOCKER_BUILDX_VERSION=0.39.1
+ARG DOCKER_BUILDX_SHA256=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+ARG CONTAINERD_VERSION=2.4.3
+ARG CONTAINERD_SHA256=3c04696609939393e9943924009ce39177bdf0718d742b35796cb2b42adcbf05
+COPY --chmod=0755 images/install-docker-engine.sh /tmp/install-docker-engine.sh
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends iptables && \
+    /tmp/install-docker-engine.sh && \
+    rm -f /tmp/install-docker-engine.sh && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+
 WORKDIR /workspace
+
+# Layer extraction keeps only permission bits, so imaged restores setuid on
+# sudo when it stages this base (pkg/imaged baseSetuidPaths). The label
+# records that contract in the image config.
+LABEL dev.gregale.base.setuid="/usr/bin/sudo"

@@ -81,3 +81,33 @@ def test_managed_service_calls_forward_the_hop_and_external_calls_do_not():
         client.post("http://mailer.internal:10081/", json={}, headers={"X-Gregale-Invoke": "async"})
         client.post("https://payments.example.test/", json={})
     assert seen == [("mailer.internal", "7"), ("payments.example.test", None)]
+
+
+def test_event_publication_forwards_the_delivery_hop():
+    import uuid
+
+    from faas_sdk.preview.event_publication import _EventTransport
+    from faas_sdk.preview.pipeline_state import PipelineScope
+
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get(GREGALE_ASYNC_HOP_HEADER))
+        return httpx.Response(202, json={})
+
+    scope = PipelineScope(
+        base_url="https://api.gregale.test", account_id=str(uuid.uuid4()), app_id=str(uuid.uuid4()), app_slug="app"
+    )
+    transport = _EventTransport(scope, "tok", {"transport": httpx.MockTransport(handler)}, forward_hop=True)
+    recovery = _EventTransport(scope, "tok", {"transport": httpx.MockTransport(handler)})
+
+    async def run():
+        with with_gregale_request_context({GREGALE_ASYNC_HOP_HEADER: "4"}):
+            await transport.send("app", "{}", timeout=5)
+        await transport.send("app", "{}", timeout=5)
+        # Outbox recovery publishes rows other requests staged: never the recovering request's hop.
+        with with_gregale_request_context({GREGALE_ASYNC_HOP_HEADER: "16"}):
+            await recovery.send("app", "{}", timeout=5)
+
+    asyncio.run(run())
+    assert seen == ["4", None, None]

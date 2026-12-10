@@ -181,7 +181,8 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
-	if prob := s.alertEnvironmentScopeProblem(r.Context(), app, req.EnvironmentScope); prob != nil {
+	env, prob := s.resolveAlertEnvironmentScope(r.Context(), app, req.EnvironmentScope)
+	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -213,7 +214,7 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	if req.EdgeRuleID != "" && api.IsEdgeRuleAlertMetric(req.Metric) {
-		id, prob := s.edgeRules.ResolveActivityAlertRule(r.Context(), app.ID, req.EdgeRuleID)
+		id, prob := s.edgeRules.ResolveActivityAlertRule(r.Context(), app.ID, req.EdgeRuleID, req.Metric)
 		if prob != nil {
 			api.WriteProblem(w, prob)
 			return
@@ -276,7 +277,8 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, api.ErrAlertRuleInvalid("MCP performance alerts require an app"))
 		return
 	}
-	row, err := s.store.CreateAlertRuleIfUnderQuota(r.Context(), state.AlertRule{MCPReadinessScope: req.MCPReadinessScope, MCPMinCalls: minCalls, MCPForMinutes: forMinutes,
+	writeCtx := state.WithAlertEnvironmentBinding(r.Context(), env)
+	row, err := s.store.CreateAlertRuleIfUnderQuota(writeCtx, state.AlertRule{MCPReadinessScope: req.MCPReadinessScope, MCPMinCalls: minCalls, MCPForMinutes: forMinutes,
 		EnvironmentID:                   environmentID,
 		AccountID:                       acct.ID,
 		CreatedByAccountID:              actorAccount(r, acct).ID,
@@ -316,6 +318,8 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 			s.notFound(w, "no such app")
 		case errors.Is(err, state.ErrConflict):
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeValidation, "Rule name already exists", "an alert rule with this name already exists for this app; pick a unique name"))
+		case errors.Is(err, state.ErrInvalidArgument) && env.ID != "":
+			api.WriteProblem(w, api.ErrAlertRuleInvalid("the alert environment changed; choose the current environment and retry"))
 		default:
 			api.WriteProblem(w, api.ErrCapacity("could not create alert rule"))
 		}
@@ -544,18 +548,27 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 	if !s.checkUpdatedStageAlertRule(w, merged) {
 		return
 	}
-	scopeChanged := merged.EnvironmentScope != row.EnvironmentScope
+	namedScope := merged.EnvironmentScope != "" && merged.EnvironmentScope != api.DefaultEnvScope
+	rebind := namedScope && req.EnvironmentScope != nil && row.EnvironmentScopeID == ""
+	scopeChanged := merged.EnvironmentScope != row.EnvironmentScope || rebind
 	if scopeChanged && !row.ObserveOnly && !merged.ObserveOnly {
 		api.WriteProblem(w, api.ErrAlertRuleInvalid("switch to Observe only to change the environment"))
 		return
 	}
-	if (scopeChanged || row.ObserveOnly && !merged.ObserveOnly) && merged.EnvironmentScope != "" && merged.EnvironmentScope != api.DefaultEnvScope {
+	if namedScope && row.EnvironmentScopeID == "" && merged.Enabled && !scopeChanged {
+		api.WriteProblem(w, api.ErrAlertRuleInvalid("select the environment again in Observe only before enabling the rule"))
+		return
+	}
+	var environment state.ProjectEnvironment
+	if namedScope && (scopeChanged || row.ObserveOnly && !merged.ObserveOnly) {
 		app, err := s.store.AppByID(r.Context(), row.AppID)
 		if err != nil {
 			api.WriteProblem(w, api.ErrCapacity("could not resolve the alert app"))
 			return
 		}
-		if prob := s.alertEnvironmentScopeProblem(r.Context(), app, merged.EnvironmentScope); prob != nil {
+		var prob *api.Problem
+		environment, prob = s.resolveAlertEnvironmentScope(r.Context(), app, merged.EnvironmentScope)
+		if prob != nil {
 			api.WriteProblem(w, prob)
 			return
 		}
@@ -623,17 +636,13 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		}
 		sealedPtr = &sealed
 	}
-	var promotionChannels *[]string
-	if row.ObserveOnly && !merged.ObserveOnly && merged.WebhookURL == "" {
-		promotionChannels = newChannels
-		newChannels = nil
-	}
-	updated, err := s.store.UpdateAlertRule(r.Context(), id, state.UpdateAlertRuleParams{MCPMinCalls: req.MCPMinCalls, MCPForMinutes: req.MCPForMinutes,
+	writeCtx := state.WithAlertEnvironmentBinding(r.Context(), environment)
+	updated, err := s.store.UpdateAlertRule(writeCtx, id, state.UpdateAlertRuleParams{MCPMinCalls: req.MCPMinCalls, MCPForMinutes: req.MCPForMinutes,
 		Name:                            req.Name,
 		Enabled:                         req.Enabled,
 		ObserveOnly:                     req.ObserveOnly,
 		EnvironmentScope:                req.EnvironmentScope,
-		PromotionChannelIDs:             promotionChannels,
+		ChannelIDs:                      newChannels,
 		Metric:                          ptrAlertMetric(req.Metric),
 		Comparison:                      ptrAlertComparison(req.Comparison),
 		Threshold:                       req.Threshold,
@@ -731,12 +740,6 @@ func (s *server) updateAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		"old":     oldMap,
 		"new":     newMap,
 	})
-	if newChannels != nil {
-		if prob := s.bindRuleChannels(r.Context(), updated, *newChannels); prob != nil {
-			api.WriteProblem(w, prob)
-			return
-		}
-	}
 	writeJSON(w, http.StatusOK, s.alertRuleResponseWithChannels(r.Context(), updated))
 }
 
@@ -1078,6 +1081,9 @@ func validateAlertRuleBody(req api.CreateAlertRuleRequest) *api.Problem {
 	if p := edgerules.ValidateActivityAlert(req.Metric, req.EdgeRuleID, req.WindowSpec); p != nil {
 		return p
 	}
+	if p := edgerules.ValidateCacheRefreshWakeThreshold(req.Metric, req.Comparison, req.Threshold); p != nil {
+		return p
+	}
 	if p := validateAlertRollbackWindow(alertRollbackWindowFrom(req.PostDeployRollbackWindowSeconds), string(alertRuleActionFrom(req.Action)),
 		req.Metric, req.Comparison, req.WindowSpec, req.Threshold); p != nil {
 		return p
@@ -1187,6 +1193,9 @@ func validateAlertRuleRowUpdate(merged state.AlertRule) *api.Problem {
 		return p
 	}
 	if p := edgerules.ValidateActivityAlert(string(merged.Metric), merged.EdgeRuleID, string(merged.WindowSpec)); p != nil {
+		return p
+	}
+	if p := edgerules.ValidateCacheRefreshWakeThreshold(string(merged.Metric), string(merged.Comparison), merged.Threshold); p != nil {
 		return p
 	}
 	if merged.PostDeployRollbackWindowSeconds > 0 && merged.AppID == "" {
@@ -1361,6 +1370,9 @@ func validateFailureSourceFamily(req api.CreateAlertRuleRequest) *api.Problem {
 func alertRuleFamily(m state.AlertMetric) string {
 	if api.IsEventConsumerAlertMetric(string(m)) {
 		return "event_consumer"
+	}
+	if m == state.AlertMetricCacheRefreshWakes {
+		return api.AlertMetricCacheRefreshWakes
 	}
 	if api.IsEdgeRuleAlertMetric(string(m)) {
 		return "edge_rule"

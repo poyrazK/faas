@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -45,6 +46,10 @@ type pgRouter struct {
 	// FAAS_TRAFFIC_AUTHORITATIVE_HOST_POLICY is enabled; fixtures leave it
 	// false to exercise the authoritative snapshot path.
 	cachedHostPolicy bool
+	// wafEmergencyExclusionReadFailures counts failed reads of an app's WAF
+	// emergency exclusions, each of which fails the resolve
+	// (ADR-20261202210153); nil in fixtures.
+	wafEmergencyExclusionReadFailures prometheus.Counter
 }
 
 // snapshotStore returns the authoritative public host snapshot reader, or
@@ -774,6 +779,10 @@ func (r pgRouter) toAppWithDeployment(ctx context.Context, app state.App, exact 
 	if err != nil {
 		return gateway.App{}, false, err
 	}
+	wafEmergencyExclusions, err := r.wafEmergencyExclusions(ctx, app.ID)
+	if err != nil {
+		return gateway.App{}, false, err
+	}
 	requestRateLimitRPS, requestRateLimitBurst := 0, 0
 	if app.RequestRateLimitRPS != nil {
 		requestRateLimitRPS = *app.RequestRateLimitRPS
@@ -787,6 +796,7 @@ func (r pgRouter) toAppWithDeployment(ctx context.Context, app state.App, exact 
 		ResourceOwnerID:              acct.ResourceOrgID,
 		EdgeRuleScope:                edgeRuleScope,
 		SecurityQuarantined:          securityQuarantined,
+		WAFEmergencyExclusions:       wafEmergencyExclusions,
 		Visibility:                   api.NormalizeAppVisibility(app.Visibility),
 		AccountStatus:                string(acct.Status),
 		AccountAbuseHeld:             acct.AbuseHeld(),
@@ -1003,6 +1013,37 @@ func appsSuffix(domain string) string {
 	return hostidentity.AppsSuffix(domain)
 }
 
+// wafEmergencyExclusions returns the WAF emergency rules the app's owner
+// excluded (ADR-20261202210153). A change notifies app_changed, which drops
+// the app from the cache, so the next request reads them again.
+func (r *pgRouter) wafEmergencyExclusions(ctx context.Context, appID string) ([]string, error) {
+	out, err := wafEmergencyExclusionsFrom(ctx, r.store, appID)
+	if err != nil && r.wafEmergencyExclusionReadFailures != nil {
+		r.wafEmergencyExclusionReadFailures.Inc()
+	}
+	return out, err
+}
+
+// wafEmergencyExclusionsFrom reads the app's WAF emergency rule exclusions
+// (ADR-20261202210153 decision 6). A failed read fails the resolve like any
+// other read of the app: the backend then serves the last-known-good app,
+// exclusions included, within the stale window (ADR-20261027085556), rather
+// than caching the app without the customer's exclusions.
+func wafEmergencyExclusionsFrom(ctx context.Context, reader state.WAFEmergencyExclusionReader, appID string) ([]string, error) {
+	rows, err := reader.ListAppWAFEmergencyExclusions(ctx, appID)
+	if err != nil {
+		return nil, fmt.Errorf("load waf emergency exclusions for app %s: %w", appID, err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row.RuleID)
+	}
+	return out, nil
+}
+
 // invalidator is the slice of gateway.PGBackend the notify loop drives. Declared
 // here so the loop is testable with a fake.
 //
@@ -1153,6 +1194,9 @@ func watchInvalidations(ctx context.Context, pool *pgxpool.Pool, inv invalidator
 		// ADR 20261119102741 §4: a refreshed or deleted cohort changes
 		// the per-customer cohort cache, which is wholesale too.
 		db.NotifyAnalyticsCohortsChanged,
+		// ADR-20261206150000: a removed value or a newly required field
+		// counts at once rather than after the credential cache's minute.
+		db.NotifyConsumerCredentialsChanged,
 	}
 	// With resync: a LISTEN reconnect or a full hub buffer loses notifications
 	// (ADR-1344 §5 rule 3), and the route and app caches have no TTL.
@@ -1274,6 +1318,9 @@ func flushAfterMissedNotifications(inv invalidator, log *slog.Logger) {
 	}
 	if cohorts, ok := inv.(interface{ InvalidateFlagCohorts() }); ok {
 		cohorts.InvalidateFlagCohorts()
+	}
+	if creds, ok := inv.(interface{ InvalidateConsumerCredentials(string) }); ok {
+		creds.InvalidateConsumerCredentials("")
 	}
 }
 
@@ -1398,6 +1445,15 @@ func handleInvalidation(ctx context.Context, inv invalidator, n db.Notification,
 	case db.NotifyAnalyticsCohortsChanged:
 		if cohorts, ok := inv.(interface{ InvalidateFlagCohorts() }); ok {
 			cohorts.InvalidateFlagCohorts()
+		}
+	case db.NotifyConsumerCredentialsChanged:
+		// An empty or malformed payload drops every app's entries.
+		appID := strings.TrimSpace(n.Payload)
+		if len(appID) > 64 {
+			appID = ""
+		}
+		if creds, ok := inv.(interface{ InvalidateConsumerCredentials(string) }); ok {
+			creds.InvalidateConsumerCredentials(appID)
 		}
 	case db.NotifyTrafficSecurityChanged:
 		if _, err := db.ParseTrafficSecurityChangedPayload(n.Payload); err != nil {
@@ -1719,10 +1775,20 @@ func handleInvalidation(ctx context.Context, inv invalidator, n db.Notification,
 			ExpiresAt    time.Time `json:"expires_at"`
 			// Unbilled marks a protection-baseline health probe
 			// (ADR-20261116120000 §3).
-			Unbilled bool `json:"unbilled"`
+			Unbilled       bool   `json:"unbilled"`
+			Serving        bool   `json:"serving"`
+			ComparisonPath string `json:"comparison_path"`
 		}
-		if err := json.Unmarshal([]byte(n.Payload), &p); err != nil || p.AppID == "" || p.DeploymentID == "" || p.Token == "" || p.ExpiresAt.IsZero() {
+		if err := json.Unmarshal([]byte(n.Payload), &p); err != nil || p.AppID == "" || (!p.Serving && p.DeploymentID == "") || p.Token == "" || p.ExpiresAt.IsZero() {
 			log.Warn("gatewayd: bad route probe challenge", "payload_length", len(n.Payload))
+			return
+		}
+		if p.Serving {
+			if authorizer, ok := inv.(interface {
+				AuthorizeServingRouteProbe(string, string, time.Time)
+			}); ok {
+				authorizer.AuthorizeServingRouteProbe(p.AppID, p.Token, p.ExpiresAt)
+			}
 			return
 		}
 		if p.Unbilled {
@@ -1732,6 +1798,14 @@ func handleInvalidation(ctx context.Context, inv invalidator, n db.Notification,
 				authorizer.AuthorizeUnbilledRouteProbe(p.AppID, p.DeploymentID, p.Token, p.ExpiresAt)
 			}
 			return
+		}
+		if p.ComparisonPath != "" {
+			if authorizer, ok := inv.(interface {
+				AuthorizeComparisonRouteProbe(string, string, string, string, time.Time)
+			}); ok {
+				authorizer.AuthorizeComparisonRouteProbe(p.AppID, p.DeploymentID, p.Token, p.ComparisonPath, p.ExpiresAt)
+				return
+			}
 		}
 		if p.Scope != "" {
 			if authorizer, ok := inv.(interface {

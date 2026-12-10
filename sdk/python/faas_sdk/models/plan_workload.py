@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..models.plan_workload_access import PlanWorkloadAccess, check_plan_workload_access
 from ..models.plan_workload_action import PlanWorkloadAction, check_plan_workload_action
 from ..models.plan_workload_class import PlanWorkloadClass, check_plan_workload_class
+from ..models.plan_workload_image_source import PlanWorkloadImageSource, check_plan_workload_image_source
 from ..models.plan_workload_tier import PlanWorkloadTier, check_plan_workload_tier
 from ..models.plan_workload_visibility import PlanWorkloadVisibility, check_plan_workload_visibility
 from ..models.preview_service_calls_policy import PreviewServiceCallsPolicy, check_preview_service_calls_policy
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from ..models.compose_healthcheck import ComposeHealthcheck
     from ..models.compose_process import ComposeProcess
     from ..models.compose_resources import ComposeResources
+    from ..models.host_entry import HostEntry
     from ..models.plan_detected_by import PlanDetectedBy
     from ..models.plan_source_host import PlanSourceHost
     from ..models.plan_workload_depends_on_conditions import PlanWorkloadDependsOnConditions
@@ -27,6 +29,7 @@ if TYPE_CHECKING:
     from ..models.secret_file import SecretFile
     from ..models.service_caller_scopes import ServiceCallerScopes
     from ..models.service_reliability_policies import ServiceReliabilityPolicies
+    from ..models.ulimit import Ulimit
     from ..models.workload_uses import WorkloadUses
 
 
@@ -68,6 +71,9 @@ class PlanWorkload:
     """Normalized prebuilt OCI image for a workload without build. Tags are resolved and pinned by the image worker
     before materialization; stateful images remain managed requirements. Image deployments return a deployment_id
     without a build_id."""
+    image_source: PlanWorkloadImageSource | Unset = UNSET
+    """local_upload when `gregale deploy --local-images` supplies this service's image from local Docker: it is
+    neither built in a builder VM nor pulled from a registry."""
     image_healthcheck: ComposeHealthcheck | Unset = UNSET
     """Partial Compose override for a prebuilt image HEALTHCHECK. Empty test and zero timing/retry values inherit
     image settings. NONE disables the check. Durations retain nanosecond precision; positive durations must be at
@@ -83,6 +89,15 @@ class PlanWorkload:
     """The cmd/<name> main package this service builds from the root of a Go module with several commands."""
     secret_files: list[SecretFile] | Unset = UNSET
     """Compose secrets written to /run/secrets."""
+    config_files_sha256: str | Unset = UNSET
+    """SHA-256 identifying the Compose configs written into the service's filesystem, without their content.
+    Omitted when it has none."""
+    hostname: str | Unset = UNSET
+    """The service's Compose hostname, which its guest uses. Omitted when it declares none."""
+    extra_hosts: list[HostEntry] | Unset = UNSET
+    """The service's Compose extra_hosts, added to its guest's /etc/hosts."""
+    ulimits: list[Ulimit] | Unset = UNSET
+    """The service's Compose ulimits, set on its app process."""
     resources: ComposeResources | Unset = UNSET
     """A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields
     are undeclared and keep the app's own settings."""
@@ -193,6 +208,10 @@ class PlanWorkload:
 
         image = self.image
 
+        image_source: str | Unset = UNSET
+        if not isinstance(self.image_source, Unset):
+            image_source = self.image_source
+
         image_healthcheck: dict[str, Any] | Unset = UNSET
         if not isinstance(self.image_healthcheck, Unset):
             image_healthcheck = self.image_healthcheck.to_dict()
@@ -215,6 +234,24 @@ class PlanWorkload:
             for secret_files_item_data in self.secret_files:
                 secret_files_item = secret_files_item_data.to_dict()
                 secret_files.append(secret_files_item)
+
+        config_files_sha256 = self.config_files_sha256
+
+        hostname = self.hostname
+
+        extra_hosts: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.extra_hosts, Unset):
+            extra_hosts = []
+            for extra_hosts_item_data in self.extra_hosts:
+                extra_hosts_item = extra_hosts_item_data.to_dict()
+                extra_hosts.append(extra_hosts_item)
+
+        ulimits: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.ulimits, Unset):
+            ulimits = []
+            for ulimits_item_data in self.ulimits:
+                ulimits_item = ulimits_item_data.to_dict()
+                ulimits.append(ulimits_item)
 
         resources: dict[str, Any] | Unset = UNSET
         if not isinstance(self.resources, Unset):
@@ -341,6 +378,8 @@ class PlanWorkload:
             field_dict["dockerfile"] = dockerfile
         if image is not UNSET:
             field_dict["image"] = image
+        if image_source is not UNSET:
+            field_dict["image_source"] = image_source
         if image_healthcheck is not UNSET:
             field_dict["image_healthcheck"] = image_healthcheck
         if image_process is not UNSET:
@@ -353,6 +392,14 @@ class PlanWorkload:
             field_dict["go_command"] = go_command
         if secret_files is not UNSET:
             field_dict["secret_files"] = secret_files
+        if config_files_sha256 is not UNSET:
+            field_dict["config_files_sha256"] = config_files_sha256
+        if hostname is not UNSET:
+            field_dict["hostname"] = hostname
+        if extra_hosts is not UNSET:
+            field_dict["extra_hosts"] = extra_hosts
+        if ulimits is not UNSET:
+            field_dict["ulimits"] = ulimits
         if resources is not UNSET:
             field_dict["resources"] = resources
         if depends_on is not UNSET:
@@ -417,6 +464,7 @@ class PlanWorkload:
         from ..models.compose_healthcheck import ComposeHealthcheck
         from ..models.compose_process import ComposeProcess
         from ..models.compose_resources import ComposeResources
+        from ..models.host_entry import HostEntry
         from ..models.plan_detected_by import PlanDetectedBy
         from ..models.plan_source_host import PlanSourceHost
         from ..models.plan_workload_depends_on_conditions import PlanWorkloadDependsOnConditions
@@ -424,6 +472,7 @@ class PlanWorkload:
         from ..models.secret_file import SecretFile
         from ..models.service_caller_scopes import ServiceCallerScopes
         from ..models.service_reliability_policies import ServiceReliabilityPolicies
+        from ..models.ulimit import Ulimit
         from ..models.workload_uses import WorkloadUses
 
         d = dict(src_dict)
@@ -461,6 +510,13 @@ class PlanWorkload:
 
         image = d.pop("image", UNSET)
 
+        _image_source = d.pop("image_source", UNSET)
+        image_source: PlanWorkloadImageSource | Unset
+        if isinstance(_image_source, Unset):
+            image_source = UNSET
+        else:
+            image_source = check_plan_workload_image_source(_image_source)
+
         _image_healthcheck = d.pop("image_healthcheck", UNSET)
         image_healthcheck: ComposeHealthcheck | Unset
         if isinstance(_image_healthcheck, Unset):
@@ -489,6 +545,28 @@ class PlanWorkload:
                 secret_files_item = SecretFile.from_dict(secret_files_item_data)
 
                 secret_files.append(secret_files_item)
+
+        config_files_sha256 = d.pop("config_files_sha256", UNSET)
+
+        hostname = d.pop("hostname", UNSET)
+
+        _extra_hosts = d.pop("extra_hosts", UNSET)
+        extra_hosts: list[HostEntry] | Unset = UNSET
+        if _extra_hosts is not UNSET:
+            extra_hosts = []
+            for extra_hosts_item_data in _extra_hosts:
+                extra_hosts_item = HostEntry.from_dict(extra_hosts_item_data)
+
+                extra_hosts.append(extra_hosts_item)
+
+        _ulimits = d.pop("ulimits", UNSET)
+        ulimits: list[Ulimit] | Unset = UNSET
+        if _ulimits is not UNSET:
+            ulimits = []
+            for ulimits_item_data in _ulimits:
+                ulimits_item = Ulimit.from_dict(ulimits_item_data)
+
+                ulimits.append(ulimits_item)
 
         _resources = d.pop("resources", UNSET)
         resources: ComposeResources | Unset
@@ -631,12 +709,17 @@ class PlanWorkload:
             access=access,
             dockerfile=dockerfile,
             image=image,
+            image_source=image_source,
             image_healthcheck=image_healthcheck,
             image_process=image_process,
             build_target=build_target,
             build_args=build_args,
             go_command=go_command,
             secret_files=secret_files,
+            config_files_sha256=config_files_sha256,
+            hostname=hostname,
+            extra_hosts=extra_hosts,
+            ulimits=ulimits,
             resources=resources,
             depends_on=depends_on,
             depends_on_conditions=depends_on_conditions,

@@ -4,11 +4,14 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.GREGALE_BROWSER_PORT = '19222';
+process.env.GREGALE_BROWSER_MCP_PORT = '18931';
+process.env.GREGALE_BROWSER_STATE = mkdtempSync(join(tmpdir(), 'gb-state-'));
+const { MCP_TOOLS, mcpAct, mcpImage, mcpInlineSnapshot, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
 const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
@@ -253,4 +256,1186 @@ test('the live view takes only gateway connections', () => {
   assert.equal(liveMode({ 'gregale-preview-mode': 'view' }), 'view');
   assert.equal(liveMode({ 'gregale-preview-mode': 'control' }), 'control');
   assert.equal(liveMode({ 'gregale-preview-mode': 'CONTROL' }), 'view');
+});
+
+// Session recording (ADR-20261201081510).
+const rec = await import('./gregale-browser.mjs');
+const { readFileSync: readRec, existsSync: existsRec } = await import('node:fs');
+const jpeg = (s) => Buffer.from(s).toString('base64');
+
+test('record-on flags are bounded', () => {
+  assert.deepEqual(rec.recordArgs(['--max-mb', '250', '--fps', '2', '--segment-sec', '10']), { maxMB: 250, fps: 2, segmentSec: 10,
+    firstSegment: 1, offsetMs: 0 });
+  assert.equal(rec.recordArgs(['--max-bytes', '0']).maxBytes, 0);
+  assert.throws(() => rec.recordArgs(['--first-segment', '0']), /--first-segment/);
+  assert.throws(() => rec.recordArgs(['--fps', '0']), /--fps needs an integer 1-10/);
+  assert.throws(() => rec.recordArgs(['--max-mb', '1.5']), /--max-mb/);
+  assert.throws(() => rec.recordArgs(['--loud', '1']), /unknown flag/);
+});
+
+test('record-on writes its config once and needs the area', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  const first = rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, area, 1000);
+  const again = rec.recordOn({ maxMB: 9, fps: 5, segmentSec: 30 }, area, 5000);
+  assert.deepEqual(again, first);
+  assert.equal(first.started_at, 1000);
+  assert.throws(() => rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, join(area, 'missing')), /no browser recording area/);
+});
+
+test('record-on continues a recording a new VM boots into', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  let now = 100_000;
+  rec.recordOn({ maxBytes: 0, fps: 2, segmentSec: 10, firstSegment: 7, offsetMs: 60_000 }, area, now);
+  const r = new rec.Recorder(area, { now: () => now, humanControl: () => false });
+  assert.equal(r.t(), 60_000, 'the clock continues');
+  assert.equal(r.frame(jpeg('a')), false, 'no bytes left: the action log only');
+  assert.equal(r.truncated, true);
+  rec.recordEvent('navigate', { url: 'https://example.com/' }, area, now);
+  now += 10_000;
+  r.tick();
+  assert.deepEqual(rec.closedSegments(area).map((s) => [s.n, s.start_ms, s.frames, s.truncated]), [[7, 60_000, 0, true]]);
+});
+
+test('the recorder keeps distinct frames at its rate, pauses for a person and truncates at its size', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  let now = 0;
+  let human = false;
+  rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, area, 0);
+  const r = new rec.Recorder(area, { now: () => now, humanControl: () => human });
+  assert.equal(r.frame(jpeg('a')), true);
+  now = 100;
+  assert.equal(r.frame(jpeg('b')), false, 'sooner than 1/fps');
+  now = 600;
+  assert.equal(r.frame(jpeg('a')), false, 'same as the last frame');
+  assert.equal(r.frame(jpeg('c')), true);
+  human = true;
+  now = 1200;
+  assert.equal(r.frame(jpeg('d')), false, 'a person holds control');
+  human = false;
+  now = 1800;
+  assert.equal(r.frame(jpeg('e')), true);
+  r.cfg.max_bytes = r.bytes + 1;
+  now = 2400;
+  assert.equal(r.frame(jpeg('ff')), false, 'past the size');
+  assert.equal(r.truncated, true);
+  const types = readRec(join(area, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).type);
+  assert.deepEqual(types, ['paused', 'resumed', 'truncated']);
+  assert.equal(readdirSync(join(area, 'current')).length, 3);
+});
+
+test('segments close on age, carry the events, and are taken and acknowledged', () => {
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  let now = 0;
+  rec.recordOn({ maxMB: 1, fps: 2, segmentSec: 10 }, area, 0);
+  const r = new rec.Recorder(area, { now: () => now, humanControl: () => false });
+  r.frame(jpeg('a'));
+  rec.recordEvent('navigate', { url: 'https://example.com/' }, area, 500);
+  now = 5000;
+  r.tick();
+  assert.deepEqual(rec.closedSegments(area), [], 'not old enough');
+  now = 10_000;
+  r.tick();
+  const [seg] = rec.closedSegments(area);
+  assert.equal(seg.n, 1);
+  assert.equal(seg.frames, 1);
+  assert.equal(seg.end_ms, 10_000);
+  assert.match(readRec(join(area, 'segments', '000001', 'events.jsonl'), 'utf8'), /"t":500,"type":"navigate"/);
+  now = 25_000;
+  r.tick();
+  assert.equal(rec.closedSegments(area).length, 1, 'an empty segment is not closed');
+  writeFileSync(join(area, 'flush'), '');
+  r.frame(jpeg('b'));
+  r.tick();
+  assert.equal(existsRec(join(area, 'flush')), false);
+  assert.deepEqual(rec.closedSegments(area).map((s) => s.n), [1, 2]);
+  const restarted = new rec.Recorder(area, { now: () => now, humanControl: () => false });
+  assert.equal(restarted.next, 3, 'a restored recorder keeps numbering');
+  rec.recordingAck(['1'], area);
+  assert.deepEqual(rec.closedSegments(area).map((s) => s.n), [2]);
+  assert.throws(() => rec.recordingAck(['x1'], area), /segment numbers/);
+});
+
+test('an action carries its ID to the timeline', () => {
+  const id = '6f1c1c0e-1111-4222-8333-944444444444';
+  assert.equal(rec.actArgs(['snapshot', '--action-id', id]).actionId, id);
+  assert.throws(() => rec.actArgs(['snapshot', '--action-id', '7']), /must be a UUID/);
+  const area = mkdtempSync(join(tmpdir(), 'rec-'));
+  rec.recordEvent('action', { action_id: id }, area, 0);
+  assert.equal(existsRec(join(area, 'events.jsonl')), false, 'recording is off');
+});
+
+test('download names are plain files that never clash', () => {
+  assert.equal(rec.downloadName('../../etc/passwd'), 'passwd');
+  assert.equal(rec.downloadName('C:\\Users\\a\\report.pdf'), 'report.pdf');
+  assert.equal(rec.downloadName('.hidden\u0007'), 'hidden');
+  assert.equal(rec.downloadName(''), 'download');
+  const long = rec.downloadName('x'.repeat(300) + '.csv');
+  assert.ok(Buffer.byteLength(long) <= 200 && long.endsWith('.csv'));
+  const taken = new Set(['/d/a.pdf', '/d/a (1).pdf']);
+  assert.equal(rec.uniqueName('/d', 'a.pdf', (p) => taken.has(p)), 'a (2).pdf');
+  assert.equal(rec.uniqueName('/d', 'b.pdf', (p) => taken.has(p)), 'b.pdf');
+  assert.equal(rec.workspacePath('/workspace/downloads/a.pdf'), 'downloads/a.pdf');
+});
+
+test('the download cap comes from the environment', () => {
+  assert.equal(rec.downloadMaxBytes({}), rec.DOWNLOAD_DEFAULT_MB << 20);
+  assert.equal(rec.downloadMaxBytes({ GREGALE_BROWSER_DOWNLOAD_MAX_MB: '0' }), 0);
+  assert.equal(rec.downloadMaxBytes({ GREGALE_BROWSER_DOWNLOAD_MAX_MB: '1024' }), 1024 << 20);
+  assert.equal(rec.downloadMaxBytes({ GREGALE_BROWSER_DOWNLOAD_MAX_MB: 'lots' }), rec.DOWNLOAD_DEFAULT_MB << 20);
+});
+
+test('downloads finish under their name, stop at the cap and are reported once', async () => {
+  const state = mkdtempSync(join(tmpdir(), 'dl-state-'));
+  const dir = mkdtempSync(join(tmpdir(), 'dl-'));
+  const log = { read: () => rec.readDownloads(state), write: (l) => writeFileSync(join(state, 'downloads.json'), JSON.stringify(l)) };
+  let free = 1 << 30;
+  const t = rec.downloadTracker({ dir, maxBytes: 1000, free: () => free, now: () => 5, log });
+  t.begin({ guid: 'g1', suggestedFilename: 'invoice.pdf' });
+  t.begin({ guid: 'g2', suggestedFilename: 'big.zip' });
+  t.begin({ guid: 'g3', suggestedFilename: 'slow.bin' });
+  assert.deepEqual(t.progress({ guid: 'g1', receivedBytes: 400, totalBytes: 400, state: 'inProgress' }), {});
+  assert.deepEqual(t.progress({ guid: 'g2', receivedBytes: 10, totalBytes: 5000, state: 'inProgress' }), { cancel: 'too_large' });
+  assert.deepEqual(t.progress({ guid: 'g2', receivedBytes: 20, totalBytes: 5000, state: 'inProgress' }), {}, 'a canceled download stays canceled');
+  writeFileSync(join(dir, 'invoice.pdf'), 'older');
+  assert.deepEqual(t.progress({ guid: 'g1', receivedBytes: 400, totalBytes: 400, state: 'completed' }), { done: { name: 'invoice (1).pdf' } });
+  let got = await rec.actionDownloads(0, state);
+  assert.deepEqual(got, [
+    { state: 'completed', bytes: 400, path: join(dir, 'invoice (1).pdf') },
+    { state: 'canceled', bytes: 10, name: 'big.zip', reason: 'too_large' },
+    { state: 'in_progress', bytes: 0, name: 'slow.bin' },
+  ]);
+  free = 1 << 20;
+  assert.deepEqual(t.progress({ guid: 'g3', receivedBytes: 10, totalBytes: 900, state: 'inProgress' }), { cancel: 'workspace_full' });
+  got = await rec.actionDownloads(0, state);
+  assert.deepEqual(got, [{ state: 'canceled', bytes: 10, name: 'slow.bin', reason: 'workspace_full' }], 'only what was not reported final');
+  assert.deepEqual(await rec.actionDownloads(0, state), []);
+});
+
+test('an action waits for a download it started', async () => {
+  const state = mkdtempSync(join(tmpdir(), 'dl-wait-'));
+  writeFileSync(join(state, 'downloads.json'), JSON.stringify([{ guid: 'g', name: 'a.txt', state: 'in_progress', bytes: 0 }]));
+  let clock = 0;
+  const sleep = async () => {
+    clock += 200;
+    if (clock === 400) {
+      writeFileSync(join(state, 'downloads.json'), JSON.stringify([{ guid: 'g', name: 'a.txt', path: 'downloads/a.txt', state: 'completed', bytes: 3 }]));
+    }
+  };
+  assert.deepEqual(await rec.actionDownloads(10_000, state, () => clock, sleep), [{ state: 'completed', bytes: 3, path: 'downloads/a.txt' }]);
+});
+
+// adr: 20261202083459 §2 — the browser says desktop Chrome, not HeadlessChrome,
+// and drops navigator.webdriver; nothing else changes.
+test('the browser presents an ordinary desktop Chrome', async () => {
+  const { desktopUserAgent, browserIdentityArgs } = await import('./gregale-browser.mjs');
+  const ua = desktopUserAgent('Chromium 131.0.6778.85 Alpine Linux\n');
+  assert.equal(ua, 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+  assert.ok(!ua.includes('Headless'));
+  assert.equal(desktopUserAgent('no version here'), '');
+  assert.deepEqual(browserIdentityArgs(ua), [`--user-agent=${ua}`, '--disable-blink-features=AutomationControlled']);
+  assert.deepEqual(browserIdentityArgs(''), ['--disable-blink-features=AutomationControlled']);
+});
+
+// adr: 20261202083459 §3 — challenge pages are recognized from markers only;
+// an invisible score-based CAPTCHA on an ordinary page is not one.
+test('challenge pages are recognized from their markers', async () => {
+  const { classifyChallenge } = await import('./gregale-browser.mjs');
+  const cases = [
+    [{ title: 'Just a moment...', frames: [], marks: [] }, 'cloudflare'],
+    [{ title: 'Log in', frames: ['https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/if/ov2/av0/rcv/x'], marks: [] }, 'cloudflare'],
+    [{ title: 'Sign up', frames: ['https://www.google.com/recaptcha/api2/anchor?ar=1&k=abc&size=normal'], marks: [] }, 'recaptcha'],
+    [{ title: 'Sign up', frames: ['https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html#frame=checkbox'], marks: [] }, 'hcaptcha'],
+    [{ title: 'Shop', frames: ['https://client-api.arkoselabs.com/fc/gc/?token=x'], marks: [] }, 'arkose'],
+    [{ title: 'Blocked', frames: ['https://geo.captcha-delivery.com/captcha/?initialCid=x'], marks: [] }, 'datadome'],
+    [{ title: 'Access', frames: [], marks: ['perimeterx'] }, 'perimeterx'],
+  ];
+  for (const [signals, provider] of cases) {
+    assert.deepEqual(classifyChallenge(signals), { kind: 'captcha', provider }, JSON.stringify(signals));
+  }
+  for (const signals of [
+    { title: 'Home', frames: ['https://www.google.com/recaptcha/api2/anchor?ar=1&k=abc&size=invisible'], marks: [] },
+    { title: 'News', frames: ['https://www.youtube.com/embed/x'], marks: [] },
+    { title: 'Just a moment, loading your cart', frames: [], marks: [] },
+    undefined,
+  ]) {
+    assert.equal(classifyChallenge(signals), undefined, JSON.stringify(signals));
+  }
+});
+
+// adr: 20261202083459 §3 — a check that fails (the page navigated while it
+// read the markers) is no challenge; the action it follows still succeeds.
+test('a failed challenge check counts as no challenge', async () => {
+  const { detectChallenge } = await import('./gregale-browser.mjs');
+  assert.equal(await detectChallenge(async () => { throw new Error('Execution context was destroyed'); }), undefined);
+  assert.deepEqual(await detectChallenge(async () => ({ title: 'Just a moment...', frames: [], marks: [] })),
+    { kind: 'captcha', provider: 'cloudflare' });
+});
+
+test('act mcp takes a tool from the closed set and one JSON object', () => {
+  const a = actArgs(['mcp', '--tool', 'browser_click', '--max-chars', '20000', '--', '{"target":"e12","element":"Sign in"}']);
+  assert.equal(a.tool, 'browser_click');
+  assert.deepEqual(a.arguments, { target: 'e12', element: 'Sign in' });
+  assert.deepEqual(actArgs(['mcp', '--tool', 'browser_snapshot']).arguments, {});
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_evaluate', '--', '{}']), /--tool must be one of/);
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_run_code_unsafe', '--', '{}']), /--tool must be one of/);
+  assert.throws(() => actArgs(['mcp', '--', '{}']), /missing its argument/);
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_click', '--', '[1]']), /missing its argument/);
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_click', '--', 'not json']), /missing its argument/);
+  assert.ok(MCP_TOOLS.includes('browser_take_screenshot'));
+  assert.deepEqual(mcpServerArgs(9221, 8931, '/run/gregale-browser'), ['--cdp-endpoint', 'http://127.0.0.1:9221', '--host', '127.0.0.1',
+    '--port', '8931', '--allowed-hosts', '127.0.0.1:8931', '--image-responses', 'allow', '--output-dir', '/run/gregale-browser/mcp-output']);
+});
+
+test('MCP answers are read as JSON or as server-sent events', () => {
+  assert.deepEqual(mcpMessages('application/json', '{"id":1,"result":{}}'), [{ id: 1, result: {} }]);
+  assert.deepEqual(mcpMessages('text/event-stream', 'event: message\ndata: {"id":2,"result":{"a":1}}\n\n: ping\n\n'),
+    [{ id: 2, result: { a: 1 } }]);
+  assert.deepEqual(mcpMessages('application/json', ''), []);
+});
+
+test('a tool result keeps its text, cut to max chars, and leaves images out', () => {
+  const result = { content: [{ type: 'text', text: 'héllo' }, { type: 'image', data: Buffer.from('jpg').toString('base64'), mimeType: 'image/jpeg' },
+    { type: 'text', text: 'world' }], isError: false };
+  assert.deepEqual(mcpResult('browser_snapshot', result, 4), { tool: 'browser_snapshot', is_error: false, text: 'héll', truncated: true,
+    images_omitted: 1 });
+  assert.deepEqual(mcpResult('browser_click', { content: [{ type: 'text', text: 'x' }], isError: true }, 10),
+    { tool: 'browser_click', is_error: true, text: 'x', truncated: false });
+  assert.equal(mcpImage(result).toString(), 'jpg');
+  assert.equal(mcpImage({ content: [] }), null);
+});
+
+test('act mcp reuses one Playwright MCP session and opens a new one when it is gone', async () => {
+  const sessions = new Set();
+  const calls = [];
+  let opened = 0;
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const msg = JSON.parse(body);
+      const sid = req.headers['mcp-session-id'];
+      if (msg.method === 'initialize') {
+        const id = `s${++opened}`;
+        sessions.add(id);
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': id });
+        res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2025-06-18' } })}\n\n`);
+        return;
+      }
+      if (!sessions.has(sid)) {
+        res.writeHead(404).end('Session not found');
+        return;
+      }
+      if (msg.method === 'notifications/initialized') {
+        res.writeHead(202).end();
+        return;
+      }
+      calls.push({ sid, name: msg.params.name, args: msg.params.arguments });
+      const content = msg.params.name === 'browser_take_screenshot'
+        ? [{ type: 'text', text: 'shot' }, { type: 'image', data: Buffer.from('JPEGDATA').toString('base64'), mimeType: 'image/jpeg' }]
+        : [{ type: 'text', text: `did ${msg.params.name}` }];
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content } }));
+    });
+  });
+  await new Promise((r) => server.listen(18931, '127.0.0.1', r));
+  // The browser's CDP endpoint lists no pages, so no challenge is read.
+  const cdp = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('[]'));
+  await new Promise((r) => cdp.listen(19231, '127.0.0.1', r));
+  try {
+    const deadline = Date.now() + 10_000;
+    const a = await mcpAct(19231, actArgs(['mcp', '--tool', 'browser_navigate', '--', '{"url":"https://example.com/"}']), deadline);
+    assert.deepEqual(a, { tool: 'browser_navigate', is_error: false, text: 'did browser_navigate', truncated: false });
+    await mcpAct(19231, actArgs(['mcp', '--tool', 'browser_snapshot']), deadline);
+    assert.equal(opened, 1);
+    sessions.clear();
+    await mcpAct(19231, actArgs(['mcp', '--tool', 'browser_click', '--', '{"target":"e3"}']), deadline);
+    assert.equal(opened, 2);
+    assert.deepEqual(calls.map((c) => [c.sid, c.name]), [['s1', 'browser_navigate'], ['s1', 'browser_snapshot'], ['s2', 'browser_click']]);
+    const shotPath = join(process.env.GREGALE_BROWSER_STATE, 'shot.jpg');
+    const shot = await mcpAct(19231, { ...actArgs(['mcp', '--tool', 'browser_take_screenshot']), screenshot: shotPath }, deadline);
+    assert.deepEqual(calls.at(-1).args, { type: 'jpeg' });
+    assert.equal(shot.screenshot_bytes, 8);
+    assert.equal(shot.images_omitted, undefined);
+    assert.equal(readFileSync(shotPath, 'utf8'), 'JPEGDATA');
+  } finally {
+    server.close();
+    cdp.close();
+  }
+});
+
+test("an action's snapshot file is put into its answer", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-inline-'));
+  const text = '### Page\n- Page URL: https://example.com/\n### Snapshot\n- [Snapshot](../../tmp/x/mcp-output/page-2026.yml)\n';
+  assert.equal(mcpInlineSnapshot(text, dir), text);
+  mkdirSync(join(dir, 'mcp-output'));
+  writeFileSync(join(dir, 'mcp-output', 'page-2026-12-03T08-00-00-000Z.yml'), '- button "Sign in" [ref=e12]\n');
+  writeFileSync(join(dir, 'mcp-output', 'console-2026.log'), 'noise');
+  assert.equal(mcpInlineSnapshot(text, dir),
+    '### Page\n- Page URL: https://example.com/\n### Snapshot\n```yaml\n- button "Sign in" [ref=e12]\n```\n');
+  assert.equal(mcpInlineSnapshot('no snapshot here', dir), 'no snapshot here');
+  assert.equal(mcpInlineSnapshot(text, dir, 4), text.replace(/- \[Snapshot\]\([^)]*\)/, '```yaml\n\n```'));
+});
+
+// adr: 20261204171327 §3 — the start command's locale, timezone and
+// location become Chromium's language flags and each page's DevTools
+// overrides; values that do not match their patterns are left out.
+test('locale settings become flags and default-context overrides', async () => {
+  // adr: 20261204171327 §3 — the zone is TZ; the locale and location are
+  // overrides on the default context's pages only, so a context a customer
+  // creates keeps its own.
+  const { localeArgs, localeEnv, localeOwnsPage, localePageCommands, localeSettings } = await import('./gregale-browser.mjs');
+  const s = localeSettings({ GREGALE_BROWSER_LOCALE: 'de-DE', GREGALE_BROWSER_TIMEZONE: 'Europe/Berlin', GREGALE_BROWSER_GEO: '52.52,13.405,50' });
+  assert.deepEqual(s, { locale: 'de-DE', timezone: 'Europe/Berlin', geo: { latitude: 52.52, longitude: 13.405, accuracy: 50 } });
+  assert.deepEqual(localeArgs(s), ['--lang=de-DE', '--accept-lang=de-DE,de']);
+  assert.deepEqual(localeArgs({ locale: 'fr' }), ['--lang=fr', '--accept-lang=fr']);
+  assert.deepEqual(localeEnv(s), { TZ: 'Europe/Berlin' });
+  assert.deepEqual(localeEnv({ locale: 'zh-Hant-TW' }), {});
+  assert.deepEqual(localeEnv({}), {});
+  assert.deepEqual(localePageCommands(s), [
+    ['Emulation.setLocaleOverride', { locale: 'de-DE' }],
+    ['Emulation.setGeolocationOverride', { latitude: 52.52, longitude: 13.405, accuracy: 50 }],
+  ]);
+  assert.deepEqual(localePageCommands({ timezone: 'Europe/Berlin' }), []);
+  // A context a client created keeps its own locale and location.
+  assert.equal(localeOwnsPage({ type: 'page', browserContextId: 'D' }, ['C1']), true);
+  assert.equal(localeOwnsPage({ type: 'page', browserContextId: 'C1' }, ['C1']), false);
+  assert.equal(localeOwnsPage({ type: 'service_worker', browserContextId: 'D' }, []), false);
+  assert.deepEqual(localeSettings({}), {});
+  assert.deepEqual(localePageCommands({}), []);
+  assert.deepEqual(localeArgs({}), []);
+  assert.deepEqual(localeSettings({ GREGALE_BROWSER_LOCALE: 'de-DE;rm -rf', GREGALE_BROWSER_TIMEZONE: '../etc', GREGALE_BROWSER_GEO: '91,0,10' }), {});
+  assert.deepEqual(localeSettings({ GREGALE_BROWSER_GEO: '1,2' }), {});
+});
+
+// A browser session's device becomes Chromium's window and each
+// default-context page's DevTools overrides; values out of bounds are left
+// out.
+test('device settings become the window and default-context overrides', async () => {
+  // adr: 20261205144118 §3 — viewport, touch for a mobile device, and the
+  // user agent with {chrome} replaced by Chromium's own version.
+  const { deviceSettings, deviceUserAgent, localePageCommands, localeSettings, sessionViewport, userAgentPlatform, windowSizeArg } =
+    await import('./gregale-browser.mjs');
+  const uaB64 = Buffer.from('Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/{chrome} Mobile').toString('base64');
+  const s = deviceSettings({ GREGALE_BROWSER_VIEWPORT: '412x915@2.625', GREGALE_BROWSER_MOBILE: '1', GREGALE_BROWSER_USER_AGENT_B64: uaB64 });
+  assert.deepEqual(s, { viewport: { width: 412, height: 915, scale: 2.625, mobile: true },
+    userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/{chrome} Mobile' });
+  assert.equal(windowSizeArg(s), '--window-size=412,915');
+  assert.equal(windowSizeArg({}), '--window-size=1280,800');
+  assert.deepEqual(sessionViewport(s), { width: 412, height: 915 });
+  assert.deepEqual(sessionViewport({}), { width: 1280, height: 800 });
+  const ua = deviceUserAgent(s.userAgent, 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+  assert.equal(ua, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile');
+  assert.deepEqual(localePageCommands({ ...s, userAgent: ua, locale: 'de-DE' }), [
+    ['Emulation.setLocaleOverride', { locale: 'de-DE' }],
+    ['Emulation.setDeviceMetricsOverride', { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true, screenWidth: 412, screenHeight: 915 }],
+    ['Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }],
+    ['Emulation.setUserAgentOverride', { userAgent: ua, platform: 'Linux armv8l', acceptLanguage: 'de-DE,de' }],
+  ]);
+  // A desktop viewport has no touch and keeps Chromium's user agent.
+  assert.deepEqual(localePageCommands(deviceSettings({ GREGALE_BROWSER_VIEWPORT: '1920x1080@1' })), [
+    ['Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false, screenWidth: 1920, screenHeight: 1080 }],
+  ]);
+  assert.equal(userAgentPlatform('Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X)'), 'iPhone');
+  assert.equal(userAgentPlatform('Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X)'), 'iPad');
+  assert.equal(userAgentPlatform('Custom/1.0'), '');
+  // localeSettings carries the device too.
+  assert.deepEqual(localeSettings({ GREGALE_BROWSER_VIEWPORT: '800x600@1' }), { viewport: { width: 800, height: 600, scale: 1, mobile: false } });
+  for (const bad of ['100x600@1', '800x6000@1', '800x600@5', '800x600@0.5', '800x600', '800x600@1;rm', '']) {
+    assert.deepEqual(deviceSettings({ GREGALE_BROWSER_VIEWPORT: bad }), {}, bad);
+  }
+  assert.deepEqual(deviceSettings({ GREGALE_BROWSER_USER_AGENT_B64: Buffer.from('a\nb').toString('base64') }), {});
+  assert.deepEqual(deviceSettings({ GREGALE_BROWSER_USER_AGENT_B64: Buffer.from('a'.repeat(513)).toString('base64') }), {});
+});
+
+// A device user agent comes with matching client hints, never with a hole
+// where the version goes; a high-density screenshot is one pixel per CSS
+// pixel.
+test('device user agents, client hints and screenshots', async () => {
+  const { deviceUserAgent, localePageCommands, screenshotParams, userAgentMetadata } = await import('./gregale-browser.mjs');
+  const desktop = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.85 Safari/537.36';
+  // An unknown version leaves the override out rather than send "Chrome/ ".
+  assert.equal(deviceUserAgent('Agent Chrome/{chrome} Mobile', ''), '');
+  assert.equal(deviceUserAgent('Plain/1.0', ''), 'Plain/1.0');
+  const android = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.85 Mobile Safari/537.36';
+  const meta = userAgentMetadata(android, desktop);
+  assert.deepEqual(meta, {
+    brands: [{ brand: 'Chromium', version: '131' }, { brand: 'Not_A Brand', version: '24' }],
+    fullVersionList: [{ brand: 'Chromium', version: '131.0.6778.85' }, { brand: 'Not_A Brand', version: '24.0.0.0' }],
+    platform: 'Android', platformVersion: '14', architecture: '', model: 'Pixel 8', mobile: true,
+  });
+  // Chrome on iOS sends no client hints, and neither does a custom agent.
+  assert.equal(userAgentMetadata('Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) CriOS/131.0.0.0 Mobile', desktop), null);
+  assert.equal(userAgentMetadata('Custom/1.0', desktop), null);
+  assert.equal(userAgentMetadata(android, ''), null);
+  assert.deepEqual(localePageCommands({ userAgent: android, userAgentMetadata: meta }), [
+    ['Emulation.setUserAgentOverride', { userAgent: android, platform: 'Linux armv8l', userAgentMetadata: meta }],
+  ]);
+  assert.deepEqual(screenshotParams({ x: 0, y: 120, width: 393, height: 852, dpr: 3 }),
+    { format: 'jpeg', quality: 70, clip: { x: 0, y: 120, width: 393, height: 852, scale: 1 / 3 } });
+  assert.deepEqual(screenshotParams({ x: 0, y: 0, width: 1280, height: 800, dpr: 1 }), { format: 'jpeg', quality: 70 });
+  assert.deepEqual(screenshotParams(null), { format: 'jpeg', quality: 70 });
+});
+
+// --- Network and console capture (ADR-20261206083500) ----------------------
+
+const capture = await import('./gregale-browser.mjs');
+
+const sent = (store, key, url, extra = {}) => store.request(key, 'T1', {
+  requestId: key, timestamp: 10, wallTime: 1_700_000_000, type: 'Fetch', initiator: { type: 'script' },
+  request: { method: 'GET', url, headers: { Accept: '*/*', Authorization: 'Bearer s3cret', 'X-Session-Id': 'abc' } }, ...extra,
+});
+
+test('capture keeps a request through response, redirect, finish and failure', () => {
+  const store = capture.captureStore();
+  sent(store, 'a', 'https://example.com/old');
+  store.request('a', 'T1', { requestId: 'a', timestamp: 10.5, wallTime: 1_700_000_000.5, type: 'Document',
+    redirectResponse: { status: 301, statusText: 'Moved', headers: { Location: 'https://example.com/new' } },
+    request: { method: 'GET', url: 'https://example.com/new', headers: {} } });
+  store.response('a', { type: 'Document', response: { status: 200, statusText: 'OK', mimeType: 'text/html', headers: { 'Set-Cookie': 'sid=1' } } });
+  store.finished('a', { encodedDataLength: 1234, timestamp: 11 });
+  sent(store, 'b', 'https://api.example.com/x?q=1');
+  store.failed('b', { errorText: 'net::ERR_NAME_NOT_RESOLVED', timestamp: 10.25, type: 'Fetch' });
+  sent(store, 'c', 'https://example.com/slow');
+
+  const page = store.networkPage();
+  assert.equal(page.entries.length, 4);
+  assert.equal(page.pending, 1);
+  // Versions: a 1, a's redirect 2, the new a 3 and its finish 4, b 5 and
+  // its failure 6, c 7.
+  assert.equal(page.next_after, 7);
+  const [old, now, failed, pending] = page.entries;
+  assert.deepEqual([old.state, old.status, old.duration_ms], ['done', 301, 500]);
+  assert.equal(old.request_headers.Authorization, '[redacted]');
+  assert.equal(old.request_headers['X-Session-Id'], '[redacted]');
+  assert.equal(old.request_headers.Accept, '*/*');
+  assert.deepEqual([now.state, now.status, now.mime_type, now.encoded_bytes, now.duration_ms], ['done', 200, 'text/html', 1234, 500]);
+  assert.equal(now.response_headers['Set-Cookie'], '[redacted]');
+  assert.deepEqual([failed.state, failed.error, failed.duration_ms], ['failed', 'net::ERR_NAME_NOT_RESOLVED', 250]);
+  assert.equal(pending.state, 'pending');
+  assert.ok(!JSON.stringify(page).includes('s3cret'));
+
+  assert.deepEqual(store.networkPage({ errorsOnly: true }).entries.map((e) => e.seq), [3]);
+  assert.deepEqual(store.networkPage({ urlContains: 'api.' }).entries.map((e) => e.seq), [3]);
+  assert.deepEqual(store.networkPage({ after: 4, limit: 1 }).entries.map((e) => e.seq), [3]);
+  assert.equal(store.networkPage({ after: 4, limit: 1 }).next_after, 6);
+  assert.deepEqual(store.networkPage({ after: 7 }), { entries: [], next_after: 7, dropped: 0, pending: 1 });
+});
+
+test('a request read while pending is read again once it ends', () => {
+  const store = capture.captureStore();
+  sent(store, 'a', 'https://e.com/a');
+  sent(store, 'b', 'https://e.com/b');
+  const first = store.networkPage();
+  assert.deepEqual(first.entries.map((e) => [e.seq, e.state]), [[1, 'pending'], [2, 'pending']]);
+  const errors = store.networkPage({ errorsOnly: true });
+  assert.deepEqual(errors.entries, []);
+  assert.equal(errors.next_after, 2, 'a cursor past entries that do not match yet');
+
+  store.response('b', { response: { status: 500, headers: {} } });
+  store.finished('b', { encodedDataLength: 1, timestamp: 11 });
+  const next = store.networkPage({ after: first.next_after });
+  assert.deepEqual(next.entries.map((e) => [e.seq, e.state, e.status]), [[2, 'done', 500]]);
+  assert.deepEqual(store.networkPage({ errorsOnly: true, after: errors.next_after }).entries.map((e) => e.seq), [2],
+    'an error that ended after a read still reaches an --errors reader');
+  store.failed('a', { errorText: 'net::ERR_FAILED', timestamp: 12 });
+  assert.deepEqual(store.networkPage({ after: next.next_after }).entries.map((e) => [e.seq, e.state]), [[1, 'failed']]);
+  assert.deepEqual(store.networkPage().entries.map((e) => e.seq), [2, 1], 'a read lists requests in the order they last changed');
+});
+
+test('capture rolls the oldest requests and console entries off', () => {
+  const store = capture.captureStore({ requestsMax: 3, consoleMax: 2 });
+  for (const k of ['a', 'b', 'c', 'd', 'e']) {
+    sent(store, k, `https://example.com/${k}`);
+  }
+  const page = store.networkPage();
+  assert.deepEqual(page.entries.map((e) => e.seq), [3, 4, 5]);
+  assert.equal(page.dropped, 2);
+  assert.equal(page.pending, 3, 'a dropped request leaves the in-flight set');
+  store.finished('a', { encodedDataLength: 1, timestamp: 11 });
+  assert.equal(store.networkPage().entries.length, 3);
+
+  for (const level of ['info', 'warning', 'error']) {
+    store.console('T1', { time: 1_700_000_000_000, level, source: 'console', text: level });
+  }
+  const logs = store.consolePage();
+  assert.deepEqual(logs.entries.map((e) => e.level), ['warning', 'error']);
+  assert.equal(logs.dropped, 1);
+  assert.deepEqual(store.consolePage({ level: 'error' }).entries.map((e) => e.text), ['error']);
+  assert.deepEqual(store.consolePage({ level: 'warning' }).entries.map((e) => e.text), ['warning', 'error']);
+});
+
+test('a read stops at its byte budget and pages on with next_after', () => {
+  const store = capture.captureStore();
+  for (let i = 0; i < 50; i++) {
+    sent(store, `r${i}`, `https://example.com/${'x'.repeat(1000)}/${i}`);
+  }
+  const first = store.networkPage({ limit: 500 }, 10_000);
+  assert.ok(first.entries.length > 0 && first.entries.length < 50);
+  assert.ok(Buffer.byteLength(JSON.stringify(first)) <= 10_000);
+  assert.equal(first.next_after, first.entries.at(-1).seq);
+  const second = store.networkPage({ limit: 500, after: first.next_after }, 10_000);
+  assert.equal(second.entries[0].seq, first.next_after + 1);
+
+  // One request too big on its own still reads, without its headers.
+  const big = capture.captureStore();
+  const headers = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`X-H${i}`, 'v'.repeat(2000)]));
+  big.request('z', 'T1', { requestId: 'z', timestamp: 1, wallTime: 1, request: { method: 'GET', url: 'https://e.com/', headers } });
+  const one = big.networkPage({}, 8_000);
+  assert.equal(one.entries.length, 1);
+  assert.equal(one.entries[0].headers_omitted, true);
+  assert.equal(one.next_after, 1);
+});
+
+test('headers and texts are cut, secret headers redacted', () => {
+  assert.ok(capture.secretHeader('Cookie'));
+  assert.ok(capture.secretHeader('x-github-token'));
+  assert.ok(capture.secretHeader('X-Client-Secret'));
+  for (const name of ['apikey', 'X-Access-Key', 'X-Auth', 'X-Amz-Signature', 'X-Credential']) {
+    assert.ok(capture.secretHeader(name), name);
+  }
+  assert.ok(!capture.secretHeader('Content-Type'));
+  assert.equal(capture.redactURL('https://e.com/cb?code=abc&state=1&access_token=t&X-Amz-Signature=s#id_token=j&x=1'),
+    'https://e.com/cb?code=[redacted]&state=1&access_token=[redacted]&X-Amz-Signature=[redacted]#id_token=[redacted]&x=1');
+  assert.equal(capture.redactURL('https://e.com/a?q=1'), 'https://e.com/a?q=1');
+  assert.equal(capture.redactURL('data:text/plain,a?token=1'), 'data:text/plain,a?token=1');
+  assert.equal(capture.redactHeaders({ Location: 'https://e.com/next?sig=x&p=1' }).Location, 'https://e.com/next?sig=[redacted]&p=1');
+  const redacted = capture.captureStore();
+  sent(redacted, 'u', 'https://api.e.com/v1?apikey=SECRET&q=1');
+  redacted.console('T1', { level: 'info', source: 'console', text: 'x', url: 'https://e.com/app.js?token=SECRET' });
+  assert.ok(!JSON.stringify([redacted.networkPage(), redacted.consolePage(), redacted.har()]).includes('SECRET'));
+  assert.equal(redacted.har().log.entries.length, 0);
+  redacted.finished('u', { encodedDataLength: 1, timestamp: 11 });
+  assert.deepEqual(redacted.har().log.entries[0].request.queryString, [{ name: 'apikey', value: '[redacted]' }, { name: 'q', value: '1' }]);
+  const h = capture.redactHeaders({ 'Content-Type': 'text/html', 'Proxy-Authorization': 'Basic x', 'X-Long': 'y'.repeat(2000) });
+  assert.deepEqual(Object.keys(h), ['Content-Type', 'Proxy-Authorization', 'X-Long']);
+  assert.equal(h['Proxy-Authorization'], '[redacted]');
+  assert.ok(h['X-Long'].endsWith(' [truncated]') && h['X-Long'].length === 1024 + ' [truncated]'.length);
+  const store = capture.captureStore();
+  store.console('T1', { level: 'info', source: 'console', text: '😀'.repeat(5000) });
+  const e = store.consolePage().entries[0];
+  assert.equal(Array.from(e.text).length, 4096);
+  assert.equal(e.text_truncated, true);
+});
+
+test('console, exception and log events become entries', () => {
+  assert.deepEqual(capture.consoleFromAPI({ type: 'error', timestamp: 5, args: [{ type: 'string', value: 'boom' }, { type: 'number', value: 2 },
+    { type: 'object', description: 'Object' }], stackTrace: { callFrames: [{ url: 'https://e.com/app.js', lineNumber: 9 }] } }),
+  { time: 5, level: 'error', source: 'console', text: 'boom 2 Object', url: 'https://e.com/app.js', line: 10 });
+  assert.equal(capture.consoleFromAPI({ type: 'log', args: [] }).level, 'info');
+  assert.deepEqual(capture.consoleFromException({ timestamp: 6, exceptionDetails: { text: 'Uncaught', exception: { description: 'TypeError: x is undefined' },
+    url: 'https://e.com/a.js', lineNumber: 0 } }), { time: 6, level: 'error', source: 'exception', text: 'TypeError: x is undefined', url: 'https://e.com/a.js', line: 1 });
+  assert.deepEqual(capture.consoleFromLog({ entry: { timestamp: 7, level: 'warning', text: 'Mixed content', url: 'https://e.com/' } }),
+    { time: 7, level: 'warning', source: 'log', text: 'Mixed content', url: 'https://e.com/', line: 0 });
+});
+
+test('bodies are kept only when asked, within the budget, oldest dropped first', () => {
+  const off = capture.captureStore();
+  const e0 = sent(off, 'a', 'https://e.com/a');
+  off.finished('a', { encodedDataLength: 2, timestamp: 11 });
+  assert.equal(off.setBody(e0, '{}', false), false);
+  assert.throws(() => off.body(1), /capture_bodies/);
+
+  const on = capture.captureStore({ bodies: true, bodiesMax: 10 });
+  const a = sent(on, 'a', 'https://e.com/a');
+  on.response('a', { response: { status: 200, mimeType: 'application/json', headers: {} } });
+  on.finished('a', { encodedDataLength: 6, timestamp: 11 });
+  assert.equal(on.setBody(a, '{"a":1}', false), true);
+  assert.deepEqual(on.body(1), { entry: 1, mime_type: 'application/json', encoding: 'text', body: '{"a":1}', truncated: false });
+  assert.equal(on.networkPage().entries[0].has_body, true);
+  const b = sent(on, 'b', 'https://e.com/b');
+  on.finished('b', { encodedDataLength: 4, timestamp: 11 });
+  assert.equal(on.setBody(b, Buffer.from('abcd').toString('base64'), true), true);
+  assert.throws(() => on.body(1), /no kept body/, 'the older body went for the newer');
+  assert.deepEqual(on.body(2), { entry: 2, mime_type: '', encoding: 'base64', body: Buffer.from('abcd').toString('base64'), truncated: false });
+  assert.throws(() => on.body(9), /not in the capture/);
+
+  const big = capture.captureStore({ bodies: true, bodiesMax: 4 << 20 });
+  const c = sent(big, 'c', 'https://e.com/c');
+  big.finished('c', { encodedDataLength: 1, timestamp: 11 });
+  assert.equal(big.setBody(c, 'z'.repeat(capture.CAPTURE_BODY_MAX + 1), false), false, 'a body over 1 MiB is not kept');
+  big.setBody(c, 'z'.repeat(capture.CAPTURE_BODY_MAX), false);
+  const read = big.body(1);
+  assert.equal(read.truncated, true);
+  assert.equal(read.body.length, capture.CAPTURE_BODY_READ_MAX);
+
+  // Any body's answer fits vmmd's output cap: base64, and text JSON escapes.
+  const bin = capture.captureStore({ bodies: true, bodiesMax: 4 << 20 });
+  for (const [k, data, base64] of [['b', Buffer.alloc(capture.CAPTURE_BODY_MAX, 7).toString('base64'), true],
+    ['t', '\u0001'.repeat(capture.CAPTURE_BODY_MAX), false]]) {
+    const e = sent(bin, k, `https://e.com/${k}`);
+    bin.finished(k, { encodedDataLength: 1, timestamp: 11 });
+    assert.equal(bin.setBody(e, data, base64), true);
+    const out = bin.body(e.seq);
+    assert.ok(Buffer.byteLength(JSON.stringify(out)) <= capture.CAPTURE_OUTPUT_MAX, k);
+    assert.equal(out.truncated, true);
+    assert.ok(out.body.length > 0);
+  }
+
+  // A body leaves the budget's list when its request rolls off.
+  const rolling = capture.captureStore({ bodies: true, bodiesMax: 1 << 20, requestsMax: 3 });
+  for (let i = 0; i < 50; i++) {
+    const e = sent(rolling, `r${i}`, `https://e.com/${i}`);
+    rolling.finished(`r${i}`, { encodedDataLength: 2, timestamp: 11 });
+    rolling.setBody(e, '{}', false);
+  }
+  assert.deepEqual(rolling.held(), { bodies: 3, bytes: 6 });
+
+  const posted = capture.captureStore({ bodies: true });
+  posted.request('p', 'T1', { requestId: 'p', timestamp: 1, wallTime: 1, request: { method: 'POST', url: 'https://e.com/p', postData: 'a=1',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' } } });
+  posted.finished('p', { encodedDataLength: 0, timestamp: 2 });
+  const har = posted.har().log.entries[0];
+  assert.deepEqual(har.request.postData, { mimeType: 'application/x-www-form-urlencoded', text: 'a=1' });
+  assert.equal(har.request.bodySize, 3);
+});
+
+test('har is HAR 1.2 of finished and failed requests', () => {
+  const store = capture.captureStore({ bodies: true });
+  const a = sent(store, 'a', 'https://e.com/x?q=1&r=2');
+  store.response('a', { type: 'XHR', response: { status: 302, statusText: 'Found', mimeType: 'text/plain', headers: { location: '/y' } } });
+  store.finished('a', { encodedDataLength: 5, timestamp: 10.2 });
+  store.setBody(a, 'hello', false);
+  sent(store, 'b', 'https://e.com/b');
+  store.failed('b', { canceled: true, timestamp: 11 });
+  sent(store, 'c', 'https://e.com/c');
+  const har = store.har();
+  assert.equal(har.log.version, '1.2');
+  assert.equal(har.log.entries.length, 2, 'a pending request is left out');
+  const [x, b] = har.log.entries;
+  assert.deepEqual(x.request.queryString, [{ name: 'q', value: '1' }, { name: 'r', value: '2' }]);
+  assert.ok(x.request.headers.some((h) => h.name === 'Authorization' && h.value === '[redacted]'));
+  assert.deepEqual([x.response.status, x.response.redirectURL, x.response.content.text, x.response.content.size, x.time], [302, '/y', 'hello', 5, 200]);
+  assert.equal(x._resourceType, 'xhr');
+  assert.deepEqual([b.response.status, b._error], [0, 'canceled']);
+});
+
+test('capture reads parse their flags', () => {
+  assert.deepEqual(capture.captureArgs(['network', '--max-chars', '4000', '--timeout', '30', '--limit', '20', '--after', '0', '--errors', '--', 'api/']),
+    { kind: 'network', timeout: 30, after: 0, urlContains: 'api/', errorsOnly: true, level: 'all', limit: 20 });
+  assert.equal(capture.captureArgs(['console', '--level', 'error']).level, 'error');
+  assert.equal(capture.captureArgs(['network_body', '--entry', '7']).entry, 7);
+  assert.equal(capture.captureArgs(['har', '--path', '/workspace/out/a.har']).path, '/workspace/out/a.har');
+  assert.equal(capture.captureArgs(['network', '--limit', '9999']).limit, 500);
+  assert.throws(() => capture.captureArgs(['network_body']), /--entry/);
+  assert.throws(() => capture.captureArgs(['har', '--path', '/etc/a.har']), /--path/);
+  assert.throws(() => capture.captureArgs(['har', '--path', '/workspace/../a.har']), /--path/);
+  assert.throws(() => capture.captureArgs(['console', '--level', 'loud']), /--level/);
+  assert.throws(() => capture.captureArgs(['network', '--after', '-1']), /non-negative/);
+  assert.throws(() => capture.captureArgs(['snapshot']), /kind must be/);
+  assert.equal(capture.captureArgs(['network', '--action-id', '00000000-0000-4000-8000-000000000000']).actionId, '00000000-0000-4000-8000-000000000000');
+});
+
+test('capture settings and page commands', () => {
+  assert.deepEqual(capture.captureSettings({}), { bodies: false, bodiesMax: 16 << 20 });
+  assert.deepEqual(capture.captureSettings({ GREGALE_BROWSER_CAPTURE_BODIES: '1', GREGALE_BROWSER_CAPTURE_BODIES_MB: '32' }), { bodies: true, bodiesMax: 32 << 20 });
+  assert.equal(capture.captureSettings({ GREGALE_BROWSER_CAPTURE_BODIES_MB: '9999' }).bodiesMax, 64 << 20);
+  assert.deepEqual(capture.capturePageCommands('page', false).map(([m]) => m), ['Network.enable', 'Runtime.enable', 'Log.enable', 'Target.setAutoAttach']);
+  assert.deepEqual(capture.capturePageCommands('worker', true).map(([m]) => m), ['Network.enable', 'Runtime.enable']);
+  assert.equal(capture.capturePageCommands('page', true)[0][1].maxResourceBufferSize, capture.CAPTURE_BODY_MAX);
+  // Chromium buffers bodies within the session's budget.
+  assert.deepEqual(capture.capturePageCommands('page', true, 16 << 20)[0][1], { maxTotalBufferSize: 16 << 20, maxResourceBufferSize: 1 << 20 });
+  assert.deepEqual(capture.capturePageCommands('iframe', true, 16 << 20)[0][1], { maxTotalBufferSize: 4 << 20, maxResourceBufferSize: 1 << 20 });
+  assert.deepEqual(capture.capturePageCommands('worker', true, 2 << 20)[0][1], { maxTotalBufferSize: 1 << 20, maxResourceBufferSize: 1 << 20 });
+  assert.deepEqual(capture.capturePageCommands('page', false, 16 << 20)[0][1], {});
+});
+
+test('a capture socket that cannot be served leaves start running', async () => {
+  const logged = [];
+  const server = capture.captureServer(capture.captureStore(), join(tmpdir(), 'gb-no-such-dir', 'x', 'capture.sock'), (m) => logged.push(m));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(server.listening, false);
+  assert.match(logged.join(''), /network capture reads are off/);
+});
+
+test('watchCapture feeds flattened page events, keyed by session, and fetches bodies', async () => {
+  const listeners = new Map();
+  const sends = [];
+  const cdp = {
+    on: (m, fn) => listeners.set(m, fn),
+    send: async (method, params, sessionId) => {
+      sends.push([method, params, sessionId]);
+      return { body: 'ok', base64Encoded: false };
+    },
+  };
+  const store = capture.captureStore({ bodies: true });
+  capture.watchCapture(cdp, new Map([['S1', 'PAGE1']]), store);
+  const req = { method: 'GET', url: 'https://e.com/', headers: {} };
+  listeners.get('Network.requestWillBeSent')({ requestId: '1', timestamp: 1, wallTime: 1, request: req }, 'S1');
+  listeners.get('Network.requestWillBeSent')({ requestId: '1', timestamp: 1, wallTime: 1, request: req }, 'S2');
+  listeners.get('Network.loadingFinished')({ requestId: '1', encodedDataLength: 2, timestamp: 2 }, 'S1');
+  listeners.get('Runtime.consoleAPICalled')({ type: 'warning', args: [{ type: 'string', value: 'w' }] }, 'S1');
+  await new Promise((r) => setImmediate(r));
+  const page = store.networkPage();
+  assert.deepEqual(page.entries.map((e) => [e.tab, e.state]), [['', 'pending'], ['PAGE1', 'done']]);
+  assert.deepEqual(sends, [['Network.getResponseBody', { requestId: '1' }, 'S1']]);
+  assert.equal(store.body(1).body, 'ok');
+  assert.equal(store.consolePage().entries[0].tab, 'PAGE1');
+});
+
+test('capture reads go over the unix socket, with tab numbers, and har writes a file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-cap-'));
+  const socket = join(dir, 'capture.sock');
+  const store = capture.captureStore({ bodies: true });
+  const a = sent(store, 'a', 'https://e.com/a');
+  store.finished('a', { encodedDataLength: 2, timestamp: 11 });
+  store.setBody(a, 'hi', false);
+  store.request('b', 'POPUP', { requestId: 'b', timestamp: 1, wallTime: 1, request: { method: 'GET', url: 'https://e.com/b', headers: {} } });
+  store.console('T1', { level: 'error', source: 'exception', text: 'x' });
+  const server = capture.captureServer(store, socket);
+  await new Promise((r) => server.once('listening', r));
+  try {
+    const tabs = () => ({ order: ['T0', 'T1'], active: 'T1' });
+    const net = await capture.captureAct({ kind: 'network', after: 0, limit: 10 }, { socket, tabs });
+    assert.deepEqual(net.entries.map((e) => e.tab), [2, undefined]);
+    const con = await capture.captureAct({ kind: 'console', after: 0, level: 'error' }, { socket, tabs });
+    assert.equal(con.entries[0].tab, 2);
+    assert.equal((await capture.captureAct({ kind: 'network_body', entry: 1 }, { socket, tabs })).body, 'hi');
+    await assert.rejects(capture.captureAct({ kind: 'network_body', entry: 2 }, { socket, tabs }), /no kept body/);
+    const out = join(dir, 'ws', 'sub', 'x.har');
+    const har = await capture.captureAct({ kind: 'har', path: out }, { socket, tabs, free: () => 1 << 30 });
+    assert.deepEqual([har.path, har.entries], [out, 1]);
+    assert.equal(JSON.parse(readFileSync(out, 'utf8')).log.entries[0].response.content.text, 'hi');
+    assert.equal(har.bytes, readFileSync(out).length);
+    await assert.rejects(capture.captureAct({ kind: 'har', path: join(dir, 'y.har') }, { socket, tabs, free: () => 1 << 20 }), /16 MiB free/);
+    assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith('y.har')), [], 'a refused HAR leaves no file');
+  } finally {
+    server.close();
+  }
+  await assert.rejects(capture.captureRead('/network', join(dir, 'gone.sock')), /predates network capture/);
+});
+
+// ---- JavaScript dialogs (ADR-20261206152828) ----
+
+const fakeTimers = () => {
+  const pending = new Map();
+  let id = 0;
+  return {
+    set: (fn, ms) => {
+      pending.set(++id, { fn, ms });
+      return id;
+    },
+    clear: (t) => pending.delete(t),
+    fire: () => {
+      for (const [k, { fn }] of [...pending]) {
+        pending.delete(k);
+        fn();
+      }
+    },
+    pending,
+  };
+};
+
+const dialogHarness = (opts = {}) => {
+  const answers = [];
+  const logged = [];
+  let human = false;
+  const timers = fakeTimers();
+  const store = capture.dialogStore({ humanControl: () => human, log: (e) => logged.push(capture.dialogText(e)), timers, ...opts });
+  const send = (tab) => (accept, text) => {
+    answers.push([tab, accept, text]);
+    return Promise.resolve();
+  };
+  const tick = () => new Promise((r) => setImmediate(r));
+  return { store, answers, logged, timers, send, tick, setHuman: (h) => (human = h) };
+};
+
+test('dialog policies answer by type', () => {
+  const table = (policy) => ['alert', 'confirm', 'prompt', 'beforeunload'].map((t) => capture.dialogAnswer(policy, t, 'def'));
+  assert.deepEqual(table('auto'), [{ accept: true }, { accept: false }, { accept: false }, { accept: true }]);
+  assert.deepEqual(table('accept'), [{ accept: true }, { accept: true }, { accept: true, promptText: 'def' }, { accept: true }]);
+  assert.deepEqual(table('dismiss'), [{ accept: false }, { accept: false }, { accept: false }, { accept: false }]);
+  assert.deepEqual(table('leave'), [null, null, null, null]);
+  assert.deepEqual(capture.dialogSettings({}), { policy: 'auto' });
+  assert.deepEqual(capture.dialogSettings({ GREGALE_BROWSER_DIALOGS: 'leave' }), { policy: 'leave' });
+  assert.deepEqual(capture.dialogSettings({ GREGALE_BROWSER_DIALOGS: 'bogus' }), { policy: 'auto' });
+});
+
+test('auto answers at once, logs, and lists what it answered', async () => {
+  const h = dialogHarness();
+  const e = h.store.opened('T1', { type: 'confirm', message: 'Delete?', url: 'https://e.com/?token=abc' }, h.send('T1'));
+  await h.tick();
+  assert.deepEqual([e.answer, e.by], ['dismissed', 'policy']);
+  assert.deepEqual(h.answers, [['T1', false, undefined]]);
+  assert.deepEqual(h.logged, ['confirm "Delete?" → dismissed (policy)']);
+  assert.equal(h.store.openOn('T1'), null);
+  const list = h.store.list(0);
+  assert.equal(list.last, 2, 'opening and answering each move the counter');
+  assert.deepEqual(list.entries, [{ type: 'confirm', message: 'Delete?', url: 'https://e.com/?token=[redacted]', answer: 'dismissed', by: 'policy', tab: 'T1' }]);
+  assert.deepEqual(h.store.list(2).entries, []);
+});
+
+test('leave keeps a dialog open until an action answers it', async () => {
+  const h = dialogHarness({ policy: 'leave' });
+  h.store.opened('T1', { type: 'prompt', message: 'Name?', defaultPrompt: 'x' }, h.send('T1'));
+  await h.tick();
+  assert.deepEqual(h.answers, []);
+  assert.equal(h.store.openOn('T1').default_prompt, 'x');
+  const r = h.store.arm('T1', true, 'Ada');
+  await h.tick();
+  assert.deepEqual([r.answered.answer, r.answered.by], ['accepted', 'action']);
+  assert.deepEqual(h.answers, [['T1', true, 'Ada']]);
+  assert.deepEqual(h.logged, ['prompt "Name?" → open', 'prompt "Name?" → accepted (action)']);
+  h.store.released();
+  assert.equal(h.answers.length, 1, 'leave never answers on release');
+});
+
+test('an armed answer takes the tab\'s next dialog only', async () => {
+  const h = dialogHarness();
+  assert.deepEqual(h.store.arm('T1', true), { answered: null });
+  h.store.opened('T2', { type: 'confirm', message: 'other tab' }, h.send('T2'));
+  h.store.opened('T1', { type: 'confirm', message: 'a' }, h.send('T1'));
+  h.store.opened('T1', { type: 'confirm', message: 'b' }, h.send('T1'));
+  await h.tick();
+  assert.deepEqual(h.answers, [['T2', false, undefined], ['T1', true, undefined], ['T1', false, undefined]]);
+  h.store.arm('T1', true);
+  h.store.disarm('T1');
+  h.store.opened('T1', { type: 'confirm', message: 'c' }, h.send('T1'));
+  await h.tick();
+  assert.deepEqual(h.answers.at(-1), ['T1', false, undefined]);
+});
+
+test('a person in control answers; the policy resumes on release', async () => {
+  const h = dialogHarness();
+  const changes = [];
+  h.store.subscribe(() => changes.push(h.store.openOn('T1')?.message ?? null));
+  h.setHuman(true);
+  h.store.opened('T1', { type: 'confirm', message: 'one' }, h.send('T1'));
+  await h.tick();
+  assert.deepEqual(h.answers, []);
+  assert.equal(h.store.answer('T1', true, undefined, 'person').by, 'person');
+  h.store.opened('T1', { type: 'alert', message: 'two' }, h.send('T1'));
+  h.setHuman(false);
+  h.store.released();
+  await h.tick();
+  assert.deepEqual(h.answers, [['T1', true, undefined], ['T1', true, undefined]]);
+  assert.equal(h.logged.at(-1), 'alert "two" → accepted (policy)');
+  assert.deepEqual(changes, ['one', null, 'two', null]);
+});
+
+test('a client context gets a grace to answer its own dialogs', async () => {
+  const h = dialogHarness();
+  h.store.opened('C1', { type: 'confirm', message: 'theirs' }, h.send('C1'), { client: true });
+  assert.deepEqual(h.answers, []);
+  h.store.closed('C1', { result: true });
+  assert.equal(h.timers.pending.size, 0);
+  assert.equal(h.logged.at(-1), 'confirm "theirs" → accepted (client)');
+  h.store.opened('C1', { type: 'confirm', message: 'ignored' }, h.send('C1'), { client: true });
+  h.timers.fire();
+  await h.tick();
+  assert.deepEqual(h.answers, [['C1', false, undefined]]);
+});
+
+test('the dialog log keeps the last ones; gone and reset forget open dialogs', () => {
+  const h = dialogHarness({ policy: 'leave', max: 2 });
+  for (const m of ['a', 'b', 'c']) {
+    h.store.opened('T1', { type: 'alert', message: m }, h.send('T1'));
+  }
+  assert.deepEqual(h.store.list(0).entries.map((e) => e.message), ['b', 'c']);
+  assert.equal(h.store.list(0).last, 3);
+  h.store.gone('T1');
+  assert.equal(h.store.openOn('T1'), null);
+  h.store.opened('T2', { type: 'alert', message: 'd' }, h.send('T2'));
+  h.store.reset();
+  assert.equal(h.store.openOn('T2'), null);
+  const long = 'x'.repeat(10_000);
+  h.store.opened('T3', { type: 'alert', message: long }, h.send('T3'));
+  assert.ok(h.store.openOn('T3').message.length < long.length);
+});
+
+test('watchDialogs answers through the dialog\'s own CDP session', async () => {
+  const listeners = new Map();
+  const sends = [];
+  const cdp = { on: (m, fn) => listeners.set(m, fn), send: async (...a) => sends.push(a) };
+  const store = capture.dialogStore({ policy: 'accept' });
+  capture.watchDialogs(cdp, new Map([['S1', 'T1'], ['S2', 'C1']]), store, (s) => s === 'S2');
+  listeners.get('Page.javascriptDialogOpening')({ type: 'prompt', message: 'q', defaultPrompt: 'd' }, 'S1');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sends, [['Page.handleJavaScriptDialog', { accept: true, promptText: 'd' }, 'S1']]);
+  listeners.get('Page.javascriptDialogOpening')({ type: 'alert', message: 'x' }, 'S2');
+  assert.equal(store.openOn('C1').message, 'x', 'a client context waits out its grace');
+  listeners.get('Page.javascriptDialogClosed')({ result: false }, 'S2');
+  assert.equal(store.openOn('C1'), null);
+  store.reset();
+});
+
+test('a dialog answered after it opened is listed again', () => {
+  const store = capture.dialogStore({ policy: 'leave' });
+  store.opened('T1', { type: 'prompt', message: 'Name?' }, () => {});
+  const since = store.list().last;
+  assert.deepEqual(store.list(since).entries, []);
+  store.arm('T1', true, 'Ada');
+  const seen = store.list(since).entries;
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].answer, 'accepted');
+  assert.equal(seen[0].by, 'action');
+});
+
+test('a tab keeps each of its open dialogs until each is answered', () => {
+  const sent = [];
+  const store = capture.dialogStore({ policy: 'leave' });
+  store.opened('T1', { type: 'alert', message: 'page' }, (a) => sent.push(['page', a]), { key: 'S1' });
+  store.opened('T1', { type: 'confirm', message: 'frame' }, (a) => sent.push(['frame', a]), { key: 'S2' });
+  assert.equal(store.openOn('T1').message, 'page', 'the oldest is answered first');
+  store.closed('T1', { result: true }, 'S2');
+  assert.equal(store.openOn('T1').message, 'page', "the frame's close leaves the page's dialog open");
+  store.arm('T1', true);
+  assert.equal(store.openOn('T1'), null);
+  store.opened('T2', { type: 'alert', message: 'a' }, () => {}, { key: 'S3' });
+  store.opened('T2', { type: 'alert', message: 'b' }, () => {}, { key: 'S3' });
+  assert.equal(store.openOn('T2').message, 'b', "a session's new dialog replaces one whose close went unheard");
+  store.released();
+});
+
+test('disarm says whether an answer was still armed', () => {
+  const store = capture.dialogStore({ policy: 'leave' });
+  store.arm('T1', true);
+  assert.equal(store.disarm('T1'), true);
+  assert.equal(store.disarm('T1'), false);
+});
+
+test('the dialog that stopped an action is reported once', () => {
+  const open = { type: 'prompt', message: 'Name?', answer: 'open', tab: 1 };
+  const seen = [{ type: 'alert', message: 'hi', answer: 'accepted', by: 'policy', tab: 1 }, { ...open }];
+  assert.deepEqual(capture.reportedDialogs(seen, open), [seen[0]]);
+  assert.deepEqual(capture.reportedDialogs(seen, undefined), seen);
+});
+
+test('dialog routes go over the capture socket', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-dlg-'));
+  const socket = join(dir, 'capture.sock');
+  const answers = [];
+  const dialogs = capture.dialogStore({ policy: 'leave' });
+  const server = capture.captureServer(capture.captureStore(), socket, undefined, dialogs);
+  await new Promise((r) => server.once('listening', r));
+  try {
+    const c = capture.dialogClient(socket);
+    assert.equal(await c.last(), 0);
+    dialogs.opened('T1', { type: 'prompt', message: 'Name?' }, async (a, t) => answers.push([a, t]));
+    assert.equal((await c.open('T1')).message, 'Name?');
+    assert.equal(await c.open('T2'), null);
+    const answered = await c.arm('T1', true, 'Ada & Bob');
+    assert.deepEqual([answered.answer, answered.by], ['accepted', 'action']);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(answers, [[true, 'Ada & Bob']]);
+    assert.equal(await c.arm('T1', false), null);
+    await c.disarm('T1');
+    assert.deepEqual((await c.since(0)).map((e) => e.answer), ['accepted']);
+    await assert.rejects(c.arm('T1', true, 'x'.repeat(1001)), /at most 1000/);
+    // The capture reads still work beside the dialog routes.
+    assert.deepEqual((await capture.captureRead('/console?after=0', socket)).entries, []);
+  } finally {
+    server.close();
+  }
+});
+
+test('act takes --dialog and its text', () => {
+  const b64 = Buffer.from('Ada -- Lovelace').toString('base64');
+  assert.deepEqual(actArgs(['click', '--ref', '3', '--dialog', 'accept', '--dialog-text-b64', b64]).dialog, { accept: true, text: 'Ada -- Lovelace' });
+  assert.deepEqual(actArgs(['snapshot', '--dialog', 'dismiss']).dialog, { accept: false });
+  assert.equal(actArgs(['snapshot']).dialog, undefined);
+  assert.throws(() => actArgs(['snapshot', '--dialog', 'maybe']), /accept or dismiss/);
+  assert.throws(() => actArgs(['snapshot', '--dialog', 'dismiss', '--dialog-text-b64', b64]), /goes with --dialog accept/);
+  assert.throws(() => actArgs(['snapshot', '--dialog-text-b64', '!!']), /base64/);
+  assert.throws(() => actArgs(['snapshot', '--dialog', 'accept', '--dialog-text-b64', Buffer.from('x'.repeat(1001)).toString('base64')]), /at most 1000/);
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_snapshot', '--dialog', 'accept', '--', '{}']), /takes no --dialog/);
+});
+
+test('a blocked tab\'s dialog names its tab number', () => {
+  const state = { order: ['T0', 'T1'], active: 'T1' };
+  assert.equal(capture.dialogOnTab({ type: 'alert', tab: 'T1' }, state).tab, 2);
+  assert.equal(capture.dialogOnTab({ type: 'alert', tab: 'X' }, state).tab, undefined);
+});
+
+test('the live page\'s script parses', async () => {
+  const { LIVE_PAGE } = capture;
+  const script = LIVE_PAGE.slice(LIVE_PAGE.indexOf('<script>') + 8, LIVE_PAGE.indexOf('</script>'));
+  const vm = await import('node:vm');
+  assert.doesNotThrow(() => new vm.Script(script));
+  assert.match(LIVE_PAGE, /id="dialog"/);
+});
+
+// ---- Storage state (ADR-20261206194509) ------------------------------------
+
+test('storage_state act flags', () => {
+  assert.deepEqual(capture.storageStateArgs(['storage_state_import', '--path', '/workspace/s.json', '--remove']),
+    { kind: 'storage_state_import', timeout: 30, remove: true, path: '/workspace/s.json' });
+  assert.deepEqual(capture.storageStateArgs(['storage_state_export']), { kind: 'storage_state_export', timeout: 30, remove: false });
+  assert.throws(() => capture.storageStateArgs(['storage_state_import']), /missing --path/);
+  assert.throws(() => capture.storageStateArgs(['storage_state_export', '--remove']), /goes with storage_state_import/);
+  assert.throws(() => capture.storageStateArgs(['storage_state_export', '--path', '/etc/passwd']), /under \/workspace/);
+  assert.throws(() => capture.storageStateArgs(['storage_state_export', '--path', '/workspace/../x']), /under \/workspace/);
+});
+
+test('a storageState file reads into CDP cookies and localStorage per origin', () => {
+  const now = Date.UTC(2026, 11, 6);
+  const later = now / 1000 + 3600;
+  const state = capture.parseStorageState(JSON.stringify({
+    cookies: [
+      { name: 'sid', value: 'v', domain: '.e.com', path: '/', expires: later, httpOnly: true, secure: true, sameSite: 'Lax' },
+      { name: 'session', value: 's', domain: 'app.e.com', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'None' },
+      { name: 'old', value: 'x', domain: 'e.com', path: '/', expires: now / 1000 - 1 },
+      { name: 'bad', value: 'x' },
+    ],
+    origins: [{ origin: 'https://app.e.com', localStorage: [{ name: 'token', value: 't' }] },
+      { origin: 'https://app.e.com/', localStorage: [{ name: 'more', value: 'm' }] }],
+    indexedDB: [],
+  }), now);
+  assert.deepEqual(state.cookies, [
+    { name: 'sid', value: 'v', domain: '.e.com', path: '/', secure: true, httpOnly: true, sameSite: 'Lax', expires: later },
+    { name: 'session', value: 's', domain: 'app.e.com', path: '/', secure: false, httpOnly: false, sameSite: 'None' }]);
+  assert.equal(state.skipped, 2, 'expired and malformed cookies are skipped');
+  assert.deepEqual(state.origins, [{ origin: 'https://app.e.com', items: [['token', 't'], ['more', 'm']] }]);
+  assert.throws(() => capture.parseStorageState('nope'), /not JSON/);
+  assert.throws(() => capture.parseStorageState('[]'), /storageState object/);
+  assert.throws(() => capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'file:///x', localStorage: [] }] })), /http\(s\) origin/);
+  assert.throws(() => capture.parseStorageState(JSON.stringify({ cookies: new Array(capture.STORAGE_STATE_COOKIES_MAX + 1).fill({}) })), /at most 3000/);
+  assert.throws(() => capture.parseStorageState('x'.repeat(capture.STORAGE_STATE_MAX_BYTES + 1)), /over 4 MiB/);
+  // A default port is the same origin; a path is not an origin.
+  assert.deepEqual(capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'https://e.com:443', localStorage: [] }] })).origins,
+    [{ origin: 'https://e.com', items: [] }]);
+  assert.throws(() => capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'https://e.com/app', localStorage: [] }] })), /http\(s\) origin/);
+});
+
+test('a storage state action stops its per-origin work before its timeout', () => {
+  assert.equal(capture.storageStateDeadline(30, 1000), 1000 + 30_000 - capture.STORAGE_STATE_MARGIN_MS);
+  assert.equal(capture.storageStateDeadline(2, 1000), 2000, 'a short timeout still gets a second');
+});
+
+test('an export writes cookies as Playwright does and reads the origins it saw', () => {
+  assert.deepEqual(capture.storageStateCookie({ name: 'a', value: 'b', domain: '.e.com', path: '/', expires: -1, session: true,
+    httpOnly: true, secure: true, sameSite: 'Strict', size: 2, priority: 'Medium' }),
+  { name: 'a', value: 'b', domain: '.e.com', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Strict' });
+  assert.equal(capture.storageStateCookie({ name: 'a', value: 'b', domain: 'e.com', expires: 99, session: false }).sameSite, 'Lax');
+  assert.deepEqual(capture.exportOrigins(['https://app.e.com', 'about:blank', 'http://x.test:8080'], [{ domain: '.e.com' }, { domain: 'app.e.com' }]),
+    ['https://app.e.com', 'http://x.test:8080', 'https://e.com']);
+  assert.equal(capture.exportOrigins(['https://a.com', 'https://b.com'], [], 1).length, 1);
+});
+
+test('the capture remembers visited origins and leaves the storage state tab out', async () => {
+  const store = capture.captureStore();
+  store.visit('https://a.com/x');
+  store.visit('https://b.com/');
+  store.visit('https://a.com/y');
+  store.visit('chrome://newtab/');
+  store.visit('https://c.com' + capture.STORAGE_STATE_PAGE);
+  assert.deepEqual(store.origins(), ['https://a.com', 'https://b.com']);
+  store.request('k', 'T1', { requestId: 'k', timestamp: 1, wallTime: 1,
+    request: { method: 'GET', url: 'https://c.com' + capture.STORAGE_STATE_PAGE, headers: {} } });
+  assert.equal(store.networkPage().entries.length, 0);
+  const dir = mkdtempSync(join(tmpdir(), 'gb-ss-'));
+  const socket = join(dir, 'capture.sock');
+  const server = capture.captureServer(store, socket);
+  await new Promise((r) => server.once('listening', r));
+  try {
+    assert.deepEqual(await capture.captureRead('/origins', socket), { origins: ['https://a.com', 'https://b.com'] });
+  } finally {
+    server.close();
+  }
+});
+
+// ADR-20261208174206 §5: the browser trusts the session's broker CA by its
+// key hash when egress_trust wrote one, and adds nothing otherwise.
+test('egressTrustArgs trusts the broker CA only when its hash is there', async () => {
+  const { egressTrustArgs } = await import('./gregale-browser.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'egress-'));
+  const hash = 'n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=';
+  writeFileSync(join(dir, 'ok.spki'), hash + '\n');
+  writeFileSync(join(dir, 'bad.spki'), 'x --evil-flag\n');
+  assert.deepEqual(egressTrustArgs(join(dir, 'ok.spki')), [`--ignore-certificate-errors-spki-list=${hash}`]);
+  assert.deepEqual(egressTrustArgs(join(dir, 'bad.spki')), []);
+  assert.deepEqual(egressTrustArgs(join(dir, 'missing.spki')), []);
+});
+
+// ADR-20261208072512 §1: a full-page screenshot.
+test('act takes --full-page with a screenshot, not on mcp', () => {
+  const shot = '/workspace/.gregale-screenshot-11111111-2222-3333-4444-555555555555.jpg';
+  assert.equal(actArgs(['snapshot', '--screenshot', shot, '--full-page']).fullPage, true);
+  assert.throws(() => actArgs(['snapshot', '--full-page']), /goes with --screenshot/);
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_take_screenshot', '--screenshot', shot, '--full-page', '--', '{}']),
+    /goes with --screenshot/);
+});
+
+test('a full-page screenshot captures the content size, one pixel per CSS pixel, within the cap', () => {
+  const p = capture.fullPageParams({ width: 1280, height: 5000.4 }, 2, 55);
+  assert.deepEqual(p.params, { format: 'jpeg', quality: 55, captureBeyondViewport: true,
+    clip: { x: 0, y: 0, width: 1280, height: 5001, scale: 0.5 } });
+  assert.equal(p.clipped, false);
+  const tall = capture.fullPageParams({ width: 1280, height: 40_000 }, 1, 70);
+  assert.equal(tall.params.clip.height, capture.FULL_PAGE_MAX_PX);
+  assert.equal(tall.params.clip.scale, 1);
+  assert.equal(tall.clipped, true);
+  // Chromium renders at device pixels: at dpr 3 a side is at most a third
+  // of the cap in CSS pixels.
+  const phone = capture.fullPageParams({ width: 390, height: 10_000 }, 3, 70);
+  assert.equal(phone.params.clip.height, Math.floor(capture.FULL_PAGE_MAX_PX / 3));
+  assert.equal(phone.params.clip.width, 390);
+  assert.equal(phone.clipped, true);
+  assert.equal(capture.fullPageParams({ width: 390, height: 5000 }, 3, 70).clipped, false);
+  assert.deepEqual(capture.FULL_PAGE_QUALITIES, [70, 55, 40]);
+});
+
+// ADR-20261208072512 §2: page ranges Chromium refuses are refused first.
+test('pdf page ranges start at page 1 and never run backwards', () => {
+  for (const ok of ['1', '1-3, 5', '7-', ' 2 - 4 ,9']) {
+    assert.equal(capture.pdfPageRanges(ok), true, ok);
+  }
+  for (const bad of ['0', '0-2', '5-3', '1,4-2', '1;2', '', 3]) {
+    assert.equal(capture.pdfPageRanges(bad), false, String(bad));
+  }
+});
+
+// ADR-20261208072512 §2: act pdf.
+test('act pdf reads its path and Playwright options into printToPDF params', () => {
+  const a = capture.pdfArgs(['pdf', '--path', '/workspace/out/a.pdf', '--timeout', '20', '--', JSON.stringify({
+    format: 'A4', landscape: true, print_background: true, scale: 1.5, page_ranges: '1-3, 5',
+    margin: { top: '1in', right: '2.54cm', bottom: '25.4mm', left: '96px' }, display_header_footer: true,
+    header_template: '<span class=title></span>', footer_template: '<span class=pageNumber></span>', prefer_css_page_size: true,
+    outline: true, tagged: true })]);
+  assert.equal(a.path, '/workspace/out/a.pdf');
+  assert.equal(a.timeout, 20);
+  const near = (x, y) => Math.abs(x - y) < 1e-9;
+  assert.ok(near(a.params.marginRight, 1) && near(a.params.marginBottom, 1) && a.params.marginTop === 1 && a.params.marginLeft === 1);
+  assert.deepEqual({ ...a.params, marginRight: 1, marginBottom: 1 }, { landscape: true, displayHeaderFooter: true, printBackground: true,
+    scale: 1.5, paperWidth: 8.27, paperHeight: 11.7, marginTop: 1, marginRight: 1, marginBottom: 1, marginLeft: 1, pageRanges: '1-3,5',
+    headerTemplate: '<span class=title></span>', footerTemplate: '<span class=pageNumber></span>', preferCSSPageSize: true,
+    generateTaggedPDF: true, generateDocumentOutline: true, transferMode: 'ReturnAsStream' });
+  const d = capture.pdfArgs(['pdf']);
+  assert.equal(d.path, capture.PDF_DEFAULT_PATH);
+  assert.equal(d.params.paperWidth, 8.5);
+  assert.equal(d.params.paperHeight, 11);
+  assert.equal(capture.pdfArgs(['pdf', '--', '{"width":"816","height":"1056px"}']).params.paperWidth, 8.5);
+  assert.throws(() => capture.pdfArgs(['pdf', '--path', '/etc/a.pdf']), /under \/workspace/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--path', '/workspace/.gregale-x.pdf']), /under \/workspace/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"format":"B5"}']), /format must be one of/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"width":"8in"}']), /go together/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"scale":3}']), /0.1 to 2/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"page_ranges":"1;2"}']), /page_ranges/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"margin":{"top":"1pt"}}']), /is not a length/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '[1]']), /JSON object/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', JSON.stringify({ footer_template: 'x'.repeat(capture.PDF_TEMPLATE_MAX_CHARS + 1) })]),
+    /at most/);
+});
+
+test('a PDF stream is read to its end, refused past the cap, and closed either way', async () => {
+  const fake = (chunks) => {
+    const sent = [];
+    return { sent, send: async (method) => {
+      sent.push(method);
+      if (method === 'IO.read') {
+        const c = chunks.shift();
+        return { base64Encoded: true, data: Buffer.from(c).toString('base64'), eof: chunks.length === 0 };
+      }
+      return {};
+    } };
+  };
+  const ok = fake(['%PDF-', '1.7']);
+  assert.equal((await capture.readPDFStream(ok, 's1')).toString(), '%PDF-1.7');
+  assert.deepEqual(ok.sent, ['IO.read', 'IO.read', 'IO.close']);
+  const big = fake(['12345', '67890']);
+  await assert.rejects(capture.readPDFStream(big, 's2', 8), /over/);
+  assert.equal(big.sent.at(-1), 'IO.close');
+  const dir = mkdtempSync(join(tmpdir(), 'gb-pdf-'));
+  capture.writePDF(join(dir, 'sub', 'a.pdf'), Buffer.from('%PDF'));
+  assert.equal(readFileSync(join(dir, 'sub', 'a.pdf'), 'utf8'), '%PDF');
+  assert.deepEqual(readdirSync(join(dir, 'sub')), ['a.pdf']);
 });

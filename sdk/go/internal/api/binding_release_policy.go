@@ -29,13 +29,14 @@ type BindingReleasePolicy struct {
 }
 
 type SetBindingReleasePolicyRequest struct {
-	Mode                      string            `json:"mode"`
-	ExpectedRevision          *int64            `json:"expected_revision"`
-	MaxVerificationAge        string            `json:"max_verification_age,omitempty"`
-	RequireApplicationAck     bool              `json:"require_application_ack"`
-	ObjectStorageRequirements map[string]string `json:"object_storage_requirements,omitempty"`
-	QueueRequirements         map[string]string `json:"queue_requirements,omitempty"`
-	Reason                    string            `json:"reason,omitempty"`
+	EnvironmentObjectStorageProbes map[string]RestoredObjectProbe `json:"environment_object_storage_probes,omitempty"`
+	Mode                           string                         `json:"mode"`
+	ExpectedRevision               *int64                         `json:"expected_revision"`
+	MaxVerificationAge             string                         `json:"max_verification_age,omitempty"`
+	RequireApplicationAck          bool                           `json:"require_application_ack"`
+	ObjectStorageRequirements      map[string]string              `json:"object_storage_requirements,omitempty"`
+	QueueRequirements              map[string]string              `json:"queue_requirements,omitempty"`
+	Reason                         string                         `json:"reason,omitempty"`
 }
 
 // The dedicated route requires an explicit map, including {} when clearing.
@@ -141,8 +142,9 @@ func ValidateObjectStorageRequirements(requirements map[string]string) error {
 		return fmt.Errorf("at most %d object-storage requirements are allowed", ObjectStorageRequirementsMax)
 	}
 	for prefix, mode := range requirements {
-		if !ValidObjectStorageBindingPrefix(prefix) || mode != "read" && mode != "write" && mode != "read_write" {
-			return fmt.Errorf("object-storage requirements must map valid environment prefixes to read, write or read_write")
+		_, _, restored := ParseRestoredObjectPolicy(mode)
+		if !ValidObjectStorageBindingPrefix(prefix) || mode != "read" && mode != "write" && mode != "read_write" && !restored {
+			return fmt.Errorf("object-storage requirements must map valid environment prefixes to a storage mode or a restored-object policy")
 		}
 	}
 	return nil

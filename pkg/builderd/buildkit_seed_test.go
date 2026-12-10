@@ -132,6 +132,7 @@ func TestBuildKitSeedEligible(t *testing.T) {
 		{name: "Dockerfile build", req: VMRequest{Framework: FrameworkDocker}},
 		{name: "Compose build options", req: VMRequest{Framework: FrameworkNode, DockerfileBuild: &api.DockerfileBuildOptions{}}},
 		{name: "warm builder", req: VMRequest{Framework: FrameworkNode, KeepWarm: true}},
+		{name: "clean rebuild", req: VMRequest{Framework: FrameworkNode, BypassBuildCache: true}},
 		{name: "seed run", req: VMRequest{Framework: FrameworkNode, BuildKitSeedOnly: true}},
 	}
 	for _, tc := range cases {

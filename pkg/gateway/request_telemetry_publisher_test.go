@@ -98,6 +98,20 @@ func TestCollapseRequestTelemetrySeparatesOutboxedAndLegacyUsage(t *testing.T) {
 	}
 }
 
+func TestCollapseRequestTelemetryPreservesAdmissionMinute(t *testing.T) {
+	finished := time.Date(2026, 12, 3, 11, 12, 4, 0, time.UTC)
+	late := makeCollapseRow(uuid.New(), uuid.New(), uuid.New(), "GET /checkout", "GET", 200, 20, false, "", finished)
+	late.AdmittedMinute = finished.Add(-time.Minute).Truncate(time.Minute)
+	quick := late
+	quick.AdmittedMinute = finished.Truncate(time.Minute)
+	rows := collapseRequestTelemetry([]RequestTelemetryRow{late, quick, late})
+	if len(rows) != 2 || rows[0].Count != 2 || rows[1].Count != 1 ||
+		!rows[0].AdmittedMinute.Equal(late.AdmittedMinute) || !rows[1].AdmittedMinute.Equal(quick.AdmittedMinute) ||
+		!rows[0].ReceivedAt.Equal(finished.Truncate(time.Minute)) || !rows[1].ReceivedAt.Equal(rows[0].ReceivedAt) {
+		t.Fatalf("completion-minute aggregation lost distinct admission cohorts: %+v", rows)
+	}
+}
+
 func TestCollapseRequestTelemetrySeparatesConsumers(t *testing.T) {
 	t.Parallel()
 	accountID, appID, deploymentID := uuid.New(), uuid.New(), uuid.New()
@@ -315,6 +329,7 @@ func TestCollapseRequestTelemetry_KeepsBoundedExactSamples(t *testing.T) {
 		row := makeCollapseRow(accountID, appID, deployID, "GET /checkout", "GET", 500, 13, false,
 			fmt.Sprintf("%032x", i+1), base.Add(time.Duration(i)*time.Millisecond))
 		row.exactSample = true
+		row.PublicRequestID = fmt.Sprintf("public-%d", i)
 		rows = append(rows, row)
 	}
 	for i := range 4 {
@@ -340,13 +355,13 @@ func TestCollapseRequestTelemetry_KeepsBoundedExactSamples(t *testing.T) {
 		t.Fatalf("exact rows = %d, want %d", len(exact), requestTelemetryExactPerBucket)
 	}
 	for i, row := range exact {
-		if row.TraceID != fmt.Sprintf("%032x", i+1) || row.LatencyMS != 13 || !row.ReceivedAt.Equal(base.Add(time.Duration(i)*time.Millisecond)) {
+		if row.PublicRequestID != fmt.Sprintf("public-%d", i) || row.TraceID != fmt.Sprintf("%032x", i+1) || row.LatencyMS != 13 || !row.ReceivedAt.Equal(base.Add(time.Duration(i)*time.Millisecond)) {
 			t.Fatalf("exact row %d = trace %s latency %d at %v; want its own trace, exact latency and time", i, row.TraceID, row.LatencyMS, row.ReceivedAt)
 		}
 	}
 	// The remaining 7 errors fold into one bucket row; the 200s are not
 	// exact samples and fold into their own.
-	if len(folded) != 2 || folded[0].Status != 500 || folded[0].Count != 12-requestTelemetryExactPerBucket || folded[1].Count != 4 {
+	if len(folded) != 2 || folded[0].Status != 500 || folded[0].Count != 12-requestTelemetryExactPerBucket || folded[1].Count != 4 || folded[0].PublicRequestID != "" || folded[1].PublicRequestID != "" {
 		t.Fatalf("folded rows = %+v", folded)
 	}
 }

@@ -1,0 +1,40 @@
+package sandboxes
+
+// Browser session network and console capture (ADR-20261206083500): every
+// browser session keeps its last requests and console entries in the guest;
+// capture_bodies keeps bodies too, and four read kinds of browser action
+// return them.
+
+import (
+	"github.com/onebox-faas/faas/pkg/api"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// validCaptureBodies records a browser session's capture_bodies (§3). Only a
+// browser session on a plan with a body budget takes it.
+func validCaptureBodies(plan api.Plan, a *agentstore.SandboxAdmission, captureBodies bool) *api.Problem {
+	if !captureBodies {
+		return nil
+	}
+	if !a.Browser || a.DesktopResolution != "" || a.Preset == api.SandboxPresetDesktop {
+		return api.ErrValidation("capture_bodies goes with browser: true")
+	}
+	if budget := api.SandboxBrowserCaptureBodiesMaxBytes[plan.PlanIndex()]; budget < 1 {
+		return api.ErrAgentLimit(plan, "SandboxBrowserCaptureBodiesMaxBytes", 0, 1)
+	}
+	a.CaptureBodies = true
+	return nil
+}
+
+// captureActionArgs records a capture read's fields (§4); other kinds take
+// none of them.
+func captureActionArgs(body api.SandboxActionRequest, args *agentstore.SandboxActionArgs) *api.Problem {
+	if !api.IsSandboxBrowserCaptureKind(body.Kind) {
+		if body.SandboxBrowserCapture != (api.SandboxBrowserCapture{}) {
+			return api.ErrValidation("limit, after, url_contains, errors_only, level, entry and path go with kind network, console, network_body or har")
+		}
+		return nil
+	}
+	args.SandboxBrowserCapture = body.SandboxBrowserCapture
+	return nil
+}

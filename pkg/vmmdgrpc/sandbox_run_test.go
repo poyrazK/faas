@@ -5,6 +5,7 @@ package vmmdgrpc_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -20,7 +21,9 @@ import (
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/fcvm/activity"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -34,6 +37,32 @@ type sandboxRunVMM struct {
 	frozen    bool
 	thaws     int
 	busy      bool
+	// duringWake runs inside WakeSandbox.
+	duringWake func(fcvm.SandboxWakeRequest)
+	// wakeErr fails WakeSandbox.
+	wakeErr error
+	// holds and releases count HoldSandboxStart and its releases.
+	holds, releases int
+}
+
+func (v *sandboxRunVMM) HoldSandboxStart(string) func() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.holds++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			v.releases++
+		})
+	}
+}
+
+func (v *sandboxRunVMM) heldStarts() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.holds - v.releases
 }
 
 func newSandboxRunVMM() *sandboxRunVMM {
@@ -42,8 +71,18 @@ func newSandboxRunVMM() *sandboxRunVMM {
 
 func (v *sandboxRunVMM) WakeSandbox(_ context.Context, req fcvm.SandboxWakeRequest) (*fcvm.Instance, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	v.woken = append(v.woken, req)
+	during := v.duringWake
+	v.mu.Unlock()
+	// Outside the lock: a hook that waits lets other VMs of the fake go on.
+	if during != nil {
+		during(req)
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.wakeErr != nil {
+		return nil, v.wakeErr
+	}
 	return &fcvm.Instance{SandboxID: req.SandboxID, ExecutionOnly: true, Method: fcvm.WakeColdBoot}, nil
 }
 
@@ -86,8 +125,13 @@ func (v *sandboxRunVMM) state() (woken int, destroyed []string, frozen bool, tha
 
 func newSandboxRunClient(t *testing.T, vmm vmmdgrpc.VmmdAPI, enabled bool) vmmdpb.VmmdClient {
 	t.Helper()
+	return sandboxRunClientFor(t, vmmdgrpc.New(vmm, wire.NewOpsMetrics("vmmd_sandbox_run_test"), "1.0.0", nil).WithAgentRuns(enabled))
+}
+
+func sandboxRunClientFor(t *testing.T, s *vmmdgrpc.Server) vmmdpb.VmmdClient {
+	t.Helper()
 	srv := grpc.NewServer()
-	vmmdgrpc.New(vmm, wire.NewOpsMetrics("vmmd_sandbox_run_test"), "1.0.0", nil).WithAgentRuns(enabled).Register(srv)
+	s.Register(srv)
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(func() { srv.Stop(); _ = lis.Close() })
@@ -289,20 +333,131 @@ func TestRunSandboxTakesOnlyJobImages(t *testing.T) {
 	}
 }
 
-// A template's commands reach the wake with its image; commands without an
-// image, or a ready command without a timeout, are refused.
+// TestRunSandboxWakeIsActivity: the boot and the desktop's or browser's
+// start commands are in flight while WakeSandbox runs, so quiet pause
+// cannot freeze a session that is still starting; it is idle once booted.
+func TestRunSandboxWakeIsActivity(t *testing.T) {
+	tracker := activity.New(nil)
+	vmm := newSandboxRunVMM()
+	inflight := int64(-1)
+	vmm.duringWake = func(req fcvm.SandboxWakeRequest) { inflight, _, _ = tracker.Quiet(req.Instance) }
+	cli := sandboxRunClientFor(t, vmmdgrpc.NewWithCPUAndNetAndActivity(vmm, wire.NewOpsMetrics("vmmd_sandbox_wake_activity_test"), "1.0.0", nil,
+		nil, nil, tracker).WithAgentRuns(true))
+	bootSandbox(t, cli)
+	if inflight != 1 {
+		t.Fatalf("in flight during the wake = %d, want 1", inflight)
+	}
+	if after, _, _ := tracker.Quiet("sbx-vm"); after != 0 {
+		t.Fatalf("in flight once booted = %d, want 0", after)
+	}
+}
+
+// TestRunSandboxForgetsActivity: the tracker entry the wake makes goes with
+// the VM, whether the session ends or its wake fails, so vmmd's activity map
+// does not grow with every sandbox session it has run.
+func TestRunSandboxForgetsActivity(t *testing.T) {
+	for _, wakeErr := range []error{nil, errors.New("boot failed")} {
+		tracker := activity.New(nil)
+		vmm := newSandboxRunVMM()
+		vmm.wakeErr = wakeErr
+		cli := sandboxRunClientFor(t, vmmdgrpc.NewWithCPUAndNetAndActivity(vmm, wire.NewOpsMetrics("vmmd_sandbox_forget_activity_test"), "1.0.0", nil,
+			nil, nil, tracker).WithAgentRuns(true))
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		stream, err := cli.RunSandbox(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.Send(sandboxRunStart()); err != nil {
+			t.Fatal(err)
+		}
+		if wakeErr == nil {
+			if ev, err := stream.Recv(); err != nil || ev.GetBooted() == nil {
+				t.Fatalf("first event = %v, %v; want booted", ev, err)
+			}
+			if err := stream.CloseSend(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for {
+			if _, err := stream.Recv(); err != nil {
+				break
+			}
+		}
+		if n := tracker.Size(); n != 0 {
+			t.Errorf("wake error %v: %d activity entries left after the session, want 0", wakeErr, n)
+		}
+		cancel()
+	}
+}
+
+// TestRunSandboxOldSessionKeepsTheNewOnesActivity: an instance name is the
+// sandbox's, so a resumed session reuses it. An old VM's cleanup that ends
+// while the new VM is still starting leaves the new one's boot in flight,
+// or quiet pause would freeze it mid-start (ADR-20261124075005 amendment 11).
+func TestRunSandboxOldSessionKeepsTheNewOnesActivity(t *testing.T) {
+	tracker := activity.New(nil)
+	vmm := newSandboxRunVMM()
+	cli := sandboxRunClientFor(t, vmmdgrpc.NewWithCPUAndNetAndActivity(vmm, wire.NewOpsMetrics("vmmd_sandbox_owner_activity_test"), "1.0.0", nil,
+		nil, nil, tracker).WithAgentRuns(true))
+	old := bootSandbox(t, cli)
+
+	waking, release := make(chan struct{}), make(chan struct{})
+	vmm.mu.Lock()
+	vmm.duringWake = func(fcvm.SandboxWakeRequest) { close(waking); <-release }
+	vmm.mu.Unlock()
+	booted := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		stream, err := cli.RunSandbox(ctx)
+		if err == nil {
+			err = stream.Send(sandboxRunStart())
+		}
+		if err == nil {
+			var ev *vmmdpb.RunSandboxEvent
+			if ev, err = stream.Recv(); err == nil && ev.GetBooted() == nil {
+				err = fmt.Errorf("first event %v, want booted", ev)
+			}
+		}
+		booted <- err
+	}()
+	<-waking
+	if err := old.CloseSend(); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := old.Recv(); err != nil {
+			break
+		}
+	}
+	inflight, _, _ := tracker.Quiet("sbx-vm")
+	close(release)
+	if err := <-booted; err != nil {
+		t.Fatal(err)
+	}
+	if inflight != 1 {
+		t.Fatalf("the new VM's boot in flight after the old session ended = %d, want 1", inflight)
+	}
+}
+
+// A template's commands reach the wake with its image, and the desktop
+// base's without one (ADR-20261124075005 amendment 2); commands without an
+// image on another base, or a ready command without a timeout, are refused.
 func TestRunSandboxRelaysTemplateCommands(t *testing.T) {
 	const image = "apps/sbt-0123456789ab/0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10.ext4"
+	desktop := storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
 	for _, tc := range []struct {
-		name                string
-		image, start, ready string
-		timeoutMs           int64
-		ok                  bool
+		name                      string
+		base, image, start, ready string
+		timeoutMs                 int64
+		ok                        bool
 	}{
-		{"commands", image, "serve", "probe", 60_000, true},
-		{"no image", "", "serve", "", 0, false},
-		{"ready without a timeout", image, "", "probe", 0, false},
-		{"timeout past the limit", image, "", "probe", 601_000, false},
+		{"commands", "", image, "serve", "probe", 60_000, true},
+		{"desktop base", desktop, "", "serve", "probe", 60_000, true},
+		{"no image", "", "", "serve", "", 0, false},
+		{"another base", storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64"), "", "serve", "probe", 60_000, false},
+		{"ready without a timeout", "", image, "", "probe", 0, false},
+		{"timeout past the limit", "", image, "", "probe", 601_000, false},
 	} {
 		vmm := newSandboxRunVMM()
 		cli := newSandboxRunClient(t, vmm, true)
@@ -314,6 +469,9 @@ func TestRunSandboxRelaysTemplateCommands(t *testing.T) {
 		start := sandboxRunStart()
 		s := start.GetStart()
 		s.ImageKey, s.StartCmd, s.ReadyCmd, s.ReadyTimeoutMs = tc.image, tc.start, tc.ready, tc.timeoutMs
+		if tc.base != "" {
+			s.BaseKey = tc.base
+		}
 		if err := stream.Send(start); err != nil {
 			t.Fatal(err)
 		}
@@ -515,5 +673,43 @@ func TestRunSandboxPassesTheWebNetworkMode(t *testing.T) {
 	defer vmm.mu.Unlock()
 	if len(vmm.woken) != 1 || vmm.woken[0].Network != api.SandboxNetworkWeb || !vmm.woken[0].Browser {
 		t.Fatalf("woken %+v; want one web-mode browser wake", vmm.woken)
+	}
+}
+
+// TestRunSandboxHoldsStartUntilBooted: the sandbox slice's startup CPU weight
+// covers the wake and the setup after it, and ends before the session is
+// booted, or when its wake fails (ADR-20261205174347 amendment 2).
+func TestRunSandboxHoldsStartUntilBooted(t *testing.T) {
+	for _, wakeErr := range []error{nil, errors.New("boot failed")} {
+		vmm := newSandboxRunVMM()
+		vmm.wakeErr = wakeErr
+		held := -1
+		vmm.duringWake = func(fcvm.SandboxWakeRequest) { held = vmm.heldStarts() }
+		cli := sandboxRunClientFor(t, vmmdgrpc.NewWithCPUAndNetAndActivity(vmm, wire.NewOpsMetrics("vmmd_sandbox_start_hold_test"), "1.0.0", nil,
+			nil, nil, activity.New(nil)).WithAgentRuns(true))
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		stream, err := cli.RunSandbox(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.Send(sandboxRunStart()); err != nil {
+			t.Fatal(err)
+		}
+		ev, err := stream.Recv()
+		if wakeErr == nil && (err != nil || ev.GetBooted() == nil) {
+			t.Fatalf("first event = %v, %v; want booted", ev, err)
+		}
+		if wakeErr != nil {
+			for err == nil {
+				_, err = stream.Recv()
+			}
+		}
+		if held != 1 {
+			t.Errorf("wake error %v: starts held during the wake = %d, want 1", wakeErr, held)
+		}
+		if n := vmm.heldStarts(); n != 0 {
+			t.Errorf("wake error %v: starts still held once booted or failed = %d, want 0", wakeErr, n)
+		}
+		cancel()
 	}
 }

@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 import { captureContract, qualifyRollout } from './rollout.mjs'
-import { CanaryFailure, requireValue } from './checks.mjs'
+import { CanaryFailure, inState, parkedInstance, problemCode, requireValue } from './checks.mjs'
 import { verifiedSync, verifiedContract, matchingRuntimeLog, verifiedDiagnostic } from './workflow.mjs'
 import { qualifyHostedLoad } from './load.mjs'
 import { options as loadOptions } from '../load/contracts.mjs'
@@ -52,7 +52,8 @@ export function validateConfig(raw, env, { checkConfigOnly = false, mode = 'full
 }
 
 // Never include argv, output or child errors in evidence: commands and provider
-// failures can contain credentials. Operators get stable action names instead.
+// failures can contain credentials. Operators get stable action names instead,
+// plus the CLI's own stable problem code when it printed one.
 export function command(binary, args, { cwd, env, timeout = 1_200_000, stdin = '', signal, expectedExitCode = 0, expectedStderrIncludes = '' }) {
   return new Promise((resolveResult, reject) => {
     const child = spawn(binary, args, { cwd, env, signal, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -61,10 +62,10 @@ export function command(binary, args, { cwd, env, timeout = 1_200_000, stdin = '
     const timer = setTimeout(() => fail('command_timeout'), timeout)
     child.on('error', () => { clearTimeout(timer); fail('command_start_failed') })
     child.stdout.on('data', chunk => { bytes += chunk.length; if (bytes > 1_048_576) fail('command_output_limit'); else stdout += chunk })
-    child.stderr.on('data', chunk => { bytes += chunk.length; if (bytes > 1_048_576) fail('command_output_limit'); else if (expectedStderrIncludes) stderr += chunk })
+    child.stderr.on('data', chunk => { bytes += chunk.length; if (bytes > 1_048_576) fail('command_output_limit'); else stderr += chunk })
     child.on('close', code => {
       clearTimeout(timer)
-      if (!rejected) code === expectedExitCode && (!expectedStderrIncludes || stderr.includes(expectedStderrIncludes)) ? resolveResult(stdout) : reject(new CanaryFailure('command_failed'))
+      if (!rejected) code === expectedExitCode && (!expectedStderrIncludes || stderr.includes(expectedStderrIncludes)) ? resolveResult(stdout) : reject(new CanaryFailure('command_failed', problemCode(stderr)))
     })
     child.stdin.on('error', () => {})
     child.stdin.end(stdin)
@@ -343,7 +344,9 @@ export class Canary {
           requireValue(app.id === r.id, 'cleanup_identity_mismatch')
           await this.request(`/v1/apps/${r.slug}`, { method: 'DELETE' })
         } else {
-          await this.exec(['postgres', 'delete', r.id])
+          // --purge skips the customer undo window, which would otherwise
+          // hold the database in deleting past this wait.
+          await this.exec(['postgres', 'delete', r.id, '--purge', '--yes'])
           await this.wait(() => this.exec(['postgres', 'get', r.id]), x => x.state === 'deleted', 300_000)
         }
         r.state = 'deleted'
@@ -568,7 +571,7 @@ export class Canary {
     } catch (error) {
       this.report.result = 'failed'
       // All unexpected library/provider messages are reduced to this code.
-      this.report.failure = { check: this.report.current_check, code: this.signal?.aborted ? 'canary_interrupted' : error instanceof CanaryFailure ? error.code : 'canary_check_failed' }
+      this.report.failure = { check: this.report.current_check, code: this.signal?.aborted ? 'canary_interrupted' : error instanceof CanaryFailure ? error.code : 'canary_check_failed', ...(error?.cliCode ? { cli_code: error.cliCode } : {}) }
     } finally {
       await this.cleanup()
       await rm(this.workspace, { recursive: true, force: true })
@@ -612,14 +615,14 @@ export class Canary {
     })
     await this.check('park_and_authenticated_wake', async () => {
       const deployment = this.report.deployments.find(x => x.app === app.slug).deployment_id
-      const parked = await this.wait(() => this.request(`/v1/apps/${app.slug}/instances`), xs => xs.some(x => x.state === 'PARKED' && x.deployment_id === deployment), 900_000)
-      const record = instances => instances.filter(x => x.deployment_id === deployment && ['PARKED', 'RUNNING'].includes(x.state)).map(x => ({ id: x.id, deployment_id: x.deployment_id, wake_id: x.wake_id, state: x.state }))
-      this.report.instances.push(...record(parked)); await this.save()
+      const parked = await this.wait(() => parkedInstance((path, init) => this.request(path, init), app.slug, deployment), x => x !== null, 900_000)
+      const record = instances => instances.filter(x => x.deployment_id === deployment && (inState(x, 'parked') || inState(x, 'running'))).map(x => ({ id: x.id, deployment_id: x.deployment_id, wake_id: x.wake_id, state: x.state }))
+      this.report.instances.push(...record([parked])); await this.save()
       const start = Date.now()
       const result = await alice.from('notes').select('id,body').eq('id', id).single()
       requireValue(!result.error && result.data.body === 'updated', 'authenticated_wake_failed')
       this.report.wake_duration_ms = Date.now() - start
-      const running = await this.wait(() => this.request(`/v1/apps/${app.slug}/instances`), xs => xs.some(x => x.state === 'RUNNING' && x.deployment_id === deployment))
+      const running = await this.wait(() => this.request(`/v1/apps/${app.slug}/instances`), xs => xs.some(x => inState(x, 'running') && x.deployment_id === deployment))
       this.report.instances.push(...record(running))
     })
     const olderPath = await this.captureContract(app, clientDir, 'older')

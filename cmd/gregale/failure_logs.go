@@ -19,7 +19,6 @@ import (
 
 const (
 	failureLogLines   = 20
-	failureLogShown   = 10
 	failureLogMaxLine = 512
 	failureLogTimeout = 3 * time.Second
 )

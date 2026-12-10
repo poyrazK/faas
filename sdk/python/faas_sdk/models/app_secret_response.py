@@ -51,7 +51,8 @@ class AppSecretResponse:
     key: str
     scope: str
     secret_class: AppSecretResponseSecretClass
-    """Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope."""
+    """Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope; build values
+    reach builds only."""
     created_at: datetime.datetime
     updated_at: datetime.datetime
     delivery_version: int
@@ -59,6 +60,7 @@ class AppSecretResponse:
     delivery_status: AppSecretResponseDeliveryStatus
     """Delivery state for the current delivery_version. A concurrent rotation remains pending until that exact
     version starts successfully."""
+    value_changed_at: datetime.datetime | Unset = UNSET
     config_change: ConfigChangeReceipt | Unset = UNSET
     """The config revision an env or secret write recorded and the guard watching it."""
     kid: str | Unset = UNSET
@@ -112,6 +114,10 @@ class AppSecretResponse:
         delivery_version = self.delivery_version
 
         delivery_status: str = self.delivery_status
+
+        value_changed_at: str | Unset = UNSET
+        if not isinstance(self.value_changed_at, Unset):
+            value_changed_at = self.value_changed_at.isoformat()
 
         config_change: dict[str, Any] | Unset = UNSET
         if not isinstance(self.config_change, Unset):
@@ -181,6 +187,8 @@ class AppSecretResponse:
                 "delivery_status": delivery_status,
             }
         )
+        if value_changed_at is not UNSET:
+            field_dict["value_changed_at"] = value_changed_at
         if config_change is not UNSET:
             field_dict["config_change"] = config_change
         if kid is not UNSET:
@@ -237,6 +245,13 @@ class AppSecretResponse:
         delivery_version = d.pop("delivery_version")
 
         delivery_status = check_app_secret_response_delivery_status(d.pop("delivery_status"))
+
+        _value_changed_at = d.pop("value_changed_at", UNSET)
+        value_changed_at: datetime.datetime | Unset
+        if isinstance(_value_changed_at, Unset):
+            value_changed_at = UNSET
+        else:
+            value_changed_at = datetime.datetime.fromisoformat(_value_changed_at)
 
         _config_change = d.pop("config_change", UNSET)
         config_change: ConfigChangeReceipt | Unset
@@ -335,6 +350,7 @@ class AppSecretResponse:
             updated_at=updated_at,
             delivery_version=delivery_version,
             delivery_status=delivery_status,
+            value_changed_at=value_changed_at,
             config_change=config_change,
             kid=kid,
             value_hash=value_hash,

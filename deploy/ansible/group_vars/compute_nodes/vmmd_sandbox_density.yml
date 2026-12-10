@@ -1,0 +1,45 @@
+# Sandbox session density (ADR-20261205174347 §5), per cell. node_join.yml
+# renders it into zz-faas-sandbox-density.conf on every run. Off in vmmd's
+# code.
+#
+# vmmd_sandbox_freeze_reclaim: when a sandbox session goes idle, vmmd
+# inflates and deflates its balloon before the freeze and then compresses
+# the paused guest into memory-only swap (zswap); a session that keeps
+# running is squeezed every SandboxRunningSqueezeSec. Sessions boot with
+# balloon statistics, so only sessions created after the switch change.
+# Apps are untouched. bhs-3 ran it by hand from 2026-12-06: an idle session
+# froze to 23-36 MB, a Vite build to ~115 MB, a browser session to ~153 MB,
+# and 20 simultaneous wakes took 0.43-0.51 s. Compute and sandbox sessions
+# share nodes, so it is on for every compute node; without zswap on a node
+# the squeeze still runs and the compression has nowhere to go.
+#
+# false renders 0, so turning it off takes effect at the next vmmd start.
+vmmd_sandbox_freeze_reclaim: true
+
+# vmmd_sandbox_cpu_slice (ADR-20261205174347 amendment 2): vmmd launches
+# sandbox session VMs in faas-tenant-sandbox.slice (cpu.weight 2 against 16
+# for each plan sub-slice, raised to 16 while a session starts), so a busy
+# node's apps win CPU over sessions' installs and builds. An older vmmd does
+# not look in that slice: it is on from the release after rc.400, the first
+# that every compute node ran with a vmmd that reads it, so the rollback
+# target reads it too. Before rolling vmmd back past rc.400 turn it off and
+# let the sessions in the slice end. No effect with flat tenant cgroups.
+vmmd_sandbox_cpu_slice: true
+
+# vmmd_agent_runs (ADR-20261027090010): vmmd serves the RunAgent RPC that
+# starts agent runs and sandbox sessions; off, it refuses them with
+# Unimplemented. Apps and sessions share compute nodes (amendment 2), so it
+# is on for every compute node. bhs-3 ran it by hand from 2026-12-04
+# (60-agents.conf). The control plane's schedd places sessions only on the
+# nodes in FAAS_SCHEDD_AGENT_RUN_NODES: add a node there after it runs a
+# vmmd with this on, never before.
+vmmd_agent_runs: true
+
+# schedd_sandbox_measured_charge (ADR-20261205174347 §4 amendment 1): this
+# node's schedd publishes each VM's measured charge in its node memory
+# report, so the control plane's schedd, which admits sessions, charges a
+# frozen session its compressed size instead of ram_mb + 8 MB. Turn the
+# control plane's FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE on after every node in
+# FAAS_SCHEDD_AGENT_RUN_NODES publishes; until then its sessions are charged
+# ram_mb + 8 MB once their start grace ends.
+schedd_sandbox_measured_charge: true

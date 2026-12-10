@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.event_loss_promotion_policy import EventLossPromotionPolicy
+
 
 T = TypeVar("T", bound="BindingPromotionRequest")
 
@@ -20,6 +24,9 @@ class BindingPromotionRequest:
 
     """
 
+    event_loss_policy: EventLossPromotionPolicy | Unset = UNSET
+    """Opt-in retained-event check at the production traffic write. The proposed subscription set comes from the
+    target deployment."""
     use_regular_cache_refresh: bool | Unset = UNSET
     """Discard an unused cache preparation for this deployment during promotion and let the saved refresh plan run."""
     expected_serving_deployment_id: UUID | Unset = UNSET
@@ -34,6 +41,10 @@ class BindingPromotionRequest:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        event_loss_policy: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.event_loss_policy, Unset):
+            event_loss_policy = self.event_loss_policy.to_dict()
+
         use_regular_cache_refresh = self.use_regular_cache_refresh
 
         expected_serving_deployment_id: str | Unset = UNSET
@@ -49,6 +60,8 @@ class BindingPromotionRequest:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if event_loss_policy is not UNSET:
+            field_dict["event_loss_policy"] = event_loss_policy
         if use_regular_cache_refresh is not UNSET:
             field_dict["use_regular_cache_refresh"] = use_regular_cache_refresh
         if expected_serving_deployment_id is not UNSET:
@@ -64,7 +77,16 @@ class BindingPromotionRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.event_loss_promotion_policy import EventLossPromotionPolicy
+
         d = dict(src_dict)
+        _event_loss_policy = d.pop("event_loss_policy", UNSET)
+        event_loss_policy: EventLossPromotionPolicy | Unset
+        if isinstance(_event_loss_policy, Unset):
+            event_loss_policy = UNSET
+        else:
+            event_loss_policy = EventLossPromotionPolicy.from_dict(_event_loss_policy)
+
         use_regular_cache_refresh = d.pop("use_regular_cache_refresh", UNSET)
 
         _expected_serving_deployment_id = d.pop("expected_serving_deployment_id", UNSET)
@@ -81,6 +103,7 @@ class BindingPromotionRequest:
         require_application_ack = d.pop("require_application_ack", UNSET)
 
         binding_promotion_request = cls(
+            event_loss_policy=event_loss_policy,
             use_regular_cache_refresh=use_regular_cache_refresh,
             expected_serving_deployment_id=expected_serving_deployment_id,
             max_verification_age=max_verification_age,

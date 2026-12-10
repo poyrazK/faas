@@ -5,8 +5,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import pg from 'pg'
+import { readdir } from 'node:fs/promises'
 import { route, sqlError } from '../authz.mjs'
-import { applyGregaleMigrations } from '../migrate.mjs'
+import { applyGregaleMigrations, sqlDirectory } from '../migrate.mjs'
 import { newSecret } from '../serviceaccounts.mjs'
 
 const database = process.env.GREGALE_AUTH_GRANTS_TEST_DATABASE_URL
@@ -14,10 +15,10 @@ test('role grants, invitation limits and self-service providers against PostgreS
   assert.match(new URL(database).pathname, /^\/grants_auth_[a-z0-9_]+$/, 'a dedicated disposable test database is required')
   const pool = new pg.Pool({ connectionString: database, max: 8 })
   t.after(() => pool.end())
-  await pool.query(`DROP SCHEMA IF EXISTS gregale_auth CASCADE; DROP SCHEMA IF EXISTS auth CASCADE;
+  await pool.query(`DROP SCHEMA IF EXISTS gregale_auth CASCADE; DROP SCHEMA IF EXISTS auth CASCADE; DROP TABLE IF EXISTS public.prune_test_carts, public.prune_test_deferred;
     CREATE SCHEMA auth; CREATE SCHEMA gregale_auth;
-    CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,email_confirmed_at timestamptz,deleted_at timestamptz,banned_until timestamptz,is_anonymous boolean NOT NULL DEFAULT false,is_sso_user boolean NOT NULL DEFAULT false,role varchar(255));
-    CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid REFERENCES auth.users(id),not_after timestamptz,aal text);
+    CREATE TABLE auth.users(id uuid PRIMARY KEY,created_at timestamptz NOT NULL DEFAULT now(),email text,email_confirmed_at timestamptz,deleted_at timestamptz,banned_until timestamptz,is_anonymous boolean NOT NULL DEFAULT false,is_sso_user boolean NOT NULL DEFAULT false,role varchar(255));
+    CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid REFERENCES auth.users(id),not_after timestamptz,aal text,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),refreshed_at timestamp);
     CREATE TABLE auth.mfa_factors(id uuid PRIMARY KEY,user_id uuid REFERENCES auth.users(id),status text,factor_type text);
     CREATE TABLE auth.audit_log_entries(id uuid PRIMARY KEY,created_at timestamptz,payload jsonb);
     CREATE TABLE auth.sso_providers(id uuid PRIMARY KEY);
@@ -29,7 +30,7 @@ test('role grants, invitation limits and self-service providers against PostgreS
   try {
     for (let i = 0; i < 2; i++) await applyGregaleMigrations(client, undefined, JSON.stringify(authz))
   } finally { client.release() }
-  assert.equal((await pool.query('SELECT count(*)::int AS n FROM gregale_auth.schema_versions')).rows[0].n, 23)
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM gregale_auth.schema_versions')).rows[0].n, (await readdir(sqlDirectory)).filter(name => name.endsWith('.sql')).length)
 
   async function person(role, org) {
     const value = { sub: randomUUID(), session_id: randomUUID() }
@@ -134,5 +135,44 @@ test('role grants, invitation limits and self-service providers against PostgreS
     assert.equal((await rules(operator, 'operator.example')).self_service, true)
     // A member without sso:manage cannot link or claim.
     await assert.rejects(one(admin, `SELECT gregale_auth.link_org_sso_provider($1, $2, 'member')`, [org.id, randomUUID()]), { message: 'forbidden' })
+  })
+
+  await t.test('anonymous retention keeps a user an application table references and deletes the rest (sql/0030)', async () => {
+    const [held, idle, fresh] = [randomUUID(), randomUUID(), randomUUID()]
+    await pool.query(`INSERT INTO auth.users(id, is_anonymous, created_at) VALUES ($1, true, now() - interval '40 days'), ($2, true, now() - interval '35 days'), ($3, true, now())`, [held, idle, fresh])
+    // An application table that does not delete with its user.
+    await pool.query('CREATE TABLE public.prune_test_carts(user_id uuid REFERENCES auth.users(id))')
+    await pool.query('INSERT INTO public.prune_test_carts VALUES ($1)', [held])
+    const prune = async () => (await pool.query('SELECT * FROM gregale_auth.prune_anonymous_users($1, $2)', [30, 1])).rows.map(row => row.prune_anonymous_users)
+    assert.deepEqual(await prune(), [], 'the oldest is referenced: kept, not a failed batch')
+    assert.deepEqual(await prune(), [idle], 'the kept user is passed over, so the next one is reached')
+    assert.deepEqual(await prune(), [], 'the fresh one stays')
+    const left = (await pool.query('SELECT id FROM auth.users WHERE id = ANY($1)', [[held, idle, fresh]])).rows.map(row => row.id).sort()
+    assert.deepEqual(left, [held, fresh].sort())
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM gregale_auth.anonymous_prune_kept WHERE user_id = $1', [held])).rows[0].n, 1)
+    await pool.query('DROP TABLE public.prune_test_carts')
+  })
+
+  await t.test('a reference checked at commit keeps its user without failing the run (sql/0030)', async () => {
+    const [late, idle] = [randomUUID(), randomUUID()]
+    await pool.query(`INSERT INTO auth.users(id, is_anonymous, created_at) VALUES ($1, true, now() - interval '50 days'), ($2, true, now() - interval '45 days')`, [late, idle])
+    await pool.query('CREATE TABLE public.prune_test_deferred(user_id uuid REFERENCES auth.users(id) DEFERRABLE INITIALLY DEFERRED)')
+    await pool.query('INSERT INTO public.prune_test_deferred VALUES ($1)', [late])
+    const pruned = (await pool.query('SELECT * FROM gregale_auth.prune_anonymous_users($1, $2)', [30, 100])).rows.map(row => row.prune_anonymous_users)
+    assert.ok(pruned.includes(idle) && !pruned.includes(late), JSON.stringify(pruned))
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM auth.users WHERE id = $1', [late])).rows[0].n, 1)
+    await pool.query('DROP TABLE public.prune_test_deferred')
+  })
+
+  await t.test('an impersonation start holds the user\'s sign-in event until it is marked (sql/0031)', async () => {
+    const someone = randomUUID(), other = randomUUID()
+    const queued = async (id) => (await pool.query(`SELECT next_attempt_at > now() + interval '10 seconds' AS held FROM gregale_auth.event_outbox
+      WHERE type = 'auth.user.signed_in' AND user_id = $1`, [id])).rows[0]?.held
+    await pool.query(`INSERT INTO gregale_auth.impersonation_holds (user_id, until) VALUES ($1, now() + interval '30 seconds')`, [someone])
+    await pool.query(`INSERT INTO gregale_auth.event_outbox (type, user_id) VALUES ('auth.user.signed_in', $1), ('auth.user.signed_in', $2)`, [someone, other])
+    assert.equal(await queued(someone), true, 'held')
+    assert.equal(await queued(other), false, 'another user is not held')
+    await pool.query(`DELETE FROM gregale_auth.event_outbox WHERE user_id = ANY($1)`, [[someone, other]])
+    await pool.query('DELETE FROM gregale_auth.impersonation_holds WHERE user_id = $1', [someone])
   })
 })

@@ -10,7 +10,52 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/featurehints"
 )
+
+func TestProjectDeploySessionRetainsConfigurationOnlyWithoutRawHint(t *testing.T) {
+	t.Chdir(t.TempDir())
+	deployReliabilityCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("local session recovery made unexpected request: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	})
+	c, err := authedClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := api.ApplyResponse{
+		ProjectID: "project", Apps: []api.ApplyResponseApp{{Slug: "web", ID: "web-id"}}, Unchanged: []string{"web"},
+		PlanResponse: api.PlanResponse{FeatureHints: []api.FeatureHint{{
+			ID: featurehints.IDProjectConfigurationOnly, Workloads: []string{"web"}, Applied: "fixture-raw-hint-must-not-be-written",
+		}}},
+	}
+	saved, lock, err := newSavedProjectDeploy(c, "demo", "", api.ApplyResponse{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	if err := saved.rememberProjectApply(apply); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(saved.path)
+	if err != nil || bytes.Contains(data, []byte("fixture-raw-hint")) {
+		t.Fatalf("raw hint reached session journal, err=%v", err)
+	}
+	var record deploySessionRecord
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	loaded := &savedDeploySession{record: record}
+	receipt := loaded.projectApplyReceipt()
+	if len(receipt.Unchanged) != 1 || receipt.Unchanged[0] != "web" ||
+		len(receipt.FeatureHints) != 1 || receipt.FeatureHints[0].Applied != "web: configuration reconciled without a new deployment." {
+		t.Fatalf("lost config-only result: %+v", receipt)
+	}
+	var out bytes.Buffer
+	if code := renderProjectApplyResult(&out, api.PlanResponse{}, receipt); code != 0 || strings.Contains(out.String(), "web: unchanged") {
+		t.Fatalf("resume should show configuration without a missing build, exit=%d: %s", code, out.String())
+	}
+}
 
 func TestProjectDeploySessionResumeReadsOnlyAndRetainsPartialFailure(t *testing.T) {
 	t.Chdir(t.TempDir())
@@ -338,5 +383,69 @@ func TestProjectDeployLostApplyReplyRecoveredByReceipt(t *testing.T) {
 	}
 	if applies != 1 || receiptReads != 1 || recovered.Builds[0].DeploymentID != "dep" {
 		t.Fatalf("applies=%d receiptReads=%d recovered=%+v", applies, receiptReads, recovered)
+	}
+}
+
+func TestProjectDeployResumeReportsPendingOwnerInstall(t *testing.T) {
+	t.Setenv("GREGALE_TEST_OWNER_URL", "")
+	var reconciliations int
+	installed := false
+	deployReliabilityCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/deployments/accepted":
+			_ = json.NewEncoder(w).Encode(api.DeploymentResponse{ID: "accepted", AppID: "app", Status: statusLive, TrafficPercent: 100})
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/apps/worker/postgres-changes" && r.URL.Query().Get("deployment_id") == "accepted":
+			reconciliations++
+			response := api.PostgresChangesResponse{Connected: installed}
+			if installed {
+				response.CaptureID = "activated"
+			} else {
+				response.PendingInstall = &api.PostgresChangesPendingInstall{DeploymentID: "accepted", CaptureID: "pending"}
+			}
+			_ = json.NewEncoder(w).Encode(response)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	c, err := authedClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := api.ApplyResponse{ProjectID: "project", Builds: []api.AppliedBuild{
+		{Slug: "worker", AppID: "app", DeploymentID: "accepted", PostgresChanges: &api.ProjectPostgresChangesInstall{
+			OwnerEnv: "GREGALE_TEST_OWNER_URL",
+			Request: api.PutPostgresChangesRequest{QueueName: "orders",
+				Feeds: []api.PostgresChangeFeed{{Name: "orders", Table: "public.orders", Columns: []string{"id"}}}},
+		}},
+	}}
+	s, lock, err := newSavedProjectDeploy(c, "demo", "production", apply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = lock.Close()
+	resume := func() projectDeployReceipt {
+		t.Helper()
+		osStdout.(*bytes.Buffer).Reset()
+		if code := cmdDeployResume(t.Context(), []string{s.record.ID, "--timeout", "1"}); code != 0 {
+			t.Fatalf("resume exit=%d, stderr=%s", code, osStderr)
+		}
+		var receipt projectDeployReceipt
+		if err := json.Unmarshal(osStdout.(*bytes.Buffer).Bytes(), &receipt); err != nil {
+			t.Fatal(err)
+		}
+		return receipt
+	}
+	pending := resume().PostgresChangesPending
+	if len(pending) != 1 || pending[0].Slug != "worker" ||
+		!strings.Contains(pending[0].InstallCommand, "postgres-changes install --app worker --connection-url-env GREGALE_TEST_OWNER_URL") {
+		t.Fatalf("pending installation = %+v", pending)
+	}
+	installed = true
+	if pending := resume().PostgresChangesPending; len(pending) != 0 {
+		t.Fatalf("activated capture still pending: %+v", pending)
+	}
+	if pending := resume().PostgresChangesPending; len(pending) != 0 || reconciliations != 2 {
+		t.Fatalf("resume did not checkpoint completed capture: pending=%+v calls=%d", pending, reconciliations)
 	}
 }

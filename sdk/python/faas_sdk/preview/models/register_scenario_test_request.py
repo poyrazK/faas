@@ -40,6 +40,9 @@ class RegisterScenarioTestRequest:
     """Complete set of developer sessions in one isolated scenario run."""
 
     members: list[ScenarioTestWorkload]
+    scenario_test: bool | Unset = UNSET
+    """Set by `gregale test`: the run is a scenario test and needs the scenario-tests capability even with members
+    only. A `gregale dev --all` group join omits it."""
     suspend_resume: ScenarioSuspendResumeSpec | Unset = UNSET
     """One contained in-place pause after setup or at a cooperative managed-job checkpoint. No persistent VM
     snapshot is written."""
@@ -71,6 +74,8 @@ class RegisterScenarioTestRequest:
         for members_item_data in self.members:
             members_item = members_item_data.to_dict()
             members.append(members_item)
+
+        scenario_test = self.scenario_test
 
         suspend_resume: dict[str, Any] | Unset = UNSET
         if not isinstance(self.suspend_resume, Unset):
@@ -111,6 +116,8 @@ class RegisterScenarioTestRequest:
                 "members": members,
             }
         )
+        if scenario_test is not UNSET:
+            field_dict["scenario_test"] = scenario_test
         if suspend_resume is not UNSET:
             field_dict["suspend_resume"] = suspend_resume
         if cold_start is not UNSET:
@@ -145,6 +152,8 @@ class RegisterScenarioTestRequest:
             members_item = ScenarioTestWorkload.from_dict(members_item_data)
 
             members.append(members_item)
+
+        scenario_test = d.pop("scenario_test", UNSET)
 
         _suspend_resume = d.pop("suspend_resume", UNSET)
         suspend_resume: ScenarioSuspendResumeSpec | Unset
@@ -206,6 +215,7 @@ class RegisterScenarioTestRequest:
 
         register_scenario_test_request = cls(
             members=members,
+            scenario_test=scenario_test,
             suspend_resume=suspend_resume,
             cold_start=cold_start,
             managed_work=managed_work,

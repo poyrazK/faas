@@ -20,9 +20,18 @@ shop-auth`. Then it:
 1. Reuses an Auth app of that name if one is running. Otherwise it reuses the
    database `--database` names or `NAME-db`, or creates `NAME-db` (a
    development database that scales to zero). It shows what your plan
-   includes and asks first. Pass `--yes` in scripts and agents.
+   includes and asks first, and stops before creating anything when your
+   plan has no room for one more deployed app. Pass `--yes` in scripts and
+   agents.
 2. Creates and deploys the Auth app as `gregale auth create` does. Sign-ins
    return to the framework's local dev URL unless you pass `--site-url`.
+   Pass an email provider too, or add one before anyone signs up: without
+   one, sign-up confirmations, password resets and magic links fail
+   (see [Email](#email)).
+
+   ```sh
+   printf '%s' "$RESEND_API_KEY" | gregale auth init --yes --email-provider resend --email-from "Shop <auth@shop.example.com>" --email-api-key-stdin
+   ```
 3. Adds files to the project. It never overwrites one: a file already at the
    same path, under any script extension (`page.js` for `page.tsx`), or
    either Next.js edge file (`middleware` or `proxy`) is listed as `exists`.
@@ -199,7 +208,8 @@ published keys, its issuer (`https://<auth-host>/auth/v1`), its audience
 (`authenticated`) and its expiry, allowing 60 seconds of clock skew. They cache
 the keys for five minutes and refetch at most every 30 seconds when a token
 names an unknown key, so key rotation needs no restart and a parked Auth app is
-not woken by verification. Like edge rules, a verified token stays valid until
+not woken by verification. Until the first fetch succeeds (the Auth app is
+waking or restarting) they answer 503 and refetch the keys after five seconds. While a refetch is failing, a token naming a key they have not cached also gets 503 rather than 401, since the key may be new. Like edge rules, a verified token stays valid until
 it expires; `Authorize` asks the Auth app, which also checks that the session
 is still active.
 
@@ -428,17 +438,12 @@ discoverable, so users don't type an email address. In your own pages, use
 `auth.signInWithPasskey()` and `auth.passkeys.register()`, `list()`, `rename()`
 and `remove()` from `@gregale/auth`.
 
-A passkey belongs to one domain. By default that is the Auth app's host, so
-passkeys work on the hosted pages. If the Auth app is on a custom domain under
-your site's domain (`auth.example.com` for `shop.example.com`), share the parent
-domain so both use the same passkeys:
-
-```sh
-gregale auth config shop-auth --passkey-rp-id example.com
-```
-
-Only HTTPS origins on that domain may use them: the Auth app, your site URL and
-your redirect URLs that are on it.
+A passkey belongs to one domain: the Auth app's host (`shop-auth.gregale.app`),
+so passkeys work on the hosted pages and in your pages that call the Auth app.
+Only HTTPS origins on that domain may use them: the Auth app, and your site URL
+and redirect URLs that are on it. Custom domains are not supported for Auth
+apps yet (see [Current limits](#current-limits)), so passkeys cannot be shared
+with your site's own domain.
 
 ### Wallet sign-in (Web3)
 
@@ -832,9 +837,12 @@ gregale auth keys revoke shop-auth 0A1B2C3D   # the previous key, ten minutes la
 ```
 
 `rotate` adds a standby key and waits until the restarted app publishes it in
-its JWKS, so every verifier can learn it before it signs. Then it makes the
-key sign and waits again. The step-by-step commands are `keys create` (standby)
-and `keys activate KEY_ID`. The previous key keeps verifying the tokens it
+its JWKS. It then waits another 30 seconds, because verifiers refetch the JWKS
+for an unknown key at most every 30 seconds: one that fetched just before the
+key was published would refuse its tokens until then. Then it makes the key
+sign and waits again. The step-by-step commands are `keys create` (standby)
+and `keys activate KEY_ID`; leave 30 seconds between the key showing as
+verifying and `activate`. The previous key keeps verifying the tokens it
 signed, which expire within 600 seconds, so revoke it afterwards. Revoking a
 key that signs, or is being made the signer, is refused.
 
@@ -1416,7 +1424,11 @@ show; enforce access in your backend or row-level security.
 ## In mobile apps
 
 Native clients live in `sdk/swift` (iOS 15+, macOS 12+) and `sdk/kotlin`
-(Android 8+ and the JVM). They sign in with a password, an emailed or texted
+(Android 8+ and the JVM). They are not published to Swift Package Manager or
+Maven yet: add a checkout's `sdk/swift` as a local Swift package, and
+include `sdk/kotlin` as a Gradle composite build
+(`includeBuild("path/to/sdk/kotlin")` in settings.gradle.kts, then depend on
+`dev.gregale:auth` and `dev.gregale:auth-android`). They sign in with a password, an emailed or texted
 code, an ID token from Sign in with Apple or Google, or in the system browser
 (OAuth with PKCE, or the hosted sign-in page with passkeys and SSO). They keep
 the session in the Keychain or the Android Keystore, refresh it one request
@@ -1461,18 +1473,26 @@ gregale add bucket uploads --app shop-auth --permission read_write
 ```json
 { "policies": [
   { "action": "storage:read", "resource": "uploads", "permission": "org:read" },
-  { "action": "storage:write", "resource": "uploads", "permission": "doc:write" }
+  { "action": "storage:write", "resource": "uploads", "permission": "doc:write" },
+  { "action": "storage:delete", "resource": "uploads", "permission": "doc:write" }
 ] }
 ```
 
 `POST /authz/v1/storage/sign` with `{"bucket": "uploads", "key": "org/<org id>/reports/q3.pdf", "operation": "read"}`
-returns a URL valid for 60 seconds (`GET`, or `PUT` for `write`). Keys must start
+returns a URL valid for 60 seconds (`GET` for `read`, `PUT` for `write`,
+`DELETE` for `delete`). Each operation is its own action, so a role that may
+upload removes files only when a `storage:delete` policy grants it. Keys must start
 with `org/<org id>/`; the bucket name is the policy resource. A `write` names
 the object's `size` in bytes, and may name its `content_type`; the URL is
 signed for exactly those, the response lists them under `headers`, and the
 upload must send them. Uploads are at most 100 MiB unless the app sets
 `AUTH_STORAGE_MAX_UPLOAD_BYTES` (up to 5 GiB); a larger `size` answers
 `413 object_too_large`.
+
+Listing a bucket is not signed for clients: keep the keys you hand out in your
+own tables. Deleting an account (or an anonymous user's retention) does not
+remove its files; delete them from your backend when the
+`auth.user.deleted` [lifecycle event](#lifecycle-events) arrives.
 
 **Realtime.** Create the endpoint through the Auth app; clients connect with
 their Auth access token:
@@ -1522,7 +1542,10 @@ checks `workflow:start` on `org/<org id>/workflow/<name>` and publishes an
 and `data.input`. Subscribe your workflow to that event type from the Auth
 app's source (`app.<auth app id>`). Only the Auth app can publish from that
 source, so a subscriber can trust the permission check behind it. Repeating a start with the same
-`idempotency_key` returns the original receipt.
+`idempotency_key` in the same organization returns the original receipt; the same key in another
+organization starts a run there. Auth apps deployed before keys were scoped to an organization
+used a different key, so a start retried across the redeploy that brings this change starts a
+second run: let in-flight starts finish before redeploying.
 
 ## Lifecycle events
 
@@ -1540,7 +1563,7 @@ The Auth app then publishes these events from its source (`app.<auth app id>`):
 | --- | --- | --- |
 | `auth.user.created` | A user signs up, is invited, imported or created | `provider`, `anonymous` |
 | `auth.user.confirmed` | A user confirms their email address or phone number | `channel` (`email` or `phone`) |
-| `auth.user.signed_in` | A new session starts (password, magic link, OAuth, sign-up) | `session_id`, `aal` |
+| `auth.user.signed_in` | A new session starts (password, magic link, OAuth, sign-up), or support staff open one as the user | `session_id`, `aal`, and `impersonated_by` (`admin:<key ID>`) for a session opened with [impersonation](#open-the-app-as-a-user-impersonation) |
 | `auth.user.banned` | A ban starts | `until` |
 | `auth.user.unbanned` | A ban is lifted | |
 | `auth.user.deleted` | A user is deleted | |
@@ -1740,6 +1763,24 @@ The supported hashers are:
 - `sha256_salted` and `sha512_salted` (`salt$hex`);
 - `scrypt` (`$scrypt$n=…,r=…,p=…$salt$hash`).
 
+### From Supabase
+
+`gregale data-api move supabase` writes the project's Auth users to a JSON
+Lines file (see [Move from Supabase](data-api-reference.md#move-from-supabase-or-another-postgres)).
+Import it with `--from supabase`:
+
+```sh
+gregale auth import shop-auth --from supabase --file gregale-move-shop-data-default-users.jsonl --dry-run
+```
+
+Users keep their Supabase IDs and bcrypt hashes, so rows keyed by
+`auth.uid()` still match and passwords keep working. Deleted, anonymous and
+currently banned users are left out. Without the move, export the same shape
+yourself: one JSON object per user with `id`, `email`, `encrypted_password`,
+`email_confirmed_at`, `phone`, `phone_confirmed_at`, `raw_user_meta_data`,
+`raw_app_meta_data`, `is_anonymous`, `deleted_at`, `banned_until` and
+`identities` (`provider`, `provider_id`, `email`).
+
 ### Old passwords for Cognito and Auth0 users
 
 Cognito never exports password hashes, and Auth0 needs a support request.
@@ -1843,6 +1884,10 @@ How the import maps them:
 
 - The Auth app counts as an ordinary deployed app for plan quotas and RAM
   billing.
+- Custom domains are not supported for Auth apps. The issuer, OAuth
+  callbacks and passkeys are fixed to the app's Gregale address when it is
+  made, so a domain added later would serve tokens that name the old
+  address. `gregale auth status` warns when the two differ.
 - An Auth app holds at most 4 signing keys.
 - An Auth app holds at most 1,000 OAuth clients (`403 oauth_client_limit`).
   With self-registration on, one client address (an IPv4 address or IPv6

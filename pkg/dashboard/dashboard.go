@@ -726,19 +726,20 @@ type FailedEventsData struct {
 // FailedEventPageItem is deliberately a display projection. Raw payload and
 // error detail are bounded by the handler before reaching the template.
 type FailedEventPageItem struct {
-	ID          string
-	AppSlug     string
-	Source      string
-	Origin      string
-	ErrorKind   string
-	Payload     string
-	Headers     string
-	ErrorDetail string
-	RetryCount  int
-	FirstFailed string
-	LastFailed  string
-	ReplayedAt  string
-	Status      string
+	ID             string
+	EventDetailURL string
+	AppSlug        string
+	Source         string
+	Origin         string
+	ErrorKind      string
+	Payload        string
+	Headers        string
+	ErrorDetail    string
+	RetryCount     int
+	FirstFailed    string
+	LastFailed     string
+	ReplayedAt     string
+	Status         string
 	// Replayable is false for an entry replay cannot redrive (event_route);
 	// it can only be discarded.
 	Replayable bool
@@ -1055,6 +1056,9 @@ type AppEdgeRulesData struct {
 	RecipeAlerts bool
 	// Suggestions recommends recipes from the app's own traffic (ADR-20261020105000).
 	Suggestions []EdgeRuleSuggestionView
+	// WAFPromotions offers block for WAF rules whose review is clean
+	// (ADR-20261020105000 amendment 2).
+	WAFPromotions []EdgeWAFPromotionView
 	// Hosts lists the hostnames the app serves and how many enabled rules
 	// apply to each (ADR-1191), so an uncovered custom domain stands out.
 	Hosts []EdgeRuleHostCoverage
@@ -1632,6 +1636,42 @@ type AppCostOverviewRow struct {
 }
 
 // AppDetailData combines the bits the app detail page renders.
+type ProductionRolloutHistoryData struct {
+	Page      api.ProductionRolloutHistory
+	Repair    *ProductionRolloutRepairView
+	Status    string
+	AttemptID string
+	Limit     string
+	AllURL    string
+	NextURL   string
+	Notice    string
+}
+
+type ProductionRolloutRepairView struct {
+	StartCommand         string
+	ResumeCommand        string
+	PublishCommand       string
+	PublishURL           string
+	PublishCSRF          string
+	PublishNotice        string
+	RevalidateURL        string
+	RevalidateCSRF       string
+	AwaitingRevalidation bool
+	VerifyCommand        string
+	Submission           *api.PromotionRepairSubmission
+	PullRequest          string
+	PreviewURL           string
+	PreviewStatus        string
+	Verification         *api.PreviewVerificationResponse
+	Production           *RolloutRepairProductionView
+}
+
+type RolloutRepairProductionView struct {
+	Status, ReviewURL, PromotionAttempt string
+	CanReview                           bool
+	Verification                        *api.PromotionServingVerification
+}
+
 type AppDetailData struct {
 	// AnnouncedCaptures is the banner for profile captures the platform
 	// took on its own or that an OOM kill followed (ADR-1155); nil hides it.
@@ -1656,12 +1696,17 @@ type AppDetailData struct {
 	// app. A nil value means the status read failed; the dashboard keeps
 	// the rest of the app page usable and renders a degraded notice.
 	GitHubConnection *GitHubConnectionView
+	DeploymentChecks *DeploymentCheckPolicyView
 	// EffectiveLimits is the customer-visible resource and request
 	// envelope derived from the app plus its current plan.
-	EffectiveLimits     api.AppEffectiveLimits
-	ConfiguredResources api.AppConfiguredResources
-	Deployments         []DeploymentItem
-	Crons               []CronItem
+	EffectiveLimits             api.AppEffectiveLimits
+	ConfiguredResources         api.AppConfiguredResources
+	Deployments                 []DeploymentItem
+	ProductionRollout           *api.ActiveProductionRollout
+	ProductionRolloutReadFailed bool
+	ProductionRolloutHistory    *ProductionRolloutHistoryData
+	ProductionRolloutHistoryURL string
+	Crons                       []CronItem
 	// Workflows is the bounded recent-run view for the app detail page.
 	// It intentionally carries step status and operator-facing errors, but
 	// never the workflow input/output payloads.
@@ -1896,6 +1941,7 @@ type WorkflowStepItem struct {
 // button. Alive=false still carries a non-nil pointer with
 // Host="" — the same shape api.DeploymentPreviewURL returns.
 type DeploymentDetailData struct {
+	ShowRebuild bool
 	// OOMCaptureURL links an OOM-failed deployment to the heap capture taken
 	// before the kill (ADR-1155); empty when none exists.
 	OOMCaptureURL               string
@@ -1934,7 +1980,8 @@ type DeploymentDetailData struct {
 	// another account (handler already 404s in that case).
 	// Non-nil with Alive=false on failed/superseded rows so
 	// the template renders the closed-state copy.
-	PreviewURL *DeploymentPreviewURL
+	PreviewURL      *DeploymentPreviewURL
+	PreviewResponse *PreviewResponseView
 	// CanRetry drives the per-stage retry form
 	// (deployment_detail.html:280). True when the deployment
 	// row is in a failed terminal state AND the jsonb
@@ -1964,6 +2011,39 @@ type DeploymentDetailData struct {
 	// template can pick a CSS palette without re-implementing
 	// the kind→severity mapping.
 	DeploymentAudit []DeploymentAuditRow
+}
+
+type PreviewResponseView struct {
+	DeploymentCommitSHA        string
+	SelectedPRHead             string
+	Action                     string
+	CSRF                       string
+	Path                       string
+	Unavailable                bool
+	Previous                   *api.PreviewVerificationResponse
+	StartRepairCommand         string
+	FailureEvidence            *api.PreviewRequestEvidence
+	FailureEvidenceUnavailable bool
+	BrowserReproductionCommand string
+	Result                     *api.DeploymentResponseCheckResult
+	ShareAction                string
+	ShareCSRF                  string
+	SharePath                  string
+	ShareURL                   string
+	ShareExpiresAt             string
+	ShareRevoked               bool
+	CanShareBrowser            bool
+	BrowserAction              string
+	BrowserCSRF                string
+	BrowserURL                 string
+	BrowserExpiresAt           string
+	BrowserRevoked             bool
+	Feedback                   *api.PreviewFeedback
+	FeedbackUnavailable        bool
+	FeedbackAction             string
+	FeedbackCSRF               string
+	NewFeedbackID              string
+	CanResolveFeedback         bool
 }
 
 // BuildPlanView is the dashboard-safe projection of api.BuildPlan. It
@@ -3720,12 +3800,44 @@ type AccountProviderRow struct {
 // It contains lifecycle and binding metadata only; provider credentials and
 // connection URLs are intentionally not part of the dashboard projection.
 type ManagedPostgresData struct {
-	Available bool
-	Error     string
-	Databases []ManagedPostgresDatabaseItem
+	Available    bool
+	Error        string
+	Databases    []ManagedPostgresDatabaseItem
+	Recovery     *ManagedPostgresRecoveryInbox
+	Organization *ManagedPostgresOrganization
 	// Overage is the compute overage form (ADR-20261025094915); nil hides it,
 	// as for Free plans and accounts without the postgres-overage capability.
 	Overage *ManagedPostgresOverageItem
+}
+
+type ManagedPostgresOrganization struct {
+	Name string
+	Slug string
+}
+
+// ManagedPostgresRecoveryInbox is the recorded recovery report and the brief
+// selected from that same authorized report.
+type ManagedPostgresRecoveryInbox struct {
+	Report             api.ManagedPostgresRecoveryReport
+	Path               string
+	Bindings           map[string]ManagedPostgresRecoveryBindings
+	Selected           *api.ManagedPostgresRecoveryItem
+	FollowUp           string
+	BackupFollowUp     string
+	HasPortableBackups bool
+	Unavailable        bool
+	BriefUnavailable   bool
+}
+
+// ManagedPostgresRecoveryBindings describes app locations for a reported database.
+type ManagedPostgresRecoveryBindings struct {
+	Locations   []ManagedPostgresRecoveryLocation
+	Unavailable bool
+}
+
+type ManagedPostgresRecoveryLocation struct {
+	App   string
+	Scope string
 }
 
 // ManagedPostgresOverageItem backs the compute overage form on
@@ -4030,7 +4142,7 @@ type StatelessClosedPath struct {
 // without re-importing imaged's StatefulBaseImageDenylist (which
 // would couple the dashboard to the build pipeline).
 var StatelessDenylist = []StatelessDenylistEntry{
-	{Name: "postgres", Hint: "use Neon (https://neon.tech) or Supabase Postgres"},
+	{Name: "postgres", Hint: "use Gregale managed PostgreSQL on the Hobby plan and up (gregale add postgres --app <slug>), or Neon (https://neon.tech) or Supabase Postgres"},
 	{Name: "redis", Hint: "use Upstash Redis (https://upstash.com)"},
 	{Name: "mysql", Hint: "use PlanetScale (https://planetscale.com)"},
 	{Name: "mariadb", Hint: "use PlanetScale (https://planetscale.com)"},
@@ -4089,13 +4201,16 @@ type StatelessData struct {
 // scope"); PR-8 ships the table so the customer can navigate to
 // an existing org first.
 type OrgListItem struct {
-	Slug      string
-	Name      string
-	Plan      string
-	Role      string
-	Personal  bool
-	SeatUsed  int
-	SeatLimit int // 0 when the org plan returns "personal org only"
+	Slug     string
+	Name     string
+	Plan     string
+	Role     string
+	Personal bool
+	// OwnsResources is set when the organization pays for its apps
+	// (ADR-202610171903); only then has it a usage report of its own.
+	OwnsResources bool
+	SeatUsed      int
+	SeatLimit     int // 0 when the org plan returns "personal org only"
 }
 
 // OrgListData is the /dashboard/orgs payload. Orgs already
@@ -4159,6 +4274,39 @@ type OrgAppItem struct {
 	CreatedAt string
 }
 
+// OrgUsageData is /dashboard/orgs/{slug}/usage: the month's attributed
+// usage cost by project, and by member for owners, admins and billing
+// members (ADR-20261203075738).
+type OrgUsageData struct {
+	OrgSlug    string
+	OrgName    string
+	Month      string
+	KnownUsage string
+	// Sections are by project, then (when ShowMembers) by creator and by
+	// deployer.
+	Sections []OrgUsageSection
+	// ShowMembers is set for roles that may see members' usage.
+	ShowMembers bool
+	// BilledToMembers is set for an organization that does not own its
+	// resources: its apps bill to the members who created them.
+	BilledToMembers bool
+	Error           string
+}
+
+// OrgUsageSection is one grouping of the usage page.
+type OrgUsageSection struct {
+	Title string
+	Rows  []OrgUsageRow
+}
+
+// OrgUsageRow is one project, member or other bucket of the usage page.
+type OrgUsageRow struct {
+	Name    string
+	Kind    string
+	NetCost string
+	Share   string
+}
+
 // OrgDetailData is the /dashboard/orgs/{slug} payload. The page
 // fetches apps, members, invitations, and activity via the store directly
 // (apid is the dashboard's data layer — no reverse-call needed because the
@@ -4189,7 +4337,14 @@ type OrgDetailData struct {
 	ActivityNextURL    string
 	ActivityError      string
 	CallersRole        string
-	Error              string
+	// MultipleOwners shows Add as owner next to members
+	// (org_multiple_owners, ADR-20261201201442).
+	MultipleOwners bool
+	// RemovableOwners shows Remove as owner next to owners; it needs
+	// MultipleOwners and a second owner, since the last owner stays.
+	RemovableOwners  bool
+	Error            string
+	PostgresRecovery bool
 	// GitHub is the company's own GitHub installations (ADR-20261110200000).
 	GitHub *OrgGitHubSection
 }
@@ -4233,6 +4388,17 @@ type EdgeRuleSuggestionView struct {
 	// Alternative is a softer recipe for the same observation, such as a
 	// challenge instead of a rate limit (ADR-831 amendment 7).
 	Alternative *EdgeRuleSuggestionView
+}
+
+// EdgeWAFPromotionView offers to switch one WAF rule whose review is clean
+// to block (ADR-20261020105000 amendment 2). LowersParanoia: block runs at
+// paranoia level 1.
+type EdgeWAFPromotionView struct {
+	RuleID         string
+	Name           string
+	Mode           string
+	Reason         string
+	LowersParanoia bool
 }
 
 // EdgeRuleSuggestionField is one pre-filled recipe parameter.

@@ -1,0 +1,77 @@
+name: "Gregale route release review"
+description: "Save a settled route review and apply the selected release gate"
+author: "Gregale"
+
+inputs:
+  app:
+    description: "Gregale app slug"
+    required: true
+  environment:
+    description: "Registered environment slug or explicit default for a standalone app"
+    required: true
+  baseline:
+    description: "Baseline deployment UUID"
+    required: true
+  candidate:
+    description: "Candidate deployment UUID"
+    required: true
+  from:
+    description: "Inclusive RFC3339 start of the shared canary window on a whole UTC minute"
+    required: true
+  until:
+    description: "Exclusive RFC3339 end of the closed canary window on a whole UTC minute"
+    required: true
+  api-key:
+    description: "Gregale bearer authorized to read and save reviews in this app and environment"
+    required: true
+  api-base:
+    description: "Trusted Gregale API origin"
+    required: false
+    default: "https://api.gregale.dev"
+  cli:
+    description: "Path to a trusted installed Gregale CLI with --save-review, --evidence-sha256, and --require-current support"
+    required: false
+    default: "gregale"
+  mode:
+    description: "Release gate mode: report-only, regression-only, or strict"
+    required: false
+    default: "strict"
+
+outputs:
+  status:
+    description: "Review status of passed, blocked, or failed"
+    value: ${{ steps.review.outputs.status }}
+  evidence-sha256:
+    description: "Digest of the saved review, including when the review blocks the release"
+    value: ${{ steps.review.outputs.evidence-sha256 }}
+  release-url:
+    description: "Candidate release page in the Gregale console"
+    value: ${{ steps.review.outputs.release-url }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Review and save route evidence
+      id: review
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        GREGALE_TOKEN: ${{ inputs.api-key }}
+        GREGALE_API_URL: ${{ inputs.api-base }}
+        REVIEW_CLI: ${{ inputs.cli }}
+        REVIEW_APP: ${{ inputs.app }}
+        REVIEW_ENVIRONMENT: ${{ inputs.environment }}
+        REVIEW_BASELINE: ${{ inputs.baseline }}
+        REVIEW_CANDIDATE: ${{ inputs.candidate }}
+        REVIEW_FROM: ${{ inputs.from }}
+        REVIEW_UNTIL: ${{ inputs.until }}
+        REVIEW_MODE: ${{ inputs.mode }}
+      run: python3 "$ACTION_PATH/src/review.py"
+    - name: Upload saved route review
+      if: ${{ !cancelled() && steps.review.outputs.evidence-path != '' }}
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: ${{ steps.review.outputs.artifact-name }}
+        path: ${{ steps.review.outputs.evidence-path }}
+        if-no-files-found: error
+        retention-days: 14

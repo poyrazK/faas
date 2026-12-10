@@ -58,6 +58,14 @@ func (s *server) whoami(w http.ResponseWriter, r *http.Request, acct state.Accou
 			api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Forbidden", "app-bound principal is no longer available"))
 			return
 		}
+		if api.IsAppLogsOnlyScope(p.Key.Scopes) {
+			writeJSON(w, http.StatusOK, struct {
+				ID        string              `json:"id"`
+				KeyScopes []string            `json:"key_scopes"`
+				KeyApp    api.AppAgentBinding `json:"key_app"`
+			}{acct.ID, p.Key.Scopes, api.AppAgentBinding{ID: app.ID, Slug: app.Slug}})
+			return
+		}
 		limits := s.accountResponse(r.Context(), acct, r).Limits
 		writeJSON(w, http.StatusOK, api.AccountResponse{ID: acct.ID, Plan: string(acct.Plan), Status: string(acct.Status), Limits: limits, KeyScopes: p.Key.Scopes, KeyApp: &api.AppAgentBinding{ID: app.ID, Slug: app.Slug}})
 		return
@@ -833,6 +841,9 @@ func (s *server) createImageDeployment(w http.ResponseWriter, r *http.Request, a
 	}
 	var publishedPrevious state.Deployment
 	if published {
+		if handled := s.replyActiveProjectImagePublication(w, r, app, req); handled {
+			return
+		}
 		image, p := validatePublishedImage(app, req.Image)
 		if p != nil {
 			api.WriteProblem(w, p)
@@ -1020,7 +1031,7 @@ func (s *server) createImageDeployment(w http.ResponseWriter, r *http.Request, a
 	if activityOutboxID > 0 {
 		s.deliverOrgActivityOutbox(r.Context(), activityOutboxID)
 	}
-	s.auditDeploymentSchedule(r, acct, app, d, scheduleResult)
+	s.auditDeploymentSchedule(r, acct, app, d, sched, scheduleResult)
 	notifyAndAuditDeployment(r, s, acct, app, d, prev, &req)
 	writeJSON(w, http.StatusAccepted, s.deploymentResponse(r.Context(), d, app))
 }

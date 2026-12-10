@@ -88,6 +88,11 @@ func newHooksClient(t *testing.T, fake *hooksAPI, base string) *api.Client {
 		case r.URL.Path == "/v1/crons" && r.Method == http.MethodPost:
 			var req api.CreateCronRequest
 			_ = json.Unmarshal(body, &req)
+			if len(req.Command) == 0 && req.TimeoutSeconds != 0 {
+				// apid refuses command options on a path cron.
+				api.WriteProblem(w, api.ErrValidation("command options require a non-empty command"))
+				return
+			}
 			cron := api.CronResponse{ID: "cron-1", AppID: req.AppID, Schedule: req.Schedule, Path: req.Path, TimeoutSeconds: req.TimeoutSeconds, Enabled: true}
 			fake.crons = append(fake.crons, cron)
 			_ = json.NewEncoder(w).Encode(cron)
@@ -221,7 +226,7 @@ func TestDataAPIMonthlyCapsNeedRuntimeReports(t *testing.T) {
 // A drain schedule is one cron on the drain path; enable creates or changes
 // it, off and disable remove it.
 func TestDataAPIHooksDrainSchedule(t *testing.T) {
-	fake := &hooksAPI{}
+	fake := &hooksAPI{status: &api.DataAPIStatus{RuntimeReports: api.DataAPIRuntimeReportsAvailable}}
 	client := newHooksClient(t, fake, "https://api.gregale.example")
 	t.Setenv("FAAS_API", "https://api.gregale.example")
 	ctx := context.Background()
@@ -232,7 +237,7 @@ func TestDataAPIHooksDrainSchedule(t *testing.T) {
 	if err != nil || receipt.DrainEvery != "5m" || len(fake.crons) != 1 {
 		t.Fatalf("enable %+v %v %+v", receipt, err, fake.crons)
 	}
-	if cron := fake.crons[0]; cron.Path != api.DataAPIChangeHooksDrainPath || cron.AppID != "8c0a63d2-5a7e-4b8f-9a55-2f8a3c1d9e01" || cron.TimeoutSeconds != int(api.DataAPIChangeHooksDrainCronTimeout/time.Second) {
+	if cron := fake.crons[0]; cron.Path != api.DataAPIChangeHooksDrainPath || cron.AppID != "8c0a63d2-5a7e-4b8f-9a55-2f8a3c1d9e01" || cron.TimeoutSeconds != 0 {
 		t.Fatalf("cron %+v", cron)
 	}
 	if err := main.ApplyDataAPIDrainSchedule(ctx, client, &receipt, "0 * * * *", "1h"); err != nil || len(fake.crons) != 1 || fake.crons[0].Schedule != "0 * * * *" {

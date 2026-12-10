@@ -422,6 +422,9 @@ func devSetupNextSteps(receipt devSetupReceipt, start bool) []string {
 }
 
 func devSetupProfileArgs(args []string) []string {
+	if len(args) == 0 {
+		return args
+	}
 	if profile := currentProfile(); profile != "default" || profileOverride != "" {
 		return append([]string{args[0], "--profile", profile}, args[1:]...)
 	}

@@ -297,18 +297,16 @@ type requestContext struct {
 	overlayCopyVersion string
 	// read is set when the cached read admission let this GET or HEAD
 	// through; its counts are then batched instead of written.
-	read *objectstorage.AdmittedRead
+	read           *objectstorage.AdmittedRead
+	readPartNumber int32
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), h.transferTimeout)
+	parent := r.Context()
+	ctx, cancel := context.WithTimeout(parent, h.transferTimeout)
 	defer cancel()
 	r = r.WithContext(ctx)
 	h.setTransferDeadlines(w, ctx)
-	if r.Body != nil && r.Body != http.NoBody {
-		deadline, _ := ctx.Deadline()
-		r.Body = newProgressBody(w, h.transfers.ReadCloser(ctx, r.Body, objectstorage.TransferUpload), deadline)
-	}
 	requestID := strings.ReplaceAll(uuid.NewString(), "-", "")
 	w.Header().Set("Server", "Gregale")
 	w.Header().Set("x-amz-request-id", requestID)
@@ -332,6 +330,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Has(UploadGrantQueryParameter) {
+		h.setTransferBody(w, r)
 		h.serveUploadGrant(w, r, requestID)
 		return
 	}
@@ -364,6 +363,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	credential, bucket := resolved.credential, resolved.bucket
+	backupTransfer := credential.PostgresBackupURL()
+	if backupTransfer {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(parent, api.ObjectPostgresBackupTransferTimeout)
+		defer stop()
+		r = r.WithContext(ctx)
+	}
 	if fence, ok := credentialOrgFence(credential, bucket); ok {
 		fenced, release := state.WithOrgAccessFence(ctx, fence)
 		defer release(nil)
@@ -391,6 +397,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeS3Error(w, http.StatusForbidden, "AccessDenied", "Access Denied.", r.URL.Path, requestID)
 		return
 	}
+	if backupTransfer {
+		// Only a verified, key-bound request may extend the socket deadlines.
+		h.setTransferDeadlines(w, ctx)
+	}
+	h.setTransferBody(w, r)
 	if h.routeWriteReceipt(w, r, requestContext{requestID: requestID, credential: credential, bucket: bucket, signature: parsed}) {
 		return
 	}
@@ -425,6 +436,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.touchResolvedCredential(r, credential)
 	request := requestContext{requestID: requestID, credential: credential, bucket: bucket, provider: backend.Provider, signature: parsed, streaming: streaming, encryptionConfig: backend.Encryption, objectLockConfig: backend.ObjectLock}
+	if credential.URL != nil && credential.URL.SingleUseDownload {
+		claims := h.claimDownloadURL(w, r, request)
+		if claims == nil {
+			return
+		}
+		defer h.finishDownloadURL(ctx, claims, request)
+	}
 	h.route(w, r, request)
 }
 
@@ -653,15 +671,28 @@ func (h *Handler) routeObject(w http.ResponseWriter, r *http.Request, req reques
 			h.deleteVersion(w, r, req, key, query.Get("versionId"))
 			return
 		}
-		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || !queryKeysOnly(query, "versionId") {
+		if (r.Method != http.MethodGet && r.Method != http.MethodHead) ||
+			!queryKeysOnly(query, "versionId", "partNumber", responseDispositionQuery) ||
+			len(query[responseDispositionQuery]) > 1 || (query.Has("partNumber") && query.Has(responseDispositionQuery)) {
 			h.unsupported(w, r, req.requestID)
 			return
 		}
-		if query.Get("versionId") == "" {
+		if len(query["versionId"]) != 1 || query.Get("versionId") == "" {
 			writeS3Error(w, 400, "InvalidArgument", "The version ID is invalid.", r.URL.Path, req.requestID)
 			return
 		}
-		if !h.require(w, req, state.ObjectBucketPermissionRead, r.URL.Path) {
+		if query.Has("partNumber") {
+			if req.credential.URL == nil || req.credential.URL.DownloadPart == nil {
+				h.unsupported(w, r, req.requestID)
+				return
+			}
+			part, ok := objectPartReadNumber(w, r, req.requestID)
+			if !ok {
+				return
+			}
+			req.readPartNumber = part
+		}
+		if !h.require(w, req, state.ObjectBucketPermissionRead, r.URL.Path) || !admitResponseDisposition(w, r, req, query) {
 			return
 		}
 		h.download(w, r, req, key)
@@ -710,7 +741,13 @@ func (h *Handler) routeObject(w http.ResponseWriter, r *http.Request, req reques
 		h.initiateMultipart(w, r, req)
 		return
 	}
-	if len(query) != 0 {
+	if query.Has("partNumber") && len(query) == 1 && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		part, ok := objectPartReadNumber(w, r, req.requestID)
+		if !ok {
+			return
+		}
+		req.readPartNumber = part
+	} else if len(query) != 0 && !dispositionOverrideQuery(r, query) {
 		h.unsupported(w, r, req.requestID)
 		return
 	}
@@ -720,7 +757,7 @@ func (h *Handler) routeObject(w http.ResponseWriter, r *http.Request, req reques
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		if !h.require(w, req, state.ObjectBucketPermissionRead, r.URL.Path) || !h.admitRead(w, r, &req, key) {
+		if !h.require(w, req, state.ObjectBucketPermissionRead, r.URL.Path) || !admitResponseDisposition(w, r, req, query) || !h.admitRead(w, r, &req, key) {
 			return
 		}
 		h.download(w, r, req, key)
@@ -856,20 +893,20 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request, req requestCont
 	if req.credential.URL == nil && !h.checkWritePressure(w, r, req, "put", r.ContentLength) {
 		return
 	}
-	file, cleanup, ok := h.stageUpload(w, r, req)
-	if !ok {
+	upload := h.stageUpload(w, r, req)
+	if upload == nil {
 		return
 	}
-	defer cleanup()
+	defer upload.cleanup()
 	if _, ok := req.provider.(objectstorage.TrackedObjectPresigner); ok || req.credential.URL != nil {
-		h.performTrackedGatewayPut(w, r, req, key, file, metadata)
+		h.performTrackedGatewayPut(w, r, req, key, upload, metadata)
 		return
 	}
 	if !req.encryption.Empty() {
 		h.unsupported(w, r, req.requestID)
 		return
 	}
-	h.performLegacyGatewayPut(w, r, req, key, file, metadata)
+	h.performLegacyGatewayPut(w, r, req, key, upload.file, metadata)
 }
 
 func (h *Handler) deleteObjects(w http.ResponseWriter, r *http.Request, req requestContext) {
@@ -1039,7 +1076,7 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request, req requestCo
 	if !h.recordProviderRequest(w, r, req) {
 		return
 	}
-	response, err := h.client.Do(upstream)
+	response, err := h.transferClient(req.credential).Do(upstream)
 	objectstorage.NormalizeProviderResponse(req.provider, response)
 	if err != nil {
 		h.providerError(w, r, req, objectstorage.ErrUnavailable, key)
@@ -1048,7 +1085,8 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request, req requestCo
 	defer h.closeResponseBody(response.Body, req.requestID)
 	// A key an environment branch never wrote reads through to its parent's
 	// bucket (ADR-20261031193635); a delete marker is the branch's own delete.
-	if native == "" && response.StatusCode == http.StatusNotFound && response.Header.Get("X-Amz-Delete-Marker") == "" &&
+	if native == "" && (req.credential.URL == nil || req.credential.URL.DownloadPart == nil && req.credential.URL.JobArtifact == nil) &&
+		response.StatusCode == http.StatusNotFound && response.Header.Get("X-Amz-Delete-Marker") == "" &&
 		h.readThroughOverlay(w, r, req, key) {
 		return
 	}
@@ -1208,7 +1246,7 @@ func keepEdgeFromRewritingHTML(headers http.Header, profile string) {
 }
 
 func copyObjectHeaders(dst, src http.Header) {
-	for _, name := range []string{"Accept-Ranges", "Cache-Control", "Content-Disposition", "Content-Encoding", "Content-Language", "Content-Length", "Content-Range", "Content-Type", "ETag", "Expires", "Last-Modified", "X-Amz-Checksum-Crc32", "X-Amz-Checksum-Crc32c", "X-Amz-Checksum-Crc64nvme", "X-Amz-Checksum-Sha1", "X-Amz-Checksum-Sha256", "X-Amz-Checksum-Type"} {
+	for _, name := range []string{"Accept-Ranges", "Cache-Control", "Content-Disposition", "Content-Encoding", "Content-Language", "Content-Length", "Content-Range", "Content-Type", "ETag", "Expires", "Last-Modified", "X-Amz-Checksum-Crc32", "X-Amz-Checksum-Crc32c", "X-Amz-Checksum-Crc64nvme", "X-Amz-Checksum-Sha1", "X-Amz-Checksum-Sha256", "X-Amz-Checksum-Type", multipartPartsCountHeader} {
 		if value := src.Get(name); value != "" {
 			dst.Set(name, value)
 		}
@@ -1374,6 +1412,7 @@ func IsLoopbackAddress(address string) bool {
 func (h *Handler) writeGatewayRead(w http.ResponseWriter, r *http.Request, req requestContext, key string, response *http.Response) {
 	if response.StatusCode == http.StatusNotModified || response.StatusCode == http.StatusPreconditionFailed {
 		copyObjectHeaders(w.Header(), response.Header)
+		applyResponseDisposition(w.Header(), r)
 		setURLDownloadHeaders(w.Header(), r, req)
 		sandboxObjectResponse(w.Header())
 		keepEdgeFromRewritingHTML(w.Header(), h.registry.Transfer.Profile)
@@ -1381,7 +1420,23 @@ func (h *Handler) writeGatewayRead(w http.ResponseWriter, r *http.Request, req r
 		w.WriteHeader(response.StatusCode)
 		return
 	}
+	if req.readPartNumber != 0 {
+		switch response.StatusCode {
+		case http.StatusNotImplemented, http.StatusRequestedRangeNotSatisfiable:
+			writeObjectPartReadError(w, r, req.requestID, response.StatusCode)
+			return
+		}
+		if response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices &&
+			!validObjectPartReadResponse(response, req.readPartNumber) {
+			h.providerError(w, r, req, objectstorage.ErrUnavailable, key)
+			return
+		}
+	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		if u := req.credential.URL; u != nil && u.Request.PartResumeRange != nil && response.StatusCode == http.StatusNotImplemented {
+			h.unsupported(w, r, req.requestID)
+			return
+		}
 		h.providerHTTPError(w, r, req, response.StatusCode, key)
 		return
 	}
@@ -1392,6 +1447,14 @@ func (h *Handler) writeGatewayRead(w http.ResponseWriter, r *http.Request, req r
 	if err != nil {
 		h.providerError(w, r, req, err, key)
 		return
+	}
+	if req.credential.URL != nil && req.credential.URL.JobArtifact != nil {
+		staged, cleanup, ok := h.stageJobArtifact(w, r, req, response)
+		if !ok {
+			return
+		}
+		defer cleanup()
+		response.Body = staged
 	}
 	if r.Method == http.MethodGet && h.registry.Accounting.GatewaySafety() {
 		reserved := error(state.ErrObjectUsageStale)
@@ -1406,10 +1469,11 @@ func (h *Handler) writeGatewayRead(w http.ResponseWriter, r *http.Request, req r
 		}
 	}
 	copyObjectHeaders(w.Header(), response.Header)
+	applyResponseDisposition(w.Header(), r)
 	setURLDownloadHeaders(w.Header(), r, req)
 	sandboxObjectResponse(w.Header())
 	keepEdgeFromRewritingHTML(w.Header(), h.registry.Transfer.Profile)
-	if req.credential.URL != nil && req.credential.URL.Request.ChecksumMode != "" {
+	if u := req.credential.URL; u != nil && (u.Request.ChecksumMode != "" || u.DownloadPart != nil) {
 		w.Header().Set("Cache-Control", "private, no-store, no-transform")
 	}
 	writeEncryptionHeaders(w.Header(), encryption)

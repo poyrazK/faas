@@ -67,7 +67,9 @@ def plan_renames(branch: list[str], main: list[str], now: datetime,
     """Return old filename -> new filename for branch migrations that main's
     newest migration now precedes or ties. Order among the branch's own
     migrations is kept; new versions share a fresh timestamp and count up
-    from 100 in steps of 100 so later hand-inserts still fit.
+    from 100 in steps of 100 so later hand-inserts still fit. The count is the
+    version's three millisecond digits, so more than 9 migrations step by 10
+    and more than 99 by 1.
 
     The stamp is the current UTC time. When main already holds a version
     stamped later than the clock, the stamp is that version plus a random
@@ -84,9 +86,12 @@ def plan_renames(branch: list[str], main: list[str], now: datetime,
     if stamp + "000" <= newest_main:
         ahead = datetime.strptime(newest_main[:14], "%Y%m%d%H%M%S") + timedelta(seconds=jitter())
         stamp = ahead.strftime("%Y%m%d%H%M%S")
+    if len(mine) > 999:
+        raise SystemExit(f"migrations-land: {len(mine)} migrations do not fit one timestamp's 999 versions")
+    step = 100 if len(mine) <= 9 else 10 if len(mine) <= 99 else 1
     renames = {}
     for i, (version, rest) in enumerate(mine, start=1):
-        renames[f"{version}_{rest}"] = f"{stamp}{i * 100:03d}_{rest}"
+        renames[f"{version}_{rest}"] = f"{stamp}{i * step:03d}_{rest}"
     return renames
 
 

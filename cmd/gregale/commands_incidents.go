@@ -130,14 +130,27 @@ func cmdIncidentsShow(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	d, err := client.GetIncident(context.Background(), fs.Arg(0))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	d, err := client.GetIncident(ctx, fs.Arg(0))
 	if err != nil {
 		return printErr("Could not read the incident", err)
 	}
+	var repair *incidentRepairProgress
+	if _, valid := api.RegressionIncidentKey(d.Incident.ID); valid && d.Incident.ID == fs.Arg(0) &&
+		d.Incident.Source == api.IncidentSourceRegression && d.Regression != nil {
+		repair = readIncidentRepairProgress(ctx, client, d)
+	}
 	if jsonOutput {
-		return jsonOut(writeJSON(d))
+		return jsonOut(writeJSON(struct {
+			api.IncidentDetail
+			Repair *incidentRepairProgress `json:"repair_progress,omitempty"`
+		}{d, repair}))
 	}
 	renderIncident(osStdout, d, time.Now())
+	if repair != nil {
+		renderIncidentRepairProgress(osStdout, *repair)
+	}
 	return 0
 }
 
@@ -155,6 +168,18 @@ func renderIncident(w io.Writer, d api.IncidentDetail, now time.Time) {
 	}
 	if inc.Metric != "" {
 		_, _ = fmt.Fprintf(w, "  metric    %s\n", inc.Metric)
+	}
+	if regression := d.Regression; regression != nil {
+		_, _ = fmt.Fprintf(w, "  route     %s\n  release   %s\n  baseline  %s\n  HTTP 5xx  %.2f%% → %.2f%% (%d failed requests)\n",
+			regression.Route, regression.DeploymentID, regression.BaselineDeploymentID,
+			regression.BaselineErrorRatePct, regression.ErrorRatePct, regression.ErrorCount)
+		if sample := regression.Sample; sample != nil && sample.Retained {
+			_, _ = fmt.Fprintf(w, "  request   %s returned HTTP %d\n  gregale debug requests inspect %s %s\n",
+				sample.TelemetryID, sample.HTTPStatus, inc.App, sample.TelemetryID)
+		}
+		if inc.Status == api.IncidentStatusOpen && regression.RollbackPath() != "" {
+			_, _ = fmt.Fprintf(w, "  review    gregale release rollback --from-incident %s\n", inc.ID)
+		}
 	}
 	if inc.Impact != "" {
 		_, _ = fmt.Fprintf(w, "  impact    %s\n", inc.Impact)

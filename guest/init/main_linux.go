@@ -75,6 +75,9 @@ const (
 // main is guest PID 1. Any fatal error here panics the VM (panic=1 in boot args
 // reboots it), which schedd observes as a failed wake.
 func main() {
+	if os.Getpid() != 1 && filepath.Base(os.Args[0]) == "gregale" {
+		os.Exit(runSandboxCLI(os.Args[1:], os.Stdout, os.Stderr, dialSandboxCLIHost))
+	}
 	// PostgreSQL's archive_command and restore_command run guest-init as an
 	// ordinary process (ADR-1027); only PID 1 boots.
 	if os.Getpid() != 1 && len(os.Args) > 1 && os.Args[1] == "archive-wal" {
@@ -91,9 +94,17 @@ func main() {
 	if os.Getenv(dependencyInputsHelperEnv) == nextStandaloneHelperValue && os.Getpid() != 1 {
 		os.Exit(runNextStandalone(os.Args[1:]))
 	}
+	if os.Getenv(dependencyInputsHelperEnv) == nodeTraceHelperValue && os.Getpid() != 1 {
+		os.Exit(runNodeTrace(os.Args[1:]))
+	}
 	// A re-executed copy-out child (ADR-1037) never boots.
 	if len(os.Args) > 0 && os.Args[0] == appTaskCopyOutHelperArg0 && os.Getpid() != 1 {
 		os.Exit(runCopyOutHelper(os.Args[1:]))
+	}
+	// Nor does the helper that sets an app's Compose ulimits and execs it
+	// (ADR-20261208170000).
+	if len(os.Args) > 0 && os.Args[0] == appUlimitHelperArg0 && os.Getpid() != 1 {
+		os.Exit(runUlimitExecHelper(os.Args[1:]))
 	}
 	// Nor does a debug session's helper (ADR-20261117070620).
 	if len(os.Args) > 0 && os.Args[0] == appTaskDebugHelperArg0 && os.Getpid() != 1 {
@@ -401,6 +412,11 @@ func boot() error {
 	_ = f.Close()
 	if err != nil {
 		return err
+	}
+	if err := applyComposeHosts(guestHostsPath, manifest); err != nil {
+		// Like the platform's own hosts entries, a failure only logs: the
+		// app may not need the names (ADR-20261208090000).
+		slog.Default().Warn("compose hostname and extra_hosts", "err", err)
 	}
 	// ADR-047 (amended 2026-11-12): watch state-shaped directories,
 	// including data/ and db/ under the app's working directory, and ship
@@ -771,6 +787,11 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 		cmd.Env = append(cmd.Env, SecretsReloadReadyEnv+"="+guestReadyPath)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: execProcessCredential(credential)}
+	// Compose ulimits (ADR-20261208170000): the app starts through a helper
+	// that sets them and execs it, under the same pid.
+	if err := applyAppUlimits(cmd, m.Ulimits); err != nil {
+		return fmt.Errorf("run app: ulimits: %w", err)
+	}
 	// ADR-051 Phase 4: expose the forked cmd to the supervisor so
 	// runCharacterizationForSup can read the PID via LastAppPID().
 	// The supervisor's Run() loop captures the cmd at every
@@ -1227,6 +1248,11 @@ func runBuildOnce(m api.BuildManifest) error {
 		if out, err := exec.Command("/bin/tar", "-xaf", m.SourceTarPath, "-C", m.BuildContext).CombinedOutput(); err != nil {
 			return writeAndPoweroff(m, fmt.Errorf("tar extract: %w (%s)", err, out), "")
 		}
+		// Staged local build contexts (ADR-20261209090000) leave the build
+		// context first, so flattening and the main context ignore them.
+		if err := extractBuildContexts(m.BuildContext, buildContextsRoot); err != nil {
+			return writeAndPoweroff(m, err, "")
+		}
 		// The legacy packer wraps a self-contained source directory in one
 		// transport directory. Only flatten when the build context and
 		// working directory are the same; a workspace build must preserve
@@ -1240,6 +1266,11 @@ func runBuildOnce(m api.BuildManifest) error {
 		// packages, without erasing executable bits or following symlinks.
 		if err := prepareBuildSourceModes(m.BuildContext); err != nil {
 			return writeAndPoweroff(m, fmt.Errorf("prepare source modes and times: %w", err), "")
+		}
+		if _, err := os.Stat(buildContextsRoot); err == nil {
+			if err := prepareBuildSourceModes(buildContextsRoot); err != nil {
+				return writeAndPoweroff(m, fmt.Errorf("prepare build context modes and times: %w", err), "")
+			}
 		}
 	}
 
@@ -1496,6 +1527,9 @@ func runBuildOnce(m api.BuildManifest) error {
 	}
 
 	secretEnv, secretErr := buildSecretEnv(m)
+	if secretErr == nil {
+		secretErr = writeInlineDockerfile(m, buildInlineDockerfileDir)
+	}
 	if secretErr != nil {
 		if restoreRailpackConfig != nil {
 			_ = restoreRailpackConfig()
@@ -2088,12 +2122,12 @@ func buildArgv(m api.BuildManifest) []string {
 			"/usr/local/bin/buildctl", "--addr", "unix:///run/buildkit/buildkitd.sock", "build",
 			"--frontend", "dockerfile.v0",
 			"--local", "context=" + contextDir,
-			"--local", "dockerfile=" + m.Workdir,
+			"--local", "dockerfile=" + buildDockerfileDir(m),
 		}
 		if m.BuildDependencyDigest != "" {
 			argv = append(argv, "--no-cache")
 		}
-		if m.DockerfilePath != "" {
+		if m.DockerfilePath != "" && m.DockerfileBuild.InlineDockerfile() == "" {
 			argv = append(argv, "--opt", "filename="+m.DockerfilePath)
 		}
 		if m.DockerfileBuild != nil && m.DockerfileBuild.Target != "" {
@@ -2112,6 +2146,16 @@ func buildArgv(m api.BuildManifest) []string {
 			for i, secret := range m.DockerfileBuild.Secrets {
 				argv = append(argv, "--secret", "id="+secret.ID+",env="+buildSecretEnvName(i))
 			}
+			// build.ssh (ADR-20261207173000): buildctl loads each key file
+			// into the agent it forwards for that id.
+			for i, key := range m.DockerfileBuild.SSH {
+				argv = append(argv, "--ssh", key.ID+"="+buildSSHKeyPath(i))
+			}
+			// build.cache_from, network, extra_hosts, shm_size, ulimits and
+			// labels (ADR-20261208130000).
+			argv = append(argv, m.DockerfileBuild.BuildKitArgs()...)
+			// build.additional_contexts (ADR-20261209090000).
+			argv = append(argv, buildContextArgs(m)...)
 		}
 		for _, key := range publicBuildURLKeys(m.PublicBuildURLs) {
 			argv = append(argv, "--opt", "build-arg:"+key+"="+m.PublicBuildURLs[key])
@@ -2146,6 +2190,17 @@ func buildArgv(m api.BuildManifest) []string {
 		// Never fails the build; see runNextStandalone.
 		prepare += " && { " + dependencyInputsHelperEnv + "=" + nextStandaloneHelperValue + " /proc/1/exe " +
 			shellQuote(planPath) + " " + shellQuote(m.Workdir) + " " + strconv.Itoa(m.AppLayerMaxMB) + " || true; }"
+	}
+	if nodeTraceBuild(m) {
+		// After the Next.js stamp, which the trace leaves to Next; never
+		// fails the build (runNodeTrace).
+		if script, err := writeNodeTraceScript(planPath, m.NodeTraceScript); err != nil {
+			fmt.Fprintf(os.Stderr, "Node dependency trace not applied: %v\n", err)
+		} else {
+			prepare += " && { " + dependencyInputsHelperEnv + "=" + nodeTraceHelperValue + " /proc/1/exe " +
+				shellQuote(planPath) + " " + shellQuote(m.Workdir) + " " + shellQuote(script) + " " +
+				shellQuote(m.StartCommand) + " " + shellQuote(m.ReleaseCommand) + " || true; }"
+		}
 	}
 	if len(m.PublicBuildURLs) > 0 || m.BuildDependencyDigest != "" {
 		prepare += " && " + dependencyInputsHelperEnv + "=" + publicBuildURLsHelperValue + " /proc/1/exe " + shellQuote(planPath)
@@ -3027,6 +3082,13 @@ func pivotInto(root string) error {
 	}
 	if err := syscall.Chdir("/"); err != nil {
 		return err
+	}
+	// Sandbox sessions share the original executable with their CLI.
+	// Bind it while the runtime base is still mounted under oldroot.
+	if _, err := os.Stat("/" + sandboxManifestRelativePath); err == nil {
+		if err := installSandboxCLI(); err != nil {
+			slog.Default().Warn("sandbox: install Gregale CLI", "err", err)
+		}
 	}
 	// Detach the old root lazily.
 	_ = syscall.Unmount("/oldroot", syscall.MNT_DETACH)

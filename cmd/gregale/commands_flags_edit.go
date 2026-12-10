@@ -78,9 +78,18 @@ func cmdFlagsEdit(verb string, args []string) int {
 	owner := fs.String("owner", "", "who decides about the flag: a team or an email")
 	expires := fs.String("expires", "", "expiry date YYYY-MM-DD, or 'never' to clear")
 	all := fs.Bool("all", false, "stale: list every flag, not only those needing attention")
+	_ = fs.Bool("yes", false, "accepted for consistency; rm does not prompt")
 	edgePath := fs.String("path", "", "edge: the routed path, /page or /prefix/*")
 	edgeVariant := fs.String("variant", "", "edge: the variant the route rewrites")
 	edgeRewrite := fs.String("rewrite", "", "edge: the path the variant serves instead")
+	stages := fs.String("stages", "", "rollout set: staged rollout percentages, e.g. 5,25,50,100; 'none' drops the plan")
+	every := fs.Duration("every", 0, "rollout set: advance a stage after this healthy window (default: manual, gregale flag promote)")
+	metric := fs.String("metric", "", "rollout set: track() event a stage may not make worse")
+	maxDecrease := fs.Float64("max-decrease", 0, "rollout set: conversion points the metric may drop (default 1)")
+	minUnits := fs.Int("min-units", 0, "rollout set: customers each group needs before the metric decides (default 100)")
+	minRequests := fs.Int64("min-requests", 0, "rollout set: requests a stage needs before it advances (default 100)")
+	maxErrorRate := fs.String("max-error-rate", "", "rollout set: highest 5xx rate a stage may show, percent (default 1)")
+	maxP95 := fs.Duration("max-p95", 0, "rollout set: highest p95 latency a stage may show (default 2s)")
 	var customers, attrs repeatedFlag
 	fs.Var(&customers, "customer", "platform customer UUID (repeatable)")
 	fs.Var(&attrs, "attr", "attribute condition NAME=V1,V2, NAME!=V1,V2 or NAME$=SUFFIX (repeatable)")
@@ -95,12 +104,8 @@ func cmdFlagsEdit(verb string, args []string) int {
 	case "percent":
 		want = 2
 	}
-	if *project == "" {
-		// Prod hunt r43: a linked checkout names its project.
-		if linked, linkErr := linkedProjectSlug("."); linkErr == nil {
-			*project = linked
-		}
-	}
+	// Prod hunt r43: a linked checkout names its project.
+	defaultLinkedProject(project)
 	if *project == "" || *environment == "" || len(positionals) != want {
 		// `flag list` printed "needs --project and --project" (prod hunt r43).
 		need := "--project (or a linked checkout)"
@@ -165,7 +170,14 @@ func cmdFlagsEdit(verb string, args []string) int {
 			printCommandValidation(os.Stderr, "gregale flag rollout set: %v\n", err)
 			return 1
 		}
-		edit = flagsPercent(key, bp)
+		edit, err = flagsRolloutEdit(key, bp, fs, rolloutOptions{
+			stages: *stages, every: *every, metric: *metric, maxDecrease: *maxDecrease, minUnits: *minUnits,
+			minRequests: *minRequests, maxErrorRate: *maxErrorRate, maxP95: *maxP95,
+		})
+		if err != nil {
+			printCommandValidation(os.Stderr, "gregale flag rollout set: %v\n", err)
+			return 1
+		}
 	case "rule-add":
 		rule, err := flagsRuleFromOptions(*ruleID, customers, *group, attrs, *percent, *value, fs)
 		if err != nil {

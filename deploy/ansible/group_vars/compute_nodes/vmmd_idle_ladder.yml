@@ -42,6 +42,10 @@
 # restart and kept by this file. Compress stays off: the OVH nodes have no
 # zswap role and a 100 GB admission ceiling each, so idle RAM is not what
 # binds there.
+# Step 4 (2026-12-06): compress on both OVH nodes. Apps and sandbox sessions
+# now share compute nodes (owner, 2026-12-06), so idle RAM binds, and both
+# nodes run the zswap role (bhs-3 with the sandbox sizing; bhs-2 joins it
+# with #8543, whose 64 GB slots file lands in the same rollout).
 vmmd_idle_ladder_observe_nodes:
   - bhs-2.faas
   - bhs-3.faas
@@ -51,7 +55,9 @@ vmmd_idle_ladder_on_nodes:
 vmmd_idle_ladder_apps_nodes:
   - bhs-2.faas
   - bhs-3.faas
-vmmd_idle_ladder_compress_nodes: []
+vmmd_idle_ladder_compress_nodes:
+  - bhs-2.faas
+  - bhs-3.faas
 vmmd_idle_ladder: >-
   {{ 'on' if (faas_join_database_node | default(faas_node_name | default(''))) in vmmd_idle_ladder_on_nodes
      else ('observe' if (faas_join_database_node | default(faas_node_name | default(''))) in vmmd_idle_ladder_observe_nodes

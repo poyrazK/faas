@@ -24,6 +24,7 @@ import (
 	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/events"
 	"github.com/onebox-faas/faas/pkg/fcvm/activity"
@@ -1080,6 +1081,11 @@ type Manager struct {
 	adoptAdmittedRuntimes bool
 	// adoptionDriveBase: see WithAdoptionDriveBase.
 	adoptionDriveBase bool
+	// sandboxSlice holds faas-tenant-sandbox.slice's startup weight while
+	// sessions start (sandbox_slice.go).
+	sandboxSlice sandboxSliceCPU
+	// sandboxCPUSlice: see WithSandboxCPUSlice.
+	sandboxCPUSlice bool
 	// flatTenantCgroups: see WithFlatTenantCgroups.
 	flatTenantCgroups          bool
 	resourceLinks              map[string]ownedResourceLink
@@ -1277,6 +1283,9 @@ type Manager struct {
 	// buildRegistryMirror, when set, serves builders their private
 	// registries through secretd instead (ADR-20261110210000 slice 3j-3).
 	buildRegistryMirror BuildRegistryMirror
+	// sandboxDockerMirror is set once RegisterSandboxDockerMirror serves
+	// the node's Docker Hub cache to Docker sessions.
+	sandboxDockerMirror bool
 	// requireSecretBinding refuses runtime envelopes that carry no account
 	// binding (ADR-20261023173624, contract step). Off until every stored
 	// envelope is bound.
@@ -1489,6 +1498,9 @@ type Manager struct {
 	quietTick     time.Duration
 	quietMu       sync.Mutex
 	quietStates   map[string]*quietState
+	// quietBridgeGate, when set, has the instance bridges' gates quiesced
+	// before a pause and reopened after a resume (quiet_bridge_gate.go).
+	quietBridgeGate quietBridgeGateRef
 
 	// Idle ladder (ADR-20261107122928; idle_ladder.go). idleActivity is nil
 	// unless vmmd.toml sets idle_ladder; idleLadderOn applies levels L1 and
@@ -4145,10 +4157,13 @@ type WakeRequest struct {
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string
-	// sandboxSessionCapture marks Snapshot as a persistent session's own
-	// pause capture (SandboxWakeRequest.SessionCapture); its restore tracks
-	// dirty pages for diff captures (ADR-20261122132055).
-	sandboxSessionCapture bool
+	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
+	// plan's workspace (WakeSandbox sets it).
+	sandboxLayerBytes int64
+	// sandboxTrackDirty marks a sandbox session restored from a snapshot,
+	// its own capture or a warm one; its restore tracks dirty pages for
+	// diff captures (ADR-20261122132055, ADR-20261124075005 amendment 6).
+	sandboxTrackDirty bool
 	// agentRunWaitPauseAfter is the run's model-wait pause delay, accepted
 	// only with agentRunOnly (ADR-20261027090012).
 	agentRunWaitPauseAfter time.Duration
@@ -4160,16 +4175,34 @@ type WakeRequest struct {
 	// public-names resolver). Empty is no network.
 	sandboxID      string
 	sandboxNetwork string
+	// sandboxDocker marks a session running Docker: its lease gets the
+	// Docker Hub cache's vsock port (ADR-20261207161113 §6).
+	sandboxDocker bool
+	// sandboxWarmCapture marks a warm snapshot capture's VM, which
+	// launches in its plan's sub-slice, not the sandbox slice
+	// (sandbox_slice.go).
+	sandboxWarmCapture bool
 	// sandboxEgressAllow and sandboxEgressDeny are a web-mode session's
 	// domain policy (ADR-20261117091026 §3), set on the instance before it
 	// boots so no name escapes it.
 	sandboxEgressAllow []string
 	sandboxEgressDeny  []string
+	// sandboxEgressProxy is a web session's opened customer proxy URL,
+	// registered with the agent egress gateway's proxy
+	// (ADR-20261202083459 §1).
+	sandboxEgressProxy string
+	// sandboxBroker is a session's opened credential broker, registered
+	// with the agent egress gateway's proxy (ADR-20261208174206 §6).
+	sandboxBroker *agentproxy.BrokerSpec
 	// sandboxManifest marks a session booted from an image: LayerKey is
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.
 	sandboxManifest string
-	RehearsalRunID  string // exact durable containment run; ordinary legacy callers may omit it
+	// sandboxDockerBoot is Lease.SandboxDockerBoot.
+	sandboxDockerBoot string
+	// sandboxEgressTrustBoot is Lease.SandboxEgressTrustBoot.
+	sandboxEgressTrustBoot string
+	RehearsalRunID         string // exact durable containment run; ordinary legacy callers may omit it
 	// EnvironmentBranchContained asks for the contained branch profile
 	// (ADR-20261031193635). It can only add containment: vmmd reads the
 	// deployment's policy either way, and refuses a mismatch.
@@ -4776,6 +4809,19 @@ func (m *Manager) ColdBoot(ctx context.Context, req ColdBootRequest) (*Instance,
 	})
 }
 
+// jobKernelKey resolves the kernel a job VM boots. schedd names the
+// version-only key storagekey.Kernel(fcVersion); this node may boot a
+// content-addressed key instead (ADR-20261112030000 amendment 1), and a job
+// must boot the same kernel as the node's app VMs, so that alias maps to the
+// node's own key. Any other key (a test fixture, an operator pin) is kept.
+func (m *Manager) jobKernelKey(requested string) string {
+	if requested != "" && m.paths.Kernel != "" && m.fcVersion != "" &&
+		requested == storagekey.Kernel(m.fcVersion) {
+		return m.paths.Kernel
+	}
+	return requested
+}
+
 // BootJob (issue #1184 Workstream A / ADR-099) is the
 // job-task sibling of ColdBoot. Allocates a slot, plumbs the
 // netns, runs the vmmd-side cold-boot path (BootColdBootForJob +
@@ -4930,7 +4976,7 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 	// manifest write; the manager just brokers the lease + netns
 	// and stamps the live record.
 	spec := JobColdBootSpec{
-		KernelKey:      req.KernelKey,
+		KernelKey:      m.jobKernelKey(req.KernelKey),
 		BaseKey:        req.BaseKey,
 		ImageRef:       req.ImageRef,
 		Command:        req.Command,
@@ -4940,15 +4986,18 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 		MemSizeMiB:     req.MemSizeMiB,
 		Tap:            "tap0",
 		TaskTimeoutSec: req.TaskTimeoutSec,
-		StartHeld:      req.StartHeld,
-		LeaseToken:     req.LeaseToken,
-		AccountID:      req.AccountID,
-		RunID:          req.RunID,
-		TaskIndex:      req.TaskIndex,
-		Interactive:    req.Interactive,
-		ImageProcess:   req.ImageProcess,
-		ProcessUser:    req.ProcessUser,
-		ProcessWorkdir: req.ProcessWorkdir,
+		// Prod hunt r87: the job's egress is DNS-gated like an app's,
+		// so it needs the node resolver the app path stages.
+		ServiceDiscoveryIP: jobServiceDiscoveryIP(nc, qualificationOnly),
+		StartHeld:          req.StartHeld,
+		LeaseToken:         req.LeaseToken,
+		AccountID:          req.AccountID,
+		RunID:              req.RunID,
+		TaskIndex:          req.TaskIndex,
+		Interactive:        req.Interactive,
+		ImageProcess:       req.ImageProcess,
+		ProcessUser:        req.ProcessUser,
+		ProcessWorkdir:     req.ProcessWorkdir,
 	}
 	if err = m.vmm.BootColdBootForJob(bootCtx, lease, spec); err != nil {
 		return nil, fmt.Errorf("manager: BootJob %s: vmm boot: %w", req.Instance, err)
@@ -5287,9 +5336,15 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	// lifetime.
 	lease.Plan = req.Plan
 	lease.AccountID = req.AccountID
+	if req.sandboxID != "" {
+		lease.sandboxCLI = newSandboxCLIIdentity(req.sandboxID)
+		lease.sandboxDocker = req.sandboxDocker && !req.networkless()
+	}
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest
+	lease.SandboxDockerBoot = req.sandboxDockerBoot
+	lease.SandboxEgressTrustBoot = req.sandboxEgressTrustBoot
 	lease.Quarantine = req.Quarantine && !req.ExecutionOnly
 	if req.IdentityReload && !req.ExecutionOnly {
 		lease.restoreIdentity = newRestoreIdentityExpectation()
@@ -5300,6 +5355,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	}
 	lease.buildMirrors = m.leaseBuildMirrors(req)
 	m.stampCgroupParent(&lease)
+	if parent := m.sandboxCgroupParent(req); parent != "" && !lease.IsBuilder {
+		lease.cgroupParent = parent
+	}
 	if lease.IsBuilder && req.BorrowedBuilder {
 		lease.cgroupParent = BorrowedBuilderCgroupParent
 	}
@@ -6309,16 +6367,17 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			// path. Non-empty → Restore stages one extra drive
 			// per entry (read-only for sidecars, read-write for
 			// the main workload's drive1). Additive per ADR-016.
-			Workloads:             buildWorkloadsForRestore(req),
-			SecretsEnvJSON:        req.preparedSecretsEnvJSON,
-			APIEnvJSON:            req.preparedAPIEnvJSON,
-			ServiceDiscoveryIP:    serviceDiscoveryIP,
-			Networkless:           req.networkless(),
-			KeepPaused:            req.KeepPaused,
-			AgentInput:            req.agentRunOnly,
-			InputKey:              req.agentRunInputKey,
-			SandboxVolume:         req.sandboxVolume,
-			sandboxSessionCapture: req.sandboxSessionCapture,
+			Workloads:          buildWorkloadsForRestore(req),
+			SecretsEnvJSON:     req.preparedSecretsEnvJSON,
+			APIEnvJSON:         req.preparedAPIEnvJSON,
+			ServiceDiscoveryIP: serviceDiscoveryIP,
+			Networkless:        req.networkless(),
+			KeepPaused:         req.KeepPaused,
+			AgentInput:         req.agentRunOnly,
+			InputKey:           req.agentRunInputKey,
+			SandboxVolume:      req.sandboxVolume,
+			SandboxLayerBytes:  req.sandboxLayerBytes,
+			sandboxTrackDirty:  req.sandboxTrackDirty,
 		}
 		if timings != nil {
 			// ADR-192: hand the pre-restore Manager phases to the VMM so
@@ -6357,6 +6416,13 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			if errors.Is(rErr, errWakeNetwork) {
 				// The overlapped wake network failed; a cold boot would
 				// need the same namespace (wake_network.go).
+				return WakeRestore, rErr
+			}
+			if errors.Is(rErr, ErrSandboxDiskLow) {
+				// The node is below its sandbox free-disk floor: a cold boot
+				// would stage the same drive and be refused again. The
+				// snapshot is fine, so this is no restore failure; schedd
+				// takes the capacity refusal elsewhere.
 				return WakeRestore, rErr
 			}
 			// Fall back to cold boot into the same netns; kill any half-restored VM.
@@ -6687,6 +6753,14 @@ func (m *Manager) baseScanVerdict(baseKey, scanKey string, scan baseScanSidecar,
 		return "incomplete", api.NewProblem(http.StatusServiceUnavailable, api.CodeScanCritical,
 			"scan sidecar incomplete",
 			fmt.Sprintf("scan sidecar at %q has no fix-available CRITICAL total; refusing to boot (issue #299)", scanKey))
+	}
+	if n > 0 && strings.HasPrefix(baseKey, storagekey.UpstreamBaseKeyPrefix) {
+		// ADR-20261205152258: an upstream base is a public image the customer
+		// built on, not a Gregale base. Its findings (and a failed scan) are
+		// the customer's image's, which boot unrefused when the same bytes sit
+		// in a full rootfs; the per-deploy scan reports them. The sidecar must
+		// still exist and be complete, so an unscanned base never boots.
+		return "", nil
 	}
 	if n >= wire.BaseScanFailedCount {
 		// imaged's placeholder for a scan that failed, not findings (#5709:
@@ -7138,6 +7212,10 @@ func (m *Manager) resumeAndProbe(ctx context.Context, op string, inst *Instance,
 	inst.migrationPaused, inst.warmSpare = false, false
 	m.mu.Unlock()
 	m.clearFrozen(inst) // Rewrites the adoption block, clearing all three.
+	// Once vmmd no longer reports the guest frozen, forwards go through its
+	// bridges: reopen their frozen gates now, not after the resume hook and
+	// healthcheck, or those seconds would refuse them as instance_frozen.
+	m.reopenBridges(context.WithoutCancel(ctx), instance)
 
 	if inst.ImageHealthcheckRequired {
 		checker, ok := m.vmm.(interface {

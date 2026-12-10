@@ -5,6 +5,7 @@
 import type { AdoptEnvironmentGitOpsRequest } from '../models/AdoptEnvironmentGitOpsRequest.js';
 import type { AdoptEnvironmentGitOpsResponse } from '../models/AdoptEnvironmentGitOpsResponse.js';
 import type { ApplyCachedProjectPlanRequest } from '../models/ApplyCachedProjectPlanRequest.js';
+import type { ApplyProjectBackupScheduleChangeRequest } from '../models/ApplyProjectBackupScheduleChangeRequest.js';
 import type { ApplyResponse } from '../models/ApplyResponse.js';
 import type { ApproveEnvironmentGitRevisionRequest } from '../models/ApproveEnvironmentGitRevisionRequest.js';
 import type { ApproveEnvironmentGitRevisionResponse } from '../models/ApproveEnvironmentGitRevisionResponse.js';
@@ -21,7 +22,10 @@ import type { CreateProjectEnvironmentBranchRequest } from '../models/CreateProj
 import type { CreateProjectEnvironmentQualificationRequest } from '../models/CreateProjectEnvironmentQualificationRequest.js';
 import type { CreateProjectEnvironmentRequest } from '../models/CreateProjectEnvironmentRequest.js';
 import type { CreateProjectMigrationRequest } from '../models/CreateProjectMigrationRequest.js';
+import type { DecideEnvironmentChangeRequest } from '../models/DecideEnvironmentChangeRequest.js';
+import type { DecideEnvironmentChangeResponse } from '../models/DecideEnvironmentChangeResponse.js';
 import type { DetachEnvironmentGitSourceRequest } from '../models/DetachEnvironmentGitSourceRequest.js';
+import type { EnvironmentChange } from '../models/EnvironmentChange.js';
 import type { EnvironmentFieldOwnershipRequest } from '../models/EnvironmentFieldOwnershipRequest.js';
 import type { EnvironmentFieldOwnershipResponse } from '../models/EnvironmentFieldOwnershipResponse.js';
 import type { EnvironmentGitOpsOverrideRequest } from '../models/EnvironmentGitOpsOverrideRequest.js';
@@ -32,8 +36,14 @@ import type { EnvironmentGitSourceUpdate } from '../models/EnvironmentGitSourceU
 import type { EnvironmentPromotionReceipt } from '../models/EnvironmentPromotionReceipt.js';
 import type { EnvironmentRollbackReceipt } from '../models/EnvironmentRollbackReceipt.js';
 import type { ExtendProjectEnvironmentBranchRequest } from '../models/ExtendProjectEnvironmentBranchRequest.js';
+import type { ListEnvironmentChangesResponse } from '../models/ListEnvironmentChangesResponse.js';
 import type { ListEnvironmentGitReleasesResponse } from '../models/ListEnvironmentGitReleasesResponse.js';
+import type { PlanProjectBackupScheduleChangeRequest } from '../models/PlanProjectBackupScheduleChangeRequest.js';
 import type { PlanResponse } from '../models/PlanResponse.js';
+import type { PostgresPromotionQueryAlertPreview } from '../models/PostgresPromotionQueryAlertPreview.js';
+import type { PostgresPromotionQueryCapturePolicy } from '../models/PostgresPromotionQueryCapturePolicy.js';
+import type { PostgresPromotionTimeline } from '../models/PostgresPromotionTimeline.js';
+import type { PostgresPromotionVerification } from '../models/PostgresPromotionVerification.js';
 import type { PrepareProjectRollbackRequest } from '../models/PrepareProjectRollbackRequest.js';
 import type { PreviewEnvironmentGitPlanResponse } from '../models/PreviewEnvironmentGitPlanResponse.js';
 import type { PreviewEnvironmentGitPromotionRequest } from '../models/PreviewEnvironmentGitPromotionRequest.js';
@@ -44,6 +54,15 @@ import type { PreviewEnvironmentGitRollbackRequest } from '../models/PreviewEnvi
 import type { PreviewEnvironmentGitRollbackResponse } from '../models/PreviewEnvironmentGitRollbackResponse.js';
 import type { Problem } from '../models/Problem.js';
 import type { ProjectApplyRequest } from '../models/ProjectApplyRequest.js';
+import type { ProjectBackupScheduleChangePlan } from '../models/ProjectBackupScheduleChangePlan.js';
+import type { ProjectBackupScheduleChangeReceipt } from '../models/ProjectBackupScheduleChangeReceipt.js';
+import type { ProjectBackupScheduleFirstRun } from '../models/ProjectBackupScheduleFirstRun.js';
+import type { ProjectBackupScheduleHistoryPage } from '../models/ProjectBackupScheduleHistoryPage.js';
+import type { ProjectBackupScheduleImpact } from '../models/ProjectBackupScheduleImpact.js';
+import type { ProjectBackupScheduleIssuePage } from '../models/ProjectBackupScheduleIssuePage.js';
+import type { ProjectBackupScheduleRecommendations } from '../models/ProjectBackupScheduleRecommendations.js';
+import type { ProjectBackupScheduleRecoveryPreview } from '../models/ProjectBackupScheduleRecoveryPreview.js';
+import type { ProjectBackupScheduleRecoveryStatus } from '../models/ProjectBackupScheduleRecoveryStatus.js';
 import type { ProjectBindingVerificationReview } from '../models/ProjectBindingVerificationReview.js';
 import type { ProjectBindingVerificationRun } from '../models/ProjectBindingVerificationRun.js';
 import type { ProjectBindingVerificationRunDiagnostics } from '../models/ProjectBindingVerificationRunDiagnostics.js';
@@ -52,10 +71,17 @@ import type { ProjectDeploymentCheckRequest } from '../models/ProjectDeploymentC
 import type { ProjectDeploymentReadiness } from '../models/ProjectDeploymentReadiness.js';
 import type { ProjectEnvironmentApprovalResponse } from '../models/ProjectEnvironmentApprovalResponse.js';
 import type { ProjectEnvironmentApprovalStatusResponse } from '../models/ProjectEnvironmentApprovalStatusResponse.js';
+import type { ProjectEnvironmentBackupAlertPage } from '../models/ProjectEnvironmentBackupAlertPage.js';
+import type { ProjectEnvironmentBackupBatch } from '../models/ProjectEnvironmentBackupBatch.js';
+import type { ProjectEnvironmentBackupBatchPlan } from '../models/ProjectEnvironmentBackupBatchPlan.js';
+import type { ProjectEnvironmentBackupCheckResponse } from '../models/ProjectEnvironmentBackupCheckResponse.js';
+import type { ProjectEnvironmentBackupCoveragePage } from '../models/ProjectEnvironmentBackupCoveragePage.js';
+import type { ProjectEnvironmentBackupSchedulePreview } from '../models/ProjectEnvironmentBackupSchedulePreview.js';
 import type { ProjectEnvironmentBranchListResponse } from '../models/ProjectEnvironmentBranchListResponse.js';
 import type { ProjectEnvironmentCloneOperationResponse } from '../models/ProjectEnvironmentCloneOperationResponse.js';
 import type { ProjectEnvironmentConfigDiffResponse } from '../models/ProjectEnvironmentConfigDiffResponse.js';
 import type { ProjectEnvironmentConfigResponse } from '../models/ProjectEnvironmentConfigResponse.js';
+import type { ProjectEnvironmentConfigVersionsResponse } from '../models/ProjectEnvironmentConfigVersionsResponse.js';
 import type { ProjectEnvironmentDiffResponse } from '../models/ProjectEnvironmentDiffResponse.js';
 import type { ProjectEnvironmentEdgePolicyResponse } from '../models/ProjectEnvironmentEdgePolicyResponse.js';
 import type { ProjectEnvironmentPromotionListResponse } from '../models/ProjectEnvironmentPromotionListResponse.js';
@@ -71,6 +97,7 @@ import type { ProjectEnvironmentRoutePolicyResponse } from '../models/ProjectEnv
 import type { ProjectEnvironmentSharedSecretResponse } from '../models/ProjectEnvironmentSharedSecretResponse.js';
 import type { ProjectEnvironmentSharedSecretsResponse } from '../models/ProjectEnvironmentSharedSecretsResponse.js';
 import type { ProjectEnvironmentStateResponse } from '../models/ProjectEnvironmentStateResponse.js';
+import type { ProjectImageUploadRequest } from '../models/ProjectImageUploadRequest.js';
 import type { ProjectMigration } from '../models/ProjectMigration.js';
 import type { ProjectMigrationList } from '../models/ProjectMigrationList.js';
 import type { ProjectMigrationRecoveryRequest } from '../models/ProjectMigrationRecoveryRequest.js';
@@ -78,6 +105,9 @@ import type { ProjectPromotionControl } from '../models/ProjectPromotionControl.
 import type { ProjectPromotionControlRequest } from '../models/ProjectPromotionControlRequest.js';
 import type { ProjectPromotionMigrationRecovery } from '../models/ProjectPromotionMigrationRecovery.js';
 import type { ProjectPromotionMigrationRecoveryRequest } from '../models/ProjectPromotionMigrationRecoveryRequest.js';
+import type { ProjectReleaseActivationDiff } from '../models/ProjectReleaseActivationDiff.js';
+import type { ProjectReleaseActivationPage } from '../models/ProjectReleaseActivationPage.js';
+import type { ProjectReleaseChangeKind } from '../models/ProjectReleaseChangeKind.js';
 import type { ProjectReleaseControlRequest } from '../models/ProjectReleaseControlRequest.js';
 import type { ProjectReleaseSecretStageRequest } from '../models/ProjectReleaseSecretStageRequest.js';
 import type { ProjectReleaseSecretStageResponse } from '../models/ProjectReleaseSecretStageResponse.js';
@@ -105,13 +135,18 @@ import type { ReplaceProjectEnvironmentQueueBindingsRequest } from '../models/Re
 import type { ResumeEnvironmentAutomationResponse } from '../models/ResumeEnvironmentAutomationResponse.js';
 import type { ResumeProjectMigrationRequest } from '../models/ResumeProjectMigrationRequest.js';
 import type { ReviewProjectBindingVerificationRequest } from '../models/ReviewProjectBindingVerificationRequest.js';
+import type { SetPostgresPromotionQueryCapturePolicyRequest } from '../models/SetPostgresPromotionQueryCapturePolicyRequest.js';
 import type { SetProjectEnvironmentSharedSecretRequest } from '../models/SetProjectEnvironmentSharedSecretRequest.js';
 import type { StageProjectReleaseRequest } from '../models/StageProjectReleaseRequest.js';
+import type { StartProjectBackupScheduleRecoveryRequest } from '../models/StartProjectBackupScheduleRecoveryRequest.js';
+import type { StartProjectEnvironmentBackupBatchRequest } from '../models/StartProjectEnvironmentBackupBatchRequest.js';
 import type { UpdateProjectEnvironmentConfigRequest } from '../models/UpdateProjectEnvironmentConfigRequest.js';
 import type { UpdateProjectEnvironmentEdgePolicyRequest } from '../models/UpdateProjectEnvironmentEdgePolicyRequest.js';
 import type { UpdateProjectEnvironmentRequest } from '../models/UpdateProjectEnvironmentRequest.js';
 import type { UpdateProjectEnvironmentRoutePolicyRequest } from '../models/UpdateProjectEnvironmentRoutePolicyRequest.js';
 import type { UpdateProjectRequest } from '../models/UpdateProjectRequest.js';
+import type { UploadSessionResponse } from '../models/UploadSessionResponse.js';
+import type { UploadStartResponse } from '../models/UploadStartResponse.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
@@ -244,6 +279,126 @@ export class ProjectsService {
         403: `The caller lacks deployment or secret write permission.`,
         409: `The plan is stale, blocked, or requires environment approval.`,
         410: `The account-owned reviewed source expired; scan again.`,
+      },
+    });
+  }
+  /**
+   * Stage a local image for one service of a project apply.
+   * Opens a resumable image-archive upload session for a Compose service of a project that `gregale deploy --local-images` supplies from local Docker. Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability.
+   * @returns UploadStartResponse Staged image upload opened.
+   * @throws ApiError
+   */
+  public static startProjectImageUpload({
+    requestBody,
+  }: {
+    requestBody: ProjectImageUploadRequest,
+  }): CancelablePromise<UploadStartResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/_image-uploads',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the offset and state of a staged image upload for a project.
+   * @returns UploadSessionResponse The staged image upload's state and offset.
+   * @throws ApiError
+   */
+  public static getProjectImageUpload({
+    uploadId,
+  }: {
+    /**
+     * The staged image upload's id, from the response that opened it.
+     */
+    uploadId: string,
+  }): CancelablePromise<UploadSessionResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/_image-uploads',
+      query: {
+        'upload_id': uploadId,
+      },
+      errors: {
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Append a chunk to a staged image upload for a project.
+   * @returns string Chunk appended to the staged image upload.
+   * @throws ApiError
+   */
+  public static appendProjectImageUpload({
+    uploadId,
+    uploadOffset,
+    requestBody,
+  }: {
+    /**
+     * The staged image upload's id, from the response that opened it.
+     */
+    uploadId: string,
+    /**
+     * Byte offset of this chunk in the staged image archive; it must equal the server's current offset.
+     */
+    uploadOffset: number,
+    requestBody: Blob,
+  }): CancelablePromise<string> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/projects/_image-uploads',
+      headers: {
+        'Upload-Offset': uploadOffset,
+      },
+      query: {
+        'upload_id': uploadId,
+      },
+      body: requestBody,
+      mediaType: 'application/offset+octet-stream',
+      responseHeader: 'Upload-Offset',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        410: `code: upload_session_expired — the resumable-upload session has been swept by the reaper and cannot be appended to or committed. The CLI is expected to detect this on the first PATCH/COMMIT after expiry and mint a fresh session.`,
+        413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
+      },
+    });
+  }
+  /**
+   * Cancel a staged image upload for a project.
+   * @returns void
+   * @throws ApiError
+   */
+  public static cancelProjectImageUpload({
+    uploadId,
+  }: {
+    /**
+     * The staged image upload's id, from the response that opened it.
+     */
+    uploadId: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/projects/_image-uploads',
+      query: {
+        'upload_id': uploadId,
+      },
+      errors: {
+        404: `code: not_found`,
+        409: `code: conflict`,
       },
     });
   }
@@ -1674,7 +1829,9 @@ export class ProjectsService {
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
+        409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -1682,6 +1839,7 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        503: `Required portable backup evidence (promotion_backup_evidence_unavailable) or PostgreSQL schema evidence (promotion_postgres_schema_unavailable) is temporarily unavailable.`,
       },
     });
   }
@@ -1697,6 +1855,9 @@ export class ProjectsService {
    * without deleting the environment. Cancellation receipts are retained.
    * If managed resources cannot be revoked immediately, cleanup is durably queued and
    * retried; the deleted environment returns 202 while cleanup is pending.
+   * With retire_deployments=true the environment's live deployments are
+   * superseded and in-flight ones cancelled in the same transaction, so an
+   * environment still serving a release can be torn down.
    *
    * @returns any Project environment deleted; managed-resource cleanup is queued for retry.
    * @throws ApiError
@@ -1705,6 +1866,7 @@ export class ProjectsService {
     slug,
     environment,
     idempotencyKey,
+    retireDeployments,
   }: {
     /**
      * Project slug owning the environment.
@@ -1720,6 +1882,10 @@ export class ProjectsService {
      *
      */
     idempotencyKey?: string,
+    /**
+     * Stop and remove the environment's deployments as part of the delete.
+     */
+    retireDeployments?: boolean,
   }): CancelablePromise<any> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
@@ -1730,6 +1896,9 @@ export class ProjectsService {
       },
       headers: {
         'Idempotency-Key': idempotencyKey,
+      },
+      query: {
+        'retire_deployments': retireDeployments,
       },
       errors: {
         401: `code: unauthorized`,
@@ -3342,6 +3511,209 @@ export class ProjectsService {
     });
   }
   /**
+   * List changes held in a protected environment of a personal project.
+   * A protected environment of a personal project holds a developer's or API key's
+   * deploy, staged with no traffic, until an owner or admin approves it.
+   * Lists the environment's held changes, newest first; a pending change
+   * nobody decided before its expiry reads as expired.
+   *
+   * @returns ListEnvironmentChangesResponse Held changes of the personal project's environment, newest first.
+   * @throws ApiError
+   */
+  public static listProjectEnvironmentChanges({
+    slug,
+    environment,
+    limit,
+  }: {
+    /**
+     * Personal project whose held changes you list.
+     */
+    slug: string,
+    /**
+     * Protected environment whose held changes you list.
+     */
+    environment: string,
+    /**
+     * Most held changes to return from a personal project, 1 to 200 (default 200).
+     */
+    limit?: number,
+  }): CancelablePromise<ListEnvironmentChangesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/changes',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read one change held in a personal project's protected environment.
+   * Returns a personal project's held change with its state, requester, decision and review page.
+   * @returns EnvironmentChange The personal project's held change.
+   * @throws ApiError
+   */
+  public static getProjectEnvironmentChange({
+    slug,
+    environment,
+    id,
+  }: {
+    /**
+     * Personal project whose held changes you read.
+     */
+    slug: string,
+    /**
+     * Protected environment whose held changes you read.
+     */
+    environment: string,
+    /**
+     * Id of the personal project's held change to read.
+     */
+    id: string,
+  }): CancelablePromise<EnvironmentChange> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/changes/{id}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Approve a change held in a personal project.
+   * An owner or admin of a personal project approves in person (a session or their own CLI login); organization API keys cannot decide, and nobody decides their own change. Approving a held deploy unlocks its staged release; start it with POST /v1/deployments/{id}/promote, which applies every check a staged release meets when it starts.
+   * @returns DecideEnvironmentChangeResponse The personal project's change, approved.
+   * @throws ApiError
+   */
+  public static approveProjectEnvironmentChange({
+    slug,
+    environment,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Personal project whose held changes you approve.
+     */
+    slug: string,
+    /**
+     * Protected environment whose held changes you approve.
+     */
+    environment: string,
+    /**
+     * Id of the personal project's held change to approve.
+     */
+    id: string,
+    requestBody?: DecideEnvironmentChangeRequest,
+  }): CancelablePromise<DecideEnvironmentChangeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/changes/{id}/approve',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Reject a change held in a personal project.
+   * An owner or admin of a personal project rejects from a signed-in session, with a comment saying why. The staged release stays without traffic.
+   * @returns DecideEnvironmentChangeResponse The personal project's change, rejectd.
+   * @throws ApiError
+   */
+  public static rejectProjectEnvironmentChange({
+    slug,
+    environment,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Personal project whose held changes you reject.
+     */
+    slug: string,
+    /**
+     * Protected environment whose held changes you reject.
+     */
+    environment: string,
+    /**
+     * Id of the personal project's held change to reject.
+     */
+    id: string,
+    requestBody?: DecideEnvironmentChangeRequest,
+  }): CancelablePromise<DecideEnvironmentChangeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/changes/{id}/reject',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * Record health and smoke results for an active release set.
    * Records a closed-schema qualification receipt for the exact active
    * release-set ID, non-secret source configuration version/hash, and
@@ -3428,6 +3800,188 @@ export class ProjectsService {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List committed release activations for a project environment.
+   * @returns ProjectReleaseActivationPage Recorded activations in descending time order.
+   * @throws ApiError
+   */
+  public static listProjectReleaseActivations({
+    slug,
+    environment,
+    before,
+    limit = 50,
+  }: {
+    /**
+     * Slug of the personal project whose activation history is requested.
+     */
+    slug: string,
+    /**
+     * Environment slug for the personal project's activation list.
+     */
+    environment: string,
+    /**
+     * Continue the personal project activation list with its next_before cursor.
+     */
+    before?: string,
+    /**
+     * Maximum number of personal project activations in the page.
+     */
+    limit?: number,
+  }): CancelablePromise<ProjectReleaseActivationPage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/release-sets/activations',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'before': before,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Compare the workload membership of a recorded project activation.
+   * With against_activation this compares both post-activation graphs and lists intervening events. Older receipts provide partial membership evidence.
+   * @returns ProjectReleaseActivationDiff Recorded graph changes and availability of the exact workload diffs.
+   * @throws ApiError
+   */
+  public static getProjectReleaseActivationDiff({
+    slug,
+    environment,
+    activation,
+    againstActivation,
+    interveningBefore,
+    impact,
+    impactTimeline,
+    flagBefore,
+    gatewayBefore,
+    configBefore,
+    sealedBefore,
+    changeTimeline,
+    sinceActivation,
+    changeThrough,
+    changeKind,
+    changeBefore,
+  }: {
+    /**
+     * Slug of the personal project containing the activation under review.
+     */
+    slug: string,
+    /**
+     * Environment slug of the personal project activation being compared.
+     */
+    environment: string,
+    /**
+     * UUID of the personal project activation to review.
+     */
+    activation: string,
+    /**
+     * Earlier activation UUID in the same project environment, used as the baseline.
+     */
+    againstActivation?: string,
+    /**
+     * Cursor from intervening.next_before for the selected activation pair.
+     */
+    interveningBefore?: string,
+    /**
+     * Include observed breaking API changes, PostgreSQL database switches, and failed or timed-out target release tasks for changed workloads.
+     */
+    impact?: boolean,
+    /**
+     * Review recorded changes at each activation on this page. Requires against_activation. The first page also reviews the target activation.
+     */
+    impactTimeline?: boolean,
+    /**
+     * Continue flag publications before this version. Requires impact_timeline and cannot be combined with intervening_before.
+     */
+    flagBefore?: number,
+    /**
+     * Continue gateway edits with the cursor from gateway_edits.next_before. Requires impact_timeline and cannot be combined with another cursor.
+     */
+    gatewayBefore?: string,
+    /**
+     * Continue configuration publications with the version from config_publications.next_before. Requires impact_timeline and cannot be combined with another cursor.
+     */
+    configBefore?: number,
+    /**
+     * Continue sealed variable changes with the cursor from sealed_variable_changes.next_before. Requires impact_timeline and cannot be combined with another cursor.
+     */
+    sealedBefore?: string,
+    /**
+     * Include a unified newest-first feed. Requires against_activation or since_activation.
+     */
+    changeTimeline?: boolean,
+    /**
+     * Review project and workload configuration, feature flag, gateway, and sealed variable changes after the active activation. Requires change_timeline and uses a single activation.
+     */
+    sinceActivation?: boolean,
+    /**
+     * Keep the cutoff from change_timeline.through when reopening a changes-since-activation window. A continuation cursor carries its cutoff.
+     */
+    changeThrough?: string,
+    /**
+     * Limit the unified timeline to this kind before pagination. Requires change_timeline. The workload_config kind also requires since_activation.
+     */
+    changeKind?: ProjectReleaseChangeKind,
+    /**
+     * Continuation from change_timeline.next_before for the same activation window and filter. Requires change_timeline.
+     */
+    changeBefore?: string,
+  }): CancelablePromise<ProjectReleaseActivationDiff> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/release-sets/activations/{activation}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'activation': activation,
+      },
+      query: {
+        'against_activation': againstActivation,
+        'intervening_before': interveningBefore,
+        'impact': impact,
+        'impact_timeline': impactTimeline,
+        'flag_before': flagBefore,
+        'gateway_before': gatewayBefore,
+        'config_before': configBefore,
+        'sealed_before': sealedBefore,
+        'change_timeline': changeTimeline,
+        'since_activation': sinceActivation,
+        'change_through': changeThrough,
+        'change_kind': changeKind,
+        'change_before': changeBefore,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -3838,6 +4392,54 @@ export class ProjectsService {
     });
   }
   /**
+   * List an environment's configuration versions.
+   * Each stored configuration version, newest first, with the keys it added, changed or removed. Sealed keys are not configuration and are not listed.
+   * @returns ProjectEnvironmentConfigVersionsResponse Configuration versions with their key-level changes.
+   * @throws ApiError
+   */
+  public static listProjectEnvironmentConfigVersions({
+    slug,
+    environment,
+    limit,
+  }: {
+    /**
+     * Project slug whose environment configuration history is listed.
+     */
+    slug: string,
+    /**
+     * Environment whose configuration versions are listed.
+     */
+    environment: string,
+    /**
+     * Most versions to list, newest first (default 20).
+     */
+    limit?: number,
+  }): CancelablePromise<ProjectEnvironmentConfigVersionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/config/versions',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * Request signed-in human review of an exact protected promotion.
    * @returns BrowserPromotionApprovalResponse Private bridge response; credentials must never be returned to an agent.
    * @throws ApiError
@@ -3879,6 +4481,10 @@ export class ProjectsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
         `,
       },
     });
@@ -3925,6 +4531,10 @@ export class ProjectsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
         `,
       },
     });
@@ -4019,6 +4629,1200 @@ export class ProjectsService {
     });
   }
   /**
+   * Review exact scheduled backup refresh targets for an environment.
+   * Returns one entry per bound database, the saved policy, and the exact private destinations for refreshes requiring approval.
+   * @returns ProjectEnvironmentBackupBatchPlan Reviewed batch plan with an operation ID and digest.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static planProjectEnvironmentBackupBatch({
+    slug,
+    environment,
+    includeAtRisk = false,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    /**
+     * Also include passing backups inside the warning window whose next scheduled run starts at or after expiry.
+     */
+    includeAtRisk?: boolean,
+  }): CancelablePromise<ProjectEnvironmentBackupBatchPlan | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/backup-refreshes/plan',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'include_at_risk': includeAtRisk,
+      },
+    });
+  }
+  /**
+   * Read backup batch progress and the current verdict when finished.
+   * @returns ProjectEnvironmentBackupBatch Batch and per-database refresh progress.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static getProjectEnvironmentBackupBatch({
+    slug,
+    environment,
+    batchId,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    /**
+     * Identifier of the saved environment backup refresh batch.
+     */
+    batchId: string,
+  }): CancelablePromise<ProjectEnvironmentBackupBatch | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'batch_id': batchId,
+      },
+    });
+  }
+  /**
+   * Approve or advance the same reviewed backup refresh batch.
+   * Start at most one exact child operation after approval and a capacity check. Use the same batch ID and digest after approval, between child operations, or after reconnecting. For a plan that includes at-risk backups, send include_at_risk on the first submission and on approval retries. Human approval is required for a new agent request.
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @returns ProjectEnvironmentBackupBatch Updated batch receipt and per-database refresh progress.
+   * @throws ApiError
+   */
+  public static advanceProjectEnvironmentBackupBatch({
+    slug,
+    environment,
+    batchId,
+    requestBody,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    /**
+     * Identifier of the saved environment backup refresh batch.
+     */
+    batchId: string,
+    requestBody: StartProjectEnvironmentBackupBatchRequest,
+  }): CancelablePromise<Problem | ProjectEnvironmentBackupBatch> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'batch_id': batchId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        428: `Human approval is required for this new agent batch.`,
+      },
+    });
+  }
+  /**
+   * List active environment PostgreSQL backup alerts.
+   * Recheck recorded alert candidates in the caller's personal account and include available scheduled completion forecasts. Requires project environment and PostgreSQL read access and native PostgreSQL operations preview. Follow next_cursor even when the page has no items.
+   * @returns ProjectEnvironmentBackupAlertPage Page of currently active alerts from the recorded candidates.
+   * @throws ApiError
+   */
+  public static listProjectEnvironmentBackupAlerts({
+    limit = 10,
+    cursor,
+    environmentId,
+  }: {
+    /**
+     * Maximum recorded alert candidates to recheck.
+     */
+    limit?: number,
+    /**
+     * Opaque next_cursor from a previous page with the same scope and selectors.
+     */
+    cursor?: string,
+    /**
+     * Optionally restrict results to these environment UUIDs. Repeat to select more than one.
+     */
+    environmentId?: Array<string>,
+  }): CancelablePromise<ProjectEnvironmentBackupAlertPage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/environments/backup-alerts',
+      query: {
+        'limit': limit,
+        'cursor': cursor,
+        'environment_id': environmentId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The backup alert catalog could not be read.`,
+      },
+    });
+  }
+  /**
+   * List PostgreSQL backup coverage for protected environments.
+   * Review the current policy and last scheduled backup evaluation in the caller's personal account. Requires project environment and PostgreSQL read access and native PostgreSQL operations preview. Follow next_cursor even when the page has no items.
+   * @returns ProjectEnvironmentBackupCoveragePage Page of backup coverage with counts for its visible rows.
+   * @throws ApiError
+   */
+  public static listProjectEnvironmentBackupCoverage({
+    limit = 10,
+    cursor,
+    environmentId,
+  }: {
+    /**
+     * Maximum protected environments on the page.
+     */
+    limit?: number,
+    /**
+     * Opaque next_cursor from a previous page with the same scope and selectors (backup coverage read).
+     */
+    cursor?: string,
+    /**
+     * Optionally restrict results to these environment UUIDs. Repeat to select more than one (backup coverage read).
+     */
+    environmentId?: Array<string>,
+  }): CancelablePromise<ProjectEnvironmentBackupCoveragePage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/environments/backup-coverage',
+      query: {
+        'limit': limit,
+        'cursor': cursor,
+        'environment_id': environmentId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The backup coverage inventory could not be read.`,
+      },
+    });
+  }
+  /**
+   * Read the selected PostgreSQL promotion capture binding and optional readiness.
+   * Requires project environment and account-wide PostgreSQL read access.
+   * @returns PostgresPromotionQueryCapturePolicy The selected binding, or just the environment ID when disabled.
+   * @throws ApiError
+   */
+  public static getPostgresPromotionQueryCapturePolicy({
+    slug,
+    environment,
+    check,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    /**
+     * Include a read-only readiness report based on control-plane state and retained evidence when true.
+     */
+    check?: boolean,
+  }): CancelablePromise<PostgresPromotionQueryCapturePolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/postgres-query-capture',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'check': check,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Select a PostgreSQL binding for comparisons after future promotions.
+   * Requires project environment access and account-wide PostgreSQL management access. Query Insights must already be enabled for the selected binding's database.
+   * @returns PostgresPromotionQueryCapturePolicy The selected binding, or just the environment ID when disabled (postgres query capture update).
+   * @throws ApiError
+   */
+  public static setPostgresPromotionQueryCapturePolicy({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    requestBody: SetPostgresPromotionQueryCapturePolicyRequest,
+  }): CancelablePromise<PostgresPromotionQueryCapturePolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/projects/{slug}/environments/{environment}/postgres-query-capture',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the retained PostgreSQL timeline for an exact promotion.
+   * Requires project environment access and account-wide PostgreSQL read access.
+   * The timeline aligns saved query comparison windows with promotion events and
+   * retained database compute starts. SQLSTATE counts include retained events
+   * only. Timing overlap is an investigation lead.
+   *
+   * @returns PostgresPromotionTimeline Chronological evidence and per-source availability for this promotion.
+   * @throws ApiError
+   */
+  public static getPostgresPromotionTimeline({
+    slug,
+    environment,
+    promotion,
+    byBinding = false,
+    saved = false,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    /**
+     * Identifier of the saved promotion whose PostgreSQL evidence is requested.
+     */
+    promotion: string,
+    /**
+     * Include binding groups and exact error-history follow-ups for the retained query errors.
+     */
+    byBinding?: boolean,
+    /**
+     * Read the point-in-time evidence saved with the promotion comparison.
+     */
+    saved?: boolean,
+  }): CancelablePromise<PostgresPromotionTimeline> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-timeline',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'promotion': promotion,
+      },
+      query: {
+        'by_binding': byBinding,
+        'saved': saved,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Check the PostgreSQL query performance budget for an exact promotion.
+   * Reads the retained comparison with account-wide PostgreSQL read access.
+   * Returns pending while evidence is being collected. Only comparable
+   * evidence within the supplied budget passes. Each omitted threshold
+   * uses its standard default independently of notification settings.
+   *
+   * @returns PostgresPromotionVerification Verdict and retained evidence metadata for this promotion.
+   * @throws ApiError
+   */
+  public static getPostgresPromotionVerification({
+    slug,
+    environment,
+    promotion,
+    minSlowdownPercent = 30,
+    minAddedMsPerMinute = 1000,
+    explain = false,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    /**
+     * Identifier of the saved promotion whose PostgreSQL evidence is requested.
+     */
+    promotion: string,
+    /**
+     * Minimum increase in mean query execution time as a percentage.
+     */
+    minSlowdownPercent?: number,
+    /**
+     * Minimum additional execution milliseconds per minute.
+     */
+    minAddedMsPerMinute?: number,
+    /**
+     * Include matching query metrics and sample coverage when a comparable result exists.
+     */
+    explain?: boolean,
+  }): CancelablePromise<PostgresPromotionVerification> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-verification',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'promotion': promotion,
+      },
+      query: {
+        'min_slowdown_percent': minSlowdownPercent,
+        'min_added_ms_per_minute': minAddedMsPerMinute,
+        'explain': explain,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Preview PostgreSQL regression thresholds against retained promotion comparisons.
+   * Requires project environment access and account-wide PostgreSQL read access.
+   * Evaluates up to the newest 100 completed retained captures of the selected binding.
+   * Provide at least one proposed threshold. An omitted threshold inherits its baseline value.
+   *
+   * @returns PostgresPromotionQueryAlertPreview Baseline and proposed threshold eligibility for retained comparisons.
+   * @throws ApiError
+   */
+  public static previewPostgresPromotionQueryAlert({
+    slug,
+    environment,
+    since,
+    minSlowdownPercent,
+    minAddedMsPerMinute,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    /**
+     * Positive lookback up to 30 days by promotion completion time (default 7d).
+     */
+    since?: string,
+    /**
+     * Proposed minimum increase in mean query execution time as a percentage.
+     */
+    minSlowdownPercent?: number,
+    /**
+     * Proposed minimum additional execution milliseconds per minute.
+     */
+    minAddedMsPerMinute?: number,
+  }): CancelablePromise<PostgresPromotionQueryAlertPreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/postgres-query-capture/preview',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'since': since,
+        'min_slowdown_percent': minSlowdownPercent,
+        'min_added_ms_per_minute': minAddedMsPerMinute,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Check portable PostgreSQL backups for a destination environment.
+   * Read-only verdict using the destination's bound workloads and the
+   * same latest-delivery freshness rules as promotion admission. Requires
+   * project environment read access, PostgreSQL read access, and native
+   * PostgreSQL operations preview. No source environment is required.
+   *
+   * @returns ProjectEnvironmentBackupCheckResponse Destination backup verdict. Only a complete ready or not_applicable result satisfies the check.
+   * @throws ApiError
+   */
+  public static getProjectEnvironmentBackupCheck({
+    slug,
+    environment,
+    maxAge,
+    databaseId,
+    refreshId,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    /**
+     * Explicit maximum original archive capture age, such as 24h or 7d. If omitted, use the destination's enabled backup policy.
+     */
+    maxAge?: string,
+    /**
+     * Bound database UUID to follow together with refresh_id.
+     */
+    databaseId?: string,
+    /**
+     * Backup refresh operation UUID to follow together with database_id.
+     */
+    refreshId?: string,
+  }): CancelablePromise<ProjectEnvironmentBackupCheckResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/backup-check',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'max_age': maxAge,
+        'database_id': databaseId,
+        'refresh_id': refreshId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Destination identity or the backup catalog is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Review an exact PostgreSQL backup schedule change.
+   * Record the current backup destination and verification settings with the proposed UTC start. The plan expires in ten minutes or at the proposed start. Requires project environment and PostgreSQL management access and write access to the existing private destination.
+   * @returns ProjectBackupScheduleChangePlan Review of the proposed schedule with an expiring plan UUID.
+   * @throws ApiError
+   */
+  public static planProjectBackupScheduleChange({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    requestBody: PlanProjectBackupScheduleChangeRequest,
+  }): CancelablePromise<ProjectBackupScheduleChangePlan> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/backup-schedule-changes/plan',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The current backup schedule, scope, or projected headroom does not support a reviewed plan.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The reviewed backup schedule catalog is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Apply a reviewed PostgreSQL backup schedule change.
+   * Recheck the protected consumer scope and backup headroom and save the exact reviewed start. Retrying the same plan returns its original receipt. Requires current PostgreSQL management and private destination write access.
+   * @returns ProjectBackupScheduleChangeReceipt Receipt for the schedule change.
+   * @throws ApiError
+   */
+  public static applyProjectBackupScheduleChange({
+    slug,
+    planId,
+    requestBody,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
+    planId: string,
+    requestBody: ApplyProjectBackupScheduleChangeRequest,
+  }): CancelablePromise<ProjectBackupScheduleChangeReceipt> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/backup-schedule-changes/{plan_id}/apply',
+      path: {
+        'slug': slug,
+        'plan_id': planId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The plan is stale, the review scope is incomplete, or a backup delivery or refresh is active.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The reviewed backup schedule catalog is unavailable (backup schedule changes apply submit).`,
+      },
+    });
+  }
+  /**
+   * List first-backup issues for current reviewed PostgreSQL schedule revisions.
+   * Returns failed or unavailable first-backup evidence and overdue
+   * pending runs for current reviewed schedule revisions in one project,
+   * newest applied first.
+   * Requires project environment and PostgreSQL read access. The limit
+   * bounds schedule candidates. Continue with next_cursor even when a
+   * page has no issues.
+   *
+   * @returns ProjectBackupScheduleIssuePage Page of current backup schedule issues.
+   * @throws ApiError
+   */
+  public static listProjectBackupScheduleIssues({
+    slug,
+    limit = 10,
+    cursor,
+    diagnose = false,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Maximum number of current reviewed schedule candidates to evaluate.
+     */
+    limit?: number,
+    /**
+     * Opaque next_cursor from a page for this project.
+     */
+    cursor?: string,
+    /**
+     * Include pending diagnostics and terminal follow-ups for issues on this page.
+     */
+    diagnose?: boolean,
+  }): CancelablePromise<ProjectBackupScheduleIssuePage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/backup-schedule-issues',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'limit': limit,
+        'cursor': cursor,
+        'diagnose': diagnose,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The backup schedule issues catalog is unavailable.`,
+      },
+    });
+  }
+  /**
+   * List applied changes to a PostgreSQL backup schedule.
+   * List reviewed changes for a single database, newest first. Each entry
+   * describes the recorded first backup outcome and the current status of
+   * its schedule revision. Requires project environment and PostgreSQL
+   * read access.
+   *
+   * @returns ProjectBackupScheduleHistoryPage Page of applied schedule changes.
+   * @throws ApiError
+   */
+  public static listProjectBackupScheduleHistory({
+    slug,
+    database,
+    limit = 10,
+    cursor,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Database name or canonical UUID.
+     */
+    database: string,
+    /**
+     * Maximum number of applied changes on the page.
+     */
+    limit?: number,
+    /**
+     * Opaque next_cursor from a page for this project and database.
+     */
+    cursor?: string,
+  }): CancelablePromise<ProjectBackupScheduleHistoryPage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/backup-schedule-changes',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'database': database,
+        'limit': limit,
+        'cursor': cursor,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The backup schedule history catalog is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Read the first backup result for a reviewed PostgreSQL schedule change.
+   * Read delivery and verification progress for the exact applied schedule
+   * revision and scheduled UTC start. After verification passes the result
+   * compares actual completion with each deadline recorded in the review.
+   * Requires project environment and PostgreSQL read access.
+   *
+   * @returns ProjectBackupScheduleFirstRun First backup status and reviewed environment deadlines.
+   * @throws ApiError
+   */
+  public static getProjectBackupScheduleFirstRun({
+    slug,
+    planId,
+    database,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
+    planId: string,
+    /**
+     * Database name or canonical UUID from the reviewed plan.
+     */
+    database: string,
+  }): CancelablePromise<ProjectBackupScheduleFirstRun> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/backup-schedule-changes/{plan_id}/first-run',
+      path: {
+        'slug': slug,
+        'plan_id': planId,
+      },
+      query: {
+        'database': database,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The reviewed backup status catalog is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Preview recovery for a reviewed PostgreSQL backup delivery failure.
+   * Check the recorded first run, its current schedule revision, active
+   * backup work, and the private destination. A ready result includes the
+   * existing refresh plan digest and an explicit approval request. This read
+   * requires project and PostgreSQL read access, PostgreSQL management, and
+   * storage write access.
+   *
+   * @returns ProjectBackupScheduleRecoveryPreview Recovery readiness for the exact reviewed change.
+   * @throws ApiError
+   */
+  public static previewProjectBackupScheduleRecovery({
+    slug,
+    planId,
+    database,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
+    planId: string,
+    /**
+     * Database name or canonical UUID from the reviewed plan (backup schedule changes recovery preview read).
+     */
+    database: string,
+  }): CancelablePromise<ProjectBackupScheduleRecoveryPreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/backup-schedule-changes/{plan_id}/recovery-preview',
+      path: {
+        'slug': slug,
+        'plan_id': planId,
+      },
+      query: {
+        'database': database,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The reviewed backup status catalog is unavailable (backup schedule changes recovery preview read).`,
+      },
+    });
+  }
+  /**
+   * Read the recovery receipt for an exact reviewed backup schedule.
+   * Read the original first-run outcome, the approved refresh linked to this
+   * plan, and links to the current environment backup checks. Requires project
+   * and PostgreSQL read access. Request check_promotion to read the current
+   * saved backup policies and evidence for each reviewed environment.
+   *
+   * @returns ProjectBackupScheduleRecoveryStatus Recovery receipt for the exact reviewed change.
+   * @throws ApiError
+   */
+  public static getProjectBackupScheduleRecoveryStatus({
+    slug,
+    planId,
+    database,
+    checkPromotion = false,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
+    planId: string,
+    /**
+     * Database name or canonical UUID from the reviewed plan (backup schedule changes recovery status read).
+     */
+    database: string,
+    /**
+     * Recheck the current saved promotion backup policies for the reviewed environments.
+     */
+    checkPromotion?: boolean,
+  }): CancelablePromise<ProjectBackupScheduleRecoveryStatus> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/backup-schedule-changes/{plan_id}/recovery-status',
+      path: {
+        'slug': slug,
+        'plan_id': planId,
+      },
+      query: {
+        'database': database,
+        'check_promotion': checkPromotion,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The reviewed backup status catalog is unavailable (backup schedule changes recovery status read).`,
+      },
+    });
+  }
+  /**
+   * Approve the exact refresh for a reviewed PostgreSQL backup schedule issue.
+   * Admit one recovery attempt for a retryable delivery failure. Use the
+   * operation UUID and digest from the preview. The existing refresh approval
+   * policy applies. Replay with the same operation UUID and digest to recover
+   * an accepted result.
+   *
+   * @returns ProjectBackupScheduleRecoveryStatus Recovery receipt for the exact reviewed change (backup schedule changes recovery submit).
+   * @throws ApiError
+   */
+  public static startProjectBackupScheduleRecovery({
+    slug,
+    planId,
+    operationId,
+    database,
+    requestBody,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
+    planId: string,
+    /**
+     * Identifier used to address or replay this backup refresh.
+     */
+    operationId: string,
+    /**
+     * Database name or canonical UUID from the reviewed plan (backup schedule changes recovery submit).
+     */
+    database: string,
+    requestBody: StartProjectBackupScheduleRecoveryRequest,
+  }): CancelablePromise<ProjectBackupScheduleRecoveryStatus> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/backup-schedule-changes/{plan_id}/recovery/{operation_id}',
+      path: {
+        'slug': slug,
+        'plan_id': planId,
+        'operation_id': operationId,
+      },
+      query: {
+        'database': database,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        428: `The agent must obtain human approval for this exact operation.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The reviewed backup status catalog is unavailable (backup schedule changes recovery submit).`,
+      },
+    });
+  }
+  /**
+   * Compare a PostgreSQL backup schedule across protected project environments.
+   * Compare one proposed daily UTC start against the current backup freshness
+   * deadline in each protected project environment that uses the database.
+   * Completion estimates use the current schedule's comparable runs.
+   * Requires project environment and PostgreSQL read access.
+   *
+   * @returns ProjectBackupScheduleImpact Read-only schedule impact and coverage for the selected scope.
+   * @throws ApiError
+   */
+  public static previewProjectBackupScheduleImpact({
+    slug,
+    database,
+    dailyAtUtc,
+    environmentId,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Name or exact UUID of the database bound within the selected scope.
+     */
+    database: string,
+    /**
+     * Proposed daily UTC time in HH:MM format.
+     */
+    dailyAtUtc: string,
+    /**
+     * Optional protected environment UUIDs within the project to evaluate.
+     */
+    environmentId?: Array<string>,
+  }): CancelablePromise<ProjectBackupScheduleImpact> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/backup-schedule-impact',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'database': database,
+        'daily_at_utc': dailyAtUtc,
+        'environment_id': environmentId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The database has no enabled backup schedule.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Project backup evidence is unavailable.`,
+      },
+    });
+  }
+  /**
+   * Recommend a PostgreSQL backup schedule time within a UTC window.
+   * Compare candidate UTC starts against one snapshot of the backup freshness
+   * deadlines in protected project environments that use the database.
+   * Candidates include both window endpoints and every 30 minutes from the
+   * window start. An end earlier than the start crosses midnight. The
+   * recommendation requires sufficient projected headroom and complete
+   * evidence for the selected scope.
+   * Requires project environment and PostgreSQL read access.
+   *
+   * @returns ProjectBackupScheduleRecommendations Read-only recommendations and evidence for the first ranked candidate.
+   * @throws ApiError
+   */
+  public static recommendProjectBackupSchedule({
+    slug,
+    database,
+    windowUtc,
+    minimumHeadroomSeconds,
+    environmentId,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Name or exact UUID of the database bound within the selected scope (backup schedule recommendations read).
+     */
+    database: string,
+    /**
+     * Allowed daily UTC start window with distinct endpoints.
+     */
+    windowUtc: string,
+    /**
+     * Minimum whole seconds between the latest projected completion and archive expiry.
+     */
+    minimumHeadroomSeconds?: number,
+    /**
+     * Optional protected environment UUIDs within the project to evaluate (backup schedule recommendations read).
+     */
+    environmentId?: Array<string>,
+  }): CancelablePromise<ProjectBackupScheduleRecommendations> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/backup-schedule-recommendations',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'database': database,
+        'window_utc': windowUtc,
+        'minimum_headroom_seconds': minimumHeadroomSeconds,
+        'environment_id': environmentId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The database has no enabled backup schedule (backup schedule recommendations read).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Project backup evidence is unavailable (backup schedule recommendations read).`,
+      },
+    });
+  }
+  /**
+   * Preview a new start time for a PostgreSQL backup schedule.
+   * Compare the proposed next UTC start with the latest verified archive's
+   * deadline for one environment. Completion estimates use successful runs
+   * from the current schedule. Requires an enabled environment backup
+   * policy, an existing schedule, and project environment and PostgreSQL
+   * read access.
+   *
+   * @returns ProjectEnvironmentBackupSchedulePreview Read-only schedule timing preview.
+   * @throws ApiError
+   */
+  public static previewProjectEnvironmentBackupSchedule({
+    slug,
+    environment,
+    database,
+    dailyAtUtc,
+  }: {
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    /**
+     * Name or exact UUID of the database bound to the environment.
+     */
+    database: string,
+    /**
+     * Proposed daily UTC time in HH:MM format (backup schedule preview read).
+     */
+    dailyAtUtc: string,
+  }): CancelablePromise<ProjectEnvironmentBackupSchedulePreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/backup-schedule-preview',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'database': database,
+        'daily_at_utc': dailyAtUtc,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The database has no enabled backup schedule (backup schedule preview read).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The environment backup catalog is unavailable.`,
+      },
+    });
+  }
+  /**
    * Preview promotion of live workloads between project environments.
    * Read-only comparison of the source and target environment. The
    * response includes non-secret configuration changes, live deployment
@@ -4050,6 +5854,11 @@ export class ProjectsService {
     verify = false,
     migrate = false,
     workers = false,
+    backupMaxAge,
+    postgresSchemaBaselines,
+    postgresWriterEvidence,
+    postgresWriterSelection,
+    postgresWriterQualification,
   }: {
     /**
      * Project slug owning the environment promotion preview.
@@ -4079,6 +5888,26 @@ export class ProjectsService {
      * Promote HTTP services and one existing production push worker with coordinated job admission and delivery health. Requires sync_config and verify; migration combinations are unsupported.
      */
     workers?: boolean,
+    /**
+     * Positive duration such as 24h or 7d. With portable backup access, evaluate the original capture of the latest delivered archive for each bound destination database. The result is advisory.
+     */
+    backupMaxAge?: string,
+    /**
+     * URL-encoded JSON matching ProjectPromotionPostgresSchemaManifest. Requires a matching public schema digest for every destination database before the preview can pass. The verdict contains database IDs and codes. Catalog reads may wake suspended databases.
+     */
+    postgresSchemaBaselines?: string,
+    /**
+     * URL-encoded JSON matching ProjectPromotionPostgresWriterEvidence. Checks retained staged writer compatibility for an exact GitHub commit pair in a personal workspace. Requires PostgreSQL read access unless postgres_writer_qualification requests a verdict only.
+     */
+    postgresWriterEvidence?: string,
+    /**
+     * Resolve the writer manifest from the current source and destination releases for one workload, tracked PR, and migration. Requires PostgreSQL read access in a personal workspace. Supply either this selection or postgres_writer_evidence.
+     */
+    postgresWriterSelection?: string,
+    /**
+     * Return a staged writer verdict for this exact project and environment pair. Use with postgres_writer_evidence and the current passing source qualification. Requires project environment read and qualify scopes in a personal workspace. The preview returns an empty promotion token for this request.
+     */
+    postgresWriterQualification?: string,
   }): CancelablePromise<ProjectEnvironmentPromotionPreviewResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -4093,6 +5922,11 @@ export class ProjectsService {
         'verify': verify,
         'migrate': migrate,
         'workers': workers,
+        'backup_max_age': backupMaxAge,
+        'postgres_schema_baselines': postgresSchemaBaselines,
+        'postgres_writer_evidence': postgresWriterEvidence,
+        'postgres_writer_selection': postgresWriterSelection,
+        'postgres_writer_qualification': postgresWriterQualification,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -4176,6 +6010,11 @@ export class ProjectsService {
    * intent before preparing workloads and starts a fresh health window.
    * A full waiting queue returns 429 (project_promotion_queue_full) with
    * Retry-After; no operation is accepted and approval remains available.
+   * When the preview token contains a reviewed PostgreSQL schema manifest,
+   * admission rechecks the current schema. Queued dispatch checks the
+   * same manifest before workloads start. Read the schema_receipt in promotion
+   * status. Database details require managed PostgreSQL read access. Admission
+   * failures include promotion_schema_check and retryable in the Problem.
    *
    * @returns ProjectEnvironmentPromotionResponse Promotion result for each project workload.
    * @throws ApiError
@@ -4228,7 +6067,7 @@ export class ProjectsService {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
-        409: `code: conflict`,
+        409: `Promotion conflicts with current state or the destination's policy, including promotion_backup_required, promotion_backup_policy_changed, and promotion_postgres_schema_needs_review.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -4236,6 +6075,7 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        503: `Portable backup evidence is unavailable (promotion_backup_evidence_unavailable).`,
       },
     });
   }
@@ -4252,6 +6092,7 @@ export class ProjectsService {
     limit = 50,
     from,
     status,
+    postgres,
   }: {
     /**
      * Project slug owning the promotion history.
@@ -4277,6 +6118,10 @@ export class ProjectsService {
      * Restrict history to a promotion lifecycle status.
      */
     status?: 'running' | 'succeeded' | 'failed',
+    /**
+     * Include PostgreSQL capture decisions, saved timeline availability, and notification evidence. Requires account-wide PostgreSQL read access.
+     */
+    postgres?: boolean,
   }): CancelablePromise<ProjectEnvironmentPromotionListResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -4290,10 +6135,12 @@ export class ProjectsService {
         'limit': limit,
         'from': from,
         'status': status,
+        'postgres': postgres,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
@@ -4301,6 +6148,10 @@ export class ProjectsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });
@@ -5951,6 +7802,7 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        503: `Portable backup evidence is unavailable (promotion_backup_evidence_unavailable) (organization recovery request).`,
       },
     });
   }
@@ -6203,6 +8055,200 @@ export class ProjectsService {
         'organization': organization,
         'slug': slug,
         'environment': environment,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List committed release activations for an organization project environment.
+   * @returns ProjectReleaseActivationPage Organization project activations in descending order of their recorded time.
+   * @throws ApiError
+   */
+  public static listOrgProjectReleaseActivations({
+    organization,
+    slug,
+    environment,
+    before,
+    limit = 50,
+  }: {
+    /**
+     * Slug of the organization that owns the activation history.
+     */
+    organization: string,
+    /**
+     * Organization project slug whose release activations are listed.
+     */
+    slug: string,
+    /**
+     * Environment slug to use when listing the organization's project activations.
+     */
+    environment: string,
+    /**
+     * Resume the organization project history at the supplied next_before cursor.
+     */
+    before?: string,
+    /**
+     * Maximum number of organization project activations to return.
+     */
+    limit?: number,
+  }): CancelablePromise<ProjectReleaseActivationPage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/activations',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'before': before,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Compare workload membership for a recorded organization project activation.
+   * Supply against_activation to compare the two resulting workload graphs and list events between them. Older receipts may cover only part of the membership.
+   * @returns ProjectReleaseActivationDiff Organization workload graph changes and the availability of comparisons for the exact releases.
+   * @throws ApiError
+   */
+  public static getOrgProjectReleaseActivationDiff({
+    organization,
+    slug,
+    environment,
+    activation,
+    againstActivation,
+    interveningBefore,
+    impact,
+    impactTimeline,
+    flagBefore,
+    gatewayBefore,
+    configBefore,
+    sealedBefore,
+    changeTimeline,
+    sinceActivation,
+    changeThrough,
+    changeKind,
+    changeBefore,
+  }: {
+    /**
+     * Slug of the organization that owns the project under review.
+     */
+    organization: string,
+    /**
+     * Organization project slug for the activation comparison.
+     */
+    slug: string,
+    /**
+     * Environment slug containing the organization's activation to compare.
+     */
+    environment: string,
+    /**
+     * UUID of the organization project activation to review.
+     */
+    activation: string,
+    /**
+     * Use this earlier activation UUID within the organization project environment as the comparison baseline.
+     */
+    againstActivation?: string,
+    /**
+     * Resume the selected organization's activation comparison at intervening.next_before.
+     */
+    interveningBefore?: string,
+    /**
+     * Include breaking API changes, PostgreSQL database switches, and failed or timed-out target release tasks observed for changed organization workloads.
+     */
+    impact?: boolean,
+    /**
+     * Review changes at each returned activation. Provide against_activation. The first page includes review of the target activation as well.
+     */
+    impactTimeline?: boolean,
+    /**
+     * Page to flag publications before this version. Provide impact_timeline and omit intervening_before.
+     */
+    flagBefore?: number,
+    /**
+     * Resume gateway edit history at gateway_edits.next_before. Use impact_timeline and only this cursor.
+     */
+    gatewayBefore?: string,
+    /**
+     * Resume configuration publications at config_publications.next_before. Use impact_timeline and only this cursor.
+     */
+    configBefore?: number,
+    /**
+     * Resume sealed variable history at sealed_variable_changes.next_before. Use impact_timeline and only this cursor.
+     */
+    sealedBefore?: string,
+    /**
+     * Include the combined feed ordered newest first. Select against_activation or since_activation.
+     */
+    changeTimeline?: boolean,
+    /**
+     * Review project and workload configuration, flag, gateway, and sealed variable changes since the single selected activation. Use with change_timeline.
+     */
+    sinceActivation?: boolean,
+    /**
+     * Reuse change_timeline.through to reopen the same changes-since-activation window. Continuation cursors keep this cutoff.
+     */
+    changeThrough?: string,
+    /**
+     * Filter the combined timeline by kind before paging. Provide change_timeline. For workload_config also provide since_activation.
+     */
+    changeKind?: ProjectReleaseChangeKind,
+    /**
+     * Page through the same organization timeline window and filter using change_timeline.next_before. Provide change_timeline.
+     */
+    changeBefore?: string,
+  }): CancelablePromise<ProjectReleaseActivationDiff> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/release-sets/activations/{activation}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'activation': activation,
+      },
+      query: {
+        'against_activation': againstActivation,
+        'intervening_before': interveningBefore,
+        'impact': impact,
+        'impact_timeline': impactTimeline,
+        'flag_before': flagBefore,
+        'gateway_before': gatewayBefore,
+        'config_before': configBefore,
+        'sealed_before': sealedBefore,
+        'change_timeline': changeTimeline,
+        'since_activation': sinceActivation,
+        'change_through': changeThrough,
+        'change_kind': changeKind,
+        'change_before': changeBefore,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -6531,6 +8577,1403 @@ export class ProjectsService {
     });
   }
   /**
+   * List a company environment's configuration versions.
+   * @returns ProjectEnvironmentConfigVersionsResponse Company configuration versions with their key-level changes.
+   * @throws ApiError
+   */
+  public static listOrgProjectEnvironmentConfigVersions({
+    organization,
+    slug,
+    environment,
+    limit,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Most company configuration versions to list, newest first (default 20).
+     */
+    limit?: number,
+  }): CancelablePromise<ProjectEnvironmentConfigVersionsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/versions',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Review exact scheduled backup refresh targets for an environment (organization scope).
+   * Returns one entry per bound database, the saved policy, and the exact private destinations for refreshes requiring approval (organization backup refreshes plan read).
+   * @returns ProjectEnvironmentBackupBatchPlan Reviewed batch plan with an operation ID and digest (organization backup refreshes plan read).
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static planOrgProjectEnvironmentBackupBatch({
+    organization,
+    slug,
+    environment,
+    includeAtRisk = false,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    /**
+     * Also include passing backups inside the warning window whose next scheduled run starts at or after expiry (organization backup refreshes plan read).
+     */
+    includeAtRisk?: boolean,
+  }): CancelablePromise<ProjectEnvironmentBackupBatchPlan | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-refreshes/plan',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'include_at_risk': includeAtRisk,
+      },
+    });
+  }
+  /**
+   * Read backup batch progress and the current verdict when finished (organization scope).
+   * @returns ProjectEnvironmentBackupBatch Batch and per-database refresh progress (organization backup refreshes read).
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @throws ApiError
+   */
+  public static getOrgProjectEnvironmentBackupBatch({
+    organization,
+    slug,
+    environment,
+    batchId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    /**
+     * Identifier of the saved environment backup refresh batch.
+     */
+    batchId: string,
+  }): CancelablePromise<ProjectEnvironmentBackupBatch | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'batch_id': batchId,
+      },
+    });
+  }
+  /**
+   * Approve or advance the same reviewed backup refresh batch (organization scope).
+   * Start at most one exact child operation after approval and a capacity check. Use the same batch ID and digest after approval, between child operations, or after reconnecting. For a plan that includes at-risk backups, send include_at_risk on the first submission and on approval retries. Human approval is required for a new agent request (organization backup refreshes submit).
+   * @returns Problem Verification is unavailable, conflicts with an active run, or the caller lacks permission.
+   * @returns ProjectEnvironmentBackupBatch Updated batch receipt and per-database refresh progress (organization backup refreshes submit).
+   * @throws ApiError
+   */
+  public static advanceOrgProjectEnvironmentBackupBatch({
+    organization,
+    slug,
+    environment,
+    batchId,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Slug of the project whose backup or promotion evidence is in scope.
+     */
+    slug: string,
+    /**
+     * Registered environment name within the selected project.
+     */
+    environment: string,
+    /**
+     * Identifier of the saved environment backup refresh batch.
+     */
+    batchId: string,
+    requestBody: StartProjectEnvironmentBackupBatchRequest,
+  }): CancelablePromise<Problem | ProjectEnvironmentBackupBatch> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-refreshes/{batch_id}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'batch_id': batchId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        428: `Human approval is required for this new agent batch (organization backup refreshes submit).`,
+      },
+    });
+  }
+  /**
+   * List active environment PostgreSQL backup alerts (organization scope).
+   * Recheck recorded alert candidates in the caller's organization and include available scheduled completion forecasts. Requires project environment and PostgreSQL read access and native PostgreSQL operations preview. Follow next_cursor even when the page has no items.
+   * @returns ProjectEnvironmentBackupAlertPage Page of currently active alerts from the recorded candidates (organization backup alerts read).
+   * @throws ApiError
+   */
+  public static listOrgProjectEnvironmentBackupAlerts({
+    organization,
+    limit = 10,
+    cursor,
+    environmentId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Maximum recorded alert candidates to recheck (organization backup alerts read).
+     */
+    limit?: number,
+    /**
+     * Opaque next_cursor from a previous page with the same scope and selectors (organization backup alerts read).
+     */
+    cursor?: string,
+    /**
+     * Optionally restrict results to these environment UUIDs. Repeat to select more than one (organization backup alerts read).
+     */
+    environmentId?: Array<string>,
+  }): CancelablePromise<ProjectEnvironmentBackupAlertPage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/environments/backup-alerts',
+      path: {
+        'organization': organization,
+      },
+      query: {
+        'limit': limit,
+        'cursor': cursor,
+        'environment_id': environmentId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The backup alert catalog could not be read (organization backup alerts read).`,
+      },
+    });
+  }
+  /**
+   * List PostgreSQL backup coverage for protected environments (organization scope).
+   * Review the current policy and last scheduled backup evaluation in the caller's organization. Requires project environment and PostgreSQL read access and native PostgreSQL operations preview. Follow next_cursor even when the page has no items.
+   * @returns ProjectEnvironmentBackupCoveragePage Page of backup coverage with counts for its visible rows (organization backup coverage read).
+   * @throws ApiError
+   */
+  public static listOrgProjectEnvironmentBackupCoverage({
+    organization,
+    limit = 10,
+    cursor,
+    environmentId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Maximum protected environments on the page (organization backup coverage read).
+     */
+    limit?: number,
+    /**
+     * Opaque next_cursor from a previous page with the same scope and selectors (organization backup coverage read).
+     */
+    cursor?: string,
+    /**
+     * Optionally restrict results to these environment UUIDs. Repeat to select more than one (organization backup coverage read).
+     */
+    environmentId?: Array<string>,
+  }): CancelablePromise<ProjectEnvironmentBackupCoveragePage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/environments/backup-coverage',
+      path: {
+        'organization': organization,
+      },
+      query: {
+        'limit': limit,
+        'cursor': cursor,
+        'environment_id': environmentId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The backup coverage inventory could not be read (organization backup coverage read).`,
+      },
+    });
+  }
+  /**
+   * Read the selected PostgreSQL promotion capture binding and optional readiness (organization scope).
+   * Requires project environment and account-wide PostgreSQL read access (organization postgres query capture read).
+   * @returns PostgresPromotionQueryCapturePolicy The selected binding, or just the environment ID when disabled (organization postgres query capture read).
+   * @throws ApiError
+   */
+  public static getOrgPostgresPromotionQueryCapturePolicy({
+    organization,
+    slug,
+    environment,
+    check,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Include a read-only readiness report based on control-plane state and retained evidence when true (organization postgres query capture read).
+     */
+    check?: boolean,
+  }): CancelablePromise<PostgresPromotionQueryCapturePolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/postgres-query-capture',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'check': check,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Select a PostgreSQL binding for comparisons after future promotions (organization scope).
+   * Requires project environment access and account-wide PostgreSQL management access. Query Insights must already be enabled for the selected binding's database (organization postgres query capture update).
+   * @returns PostgresPromotionQueryCapturePolicy The selected binding, or just the environment ID when disabled (organization postgres query capture update).
+   * @throws ApiError
+   */
+  public static setOrgPostgresPromotionQueryCapturePolicy({
+    organization,
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    requestBody: SetPostgresPromotionQueryCapturePolicyRequest,
+  }): CancelablePromise<PostgresPromotionQueryCapturePolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/postgres-query-capture',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the retained PostgreSQL timeline for an exact promotion (organization scope).
+   * This operation applies to the selected organization.
+   * Requires project environment access and account-wide PostgreSQL read access.
+   * The timeline aligns saved query comparison windows with promotion events and
+   * retained database compute starts. SQLSTATE counts include retained events
+   * only. Timing overlap is an investigation lead.
+   *
+   * @returns PostgresPromotionTimeline Chronological evidence and per-source availability for this promotion (organization postgres timeline read).
+   * @throws ApiError
+   */
+  public static getOrgPostgresPromotionTimeline({
+    organization,
+    slug,
+    environment,
+    promotion,
+    byBinding = false,
+    saved = false,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Identifier of the saved promotion whose PostgreSQL evidence is requested.
+     */
+    promotion: string,
+    /**
+     * Include binding groups and exact error-history follow-ups for the retained query errors (organization postgres timeline read).
+     */
+    byBinding?: boolean,
+    /**
+     * Read the point-in-time evidence saved with the promotion comparison (organization postgres timeline read).
+     */
+    saved?: boolean,
+  }): CancelablePromise<PostgresPromotionTimeline> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-timeline',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'promotion': promotion,
+      },
+      query: {
+        'by_binding': byBinding,
+        'saved': saved,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Check the PostgreSQL query performance budget for an exact promotion (organization scope).
+   * This operation applies to the selected organization.
+   * Reads the retained comparison with account-wide PostgreSQL read access.
+   * Returns pending while evidence is being collected. Only comparable
+   * evidence within the supplied budget passes. Each omitted threshold
+   * uses its standard default independently of notification settings.
+   *
+   * @returns PostgresPromotionVerification Verdict and retained evidence metadata for this promotion (organization postgres verification read).
+   * @throws ApiError
+   */
+  public static getOrgPostgresPromotionVerification({
+    organization,
+    slug,
+    environment,
+    promotion,
+    minSlowdownPercent = 30,
+    minAddedMsPerMinute = 1000,
+    explain = false,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Identifier of the saved promotion whose PostgreSQL evidence is requested.
+     */
+    promotion: string,
+    /**
+     * Minimum increase in mean query execution time as a percentage (organization postgres verification read).
+     */
+    minSlowdownPercent?: number,
+    /**
+     * Minimum additional execution milliseconds per minute (organization postgres verification read).
+     */
+    minAddedMsPerMinute?: number,
+    /**
+     * Include matching query metrics and sample coverage when a comparable result exists (organization postgres verification read).
+     */
+    explain?: boolean,
+  }): CancelablePromise<PostgresPromotionVerification> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-verification',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'promotion': promotion,
+      },
+      query: {
+        'min_slowdown_percent': minSlowdownPercent,
+        'min_added_ms_per_minute': minAddedMsPerMinute,
+        'explain': explain,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Preview PostgreSQL regression thresholds against retained promotion comparisons (organization scope).
+   * This operation applies to the selected organization.
+   * Requires project environment access and account-wide PostgreSQL read access.
+   * Evaluates up to the newest 100 completed retained captures of the selected binding.
+   * Provide at least one proposed threshold. An omitted threshold inherits its baseline value.
+   *
+   * @returns PostgresPromotionQueryAlertPreview Baseline and proposed threshold eligibility for retained comparisons (organization postgres query capture preview read).
+   * @throws ApiError
+   */
+  public static previewOrgPostgresPromotionQueryAlert({
+    organization,
+    slug,
+    environment,
+    since,
+    minSlowdownPercent,
+    minAddedMsPerMinute,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Positive lookback up to 30 days by promotion completion time (default 7d) (organization postgres query capture preview read).
+     */
+    since?: string,
+    /**
+     * Proposed minimum increase in mean query execution time as a percentage (organization postgres query capture preview read).
+     */
+    minSlowdownPercent?: number,
+    /**
+     * Proposed minimum additional execution milliseconds per minute (organization postgres query capture preview read).
+     */
+    minAddedMsPerMinute?: number,
+  }): CancelablePromise<PostgresPromotionQueryAlertPreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/postgres-query-capture/preview',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'since': since,
+        'min_slowdown_percent': minSlowdownPercent,
+        'min_added_ms_per_minute': minAddedMsPerMinute,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Check portable PostgreSQL backups for a destination environment (organization scope).
+   * This operation applies to the selected organization.
+   * Read-only verdict using the destination's bound workloads and the
+   * same latest-delivery freshness rules as promotion admission. Requires
+   * project environment read access, PostgreSQL read access, and native
+   * PostgreSQL operations preview. No source environment is required.
+   *
+   * @returns ProjectEnvironmentBackupCheckResponse Destination backup verdict. Only a complete ready or not_applicable result satisfies the check (organization backup check read).
+   * @throws ApiError
+   */
+  public static getOrgProjectEnvironmentBackupCheck({
+    organization,
+    slug,
+    environment,
+    maxAge,
+    databaseId,
+    refreshId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Explicit maximum original archive capture age, such as 24h or 7d. If omitted, use the destination's enabled backup policy (organization backup check read).
+     */
+    maxAge?: string,
+    /**
+     * Bound database UUID to follow together with refresh_id (organization backup check read).
+     */
+    databaseId?: string,
+    /**
+     * Backup refresh operation UUID to follow together with database_id (organization backup check read).
+     */
+    refreshId?: string,
+  }): CancelablePromise<ProjectEnvironmentBackupCheckResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-check',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'max_age': maxAge,
+        'database_id': databaseId,
+        'refresh_id': refreshId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Destination identity or the backup catalog is unavailable (organization backup check read).`,
+      },
+    });
+  }
+  /**
+   * Review an exact PostgreSQL backup schedule change (organization scope).
+   * Record the current backup destination and verification settings with the proposed UTC start. The plan expires in ten minutes or at the proposed start. Requires project environment and PostgreSQL management access and write access to the existing private destination (organization backup schedule changes plan submit).
+   * @returns ProjectBackupScheduleChangePlan Review of the proposed schedule with an expiring plan UUID (organization backup schedule changes plan submit).
+   * @throws ApiError
+   */
+  public static planOrgProjectBackupScheduleChange({
+    organization,
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    requestBody: PlanProjectBackupScheduleChangeRequest,
+  }): CancelablePromise<ProjectBackupScheduleChangePlan> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/plan',
+      path: {
+        'organization': organization,
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The current backup schedule, scope, or projected headroom does not support a reviewed plan (organization backup schedule changes plan submit).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The reviewed backup schedule catalog is unavailable (organization backup schedule changes plan submit).`,
+      },
+    });
+  }
+  /**
+   * Apply a reviewed PostgreSQL backup schedule change (organization scope).
+   * Recheck the protected consumer scope and backup headroom and save the exact reviewed start. Retrying the same plan returns its original receipt. Requires current PostgreSQL management and private destination write access (organization backup schedule changes apply submit).
+   * @returns ProjectBackupScheduleChangeReceipt Receipt for the schedule change (organization backup schedule changes apply submit).
+   * @throws ApiError
+   */
+  public static applyOrgProjectBackupScheduleChange({
+    organization,
+    slug,
+    planId,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
+    planId: string,
+    requestBody: ApplyProjectBackupScheduleChangeRequest,
+  }): CancelablePromise<ProjectBackupScheduleChangeReceipt> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/apply',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'plan_id': planId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The plan is stale, the review scope is incomplete, or a backup delivery or refresh is active (organization backup schedule changes apply submit).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The reviewed backup schedule catalog is unavailable (organization backup schedule changes apply submit).`,
+      },
+    });
+  }
+  /**
+   * List first-backup issues for current reviewed PostgreSQL schedule revisions (organization scope).
+   * This operation applies to the selected organization.
+   * Returns failed or unavailable first-backup evidence and overdue
+   * pending runs for current reviewed schedule revisions in one project,
+   * newest applied first.
+   * Requires project environment and PostgreSQL read access. The limit
+   * bounds schedule candidates. Continue with next_cursor even when a
+   * page has no issues.
+   *
+   * @returns ProjectBackupScheduleIssuePage Page of current backup schedule issues (organization backup schedule issues read).
+   * @throws ApiError
+   */
+  public static listOrgProjectBackupScheduleIssues({
+    organization,
+    slug,
+    limit = 10,
+    cursor,
+    diagnose = false,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Maximum number of current reviewed schedule candidates to evaluate (organization backup schedule issues read).
+     */
+    limit?: number,
+    /**
+     * Opaque next_cursor from a page for this project (organization backup schedule issues read).
+     */
+    cursor?: string,
+    /**
+     * Include pending diagnostics and terminal follow-ups for issues on this page (organization backup schedule issues read).
+     */
+    diagnose?: boolean,
+  }): CancelablePromise<ProjectBackupScheduleIssuePage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/backup-schedule-issues',
+      path: {
+        'organization': organization,
+        'slug': slug,
+      },
+      query: {
+        'limit': limit,
+        'cursor': cursor,
+        'diagnose': diagnose,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The backup schedule issues catalog is unavailable (organization backup schedule issues read).`,
+      },
+    });
+  }
+  /**
+   * List applied changes to a PostgreSQL backup schedule (organization scope).
+   * This operation applies to the selected organization.
+   * List reviewed changes for a single database, newest first. Each entry
+   * describes the recorded first backup outcome and the current status of
+   * its schedule revision. Requires project environment and PostgreSQL
+   * read access.
+   *
+   * @returns ProjectBackupScheduleHistoryPage Page of applied schedule changes (organization backup schedule changes read).
+   * @throws ApiError
+   */
+  public static listOrgProjectBackupScheduleHistory({
+    organization,
+    slug,
+    database,
+    limit = 10,
+    cursor,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Database name or canonical UUID (organization backup schedule changes read).
+     */
+    database: string,
+    /**
+     * Maximum number of applied changes on the page (organization backup schedule changes read).
+     */
+    limit?: number,
+    /**
+     * Opaque next_cursor from a page for this project and database (organization backup schedule changes read).
+     */
+    cursor?: string,
+  }): CancelablePromise<ProjectBackupScheduleHistoryPage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/backup-schedule-changes',
+      path: {
+        'organization': organization,
+        'slug': slug,
+      },
+      query: {
+        'database': database,
+        'limit': limit,
+        'cursor': cursor,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The backup schedule history catalog is unavailable (organization backup schedule changes read).`,
+      },
+    });
+  }
+  /**
+   * Read the first backup result for a reviewed PostgreSQL schedule change (organization scope).
+   * This operation applies to the selected organization.
+   * Read delivery and verification progress for the exact applied schedule
+   * revision and scheduled UTC start. After verification passes the result
+   * compares actual completion with each deadline recorded in the review.
+   * Requires project environment and PostgreSQL read access.
+   *
+   * @returns ProjectBackupScheduleFirstRun First backup status and reviewed environment deadlines (organization backup schedule changes first run read).
+   * @throws ApiError
+   */
+  public static getOrgProjectBackupScheduleFirstRun({
+    organization,
+    slug,
+    planId,
+    database,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
+    planId: string,
+    /**
+     * Database name or canonical UUID from the reviewed plan (organization backup schedule changes first run read).
+     */
+    database: string,
+  }): CancelablePromise<ProjectBackupScheduleFirstRun> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/first-run',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'plan_id': planId,
+      },
+      query: {
+        'database': database,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The reviewed backup status catalog is unavailable (organization backup schedule changes first run read).`,
+      },
+    });
+  }
+  /**
+   * Preview recovery for a reviewed PostgreSQL backup delivery failure (organization scope).
+   * This operation applies to the selected organization.
+   * Check the recorded first run, its current schedule revision, active
+   * backup work, and the private destination. A ready result includes the
+   * existing refresh plan digest and an explicit approval request. This read
+   * requires project and PostgreSQL read access, PostgreSQL management, and
+   * storage write access.
+   *
+   * @returns ProjectBackupScheduleRecoveryPreview Recovery readiness for the exact reviewed change (organization backup schedule changes recovery preview read).
+   * @throws ApiError
+   */
+  public static previewOrgProjectBackupScheduleRecovery({
+    organization,
+    slug,
+    planId,
+    database,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
+    planId: string,
+    /**
+     * Database name or canonical UUID from the reviewed plan (organization backup schedule changes recovery preview read).
+     */
+    database: string,
+  }): CancelablePromise<ProjectBackupScheduleRecoveryPreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/recovery-preview',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'plan_id': planId,
+      },
+      query: {
+        'database': database,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The reviewed backup status catalog is unavailable (organization backup schedule changes recovery preview read).`,
+      },
+    });
+  }
+  /**
+   * Read the recovery receipt for an exact reviewed backup schedule (organization scope).
+   * This operation applies to the selected organization.
+   * Read the original first-run outcome, the approved refresh linked to this
+   * plan, and links to the current environment backup checks. Requires project
+   * and PostgreSQL read access. Request check_promotion to read the current
+   * saved backup policies and evidence for each reviewed environment.
+   *
+   * @returns ProjectBackupScheduleRecoveryStatus Recovery receipt for the exact reviewed change (organization backup schedule changes recovery status read).
+   * @throws ApiError
+   */
+  public static getOrgProjectBackupScheduleRecoveryStatus({
+    organization,
+    slug,
+    planId,
+    database,
+    checkPromotion = false,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
+    planId: string,
+    /**
+     * Database name or canonical UUID from the reviewed plan (organization backup schedule changes recovery status read).
+     */
+    database: string,
+    /**
+     * Recheck the current saved promotion backup policies for the reviewed environments (organization backup schedule changes recovery status read).
+     */
+    checkPromotion?: boolean,
+  }): CancelablePromise<ProjectBackupScheduleRecoveryStatus> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/recovery-status',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'plan_id': planId,
+      },
+      query: {
+        'database': database,
+        'check_promotion': checkPromotion,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The reviewed backup status catalog is unavailable (organization backup schedule changes recovery status read).`,
+      },
+    });
+  }
+  /**
+   * Approve the exact refresh for a reviewed PostgreSQL backup schedule issue (organization scope).
+   * This operation applies to the selected organization.
+   * Admit one recovery attempt for a retryable delivery failure. Use the
+   * operation UUID and digest from the preview. The existing refresh approval
+   * policy applies. Replay with the same operation UUID and digest to recover
+   * an accepted result.
+   *
+   * @returns ProjectBackupScheduleRecoveryStatus Recovery receipt for the exact reviewed change (organization backup schedule changes recovery submit).
+   * @throws ApiError
+   */
+  public static startOrgProjectBackupScheduleRecovery({
+    organization,
+    slug,
+    planId,
+    operationId,
+    database,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Identifier of the reviewed backup schedule change.
+     */
+    planId: string,
+    /**
+     * Identifier used to address or replay this backup refresh.
+     */
+    operationId: string,
+    /**
+     * Database name or canonical UUID from the reviewed plan (organization backup schedule changes recovery submit).
+     */
+    database: string,
+    requestBody: StartProjectBackupScheduleRecoveryRequest,
+  }): CancelablePromise<ProjectBackupScheduleRecoveryStatus> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/{slug}/backup-schedule-changes/{plan_id}/recovery/{operation_id}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'plan_id': planId,
+        'operation_id': operationId,
+      },
+      query: {
+        'database': database,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        428: `The agent must obtain human approval for this exact operation (organization backup schedule changes recovery submit).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The reviewed backup status catalog is unavailable (organization backup schedule changes recovery submit).`,
+      },
+    });
+  }
+  /**
+   * Compare a PostgreSQL backup schedule across protected project environments (organization scope).
+   * This operation applies to the selected organization.
+   * Compare one proposed daily UTC start against the current backup freshness
+   * deadline in each protected project environment that uses the database.
+   * Completion estimates use the current schedule's comparable runs.
+   * Requires project environment and PostgreSQL read access.
+   *
+   * @returns ProjectBackupScheduleImpact Read-only schedule impact and coverage for the selected scope (organization backup schedule impact read).
+   * @throws ApiError
+   */
+  public static previewOrgProjectBackupScheduleImpact({
+    organization,
+    slug,
+    database,
+    dailyAtUtc,
+    environmentId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Name or exact UUID of the database bound within the selected scope (organization backup schedule impact read).
+     */
+    database: string,
+    /**
+     * Proposed daily UTC time in HH:MM format (organization backup schedule impact read).
+     */
+    dailyAtUtc: string,
+    /**
+     * Optional protected environment UUIDs within the project to evaluate (organization backup schedule impact read).
+     */
+    environmentId?: Array<string>,
+  }): CancelablePromise<ProjectBackupScheduleImpact> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/backup-schedule-impact',
+      path: {
+        'organization': organization,
+        'slug': slug,
+      },
+      query: {
+        'database': database,
+        'daily_at_utc': dailyAtUtc,
+        'environment_id': environmentId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The database has no enabled backup schedule (organization backup schedule impact read).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Project backup evidence is unavailable (organization backup schedule impact read).`,
+      },
+    });
+  }
+  /**
+   * Recommend a PostgreSQL backup schedule time within a UTC window (organization scope).
+   * This operation applies to the selected organization.
+   * Compare candidate UTC starts against one snapshot of the backup freshness
+   * deadlines in protected project environments that use the database.
+   * Candidates include both window endpoints and every 30 minutes from the
+   * window start. An end earlier than the start crosses midnight. The
+   * recommendation requires sufficient projected headroom and complete
+   * evidence for the selected scope.
+   * Requires project environment and PostgreSQL read access.
+   *
+   * @returns ProjectBackupScheduleRecommendations Read-only recommendations and evidence for the first ranked candidate (organization backup schedule recommendations read).
+   * @throws ApiError
+   */
+  public static recommendOrgProjectBackupSchedule({
+    organization,
+    slug,
+    database,
+    windowUtc,
+    minimumHeadroomSeconds,
+    environmentId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Name or exact UUID of the database bound within the selected scope (organization backup schedule recommendations read).
+     */
+    database: string,
+    /**
+     * Allowed daily UTC start window with distinct endpoints (organization backup schedule recommendations read).
+     */
+    windowUtc: string,
+    /**
+     * Minimum whole seconds between the latest projected completion and archive expiry (organization backup schedule recommendations read).
+     */
+    minimumHeadroomSeconds?: number,
+    /**
+     * Optional protected environment UUIDs within the project to evaluate (organization backup schedule recommendations read).
+     */
+    environmentId?: Array<string>,
+  }): CancelablePromise<ProjectBackupScheduleRecommendations> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/backup-schedule-recommendations',
+      path: {
+        'organization': organization,
+        'slug': slug,
+      },
+      query: {
+        'database': database,
+        'window_utc': windowUtc,
+        'minimum_headroom_seconds': minimumHeadroomSeconds,
+        'environment_id': environmentId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The database has no enabled backup schedule (organization backup schedule recommendations read).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Project backup evidence is unavailable (organization backup schedule recommendations read).`,
+      },
+    });
+  }
+  /**
+   * Preview a new start time for a PostgreSQL backup schedule (organization scope).
+   * This operation applies to the selected organization.
+   * Compare the proposed next UTC start with the latest verified archive's
+   * deadline for one environment. Completion estimates use successful runs
+   * from the current schedule. Requires an enabled environment backup
+   * policy, an existing schedule, and project environment and PostgreSQL
+   * read access.
+   *
+   * @returns ProjectEnvironmentBackupSchedulePreview Read-only schedule timing preview (organization backup schedule preview read).
+   * @throws ApiError
+   */
+  public static previewOrgProjectEnvironmentBackupSchedule({
+    organization,
+    slug,
+    environment,
+    database,
+    dailyAtUtc,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Name or exact UUID of the database bound to the environment (organization backup schedule preview read).
+     */
+    database: string,
+    /**
+     * Proposed daily UTC time in HH:MM format (organization backup schedule preview read).
+     */
+    dailyAtUtc: string,
+  }): CancelablePromise<ProjectEnvironmentBackupSchedulePreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-schedule-preview',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'database': database,
+        'daily_at_utc': dailyAtUtc,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The database has no enabled backup schedule (organization backup schedule preview read).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The environment backup catalog is unavailable (organization backup schedule preview read).`,
+      },
+    });
+  }
+  /**
    * Preview promotion between organization project environments.
    * Builds a company promotion plan from current source and target state. Protected target environments require an owner or admin to approve the exact returned plan.
    * @returns ProjectEnvironmentPromotionPreviewResponse Current company promotion plan and its bound preview token.
@@ -6542,6 +9985,11 @@ export class ProjectsService {
     environment,
     from,
     syncConfig = false,
+    backupMaxAge,
+    postgresSchemaBaselines,
+    postgresWriterEvidence,
+    postgresWriterSelection,
+    postgresWriterQualification,
   }: {
     /**
      * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
@@ -6563,6 +10011,26 @@ export class ProjectsService {
      * Copy non-secret company source configuration together with the target promotion graph.
      */
     syncConfig?: boolean,
+    /**
+     * Positive duration such as 24h or 7d. With portable backup access, evaluate the original capture of the latest delivered archive for each bound destination database. The result is advisory (organization promotion preview read).
+     */
+    backupMaxAge?: string,
+    /**
+     * URL-encoded JSON matching ProjectPromotionPostgresSchemaManifest. Requires a matching public schema digest for every destination database before the preview can pass. The verdict contains database IDs and codes. Catalog reads may wake suspended databases.
+     */
+    postgresSchemaBaselines?: string,
+    /**
+     * URL-encoded JSON matching ProjectPromotionPostgresWriterEvidence. Checks retained staged writer compatibility for an exact GitHub commit pair in a personal workspace. Requires PostgreSQL read access unless postgres_writer_qualification requests a verdict only.
+     */
+    postgresWriterEvidence?: string,
+    /**
+     * Resolve the writer manifest from the current source and destination releases for one workload, tracked PR, and migration. Requires PostgreSQL read access in a personal workspace. Supply either this selection or postgres_writer_evidence.
+     */
+    postgresWriterSelection?: string,
+    /**
+     * Return a staged writer verdict for this exact project and environment pair. Use with postgres_writer_evidence and the current passing source qualification. Requires project environment read and qualify scopes in a personal workspace. The preview returns an empty promotion token for this request.
+     */
+    postgresWriterQualification?: string,
   }): CancelablePromise<ProjectEnvironmentPromotionPreviewResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -6575,6 +10043,11 @@ export class ProjectsService {
       query: {
         'from': from,
         'sync_config': syncConfig,
+        'backup_max_age': backupMaxAge,
+        'postgres_schema_baselines': postgresSchemaBaselines,
+        'postgres_writer_evidence': postgresWriterEvidence,
+        'postgres_writer_selection': postgresWriterSelection,
+        'postgres_writer_qualification': postgresWriterQualification,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -6757,6 +10230,7 @@ export class ProjectsService {
     limit = 50,
     from,
     status,
+    postgres,
   }: {
     /**
      * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
@@ -6786,6 +10260,10 @@ export class ProjectsService {
      * Promotion lifecycle status to include from the company history.
      */
     status?: 'running' | 'succeeded' | 'failed',
+    /**
+     * Include PostgreSQL capture decisions, saved timeline availability, and notification evidence. Requires account-wide PostgreSQL read access (organization recovery read).
+     */
+    postgres?: boolean,
   }): CancelablePromise<ProjectEnvironmentPromotionListResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -6800,6 +10278,7 @@ export class ProjectsService {
         'limit': limit,
         'from': from,
         'status': status,
+        'postgres': postgres,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -6813,6 +10292,10 @@ export class ProjectsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });
@@ -7107,6 +10590,158 @@ export class ProjectsService {
     });
   }
   /**
+   * Stage a local image for one service of an organization project apply.
+   * Opens a resumable image-archive upload session for a Compose service of an organization project that `gregale deploy --local-images` supplies from local Docker. Chunks use the /v1/uploads protocol, addressed with `upload_id`. The session cannot be committed on its own: the project apply names it in `local_images` and deploys it. Requires the local_image_deploys capability.
+   * @returns UploadStartResponse Staged image upload opened.
+   * @throws ApiError
+   */
+  public static startOrgProjectImageUpload({
+    organization,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    requestBody: ProjectImageUploadRequest,
+  }): CancelablePromise<UploadStartResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/_image-uploads',
+      path: {
+        'organization': organization,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the offset and state of a staged image upload for an organization project.
+   * @returns UploadSessionResponse The staged image upload's state and offset.
+   * @throws ApiError
+   */
+  public static getOrgProjectImageUpload({
+    organization,
+    uploadId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * The staged image upload's id, from the response that opened it.
+     */
+    uploadId: string,
+  }): CancelablePromise<UploadSessionResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/_image-uploads',
+      path: {
+        'organization': organization,
+      },
+      query: {
+        'upload_id': uploadId,
+      },
+      errors: {
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Append a chunk to a staged image upload for an organization project.
+   * @returns string Chunk appended to the staged image upload.
+   * @throws ApiError
+   */
+  public static appendOrgProjectImageUpload({
+    organization,
+    uploadId,
+    uploadOffset,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * The staged image upload's id, from the response that opened it.
+     */
+    uploadId: string,
+    /**
+     * Byte offset of this chunk in the staged image archive; it must equal the server's current offset.
+     */
+    uploadOffset: number,
+    requestBody: Blob,
+  }): CancelablePromise<string> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/orgs/{organization}/projects/_image-uploads',
+      path: {
+        'organization': organization,
+      },
+      headers: {
+        'Upload-Offset': uploadOffset,
+      },
+      query: {
+        'upload_id': uploadId,
+      },
+      body: requestBody,
+      mediaType: 'application/offset+octet-stream',
+      responseHeader: 'Upload-Offset',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        410: `code: upload_session_expired — the resumable-upload session has been swept by the reaper and cannot be appended to or committed. The CLI is expected to detect this on the first PATCH/COMMIT after expiry and mint a fresh session.`,
+        413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
+      },
+    });
+  }
+  /**
+   * Cancel a staged image upload for an organization project.
+   * @returns void
+   * @throws ApiError
+   */
+  public static cancelOrgProjectImageUpload({
+    organization,
+    uploadId,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * The staged image upload's id, from the response that opened it.
+     */
+    uploadId: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/orgs/{organization}/projects/_image-uploads',
+      path: {
+        'organization': organization,
+      },
+      query: {
+        'upload_id': uploadId,
+      },
+      errors: {
+        404: `code: not_found`,
+        409: `code: conflict`,
+      },
+    });
+  }
+  /**
    * Preview an organization source upload before applying it.
    * Accepts a source tarball and project_slug without mutating the organization project. Existing projects in a legacy creator namespace must use their project-specific scan URL.
    * @returns PlanResponse Company source scan, workload partitions and deployment plan.
@@ -7138,6 +10773,233 @@ export class ProjectsService {
         404: `code: not_found`,
         409: `code: conflict`,
         413: `code: source_too_large`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List changes held in a protected environment of a company project.
+   * A protected environment of a company project holds a developer's or API key's
+   * deploy, staged with no traffic, until an owner or admin approves it.
+   * Lists the environment's held changes, newest first; a pending change
+   * nobody decided before its expiry reads as expired.
+   *
+   * @returns ListEnvironmentChangesResponse Held changes of the company project's environment, newest first.
+   * @throws ApiError
+   */
+  public static listOrgProjectEnvironmentChanges({
+    organization,
+    slug,
+    environment,
+    limit,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Most held changes to return from a company project, 1 to 200 (default 200).
+     */
+    limit?: number,
+  }): CancelablePromise<ListEnvironmentChangesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read one change held in a company project's protected environment.
+   * Returns a company project's held change with its state, requester, decision and review page.
+   * @returns EnvironmentChange The company project's held change.
+   * @throws ApiError
+   */
+  public static getOrgProjectEnvironmentChange({
+    organization,
+    slug,
+    environment,
+    id,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Id of the company project's held change to read.
+     */
+    id: string,
+  }): CancelablePromise<EnvironmentChange> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Approve a change held in a company project.
+   * An owner or admin of a company project approves in person (a session or their own CLI login); organization API keys cannot decide, and nobody decides their own change. Approving a held deploy unlocks its staged release; start it with POST /v1/deployments/{id}/promote, which applies every check a staged release meets when it starts.
+   * @returns DecideEnvironmentChangeResponse The company project's change, approved.
+   * @throws ApiError
+   */
+  public static approveOrgProjectEnvironmentChange({
+    organization,
+    slug,
+    environment,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Id of the company project's held change to approve.
+     */
+    id: string,
+    requestBody?: DecideEnvironmentChangeRequest,
+  }): CancelablePromise<DecideEnvironmentChangeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/approve',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Reject a change held in a company project.
+   * An owner or admin of a company project rejects from a signed-in session, with a comment saying why. The staged release stays without traffic.
+   * @returns DecideEnvironmentChangeResponse The company project's change, rejectd.
+   * @throws ApiError
+   */
+  public static rejectOrgProjectEnvironmentChange({
+    organization,
+    slug,
+    environment,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Id of the company project's held change to reject.
+     */
+    id: string,
+    requestBody?: DecideEnvironmentChangeRequest,
+  }): CancelablePromise<DecideEnvironmentChangeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/reject',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -7261,7 +11123,7 @@ export class ProjectsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `code: conflict`,
+        409: `Promotion conflicts with current state or the destination's policy, including promotion_backup_required and promotion_backup_policy_changed.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -7269,6 +11131,7 @@ export class ProjectsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        503: `Portable backup evidence is unavailable (promotion_backup_evidence_unavailable) (organization promote submit).`,
       },
     });
   }

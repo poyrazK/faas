@@ -1,8 +1,9 @@
 from typing import Literal
 
-EnvironmentWorkloadProgressBuildCacheStatus = Literal["hit", "invalidated", "miss"]
+EnvironmentWorkloadProgressBuildCacheStatus = Literal["bypassed", "hit", "invalidated", "miss"]
 
 ENVIRONMENT_WORKLOAD_PROGRESS_BUILD_CACHE_STATUS_VALUES: set[EnvironmentWorkloadProgressBuildCacheStatus] = {
+    "bypassed",
     "hit",
     "invalidated",
     "miss",

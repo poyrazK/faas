@@ -79,6 +79,34 @@ service Auth {
   // mint one (ADR-20261102191500). Unavailable: apid has no session key.
   rpc SandboxTokenKeys(SandboxTokenKeysRequest) returns (SandboxTokenKeysResponse);
 
+  // ResumeSandboxForCall serves a data-plane call whose session token no
+  // longer reaches a VM (ADR-20261122132055 §1, implicit resume): apid
+  // verifies the token it signed, asks a paused persistent session to
+  // resume, and once the session runs again answers a fresh token that
+  // names its new node and instance. A gateway asks again until it gets one
+  // or SandboxResumeWaitSec passes. apid is the only writer of the resume
+  // request. NotFound: the token is not apid's, or the session ended or is
+  // closing. FailedPrecondition: persistent sessions are off.
+  // PermissionDenied: the account's plan has no persistent sessions (a
+  // downgrade); the session stays paused. Unavailable: no sandbox store or
+  // token key.
+  rpc ResumeSandboxForCall(ResumeSandboxForCallRequest) returns (ResumeSandboxForCallResponse);
+
+  // ResumeSandboxForPreview serves a private preview request to a paused
+  // session (ADR-20261122132055 amendment "implicit resume"): apid verifies
+  // the preview token it signed and resumes the session as for a call. It
+  // answers the session's placement once it runs, never a session token: a
+  // preview token grants one port, not the data plane. Public ports do not
+  // resume. Errors as ResumeSandboxForCall.
+  rpc ResumeSandboxForPreview(ResumeSandboxForPreviewRequest) returns (SandboxResumePlacement);
+
+  // ResumeSandboxForFileLink serves a request on a sandbox file link
+  // (ADR-20261027090013 amendment "file links"): apid verifies the link's
+  // token and answers where the session runs, resuming a paused one as for
+  // a call. A gateway asks on each use, since a link names no placement.
+  // Errors as ResumeSandboxForCall.
+  rpc ResumeSandboxForFileLink(ResumeSandboxForFileLinkRequest) returns (SandboxResumePlacement);
+
   // DecideAgentRequest runs the agent approval gate for a gateway
   // (ADR-20261111150000): apid is the only writer of approval requests, so
   // a gateway serving a route that needs a person's approval (the
@@ -108,6 +136,12 @@ service Auth {
   // only the consumer's plan change. Errors are InvalidArgument, NotFound
   // (no such app on the account) and Unavailable.
   rpc ConsumerUpgradeLink(ConsumerUpgradeLinkRequest) returns (ConsumerUpgradeLinkResponse);
+
+  // ConsumerCredentialsLink returns the hosted page link where a consumer
+  // sets its upstream credentials for an app (ADR-20261206150000 §4), or an
+  // empty url when the app declares none. The gateway puts it in a "credential
+  // required" refusal. Same messages and errors as ConsumerUpgradeLink.
+  rpc ConsumerCredentialsLink(ConsumerUpgradeLinkRequest) returns (ConsumerUpgradeLinkResponse);
 
   // LinkOAuthConsumer points a verified OAuth caller of an app's MCP server
   // at the consumer whose key the caller proved (ADR-20261124094745), and
@@ -230,6 +264,41 @@ message RecordAgentActivityRequest {
 message RecordAgentActivityResponse {}
 
 message SandboxTokenKeysRequest {}
+
+message ResumeSandboxForCallRequest {
+  // token is the call's session token, as the caller sent it.
+  string token = 1;
+}
+
+message ResumeSandboxForCallResponse {
+  // state is the session's state: paused (resume asked), resuming,
+  // starting, ready or frozen.
+  string state = 1;
+  // token is set once the session runs on a VM: a fresh session token
+  // naming its node and instance.
+  string token = 2;
+  int64 token_expires_at_unix_ms = 3;
+}
+
+message ResumeSandboxForPreviewRequest {
+  // preview_token is the request's preview token (bearer, cookie or query).
+  string preview_token = 1;
+}
+
+message ResumeSandboxForFileLinkRequest {
+  // file_token is the link's token (its gregale_file_token parameter).
+  string file_token = 1;
+}
+
+// SandboxResumePlacement is where a session stands for a preview request or
+// a file link.
+message SandboxResumePlacement {
+  // state is the session's state, as in ResumeSandboxForCallResponse.
+  string state = 1;
+  // node_id and instance_id are set once the session runs on a VM.
+  string node_id = 2;
+  string instance_id = 3;
+}
 
 message SandboxTokenKeysResponse {
   repeated SandboxTokenKey keys = 1;

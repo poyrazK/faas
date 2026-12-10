@@ -139,6 +139,25 @@ existing `NPM_TOKEN` repository secret before releasing. On each release tag it:
 The `@gregale` scope already holds the CLI's `@gregale/cli-*` packages, so no
 registration step remains.
 
+## Application Auth SDK
+
+`release.yml` has a `publish-auth-sdk` job for `@gregale/auth`, the client
+`gregale auth init` adds to projects (`^0.1.0`) and its plain-HTML helper loads
+from `esm.sh/@gregale/auth@0.1.0`. Until it is published those installs fail.
+It is off until the repository variable `PUBLISH_AUTH_SDK` is `true`, and uses
+the same `NPM_TOKEN` secret. On each release tag it:
+
+1. installs the locked dependencies without lifecycle scripts and runs
+   `npm test` (build, declarations, unit tests);
+2. checks that the package holds `dist` (the root, `/server` and `/react`
+   entry points), the README and the LICENSE, and no sources or tests;
+3. publishes the version in `sdk/auth/package.json` unless the registry already
+   has the exact package integrity. Reusing a version with different bytes fails
+   the release and requires a version bump.
+
+The Python client ships in `gregale-sdk[auth]` with the Python SDK
+(`PUBLISH_SDK_PYTHON`).
+
 The generated Python and Go clients (`gregale data-api types --language`) are
 not packages: the CLI renders them into each project.
 

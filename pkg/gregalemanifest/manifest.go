@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/url"
 	"os"
@@ -131,6 +132,26 @@ func (t EventTrigger) EffectiveWorkAction() string {
 		return "invoke"
 	}
 	return t.WorkAction
+}
+
+// SubscriptionSpec normalizes a declaration for release staging and preview.
+func (t EventTrigger) SubscriptionSpec() (api.EventSubscriptionSpec, error) {
+	if err := t.Validate(0); err != nil {
+		return api.EventSubscriptionSpec{}, err
+	}
+	retry, _ := t.RoutingRetryPolicy()
+	if t.Ordered && retry != nil && retry.MaxDeliveryAgeMS > 0 {
+		return api.EventSubscriptionSpec{}, errors.New("ordered event delivery cannot set a maximum delivery age")
+	}
+	versions, _ := api.NormalizeEventSchemaVersions(t.SchemaVersions)
+	filter := t.FilterJSON()
+	if len(filter) == 0 || bytes.Equal(bytes.TrimSpace(filter), []byte("null")) {
+		filter = json.RawMessage(`{}`)
+	}
+	return api.EventSubscriptionSpec{
+		Source: t.Source, Type: t.Type, Filter: filter, SchemaVersions: versions, RoutingRetryPolicy: retry,
+		WorkPolicy: t.WorkPolicy, WorkKey: t.WorkKey, WorkFairnessKey: t.WorkFairnessKey, WorkAction: t.EffectiveWorkAction(), Ordered: t.Ordered,
+	}, nil
 }
 
 // WorkPolicy declares one named app policy shared by async invocations and
@@ -1499,17 +1520,24 @@ func (d DatabaseDependency) EffectiveAccess() string {
 // `create` (ADR-20261106105015 §1), so adding an entry without it cannot
 // create billable storage during CI.
 type BucketDependency struct {
-	Create     *BucketCreate                      `yaml:"create,omitempty"`
-	Triggers   *[]api.ObjectStorageComputeTrigger `yaml:"triggers,omitempty"`
-	Bucket     string                             `yaml:"bucket"`
-	App        string                             `yaml:"app,omitempty"`
-	Scope      string                             `yaml:"scope,omitempty"`
-	Permission string                             `yaml:"permission,omitempty"`
-	Label      string                             `yaml:"label,omitempty"`
-	Prefix     string                             `yaml:"prefix,omitempty"`
+	Create   *BucketCreate                      `yaml:"create,omitempty"`
+	Triggers *[]api.ObjectStorageComputeTrigger `yaml:"triggers,omitempty"`
+	// Derive renders missing objects of a public bucket through the app
+	// (ADR-20261207225454). Leaving it out keeps the current rules;
+	// `derive: []` removes the ones the manifest set.
+	Derive     *[]api.ObjectDeriveRule `yaml:"derive,omitempty"`
+	Bucket     string                  `yaml:"bucket"`
+	App        string                  `yaml:"app,omitempty"`
+	Scope      string                  `yaml:"scope,omitempty"`
+	Permission string                  `yaml:"permission,omitempty"`
+	Label      string                  `yaml:"label,omitempty"`
+	Prefix     string                  `yaml:"prefix,omitempty"`
 	// KeyPrefix limits the binding to object keys under it
 	// (ADR-20261106114500); empty binds the whole bucket.
 	KeyPrefix string `yaml:"key_prefix,omitempty"`
+	// Keyless binds without a stored key: the app trades its workload
+	// identity for 30-minute credentials (ADR-20261208152756). Preview.
+	Keyless bool `yaml:"keyless,omitempty"`
 }
 
 // EffectiveScope returns the scope used by the binding API when the manifest
@@ -1541,9 +1569,9 @@ func (d BucketDependency) EffectiveLabel() string {
 // Manifest is the parsed `gregale.yaml` or event-enabled `gregale.toml` root.
 // The supported top-level declarations are `schema_version`, `hosting`, `build`,
 // `function`, `release`, `lifecycle`, `scaling`, `retry_policy`, `queue_bindings`,
-// `triggers`, `event_triggers`, `async_routes`, `routes`, `companions`, `main_depends_on`,
+// `triggers`, `event_triggers`, `event_loss_policy`, `event_loss_watch`, `event_execution_watch`, `async_routes`, `routes`, `companions`, `main_depends_on`,
 // `exclusive_operations`, `extensions`, `workflows`, `databases`, `buckets`,
-// `labels`, and the local-only `dev`
+// `labels`, `trace_dependencies`, and the local-only `dev`
 // profile; other keys are validated strictly (yaml.Decoder.KnownFields(true))
 // so a typo like `trigger:` (singular) surfaces as a load-time error rather
 // than silently shipping a no-op deploy.
@@ -1561,10 +1589,15 @@ type Manifest struct {
 	Function *FunctionConfig `yaml:"function,omitempty"`
 	// Functions declares several functions deployed from one manifest, each
 	// as its own app (ADR-985). Mutually exclusive with Function.
-	Functions []FunctionSpec   `yaml:"functions,omitempty"`
-	Release   *ReleaseConfig   `yaml:"release,omitempty"`
-	Lifecycle *LifecycleConfig `yaml:"lifecycle,omitempty"`
-	Scaling   *ScalingConfig   `yaml:"scaling,omitempty"`
+	Functions []FunctionSpec `yaml:"functions,omitempty"`
+	Release   *ReleaseConfig `yaml:"release,omitempty"`
+	// TraceDependencies false ships a Node app's whole node_modules instead
+	// of only the files its start and release commands load
+	// (ADR-20261130205742). The builder reads it from the source's
+	// gregale.yaml; nil and true trace.
+	TraceDependencies *bool            `yaml:"trace_dependencies,omitempty"`
+	Lifecycle         *LifecycleConfig `yaml:"lifecycle,omitempty"`
+	Scaling           *ScalingConfig   `yaml:"scaling,omitempty"`
 	// RetryPolicy is the app-level default for invocation retries. It is
 	// inherited by invocations unless a binding or invocation overrides it.
 	RetryPolicy   *RetryPolicyConfig `yaml:"retry_policy,omitempty"`
@@ -1574,9 +1607,13 @@ type Manifest struct {
 	// [[triggers.event]] in gregale.toml. YAML trigger entries remain in
 	// Triggers for backward compatibility; the separate slice keeps event
 	// subscriptions from changing that wire shape.
-	EventTriggers       []EventTrigger             `yaml:"event_triggers,omitempty"`
-	WorkPolicies        []WorkPolicy               `yaml:"work_policies,omitempty"`
-	ExclusiveOperations *ExclusiveOperationsConfig `yaml:"exclusive_operations,omitempty"`
+	EventTriggers       []EventTrigger                        `yaml:"event_triggers,omitempty"`
+	EventLossPolicy     *api.EventLossCanaryPolicy            `yaml:"event_loss_policy,omitempty"`
+	EventLossWatch      *api.ReleaseEventLossWatchPolicy      `yaml:"event_loss_watch,omitempty"`
+	EventExecutionWatch *api.ReleaseEventExecutionWatchPolicy `yaml:"event_execution_watch,omitempty"`
+	EventHandlerCheck   *api.ReleaseEventHandlerCheckPolicy   `yaml:"event_handler_check,omitempty"`
+	WorkPolicies        []WorkPolicy                          `yaml:"work_policies,omitempty"`
+	ExclusiveOperations *ExclusiveOperationsConfig            `yaml:"exclusive_operations,omitempty"`
 	// AsyncRoutes are manifest-owned async edge rules. A nil slice leaves
 	// existing managed routes unchanged; an explicit empty list clears them.
 	Operations         []Operation                   `yaml:"operations,omitempty"`
@@ -2130,6 +2167,11 @@ func parseManifest(b []byte) (*Manifest, error) {
 	dec.KnownFields(true)
 	m := &Manifest{}
 	if err := dec.Decode(m); err != nil {
+		// An empty or comments-only file declares nothing; it read as
+		// "decode: EOF" (prod hunt 2026-12-05).
+		if errors.Is(err, io.EOF) {
+			return m, nil
+		}
 		return nil, humanizeYAMLError(err)
 	}
 	return m, nil
@@ -2259,19 +2301,23 @@ func editDistance(a, b string) int {
 }
 
 type tomlManifest struct {
-	Profiling           *api.ProfilingConfig       `toml:"profiling"`
-	Tracing             *api.TracingConfig         `toml:"tracing"`
-	Operations          []Operation                `toml:"operations"`
-	SchemaVersion       int                        `toml:"schema_version"`
-	Triggers            tomlTriggers               `toml:"triggers"`
-	WorkPolicies        []WorkPolicy               `toml:"work_policies"`
-	ExclusiveOperations *ExclusiveOperationsConfig `toml:"exclusive_operations"`
-	Companions          []CompanionSpec            `toml:"companions"`
-	MainDependsOn       []ExtensionDependency      `toml:"main_depends_on"`
-	Extensions          []ExtensionSpec            `toml:"extensions"`
-	Labels              map[string]string          `toml:"labels"`
-	Protection          string                     `toml:"protection"`
-	Access              string                     `toml:"access"`
+	Profiling           *api.ProfilingConfig                  `toml:"profiling"`
+	Tracing             *api.TracingConfig                    `toml:"tracing"`
+	Operations          []Operation                           `toml:"operations"`
+	SchemaVersion       int                                   `toml:"schema_version"`
+	Triggers            tomlTriggers                          `toml:"triggers"`
+	EventLossPolicy     *api.EventLossCanaryPolicy            `toml:"event_loss_policy"`
+	EventLossWatch      *api.ReleaseEventLossWatchPolicy      `toml:"event_loss_watch"`
+	EventExecutionWatch *api.ReleaseEventExecutionWatchPolicy `toml:"event_execution_watch"`
+	EventHandlerCheck   *api.ReleaseEventHandlerCheckPolicy   `toml:"event_handler_check"`
+	WorkPolicies        []WorkPolicy                          `toml:"work_policies"`
+	ExclusiveOperations *ExclusiveOperationsConfig            `toml:"exclusive_operations"`
+	Companions          []CompanionSpec                       `toml:"companions"`
+	MainDependsOn       []ExtensionDependency                 `toml:"main_depends_on"`
+	Extensions          []ExtensionSpec                       `toml:"extensions"`
+	Labels              map[string]string                     `toml:"labels"`
+	Protection          string                                `toml:"protection"`
+	Access              string                                `toml:"access"`
 }
 
 type tomlTriggers struct {
@@ -2295,6 +2341,10 @@ func parseTOMLManifest(b []byte) (*Manifest, error) {
 		Operations:          raw.Operations,
 		SchemaVersion:       raw.SchemaVersion,
 		EventTriggers:       raw.Triggers.Event,
+		EventLossPolicy:     raw.EventLossPolicy,
+		EventLossWatch:      raw.EventLossWatch,
+		EventExecutionWatch: raw.EventExecutionWatch,
+		EventHandlerCheck:   raw.EventHandlerCheck,
 		Profiling:           raw.Profiling,
 		Tracing:             raw.Tracing,
 		WorkPolicies:        raw.WorkPolicies,
@@ -2653,6 +2703,38 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 		}
 		seen[k] = struct{}{}
 	}
+	if m.EventLossPolicy != nil {
+		if len(m.Functions) != 0 || m.EventTriggers == nil {
+			return errors.New("event_loss_policy requires a single-app manifest with an explicit event subscription declaration")
+		}
+		if err := m.EventLossPolicy.Validate(); err != nil {
+			return fmt.Errorf("event_loss_policy: %w", err)
+		}
+	}
+	if m.EventLossWatch != nil {
+		if len(m.Functions) != 0 || m.EventTriggers == nil {
+			return errors.New("event_loss_watch requires a single-app manifest with an explicit event subscription declaration")
+		}
+		if err := m.EventLossWatch.Validate(); err != nil {
+			return fmt.Errorf("event_loss_watch: %w", err)
+		}
+	}
+	if m.EventHandlerCheck != nil {
+		if len(m.Functions) != 0 || m.EventTriggers == nil {
+			return errors.New("event_handler_check requires a single-app manifest with an explicit event subscription declaration")
+		}
+		if err := m.EventHandlerCheck.Validate(); err != nil {
+			return fmt.Errorf("event_handler_check: %w", err)
+		}
+	}
+	if m.EventExecutionWatch != nil {
+		if len(m.Functions) != 0 || m.EventTriggers == nil {
+			return errors.New("event_execution_watch requires a single-app manifest with an explicit event subscription declaration")
+		}
+		if err := m.EventExecutionWatch.Validate(); err != nil {
+			return fmt.Errorf("event_execution_watch: %w", err)
+		}
+	}
 	seenEvents := make(map[string]struct{}, len(m.EventTriggers))
 	for i, trigger := range m.EventTriggers {
 		if trigger.App != "" && !isDNSSafeSlug(trigger.App) {
@@ -2727,6 +2809,11 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 		if dependency.Triggers != nil {
 			if _, err := api.NormalizeObjectStorageComputeTriggers(*dependency.Triggers); err != nil {
 				return fmt.Errorf("bucket[%d]: triggers: %w", i, err)
+			}
+		}
+		if dependency.Derive != nil {
+			if err := api.ValidateObjectDeriveRules(*dependency.Derive); err != nil {
+				return fmt.Errorf("bucket[%d]: derive: %w", i, err)
 			}
 		}
 		if strings.TrimSpace(dependency.Bucket) == "" {

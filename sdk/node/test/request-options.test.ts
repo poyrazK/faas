@@ -268,8 +268,10 @@ test('binary bodies, no-argument services, defaulted parameters and public/previ
     client.apps.getApp({}, options);
     // @ts-expect-error options stay outside the generated API parameter object
     client.apps.getApp({ slug: 'typed', timeoutMs: 100 });
+    // @ts-expect-error preview-only flag management is excluded from the public client.
+    client.flags.getProjectFlags;
     // @ts-expect-error preview namespaces remain outside the default factory
-    client.flags;
+    client.queues;
     createPreviewClient('https://preview.test').runs.getExecution({ id: 'run' }, options);
   }
 });

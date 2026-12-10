@@ -55,22 +55,53 @@ func cmdEdgeRulesSuggest(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(out))
 	}
+	printEdgeRuleSuggestions(slug, out)
+	return 0
+}
+
+// printEdgeRuleSuggestions prints the suggested recipes, then the WAF rules
+// ready to block (ADR-20261020105000 amendment 2).
+func printEdgeRuleSuggestions(slug string, out api.EdgeRuleRecipeSuggestionsResponse) {
 	rateLimits := fmt.Sprintf("Per-route rate limits: gregale edge rule suggest --app %s --rate-limits\n", slug)
 	if len(out.Suggestions) == 0 {
-		_, _ = fmt.Fprintf(osStdout, "No suggested protections for %s from the last %s of traffic.\n  Browse every recipe: gregale edge rule recipes\n%s", slug, out.Window, rateLimits)
-		return 0
+		_, _ = fmt.Fprintf(osStdout, "No suggested protections for %s from the last %s of traffic.\n  Browse every recipe: gregale edge rule recipes\n", slug, out.Window)
+	} else {
+		_, _ = fmt.Fprintf(osStdout, "Suggested protections for %s, from the last %s of traffic:\n\n", slug, out.Window)
 	}
-	_, _ = fmt.Fprintf(osStdout, "Suggested protections for %s, from the last %s of traffic:\n\n", slug, out.Window)
 	for _, sg := range out.Suggestions {
-		_, _ = fmt.Fprintf(osStdout, "%s — %s\n  %s\n  Add in log mode: %s\n", sg.Recipe, sg.Title, terminalSafe(sg.Reason), terminalSafe(edgeRuleSuggestCommand(slug, sg)))
+		addIn := "log mode"
+		if recipe, ok := api.EdgeRuleRecipeByID(sg.Recipe); ok && recipe.Kind == "waf" {
+			addIn = "observe mode"
+		}
+		_, _ = fmt.Fprintf(osStdout, "%s — %s\n  %s\n  Add in %s: %s\n", sg.Recipe, sg.Title, terminalSafe(sg.Reason), addIn, terminalSafe(edgeRuleSuggestCommand(slug, sg)))
 		if alt := sg.Alternative; alt != nil {
 			_, _ = fmt.Fprintf(osStdout, "  Or %s: %s\n", strings.ToLower(alt.Title[:1])+alt.Title[1:],
 				terminalSafe(edgeRuleSuggestCommand(slug, api.EdgeRuleRecipeSuggestion{Recipe: alt.Recipe, Params: alt.Params})))
 		}
 		_, _ = fmt.Fprintln(osStdout)
 	}
+	if len(out.WAFPromotions) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "WAF rules ready to block:\n\n")
+	}
+	for _, p := range out.WAFPromotions {
+		name := p.RuleID
+		if p.RuleName != "" {
+			name = p.RuleName + " (" + p.RuleID + ")"
+		}
+		_, _ = fmt.Fprintf(osStdout, "%s — %s mode\n  %s\n  Review: gregale edge rule waf review --app %s\n  Switch to block: %s\n\n",
+			terminalSafe(name), p.Mode, terminalSafe(p.Reason), slug, terminalSafe(edgeWAFPromotionCommand(slug, p)))
+	}
 	_, _ = fmt.Fprint(osStdout, rateLimits)
-	return 0
+}
+
+// edgeWAFPromotionCommand is the update that switches p's rule to block:
+// block runs at paranoia level 1, and a log-mode rule is never scored.
+func edgeWAFPromotionCommand(slug string, p api.EdgeWAFPromotion) string {
+	parts := []string{"gregale edge rule update", quoteCLIArg(p.RuleID), "--app", slug, "--kind waf --waf-mode block"}
+	if p.ParanoiaLevel > 1 {
+		parts = append(parts, "--waf-paranoia-level 1")
+	}
+	return strings.Join(parts, " ")
 }
 
 // edgeRuleSuggestCommand is the recipe command that adds sg, with its

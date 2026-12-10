@@ -45,9 +45,27 @@ const AgentRunBaseRuntime = "agent"
 // (ADR-20261128180407 amendment 2).
 const SandboxUbuntuBaseRuntime = "sandbox-ubuntu"
 
+// SandboxDesktopBaseRuntime is the sandbox desktop's name in the runtime
+// base key space: an agent-pool imaged stages images/sandbox-desktop at
+// BaseForArch(SandboxDesktopBaseRuntime, arch), and preset desktop sessions
+// boot it as drive0 (ADR-20261124075005 amendment 2).
+const SandboxDesktopBaseRuntime = "sandbox-desktop"
+
 // SandboxBaseRuntimes maps the platform bases a preset session may name to
 // their runtime in the base key space.
-var SandboxBaseRuntimes = map[string]string{"ubuntu": SandboxUbuntuBaseRuntime}
+var SandboxBaseRuntimes = map[string]string{"ubuntu": SandboxUbuntuBaseRuntime, "desktop": SandboxDesktopBaseRuntime}
+
+// IsSandboxDesktopBase reports whether key is the sandbox desktop's drive0
+// for some arch: the one base whose preset sessions run start and ready
+// commands of their own (ADR-20261124075005 amendment 2).
+func IsSandboxDesktopBase(key string) bool {
+	for _, arch := range []string{"amd64", "arm64"} {
+		if key == BaseForArch(SandboxDesktopBaseRuntime, arch) {
+			return true
+		}
+	}
+	return false
+}
 
 // AgentRunLayerForArch is where imaged publishes the platform agent layer,
 // drive1 holding only the agent marker (ADR-20261027090010 §2). The version
@@ -191,13 +209,33 @@ func SnapshotWarmVMState(deploymentID string) string {
 //   - runtime != "": base/runner-<runtime>-<arch>.ext4
 //
 // A runtime that shares another runtime's base (binary → go124, ADR-987)
-// resolves to that base's key.
+// resolves to that base's key. An upstream base (ADR-20261205152258) is
+// base/<runtime>-<arch>.ext4: its id already names the image and digest, and
+// it must not match the runner-* rules that key on the runtime name.
 func BaseForArch(runtime, arch string) string {
 	if runtime == "" {
 		return "base/base-" + arch + ".ext4"
 	}
+	if api.IsUpstreamBaseRuntime(runtime) {
+		return "base/" + runtime + "-" + arch + ".ext4"
+	}
 	return "base/runner-" + api.FunctionBaseRuntime(runtime) + "-" + arch + ".ext4"
 }
+
+// UpstreamBaseIndexPrefix holds imaged's index of upstream base digests
+// (ADR-20261205152258): one JSON object per catalog entry and linux/amd64
+// manifest digest, base/index/upstream/<name>/<hex>.json. It is a hint for
+// matching; staging re-resolves and verifies the digest it names.
+const UpstreamBaseIndexPrefix = "base/index/upstream/"
+
+// UpstreamBaseIndexEntry is the index object of catalog entry name at the
+// manifest digest hex (64 lowercase hex characters).
+func UpstreamBaseIndexEntry(name, digestHex string) string {
+	return UpstreamBaseIndexPrefix + name + "/" + digestHex + ".json"
+}
+
+// UpstreamBaseKeyPrefix starts every staged upstream base ext4 and sidecar.
+const UpstreamBaseKeyPrefix = "base/" + api.UpstreamBaseRuntimePrefix
 
 // BaseGenerationsPrefix holds every generation-addressed runtime base in
 // shared storage (ADR-20261026181418).
@@ -238,6 +276,25 @@ func BaseDigest(runtime string) string {
 // Firecracker version. vmmd fetches it on the first boot of the version.
 func Kernel(fcVersion string) string {
 	return "kernel/" + fcVersion
+}
+
+// KernelForDigest is the content-addressed key of a Firecracker kernel:
+// kernel/<fcVersion>-<sha256 hex> (ADR-20261112030000 amendment 1). A kernel
+// key holds one immutable object, so a kernel whose bytes change under the
+// same Firecracker version needs its own key. One path segment keeps the key
+// a valid OCI tag (71 characters for a 64-hex digest). The digest may carry a
+// "sha256:" prefix and any case; anything that is not 64 hex characters
+// returns "", so a caller falls back to Kernel rather than inventing a key.
+func KernelForDigest(fcVersion, digest string) string {
+	d := strings.ToLower(strings.TrimSpace(digest))
+	d = strings.TrimPrefix(d, "sha256:")
+	if fcVersion == "" || len(d) != 64 {
+		return ""
+	}
+	if _, err := hex.DecodeString(d); err != nil {
+		return ""
+	}
+	return Kernel(fcVersion) + "-" + d
 }
 
 // IsParentBase reports whether storageKey names the parent ext4 for an
@@ -336,4 +393,9 @@ func SandboxImageIdentity(imageKey string) string {
 // UUID.
 func SandboxScreenshot(accountID, sandboxID, actionID string) string {
 	return "sandbox-screenshots/" + accountID + "/" + sandboxID + "/" + actionID + ".jpg"
+}
+
+// SandboxPDF is where a pdf action's kept PDF lives (ADR-20261208072512 §3).
+func SandboxPDF(accountID, sandboxID, actionID string) string {
+	return "sandbox-pdfs/" + accountID + "/" + sandboxID + "/" + actionID + ".pdf"
 }

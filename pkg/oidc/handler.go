@@ -60,13 +60,17 @@ import (
 // wires the production values in cmd/apid/server.go near the
 // source-ref mount.
 type HandlerDeps struct {
-	Verifier Verifier
-	Policies OIDCTrustPolicyStore
-	Tokens   TokenExchangeStore
-	Lookups  AccountLookup    // narrow interface for account-by-OIDC-sub resolution (PR-A: stub)
-	Audit    AuditEmitter     // narrow interface for emit-on-success
-	Log      *slog.Logger     // nil-safe
-	Clock    func() time.Time // nil = time.Now
+	Verifier        Verifier
+	BrowserCheck    func(context.Context, state.Account, string, Claims, api.PreviewBrowserCheckRequest) (api.PreviewBrowserCheckGrant, *api.Problem)
+	ProductionSmoke func(context.Context, state.Account, string, Claims, api.GitHubProductionSmokeReport) *api.Problem
+	DeploymentCheck func(context.Context, state.Account, string, Claims, api.StagedDeploymentCheckRequest) (api.StagedDeploymentCheckAccess, *api.Problem)
+	GitHubCI        func(context.Context, state.Account, string, Claims, api.GitHubCIRunInput) (state.GitHubPushRunIdentity, *api.Problem)
+	Policies        OIDCTrustPolicyStore
+	Tokens          TokenExchangeStore
+	Lookups         AccountLookup    // narrow interface for account-by-OIDC-sub resolution (PR-A: stub)
+	Audit           AuditEmitter     // narrow interface for emit-on-success
+	Log             *slog.Logger     // nil-safe
+	Clock           func() time.Time // nil = time.Now
 }
 
 // AccountLookup is the minimum surface the handler needs to resolve
@@ -301,12 +305,17 @@ func (h Handler) serveLegacy(w http.ResponseWriter, r *http.Request) {
 	// named, so a GitHub token minted for another relying party (Sigstore,
 	// PyPI, AWS) could create or satisfy it. Those policies take Gregale's
 	// audience only; a customer's explicit policy keeps its own (H68).
-	if (createPolicy || policy.AuditLogin == autoPolicyLogin) && !PlatformAudience(req.Audience) {
+	if req.Capability != CapabilityLogWindowRead && (createPolicy || policy.AuditLogin == autoPolicyLogin) && !PlatformAudience(req.Audience) {
 		api.WriteProblem(w, api.NewProblem(http.StatusUnauthorized, api.CodeUnauthorized,
 			"Invalid audience", "aud must be \""+DefaultAudience+"\" unless the account's trust policy names another"))
 		return
 	}
-	verifyPolicy, err := h.withRepositoryIDs(r.Context(), policy, acct.ID, issuerURL, subject)
+	profile, problem := logWindowVerificationPolicy(policy, req, issuerURL, createPolicy)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	verifyPolicy, err := h.withRepositoryIDs(r.Context(), profile, acct.ID, issuerURL, subject)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("repository binding lookup failed"))
 		return
@@ -321,14 +330,63 @@ func (h Handler) serveLegacy(w http.ResponseWriter, r *http.Request) {
 			"Invalid token", detail))
 		return
 	}
+	if req.GitHubCI != nil && !grantsDeploy(scopes) {
+		api.WriteProblem(w, api.ErrValidation("github_ci requires deployment access"))
+		return
+	}
+	if req.ProductionSmoke != nil && req.Capability != CapabilityProductionSmoke {
+		api.WriteProblem(w, api.ErrValidation("production_smoke requires the production-smoke capability"))
+		return
+	}
+	if req.DeploymentCheck != nil && req.Capability != CapabilityStagedDeploymentCheck {
+		api.WriteProblem(w, api.ErrValidation("deployment_check requires the staged-deployment-check capability"))
+		return
+	}
+	if req.Capability == CapabilityPreviewBrowserCheck {
+		h.exchangePreviewBrowserCheck(w, r, acct, req, issuerURL, *claims)
+		return
+	}
+	if req.BrowserCheck != nil {
+		api.WriteProblem(w, api.ErrValidation("browser_check requires the preview-browser-check capability"))
+		return
+	}
+	if req.Capability == CapabilityProductionSmoke {
+		h.exchangeProductionSmoke(w, r, acct, req, issuerURL, *claims)
+		return
+	}
+	if req.Capability == CapabilityStagedDeploymentCheck {
+		h.exchangeStagedDeploymentCheck(w, r, acct, req, issuerURL, *claims)
+		return
+	}
+	// Never let a log-window assertion (including a multi-audience assertion)
+	// become a deployment or any other profile's credential.
+	if req.Capability != CapabilityLogWindowRead && containsAudience(claims.Aud, LogWindowAudience) {
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+			"Log audience is read-only", "request the log-window-read capability"))
+		return
+	}
 	// A policy Gregale created trusts every workflow of a bound repository;
 	// its deploy bearers are held to the refs and app the GitHub App would
 	// deploy (ADR-20261101100000). A policy the customer wrote is
 	// authoritative and keeps account-wide bearers. Checked before the
 	// policy is written, so a refused first use creates nothing.
 	var boundAppID string
-	if policy.AuditLogin == autoPolicyLogin && grantsDeploy(scopes) {
+	if req.Capability == CapabilityLogWindowRead {
+		appID, problem := h.logWindowTarget(r.Context(), acct.ID, issuerURL, subject, req, profile, claims)
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		boundAppID = appID
+	} else if policy.AuditLogin == autoPolicyLogin && grantsDeploy(scopes) {
 		appID, problem := h.deployTarget(r.Context(), acct.ID, issuerURL, subject, req.App, claims)
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		boundAppID = appID
+	} else if req.Capability == CapabilityPreviewVerify {
+		appID, problem := h.previewVerificationTarget(r.Context(), acct.ID, issuerURL, subject, req.App, claims)
 		if problem != nil {
 			api.WriteProblem(w, problem)
 			return
@@ -344,6 +402,24 @@ func (h Handler) serveLegacy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		boundAppID = appID
+	}
+	var ciRun state.GitHubPushRunIdentity
+	if req.GitHubCI != nil {
+		if req.Provider != "github" || issuerURL != "https://token.actions.githubusercontent.com" ||
+			claims.EventName != "workflow_run" || boundAppID == "" || !grantsDeploy(scopes) {
+			api.WriteProblem(w, api.ErrValidation("CI-gated deployment requires an app-bound GitHub workflow_run credential"))
+			return
+		}
+		if deps.GitHubCI == nil {
+			api.WriteProblem(w, api.ErrCapacity("GitHub CI verification is unavailable"))
+			return
+		}
+		var problem *api.Problem
+		ciRun, problem = deps.GitHubCI(r.Context(), acct, boundAppID, *claims, *req.GitHubCI)
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
 	}
 	if createPolicy {
 		policy, err = deps.Policies.Upsert(r.Context(), policy)
@@ -375,16 +451,21 @@ func (h Handler) serveLegacy(w http.ResponseWriter, r *http.Request) {
 		expiresAt = claims.Exp
 	}
 	row := &ExchangedToken{
-		AccountID: acct.ID,
-		TokenHash: hash,
-		ExpiresAt: expiresAt,
-		IssuerURL: issuerURL,
-		Subject:   claims.Subject,
-		Audience:  claims.Aud,
-		JTI:       claims.JTI,
-		Scopes:    scopes,
-		AppID:     boundAppID,
+		AccountID:  acct.ID,
+		TokenHash:  hash,
+		ExpiresAt:  expiresAt,
+		IssuerURL:  issuerURL,
+		Subject:    claims.Subject,
+		Audience:   claims.Aud,
+		JTI:        claims.JTI,
+		Scopes:     scopes,
+		AppID:      boundAppID,
+		GitHubPush: ciRun,
 	}
+	if boundAppID != "" && grantsDeploy(scopes) && issuerURL == "https://token.actions.githubusercontent.com" && claims.EventName == "push" {
+		row.GitHubPush = githubPushIdentity(*claims)
+	}
+
 	// Insert returns the server-minted row id (gen_random_uuid at
 	// the SQL layer; uuid.NewString in memstore). The id is the
 	// audit-correlation key — the customer can grep the audit

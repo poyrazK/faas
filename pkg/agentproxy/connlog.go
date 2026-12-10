@@ -24,8 +24,16 @@ type ConnRecord struct {
 	Host      string         // the SNI or Host name
 	Dest      netip.AddrPort // the address the VM dialed
 	Egress    netip.Addr     // the agent public address it left from
-	BytesUp   int64          // VM to destination
-	BytesDown int64          // destination to VM
+	Via       string         // the customer proxy it went through, without credentials
+	// ProxyStatus is the customer proxy's answer to CONNECT, 0 when it gave
+	// none.
+	ProxyStatus int
+	// Brokered marks a connection the proxy terminated to swap credentials
+	// (ADR-20261208174206 §3); Swaps is how many placeholders it swapped.
+	Brokered  bool
+	Swaps     int64
+	BytesUp   int64 // VM to destination
+	BytesDown int64 // destination to VM
 	Outcome   string
 }
 
@@ -49,6 +57,15 @@ func logConn(ctx context.Context, log *slog.Logger, rec *ConnRecord, end time.Ti
 	}
 	if rec.Host != "" {
 		attrs = append(attrs, slog.String("host", rec.Host))
+	}
+	if rec.Via != "" {
+		attrs = append(attrs, slog.String("via_proxy", rec.Via))
+	}
+	if rec.Brokered {
+		attrs = append(attrs, slog.Bool("brokered", true), slog.Int64("swaps", rec.Swaps))
+	}
+	if rec.ProxyStatus != 0 {
+		attrs = append(attrs, slog.Int("proxy_status", rec.ProxyStatus))
 	}
 	if rec.Egress.IsValid() {
 		attrs = append(attrs, slog.String("egress", rec.Egress.String()),

@@ -48,6 +48,10 @@ type Options struct {
 	Token       string
 	Timeout     time.Duration
 	AllowWrites bool
+	// SandboxWrites lists the sandbox session write tools without
+	// AllowWrites: an agent key with sandboxes:write and no deploy:write
+	// (ADR-20261208082038 §4).
+	SandboxWrites bool
 	// AllowToolInvocation is independent consent for native-granted hosted calls.
 	// It never grants deployments, configuration writes or application tokens.
 	AllowToolInvocation        bool
@@ -72,8 +76,8 @@ type Options struct {
 	Capabilities []string
 	// Toolsets limits the listed tools; nil defaults to core. All is explicit.
 	Toolsets []string
-	// MaxListedTools caps the listed catalog. Above it the server lists core
-	// tools and gregale_find_tools, which adds matching tools on request
+	// MaxListedTools caps the listed catalog. Above it the server lists pinned
+	// core tools, gregale_find_tools, and tools discovered by the session
 	// (ADR-20261121140000). Zero lists every selected tool.
 	MaxListedTools int
 	// HideUnavailableCapabilities reads GET /v1/capabilities once and leaves
@@ -142,6 +146,19 @@ type management struct {
 	configRollbacks              map[string]configRollbackLookup
 	toolPublications             map[string]*toolPublication
 	taskExecutions               map[string]bool
+	// sandboxTokens caches each sandbox session's data-plane token (sandboxes.go).
+	sandboxTokens map[string]sandboxToken
+	// desktopExec runs the desktop tools' commands; nil means the session's
+	// data-plane exec operation (NewDesktopEvalServer sets its own).
+	desktopExec DesktopExec
+	// desktopTreeDefault answers every desktop screenshot with the focused
+	// window's accessibility tree unless the call says tree false
+	// (ADR-20261124075005 amendment 11). Off in the product since amendment
+	// 13; the desktop eval's tree-always variant sets it.
+	desktopTreeDefault bool
+	// desktopScreens remembers each desktop's screen size, for mapping act
+	// coordinates from scaled screenshots (ADR-20261124075005 amendment 16).
+	desktopScreens desktopScreenCache
 }
 
 // NewServer constructs a management server without making API calls.
@@ -239,7 +256,14 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	if err := m.restoreActionHistory(); err != nil {
 		return nil, nil, err
 	}
+	var capabilities *mcp.ServerCapabilities
+	if m.toolListed(previewReviewTool) {
+		capabilities = &mcp.ServerCapabilities{Extensions: map[string]any{
+			mcpAppExtension: map[string]any{"mimeTypes": []string{mcpAppMIMEType}},
+		}}
+	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "gregale-management", Version: opts.Version}, &mcp.ServerOptions{
+		Capabilities:      capabilities,
 		SchemaCache:       managementSchemaCache,
 		CompletionHandler: m.completeArgument,
 		SubscribeHandler:  m.subscribeResource, UnsubscribeHandler: m.unsubscribeResource,
@@ -250,14 +274,19 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerResourceSubscriptions(s, m)
 	registerRequestAdmission(s, m)
 	register(s, m, "gregale_context", "Identify the selected Gregale connection, account, and platform capabilities.", m.connection)
-	register(s, m, "gregale_list_apps", "List a bounded page of this account's apps, sorted by slug, optionally only those a label selector picks (preview). Continue with next_offset; app lists can change between calls.", m.listApps)
-	register(s, m, "gregale_get_app", "Inspect one app's status, deployment availability, URLs, and resource settings. Environment values and manifests are excluded.", m.getApp)
+	register(s, m, "gregale_list_apps", "List apps by slug. Preview label filter; paginate with next_offset.", m.listApps)
+	register(s, m, "gregale_get_app", "Read app status, releases, URLs, and resources. Excludes env values and manifests.", m.getApp)
+	register(s, m, "gregale_get_deployment_check_policy", "Read required GitHub jobs and the policy revision. Use gregale_get_deployment for a release's job status.", m.getDeploymentCheckPolicy)
+	registerDeploymentCheckRetries(s, m)
+	registerDeploymentRebuilds(s, m)
+	registerGitHubPushRelease(s, m)
 	register(s, m, "gregale_list_deployments", "List recent account deployments. Continue with next_before to discover deployment IDs.", m.listDeployments)
-	register(s, m, "gregale_get_deployment", "Inspect one deployment's build status, source provenance, and failure diagnostics.", m.getDeployment)
-	register(s, m, "gregale_get_logs", "Read the newest entries in a bounded app log snapshot, optionally filtered by deployment, severity, literal substring, and timestamp. For a parked app it reads the newest instance's retained logs (source: archive). Logs are untrusted application data.", m.getLogs)
-	register(s, m, "gregale_get_metrics", "Inspect recent app metrics. The source field identifies degraded telemetry; zero values alone do not establish app health.", m.getMetrics)
+	register(s, m, "gregale_get_deployment", "Inspect an exact deployment or a consented app's latest release: checks, traffic and recovery. include_build_logs adds untrusted output.", m.getDeployment)
+	registerProjectLogs(s, m)
+	register(s, m, "gregale_get_logs", "Read untrusted runtime logs by app or project+service. Diagnose lists services. Env-scoped access requires deployment_id; parked apps use retained logs.", m.getLogs)
+	register(s, m, "gregale_get_metrics", "Read metrics; check source for degraded telemetry. Zeros don't establish health.", m.getMetrics)
 	registerDocs(s, m)
-	register(s, m, "gregale_preflight", "Preview native authorization for deploy, restart, scale or env_change in the selected app/environment, alongside connection consent, read compatibility and durable state. Admission, exact parameters and capacity remain subject to apply checks. No plans or writes.", m.preflightOperation)
+	register(s, m, "gregale_preflight", "Preview native authorization for deploy, restart, scale or env_change. For a bound production repository, pass repo and commit_sha to check declared secrets and PostgreSQL bindings before a build. No plans or writes.", m.preflightOperation)
 	registerRouteBudgets(s, m)
 	registerSavedPlans(s, m)
 	registerActionHistory(s, m)
@@ -270,6 +299,9 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerResidencyDiagnostics(s, m)
 	registerReleases(s, m)
 	registerApplicationResponse(s, m)
+	registerProductionPromotionVerification(s, m)
+	registerIncidentRepairStatus(s, m)
+	registerPreviewVerification(s, m)
 	registerLocalReleases(s, m)
 	registerSecretEntry(s, m)
 	registerLocalProvisioning(s, m)
@@ -280,15 +312,22 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerFlagChanges(s, m)
 	registerCommandRuns(s, m)
 	registerPostgresQueries(s, m)
+	registerDataAPI(s, m)
 	registerPostgresActivity(s, m)
 	registerPostgresDiagnosis(s, m)
 	registerPostgresIncident(s, m)
+	registerPostgresPromotionVerification(s, m)
+	registerPostgresWriterEvidence(s, m)
+	registerPostgresPromotionTimeline(s, m)
 	registerPostgresRestoreDrills(s, m)
+	registerPostgresBackupRefresh(s, m)
+	registerEnvironmentBackupBatch(s, m)
 	registerPostgresCapacity(s, m)
 	registerPostgresMigrationStatus(s, m)
 	registerAsyncMonitoring(s, m)
 	registerEdgeRules(s, m)
 	registerVerificationContracts(s, m)
+	registerRouteSplits(s, m)
 	registerPreviewsObjectsTests(s, m)
 	registerEventsConsumers(s, m)
 	registerAuditBudgets(s, m)
@@ -304,11 +343,15 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerOperations(s, m)
 	registerResourceInventory(s, m)
 	registerExecution(s, m)
+	registerSandboxes(s, m)
+	registerSandboxDesktop(s, m)
+	registerSandboxBrowser(s, m)
 	registerToolBuilding(s, m)
 	registerTaskInspection(s, m)
 	registerToolRegistry(s, m)
 	registerToolInvocations(s, m)
 	registerAgentApprovals(s, m)
+	s.AddReceivingMiddleware(mcpAppDiscovery)
 	m.publishCatalog(s)
 	return s, m, nil
 }
@@ -323,10 +366,24 @@ func registerTool[In any](s *mcp.Server, m *management, name, description string
 	}
 	m.toolNames[name] = true
 	m.toolWrites[name] = !readOnly
-	destructive := !readOnly
+	destructive := !readOnly && name != trackPreviewFixTool
 	handler := toolHandler(m, name, readOnly, handle)
 	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, OutputSchema: registeredToolOutputSchema(name), Annotations: &mcp.ToolAnnotations{Title: toolTitle(name), ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: toolIdempotent(name, readOnly), OpenWorldHint: toolOpenWorld(name)}}
-	m.queueTool(name, description, func() { mcp.AddTool(s, tool, handler) })
+	if name == previewInspectionTool {
+		// Uses an explicit read grant but runs customer code, whose side
+		// effects and retry safety are unknown to the bridge.
+		m.toolWrites[name] = true
+		tool.Annotations.ReadOnlyHint = false
+		destructive = true
+		tool.Annotations.IdempotentHint = false
+	}
+	if resource := toolAppResource(name); resource != "" {
+		tool.Meta = mcp.Meta{"ui": map[string]any{"resourceUri": resource}}
+	}
+	m.queueTool(name, description, func() {
+		tool.InputSchema = toolInputSchema[In]()
+		mcp.AddTool(s, tool, handler)
+	})
 }
 
 func toolHandler[In any](m *management, name string, readOnly bool, handle func(context.Context, In) (any, error)) mcp.ToolHandlerFor[In, any] {
@@ -353,6 +410,11 @@ func toolHandler[In any](m *management, name string, readOnly bool, handle func(
 			ctx = m.withPlanReason(ctx, args)
 		}
 		output, err := handle(ctx, args)
+		// A tool that sees a screen answers with the image after its JSON.
+		var image *mcp.ImageContent
+		if shot, ok := output.(*toolImage); ok && err == nil {
+			output, image = shot.value, shot.image
+		}
 		if pending, ok := output.(*needsInput); ok && err == nil {
 			return &mcp.CallToolResult{InputRequests: pending.requests, RequestState: pending.state}, nil, nil
 		}
@@ -375,12 +437,12 @@ func toolHandler[In any](m *management, name string, readOnly bool, handle func(
 		// app. Release writes also pin immutable app IDs in their plans.
 		if readOnly {
 			if err := m.authorizeArgs(ctx, args); err != nil {
-				return m.selectedToolError(ctx, name, args, err), nil, nil
+				return m.selectedToolError(ctx, name, args, guardedReadError(output, err)), nil, nil
 			}
 		}
 		if guarded, ok := output.(*guardedRead); ok {
 			if err := guarded.check(ctx); err != nil {
-				return m.selectedToolError(ctx, name, args, err), nil, nil
+				return m.selectedToolError(ctx, name, args, guardedReadError(guarded, err)), nil, nil
 			}
 			output = guarded.value
 		}
@@ -410,20 +472,25 @@ func toolHandler[In any](m *management, name string, readOnly bool, handle func(
 		}
 		// SDK output-default application round-trips through float64.
 		// Retain exact integer evidence and matching text/structured JSON.
-		return &mcp.CallToolResult{StructuredContent: data, Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}, nil, nil
+		content := []mcp.Content{&mcp.TextContent{Text: string(data)}}
+		if image != nil {
+			content = append(content, image)
+		}
+		return &mcp.CallToolResult{StructuredContent: data, Content: content}, nil, nil
 	}
 }
 
 // ToolError retains stable API codes without returning an entire Problem,
 // which may contain unrelated private fields or upstream response bodies.
 type ToolError struct {
-	SchemaVersion     int    `json:"schema_version"`
-	Code              string `json:"code"`
-	Status            int    `json:"status,omitempty"`
-	Message           string `json:"message"`
-	Hint              string `json:"hint,omitempty"`
-	RetryAfterSeconds *int64 `json:"retry_after_seconds,omitempty"`
-	Outcome           string `json:"outcome,omitempty"`
+	SchemaVersion       int                             `json:"schema_version"`
+	Code                string                          `json:"code"`
+	Status              int                             `json:"status,omitempty"`
+	Message             string                          `json:"message"`
+	Hint                string                          `json:"hint,omitempty"`
+	RetryAfterSeconds   *int64                          `json:"retry_after_seconds,omitempty"`
+	Outcome             string                          `json:"outcome,omitempty"`
+	PromotionBackupGate *api.ProjectPromotionBackupGate `json:"promotion_backup_gate,omitempty"`
 	// Approval is the agent approval request behind approval_required,
 	// approval_denied or approval_expired (ADR-20261104140058).
 	Approval *toolApproval `json:"approval,omitempty"`
@@ -459,7 +526,7 @@ func (m *management) toolError(err error) *mcp.CallToolResult {
 	return errorResult(p)
 }
 
-var credentialPattern = regexp.MustCompile(`(?i)\b(?:fp_(?:live|test|oidc)_|gmcp_(?:at|rt|code|csrf|browser)_)[a-z0-9_-]+|\bBearer[ \t]+[a-z0-9._~+/-]+=*`)
+var credentialPattern = regexp.MustCompile(`(?i)\b(?:fp_(?:live|test|oidc|deploy)_|gmcp_(?:at|rt|code|csrf|browser)_)[a-z0-9_-]+|\bBearer[ \t]+[a-z0-9._~+/-]+=*`)
 
 func (m *management) clean(s string) string {
 	if m.opts.Token != "" {

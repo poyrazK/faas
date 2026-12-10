@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -141,5 +143,89 @@ func TestWaitForProjectEnvironmentPromotionTimesOutWithLastStatus(t *testing.T) 
 	}
 	if !timedOut || status.Status != "running" {
 		t.Fatalf("status=%+v timedOut=%v, want running/true", status, timedOut)
+	}
+}
+
+func TestPromotionSchemaCommandRequiresAdmissionSupport(t *testing.T) {
+	for _, serverSupportsAdmission := range []bool{false, true} {
+		name := "preview-only server"
+		if serverSupportsAdmission {
+			name = "admission-aware server"
+		}
+		t.Run(name, func(t *testing.T) {
+			resetJSONOut(t)
+			oldOut, oldErr, oldJSON := osStdout, osStderr, jsonOutput
+			var out, errOut bytes.Buffer
+			osStdout, osStderr, jsonOutput = &out, &errOut, true
+			t.Cleanup(func() { osStdout, osStderr, jsonOutput = oldOut, oldErr, oldJSON })
+
+			const database = "33333333-3333-4333-8333-333333333333"
+			manifest := api.ProjectPromotionPostgresSchemaManifest{
+				SchemaVersion: 1,
+				ProjectID:     "11111111-1111-4111-8111-111111111111",
+				EnvironmentID: "22222222-2222-4222-8222-222222222222",
+				Databases:     []api.ProjectPromotionPostgresSchemaBaseline{{DatabaseID: database, SHA256: strings.Repeat("a", 64)}},
+			}
+			raw, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(t.TempDir(), "baseline.json")
+			if err := os.WriteFile(file, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			gate := api.ProjectPromotionPostgresSchemaGate{
+				Status: "match", Code: "postgres_schema_matches_baselines",
+				Databases: []api.ProjectPromotionPostgresSchemaRow{{DatabaseID: database, Status: "match"}},
+			}
+			if serverSupportsAdmission {
+				gate.ManifestSHA256 = manifest.Fingerprint()
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/promotion-preview"):
+					if r.URL.Query().Get("postgres_schema_baselines") != string(raw) {
+						t.Error("preview did not send the reviewed manifest")
+					}
+					writeJSONTest(w, api.ProjectEnvironmentPromotionPreviewResponse{
+						ProjectSlug: "shop", FromEnvironment: "staging", ToEnvironment: "production",
+						CanPromote: true, PromotionHash: "hash", PromotionToken: "gated-token", PostgresSchema: &gate,
+					})
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/promote"):
+					if !serverSupportsAdmission {
+						t.Error("a preview-only server received a promotion")
+					}
+					var req api.PromoteProjectEnvironmentRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PromotionToken != "gated-token" {
+						t.Errorf("wrong reviewed token: %v", err)
+					}
+					w.WriteHeader(http.StatusAccepted)
+					writeJSONTest(w, api.ProjectEnvironmentPromotionResponse{PromotionID: "promotion", ProjectSlug: "shop", ToEnvironment: "production", Status: "running"})
+				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/promotions/promotion"):
+					writeJSONTest(w, api.ProjectEnvironmentPromotionStatusResponse{
+						PromotionID: "promotion", ProjectSlug: "shop", ToEnvironment: "production", Status: "succeeded",
+						SchemaReceipt: &api.ProjectPromotionPostgresSchemaReceipt{
+							Admission: api.ProjectPromotionPostgresSchemaObservation{CheckedAt: time.Now(), Verdict: gate},
+						},
+					})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			t.Setenv("FAAS_API", srv.URL)
+			t.Setenv("FAAS_TOKEN", "test-token")
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			code := cmdProjectsEnvironmentPromote([]string{"shop", "--from", "staging", "--to", "production", "--postgres-schema-baselines", file, "--yes", "--wait"})
+			if serverSupportsAdmission {
+				var receipt projectEnvironmentPromotionWaitReceipt
+				if code != 0 || json.Unmarshal(out.Bytes(), &receipt) != nil || !receipt.Succeeded ||
+					receipt.Promotion.SchemaReceipt == nil || receipt.Promotion.SchemaReceipt.Admission.Verdict.ManifestSHA256 != manifest.Fingerprint() {
+					t.Fatalf("exit %d, expected admission receipt: %s %s", code, out.String(), errOut.String())
+				}
+			} else if code != 1 || !strings.Contains(out.String(), "postgres_schema_admission_unavailable") {
+				t.Fatalf("exit %d, expected unsupported admission error: %s %s", code, out.String(), errOut.String())
+			}
+		})
 	}
 }

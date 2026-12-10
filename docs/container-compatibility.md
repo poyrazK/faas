@@ -38,6 +38,48 @@ image changed meanwhile. Local image deploys are
 being released gradually; an account without them gets "Local image deploys
 unavailable" and can deploy through a registry instead.
 
+### Compose projects from local images
+
+A Compose project deploys from your local Docker with `--local-images`:
+
+```sh
+gregale deploy --local-images                    # in the directory with compose.yaml
+gregale deploy --local-images --only api,web     # a subset of services
+```
+
+The CLI runs `docker compose build` for every selected service with `build:`,
+and also supplies every `image:` service whose tag exists only on this machine
+(it has no registry digest; Podman's `localhost/` digests count as local).
+Docker's containerd image store records a digest for images you build too, so
+there an `image:` tag looks pulled and Gregale pulls it from its registry;
+give such a service `build:` instead. Registry images are pulled by Gregale as before,
+and datastores such as Postgres or Redis stay managed services. The CLI plans
+the project first and uploads nothing unless the server accepts every local
+image; then it saves, converts and uploads each image, and one apply deploys
+them together with the rest of the project. One deploy supplies at most 32
+services this way, and each image counts against the app layer limit of your
+plan. Running the deploy again after rebuilding an image deploys the new
+image even when the Compose source did not change. `--local-images` cannot be combined with the other
+image or source flags.
+
+An atomic release (`--atomic`, `--safe`, `--verify`, `--migrate` and the
+other release flags) works with `--local-images`: each uploaded image is
+staged dark with the rest of the project and cut over together, and a
+`--migrate` release command runs in the uploaded image. The release may mix
+`build:` services, local `image:` tags and registry images; registry tags are
+pinned to digests when the release is planned (see
+[project releases](project-releases.md#release-compose-images-and-source-together)). `--dry-run` and
+`--diff` show the plan, with each local-image service marked
+`image=from this machine (--local-images)`, without building or uploading
+anything; check the images themselves with `gregale doctor --boot`. An
+`image:` service's Compose `command:` and `entrypoint:` apply to its uploaded
+image as they would to a pulled one.
+
+```sh
+gregale deploy --local-images --dry-run          # the plan, nothing built
+gregale deploy --local-images --atomic --verify  # one coordinated release
+```
+
 Add `--boot` to check the image on your machine first:
 
 ```sh
@@ -137,6 +179,60 @@ registry: deploy such an image with `gregale deploy --local-image`. The size
 check uses the unpacked size Docker reports. A registry that has the image but
 answers with the wrong platform or a malformed manifest is reported as is.
 
+### Boot a Compose project locally
+
+In a directory with a Compose file, `--boot` checks the whole project with
+your local Docker:
+
+```sh
+gregale doctor --boot                          # every service Gregale would deploy
+gregale doctor --boot --env-file boot.env      # plus values for the boot only
+gregale deploy --local-images --boot           # the same check before anything is uploaded
+```
+
+It builds the `build:` services for linux/amd64, pulls the `image:` ones, and
+runs each service as Gregale would start it, with the checks above per
+service: it starts, listens on `0.0.0.0:$PORT`, answers its readiness probe or
+`/` (a worker must keep running and a job exit 0), passes its Compose or image
+HEALTHCHECK and stays up. Each service runs under its Compose memory limit,
+else `--ram` (`--size` for deploy), else the plan default. Every check names
+its service. A service Gregale builds from source, with no Dockerfile or
+image, is skipped with a "not checked locally" note.
+
+The project's datastores (Postgres, MySQL, Redis and the other images Gregale
+treats as datastores) run as throwaway containers from their Compose
+definitions, on a private network, with no volumes and no published ports.
+The boot waits for a datastore's healthcheck when it has one. Every
+container and the network are removed afterwards, also on failure or Ctrl-C.
+
+Each service gets:
+
+- its Compose environment (resolved by `docker compose config`, `env_file`
+  included), less `PORT` and the `GREGALE_` keys Gregale sets;
+- for a datastore it reaches only by the conventional key (`DATABASE_URL`
+  with `depends_on: [db]`), a URL to the local datastore built from the
+  datastore's own environment (`POSTGRES_USER`, `POSTGRES_PASSWORD`,
+  `POSTGRES_DB`, the MySQL/MariaDB equivalents, or `redis://db:6379`);
+- `GREGALE_SERVICE_<NAME>_URL` and `_HOST` for each service it depends on;
+- `PORT`, the serving port (the first Compose `ports:` target, else the
+  image's exposed port, else 8080);
+- the values from `--env-file` (`--boot-env-file` for deploy), which win over
+  the Compose ones. Env values are passed to Docker through its environment,
+  never on its command line, and nothing in the file is uploaded.
+
+A service that booted with Compose values Gregale does not import (values
+without `x-gregale-env-import: true`, `env_file` values, secrets) gets a
+`boot-env` warning naming them, so a project that works only because of local
+values says so. Set them with `gregale env set --app APP KEY=VALUE`.
+
+The local boot differs from Gregale in a few ways. `GREGALE_SERVICE_<NAME>_URL`
+points at the service's own port (`http://api.svc.gregale:8080`) instead of
+Gregale's service proxy port 10081, and `_HTTPS_URL` is not set; an app that
+reads the injected variable works either way. Each service also answers as
+`<name>` and `<name>.svc.gregale` on the boot network. Managed datastore
+versions and extensions, scale-to-zero, snapshots and private HTTPS are not
+reproduced.
+
 Gregale preserves the OCI/Docker process model. Image metadata supplies the
 entrypoint, command, environment, working directory, user, health check, stop
 signal, and exposed ports. Deployment overrides can replace the start command,
@@ -229,9 +325,10 @@ The process starts in the environment a container runtime provides:
 | `HOME` | The image or deployment value; else the user's passwd home when the user can write there; else `/tmp` | The image value, else the passwd home |
 | `PATH` | The image or deployment value, else `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` | Same |
 | Working directory | `WORKDIR`, created for the process user when missing | Same |
-| Open files (`ulimit -n`) | 65,536 soft, 1,048,576 hard | Varies by host; Kubernetes gives 1,048,576 |
-| Hostname | `gregale` | The container ID |
-| `/etc/hosts` | The image's file, plus `127.0.0.1 localhost` and `10.0.0.2 <hostname>` when it lacks them | Generated; image entries ignored |
+| Open files (`ulimit -n`) | 65,536 soft, 1,048,576 hard, unless the Compose `ulimits` set it | Varies by host; Kubernetes gives 1,048,576 |
+| Other limits (`ulimit`) | The kernel defaults, or the Compose `ulimits` | The daemon defaults, or `ulimits` |
+| Hostname | The Compose `hostname`, else `gregale` | The `hostname`, else the container ID |
+| `/etc/hosts` | The image's file, plus `127.0.0.1 localhost` and `10.0.0.2 <hostname>` when it lacks them, then the Compose `extra_hosts` | Generated, with `extra_hosts`; image entries ignored |
 | `/tmp` | RAM-backed tmpfs, up to half the instance's RAM, starting with the image's `/tmp` files | The image's directory on the container disk |
 | `/dev/shm` | tmpfs, up to half the instance's RAM | 64 MB tmpfs |
 | `/dev/pts` | Mounted | Mounted |
@@ -636,6 +733,188 @@ never stored in the image, its cache or Gregale's records; a build whose
 secret is not set fails with its name. Builds with secrets run on a fresh
 builder. At most 16 secrets per build (`DockerfileBuildSecretsMax`).
 
+A token only the build needs can stay out of the running app, as with
+Docker: set it build-only.
+
+```sh
+gregale env set NPM_TOKEN="$NPM_TOKEN" --build-only
+```
+
+Builds read a build-only secret by its name, even when the deployment selects
+other secrets explicitly; the app, its companions and release tasks never
+receive it. Flagging a secret the app already has takes effect when its
+instances next restart (a cold wake, a deploy or `--restart`); the command
+says which keys that affects. `gregale env list` shows the class.
+
+### Inline Dockerfiles
+
+`build.dockerfile_inline` writes the Dockerfile in the Compose file instead of
+the source:
+
+```yaml
+services:
+  api:
+    build:
+      context: ./api
+      dockerfile_inline: |
+        FROM node:22-alpine
+        WORKDIR /app
+        COPY . .
+        RUN npm ci --omit=dev
+        CMD ["node", "server.js"]
+```
+
+The service builds with this Dockerfile and the context's files, as with
+`docker compose build`, even when the context holds a `package.json` or its
+own Dockerfile. Compose interpolates the text, so write `$$` for a `$` the
+Dockerfile itself reads (`RUN echo $$HOME`). Setting both `build.dockerfile`
+and `build.dockerfile_inline` is refused. The text gets the same checks as a
+Dockerfile in the source: a datastore base image or a `VOLUME` is refused,
+and private base images pull with the app's registry credential. Changing it
+rebuilds. At most 64 KiB (`DockerfileInlineMaxBytes`).
+
+### SSH keys at build time
+
+`build.ssh` lets a Dockerfile clone private repositories over SSH:
+
+```yaml
+services:
+  api:
+    build:
+      context: .
+      ssh: [default]                # RUN --mount=type=ssh git clone git@github.com:acme/lib.git
+```
+
+```dockerfile
+RUN mkdir -p -m 0700 ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
+RUN --mount=type=ssh git clone git@github.com:acme/lib.git /src/lib
+```
+
+Docker forwards your local SSH agent; Gregale builds remotely, so each id
+reads a private key from an app secret instead: `default` reads
+`BUILD_SSH_KEY`, any other id reads `BUILD_SSH_KEY_<ID>` (upper-cased, other
+characters as `_`), so `ssh: [github]` reads `BUILD_SSH_KEY_GITHUB`. Store the
+whole key file, for example
+`gregale env set BUILD_SSH_KEY="$(cat ~/.ssh/deploy_key)"`; a read-only
+deploy key is best. Keys protected by a passphrase are refused. A local path
+(`github=~/.ssh/id_ed25519`) is not uploaded and is reported with the secret to
+set. The Dockerfile checks host keys itself, as with Docker (the
+`ssh-keyscan` line above, or a committed `known_hosts`). Keys are opened only
+inside the builder VM, kept in its memory, and forwarded through BuildKit's
+SSH mount, so they never reach the image, its cache or Gregale's records.
+Like build secrets, the key is an ordinary app secret, so the running app
+also has it in its environment unless you set it with `--build-only`.
+Builds with SSH keys run on a fresh builder. At most 8 keys per build
+(`DockerfileBuildSSHMax`).
+
+### Other build options
+
+Dockerfile builds also apply these `build:` keys, as `docker compose build`
+does:
+
+```yaml
+services:
+  api:
+    build:
+      context: .
+      cache_from: [ghcr.io/acme/api:buildcache]   # or type=registry,ref=ghcr.io/acme/api:buildcache
+      network: none                               # RUN steps get no network
+      extra_hosts: ["git.corp.example:203.0.113.20"]
+      shm_size: 256m
+      ulimits:
+        nofile: {soft: 65536, hard: 65536}
+        memlock: -1
+      labels:
+        org.opencontainers.image.source: https://github.com/acme/api
+```
+
+| Key | Applied as | Notes |
+|---|---|---|
+| `cache_from` | BuildKit imports cache from each registry image | Pulled with the app's registry credential, like `FROM` images. A missing cache image is skipped. Gregale's own per-app build cache still applies. Other cache types (`type=local`, `type=gha`) are left out with a warning. At most 8 (`DockerfileBuildCacheFromMax`). |
+| `network` | `none` cuts the RUN steps off the network | `default` is the normal build network. `host` and named networks are left out with a warning. |
+| `extra_hosts` | Lines in the RUN steps' `/etc/hosts` | Same forms and limits as the service key. Egress rules are unchanged. |
+| `shm_size` | Size of the RUN steps' `/dev/shm` | At most 1024 MB (`DockerfileBuildShmSizeMaxMB`), since it is memory inside the 2048 MB build VM. |
+| `ulimits` | Resource limits of the RUN steps | Docker's names (`nofile`, `nproc`, `memlock`, …); a number or `{soft, hard}`; `-1` is unlimited. |
+| `labels` | Labels on the built image | Mapping or `key=value` list; at most 64 (`DockerfileBuildLabelsMax`). |
+
+`cache_to` is left out with a warning: Gregale keeps its own build cache, and
+builds do not push to your registry.
+
+### Named build contexts
+
+`build.additional_contexts` gives a Dockerfile build more named contexts,
+which `FROM <name>` and `COPY --from=<name>` read, as `docker compose build`
+does:
+
+```yaml
+services:
+  web:
+    build:
+      context: ./web
+      additional_contexts:
+        shared: ../libs/shared                          # a directory of the source
+        base: docker-image://ghcr.io/acme/base:1.4      # a registry image
+        docs: https://github.com/acme/docs.git#v2:site  # an HTTPS Git repository or tarball
+```
+
+The list form (`- shared=../libs/shared`) works too.
+
+| Source | Applied as | Notes |
+|---|---|---|
+| A directory | Staged with the service's build context | Relative to the build context. It must be inside the uploaded project or the connected repository; a path outside it is left out with a warning. Together with the build context it must fit the plan's source upload limit (100 MB, 250 MB on Pro and Scale). |
+| `docker-image://<image>` | BuildKit pulls the image | Pulled with the app's registry credential, like `FROM` images. |
+| `https://…` | BuildKit fetches the Git repository or tarball | Public sources only: a URL with credentials is left out with a warning, and `git@` (SSH) URLs are not supported. Pin a tag or commit (`#v2`), since an unchanged source does not refetch a moved branch. |
+
+`service:<name>` (another service's image) is left out with a warning for now.
+At most 8 contexts per build (`DockerfileBuildContextsMax`). Names are
+lowercase image names, such as `shared` or `alpine:3.20`.
+
+### Hostname and extra hosts
+
+`hostname` names the service's guest, and each `extra_hosts` entry becomes a
+line in its `/etc/hosts`, as under Docker:
+
+```yaml
+services:
+  api:
+    image: ghcr.io/acme/api:1
+    hostname: api-1
+    extra_hosts:
+      - "billing.partner.example:203.0.113.10"   # or billing.partner.example=203.0.113.10
+      - "ldap.corp:2001:db8::5"
+```
+
+The hostname resolves to the guest's own address. List and mapping forms
+are accepted, and an entry may name several addresses. `host-gateway` (often
+`host.docker.internal:host-gateway`) is left out with a warning: a service has
+no host machine to reach, so call other services through `depends_on`. The
+names only resolve; the address must still be one the service may reach,
+and private and link-local ranges stay blocked for egress. Snapshots carry
+both, and changing either deploys the service again. At most 64 entries
+(`ExtraHostsMax`); a hostname is at most 64 characters.
+
+### Process limits (ulimits)
+
+A service's `ulimits` are set on its app process before it starts, as under
+Docker:
+
+```yaml
+services:
+  search:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+    ulimits:
+      memlock: -1                       # soft and hard; -1 is unlimited
+      nofile: {soft: 65536, hard: 65536}
+```
+
+Names are Docker's (`memlock`, `nofile`, `nproc`, `stack`, `core`, …); a
+number sets soft and hard, `{soft, hard}` sets each, and `-1` is unlimited.
+Without `ulimits`, an app already gets 65,536 open files (1,048,576 hard).
+`nofile` can be at most 1,048,576 and never unlimited, which the kernel
+refuses. A value that cannot be applied is reported as a warning and left out.
+The limits apply to the service's main process and what it starts, not to
+sidecars, jobs or `gregale app exec` sessions.
+
 ### Secret files at runtime
 
 A service's own `secrets` become files in `/run/secrets`:
@@ -669,6 +948,41 @@ image that opts into live secret reload gets them rewritten with each new
 value; otherwise they change on the next start. A secret that is not set has
 no file. Only the service's main process gets the files, not sidecars, jobs or
 app tasks. At most 16 files per service (`SecretFilesMax`).
+
+### Config files
+
+A service's `configs` are written into its filesystem at deploy time:
+
+```yaml
+services:
+  proxy:
+    image: nginx:1.27
+    configs:
+      - source: nginx_conf
+        target: /etc/nginx/conf.d/default.conf
+      - motd                        # /motd, mode 0444
+configs:
+  nginx_conf:
+    file: ./nginx/default.conf      # a file in the deployed source
+  motd:
+    content: |
+      hello
+```
+
+Each entry names a top-level config declared with `file:` (a path in the
+uploaded source, relative to the Compose file that declares it) or `content:`;
+both take `${VAR}` values like the rest of the file, and configs declared in
+an included file work too. `target` is an absolute path and defaults to
+`/<source>`; it replaces a file the image has there. A target under `/proc`,
+`/sys`, `/dev`, `/tmp`, `/run/secrets`, `/run/faas` or `/etc/faas` is left out
+with a warning, and one that is a directory in the image fails the build.
+`mode` defaults to `0444`; the files are owned by root and `uid`/`gid` are
+ignored, so give a service that does not run as root a mode it can read. `environment:` and
+`external:` configs, and a `file:` outside the source or missing from it, are
+left out with a warning. The files are part of the app's image, so changing
+one deploys a new version, and they are not secret: use `secrets` for
+credentials. At most 32 configs per service (`ConfigFilesMax`), 64 KiB each
+(`ConfigFileMaxBytes`) and 256 KiB together (`ConfigFilesTotalMaxBytes`).
 
 ### Memory and replica counts
 
@@ -741,18 +1055,19 @@ The scan reports every other Compose key instead of dropping it silently:
 
 | Keys | Result |
 |---|---|
-| `build` (`context`, `dockerfile`, `args`, `target`, `secrets`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `healthcheck`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `stop_grace_period`, `stop_signal`, `user`, `working_dir`, `x-gregale-*` | Applied. |
+| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`, `cache_from`, `network`, `extra_hosts`, `shm_size`, `ulimits`, `labels`, `additional_contexts`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `ulimits`, `user`, `working_dir`, `x-gregale-*` | Applied. |
 | `environment`, `env_file` | Names applied: the plan lists each one without a value under **Needs a value**. Plain `environment:` values are imported only with `x-gregale-env-import: true`, on a reviewed deploy; `env_file` values are never imported. See above. |
 | `container_name`, `init`, `stdin_open`, `tty`, `platform: linux/amd64`, `x-*` extensions | Ignored without a warning; they have no effect on a microVM service. |
 | `volumes`, `tmpfs` | Warning: no persistent volumes or bind mounts; each start gets a fresh filesystem. |
 | Other `deploy` keys (`restart_policy`, `placement`, `update_config`, `resources.reservations`, …), `cpu_shares`, `cpu_quota`, `cpuset`, `mem_reservation`, `memswap_limit` | Warning, with the reason for each. |
 | `restart` | Warning: the platform starts, parks and restarts services. |
-| `configs` | Warning: build the file into the image or use environment variables. |
 | `networks`, `network_mode`, `links`, `external_links` | Warning: services reach each other through `depends_on` service bindings. |
-| `cap_add`, `privileged`, `devices`, `security_opt`, `ulimits` and other kernel controls | Warning: each service runs in its own microVM. |
-| `dns`, `extra_hosts`, `hostname` and other guest networking keys | Warning: guest networking is managed by the platform. |
+| `cap_add`, `privileged`, `devices`, `security_opt`, `sysctls` and other kernel controls | Warning: each service runs in its own microVM. |
+| `dns`, `dns_search`, `domainname`, `mac_address` and other guest networking keys | Warning: guest networking is managed by the platform. |
+| `extra_hosts: name:host-gateway` | Warning: left out; a service has no host machine to reach. |
 | `labels`, `logging`, `pull_policy`, any other `platform` | Warning. |
-| `build.ssh`, `build.dockerfile_inline`, other `build.*` keys | Warning: the builder uses only `build.context`, `build.dockerfile`, `build.args`, `build.target` and `build.secrets`. |
+| `build.cache_to` | Warning: Gregale keeps its own build cache. |
+| Other `build.*` keys | Warning: the builder uses only the `build` keys listed as applied above. |
 | Any other service key | Warning: not supported. |
 
 Managed database and cache services (for example `postgres`) do not report

@@ -13,7 +13,11 @@ import (
 )
 
 // composeDockerfileBuild reads a source-built service's build.args,
-// build.target (ADR-20261019142544) and build.secrets (ADR-20261022185329).
+// build.target (ADR-20261019142544), build.secrets (ADR-20261022185329),
+// build.ssh (ADR-20261207173000), build.dockerfile_inline
+// (ADR-20261207190000), which builds with Docker whatever the context holds,
+// the build-time options (ADR-20261208130000) and build.additional_contexts
+// (ADR-20261209090000).
 // build is the interpolated build declaration and rawBuild the same mapping
 // before interpolation; env is the source's .env, which also supplies
 // arguments declared without a value; secrets are the top-level secret
@@ -27,8 +31,16 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 	_, hasArgs := declared["args"]
 	_, hasTarget := declared["target"]
 	_, hasSecrets := declared["secrets"]
-	if !hasArgs && !hasTarget && !hasSecrets {
+	_, hasSSH := declared["ssh"]
+	rawInline, hasInline := declared["dockerfile_inline"]
+	hasBuildTime := slices.ContainsFunc(composeBuildTimeKeys, func(key string) bool { return declared[key] != nil })
+	hasContexts := declared["additional_contexts"] != nil
+	if !hasArgs && !hasTarget && !hasSecrets && !hasSSH && !hasInline && !hasBuildTime && !hasContexts {
 		return nil, nil, nil
+	}
+	inline, isString := rawInline.(string)
+	if hasInline && (!isString || strings.TrimSpace(inline) == "") {
+		return nil, nil, fmt.Errorf("build.dockerfile_inline must be the Dockerfile's text")
 	}
 	args, warnings, err := composeBuildArgs(declared["args"], env)
 	if err != nil {
@@ -40,7 +52,16 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 		return nil, nil, err
 	}
 	warnings = append(warnings, secretWarnings...)
-	options := &api.DockerfileBuildOptions{Args: args, Secrets: buildSecrets}
+	buildSSH, sshWarnings, err := composeBuildSSH(declared["ssh"])
+	if err != nil {
+		return nil, nil, err
+	}
+	warnings = append(warnings, sshWarnings...)
+	options := &api.DockerfileBuildOptions{Args: args, Secrets: buildSecrets, SSH: buildSSH, Inline: inline}
+	warnings = append(warnings, composeBuildTimeOptions(declared, options)...)
+	contexts, contextWarnings := composeBuildContexts(fsys, declared["additional_contexts"], context)
+	options.Contexts = contexts
+	warnings = append(warnings, contextWarnings...)
 	if raw, ok := declared["target"]; ok && raw != nil {
 		target, isString := raw.(string)
 		if !isString {
@@ -54,12 +75,18 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 	if options.IsZero() {
 		return nil, warnings, nil
 	}
+	if options.Inline != "" {
+		if options.Target != "" && !slices.Contains(dockerfileStages(options.Inline), strings.ToLower(options.Target)) {
+			return nil, nil, fmt.Errorf("build.target %q is not a stage in build.dockerfile_inline; name one declared with FROM ... AS", options.Target)
+		}
+		return options, warnings, nil
+	}
 	dockerfilePath, found, err := composeBuildDockerfile(fsys, context, dockerfile)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !found {
-		return nil, append(warnings, "build.args, build.target and build.secrets ignored: the build context has no Dockerfile, so it builds with Railpack"), nil
+		return nil, append(warnings, "build options ignored: the build context has no Dockerfile, so it builds with Railpack"), nil
 	}
 	if options.Target != "" {
 		body, err := readValidFile(fsys, dockerfilePath)
@@ -247,6 +274,53 @@ func dockerfileStages(body string) []string {
 		}
 	}
 	return stages
+}
+
+// composeBuildSSH reads build.ssh: a list of "id" or "id=path" entries, or a
+// map of id to path. Compose forwards the local agent for an id without a
+// path and loads the key file named otherwise; the remote builder has
+// neither, so each id reads the private key in an app secret instead
+// (api.DockerfileBuildSSHSecret, ADR-20261207173000), and a path is reported
+// as not uploaded.
+func composeBuildSSH(raw any) ([]api.DockerfileBuildSSH, []string, error) {
+	type entry struct{ id, file string }
+	var entries []entry
+	switch typed := raw.(type) {
+	case nil:
+		return nil, nil, nil
+	case []any:
+		for _, item := range typed {
+			text, ok := item.(string)
+			if !ok {
+				return nil, nil, fmt.Errorf("build.ssh entries must be \"id\" or \"id=path\"")
+			}
+			id, file, _ := strings.Cut(strings.TrimSpace(text), "=")
+			entries = append(entries, entry{strings.TrimSpace(id), strings.TrimSpace(file)})
+		}
+	case map[string]any:
+		for _, id := range slices.Sorted(maps.Keys(typed)) {
+			file, ok := composeScalarString(typed[id])
+			if !ok && typed[id] != nil {
+				return nil, nil, fmt.Errorf("build.ssh %s must map to one key path", id)
+			}
+			entries = append(entries, entry{strings.TrimSpace(id), strings.TrimSpace(file)})
+		}
+	default:
+		return nil, nil, fmt.Errorf("build.ssh must be a list or a mapping of ids")
+	}
+	var out []api.DockerfileBuildSSH
+	var warnings []string
+	for _, e := range entries {
+		if e.id == "" {
+			return nil, nil, fmt.Errorf("build.ssh entries must name an id")
+		}
+		secret := api.DockerfileBuildSSHSecret(e.id)
+		if e.file != "" {
+			warnings = append(warnings, fmt.Sprintf("build.ssh %s: the key file %s is not uploaded; the build reads the key from the app secret %s (gregale env set %s)", e.id, e.file, secret, secret))
+		}
+		out = append(out, api.DockerfileBuildSSH{ID: e.id, Secret: secret})
+	}
+	return out, warnings, nil
 }
 
 // composeBuildSecrets reads build.secrets: a secret name, or {source, target}

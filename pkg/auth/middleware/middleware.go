@@ -49,6 +49,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -131,6 +132,12 @@ type DeploymentAppResolver interface {
 // preview's (ADR-091 amendment 2026-11-07).
 type EdgeRuleAppResolver interface {
 	GetEdgeRuleByID(ctx context.Context, id string) (state.EdgeRule, error)
+}
+
+// IssueDetailResolver tells an agent's delete of an existing issue, which
+// asks for approval, from one of a missing issue, which is a 404 (r127).
+type IssueDetailResolver interface {
+	GetIssueDetail(ctx context.Context, app, issue string, since, until time.Time, cursors state.IssueDetailCursors) (api.IssueDetail, error)
 }
 
 // deployTokenDeploymentReads are the routes outside /v1/apps/{slug} a deploy
@@ -796,7 +803,17 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 				// A bearer exchanged under a trust policy Gregale created is
 				// bound to one app and confined like a per-app deploy token
 				// (ADR-20261101100000).
+				if slices.Contains(key.Scopes, api.ScopeLogsWindowRead) && (key.AppID == "" || !isOIDCLogWindowRequest(r)) {
+					api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+						"Log window scope is app-bound", "this token may only read its app’s bounded log window"))
+					return
+				}
 				if key.AppID != "" && m.appBoundCredentialRefused(w, r, key, "OIDC token scope is app-bound") {
+					return
+				}
+				if key.GitHubPush.IsCIGated() && !allowsGitHubCIDeployRequest(r) {
+					api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+						"GitHub CI credential is limited to repository releases", "Use the source review or source-ref deployment route for the verified commit."))
 					return
 				}
 				if !acct.Active() {
@@ -836,6 +853,11 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 				acct, key, err := deployAuth.AuthenticateDeployToken(r.Context(), api.HashAPIKey(tok))
 				if err == nil {
 					noteAccount(r, acct.ID)
+					if slices.Contains(key.Scopes, api.ScopeLogsRead) && !appLogsOnlyRequestAllowed(r, key) {
+						api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+							"Logs-only token scope is app-bound", "this token may only read runtime logs from its app"))
+						return
+					}
 					if m.appBoundCredentialRefused(w, r, key, "Deploy token scope is app-bound") {
 						return
 					}
@@ -911,7 +933,8 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 					// See the package doc on the pointer-mutation
 					// contract (issue #278 / PR #332).
 					//nolint:contextcheck // pointer-mutation contract: r.Context() must be the inherited ctx; capturing into a local breaks observeWrap.
-					r = r.WithContext(withSession(r.Context(), sess))
+					ctx := withSession(r.Context(), sess)
+					r = r.WithContext(context.WithValue(ctx, sessionExpiryCtxKey{}, env.ExpiresAt))
 					//nolint:contextcheck // same pointer-mutation contract: AccountByID reads from r.Context() so the returned principal stamps into the same ctx as withPrincipal below.
 					if acct, err := m.Authn.AccountByID(r.Context(), env.AccountID); err == nil {
 						noteAccount(r, acct.ID)
@@ -1230,7 +1253,7 @@ func (m *Middleware) RequireSessionCookie(w http.ResponseWriter,
 	// (4.5) idle timeout (ADR 20261110120000): a session unused for
 	// api.DashboardSessionIdleTimeout ends, however long its cookie has
 	// left. The row is revoked so the cookie cannot come back to life.
-	if sessionIdle(sess, time.Now()) {
+	if SessionIdle(sess, time.Now()) {
 		if _, revokeErr := m.Lookups.RevokeSession(ctx, env.Sid, env.AccountID); revokeErr != nil && m.Log != nil {
 			m.Log.Warn("idle session revoke failed", "sid", logsanitize.Field(env.Sid), "error", revokeErr.Error())
 		}
@@ -1261,10 +1284,10 @@ func (m *Middleware) RequireSessionCookie(w http.ResponseWriter,
 
 const sessionTouchWindow = 5 * time.Minute
 
-// sessionIdle reports whether sess saw no request for
+// SessionIdle reports whether sess saw no request for
 // api.DashboardSessionIdleTimeout. A row never touched counts from its
 // sign-in.
-func sessionIdle(sess state.Session, now time.Time) bool {
+func SessionIdle(sess state.Session, now time.Time) bool {
 	last := sess.IssuedAt
 	if sess.LastSeenAt != nil && sess.LastSeenAt.After(last) {
 		last = *sess.LastSeenAt
@@ -1854,15 +1877,75 @@ func IsUploadSessionPath(path string) bool {
 	return id != "" && (tail == "" || tail == "commit")
 }
 
+func isOIDCLogWindowRequest(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.Pattern == "GET /v1/apps/{slug}/logs" &&
+		r.URL.Query().Get("window") == "1"
+}
+
 // appBoundCredentialRefused confines a credential bound to one app (a per-app
 // deploy token, or an OIDC bearer exchanged for one app): it reaches its app's
 // /v1/apps/{slug} routes, the upload routes and its app's deployment reads,
 // and nothing else. It answers the request and reports true when it refuses.
+// The identity handshake exposes only the credential's own app binding.
+func appLogsOnlyRequestAllowed(r *http.Request, key state.APIKey) bool {
+	if key.AppID == "" || !api.IsAppLogsOnlyScope(key.Scopes) || r.Method != http.MethodGet {
+		return false
+	}
+	switch r.Pattern {
+	case "GET /v1/account":
+		return r.URL.Path == "/v1/account" && r.URL.RawQuery == ""
+	case "GET /v1/apps/{slug}/logs":
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			return false
+		}
+		if q.Has("archive") {
+			return len(q) == 1 && slices.Equal(q["archive"], []string{"latest"})
+		}
+		for name, values := range q {
+			switch name {
+			case "since", "level", "grep":
+				if len(values) != 1 {
+					return false
+				}
+			case "follow":
+				if len(values) != 1 || values[0] != "0" {
+					return false
+				}
+			default:
+				// No caller-selected archives, deployment/build logs, or OIDC windows.
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
 func (m *Middleware) appBoundCredentialRefused(w http.ResponseWriter, r *http.Request, key state.APIKey, title string) bool {
+	if api.IsAppLogsOnlyScope(key.Scopes) && r.Pattern == "GET /v1/account" {
+		return false
+	}
+	// A preview verifier is bound to the preview itself and reaches only its
+	// verification route. The path slug check below compares that exact app ID.
+	previewVerify := slices.Contains(key.Scopes, api.ScopePreviewsVerify)
+	if previewVerify && r.Pattern != "POST /v1/preview/{slug}/verify" {
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+			title, "this token may only verify its pull request preview"))
+		return true
+	}
 	// App agents inspect their minimal principal and platform/check support.
 	// Response-check support exposes no app data; its route still requires
 	// deploy:write. This grants no account inventory or mutations.
 	if slices.Contains(key.Scopes, api.ScopeAgent) && r.Method == http.MethodGet && (r.URL.Path == "/v1/account" || r.URL.Path == "/v1/capabilities" || r.URL.Path == "/v1/deployments/response-check/capabilities") {
+		return false
+	}
+	// The preview URL route resolves the application from the registry and
+	// checks the app binding with appaccess before sending a guest request.
+	if r.Pattern == "POST /v1/previews/request" &&
+		(slices.Contains(key.Scopes, api.ScopeDeployWrite) ||
+			slices.Contains(key.Scopes, api.ScopeAgent) && slices.Contains(key.Scopes, api.ScopePreviewsRequest)) {
 		return false
 	}
 	// The resumable upload routes are the CLI's default source
@@ -1877,7 +1960,7 @@ func (m *Middleware) appBoundCredentialRefused(w http.ResponseWriter, r *http.Re
 	// CI waits for its app's PR previews; the route is bound by the
 	// preview's production app (ADR-20261102203228).
 	previewStatusRead := appBoundPreviewStatusReads[r.Pattern]
-	if !strings.HasPrefix(r.URL.Path, "/v1/apps/") && !uploadRoute && !deploymentRead && !previewStatusRead {
+	if !strings.HasPrefix(r.URL.Path, "/v1/apps/") && !uploadRoute && !deploymentRead && !previewStatusRead && !previewVerify {
 		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
 			title, "this token may only access routes under /v1/apps/{slug} and /v1/uploads, and read its app's deployments and preview status"))
 		return true

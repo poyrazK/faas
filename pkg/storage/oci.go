@@ -647,6 +647,52 @@ func (o *OCIRegistryStorageBackend) Get(ctx context.Context, key string) (io.Rea
 	}, nil
 }
 
+// GetRange streams a byte interval from an unencoded immutable layer. The
+// archive consumer verifies the full snapshot digest after reading it.
+func (o *OCIRegistryStorageBackend) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	repo, tag, err := o.plan(key)
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := o.fetchManifest(ctx, repo, tag)
+	if err != nil {
+		return nil, err
+	}
+	if len(manifest.Layers) == 0 {
+		return nil, errors.New("storage: oci archive manifest has no layer")
+	}
+	layer := manifest.Layers[0]
+	if encoding := layer.Annotations[layerEncodingAnnotation]; encoding != "" && encoding != snapshotCompressionNone {
+		return nil, ErrRangeUnsupported
+	}
+	rawDigest, ok := strings.CutPrefix(layer.Digest, "sha256:")
+	decoded, err := hex.DecodeString(rawDigest)
+	if !ok || err != nil || len(decoded) != sha256.Size || offset+length > layer.Size {
+		return nil, errors.New("storage: oci archive layer does not match the requested range")
+	}
+	interval := fmt.Sprintf("%d-%d", offset, offset+length-1)
+	resp, err := o.doBearerRequest(ctx, bearerReqOpts{
+		Method: http.MethodGet, URL: o.registry + "/v2/" + o.fullRepo(repo) + "/blobs/" + layer.Digest,
+		Scope: "repository:" + o.fullRepo(repo) + ":pull", ExtraHeaders: map[string]string{"Range": "bytes=" + interval},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusPartialContent && resp.ContentLength == length &&
+		resp.Header.Get("Content-Range") == "bytes "+interval+"/"+strconv.FormatInt(layer.Size, 10) {
+		return resp.Body, nil
+	}
+	_ = resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return nil, ErrRangeUnsupported
+	case http.StatusNotFound:
+		return nil, ErrNotFound
+	default:
+		return nil, fmt.Errorf("storage: OCI archive range returned status %d", resp.StatusCode)
+	}
+}
+
 // --- Delete ------------------------------------------------------------
 
 // Delete removes the manifest at (repo, tag). The underlying blob is

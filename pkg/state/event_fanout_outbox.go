@@ -130,6 +130,7 @@ type PublishedEventRecipientProgress struct {
 	RetrySpentMS          int64      `json:"retry_spent_ms,omitempty"`
 	RetryGeneration       int64      `json:"retry_generation,omitempty"`
 	FilterReason          string     `json:"filter_reason,omitempty"`
+	FilterReasonCode      string     `json:"filter_reason_code,omitempty"`
 	RetryStopReason       string     `json:"retry_stop_reason,omitempty"`
 	DeliveryControlReason string     `json:"delivery_control_reason,omitempty"`
 	CapacityDeferrals     int        `json:"capacity_deferrals,omitempty"`
@@ -177,6 +178,7 @@ type EventFanoutFailureCursor struct {
 // still the scheduler checkpoint; these rows retain the inspection history.
 type EventFanoutAttempt struct {
 	FilterReason      string `json:"filter_reason,omitempty"`
+	FilterReasonCode  string `json:"filter_reason_code,omitempty"`
 	RetryStopReason   string
 	ID                int64
 	OutboxID          int64
@@ -409,7 +411,16 @@ func validatePublishedEventRecipientProgress(progress PublishedEventRecipientPro
 	if progress.RetrySpentMS < 0 || progress.RetryGeneration < 0 {
 		return ErrInvalidArgument
 	}
-	if progress.FilterReason != "" && (progress.FilterReason != "schema_version_mismatch" || progress.State != PublishedEventRecipientFiltered) {
+	if progress.FilterReason != "" && (progress.FilterReason != api.EventRoutingFilterReasonSchemaVersionMismatch || progress.State != PublishedEventRecipientFiltered) {
+		return ErrInvalidArgument
+	}
+	switch progress.FilterReasonCode {
+	case "":
+	case api.EventRoutingFilterReasonContentMismatch, api.EventRoutingFilterReasonSubscriptionDisabledOrRemoved:
+		if progress.State != PublishedEventRecipientFiltered || progress.FilterReason != "" {
+			return ErrInvalidArgument
+		}
+	default:
 		return ErrInvalidArgument
 	}
 	switch progress.RetryStopReason {
@@ -780,10 +791,10 @@ func (m *MemStore) enqueuePublishedEventLocked(subject *uuid.UUID, payload []byt
 		}
 	}
 	recipients = kept
-	// Mirrors enqueue_event_fanout: an object storage event nobody receives
-	// is not kept (ADR-614 amendment 2026-11-13). Object notifications create
-	// the entry themselves (publishObjectEventLocked).
-	if len(recipients) == 0 && event.Source == api.ObjectEventSource {
+	// Mirrors enqueue_event_fanout: a platform event nobody receives is not
+	// kept (ADR-614 amendment 2026-11-13, ADR-20261207230000 §2). Object
+	// notifications create the entry themselves (publishObjectEventLocked).
+	if len(recipients) == 0 && api.PlatformEventDropsUnreceived(event.Source) {
 		return false, nil
 	}
 	nextID := m.eventFanoutNextID + 1
@@ -822,6 +833,7 @@ func (m *MemStore) enqueuePublishedEventLocked(subject *uuid.UUID, payload []byt
 	m.eventFanout[key] = &PublishedEventWork{ID: nextID, Payload: bytes.Clone(payload), StorageBytes: storageBytes, RecipientSnapshot: recipients,
 		SnapshotCaptured: true, RecipientProgress: make(map[string]PublishedEventRecipientProgress),
 		AvailableAt: now, CreatedAt: time.Now().UTC()}
+	m.captureCanaryEventLossLocked(subject.String(), key, nextID, payload)
 	return true, nil
 }
 

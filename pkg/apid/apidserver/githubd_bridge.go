@@ -45,6 +45,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/apid/previewdb"
 	"github.com/onebox-faas/faas/pkg/apid/release"
+	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/sourcecontext"
@@ -107,20 +108,37 @@ type githubdBridge struct {
 	// hooks, restart policy, timeouts, scaling, retries) before the deployment
 	// row exists, and returns their undo for a failed enqueue
 	// (ADR-20261104221217). Nil skips them.
-	applySettings bridgeSettingsApplier
+	applySettings          bridgeSettingsApplier
+	preparePostgresChanges bridgePostgresChangesPreparer
 	// previewDatabases sets up a PR preview build's managed PostgreSQL
 	// databases (ADR-20261102123523); nil sets up none.
-	previewDatabases func(context.Context, state.Account, api.Plan, state.App) error
+	previewDatabases     func(context.Context, state.Account, api.Plan, state.App) error
+	previewConfiguration bridgePreviewConfiguration
 	// prBranches serves branch-backed PR previews (ADR-20261113121342); nil
 	// answers their RPCs Unimplemented, so githubd falls back to app
 	// previews.
 	prBranches           pullRequestBranches
 	postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error
+	// pushHold decides whether a push into a protected environment is held
+	// for approval (ADR-20261205155648); nil keeps amendment 9's refusal.
+	pushHold bridgePushHolder
+}
+
+// bridgePushHolder is the server's hold for GitHub pushes.
+type bridgePushHolder interface {
+	// githubPushHold returns the held change a push records with its staged
+	// release, nil when the push applies at once; refuse is set when the
+	// push may not release there at all.
+	githubPushHold(ctx context.Context, app state.App, push githubPush) (hold *heldDeploy, refuse *api.Problem)
+	// auditGitHubPushHeld records the change a held push created.
+	auditGitHubPushHeld(ctx context.Context, app state.App, push githubPush, held state.DeploymentHoldResult)
 }
 
 // bridgeSettingsApplier is server.applyBridgeSourceSettings. push names the
 // environment the push deploys ("" is production) and who pushed.
 type bridgeSettingsApplier func(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, push sourcePush) (state.App, func(context.Context), *api.Problem)
+
+type bridgePostgresChangesPreparer func(context.Context, state.Account, state.App, *gregalemanifest.Manifest, string) (func(context.Context, state.Deployment) error, *api.Problem)
 
 // checkSourcePlanLimit refuses a GitHub build whose source is above the
 // account's plan limit. githubd fetches every push with Scale's limits, so
@@ -217,7 +235,7 @@ const notifyAppField = "app"
 // continue past a stale binding). Returns ResourceExhausted when the
 // plan's SourceTarballMaxMB is exceeded — the githubd dispatcher logs
 // + skips the affected app.
-func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.EnqueueBuildRequest) (*githubdpb.EnqueueBuildResponse, error) {
+func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.EnqueueBuildRequest) (_ *githubdpb.EnqueueBuildResponse, err error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "EnqueueBuild: nil request")
 	}
@@ -351,6 +369,13 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "EnqueueBuild: account lookup: %v", err)
 	}
+	// A refusal of the commit's own files creates no deployment, so without
+	// this record a rejected push showed nowhere in the dashboard.
+	defer func() {
+		if err != nil {
+			g.recordSourceRejection(context.WithoutCancel(ctx), acct, app, req, err)
+		}
+	}()
 	// Plan, billing status, holds and the deploy rate belong to the app's
 	// resource owner: the organization for an organization app, as on the API
 	// path. Checking the namespace account let a suspended organization keep
@@ -399,8 +424,22 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	}
 	// A preview build waits for its databases before it spends the deploy
 	// window, so the retries while one provisions cost no deploys.
-	if previewApp {
+	configurationChecked := false
+	if previewApp && g.previewConfiguration != nil {
+		configurationChecked, err = g.previewConfiguration(ctx, acct, resource.Plan, app, req)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if previewApp && !configurationChecked {
 		if err := g.preparePreviewDatabases(ctx, acct, resource.Plan, app); err != nil {
+			return nil, err
+		}
+	}
+	var previewResponseContractSHA string
+	if previewApp {
+		previewResponseContractSHA, err = g.previewResponseContract(ctx, app, req)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -423,7 +462,7 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	// ADR-20261028090000: a PR preview builds with its production app's
 	// pr-preview values and secrets. The production store always implements
 	// previewconfig.Store; the narrow unit-test stubs do not.
-	if configStore, ok := g.store.(previewconfig.Store); ok && previewApp {
+	if configStore, ok := g.store.(previewconfig.Store); ok && previewApp && !configurationChecked {
 		synced, err := previewconfig.SyncFromParent(ctx, configStore, app)
 		if err != nil {
 			return nil, status.Errorf(codes.Unavailable, "EnqueueBuild: preview values: %v", err)
@@ -493,6 +532,9 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	if deployedBy == "" {
 		deployedBy = req.Pusher
 	}
+	// A push held in a protected environment (ADR-20261205155648).
+	var push githubPush
+	var holdResult *state.DeploymentHoldResult
 	kind := eventKindToDeploymentKind(req.EventKind)
 	activity := g.newDeploymentActivity(ctx, acct, app, req)
 	if steps := function.Plan.Spec.RepositoryDeferredSteps(); len(steps) > 0 {
@@ -500,32 +542,33 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 		g.log.Info("githubd bridge: function settings left to gregale deploy", notifyAppField, app.ID, "steps", len(steps))
 	}
 	params := apidsource.EnqueueParams{
-		OperationDefinitions: sourceOperationSpecs(manifest),
-		Activity:             activity,
-		AppID:                app.ID,
-		DeliveryID:           req.DeliveryId,
-		ProjectDeployGroupID: req.GetProjectDeployGroupId(),
-		Kind:                 kind,
-		ImageRef:             app.Manifest.ProjectImage,
-		ImagePort:            app.Manifest.ProjectImagePort,
-		ImageCommand:         app.Manifest.ProjectImageCommand,
-		ImageHealthcheck:     app.Manifest.ProjectImageHealthcheck,
-		ImageProcess:         app.Manifest.ProjectImageProcess,
-		DockerfilePath:       dockerfilePath,
-		DockerfileBuild:      dockerfileBuild,
-		FullRootfsAllowAuto:  api.FullRootfsAllowAutoDefault[resource.Plan],
-		SourcePath:           req.SourcePath,
-		SourceBytes:          req.SourceBytes,
-		SourceRoot:           app.RootDir,
-		SourceURL:            req.SourceUrl,
-		CommitSHA:            req.CommitSha,
-		GitHubSourceRef:      req.GithubSourceRef,
-		GitHubInstallationID: req.GithubInstallationId,
-		FunctionRuntime:      functionRuntimeForApp(app),
-		Handler:              function.Plan.Handler,
-		Scope:                req.DeploymentScope,
-		LogSpool:             g.spool,
-		Log:                  g.log,
+		OperationDefinitions:       sourceOperationSpecs(manifest),
+		Activity:                   activity,
+		AppID:                      app.ID,
+		DeliveryID:                 req.DeliveryId,
+		ProjectDeployGroupID:       req.GetProjectDeployGroupId(),
+		Kind:                       kind,
+		ImageRef:                   app.Manifest.ProjectImage,
+		ImagePort:                  app.Manifest.ProjectImagePort,
+		ImageCommand:               app.Manifest.ProjectImageCommand,
+		ImageHealthcheck:           app.Manifest.ProjectImageHealthcheck,
+		ImageProcess:               app.Manifest.ProjectImageProcess,
+		DockerfilePath:             dockerfilePath,
+		DockerfileBuild:            dockerfileBuild,
+		FullRootfsAllowAuto:        api.FullRootfsAllowAutoDefault[resource.Plan],
+		SourcePath:                 req.SourcePath,
+		SourceBytes:                req.SourceBytes,
+		SourceRoot:                 app.RootDir,
+		SourceURL:                  req.SourceUrl,
+		CommitSHA:                  req.CommitSha,
+		PreviewResponseContractSHA: previewResponseContractSHA,
+		GitHubSourceRef:            req.GithubSourceRef,
+		GitHubInstallationID:       req.GithubInstallationId,
+		FunctionRuntime:            functionRuntimeForApp(app),
+		Handler:                    function.Plan.Handler,
+		Scope:                      req.DeploymentScope,
+		LogSpool:                   g.spool,
+		Log:                        g.log,
 		// Issue #606 / SAFE-RELEASES-E.1: bridge-side actor
 		// attribution. ActorVia is hard-coded to "github"
 		// (the closed-set CHECK on deployments.deployed_via
@@ -556,6 +599,9 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 		PRNumber:   int(req.PullRequestNumber),
 		Tag:        req.Tag,
 	}
+	if configurationChecked {
+		params.DeliveryID = "pr-preview-configuration:" + req.CommitSha
+	}
 	params.OverrideHealthcheck, params.OverrideLivenessProbe = projectReadinessOverrides(app.Manifest, resource.Plan)
 	// A push deploys the workflows its gregale.yaml declares, as a CLI deploy
 	// of the same source does (ADR-081). A PR preview does not: its scheduled
@@ -576,14 +622,34 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			return nil, status.Error(codes.FailedPrecondition, freeze.Summary(app.Slug, active))
 		}
 		// ADR-20261019071733 amendment 9: a push does not release into a
-		// protected environment other than production.
-		if p := protectedEnvironmentReleaseProblem(ctx, g.store, app, req.DeploymentScope); p != nil {
+		// protected environment other than production. With protected
+		// environment approvals on, it is staged without traffic and held
+		// for an owner's or admin's approval instead (ADR-20261205155648).
+		var hold *heldDeploy
+		if g.pushHold != nil {
+			var p *api.Problem
+			push = githubPush{Scope: req.DeploymentScope, Login: deployedBy, CommitSHA: req.CommitSha}
+			if hold, p = g.pushHold.githubPushHold(ctx, app, push); p != nil {
+				return nil, grpcerr.ToStatus(p)
+			}
+		} else if p := protectedEnvironmentReleaseProblem(ctx, g.store, app, req.DeploymentScope); p != nil {
 			return nil, status.Error(codes.FailedPrecondition, p.Detail)
 		}
-		release.ApplyDefaultToEnqueue(ctx, g.store, g.log, app, resource.Plan, req.DeploymentScope, &params)
+		if hold != nil {
+			params.TrafficPercent, params.TrafficPercentExplicit = 0, true
+			params.CanaryPreset, params.CanaryTotalSteps = "", 0
+			ctx, holdResult = state.ContextWithDeploymentHold(ctx, hold.change)
+			// The default rollout's first-wake 5xx rollback still guards the
+			// release once it is approved and started, as on a deploy over
+			// the API (ADR-1446).
+			params.RollbackOn5xx = release.DefaultRollbackOn5xx(ctx, g.store, g.log, app, resource.Plan, req.DeploymentScope)
+		} else {
+			release.ApplyDefaultToEnqueue(ctx, g.store, g.log, app, resource.Plan, req.DeploymentScope, &params)
+		}
 		// ADR-20261020085706: a push to an app that requires approvals must
-		// wait in a canary; githubd reports the refusal on the commit.
-		if params.CanaryPreset == "" {
+		// wait in a canary; githubd reports the refusal on the commit. A held
+		// push meets the policy when it is approved and started.
+		if params.CanaryPreset == "" && hold == nil {
 			required, approvalErr := approval.CanaryRequired(ctx, g.store, app, req.DeploymentScope, "")
 			if approvalErr != nil {
 				return nil, status.Error(codes.Unavailable, "could not read the app's release approval policy")
@@ -596,6 +662,13 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	if function.Plan.Runtime != "" {
 		params.FunctionRuntime = function.Plan.Runtime
 	}
+	if g.preparePostgresChanges != nil && kind == state.DeploymentKindGitHub && !req.EnvironmentBranch {
+		var problem *api.Problem
+		params.PrepareBuild, problem = g.preparePostgresChanges(ctx, resource, app, manifest, req.DeploymentScope)
+		if problem != nil {
+			return nil, grpcerr.ToStatus(problem)
+		}
+	}
 	ctx, _, cronProblem := g.prepareDeliveryCrons(ctx, req, resource, app, manifest, kind, params)
 	if cronProblem != nil {
 		return nil, grpcerr.ToStatus(cronProblem)
@@ -603,6 +676,10 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	spooled, narrowedBytes, err := g.spoolBuildSource(req.SourcePath, app)
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "EnqueueBuild: %v", err)
+	}
+	if detail := stagedContextsOverLimit(app, narrowedBytes, resource.Plan); detail != "" {
+		_ = os.Remove(spooled)
+		return nil, status.Errorf(codes.InvalidArgument, "EnqueueBuild: %s", detail)
 	}
 	params.SourcePath = spooled
 	if narrowedBytes > 0 {
@@ -649,6 +726,9 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			_ = os.Remove(spooled)
 		}
 		return nil, g.asGRPC("enqueue", err)
+	}
+	if holdResult != nil {
+		g.pushHold.auditGitHubPushHeld(ctx, app, push, *holdResult)
 	}
 	if spooled != req.SourcePath && g.sourceInSpool(req.SourcePath) {
 		// The build reads the narrowed archive; the repository archive
@@ -699,7 +779,10 @@ func (g *githubdBridge) spoolBuildSource(sourcePath string, app state.App) (spoo
 		return "", 0, fmt.Errorf("create source spool: %w", err)
 	}
 	dst := filepath.Join(spool, randomToken(12)+".tar.gz")
-	hasDockerfile, narrowErr := narrowTarGz(sourcePath, root, path.Clean(dockerfile), dst)
+	// Local build.additional_contexts travel with the narrowed context
+	// (ADR-20261209090000).
+	contexts := app.Manifest.DockerfileBuild.LocalContextDirs()
+	hasDockerfile, narrowErr := narrowTarGz(sourcePath, root, path.Clean(dockerfile), contexts, dst)
 	if narrowErr == nil && hasDockerfile {
 		info, statErr := os.Stat(dst)
 		if statErr == nil {
@@ -806,7 +889,7 @@ func bridgeSourcePolicy(log *slog.Logger, sourcePath string, app state.App, plan
 	detail := ""
 	if prob != nil {
 		detail = "secret scan: " + secretScanProblemSummary(prob)
-	} else if prob = scanForStatefulShapeAtRoot(sourcePath, false, app.RootDir); prob != nil {
+	} else if prob = scanForAppStatefulShapeAtRoot(sourcePath, false, app.RootDir, "", app); prob != nil {
 		detail = "stateless contract: " + prob.Detail
 	}
 	if prob == nil {
@@ -869,20 +952,56 @@ func (g *githubdBridge) recordDeploymentActivity(ctx context.Context, acct state
 		SourceType: "deployment.requested", SourceID: res.DeploymentID,
 		Data: activityData(map[string]any{"source": "github", "repo": req.RepoFullName, "branch": req.Branch, "phase": "requested"}),
 	}
+	if err := g.storeActivity(ctx, store, entry); err != nil {
+		g.log.Warn("githubd bridge: record deployment activity", "deployment", res.DeploymentID, "err", err)
+	}
+}
+
+// recordSourceRejection records apid's refusal of a commit's own files as org
+// activity. The refusal happens before a deployment exists, so the dashboard
+// had no trace of a push the secret scan or the manifest checks rejected. One
+// row per app, scope and commit: a redelivery of the same push adds nothing.
+func (g *githubdBridge) recordSourceRejection(ctx context.Context, acct state.Account, app state.App, req *githubdpb.EnqueueBuildRequest, err error) {
+	reason, ok := githubdgrpc.SourceRejection(err)
+	if !ok {
+		return
+	}
+	// A PR preview reports through its preview set, check and comment; one
+	// feed row per preview head would bury the pushes that matter.
+	if eventKindToDeploymentKind(req.EventKind) == state.DeploymentKindPreview && !req.EnvironmentBranch {
+		return
+	}
+	store, ok := g.store.(githubdBridgeActivityStore)
+	if !ok {
+		return
+	}
+	entry := g.newDeploymentActivity(ctx, acct, app, req)
+	if entry == nil {
+		return
+	}
+	// Keyed by app, scope and commit: one commit pushed to two branches that
+	// deploy the app to different scopes is refused twice.
+	entry.Kind, entry.SourceType = "deploy.rejected", "deployment.rejected"
+	entry.SourceID = fmt.Sprintf("%s:%s@%s", app.ID, req.DeploymentScope, req.CommitSha)
+	entry.Data = activityData(map[string]any{"source": "github", "repo": req.RepoFullName, "branch": req.Branch,
+		"scope": req.DeploymentScope, "commit": req.CommitSha, "phase": "rejected", "reason": reason})
+	if err := g.storeActivity(ctx, store, *entry); err != nil {
+		g.log.Warn("githubd bridge: record rejected deployment activity", "app", app.ID, "err", err)
+	}
+}
+
+// storeActivity writes entry through the activity outbox when the store has
+// one, so subscribers hear about it, and appends it directly otherwise.
+func (g *githubdBridge) storeActivity(ctx context.Context, store githubdBridgeActivityStore, entry state.OrgActivity) error {
 	if outbox, ok := g.store.(state.OrgActivityOutboxStore); ok {
 		id, err := outbox.EnqueueOrgActivityOutbox(ctx, entry)
 		if err == nil {
 			_, err = outbox.DeliverOrgActivityOutbox(ctx, id)
 		}
-		if err != nil {
-			g.log.Warn("githubd bridge: enqueue deployment activity", "deployment", res.DeploymentID, "err", err)
-		}
-		return
+		return err
 	}
 	_, err := store.AppendOrgActivity(ctx, entry)
-	if err != nil {
-		g.log.Warn("githubd bridge: append deployment activity", "deployment", res.DeploymentID, "err", err)
-	}
+	return err
 }
 
 // asGRPC maps a state.Store error (or any error wrapping a
@@ -979,7 +1098,7 @@ func deploymentKindToWireLabel(k state.DeploymentKind) string {
 // allowlist-checks req.SourcePath against. Empty stagingRoot
 // disables the check (test-only path; production wiring MUST set
 // it).
-func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error) {
+func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration) {
 	githubdpb.RegisterGithubdServer(s, &githubdBridge{
 		store:       store,
 		notif:       notif,
@@ -990,13 +1109,16 @@ func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githu
 		spoolRoot:   spool,
 		agentSteps:  agentSteps,
 
-		releasePhaseOff:  releasePhaseOff,
-		applySettings:    applySettings,
-		previewDatabases: previewDatabases,
+		releasePhaseOff:        releasePhaseOff,
+		applySettings:          applySettings,
+		preparePostgresChanges: preparePostgresChanges,
+		previewDatabases:       previewDatabases,
+		previewConfiguration:   previewConfiguration,
 
 		githubSubscriptions:  githubSubscriptions,
 		prBranches:           prBranches,
 		postgresMigrationPRs: postgresMigrationPRs,
+		pushHold:             pushHold,
 	})
 }
 

@@ -1,0 +1,16 @@
+{
+  "name": "gregale-node-trace",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Bundles @vercel/nft and trace.js into one file the builder writes into Node builds (ADR-20261130205742). Run `make node-trace-bundle` after changing anything here.",
+  "dependencies": {
+    "@vercel/nft": "0.29.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  },
+  "overrides": {
+    "glob": "14.0.7",
+    "tar": "8.0.2"
+  }
+}

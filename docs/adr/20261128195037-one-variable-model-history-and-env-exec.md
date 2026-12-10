@@ -101,8 +101,11 @@ Every configuration value is a **variable** with a kind: `sealed` or `plain`.
    was stored since, and the CLI re-reads and retries (3 attempts). Plain keys
    follow ADR-1136 (upper case) and the document's existing refusal of
    secret-shaped names. Switching a key's kind is done by the CLI: it writes
-   the new kind, then removes the other. `environment env history` is not
-   built; config versions are not listable yet.
+   the new kind, then removes the other. `environment env history` lists
+   the stored config versions newest first (`GET
+   .../environments/{environment}/config/versions?limit=N`, 1–100, default
+   20), each with the keys it added, changed or removed against the version
+   before it (2026-12-03).
 
 ### 2. Sealed version history
 
@@ -278,3 +281,68 @@ gregale env exec --app api --env staging -- python manage.py shell
   retained gets its plain value back (review round 6).
 - `env unset <word> KEY...` without `--app` in a checkout linked to an app
   reads the leading word as the app only when it names the linked app.
+
+## Amendment (2026-12-07, history-only purge)
+
+- §2.5 offered only `env unset --purge-history`, which deletes the key
+  itself, so destroying a leaked value meant removing the key the app still
+  reads (a cold wake that references it then fails closed). A purge now
+  stands alone: `DELETE /v1/apps/{slug}/secrets/{key}/versions?scope=`
+  (`gregale env version purge KEY...`) and `DELETE …/secret-groups/{name}/values/{key}/versions`
+  (`gregale secret-group version purge NAME KEY...`, personal and
+  organization groups, ADR-20261130214124) delete every retained earlier
+  value and keep the current one. The leak path is: rotate, then purge.
+- It changes no configuration: no config revision, no guard, no delivery
+  fence, no environment approval. It needs the same scope and organization
+  action as other secret writes (`secrets:write`, `manage_app_secrets` /
+  `manage_secret_groups`), is audited as `secret.history_purged` /
+  `secret_group.history_purged` with the count, and answers the count
+  destroyed (zero when nothing was retained). The CLI asks for confirmation
+  unless `--yes`.
+- The app purge resolves `production` to the scope serving it, as the other
+  secret writes do, so it reaches the values they retained.
+- Project environment shared secrets keep only the whole-environment purge
+  (deleting or cleaning the environment); a per-key purge there is not built.
+  When the app's project environment also shares the key, the response names
+  it (`project_environment`) and the CLI warns that those values stay.
+- `env rotate --undo KEY --restart` now restarts the app fresh after the
+  restore; it used to accept `--restart` and ignore it. A restart reaches only
+  production, so `--restart` with another environment is refused.
+
+## Amendment (2026-12-08, environment-scoped restarts and revision scope)
+
+- `--restart` after a secret write (`env set`, `env unset`, `env rotate`,
+  `env rotate --undo`, `env import`, interactive `env set`) restarts only the
+  deployment serving the scope written: the CLI sends
+  `POST /v1/apps/{slug}/restart?fresh=true&scope=<env>`, apid resolves the
+  scope as the write did (`production` → the scope serving it) and queues
+  schedd's scoped runtime-config refresh (`{"scope":…}`), so a staging change
+  leaves production running. Before, every live deployment restarted. The
+  default lane, and any scope schedd does not select as a project
+  environment, still refresh every live deployment.
+- A scoped restart stamps and invalidates only its scope's snapshots
+  (`InvalidateAppSnapshotsInScope`); production keeps its snapshots when
+  staging restarts. MCP env operations with restart pass their scope too.
+- When nothing of the named environment is running, apid queues nothing and
+  answers `200 AppRestartNotRunningResponse {"not_running":true}` (the 202
+  `AppRestartResponse` keeps its required `wake_id`); the CLI reports it as
+  it reports a parked app (the next wake boots with the change). A scoped
+  refresh with nothing resident did no work, so a `--wait` caller waited for
+  a wake id no instance would carry. The check reads live instances only.
+- apid still takes the app-wide restart claim (active → evicted_cold) for
+  single-flight. If the scope's last instance stops between that check and
+  schedd's refresh, schedd's early "nothing resident in scope" return now
+  sets the app back to active when any other instance is still resident;
+  before, the app stayed parked and the reaper would stop production.
+- The 2026-12-07 refusal of `env rotate --undo --restart` outside production
+  is lifted: the restart now reaches that environment.
+- Config revision routes (revision list and get, guard, rollback, batch
+  apply and receipts, `secrets/{key}/undo`) resolve `production` to the
+  scope serving it, as the writes that record those revisions do. On an app
+  served from the legacy default lane, `env rotate --undo KEY --env production`
+  found no revision. `env exec` keeps the requested name: it reads the
+  project environment by that name. History follows the serving lane: after
+  an app moves from the default lane to a `production` deployment, revisions
+  recorded under `default` are read with `--env default`, not merged into
+  `production`, because those values no longer serve production and a
+  restore there would change nothing production reads.

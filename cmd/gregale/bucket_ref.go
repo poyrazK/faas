@@ -21,10 +21,12 @@ func bucketIDArgOffset(args []string) (int, bool) {
 	// delete` as `version-delete`). Missing them left `bucket version list APP
 	// BUCKET-NAME` printing only its usage line (prod hunt r28).
 	switch args[0] {
-	case "upload", "download", "sign", "delete", "version-delete", "encryption-keys":
+	case "upload", "download", "sign", "delete", "version-delete", "encryption-keys", "purge":
 		return 1, true
+	case "sync":
+		return 2, len(args) > 1 && args[1] == "plan"
 	case "deletion", "deletions", "versioning", "writes", "tags", "version", "versions",
-		"copy-source", "copy-sources", "cors", "encryption", "reconcile", "uploads", "lifecycle", "notifications":
+		"copy-source", "copy-sources", "cors", "derive", "encryption", "reconcile", "uploads", "lifecycle", "notifications", "objects":
 		// `bucket <noun> <verb> <app> <bucket-id> …`
 		if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
 			return 2, true

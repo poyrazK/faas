@@ -79,3 +79,15 @@ type ResponseCachePublication struct {
 	CutoverAt           pgtype.Timestamptz
 	RollbackOperationID pgtype.UUID
 }
+
+type ResponseCacheSavedCheck struct {
+	ID                     pgtype.UUID
+	AppID                  pgtype.UUID
+	RuleID                 pgtype.UUID
+	Host                   string
+	Path                   string
+	CreatedAt              pgtype.Timestamptz
+	CheckedAt              pgtype.Timestamptz
+	LastRun                []byte
+	ExpectedContentVersion string
+}

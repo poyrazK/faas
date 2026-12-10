@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
@@ -83,12 +84,16 @@ type GitHubAppPolicyStore interface {
 // GitHubAppPolicyPatch names the fields of an app's GitHub policy to change;
 // a nil field is left as it is. An empty trigger restores the webhook.
 type GitHubAppPolicyPatch struct {
+	CIGate            *api.GitHubCIGate
 	ProductionTrigger *ProductionTrigger
 	PreviewEnabled    *bool
 }
 
 // Validate rejects an unknown production trigger.
 func (p GitHubAppPolicyPatch) Validate() error {
+	if p.CIGate != nil && *p.CIGate != (api.GitHubCIGate{}) && !p.CIGate.Valid() {
+		return fmt.Errorf("state: CI gate requires distinct workflow files")
+	}
 	if p.ProductionTrigger != nil && *p.ProductionTrigger != "" && !p.ProductionTrigger.Valid() {
 		return fmt.Errorf("state: production_trigger must be %q or %q", ProductionTriggerWebhook, ProductionTriggerActions)
 	}
@@ -103,6 +108,7 @@ func (t ProductionTrigger) Valid() bool {
 // connected to GitHub. A missing row receives the safe defaults below;
 // migrations persist safe defaults for projects that predate the policy.
 type GitHubDeployPolicy struct {
+	CIGate          api.GitHubCIGate
 	ProjectID       string
 	AccountID       string
 	RootDir         string
@@ -113,10 +119,14 @@ type GitHubDeployPolicy struct {
 	// Renovate); off by default so they do not use up the preview
 	// allowance. PreviewDraftPRs previews drafts; off, a draft gets its
 	// preview when it is marked ready for review (ADR-20261030070000).
-	PreviewBotPRs        bool
-	PreviewDraftPRs      bool
-	PreviewServicePolicy PreviewServicePolicy
-	ProductionTrigger    ProductionTrigger
+	PreviewBotPRs            bool
+	PreviewDraftPRs          bool
+	PreviewServicePolicy     PreviewServicePolicy
+	ProductionTrigger        ProductionTrigger
+	PreviewBrowserSpec       string
+	PreviewBrowserAdvisory   bool
+	PreviewBrowserWorkflow   string
+	PreviewBrowserGeneration string
 	// PreviewMode is app (the default) or branch (ADR-20261113121342).
 	PreviewMode PreviewMode
 	UpdatedAt   time.Time
@@ -137,6 +147,28 @@ func DefaultGitHubDeployPolicy(projectID, accountID string) GitHubDeployPolicy {
 	}
 }
 
+// NewProjectPreviewMode is the preview mode a project made from now on reads
+// until it saves a policy (ADR-20261113121342 amendment 2026-12-03): pull
+// requests previewed as environment branches of production. It is kept on
+// the project (projects.default_preview_mode), not in a policy row, whose
+// insert would bump every service-binding app's revision in the account. A
+// project made before reads app: it was set up when a branch preview ran the
+// pull request with production's secrets (before amendment 2026-12-03b), so
+// only a new project starts on it. Where the platform or account has no environment
+// branches, apid answers githubd with no branch and no reason and the pull
+// request gets an app preview.
+const NewProjectPreviewMode = PreviewModeBranch
+
+// defaultGitHubDeployPolicyFor is the policy of a project with no row: the
+// defaults with the project's own default preview mode.
+func defaultGitHubDeployPolicyFor(projectID, accountID string, mode PreviewMode) GitHubDeployPolicy {
+	policy := DefaultGitHubDeployPolicy(projectID, accountID)
+	if mode.Valid() {
+		policy.PreviewMode = mode
+	}
+	return policy
+}
+
 // GitHubDeployPolicyStore is deliberately optional on Store. Older embedders
 // can keep using the legacy GitHub binding surface and githubd will use the
 // default policy until the store implements this extension.
@@ -145,9 +177,17 @@ type GitHubDeployPolicyStore interface {
 	UpsertGitHubDeployPolicy(ctx context.Context, policy GitHubDeployPolicy) (GitHubDeployPolicy, error)
 }
 
+// GitHubDeployPolicyUpdater applies an API edit only to the version it read.
+type GitHubDeployPolicyUpdater interface {
+	UpdateGitHubDeployPolicy(context.Context, GitHubDeployPolicy) (GitHubDeployPolicy, error)
+}
+
 // Validate checks the untrusted customer-facing policy before it reaches
 // either Postgres or githubd's source tree walker.
 func (p GitHubDeployPolicy) Validate() error {
+	if p.CIGate != (api.GitHubCIGate{}) && !p.CIGate.Valid() {
+		return fmt.Errorf("state: CI gate requires distinct workflow files")
+	}
 	if p.ProjectID == "" || p.AccountID == "" {
 		return errors.New("state: GitHub deployment policy requires project_id and account_id")
 	}
@@ -192,6 +232,9 @@ func (p GitHubDeployPolicy) Validate() error {
 	}
 	if p.ProductionTrigger != "" && !p.ProductionTrigger.Valid() {
 		return fmt.Errorf("state: production_trigger must be %q or %q", ProductionTriggerWebhook, ProductionTriggerActions)
+	}
+	if p.PreviewBrowserSpec != "" && (!api.ValidBrowserCheckSpec(p.PreviewBrowserSpec) || p.PreviewMode == PreviewModeBranch) {
+		return fmt.Errorf("state: preview_browser_spec must be a repository-relative Playwright spec for app-mode previews")
 	}
 	if p.PreviewMode != "" && !p.PreviewMode.Valid() {
 		return fmt.Errorf("state: preview_mode must be %q or %q", PreviewModeApp, PreviewModeBranch)
@@ -240,13 +283,21 @@ func (m *MemStore) GetGitHubDeployPolicy(_ context.Context, projectID, accountID
 	}
 	policy, ok := m.githubDeployPolicies[projectID]
 	if !ok {
-		return DefaultGitHubDeployPolicy(projectID, accountID), nil
+		return defaultGitHubDeployPolicyFor(projectID, accountID, m.projectDefaultPreviewModes[projectID]), nil
 	}
 	policy.IgnoredPaths = append([]string(nil), policy.IgnoredPaths...)
 	return policy, nil
 }
 
 func (m *MemStore) UpsertGitHubDeployPolicy(_ context.Context, policy GitHubDeployPolicy) (GitHubDeployPolicy, error) {
+	return m.saveGitHubDeployPolicy(policy, false)
+}
+
+func (m *MemStore) UpdateGitHubDeployPolicy(_ context.Context, policy GitHubDeployPolicy) (GitHubDeployPolicy, error) {
+	return m.saveGitHubDeployPolicy(policy, true)
+}
+
+func (m *MemStore) saveGitHubDeployPolicy(policy GitHubDeployPolicy, compareVersion bool) (GitHubDeployPolicy, error) {
 	if policy.ProductionTrigger == "" {
 		policy.ProductionTrigger = ProductionTriggerWebhook
 	}
@@ -262,6 +313,9 @@ func (m *MemStore) UpsertGitHubDeployPolicy(_ context.Context, policy GitHubDepl
 	if !ok || project.AccountID != policy.AccountID {
 		return GitHubDeployPolicy{}, ErrNotFound
 	}
+	if compareVersion && !m.githubDeployPolicies[policy.ProjectID].UpdatedAt.Equal(policy.UpdatedAt) {
+		return GitHubDeployPolicy{}, ErrConflict
+	}
 	policy.IgnoredPaths = append([]string(nil), policy.IgnoredPaths...)
 	policy.UpdatedAt = time.Now().UTC()
 	m.githubDeployPolicies[policy.ProjectID] = policy
@@ -273,19 +327,23 @@ func (s *PgStore) GetGitHubDeployPolicy(ctx context.Context, projectID, accountI
 		return GitHubDeployPolicy{}, ErrNotFound
 	}
 	var policy GitHubDeployPolicy
-	var raw []byte
+	var raw, gate []byte
 	var updatedAt time.Time
 	err := s.pool.QueryRow(ctx, `
 		select project_id, account_id, root_dir, ignored_paths, preview_enabled,
-		       preview_ttl_hours, preview_bot_prs, preview_draft_prs, preview_service_policy, production_trigger, preview_mode, updated_at
+		       preview_ttl_hours, preview_bot_prs, preview_draft_prs, preview_service_policy, production_trigger, preview_mode, preview_browser_spec, preview_browser_advisory, preview_browser_workflow, preview_browser_generation, updated_at, ci_gate
 		  from github_deploy_policies
 		 where project_id = $1 and account_id = $2`, projectID, accountID).Scan(
 		&policy.ProjectID, &policy.AccountID, &policy.RootDir, &raw,
 		&policy.PreviewEnabled, &policy.PreviewTTLHours, &policy.PreviewBotPRs, &policy.PreviewDraftPRs,
-		&policy.PreviewServicePolicy, &policy.ProductionTrigger, &policy.PreviewMode, &updatedAt)
+		&policy.PreviewServicePolicy, &policy.ProductionTrigger, &policy.PreviewMode, &policy.PreviewBrowserSpec, &policy.PreviewBrowserAdvisory, &policy.PreviewBrowserWorkflow, &policy.PreviewBrowserGeneration, &updatedAt, &gate)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return DefaultGitHubDeployPolicy(projectID, accountID), nil
+			mode, modeErr := s.projectDefaultPreviewMode(ctx, projectID, accountID)
+			if modeErr != nil {
+				return GitHubDeployPolicy{}, modeErr
+			}
+			return defaultGitHubDeployPolicyFor(projectID, accountID, mode), nil
 		}
 		return GitHubDeployPolicy{}, err
 	}
@@ -293,6 +351,7 @@ func (s *PgStore) GetGitHubDeployPolicy(ctx context.Context, projectID, accountI
 		return GitHubDeployPolicy{}, fmt.Errorf("state: decode GitHub ignored_paths: %w", err)
 	}
 	policy.UpdatedAt = updatedAt
+	policy.CIGate = decodeGitHubCIGate(gate)
 	if err := policy.Validate(); err != nil {
 		return GitHubDeployPolicy{}, err
 	}
@@ -300,6 +359,14 @@ func (s *PgStore) GetGitHubDeployPolicy(ctx context.Context, projectID, accountI
 }
 
 func (s *PgStore) UpsertGitHubDeployPolicy(ctx context.Context, policy GitHubDeployPolicy) (GitHubDeployPolicy, error) {
+	return s.saveGitHubDeployPolicy(ctx, policy, nil)
+}
+
+func (s *PgStore) UpdateGitHubDeployPolicy(ctx context.Context, policy GitHubDeployPolicy) (GitHubDeployPolicy, error) {
+	return s.saveGitHubDeployPolicy(ctx, policy, &policy.UpdatedAt)
+}
+
+func (s *PgStore) saveGitHubDeployPolicy(ctx context.Context, policy GitHubDeployPolicy, expected *time.Time) (GitHubDeployPolicy, error) {
 	if policy.ProductionTrigger == "" {
 		policy.ProductionTrigger = ProductionTriggerWebhook
 	}
@@ -314,12 +381,12 @@ func (s *PgStore) UpsertGitHubDeployPolicy(ctx context.Context, policy GitHubDep
 		return GitHubDeployPolicy{}, err
 	}
 	var stored GitHubDeployPolicy
-	var storedRaw []byte
+	var storedRaw, storedGate []byte
 	err = s.pool.QueryRow(ctx, `
 		insert into github_deploy_policies
 		    (project_id, account_id, root_dir, ignored_paths, preview_enabled, preview_ttl_hours,
-		     preview_service_policy, production_trigger, preview_bot_prs, preview_draft_prs, preview_mode, updated_at)
-		values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, now())
+		     preview_service_policy, production_trigger, preview_bot_prs, preview_draft_prs, preview_mode, preview_browser_spec, preview_browser_advisory, preview_browser_workflow, preview_browser_generation, ci_gate, updated_at)
+		values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $17::jsonb, now())
 		on conflict (project_id) do update set
 		    account_id = excluded.account_id,
 		    root_dir = excluded.root_dir,
@@ -331,23 +398,46 @@ func (s *PgStore) UpsertGitHubDeployPolicy(ctx context.Context, policy GitHubDep
 		    preview_service_policy = excluded.preview_service_policy,
 		    production_trigger = excluded.production_trigger,
 		    preview_mode = excluded.preview_mode,
+		    preview_browser_spec = excluded.preview_browser_spec,
+		    preview_browser_advisory = excluded.preview_browser_advisory,
+		    preview_browser_workflow = excluded.preview_browser_workflow,
+		    preview_browser_generation = excluded.preview_browser_generation,
+		    ci_gate = excluded.ci_gate,
 		    updated_at = now()
+		where $16::timestamptz is null or github_deploy_policies.updated_at = $16
 		returning project_id, account_id, root_dir, ignored_paths, preview_enabled,
-		          preview_ttl_hours, preview_bot_prs, preview_draft_prs, preview_service_policy, production_trigger, preview_mode, updated_at`,
+		          preview_ttl_hours, preview_bot_prs, preview_draft_prs, preview_service_policy, production_trigger, preview_mode, preview_browser_spec, preview_browser_advisory, preview_browser_workflow, preview_browser_generation, updated_at, ci_gate`,
 		policy.ProjectID, policy.AccountID, policy.RootDir, raw,
 		policy.PreviewEnabled, policy.PreviewTTLHours, policy.PreviewServicePolicy, policy.ProductionTrigger,
-		policy.PreviewBotPRs, policy.PreviewDraftPRs, policy.PreviewMode).Scan(
+		policy.PreviewBotPRs, policy.PreviewDraftPRs, policy.PreviewMode, policy.PreviewBrowserSpec, policy.PreviewBrowserAdvisory, policy.PreviewBrowserWorkflow, policy.PreviewBrowserGeneration, expected, encodeGitHubCIGate(policy.CIGate)).Scan(
 		&stored.ProjectID, &stored.AccountID, &stored.RootDir, &storedRaw,
 		&stored.PreviewEnabled, &stored.PreviewTTLHours, &stored.PreviewBotPRs, &stored.PreviewDraftPRs,
-		&stored.PreviewServicePolicy, &stored.ProductionTrigger, &stored.PreviewMode, &stored.UpdatedAt)
+		&stored.PreviewServicePolicy, &stored.ProductionTrigger, &stored.PreviewMode, &stored.PreviewBrowserSpec, &stored.PreviewBrowserAdvisory, &stored.PreviewBrowserWorkflow, &stored.PreviewBrowserGeneration, &stored.UpdatedAt, &storedGate)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return GitHubDeployPolicy{}, ErrNotFound
+			return GitHubDeployPolicy{}, ErrConflict
 		}
 		return GitHubDeployPolicy{}, err
 	}
 	if err := json.Unmarshal(storedRaw, &stored.IgnoredPaths); err != nil {
 		return GitHubDeployPolicy{}, fmt.Errorf("state: decode stored GitHub ignored_paths: %w", err)
 	}
+	stored.CIGate = decodeGitHubCIGate(storedGate)
 	return stored, nil
+}
+
+// projectDefaultPreviewMode reads the preview mode a project with no policy
+// row has; a missing project reads app, as before.
+func (s *PgStore) projectDefaultPreviewMode(ctx context.Context, projectID, accountID string) (PreviewMode, error) {
+	var mode PreviewMode
+	err := s.pool.QueryRow(ctx, `
+		select default_preview_mode from projects where id = $1 and account_id = $2`,
+		projectID, accountID).Scan(&mode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PreviewModeApp, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("state: project default preview mode: %w", err)
+	}
+	return mode, nil
 }

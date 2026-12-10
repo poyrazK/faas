@@ -1047,10 +1047,16 @@ type IncrementRequestTelemetryRequest struct {
 	// bound, so analytics request time and max latency read from it ran up to
 	// one bucket high per request (prod 2026-11-30: a 4 ms-mean service read
 	// 10 ms). Unset from an older gateway: apid then uses latency_ms.
-	LatencySumMs  *int64 `protobuf:"varint,46,opt,name=latency_sum_ms,json=latencySumMs,proto3,oneof" json:"latency_sum_ms,omitempty"`
-	LatencyMaxMs  *int32 `protobuf:"varint,47,opt,name=latency_max_ms,json=latencyMaxMs,proto3,oneof" json:"latency_max_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	LatencySumMs *int64 `protobuf:"varint,46,opt,name=latency_sum_ms,json=latencySumMs,proto3,oneof" json:"latency_sum_ms,omitempty"`
+	LatencyMaxMs *int32 `protobuf:"varint,47,opt,name=latency_max_ms,json=latencyMaxMs,proto3,oneof" json:"latency_max_ms,omitempty"`
+	// UTC minute of request admission for release comparisons. The raw
+	// telemetry clock stays in received_at_unix_ms. Unset by older gateways.
+	AdmittedMinuteUnixMs int64 `protobuf:"varint,48,opt,name=admitted_minute_unix_ms,json=admittedMinuteUnixMs,proto3" json:"admitted_minute_unix_ms,omitempty"`
+	// Gateway-minted ID for an exact preview request sample. Empty on
+	// collapsed observations and with older gateways.
+	PublicRequestId string `protobuf:"bytes,49,opt,name=public_request_id,json=publicRequestId,proto3" json:"public_request_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *IncrementRequestTelemetryRequest) Reset() {
@@ -1410,6 +1416,20 @@ func (x *IncrementRequestTelemetryRequest) GetLatencyMaxMs() int32 {
 		return *x.LatencyMaxMs
 	}
 	return 0
+}
+
+func (x *IncrementRequestTelemetryRequest) GetAdmittedMinuteUnixMs() int64 {
+	if x != nil {
+		return x.AdmittedMinuteUnixMs
+	}
+	return 0
+}
+
+func (x *IncrementRequestTelemetryRequest) GetPublicRequestId() string {
+	if x != nil {
+		return x.PublicRequestId
+	}
+	return ""
 }
 
 // RequestAnalyticsRollupRow is one per-minute analytics rollup a gateway
@@ -2412,7 +2432,7 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\t \x01(\tR\trequestId\x12\x1b\n" +
 	"\tsource_ip\x18\n" +
-	" \x01(\tR\bsourceIp\"\xd4\x0e\n" +
+	" \x01(\tR\bsourceIp\"\xb7\x0f\n" +
 	" IncrementRequestTelemetryRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
@@ -2469,7 +2489,9 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\fwake_wait_ms\x18- \x01(\x05R\n" +
 	"wakeWaitMs\x12)\n" +
 	"\x0elatency_sum_ms\x18. \x01(\x03H\x00R\flatencySumMs\x88\x01\x01\x12)\n" +
-	"\x0elatency_max_ms\x18/ \x01(\x05H\x01R\flatencyMaxMs\x88\x01\x01B\x11\n" +
+	"\x0elatency_max_ms\x18/ \x01(\x05H\x01R\flatencyMaxMs\x88\x01\x01\x125\n" +
+	"\x17admitted_minute_unix_ms\x180 \x01(\x03R\x14admittedMinuteUnixMs\x12*\n" +
+	"\x11public_request_id\x181 \x01(\tR\x0fpublicRequestIdB\x11\n" +
 	"\x0f_latency_sum_msB\x11\n" +
 	"\x0f_latency_max_ms\"\xea\x03\n" +
 	"\x19RequestAnalyticsRollupRow\x12\x1d\n" +

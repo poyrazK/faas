@@ -6,14 +6,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"time"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
+	"github.com/onebox-faas/faas/pkg/comparisonabort"
+	"github.com/onebox-faas/faas/pkg/comparisonadvance"
 	"github.com/onebox-faas/faas/pkg/postgresdiagnosis"
+	"github.com/onebox-faas/faas/pkg/previewrepro"
+	"github.com/onebox-faas/faas/pkg/productionregression"
 )
 
 // Expiring review handles. Durable remote grants can retain them on restart.
@@ -22,88 +29,115 @@ const releasePlanTTL = 15 * time.Minute
 const maxReleasePlans = 256
 
 type releasePlan struct {
+	ComparisonAdvance       *comparisonadvance.Review                 `json:"comparison_advance,omitempty"`
+	ComparisonAbort         *comparisonabort.Review                   `json:"comparison_abort,omitempty"`
 	Operation               *operationPlan                            `json:"operation,omitempty"`
 	PostgresCapacity        *postgresdiagnosis.RolloutCapacityPreview `json:"postgres_capacity,omitempty"`
 	Regression              *regressionActionPlan                     `json:"regression_triage,omitempty"`
 	regressionResult        *api.DebugRegressionReview
 	Budgets                 *routeBudgetPlan `json:"route_budgets,omitempty"`
 	budgetResult            *api.EnvironmentRouteBudgets
-	ID                      string                             `json:"plan_id"`
-	Action                  string                             `json:"action"`
-	AccountID               string                             `json:"account_id"`
-	APIBase                 string                             `json:"api_base"`
-	Profile                 string                             `json:"profile"`
-	AppID                   string                             `json:"app_id"`
-	App                     string                             `json:"app"`
-	Scope                   string                             `json:"scope"`
-	Project                 string                             `json:"project,omitempty"`
-	ProjectID               string                             `json:"project_id,omitempty"`
-	EnvironmentID           string                             `json:"environment_id,omitempty"`
-	ConfigurationHash       string                             `json:"configuration_hash"`
-	WorkloadRevision        int64                              `json:"workload_revision,omitempty"`
-	WorkloadConfigHash      string                             `json:"workload_config_hash,omitempty"`
-	Image                   string                             `json:"image,omitempty"`
-	Source                  *api.SourceReviewResponse          `json:"source,omitempty"`
-	RolloutMode             string                             `json:"rollout_mode,omitempty"`
-	RolloutPolicy           *rolloutPolicy                     `json:"rollout_policy,omitempty"`
-	PredecessorDeploymentID string                             `json:"predecessor_deployment_id,omitempty"`
-	ServiceRecovery         *api.ServiceRolloutRecoveryReceipt `json:"service_recovery,omitempty"`
-	RequestedRef            string                             `json:"requested_ref,omitempty"`
-	TargetDeploymentID      string                             `json:"target_deployment_id,omitempty"`
-	ExpectedCurrentID       string                             `json:"expected_current_deployment_id"`
-	Reason                  string                             `json:"reason"`
-	TrafficEffect           string                             `json:"traffic_effect"`
-	ExpiresAt               time.Time                          `json:"expires_at"`
-	LocalSource             *localSourcePlan                   `json:"local_source,omitempty"`
-	EnvChange               *envChangePlan                     `json:"env_change,omitempty"`
-	Provision               *provisionPlan                     `json:"provision,omitempty"`
+	ID                      string                                  `json:"plan_id"`
+	Action                  string                                  `json:"action"`
+	AccountID               string                                  `json:"account_id"`
+	APIBase                 string                                  `json:"api_base"`
+	Profile                 string                                  `json:"profile"`
+	AppID                   string                                  `json:"app_id"`
+	App                     string                                  `json:"app"`
+	Scope                   string                                  `json:"scope"`
+	Project                 string                                  `json:"project,omitempty"`
+	ProjectID               string                                  `json:"project_id,omitempty"`
+	EnvironmentID           string                                  `json:"environment_id,omitempty"`
+	ConfigurationHash       string                                  `json:"configuration_hash"`
+	WorkloadRevision        int64                                   `json:"workload_revision,omitempty"`
+	WorkloadConfigHash      string                                  `json:"workload_config_hash,omitempty"`
+	Image                   string                                  `json:"image,omitempty"`
+	Source                  *api.SourceReviewResponse               `json:"source,omitempty"`
+	RolloutMode             string                                  `json:"rollout_mode,omitempty"`
+	RolloutPolicy           *rolloutPolicy                          `json:"rollout_policy,omitempty"`
+	PredecessorDeploymentID string                                  `json:"predecessor_deployment_id,omitempty"`
+	ServiceRecovery         *api.ServiceRolloutRecoveryReceipt      `json:"service_recovery,omitempty"`
+	RequestedRef            string                                  `json:"requested_ref,omitempty"`
+	PullRequestURL          string                                  `json:"pull_request_url,omitempty"`
+	PromotionAttemptID      string                                  `json:"promotion_attempt_id,omitempty"`
+	RollbackComparisonID    string                                  `json:"comparison_id,omitempty"`
+	RegressionIncidentID    string                                  `json:"incident_id,omitempty"`
+	RollbackPath            string                                  `json:"rollback_verify_path,omitempty"`
+	RollbackPassing         *productionregression.Observation       `json:"last_passing,omitempty"`
+	RollbackChecks          []api.BindingCheckFinding               `json:"rollback_checks,omitempty"`
+	PreviewRolloutURL       string                                  `json:"preview_rollout_url,omitempty"`
+	StagedPreviewRoute      *api.StagedPreviewPromotion             `json:"staged_preview_route,omitempty"`
+	VerifyProduction        bool                                    `json:"verify_production,omitempty"`
+	RepairVerification      *api.ProductionRepairVerificationTarget `json:"repair_verification,omitempty"`
+	AsyncRepairVerification bool                                    `json:"async_repair_verification,omitempty"`
+	RepairPath              string                                  `json:"repair_path,omitempty"`
+	StagedResponse          *apihostingreceipt.StagedResponse       `json:"staged_response,omitempty"`
+	TargetDeploymentID      string                                  `json:"target_deployment_id,omitempty"`
+	ExpectedCurrentID       string                                  `json:"expected_current_deployment_id"`
+	Reason                  string                                  `json:"reason"`
+	TrafficEffect           string                                  `json:"traffic_effect"`
+	ExpiresAt               time.Time                               `json:"expires_at"`
+	LocalSource             *localSourcePlan                        `json:"local_source,omitempty"`
+	HostedFirstDeploy       bool                                    `json:"hosted_first_deploy,omitempty"`
+	EnvChange               *envChangePlan                          `json:"env_change,omitempty"`
+	Provision               *provisionPlan                          `json:"provision,omitempty"`
 	// AgentBudget is what the change would cost the calling agent and
 	// whether a person would be asked first (ADR-20261111114059,
 	// amendment 2026-11-13); absent for credentials no budget limits.
-	AgentBudget        *api.AgentBudgetPreview `json:"agent_budget,omitempty"`
-	localReceipt       any
-	failure            *planFailure
-	configReceipt      *api.EnvBatchResponse
-	localInFlight      bool
-	uploadApproval     *pendingUploadApproval
-	appHash            [32]byte
-	latestID           string
-	attempted          bool
-	result             *api.DeploymentResponse
-	promoted           *api.DeploymentResponse
-	promotionAttempted bool
-	review             *api.AppReleaseReview
-	resourcePlan       api.Plan
+	AgentBudget                *api.AgentBudgetPreview `json:"agent_budget,omitempty"`
+	localReceipt               any
+	failure                    *planFailure
+	configReceipt              *api.EnvBatchResponse
+	localInFlight              bool
+	firstDeployRecoveryUntil   time.Time
+	firstDeploySettingsPending bool
+	uploadApproval             *pendingUploadApproval
+	appHash                    [32]byte
+	latestID                   string
+	attempted                  bool
+	result                     *api.DeploymentResponse
+	promoted                   *api.DeploymentResponse
+	promotionAttempted         bool
+	promotionApprovalID        string
+	review                     *api.AppReleaseReview
+	resourcePlan               api.Plan
 	// budgeted: the credential pays from an agent budget, so a priced
 	// change is previewed. Not persisted.
 	budgeted bool
 }
 
 type planDeployArgs struct {
-	App             string `json:"app" jsonschema:"Existing Gregale app slug"`
+	App             string `json:"app" jsonschema:"App slug"`
 	Image           string `json:"image" jsonschema:"Immutable OCI image reference ending in @sha256:<64 lowercase hex digits>"`
 	Reason          string `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
-	Project         string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment     string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
+	Project         string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment     string `json:"environment,omitempty" jsonschema:"Omit for default"`
 	PostgresPoolMax *int64 `json:"postgres_pool_max,omitempty" jsonschema:"Total PostgreSQL connections per candidate replica per bound database (1–1000). Optional advisory rollout assumption. Requires managed PostgreSQL read access."`
 }
 
 type planRollbackArgs struct {
-	App                string `json:"app" jsonschema:"Gregale app slug"`
-	TargetDeploymentID string `json:"target_deployment_id" jsonschema:"Exact retained deployment ID to restore"`
-	Reason             string `json:"reason" jsonschema:"Reviewable rollback reason; at most 280 characters"`
+	ComparisonID                string `json:"comparison_id,omitempty" jsonschema:"Failed repair comparison selects predecessor and GET"`
+	ExpectedCurrentDeploymentID string `json:"expected_current_deployment_id,omitempty" jsonschema:"Must still be serving"`
+	PromotionAttemptID          string `json:"promotion_attempt_id,omitempty" jsonschema:"Selects the failed promotion and predecessor"`
+	LastPassingDeploymentID     string `json:"last_passing_deployment_id,omitempty" jsonschema:"Incident bundle baseline, requires promotion_attempt_id"`
+	IncidentID                  string `json:"incident_id,omitempty" jsonschema:"Regression incident selects failure, baseline and GET"`
+	App                         string `json:"app" jsonschema:"App slug"`
+	TargetDeploymentID          string `json:"target_deployment_id,omitempty" jsonschema:"Retained deployment to restore"`
+	Reason                      string `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type applyArgs struct {
-	PlanID string `json:"plan_id" jsonschema:"Unexpired plan ID returned by this connection; reuse the same ID on retries"`
+	PlanID string `json:"plan_id" jsonschema:"Reuse the same reviewed plan ID"`
 }
 
 type waitArgs struct {
-	App          string `json:"app" jsonschema:"Gregale app slug"`
-	DeploymentID string `json:"deployment_id" jsonschema:"Exact deployment ID to observe"`
-	WaitSeconds  int    `json:"wait_seconds,omitempty" jsonschema:"Wait from 1 to 45 seconds; default 20"`
-	Project      string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment  string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
+	App                string `json:"app" jsonschema:"App slug"`
+	DeploymentID       string `json:"deployment_id"`
+	WaitSeconds        int    `json:"wait_seconds,omitempty" jsonschema:"1–45 seconds (default 20)"`
+	Project            string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment        string `json:"environment,omitempty" jsonschema:"Omit for default"`
+	Until              string `json:"until,omitempty" jsonschema:"production_verified checks serving identity"`
+	PromotionAttemptID string `json:"promotion_attempt_id,omitempty" jsonschema:"Reuse on resume"`
 }
 
 func registerReleases(s *mcp.Server, m *management) {
@@ -111,14 +145,14 @@ func registerReleases(s *mcp.Server, m *management) {
 	register(s, m, "gregale_plan_source_deploy", "Review a connected GitHub source deployment. Resolve a branch once to an exact commit, pin repository/installation identities and target configuration, then apply with gregale_apply_deploy at zero traffic for request mode. For service/worker specify rollout_mode and apply with gregale_apply_workload_rollout; activation follows native handoff/consumer replacement after build. Repository configuration declarations are not imported.", m.planSourceDeploy)
 	register(s, m, "gregale_plan_deploy", "Preview an immutable image deployment in the default or an explicitly selected named project environment. Plan pins account, environment identity, configuration revision and current release for 15 minutes. With managed PostgreSQL read access, postgres_pool_max estimates additional rollout connections. Apply stages at zero traffic; promotion is separate.", m.planDeploy)
 	register(s, m, "gregale_plan_rollback", "Preview a checked rollback to an exact retained release. Apply requires writes enabled and unchanged current release; Gregale enforces integrity and binding checks.", m.planRollback)
-	register(s, m, "gregale_wait_deployment", "Wait up to 45 seconds for a deployment to settle; a timeout returns pending, so poll the same ID. A live revision at 0% traffic is staged, not serving. Service and worker releases stay pending until their handoff finishes.", m.waitDeployment)
+	register(s, m, "gregale_wait_deployment", "Wait up to 45s for deployment readiness or exact production proof. Poll pending with the same ID. A live revision at 0% is staged. Services and workers wait for handoff.", m.waitDeployment)
 	registerPromotionPlans(s, m)
 	if !m.opts.AllowWrites {
 		return
 	}
 	registerTool(s, m, "gregale_apply_deploy", "Apply a reviewed deploy plan, creating an idempotent zero-traffic revision. This can incur build/runtime costs. Use wait, then explicit promotion. Retry with the same plan ID after ambiguous errors.", false, m.applyDeploy)
-	registerTool(s, m, "gregale_promote_deployment", "Send 100% traffic to the staged revision from a reviewed deploy plan or gregale_plan_promotion plan, only if the original serving release still owns traffic in the selected scope. Protected named targets require an approved environment promotion. This changes serving traffic; server-side release gates remain enforced.", false, m.promoteDeployment)
-	registerTool(s, m, "gregale_apply_rollback", "Apply a reviewed rollback plan with an atomic current-release guard and stable idempotency key. This changes production traffic and may create an asynchronous rollback operation.", false, m.applyRollback)
+	registerTool(s, m, "gregale_promote_deployment", "Promote a reviewed release if its predecessor still serves. Release gates and named-environment approvals apply.", false, m.promoteDeployment)
+	registerTool(s, m, "gregale_apply_rollback", "Restore the reviewed release if the current release matches. Reuse the plan after approval and follow rollback_status or resume_rollback.", false, m.applyRollback)
 }
 
 var immutableImage = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$`)
@@ -173,12 +207,21 @@ func (m *management) planRollback(ctx context.Context, args planRollbackArgs) (a
 	if err := validateReason(args.App, args.Reason); err != nil {
 		return nil, err
 	}
+	if args.LastPassingDeploymentID != "" && (!api.ValidDeploymentResponseCheckID(args.LastPassingDeploymentID) || !api.ValidDeploymentAttemptID(args.PromotionAttemptID)) {
+		return nil, invalid("invalid_argument", "last_passing_deployment_id requires an exact deployment UUID and promotion_attempt_id")
+	}
+	if args.PromotionAttemptID != "" || args.IncidentID != "" || args.ComparisonID != "" {
+		return m.planEvidenceRollback(ctx, args)
+	}
 	if err := validateSegment(args.TargetDeploymentID, "target_deployment_id"); err != nil {
 		return nil, err
 	}
 	p, err := m.capturePlan(ctx, args.App, args.Reason, "rollback")
 	if err != nil {
 		return nil, err
+	}
+	if args.ExpectedCurrentDeploymentID != "" && !promotionServingMatches(p.ExpectedCurrentID, args.ExpectedCurrentDeploymentID) {
+		return nil, invalid("rollback_current_changed", "a different release is serving; inspect production before reviewing rollback")
 	}
 	d, err := m.client.GetDeployment(ctx, args.TargetDeploymentID)
 	if err != nil {
@@ -279,6 +322,11 @@ func (m *management) savePlan(p *releasePlan) (any, error) {
 		return nil, err
 	}
 	p.ID = hex.EncodeToString(id)
+	if p.HostedFirstDeploy {
+		if err := m.opts.uploads.retainFirstDeploy(p, m.opts.planNamespace); err != nil {
+			return nil, err
+		}
+	}
 	m.plans[p.ID] = p
 	if err := m.persistPlans(); err != nil {
 		return nil, err
@@ -402,7 +450,7 @@ func (m *management) applyDeploy(ctx context.Context, args applyArgs) (any, erro
 	return releaseResult(p, &d), nil
 }
 
-func releaseResult(p *releasePlan, d *api.DeploymentResponse) any {
+func releaseResult(p *releasePlan, d *api.DeploymentResponse) map[string]any {
 	out := map[string]any{"plan_id": p.ID, "account_id": p.AccountID, "app": p.App, "deployment": projectDeployment(*d)}
 	if d.StagedReview != nil {
 		out["staged_review"] = d.StagedReview
@@ -424,7 +472,7 @@ func (m *management) promoteDeployment(ctx context.Context, args applyArgs) (any
 		return nil, err
 	}
 	if p.promoted != nil {
-		return releaseResult(p, p.promoted), nil
+		return m.productionPromotionResult(ctx, p, p.promoted), nil
 	}
 	if p.result == nil {
 		return nil, invalid("not_staged", "apply this plan and wait for the staged revision before promotion")
@@ -463,6 +511,66 @@ func (m *management) promoteDeployment(ctx context.Context, args applyArgs) (any
 	if d.AppID != p.AppID || normalizedScope(d.Scope) != p.Scope || d.Status != "live" {
 		return nil, invalid("not_ready", "the planned revision is not live in the expected app and scope")
 	}
+	if p.VerifyProduction && p.promotionAttempted {
+		if _, accepted := m.productionPromotionReceipt(ctx, p); accepted {
+			return m.productionPromotionResult(ctx, p, &d), nil
+		}
+		return nil, invalid("promotion_acceptance_unresolved", "check the original promotion action outcome before proceeding")
+	}
+	if err := requirePromotableCanary(d); err != nil {
+		return nil, err
+	}
+	if p.PullRequestURL != "" {
+		if err := m.verifyBaseline(ctx, p); err != nil {
+			return nil, err
+		}
+	}
+	if p.RepairVerification != nil {
+		if !api.ValidPreviewReviewPath(p.RepairPath) {
+			return nil, invalid("plan_stale", "the original repair path must still match this plan")
+		}
+		registeredPromotion := p.RepairVerification.FromPromotion != "" && p.RepairVerification.QueuesVerification()
+		consented := app
+		if !registeredPromotion {
+			var err error
+			consented, err = m.requestApp(ctx, p.App)
+			if err != nil {
+				return nil, err
+			}
+			if consented.ID != p.AppID {
+				return nil, invalid("plan_stale", "the original repair and app must still match this plan")
+			}
+		}
+		if p.RepairVerification.FromComparison != "" {
+			if err := previewrepro.RecheckComparisonFix(ctx, m.client, consented, *p.RepairVerification, d.ID, p.RepairPath); err != nil {
+				return nil, err
+			}
+		} else if p.RepairVerification.FromIncident != "" {
+			if err := previewrepro.RecheckIncidentFix(ctx, m.client, consented, *p.RepairVerification, d.ID, p.RepairPath); err != nil {
+				return nil, err
+			}
+		} else if registeredPromotion {
+			if err := previewrepro.RecheckPromotionFix(ctx, m.client, consented, *p.RepairVerification, d.ID, p.RepairPath); err != nil {
+				return nil, err
+			}
+		}
+		var staging *api.ReleaseStagingEvidence
+		if p.StagedResponse != nil {
+			staged := p.StagedResponse
+			staging = &api.ReleaseStagingEvidence{Path: staged.Path, Status: staged.Status, HTTPStatus: staged.HTTPStatus}
+		}
+		if err := previewrepro.CheckProductionFixStage(ctx, m.client, app, d.ID, p.RepairPath, staging); err != nil {
+			return nil, err
+		}
+	}
+	if p.StagedPreviewRoute != nil {
+		if !p.StagedPreviewRoute.Valid() {
+			return nil, invalid("plan_stale", "the saved preview route selection is invalid")
+		}
+		if _, _, err := m.previewDiagnosticApps(ctx, p.App, p.App); err != nil {
+			return nil, err
+		}
+	}
 	writeCtx, err := m.preparePromotionOutcome(ctx, p)
 	if err != nil {
 		return nil, err
@@ -472,19 +580,55 @@ func (m *management) promoteDeployment(ctx context.Context, args applyArgs) (any
 		return nil, err
 	}
 	writeCtx = api.ContextWithIdempotencyKey(writeCtx, "mcp-promote-"+p.ID)
-	if p.EnvironmentID != "" {
-		d, err = m.client.PatchDeploymentTrafficReviewed(writeCtx, d.ID, p.ExpectedCurrentID, *p.result.StagedReview)
+	request := promotionRequest(p)
+	if repair := request.QueuedRepair(); repair != nil {
+		d, err = m.client.PatchDeploymentTrafficReviewedWithRepair(writeCtx, d.ID, p.ExpectedCurrentID, *request.ExpectedReview, *repair)
+	} else if request.StagedPreviewRoute != nil {
+		d, err = m.client.PatchDeploymentTrafficReviewedWithPreviewRoute(writeCtx, d.ID, p.ExpectedCurrentID, *request.ExpectedReview, *request.StagedPreviewRoute)
+	} else if review := request.ExpectedReview; review != nil {
+		d, err = m.client.PatchDeploymentTrafficReviewed(writeCtx, d.ID, p.ExpectedCurrentID, *review)
 	} else {
 		d, err = m.client.PatchDeploymentTrafficIfServing(writeCtx, d.ID, 100, p.ExpectedCurrentID)
 	}
 	if err != nil {
+		if p.VerifyProduction {
+			var refused *api.APIError
+			if errors.As(err, &refused) && refused.Problem.Status == http.StatusPreconditionRequired &&
+				refused.Problem.Code == api.CodeApprovalRequired && refused.Problem.AgentApproval != nil {
+				// The approval gate refused the traffic write. A confirmed
+				// refusal leaves the same reviewed plan safe to submit again.
+				p.promotionAttempted = false
+				if p.RepairVerification != nil && p.RepairVerification.QueuesVerification() &&
+					api.ValidDeploymentResponseCheckID(refused.Problem.AgentApproval.ID) {
+					p.promotionApprovalID = refused.Problem.AgentApproval.ID
+				}
+				delete(m.promotionOutcomes, p.ID)
+				if p.PullRequestURL != "" {
+					now := time.Now()
+					if expiry, err := time.Parse(time.RFC3339, refused.Problem.AgentApproval.ExpiresAt); err == nil &&
+						expiry.After(p.ExpiresAt) && !expiry.After(now.Add(api.AgentApprovalTTL)) {
+						p.ExpiresAt = expiry
+					}
+				}
+				if persistErr := m.persistPlans(); persistErr != nil {
+					return nil, persistErr
+				}
+				return nil, err
+			}
+			if _, accepted := m.productionPromotionReceipt(ctx, p); accepted {
+				current, readErr := m.client.GetDeployment(ctx, p.result.ID)
+				if readErr == nil && current.ID == p.result.ID && current.AppID == p.AppID {
+					return m.productionPromotionResult(ctx, p, &current), nil
+				}
+			}
+		}
 		return nil, err
 	}
 	p.promoted = &d
 	if err := m.persistPlans(); err != nil {
 		return nil, err
 	}
-	return releaseResult(p, &d), nil
+	return m.productionPromotionResult(ctx, p, &d), nil
 }
 
 func (m *management) applyRollback(ctx context.Context, args applyArgs) (any, error) {
@@ -493,6 +637,9 @@ func (m *management) applyRollback(ctx context.Context, args applyArgs) (any, er
 	p, err := m.checkedPlan(ctx, args.PlanID, "rollback")
 	if err != nil {
 		return nil, err
+	}
+	if p.PromotionAttemptID != "" || p.RegressionIncidentID != "" {
+		return m.applyEvidenceRollback(ctx, p)
 	}
 	if p.result != nil {
 		return releaseResult(p, p.result), nil
@@ -528,6 +675,16 @@ func (m *management) waitDeployment(ctx context.Context, args waitArgs) (any, er
 	if err := validateSegment(args.DeploymentID, "deployment_id"); err != nil {
 		return nil, err
 	}
+	production := args.Until == "production_verified"
+	if args.Until != "" && !production {
+		return nil, invalid("invalid_argument", "until must be production_verified")
+	}
+	if args.PromotionAttemptID != "" && (!production || !api.ValidDeploymentAttemptID(args.PromotionAttemptID)) {
+		return nil, invalid("invalid_argument", "promotion_attempt_id requires a valid attempt ID and until: production_verified")
+	}
+	if production && (!api.ValidDeploymentResponseCheckID(args.DeploymentID) || args.Environment != "" || args.Project != "") {
+		return nil, invalid("invalid_argument", "production verification requires an exact deployment UUID in the default environment")
+	}
 	seconds := args.WaitSeconds
 	if seconds == 0 {
 		seconds = 20
@@ -543,6 +700,22 @@ func (m *management) waitDeployment(ctx context.Context, args waitArgs) (any, er
 	if outer, ok := ctx.Deadline(); ok && outer.Before(deadline) {
 		deadline = outer.Add(-100 * time.Millisecond)
 	}
+	if production {
+		waitCtx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		result, err := m.client.WaitForProductionVerification(waitCtx, api.ProductionVerificationTarget{
+			DeploymentID: args.DeploymentID, App: args.App, AppID: app.ID, PromotionAttemptID: args.PromotionAttemptID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		pending := result.Status == api.PromotionServingPending
+		return struct {
+			api.ProductionVerificationWaitResult
+			Pending  bool `json:"pending"`
+			Terminal bool `json:"terminal"`
+		}{result, pending, !pending}, nil
+	}
 	return m.pollDeployment(ctx, args.DeploymentID, app.ID, deadline, args.Environment)
 }
 
@@ -557,7 +730,7 @@ func (m *management) pollDeployment(ctx context.Context, id, appID string, deadl
 		}
 		terminal := deploymentTerminal(d)
 		if terminal || !time.Now().Before(deadline) {
-			out := map[string]any{"deployment": projectDeployment(d), "terminal": terminal, "pending": !terminal}
+			out := map[string]any{"deployment": m.deploymentDiagnosis(ctx, d, false), "terminal": terminal, "pending": !terminal}
 			if d.BuildID != "" {
 				build, err := m.client.GetBuildsId(ctx, d.BuildID)
 				if err != nil {

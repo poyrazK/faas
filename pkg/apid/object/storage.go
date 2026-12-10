@@ -210,6 +210,8 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		detail = "Object storage is not enabled on this Gregale installation; `gregale capabilities` shows feature availability."
 	case errors.Is(err, ErrObjectStorageProviderRefused):
 		detail = "Object storage is unavailable on this Gregale installation: its storage provider is refusing the platform's credentials. No bucket was created; `gregale capabilities` shows it as unavailable until an operator fixes the credentials."
+	case errors.Is(err, state.ErrObjectStorageRestoreFenced):
+		status, code, detail = 503, "object_storage_restore_fenced", "Object storage is paused until an operator accepts the restored database timeline."
 	case errors.Is(err, state.ErrObjectBucketWriteFenced):
 		status, code, detail = 503, "object_storage_checkpoint_active", "Bucket writes are temporarily paused for checkpoint capture."
 	case errors.Is(err, state.ErrObjectUsageStale):
@@ -226,6 +228,14 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 409, "object_storage_capacity_reserved", "The object storage capacity limit would be exceeded by this upload reservation."
 	case errors.Is(err, state.ErrNotFound), errors.Is(err, objectstorage.ErrNotFound):
 		status, code, detail = 404, "object_storage_not_found", "Bucket or object not found."
+	case errors.Is(err, state.ErrObjectDownloadBatchChanged):
+		status, code, detail = 409, "object_download_batch_changed", "The recovery token is bound to a different batch of parts."
+	case errors.Is(err, state.ErrObjectDownloadBatchGone):
+		status, code, detail = 410, "object_download_batch_gone", "The original batch was released, expired, or has a used grant."
+	case errors.Is(err, errObjectDownloadPlanExpired):
+		status, code, detail = 412, api.ObjectDownloadPlanExpiredCode, "The download plan expired. Request a fresh plan."
+	case errors.Is(err, errObjectDownloadPlanUnavailable):
+		status, code, detail = 501, "object_download_plan_unavailable", "This API instance cannot verify the download plan."
 	case errors.Is(err, objectstorage.ErrPreconditionFailed):
 		status, code, detail = 412, "object_storage_precondition_failed", "The object no longer matches the requested condition."
 	case errors.Is(err, objectstorage.ErrConditionalConflict):
@@ -244,14 +254,14 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 503, "object_storage_bucket_transition", "The bucket is finishing a versioning or capacity inventory; retry after the Retry-After delay."
 		w.Header().Set("Retry-After", strconv.Itoa(api.ObjectBucketTransitionRetryAfterSeconds))
 	case errors.Is(err, state.ErrObjectBucketBusy):
-		status, code, detail = 503, "object_storage_busy", "Other work on this object has not settled yet; retry after the Retry-After delay."
+		status, code, detail = 503, "object_storage_busy", "Other work on this object has not settled yet, such as an unfinished upload or an unused signed upload URL (it holds the object until it is used or expires, at most 15 minutes); retry after the Retry-After delay."
 		w.Header().Set("Retry-After", "1")
 	case errors.Is(err, state.ErrObjectMultipartResumeMismatch):
 		status, code, detail = 409, "object_multipart_resume_mismatch", "Choose the original file for this upload. To upload a different file, abort the unfinished session first."
 	case errors.Is(err, errMultipartChecksumMismatch):
 		status, code, detail = 409, "object_multipart_checksum_mismatch", "Storage could not verify the selected parts. Check the unfinished upload before completing it again."
 	case errors.Is(err, state.ErrConflict), errors.Is(err, objectstorage.ErrConflict):
-		status, code, detail = 409, "object_storage_conflict", "Bucket is busy, conflicts with this request, or the bucket limit was reached."
+		status, code, detail = 409, "object_storage_conflict", "Bucket is busy, conflicts with this request, or the bucket limit was reached. An unfinished upload or an unused signed upload URL holds its object until it is used or expires (at most 15 minutes)."
 	}
 	problem := api.NewProblem(status, code, http.StatusText(status), detail)
 	var limit *state.ObjectStorageLimitError
@@ -259,11 +269,14 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		problem.Limit, problem.Observed, problem.LimitKind = &limit.Limit, &limit.Observed, limit.Kind
 		problem.Detail = detail + " Limit: " + limit.Kind + "."
 		problem.DocsURL = api.ObjectStorageLimitsDocsURL
+		if status == http.StatusConflict && limit.Kind == "active_url_capabilities" {
+			problem = problem.WithHeader("Retry-After", "1")
+		}
 	}
 	if errors.Is(err, objectstorage.ErrNotEmpty) {
 		// The refusal named no way to empty the bucket, and the CLI has no
 		// one-step empty (prod hunt r25).
-		problem.Hint = "List what it holds with gregale bucket version list APP BUCKET_ID, delete each object with gregale bucket deletion create APP BUCKET_ID KEY REQUEST_UUID (retained versions with gregale bucket version delete), then delete the bucket again."
+		problem.Hint = "Empty it with gregale bucket purge APP BUCKET_ID --yes (without --yes it only counts the objects; retained versions go with gregale bucket version delete), then delete the bucket again."
 	}
 	if errors.Is(err, ErrObjectStorageDisabled) {
 		// Without its own hint the CLI's 5xx fallback said "check Gregale's

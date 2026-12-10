@@ -10,28 +10,32 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/postgressetup"
 )
 
 // Native provisioning inputs and step checkpoints are sealed in the existing
 // connection journal. No process, source directory or CLI output is required
 // to resume. Polling is read-only; resumption is an explicit apply of the same ID.
 type nativeProvision struct {
-	Version         int        `json:"version"`
-	Kind            string     `json:"kind"`
-	Name            string     `json:"name,omitempty"`
-	Permission      string     `json:"permission,omitempty"`
-	Region          string     `json:"region,omitempty"`
-	Access          string     `json:"access,omitempty"`
-	Cron            cronSpec   `json:"cron,omitempty"`
-	ResourceID      string     `json:"resource_id,omitempty"`
-	CreationID      string     `json:"creation_id,omitempty"`
-	BindingID       string     `json:"binding_id,omitempty"`
-	Phase           string     `json:"phase"`
-	StartedAt       time.Time  `json:"started_at,omitempty"`
-	Created         bool       `json:"created,omitempty"`
-	BindingCreated  bool       `json:"binding_created,omitempty"`
-	Problem         *ToolError `json:"problem,omitempty"`
-	CancelRequested bool       `json:"cancel_requested,omitempty"`
+	Version            int                 `json:"version"`
+	Kind               string              `json:"kind"`
+	Name               string              `json:"name,omitempty"`
+	Permission         string              `json:"permission,omitempty"`
+	Region             string              `json:"region,omitempty"`
+	Access             string              `json:"access,omitempty"`
+	Cron               cronSpec            `json:"cron,omitempty"`
+	ResourceID         string              `json:"resource_id,omitempty"`
+	CreationID         string              `json:"creation_id,omitempty"`
+	BindingID          string              `json:"binding_id,omitempty"`
+	Phase              string              `json:"phase"`
+	StartedAt          time.Time           `json:"started_at,omitempty"`
+	Created            bool                `json:"created,omitempty"`
+	BindingCreated     bool                `json:"binding_created,omitempty"`
+	Problem            *ToolError          `json:"problem,omitempty"`
+	CancelRequested    bool                `json:"cancel_requested,omitempty"`
+	PostgresSetup      *postgressetup.Plan `json:"postgres_setup,omitempty"`
+	PostgresScope      string              `json:"postgres_scope,omitempty"`
+	PostgresBindingIDs map[string]string   `json:"postgres_binding_ids,omitempty"`
 }
 
 const provisionReceiptTTL = 24 * time.Hour
@@ -56,6 +60,10 @@ func (m *management) admitNativeProvisionLocked(p *releasePlan) error {
 }
 
 func (n *nativeProvision) valid(p *releasePlan) bool {
+	if n.PostgresSetup != nil {
+		return n.validPostgresSetup(p)
+	}
+
 	if n.Version != 1 || p.Action != "provision_"+n.Kind || p.Scope != api.DefaultEnvScope {
 		return false
 	}
@@ -132,7 +140,11 @@ func (m *management) applyNativeProvision(ctx context.Context, p *releasePlan) (
 	case "bucket":
 		out, err = m.nativeProvisionBucket(ctx, p)
 	case "postgres":
-		out, err = m.nativeProvisionPostgres(ctx, p)
+		if n.PostgresSetup != nil {
+			out, err = m.applyPostgresSetup(ctx, p)
+		} else {
+			out, err = m.nativeProvisionPostgres(ctx, p)
+		}
 	}
 	if err != nil {
 		m.provisionFailure(p, err)

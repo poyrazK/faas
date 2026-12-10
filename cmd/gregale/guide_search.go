@@ -60,6 +60,10 @@ var guideSynonyms = map[string]string{
 	"logs":               "logs",
 	"cache":              "redis",
 	"redis":              "redis",
+	"error tracking":     "issue issues exception",
+	"errors":             "issue issues exception",
+	"exceptions":         "issue issues exception",
+	"crash reporting":    "issue issues exception",
 }
 
 // expandGuideQuery appends the CLI's words for the query's words.

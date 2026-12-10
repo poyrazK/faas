@@ -22,7 +22,7 @@ import (
 
 func cmdPostgres(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale postgres <list|capabilities|usage|create|get|status|doctor|incident|capacity|migration|wait|delete|recover|resize|resize-status|compute-policy|compute-policy-status|suspend-timeout|app-wake|activity|restore|branch|bindings|attach|connect|cutover|live>", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres <list|capabilities|usage|create|get|status|doctor|incident|capacity|schema|migration|wait|delete|recover|resize|resize-status|compute-policy|compute-policy-status|suspend-timeout|app-wake|activity|restore|branch|bindings|attach|connect|cutover|live>", "postgres")
 		return 1
 	}
 	switch args[0] {
@@ -60,8 +60,12 @@ func cmdPostgres(args []string) int {
 		return cmdPostgresDoctor(args[1:])
 	case "incident":
 		return cmdPostgresIncident(args[1:])
+	case "promotion-capture":
+		return cmdPostgresPromotionCapture(args[1:])
 	case "capacity":
 		return cmdPostgresCapacity(args[1:])
+	case "schema":
+		return cmdPostgresSchema(args[1:])
 	case "migration":
 		return cmdPostgresMigration(args[1:])
 	case subWait:
@@ -109,12 +113,24 @@ func cmdPostgres(args []string) int {
 		return cmdPostgresRestoreDrill(args[1:])
 	case subRestore:
 		return cmdPostgresRestore(args[1:])
+	case "recovery":
+		return cmdPostgresRecovery(args[1:])
 	case "recovery-region":
 		return cmdPostgresRecoveryRegion(args[1:])
 	case "export":
 		return cmdPostgresExport(args[1:])
+	case "backup":
+		return cmdPostgresBackup(args[1:])
 	case "backup-schedule":
 		return cmdPostgresBackupSchedule(args[1:])
+	case "backup-schedule-issues":
+		return cmdPostgresBackupScheduleIssues(args[1:])
+	case "backup-schedule-recovery":
+		return cmdPostgresBackupScheduleRecovery(args[1:])
+	case "recovery-record":
+		return cmdPostgresRecoveryRecord(args[1:])
+	case "recovery-ci":
+		return cmdPostgresRecoveryCI(args[1:])
 	case "import":
 		return cmdPostgresImport(args[1:])
 	case "import-status":
@@ -129,6 +145,8 @@ func cmdPostgres(args []string) int {
 		return cmdPostgresRestoreDrillList(args[1:])
 	case "restore-drill-check":
 		return cmdPostgresRestoreDrillCheck(args[1:])
+	case "restore-drill-schedule":
+		return cmdPostgresRestoreDrillSchedule(args[1:])
 	case "restore-drill-plan":
 		return cmdPostgresRestoreDrillPlan(args[1:])
 	case "branch":
@@ -143,6 +161,8 @@ func cmdPostgres(args []string) int {
 		return cmdPostgresConnect(args[1:])
 	case "sql", "query":
 		return cmdPostgresSQL(args[1:])
+	case "schema-run":
+		return cmdPostgresSchemaRun(args[1:])
 	case "live":
 		return cmdPostgresLive(args[1:])
 	default:
@@ -159,7 +179,7 @@ func cmdPostgresAttach(args []string) int {
 	args = normalizePostgresAttachArgs(args)
 	fs := newFlagSet("postgres attach", flag.ContinueOnError)
 	scope := fs.String("scope", "", "environment scope (defaults to linked project environment, otherwise default)")
-	environmentKey := fs.String("env", "DATABASE_URL", "environment variable name")
+	environmentKey := fs.String("env", "DATABASE_URL", "environment variable name (MIGRATION_DATABASE_URL with --access migration)")
 	fs.Var(newStringAlias(environmentKey), "environment-key", "environment variable name")
 	access := fs.String("access", "read_write", "backend-supported credential access")
 	if err := fs.Parse(args); err != nil {
@@ -175,6 +195,13 @@ func cmdPostgresAttach(args []string) int {
 	*scope = resolvedScope
 	if invalidPostgresChoice("postgres attach", "access", *access) {
 		return 1
+	}
+	// Prod hunt r95: migration credentials reach only the release task, so
+	// defaulting them to DATABASE_URL left that key pending forever for the
+	// running app. A migration binding gets its own key unless --env names one.
+	migrationKeyDefaulted := *access == "migration" && !flagWasSet(fs, "env") && !flagWasSet(fs, "environment-key")
+	if migrationKeyDefaulted {
+		*environmentKey = postgresMigrationEnvKey
 	}
 	if fs.NArg() != 2 || strings.TrimSpace(fs.Arg(0)) == "" || strings.TrimSpace(fs.Arg(1)) == "" ||
 		api.ValidateScope(*scope) != nil || api.ValidateEnvKey(*environmentKey) != nil || !postgresAccessOK(*access) {
@@ -200,7 +227,12 @@ func cmdPostgresAttach(args []string) int {
 	if err != nil {
 		return printErr("Could not attach managed PostgreSQL database", err)
 	}
-	ensurePostgresEgress(context.Background(), client, app)
+	announcePostgresEgress(app)
+	if migrationKeyDefaulted {
+		// Code review of r95: say which key the release task reads, since
+		// the default differs from the DATABASE_URL other bindings use.
+		_, _ = fmt.Fprintf(osStderr, "Migration binding key: %s (the release task reads it; pass --env to name another).\n", postgresMigrationEnvKey)
+	}
 	if jsonOutput {
 		return jsonOut(writeJSON(binding))
 	}
@@ -484,7 +516,7 @@ func cmdPostgresList(args []string) int {
 	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "ID\tNAME\tREGION\tCLASS\tSTATE\tSTORAGE")
 	for _, database := range resp.Items {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", database.ID, database.Name, database.Region, database.ServiceClass, database.State, formatPostgresStorage(database.StorageLimitBytes))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", database.ID, database.Name, database.Region, database.ServiceClass, postgresDisplayState(database), formatPostgresStorage(database.StorageLimitBytes))
 	}
 	_ = tw.Flush()
 	for _, database := range resp.Items {
@@ -972,9 +1004,11 @@ var postgresFlagVocab = map[string][]string{
 }
 
 // postgresVocab is a flag's vocabulary. The access mode of application Auth,
-// a dark launch (unreleased.go), joins it only while Auth is turned on.
+// a dark launch (unreleased.go), joins it only while Auth is turned on, as
+// the run's or cached view shows; postgresAccessOK asks the account when the
+// mode is actually requested.
 func postgresVocab(name string) []string {
-	if name == "access" && applicationAuthCLI() {
+	if name == "access" && applicationAuthOffline() {
 		return append(slices.Clone(postgresFlagVocab[name]), "auth")
 	}
 	return postgresFlagVocab[name]
@@ -991,6 +1025,9 @@ func postgresAvailabilityOK(value string) bool {
 func postgresAccessOK(value string) bool {
 	// The API checks the account flag and target provider for this mode.
 	// Keep it out of shared hints, where the target provider is unknown.
+	if value == "auth" {
+		return applicationAuthForAccount()
+	}
 	return value == "replica_only" || slices.Contains(postgresVocab("access"), value)
 }
 
@@ -1042,7 +1079,7 @@ func renderPostgresDatabase(w io.Writer, database api.ManagedPostgresDatabase) {
 	if database.RestoreReadiness == nil {
 		_, _ = fmt.Fprintf(w, "  restore_window:   %s\n", formatPostgresDuration(database.RestoreWindowSeconds))
 	}
-	_, _ = fmt.Fprintf(w, "  state:            %s\n", database.State)
+	_, _ = fmt.Fprintf(w, "  state:            %s\n", postgresDisplayState(database))
 	if database.RestorableUntil != "" {
 		_, _ = fmt.Fprintf(w, "  restorable_until: %s (gregale postgres recover %s)\n", database.RestorableUntil, database.Name)
 	}

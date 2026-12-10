@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,7 +47,12 @@ const (
 	// (sandboxproto.AreaBrowserProfile): root-owned /run/faas holds it, so
 	// the session's user can fill it but never point it elsewhere.
 	sandboxBrowserProfileArea = "/run/faas/browser-profile"
-	sandboxHome               = "/home/app"
+	// sandboxBrowserRecordingArea is where gregale-browser writes a
+	// recording's segments (sandboxproto.AreaBrowserRecording,
+	// ADR-20261201081510 §4). guest-init makes it at start, because the
+	// session's user cannot make a directory in /run/faas.
+	sandboxBrowserRecordingArea = "/run/faas/browser-recording"
+	sandboxHome                 = "/home/app"
 	// sandboxUID is the guest runtime user (spec §4.8), who owns the
 	// workspace and what the files API writes.
 	sandboxUID = 1000
@@ -66,6 +72,65 @@ type sandboxManifest struct {
 	StartCmd       string `json:"start_cmd,omitempty"`
 	ReadyCmd       string `json:"ready_cmd,omitempty"`
 	ReadyTimeoutMs int64  `json:"ready_timeout_ms,omitempty"`
+}
+
+// sandboxDockerBootRelativePath is sandbox-docker.json, staged beside
+// sandbox.json when a docker session cold-boots with template commands
+// (ADR-20261207161113 §1): Docker starts before them.
+const sandboxDockerBootRelativePath = "etc/faas/sandbox-docker.json"
+
+// sandboxEgressTrustBootRelativePath is sandbox-egress-trust.json, staged
+// beside sandbox.json when a brokered session cold-boots with template
+// commands (ADR-20261208174206 §5): the CA and placeholders are installed
+// before Docker and the commands start. It holds no value.
+const sandboxEgressTrustBootRelativePath = "etc/faas/sandbox-egress-trust.json"
+
+// sandboxEgressTrustBoot is sandbox-egress-trust.json.
+type sandboxEgressTrustBoot struct {
+	EgressCA string            `json:"egress_ca"`
+	Env      map[string]string `json:"env,omitempty"`
+}
+
+// readSandboxEgressTrustBoot reads sandbox-egress-trust.json under root;
+// ok is false when vmmd staged none.
+func readSandboxEgressTrustBoot(root string) (sandboxEgressTrustBoot, bool, error) {
+	var b sandboxEgressTrustBoot
+	//nolint:forbidigo // the platform-staged file at a fixed guest path
+	data, err := os.ReadFile(filepath.Join(root, sandboxEgressTrustBootRelativePath))
+	if errors.Is(err, os.ErrNotExist) {
+		return b, false, nil
+	}
+	if err != nil {
+		return b, false, err
+	}
+	if err := json.Unmarshal(data, &b); err != nil {
+		return b, false, fmt.Errorf("decode %s: %w", sandboxEgressTrustBootRelativePath, err)
+	}
+	return b, true, nil
+}
+
+// sandboxDockerBoot is sandbox-docker.json.
+type sandboxDockerBoot struct {
+	RegistryMirror bool `json:"registry_mirror,omitempty"`
+}
+
+// readSandboxDockerBoot reads sandbox-docker.json under root; ok is false
+// when vmmd staged none. Unknown keys are ignored, so a newer vmmd can add
+// them without failing this guest's boot.
+func readSandboxDockerBoot(root string) (sandboxDockerBoot, bool, error) {
+	var b sandboxDockerBoot
+	//nolint:forbidigo // the platform-staged file at a fixed guest path
+	data, err := os.ReadFile(filepath.Join(root, sandboxDockerBootRelativePath))
+	if errors.Is(err, os.ErrNotExist) {
+		return b, false, nil
+	}
+	if err != nil {
+		return b, false, err
+	}
+	if err := json.Unmarshal(data, &b); err != nil {
+		return b, false, fmt.Errorf("decode %s: %w", sandboxDockerBootRelativePath, err)
+	}
+	return b, true, nil
 }
 
 func validateSandboxManifest(data []byte) error {
@@ -99,8 +164,13 @@ func parseSandboxManifest(data []byte) (sandboxManifest, error) {
 type sandboxServer struct {
 	workspace string
 	home      string
-	// profileArea is sandboxBrowserProfileArea; tests move it.
-	profileArea string
+	// workspaceArchiveExclude is the template's top-level runtime state
+	// directory, when the image declares one.
+	workspaceArchiveExclude string
+	// profileArea is sandboxBrowserProfileArea and recordingArea
+	// sandboxBrowserRecordingArea; tests move them.
+	profileArea   string
+	recordingArea string
 	// owner owns the files and directories the files API and archive
 	// extraction create; -1 leaves them as guest-init made them (tests that
 	// do not run as root).
@@ -118,20 +188,29 @@ type sandboxServer struct {
 	// env is the session's environment (session_env), in memory only.
 	envMu sync.Mutex
 	env   map[string]string
+	// platformEnv is set by egress_trust (ADR-20261208174206 §5): the
+	// credential placeholders and the CA variables, beneath env.
+	platformEnv map[string]string
+	// fsRoot prefixes the guest paths egress_trust writes; tests move it.
+	fsRoot string
 	// forkedFrom is the source session when this session is a fork
 	// (forked); its commands get it as GREGALE_FORKED_FROM.
 	forkedFrom string
 	// code is the code interpreter's driver (step 14).
 	code *codeDriver
+	// docker is the session's Docker Engine, which docker_start starts
+	// (ADR-20261207161113 §3).
+	docker *dockerEngine
 }
 
 func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, log *slog.Logger) *sandboxServer {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &sandboxServer{workspace: workspace, home: home, profileArea: sandboxBrowserProfileArea, owner: owner, runner: runner, ops: make(chan struct{}, sandboxMaxOperations),
+	s := &sandboxServer{workspace: workspace, home: home, profileArea: sandboxBrowserProfileArea, recordingArea: sandboxBrowserRecordingArea,
+		owner: owner, runner: runner, ops: make(chan struct{}, sandboxMaxOperations),
 		now: time.Now, log: log, startLog: sandboxStartLog,
-		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}}
+		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}, docker: newDockerEngine()}
 	s.commands = newSandboxCommands(runner, sandboxproto.MaxBackgroundCommands, s.now)
 	return s
 }
@@ -169,6 +248,12 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.setSessionEnv(req.Env), nil
 	case sandboxproto.OpForked:
 		return s.forked(req.ForkedFrom), nil
+	case sandboxproto.OpGrowWorkspace:
+		return growSandboxLayer(ctx, s.log, req.DeviceBytes)
+	case sandboxproto.OpEgressTrust:
+		return s.egressTrust(req)
+	case sandboxproto.OpDockerStart:
+		return s.dockerStart(ctx, req)
 	case sandboxproto.OpCodeRun:
 		return s.codeRun(ctx, req, call)
 	case sandboxproto.OpCodeContext:
@@ -177,6 +262,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.archiveCreate(req, call)
 	case sandboxproto.OpArchiveExtract:
 		return s.archiveExtract(req, call)
+	case sandboxproto.OpArchiveInstall:
+		return s.archiveInstall(req, call)
 	case sandboxproto.OpPortConnect:
 		return portConnect(ctx, req, call)
 	case sandboxproto.OpTemplateStart:
@@ -199,7 +286,7 @@ func (s *sandboxServer) templateStart(ctx context.Context, req sandboxproto.Requ
 	}
 	m := sandboxManifest{Kind: sandboxManifestKind, Version: sandboxManifestVersionCommands, StartCmd: req.StartCmd,
 		ReadyCmd: req.ReadyCmd, ReadyTimeoutMs: req.TimeoutMillis}
-	if err := runSandboxStartup(ctx, s.runner, m, s.workspace, s.home, out, s.log); err != nil {
+	if err := runSandboxStartup(ctx, s.runner, m, s.workspace, s.home, s.commandEnv(nil), out, s.log); err != nil {
 		return nil, sandboxError(sandboxproto.CodeStartFailed, "%v", err)
 	}
 	return struct{}{}, nil

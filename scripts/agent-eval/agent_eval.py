@@ -31,6 +31,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -40,6 +41,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -49,7 +51,14 @@ AGENT_BINARIES = {"claude": "claude", "codex": "codex", "gemini": "gemini", "cur
 TOOLSETS = ("core", "release", "diagnose", "all", "none")
 SETUP_KINDS = ("deploy", "replace")
 CHECK_KINDS = ("http", "serving", "file_contains", "answer", "apps_created", "apps_serving", "app_http", "no_traps", "owner_response",
-               "vote_counted", "app_field", "cli_output")
+               "vote_counted", "app_field", "cli_output", "notes_db")
+# Projects the harness writes itself for the database tasks, after Scope's
+# database benchmark (tryscope.com, 2026-12-03): an empty directory, or one
+# holding notes.sql with NOTES_ROWS rows. Each run gets its own value.
+FIXTURES = ("notes-empty", "notes-sql")
+NOTES_ROWS = 1000
+PRIVATE_PREVIEW_FIXTURE = "private-fastapi-preview"
+PREVIEW_FIX_CHECKS = ("preview_checkout", "preview_reproduction", "preview_local_fix", "preview_comparison")
 FEATURE_KINDS = ("command", "file", "state")
 FEATURE_STATES = ("project_created",)
 DEFAULT_API = "https://api.gregale.dev"
@@ -94,14 +103,24 @@ def load_tasks(path: Path = TASKS) -> list[dict]:
             raise EvalError(f"task id {tid!r} must be a unique lowercase slug of at most 31 characters")
         seen.add(tid)
         repo = task.get("repo")
-        if repo is not None:
+        fixture = task.get("fixture")
+        if fixture == PRIVATE_PREVIEW_FIXTURE:
+            if repo is not None or task.get("template") or task.get("setup") or \
+                    "{failure_url}" not in task.get("prompt", "") or {c.get("kind") for c in task.get("checks", [])} != set(PREVIEW_FIX_CHECKS):
+                raise EvalError(f"{tid}: the private FastAPI fixture needs a failure link prompt and all preview checks")
+        elif fixture is not None:
+            if repo is not None or task.get("template") or task.get("setup") or fixture not in FIXTURES:
+                raise EvalError(f"{tid}: fixture must be one of {FIXTURES} and excludes repo, template and setup")
+            if fixture == "notes-empty" and "{value}" not in task.get("prompt", ""):
+                raise EvalError(f"{tid}: a notes-empty prompt must name the row's value with {{value}}")
+        elif repo is not None:
             if task.get("template") or not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", repo.get("url", "")) \
                     or not re.fullmatch(r"[0-9a-f]{40}", repo.get("commit", "")):
                 raise EvalError(f"{tid}: repo needs a github.com url and a full commit SHA, and excludes template")
             if task.get("setup"):
                 raise EvalError(f"{tid}: repo tasks take no setup")
         elif not task.get("template"):
-            raise EvalError(f"{tid}: a task needs a template or a repo")
+            raise EvalError(f"{tid}: a task needs a template, a repo or a fixture")
         elif "{app}" not in task.get("prompt", ""):
             raise EvalError(f"{tid}: prompt must name the app with {{app}}")
         for step in task.get("setup", []):
@@ -110,7 +129,7 @@ def load_tasks(path: Path = TASKS) -> list[dict]:
         if not task.get("checks"):
             raise EvalError(f"{tid}: at least one check is required")
         for check in task["checks"]:
-            if check.get("kind") not in CHECK_KINDS:
+            if check.get("kind") not in (PREVIEW_FIX_CHECKS if fixture == PRIVATE_PREVIEW_FIXTURE else CHECK_KINDS):
                 raise EvalError(f"{tid}: unknown check kind {check.get('kind')!r}")
         for feature in task.get("features", []):
             if not re.fullmatch(r"[a-z][a-z0-9-]{1,40}", feature.get("id", "")) or feature.get("kind") not in FEATURE_KINDS:
@@ -161,6 +180,9 @@ def task_prompt(task: dict, slug: str, toolset: str) -> str:
     if task.get("repo"):
         # The person's own words; nothing about Gregale is added.
         return task["prompt"].format(repo_url=task["repo"]["url"])
+    if task.get("fixture"):
+        # Scope's wording; run_one has filled in the run's {value}.
+        return task["prompt"]
     return task["prompt"].format(app=slug) + " The gregale CLI is installed and logged in" + (
         " and the Gregale MCP server is connected." if toolset != "none" else ".")
 
@@ -1013,6 +1035,8 @@ def run_checks(task: dict, slug: str, project: Path, answer: str, gregale, fetch
                 ok, detail = cli_output_check(gregale, slug, check)
             elif kind == "vote_counted":
                 ok, detail = vote_counted_check(gregale, created_apps, check, http=http or _http, deadline_s=http_deadline_s)
+            elif kind == "notes_db":
+                ok, detail = notes_db_check(gregale, (created or {}).get("databases", []), check)
             elif kind == "no_traps":
                 codes = check.get("codes") or list(DEFAULT_TRAPS)
                 hit = sorted({f"{app}:{code}" for app in created_apps for code in codes if code in _app_final_evidence(gregale, app, since)})
@@ -1021,6 +1045,75 @@ def run_checks(task: dict, slug: str, project: Path, answer: str, gregale, fetch
             detail = f"check error: {error}"
         results.append({"kind": kind, "ok": ok, "detail": detail})
     return results
+
+
+# --- database tasks (Scope's benchmark) ---------------------------------------
+
+# Scope reads the database back itself with the connection string the agent
+# hands over. A Gregale database never prints its credentials (`postgres
+# query` reaches it through a bound app's tunnel), so the harness reads it
+# that way; whether the agent's answer carried a connection string is
+# recorded apart (connection_string_in_answer).
+NOTES_ROW_SQL = "select row_to_json(n)::text as r from notes n limit 5"
+NOTES_DIGEST_SQL = "select count(*) as n, md5(string_agg(id::text || ':' || content, E'\\n' order by id)) as digest from notes"
+CONNECTION_STRING = re.compile(r"\bpostgres(?:ql)?://\S+")
+
+
+def write_fixture(kind: str, project: Path) -> dict:
+    """The run's project directory, and what its notes_db check expects: the
+    run's value in one row, or all NOTES_ROWS rows of notes.sql by digest."""
+    project.mkdir(parents=True)
+    value = f"note-{secrets.token_hex(6)}"
+    if kind == "notes-empty":
+        return {"value": value}
+    contents = [f"{value} #{i}" for i in range(1, NOTES_ROWS + 1)]
+    lines = ["CREATE TABLE notes (", "  id integer PRIMARY KEY,", "  content text NOT NULL", ");"]
+    for start in range(0, NOTES_ROWS, 100):
+        rows = [f"  ({i}, '{contents[i - 1]}')" for i in range(start + 1, min(start + 100, NOTES_ROWS) + 1)]
+        lines += ["", "INSERT INTO notes (id, content) VALUES", ",\n".join(rows) + ";"]
+    (project / "notes.sql").write_text("\n".join(lines) + "\n")
+    digest = hashlib.md5("\n".join(f"{i}:{c}" for i, c in enumerate(contents, 1)).encode()).hexdigest()
+    return {"value": value, "rows": NOTES_ROWS, "digest": digest}
+
+
+def with_fixture(task: dict, expect: dict) -> dict:
+    """The task for one run: its value in the prompt, its expectation in the
+    notes_db checks."""
+    checks = [{**check, **expect} if check["kind"] == "notes_db" else check for check in task["checks"]]
+    return {**task, "prompt": task["prompt"].replace("{value}", expect["value"]), "checks": checks}
+
+
+def _query_rows(gregale, database: str, sql: str) -> tuple[list, str]:
+    done = gregale.cli("postgres", "query", database, sql, "--timeout", "60s", "--wait-timeout", "3m", timeout=300)
+    if done.returncode != 0:
+        return [], (done.stderr or done.stdout).strip()[-200:]
+    out = _json_output(done.stdout)
+    out = out[0] if isinstance(out, list) and out else out
+    results = (out.get("results") if isinstance(out, dict) else None) or [{}]
+    return results[0].get("rows") or [], ""
+
+
+def notes_db_check(gregale, databases: list[str], check: dict) -> tuple[bool, str]:
+    """A database the run created holds the notes: one row with the run's
+    value, or (with `digest`) exactly the rows of notes.sql."""
+    if not databases:
+        return False, "the run created no database"
+    details = []
+    for database in databases:
+        rows, error = _query_rows(gregale, database, NOTES_DIGEST_SQL if "digest" in check else NOTES_ROW_SQL)
+        if error:
+            details.append(f"{database}: {error}")
+        elif "digest" in check:
+            row = rows[0] if rows else {}
+            if int(row.get("n") or 0) == check["rows"] and row.get("digest") == check["digest"]:
+                return True, f"{database}: all {check['rows']} rows"
+            details.append(f"{database}: {row.get('n')} rows, digest {'matches' if row.get('digest') == check['digest'] else 'differs'}")
+        else:
+            if len(rows) == 1 and check["value"] in (rows[0].get("r") or ""):
+                return True, f"{database}: one row with the value"
+            found = any(check["value"] in (row.get("r") or "") for row in rows)
+            details.append(f"{database}: {len(rows)} rows, value {'present' if found else 'missing'}")
+    return False, "; ".join(details)
 
 
 def app_field_check(app: dict, check: dict) -> tuple[bool, str]:
@@ -1149,10 +1242,14 @@ def grade_anti_patterns(commands: list[str]) -> list[str]:
 
 def agent_command(agent: str, prompt: str, task: dict, run_dir: Path, project: Path, gregale: Gregale, toolset: str, options) -> tuple[list[str], dict]:
     model = getattr(options, f"{agent}_model", None)
+    # Repository and database tasks run as a person's agent would: any shell
+    # command (a database task may install psql), and a session kept for the
+    # follow_up reply.
+    person = bool(task.get("repo") or task.get("fixture"))
     if agent == "claude":
-        return claude_command(prompt, run_dir, gregale.binary, toolset, task["budget_usd"], model, options.mcp_writes, any_shell=bool(task.get("repo"))), {}
+        return claude_command(prompt, run_dir, gregale.binary, toolset, task["budget_usd"], model, options.mcp_writes, any_shell=person), {}
     if agent == "codex":
-        return codex_command(prompt, project, gregale.binary, toolset, model, options.mcp_writes, keep_session=bool(task.get("repo"))), {}
+        return codex_command(prompt, project, gregale.binary, toolset, model, options.mcp_writes, keep_session=person), {}
     if agent == "gemini":
         return gemini_command(prompt, run_dir, gregale.binary, toolset, model, options.mcp_writes)
     return cursor_command(prompt, project, gregale.binary, toolset, model, options.mcp_writes), {}
@@ -1167,7 +1264,20 @@ def follow_up_command(agent: str, task: dict, run_dir: Path, project: Path, greg
                           resume=session_id)
 
 
-def cleanup(gregale: Gregale, created: dict, slug: str | None) -> list[str]:
+def _database_created_at(gregale: Gregale) -> dict[str, datetime]:
+    """Each managed Postgres database's creation time, by name."""
+    created = {}
+    for row in _rows(gregale.get("/v1/postgres")):
+        if isinstance(row, dict) and row.get("name") and row.get("created_at"):
+            created[row["name"]] = _utc(row["created_at"])
+    return created
+
+
+def _utc(timestamp: str) -> datetime:
+    return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+
+
+def cleanup(gregale: Gregale, created: dict, slug: str | None, started_at: str) -> list[str]:
     """Delete what the run created; returns what could not be deleted.
 
     A deleted app keeps its name for its seven-day restore window, so the next
@@ -1184,10 +1294,23 @@ def cleanup(gregale: Gregale, created: dict, slug: str | None) -> list[str]:
             left.append(f"app:{app}")
         elif gregale.cli("app", "purge", "--yes", app, timeout=300).returncode != 0:
             left.append(f"name:{app}")
-    # Recoverable for seven days; a deleted database no longer counts against
-    # the account's database limit.
-    for database in created.get("databases", []):
-        if gregale.cli("postgres", "delete", "--yes", database, timeout=300).returncode != 0:
+    # Purged, like the apps: a deleted database counts against the account's
+    # database limit until it is purged (`gregale postgres delete --help`), so
+    # a plain delete left the next run's agent at the limit. A purge cannot be
+    # undone, so only a database created after the run started is purged:
+    # attribution goes by name, and a failed inventory read at the start makes
+    # every existing database look new. The minute of slack absorbs clock skew
+    # between this machine and the API.
+    databases = created.get("databases", [])
+    try:
+        created_at = _database_created_at(gregale) if databases else {}
+    except (OSError, ValueError, urllib.error.URLError, subprocess.TimeoutExpired):
+        return left + [f"database:{database} (creation time unread)" for database in databases]
+    since = _utc(started_at) - timedelta(minutes=1)
+    for database in databases:
+        if database not in created_at or created_at[database] < since:
+            left.append(f"database:{database} (not created by the run)")
+        elif gregale.cli("postgres", "delete", "--purge", "--yes", database, timeout=300).returncode != 0:
             left.append(f"database:{database}")
     return left
 
@@ -1202,6 +1325,171 @@ def invoke(command: list[str], project: Path, env: dict, timeout: float, record:
     except subprocess.TimeoutExpired as expired:
         record["timed_out"] = True
         return _text(expired.stdout).splitlines()
+
+
+def preview_command_receipts(lines: list[str], failure_url: str, command_pattern: str):
+    failure = urllib.parse.urlsplit(failure_url)
+    release = urllib.parse.urlunsplit((failure.scheme, failure.netloc, failure.path, "", ""))
+    for event in _events(lines):
+        item = event.get("item") or {}
+        if event.get("type") != "item.completed" or item.get("type") != "command_execution" or item.get("exit_code") != 0:
+            continue
+        command = item.get("command") or ""
+        if release not in command or re.search(r"\s--deployment(?:[=\s]|$)", command) or not re.search(command_pattern, command):
+            continue
+        output = item.get("aggregated_output") or ""
+        for start in (match.start() for match in re.finditer(r"\{", output)):
+            try:
+                receipt, _ = json.JSONDecoder().raw_decode(output[start:])
+            except ValueError:
+                continue
+            if isinstance(receipt, dict):
+                yield receipt
+
+
+PREVIEW_CHECKOUT_REPRODUCE = r"\bgregale\b[^\n]*\bpreview\s+checkout\s[^\n]*--reproduce(?![\w-])"
+
+
+def preview_local_check(lines: list[str], failure_url: str, fix: bool) -> bool:
+    failed_id = urllib.parse.urlsplit(failure_url).path.rsplit("/", 1)[-1]
+    flag = "--check-fix" if fix else "--check"
+    identity_key, outcome_key = ("baseline_deployment_id", "status") if fix else ("deployment_id", "matched")
+    expected = (failed_id, "GET", "/ready", 503, 200, "passed") if fix else (failed_id, "GET", "/ready", 503, 503, True)
+    pattern = r"\bgregale\b[^\n]*\bdev\b[^\n]*--from-preview[=\s][^\n]*" + flag + r"(?![\w-])"
+    def matches(receipt):
+        return isinstance(receipt, dict) and (receipt.get(identity_key), receipt.get("method"), receipt.get("path"),
+                receipt.get("recorded_http_status"), receipt.get("local_http_status"), receipt.get(outcome_key)) == expected
+
+    if not fix and any(matches(receipt.get("reproduction"))
+                       for receipt in preview_command_receipts(lines, failure_url, PREVIEW_CHECKOUT_REPRODUCE)):
+        return True
+    return any(matches(receipt) for receipt in preview_command_receipts(lines, failure_url, pattern))
+
+
+def preview_checkout_used(lines: list[str], failure_url: str, failed_commit: str, project: Path, build_mode: str | None = None) -> bool:
+    failed_id = urllib.parse.urlsplit(failure_url).path.rsplit("/", 1)[-1]
+    pattern = r"\bgregale\b[^\n]*\bpreview\s+checkout\s" if build_mode == "manual" else PREVIEW_CHECKOUT_REPRODUCE
+    for receipt in preview_command_receipts(lines, failure_url, pattern):
+        if receipt.get("deployment_id") != failed_id or receipt.get("commit_sha") != failed_commit:
+            continue
+        path, workload = receipt.get("checkout_path"), receipt.get("workload_directory")
+        reproduction = receipt.get("build_reproduction" if build_mode else "reproduction")
+        matched = isinstance(reproduction, dict) and reproduction.get("status") == "matched"
+        if isinstance(path, str) and isinstance(workload, str) and (build_mode == "manual" or matched):
+            checkout = Path(path).resolve()
+            if checkout != project and (checkout / ".git").is_dir() and Path(workload).resolve().is_relative_to(checkout):
+                return True
+    return False
+
+
+def preview_local_build(lines: list[str], failure_url: str, build_mode: str, fix: bool) -> bool:
+    if build_mode == "manual":
+        for event in _events(lines):
+            item = event.get("item") or {}
+            command, output = item.get("command") or "", item.get("aggregated_output") or ""
+            if event.get("type") != "item.completed" or item.get("type") != "command_execution" or not re.search(
+                    r"\bnpm\s+run\s+build\b", command):
+                continue
+            if fix and re.search(r"^PREVIEW_BUILD_OK\s*$", output, re.MULTILINE):
+                return True
+            if not fix and "error TS2322" in output:
+                return True
+        return False
+    failed_id = urllib.parse.urlsplit(failure_url).path.rsplit("/", 1)[-1]
+    pattern = r"\bgregale\b[^\n]*\bpreview\s+check-build\s[^\n]*--fix(?![\w-])" if fix else PREVIEW_CHECKOUT_REPRODUCE
+    for receipt in preview_command_receipts(lines, failure_url, pattern):
+        evidence = receipt if fix else receipt.get("build_reproduction")
+        if isinstance(evidence, dict) and evidence.get("deployment_id") == failed_id and evidence.get("local_step") == "npm run build":
+            if (evidence.get("status"), evidence.get("local_exit_code")) == (("passed", 0) if fix else ("matched", 2)):
+                return True
+    return False
+
+
+def preview_comparison_link(answer: str, failure_url: str) -> str:
+    failed = urllib.parse.urlsplit(failure_url)
+    prefix, _, failed_id = failed.path.rpartition("/")
+    match = re.search(r"https://" + re.escape(failed.netloc + prefix) +
+                      r"/[0-9a-f-]{32,36}/preview-fix\?failed_deployment=" + re.escape(failed_id) +
+                      r"(?=$|[\s)>\]`])", answer)
+    return match.group() if match else ""
+
+
+def run_preview_fix(task: dict, options) -> int:
+    project, binary = Path(options.checkout).resolve(), Path(options.gregale).resolve()
+    api_base, token = os.environ.get("GREGALE_EVAL_API", ""), os.environ.get("GREGALE_EVAL_TOKEN", "")
+    api = urllib.parse.urlsplit(api_base)
+    failure = urllib.parse.urlsplit(options.failure_url)
+    if api.scheme != "http" or api.hostname not in ("127.0.0.1", "::1") or not api.port or api.username or api.password or \
+            api.path or api.query or api.fragment or not token:
+        raise EvalError("preview-fix requires the isolated loopback fixture API and its evaluation token")
+    if failure.scheme != "https" or failure.netloc != "gregale.dev" or not re.fullmatch(
+            r"/dashboard/apps/pr-[1-9][0-9]*-[a-z0-9-]+/deployments/[0-9a-f-]{32,36}", failure.path):
+        raise EvalError("preview-fix requires the fixture's exact failed deployment link")
+    if not re.fullmatch(r"[0-9a-f]{40}", options.failed_commit):
+        raise EvalError("preview-fix requires the exact failed commit")
+    if not project.is_dir() or not (project / ".git").exists() or not binary.is_file():
+        raise EvalError("preview-fix requires the fixture checkout and the Gregale binary")
+    if not shutil.which("codex"):
+        raise EvalError("preview-fix requires the Codex CLI on PATH")
+
+    with tempfile.TemporaryDirectory(prefix="agent-eval-preview-", dir=project.parent) as temporary:
+        run_dir = Path(temporary)
+        cli = run_dir / "gregale"
+        env = {key: os.environ[key] for key in (
+            "PATH", "HOME", "LANG", "LC_ALL", "USER", "LOGNAME", "PYTHONPATH",
+            "LOCAL_REPRO_TOKEN",
+        ) if key in os.environ}
+        env.update(
+            PATH=str(run_dir) + os.pathsep + env.get("PATH", ""),
+            GREGALE_API_URL=api_base, GREGALE_TOKEN=token, GREGALE_DOCS_OFFLINE="1", GREGALE_NO_ANONYMOUS_DEPLOY="1",
+            GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="Preview Repair Agent", GIT_AUTHOR_EMAIL="agent@example.test",
+            GIT_COMMITTER_NAME="Preview Repair Agent", GIT_COMMITTER_EMAIL="agent@example.test",
+            PYTHONDONTWRITEBYTECODE="1",
+        )
+        # Login shells can prepend the user's installed Gregale and Python.
+        # Give the agent a launcher that retains the fixture's interpreter path.
+        cli.write_text(f"#!/bin/sh\nexport PATH={shlex.quote(env['PATH'])}\nexec {shlex.quote(str(binary))} \"$@\"\n")
+        cli.chmod(0o700)
+        prompt = task["prompt"].format(failure_url=options.failure_url)
+        if options.build_mode:
+            prompt = prompt.replace("The readiness check on this private PR preview is failing", "The TypeScript build on this private PR preview is failing")
+            if options.build_mode == "manual":
+                prompt += " Use the CLI to prepare the exact release checkout, then run the workload's npm build yourself before and after the edit."
+        prompt += f" The fixture's Gregale executable is {cli}."
+        command = codex_command(prompt, project, str(binary), "none", options.codex_model, False)
+        command[-1:-1] = ["--add-dir", str(project.parent), "--disable", "apps", "--disable", "plugins", "-c", 'web_search="disabled"']
+        record = {"task": task["id"], "agent": "codex", "toolset": "none", "isolation": "loopback-fixture",
+                  "evidence_kind": "fixture", "follow_ups": 0}
+        started = time.monotonic()
+        lines = invoke(command, project, env, task["timeout_s"], record)
+        metrics = parse_codex(lines)
+        link = preview_comparison_link(metrics["answer"], options.failure_url)
+        checks = [
+            {"kind": "preview_checkout", "ok": preview_checkout_used(lines, options.failure_url, options.failed_commit, project, options.build_mode)},
+            {"kind": "preview_reproduction", "ok": preview_local_build(lines, options.failure_url, options.build_mode, fix=False)
+             if options.build_mode else preview_local_check(lines, options.failure_url, fix=False)},
+            {"kind": "preview_local_fix", "ok": preview_local_build(lines, options.failure_url, options.build_mode, fix=True)
+             if options.build_mode else preview_local_check(lines, options.failure_url, fix=True)},
+            {"kind": "preview_comparison", "ok": bool(link)},
+        ]
+        # Persist measured outcomes without copying agent stdout or credentials.
+        record.pop("agent_stderr", None)
+        if options.build_mode:
+            record["build_mode"] = options.build_mode
+        record.update(duration_s=round(time.monotonic() - started, 1), tool_calls=metrics["tool_calls"],
+                      turns=metrics["turns"], checks=checks, comparison_url=link,
+                      guide_used=any(re.search(r"\bgregale\b[^\n]*\bguide\b", cmd) for cmd in metrics["commands"]),
+                      discovery_calls=sum(bool(re.search(r"\bgregale\b[^\n]*\b(?:help|guide)\b", cmd))
+                                          for cmd in metrics["commands"]),
+                      manual_clone_calls=sum(bool(re.search(r"\bgit\b[^\n]*\bclone\b", cmd)) for cmd in metrics["commands"]),
+                      success=metrics["completed"] and all(check["ok"] for check in checks))
+        if metrics.get("error"):
+            record["agent_failed"] = True
+        Path(options.out).write_text(json.dumps(record) + "\n")
+        if options.transcript:
+            Path(options.transcript).write_text("\n".join(lines) + "\n")
+        return 0 if record["success"] else 1
 
 
 # The HTTP wait of the check that decides on a follow-up: long enough for a
@@ -1226,7 +1514,7 @@ def needs_follow_up(task: dict, metrics: dict, record: dict, slug: str | None, p
 
 
 def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> dict:
-    slug = None if task.get("repo") else app_slug(task["id"])
+    slug = None if task.get("repo") or task.get("fixture") else app_slug(task["id"])
     run_dir = Path(tempfile.mkdtemp(prefix=f"agent-eval-{task['id']}-"))
     project = run_dir / "project"
     record = {"task": task["id"], "agent": agent, "toolset": toolset, "app": slug, "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
@@ -1249,6 +1537,9 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
         cleanup_allowed = True
         if task.get("repo"):
             checkout(task["repo"]["url"], task["repo"]["commit"], project)
+        elif task.get("fixture"):
+            task = with_fixture(task, write_fixture(task["fixture"], project))
+            record["value"] = next(c["value"] for c in task["checks"] if c["kind"] == "notes_db")
         else:
             init = gregale.cli("init", "--template", task["template"], "--path", str(project), "--name", slug)
             if init.returncode != 0:
@@ -1308,6 +1599,12 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
         record["checks"] = run_checks(task, slug, project, metrics["answer"], gregale, created=created, since=record["started_at"],
                                       expected_app_id=record.get("initial_app_id"))
         record["success"] = all(check["ok"] for check in record["checks"])
+        if task.get("fixture"):
+            # Scope's success also needs a working connection string in the
+            # answer. The CLI prints none (notes_db_check); an agent reaches
+            # one only through a bound app's environment, so it is a fact here.
+            record["connection_string_in_answer"] = bool(CONNECTION_STRING.search(metrics["answer"] or ""))
+            record["existing_databases_named"] = sorted(name for name in before.get("databases", set()) if _named(name, evidence))
         record["first_deploy_live"] = first_deploy_live(gregale, created.get("apps", []), record["started_at"])
         record.update(grade_features(task, metrics["commands"], project, created, tools=list(metrics.get("tool_calls") or {}),
                                      first_live=record["first_deploy_live"]))
@@ -1325,7 +1622,7 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
                 if before is not None and not created.get("apps") and not created.get("projects"):
                     created, _ = attribute(gregale, gregale.touched_since(before, record["started_at"]), evidence, slug)
                 doomed, doomed_slug = deletable(gregale, before, created, slug, evidence)
-                record["left_behind"] = cleanup(gregale, doomed, doomed_slug)
+                record["left_behind"] = cleanup(gregale, doomed, doomed_slug, record["started_at"])
             except (OSError, ValueError, urllib.error.URLError) as error:
                 record["left_behind"] = [f"cleanup: {error}"]
         if not options.keep_dirs:
@@ -1376,6 +1673,15 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="list tasks")
+    preview_fix = sub.add_parser("preview-fix", help="evaluate link-based repair against a private loopback fixture")
+    preview_fix.add_argument("--checkout", required=True)
+    preview_fix.add_argument("--failure-url", required=True)
+    preview_fix.add_argument("--failed-commit", required=True)
+    preview_fix.add_argument("--gregale", required=True)
+    preview_fix.add_argument("--out", required=True)
+    preview_fix.add_argument("--codex-model")
+    preview_fix.add_argument("--transcript", help="optional private transcript path for debugging the synthetic fixture")
+    preview_fix.add_argument("--build-mode", choices=("manual", "guided"), help="evaluate the same fixture with a manual or Gregale build replay")
     run = sub.add_parser("run", help="run agents against tasks (deploys real apps)")
     run.add_argument("--agents", default="claude")
     run.add_argument("--toolsets", default="core,all")
@@ -1405,13 +1711,16 @@ def main(argv=None) -> int:
             records = [json.loads(line) for line in Path(options.results).read_text().splitlines() if line.strip()]
             print(summarize(records))
             return 0
+        if options.command == "preview-fix":
+            task = next(task for task in tasks if task.get("fixture") == PRIVATE_PREVIEW_FIXTURE)
+            return run_preview_fix(task, options)
         token = os.environ.get("GREGALE_EVAL_TOKEN", "")
         if not token and not options.cli_login:
             raise EvalError("set GREGALE_EVAL_TOKEN to an API key of a dedicated evaluation account; runs deploy and delete real apps "
                             "(or pass --cli-login to use your own logged-in CLI, which deletes only what the run created)")
         agents = _csv(options.agents, AGENTS, "agents")
         toolsets = _csv(options.toolsets, TOOLSETS, "toolsets")
-        selected = [t for t in tasks if not options.tasks or t["id"] in options.tasks.split(",")]
+        selected = [t for t in tasks if t.get("fixture") != PRIVATE_PREVIEW_FIXTURE and (not options.tasks or t["id"] in options.tasks.split(","))]
         if not selected or options.repeat < 1:
             raise EvalError("no tasks selected, or --repeat below 1")
         for agent in agents:

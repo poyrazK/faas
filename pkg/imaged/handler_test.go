@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -2084,6 +2085,35 @@ func TestBuildFunctionLayer_MissingRunnerDigestFailsClosed(t *testing.T) {
 	}
 }
 
+// A function build whose source has no handler file (prod 2026-11-30: a
+// Python repository created as a Node function) reaches the deployment row
+// as function_handler_not_found with the rootfs problem's detail and the
+// whycopy hint and fix, not as deploy_failed with imaged's wrapping.
+func TestBuildFunctionLayer_MissingHandlerKeepsTypedCode(t *testing.T) {
+	h := newFunctionTestHarness(t, api.PlanHobby, RuntimeNode22)
+	problem := api.ErrFunctionHandlerNotFound("/app/handler.js")
+	h.bld.buildErr = problem
+	handler := New(h.store, h.notif, fakePuller{}, h.bld, "./init", h.appsR, silentLogger())
+	handler.WithFunctionRunnerNode22("/runners/node22")
+
+	if err := handler.buildFunctionLayer(context.Background(), h.app, h.dep, h.acct, nil); err == nil {
+		t.Fatal("buildFunctionLayer succeeded with a failing build")
+	}
+	got, err := h.store.DeploymentByID(context.Background(), h.dep.ID)
+	if err != nil {
+		t.Fatalf("DeploymentByID: %v", err)
+	}
+	if got.Status != state.DeployFailed {
+		t.Fatalf("status = %s, want failed", got.Status)
+	}
+	if got.ErrorCode != api.CodeFunctionHandlerNotFound || got.Error != problem.Detail {
+		t.Fatalf("error = %q (%s), want the problem's code and detail %q", got.Error, got.ErrorCode, problem.Detail)
+	}
+	if got.ErrorHint == "" || !strings.Contains(got.ErrorFix, "gregale deploy --app") {
+		t.Fatalf("hint = %q fix = %q, want the whycopy hint and the web app fix", got.ErrorHint, got.ErrorFix)
+	}
+}
+
 // equalStrings is a tiny helper kept here so the table assertion above is
 // readable without pulling reflect.DeepEqual into the call.
 func equalStrings(a, b []string) bool {
@@ -2437,6 +2467,102 @@ func TestHandleSnapshotWritten_ManagedCacheCaptureReplacesLiveRow(t *testing.T) 
 		}
 		if live.StorageKey != want {
 			t.Fatalf("cache=%v: live snapshot = %q, want %q", cache, live.StorageKey, want)
+		}
+	}
+}
+
+// adr: 20261116192126 amendment 7 — a managed cache's new capture retires the
+// live captures of other CPU platforms too: they hold older data. An ordinary
+// app keeps one live row per platform.
+func TestHandleSnapshotWritten_ManagedCacheCaptureRetiresOtherPlatforms(t *testing.T) {
+	for _, cache := range []bool{true, false} {
+		ctx := context.Background()
+		store := state.NewMemStore()
+		acct, _ := store.CreateAccount(ctx, "u@example.com", "pro")
+		app, _ := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "sessions", RAMMB: 256})
+		dep, _ := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, ImageDigest: "sha256:abc", Kind: state.DeploymentKindImage})
+		otherKey := state.SnapshotCaptureMemKey(dep.ID, state.SnapshotTierInit, "amd1")
+		if _, err := store.CreateSnapshot(ctx, state.Snapshot{
+			DeploymentID: dep.ID, FCVersion: "firecracker-1.10", MemBytes: 256 << 20,
+			StorageKey: otherKey, Tier: state.SnapshotTierInit, CPUModel: "AMD EPYC",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if cache {
+			if _, err := store.CreateManagedValkeyCache(ctx, state.ManagedValkeyCache{
+				AppID: app.ID, AccountID: acct.ID, MemoryMB: 192, EvictionPolicy: "allkeys-lru",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = store.UpdateDeploymentStatus(ctx, dep.ID, state.DeployLive, "")
+		h := New(store, &fakeNotifier{}, fakePuller{}, &fakeBuilder{}, "./init", t.TempDir(), silentLogger())
+		newKey := state.SnapshotCaptureMemKey(dep.ID, state.SnapshotTierInit, "intel1")
+		h.HandleNotification(ctx, db.Notification{
+			Channel: db.NotifySnapshotWritten,
+			Payload: `{"deployment_id":"` + dep.ID + `","storage_key":"` + newKey + `","mem_bytes":268435456,"fc_version":"firecracker-1.10","cpu_model":"Intel Xeon"}`,
+		})
+		rows, err := state.LiveSnapshotsForTier(ctx, store, dep.ID, state.SnapshotTierInit)
+		if err != nil {
+			t.Fatalf("LiveSnapshotsForTier: %v", err)
+		}
+		var keys []string
+		for _, row := range rows {
+			keys = append(keys, row.StorageKey)
+		}
+		want := []string{newKey, otherKey}
+		if cache {
+			want = []string{newKey}
+		}
+		if len(keys) != len(want) {
+			t.Fatalf("cache=%v: live snapshots = %v, want %v", cache, keys, want)
+		}
+		for _, key := range want {
+			if !slices.Contains(keys, key) {
+				t.Fatalf("cache=%v: live snapshots = %v, want %v", cache, keys, want)
+			}
+		}
+	}
+}
+
+// A park's capture that publishes after a newer VM of the cache began holds
+// older data than that VM: it is retired, and the rows it would have
+// replaced are left to the newer VM's retire (ADR-20261116192126 amendment 7).
+func TestHandleSnapshotWritten_ManagedCacheLateCaptureRetiredWhenNewerVMRuns(t *testing.T) {
+	for _, newerVM := range []bool{true, false} {
+		ctx := context.Background()
+		store := state.NewMemStore()
+		acct, _ := store.CreateAccount(ctx, "u@example.com", "pro")
+		app, _ := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "sessions", RAMMB: 256})
+		dep, _ := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, ImageDigest: "sha256:abc", Kind: state.DeploymentKindImage})
+		if _, err := store.CreateManagedValkeyCache(ctx, state.ManagedValkeyCache{
+			AppID: app.ID, AccountID: acct.ID, MemoryMB: 192, EvictionPolicy: "allkeys-lru",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = store.UpdateDeploymentStatus(ctx, dep.ID, state.DeployLive, "")
+		source, err := store.CreateInstance(ctx, app.ID, dep.ID, string(state.StateSnapshotting), 256, "node-1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if newerVM {
+			if _, err := store.CreateInstance(ctx, app.ID, dep.ID, string(state.StateRunning), 256, "node-1", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h := New(store, &fakeNotifier{}, fakePuller{}, &fakeBuilder{}, "./init", t.TempDir(), silentLogger())
+		key := state.SnapshotCaptureMemKey(dep.ID, state.SnapshotTierInit, "late")
+		payload, _ := json.Marshal(map[string]any{
+			"deployment_id": dep.ID, "source_instance_id": source.ID, "source_started_at": source.StartedAt,
+			"storage_key": key, "mem_bytes": 256 << 20, "fc_version": "firecracker-1.10",
+		})
+		h.HandleNotification(ctx, db.Notification{Channel: db.NotifySnapshotWritten, Payload: string(payload)})
+		rows, err := state.LiveSnapshotsForTier(ctx, store, dep.ID, state.SnapshotTierInit)
+		if err != nil {
+			t.Fatalf("LiveSnapshotsForTier: %v", err)
+		}
+		if want := map[bool]int{true: 0, false: 1}[newerVM]; len(rows) != want {
+			t.Fatalf("newer VM=%v: %d live captures, want %d", newerVM, len(rows), want)
 		}
 	}
 }

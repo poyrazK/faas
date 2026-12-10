@@ -23,7 +23,9 @@ import (
 
 // managedCacheAppRoutes are the mutating app routes a cache still takes.
 var managedCacheAppRoutes = map[string]bool{
-	// A deleted cache comes back with its marker and data snapshot.
+	// A deleted cache comes back with its settings and name. Its data was
+	// deleted with it (its snapshots go at delete), so it starts empty;
+	// gregale app restore says so.
 	"POST /v1/apps/{slug}/restore":       true,
 	"POST /v1/deleted-apps/{id}/restore": true,
 	// Purging a deleted cache frees its name; the name-taken refusal of
@@ -37,6 +39,13 @@ var managedCacheAppRoutes = map[string]bool{
 	"POST /v1/apps/{slug}/alerts/{id}/rotate-secret":   true,
 	"POST /v1/apps/{slug}/alert-presets/{name}/enable": true,
 	"POST /v1/apps/{slug}/alert-presets/{name}/test":   true,
+	// Parking a cache captures its memory like an idle park
+	// (keepsMemoryAtPark), so its data is kept; it stops the billed VM
+	// early, and the Redis journey parks through it (prod rc.391).
+	"POST /v1/apps/{slug}/park": true,
+	// A cache takes no domain (managedCacheDomainProblem), but one attached
+	// before that refusal (prod rc.391) must still come off.
+	"DELETE /v1/domains/{domain}": true,
 }
 
 // refuseManagedCacheAppChange refuses a mutating /v1 app route that
@@ -85,6 +94,18 @@ func (s *server) isManagedCacheApp(ctx context.Context, appID string) bool {
 	return err == nil
 }
 
+// managedCacheDomainProblem refuses a custom domain on a managed cache. The
+// domain routes name the app in the request body, so the URL guard above
+// never saw them and prod rc.391 attached a domain to a cache.
+func (s *server) managedCacheDomainProblem(ctx context.Context, app state.App) *api.Problem {
+	if !s.isManagedCacheApp(ctx, app.ID) {
+		return nil
+	}
+	return api.NewProblem(http.StatusConflict, "managed_cache_app", "Redis-compatible cache",
+		fmt.Sprintf("%s is a Redis-compatible cache; it has no public address, so it takes no custom domain", app.Slug)).
+		WithHint(fmt.Sprintf("Attach the domain to the app that uses the cache; bound apps reach the cache at %s.", api.ManagedValkeyAddr(app.Slug)))
+}
+
 func readOnlyMethod(method string) bool {
 	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
 }
@@ -101,12 +122,12 @@ func (s *server) managedCacheAlertProblem(ctx context.Context, appID, slug, metr
 	cacheMetric := api.IsCacheAlertMetric(metric)
 	switch {
 	case isCache && !cacheMetric:
-		return api.NewProblem(http.StatusConflict, "managed_cache_app", "Managed Redis cache",
-			fmt.Sprintf("%s is a managed Redis cache; it takes only the %s, %s and %s alert metrics", slug,
+		return api.NewProblem(http.StatusConflict, "managed_cache_app", "Redis-compatible cache",
+			fmt.Sprintf("%s is a Redis-compatible cache; it takes only the %s, %s and %s alert metrics", slug,
 				api.AlertMetricCacheMemoryUsedPct, api.AlertMetricCacheEvictedKeys, api.AlertMetricCacheResets)).
 			WithHint(fmt.Sprintf("Use --metric %s, or gregale alert preset enable cache_memory_high --app %s.", api.AlertMetricCacheMemoryUsedPct, slug))
 	case cacheMetric && !isCache:
-		return api.ErrAlertRuleInvalid(metric + " alerts are for managed Redis caches; set the rule on the cache's name")
+		return api.ErrAlertRuleInvalid(metric + " alerts are for Redis-compatible caches; set the rule on the cache's name")
 	}
 	return nil
 }
@@ -121,6 +142,6 @@ func errManagedCacheAppRoute(name, pattern string) *api.Problem {
 	case strings.Contains(pattern, "/deploy") || strings.Contains(pattern, "/release") || strings.Contains(pattern, "/rollback"):
 		hint = fmt.Sprintf("The cache's image and command are managed. Run gregale redis update %s to move it to the current Valkey release, or gregale redis resize %s to change its size; both keep its data.", name, name)
 	}
-	return api.NewProblem(http.StatusConflict, "managed_cache_app", "Managed Redis cache",
-		fmt.Sprintf("%s is a managed Redis cache; app commands cannot change it", name)).WithHint(hint)
+	return api.NewProblem(http.StatusConflict, "managed_cache_app", "Redis-compatible cache",
+		fmt.Sprintf("%s is a Redis-compatible cache; app commands cannot change it", name)).WithHint(hint)
 }

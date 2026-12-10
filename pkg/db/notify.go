@@ -716,6 +716,11 @@ const (
 	// analytics cohort (payload: environment id). gatewayd empties its
 	// X-Faas-Flag-Cohorts cache (ADR 20261119102741 §4).
 	NotifyAnalyticsCohortsChanged = "analytics_cohorts_changed"
+	// NotifyConsumerCredentialsChanged fires when apid declares or removes
+	// an app's consumer credential field or a consumer's value (payload:
+	// app id). gatewayd drops that app's credential cache
+	// (ADR-20261206150000).
+	NotifyConsumerCredentialsChanged = "consumer_credentials_changed"
 	// NotifyEnvironmentWorkloadImage is a durable apid-to-imaged handoff
 	// for a held GitOps candidate. The deployment row carries its authority;
 	// receiving this event never authorizes priming or live activation.
@@ -747,6 +752,11 @@ const (
 	// NotifyEventSubscriptionChanged wakes event-routing workers after a
 	// manifest deploy creates or compensates a durable subscription row.
 	NotifyEventSubscriptionChanged = "event_subscription_changed"
+	// NotifyReleaseEventRoutingChanged wakes the release routing revision watcher.
+	NotifyReleaseEventRoutingChanged = "release_event_routing_changed"
+
+	// NotifyReleaseEventRoutingHandlerRetryReady wakes the handler retry worker when delivery capacity becomes available.
+	NotifyReleaseEventRoutingHandlerRetryReady = "release_event_routing_handler_retry_ready"
 	// NotifyEventPublished carries a small wake marker for the scheduler's
 	// durable fanout outbox. The payload is not the event envelope.
 	NotifyEventPublished = "event_published"
@@ -1114,6 +1124,22 @@ const (
 	// The agentd replica holding the session renews its lease at once; the
 	// lease renewal every third of its TTL stays the fallback.
 	NotifySandboxSessionRequest = "sandbox_session_request"
+
+	// NotifySandboxActionCreated carries a session id after apid records an
+	// action on it, and NotifySandboxActionEnded one after agentd records an
+	// action's end (ADR-20261124075005 amendment 20). The first wakes the
+	// agentd replica holding the session to send the action at once, the
+	// second wakes apid to deliver the result. Both are nudges over
+	// sandbox_actions rows: agentd's ActionTick and apid's
+	// sandboxActionInterval polls stay the fallback for a lost one.
+	NotifySandboxActionCreated = "sandbox_action_created"
+	NotifySandboxActionEnded   = "sandbox_action_ended"
+
+	// NotifySandboxSessionClaimable is sent, with no payload, by a trigger on
+	// sandbox_sessions when a session becomes queued or a paused one is asked
+	// to resume (ADR-20261124075005 amendment 21). agentd claims at once
+	// rather than on its next poll, which stays the fallback.
+	NotifySandboxSessionClaimable = "sandbox_session_claimable"
 )
 
 // Subscribe holds a dedicated connection on the pool in LISTEN state for the

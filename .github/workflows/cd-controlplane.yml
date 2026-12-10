@@ -1245,7 +1245,7 @@ jobs:
           # atomic, cluster-version-independent update and pg_reload_conf
           # applies it without restarting the database.
           read -r -d '' archive_command <<'ARCHIVE_COMMAND' || true
-          if test ! -f /var/lib/pgsql/archive/%f; then cp %p /var/lib/pgsql/archive/%f || exit 1; fi; if test -r /var/lib/pgsql/backup-rclone.conf && grep -Fqx '[offhostbox]' /var/lib/pgsql/backup-rclone.conf; then /usr/local/lib/faas/faas-rclone-backup-identity.py copyto /var/lib/pgsql/archive/%f "offhostbox:faas-pg-wal/%f" --config=/var/lib/pgsql/backup-rclone.conf --stats=0 --quiet && touch /var/lib/pgsql/archive/.offhost-last-success || echo "off-host WAL push failed for %f" >&2; fi; exit 0
+          if test ! -f /var/lib/pgsql/archive/%f; then cp %p /var/lib/pgsql/archive/%f || exit 1; fi; if test ! -e /var/lib/pgsql/offhost-wal-withheld && test -r /var/lib/pgsql/backup-rclone.conf && grep -Fqx '[offhostbox]' /var/lib/pgsql/backup-rclone.conf; then /usr/local/lib/faas/faas-rclone-backup-identity.py copyto /var/lib/pgsql/archive/%f "offhostbox:faas-pg-wal/%f" --config=/var/lib/pgsql/backup-rclone.conf --stats=0 --quiet && touch /var/lib/pgsql/archive/.offhost-last-success || echo "off-host WAL push failed for %f" >&2; fi; exit 0
           ARCHIVE_COMMAND
           runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 \
             --set=archive_command="$archive_command" <<'SQL'
@@ -1775,13 +1775,20 @@ jobs:
           # the complete target and metering gate after cd-compute succeeds.
           # `compute` lists every HTTP-SD job of prometheus.yml.j2's
           # control-plane block, including the compute-node app edge.
+          # The egress gateways' jobs are left out too: no release pipeline
+          # deploys the gateways, and their own alerts cover them
+          # (ADR-20261117185346 amendment 2026-11-19).
           # The optional daemons were restarted by the steps above, so a
           # release that fixes one is not gated on its previous failed start
           # (rc.300 left mcp-bridged down and rc.301 failed here).
+          # The compute set names scrape jobs; node agentproxyd targets
+          # (job_name agentproxyd-node) carry job="agentproxyd" from apid's
+          # discovery, so the "agentproxyd" entry is the one that skips them
+          # (ADR-20261117185346 N6).
           targets_healthy=0
           for _ in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:9095/api/v1/targets |
-              python3 -c 'import json,sys; compute={"gatewayd-internal","vmmd","imaged","builderd","node-compute","realtimed","schedd-compute","gatewayd-public-edge","cloudflared","s3-gatewayd-compute","cloudflared-s3","promtail-compute"}; targets=json.load(sys.stdin)["data"]["activeTargets"]; control=[t for t in targets if t.get("labels",{}).get("job") not in compute]; raise SystemExit(0 if control and all(t.get("health") == "up" for t in control) else 1)'; then
+              python3 -c 'import json,sys; compute={"gatewayd-internal","vmmd","imaged","builderd","node-compute","realtimed","schedd-compute","gatewayd-public-edge","cloudflared","s3-gatewayd-compute","cloudflared-s3","promtail-compute","promtail-egress-gateway","agentproxyd","agentproxyd-node"}; targets=json.load(sys.stdin)["data"]["activeTargets"]; control=[t for t in targets if t.get("labels",{}).get("job") not in compute]; raise SystemExit(0 if control and all(t.get("health") == "up" for t in control) else 1)'; then
               targets_healthy=1
               break
             fi

@@ -73,7 +73,7 @@ class AlertRuleResponse:
     observed_incidents: list[AlertObservedIncident] | Unset = UNSET
     """Latest observation-only incidents, most recent first. Included in the individual rule response."""
     observation_coverage: AlertObservationCoverage | Unset = UNSET
-    """Recorded live Observe only checks during the 24 hours before this response."""
+    """Live Observe only coverage for the current observation session over the preceding 24 hours."""
     mcp_readiness_scope: str | Unset = UNSET
     """Immutable readiness environment selector. Omitted or empty means every environment; default selects only
     default. Valid only for mcp_readiness_unhealthy."""
@@ -88,8 +88,8 @@ class AlertRuleResponse:
     """Immutable subscription selector. Required only for event consumer metrics; webhook action and windows up to
     24h are required."""
     edge_rule_id: UUID | Unset = UNSET
-    """Immutable edge rule selector for edge_rule_hits, edge_rule_log_hits and edge_rule_activity; absent means
-    every rule of the app."""
+    """Edge rule selector. Required for cache_refresh_wakes and must reference a cache rule on the app. Edge-rule
+    hit metrics may omit it to count all app rules."""
     post_deploy_rollback_window_seconds: int | Unset = UNSET
     """Configured completed-release rollback eligibility window in seconds; 0 is disabled. Acceptance requires
     deployment-specific error_rate_pct or boot_failures evidence, a gt or gte comparison, and recorded predecessor

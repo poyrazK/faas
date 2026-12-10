@@ -18,6 +18,7 @@ def _get_kwargs(
     slug: str,
     environment: str,
     *,
+    postgres: bool | Unset = UNSET,
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
     from_: str | Unset = UNSET,
@@ -25,6 +26,8 @@ def _get_kwargs(
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
+
+    params["postgres"] = postgres
 
     params["before"] = before
 
@@ -70,6 +73,11 @@ def _parse_response(
 
         return response_401
 
+    if response.status_code == 403:
+        response_403 = Problem.from_dict(response.json())
+
+        return response_403
+
     if response.status_code == 404:
         response_404 = Problem.from_dict(response.json())
 
@@ -79,6 +87,11 @@ def _parse_response(
         response_429 = Problem.from_dict(response.json())
 
         return response_429
+
+    if response.status_code == 503:
+        response_503 = Problem.from_dict(response.json())
+
+        return response_503
 
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
@@ -102,6 +115,7 @@ def sync_detailed(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    postgres: bool | Unset = UNSET,
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
     from_: str | Unset = UNSET,
@@ -115,6 +129,7 @@ def sync_detailed(
     Args:
         slug (str):
         environment (str):
+        postgres (bool | Unset):
         before (str | Unset):
         limit (int | Unset):  Default: 50.
         from_ (str | Unset):
@@ -131,6 +146,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         environment=environment,
+        postgres=postgres,
         before=before,
         limit=limit,
         from_=from_,
@@ -149,6 +165,7 @@ def sync(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    postgres: bool | Unset = UNSET,
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
     from_: str | Unset = UNSET,
@@ -162,6 +179,7 @@ def sync(
     Args:
         slug (str):
         environment (str):
+        postgres (bool | Unset):
         before (str | Unset):
         limit (int | Unset):  Default: 50.
         from_ (str | Unset):
@@ -179,6 +197,7 @@ def sync(
         slug=slug,
         environment=environment,
         client=client,
+        postgres=postgres,
         before=before,
         limit=limit,
         from_=from_,
@@ -191,6 +210,7 @@ async def asyncio_detailed(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    postgres: bool | Unset = UNSET,
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
     from_: str | Unset = UNSET,
@@ -204,6 +224,7 @@ async def asyncio_detailed(
     Args:
         slug (str):
         environment (str):
+        postgres (bool | Unset):
         before (str | Unset):
         limit (int | Unset):  Default: 50.
         from_ (str | Unset):
@@ -220,6 +241,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         environment=environment,
+        postgres=postgres,
         before=before,
         limit=limit,
         from_=from_,
@@ -236,6 +258,7 @@ async def asyncio(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    postgres: bool | Unset = UNSET,
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
     from_: str | Unset = UNSET,
@@ -249,6 +272,7 @@ async def asyncio(
     Args:
         slug (str):
         environment (str):
+        postgres (bool | Unset):
         before (str | Unset):
         limit (int | Unset):  Default: 50.
         from_ (str | Unset):
@@ -267,6 +291,7 @@ async def asyncio(
             slug=slug,
             environment=environment,
             client=client,
+            postgres=postgres,
             before=before,
             limit=limit,
             from_=from_,

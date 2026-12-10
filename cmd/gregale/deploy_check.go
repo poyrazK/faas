@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/projectsetup"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 )
 
@@ -55,8 +56,10 @@ func cmdDeployCheck(args []string) int {
 	fs.BoolVar(&request.SyncConfig, "sync-config", false, "check synchronized environment promotion configuration")
 	configFile := fs.String("config-file", "", "proposed paired non-secret release configuration")
 	secretsFile := fs.String("secrets-file", "", "proposed secret file; only key names leave this machine")
+	dockerConfig := fs.String("docker-config", "", "with --atomic, read Compose image tags with this Docker config (default ~/.docker)")
+	localImages := fs.Bool("local-images", false, "with --atomic, check the services `deploy --local-images` would upload from local Docker")
 	if fs.Parse(args) != nil || fs.NArg() != 0 || !*project {
-		PrintUsage(osStderr, "usage: gregale deploy check --project [--project-slug SLUG] [--path DIR] [--atomic --verify] [--from ENV --env ENV --sync-config] [--json]", "deploy")
+		PrintUsage(osStderr, "usage: gregale deploy check --project [--project-slug SLUG] [--path DIR] [--atomic [--verify] [--local-images] [--docker-config DIR]] [--from ENV --env ENV --sync-config] [--json]", "deploy")
 		return 1
 	}
 	if request.FromEnvironment != "" && (*path != "" || *configFile != "" || *secretsFile != "" || *source != "auto" || *worktree) {
@@ -100,13 +103,35 @@ func cmdDeployCheck(args []string) int {
 		if modeErr != nil {
 			return printErr("Invalid source selection", modeErr)
 		}
-		selected, cleanup, sourceErr := deploymentCheckSource(root, *path, mode)
+		selected, cleanup, sourceErr := deploymentCheckSource(root, *path, mode, request.Atomic)
 		if sourceErr != nil {
 			return printErr("Cannot inspect selected source", sourceErr)
 		}
 		defer cleanup()
 		if err = deploymentCheckWorkloads(selected, *secretsFile, func() api.Limits { return deployCheckLimits(client) }, &request); err != nil {
 			return printErr("Cannot inspect project", err)
+		}
+		if *localImages && !request.Atomic {
+			return printErr("Invalid flags", errors.New("--local-images applies to an --atomic check"))
+		}
+		if request.Atomic {
+			// Pin image tags and name the local uploads as the release
+			// would, so the check judges the images the release deploys.
+			local := map[string]bool{}
+			if *localImages {
+				images, imagesErr := previewComposeLocalImages(context.Background(), selected, nil, nil)
+				if imagesErr != nil {
+					return printErr("Could not read local images", imagesErr)
+				}
+				for _, image := range images {
+					request.LocalImages = append(request.LocalImages, image.service)
+					local[strings.ToLower(image.service)] = true
+				}
+			}
+			resolver := oci.NewRegistryClient(oci.WithHTTPClient(oci.NewEgressHTTPClient()))
+			if request.ImagePins, err = resolveAtomicImagePins(context.Background(), selected, local, resolver, dockerConfigImageCredentials(*dockerConfig)); err != nil {
+				return printErr("Could not pin image tags", err)
+			}
 		}
 	}
 	result, err := client.CheckProjectDeployment(context.Background(), *slug, request)
@@ -123,9 +148,15 @@ func cmdDeployCheck(args []string) int {
 	return deploymentCheckExitCode(result)
 }
 
-func deploymentCheckSource(root, sourcePath string, mode deploySourceMode) (string, func(), error) {
+func deploymentCheckSource(root, sourcePath string, mode deploySourceMode, atomic bool) (string, func(), error) {
+	checkWorktree := func() (string, func(), error) {
+		if !atomic {
+			return root, func() {}, nil
+		}
+		return atomicDeploymentCheckSource(root, "")
+	}
 	if mode == deploySourceWorktree {
-		return root, func() {}, nil
+		return checkWorktree()
 	}
 	var provenance zeroConfigProvenance
 	var ok bool
@@ -138,12 +169,41 @@ func deploymentCheckSource(root, sourcePath string, mode deploySourceMode) (stri
 	}
 	if !ok {
 		if mode == deploySourceAuto && (errors.Is(err, ErrNotInGitRepo) || errors.Is(err, ErrNoGitRemote)) {
-			return root, func() {}, nil
+			return checkWorktree()
 		}
 		return "", nil, err
 	}
-	_, selected, cleanup, err := materializeCommittedGitSource(provenance, root, "", sourcePath, "")
-	return selected, cleanup, err
+	archive, selected, cleanup, err := materializeCommittedGitSource(provenance, root, "", sourcePath, "")
+	if err != nil || !atomic {
+		return selected, cleanup, err
+	}
+	defer cleanup()
+	return atomicDeploymentCheckSource(selected, archive)
+}
+
+// Readiness inspects a local copy of the same archive that deploy would send.
+// This honors ignore rules and regularizes in-tree links just as deploy does.
+func atomicDeploymentCheckSource(root, gitArchive string) (string, func(), error) {
+	const capMB = int(deployArchiveMaxCompressedBytes >> 20)
+	var packed string
+	var err error
+	if gitArchive != "" {
+		packed, _, _, err = packGitArchive(gitArchive, capMB, modeWarn, nil, dockerfileSource(root))
+	} else {
+		excludes, _ := excludeDeployCredentials(root, dockerfileSource(root))
+		overrides, findings, scanErr := scanAndRedactEnvFiles(root, modeWarn)
+		_, scanErr = withoutExcludedFindings(root, excludes, findings, scanErr)
+		if scanErr != nil {
+			return "", nil, scanErr
+		}
+		packed, _, _, err = autoPackSource(root, root, false, capMB, overrides, excludes...)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = os.Remove(packed) }()
+	_, source, cleanup, err := materializeDeployArchive(packed)
+	return source, cleanup, err
 }
 
 // deployCheckLimits are the account plan's limits, which bound the Compose
@@ -203,7 +263,17 @@ func deploymentCheckWorkloads(root, secretsFile string, limits func() api.Limits
 				keys = append(keys, key)
 			}
 		}
-		item := api.ProjectDeploymentCheckWorkload{Workload: reposcan.PlanWorkload(workload), CommandShell: workload.CommandShell, ReleaseCommand: workload.ReleaseCommand, ReleaseCommandShell: workload.ReleaseCommandShell, ProvidedKeys: keys}
+		item := reposcan.DeploymentCheckWorkload(workload)
+		item.ProvidedKeys = keys
+		if request.Atomic && workload.Image != "" {
+			present, err := gregalemanifest.HasSourceManifest(fsys, workload.RootDir)
+			if err != nil {
+				return errors.New("the workload source could not be checked for a Gregale manifest")
+			}
+			item.SourceManifestPresent = &present
+			request.Workloads = append(request.Workloads, item)
+			continue
+		}
 		manifest, present, err := gregalemanifest.Load(filepath.Join(root, filepath.FromSlash(workload.RootDir)))
 		if err != nil {
 			return errors.New("a workload manifest could not be parsed")

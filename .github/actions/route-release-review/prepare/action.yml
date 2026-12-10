@@ -1,0 +1,62 @@
+name: "Prepare Gregale route release review"
+description: "Find the scoped baseline and closed window from a candidate's canary traffic"
+
+inputs:
+  app:
+    description: "Gregale app slug"
+    required: true
+  environment:
+    description: "Registered environment slug or explicit default"
+    required: true
+  candidate:
+    description: "Candidate deployment UUID or compact deployment ID from the deploy Action"
+    required: true
+  api-key:
+    description: "Gregale bearer authorized to read the app and environment"
+    required: true
+  rollout-timeout-seconds:
+    description: "Time to allow for the remaining rollout, in addition to the 33-minute evidence settlement allowance"
+    required: false
+    default: "1200"
+  api-base:
+    description: "Trusted Gregale API origin"
+    required: false
+    default: "https://api.gregale.dev"
+  cli:
+    description: "Path to an installed Gregale CLI with route reviews prepare support"
+    required: false
+    default: "gregale"
+
+outputs:
+  status:
+    description: "Window status reported by Gregale or failed"
+    value: ${{ steps.prepare.outputs.status }}
+  baseline:
+    description: "Canonical baseline deployment UUID"
+    value: ${{ steps.prepare.outputs.baseline }}
+  candidate:
+    description: "Canonical candidate deployment UUID"
+    value: ${{ steps.prepare.outputs.candidate }}
+  from:
+    description: "Inclusive RFC3339 start of the selected canary window"
+    value: ${{ steps.prepare.outputs.from }}
+  until:
+    description: "Exclusive RFC3339 end of the selected canary window"
+    value: ${{ steps.prepare.outputs.until }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Read the settled canary window
+      id: prepare
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        GREGALE_TOKEN: ${{ inputs.api-key }}
+        GREGALE_API_URL: ${{ inputs.api-base }}
+        REVIEW_CLI: ${{ inputs.cli }}
+        REVIEW_APP: ${{ inputs.app }}
+        REVIEW_ENVIRONMENT: ${{ inputs.environment }}
+        REVIEW_CANDIDATE: ${{ inputs.candidate }}
+        REVIEW_ROLLOUT_TIMEOUT_SECONDS: ${{ inputs.rollout-timeout-seconds }}
+      run: python3 "$ACTION_PATH/../src/review.py" --prepare

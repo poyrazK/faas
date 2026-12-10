@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -23,12 +24,18 @@ const (
 const AgentApprovalBudget = "budget"
 
 // AgentApprovalUndo is an agent applying an undo of its own changes
-// (ADR-20261112080601 §4). It always asks; a connection cannot opt out.
+// (ADR-20261112080601 §4). Since ADR-20261104140058 amendment 2026-12-06 it
+// is a category a connection may choose; it also asks wherever production
+// or delete does.
 const AgentApprovalUndo = "undo"
 
-// AgentApprovalCategories lists every category, in display order. An agent
-// connection that chose none gets all of them.
-var AgentApprovalCategories = []string{AgentApprovalDelete, AgentApprovalProduction, AgentApprovalCredentials, AgentApprovalBilling}
+// AgentApprovalCategories lists every category, in display order.
+var AgentApprovalCategories = []string{AgentApprovalDelete, AgentApprovalProduction, AgentApprovalCredentials, AgentApprovalBilling, AgentApprovalUndo}
+
+// DefaultAgentApprovalCategories is what a connection that chose no
+// categories asks for when its account set no default: agents act alone
+// except where money moves (ADR-20261104140058 amendment 2026-12-06).
+var DefaultAgentApprovalCategories = []string{AgentApprovalBilling}
 
 // Agent approval request states.
 const (
@@ -115,7 +122,39 @@ type AgentApprovalResponse struct {
 	Note string `json:"note,omitempty"`
 	// Reason is what the agent said the request is for, when it said
 	// (ADR-20261110182236). Untrusted agent text.
-	Reason string `json:"reason,omitempty"`
+	Reason              string                       `json:"reason,omitempty"`
+	ComparisonExecution *ComparisonApprovalExecution `json:"comparison_execution,omitempty"`
+}
+
+const (
+	ComparisonApprovalQueued   = "queued"
+	ComparisonApprovalApplying = "applying"
+	ComparisonApprovalApplied  = "applied"
+	ComparisonApprovalStale    = "stale"
+	ComparisonApprovalBlocked  = "blocked"
+	ComparisonApprovalExpired  = "expired"
+)
+
+// ComparisonApprovalExecution tracks the exact canary advance accepted in the browser.
+type ComparisonApprovalExecution struct {
+	Status  string `json:"status"`
+	AuditID string `json:"audit_id,omitempty"`
+	Code    string `json:"code,omitempty"`
+}
+
+func (e ComparisonApprovalExecution) Problem() *Problem {
+	switch e.Status {
+	case ComparisonApprovalStale:
+		return ComparisonCanaryAdvanceChanged()
+	case ComparisonApprovalBlocked:
+		return NewProblem(http.StatusConflict, e.Code, "Approved advance blocked",
+			"Open the approval page or release timeline to review this advance.")
+	case ComparisonApprovalExpired:
+		return NewProblem(http.StatusGone, CodeApprovalExpired, "Approved advance expired",
+			"Gregale did not apply this advance before its approval expired. Review the current stage before asking again.")
+	default:
+		return nil
+	}
 }
 
 // AgentApprovalChannelsRequest replaces the notification channels that get
@@ -181,3 +220,30 @@ func (c *Client) SetAgentApprovalChannels(ctx context.Context, channels []string
 	err := c.do(ctx, "PUT", "/v1/agent-approvals/channels", AgentApprovalChannelsRequest{Channels: channels}, &out)
 	return out, err
 }
+
+// AgentApprovalSettingsRequest chooses the kinds of action a person must
+// approve (ADR-20261104140058 amendment 2026-12-06): category names, or
+// "all" or "none" alone.
+type AgentApprovalSettingsRequest struct {
+	ApprovalCategories []string `json:"approval_categories"`
+}
+
+// AgentApprovalSettingsResponse is the approval setting that applies to the
+// account's connections or to one connection.
+type AgentApprovalSettingsResponse struct {
+	// ConnectionID names the connection; empty for the account default.
+	ConnectionID string `json:"connection_id,omitempty"`
+	// ApprovalCategories is what applies, the organization's floor included.
+	ApprovalCategories []string `json:"approval_categories"`
+	// Source says where it comes from: connection, account or default.
+	Source string `json:"source"`
+	// Floor is the organization's minimum, when it set one.
+	Floor []string `json:"floor,omitempty"`
+}
+
+// Sources of an approval setting.
+const (
+	AgentApprovalSourceConnection = "connection"
+	AgentApprovalSourceAccount    = "account"
+	AgentApprovalSourceDefault    = "default"
+)

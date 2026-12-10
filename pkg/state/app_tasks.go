@@ -22,10 +22,21 @@ const (
 	AppTaskKindManual  AppTaskKind = "manual"
 	AppTaskKindRelease AppTaskKind = "release"
 	AppTaskKindCron    AppTaskKind = "cron"
+	// AppTaskKindSchema runs a migration script on demand through the
+	// reserved SQL built-in with one migration credential
+	// (ADR-20261201151132). Like a release task it is serialized per app
+	// scope and counted by the rollback guard.
+	AppTaskKindSchema AppTaskKind = "schema"
 )
 
 func (k AppTaskKind) Valid() bool {
-	return k == AppTaskKindManual || k == AppTaskKindRelease || k == AppTaskKindCron
+	return k == AppTaskKindManual || k == AppTaskKindRelease || k == AppTaskKindCron || k == AppTaskKindSchema
+}
+
+// ChangesSchema reports a task that receives migration credentials and is
+// serialized and counted as a database change: release and schema tasks.
+func (k AppTaskKind) ChangesSchema() bool {
+	return k == AppTaskKindRelease || k == AppTaskKindSchema
 }
 
 // AppTaskStatus is the durable scheduler lifecycle from ADR-230.
@@ -99,6 +110,9 @@ type AppTask struct {
 	// (ADR-230): it starts only while fewer than RunLimit of the account's
 	// capped tasks are restoring or running. Nil is not gated.
 	RunLimit *int
+
+	// In-memory equivalent of migration_task_postgres_evidence.
+	migrationPostgres *ReleasePostgresBindings
 }
 
 const (
@@ -298,6 +312,18 @@ func resolveCreateAppTask(params CreateAppTaskParams) (CreateAppTaskParams, erro
 	}
 	if err := validateAppTaskCommand(params.Command); err != nil {
 		return CreateAppTaskParams{}, err
+	}
+	// ADR-20261204214006: the database task SQL built-in never runs as an app
+	// task; only a database task, which owns no app, may run it.
+	if api.IsPostgresTaskSQLCommand(params.Command) {
+		return CreateAppTaskParams{}, fmt.Errorf("%w: the database task SQL built-in never runs as an app task", ErrAppTaskInvalid)
+	}
+	// ADR-20261201151132: a schema task runs only the SQL built-in, without a
+	// tty, and the SQL built-in runs only as a schema task, because the task
+	// receives a migration credential.
+	if (params.Kind == AppTaskKindSchema) != api.IsAppTaskSQLCommand(params.Command) ||
+		params.Kind == AppTaskKindSchema && (params.Interactive == nil || !api.ValidAppTaskSQLCommand(params.Command, params.CommandShell, true, params.Interactive.TTY)) {
+		return CreateAppTaskParams{}, fmt.Errorf("%w: schema tasks run only the interactive SQL built-in", ErrAppTaskInvalid)
 	}
 	if params.CommandShell && len(params.Command) != 1 {
 		return CreateAppTaskParams{}, fmt.Errorf("%w: shell commands must be stored as one command string", ErrAppTaskInvalid)

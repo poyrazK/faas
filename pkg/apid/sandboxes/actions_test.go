@@ -63,7 +63,7 @@ func (f *fakeStore) ListSandboxActions(_ context.Context, _, sessionID string, b
 	for i := len(f.apiActions) - 1; i >= 0 && len(out) < limit; i-- {
 		a := f.apiActions[i]
 		if a.session == sessionID && (before == 0 || a.seq < before) {
-			out = append(out, agentstore.SandboxActionSummary{Seq: a.seq, Kind: a.kind, Args: a.args, State: agentstore.SandboxActionPending})
+			out = append(out, agentstore.SandboxActionSummary{ID: fmt.Sprintf("act-%s-%d", a.session, a.seq), Seq: a.seq, Kind: a.kind, Args: a.args, State: agentstore.SandboxActionPending})
 		}
 	}
 	return out, nil
@@ -171,6 +171,23 @@ func TestCreateActionBoundsActionsPerSession(t *testing.T) {
 	}
 }
 
+// A session refused at its own max_actions gets a problem naming that cap,
+// not the plan's (ADR-20261203195815 §4).
+func TestCreateActionPastSessionCapNamesIt(t *testing.T) {
+	f := actionsFixture(t)
+	f.store.actionErr = &agentstore.SandboxActionsFullError{Limit: 20}
+	w, _ := f.act(t, "sbx-web", `{"kind":"snapshot"}`, "")
+	var p struct {
+		Code     string `json:"code"`
+		Limit    int    `json:"limit"`
+		Observed int    `json:"observed"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || w.Code != http.StatusForbidden || p.Code != api.CodeAgentLimit ||
+		p.Limit != 20 || p.Observed != 21 || !strings.Contains(w.Body.String(), "max_actions") {
+		t.Fatalf("an action past the session's cap = %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestCreateActionKeyReusedWithOtherArgs(t *testing.T) {
 	f := actionsFixture(t)
 	f.act(t, "sbx-web", `{"kind":"navigate","url":"https://example.com/a"}`, "k-1")
@@ -239,3 +256,41 @@ func TestActionResultWaits(t *testing.T) {
 }
 
 func decode(b []byte, out any) error { return json.Unmarshal(b, out) }
+
+// adr: 20261202083459 §4 — an mcp action records its Playwright MCP tool
+// and canonical arguments, so a retry with the same call is the same action;
+// the screenshot tool always keeps the viewport; other kinds take neither.
+func TestCreateActionRecordsMCPCalls(t *testing.T) {
+	f := actionsFixture(t)
+	body := `{"kind":"mcp","tool":"browser_click","arguments":{ "target":"e12", "doubleClick":true },"max_chars":20000}`
+	w, a := f.act(t, "sbx-web", body, "k-mcp")
+	if w.Code != http.StatusAccepted || a.Kind != api.SandboxBrowserActionMCP {
+		t.Fatalf("create = %d %s", w.Code, w.Body.String())
+	}
+	got := f.store.apiActions[0].args
+	if got.Tool != "browser_click" || got.Arguments != `{"doubleClick":true,"target":"e12"}` || got.MaxChars != 20000 || got.Screenshot {
+		t.Fatalf("recorded %+v", got)
+	}
+	reordered := `{"kind":"mcp","tool":"browser_click","arguments":{"doubleClick":true,"target":"e12"},"max_chars":20000}`
+	if w, again := f.act(t, "sbx-web", reordered, "k-mcp"); w.Code != http.StatusAccepted || !again.Existing {
+		t.Fatalf("a retry with the arguments reordered = %d %+v", w.Code, again)
+	}
+	if w, _ := f.act(t, "sbx-web", `{"kind":"mcp","tool":"browser_take_screenshot"}`, ""); w.Code != http.StatusAccepted ||
+		!f.store.apiActions[1].args.Screenshot || f.store.apiActions[1].args.Arguments != "{}" {
+		t.Fatalf("screenshot = %d %+v", w.Code, f.store.apiActions[1].args)
+	}
+	for _, tc := range []struct{ name, body, detail string }{
+		{"a code-running tool", `{"kind":"mcp","tool":"browser_evaluate","arguments":{"function":"() => document.cookie"}}`, "tool must be one of"},
+		{"a file-writing argument", `{"kind":"mcp","tool":"browser_snapshot","arguments":{"filename":"/workspace/x"}}`, "takes only"},
+		{"arguments that are not an object", `{"kind":"mcp","tool":"browser_snapshot","arguments":[1]}`, "JSON object"},
+		{"a private url", `{"kind":"mcp","tool":"browser_navigate","arguments":{"url":"http://10.0.0.1/"}}`, "public host"},
+		{"a tool on another kind", `{"kind":"snapshot","tool":"browser_snapshot"}`, "go with kind mcp"},
+	} {
+		if w, _ := f.act(t, "sbx-web", tc.body, ""); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.detail) {
+			t.Errorf("%s: %d %s", tc.name, w.Code, w.Body.String())
+		}
+	}
+	if len(f.store.apiActions) != 2 {
+		t.Fatalf("a refused mcp action was recorded: %+v", f.store.apiActions)
+	}
+}

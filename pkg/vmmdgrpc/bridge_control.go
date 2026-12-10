@@ -5,13 +5,12 @@ package vmmdgrpc
 // starts each instance bridge unit with a control socket, keeps one
 // connection to it, and periodically compares the bridge's counters with its
 // own activity tracker. It decides nothing from the bridge's counters yet:
-// the comparison (instance_bridge_activity_checks_total) shows whether they
+// the comparison (vmmd_instance_bridge_activity_checks_total) shows whether they
 // can replace the tracker once forwards stop passing through vmmd (P2).
 
 import (
 	"context"
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"time"
@@ -39,11 +38,27 @@ const (
 )
 
 var instanceBridgeActivityChecks = prometheus.NewCounterVec(prometheus.CounterOpts{
-	Name: "instance_bridge_activity_checks_total",
+	Name: "vmmd_instance_bridge_activity_checks_total",
 	Help: "Shadow comparisons of an instance bridge's activity counters with vmmd's activity tracker, by result (connection-survival ADR P1d).",
 }, []string{"result"})
 
-func init() { prometheus.MustRegister(instanceBridgeActivityChecks) }
+// RegisterInstanceBridgeMetrics adds the shadow comparison counter to reg,
+// which must be a registry vmmd's /metrics serves (its ops registry). Every
+// result starts at zero so a scrape shows the series before the first check.
+func RegisterInstanceBridgeMetrics(reg prometheus.Registerer) error {
+	for _, r := range []string{bridgeActivityAgree, bridgeActivityBridgeBusy, bridgeActivityVMMDBusy, bridgeActivityError} {
+		instanceBridgeActivityChecks.WithLabelValues(r)
+	}
+	for op, results := range instanceBridgeGateResults {
+		for _, r := range results {
+			instanceBridgeGateOps.WithLabelValues(op, r)
+		}
+	}
+	if err := reg.Register(instanceBridgeActivityChecks); err != nil {
+		return err
+	}
+	return reg.Register(instanceBridgeGateOps)
+}
 
 // instanceBridgeControlEnabled reports whether bridge units get a control
 // socket. It needs bridge units: only they have a socket directory of their
@@ -82,43 +97,77 @@ func (m *streamBridgeManager) connectControl(ctx context.Context, entry *streamB
 		// An adopted bridge started before the switch was on serves none.
 		return
 	}
-	client, err := dialBridgeControl(ctx, entry)
+	client, gate, err := dialBridgeControlProbingGate(ctx, entry)
 	if err != nil {
 		instanceBridgeActivityChecks.WithLabelValues(bridgeActivityError).Inc()
 		m.log.Debug("vmmd: instance bridge control unavailable", "instance", entry.instance, "err", err)
 		return
 	}
 	m.mu.Lock()
+	entry.gate = gate != ""
+	m.mu.Unlock()
+	if !m.installControl(entry, client) {
+		return
+	}
+	if gate != "" {
+		m.syncGate(ctx, entry, client, gate)
+	}
+}
+
+// dialBridgeControlProbingGate connects to entry's control socket and asks
+// for the gate state, which tells a gate-capable bridge (P1d slice 2) from a
+// slice 1 one (empty state). A slice 1 bridge closes the connection on the
+// unknown request, so it is dialed again for the counters.
+func dialBridgeControlProbingGate(ctx context.Context, entry *streamBridgeEntry) (*instancebridge.ControlClient, string, error) {
+	client, err := dialBridgeControl(ctx, entry)
+	if err != nil {
+		return nil, "", err
+	}
+	gate, err := client.Gate(ctx)
+	if err == nil {
+		return client, gate, nil
+	}
+	_ = client.Close()
+	if !errors.Is(err, instancebridge.ErrNoGate) {
+		return nil, "", err
+	}
+	client, err = dialBridgeControl(ctx, entry)
+	return client, "", err
+}
+
+// installControl makes client entry's control connection, closing the one it
+// replaces. It reports false, and closes client, when the entry has closed.
+func (m *streamBridgeManager) installControl(entry *streamBridgeEntry, client *instancebridge.ControlClient) bool {
+	m.mu.Lock()
 	if entry.closed {
 		m.mu.Unlock()
 		_ = client.Close()
-		return
+		return false
 	}
 	old := entry.control
 	entry.control = client
 	m.mu.Unlock()
-	if old != nil {
+	if old != nil && old != client {
 		_ = old.Close()
 	}
+	return true
 }
 
 func dialBridgeControl(ctx context.Context, entry *streamBridgeEntry) (*instancebridge.ControlClient, error) {
-	dialCtx, cancel := context.WithTimeout(ctx, bridgeControlDialTimeout)
+	conn, err := dialBridgeControlConn(ctx, entry)
+	if err != nil {
+		return nil, err
+	}
+	helloCtx, cancel := context.WithTimeout(ctx, bridgeControlDialTimeout)
 	defer cancel()
-	var d net.Dialer
-	conn, err := d.DialContext(dialCtx, "unix", bridgeControlSocket(entry.socket))
-	if err != nil {
-		return nil, err
-	}
-	if err := entry.identity.verifyBridgePeer(conn); err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-	client, err := instancebridge.NewControlClient(dialCtx, conn, entry.instance)
+	client, err := instancebridge.NewControlClient(helloCtx, conn, entry.instance)
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
+	// Each request gets this long once it holds the connection, however
+	// long it queued behind the shadow read or a gate request.
+	client.Timeout = bridgeControlReadTimeout
 	return client, nil
 }
 
@@ -127,9 +176,17 @@ func (m *streamBridgeManager) closeControl(entry *streamBridgeEntry) {
 	m.mu.Lock()
 	client := entry.control
 	entry.control = nil
+	var stopWatch context.CancelFunc
+	if entry.watch != nil {
+		stopWatch = entry.watch.cancel
+	}
+	entry.watch = nil
 	m.mu.Unlock()
 	if client != nil {
 		_ = client.Close()
+	}
+	if stopWatch != nil {
+		stopWatch()
 	}
 }
 
@@ -157,9 +214,9 @@ func (m *streamBridgeManager) readBridgeActivity(ctx context.Context) []bridgeAc
 	m.mu.Unlock()
 	out := make([]bridgeActivity, 0, len(targets))
 	for _, t := range targets {
-		readCtx, cancel := context.WithTimeout(ctx, bridgeControlReadTimeout)
-		stats, err := t.client.Stats(readCtx)
-		cancel()
+		// The client's own timeout starts once it holds the connection,
+		// which gate requests share.
+		stats, err := t.client.Stats(ctx)
 		out = append(out, bridgeActivity{instance: t.instance, stats: stats, err: err})
 	}
 	return out
@@ -197,6 +254,9 @@ func (s *Server) RunInstanceBridgeActivityShadow(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
+		// Gate-capable bridges that lost their control connection or resume
+		// watcher (bridge_gate.go).
+		s.streamBridges.repairGates(ctx)
 		for _, b := range s.streamBridges.readBridgeActivity(ctx) {
 			inflight, _ := s.activity.Inflight(b.instance)
 			result := compareBridgeActivity(b, inflight)

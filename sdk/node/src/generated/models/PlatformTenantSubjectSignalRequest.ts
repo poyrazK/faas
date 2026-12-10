@@ -8,7 +8,7 @@ import type { OperationSubject } from './OperationSubject.js';
  */
 export type PlatformTenantSubjectSignalRequest = {
   /**
-   * Operation definition whose app
+   * Operation definition whose app, environment and name select the operations.
    */
   definition_id: string;
   subject: OperationSubject;

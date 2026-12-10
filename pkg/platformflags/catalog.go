@@ -61,6 +61,10 @@ const (
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
+	// PostgresSchemaRuns releases on-demand schema runs
+	// (ADR-20261201151132): `gregale postgres migrate` and the app task
+	// SQL built-in that runs a script with one migration credential.
+	PostgresSchemaRuns = "postgres_schema_runs"
 	// PostgresChanges releases database-change workers (ADR-20261112140000):
 	// the postgres-changes API and the manifest block that captures Postgres
 	// row changes into a worker's queue.
@@ -72,6 +76,12 @@ const (
 	// instance can use, on the deployments imaged builds for the accounts it
 	// releases (ADR-20261104141122).
 	PostgresPoolSizing = "postgres_pool_sizing"
+	// UpstreamSharedBases keeps an image built on a popular public base
+	// (node:22-alpine, python:3.12-slim, oven/bun, temurin, dotnet, debian,
+	// ...; catalog in pkg/api/upstream_bases.go) as its own layers over that
+	// base as a shared drive0, instead of a full rootfs, for the accounts it
+	// releases (ADR-20261205152258).
+	UpstreamSharedBases = "upstream_shared_bases"
 	// PostgresCustomRoles releases custom group roles on managed databases
 	// (ADR-20261116213000): the roles API and CLI.
 	PostgresCustomRoles = "postgres_custom_roles"
@@ -124,10 +134,16 @@ const (
 	// MCPToolInsights releases per-tool cost and argument-mismatch reads for
 	// hosted MCP servers (ADR-20261122194324).
 	MCPToolInsights = "mcp_tool_insights"
+	// MCPConsumerCredentials lets sellers declare per-consumer upstream
+	// credentials (ADR-20261206150000).
+	MCPConsumerCredentials = "mcp_consumer_credentials"
 	// PublicSourceDeploys lets source-ref deploys and scans read a public
 	// GitHub repository no installation of the account sees
 	// (ADR-20261126164847).
 	PublicSourceDeploys = "public_source_deploys"
+	// OneClickStarters lets the console deploy a starter that needs no setup
+	// from the archive the CLI uploads (ADR-20261206162856).
+	OneClickStarters = "one_click_starters"
 
 	// LocalImageDeploys releases uploaded image archives
 	// (`deploy --local-image`, ADR-20261127120000).
@@ -153,6 +169,16 @@ const (
 	// EdgeWAFGraphQLValues releases ADR-831 amendment 26: checks score a
 	// GraphQL request's values, not its query text.
 	EdgeWAFGraphQLValues = "edge_waf_graphql_values"
+	// OrgResourceMoves releases moving a project or a standalone app into
+	// another organization (ADR-20261129140000).
+	OrgResourceMoves = "org_resource_moves"
+	// OrgMultipleOwners releases adding more owners to an organization
+	// (ADR-20261201201442).
+	OrgMultipleOwners = "org_multiple_owners"
+	// ProtectedEnvironmentApprovals releases holding a developer's change to
+	// a protected project environment for an owner's or admin's approval
+	// (ADR-20261205155648).
+	ProtectedEnvironmentApprovals = "protected_environment_approvals"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -417,6 +443,15 @@ var catalog = []Spec{
 		RetireBy:    "2027-03-31",
 	},
 	{
+		Key:         PostgresSchemaRuns,
+		Label:       "Postgres schema runs",
+		Description: "Run a SQL script against a managed database with an app's migration credential, on demand, as a schema app task (gregale postgres migrate). Off, apid refuses the SQL built-in as an invalid app task request, as before.",
+		ADR:         "ADR-20261201151132",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+	},
+	{
 		Key:         PostgresChanges,
 		Capability:  "postgres-changes",
 		Label:       "Postgres change workers",
@@ -464,6 +499,15 @@ var catalog = []Spec{
 		Consumers:   []string{"imaged"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-03-31",
+	},
+	{
+		Key:         UpstreamSharedBases,
+		Label:       "Shared upstream base images",
+		Description: "Deploy an image built FROM a cataloged public base (Node, Python, Bun, Temurin, .NET and Debian tags in pkg/api/upstream_bases.go; any digest of a polled tag seen in the last 90 days), whether pulled from a registry, uploaded as an archive or built from a Dockerfile, as only its own layers over a shared copy of that base, for the accounts it releases, so only the customer's layers count toward the plan's image size. Off, those images deploy as a full root filesystem, as before.",
+		ADR:         "ADR-20261205152258",
+		Consumers:   []string{"imaged"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
 	},
 	{
 		Key:         StrictBudgets,
@@ -677,8 +721,9 @@ var catalog = []Spec{
 		RetireBy:   "2027-06-30",
 	},
 	{
-		Key:   MCPGatewayAuth,
-		Label: "MCP gateway auth modes",
+		Key:        MCPGatewayAuth,
+		Label:      "MCP gateway auth modes",
+		Capability: "mcp-gateway-auth",
 		Description: "Let hosted MCP servers authorize callers with consumer keys (api-key) or a Gregale Auth app (oauth-proxy), " +
 			"limit tool calls per caller, and give consumer keys mcp: scopes. Turn on only after the consumer-key scope contract migration and the gateway release. " +
 			"Off, apid refuses those policies and scopes; gateways enforce only policies already stored.",
@@ -699,12 +744,33 @@ var catalog = []Spec{
 		RetireBy:   "2027-06-30",
 	},
 	{
+		Key:   MCPConsumerCredentials,
+		Label: "MCP consumer credentials",
+		Description: "Let a seller declare the upstream credentials each API consumer supplies (their own GitHub or provider key), " +
+			"sealed per consumer and delivered per call. Off, apid refuses new declarations; gateways keep enforcing stored ones.",
+		ADR:        "ADR-20261206150000",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
 		Key:   PublicSourceDeploys,
 		Label: "Public repository deploys",
 		Description: "Let source-ref deploys and project scans read a public GitHub repository that no installation of the account sees, " +
 			"through githubd's public-read path, pinned to one commit and with no push-to-deploy binding. Decided by account and plan. " +
 			"Off, apid answers such a repository with the installation refusal it always gave.",
 		ADR:        "ADR-20261126164847",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   OneClickStarters,
+		Label: "One-click starters",
+		Description: "Mark the catalog starters that need no setup in GET /v1/templates and serve their archive at " +
+			"GET /v1/templates/{name}/archive, so the console's new-app wizard deploys one when the app is created. " +
+			"Decided by account and plan. Off, the catalog has no deploy hints and every starter keeps the CLI step.",
+		ADR:        "ADR-20261206162856",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",
@@ -731,6 +797,40 @@ var catalog = []Spec{
 		ADR:       "ADR-570",
 		Consumers: []string{"gatewayd-internal"},
 		Default:   Definition{Enabled: true, Default: true},
+	},
+	{
+		Key:        OrgResourceMoves,
+		Capability: "org-resource-moves",
+		Label:      "Organization moves",
+		Description: "Release moving a project, or an app that is not in a project, into another organization with its apps. " +
+			"Decided by the target organization. Off, the move route answers 404.",
+		ADR:          "ADR-20261129140000",
+		Consumers:    []string{"apid"},
+		Attributes:   []Attribute{AttributeOrg, AttributePlan},
+		HealthRoutes: []string{"POST /v1/orgs/{slug}/moves"},
+	},
+	{
+		Key:        ProtectedEnvironmentApprovals,
+		Capability: "protected-environment-approvals",
+		Label:      "Protected environment approvals",
+		Description: "A protected project environment, production included, holds a developer's or API key's deploy as a release staged " +
+			"without traffic until an owner or admin approves it; owners and admins deploy there directly. Decided per organization. " +
+			"Off, a protected environment other than production refuses direct releases instead, and held changes stay as they are.",
+		ADR:          "ADR-20261205155648",
+		Consumers:    []string{"apid"},
+		Attributes:   []Attribute{AttributeOrg},
+		HealthRoutes: []string{"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/approve"},
+	},
+	{
+		Key:   OrgMultipleOwners,
+		Label: "Several organization owners",
+		Description: "Let an organization's owner make another member an owner from a signed-in browser (POST /v1/orgs/{slug}/owners, " +
+			"gregale org owner grant). Owners are equal; the last one cannot step down, leave or be removed. Decided per organization. " +
+			"Off, the route answers 404 and organizations keep one owner; owners added while it was on stay owners.",
+		ADR:        "ADR-20261201201442",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributeOrg},
+		RetireBy:   "2027-06-30",
 	},
 }
 

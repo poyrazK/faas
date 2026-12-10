@@ -77,7 +77,7 @@ func cmdPreviewWait(args []string) int {
 		if state.App.PreviewPRState == "torn_down" {
 			return renderPreviewWaitTerminal(state, client, false, false)
 		}
-		environment, envErr := previewEnvironmentForApp(ctx, client, state.App)
+		environment, envErr := client.GetRecordedPreviewEnvironment(ctx, state.App)
 		if envErr != nil {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				if lastEnvironment != nil {
@@ -129,6 +129,9 @@ func cmdPreviewWait(args []string) int {
 }
 
 func renderPreviewEnvironmentWaitTimeout(state api.PreviewStatusResponse, environment api.PreviewEnvironmentStatusResponse, timeout time.Duration, commit string) int {
+	if !previewCommitMatches(environment.CommitSHA, commit) {
+		environment.BrowserCheckSetup = nil
+	}
 	receipt := newPreviewEnvironmentWaitReceipt(state, environment, false)
 	receipt.TimedOut = true
 	receipt.ResumeCommand = previewWaitResumeCommand(state.App.Slug, commit, timeout)
@@ -142,6 +145,7 @@ func renderPreviewEnvironmentWaitTimeout(state api.PreviewStatusResponse, enviro
 	}
 	PrintWarn(osStderr, "preview environment %s did not become ready after %s; resume with: %s", state.App.Slug, timeout, receipt.ResumeCommand)
 	PrintProgress(osStderr, "next: %s", receipt.NextAction)
+	renderPreviewBrowserSetup(osStderr, environment.BrowserCheckSetup, environment.BrowserCheckRequired)
 	return 3
 }
 
@@ -171,7 +175,12 @@ func renderPreviewEnvironmentWaitTerminal(state api.PreviewStatusResponse, envir
 	}
 	if !ready {
 		PrintFail(osStderr, "%s", environment.Summary)
+		renderPreviewResponseVerification(osStderr, environment.Diagnosis)
+		if diagnosis := environment.Diagnosis; diagnosis != nil && diagnosis.Failure != nil && diagnosis.Failure.LogsURL != "" {
+			PrintProgress(osStderr, "Logs: %s", diagnosis.Failure.LogsURL)
+		}
 		PrintProgress(osStderr, "next: %s", receipt.NextAction)
+		renderPreviewBrowserSetup(osStderr, environment.BrowserCheckSetup, environment.BrowserCheckRequired)
 		return 1
 	}
 	PrintOK(osStdout, "Preview ready: %s", previewURLFromApp(state.App))
@@ -179,6 +188,8 @@ func renderPreviewEnvironmentWaitTerminal(state api.PreviewStatusResponse, envir
 	if root != nil {
 		PrintProgress(osStdout, "Root deployment: %s", root.ID)
 	}
+	renderPreviewResponseVerification(osStdout, environment.Diagnosis)
+	renderPreviewBrowserSetup(osStdout, environment.BrowserCheckSetup, environment.BrowserCheckRequired)
 	PrintProgress(osStdout, "Expires: %s", previewExpiry(state.App.PreviewExpiresAt))
 	openPreviewURL(open, previewURLFromApp(state.App))
 	return 0

@@ -200,17 +200,23 @@ export class BillingService {
    */
   public static getFinancialCosts({
     month,
+    by,
   }: {
     /**
      * Current or historical UTC usage month; defaults to the current month.
      */
     month?: string,
+    /**
+     * Also group the account's usage: `project`, `creator` (who created each app) or `deployer` (who made the deployment that ran).
+     */
+    by?: 'project' | 'creator' | 'deployer',
   }): CancelablePromise<FinancialCostsResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/billing/costs',
       query: {
         'month': month,
+        'by': by,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

@@ -2,20 +2,25 @@ package main
 
 // `gregale sandbox browser` (ADR-20261128180713): `watch` opens a browser
 // session's live view for a person, and list or delete the account's saved browser
-// profiles.
+// profiles. requests, logs, read and export read its capture
+// (ADR-20261206083500).
 
 import (
 	"context"
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
-	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|profiles> [args]"
+	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|requests|logs|read|export|respond|load-state|save-state|pdf|screenshot|profiles|recordings|proxies|captcha-channels|devices> [args]"
+	sandboxBrowserDevicesUsage  = "usage: gregale sandbox browser devices list"
 	sandboxBrowserLiveUsage     = "usage: gregale sandbox browser watch <sandbox-id> [--control]"
-	sandboxBrowserProfilesUsage = "usage: gregale sandbox browser profiles <list|rm> [args]"
+	sandboxBrowserProfilesUsage = "usage: gregale sandbox browser profiles <list|create|rm> [args] [--org ORG]"
 )
 
 func cmdSandboxBrowser(args []string) int {
@@ -29,6 +34,32 @@ func cmdSandboxBrowser(args []string) int {
 		return cmdSandboxBrowserLive(args[1:])
 	case "profiles":
 		return cmdSandboxBrowserProfiles(args[1:])
+	case "recordings":
+		return cmdSandboxBrowserRecordings(args[1:])
+	case "proxies":
+		return cmdSandboxBrowserProxies(args[1:])
+	case "captcha-channels":
+		return cmdSandboxBrowserCaptchaChannels(args[1:])
+	case "devices":
+		return cmdSandboxBrowserDevices(args[1:])
+	case "requests":
+		return cmdSandboxBrowserLog(args[1:], api.SandboxBrowserActionNetwork)
+	case "logs":
+		return cmdSandboxBrowserLog(args[1:], api.SandboxBrowserActionConsole)
+	case "read":
+		return cmdSandboxBrowserBody(args[1:])
+	case "export":
+		return cmdSandboxBrowserHAR(args[1:])
+	case "load-state":
+		return cmdSandboxBrowserLoadState(args[1:])
+	case "save-state":
+		return cmdSandboxBrowserSaveState(args[1:])
+	case "respond":
+		return cmdSandboxBrowserRespond(args[1:])
+	case "pdf":
+		return cmdSandboxBrowserPDF(args[1:])
+	case "screenshot":
+		return cmdSandboxBrowserScreenshot(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown sandbox browser subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "sandbox-browser", parent, args[0])
@@ -70,6 +101,8 @@ func cmdSandboxBrowserProfiles(args []string) int {
 	switch args[0] {
 	case subList:
 		return cmdSandboxBrowserProfileList(args[1:])
+	case subCreate:
+		return cmdSandboxBrowserProfileCreate(args[1:])
 	case subRm:
 		return cmdSandboxBrowserProfileRm(args[1:])
 	}
@@ -77,16 +110,34 @@ func cmdSandboxBrowserProfiles(args []string) int {
 	return 1
 }
 
+// browserProfileOrgArgs reads profiles' --org: the organization whose
+// profiles a command manages (ADR-20261203195815 §3), or "" for your own.
+func browserProfileOrgArgs(name string, args []string) (string, []string, bool) {
+	flags, positional := splitArgsForFlags(args)
+	fs := newFlagSet(name, flag.ContinueOnError)
+	org := fs.String("org", "", "the organization whose browser profiles to manage")
+	if err := fs.Parse(flags); err != nil || rejectUnexpectedFlagArgs(fs) {
+		return "", nil, false
+	}
+	return *org, positional, true
+}
+
 func cmdSandboxBrowserProfileList(args []string) int {
-	if len(args) != 0 {
-		PrintUsage(os.Stderr, "usage: gregale sandbox browser profiles list", "sandbox-browser")
+	org, positional, ok := browserProfileOrgArgs("sandbox browser profiles list", args)
+	if !ok || len(positional) != 0 {
+		PrintUsage(os.Stderr, "usage: gregale sandbox browser profiles list [--org ORG]", "sandbox-browser")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	out, err := client.ListBrowserProfiles(context.Background())
+	var out api.SandboxBrowserProfileList
+	if org != "" {
+		out, err = client.ListOrgBrowserProfiles(context.Background(), org)
+	} else {
+		out, err = client.ListBrowserProfiles(context.Background())
+	}
 	if err != nil {
 		return printErr("Could not list browser profiles", err)
 	}
@@ -108,20 +159,71 @@ func cmdSandboxBrowserProfileList(args []string) int {
 	return 0
 }
 
-func cmdSandboxBrowserProfileRm(args []string) int {
-	if len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale sandbox browser profiles rm <name>", "sandbox-browser")
+// cmdSandboxBrowserProfileCreate creates an organization's empty profile;
+// your own are created by the first session that names them.
+func cmdSandboxBrowserProfileCreate(args []string) int {
+	org, positional, ok := browserProfileOrgArgs("sandbox browser profiles create", args)
+	if !ok || len(positional) != 1 || org == "" {
+		PrintUsage(os.Stderr, "usage: gregale sandbox browser profiles create <name> --org ORG", "sandbox-browser")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	if err := client.DeleteBrowserProfile(context.Background(), args[0]); err != nil {
+	p, err := client.CreateOrgBrowserProfile(context.Background(), org, positional[0])
+	if err != nil {
+		return printErr("Could not create the browser profile", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(p))
+	}
+	PrintOK(osStdout, "Created browser profile %s in %s; sessions name it with --profile %s --profile-org %s", p.Name, org, p.Name, org)
+	return 0
+}
+
+func cmdSandboxBrowserProfileRm(args []string) int {
+	org, positional, ok := browserProfileOrgArgs("sandbox browser profiles rm", args)
+	if !ok || len(positional) != 1 {
+		PrintUsage(os.Stderr, "usage: gregale sandbox browser profiles rm <name> [--org ORG]", "sandbox-browser")
+		return 1
+	}
+	name := positional[0]
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	if org != "" {
+		err = client.DeleteOrgBrowserProfile(context.Background(), org, name)
+	} else {
+		err = client.DeleteBrowserProfile(context.Background(), name)
+	}
+	if err != nil {
 		return printErr("Could not delete the browser profile", err)
 	}
 	if !jsonOutput {
-		PrintOK(osStdout, "Deleted browser profile %s", args[0])
+		PrintOK(osStdout, "Deleted browser profile %s", name)
+	}
+	return 0
+}
+
+// cmdSandboxBrowserDevices lists the device presets a browser session may
+// name with --device (ADR-20261205144118 §2). They ship with the CLI.
+func cmdSandboxBrowserDevices(args []string) int {
+	if len(args) != 1 || args[0] != subList {
+		PrintUsage(os.Stderr, sandboxBrowserDevicesUsage, "sandbox-browser")
+		return 1
+	}
+	if jsonOutput {
+		return jsonOut(writeNDJSON(api.SandboxDevicePresets))
+	}
+	for _, p := range api.SandboxDevicePresets {
+		kind := "desktop"
+		if p.Viewport.Mobile {
+			kind = "mobile"
+		}
+		_, _ = fmt.Fprintf(osStdout, "%-14s %4dx%-4d @%-5s %s\n", p.Name, p.Viewport.Width, p.Viewport.Height,
+			strconv.FormatFloat(p.Viewport.Scale, 'f', -1, 64), kind)
 	}
 	return 0
 }

@@ -322,7 +322,7 @@ type authImportBatchFail struct {
 func cmdAuthImport(args []string) int {
 	fs := newFlagSet("auth import", flag.ContinueOnError)
 	file := fs.String("file", "", "JSON array or JSON Lines file of users, or the --from provider's export")
-	from := fs.String("from", "", "read a provider's export: auth0 (bulk export), clerk (dashboard CSV) or cognito (list-users JSON)")
+	from := fs.String("from", "", "read a provider's export: auth0 (bulk export), clerk (dashboard CSV), cognito (list-users JSON) or supabase (auth.users rows, as data-api move writes them)")
 	hashes := fs.String("hashes", "", "Auth0's password hash export, with --from auth0")
 	mapOut := fs.String("map-out", "", "write the old ID to new ID mapping CSV here (default FILE.gregale-ids.csv)")
 	dryRun := fs.Bool("dry-run", false, "validate the file without importing")
@@ -331,7 +331,7 @@ func cmdAuthImport(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *file == "" || *file == "-" {
-		PrintUsage(os.Stderr, "usage: gregale auth import NAME --file USERS.json [--from auth0|clerk|cognito] [--hashes FILE] [--map-out FILE] [--dry-run] [--admin-key-stdin]", "auth")
+		PrintUsage(os.Stderr, "usage: gregale auth import NAME --file USERS.json [--from auth0|clerk|cognito|supabase] [--hashes FILE] [--map-out FILE] [--dry-run] [--admin-key-stdin]", "auth")
 		return 1
 	}
 	records, result, err := loadAuthImport(*file, *from, *hashes)
@@ -507,7 +507,8 @@ func authAdminDo(method, origin, key, path string, body any) (int, []byte, error
 		if err := encoder.Encode(body); err != nil {
 			return 0, nil, err
 		}
-		reader = bytes.NewReader(payload.Bytes())
+		// Encode appends a newline; send the JSON document alone.
+		reader = bytes.NewReader(bytes.TrimSuffix(payload.Bytes(), []byte("\n")))
 	}
 	request, err := http.NewRequest(method, origin+path, reader)
 	if err != nil {
@@ -541,8 +542,9 @@ func authAdminError(status int, raw []byte) error {
 }
 
 // authImportSkipsOK are the skips that do not fail an import: the user is
-// already here, or the export marks them blocked or disabled.
-var authImportSkipsOK = map[string]bool{"email_exists": true, "phone_exists": true, "already_imported": true, "blocked_user": true, "disabled_user": true}
+// already here, or the export marks them blocked, disabled, banned, deleted
+// or anonymous (a Supabase guest with no address to sign in with).
+var authImportSkipsOK = map[string]bool{"email_exists": true, "phone_exists": true, "already_imported": true, "blocked_user": true, "disabled_user": true, "banned_user": true, "deleted_user": true, "anonymous_user": true}
 
 // authImportMapped picks the converted records Gregale holds a user for:
 // those not skipped (except already_imported) and not after a batch that

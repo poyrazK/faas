@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -77,7 +78,7 @@ func (s *server) debugTelemetryListHandler(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	route := r.URL.Query().Get("route")
-	if len(route) > 256 {
+	if utf8.RuneCountInString(route) > 256 {
 		api.WriteProblem(w, api.ErrValidation("route must be at most 256 characters"))
 		return
 	}
@@ -150,6 +151,8 @@ func (s *server) debugTelemetryListHandler(w http.ResponseWriter, r *http.Reques
 		DeploymentID:      filters.DeploymentID,
 		StatusFilter:      int32(filters.Status),
 		MinStatus:         int32(filters.MinStatus),
+		ExactRoute:        filters.ExactRoute,
+		WarmOnly:          filters.WarmOnly,
 		Method:            filters.Method,
 		ColdBootFilter:    filters.sqlColdBootFilter(),
 		ConsumerID:        filters.sqlConsumerID(),
@@ -171,6 +174,9 @@ func (s *server) debugTelemetryListHandler(w http.ResponseWriter, r *http.Reques
 	items := make([]api.DebugTelemetryRequestItem, len(rows))
 	for i, row := range rows {
 		items[i] = debugTelemetryRowToItem(row)
+		if filters.ExactRoute && isDebugTelemetrySummary(row) {
+			items[i].EvidenceStatus = "summary_only"
+		}
 	}
 	nextCursor := ""
 	if hasMore && len(rows) > 0 {
@@ -184,7 +190,7 @@ func (s *server) debugTelemetryListHandler(w http.ResponseWriter, r *http.Reques
 		RetentionClamped: retentionClamped,
 		Complete:         !hasMore || nextCursor == "",
 		NextCursor:       nextCursor,
-		Filters:          filters.response(),
+		Filters:          filters.response(route),
 	})
 }
 
@@ -1504,6 +1510,7 @@ func (s *server) debugRequestEvidenceHandler(w http.ResponseWriter, r *http.Requ
 	}
 
 	request := debugTelemetryGetRowToItem(row)
+	request.RequestID = s.attestedDebugRequestID(r.Context(), acct.ID, app.ID, identifier, row)
 	spans, truncated := parseDebugEvidenceSpans(row.SpansSummary)
 	var regression *api.DebugRegressionItem
 	var regressionErr error
@@ -1738,6 +1745,13 @@ func debugTelemetryRowToItem(row sqlc.ListRequestTelemetryByAppRow) api.DebugTel
 		row.DeploymentCreatedAt,
 		row.ImageDigest,
 	)
+}
+
+// The gateway writes summary buckets on minute boundaries. A singleton with
+// retained trace evidence still supports an individual request drill-down.
+func isDebugTelemetrySummary(row sqlc.ListRequestTelemetryByAppRow) bool {
+	return row.Count > 1 || !row.ReceivedAt.Valid ||
+		!row.HasTraceEvidence && row.ReceivedAt.Time.Equal(row.ReceivedAt.Time.Truncate(time.Minute))
 }
 
 func debugTelemetryGetRowToItem(row sqlc.GetRequestTelemetryByAppAndIdentifierRow) api.DebugTelemetryRequestItem {
@@ -2406,7 +2420,7 @@ func formatFloat2(v float64) string {
 // debugCompareHandler — POST /v1/apps/{slug}/debug/compare
 //
 // Compares two deployments' per-route latency distributions in a
-// shared time window. Body shape: DebugCompareRequest (source,
+// shared window or distinct cutover windows. Body shape: DebugCompareRequest (source,
 // mirror deployment_ids + optional route filter + optional
 // window bounds). Returns DebugCompareResponse with one row per
 // route with retained telemetry in either deployment.
@@ -2431,15 +2445,89 @@ func (s *server) debugCompareHandler(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, api.ErrValidation("invalid compare body"))
 		return
 	}
-	out, problem := debugcompare.Build(r.Context(), app.ID, req, limits.DebugTelemetryRetentionDays, time.Now().UTC(),
-		func(ctx context.Context, deploymentID string, from, until time.Time, route string) (map[string]debugcompare.Stats, error) {
-			return s.fetchRouteStats(ctx, app.ID, stringToPgUUID(deploymentID), from, until, route)
-		})
+	if req.TraceBreakdown && (strings.TrimSpace(req.Route) == "" || utf8.RuneCountInString(req.Route) > 256 ||
+		(req.RolloutStage != nil && req.RolloutStage.List)) {
+		api.WriteProblem(w, api.ErrValidation("trace_breakdown requires one exact route label and a comparison window"))
+		return
+	}
+	now := time.Now().UTC()
+	coverage := s.releaseSnapshotCoverage(app.ID, now)
+	settled := s.sessions != nil && !req.TraceBreakdown
+	var checkedFrom, checkedUntil time.Time
+	fetch := func(ctx context.Context, deploymentID string, from, until time.Time, route string) (map[string]debugcompare.Stats, error) {
+		// Sign the delivery verdict for the window before reading its rows.
+		// Live comparisons can still show observed rows when delivery is partial.
+		if settled && (!from.Equal(checkedFrom) || !until.Equal(checkedUntil)) {
+			coverageCtx, cancel := context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
+			complete, err := coverage(coverageCtx, from, until)
+			cancel()
+			settled = complete && err == nil
+			checkedFrom, checkedUntil = from, until
+		}
+		stats, err := s.fetchRouteStats(ctx, app.ID, stringToPgUUID(deploymentID), from, until, route, req.RolloutStage != nil)
+		if req.TraceBreakdown {
+			for label := range stats {
+				if label != route {
+					delete(stats, label)
+				}
+			}
+		}
+		return stats, err
+	}
+	var out api.DebugCompareResponse
+	var problem *api.Problem
+	if req.RolloutStage != nil {
+		out, problem = debugcompare.BuildRollout(r.Context(), app.ID, req, limits.DebugTelemetryRetentionDays, now, fetch,
+			func(ctx context.Context, baselineID, targetID string, selection api.DebugCompareRolloutStageRequest) ([]api.DebugCompareRolloutStage, error) {
+				if store, ok := s.store.(state.DeploymentRolloutStageStore); ok {
+					return store.DeploymentRolloutStages(ctx, app.ID, baselineID, targetID, selection)
+				}
+				return nil, nil
+			})
+	} else {
+		out, problem = debugcompare.Build(r.Context(), app.ID, req, limits.DebugTelemetryRetentionDays, now, fetch,
+			func(ctx context.Context, baselineID, targetID string) (time.Time, *api.Problem) {
+				return s.debugCompareCutover(ctx, app.ID, baselineID, targetID)
+			})
+	}
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
+	if req.TraceBreakdown {
+		breakdown, err := s.compareReleaseTraces(r.Context(), app, out)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("read release trace breakdown"))
+			return
+		}
+		out.TraceBreakdown = breakdown
+	}
+	if s.sessions != nil {
+		out.SnapshotProof = debugcompare.SnapshotProof(s.sessions.BindingKey(), out, now, settled)
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) debugCompareCutover(ctx context.Context, appID, baselineID, targetID string) (time.Time, *api.Problem) {
+	store, ok := s.store.(state.DeploymentFirstTrafficStore)
+	if !ok {
+		return time.Time{}, nil
+	}
+	target, err := s.store.DeploymentByID(ctx, targetID)
+	if errors.Is(err, state.ErrNotFound) || (err == nil && target.AppID != appID) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, api.ErrCapacity("could not read the target release")
+	}
+	evidence, err := store.DeploymentFirstTraffic(ctx, target.ID)
+	if errors.Is(err, state.ErrNotFound) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, api.ErrCapacity("could not read the recorded traffic handoff")
+	}
+	return debugcompare.RecordedCutover(baselineID, evidence), nil
 }
 
 // routeStats is the per-route aggregate used by the compare
@@ -2462,12 +2550,14 @@ type routeStats = debugcompare.Stats
 // traffic in the window maps to absent entries (not zero-valued
 // entries) — the caller synthesizes the zero-valued DTO so the
 // merge loop stays symmetric.
-func (s *server) fetchRouteStats(ctx context.Context, appID string, deploymentID pgtype.UUID, from, until time.Time, route string) (map[string]routeStats, error) {
+func (s *server) fetchRouteStats(ctx context.Context, appID string, deploymentID pgtype.UUID, from, until time.Time, route string, warmOnly bool) (map[string]routeStats, error) {
 	rows, err := s.store.RequestTelemetryBaselineP95ByRoute(ctx, sqlc.RequestTelemetryBaselineP95ByRouteParams{
-		AppID:        stringToPgUUID(appID),
-		DeploymentID: deploymentID,
-		ReceivedAt:   pgtype.Timestamptz{Time: from, Valid: true},
-		ReceivedAt_2: pgtype.Timestamptz{Time: until, Valid: true},
+		AppID:                  stringToPgUUID(appID),
+		DeploymentID:           deploymentID,
+		ReceivedAt:             pgtype.Timestamptz{Time: from, Valid: true},
+		ReceivedAt_2:           pgtype.Timestamptz{Time: until, Valid: true},
+		Column5:                warmOnly,
+		SlowRequestThresholdMs: api.DebugSlowRequestThresholdMS,
 	})
 	if err != nil {
 		return nil, err
@@ -2478,10 +2568,12 @@ func (s *server) fetchRouteStats(ctx context.Context, appID string, deploymentID
 			continue
 		}
 		out[row.Route] = routeStats{
-			P50: int(row.P50Ms),
-			P95: int(row.P95Ms),
-			P99: int(row.P99Ms),
-			N:   row.N,
+			P50:          int(row.P50Ms),
+			P95:          int(row.P95Ms),
+			P99:          int(row.P99Ms),
+			N:            row.N,
+			ServerErrors: row.ServerErrors,
+			SlowRequests: row.SlowRequests,
 		}
 	}
 	return out, nil

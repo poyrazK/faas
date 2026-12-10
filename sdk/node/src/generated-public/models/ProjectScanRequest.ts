@@ -15,6 +15,10 @@ export type ProjectScanRequest = {
    */
   migration?: boolean;
   /**
+   * Services `gregale deploy --local-images` supplies from local Docker instead of a builder VM or registry pull, mapped to empty upload IDs on a scan. The plan marks them `image_source: local_upload` and its token binds the list. Multipart clients send this field as JSON.
+   */
+  local_images?: Record<string, string>;
+  /**
    * Exact repository service names mapped to Gregale app names. Existing project members retain their names. Names are checked for format, reservation and availability; they are never allocated by scan. Multipart clients send this field as JSON.
    */
   app_slugs?: Record<string, string>;

@@ -17,7 +17,7 @@ const junitExample = `<testsuites tests="999" failures="999"><testsuite name="pr
 func junitReport(t *testing.T, raw string) TestReport {
 	t.Helper()
 	ref := ArtifactRef{Path: "reports/unit.xml", Digest: jobsDigest([]byte(raw)), Bytes: int64(len(raw))}
-	report, err := parseJUnit(t.Context(), []byte(raw), ref)
+	report, err := ParseJUnit(t.Context(), []byte(raw), ref)
 	if err != nil || report.ArtifactRef != ref || validateReportData(report) != nil {
 		t.Fatalf("invalid report projection: %+v %v", report, err)
 	}
@@ -84,7 +84,7 @@ func TestCIJUnitRejectsAmbiguousXMLAndBoundsWork(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := parseJUnit(ctx, []byte(junitExample), ArtifactRef{}); !errors.Is(err, context.Canceled) {
+	if _, err := ParseJUnit(ctx, []byte(junitExample), ArtifactRef{}); !errors.Is(err, context.Canceled) {
 		t.Fatal("cancelled parsing continued")
 	}
 }
@@ -119,7 +119,7 @@ func FuzzCIJUnitBoundedProjection(f *testing.F) {
 		if len(raw) > api.CIJUnitMaxBytes+1 {
 			t.Skip()
 		}
-		r, err := parseJUnit(t.Context(), raw, ArtifactRef{Path: "reports/unit.xml", Digest: jobsDigest(raw), Bytes: int64(len(raw))})
+		r, err := ParseJUnit(t.Context(), raw, ArtifactRef{Path: "reports/unit.xml", Digest: jobsDigest(raw), Bytes: int64(len(raw))})
 		if err != nil || validateReportData(r) != nil {
 			t.Fatalf("parser produced an invalid projection: %v", err)
 		}

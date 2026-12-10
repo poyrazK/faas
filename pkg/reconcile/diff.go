@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/capgrant"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -184,6 +185,19 @@ func workloadDiff(
 	return out
 }
 
+// PreviewWorkloadUpdates returns the existing apps whose selected workload
+// would be changed by production reconciliation. The caller still decides
+// whether an unchanged app needs a build (for example a failed deployment).
+func PreviewWorkloadUpdates(scan reposcan.Result, project state.Project, existing []state.App, exclude map[string]bool) []state.App {
+	var changed []state.App
+	for _, action := range workloadDiff(scan, project, existing, exclude) {
+		if action.Op == "update" {
+			changed = append(changed, action.App)
+		}
+	}
+	return changed
+}
+
 func sortActionsByDependencyOrder(as []Action, order []string) {
 	position := make(map[string]int, len(order))
 	for i, name := range order {
@@ -326,6 +340,18 @@ func diffFieldsChanged(a state.App, w reposcan.Workload, startCmd string, availa
 	}
 	if !slices.Equal(a.Manifest.ProjectSecretFiles, imageManifest.ProjectSecretFiles) {
 		changed = append(changed, "secret_files")
+	}
+	if api.ConfigFilesDigest(a.Manifest.ProjectConfigFiles) != w.ConfigDigest() {
+		changed = append(changed, "config_files")
+	}
+	if a.Manifest.ProjectHostname != imageManifest.ProjectHostname {
+		changed = append(changed, "hostname")
+	}
+	if !api.EqualHostEntries(a.Manifest.ProjectExtraHosts, imageManifest.ProjectExtraHosts) {
+		changed = append(changed, "extra_hosts")
+	}
+	if !slices.Equal(a.Manifest.ProjectUlimits, imageManifest.ProjectUlimits) {
+		changed = append(changed, "ulimits")
 	}
 	if !slices.Equal(a.Manifest.ProjectReleaseCommand, imageManifest.ProjectReleaseCommand) ||
 		a.Manifest.ProjectReleaseCommandShell != imageManifest.ProjectReleaseCommandShell {

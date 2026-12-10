@@ -36,7 +36,7 @@ func runtimeAppValuesDB(ctx context.Context, db sqlc.DBTX, accountID, appID, dep
 	if err := json.Unmarshal(row.ReloadSignals, &result.SecretGrants.SidecarReloadSignals); err != nil {
 		return RuntimeAppValuesSnapshot{}, ErrConflict
 	}
-	if result.Inherited, err = decodeInheritedProjectEnv(owner, row.ProjectConfig); err != nil {
+	if result.Inherited, result.ProjectConfig, err = decodeInheritedProjectEnv(owner, row.ProjectConfig); err != nil {
 		return RuntimeAppValuesSnapshot{}, err
 	}
 	var secrets []runtimeAppSealedSecretRow
@@ -48,6 +48,7 @@ func runtimeAppValuesDB(ctx context.Context, db sqlc.DBTX, accountID, appID, dep
 			Ciphertext: value.Ciphertext, SecretClass: value.SecretClass, Kid: value.Kid, ValueHash: value.ValueHash,
 			SecretVersion: value.SecretVersion, DeliveryVersion: value.DeliveryVersion, CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt,
 			ManagedPostgresBindingID: value.ManagedPostgresBindingID, ManagedPostgresAccess: value.ManagedPostgresAccess, ManagedCredentialRef: value.ManagedCredentialRef,
+			ManagedPostgresDatabaseID: value.ManagedPostgresDatabaseID, ManagedPostgresDatabaseName: value.ManagedPostgresDatabaseName,
 			ManagedCredentialGeneration: value.ManagedCredentialGeneration, ManagedObjectStorageCredentialID: value.ManagedObjectStorageCredentialID,
 		})
 	}
@@ -65,6 +66,11 @@ func runtimeAppValuesDB(ctx context.Context, db sqlc.DBTX, accountID, appID, dep
 	if result.InheritedSecrets, err = decodeInheritedProjectSecrets(result, pgUUIDString(row.ProjectID), row.ProjectSecrets); err != nil {
 		return RuntimeAppValuesSnapshot{}, err
 	}
+	groups, err := decodeSecretGroupValues(result, pgUUIDString(row.ProjectID), row.GroupSecrets)
+	if err != nil {
+		return RuntimeAppValuesSnapshot{}, err
+	}
+	result.InheritedSecrets = withSecretGroupValues(result, result.InheritedSecrets, groups)
 	var settings ProjectEnvironmentWorkloadSettings
 	var artifact projectCloneArtifact
 	result.SidecarLayers = []DeploymentSidecarLayer{}
@@ -130,6 +136,8 @@ type runtimeAppSealedSecretRow struct {
 	CreatedAt                        time.Time `json:"created_at"`
 	UpdatedAt                        time.Time `json:"updated_at"`
 	ManagedPostgresBindingID         string    `json:"managed_postgres_binding_id"`
+	ManagedPostgresDatabaseID        string    `json:"managed_postgres_database_id,omitempty"`
+	ManagedPostgresDatabaseName      string    `json:"managed_postgres_database_name,omitempty"`
 	ManagedCredentialRef             string    `json:"managed_credential_ref"`
 	ManagedCredentialGeneration      int64     `json:"managed_credential_generation"`
 	ManagedObjectStorageCredentialID string    `json:"managed_object_storage_credential_id"`

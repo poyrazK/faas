@@ -1,9 +1,10 @@
 from typing import Literal
 
-IssueGroupingExplanationDiscriminatorKind = Literal["error-code", "message", "none", "override"]
+IssueGroupingExplanationDiscriminatorKind = Literal["error-code", "http-status", "message", "none", "override"]
 
 ISSUE_GROUPING_EXPLANATION_DISCRIMINATOR_KIND_VALUES: set[IssueGroupingExplanationDiscriminatorKind] = {
     "error-code",
+    "http-status",
     "message",
     "none",
     "override",

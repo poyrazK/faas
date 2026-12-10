@@ -64,6 +64,7 @@ promtail_journal_units:
   # Host helpers and timers.
   - faas-serving-probe.service
   - faas-notification-receiver-metrics.service
+  - faas-s3-follower-metrics.service
   - faas-cgroup-metrics.service
   - faas-kernel-lockdown.service
   - faas-canary-artifact-sweep.service
@@ -81,6 +82,11 @@ promtail_journal_units:
   - faas-internal-pki-metrics.service
   - faas-tenant-egress-firewall.service
   - faas-agent-egress-firewall.service
+  - faas-agentgw-netns.service
+  - faas-agentgw-firewall.service
+  - faas-agentgw-wg.service
+  - faas-agentgw-metrics.service
+  - faas-gateway-obs-firewall.service
   - faas-agentproxyd.service
   - faas-overlay-tailscale.service
   - faas-overlay-wireguard.service

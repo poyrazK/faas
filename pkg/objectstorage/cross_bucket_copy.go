@@ -7,6 +7,12 @@ import (
 	"github.com/google/uuid"
 )
 
+// CrossBucketCopySourceSnapshotter can capture destination placement while
+// measuring the source before the gateway dispatches a granted copy.
+type CrossBucketCopySourceSnapshotter interface {
+	SnapshotCrossBucketCopySource(context.Context, string, string, string) (CopySourceSnapshot, error)
+}
+
 // CrossBucketTrackedObjectCopier explicitly opts into owned source/destination
 // placement and preserves immutable source selection, conditions and encryption.
 type CrossBucketTrackedObjectCopier interface {
@@ -16,6 +22,7 @@ type CrossBucketTrackedObjectCopier interface {
 }
 
 var _ CrossBucketTrackedObjectCopier = (*S3)(nil)
+var _ CrossBucketCopySourceSnapshotter = (*S3)(nil)
 
 func (p *S3) CopyCrossBucketTrackedObject(ctx context.Context, sourceBucket, destinationBucket, receipt string, r CopyObjectRequest, source CopySourceSnapshot, c CopySourceConditions, e ResolvedObjectEncryption) (CopyObjectResult, error) {
 	if sourceBucket == "" || destinationBucket == "" || sourceBucket == destinationBucket {
@@ -36,6 +43,12 @@ func (p *S3) CopyCrossBucketTrackedObject(ctx context.Context, sourceBucket, des
 	return p.copyEncryptedObject(ctx, sourceBucket, destinationBucket, receipt, r, source, c, &e)
 }
 
+// CrossBucketMultipartCopySourceSnapshotter binds both bucket generations
+// while measuring a source that may exceed the single-object copy limit.
+type CrossBucketMultipartCopySourceSnapshotter interface {
+	SnapshotCrossBucketMultipartCopySource(context.Context, string, string, string) (CopySourceSnapshot, error)
+}
+
 // CrossBucketMultipartPartCopier preserves the selected source across native
 // part copy while the destination session owns encryption and completion.
 type CrossBucketMultipartPartCopier interface {
@@ -45,6 +58,7 @@ type CrossBucketMultipartPartCopier interface {
 }
 
 var _ CrossBucketMultipartPartCopier = (*S3)(nil)
+var _ CrossBucketMultipartCopySourceSnapshotter = (*S3)(nil)
 
 func (p *S3) CopyCrossBucketMultipartPart(ctx context.Context, sourceBucket, destinationBucket string, r MultipartPartCopyRequest, s CopySourceSnapshot) (CopyObjectResult, error) {
 	if sourceBucket == "" || sourceBucket == destinationBucket {

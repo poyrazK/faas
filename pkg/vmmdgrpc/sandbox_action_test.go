@@ -187,8 +187,10 @@ func TestRunSandboxRefusesActionsOutsideBrowserSessions(t *testing.T) {
 	if err := stream.Send(browserStart(false)); err != nil {
 		t.Fatal(err)
 	}
-	if booted := recvUntil(t, stream, func(ev *vmmdpb.RunSandboxEvent) bool { return ev.GetBooted() != nil }); booted.GetBooted().GetActions() {
-		t.Fatal("a plain session announced actions")
+	// ADR-20261207200000 §2: a plain session takes gregale_sandbox's exec
+	// kinds, so it announces actions, but it still refuses browser ones.
+	if booted := recvUntil(t, stream, func(ev *vmmdpb.RunSandboxEvent) bool { return ev.GetBooted() != nil }); !booted.GetBooted().GetActions() {
+		t.Fatal("a plain session did not announce actions")
 	}
 	if err := stream.Send(action("a", nil)); err != nil {
 		t.Fatal(err)

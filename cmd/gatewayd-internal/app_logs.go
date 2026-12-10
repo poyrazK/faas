@@ -99,11 +99,12 @@ type logStreamerResolver interface {
 //   - *wire.OpsMetrics — per-frame `apid_logs_emitted_total`
 //     counter; nil-safe so unit tests don't need a registry.
 type AppLogsHandler struct {
-	Auth      *mwauth.Middleware
-	ScheddFor logStreamerResolver
-	Store     state.Store
-	Log       *slog.Logger
-	Ops       *wire.OpsMetrics
+	Auth        *mwauth.Middleware
+	ScheddFor   logStreamerResolver
+	WindowNodes appTaskAttachNodes
+	Store       state.Store
+	Log         *slog.Logger
+	Ops         *wire.OpsMetrics
 	// Traffic enrolls the stream under the app's security scopes
 	// (admitPlatformTraffic); nil only in legacy fixtures.
 	Traffic *trafficrevocation.Registry
@@ -147,16 +148,26 @@ const defaultAppLogsBackstop = 10 * time.Minute
 //
 //	RequireLimited (auth + AuthLimit) -> RequireMFA -> RequireScope -> inner
 //
-// RequireScope uses api.ScopesReadSurface — the same set apid's
-// pre-PR-2 route used. RequireLimited shares the per-IP bucket
+// RequireScope admits existing read principals and the app-bound logs-only
+// token. RequireLimited shares the per-IP bucket
 // with the apid routes so a customer cannot bypass the §11
 // rate-limit by switching gateways.
 func (h *AppLogsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
+	if r.URL.Query().Has("window") {
+		inner := mwauth.AccountHandler(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+			h.window(w, r, acct, slug)
+		})
+		chain := h.Auth.RequireScope(api.ScopeAppsRead, api.ScopeAdmin, api.ScopeLogsWindowRead)(
+			h.Auth.RequireMFA(logsReleased(h.CapabilityAllowed, appaccess.Wrap(h.Store, h.Auth.Audit, inner))))
+		h.Auth.RequireLimited(chain)(w, r)
+		return
+	}
+
 	inner := mwauth.AccountHandler(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		h.stream(w, r, acct, slug)
 	})
-	chain := h.Auth.RequireScope(api.ScopesReadSurface...)(h.Auth.RequireMFA(logsReleased(h.CapabilityAllowed, appaccess.Wrap(h.Store, h.Auth.Audit, inner))))
+	chain := h.Auth.RequireScope(api.ScopeAdmin, api.ScopeAppsRead, api.ScopeLogsRead)(h.Auth.RequireMFA(logsReleased(h.CapabilityAllowed, appaccess.Wrap(h.Store, h.Auth.Audit, inner))))
 	h.Auth.RequireLimited(chain)(w, r)
 }
 
@@ -223,10 +234,20 @@ func (h *AppLogsHandler) stream(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	sinceSeq := apislogs.ParseInt64Query(r, "since_seq", 0)
 	follow := r.URL.Query().Get("follow") == "1"
+	var bounds runtimeLogTimeBounds
+	if r.URL.Query().Has("until") {
+		var valid bool
+		bounds, valid = parseRuntimeLogTimeBounds(r.URL.Query())
+		if !valid || follow {
+			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
+				"Invalid log bounds", "until must be an RFC3339 timestamp after since and requires a non-follow snapshot"))
+			return
+		}
+	}
 
 	apislogs.StartSSE(w)
 	flusher, _ := w.(http.Flusher)
-	h.serveAppLogsWithIdentityFollow(ctx, w, flusher, app.ID, acct.ID, app.ID, sinceSeq, sinceWrittenAt, follow, deploymentID, level, grep)
+	h.serveAppLogsWithIdentityFollow(ctx, w, flusher, app.ID, acct.ID, app.ID, sinceSeq, sinceWrittenAt, follow, deploymentID, level, grep, bounds)
 }
 
 // serveAppLogs is the receive-pump body. Mirrors the legacy
@@ -245,10 +266,10 @@ func (h *AppLogsHandler) serveAppLogs(ctx_ context.Context, w http.ResponseWrite
 }
 
 func (h *AppLogsHandler) serveAppLogsWithIdentity(ctx_ context.Context, w http.ResponseWriter, flusher http.Flusher, appID, accountID, appIdentity string, sinceSeq int64, sinceWrittenAt time.Time, deploymentID string, level string, grep string) {
-	h.serveAppLogsWithIdentityFollow(ctx_, w, flusher, appID, accountID, appIdentity, sinceSeq, sinceWrittenAt, true, deploymentID, level, grep)
+	h.serveAppLogsWithIdentityFollow(ctx_, w, flusher, appID, accountID, appIdentity, sinceSeq, sinceWrittenAt, true, deploymentID, level, grep, runtimeLogTimeBounds{})
 }
 
-func (h *AppLogsHandler) serveAppLogsWithIdentityFollow(ctx_ context.Context, w http.ResponseWriter, flusher http.Flusher, appID, accountID, appIdentity string, sinceSeq int64, sinceWrittenAt time.Time, follow bool, deploymentID string, level string, grep string) {
+func (h *AppLogsHandler) serveAppLogsWithIdentityFollow(ctx_ context.Context, w http.ResponseWriter, flusher http.Flusher, appID, accountID, appIdentity string, sinceSeq int64, sinceWrittenAt time.Time, follow bool, deploymentID string, level string, grep string, bounds runtimeLogTimeBounds) {
 	// Phase 2 / Gate A: resolve the owner schedd for appID via
 	// the per-node router. The fallback path (legacy single
 	// schedd) is gone — the router covers the single-box
@@ -403,12 +424,13 @@ func (h *AppLogsHandler) serveAppLogsWithIdentityFollow(ctx_ context.Context, w 
 				apislogs.RenderAppLogGap(w, flusher, r.frame, appID, h.Ops)
 				continue
 			}
+			backstopTimer.Reset(backstop)
+			if !bounds.includes(r.frame.WrittenAt) {
+				continue
+			}
 			identity := resolveRuntimeLogIdentity(ctx_, h.Store, r.frame, accountID, appIdentity, deploymentID, identityCache)
 			apislogs.LogAppLogFrameWithIdentity(h.Log, r.frame, identity)
 			apislogs.RenderAppLogEvent(w, flusher, r.frame, appID, h.Ops)
-			// The backstop is an idle timeout: a busy follow stream used
-			// to end after a fixed 10 minutes.
-			backstopTimer.Reset(backstop)
 		}
 	}
 }
