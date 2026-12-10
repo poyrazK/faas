@@ -258,6 +258,19 @@ func newCloneSourceFixture(t *testing.T, data cloneSourceData, fences bool) clon
 		}
 		if data.keylessBinding {
 			capturedCloneKeylessSourceBinding(t, srv, store, account, f.apps[0], bucket)
+			// Admission sizes the source buckets against the account's
+			// storage limits, which needs a policy, a finished bucket
+			// inventory and a fresh usage report (object_storage_usage_stale).
+			// The current-objects inventory finishes only before versioning
+			// is required, so it runs first.
+			srv.objectStorage.Accounting = api.ObjectStoragePolicy{MaxAccountBytes: 1 << 30, MaxBucketBytes: 1 << 29, MaxAccountKeys: 100000,
+				MaxMonthlyCostMillicents: 1 << 30, MaxMonthlyRequests: 1 << 30, MaxMonthlyEgressBytes: 1 << 30, MaxMonthlyAuthorizations: 1 << 30, MaxReportAgeSeconds: 3600}
+			if err := store.ClaimObjectInventory(ctx, bucket.ID, "fixture"); err != nil {
+				t.Fatal("claim inventory: ", err)
+			}
+			if err := store.FinishObjectInventory(ctx, bucket.ID, "fixture", 0, 0); err != nil {
+				t.Fatal("finish inventory: ", err)
+			}
 			// Full-clone admission copies only versioned buckets
 			// (object_versioning_required). Versioning is ready only after
 			// a verified all-versions inventory that started once the
@@ -269,17 +282,6 @@ func newCloneSourceFixture(t *testing.T, data cloneSourceData, fences bool) clon
 			}
 			if _, err := pool.Exec(ctx, `INSERT INTO object_bucket_versioning (bucket_id, desired_status, observed_status, state, versions_required, propagation_until, capacity_job_id)
 				VALUES ($1, 'Enabled', 'Enabled', 'ready', true, now() - interval '1 minute', $2)`, bucket.ID, inventory); err != nil {
-				t.Fatal(err)
-			}
-			// Admission sizes the source buckets against the account's
-			// storage limits, which needs a policy, a finished bucket
-			// inventory and a fresh usage report (object_storage_usage_stale).
-			srv.objectStorage.Accounting = api.ObjectStoragePolicy{MaxAccountBytes: 1 << 30, MaxBucketBytes: 1 << 29, MaxAccountKeys: 100000,
-				MaxMonthlyCostMillicents: 1 << 30, MaxMonthlyRequests: 1 << 30, MaxMonthlyEgressBytes: 1 << 30, MaxMonthlyAuthorizations: 1 << 30, MaxReportAgeSeconds: 3600}
-			if err := store.ClaimObjectInventory(ctx, bucket.ID, "fixture"); err != nil {
-				t.Fatal(err)
-			}
-			if err := store.FinishObjectInventory(ctx, bucket.ID, "fixture", 0, 0); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.RecordObjectUsageReport(ctx, api.ObjectStorageUsageReport{AccountID: account.ID, BackendID: backend.ID, BackendFingerprint: backend.Fingerprint,
