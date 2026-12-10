@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -74,9 +75,22 @@ func TestMemDeltaChainUploadsDeltasAndRebuildsElsewhere(t *testing.T) {
 	keys := []string{memKey("acct-1", "cap-1"), memKey("acct-1", "cap-2"), memKey("acct-1", "cap-3")}
 	// Memory deltas need no cache switch: vmmd hands a base only with its own.
 	cache, shared := newDeltaCache(t, dir, false)
+	var wholes, deltas int
+	var deltaBytes int64
+	cache.SetDeltaObserver(DeltaObserver{CaptureUpload: func(sent int64, delta bool) {
+		if delta {
+			deltas++
+			deltaBytes += sent
+		} else {
+			wholes++
+		}
+	}})
 	putNodeFirst(t, cache, keys[0], paths[0], "")
 	putNodeFirst(t, cache, keys[1], paths[1], keys[0])
 	putNodeFirst(t, cache, keys[2], paths[2], keys[1])
+	if wholes != 1 || deltas != 2 || deltaBytes == 0 || deltaBytes > 16*driveDeltaBlock {
+		t.Fatalf("observed %d whole and %d delta uploads (%d bytes), want 1 and 2 small", wholes, deltas, deltaBytes)
+	}
 
 	if bytes.HasPrefix(parentBytes(t, shared, keys[0]), []byte(driveDeltaMagic)) {
 		t.Fatal("the chain's first capture went up as a delta")
@@ -98,8 +112,17 @@ func TestMemDeltaChainUploadsDeltasAndRebuildsElsewhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rebuilds := map[string]int{}
+	other.SetDeltaObserver(DeltaObserver{Rebuild: func(kind string, _ time.Duration, failed bool) {
+		if !failed {
+			rebuilds[kind]++
+		}
+	}})
 	if got, err := getBytes(t, other, keys[2]); err != nil || !bytes.Equal(got, readAll(t, paths[2])) {
 		t.Fatalf("capture rebuilt on another node differs (err %v)", err)
+	}
+	if rebuilds["mem"] != 2 || len(rebuilds) != 1 {
+		t.Fatalf("observed rebuilds %v, want 2 mem", rebuilds)
 	}
 }
 

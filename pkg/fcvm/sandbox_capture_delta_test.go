@@ -1,6 +1,33 @@
 package fcvm
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+)
+
+func TestCaptureDeltaMetrics(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	o := NewCaptureDeltaMetrics(reg)
+	o.CaptureUpload(2<<30, false)
+	o.CaptureUpload(40<<20, true)
+	o.Rebuild("mem", 3*time.Second, false)
+	want := `
+# HELP vmmd_sandbox_capture_upload_bytes_total Bytes of sandbox pause capture memory uploaded to the shared store, as a delta against the previous capture or as the whole image (ADR-20261122132055 memory delta amendment).
+# TYPE vmmd_sandbox_capture_upload_bytes_total counter
+vmmd_sandbox_capture_upload_bytes_total{kind="delta"} 4.194304e+07
+vmmd_sandbox_capture_upload_bytes_total{kind="whole"} 2.147483648e+09
+`
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(want), "vmmd_sandbox_capture_upload_bytes_total"); err != nil {
+		t.Fatal(err)
+	}
+	if n := testutil.CollectAndCount(reg, "vmmd_storage_delta_rebuild_seconds"); n != 1 {
+		t.Fatalf("%d rebuild series, want 1", n)
+	}
+}
 
 // adr: 20261122132055 — memory delta amendment: vmmd hands the base on only
 // with its switch on and for a Diff capture over at most half the image.

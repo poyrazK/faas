@@ -9,7 +9,11 @@ package fcvm
 
 import (
 	"sync/atomic"
+	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
@@ -38,4 +42,40 @@ func (v *JailerVMM) memDeltaBaseFor(spec SnapshotSpec, diffBytes, memBytes int64
 func validMemDeltaBase(base, memKey, accountID string) bool {
 	return base != memKey &&
 		storagekey.IsSandboxSessionSnapshotKey(base, accountID)
+}
+
+// NewCaptureDeltaMetrics registers vmmd_sandbox_capture_upload_bytes_total
+// {kind="delta"|"whole"} and vmmd_storage_delta_rebuild_seconds{kind,result}
+// on reg and returns the observer that feeds them; vmmd hands it to its node
+// cache (memory delta amendment, metrics).
+func NewCaptureDeltaMetrics(reg prometheus.Registerer) storage.DeltaObserver {
+	upload := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "vmmd_sandbox_capture_upload_bytes_total",
+		Help: "Bytes of sandbox pause capture memory uploaded to the shared store, as a delta against the previous capture or as the whole image (ADR-20261122132055 memory delta amendment).",
+	}, []string{"kind"})
+	rebuild := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "vmmd_storage_delta_rebuild_seconds",
+		Help:    "Time a cache fetch took to rebuild a delta, its bases fetched included: kind mem (pause capture memory) or drive (snapshot drive) (ADR-20261122132055 memory delta amendment, ADR-20261115213230).",
+		Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120},
+	}, []string{"kind", "result"})
+	for _, kind := range []string{"delta", "whole"} {
+		upload.WithLabelValues(kind)
+	}
+	reg.MustRegister(upload, rebuild)
+	return storage.DeltaObserver{
+		CaptureUpload: func(sent int64, delta bool) {
+			kind := "whole"
+			if delta {
+				kind = "delta"
+			}
+			upload.WithLabelValues(kind).Add(float64(sent))
+		},
+		Rebuild: func(kind string, took time.Duration, failed bool) {
+			result := "ok"
+			if failed {
+				result = "error"
+			}
+			rebuild.WithLabelValues(kind, result).Observe(took.Seconds())
+		},
+	}
 }

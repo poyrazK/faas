@@ -1058,7 +1058,7 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 		if restored == nil || b != restored.StorageKey {
 			return status.Error(codes.Internal, "vmmd used a memory delta base agentd did not name")
 		}
-		capture.DeltaBase = restored.ID
+		capture.DeltaBase, capture.DeltaDepth = restored.ID, restored.DeltaDepth+1
 	}
 	if id := p.GetVolumeBackupId(); id != "" {
 		// The capture's volume backup is the session's newest; it uploads
@@ -1078,6 +1078,7 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	ss.paused, ss.pausing, ss.lateCaptureID = true, false, ""
 	ss.mu.Unlock()
 	s.metrics.sandboxPausedIn(s.now().Sub(asked))
+	s.metrics.sandboxCaptureDepth(capture.DeltaDepth)
 	s.log.Info("agentd: sandbox paused", "sandbox_id", ss.claim.ID, "node", node, "capture_id", captureID,
 		"mem_bytes", p.GetMemBytes(), "pause_ms", p.GetPauseMs())
 	return nil

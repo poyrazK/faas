@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // SetDriveDeltas makes Put upload a snapshot drive handed over as a
@@ -70,6 +71,7 @@ func (c *LocalCacheBackend) putParent(ctx context.Context, key, parentKey string
 			if err := c.parent.Put(ctx, parentKey, delta); err != nil {
 				return err
 			}
+			c.observeCaptureUpload(key, fileSize(delta), true)
 			_, err := spool.Seek(0, io.SeekStart)
 			return err
 		}
@@ -78,7 +80,20 @@ func (c *LocalCacheBackend) putParent(ctx context.Context, key, parentKey string
 			return err
 		}
 	}
-	return c.parent.Put(ctx, parentKey, spool)
+	if err := c.parent.Put(ctx, parentKey, spool); err != nil {
+		return err
+	}
+	c.observeCaptureUpload(key, fileSize(spool), false)
+	return nil
+}
+
+// fileSize is f's size, 0 when it cannot be read (metrics only).
+func fileSize(f *os.File) int64 {
+	info, err := f.Stat()
+	if err != nil {
+		return 0
+	}
+	return info.Size()
 }
 
 // buildDriveDelta writes the delta of drive against the cached copy of
@@ -133,7 +148,9 @@ func (c *LocalCacheBackend) fetchedDrive(ctx context.Context, key string, body i
 		// reports any read error.
 		return br, func() {}, nil //nolint:nilerr // the fill reads br again and reports it.
 	}
+	started := time.Now()
 	rebuilt, err := c.rebuildDriveDelta(ctx, key, br)
+	c.observeRebuild(key, time.Since(started), err != nil)
 	if err != nil {
 		return nil, nil, err
 	}

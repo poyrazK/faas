@@ -227,6 +227,8 @@ type LocalCacheBackend struct {
 	// driveDeltas makes Put upload snapshot drives as deltas against their
 	// layer (drive_delta_cache.go).
 	driveDeltas atomic.Bool
+	// deltaObserver hears delta uploads and rebuilds (delta_observer.go).
+	deltaObserver atomic.Pointer[DeltaObserver]
 	// memDeltaBases holds, under mu, the base of each local-only pause
 	// capture memory written with one, until PublishLocal uploads it as a
 	// delta (mem_delta.go). It is not persisted: after a restart the upload
