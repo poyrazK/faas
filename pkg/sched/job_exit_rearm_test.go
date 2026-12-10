@@ -1,3 +1,4 @@
+// adr: 521 — a job-backed Operation settles only from its native task's exit.
 package sched
 
 import (
