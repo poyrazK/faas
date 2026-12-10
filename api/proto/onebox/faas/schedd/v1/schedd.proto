@@ -1385,7 +1385,26 @@ message SandboxRunRequest {
     // fork captures the running session without ending it
     // (ADR-20261122132055 §3); see vmmd's RunSandboxFork.
     SandboxRunFork fork = 9;
+    // network relays a running session's new network policy to vmmd
+    // (ADR-20261210094342 §3). An older schedd ignores it; agentd sends one
+    // only after booted.network_update.
+    SandboxRunNetwork network = 10;
   }
+}
+
+// SandboxRunNetwork is vmmd's RunSandboxNetwork as agentd sends it.
+message SandboxRunNetwork {
+  int64 revision = 1;
+  repeated string egress_allow = 2;
+  repeated string egress_deny = 3;
+  bytes credentials_sealed = 4;
+  string credentials_set = 5;
+}
+
+// SandboxRunNetworkApplied relays vmmd's RunSandboxNetworkApplied.
+message SandboxRunNetworkApplied {
+  int64 revision = 1;
+  string error = 2;
 }
 
 message SandboxRunFork {
@@ -1773,6 +1792,9 @@ message SandboxRunEvent {
     // stopping. A persistent session pauses and resumes elsewhere or after
     // the restart; another ends. An older agentd ignores it.
     SandboxRunEvacuate evacuate = 18;
+    // network_applied relays vmmd's answer to network (ADR-20261210094342
+    // §3).
+    SandboxRunNetworkApplied network_applied = 19;
   }
 }
 
@@ -2041,7 +2063,9 @@ message AgentRunBooted {
   // credential_broker relays vmmd's RunSandboxBooted.credential_broker
   // (ADR-20261208174206 §6); agentd closes a session with credentials that
   // boots without it.
-  bool credential_broker = 12;
+  bool credential_broker = 12;  // network_update relays vmmd's RunSandboxBooted.network_update
+  // (ADR-20261210094342 §3).
+  bool network_update = 13;
 }
 
 message AgentRunOutput {
