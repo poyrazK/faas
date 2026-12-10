@@ -1,5 +1,6 @@
 # ADR-20261027090013 step 14: the code interpreter image. Compiled with
 # pip-compile --generate-hashes into requirements.txt.
+defusedxml==0.7.1  # hardened XML parsing for openpyxl
 ipykernel
 jupyter_client
 matplotlib

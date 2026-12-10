@@ -92,7 +92,12 @@ class DriverTest(unittest.TestCase):
 from pathlib import Path
 import pandas as pd
 import matplotlib.pyplot as plt
+import openpyxl
+from defusedxml.ElementTree import iterparse
+from openpyxl.xml.functions import iterparse as workbook_iterparse
 
+assert openpyxl.DEFUSEDXML, "openpyxl XML hardening is disabled"
+assert workbook_iterparse is iterparse, "openpyxl is not using defusedxml for workbook streams"
 directory = Path({temp_dir!r})
 table = pd.read_excel(directory / "input.xlsx")
 figure, axes = plt.subplots()
