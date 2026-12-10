@@ -24,8 +24,9 @@ package instancebridge
 //	bridge → client  "CLOSED <sessions-ended>\n"
 //	client → bridge  "WATCH\n"
 //	bridge → client  "RESUME\n" once per burst held at a quiet gate (gate.go)
-//	client → bridge  "EVENTS\n"
-//	bridge → client  resume and reported-exchange events (events.go)
+//	client → bridge  "EVENTS\n" or "EVENTS OPEN\n"
+//	bridge → client  resume and reported-exchange events (events.go);
+//	                 with OPEN also "OPEN <reported-in-flight>\n"
 //	client → bridge  "HTTPCAP <n>\n"
 //	bridge → client  "HTTPCAP <n>\n"
 //	client → bridge  "REPORTED\n"
@@ -191,7 +192,7 @@ func serveControlConn(ctx context.Context, conn net.Conn, instance string, c *Co
 			serveWatch(ctx, conn, r, c)
 			return
 		case "EVENTS":
-			serveEvents(ctx, conn, r, c)
+			serveEvents(ctx, conn, r, c, arg == "OPEN")
 			return
 		}
 		answer, keep := answerControl(ctx, conn, c, cmd, arg)

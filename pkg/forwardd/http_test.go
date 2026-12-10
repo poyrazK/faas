@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -200,5 +201,21 @@ func TestForwardHTTPRefusals(t *testing.T) {
 		if got := forwardHTTP(t, f, tt.init, ""); status.Code(got.err) != tt.want {
 			t.Errorf("%s: %v, want %v", tt.name, got.err, tt.want)
 		}
+	}
+}
+
+// A registered bridge whose socket no longer accepts is refused before the
+// route header, so the gateway can still fall back to vmmd.
+func TestForwardHTTPDeadBridgeRefusedBeforeRoute(t *testing.T) {
+	f := newFixture(t)
+	if err := os.Remove(f.sock); err != nil {
+		t.Fatal(err)
+	}
+	got := forwardHTTP(t, f, httpInit(), "body")
+	if status.Code(got.err) != codes.Unavailable {
+		t.Fatalf("err = %v, want Unavailable", got.err)
+	}
+	if got.init != nil {
+		t.Fatalf("sent a response init %v before refusing", got.init)
 	}
 }

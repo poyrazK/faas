@@ -3,7 +3,9 @@ package vmmdgrpc
 // vmmd acts on its bridges' reports of the HTTP exchanges forwardd carries
 // (connection-survival ADR P2, slice 5b; instancebridge events.go), as it
 // does for the forwards it serves itself: it sets each bridge's HTTP cap to
-// the instance's admission cap, runs the invoke extension hook, counts guest
+// the instance's admission cap (and the registry pass keeps it current),
+// counts the bridges' reported exchanges in flight against that cap beside
+// its own forwards (OPEN events), runs the invoke extension hook, counts guest
 // connection failures (replacing the bridge, then reporting the instance
 // unreachable), and replaces a bridge whose exchange did not complete. The
 // resume watcher reads these events when the bridge has them (EVENTS) and
@@ -36,7 +38,7 @@ func init() {
 // bridgeEventHandler acts on one bridge event.
 type bridgeEventHandler func(entry *streamBridgeEntry, ev instancebridge.Event)
 
-func (m *streamBridgeManager) setEventHandler(h bridgeEventHandler, httpCap func(instance string) int) {
+func (m *streamBridgeManager) setEventHandler(h bridgeEventHandler, httpCap func(instance string) (int, bool)) {
 	m.mu.Lock()
 	m.onEvent, m.httpCap = h, httpCap
 	m.mu.Unlock()
@@ -77,6 +79,8 @@ func (s *Server) handleBridgeEvent(entry *streamBridgeEntry, ev instancebridge.E
 		instanceBridgeEvents.WithLabelValues("invoke").Inc()
 		meta := ev.Invoke
 		s.triggerInvokeHook(entry.instance, func() map[string]string { return meta })
+	case instancebridge.EventOpen:
+		s.streamBridges.setReportedOpen(entry, ev.Open)
 	case instancebridge.EventStuck:
 		instanceBridgeEvents.WithLabelValues("stuck").Inc()
 		instanceBridgeEvents.WithLabelValues("fence").Inc()
@@ -122,19 +126,112 @@ func (m *streamBridgeManager) invalidateEntry(ctx context.Context, entry *stream
 }
 
 // bridgeHTTPCap is the HTTP cap a bridge enforces on forwardd's exchanges:
-// the instance's admission cap, or none when admission is not enforced.
-func (s *Server) bridgeHTTPCap(instance string) int {
+// the instance's admission cap, or none (0) when admission is not enforced.
+// known is false while vmmd has no admission state for the instance (it is
+// not live yet): the bridge must not be published with that answer.
+func (s *Server) bridgeHTTPCap(instance string) (limit int, known bool) {
 	provider, ok := s.vmm.(interface {
 		HTTPAdmissionStatus(string) (fcvm.HTTPAdmissionStatus, bool)
 	})
 	if !ok {
-		return 0
+		return 0, true
 	}
 	state, present := provider.HTTPAdmissionStatus(instance)
-	if !present || !state.Enabled {
+	if !present {
+		return 0, false
+	}
+	if !state.Enabled {
+		return 0, true
+	}
+	return state.Limit, true
+}
+
+// refreshHTTPCap sets entry's bridge's HTTP cap to the instance's current
+// one when it differs from what vmmd last set, or was set before the
+// instance's admission was known. It fails while the cap is unknown.
+func (m *streamBridgeManager) refreshHTTPCap(ctx context.Context, entry *streamBridgeEntry) error {
+	m.mu.Lock()
+	httpCap, sent, set := m.httpCap, entry.httpCap, entry.capSet
+	m.mu.Unlock()
+	if httpCap == nil {
+		return nil
+	}
+	n, known := httpCap(entry.instance)
+	if !known {
+		return errors.New("instance HTTP admission not known yet")
+	}
+	if set && n == sent {
+		return nil
+	}
+	if err := setBridgeHTTPCap(ctx, entry, n); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	entry.httpCap, entry.capSet = n, true
+	m.mu.Unlock()
+	return nil
+}
+
+// setReportedOpen records entry's bridge's reported exchanges in flight.
+func (m *streamBridgeManager) setReportedOpen(entry *streamBridgeEntry, n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if entry.closed {
+		return
+	}
+	entry.openKnown = true
+	m.addReportedOpenLocked(entry.instance, n-entry.open)
+	entry.open = n
+}
+
+// dropReportedOpen stops counting a closing entry's reported exchanges.
+func (m *streamBridgeManager) dropReportedOpen(entry *streamBridgeEntry) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.addReportedOpenLocked(entry.instance, -entry.open)
+	entry.open = 0
+}
+
+func (m *streamBridgeManager) addReportedOpenLocked(instance string, delta int) {
+	if delta == 0 {
+		return
+	}
+	if m.reportedOpen == nil {
+		m.reportedOpen = map[string]int{}
+	}
+	if n := m.reportedOpen[instance] + delta; n > 0 {
+		m.reportedOpen[instance] = n
+	} else {
+		delete(m.reportedOpen, instance)
+	}
+}
+
+// bridgeReportedOpen is the reported exchanges (forwardd's) instance's
+// bridges carry, as their last OPEN events said.
+func (m *streamBridgeManager) bridgeReportedOpen(instance string) int {
+	if m == nil {
 		return 0
 	}
-	return state.Limit
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reportedOpen[instance]
+}
+
+// bridgeReportedOpenKnown is bridgeReportedOpen, with known false when a
+// reporting bridge of instance has not said (one from before OPEN, or one
+// whose watcher has not connected yet).
+func (m *streamBridgeManager) bridgeReportedOpenKnown(instance string) (n int, known bool) {
+	if m == nil {
+		return 0, true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, entry := range m.entries {
+		if entry.instance == instance && entry.reports && !entry.closed && !entry.openKnown {
+			return 0, false
+		}
+	}
+	return m.reportedOpen[instance], true
 }
 
 // watchBridge watches entry's bridge: events when it has them, with its
@@ -148,9 +245,9 @@ func (m *streamBridgeManager) watchBridge(ctx context.Context, entry *streamBrid
 	m.mu.Lock()
 	httpCap := m.httpCap
 	m.mu.Unlock()
-	capLimit := 0
+	capLimit, known := 0, true
 	if httpCap != nil {
-		capLimit = httpCap(entry.instance)
+		capLimit, known = httpCap(entry.instance)
 	}
 	err := setBridgeHTTPCap(ctx, entry, capLimit)
 	if errors.Is(err, instancebridge.ErrUnsupported) {
@@ -161,6 +258,9 @@ func (m *streamBridgeManager) watchBridge(ctx context.Context, entry *streamBrid
 	}
 	m.mu.Lock()
 	entry.reports = true
+	// An unknown cap (the instance is not live yet) is set again by the
+	// registry pass before the bridge is published.
+	entry.httpCap, entry.capSet = capLimit, known
 	m.mu.Unlock()
 	return watchEvents(ctx, entry, handle)
 }
@@ -190,7 +290,7 @@ func watchEvents(ctx context.Context, entry *streamBridgeEntry, handle bridgeEve
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	hctx, hcancel := context.WithTimeout(ctx, bridgeControlDialTimeout)
-	w, err := instancebridge.NewEventWatcher(hctx, conn, entry.instance)
+	w, err := instancebridge.NewOpenEventWatcher(hctx, conn, entry.instance)
 	hcancel()
 	if err != nil {
 		_ = conn.Close()

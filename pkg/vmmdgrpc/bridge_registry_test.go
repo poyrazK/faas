@@ -14,6 +14,9 @@ import (
 type fakeRegistryIdentity struct {
 	mu    sync.Mutex
 	wakes map[string]string
+	// onLookup runs at each deployment lookup, which the pass makes
+	// outside the manager's lock.
+	onLookup func()
 }
 
 func (f *fakeRegistryIdentity) InstanceTrafficIdentity(instance string) (string, string, string, error) {
@@ -27,6 +30,9 @@ func (f *fakeRegistryIdentity) InstanceTrafficIdentity(instance string) (string,
 }
 
 func (f *fakeRegistryIdentity) InstanceDeploymentIDAndAppID(string) (string, string, error) {
+	if f.onLookup != nil {
+		f.onLookup()
+	}
 	return "dep-1", "app-1", nil
 }
 
@@ -57,8 +63,8 @@ func registryFixture(t *testing.T) (*streamBridgeManager, *bridgeregistry.Writer
 	m := newStreamBridgeManager(nil)
 	entry := &streamBridgeEntry{
 		key: "inst-1", instance: "inst-1", socket: filepath.Join(socketDir, bridgeSocketName), port: 8080,
-		identity: bridgeIdentity{uid: 30001, gid: 30001},
-		unit:     &bridgeUnit{name: "faas-ibridge-inst-1-0a0b0c0d.service", unit: sdunit.Unit{InvocationID: "abc"}},
+		identity: bridgeIdentity{uid: 30001, gid: 30001}, reports: true,
+		unit: &bridgeUnit{name: "faas-ibridge-inst-1-0a0b0c0d.service", unit: sdunit.Unit{InvocationID: "abc"}},
 	}
 	m.entries[entry.mapKey()] = entry
 	ids := &fakeRegistryIdentity{wakes: map[string]string{}}
@@ -70,13 +76,13 @@ func registryFixture(t *testing.T) (*streamBridgeManager, *bridgeregistry.Writer
 func TestBridgeRegistryPublishesLiveUnitBridges(t *testing.T) {
 	m, w, ids, root := registryFixture(t)
 
-	m.syncRegistry(w, ids)
+	m.syncRegistry(t.Context(), w, ids)
 	if _, err := bridgeregistry.Resolve(root, "inst-1", "wake-a"); !errors.Is(err, bridgeregistry.ErrNotFound) {
 		t.Fatalf("an instance not live yet resolved: %v", err)
 	}
 
 	ids.set("inst-1", "wake-a")
-	m.syncRegistry(w, ids)
+	m.syncRegistry(t.Context(), w, ids)
 	e, err := bridgeregistry.Resolve(root, "inst-1", "wake-a")
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +93,7 @@ func TestBridgeRegistryPublishesLiveUnitBridges(t *testing.T) {
 
 	// A new wake of the same instance id is published as such.
 	ids.set("inst-1", "wake-b")
-	m.syncRegistry(w, ids)
+	m.syncRegistry(t.Context(), w, ids)
 	if _, err := bridgeregistry.Resolve(root, "inst-1", "wake-a"); !errors.Is(err, bridgeregistry.ErrNotFound) {
 		t.Fatalf("the old wake still resolves: %v", err)
 	}
@@ -105,7 +111,7 @@ func TestBridgeRegistryPublishesLiveUnitBridges(t *testing.T) {
 	m.mu.Lock()
 	delete(m.entries, "inst-1")
 	m.mu.Unlock()
-	m.syncRegistry(w, ids)
+	m.syncRegistry(t.Context(), w, ids)
 	if _, err := os.Stat(filepath.Join(root, "inst-1")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("registry directory of an instance without a bridge: %v", err)
 	}
@@ -115,22 +121,26 @@ func TestBridgeRegistryPublishesLiveUnitBridges(t *testing.T) {
 func TestBridgeRegistryTeardownRemovesTheEntry(t *testing.T) {
 	m, w, ids, root := registryFixture(t)
 	ids.set("inst-1", "wake-a")
-	m.syncRegistry(w, ids)
+	m.syncRegistry(t.Context(), w, ids)
 	m.forgetRegistry("inst-1")
 	if _, err := bridgeregistry.Resolve(root, "inst-1", "wake-a"); !errors.Is(err, bridgeregistry.ErrNotFound) {
 		t.Fatalf("after teardown: %v", err)
 	}
 }
 
-func TestBridgeRegistryNeedsTheSwitchAndUnits(t *testing.T) {
+func TestBridgeRegistryNeedsTheSwitchUnitsAndGate(t *testing.T) {
 	t.Setenv(instanceBridgeRegistryEnv, "1")
 	t.Setenv(instanceBridgeUnitEnv, "")
 	if instanceBridgeRegistryEnabled() {
 		t.Fatal("registry enabled without bridge units")
 	}
 	enableBridgeControl(t) // turns units on
+	if instanceBridgeRegistryEnabled() {
+		t.Fatal("registry enabled without the gate, whose events report forwardd's exchanges")
+	}
+	enableBridgeGate(t)
 	if !instanceBridgeRegistryEnabled() {
-		t.Fatal("registry off with the switch and units on")
+		t.Fatal("registry off with the switch, units and gate on")
 	}
 	t.Setenv(instanceBridgeRegistryEnv, "0")
 	if instanceBridgeRegistryEnabled() {

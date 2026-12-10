@@ -27,6 +27,11 @@ const (
 	bridgeControlReadTimeout = time.Second
 	// bridgeActivityShadowTick is how often the shadow pass compares counts.
 	bridgeActivityShadowTick = 5 * time.Second
+	// bridgeActivityMaxFailedReads is how many passes in a row may fail to
+	// read a held instance's bridges before vmmd releases its hold: a
+	// bridge whose control socket is gone must not keep its instance
+	// active for ever.
+	bridgeActivityMaxFailedReads = 6
 )
 
 // Shadow comparison results.
@@ -285,6 +290,14 @@ func (s *Server) applyBridgeActivity(reads []bridgeActivity) {
 		case !a.busy && held && !a.failed:
 			s.activity.End(instance)
 			m.setActivityHeld(instance, false)
+		case !a.busy && held && m.noteActivityReadFailed(instance) >= bridgeActivityMaxFailedReads:
+			m.log.Warn("vmmd: releasing bridge activity hold after failed control reads", "instance", instance,
+				"reads", bridgeActivityMaxFailedReads)
+			s.activity.End(instance)
+			m.setActivityHeld(instance, false)
+		}
+		if !a.failed {
+			m.clearActivityReadFailures(instance)
 		}
 		s.activity.Observe(instance, a.reported, a.lastEnd)
 	}
@@ -310,12 +323,31 @@ func (m *streamBridgeManager) setActivityHeld(instance string, held bool) {
 	defer m.mu.Unlock()
 	if !held {
 		delete(m.activityHolds, instance)
+		delete(m.activityReadFailures, instance)
 		return
 	}
 	if m.activityHolds == nil {
 		m.activityHolds = map[string]bool{}
 	}
 	m.activityHolds[instance] = true
+}
+
+// noteActivityReadFailed counts a failed read of held instance's bridges and
+// returns the failures in a row.
+func (m *streamBridgeManager) noteActivityReadFailed(instance string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.activityReadFailures == nil {
+		m.activityReadFailures = map[string]int{}
+	}
+	m.activityReadFailures[instance]++
+	return m.activityReadFailures[instance]
+}
+
+func (m *streamBridgeManager) clearActivityReadFailures(instance string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.activityReadFailures, instance)
 }
 
 func (m *streamBridgeManager) heldInstances() []string {

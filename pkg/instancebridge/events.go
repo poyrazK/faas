@@ -22,6 +22,11 @@ package instancebridge
 //     first success after one, and "STUCK" for an exchange whose handler
 //     did not return within StuckAfter of its client going away.
 //
+// A watcher that asks "EVENTS OPEN" also gets "OPEN <n>", the reported
+// exchanges in flight, when it connects and whenever n changes (coalesced,
+// never queued): vmmd counts them against the instance's HTTP admission cap
+// beside its own forwards. A bridge from before OPEN ignores the argument.
+//
 // Events go to every "EVENTS" connection, after any resume event (the
 // connection replaces "WATCH" for a vmmd that reads them). The queue keeps
 // the last maxQueuedEvents; a watcher that falls further behind misses the
@@ -60,6 +65,7 @@ const (
 	EventGuestOK    = "GUESTOK"
 	EventInvoke     = "INVOKE"
 	EventStuck      = "STUCK"
+	EventOpen       = "OPEN"
 )
 
 const (
@@ -83,6 +89,8 @@ type Event struct {
 	Streak int
 	// Invoke is an INVOKE's metadata.
 	Invoke map[string]string
+	// Open is an OPEN's count of reported exchanges in flight.
+	Open int
 }
 
 // reports is the reported-exchange state of Counters.
@@ -95,6 +103,8 @@ type reports struct {
 	httpCap int
 	open    map[uint64]reportedExchange
 	nextID  uint64
+	// openSeq counts changes of len(open), for OPEN watchers.
+	openSeq uint64
 	// total counts reported exchanges admitted: vmmd adds them to its
 	// request count, schedd's scale signal ("REPORTED").
 	total uint64
@@ -111,10 +121,28 @@ func (r *reports) pushLocked(line string) {
 		r.queue = r.queue[len(r.queue)-maxQueuedEvents:]
 	}
 	r.seq++
+	r.notifyLocked()
+}
+
+// notifyLocked wakes the event watchers.
+func (r *reports) notifyLocked() {
 	if r.changed != nil {
 		close(r.changed)
 	}
 	r.changed = make(chan struct{})
+}
+
+// openChangedLocked records a change of the reported exchanges in flight.
+func (r *reports) openChangedLocked() {
+	r.openSeq++
+	r.notifyLocked()
+}
+
+// openCount returns the reported exchanges in flight and their change number.
+func (r *reports) openCount() (n int, seq uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.open), r.openSeq
 }
 
 // since returns the events after number from, the new last number, and a
@@ -168,12 +196,14 @@ func (c *Counters) BeginReported(traceparent string, deadline time.Time) (func()
 	r.total++
 	id := r.nextID
 	r.open[id] = reportedExchange{traceparent: traceparent, deadline: deadline}
+	r.openChangedLocked()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			delete(r.open, id)
+			r.openChangedLocked()
 		})
 	}, nil
 }
@@ -242,8 +272,9 @@ func (c *Counters) ReportStuck() {
 
 // serveEvents sends resume events and queued events until the client closes
 // the connection or ctx ends. Events queued before it connected are not
-// sent; a pending resume is.
-func serveEvents(ctx context.Context, conn net.Conn, r *bufio.Reader, c *Counters) {
+// sent; a pending resume is. With withOpen it also sends OPEN at the start
+// and at each change of the reported exchanges in flight.
+func serveEvents(ctx context.Context, conn net.Conn, r *bufio.Reader, c *Counters, withOpen bool) {
 	_ = conn.SetReadDeadline(time.Time{})
 	gone := make(chan struct{})
 	go func() {
@@ -252,6 +283,7 @@ func serveEvents(ctx context.Context, conn net.Conn, r *bufio.Reader, c *Counter
 	}()
 	_, sent, _ := c.reports.since(^uint64(0))
 	var resumeSent uint64
+	openSent, openFirst := uint64(0), true
 	for {
 		seq, pending, gateChanged := c.pendingResume()
 		var lines []string
@@ -262,6 +294,11 @@ func serveEvents(ctx context.Context, conn net.Conn, r *bufio.Reader, c *Counter
 		queued, last, reportsChanged := c.reports.since(sent)
 		lines = append(lines, queued...)
 		sent = last
+		// Read after since: a change from here on closes reportsChanged.
+		if n, seq := c.reports.openCount(); withOpen && (openFirst || seq != openSent) {
+			lines = append(lines, EventOpen+" "+strconv.Itoa(n))
+			openSent, openFirst = seq, false
+		}
 		for _, line := range lines {
 			_ = conn.SetWriteDeadline(time.Now().Add(controlWriteTimeout))
 			if _, err := io.WriteString(conn, line+"\n"); err != nil {
@@ -387,6 +424,16 @@ type EventWatcher struct {
 // events answers ErrUnsupported; it has closed the connection. It does not
 // close conn on failure.
 func NewEventWatcher(ctx context.Context, conn net.Conn, instance string) (*EventWatcher, error) {
+	return newEventWatcher(ctx, conn, instance, "EVENTS\n")
+}
+
+// NewOpenEventWatcher is NewEventWatcher that also asks for OPEN events. A
+// bridge from before OPEN sends none.
+func NewOpenEventWatcher(ctx context.Context, conn net.Conn, instance string) (*EventWatcher, error) {
+	return newEventWatcher(ctx, conn, instance, "EVENTS OPEN\n")
+}
+
+func newEventWatcher(ctx context.Context, conn net.Conn, instance, request string) (*EventWatcher, error) {
 	c, err := NewControlClient(ctx, conn, instance)
 	if err != nil {
 		return nil, err
@@ -395,7 +442,7 @@ func NewEventWatcher(ctx context.Context, conn net.Conn, instance string) (*Even
 		return nil, errors.New("bridge control events: unexpected bytes after hello")
 	}
 	_ = conn.SetDeadline(time.Now().Add(controlWriteTimeout))
-	if _, err := io.WriteString(conn, "EVENTS\n"); err != nil {
+	if _, err := io.WriteString(conn, request); err != nil {
 		return nil, fmt.Errorf("bridge control events: %w", err)
 	}
 	_ = conn.SetDeadline(time.Time{})
@@ -426,6 +473,12 @@ func parseEvent(line string) (Event, error) {
 			return Event{}, fmt.Errorf("bridge event: bad streak %q", arg)
 		}
 		return Event{Kind: kind, Streak: n}, nil
+	case EventOpen:
+		n, err := strconv.Atoi(arg)
+		if err != nil || n < 0 {
+			return Event{}, fmt.Errorf("bridge event: bad open count %q", arg)
+		}
+		return Event{Kind: kind, Open: n}, nil
 	case EventInvoke:
 		var meta map[string]string
 		if err := json.Unmarshal([]byte(arg), &meta); err != nil {

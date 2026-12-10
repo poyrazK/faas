@@ -42,6 +42,7 @@ type fixture struct {
 	reg     *prometheus.Registry
 	server  *forwardd.Server
 	peerUID int
+	sock    string
 	// bridge answers the bridge socket's HTTP/2 requests.
 	bridge atomic.Pointer[http.Handler]
 }
@@ -64,7 +65,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{reg: prometheus.NewRegistry(), peerUID: bridgeID}
+	f := &fixture{reg: prometheus.NewRegistry(), peerUID: bridgeID, sock: sock}
 	ctx, cancel := context.WithCancel(context.Background())
 	var d net.Dialer
 	httpLn := instancebridge.Split(ctx, ln, &instancebridge.Sessions{GuestIP: "127.0.0.1", Dial: d.DialContext})

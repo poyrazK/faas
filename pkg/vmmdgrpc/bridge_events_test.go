@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,7 +22,9 @@ func TestBridgeEventsSetCapAndDeliver(t *testing.T) {
 	m := newStreamBridgeManager(nil)
 	events := make(chan instancebridge.Event, 16)
 	m.setResumer(func(string) {})
-	m.setEventHandler(func(_ *streamBridgeEntry, ev instancebridge.Event) { events <- ev }, func(string) int { return 2 })
+	var capLimit atomic.Int64
+	capLimit.Store(2)
+	m.setEventHandler(func(_ *streamBridgeEntry, ev instancebridge.Event) { events <- ev }, func(string) (int, bool) { return int(capLimit.Load()), true })
 	counters, entry := gateBridge(t, ctx, m, "inst-1", "inst-1")
 	m.connectControl(ctx, entry)
 
@@ -45,12 +48,25 @@ func TestBridgeEventsSetCapAndDeliver(t *testing.T) {
 	if _, err := counters.BeginReported("", time.Time{}); !errors.As(err, &busy) || busy.Limit != 2 {
 		t.Fatalf("cap not set: %v", err)
 	}
+	// A changed cap reaches the bridge at the next registry pass.
+	capLimit.Store(5)
+	if err := m.refreshHTTPCap(ctx, entry); err != nil {
+		t.Fatal(err)
+	}
+	release, err := counters.BeginReported("", time.Time{})
+	if err != nil {
+		t.Fatalf("raised cap not set: %v", err)
+	}
+	release()
 	// The watcher may connect just after the cap: raise failures until one
 	// arrives.
 	for {
 		counters.ReportGuest(true)
 		select {
 		case ev := <-events:
+			if ev.Kind == instancebridge.EventOpen {
+				continue // the watcher's in-flight count, sent at connect
+			}
 			if ev.Kind != instancebridge.EventGuestError {
 				t.Fatalf("event %+v", ev)
 			}

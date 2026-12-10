@@ -109,7 +109,17 @@ func (s *Server) ForwardHTTPStream(stream forwardstream.HTTPStream) error {
 	if err != nil {
 		return err
 	}
-	// The bridge is resolved: the exchange is forwardd's from here, and the
+	key := httpClientKey{socket: entry.Socket, uid: entry.BridgeUID}
+	// The request cannot reach the bridge before RouteHeader: the gateway
+	// holds the body until then. So check that the bridge still listens
+	// first; a bridge vmmd closed or reaped is refused while the gateway can
+	// still fall back to vmmd, which restarts it.
+	if err := s.probeBridge(ctx, entry); err != nil {
+		s.httpClients.drop(key)
+		s.metrics.connectFails.WithLabelValues(reasonRefused).Inc()
+		return status.Errorf(codes.Unavailable, "bridge not listening: %v", err)
+	}
+	// The bridge is reachable: the exchange is forwardd's from here, and the
 	// gateway may start the body (RouteHeader).
 	if err := accept(stream); err != nil {
 		return err
@@ -118,7 +128,6 @@ func (s *Server) ForwardHTTPStream(stream forwardstream.HTTPStream) error {
 	if port == 0 {
 		port = entry.HTTPPort
 	}
-	key := httpClientKey{socket: entry.Socket, uid: entry.BridgeUID}
 	client := s.httpClients.get(key, s.verifyPeer(entry.BridgeUID))
 	gauge := s.metrics.streams.WithLabelValues(kindHTTP)
 	gauge.Inc()

@@ -63,7 +63,30 @@ func admitHTTPForward[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[
 		}
 		return nil, nil, err
 	}
+	if err := s.admitBesideBridges(instance); err != nil {
+		release()
+		return nil, nil, err
+	}
 	return newAdmittedHTTPStream(stream, ctx), release, nil
+}
+
+// admitBesideBridges refuses a forward vmmd admitted when, with the
+// exchanges forwardd carries through the instance's bridges (their OPEN
+// events, connection-survival ADR P2), the instance is past its cap. The
+// bridges count vmmd's forwards against the same cap for forwardd's.
+func (s *Server) admitBesideBridges(instance string) error {
+	open := s.streamBridges.bridgeReportedOpen(instance)
+	if open == 0 {
+		return nil
+	}
+	state := s.httpAdmissionEnforcement(instance)
+	if state == nil || !state.GetEnabled() || state.GetLimit() <= 0 {
+		return nil
+	}
+	if observed := state.GetInflight() + int64(open); observed > state.GetLimit() {
+		return instanceBusy(int(state.GetLimit()), int(observed))
+	}
+	return nil
 }
 
 // instanceBusy: see forwardstream.InstanceBusy.

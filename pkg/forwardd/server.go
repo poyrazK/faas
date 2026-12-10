@@ -163,6 +163,23 @@ func (s *Server) verifyPeer(uid int) func(net.Conn) error {
 	}
 }
 
+// probeTimeout bounds probeBridge's connect to a local unix socket.
+const probeTimeout = time.Second
+
+// probeBridge connects to entry's bridge socket, checks its peer and closes
+// the connection. A removed or closed socket refuses at once.
+func (s *Server) probeBridge(ctx context.Context, entry bridgeregistry.Entry) error {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", entry.Socket)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	return s.verifyPeer(entry.BridgeUID)(conn)
+}
+
 // RouteHeader is the response header forwardd sends once it has the
 // instance's bridge, before any response frame. Until it arrives a refusal
 // (NotFound, Unavailable, ...) leaves the gateway free to resend the init

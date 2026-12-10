@@ -9,9 +9,13 @@ package vmmdgrpc
 // One idempotent pass every bridgeRegistryTick writes an entry for each unit
 // bridge whose instance is live (the prewarm starts the bridge before the
 // wake finishes, so the first pass after the wake writes it), rewrites one
-// that changed, and removes instances that have no bridge. A teardown
-// removes the instance's entry at once, so forwardd never resolves a bridge
-// vmmd is stopping. The pass also repairs a registry lost to anything else.
+// that changed, and removes instances that have no bridge. Only a bridge that
+// reports forwardd's exchanges to vmmd (bridge_events.go) and holds the
+// instance's current HTTP cap is published, so the registry needs the gate,
+// which enables events. Closing a published bridge (teardown, suspend, a
+// fence) removes its entry at once, so forwardd never resolves a bridge vmmd
+// is stopping; regMu keeps a pass from writing it back. The pass also
+// repairs a registry lost to anything else.
 
 import (
 	"context"
@@ -41,9 +45,10 @@ var instanceBridgeRegistryOps = prometheus.NewCounterVec(prometheus.CounterOpts{
 }, []string{"op"})
 
 // instanceBridgeRegistryEnabled reports whether vmmd publishes the bridge
-// registry. It needs bridge units.
+// registry. It needs bridge units and the gate, whose events carry what the
+// bridges report of forwardd's exchanges.
 func instanceBridgeRegistryEnabled() bool {
-	return os.Getenv(instanceBridgeRegistryEnv) == "1" && InstanceBridgeUnitsEnabled()
+	return os.Getenv(instanceBridgeRegistryEnv) == "1" && InstanceBridgeUnitsEnabled() && instanceBridgeGateEnabled()
 }
 
 // bridgeRegistryIdentity is the live instance identity fcvm.Manager reports.
@@ -68,7 +73,7 @@ func (s *Server) RunInstanceBridgeRegistry(ctx context.Context) {
 	ticker := time.NewTicker(bridgeRegistryTick)
 	defer ticker.Stop()
 	for {
-		s.streamBridges.syncRegistry(w, ids)
+		s.streamBridges.syncRegistry(ctx, w, ids)
 		select {
 		case <-ctx.Done():
 			return
@@ -77,18 +82,24 @@ func (s *Server) RunInstanceBridgeRegistry(ctx context.Context) {
 	}
 }
 
+// registryWant is one entry the registry should hold and the bridge it names.
+type registryWant struct {
+	bridge *streamBridgeEntry
+	entry  bridgeregistry.Entry
+}
+
 // registryEntries lists the entries the registry should hold: one per live
-// instance's unit bridge.
-func (m *streamBridgeManager) registryEntries(ids bridgeRegistryIdentity) map[string]bridgeregistry.Entry {
+// instance's reporting unit bridge.
+func (m *streamBridgeManager) registryEntries(ids bridgeRegistryIdentity) map[string]registryWant {
 	m.mu.Lock()
 	var units []*streamBridgeEntry
 	for _, entry := range m.entries {
-		if entry.unit != nil && !entry.closed && !entry.starting && entry.mapKey() == entry.instance && entry.identity.unprivileged() {
+		if entry.unit != nil && entry.reports && !entry.closed && !entry.starting && entry.mapKey() == entry.instance && entry.identity.unprivileged() {
 			units = append(units, entry)
 		}
 	}
 	m.mu.Unlock()
-	out := make(map[string]bridgeregistry.Entry, len(units))
+	out := make(map[string]registryWant, len(units))
 	for _, entry := range units {
 		_, wakeID, _, err := ids.InstanceTrafficIdentity(entry.instance)
 		if err != nil || wakeID == "" {
@@ -106,20 +117,35 @@ func (m *streamBridgeManager) registryEntries(ids bridgeRegistryIdentity) map[st
 		if instanceBridgeControlEnabled() {
 			e.Control = bridgeControlSocket(entry.socket)
 		}
-		out[entry.instance] = e
+		out[entry.instance] = registryWant{bridge: entry, entry: e}
 	}
 	return out
 }
 
-// syncRegistry makes the registry match the live unit bridges.
-func (m *streamBridgeManager) syncRegistry(w *bridgeregistry.Writer, ids bridgeRegistryIdentity) {
+// syncRegistry makes the registry match the live reporting unit bridges.
+// A bridge is published only once it holds the instance's current HTTP cap,
+// and only while it is still open: a close marks the entry closed before it
+// unpublishes, and unpublishing waits for regMu.
+func (m *streamBridgeManager) syncRegistry(ctx context.Context, w *bridgeregistry.Writer, ids bridgeRegistryIdentity) {
 	if ensureBridgeRunRoot() != nil {
 		return
 	}
 	w.GID = bridgeRegistryGID()
 	want := m.registryEntries(ids)
-	for instance, e := range want {
+	m.regMu.Lock()
+	defer m.regMu.Unlock()
+	for instance, wanted := range want {
+		if err := m.refreshHTTPCap(ctx, wanted.bridge); err != nil {
+			m.log.Debug("vmmd: bridge HTTP cap not set; not published", "instance", instance, "err", err)
+			delete(want, instance)
+			continue
+		}
+		e := wanted.entry
 		if cur, ok := w.Current(instance); ok && cur == e {
+			continue
+		}
+		if !m.stillOpen(wanted.bridge) {
+			delete(want, instance)
 			continue
 		}
 		if err := w.Put(e); err != nil {
@@ -140,6 +166,13 @@ func (m *streamBridgeManager) syncRegistry(w *bridgeregistry.Writer, ids bridgeR
 		}
 		m.removeRegistry(w, instance)
 	}
+}
+
+// stillOpen reports whether entry is still instance's open bridge.
+func (m *streamBridgeManager) stillOpen(entry *streamBridgeEntry) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !entry.closed && m.entries[entry.mapKey()] == entry
 }
 
 // hasStartingUnit reports a unit bridge of instance still starting: its entry
@@ -165,8 +198,30 @@ func (m *streamBridgeManager) forgetRegistry(instance string) {
 	m.mu.Lock()
 	w := m.registry
 	m.mu.Unlock()
-	if w != nil {
-		m.removeRegistry(w, instance)
+	if w == nil {
+		return
+	}
+	m.regMu.Lock()
+	defer m.regMu.Unlock()
+	m.removeRegistry(w, instance)
+}
+
+// unpublish removes the registry entry naming entry's bridge, if it is the
+// one published, when entry closes.
+func (m *streamBridgeManager) unpublish(entry *streamBridgeEntry) {
+	if entry.unit == nil || entry.mapKey() != entry.instance {
+		return
+	}
+	m.mu.Lock()
+	w := m.registry
+	m.mu.Unlock()
+	if w == nil {
+		return
+	}
+	m.regMu.Lock()
+	defer m.regMu.Unlock()
+	if cur, ok := w.Current(entry.instance); ok && cur.Socket == entry.socket {
+		m.removeRegistry(w, entry.instance)
 	}
 }
 

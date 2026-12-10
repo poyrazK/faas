@@ -138,6 +138,12 @@ func (s *Server) InflightRequestTrace(ctx context.Context, req *vmmdpb.InflightR
 	}
 	switch {
 	case seen && inflight == 1:
+		// vmmd's one forward is the instance's only work only when its
+		// bridges carry none of forwardd's beside it.
+		if open, known := s.streamBridges.bridgeReportedOpenKnown(instance); !known || open != 0 {
+			ok = false
+			break
+		}
 		forward, ok = s.inflightTraces.only(instance)
 	case inflight == 0:
 		// Nothing through vmmd: the request may be one forwardd carries,

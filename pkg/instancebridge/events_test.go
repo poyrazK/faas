@@ -266,3 +266,45 @@ func TestInvocationMetadataAndRequestTrace(t *testing.T) {
 		t.Fatalf("two traceparents kept one: %q", tp)
 	}
 }
+
+// An OPEN watcher gets the reported exchanges in flight at once and at each
+// change; a plain EVENTS watcher gets none.
+func TestOpenEvents(t *testing.T) {
+	c := &Counters{}
+	path := serveTestControl(t, c)
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := NewOpenEventWatcher(context.Background(), conn, "inst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	if got := nextEvent(t, w); got.Kind != EventOpen || got.Open != 0 {
+		t.Fatalf("first event %+v, want OPEN 0", got)
+	}
+	release, err := c.BeginReported("", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := nextEvent(t, w); got.Kind != EventOpen || got.Open != 1 {
+		t.Fatalf("after begin %+v, want OPEN 1", got)
+	}
+	release()
+	if got := nextEvent(t, w); got.Kind != EventOpen || got.Open != 0 {
+		t.Fatalf("after end %+v, want OPEN 0", got)
+	}
+
+	plain := dialEvents(t, path)
+	syncEvents(t, c, plain)
+	release, err = c.BeginReported("", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	c.ReportStuck()
+	if got := nextEvent(t, plain); got.Kind != EventStuck {
+		t.Fatalf("plain watcher got %+v, want only STUCK", got)
+	}
+}

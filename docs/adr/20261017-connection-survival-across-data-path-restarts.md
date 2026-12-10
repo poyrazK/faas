@@ -1166,6 +1166,29 @@ its own.
       rule, not `faas_compute_peer_ports`, so it does not change vmmd's
       egress drop-in. The ruleset reload on that converge is the usual
       `flush ruleset` reload.
+    - **Review fixes (PR #8693).**
+      - forwardd connects to the bridge socket, with the peer check, before
+        it sends `faas-forward-route`. A dead bridge is `Unavailable`
+        before the header, so the gateway still falls back to vmmd.
+      - The registry needs the gate (`FAAS_INSTANCE_BRIDGE_GATE=1`), which
+        turns on bridge events. Only a bridge that reports forwardd's
+        exchanges is published, and only once it holds the instance's
+        known HTTP cap. Each registry pass sets the cap again when it
+        changed or was set before the instance was live.
+      - Closing a published bridge for any reason (teardown, freeze,
+        fence) removes its entry at once. Registry writes are serialized
+        and a pass re-checks the bridge is open before it writes, so it
+        cannot write back an entry a close removed.
+      - One HTTP cap for both paths: vmmd's event watcher asks
+        `EVENTS OPEN`, and the bridge sends `OPEN <n>` (forwardd's
+        exchanges in flight) at connect and on each change. vmmd refuses
+        its own forward when its in-flight count plus n is past the cap; the
+        bridge already counts vmmd's forwards for forwardd's. An older
+        bridge ignores the argument and sends no count.
+      - `InflightRequestTrace` with one vmmd forward answers empty while a
+        bridge reports forwardd work beside it, or has not reported a count.
+      - An activity hold whose bridge cannot be read is released after 6
+        failed passes (30 s).
 
   After P2, a vmmd restart cuts nothing, given vmmd adoption.
 - **P3 Generations.**
