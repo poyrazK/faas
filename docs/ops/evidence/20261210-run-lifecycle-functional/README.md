@@ -34,6 +34,14 @@ Firecracker 1.17.0 (`deploy/firecracker/patches/v1.17.0`), and the
 2026-11-13 run used 1.7.0, so this affects only hosts running a 1.10 jailer.
 Pin acceptance hosts to the release's Firecracker version.
 
+## Native-recovery and template-clones cohorts (Firecracker 1.17.0)
+
+| Cohort, source | Result |
+| --- | --- |
+| `native-recovery`, `34215318ac` | `TestSourceNativeRecoveryMetal` 10/10 and `TestSourceWarmRestoreOOMMetal` 7/7 passed; `TestSourceTemplateClonesMetal/four_live_clones_are_isolated` failed: the test still expected `memory.max` = billable RAM, while #7440 (ADR-20261116191801) adds the VMM headroom. Fixed in the test (`api.AppVMMemoryMaxMB`). |
+| `template-clones` (non-native), test fix only | `automatic_capture_and_publication` and `payload_free_capture` failed: "template publication requires a bounded native artifact". Since #7339 a snapshot drive reaches storage wrapped as `storage.DriveDeltaSource`, which the execution template store refused. Fixed in `pkg/fcvm/execution_template_storage.go` (store the complete drive) with a unit test. |
+| `template-clones`, both fixes (`0642620d95`) | `TestSourceTemplateClonesMetal` 9/9 and `TestSourceWarmRestoreOOMMetal` 7/7 passed; leakcheck OK |
+
 The box's operator PostgreSQL file `/etc/faas/e2e-acceptance.env` was empty;
 both runs used a throwaway PostgreSQL instead, and the file was restored.
 
