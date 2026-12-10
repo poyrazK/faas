@@ -11586,15 +11586,22 @@ type EdgeRuleEventResponse struct {
 	WAFRuleIDs    []int    `json:"waf_rule_ids,omitempty"`
 	WAFCategories []string `json:"waf_categories,omitempty"`
 	WAFScore      int      `json:"waf_score,omitempty"`
+	// WAFLocations name where the detection matched, as VARIABLE or
+	// VARIABLE:key (ADR-831 amendment 27); never the matched value.
+	WAFLocations []string `json:"waf_locations,omitempty"`
 }
 
 // WAFSummary renders a detection's detail for people, for example
-// "sqli, xss · CRS 942100, 941100 · score 10"; empty for other events.
-// A Gregale emergency rule's match (ADR-20261202210153) names the rule: its
-// SecLang id and score say nothing to a customer.
+// "sqli, xss · CRS 942100, 941100 · score 10 · in ARGS:q"; empty for other
+// events. A Gregale emergency rule's match (ADR-20261202210153) names the
+// rule: its SecLang id and score say nothing to a customer.
 func (e EdgeRuleEventResponse) WAFSummary() string {
+	in := ""
+	if len(e.WAFLocations) > 0 {
+		in = " · in " + strings.Join(e.WAFLocations, ", ")
+	}
 	if id, ok := EdgeWAFEmergencyRuleIDForUUID(e.RuleID); ok {
-		return EdgeWAFEmergencyRuleLabel(id)
+		return EdgeWAFEmergencyRuleLabel(id) + in
 	}
 	if len(e.WAFRuleIDs) == 0 && len(e.WAFCategories) == 0 {
 		return ""
@@ -11611,7 +11618,7 @@ func (e EdgeRuleEventResponse) WAFSummary() string {
 		parts = append(parts, "CRS "+strings.Join(ids, ", "))
 	}
 	parts = append(parts, "score "+strconv.Itoa(e.WAFScore))
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, " · ") + in
 }
 
 // EdgeRuleEventsResponse is GET /v1/apps/{slug}/edge-rules/events. Since is

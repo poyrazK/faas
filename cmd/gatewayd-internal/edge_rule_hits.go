@@ -236,7 +236,7 @@ func (c *edgeRuleHitCounter) drainEvents() ([]state.EdgeRuleEvent, int64) {
 			RuleID: ev.RuleID, AppID: ev.AppID, OccurredAt: ev.At, Outcome: outcome,
 			RequestID: ev.RequestID, Method: ev.Method, Host: ev.Host, Path: ev.Path,
 			ClientIP: ev.ClientIP, Country: ev.Country, UserAgent: ev.UserAgent,
-			WAFRuleIDs: ev.WAFRuleIDs, WAFCategories: ev.WAFCategories, WAFScore: ev.WAFScore,
+			WAFRuleIDs: ev.WAFRuleIDs, WAFCategories: ev.WAFCategories, WAFScore: ev.WAFScore, WAFLocations: ev.WAFLocations,
 		})
 	}
 	return out, dropped
