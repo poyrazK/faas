@@ -78,6 +78,16 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 		ctx = context.WithValue(ctx, sourceManifestSkipEventsKey{}, true)
 	}
 	staged, problem := s.applySourceRefManifest(ctx, acct, app, m, rollout.Scope, applyTriggers && (!dark || !production))
+	if hold, held := heldSourceDeployFrom(ctx); held && problem == nil {
+		// A held deploy's settings would apply before its approval: refuse
+		// them and undo what staging wrote.
+		if changed := heldStagedSettings(staged); len(changed) > 0 {
+			if err := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), staged); err != nil && s.log != nil {
+				s.log.ErrorContext(ctx, "roll back held deploy's manifest settings", "app_id", app.ID, "err", err)
+			}
+			return sourceRefManifestStaged{}, api.ErrHeldDeployChangesSettings(app.Slug, hold.environment.Slug, changed)
+		}
+	}
 	if problem == nil && dark && applyTriggers && m != nil && sourceManifestReconcilesEvents(ctx) {
 		// A production graph can add and remove subscriptions in one cutover.
 		problem = s.stageReleaseEventSubscriptions(ctx, acct, app, m, &staged, app.ProjectID != "")
