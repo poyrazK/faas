@@ -20,6 +20,8 @@ type WAFEmergencyMatch struct {
 	// recorded under.
 	ID, Title, Reference, Mode, RuleUUID string
 	SecLangID                            int
+	// Locations name where it matched (ADR-831 amendment 27).
+	Locations []string
 }
 
 // WAFEmergencyResult is an in-path emergency check's outcome: one of the
@@ -165,5 +167,5 @@ func (h *Handler) recordWAFEmergencyEvent(sample WAFSample, m WAFEmergencyMatch,
 	}
 	sample.RuleID = m.RuleUUID
 	rec.RecordEdgeRuleEvent(NewWAFDetectionEvent(sample, outcome,
-		WAFDetection{RuleIDs: []int{m.SecLangID}}, time.Now()))
+		WAFDetection{RuleIDs: []int{m.SecLangID}, Locations: m.Locations}, time.Now()))
 }

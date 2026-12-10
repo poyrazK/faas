@@ -158,7 +158,7 @@ func (i *Inspector) CheckInline(s gateway.WAFSample) gateway.WAFInlineResult {
 		out.Outcome = gateway.WAFInlineError
 	case res.Detected:
 		out.Outcome, out.RuleIDs, out.Categories, out.Score = gateway.WAFInlineDetected, res.RuleIDs, res.Categories, res.Score
-		out.CookiesOnly, out.Oversized = res.CookiesOnly, res.Oversized
+		out.CookiesOnly, out.Oversized, out.Locations = res.CookiesOnly, res.Oversized, res.Locations
 	default:
 		out.Outcome = gateway.WAFInlineClean
 	}

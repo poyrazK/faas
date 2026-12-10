@@ -47782,6 +47782,7 @@ CREATE TABLE public.edge_rule_events (
     waf_rule_ids integer[] DEFAULT '{}'::integer[] NOT NULL,
     waf_categories text[] DEFAULT '{}'::text[] NOT NULL,
     waf_score integer DEFAULT 0 NOT NULL,
+    waf_match_locations text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT edge_rule_events_country_check CHECK ((length(country) <= 8)),
     CONSTRAINT edge_rule_events_host_check CHECK ((length(host) <= 253)),
     CONSTRAINT edge_rule_events_method_check CHECK ((length(method) <= 16)),
@@ -47789,7 +47790,8 @@ CREATE TABLE public.edge_rule_events (
     CONSTRAINT edge_rule_events_path_check CHECK ((octet_length(path) <= 1024)),
     CONSTRAINT edge_rule_events_request_id_check CHECK ((length(request_id) <= 128)),
     CONSTRAINT edge_rule_events_user_agent_check CHECK ((octet_length(user_agent) <= 256)),
-    CONSTRAINT edge_rule_events_waf_chk CHECK (((cardinality(waf_rule_ids) <= 32) AND (cardinality(waf_categories) <= 16) AND ((waf_score >= 0) AND (waf_score <= 10000))))
+    CONSTRAINT edge_rule_events_waf_chk CHECK (((cardinality(waf_rule_ids) <= 32) AND (cardinality(waf_categories) <= 16) AND ((waf_score >= 0) AND (waf_score <= 10000)))),
+    CONSTRAINT edge_rule_events_waf_locations_chk CHECK (((cardinality(waf_match_locations) <= 8) AND (octet_length(array_to_string(waf_match_locations, ''::text)) <= 1024)))
 );
 
 

@@ -126,7 +126,10 @@ type WAFInlineResult struct {
 	RuleIDs    []int
 	Categories []string
 	Score      int
-	Seconds    float64
+	// Locations name where the scoring rules matched (ADR-831 amendment
+	// 27).
+	Locations []string
+	Seconds   float64
 	// SkipReason says why a WAFInlineSkipped check did not run.
 	SkipReason string
 	// CookiesOnly marks a detection whose every scoring match was in a

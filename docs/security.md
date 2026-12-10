@@ -434,8 +434,10 @@ Each detection is also a security event, so you can see which request was
 flagged and why. `gregale edge rule events --app my-api --outcome blocked`
 (or `detected` for sampled requests, `warned` for warn rules) lists the
 request ID, method, path, client and user agent, plus the CRS rule IDs that
-scored, their attack categories and the anomaly score. The matched payload
-and the query string are never stored. Up to 10 detections per rule per
+scored, their attack categories, the anomaly score and where in the request
+they matched (`ARGS:q`, `REQUEST_HEADERS:x-api-version`, `REQUEST_BODY`).
+The matched payload and the query string are never stored; a field name
+that may itself be attack text is shown as the variable alone (`ARGS`). Up to 10 detections per rule per
 minute are kept, for 7 days; the Edge rules page in the dashboard shows the
 same table. A WAF rule's ordinary matches are counted but not listed, since
 every inspected request matches.
