@@ -3150,7 +3150,7 @@ See [Registry credentials](registry-credentials.md).
 
 HTTP 402 Payment Required · Basic public-URL auth is not available on this plan
 
-See [Authentication](auth.md#app-access-control).
+See [Authentication](auth.md#app-access-control), [Make an app private: API key, password or IP allowlist](app-access-control.md).
 
 ### `plan_public_auth_bearer_not_allowed`
 
@@ -3162,7 +3162,7 @@ See [Authentication](auth.md#app-access-control).
 
 HTTP 403 Forbidden · Plan doesn't allow a public-auth IP allowlist
 
-See [Authentication](auth.md#app-access-control).
+See [Authentication](auth.md#app-access-control), [Make an app private: API key, password or IP allowlist](app-access-control.md).
 
 ### `plan_queue_backlog_bytes`
 
@@ -4474,7 +4474,7 @@ HTTP 410 Gone · Secret entry unavailable
 
 HTTP 409 Conflict · Secret group key conflict
 
-See [Secrets](secrets.md).
+See [Share one secret across several apps](secret-groups.md), [Secrets](secrets.md).
 
 ### `secret_group_linked`
 
@@ -4492,7 +4492,7 @@ HTTP 404 Not Found · Secret group value not found
 
 HTTP 400 Bad Request · Invalid secret key
 
-See [Secrets](secrets.md).
+See [Secrets](secrets.md), [Add, change and remove secrets for an app](secrets-set.md).
 
 ### `secret_not_found`
 
