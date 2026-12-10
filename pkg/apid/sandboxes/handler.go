@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -170,6 +171,14 @@ type Handler struct {
 	// under namespace; nil refuses registering one.
 	EgressProxies   bool
 	SealEgressProxy func(namespace string, plain []byte) ([]byte, error)
+	// Credentials is FAAS_SANDBOX_CREDENTIALS: brokered credentials
+	// (ADR-20261208174206), on once agentproxyd, vmmd, schedd and agentd
+	// carry them. SealCredentials seals a session's credentials to the
+	// fleet recipient under namespace; SealGroupCredential has secretd seal
+	// one secret group value the same way (nil refuses group sources).
+	Credentials         bool
+	SealCredentials     func(namespace string, plain []byte) ([]byte, error)
+	SealGroupCredential GroupCredentialSealer
 
 	captureSlotsOnce sync.Once
 	captureSlots     chan struct{}
@@ -220,7 +229,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	var body createBody
-	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
+	if !httpkit.DecodeJSONLimit(w, r, &body, int64(api.SandboxCreateRequestMaxBytes)) {
 		return
 	}
 	admission, prob := h.createAdmission(r, acct, &body)
@@ -235,6 +244,37 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 	h.audit(r.Context(), "sandbox.created", sb)
 	httpkit.WriteJSON(w, http.StatusCreated, h.view(acct, sb, true))
+}
+
+// groupCredentialAccess is what using a secret group in a session needs
+// (ADR-20261208174206 §4): what linking a group needs, the secrets:write
+// scope (a dashboard session acts as admin). An organization's or an app's
+// key is refused: organization groups need org.manage_secret_groups, which
+// sessions do not check yet.
+func groupCredentialAccess(r *http.Request) *api.Problem {
+	_, key, _ := middleware.AccountFromContext(r)
+	if key == nil {
+		return nil
+	}
+	if key.AppID != "" || key.OrgID != "" {
+		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Secret groups unavailable to this key",
+			"a session's secret group credentials need a personal API key; organization and app keys cannot use them yet")
+	}
+	if !slices.ContainsFunc(key.Scopes, func(s string) bool { return slices.Contains(api.ScopesSecretsWriteSurface, s) }) {
+		return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Insufficient scope",
+			"a session's secret group credentials need the secrets:write scope, as linking a group does")
+	}
+	return nil
+}
+
+// sessionCreator names who creates a session for secretd's record of a
+// group credential open (ADR-20261208174206 §4): the API key, else the
+// account.
+func sessionCreator(r *http.Request, acct state.Account) string {
+	if _, key, _ := middleware.AccountFromContext(r); key != nil {
+		return "key:" + key.ID
+	}
+	return "account:" + acct.ID
 }
 
 // createAdmission checks a create request and returns the session to admit:
@@ -265,9 +305,6 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 			admission.CLIAppIssuerKeyID = key.ID
 		}
 	}
-	if prob == nil && body.Image != "" {
-		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
-	}
 	if prob == nil && body.Template != "" {
 		t, templateProblem := h.readyTemplate(ctx, acct, body.Template)
 		prob = templateProblem
@@ -275,6 +312,15 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 			admission.ImageRef, admission.TemplateID = api.SandboxTemplateRefPrefix+body.Template, t.ID
 			admission.TemplatePin = &agentstore.SandboxTemplatePin{RootfsKey: t.LiveRootfsKey, SandboxTemplateSpec: t.SandboxTemplateSpec}
 		}
+	}
+	// Credentials after every check but the image cache, which may evict
+	// another image: secretd records each group value it seals, which a
+	// request refused later should not leave behind.
+	if prob == nil {
+		prob = h.credentials(ctx, acct, body.Credentials, credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}, &admission)
+	}
+	if prob == nil && body.Image != "" {
+		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
 	}
 	return admission, prob
 }
@@ -629,6 +675,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies
 	out.Dialogs = sb.Dialogs
+	out.Credentials = sb.Credentials
 	out.Docker = sb.Docker
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name
