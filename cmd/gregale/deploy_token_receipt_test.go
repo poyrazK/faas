@@ -39,3 +39,29 @@ func TestDeployTokenReceiptNamesExpiryOnceAndTheCIVariable(t *testing.T) {
 		t.Fatalf("receipt does not name the CI variable:\n%s", out)
 	}
 }
+
+func TestLogsOnlyCredentialReceiptDoesNotTellUsersToDeploy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/apps/web/deploy-tokens" {
+			http.Error(w, "unexpected route", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"tok-1","app_id":"app-1","scopes":["logs:read"],"plaintext":"synthetic-token"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "test-token")
+	main.ResetJSONOut(t)
+	stdout, stderr, restore := main.SwapIO(t)
+	code := main.Run([]string{"app", "deploy-token", "create", "--app", "web", "--agent", "--scopes", "logs:read"})
+	restore()
+	out := stdout.String()
+	if code != 0 {
+		t.Fatalf("exit %d\nstdout=%s\nstderr=%s", code, out, stderr())
+	}
+	if !strings.Contains(out, "logs-only credential") || !strings.Contains(out, "hosted MCP bearer") ||
+		strings.Contains(out, "gregale deploy --name") || strings.Contains(out, "CI secrets") {
+		t.Fatalf("logs-only receipt was not accurately labeled:\n%s", out)
+	}
+}

@@ -33,6 +33,16 @@ func TestPgCloneBindingCatalogueCapturesObjectComputeBinding(t *testing.T) {
 	cloneBindingCatalogueCapturesObjectComputeBinding(t, s)
 }
 
+// ADR-20261208152756 amendment 1: keyless bindings are captured keyless.
+func TestPgCloneBindingCatalogueCapturesKeylessBinding(t *testing.T) {
+	for _, defaults := range []bool{false, true} {
+		t.Run(map[bool]string{false: "settings", true: "aws-defaults"}[defaults], func(t *testing.T) {
+			s, _, _ := pgWithPool(t)
+			cloneBindingCatalogueCapturesKeylessBinding(t, s, defaults)
+		})
+	}
+}
+
 // ADR-590: incomplete managed storage envelopes reject the entire capture.
 func TestPgCloneBindingCatalogueRejectsMissingObjectEnvelope(t *testing.T) {
 	s, ctx, pool := pgWithPool(t)

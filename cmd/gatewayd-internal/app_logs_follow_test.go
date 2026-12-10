@@ -39,7 +39,7 @@ func TestServeAppLogs_FollowBurstIsLossless(t *testing.T) {
 		ScheddFor: &fixedScheddResolver{c: &controllableScheddClient{stream: stream}},
 	}
 	rec := slowFlusherRecorder{newFlusherRecorder()}
-	h.serveAppLogsWithIdentityFollow(context.Background(), rec, rec, "app-1", "", "app-1", 0, time.Time{}, true, "", "", "")
+	h.serveAppLogsWithIdentityFollow(context.Background(), rec, rec, "app-1", "", "app-1", 0, time.Time{}, true, "", "", "", runtimeLogTimeBounds{})
 	if got := strings.Count(rec.body.String(), "event: log"); got != burst {
 		t.Fatalf("rendered %d of %d follow frames", got, burst)
 	}
@@ -57,7 +57,7 @@ func TestServeAppLogs_BackstopResetsOnEachFrame(t *testing.T) {
 	rec := newFlusherRecorder()
 	done := make(chan struct{})
 	go func() {
-		h.serveAppLogsWithIdentityFollow(context.Background(), rec, rec, "app-1", "", "app-1", 0, time.Time{}, true, "", "", "")
+		h.serveAppLogsWithIdentityFollow(context.Background(), rec, rec, "app-1", "", "app-1", 0, time.Time{}, true, "", "", "", runtimeLogTimeBounds{})
 		close(done)
 	}()
 	for i := 1; i <= 6; i++ {

@@ -81,10 +81,26 @@ func printSandboxDoctor(r sandboxdoctor.Report) {
 	if r.Egress.Note != "" {
 		_, _ = fmt.Fprintln(osStdout, r.Egress.Note)
 	}
+	if r.Docker != nil {
+		printSandboxDoctorDocker(*r.Docker)
+	}
 	if r.Probe != nil {
 		_, _ = fmt.Fprintln(osStdout, r.Probe.Summary)
 		if r.Probe.Next != "" {
 			_, _ = fmt.Fprintln(osStdout, r.Probe.Next)
+		}
+	}
+}
+
+func printSandboxDoctorDocker(d sandboxdoctor.Docker) {
+	_, _ = fmt.Fprintln(osStdout, d.Summary)
+	if d.Next != "" {
+		_, _ = fmt.Fprintln(osStdout, d.Next)
+	}
+	if len(d.LogTail) > 0 {
+		_, _ = fmt.Fprintln(osStdout, "End of dockerd.log:")
+		for _, line := range d.LogTail {
+			_, _ = fmt.Fprintf(osStdout, "  %s\n", line)
 		}
 	}
 }

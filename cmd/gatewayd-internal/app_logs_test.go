@@ -361,7 +361,7 @@ func TestServeAppLogs_PropagatesOneShotMode(t *testing.T) {
 	stream.pushFrame(scheddgrpc.LogFrame{InstanceID: "inst-1", Seq: 1, Stream: "stdout", Line: "alpha"})
 	stream.pushFrame(scheddgrpc.LogFrame{InstanceID: "inst-1", Seq: 2, Stream: "stdout", Line: "beta"})
 	stream.closeStream()
-	h.serveAppLogsWithIdentityFollow(context.Background(), rec, rec, "app-1", "", "app-1", 0, time.Time{}, false, "", "", "")
+	h.serveAppLogsWithIdentityFollow(context.Background(), rec, rec, "app-1", "", "app-1", 0, time.Time{}, false, "", "", "", runtimeLogTimeBounds{})
 	if client.follow {
 		t.Fatal("one-shot handler propagated follow=true")
 	}
@@ -505,5 +505,22 @@ func TestEnforceDeploymentFilter_ScaleAllows(t *testing.T) {
 	}
 	if got := rec.body.String(); got != "" {
 		t.Errorf("Scale must not write any frame, got %q", got)
+	}
+}
+
+func TestServeAppLogsBoundsDoesNotStopOnLaterReplicaFrame(t *testing.T) {
+	start := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	end := start.Add(time.Second)
+	h := &AppLogsHandler{Heartbeat: 10 * time.Second, Backstop: 10 * time.Second}
+	stream := newControllableScheddStream()
+	h.ScheddFor = &fixedScheddResolver{c: &controllableScheddClient{stream: stream}}
+	rec := newFlusherRecorder()
+	stream.pushFrame(scheddgrpc.LogFrame{InstanceID: "first", Seq: 1, Line: "outside-marker", WrittenAt: end})
+	stream.pushFrame(scheddgrpc.LogFrame{InstanceID: "second", Seq: 1, Line: "inside-marker", WrittenAt: start})
+	stream.closeStream()
+	h.serveAppLogsWithIdentityFollow(context.Background(), rec, rec, "app-1", "", "app-1", 0, start, false, "", "", "", runtimeLogTimeBounds{since: start, until: end})
+	body := rec.body.String()
+	if strings.Contains(body, "outside-marker") || !strings.Contains(body, "inside-marker") || !strings.Contains(body, "event: end\ndata: {}\n\n") {
+		t.Fatalf("unexpected bounded response: %s", body)
 	}
 }

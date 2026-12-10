@@ -9171,7 +9171,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "project"
+      "owner": "project",
+      "strategy": "production_only"
     }
   },
   {
@@ -9198,7 +9199,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "project"
+      "owner": "project",
+      "strategy": "production_only"
     }
   },
   {
@@ -19784,6 +19786,19 @@
     }
   },
   {
+    "table": "sandbox_credential_seal_audit",
+    "columns": [
+      "account_id",
+      "created_by",
+      "credential_set",
+      "group_id",
+      "id",
+      "key",
+      "sealed_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_cli_apps",
     "columns": [
       "app_id",
@@ -19889,6 +19904,9 @@
       "close_requested_at",
       "closed_at",
       "created_at",
+      "credentials",
+      "credentials_sealed",
+      "credentials_set",
       "desktop_resolution",
       "device",
       "docker",
@@ -23056,7 +23074,10 @@
       "version"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app"
     }
@@ -23103,7 +23124,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "app"
+      "owner": "app",
+      "strategy": "production_only"
     }
   },
   {
@@ -23180,7 +23202,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "app"
+      "owner": "app",
+      "strategy": "production_only"
     }
   },
   {
@@ -23213,7 +23236,10 @@
       "version"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app"
     }
@@ -24030,6 +24056,8 @@
       "issued_at",
       "kind",
       "output",
+      "pdf_bytes",
+      "pdf_key",
       "screenshot_bytes",
       "screenshot_key",
       "seq",
@@ -25548,6 +25576,39 @@
       "query",
       "range_days",
       "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_archive_days",
+    "columns": [
+      "account_id",
+      "archived_at",
+      "bytes",
+      "claim_id",
+      "claimed_at",
+      "day",
+      "environment_id",
+      "events",
+      "object_key",
+      "parts",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_daily",
+    "columns": [
+      "account_id",
+      "customers",
+      "day",
+      "environment_id",
+      "events",
+      "name",
+      "subject_events",
+      "subject_value_sum",
+      "subjects",
+      "value_sum"
     ],
     "kind": "operational"
   },

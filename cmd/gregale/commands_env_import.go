@@ -467,7 +467,7 @@ func (t *appImportTarget) finish(ctx context.Context, _ []string, restart bool, 
 	// Same as `env push --restart`: a fresh restart (a snapshot one would keep
 	// the old environment in process memory), success for a parked app, and a
 	// wait until the rolling refresh is done.
-	wakeID, parked, err := restartAfterSecretChange(ctx, t.client, t.app)
+	wakeID, parked, err := restartAfterSecretChange(ctx, t.client, t.app, t.scope)
 	if err != nil {
 		return fmt.Errorf("restart %s: %w", t.app, err)
 	}
