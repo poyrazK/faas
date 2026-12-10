@@ -172,7 +172,10 @@ maild changes from one configured namespace to a namespace per request:
   domain routes (`/v1/email/domains`: add, show records, verify, remove),
   suppression routes, and a message log (`/v1/email/messages`, status per
   recipient). `gregale email send|domains|suppressions|messages`. Go,
-  TypeScript and Python SDKs.
+  TypeScript and Python SDKs. The SDKs are generated from `api/openapi.yaml`, which
+  documents `/v1/email/*`; like every preview capability, its methods reach the
+  published SDKs when email moves to beta (ADR-20261023115741). Until then Go
+  callers use `pkg/api`'s client.
 - **Gregale Auth provider.** `gregale` joins `resend` and `postmark` in
   `authsettings.EmailProviders`. With it, an Auth app sends through
   customer email with no API key. It uses the customer's verified domain,
