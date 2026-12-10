@@ -50,7 +50,7 @@
     {"query": "run my app locally", "want": ["gregale-dev#run-http-apps-locally"]},
     {"query": "where do I store user uploaded files", "want": ["storage"]},
     {"query": "spend cap", "want": ["billing#spend-cap", "cost-controls#set-your-spend-cap"]},
-    {"query": "upgrade my plan", "want": ["billing#upgrades", "billing#changing-plan"]},
+    {"query": "upgrade my plan", "want": ["billing#upgrades", "billing#changing-plan", "billing-change-plan"]},
     {"query": "export my data and delete my account", "want": ["account#export-and-deletion"]},
     {"query": "redirect one path to another at the edge", "want": ["edge-rules#redirect"]},
     {"query": "rate limit requests per IP", "want": ["edge-rules#limit", "edge-rules#throttle"]},
@@ -74,6 +74,10 @@
     {"query": "only allow my office IP addresses to reach the app", "want": ["auth#app-access-control"]},
     {"query": "password protect my app with basic auth", "want": ["auth#app-access-control"]},
     {"query": "mirror production traffic to a new version", "want": ["rollouts#traffic-mirroring"]},
-    {"query": "canary preset stages", "want": ["rollouts#canary-ladders"]}
+    {"query": "canary preset stages", "want": ["rollouts#canary-ladders"]},
+    {"query": "what happens if my payment fails", "want": ["billing-failed-payment", "billing#failed-payments"]},
+    {"query": "cancel my subscription", "want": ["billing-cancel", "billing#cancel-and-resume"]},
+    {"query": "my apps stopped with 402 admission_refused", "want": ["spend-cap-reached", "error-codes#admission_refused"]},
+    {"query": "export invoices for FinOps tools", "want": ["billing-focus-export", "billing#focus-invoice-export"]}
   ]
 }
