@@ -67,10 +67,11 @@ SELECT at,
 -- name: CountFailedCronInvocations :one
 -- A failed_invocations rule narrowed to one cron (ADR-045 amendment 1):
 -- that cron's failed and dead-lettered invocations in production, or in the
--- rule's stage when environment_id is set.
+-- rule's stage when environment_id is set. A replay of a cron run keeps
+-- its cron_id and counts (ADR-20261026201726 amendment 2026-12-10).
 SELECT count(*)::bigint FROM invocations
  WHERE account_id = sqlc.arg(account_id)::uuid AND app_id = sqlc.arg(app_id)::uuid
-   AND cron_id = sqlc.arg(cron_id)::uuid AND source = 'cron'
+   AND cron_id = sqlc.arg(cron_id)::uuid AND source IN ('cron', 'replay')
    AND state IN ('failed', 'dead_letter')
    AND environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
    AND coalesce(completed_at, created_at) >= sqlc.arg(since)::timestamptz;
