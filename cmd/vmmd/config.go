@@ -149,6 +149,12 @@ type Config struct {
 	// Off by default (built dark); FAAS_SANDBOX_DIFF_SNAPSHOTS=1 overrides
 	// TOML.
 	SandboxDiffSnapshots bool `toml:"sandbox_diff_snapshots"`
+	// SandboxCaptureDeltas uploads a restored session's Diff pause capture
+	// memory as a delta against its previous capture (ADR-20261122132055
+	// memory delta amendment). Off by default (built dark); turn it on only
+	// once every agent-pool node runs a reader. FAAS_SANDBOX_CAPTURE_DELTAS=1
+	// overrides TOML.
+	SandboxCaptureDeltas bool `toml:"sandbox_capture_deltas"`
 	// SandboxFreezeReclaim squeezes an idle sandbox session's balloon before
 	// its freeze and compresses the paused guest into memory-only swap
 	// (ADR-20261205174347 §5). Off by default (built dark);
@@ -1324,6 +1330,13 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 		}
 		c.SandboxDiffSnapshots = enabled
 	}
+	if v := os.Getenv("FAAS_SANDBOX_CAPTURE_DELTAS"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_CAPTURE_DELTAS must be a boolean (got %q)", v)
+		}
+		c.SandboxCaptureDeltas = enabled
+	}
 	if v := os.Getenv("FAAS_SANDBOX_FREEZE_RECLAIM"); v != "" {
 		enabled, perr := strconv.ParseBool(v)
 		if perr != nil {
@@ -1862,7 +1875,7 @@ func parseIdleLadderMode(v string) (string, error) {
 }
 
 // forwardTargetURLPattern mirrors compute_nodes_forward_target_url_chk
-// (migration 20261210125947100), so a bad value fails at LoadConfig
+// (migration 20261210161754100), so a bad value fails at LoadConfig
 // rather than at the registration upsert.
 var forwardTargetURLPattern = regexp.MustCompile(`^tcp://[^/\s]+:[0-9]{1,5}$`)
 

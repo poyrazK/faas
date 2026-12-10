@@ -6231,7 +6231,7 @@ type ComputeNode struct {
 	// eligible for public data-plane ingress.
 	GatewayTargetURL *string
 	// ForwardTargetURL is forwardd's overlay endpoint on this node
-	// (tcp://host:port, migration 20261210125947100). vmmd's registration
+	// (tcp://host:port, migration 20261210161754100). vmmd's registration
 	// writes it from its own configuration and its value wins on conflict,
 	// so a node turns forwardd forwarding on and off by itself; nil means
 	// callers forward through vmmd (connection-survival ADR §1). Only the

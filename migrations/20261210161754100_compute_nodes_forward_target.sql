@@ -1,4 +1,4 @@
--- filename: 20261210125947100_compute_nodes_forward_target.sql
+-- filename: 20261210161754100_compute_nodes_forward_target.sql
 -- migration-compat: expand
 -- Connection-survival ADR §1 (P2 slice 6): a compute node's forwardd overlay
 -- target, tcp://<overlay address>:<port>. vmmd's registration writes it from
@@ -9,7 +9,7 @@
 -- leaves it alone.
 --
 -- The CHECK is added NOT VALID, so new writes are checked at once without a
--- scan under lock; 20261210125947200 validates it.
+-- scan under lock; 20261210161754200 validates it.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

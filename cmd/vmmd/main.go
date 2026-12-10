@@ -990,6 +990,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				ops.StorageCacheStaleFallback().Inc()
 			}),
 		})
+		// ADR-20261122132055 memory delta amendment: capture upload bytes
+		// and delta rebuild times.
+		cacheBE.SetDeltaObserver(fcvm.NewCaptureDeltaMetrics(ops.Registry()))
 	}
 	// Issue #1054: vmmd is the node-local worker host in the current
 	// compute-only topology. Unlike schedd, vmmd is installed on every
@@ -1111,6 +1114,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithSandboxBalloonSqueeze(cfg.SandboxFreezeReclaim && freePageReporting).
 		WithRestoreClockRealtime(restoreClockRealtime).
 		WithSandboxDiffSnapshots(cfg.SandboxDiffSnapshots, fcVersion).
+		WithSandboxCaptureDeltas(cfg.SandboxCaptureDeltas).
 		WithCPUTemplate(cfg.CPUTemplate).
 		WithPmemBase(pmemBaseDir).
 		WithRestoreReseedThread(cfg.RestoreReseedThread).

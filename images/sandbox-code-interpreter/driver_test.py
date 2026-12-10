@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import socket
 import tempfile
 import threading
@@ -73,6 +74,46 @@ class DriverTest(unittest.TestCase):
         pngs = [e for e in events if e["type"] == "result" and "image/png" in e["data"]]
         self.assertEqual(len(pngs), 1, events)
         self.assertFalse(pngs[0]["is_main_result"])
+
+    def test_excel_input_produces_png_and_pdf(self) -> None:
+        from openpyxl import Workbook
+
+        with tempfile.TemporaryDirectory(dir=self.dir) as temp_dir:
+            workdir = Path(temp_dir)
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.append(["item", "units"])
+            sheet.append(["alpha", 12])
+            sheet.append(["beta", 30])
+            workbook.save(workdir / "input.xlsx")
+            workbook.close()
+
+            events = self.run_code(f"""
+from pathlib import Path
+import pandas as pd
+import matplotlib.pyplot as plt
+import openpyxl
+from defusedxml.ElementTree import iterparse
+from openpyxl.xml.functions import iterparse as workbook_iterparse
+
+assert openpyxl.DEFUSEDXML, "openpyxl XML hardening is disabled"
+assert workbook_iterparse is iterparse, "openpyxl is not using defusedxml for workbook streams"
+directory = Path({temp_dir!r})
+table = pd.read_excel(directory / "input.xlsx")
+figure, axes = plt.subplots()
+axes.bar(table["item"], table["units"])
+figure.savefig(directory / "chart.png")
+figure.savefig(directory / "report.pdf")
+plt.close(figure)
+int(table["units"].sum())
+""")
+            self.assertFalse([e for e in events if e["type"] == "error"], events)
+            self.assertIn(
+                {"type": "result", "data": {"text/plain": "42"}, "is_main_result": True},
+                events,
+            )
+            self.assertTrue((workdir / "chart.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertTrue((workdir / "report.pdf").read_bytes().startswith(b"%PDF-"))
 
     def test_a_run_past_its_timeout_is_interrupted(self) -> None:
         started = time.monotonic()

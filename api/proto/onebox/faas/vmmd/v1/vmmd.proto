@@ -3640,6 +3640,11 @@ message RunSandboxFork {
 // UUID agentd chose.
 message RunSandboxPause {
   string capture_id = 1;
+  // delta_base_key is the mem key of the session's previous capture, the
+  // base its memory may upload as a delta against (ADR-20261122132055
+  // memory delta amendment). vmmd uses it only with sandbox_capture_deltas
+  // on, for a Diff capture over at most half the image.
+  string delta_base_key = 2;
 }
 
 // RunSandboxLocale is a browser session's locale, timezone and location
@@ -4136,6 +4141,9 @@ message RunSandboxPaused {
   // capture left it (ADR-20261122132055 §4), uploaded in the background with
   // the capture. Empty for a session without a volume.
   string volume_backup_id = 5;
+  // delta_base_key is the base the capture's memory upload was handed, or
+  // empty when it uploads whole (memory delta amendment).
+  string delta_base_key = 6;
 }
 
 message RunSandboxPauseRefused {
