@@ -273,9 +273,14 @@ func (h *ArchiveLogsHandler) stream(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrLogArchiveRetentionExceeded(acct.Plan, day))
 		return
 	}
+	bounds, ok := parseRuntimeLogTimeBounds(r.URL.Query())
+	if !ok {
+		api.WriteProblem(w, api.ErrLogArchiveInvalidQuery("since and until must be ordered RFC3339 timestamps."))
+		return
+	}
 	apislogs.StartSSE(w)
 	flusher, _ := w.(http.Flusher)
-	h.serveArchiveWithAccount(ctx, w, flusher, app.ID, acct.ID, instance, day)
+	h.serveArchiveWithAccount(ctx, w, flusher, app.ID, acct.ID, instance, day, bounds)
 }
 
 // streamUnauth is the whitebox seam. Mirrors stream()'s body
@@ -319,9 +324,14 @@ func (h *ArchiveLogsHandler) streamUnauth(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, api.ErrLogArchiveRetentionExceeded(acct.Plan, day))
 		return
 	}
+	bounds, ok := parseRuntimeLogTimeBounds(r.URL.Query())
+	if !ok {
+		api.WriteProblem(w, api.ErrLogArchiveInvalidQuery("since and until must be ordered RFC3339 timestamps."))
+		return
+	}
 	apislogs.StartSSE(w)
 	flusher, _ := w.(http.Flusher)
-	h.serveArchiveWithAccount(r.Context(), w, flusher, appID, acct.ID, instance, day)
+	h.serveArchiveWithAccount(r.Context(), w, flusher, appID, acct.ID, instance, day, bounds)
 }
 
 // withinRetention reports whether day is inside the per-plan
@@ -371,7 +381,7 @@ type archiveScan struct {
 // in flight. A goroutine does the blocking reads; this loop keeps the
 // heartbeat and backstop running while the bucket is slow (the same shape
 // AppLogsHandler.serveAppLogs uses).
-func (h *ArchiveLogsHandler) serveArchiveWithAccount(ctx_ context.Context, w http.ResponseWriter, flusher http.Flusher, appID, accountID, instance, day string) {
+func (h *ArchiveLogsHandler) serveArchiveWithAccount(ctx_ context.Context, w http.ResponseWriter, flusher http.Flusher, appID, accountID, instance, day string, bounds runtimeLogTimeBounds) {
 	switch owned, err := h.instanceInScope(ctx_, accountID, appID, instance, day); {
 	case err != nil:
 		if h.Log != nil {
@@ -446,7 +456,7 @@ func (h *ArchiveLogsHandler) serveArchiveWithAccount(ctx_ context.Context, w htt
 				renderArchiveTerminal(w, flusher, archiveReasonComplete)
 				return
 			}
-			if !renderArchiveLineWithIdentity(w, flusher, appID, instance, rec.line, identity, h.Ops) {
+			if !renderArchiveLineWithIdentity(w, flusher, appID, instance, rec.line, identity, h.Ops, bounds) {
 				// Malformed JSON line — the producer side shouldn't
 				// generate these, but a third-party tool writing into
 				// the bucket could.
@@ -519,7 +529,7 @@ func (h *ArchiveLogsHandler) instanceInScope(ctx context.Context, accountID, app
 //
 // Returns false on a malformed JSON line so the caller can
 // surface a degraded terminal.
-func renderArchiveLineWithIdentity(w http.ResponseWriter, flusher http.Flusher, appID, instance string, raw []byte, identity api.PlatformIdentity, ops *wire.OpsMetrics) bool {
+func renderArchiveLineWithIdentity(w http.ResponseWriter, flusher http.Flusher, appID, instance string, raw []byte, identity api.PlatformIdentity, ops *wire.OpsMetrics, bounds runtimeLogTimeBounds) bool {
 	var line struct {
 		Seq       int64     `json:"seq"`
 		Stream    string    `json:"stream"`
@@ -529,6 +539,9 @@ func renderArchiveLineWithIdentity(w http.ResponseWriter, flusher http.Flusher, 
 	}
 	if err := json.Unmarshal(raw, &line); err != nil {
 		return false
+	}
+	if !bounds.includes(line.WrittenAt) {
+		return true
 	}
 	payloadMap := map[string]any{
 		"seq":        line.Seq,
