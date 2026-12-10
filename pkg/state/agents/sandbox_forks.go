@@ -33,13 +33,13 @@ type SandboxForkAdmission struct {
 	// CreatedByKeyID is the API key forking, recorded on each fork as its
 	// creator (ADR-20261209153953 §1).
 	CreatedByKeyID string
-	SourceID      string
-	Count         int
-	Kind          string
-	Labels        map[string]string
-	ExpiresAt     time.Time
-	QueuedMax     int
-	PersistentMax int
+	SourceID       string
+	Count          int
+	Kind           string
+	Labels         map[string]string
+	ExpiresAt      time.Time
+	QueuedMax      int
+	PersistentMax  int
 }
 
 // ForkSandbox queues a's forks and returns them. A paused source's forks

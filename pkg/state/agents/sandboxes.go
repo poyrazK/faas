@@ -53,11 +53,11 @@ func SandboxTerminal(state string) bool {
 
 // Sandbox is one session.
 type Sandbox struct {
-	ID               string
-	RequiresAppRead  bool
+	ID              string
+	RequiresAppRead bool
 	// CreatedByKeyID is the API key that created the session, empty for a
 	// sign-in or an agent tool (ADR-20261209153953 §1).
-	CreatedByKeyID string
+	CreatedByKeyID   string
 	AccountID        string
 	TenantID         string
 	Kind             string
