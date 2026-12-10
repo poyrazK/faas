@@ -47,13 +47,13 @@ func ReadNativePRPreviewVerification(ctx context.Context, store interface {
 // with a pinned response check. A reused workload keeps its own source SHA.
 func ReadNativePRPreviewWorkloadVerifications(ctx context.Context, store interface {
 	DeploymentByID(context.Context, string) (Deployment, error)
-}, set PRPreviewSet, members []previewset.Member, host string) ([]api.PreviewWorkloadVerification, error) {
-	if set.Closed || set.SetupError != "" || set.BranchFallback != "" || len(members) < 2 {
+}, set PRPreviewSet, members []previewset.Member, host string, required map[string]bool) ([]api.PreviewWorkloadVerification, error) {
+	if set.Closed || set.SetupError != "" || (len(required) == 0 && (set.BranchFallback != "" || len(members) < 2)) {
 		return nil, nil
 	}
 	var checks []api.PreviewWorkloadVerification
 	for _, member := range members {
-		if member.ResponseContractSHA == "" || !api.ValidDeploymentResponseCheckID(member.DeploymentID) {
+		if !required[member.AppID] && (member.ResponseContractSHA == "" || !api.ValidDeploymentResponseCheckID(member.DeploymentID)) {
 			continue
 		}
 		check, err := nativePRPreviewWorkloadVerification(ctx, store, set, member, host)
@@ -63,6 +63,46 @@ func ReadNativePRPreviewWorkloadVerifications(ctx context.Context, store interfa
 		checks = append(checks, check)
 	}
 	return checks, nil
+}
+
+// GitHubNativePreviewRequirements finds each selected workload whose binding
+// requires a native receipt. All members of a preview set share its account.
+func GitHubNativePreviewRequirements(ctx context.Context, store interface {
+	AppBySlug(context.Context, string) (App, error)
+	AppByID(context.Context, string) (App, error)
+	GetGithubInstallBindingForApp(context.Context, string, string) (GitHubBinding, error)
+}, set PRPreviewSet, members []previewset.Member) (map[string]bool, error) {
+	root, err := store.AppByID(ctx, set.RootAppID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	required := make(map[string]bool)
+	for _, member := range members {
+		if member.PreviewOfSlug == "" {
+			continue
+		}
+		parent, err := store.AppBySlug(ctx, member.PreviewOfSlug)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		binding, err := store.GetGithubInstallBindingForApp(ctx, parent.ID, root.AccountID)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if binding.InstallID == set.InstallationID && strings.EqualFold(binding.RepoFullName, set.RepoFullName) && binding.NativePreviewRequired {
+			required[member.AppID] = true
+		}
+	}
+	return required, nil
 }
 
 // ApplyPRPreviewWorkloadVerifications keeps readiness fail-closed when a
@@ -100,6 +140,9 @@ func nativePRPreviewWorkloadVerification(ctx context.Context, store interface {
 		return check, nil
 	case DeployFailed, DeployLive:
 	default:
+		return check, nil
+	}
+	if set.BranchFallback != "" || check.ContractSHA256 == "" || !api.ValidDeploymentResponseCheckID(check.DeploymentID) {
 		return check, nil
 	}
 	dep, err := store.DeploymentByID(ctx, member.DeploymentID)
