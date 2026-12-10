@@ -225,6 +225,140 @@ func TestCmdGithubSetupDryRunGeneratesPreviewVerification(t *testing.T) {
 	}
 }
 
+func TestCmdGithubSetupNativePreviewUsesSourceContract(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sourceDir := filepath.Join(root, "workloads", "api")
+	if err := os.MkdirAll(sourceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const contract = "version: 1\npreview_response_check: ready\nchecks:\n  - name: ready\n    http:\n      path: /qualification\n"
+	file := filepath.Join(sourceDir, "gregale.verify.yaml")
+	if err := os.WriteFile(file, []byte(contract), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(root)
+	originalOut, originalJSON := osStdout, jsonOutput
+	var out bytes.Buffer
+	osStdout, jsonOutput = &out, true
+	t.Cleanup(func() { osStdout, jsonOutput = originalOut, originalJSON })
+
+	args := []string{"api", "--repo", "acme/api", "--native-preview-verification", "--root-dir", "workloads/api", "--dry-run"}
+	if code := cmdGithubSetup(args); code != 0 {
+		t.Fatalf("native setup dry run = %d: %s", code, out.String())
+	}
+	var receipt githubSetupReceipt
+	if err := json.Unmarshal(out.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.VerifyPreview != "/qualification" || receipt.PolicyPatch == nil ||
+		receipt.PolicyPatch.PreviewEnabled == nil || !*receipt.PolicyPatch.PreviewEnabled ||
+		receipt.WorkflowWritten || receipt.WorkflowContent != "" || receipt.PolicyPatch.ProductionTrigger != nil ||
+		receipt.PolicyPatch.NativePreviewRequired == nil || !*receipt.PolicyPatch.NativePreviewRequired {
+		t.Fatalf("native setup receipt = %+v", receipt)
+	}
+	first := receipt.FirstPreview
+	if first == nil || first.CheckName != "" || first.CheckNamePrefix != "gregale-preview" ||
+		first.ContractPath != "workloads/api/gregale.verify.yaml" || first.SourceRoot != "workloads/api" {
+		t.Fatalf("native preview handoff = %+v", first)
+	}
+	if stored, err := os.ReadFile(file); err != nil || string(stored) != contract {
+		t.Fatalf("setup changed the contract: %q, %v", stored, err)
+	}
+
+	out.Reset()
+	if code := cmdGithubSetup(append(args, "--verify-preview", "/qualification")); code == 0 {
+		t.Fatal("native setup accepted the Actions verifier")
+	}
+}
+
+func TestCmdGithubSetupNativePreviewChecksAccountBeforeWriting(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "gregale.verify.yaml"), []byte("version: 1\npreview_response_check: ready\nchecks:\n  - name: ready\n    http:\n      path: /qualification\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(root)
+
+			const previewWorkflowPath = ".github/workflows/gregale-preview-api.yml"
+			const browserSpec = "tests/preview.spec.ts"
+			var policyWrites int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/api/github":
+					_, _ = w.Write([]byte(`{"connected":true,"installation_id":42,"repo_full_name":"acme/api","production_branch":"main"}`))
+				case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/api/github/deployment-policy":
+					_, _ = w.Write([]byte(`{"project_id":"project","production_trigger":"actions","preview_mode":"app","native_preview_required":false,"ci_gate":{"workflow":".github/workflows/ci.yml","deploy_workflow":".github/workflows/gregale.yml"}}`))
+				case r.Method == http.MethodGet && r.URL.Path == "/v1/capabilities":
+					_ = json.NewEncoder(w).Encode(api.CapabilitiesResponse{Capabilities: []api.CapabilityStatus{
+						{Key: "verification-contracts", Enabled: enabled},
+					}})
+				case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/api/github/deployment-policy":
+					policyWrites++
+					var patch api.GitHubDeploymentPolicyPatch
+					if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || patch.PreviewEnabled == nil || !*patch.PreviewEnabled ||
+						patch.ProductionTrigger != nil || patch.CIGate != nil || patch.NativePreviewRequired == nil || !*patch.NativePreviewRequired ||
+						patch.PreviewBrowserWorkflow == nil || *patch.PreviewBrowserWorkflow != previewWorkflowPath ||
+						patch.PreviewBrowserSpec == nil || *patch.PreviewBrowserSpec != browserSpec {
+						t.Errorf("native preview policy patch = %+v, %v", patch, err)
+					}
+					_, _ = w.Write([]byte(`{"production_trigger":"actions","preview_mode":"app","preview_enabled":true,"native_preview_required":true}`))
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			t.Setenv("FAAS_API", server.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_test")
+
+			originalOut, originalJSON := osStdout, jsonOutput
+			var out bytes.Buffer
+			osStdout, jsonOutput = &out, true
+			t.Cleanup(func() { osStdout, jsonOutput = originalOut, originalJSON })
+
+			const stagedWorkflow = "jobs:\n  staged-production:\n    steps: []\n"
+			workflowFile := filepath.Join(root, defaultGithubSetupWorkflow)
+			if err := os.MkdirAll(filepath.Dir(workflowFile), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(workflowFile, []byte(stagedWorkflow), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			code := cmdGithubSetup([]string{"api", "--native-preview-verification", "--force",
+				"--require-preview-browser-check", browserSpec, "--preview-action-sha", strings.Repeat("a", 40)})
+			workflow, err := os.ReadFile(workflowFile)
+			preview, previewErr := os.ReadFile(filepath.Join(root, previewWorkflowPath))
+			if enabled {
+				if code != 0 || policyWrites != 1 || err != nil || string(workflow) != stagedWorkflow ||
+					previewErr != nil || !strings.Contains(string(preview), "browser-check:") || !strings.Contains(string(preview), "run-name:") ||
+					strings.Contains(string(preview), "  deploy:") {
+					t.Fatalf("enabled native setup = %d, writes %d, workflow error %v: %s", code, policyWrites, err, out.String())
+				}
+				if code := cmdGithubSetup([]string{"api", "--repo", "acme/api", "--dry-run", "--force", "--workflow", previewWorkflowPath}); code == 0 {
+					t.Fatal("production setup accepted a preview-only workflow as its output")
+				}
+			} else if code == 0 || policyWrites != 0 || err != nil || string(workflow) != stagedWorkflow || !os.IsNotExist(previewErr) {
+				t.Fatalf("unavailable native setup = %d, writes %d, workflow error %v: %s", code, policyWrites, err, out.String())
+			}
+		})
+	}
+}
+
 func TestGithubSetupPreviewHandoffPreservesAppliedRootAndProfile(t *testing.T) {
 	oldProfile := profileOverride
 	profileOverride = "preview-team"
@@ -233,13 +367,13 @@ func TestGithubSetupPreviewHandoffPreservesAppliedRootAndProfile(t *testing.T) {
 		App: "api", Repo: "acme/api", VerifyPreview: "/healthz",
 		Policy: &api.GitHubDeploymentPolicy{ProjectID: "project", RootDir: "services/api", PreviewEnabled: true, PreviewMode: "app"},
 	}
-	first := githubSetupPreviewHandoff(receipt)
+	first := githubSetupPreviewHandoff(receipt, "")
 	if first == nil || first.SourceRoot != "services/api" || first.WorkloadSelection != "project_preview_set" ||
 		first.InspectCommand != `gregale --profile 'preview-team' preview get "$PR_URL" --app api` {
 		t.Fatalf("first preview handoff = %+v", first)
 	}
 	receipt.VerifyPreview = ""
-	if first := githubSetupPreviewHandoff(receipt); first != nil {
+	if first := githubSetupPreviewHandoff(receipt, ""); first != nil {
 		t.Fatalf("setup without an HTTP check advertised verified previews: %+v", first)
 	}
 }
@@ -918,7 +1052,7 @@ func TestGithubSetupPreviewHandoffUsesExplicitWorkloadRoot(t *testing.T) {
 		App: "api", Repo: "acme/api", VerifyPreview: "/healthz",
 		Policy: &api.GitHubDeploymentPolicy{ProjectID: "project", RootDir: "apps", WorkloadRootDir: "services/api"},
 	}
-	if handoff := githubSetupPreviewHandoff(receipt); handoff == nil || handoff.SourceRoot != "services/api" {
+	if handoff := githubSetupPreviewHandoff(receipt, ""); handoff == nil || handoff.SourceRoot != "services/api" {
 		t.Fatalf("preview source root = %+v", handoff)
 	}
 }
