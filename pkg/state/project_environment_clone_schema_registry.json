@@ -19928,6 +19928,7 @@
       "max_actions",
       "network_applied_revision",
       "network_credentials_update",
+      "network_live_lease",
       "network_live_update",
       "network_mode",
       "network_revision",

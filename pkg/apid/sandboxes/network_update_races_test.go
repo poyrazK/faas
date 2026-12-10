@@ -95,3 +95,18 @@ func TestUpdateNetworkCredentialsNeedABrokeringVM(t *testing.T) {
 		t.Fatalf("credentials to a brokering VM = %d %+v", code, got)
 	}
 }
+
+func TestUpdateNetworkPausingSessionWithoutLiveUpdatesIsRefused(t *testing.T) {
+	f := newFixture(t)
+	sb := webSession(t, f)
+	// A refused pause leaves the VM running on its old policy.
+	f.setState(t, sb.ID, agentstore.SandboxPausing, false)
+	var p api.Problem
+	if code := patchNetwork(t, f, sb.ID, `{"network":{"allow":["github.com"]}}`, &p); code != http.StatusConflict ||
+		p.Code != api.CodeSandboxNetworkUpdateUnsupported {
+		t.Fatalf("pausing without live updates = %d %+v", code, p)
+	}
+	if f.store.netState(sb.ID).Revision != 0 {
+		t.Fatal("a refused change was recorded")
+	}
+}

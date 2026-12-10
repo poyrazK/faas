@@ -17,6 +17,10 @@ ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS network_live_update boolea
 -- network_credentials_update: whether the running VM is registered with the
 -- agent egress gateway, so a change can give it brokered credentials.
 ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS network_credentials_update boolean NOT NULL DEFAULT false;
+-- network_live_lease: the lease that recorded the two flags above. They hold
+-- only while it is the session's lease, so an agentd that claims the session
+-- without recording them (one from before live updates) never inherits them.
+ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS network_live_lease text;
 -- +goose StatementBegin
 DO $network$
 BEGIN
@@ -35,9 +39,12 @@ COMMENT ON COLUMN sandbox_sessions.network_live_update IS
     'ADR-20261210094342 whether the running VM''s node applies live network updates, recorded by agentd at boot.';
 COMMENT ON COLUMN sandbox_sessions.network_credentials_update IS
     'ADR-20261210094342 whether the running VM can take brokered credentials in a live update, recorded by agentd at boot.';
+COMMENT ON COLUMN sandbox_sessions.network_live_lease IS
+    'ADR-20261210094342 the lease token that recorded network_live_update and network_credentials_update; they hold only under it.';
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS network_live_lease;
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS network_credentials_update;
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS network_live_update;
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS network_applied_revision;

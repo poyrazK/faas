@@ -2518,7 +2518,10 @@ SELECT EXISTS (
 -- a node that does not apply live updates is left alone (no row), and so is
 -- one whose revision moved since apid read it: the change was built from an
 -- older policy and would undo the newer one. A change that gives a booting or
--- running VM credentials also needs a VM that can take a broker.
+-- running VM credentials also needs a VM that can take a broker. The VM's
+-- flags hold only under the lease that recorded them (network_live_lease).
+-- A pausing VM may still run on if its pause is refused, so it counts as
+-- running.
 UPDATE sandbox_sessions SET egress_allow=sqlc.narg(egress_allow)::text[], egress_deny=sqlc.narg(egress_deny)::text[],
   credentials_sealed=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_sealed)::bytea ELSE credentials_sealed END,
   credentials_set=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_set)::text::uuid ELSE credentials_set END,
@@ -2526,14 +2529,18 @@ UPDATE sandbox_sessions SET egress_allow=sqlc.narg(egress_allow)::text[], egress
   network_revision=network_revision+1, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
  AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
- AND (state NOT IN ('starting','resuming','ready','frozen') OR network_live_update)
+ AND (state NOT IN ('starting','resuming','ready','frozen','pausing') OR (network_live_update AND network_live_lease = lease_token))
  AND network_revision=sqlc.arg(expected_revision)::bigint
- AND (NOT sqlc.arg(adds_credentials)::boolean OR state NOT IN ('starting','resuming','ready','frozen') OR network_credentials_update)
+ AND (NOT sqlc.arg(adds_credentials)::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
+   OR (network_credentials_update AND network_live_lease = lease_token))
 RETURNING network_revision, state;
 
 -- name: GetSandboxSessionNetworkState :one
--- ADR-20261210094342 §2: what apid waits on after a change.
-SELECT state, network_revision, network_applied_revision, network_live_update, network_credentials_update
+-- ADR-20261210094342 §2: what apid waits on after a change. The VM's flags
+-- hold only under the lease that recorded them.
+SELECT state, network_revision, network_applied_revision,
+  coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
+  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update
  FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: GetSandboxSessionNetworkPolicy :one
@@ -2552,5 +2559,5 @@ UPDATE sandbox_sessions SET network_applied_revision=greatest(network_applied_re
 -- ADR-20261210094342 §3: whether the VM's node applies live network updates.
 -- network_credentials_update: whether it can also take brokered credentials.
 UPDATE sandbox_sessions SET network_live_update=sqlc.arg(live)::boolean,
-  network_credentials_update=sqlc.arg(credentials)::boolean, updated_at=now()
+  network_credentials_update=sqlc.arg(credentials)::boolean, network_live_lease=lease_token, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;

@@ -113,7 +113,12 @@ func (s *Server) sandboxNetworkEnd(ctx context.Context, instance string, act *sa
 	if err := s.prepareGuest(callCtx, instance); err != nil {
 		return networkApplied(rev, "the session is resuming: "+err.Error())
 	}
-	err := updater.UpdateSandboxNetwork(callCtx, instance, fcvm.SandboxNetworkUpdate{Revision: rev,
+	// The update outlives its stream: one cut short would leave the VM
+	// between two policies, and a reattached stream resends the revision,
+	// which fcvm then answers from the finished run.
+	updateCtx, cancelUpdate := context.WithTimeout(context.WithoutCancel(ctx), sandboxNetworkTimeout)
+	defer cancelUpdate()
+	err := updater.UpdateSandboxNetwork(updateCtx, instance, fcvm.SandboxNetworkUpdate{Revision: rev,
 		EgressAllow: n.GetEgressAllow(), EgressDeny: n.GetEgressDeny(),
 		CredentialsSealed: n.GetCredentialsSealed(), CredentialsSet: n.GetCredentialsSet()})
 	if err != nil {

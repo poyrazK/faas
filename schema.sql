@@ -72380,6 +72380,7 @@ CREATE TABLE public.sandbox_sessions (
     network_applied_revision bigint DEFAULT 0 NOT NULL,
     network_live_update boolean DEFAULT false NOT NULL,
     network_credentials_update boolean DEFAULT false NOT NULL,
+    network_live_lease text,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
@@ -72526,6 +72527,13 @@ COMMENT ON COLUMN public.sandbox_sessions.network_live_update IS 'ADR-2026121009
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.network_credentials_update IS 'ADR-20261210094342 whether the running VM can take brokered credentials in a live update, recorded by agentd at boot.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_live_lease; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_live_lease IS 'ADR-20261210094342 the lease token that recorded network_live_update and network_credentials_update; they hold only under it.';
 
 
 --

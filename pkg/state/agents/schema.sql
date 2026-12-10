@@ -336,6 +336,7 @@ CREATE TABLE sandbox_sessions (
  network_applied_revision bigint NOT NULL DEFAULT 0,
  network_live_update boolean NOT NULL DEFAULT false,
  network_credentials_update boolean NOT NULL DEFAULT false,
+ network_live_lease text,
  CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 

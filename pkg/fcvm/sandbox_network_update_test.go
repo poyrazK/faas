@@ -1,7 +1,8 @@
 // adr: 20261210094342 §4 — a live network update revokes only addresses no
 // allowed name holds, cuts their flows and those of changed credential hosts,
 // lets deny win, keeps registries grants and overflowing addresses, and
-// refuses every update after one failed part way.
+// refuses every update after one failed part way, and answers a revision
+// it already applied without redoing it.
 package fcvm
 
 import (
@@ -155,5 +156,25 @@ func TestUpdateSandboxNetworkRefusedAfterAPartialFailure(t *testing.T) {
 	}
 	if inst.webAllow != nil {
 		t.Fatal("a refused update changed the policy")
+	}
+}
+
+func TestUpdateSandboxNetworkAppliedRevisionIsAnsweredAgain(t *testing.T) {
+	inst := sbnWebInstance()
+	inst.SandboxID = "sb_1"
+	inst.sandboxNetworkRevision = 5
+	m := &Manager{live: map[string]*Instance{"i": inst}}
+	// Resent after a stream reattach: already applied, nothing redone.
+	if err := m.UpdateSandboxNetwork(context.Background(), "i", SandboxNetworkUpdate{Revision: 5, EgressAllow: []string{"github.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	if inst.webAllow != nil {
+		t.Fatal("an applied revision was applied again")
+	}
+	if err := m.UpdateSandboxNetwork(context.Background(), "i", SandboxNetworkUpdate{Revision: 6, EgressAllow: []string{"github.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(inst.webAllow, []string{"github.com"}) || inst.sandboxNetworkRevision != 6 {
+		t.Fatalf("revision 6 = allow %v, revision %d", inst.webAllow, inst.sandboxNetworkRevision)
 	}
 }

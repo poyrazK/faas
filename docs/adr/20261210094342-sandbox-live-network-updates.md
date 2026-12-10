@@ -85,7 +85,7 @@ The renewal then catches up any later revision. This also covers a change made w
 
 **vmmd** announces `booted.network_update`. agentd records it on the row (`network_live_update`), and apid checks it (§2).
 
-vmmd also announces `booted.credentials_update`: the VM is registered with the agent egress gateway, so an update can give it brokered credentials. agentd records it (`network_credentials_update`). apid refuses with 409 `sandbox_network_update_unsupported` a change that gives credentials to a running session without it, and the row's write checks it again. Both flags are reset when the session next starts, so a stale one never outlives its VM.
+vmmd also announces `booted.credentials_update`: the VM is registered with the agent egress gateway, so an update can give it brokered credentials. agentd records it (`network_credentials_update`). apid refuses with 409 `sandbox_network_update_unsupported` a change that gives credentials to a running session without it, and the row's write checks it again. Both flags are reset when the session next starts, and they hold only under the lease that recorded them (`network_live_lease`), so an agentd that claims the session without recording them (release N-1) never inherits them. agentd records them before it marks the session ready or resumed, so a change made as soon as the session is ready is not refused as unsupported. A `pausing` session counts as running, because a refused pause leaves its VM running.
 
 ### 4. Enforcement in vmmd
 
@@ -115,7 +115,7 @@ vmmd applies an update in this order. Every network step runs under the instance
 - no answer comes within `SandboxNetworkApplyTimeoutSec` (30 s), for example from a schedd that dropped the frame;
 - the node did not announce live updates, but the session's revision moved while it booted.
 
-An update that fails part way leaves the VM between two policies. vmmd marks the instance and refuses every later update to it, so a retry of the same revision cannot find its state half changed and skip the steps that failed.
+vmmd runs an update to the end even when the stream that sent it drops, and answers a revision it already applied without redoing it, so a persistent session that reattaches and gets the revision again keeps running. An update that fails part way leaves the VM between two policies. vmmd marks the instance and refuses every later update to it, so a retry of the same revision cannot find its state half changed and skip the steps that failed.
 
 In each case agentd closes the session `failed`, outcome `network_update_failed`. The workspace of a persistent session survives as on any failure.
 

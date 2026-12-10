@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -176,9 +177,25 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 		m.mu.Unlock()
 		return fmt.Errorf("fcvm: no running sandbox session on %s", instance)
 	}
+	if inst.sandboxNetworkMu == nil {
+		inst.sandboxNetworkMu = new(sync.Mutex)
+	}
+	updateMu := inst.sandboxNetworkMu
+	m.mu.Unlock()
+	updateMu.Lock()
+	defer updateMu.Unlock()
+	m.mu.Lock()
+	if m.live[instance] != inst {
+		m.mu.Unlock()
+		return fmt.Errorf("fcvm: sandbox session on %s ended during the update", instance)
+	}
 	if inst.sandboxNetworkBroken {
 		m.mu.Unlock()
 		return fmt.Errorf("fcvm: an earlier network update to %s failed part way; the session must end", instance)
+	}
+	if u.Revision > 0 && u.Revision <= inst.sandboxNetworkRevision {
+		m.mu.Unlock()
+		return nil
 	}
 	network := api.SandboxNetworkNone
 	switch {
@@ -220,11 +237,13 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 	}
 
 	defer func() {
+		m.mu.Lock()
 		if err != nil {
-			m.mu.Lock()
 			inst.sandboxNetworkBroken = true
-			m.mu.Unlock()
+		} else {
+			inst.sandboxNetworkRevision = max(inst.sandboxNetworkRevision, u.Revision)
 		}
+		m.mu.Unlock()
 	}()
 	// The gateway takes the new broker before any flow is cut: a guest that
 	// reconnects at once must not reach the old one, which still swaps in

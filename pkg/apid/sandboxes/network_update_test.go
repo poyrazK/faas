@@ -54,7 +54,8 @@ func (f *fakeStore) UpdateSandboxNetwork(_ context.Context, accountID, id string
 	if n.Revision != c.ExpectedRevision {
 		return 0, "", agentstore.ErrSandboxNetworkConflict
 	}
-	if slices.Contains([]string{agentstore.SandboxStarting, agentstore.SandboxResuming, agentstore.SandboxReady, agentstore.SandboxFrozen}, sb.State) && !n.LiveUpdate {
+	if slices.Contains([]string{agentstore.SandboxStarting, agentstore.SandboxResuming, agentstore.SandboxReady, agentstore.SandboxFrozen,
+		agentstore.SandboxPausing}, sb.State) && !n.LiveUpdate {
 		return 0, "", agentstore.ErrSandboxNetworkRefused
 	}
 	sb.EgressAllow, sb.EgressDeny = c.EgressAllow, c.EgressDeny

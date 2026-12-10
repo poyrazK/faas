@@ -795,6 +795,11 @@ type Instance struct {
 	// VM's policy is between two revisions and no later update may build on
 	// it (ADR-20261210094342 §4); the session ends.
 	sandboxNetworkBroken bool
+	// sandboxNetworkMu serialises live network updates to the VM;
+	// sandboxNetworkRevision is the last one applied, so a revision sent
+	// again (after a stream reattach) is answered without redoing it.
+	sandboxNetworkMu       *sync.Mutex
+	sandboxNetworkRevision int64
 	// TailCount (issue #667 / ADR-078) is the in-memory
 	// mirror of the per-instance `tail_count` SQL column.
 	// Incremented by the runner's WaitGroup each time a

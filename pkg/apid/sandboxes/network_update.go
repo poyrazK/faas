@@ -28,8 +28,10 @@ type NetworkUpdateStore interface {
 // networkUpdatePoll is how often apid reads whether the VM applied a change.
 const networkUpdatePoll = 200 * time.Millisecond
 
+// networkLiveState: the session's VM runs, or may run on (a refused pause
+// leaves it ready).
 func networkLiveState(state string) bool {
-	return state == agentstore.SandboxReady || state == agentstore.SandboxFrozen
+	return state == agentstore.SandboxReady || state == agentstore.SandboxFrozen || state == agentstore.SandboxPausing
 }
 
 func networkEnded(state string) bool {

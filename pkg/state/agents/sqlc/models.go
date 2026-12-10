@@ -600,6 +600,7 @@ type SandboxSession struct {
 	NetworkAppliedRevision      int64
 	NetworkLiveUpdate           bool
 	NetworkCredentialsUpdate    bool
+	NetworkLiveLease            pgtype.Text
 }
 
 type SandboxSessionBudgetCharge struct {

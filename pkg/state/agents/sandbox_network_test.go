@@ -134,3 +134,43 @@ func TestSandboxNetworkRevisions(t *testing.T) {
 		t.Fatalf("state of a missing session = %v", err)
 	}
 }
+
+// adr: 20261210094342 §3 — a VM's live-update flags hold only under the
+// lease that recorded them, and a pausing VM on a node without live updates
+// is refused like a running one.
+func TestSandboxNetworkFlagsFollowTheirLease(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{NetworkMode: "web", EgressAllow: []string{"github.com"}})
+	if _, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5)); err != nil || !found {
+		t.Fatalf("claim = %v, %v", found, err)
+	}
+	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", true, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkSandboxReady(ctx, sb.ID, "tok", "node-1", "inst-1"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.SandboxNetworkState(ctx, account, sb.ID); err != nil || !n.LiveUpdate || !n.CredentialsUpdate {
+		t.Fatalf("state under the recording lease = %+v, %v", n, err)
+	}
+	// Another agentd takes the session over without recording the flags.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET lease_token='other' WHERE id=$1`, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.SandboxNetworkState(ctx, account, sb.ID); err != nil || n.LiveUpdate || n.CredentialsUpdate {
+		t.Fatalf("state under a lease that did not record them = %+v, %v", n, err)
+	}
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{EgressAllow: []string{"pypi.org"}}); !errors.Is(err, agents.ErrSandboxNetworkRefused) {
+		t.Fatalf("update under a lease that did not record the flags = %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='pausing', lease_token='tok' WHERE id=$1`, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{EgressAllow: []string{"pypi.org"}}); !errors.Is(err, agents.ErrSandboxNetworkRefused) {
+		t.Fatalf("update of a pausing session without live updates = %v", err)
+	}
+}

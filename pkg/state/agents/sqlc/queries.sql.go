@@ -2950,7 +2950,9 @@ func (q *Queries) GetSandboxSessionNetworkPolicy(ctx context.Context, db DBTX, a
 }
 
 const getSandboxSessionNetworkState = `-- name: GetSandboxSessionNetworkState :one
-SELECT state, network_revision, network_applied_revision, network_live_update, network_credentials_update
+SELECT state, network_revision, network_applied_revision,
+  coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
+  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update
  FROM sandbox_sessions WHERE id=$1::text::uuid AND account_id=$2::text::uuid
 `
 
@@ -2967,7 +2969,8 @@ type GetSandboxSessionNetworkStateRow struct {
 	NetworkCredentialsUpdate bool
 }
 
-// ADR-20261210094342 §2: what apid waits on after a change.
+// ADR-20261210094342 §2: what apid waits on after a change. The VM's flags
+// hold only under the lease that recorded them.
 func (q *Queries) GetSandboxSessionNetworkState(ctx context.Context, db DBTX, arg GetSandboxSessionNetworkStateParams) (GetSandboxSessionNetworkStateRow, error) {
 	row := db.QueryRow(ctx, getSandboxSessionNetworkState, arg.SessionID, arg.AccountID)
 	var i GetSandboxSessionNetworkStateRow
@@ -9045,7 +9048,7 @@ func (q *Queries) SetSandboxSessionFrozen(ctx context.Context, db DBTX, arg SetS
 
 const setSandboxSessionNetworkLive = `-- name: SetSandboxSessionNetworkLive :execrows
 UPDATE sandbox_sessions SET network_live_update=$1::boolean,
-  network_credentials_update=$2::boolean, updated_at=now()
+  network_credentials_update=$2::boolean, network_live_lease=lease_token, updated_at=now()
  WHERE id=$3::text::uuid AND lease_token=$4::text
 `
 
@@ -9344,9 +9347,10 @@ UPDATE sandbox_sessions SET egress_allow=$1::text[], egress_deny=$2::text[],
   network_revision=network_revision+1, updated_at=now()
  WHERE id=$7::text::uuid AND account_id=$8::text::uuid
  AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
- AND (state NOT IN ('starting','resuming','ready','frozen') OR network_live_update)
+ AND (state NOT IN ('starting','resuming','ready','frozen','pausing') OR (network_live_update AND network_live_lease = lease_token))
  AND network_revision=$9::bigint
- AND (NOT $10::boolean OR state NOT IN ('starting','resuming','ready','frozen') OR network_credentials_update)
+ AND (NOT $10::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
+   OR (network_credentials_update AND network_live_lease = lease_token))
 RETURNING network_revision, state
 `
 
@@ -9374,7 +9378,10 @@ type UpdateSandboxSessionNetworkRow struct {
 // a node that does not apply live updates is left alone (no row), and so is
 // one whose revision moved since apid read it: the change was built from an
 // older policy and would undo the newer one. A change that gives a booting or
-// running VM credentials also needs a VM that can take a broker.
+// running VM credentials also needs a VM that can take a broker. The VM's
+// flags hold only under the lease that recorded them (network_live_lease).
+// A pausing VM may still run on if its pause is refused, so it counts as
+// running.
 func (q *Queries) UpdateSandboxSessionNetwork(ctx context.Context, db DBTX, arg UpdateSandboxSessionNetworkParams) (UpdateSandboxSessionNetworkRow, error) {
 	row := db.QueryRow(ctx, updateSandboxSessionNetwork,
 		arg.EgressAllow,
