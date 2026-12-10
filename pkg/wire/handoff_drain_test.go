@@ -40,3 +40,25 @@ func TestOldGenerationDrainRunsUntilStopped(t *testing.T) {
 		t.Fatalf("endStreams ran %d times, want 1", got)
 	}
 }
+
+// A restart without a hand-off ends streams at once: an open SSE stream must
+// not hold the drain while the socket queues new connections.
+func TestRestartDrainEndsStreamsAtOnce(t *testing.T) {
+	stopping, stop := context.WithCancel(context.Background())
+	stop()
+	var ended atomic.Int32
+	const grace = 100 * time.Millisecond
+	ctx, cancel := wire.RestartDrain(stopping, grace, func() { ended.Add(1) })
+	defer cancel()
+	if got := ended.Load(); got != 1 {
+		t.Fatalf("endStreams ran %d times before RestartDrain returned, want 1", got)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("drain ended at once; requests in flight need the grace to finish")
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("drain did not end one grace later")
+	}
+}
