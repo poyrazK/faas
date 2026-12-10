@@ -187,6 +187,6 @@ func ErrSandboxExtractUnavailable() *Problem {
 // one of the account's customer AI integrations (§1).
 func ErrSandboxExtractIntegration(id string) *Problem {
 	return NewProblem(http.StatusUnprocessableEntity, CodeSandboxExtractIntegration, "AI integration not found",
-		"extract.integration_id "+id+" is not one of this account's AI gateway integrations; list them with gregale ai integrations list").
+		"extract.integration_id "+id+" is not one of this account's AI gateway integrations; list them with gregale ai integration list").
 		WithDocs(SandboxBrowserDocsURL)
 }

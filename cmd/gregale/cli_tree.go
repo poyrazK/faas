@@ -209,6 +209,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox browser state export", "sandbox-browser save-state"},
 	{"sandbox browser pdf generate", "sandbox-browser pdf"},
 	{"sandbox browser screenshot capture", "sandbox-browser screenshot"},
+	{"sandbox browser data extract", "sandbox-browser extract"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},

@@ -59,7 +59,8 @@ export type GregaleBrowserAction = {
     | 'har'
     | 'storage_state_import'
     | 'storage_state_export'
-    | 'pdf';
+    | 'pdf'
+    | 'extract';
   url?: string;
   ref?: number;
   text?: string;
@@ -80,6 +81,8 @@ export type GregaleBrowserAction = {
   fullPage?: boolean;
   /** A pdf action's file and print options (ADR-20261208072512 §2). */
   pdf?: GregalePdfOptions;
+  /** An extract action's model, schema and page part (ADR-20261210083758 §1). */
+  extract?: GregaleExtractOptions;
   /** The capture reads' fields (ADR-20261206083500 §4). */
   limit?: number;
   after?: number;
@@ -219,6 +222,39 @@ export type GregalePdfOptions = {
 /** A printed PDF: the workspace file, its bytes, and the kept copy's URL. */
 export type GregalePdf = { path: string; bytes: number; pdfUrl: string; data: Uint8Array };
 
+/**
+ * What `extract()` asks (ADR-20261210083758 §1): a model reads the page,
+ * or a CSS selector's part of it, through one of the account's AI gateway
+ * integrations and answers JSON matching `schema`.
+ */
+export type GregaleExtractOptions = {
+  /** One of the account's AI gateway integrations; its provider bills it. */
+  integrationId: string;
+  /** The model to ask, as the integration's provider names it. */
+  model: string;
+  /** The answer's JSON Schema; its top level is an object. */
+  schema: Record<string, unknown>;
+  /** What to extract, in words; the schema's descriptions by default. */
+  instruction?: string;
+  /** Read only the elements this CSS selector matches; the whole page by default. */
+  selector?: string;
+};
+
+/**
+ * An extraction's answer (ADR-20261210083758 §4). `data` is page content
+ * a model read: it can be wrong.
+ */
+export type GregaleExtracted<T = unknown> = {
+  data: T;
+  url: string;
+  title?: string;
+  pageTruncated: boolean;
+  integrationId: string;
+  model: string;
+  aiRequestId?: string;
+  usage: { inputTokens: number; outputTokens: number; calls: number };
+};
+
 /** A browser action's end: the page snapshot as `result`, or why it failed. */
 export type GregaleBrowserActionResult = {
   seq: number;
@@ -246,6 +282,14 @@ type ActionResultView = {
 };
 
 /** The pdf field of an action's body, in the API's snake case. */
+/** The extract field of an action's body, in the API's snake case. */
+function extractBody(e: GregaleExtractOptions | undefined): Record<string, unknown> | undefined {
+  if (e === undefined) {
+    return undefined;
+  }
+  return { integration_id: e.integrationId, model: e.model, schema: e.schema, instruction: e.instruction, selector: e.selector };
+}
+
 function pdfBody(p: GregalePdfOptions | undefined): Record<string, unknown> | undefined {
   if (p === undefined) {
     return undefined;
@@ -287,6 +331,7 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     screenshot: a.screenshot,
     full_page: a.fullPage,
     pdf: pdfBody(a.pdf),
+    extract: extractBody(a.extract),
     limit: a.limit,
     after: a.after,
     url_contains: a.urlContains,
@@ -1117,6 +1162,36 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     }
     const data = await this.#api.controlBytes('GET', res.pdfUrl);
     return { path: written.path, bytes: written.bytes, pdfUrl: res.pdfUrl, data };
+  }
+
+  /**
+   * Has a model read the browser's page and answer JSON matching
+   * `options.schema` (ADR-20261210083758), through one of the account's AI
+   * gateway integrations; its provider bills that integration's account.
+   * A failed extraction throws with its code (such as
+   * `sandbox_extract_invalid_output`) in the error's details.
+   */
+  async extract<T = unknown>(options: GregaleExtractOptions): Promise<GregaleExtracted<T>> {
+    const res = await this.browserAction({ kind: 'extract', extract: options });
+    if (res.exitCode !== 0 || res.result === undefined) {
+      let failed: { code?: string; detail?: string } = {};
+      try {
+        failed = JSON.parse(res.output ?? '') as { code?: string; detail?: string };
+      } catch {
+        // The output is plain words.
+      }
+      throw new SandboxError(failed.detail || res.output || 'browser extract failed', 'runtime_error',
+        { seq: res.seq, code: failed.code ?? 'sandbox_extract_failed' });
+    }
+    const r = res.result as {
+      data: T; url: string; title?: string; page_truncated?: boolean; integration_id: string; model: string; ai_request_id?: string;
+      usage?: { input_tokens?: number; output_tokens?: number; calls?: number };
+    };
+    return {
+      data: r.data, url: r.url, title: r.title, pageTruncated: r.page_truncated ?? false, integrationId: r.integration_id, model: r.model,
+      aiRequestId: r.ai_request_id,
+      usage: { inputTokens: r.usage?.input_tokens ?? 0, outputTokens: r.usage?.output_tokens ?? 0, calls: r.usage?.calls ?? 0 },
+    };
   }
 
   async #captureRead<T>(action: GregaleBrowserAction): Promise<T> {
