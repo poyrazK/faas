@@ -27,7 +27,9 @@ import (
 )
 
 // authTemplateSource is the Auth template as `gregale auth create` uploads
-// it: everything but node_modules and the Node tests.
+// it, without node_modules, the Node tests and the Procfile. The Procfile only
+// adds the migration release command, which this harness does not enable; the
+// image and its layer are the Dockerfile's either way.
 func authTemplateSource(t *testing.T) []byte {
 	t.Helper()
 	root := filepath.Join("..", "gregale", "templates", "auth")
@@ -41,6 +43,9 @@ func authTemplateSource(t *testing.T) []byte {
 			if rel == "node_modules" || rel == "test" {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if rel == "Procfile" {
 			return nil
 		}
 		body, err := os.ReadFile(path)
