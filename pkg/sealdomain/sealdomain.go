@@ -154,6 +154,11 @@ var registry = []Spec{
 		// apid to the fleet recipient, opened by vmmd to register a
 		// session's VM with the agent egress gateway.
 		cols("sandbox_egress_proxies", "sealed_url"),
+		// ADR-20261208174206 §6: a session's brokered credentials and its
+		// broker CA key, sealed by apid to the fleet recipient (a group
+		// value inside it resealed by secretd), opened by vmmd to register
+		// the session's VM with the agent egress gateway's broker.
+		cols("sandbox_sessions", "credentials_sealed"),
 	)},
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("outbound_integration_credentials", "authorization_sealed"),

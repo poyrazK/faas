@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -122,9 +121,17 @@ func (j SandboxJob) SameRequest(r SandboxJobInput) bool {
 	return j.Request.RerunOf == "" && reflect.DeepEqual(j.Request.CreateSandboxJobRequest, r.CreateSandboxJobRequest)
 }
 
+// nilSecretRefs lets an empty list equal a missing one.
+func nilSecretRefs(refs []api.SandboxJobSecretRef) []api.SandboxJobSecretRef {
+	if len(refs) == 0 {
+		return nil
+	}
+	return refs
+}
+
 func (j SandboxJob) SameWorkspaceRerun(origin string, source api.SandboxJobWorkspaceSource, secrets []api.SandboxJobSecretRef) bool {
 	return j.Request.RerunOf == origin && j.Request.WorkspaceSource != nil &&
-		*j.Request.WorkspaceSource == source && slices.Equal(j.Request.Secrets, secrets)
+		*j.Request.WorkspaceSource == source && reflect.DeepEqual(nilSecretRefs(j.Request.Secrets), nilSecretRefs(secrets))
 }
 
 func decodeSandboxJob(row sqlc.SandboxJob, err error) (SandboxJob, error) {

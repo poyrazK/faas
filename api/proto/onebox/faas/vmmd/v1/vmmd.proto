@@ -3774,6 +3774,14 @@ message RunSandboxStart {
   // dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
   // gregale-browser's start command.
   string browser_dialogs = 38;
+  // credentials_sealed are a session's brokered credentials and CA, sealed by
+  // apid to the fleet recipient bound to credentials_set, the id apid drew
+  // for the session's credentials, which a fork keeps (ADR-20261208174206
+  // §6). vmmd opens them, puts the
+  // placeholders and the CA in the guest (egress_trust) and the values in
+  // its agent egress registration; the guest never sees a value.
+  bytes credentials_sealed = 45;
+  string credentials_set = 46;
   // ADR-20261207161113 §3: guest-init starts a Docker Engine (docker_start)
   // after the boot or restore, before the session is ready. A session
   // restoring its own pause capture already runs it.
@@ -4151,6 +4159,9 @@ message RunSandboxBooted {
   // egress gateway through its customer egress proxy (ADR-20261202083459
   // §1); agentd closes a session with a proxy that boots without it.
   bool egress_proxy = 6;
+  // credential_broker: the VM's brokered credentials are registered and the
+  // guest trusts the session CA (ADR-20261208174206 §6).
+  bool credential_broker = 12;
 }
 
 // RunSandboxActivity reports the session's calls, at most once a second
