@@ -214,6 +214,9 @@ func (o *DockerfileBuildOptions) Validate() error {
 		if !dockerfileBuildArgName.MatchString(name) {
 			return fmt.Errorf("build.args name %q must be letters, digits and underscores, not starting with a digit", name)
 		}
+		if IsDockerfileRunnerBaseArg(name) {
+			return fmt.Errorf("build.args name %q is reserved: Gregale sets %s* arguments to its runner bases", name, DockerfileRunnerBaseArgPrefix)
+		}
 		if len(value) > DockerfileBuildArgValueMaxBytes {
 			return fmt.Errorf("build.args.%s is %d bytes; the limit is %d", name, len(value), DockerfileBuildArgValueMaxBytes)
 		}

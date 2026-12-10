@@ -1087,6 +1087,22 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	}
 	// ExportImage is builderd's (completeBuild); the guest never sees it.
 	dockerfileBuild = dockerfileBuild.ForGuest()
+	runnerBase, runnerErr := dockerfileRunnerBaseFor(app, dep, fw, dockerfilePath, dockerfileBuild)
+	if runnerErr != nil {
+		class := state.FailureInfra
+		if errors.Is(runnerErr, errDockerfileRunnerBase) {
+			class = state.FailureUserError
+		}
+		b.markFailed(ctx, build, class, runnerErr.Error(), buildStart)
+		return BuildResult{}, runnerErr
+	}
+	if runnerBase.Arg != "" {
+		dockerfileBuild = withRunnerBaseArg(dockerfileBuild, runnerBase)
+		if runnerBase.Claimed {
+			runtimeName, runtimeBaseRef, sharedRuntime = runnerBase.Runtime, runnerBase.Ref, runnerBase.Runtime
+		}
+		b.emitBuildLog(ctx, build.ID, "building on the shared "+runnerBase.Runtime+" runtime base ("+runnerBase.Arg+")\n")
+	}
 	if buildOptionsIgnored {
 		b.emitBuildLog(ctx, build.ID, "Compose build options ignored: this service builds without a Dockerfile\n")
 	}
