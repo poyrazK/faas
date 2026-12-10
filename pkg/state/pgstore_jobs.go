@@ -2358,6 +2358,31 @@ func (s *PgStore) JobTaskFindStuck(ctx context.Context, ttl time.Duration) ([]Jo
 	return scanJobTasks(rows)
 }
 
+// JobTaskListClaimedLive returns claimed tasks whose lease is still live and
+// that have an instance, oldest start first. A restarted schedd re-arms exit
+// supervision for these: vmmd keeps their leases fresh, so the stuck-task
+// reaper never sees them.
+func (s *PgStore) JobTaskListClaimedLive(ctx context.Context, limit int) ([]JobTask, error) {
+	if limit <= 0 {
+		limit = 64
+	}
+	rows, err := s.pool.Query(ctx,
+		`select `+jobTaskSelectCols+` from job_tasks
+		  where status = 'claimed'
+		    and lease_token is not null
+		    and instance_id is not null
+		    and lease_expires_at is not null
+		    and lease_expires_at >= now()
+		  order by started_at asc nulls last, run_id, task_index
+		  limit $1`,
+		limit)
+	if err != nil {
+		return nil, fmt.Errorf("state: list live claimed tasks: %w", err)
+	}
+	defer rows.Close()
+	return scanJobTasks(rows)
+}
+
 // JobTaskReapClaimed is a fenced, atomic retry/dead-letter transition.
 // Expiry is checked again so a heartbeat after JobTaskFindStuck wins safely.
 func (s *PgStore) JobTaskReapClaimed(ctx context.Context, runID string, taskIndex int, leaseToken string, cutoff time.Time, retryMax int, nextAttemptAt time.Time) (bool, error) {

@@ -2087,6 +2087,42 @@ func (m *MemStore) JobTaskCancel(_ context.Context, runID string, taskIndex int)
 	return m.syncOperationJobLocked(runID)
 }
 
+// JobTaskListClaimedLive mirrors PgStore.JobTaskListClaimedLive.
+func (m *MemStore) JobTaskListClaimedLive(_ context.Context, limit int) ([]JobTask, error) {
+	if limit <= 0 {
+		limit = 64
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now().UTC()
+	var out []JobTask
+	for _, tasks := range m.jobTasks {
+		for _, t := range tasks {
+			if t.Status != "claimed" || t.LeaseToken == nil || t.InstanceID == nil || t.LeaseExpiresAt == nil || t.LeaseExpiresAt.Before(now) {
+				continue
+			}
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, k int) bool {
+		a, b := out[i], out[k]
+		if (a.StartedAt == nil) != (b.StartedAt == nil) {
+			return a.StartedAt != nil
+		}
+		if a.StartedAt != nil && !a.StartedAt.Equal(*b.StartedAt) {
+			return a.StartedAt.Before(*b.StartedAt)
+		}
+		if a.RunID != b.RunID {
+			return a.RunID < b.RunID
+		}
+		return a.TaskIndex < b.TaskIndex
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // JobTaskFindStuck returns claimed tasks whose lease_expires_at is
 // older than now()-ttl. The reaper loops over this set and reclaims
 // each row via JobTaskRetry.

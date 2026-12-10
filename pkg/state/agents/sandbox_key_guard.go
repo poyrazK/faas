@@ -13,8 +13,7 @@ import (
 // revoked, expired or over-budget key's sessions close, and an agent key's
 // measured sandbox use counts against its monthly budget.
 
-// Reasons a key's sessions are closed, recorded as a queued session's
-// outcome_code.
+// Reasons a key's sessions are closed, recorded as their outcome_code.
 const (
 	SandboxOutcomeKeyRevoked     = "key_revoked"
 	SandboxOutcomeBudgetExceeded = "budget_exhausted"
@@ -27,8 +26,8 @@ type SandboxRef struct {
 }
 
 // CloseSandboxesCreatedByKey closes the queued sessions keyID created and
-// asks agentd to close its claimed ones, with code and message as a queued
-// session's outcome. It returns the sessions it closed or asked to close; a
+// asks agentd to close its claimed ones, with code and message as their
+// outcome. It returns the sessions it closed or asked to close; a
 // session already asked is not returned again.
 func (s *Store) CloseSandboxesCreatedByKey(ctx context.Context, keyID, code, message string) ([]SandboxRef, error) {
 	if !isUUID(keyID) {
@@ -40,7 +39,9 @@ func (s *Store) CloseSandboxesCreatedByKey(ctx context.Context, keyID, code, mes
 	if err != nil {
 		return nil, fmt.Errorf("close queued sandbox sessions of key: %w", err)
 	}
-	live, err := s.q.RequestSandboxSessionsCloseByKey(ctx, s.pool, keyID)
+	live, err := s.q.RequestSandboxSessionsCloseByKey(ctx, s.pool, sqlc.RequestSandboxSessionsCloseByKeyParams{
+		KeyID: keyID, OutcomeCode: code, OutcomeMessage: message,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("request close of sandbox sessions of key: %w", err)
 	}
