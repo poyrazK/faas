@@ -97,13 +97,8 @@ def deployment_link(api_base, member, receipt):
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", slug) or not DEPLOYMENT_ID.fullmatch(deployment_id):
         return
     receipt["deployment-id"] = deployment_id
-    dashboard = urllib.parse.urlsplit(api_base).netloc.removeprefix("api.")
-    preview_url = (member.get("links") or {}).get("url", "")
-    if isinstance(preview_url, str) and PREVIEW_URL.fullmatch(preview_url):
-        preview = urllib.parse.urlsplit(preview_url).netloc
-        if preview.startswith(slug + "."):
-            dashboard = preview.removeprefix(slug + ".")
-    receipt["deployment-url"] = f"https://{dashboard}/dashboard/apps/{slug}/deployments/{deployment_id}"
+    # Preview workloads can use a separate domain from the dashboard.
+    receipt["deployment-url"] = f"{api_base}/dashboard/apps/{slug}/deployments/{deployment_id}"
 
 
 def review_link(value, slug, deployment_id, head):
