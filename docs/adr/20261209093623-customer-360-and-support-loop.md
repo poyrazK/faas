@@ -206,7 +206,10 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    account key: it sends SHA-256 of `sub` (`subject_hash` on the usage
    event and outbox), and apid stores HMAC-SHA256 of that hash under the
    account's random key (`account_subject_keys`, created on first use, apid
-   the only writer). The raw `sub` stays in gateway memory. The lookup
+   the only writer). The key is stored sealed to the account seal domain
+   (`key_sealed`, ADR 20261022111812; owner decision 2026-12-10), so only
+   apid can open it and derive a digest; without its sealer apid still bills
+   usage but counts no users. The raw `sub` stays in gateway memory. The lookup
    takes `user_hash`, the SHA-256 the CLI computes from `--user SUB`, so a
    raw `sub` never travels in a URL that a proxy may log. Per-user minutes
    live in their own table, independent of opt-in request audit, and

@@ -229,10 +229,10 @@ type AccountSpendSnapshot struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
-// Per-account HMAC key for end-user subject digests (ADR-20261209093623).
+// Per-account HMAC key for end-user subject digests, sealed to the account seal domain (ADR-20261209093623).
 type AccountSubjectKey struct {
 	AccountID pgtype.UUID
-	Key       []byte
+	KeySealed []byte
 	CreatedAt pgtype.Timestamptz
 }
 

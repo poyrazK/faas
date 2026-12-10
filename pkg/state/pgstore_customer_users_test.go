@@ -112,3 +112,82 @@ func TestPgCustomer360Users(t *testing.T) {
 		t.Fatalf("bad hash err = %v", err)
 	}
 }
+
+// testSubjectKeySealer stands in for apid's account-domain sealer: it marks
+// and masks the key, so a test can tell a sealed key from a raw one.
+type testSubjectKeySealer struct{}
+
+const testSubjectKeyPrefix = "test-sealed:"
+
+func (testSubjectKeySealer) SealSubjectKey(key []byte) ([]byte, error) {
+	out := []byte(testSubjectKeyPrefix)
+	for _, b := range key {
+		out = append(out, b^0x5a)
+	}
+	return out, nil
+}
+
+func (testSubjectKeySealer) OpenSubjectKey(sealed []byte) ([]byte, error) {
+	rest, ok := bytes.CutPrefix(sealed, []byte(testSubjectKeyPrefix))
+	if !ok {
+		return nil, errors.New("not sealed by testSubjectKeySealer")
+	}
+	out := make([]byte, 0, len(rest))
+	for _, b := range rest {
+		out = append(out, b^0x5a)
+	}
+	return out, nil
+}
+
+// adr: 20261209093623 — the digest key is stored sealed; a store without a
+// sealer still bills usage but counts no users and digests nothing.
+func TestPgSubjectKeySealed(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	account, app := seedPgAccountAndApp(t, s, ctx)
+	tenant := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO platform_tenants(id,account_id,external_ref,name) VALUES($1,$2,$3,$3)`, tenant, account.ID, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	minute := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	record := func(store *state.PgStore) {
+		t.Helper()
+		if _, err := store.RecordAPIConsumerUsage(ctx, state.APIConsumerUsageEvent{EventID: uuid.NewString(), AccountID: account.ID,
+			AppID: app.ID, ConsumerKey: state.AnonymousConsumerKey, PlatformTenantID: tenant, PlatformTenantJWTAuthorizationRuleID: uuid.NewString(),
+			SubjectHash: api.SubjectHash("alice"), WindowStart: minute, RequestCount: 1, BillableUnits: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unsealed := state.NewPgStore(pool)
+	record(unsealed)
+	var users, keys int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM platform_tenant_user_minutes WHERE account_id=$1),
+		(SELECT count(*) FROM account_subject_keys WHERE account_id=$1)`, account.ID).Scan(&users, &keys); err != nil || users != 0 || keys != 0 {
+		t.Fatalf("without a sealer: users %d keys %d, %v", users, keys, err)
+	}
+	if _, err := unsealed.SubjectDigest(ctx, account.ID, api.SubjectHash("alice")); !errors.Is(err, state.ErrSubjectKeyUnavailable) {
+		t.Fatalf("SubjectDigest without a sealer = %v", err)
+	}
+
+	record(s)
+	var sealed []byte
+	if err := pool.QueryRow(ctx, `SELECT key_sealed FROM account_subject_keys WHERE account_id=$1`, account.ID).Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(sealed, []byte(testSubjectKeyPrefix)) {
+		t.Fatalf("stored key is not sealed: %x", sealed)
+	}
+	// Another apid opens the same key, so digests match across processes.
+	other := state.NewPgStore(pool)
+	other.SetSubjectKeySealer(testSubjectKeySealer{})
+	a, err := s.SubjectDigest(ctx, account.ID, api.SubjectHash("alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := other.SubjectDigest(ctx, account.ID, api.SubjectHash("alice"))
+	if err != nil || !bytes.Equal(a, b) {
+		t.Fatalf("digests differ across stores: %x %x %v", a, b, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM platform_tenant_user_minutes WHERE account_id=$1`, account.ID).Scan(&users); err != nil || users != 1 {
+		t.Fatalf("with a sealer: users %d, %v", users, err)
+	}
+}

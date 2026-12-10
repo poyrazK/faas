@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -67,17 +69,65 @@ func subjectDigest(key, hash []byte) []byte {
 	return mac.Sum(nil)
 }
 
-// accountSubjectKey returns the account's digest key, creating it the first
-// time when create is set. ok is false when the account has none.
-func accountSubjectKey(ctx context.Context, db sqlc.DBTX, accountID string, create bool) ([]byte, bool, error) {
+// SubjectKeySealer seals and opens the per-account digest keys
+// (account_subject_keys.key_sealed). apid wires the account seal domain
+// (ADR 20261022111812), so no other daemon can derive a user's digest.
+type SubjectKeySealer interface {
+	SealSubjectKey(key []byte) ([]byte, error)
+	OpenSubjectKey(sealed []byte) ([]byte, error)
+}
+
+// ErrSubjectKeyUnavailable reports that the store has no sealer, or the
+// stored key would not open: users are not counted then.
+var ErrSubjectKeyUnavailable = errors.New("state: subject key unavailable")
+
+// subjectKeyring holds the sealer and the opened keys. A stored key never
+// changes, so an opened key is cached for the life of the process.
+type subjectKeyring struct {
+	sealer atomic.Pointer[subjectKeySealerBox]
+	cache  sync.Map
+}
+
+type subjectKeySealerBox struct{ SubjectKeySealer }
+
+// SetSubjectKeySealer lets the store create and open digest keys. Without
+// one, usage records no users and SubjectDigest fails.
+func (s *PgStore) SetSubjectKeySealer(sealer SubjectKeySealer) {
+	if s.subjectKeys == nil || sealer == nil {
+		return
+	}
+	s.subjectKeys.sealer.Store(&subjectKeySealerBox{sealer})
+}
+
+// key returns the account's digest key, creating it the first time when
+// create is set. ok is false when the account has none.
+func (r *subjectKeyring) key(ctx context.Context, db sqlc.DBTX, accountID string, create bool) ([]byte, bool, error) {
 	acct := issueUUID(accountID)
 	if !acct.Valid {
 		return nil, false, ErrInvalidArgument
 	}
+	if r == nil {
+		return nil, false, ErrSubjectKeyUnavailable
+	}
+	if key, ok := r.cache.Load(accountID); ok {
+		return key.([]byte), true, nil
+	}
+	box := r.sealer.Load()
+	if box == nil {
+		return nil, false, ErrSubjectKeyUnavailable
+	}
 	q := sqlc.New()
 	for attempt := 0; attempt < 2; attempt++ {
-		key, err := q.AccountSubjectKeyGet(ctx, db, acct)
+		sealed, err := q.AccountSubjectKeyGet(ctx, db, acct)
 		if err == nil {
+			key, err := box.OpenSubjectKey(sealed)
+			if err != nil {
+				return nil, false, fmt.Errorf("%w: open: %w", ErrSubjectKeyUnavailable, err)
+			}
+			if len(key) != 32 {
+				return nil, false, fmt.Errorf("%w: opened key is %d bytes", ErrSubjectKeyUnavailable, len(key))
+			}
+			r.cache.Store(accountID, key)
 			return key, true, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -86,12 +136,16 @@ func accountSubjectKey(ctx context.Context, db sqlc.DBTX, accountID string, crea
 		if !create || attempt > 0 {
 			break
 		}
-		// A concurrent first insert keeps its key; the next read sees it.
-		key = make([]byte, 32)
+		// A concurrent first insert keeps its key; the next read opens it.
+		key := make([]byte, 32)
 		if _, err := rand.Read(key); err != nil {
 			return nil, false, fmt.Errorf("subject key: %w", err)
 		}
-		if err := q.AccountSubjectKeyEnsure(ctx, db, sqlc.AccountSubjectKeyEnsureParams{AccountID: acct, Key: key}); err != nil {
+		sealed, err = box.SealSubjectKey(key)
+		if err != nil {
+			return nil, false, fmt.Errorf("%w: seal: %w", ErrSubjectKeyUnavailable, err)
+		}
+		if err := q.AccountSubjectKeyEnsure(ctx, db, sqlc.AccountSubjectKeyEnsureParams{AccountID: acct, KeySealed: sealed}); err != nil {
 			return nil, false, fmt.Errorf("ensure subject key: %w", err)
 		}
 	}
@@ -100,13 +154,17 @@ func accountSubjectKey(ctx context.Context, db sqlc.DBTX, accountID string, crea
 
 // eventSubjectDigest is the stored digest of the event's user, creating the
 // account's key on first use. It is nil for an event without a tenant or a
-// valid subject hash.
-func eventSubjectDigest(ctx context.Context, tx pgx.Tx, event APIConsumerUsageEvent) ([]byte, error) {
+// valid subject hash, and while the key is unavailable: a usage event is
+// billed whether or not its user can be counted.
+func (r *subjectKeyring) eventSubjectDigest(ctx context.Context, tx pgx.Tx, event APIConsumerUsageEvent) ([]byte, error) {
 	hash, ok := subjectHashBytes(event.SubjectHash)
 	if !ok || event.PlatformTenantID == "" {
 		return nil, nil
 	}
-	key, _, err := accountSubjectKey(ctx, tx, event.AccountID, true)
+	key, _, err := r.key(ctx, tx, event.AccountID, true)
+	if errors.Is(err, ErrSubjectKeyUnavailable) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -122,35 +180,26 @@ type SubjectDigester interface {
 
 var _ SubjectDigester = (*PgStore)(nil)
 
-// SubjectDigest creates the account's key on first use. A key never
-// changes once stored, so it is cached for the life of the process.
+// SubjectDigest creates the account's key on first use.
 func (s *PgStore) SubjectDigest(ctx context.Context, accountID, subjectHash string) ([]byte, error) {
 	hash, ok := subjectHashBytes(subjectHash)
 	if !ok {
 		return nil, ErrInvalidArgument
 	}
-	if s.subjectKeys != nil {
-		if key, ok := s.subjectKeys.Load(accountID); ok {
-			return subjectDigest(key.([]byte), hash), nil
-		}
-	}
-	key, _, err := accountSubjectKey(ctx, s.pool, accountID, true)
+	key, _, err := s.subjectKeys.key(ctx, s.pool, accountID, true)
 	if err != nil {
 		return nil, err
-	}
-	if s.subjectKeys != nil {
-		s.subjectKeys.Store(accountID, key)
 	}
 	return subjectDigest(key, hash), nil
 }
 
 // recordTenantUserTx adds the event's requests to its user's minute. An
 // event without a valid subject hash records nothing.
-func recordTenantUserTx(ctx context.Context, tx pgx.Tx, event APIConsumerUsageEvent) error {
+func recordTenantUserTx(ctx context.Context, tx pgx.Tx, keys *subjectKeyring, event APIConsumerUsageEvent) error {
 	if event.RequestCount <= 0 {
 		return nil
 	}
-	digest, err := eventSubjectDigest(ctx, tx, event)
+	digest, err := keys.eventSubjectDigest(ctx, tx, event)
 	if err != nil || digest == nil {
 		return err
 	}
@@ -186,9 +235,12 @@ func (s *PgStore) Customer360UserActivity(ctx context.Context, accountID, tenant
 	if !ok || !until.After(since) {
 		return nil, ErrInvalidArgument
 	}
-	key, ok, err := accountSubjectKey(ctx, s.pool, accountID, false)
-	if err != nil || !ok {
-		return []Customer360UserApp{}, err
+	key, ok, err := s.subjectKeys.key(ctx, s.pool, accountID, false)
+	if errors.Is(err, ErrSubjectKeyUnavailable) || (err == nil && !ok) {
+		return []Customer360UserApp{}, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	rows, err := sqlc.New().Customer360UserActivity(ctx, s.pool, sqlc.Customer360UserActivityParams{
 		AccountID: issueUUID(accountID), TenantID: issueUUID(tenantID), SubjectDigest: subjectDigest(key, hash),

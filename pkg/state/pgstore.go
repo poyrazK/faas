@@ -77,10 +77,10 @@ type PgStore struct {
 	// executionAnswerGrace overrides api.ReleaseEventExecutionAnswerGrace
 	// (WithReleaseEventExecutionAnswerGrace); nil uses the limit.
 	executionAnswerGrace *time.Duration
-	// subjectKeys caches account_subject_keys by account ID (SubjectDigest);
-	// a stored key never changes. A pointer, because PgStore values are
-	// copied; nil (a zero PgStore) reads the key every time.
-	subjectKeys *sync.Map
+	// subjectKeys opens, creates and caches account_subject_keys
+	// (SubjectDigest). A pointer, because PgStore values are copied; nil (a
+	// zero PgStore) has no sealer and digests nothing.
+	subjectKeys *subjectKeyring
 }
 
 // NewPgStore wraps a pool. The pool is owned by the caller; PgStore does not
@@ -97,7 +97,7 @@ func NewPgStore(pool *pgxpool.Pool, options ...StoreOption) *PgStore {
 	}
 	return &PgStore{taskToolExecutionSlots: semaphore.NewWeighted(slots), pgCore: core, trafficAppsSuffix: configuredTrafficAppsSuffix(options),
 		trafficScopedBinding: configuredTrafficScopedBinding(options), realtimeEventSchemas: newRealtimeEventSchemaCache(),
-		finalUsage: newFinalUsageBeforeCache(), subjectKeys: &sync.Map{}}
+		finalUsage: newFinalUsageBeforeCache(), subjectKeys: &subjectKeyring{}}
 }
 
 // Ping tests database connectivity through the underlying connection pool.

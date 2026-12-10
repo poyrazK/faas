@@ -43,8 +43,6 @@ loader pkg/apid/mailoutbox/verification_config.go 1
 loader pkg/datapipeline/config.go 2
 loader pkg/internalmail/keyring_config.go 2
 plain account_email_changes.token_hash
-# ADR-20261209093623: per-account HMAC key for end-user subject digests. Unsealed for now (follow-up: seal to apid's domain).
-plain account_subject_keys.key
 plain accounts.mfa_recovery_codes_hash
 plain agent_approval_requests.body_sha256
 plain analytics_events.subject_hash

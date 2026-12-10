@@ -2,11 +2,11 @@
 
 -- name: AccountSubjectKeyEnsure :exec
 -- Creates the account's digest key once; a concurrent insert keeps the first.
-INSERT INTO account_subject_keys (account_id, key) VALUES (sqlc.arg(account_id), sqlc.arg(key))
+INSERT INTO account_subject_keys (account_id, key_sealed) VALUES (sqlc.arg(account_id), sqlc.arg(key_sealed))
 ON CONFLICT (account_id) DO NOTHING;
 
 -- name: AccountSubjectKeyGet :one
-SELECT key FROM account_subject_keys WHERE account_id = sqlc.arg(account_id);
+SELECT key_sealed FROM account_subject_keys WHERE account_id = sqlc.arg(account_id);
 
 -- name: PlatformTenantUserMinuteAdd :exec
 INSERT INTO platform_tenant_user_minutes

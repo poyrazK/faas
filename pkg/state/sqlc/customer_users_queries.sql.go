@@ -13,31 +13,31 @@ import (
 
 const accountSubjectKeyEnsure = `-- name: AccountSubjectKeyEnsure :exec
 
-INSERT INTO account_subject_keys (account_id, key) VALUES ($1, $2)
+INSERT INTO account_subject_keys (account_id, key_sealed) VALUES ($1, $2)
 ON CONFLICT (account_id) DO NOTHING
 `
 
 type AccountSubjectKeyEnsureParams struct {
 	AccountID pgtype.UUID
-	Key       []byte
+	KeySealed []byte
 }
 
 // Platform tenant end users as digests (ADR-20261209093623 slice 3).
 // Creates the account's digest key once; a concurrent insert keeps the first.
 func (q *Queries) AccountSubjectKeyEnsure(ctx context.Context, db DBTX, arg AccountSubjectKeyEnsureParams) error {
-	_, err := db.Exec(ctx, accountSubjectKeyEnsure, arg.AccountID, arg.Key)
+	_, err := db.Exec(ctx, accountSubjectKeyEnsure, arg.AccountID, arg.KeySealed)
 	return err
 }
 
 const accountSubjectKeyGet = `-- name: AccountSubjectKeyGet :one
-SELECT key FROM account_subject_keys WHERE account_id = $1
+SELECT key_sealed FROM account_subject_keys WHERE account_id = $1
 `
 
 func (q *Queries) AccountSubjectKeyGet(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]byte, error) {
 	row := db.QueryRow(ctx, accountSubjectKeyGet, accountID)
-	var key []byte
-	err := row.Scan(&key)
-	return key, err
+	var key_sealed []byte
+	err := row.Scan(&key_sealed)
+	return key_sealed, err
 }
 
 const customer360TenantUsers = `-- name: Customer360TenantUsers :many

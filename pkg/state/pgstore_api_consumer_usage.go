@@ -41,7 +41,7 @@ func (s *PgStore) RecordAPIConsumerUsage(ctx context.Context, event APIConsumerU
 		// envelope. Replay must fill the missing exact record without applying
 		// the financial increment twice.
 		if event.Audit != nil {
-			if err := insertRequestAuditTx(ctx, tx, event); err != nil {
+			if err := insertRequestAuditTx(ctx, tx, s.subjectKeys, event); err != nil {
 				return false, err
 			}
 		}
@@ -97,7 +97,7 @@ func (s *PgStore) RecordAPIConsumerUsage(ctx context.Context, event APIConsumerU
 				return false, err
 			}
 		}
-		if err := recordTenantUserTx(ctx, tx, event); err != nil {
+		if err := recordTenantUserTx(ctx, tx, s.subjectKeys, event); err != nil {
 			return false, err
 		}
 	}
@@ -136,7 +136,7 @@ func (s *PgStore) RecordAPIConsumerUsage(ctx context.Context, event APIConsumerU
 		}
 	}
 	if event.Audit != nil {
-		if err := insertRequestAuditTx(ctx, tx, event); err != nil {
+		if err := insertRequestAuditTx(ctx, tx, s.subjectKeys, event); err != nil {
 			return false, err
 		}
 	}
@@ -236,7 +236,7 @@ func recordMeterUnitsTx(ctx context.Context, tx pgx.Tx, event APIConsumerUsageEv
 	return nil
 }
 
-func insertRequestAuditTx(ctx context.Context, tx pgx.Tx, event APIConsumerUsageEvent) error {
+func insertRequestAuditTx(ctx context.Context, tx pgx.Tx, keys *subjectKeyring, event APIConsumerUsageEvent) error {
 	audit := event.Audit
 	if audit == nil {
 		return nil
@@ -244,7 +244,7 @@ func insertRequestAuditTx(ctx context.Context, tx pgx.Tx, event APIConsumerUsage
 	// The user digest lets an issue that cites this request count its user
 	// (ADR-20261209093623 slice 3b). The stored tenant comes from the usage
 	// event row, so the digest is kept only when that row has one.
-	digest, err := eventSubjectDigest(ctx, tx, event)
+	digest, err := keys.eventSubjectDigest(ctx, tx, event)
 	if err != nil {
 		return err
 	}

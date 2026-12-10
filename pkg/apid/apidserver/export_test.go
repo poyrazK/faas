@@ -3031,3 +3031,6 @@ var (
 	WorkloadCallerResult        = workloadCallerResult
 	WorkloadCredentialResultFor = workloadCredentialResultFor
 )
+
+// SubjectKeySealer is apid's customer-user digest key sealer (ADR-20261209093623).
+var SubjectKeySealer state.SubjectKeySealer = subjectKeySealer{}

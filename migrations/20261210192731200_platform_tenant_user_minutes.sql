@@ -13,9 +13,11 @@ SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE IF NOT EXISTS account_subject_keys (
     account_id uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
-    key        bytea NOT NULL,
+    -- The 32-byte key, sealed to the account seal domain: only apid opens it
+    -- (ADR 20261022111812).
+    key_sealed bytea NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT account_subject_keys_key_chk CHECK (octet_length(key) = 32)
+    CONSTRAINT account_subject_keys_key_sealed_chk CHECK (octet_length(key_sealed) BETWEEN 1 AND 4096)
 );
 
 CREATE TABLE IF NOT EXISTS platform_tenant_user_minutes (
@@ -37,7 +39,7 @@ CREATE INDEX IF NOT EXISTS platform_tenant_user_minutes_window_idx
   ON platform_tenant_user_minutes (window_start);
 
 COMMENT ON TABLE account_subject_keys IS
-  'Per-account HMAC key for end-user subject digests (ADR-20261209093623).';
+  'Per-account HMAC key for end-user subject digests, sealed to the account seal domain (ADR-20261209093623).';
 COMMENT ON TABLE platform_tenant_user_minutes IS
   'Requests per platform tenant end user (subject digest) per app per minute (ADR-20261209093623).';
 

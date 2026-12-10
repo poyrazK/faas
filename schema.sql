@@ -37464,9 +37464,9 @@ CREATE TABLE public.account_spend_snapshot (
 
 CREATE TABLE public.account_subject_keys (
     account_id uuid NOT NULL,
-    key bytea NOT NULL,
+    key_sealed bytea NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT account_subject_keys_key_chk CHECK ((octet_length(key) = 32))
+    CONSTRAINT account_subject_keys_key_sealed_chk CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 4096)))
 );
 
 
@@ -37474,7 +37474,7 @@ CREATE TABLE public.account_subject_keys (
 -- Name: TABLE account_subject_keys; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.account_subject_keys IS 'Per-account HMAC key for end-user subject digests (ADR-20261209093623).';
+COMMENT ON TABLE public.account_subject_keys IS 'Per-account HMAC key for end-user subject digests, sealed to the account seal domain (ADR-20261209093623).';
 
 
 --
