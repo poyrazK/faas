@@ -40,7 +40,8 @@ the same window as job logs, then cleared by a sweeper; the execution's
 metadata, status and usage stay. The usage ledger is billing data and follows
 billing retention, not this window.
 
-**Runtime snapshot templates are in v1.** The first launch enables schedd's
+**Runtime snapshot templates are in v1 scope.** Where the artifact backend
+allows it (see the known gap below), launch enables schedd's
 pristine template capture (`FAAS_EXECUTION_TEMPLATE_CAPTURE`) for the closed
 `FAAS_EXECUTION_TEMPLATE_SHAPES`, so runs restore from a sanitized template
 instead of cold booting. Cold boot remains the fallback and the correctness
@@ -67,12 +68,30 @@ without a hypervisor underneath, and cgroup/OOM accounting under real
 memory pressure. Production compute nodes are bare metal, run Firecracker
 1.17.0 (the version the evidence used), and keep cold boot as the fallback.
 
-**Rollout.** (1) billing: ledger `memory_mb`, meterd rolls execution usage into
-plan usage; (2) retention sweeper; (3) release plumbing: per-runtime execution
-artifacts (sanitized runner base with the release's guest init, the execution
-marker layer) published with the runtime release and pinned in schedd's
-`FAAS_EXECUTION_<RUNTIME>_*` environment by Ansible, plus the template account
-and shapes; (4) the preview evidence policy in `pkg/runrelease`; (5) turn on
-`FAAS_EXECUTION_API_ENABLED`, `FAAS_EXECUTION_DISPATCH` and template capture,
-then `TestDisposableCodeRuns` on production replaces its known failure.
+**Release artifacts come from the base catalog.** imaged already stages every
+runner base (`base/runner-<runtime>-<arch>.ext4`, with the release's guest
+init written in) and records its bytes and guest-init digests in
+`base_image_producer_current`. With `FAAS_EXECUTION_KERNEL_DIGEST` set (the
+manifest's `release.kernel_digest`), schedd resolves a standard-profile code
+run from that row: base key and digest, guest-init digest as the executor
+identity, the version kernel key jobs use (execution wake boots the node's own
+kernel) and the marker layer `layers/run-<runtime>.ext4`, which imaged
+publishes once and never replaces (a captured template restores with that exact
+drive attached). A per-runtime `FAAS_EXECUTION_<RUNTIME>_*` pin still wins, and
+non-standard profiles stay pinned. Template specs resolve on every capture tick,
+so a release that restages a base moves templates to the new identity.
 
+**Known gap: templates on remote artifact storage.** schedd and vmmd refuse
+template capture unless the shared artifact backend is local, and production
+uses S3 with native runtime capture off. Until capture works there, production
+code runs cold boot (correct, slower); turning templates on is a separate
+change with its own metal evidence.
+
+**Rollout.** (1) billing: ledger `memory_mb`, meterd rolls execution usage into
+plan usage; (2) retention sweeper; (3) release plumbing: catalog resolution in
+schedd, marker layers in imaged, Ansible `faas_code_runs_enabled` (compute
+schedd dispatch + kernel digest, imaged marker layers, control-plane apid
+gate) and optional `faas_execution_template_account_id`/`_shapes`; (4) the
+preview evidence policy in `pkg/runrelease`; (5) turn on
+`faas_code_runs_enabled`, then `TestDisposableCodeRuns` on production replaces
+its known failure; (6) templates once capture supports the production backend.

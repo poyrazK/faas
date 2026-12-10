@@ -38,24 +38,33 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 	if account, err := store.AccountByID(ctx, accountID); err != nil || !account.Active() || account.Plan != api.PlanScale {
 		return errors.New("schedd: execution template account must be an active platform Scale account")
 	}
-	specs := make([]sched.ExecutionTemplateSpec, 0, len(shapes))
-	for _, shape := range shapes {
-		a, err := artifacts.ResolveExecutionArtifacts(ctx, shape.Runtime, shape)
-		if err != nil {
-			return fmt.Errorf("schedd: resolve template release: %w", err)
+	// Specs resolve every tick: a release that republishes a runner base or
+	// guest-init after schedd started must move templates to the new identity
+	// rather than keep capturing the stale one. A runtime whose base is not
+	// staged yet waits for a later tick instead of failing startup.
+	resolveSpecs := func() []sched.ExecutionTemplateSpec {
+		specs := make([]sched.ExecutionTemplateSpec, 0, len(shapes))
+		for _, shape := range shapes {
+			a, err := artifacts.ResolveExecutionArtifacts(ctx, shape.Runtime, shape)
+			if err != nil {
+				log.Warn("schedd: execution template release unresolved", "runtime", shape.Runtime, "err", err)
+				continue
+			}
+			identity := sched.RuntimeSnapshotRequest{FCVersion: a.FCVersion, Shape: shape, Architecture: a.Architecture, KernelDigest: a.KernelDigest, GuestExecutorDigest: a.GuestExecutorDigest, BaseImageDigest: a.BaseImageDigest, FormatVersion: sched.CurrentRuntimeSnapshotFormatVersion}.Identity()
+			if err := identity.Validate(); err != nil {
+				log.Warn("schedd: execution template identity invalid", "runtime", shape.Runtime, "err", err)
+				continue
+			}
+			specs = append(specs, sched.ExecutionTemplateSpec{AccountID: accountID, NodeID: nodeID, Identity: identity, Artifacts: a})
 		}
-		identity := sched.RuntimeSnapshotRequest{FCVersion: a.FCVersion, Shape: shape, Architecture: a.Architecture, KernelDigest: a.KernelDigest, GuestExecutorDigest: a.GuestExecutorDigest, BaseImageDigest: a.BaseImageDigest, FormatVersion: sched.CurrentRuntimeSnapshotFormatVersion}.Identity()
-		if err := identity.Validate(); err != nil {
-			return err
-		}
-		specs = append(specs, sched.ExecutionTemplateSpec{AccountID: accountID, NodeID: nodeID, Identity: identity, Artifacts: a})
+		return specs
 	}
 	publisher := sched.NewExecutionTemplatePublisher(store, backend, router)
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {
-			for _, spec := range specs {
+			for _, spec := range resolveSpecs() {
 				if ctx.Err() != nil {
 					return
 				}

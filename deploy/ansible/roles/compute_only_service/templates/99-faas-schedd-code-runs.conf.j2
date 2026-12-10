@@ -1,0 +1,12 @@
+# Managed by Ansible (compute_only_service). Local edits are overwritten.
+# ADR-171 amendment 1: this node's schedd dispatches code runs
+# (gregale run --runtime) to its own vmmd, resolving each runtime from the
+# base producer catalog against the release kernel.
+[Service]
+Environment=FAAS_EXECUTION_DISPATCH=1
+Environment=FAAS_EXECUTION_KERNEL_DIGEST={{ faas_code_runs_kernel_digest }}
+{% if faas_execution_template_account_id | default('') | length > 0 %}
+Environment=FAAS_EXECUTION_TEMPLATE_CAPTURE=1
+Environment=FAAS_EXECUTION_TEMPLATE_ACCOUNT_ID={{ faas_execution_template_account_id }}
+Environment='FAAS_EXECUTION_TEMPLATE_SHAPES={{ faas_execution_template_shapes | to_json }}'
+{% endif %}
