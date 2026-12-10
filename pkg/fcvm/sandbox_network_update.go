@@ -198,6 +198,15 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 		oldHosts = brokerHosts(reg.broker)
 	}
 
+	// The gateway takes the new broker before any flow is cut: a guest that
+	// reconnects at once must not reach the old one, which still swaps in
+	// the old values.
+	if credsChanged && registered {
+		if err := m.registerAgentEgress(ctx, addr, instance, reg.accountID, reg.sandboxID, reg.upstream, broker); err != nil {
+			return fmt.Errorf("%w: register the new broker: %w", ErrCredentialBrokerUnsupported, err)
+		}
+	}
+
 	unlock := m.lockInstanceNetworkPolicy(inst)
 	defer unlock()
 	m.mu.Lock()
@@ -224,11 +233,6 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 			if err := m.cutConntrackFlows(netCtx, nc.Netns, a); err != nil {
 				return fmt.Errorf("fcvm: cut flows to %s for %s: %w", a, instance, err)
 			}
-		}
-	}
-	if credsChanged && registered {
-		if err := m.registerAgentEgress(ctx, addr, instance, reg.accountID, reg.sandboxID, reg.upstream, broker); err != nil {
-			return fmt.Errorf("%w: register the new broker: %w", ErrCredentialBrokerUnsupported, err)
 		}
 	}
 	if credsChanged && creds != nil {
@@ -273,8 +277,23 @@ func (m *Manager) cutConntrackFlows(ctx context.Context, namespace string, addr 
 	if err != nil {
 		return errors.Join(delErr, err)
 	}
-	if strings.TrimSpace(string(out)) != "" {
+	if conntrackHasEntries(out) {
 		return delErr
 	}
 	return nil
+}
+
+// conntrackHasEntries reports whether a conntrack listing holds a flow. The
+// summary conntrack writes to stderr ("conntrack v1.4.8 (conntrack-tools):
+// 0 flow entries have been shown.") is not one: some runners capture stderr
+// with stdout.
+func conntrackHasEntries(out []byte) bool {
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "conntrack v") {
+			continue
+		}
+		return true
+	}
+	return false
 }
