@@ -1332,3 +1332,97 @@ test('the capture remembers visited origins and leaves the storage state tab out
     server.close();
   }
 });
+
+// ADR-20261208072512 §1: a full-page screenshot.
+test('act takes --full-page with a screenshot, not on mcp', () => {
+  const shot = '/workspace/.gregale-screenshot-11111111-2222-3333-4444-555555555555.jpg';
+  assert.equal(actArgs(['snapshot', '--screenshot', shot, '--full-page']).fullPage, true);
+  assert.throws(() => actArgs(['snapshot', '--full-page']), /goes with --screenshot/);
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_take_screenshot', '--screenshot', shot, '--full-page', '--', '{}']),
+    /goes with --screenshot/);
+});
+
+test('a full-page screenshot captures the content size, one pixel per CSS pixel, within the cap', () => {
+  const p = capture.fullPageParams({ width: 1280, height: 5000.4 }, 2, 55);
+  assert.deepEqual(p.params, { format: 'jpeg', quality: 55, captureBeyondViewport: true,
+    clip: { x: 0, y: 0, width: 1280, height: 5001, scale: 0.5 } });
+  assert.equal(p.clipped, false);
+  const tall = capture.fullPageParams({ width: 1280, height: 40_000 }, 1, 70);
+  assert.equal(tall.params.clip.height, capture.FULL_PAGE_MAX_PX);
+  assert.equal(tall.params.clip.scale, 1);
+  assert.equal(tall.clipped, true);
+  // Chromium renders at device pixels: at dpr 3 a side is at most a third
+  // of the cap in CSS pixels.
+  const phone = capture.fullPageParams({ width: 390, height: 10_000 }, 3, 70);
+  assert.equal(phone.params.clip.height, Math.floor(capture.FULL_PAGE_MAX_PX / 3));
+  assert.equal(phone.params.clip.width, 390);
+  assert.equal(phone.clipped, true);
+  assert.equal(capture.fullPageParams({ width: 390, height: 5000 }, 3, 70).clipped, false);
+  assert.deepEqual(capture.FULL_PAGE_QUALITIES, [70, 55, 40]);
+});
+
+// ADR-20261208072512 §2: page ranges Chromium refuses are refused first.
+test('pdf page ranges start at page 1 and never run backwards', () => {
+  for (const ok of ['1', '1-3, 5', '7-', ' 2 - 4 ,9']) {
+    assert.equal(capture.pdfPageRanges(ok), true, ok);
+  }
+  for (const bad of ['0', '0-2', '5-3', '1,4-2', '1;2', '', 3]) {
+    assert.equal(capture.pdfPageRanges(bad), false, String(bad));
+  }
+});
+
+// ADR-20261208072512 §2: act pdf.
+test('act pdf reads its path and Playwright options into printToPDF params', () => {
+  const a = capture.pdfArgs(['pdf', '--path', '/workspace/out/a.pdf', '--timeout', '20', '--', JSON.stringify({
+    format: 'A4', landscape: true, print_background: true, scale: 1.5, page_ranges: '1-3, 5',
+    margin: { top: '1in', right: '2.54cm', bottom: '25.4mm', left: '96px' }, display_header_footer: true,
+    header_template: '<span class=title></span>', footer_template: '<span class=pageNumber></span>', prefer_css_page_size: true,
+    outline: true, tagged: true })]);
+  assert.equal(a.path, '/workspace/out/a.pdf');
+  assert.equal(a.timeout, 20);
+  const near = (x, y) => Math.abs(x - y) < 1e-9;
+  assert.ok(near(a.params.marginRight, 1) && near(a.params.marginBottom, 1) && a.params.marginTop === 1 && a.params.marginLeft === 1);
+  assert.deepEqual({ ...a.params, marginRight: 1, marginBottom: 1 }, { landscape: true, displayHeaderFooter: true, printBackground: true,
+    scale: 1.5, paperWidth: 8.27, paperHeight: 11.7, marginTop: 1, marginRight: 1, marginBottom: 1, marginLeft: 1, pageRanges: '1-3,5',
+    headerTemplate: '<span class=title></span>', footerTemplate: '<span class=pageNumber></span>', preferCSSPageSize: true,
+    generateTaggedPDF: true, generateDocumentOutline: true, transferMode: 'ReturnAsStream' });
+  const d = capture.pdfArgs(['pdf']);
+  assert.equal(d.path, capture.PDF_DEFAULT_PATH);
+  assert.equal(d.params.paperWidth, 8.5);
+  assert.equal(d.params.paperHeight, 11);
+  assert.equal(capture.pdfArgs(['pdf', '--', '{"width":"816","height":"1056px"}']).params.paperWidth, 8.5);
+  assert.throws(() => capture.pdfArgs(['pdf', '--path', '/etc/a.pdf']), /under \/workspace/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--path', '/workspace/.gregale-x.pdf']), /under \/workspace/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"format":"B5"}']), /format must be one of/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"width":"8in"}']), /go together/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"scale":3}']), /0.1 to 2/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"page_ranges":"1;2"}']), /page_ranges/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"margin":{"top":"1pt"}}']), /is not a length/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '[1]']), /JSON object/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', JSON.stringify({ footer_template: 'x'.repeat(capture.PDF_TEMPLATE_MAX_CHARS + 1) })]),
+    /at most/);
+});
+
+test('a PDF stream is read to its end, refused past the cap, and closed either way', async () => {
+  const fake = (chunks) => {
+    const sent = [];
+    return { sent, send: async (method) => {
+      sent.push(method);
+      if (method === 'IO.read') {
+        const c = chunks.shift();
+        return { base64Encoded: true, data: Buffer.from(c).toString('base64'), eof: chunks.length === 0 };
+      }
+      return {};
+    } };
+  };
+  const ok = fake(['%PDF-', '1.7']);
+  assert.equal((await capture.readPDFStream(ok, 's1')).toString(), '%PDF-1.7');
+  assert.deepEqual(ok.sent, ['IO.read', 'IO.read', 'IO.close']);
+  const big = fake(['12345', '67890']);
+  await assert.rejects(capture.readPDFStream(big, 's2', 8), /over/);
+  assert.equal(big.sent.at(-1), 'IO.close');
+  const dir = mkdtempSync(join(tmpdir(), 'gb-pdf-'));
+  capture.writePDF(join(dir, 'sub', 'a.pdf'), Buffer.from('%PDF'));
+  assert.equal(readFileSync(join(dir, 'sub', 'a.pdf'), 'utf8'), '%PDF');
+  assert.deepEqual(readdirSync(join(dir, 'sub')), ['a.pdf']);
+});
