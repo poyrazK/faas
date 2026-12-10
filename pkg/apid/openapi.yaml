@@ -107171,6 +107171,8 @@ components:
       required: [health]
       properties:
         customer_id: { type: string, format: uuid, description: Present only when customer_details=true. Identity names and external references are excluded. }
+        users: { type: integer, format: int64, minimum: 0, description: "Distinct identified end users (keyed digests of the JWT subject) on exact candidate request rows. A lower bound: collapsed rows and requests without a verified subject name no user. Omitted when zero." }
+        affected_users: { type: integer, format: int64, minimum: 0, description: "Of users, those with at least one candidate 5xx. A lower bound. Omitted when zero." }
         health: { $ref: '#/components/schemas/RouteHealthFinding' }
     RouteCustomerHealthRoute:
       type: object

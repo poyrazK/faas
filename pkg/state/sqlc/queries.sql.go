@@ -114919,7 +114919,7 @@ WITH selected AS (
  SELECT (value->>'start')::timestamptz AS start, (value->>'end')::timestamptz AS "end"
  FROM jsonb_array_elements($3::jsonb)
 ), observed AS MATERIALIZED (
- SELECT s.method, s.path, s.latency_enabled, w.start, w."end", rt.deployment_id, rt.latency_ms, rt.status, rt.count::bigint AS requests, (rt.status=ANY(s.watch_statuses)) AS watched_status, (rt.cold_boot OR rt.long_lived) AS latency_excluded,
+ SELECT s.method, s.path, s.latency_enabled, w.start, w."end", rt.deployment_id, rt.latency_ms, rt.status, rt.count::bigint AS requests, (rt.status=ANY(s.watch_statuses)) AS watched_status, (rt.cold_boot OR rt.long_lived) AS latency_excluded, rt.subject_digest,
   CASE WHEN $4::text = 'tenant' THEN pt.id ELSE c.id END AS customer_id,
   CASE WHEN $4::text = 'tenant' THEN rt.platform_tenant_id IS NULL ELSE rt.consumer_id IS NULL END AS unattributed
  FROM selected s CROSS JOIN windows w JOIN request_telemetry rt
@@ -114946,10 +114946,12 @@ WITH selected AS (
  coalesce(sum(requests) FILTER (WHERE deployment_id = $7::text::uuid AND status BETWEEN 500 AND 599), 0)::bigint AS candidate_errors,
  coalesce(sum(requests) FILTER (WHERE deployment_id = $7::text::uuid AND watched_status),0)::bigint AS candidate_watched_responses,
  coalesce(sum(requests) FILTER (WHERE deployment_id = $7::text::uuid), 0)::bigint AS candidate_requests,
- coalesce(sum(requests) FILTER (WHERE deployment_id = $8::text::uuid), 0)::bigint AS stable_requests
+ coalesce(sum(requests) FILTER (WHERE deployment_id = $8::text::uuid), 0)::bigint AS stable_requests,
+ count(DISTINCT subject_digest) FILTER (WHERE deployment_id = $7::text::uuid)::bigint AS candidate_users,
+ count(DISTINCT subject_digest) FILTER (WHERE deployment_id = $7::text::uuid AND status BETWEEN 500 AND 599)::bigint AS candidate_affected_users
  FROM observed WHERE customer_id IS NOT NULL GROUP BY method, path, customer_id
 ), ranked_cohorts AS (
- SELECT method, path, customer_id, requests, candidate_errors, candidate_watched_responses, candidate_requests, stable_requests, row_number() OVER (PARTITION BY method, path ORDER BY candidate_errors DESC, candidate_watched_responses DESC, requests DESC, customer_id ASC) AS position
+ SELECT method, path, customer_id, requests, candidate_errors, candidate_watched_responses, candidate_requests, stable_requests, candidate_users, candidate_affected_users, row_number() OVER (PARTITION BY method, path ORDER BY candidate_errors DESC, candidate_watched_responses DESC, requests DESC, customer_id ASC) AS position
  FROM cohort_totals
 ), bounds AS (
  SELECT method, path,
@@ -114957,7 +114959,7 @@ WITH selected AS (
  coalesce(sum(stable_requests) FILTER (WHERE position > $1::integer), 0)::bigint AS stable_other
  FROM ranked_cohorts GROUP BY method, path
 ), bounded AS MATERIALIZED (
- SELECT method, path, customer_id, requests, candidate_errors, candidate_watched_responses, candidate_requests, stable_requests, position FROM ranked_cohorts WHERE position <= $1::integer
+ SELECT method, path, customer_id, requests, candidate_errors, candidate_watched_responses, candidate_requests, stable_requests, candidate_users, candidate_affected_users, position FROM ranked_cohorts WHERE position <= $1::integer
 ), counts AS (
  SELECT b.method, b.path, b.customer_id, b.position, w.start, w."end",
  coalesce(sum(o.requests) FILTER (WHERE o.deployment_id = $7::text::uuid), 0)::bigint AS candidate_requests,
@@ -115015,9 +115017,9 @@ WITH selected AS (
  LEFT JOIN percentiles sp ON sp.method = c.method AND sp.path = c.path AND sp.customer_id = c.customer_id AND sp.start = c.start AND sp.deployment_id = $8::text::uuid
  GROUP BY c.method, c.path, c.customer_id, c.position
 ), customers AS (
- SELECT cw.method, cw.path, jsonb_agg(jsonb_build_object('customer_id', cw.customer_id,
+ SELECT cw.method, cw.path, jsonb_agg(jsonb_build_object('customer_id', cw.customer_id, 'users', bd.candidate_users, 'affected_users', bd.candidate_affected_users,
  'health', jsonb_build_object('method', cw.method, 'path', cw.path, 'windows', cw.windows) || CASE WHEN sf.statuses IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('client_errors',jsonb_build_object('statuses',sf.statuses)) END) ORDER BY cw.position) AS customers
- FROM cohort_windows cw LEFT JOIN status_findings sf USING (method,path,customer_id) GROUP BY cw.method, cw.path
+ FROM cohort_windows cw JOIN bounded bd USING (method,path,customer_id) LEFT JOIN status_findings sf USING (method,path,customer_id) GROUP BY cw.method, cw.path
 )
 SELECT coalesce(jsonb_agg(jsonb_build_object('method', s.method, 'path', s.path,
  'observed_customers', coalesce(t.observed_customers, 0), 'customers_truncated', coalesce(t.observed_customers, 0) > $1::integer,
@@ -115045,7 +115047,8 @@ type RouteCustomerHealthObservationParams struct {
 // closed windows as aggregate health. Rank before bounding output and sorting
 // weighted latency. Request-time attribution never follows today's tenant link.
 // Like the guard, skip platform refusals and requests that named their
-// deployment, and rank only warm, bounded latency.
+// deployment, and rank only warm, bounded latency. Users count distinct
+// subject digests on exact candidate rows only, so they are a lower bound.
 func (q *Queries) RouteCustomerHealthObservation(ctx context.Context, db DBTX, arg RouteCustomerHealthObservationParams) ([]byte, error) {
 	row := db.QueryRow(ctx, routeCustomerHealthObservation,
 		arg.CustomerLimit,

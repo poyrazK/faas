@@ -187,7 +187,9 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    per-user minutes, user and affected-user counts per app in the 360
    view, and the user lookup. 3b (built): `identified_users` in issue
    impact. 3c (built): the same digest on exact request telemetry rows,
-   so trace evidence also counts users. 3d: route customer health counts.
+   so trace evidence also counts users. 3d (built): `users` and
+   `affected_users` on each route customer health cohort, distinct digests
+   on exact candidate rows; advisory, never part of a verdict.
 
    As built, 3a refines §2 in two places. The gateway does not hold the
    account key: it sends SHA-256 of `sub` (`subject_hash` on the usage
