@@ -148,7 +148,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261209153953: creator key, budget charges.
 		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql",
 		// ADR-20261210094342: live network revisions.
-		"20261210174926100_sandbox_network_revision.sql", "20261210174926200_sandbox_network_revision_validate.sql"} {
+		"20261210204506100_sandbox_network_revision.sql", "20261210204506200_sandbox_network_revision_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

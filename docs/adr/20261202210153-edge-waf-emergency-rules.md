@@ -571,7 +571,7 @@ Log4Shell attacks.
 Consequences: the gateway spends inflation time before the check, bounded
 by the read bound: it never produces more than the bound. A decoded body
 costs a second scan of the bytes as sent. A crafted brotli header can still
-make one decode allocate up to 16 MiB, and decode time is not charged to
+make one decode allocate up to 16 MiB, and decode time is not charged to (amendment 10 bounds and charges it)
 the app's check budget (it is bounded by the output bound and the slots);
 lowering the stream's window was
 rejected, since it changes which distances read the static dictionary
@@ -587,3 +587,40 @@ would.
 The sampled off-path check is unchanged. A body in an encoding the app
 decodes but the gateway does not (zstd, where an app inflates it itself,
 or a framework-specific charset) still passes in-path.
+
+## Amendment 10 (2026-12-10): bound and charge body decoding
+
+Context: amendment 9 left decode time uncharged, on the view that the
+output bound and the slots bound it. Measured, they do not: a brotli
+decoder fills its ring buffer before it yields output, so the cost follows
+the window the stream declares, not the output read. A 14-byte stream
+declaring a 16 MiB window took ~44–51 ms of CPU to yield its first 64 KiB
+(4 MiB window: ~7 ms; 1 MiB: ~1.7 ms; gzip and deflate bombs ~0.04 ms;
+`BenchmarkDecodeWAFBody`). With one decode slot per processor, a few
+hundred tiny requests a second would hold every core of a gateway. Only
+apps with `edge_waf_inline_body` decode bodies, so this blocked widening
+that flag rather than being open on prod.
+
+Decision (user, 2026-12-10: cap the window and charge):
+
+- The gateway reads the window from the brotli stream header (RFC 7932
+  section 9.1) and decodes only streams whose window is at most
+  `api.EdgeWAFBodyBrotliMaxWindowBits` (22, 4 MiB, the brotli CLI and Go
+  writer default). A larger window, the large-window extension or an empty
+  stream is not decoded: the body is scored as sent, as for a coding the
+  gateway does not know.
+- A body is decoded only after the budget of the check that asked for it
+  admits it, and the measured decode time is charged to that budget:
+  the app's kind=waf budget for a kind=waf check, and for an emergency
+  check the app's emergency budget (or the spare) and the client network's
+  share. A check whose budget is spent scores the body as sent; the check
+  itself is then skipped or refused as before. The body is still decoded
+  once per request, charged to the first check that decodes it.
+
+Consequences: the bomb above is refused in ~1 µs, and the worst decode the
+gateway runs costs ~7.5 ms, charged to the sender's budget and network
+share. An exploit in a brotli body with a window over 4 MiB, sent to an app
+that inflates brotli request bodies itself, is scored only as sent. Tests:
+`TestBrotliWindowBits`, `TestDecodeWAFBrotliWindowBound`,
+`TestWAFInlineBodyDecodeBudget` (pkg/gateway), `TestDecodeBudgets`
+(pkg/edgewaf).
