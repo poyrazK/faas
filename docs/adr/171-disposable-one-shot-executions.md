@@ -1,6 +1,6 @@
 # ADR-171 · Disposable one-shot executions from sanitized runtime snapshots
 
-- **Status:** proposed
+- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale
 - **Date:** 2026-09-09
 - **Decision:** Add a first-class `execution` resource for authenticated, caller-supplied Node.js or Python source. `POST /v1/executions` admits a closed request envelope (`runtime`, single-file `source`, JSON `input`, resource `limits`, and `network.mode=none`), persists encrypted execution intent, and returns a durable execution id. The caller may wait for a terminal response or poll `GET /v1/executions/{id}`; disconnecting does not extend or cancel the admitted deadline. `DELETE /v1/executions/{id}` requests cancellation. The public routes remain disabled until the restore-execute-destroy path and metal isolation suite land.
 - **Language contract:** `node22` and `node24` source is an ES module whose default export is `async function main(input, context)`. `python312` and `python313` source defines `def main(input, context)` (an `async def` is also accepted). `input` may be any JSON value and the return value must be JSON-serializable. The initial contract has no dependency install, tenant secrets, environment injection, or multi-file bundle. Go and other compiled languages require the existing builder isolation boundary and are deferred.
@@ -14,3 +14,65 @@
 - **Why:** Gregale already has strong Firecracker isolation, snapshot restore, cgroups, jailer, and run-to-completion scheduling, but its snapshots currently include deployed application state and its invoke surface accepts data rather than source. Reusing a warm app VM would permit cross-execution state and would turn tenant code into a snapshot input. A sanitized runtime snapshot plus mandatory teardown closes those gaps while preserving the existing cold-boot correctness invariant.
 - **Consequences:** This is a new workload class rather than an alias for `/invoke` or Jobs. Jobs continue to run stored images and functions continue to serve repeat requests from deployment snapshots. The implementation must add the durable store and sqlc queries, schedd claim/recovery loop, runtime-snapshot catalog, guest executor protocol, vmmd restore/cold-boot adapter, public handlers/client/OpenAPI surface, metrics, leakcheck, and metal tests before the capability can be advertised. Billing and retention values need product-model approval before the ADR can move to accepted.
 - **Rejected alternatives:** Evaluating source inside `apid` or a long-lived worker has no microVM boundary. Reusing a deployed function snapshot captures tenant code and state. Restoring one VM for multiple callers violates disposal and cross-tenant isolation. Encoding source into an existing invocation payload hides a different lifecycle behind `/invoke`. Treating source as a Job image forces callers through a build/publish workflow and cold boot, so it does not satisfy snapshot-restored one-shot execution.
+
+## Amendment 1 (2026-12-10): accepted for preview — billing, retention, templates and launch evidence
+
+The owner decided the open product values and the launch gate on 2026-12-10.
+
+**Billing: like jobs and apps.** A code run bills its allocated memory plus
+the platform's 8 MB per running second, the same rate as app instances and
+job tasks (spec §4.7): `(memory_mb + 8) × ceil(wall_time_ms / 1000)` MB-seconds,
+where `wall_time_ms` runs from the start of restore or cold boot to teardown.
+Queue time is not billed; a run cancelled or expired while `queued` costs
+nothing. Every terminal outcome that reached a VM (succeeded, failed,
+timed_out, out_of_memory, cancelled while running) bills the time it used.
+The usage counts toward the plan's included GB-hours and the $0.05/GB-h
+overage like any other workload; it is not a new price, so the financial model
+is unchanged. Sampled peak RSS stays telemetry. The append-only
+`execution_usage_ledger` is the billing source; it gains the allocated
+`memory_mb` so the bill does not depend on the payload-bearing `executions`
+row. Free stays not entitled (`ExecutionConcurrentPerAccount[Free] = 0`).
+
+**Retention.** Source and input are erased at terminalization (unchanged).
+The terminal result, stdout and stderr are kept for the plan's log archive
+window (`LogArchiveRetentionDaysMax`: Free 1, Hobby 7, Pro 30, Scale 90 days),
+the same window as job logs, then cleared by a sweeper; the execution's
+metadata, status and usage stay. The usage ledger is billing data and follows
+billing retention, not this window.
+
+**Runtime snapshot templates are in v1.** The first launch enables schedd's
+pristine template capture (`FAAS_EXECUTION_TEMPLATE_CAPTURE`) for the closed
+`FAAS_EXECUTION_TEMPLATE_SHAPES`, so runs restore from a sanitized template
+instead of cold booting. Cold boot remains the fallback and the correctness
+path (ADR-005): a missing, stale or CPU-incompatible template never blocks a
+run.
+
+**Launch evidence: functional evidence on nested KVM is accepted for the
+preview.** No non-production bare-metal host exists. The run-lifecycle cohorts
+passed on the nested-KVM AWS test host on 2026-12-10 (baseline, native-recovery
+26/27 with the one stale assertion fixed, template-clones 9/9 plus warm/OOM
+7/7 after the delta-drive fix #8697;
+[evidence](../ops/evidence/20261210-run-lifecycle-functional/README.md)).
+For the preview launch only, `vmmd run-release preflight` accepts a reviewed
+native-recovery summary with `bare_metal_host=false` when the reviewed plan
+names that exception (`evidence_policy: "preview-virtualized"`) and the
+capability is `preview`; the check result records the exception. Beta or GA
+requires bare-metal evidence (`bare_metal_host=true`) from a production-class
+host, for example a drained compute node.
+
+What nested KVM does not prove, and is therefore a known preview risk: timing
+and restore latency on production CPUs, CPU-template compatibility across the
+production fleet, userfaultfd and page-fault behaviour of the host kernel
+without a hypervisor underneath, and cgroup/OOM accounting under real
+memory pressure. Production compute nodes are bare metal, run Firecracker
+1.17.0 (the version the evidence used), and keep cold boot as the fallback.
+
+**Rollout.** (1) billing: ledger `memory_mb`, meterd rolls execution usage into
+plan usage; (2) retention sweeper; (3) release plumbing: per-runtime execution
+artifacts (sanitized runner base with the release's guest init, the execution
+marker layer) published with the runtime release and pinned in schedd's
+`FAAS_EXECUTION_<RUNTIME>_*` environment by Ansible, plus the template account
+and shapes; (4) the preview evidence policy in `pkg/runrelease`; (5) turn on
+`FAAS_EXECUTION_API_ENABLED`, `FAAS_EXECUTION_DISPATCH` and template capture,
+then `TestDisposableCodeRuns` on production replaces its known failure.
+
