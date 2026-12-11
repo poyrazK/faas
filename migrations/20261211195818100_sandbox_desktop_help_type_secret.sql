@@ -6,15 +6,13 @@
 -- type_secret actions are sandbox_actions rows of desktop_request_help and
 -- desktop_type_secret. The new kind CHECK is NOT VALID, so adding it locks
 -- sandbox_actions briefly without scanning it; the next migration validates
--- it and drops the previous one. It also carries extract: 20261211163609100
--- named its CHECK kind_v11 as 20261210152323100 (choose_file) had, so its
--- IF NOT EXISTS skipped and the live kind_v11 refuses extract rows.
+-- it and drops the previous one (v12, 20261211191342100).
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 DO $actions$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_actions'::regclass AND conname = 'sandbox_actions_kind_v12_check') THEN
-    ALTER TABLE sandbox_actions ADD CONSTRAINT sandbox_actions_kind_v12_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_actions'::regclass AND conname = 'sandbox_actions_kind_v13_check') THEN
+    ALTER TABLE sandbox_actions ADD CONSTRAINT sandbox_actions_kind_v13_check
       CHECK (kind IN ('navigate', 'click', 'type', 'press', 'scroll', 'back', 'snapshot',
                       'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close', 'mcp',
                       'network', 'console', 'network_body', 'har',
@@ -34,5 +32,5 @@ $actions$;
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 DELETE FROM sandbox_actions WHERE kind IN ('desktop_request_help', 'desktop_type_secret');
-ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v12_check;
+ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v13_check;
 -- +goose StatementEnd
