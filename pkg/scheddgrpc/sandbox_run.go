@@ -69,7 +69,8 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
-			SourceSandboxID: start.GetVolumeSourceSandboxId()}}
+			SourceSandboxID: start.GetVolumeSourceSandboxId()},
+		NamedVolumes: namedVolumesFromProto(start.GetNamedVolumes())}
 	if r := start.GetReattach(); r != nil {
 		admission.Reattach = &sched.SandboxReattach{NodeID: r.GetNodeId(), Instance: r.GetInstance()}
 	}
@@ -151,7 +152,8 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		VolumeBackup: func(_ context.Context, b sched.SandboxVolumeBackup) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_VolumeBackup{VolumeBackup: &scheddpb.SandboxRunVolumeBackup{
 				BackupId: b.ID, SizeBytes: b.SizeBytes, DataChunks: int32(b.DataChunks), UploadedBytes: b.UploadedBytes, //nolint:gosec // G115: a volume's chunk count.
-				BackupMs: b.BackupMs, Incremental: b.Incremental}}})
+				BackupMs: b.BackupMs, Incremental: b.Incremental, NamedVolumeId: b.NamedVolumeID, Final: b.Final, Requested: b.Requested,
+				Pause: b.Pause}}})
 		},
 		PauseRefused: func(_ context.Context, reason string) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_PauseRefused{PauseRefused: &scheddpb.SandboxRunPauseRefused{Reason: reason}}})
@@ -160,7 +162,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Forked{Forked: &scheddpb.SandboxRunForked{
 				StorageKey: f.Snapshot.StorageKey, VmstateStorageKey: f.Snapshot.VMStateStorageKey, FcVersion: f.Snapshot.FCVersion,
 				MemBytes: f.Snapshot.MemBytes, VmstateBytes: f.VMStateBytes, ForkMs: f.ForkMs, HasBacking: f.HasBacking,
-				VolumeBackupId: f.VolumeBackupID}}})
+				VolumeBackupId: f.VolumeBackupID, SessionEnvChecked: f.SessionEnvChecked}}})
 		},
 		ForkRefused: func(_ context.Context, reason string) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ForkRefused{ForkRefused: &scheddpb.SandboxRunForkRefused{Reason: reason}}})
@@ -238,12 +240,15 @@ func watchSandboxFrames(ctx context.Context, stream scheddpb.Schedd_RunSandboxSe
 				req = sched.SandboxControl{Op: sched.SandboxOpPause, CaptureID: frame.GetPause().GetCaptureId(),
 					DeltaBaseKey: frame.GetPause().GetDeltaBaseKey()}
 			case frame.GetFork() != nil:
-				req = sched.SandboxControl{Op: sched.SandboxOpFork, CaptureID: frame.GetFork().GetCaptureId()}
+				req = sched.SandboxControl{Op: sched.SandboxOpFork, CaptureID: frame.GetFork().GetCaptureId(),
+					RequireNoSessionEnv: frame.GetFork().GetRequireNoSessionEnv()}
 			case frame.GetNetwork() != nil:
 				n := frame.GetNetwork()
 				req = sched.SandboxControl{Op: sched.SandboxOpNetwork, Network: &sched.SandboxNetworkUpdate{Revision: n.GetRevision(),
 					EgressAllow: n.GetEgressAllow(), EgressDeny: n.GetEgressDeny(),
 					CredentialsSealed: n.GetCredentialsSealed(), CredentialsSet: n.GetCredentialsSet()}}
+			case frame.GetVolumeVersion() != nil:
+				req = sched.SandboxControl{Op: sched.SandboxOpVolumeVersion}
 			default:
 				continue
 			}
@@ -403,4 +408,18 @@ func browserProfileFromProto(p *scheddpb.SandboxBrowserProfile) *sched.SandboxBr
 	}
 	return &sched.SandboxBrowserProfile{ProfileID: p.GetProfileId(), Mode: p.GetMode(), StorageKey: p.GetStorageKey(),
 		SealedKey: p.GetSealedKey(), MaxBytes: p.GetMaxBytes(), Kind: p.GetKind(), OwnerID: p.GetOwnerId()}
+}
+
+// namedVolumesFromProto reads a session's named volumes
+// (ADR-20261209094558 §2.4).
+func namedVolumesFromProto(vols []*scheddpb.SandboxRunNamedVolume) []sched.SandboxNamedVolume {
+	if len(vols) == 0 {
+		return nil
+	}
+	out := make([]sched.SandboxNamedVolume, 0, len(vols))
+	for _, v := range vols {
+		out = append(out, sched.SandboxNamedVolume{VolumeID: v.GetVolumeId(), ReadOnly: v.GetMode() == "ro", VersionID: v.GetVersionId(),
+			MountPath: v.GetMountPath(), SizeGB: int(v.GetSizeGb()), LatestVersionID: v.GetLatestVersionId()})
+	}
+	return out
 }

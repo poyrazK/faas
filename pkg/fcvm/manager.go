@@ -4170,6 +4170,15 @@ type WakeRequest struct {
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string
+	// sandboxNamedVolumes are a sandbox session's named volumes
+	// (ADR-20261209094558 §2.4), which WakeSandbox sets; such a wake always
+	// cold boots.
+	sandboxNamedVolumes []SandboxNamedVolumeDrive
+	// sandboxColdLayerKey is the drive1 a sandbox session's capture restore
+	// cold boots on when the capture cannot restore (ADR-20261209094558
+	// §1.4): the capture's own drive, so the disk outlives its memory.
+	// WakeSandbox sets it for a session capture without a workspace volume.
+	sandboxColdLayerKey string
 	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
 	// plan's workspace (WakeSandbox sets it).
 	sandboxLayerBytes int64
@@ -6380,17 +6389,18 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			// path. Non-empty → Restore stages one extra drive
 			// per entry (read-only for sidecars, read-write for
 			// the main workload's drive1). Additive per ADR-016.
-			Workloads:          buildWorkloadsForRestore(req),
-			SecretsEnvJSON:     req.preparedSecretsEnvJSON,
-			APIEnvJSON:         req.preparedAPIEnvJSON,
-			ServiceDiscoveryIP: serviceDiscoveryIP,
-			Networkless:        req.networkless(),
-			KeepPaused:         req.KeepPaused,
-			AgentInput:         req.agentRunOnly,
-			InputKey:           req.agentRunInputKey,
-			SandboxVolume:      req.sandboxVolume,
-			SandboxLayerBytes:  req.sandboxLayerBytes,
-			sandboxTrackDirty:  req.sandboxTrackDirty,
+			Workloads:           buildWorkloadsForRestore(req),
+			SecretsEnvJSON:      req.preparedSecretsEnvJSON,
+			APIEnvJSON:          req.preparedAPIEnvJSON,
+			ServiceDiscoveryIP:  serviceDiscoveryIP,
+			Networkless:         req.networkless(),
+			KeepPaused:          req.KeepPaused,
+			AgentInput:          req.agentRunOnly,
+			InputKey:            req.agentRunInputKey,
+			SandboxVolume:       req.sandboxVolume,
+			SandboxNamedVolumes: req.sandboxNamedVolumes,
+			SandboxLayerBytes:   req.sandboxLayerBytes,
+			sandboxTrackDirty:   req.sandboxTrackDirty,
 		}
 		if timings != nil {
 			// ADR-192: hand the pre-restore Manager phases to the VMM so
@@ -9643,6 +9653,9 @@ func workloadNamesFor(sidecars []WorkloadSpec) []string {
 func layerKeyForColdBoot(req WakeRequest) string {
 	if len(req.Sidecars) > 0 {
 		return ""
+	}
+	if req.sandboxColdLayerKey != "" {
+		return req.sandboxColdLayerKey
 	}
 	return req.LayerKey
 }

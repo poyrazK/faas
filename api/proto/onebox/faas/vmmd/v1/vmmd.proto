@@ -3626,13 +3626,21 @@ message RunSandboxRequest {
     // session keeps running either way. An older vmmd ignores it; agentd
     // sends one only once booted.
     RunSandboxFork fork = 8;
+    // volume_version asks for a version of every named volume the session
+    // writes now (ADR-20261209094558 §2.3): vmmd syncs the guest's
+    // filesystems, backs each one up after any backup already running, and
+    // answers volume_backup events with requested set. An older vmmd ignores
+    // it.
+    RunSandboxVolumeVersion volume_version = 9;
     // network replaces the running session's domain policy and brokered
     // credentials (ADR-20261210094342 §3): vmmd answers network_applied. An
     // older vmmd ignores it; agentd sends one only after
     // booted.network_update.
-    RunSandboxNetwork network = 9;
+    RunSandboxNetwork network = 10;
   }
 }
+
+message RunSandboxVolumeVersion {}
 
 // RunSandboxNetwork is a running session's new network policy
 // (ADR-20261210094342 §4). It replaces the policy and the credentials whole:
@@ -3656,6 +3664,11 @@ message RunSandboxNetworkApplied {
 // storagekey.SandboxSessionSnapshotNamespace(account) like a pause's.
 message RunSandboxFork {
   string capture_id = 1;
+  // require_no_session_env asks for a checkpoint capture
+  // (ADR-20261209094558 §1.2): vmmd asks the guest for its session state and
+  // refuses with session_env_set while the environment holds variables, or
+  // unsupported_guest when the guest cannot say.
+  bool require_no_session_env = 2;
 }
 
 // RunSandboxPause names the capture: vmmd keeps it under
@@ -3826,6 +3839,26 @@ message RunSandboxStart {
   // after the boot or restore, before the session is ready. A session
   // restoring its own pause capture already runs it.
   bool docker = 39;
+  // ADR-20261209094558 §2.4: the session's named volumes, in drive order.
+  // vmmd prepares a writer's from its node copy or newest version and
+  // materialises a reader's version once per node; the session cold-boots.
+  repeated RunSandboxNamedVolume named_volumes = 40;
+}
+
+// SandboxNamedVolume is one named volume a sandbox session attaches
+// (ADR-20261209094558 §2.4).
+message RunSandboxNamedVolume {
+  string volume_id = 1;
+  // mode: rw (the session writes the volume, holding its writer lease) or
+  // ro (a stored version, or the empty volume when version_id is empty).
+  string mode = 2;
+  string version_id = 3;
+  // mount_path is where guest-init mounts it.
+  string mount_path = 4;
+  int32 size_gb = 5;
+  // latest_version_id is the newest stored version: a writer's node copy
+  // is used only when it is that version or newer.
+  string latest_version_id = 6;
 }
 
 // RunSandboxAction is one browser action on a live session
@@ -4124,6 +4157,9 @@ message RunSandboxForked {
   int64 fork_ms = 3;
   bool has_backing = 4;
   string volume_backup_id = 5;
+  // session_env_checked: the guest reported no session environment before
+  // the capture, as require_no_session_env asked (ADR-20261209094558 §1.2).
+  bool session_env_checked = 6;
 }
 
 message RunSandboxForkRefused {
@@ -4142,6 +4178,17 @@ message RunSandboxVolumeBackup {
   // incremental: only the blocks changed since the node's last backup were
   // read.
   bool incremental = 6;
+  // ADR-20261209094558 §2.4: named_volume_id marks a named volume's
+  // version, not the workspace volume's backup; final marks the one taken
+  // as the session ended, after which the writer lease is released.
+  string named_volume_id = 7;
+  bool final = 8;
+  // requested marks a version taken because volume_version asked for it.
+  bool requested = 9;
+  // pause marks the version a pause took once the VM was captured and
+  // gone: the writer keeps the lease, and its resume restores this one
+  // (ADR-20261209094558 §2.5).
+  bool pause = 10;
 }
 
 message DeleteSandboxVolumeRequest {

@@ -176,6 +176,28 @@ func ReadManifest(ctx context.Context, store storage.StorageBackend, accountID, 
 	return m, nil
 }
 
+// CopyManifest stores backup srcID of srcSandbox's volume as backup dstID
+// of dstSandbox's: the manifest is rewritten, the account's chunks are
+// shared. Copying again overwrites the same manifest.
+func CopyManifest(ctx context.Context, store storage.StorageBackend, accountID, srcSandbox, srcID, dstSandbox, dstID string) (Manifest, error) {
+	if err := checkIDs(dstSandbox, dstID); err != nil {
+		return Manifest{}, err
+	}
+	m, err := ReadManifest(ctx, store, accountID, srcSandbox, srcID)
+	if err != nil {
+		return Manifest{}, err
+	}
+	m.ID = dstID
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := store.Put(ctx, ManifestKey(accountID, dstSandbox, dstID), bytes.NewReader(raw)); err != nil {
+		return Manifest{}, fmt.Errorf("volbackup: put manifest: %w", err)
+	}
+	return m, nil
+}
+
 // Restore writes backup m into a new sparse file at dst, checking each
 // chunk's hash, and only then gives it dst's name. A dst that exists is
 // replaced.

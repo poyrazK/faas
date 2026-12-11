@@ -113,8 +113,11 @@ type SandboxClaim struct {
 	// ForkOf is a fork's source session (ADR-20261122132055 §3): Resume is
 	// the source's capture, which the shared store holds, and the volume
 	// restores from the source's backup VolumeBackupID.
-	ForkOf     string
-	LeaseToken string
+	ForkOf string
+	// CheckpointID: the session starts from a checkpoint
+	// (ADR-20261209094558 §1.4); it restores as a fork does.
+	CheckpointID string
+	LeaseToken   string
 	// CreatedAt is when apid admitted the session: the start of its
 	// sandbox_session_start_seconds queue stage (ADR-20261128180407).
 	CreatedAt time.Time
@@ -174,8 +177,18 @@ type SandboxLease struct {
 	// ForkRequested: apid queued forks of the running session and waits for
 	// its fork capture (ADR-20261122132055 §3).
 	ForkRequested bool
-	IdleTimeout   time.Duration
-	ExpiresAt     time.Time
+	// CheckpointRequested: apid recorded checkpoints of the running session
+	// and waits for their capture (ADR-20261209094558 §1.3).
+	CheckpointRequested bool
+	// VolumeVersionRequested: apid asked for a version of a named volume the
+	// session writes (ADR-20261209094558 §2.3).
+	VolumeVersionRequested bool
+	IdleTimeout            time.Duration
+	ExpiresAt              time.Time
+	// RenewedAt is the database's clock at the renewal: a capture or
+	// version asked for after it answers every request made by then, with
+	// no skew between agentd's clock and apid's rows.
+	RenewedAt time.Time
 	// NetworkRevision is the session's network policy revision
 	// (ADR-20261210094342 §3); agentd sends the VM a newer one.
 	NetworkRevision int64
@@ -271,7 +284,8 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		volumeBackup, forkOf = row.CaptureVolumeBackupID, row.CaptureSessionID
 	}
 	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed,
-		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet, ForkOf: forkOf, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
+		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet, ForkOf: forkOf,
+		CheckpointID: row.CheckpointID, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
 		VolumeGB: int(row.VolumeGb), VolumeBackupID: volumeBackup, VolumeNodeID: row.VolumeNodeID,
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,
@@ -314,8 +328,9 @@ func (s *Store) RenewSandbox(ctx context.Context, id, token string, ttl time.Dur
 	}
 	return SandboxLease{CloseRequested: row.CloseRequested, CloseCode: row.CloseReasonCode, CloseMessage: row.CloseReasonMessage,
 		PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
+		CheckpointRequested: row.CheckpointRequested, VolumeVersionRequested: row.VolumeVersionRequested,
 		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC(),
-		NetworkRevision: row.NetworkRevision}, nil
+		RenewedAt: row.RenewedAt.Time.UTC(), NetworkRevision: row.NetworkRevision}, nil
 }
 
 // MarkSandboxResumed moves a resumed session to ready on its new VM
