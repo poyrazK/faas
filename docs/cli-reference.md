@@ -51,6 +51,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`secret-group`](#secret-group) | Share sealed values across projects and apps |
 | [`domain`](#domain) | Manage custom domains |
 | [`edge`](#edge) | Manage edge rules, rule lists, caching and CORS |
+| [`flag`](#flag) | Roll out feature flags to selected customers |
 | [`postgres`](#postgres) | Create, attach and restore managed PostgreSQL databases |
 | [`redis`](#redis) | Create and bind Redis-compatible caches (Valkey) |
 | [`bucket`](#bucket) | Manage object storage buckets |
@@ -63,6 +64,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`webhook`](#webhook) | Register webhooks and deliver events to them |
 | [`metric`](#metric) | Show app metrics, request breakdowns and the service map |
 | [`debug`](#debug) | Inspect requests, traces, issues, profiles and regressions |
+| [`insight`](#insight) | Count product events, funnels and retention, by flag variant |
 | [`audit`](#audit) | Search your account&#39;s audit log |
 | [`alert`](#alert) | Manage alert rules, channels, incidents, SLOs and checks |
 | [`mcp`](#mcp) | Connect agents, host MCP servers, or call MCP tools |
@@ -6505,6 +6507,870 @@ Show per-app default CORS + active rules (defaults to linked context)
 `gregale edge cors get [<slug>]`
 
 
+## flag
+
+Roll out feature flags to selected customers
+
+`gregale flag [<subcommand>] [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+Examples:
+
+```sh
+gregale flag create new-export --project exports
+gregale flag rollout set new-export 10 --project exports
+gregale flag rule create new-export --id pilot --group pilot-customers --project exports
+gregale flag rule create new-export --id eu-pro --attr country=DE,FR --attr plan=pro --project exports
+gregale flag kill set new-export --project exports
+gregale flag stale list --project exports
+```
+
+### flag init
+
+Create a first flag and print the code that checks it
+
+`gregale flag init [--project <slug>] [--env <slug>] [--lang <LANG>] [--no-create] [<key>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--lang <LANG>` | node, python or go (default: detected from package.json, go.mod, pyproject.toml or requirements.txt) |  |
+| `--no-create` | only print the code; create no flag |  |
+
+Examples:
+
+```sh
+gregale flag init
+gregale flag init new-export --lang python
+```
+
+### flag enable
+
+Enable a flag
+
+`gregale flag enable [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag disable
+
+Disable a flag (a boolean flag&#39;s default becomes false)
+
+`gregale flag disable [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag rollout
+
+Roll a flag out to a share of customers, at once or in stages
+
+#### flag rollout set
+
+Roll a flag out to a share of customers, at once or in stages
+
+`gregale flag rollout set [--project <slug>] [--env <slug>] [--stages <PCTS>] [--every <DURATION>] [--metric <EVENT>] [--max-decrease <N>] [--min-units <N>] [--min-requests <N>] [--max-error-rate <PCT>] [--max-p95 <DURATION>] <key> <percent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--stages <PCTS>` | staged rollout percentages ending at 100, e.g. 5,25,50,100 (&lt;percent&gt; is the current stage); none drops the plan |  |
+| `--every <DURATION>` | advance a stage on its own after this healthy window, 1m to 168h (default: manual, gregale flag promote) |  |
+| `--metric <EVENT>` | track() event a stage may not make worse: a clear drop rolls the stage back |  |
+| `--max-decrease <N>` | conversion points the metric may drop (default 1) |  |
+| `--min-units <N>` | customers each group needs before the metric decides (default 100) |  |
+| `--min-requests <N>` | flag-using requests a stage needs before it advances (default 100) |  |
+| `--max-error-rate <PCT>` | highest 5xx rate a stage may show, percent (default 1) |  |
+| `--max-p95 <DURATION>` | highest p95 latency a stage may show (default 2s) |  |
+
+Examples:
+
+```sh
+gregale flag rollout set new-export 10
+gregale flag rollout set new-export 5 --stages 5,25,50,100 --every 1h --metric checkout --max-decrease 1
+```
+
+0 removes the rollout. With --stages, &lt;percent&gt; is the current stage.
+
+### flag rule
+
+create · delete
+
+#### flag rule create
+
+Add a targeting rule before the percentage rollout
+
+`gregale flag rule create [--project <slug>] [--env <slug>] --id <ID> [--customer <UUID>] [--group <NAME>] [--attr <COND>] [--percent <number>] [--value <value>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--id <ID>` | rule ID | required |
+| `--customer <UUID>` | platform customer UUID (repeatable) |  |
+| `--group <NAME>` | customer group |  |
+| `--attr <COND>` | attribute condition: NAME=V1,V2 (in), NAME!=V1,V2 (not in), NAME$=SUFFIX (ends with); NAME is country, ua_family, cohort or an app attribute (repeatable) |  |
+| `--percent <number>` | percentage of matching customers |  |
+| `--value <value>` | value served (default true, or weighted variants) |  |
+
+#### flag rule delete
+
+Remove a targeting rule
+
+`gregale flag rule delete [--project <slug>] [--env <slug>] --id <ID> <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--id <ID>` | rule ID | required |
+
+### flag kill
+
+Serve the code fallback for a flag from the next request
+
+#### flag kill set
+
+Serve the code fallback for a flag from the next request
+
+`gregale flag kill set [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag kill unset
+
+Revive a killed flag
+
+`gregale flag kill unset [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag edge
+
+set · delete · list
+
+#### flag edge set
+
+Serve a variant flag&#39;s variant at the edge by rewriting a path
+
+`gregale flag edge set [--project <slug>] [--env <slug>] --path <path> --variant <variant> --rewrite <path> <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--path <path>` | routed path: /page, or /prefix/* for a subtree | required |
+| `--variant <variant>` | the variant this rewrite serves | required |
+| `--rewrite <path>` | the path the variant serves instead | required |
+
+#### flag edge delete
+
+Stop routing a flag at the edge (one path, or every path)
+
+`gregale flag edge delete [--project <slug>] [--env <slug>] [--path <path>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--path <path>` | the routed path to remove |  |
+
+#### flag edge list
+
+List the paths flags route at the edge
+
+`gregale flag edge list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag stale
+
+List flags that are expired, stale, unused or without an owner
+
+`gregale flag stale [list] [--project <slug>] [--env <slug>] [--all]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--all` | list every flag |  |
+
+#### flag stale list
+
+List flags that are expired, stale, unused or without an owner
+
+`gregale flag stale list [--project <slug>] [--env <slug>] [--all]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--all` | list every flag |  |
+
+### flag notify
+
+get · set · clear
+
+#### flag notify get
+
+Show the environment&#39;s flag notification channels
+
+`gregale flag notify get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag notify set
+
+Send the environment&#39;s flag notifications to these channels
+
+`gregale flag notify set [--project <slug>] [--env <slug>] --channel <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--channel <id>` | notification channel ID (repeatable; gregale alert channel list) | required |
+
+#### flag notify clear
+
+Turn the environment&#39;s flag notifications off
+
+`gregale flag notify clear [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag experiment
+
+list · create · get · start · stop · promote · delete · result · layer · holdout
+
+#### flag experiment list
+
+List the environment&#39;s experiments
+
+`gregale flag experiment list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment create
+
+Create an experiment on a variant flag&#39;s weighted rule
+
+`gregale flag experiment create [--project <slug>] [--env <slug>] --flag <KEY> --rule <ID> --control <VARIANT> [--metric <EVENT>] [--metric-kind <KIND>] [--unit <UNIT>] [--layer <KEY>] [--traffic <PERCENT>] [--allocation <MODE>] [--denominator-event <EVENT>] [--percentile <N>] [--step <EVENT>]... [--window <DURATION>] [--return-event <EVENT>] [--period <PERIOD>] [--period-number <N>] [--no-cuped] [--mixing-lift <N>] [--max-error-increase <N>] [--max-slow-increase <N>] [--no-guardrails] [--start] [--notify <id>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--flag <KEY>` | the variant flag | required |
+| `--rule <ID>` | the flag&#39;s weighted rule ID | required |
+| `--control <VARIANT>` | the baseline variant | required |
+| `--metric <EVENT>` | the metric event name (conversion, mean) |  |
+| `--metric-kind <KIND>` | conversion (default), mean (mean event value per customer), funnel, retention, ratio or percentile |  |
+| `--unit <UNIT>` | customer (default) or subject: end users of a rule with rollout_unit subject |  |
+| `--layer <KEY>` | exclusive layer the experiment joins |  |
+| `--traffic <PERCENT>` | percent of the layer the experiment holds |  |
+| `--allocation <MODE>` | fixed (default) or bandit: Thompson sampling shifts traffic to the leading arm |  |
+| `--denominator-event <EVENT>` | a ratio metric&#39;s denominator event |  |
+| `--percentile <N>` | a percentile metric&#39;s percentile, 50 to 99 |  |
+| `--step <EVENT>` | funnel step event (repeatable, 2 to 6) |  |
+| `--window <DURATION>` | funnel window after first exposure, 1h to 720h |  |
+| `--return-event <EVENT>` | retention return event |  |
+| `--period <PERIOD>` | retention period: day or week |  |
+| `--period-number <N>` | retention period N after exposure, 1 to 12 |  |
+| `--no-cuped` | turn CUPED variance reduction off |  |
+| `--mixing-lift <N>` | sequential test mixing lift: absolute (default 0.02), standardized for mean (default 0.1) |  |
+| `--max-error-increase <N>` | server error rate guardrail tolerance (default 0.005) |  |
+| `--max-slow-increase <N>` | p95 latency guardrail tolerance: share of requests slower than control&#39;s p95 (default 0.02) |  |
+| `--no-guardrails` | turn both guardrails off |  |
+| `--start` | start at once |  |
+| `--notify <id>` | notification channel ID for decisions and problems (repeatable; default: the environment&#39;s) |  |
+
+#### flag experiment get
+
+Show one experiment
+
+`gregale flag experiment get [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment start
+
+Start a draft experiment
+
+`gregale flag experiment start [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment stop
+
+Stop a running experiment and freeze its results
+
+`gregale flag experiment stop [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment promote
+
+Serve one variant to every customer and stop the experiment
+
+`gregale flag experiment promote [--project <slug>] [--env <slug>] <key> <variant>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment delete
+
+Delete an experiment that is not running
+
+`gregale flag experiment delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment result
+
+Show variant lift, significance, guardrails and a recommendation
+
+`gregale flag experiment result <get>`
+
+##### flag experiment result get
+
+Show variant lift, significance, guardrails and a recommendation
+
+`gregale flag experiment result get [--project <slug>] [--env <slug>] [--segment <COHORT>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--segment <COHORT>` | split the results by a cohort&#39;s members |  |
+
+#### flag experiment layer
+
+list · create · delete
+
+`gregale flag experiment layer <list|create|delete>`
+
+##### flag experiment layer list
+
+List layers and the slices experiments hold
+
+`gregale flag experiment layer list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiment layer create
+
+Create an experiment layer
+
+`gregale flag experiment layer create [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiment layer delete
+
+Delete a layer no running experiment uses
+
+`gregale flag experiment layer delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiment holdout
+
+get · set · report
+
+`gregale flag experiment holdout <get|set|report>`
+
+##### flag experiment holdout get
+
+Show the environment holdout
+
+`gregale flag experiment holdout get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiment holdout set
+
+Set the holdout percent, 0 to 20 (no experiment may run)
+
+`gregale flag experiment holdout set [--project <slug>] [--env <slug>] <percent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiment holdout report
+
+Compare held-out customers with everyone else on an event
+
+`gregale flag experiment holdout report [--project <slug>] [--env <slug>] --event <EVENT> [--from <TIME>] [--until <TIME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--event <EVENT>` | the event whose senders count as converted | required |
+| `--from <TIME>` | start (RFC 3339; default 30 days ago) |  |
+| `--until <TIME>` | end (RFC 3339; default now) |  |
+
+### flag list
+
+List flags with their state, default and rule count
+
+`gregale flag list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag create
+
+Create an enabled boolean or variant flag
+
+`gregale flag create [--project <slug>] [--env <slug>] [--variants <a,b>] [--default <value>] [--description <TEXT>] [--owner <TEXT>] [--expires <YYYY-MM-DD>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--variants <a,b>` | comma-separated variant keys; weights split evenly |  |
+| `--default <value>` | default value (default false, or the first variant) |  |
+| `--description <TEXT>` | flag description |  |
+| `--owner <TEXT>` | who decides about the flag: a team or an email |  |
+| `--expires <YYYY-MM-DD>` | expiry date, or never to clear |  |
+
+### flag set
+
+Change a flag&#39;s default, description, owner or expiry
+
+`gregale flag set [--project <slug>] [--env <slug>] [--default <value>] [--description <TEXT>] [--owner <TEXT>] [--expires <YYYY-MM-DD>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--default <value>` | default value |  |
+| `--description <TEXT>` | flag description |  |
+| `--owner <TEXT>` | who decides about the flag: a team or an email |  |
+| `--expires <YYYY-MM-DD>` | expiry date, or never to clear |  |
+
+### flag experiments
+
+Compare a weighted rule&#39;s variants on a conversion, funnel or mean
+
+#### flag experiments list
+
+List the environment&#39;s experiments
+
+`gregale flag experiments list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments create
+
+Create an experiment on a variant flag&#39;s weighted rule
+
+`gregale flag experiments create [--project <slug>] [--env <slug>] --flag <KEY> --rule <ID> --control <VARIANT> [--metric <EVENT>] [--metric-kind <KIND>] [--unit <UNIT>] [--layer <KEY>] [--traffic <PERCENT>] [--allocation <MODE>] [--denominator-event <EVENT>] [--percentile <N>] [--step <EVENT>]... [--window <DURATION>] [--return-event <EVENT>] [--period <PERIOD>] [--period-number <N>] [--no-cuped] [--mixing-lift <N>] [--max-error-increase <N>] [--max-slow-increase <N>] [--no-guardrails] [--start] [--notify <id>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--flag <KEY>` | the variant flag | required |
+| `--rule <ID>` | the flag&#39;s weighted rule ID | required |
+| `--control <VARIANT>` | the baseline variant | required |
+| `--metric <EVENT>` | the metric event name (conversion, mean) |  |
+| `--metric-kind <KIND>` | conversion (default), mean (mean event value per customer), funnel, retention, ratio or percentile |  |
+| `--unit <UNIT>` | customer (default) or subject: end users of a rule with rollout_unit subject |  |
+| `--layer <KEY>` | exclusive layer the experiment joins |  |
+| `--traffic <PERCENT>` | percent of the layer the experiment holds |  |
+| `--allocation <MODE>` | fixed (default) or bandit: Thompson sampling shifts traffic to the leading arm |  |
+| `--denominator-event <EVENT>` | a ratio metric&#39;s denominator event |  |
+| `--percentile <N>` | a percentile metric&#39;s percentile, 50 to 99 |  |
+| `--step <EVENT>` | funnel step event (repeatable, 2 to 6) |  |
+| `--window <DURATION>` | funnel window after first exposure, 1h to 720h |  |
+| `--return-event <EVENT>` | retention return event |  |
+| `--period <PERIOD>` | retention period: day or week |  |
+| `--period-number <N>` | retention period N after exposure, 1 to 12 |  |
+| `--no-cuped` | turn CUPED variance reduction off |  |
+| `--mixing-lift <N>` | sequential test mixing lift: absolute (default 0.02), standardized for mean (default 0.1) |  |
+| `--max-error-increase <N>` | server error rate guardrail tolerance (default 0.005) |  |
+| `--max-slow-increase <N>` | p95 latency guardrail tolerance: share of requests slower than control&#39;s p95 (default 0.02) |  |
+| `--no-guardrails` | turn both guardrails off |  |
+| `--start` | start at once |  |
+| `--notify <id>` | notification channel ID for decisions and problems (repeatable; default: the environment&#39;s) |  |
+
+#### flag experiments get
+
+Show one experiment
+
+`gregale flag experiments get [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments start
+
+Start a draft experiment
+
+`gregale flag experiments start [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments stop
+
+Stop a running experiment and freeze its results
+
+`gregale flag experiments stop [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments ship
+
+Serve one variant to every customer and stop the experiment
+
+`gregale flag experiments ship [--project <slug>] [--env <slug>] <key> <variant>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments delete
+
+Delete an experiment that is not running
+
+`gregale flag experiments delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments results
+
+Show variant lift, significance, guardrails and a recommendation
+
+`gregale flag experiments results [--project <slug>] [--env <slug>] [--segment <COHORT>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--segment <COHORT>` | split the results by a cohort&#39;s members |  |
+
+#### flag experiments layers
+
+Keep experiments on disjoint customers with exclusive layers
+
+`gregale flag experiments layers <list|create|delete>`
+
+##### flag experiments layers list
+
+List layers and the slices experiments hold
+
+`gregale flag experiments layers list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiments layers create
+
+Create an experiment layer
+
+`gregale flag experiments layers create [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiments layers delete
+
+Delete a layer no running experiment uses
+
+`gregale flag experiments layers delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag experiments holdout
+
+Hold a share of customers out of every experiment
+
+`gregale flag experiments holdout <get|set|report>`
+
+##### flag experiments holdout get
+
+Show the environment holdout
+
+`gregale flag experiments holdout get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiments holdout set
+
+Set the holdout percent, 0 to 20 (no experiment may run)
+
+`gregale flag experiments holdout set [--project <slug>] [--env <slug>] <percent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+##### flag experiments holdout report
+
+Compare held-out customers with everyone else on an event
+
+`gregale flag experiments holdout report [--project <slug>] [--env <slug>] --event <EVENT> [--from <TIME>] [--until <TIME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--event <EVENT>` | the event whose senders count as converted | required |
+| `--from <TIME>` | start (RFC 3339; default 30 days ago) |  |
+| `--until <TIME>` | end (RFC 3339; default now) |  |
+
+### flag notifications
+
+Send experiment decisions and stale-flag digests to channels
+
+#### flag notifications get
+
+Show the environment&#39;s flag notification channels
+
+`gregale flag notifications get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### flag notifications set
+
+Send the environment&#39;s flag notifications to these channels
+
+`gregale flag notifications set [--project <slug>] [--env <slug>] --channel <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--channel <id>` | notification channel ID (repeatable; gregale alert channel list) | required |
+
+#### flag notifications clear
+
+Turn the environment&#39;s flag notifications off
+
+`gregale flag notifications clear [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag delete
+
+Remove a flag
+
+`gregale flag delete [--project <slug>] [--env <slug>] [--yes] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--yes` | accepted for consistency; rm does not prompt |  |
+
+### flag get
+
+Read current flag configuration
+
+`gregale flag get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### flag apply
+
+Publish a versioned configuration
+
+`gregale flag apply [--project <slug>] [--env <slug>] --file <path>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--file <path>` | JSON update bundle | required |
+
+### flag history
+
+List immutable configuration versions
+
+`gregale flag history [--project <slug>] [--env <slug>] [--before-version <number>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--before-version <number>` | page before this version |  |
+
+### flag inspect
+
+Explain a customer&#39;s decision
+
+`gregale flag inspect [--project <slug>] [--env <slug>] --key <key> [--customer-id <UUID>] [--subject-id <ID>] [--fallback-variant <NAME>] [--attr <NAME=VALUE>] [--version <number>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--key <key>` | flag key | required |
+| `--customer-id <UUID>` | customer UUID |  |
+| `--subject-id <ID>` | authenticated application subject (requires --customer-id) |  |
+| `--fallback-variant <NAME>` | named-variant fallback |  |
+| `--attr <NAME=VALUE>` | simulated request attribute NAME=VALUE (repeatable) |  |
+| `--version <number>` | historical configuration version |  |
+
+### flag rollback
+
+Publish an earlier configuration
+
+`gregale flag rollback [--project <slug>] [--env <slug>] --version <number> --expected-version <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--version <number>` | version to restore | required |
+| `--expected-version <number>` | current version | required |
+
+### flag requests
+
+Inspect request evidence by flag value
+
+`gregale flag requests [--project <slug>] [--env <slug>] --key <key> [--customer-id <UUID>] [--value <bool>] [--variant <NAME>] [--used <bool>] [--since <duration>] [--cursor <cursor>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--key <key>` | flag key | required |
+| `--customer-id <UUID>` | customer UUID |  |
+| `--value <bool>` | true or false |  |
+| `--variant <NAME>` | filter by named variant |  |
+| `--used <bool>` | true or false exposure |  |
+| `--since <duration>` | lookback (default 24h) |  |
+| `--cursor <cursor>` | next-page cursor |  |
+
+### flag outcomes
+
+Inspect flag decision outcomes
+
+`gregale flag outcomes [--project <slug>] [--env <slug>] --key <key> [--customer-id <UUID>] [--rule-id <ID>] [--config-version <number>] [--since <duration>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--key <key>` | flag key | required |
+| `--customer-id <UUID>` | customer UUID |  |
+| `--rule-id <ID>` | filter to a targeting rule |  |
+| `--config-version <number>` | filter to one configuration version |  |
+| `--since <duration>` | lookback (default 24h) |  |
+
+### flag promote
+
+Promote a targeting rule rollout
+
+`gregale flag promote [--project <slug>] [--env <slug>] --key <key> --rule-id <ID> --expected-version <number>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--key <key>` | flag key | required |
+| `--rule-id <ID>` | targeting rule ID | required |
+| `--expected-version <number>` | current configuration version | required |
+
+
 ## postgres
 
 Create, attach and restore managed PostgreSQL databases
@@ -12502,6 +13368,645 @@ gregale debug evidence --archive checkout.incident.json --summary --verification
 ```
 
 Choose --incident-dir DIR or --archive PATH. Use --source to open one field or --summary to open the latest failed replacement&#39;s evidence. Summary output reports a value or error for each source and exits 1 when any item fails.
+
+
+## insight
+
+Count product events, funnels and retention, by flag variant
+
+`gregale insight [<subcommand>]`
+
+Events come from the Flags SDK&#39;s track(). Breakdowns take flag:KEY or property:KEY; a unit&#39;s flag value is the one on its anchor event, else its earliest event that carries the flag.
+
+### insight event
+
+Count an event per day or hour
+
+#### insight event list
+
+Count an event per day or hour
+
+`gregale insight event list [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--unit <UNIT>] [--by <BREAKDOWN>] [--interval <INTERVAL>] [--where <KEY:VALUE>]... <event>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--unit <UNIT>` | customer (default) or subject |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--interval <INTERVAL>` | day (default) or hour |  |
+| `--where <KEY:VALUE>` | property filter KEY:VALUE (repeatable) |  |
+
+### insight funnel
+
+Count units that complete steps in order within a window
+
+`gregale insight funnel [get] [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--unit <UNIT>] [--by <BREAKDOWN>] [--window <DURATION>] <step> <step> [<step>...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--unit <UNIT>` | customer (default) or subject |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--window <DURATION>` | conversion window, 1h to 720h (default 168h) |  |
+
+#### insight funnel get
+
+Count units that complete steps in order within a window
+
+`gregale insight funnel get [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--unit <UNIT>] [--by <BREAKDOWN>] [--window <DURATION>] <step> <step> [<step>...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--unit <UNIT>` | customer (default) or subject |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--window <DURATION>` | conversion window, 1h to 720h (default 168h) |  |
+
+### insight retention
+
+Show how many units come back after their first start event
+
+`gregale insight retention [get] [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--unit <UNIT>] [--by <BREAKDOWN>] [--period <PERIOD>] [--periods <N>] <start-event> <return-event>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--unit <UNIT>` | customer (default) or subject |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--period <PERIOD>` | day (default) or week |  |
+| `--periods <N>` | periods after the cohort, 1 to 12 (default 7) |  |
+
+#### insight retention get
+
+Show how many units come back after their first start event
+
+`gregale insight retention get [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--unit <UNIT>] [--by <BREAKDOWN>] [--period <PERIOD>] [--periods <N>] <start-event> <return-event>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 14d (default 7 days, 28 for retention) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+| `--unit <UNIT>` | customer (default) or subject |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--period <PERIOD>` | day (default) or week |  |
+| `--periods <N>` | periods after the cohort, 1 to 12 (default 7) |  |
+
+### insight request
+
+Show requests, server errors and p95 latency per value of a flag
+
+#### insight request list
+
+Show requests, server errors and p95 latency per value of a flag
+
+`gregale insight request list [--project <slug>] [--env <slug>] --flag <KEY> [--from <TIME>] [--until <TIME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--flag <KEY>` | the flag to split by | required |
+| `--from <TIME>` | RFC 3339 time or duration ago such as 36h (default 1 day) |  |
+| `--until <TIME>` | RFC 3339 time or duration ago (default now) |  |
+
+### insight cohort
+
+list · create · get · delete · refresh
+
+#### insight cohort list
+
+List the environment&#39;s cohorts and their member counts
+
+`gregale insight cohort list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight cohort create
+
+Save a cohort from an event, a missing event or a funnel
+
+`gregale insight cohort create [--project <slug>] [--env <slug>] --kind <KIND> [--event <EVENT>] --days <N> [--min-count <N>] [--step <EVENT>]... [--window <DURATION>] [--where <KEY:VALUE>]... <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | did, did_not or funnel | required |
+| `--event <EVENT>` | the event (did, did_not) |  |
+| `--days <N>` | look back this many days | required |
+| `--min-count <N>` | did: at least this many events (default 1) |  |
+| `--step <EVENT>` | funnel step event (repeatable, 2 to 6) |  |
+| `--window <DURATION>` | funnel completion window, 1h to 720h |  |
+| `--where <KEY:VALUE>` | event property filter KEY:VALUE (repeatable) |  |
+
+Examples:
+
+```sh
+gregale insight cohort create power-buyers --kind did --event order_completed --min-count 3 --days 30 --project shop
+```
+
+#### insight cohort get
+
+Show a cohort&#39;s definition, members and last refresh
+
+`gregale insight cohort get [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight cohort delete
+
+Delete a cohort; rules that target it stop matching
+
+`gregale insight cohort delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight cohort refresh
+
+Recompute a cohort&#39;s members now
+
+`gregale insight cohort refresh [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight saved
+
+Save analytics queries to run, export, digest and alert on
+
+Anyone who can read the project lists and runs saved insights. Digests go out at 08:00 UTC (weekly on Mondays); alerts are checked every 15 minutes. 50 saved insights per environment, 5 channels each.
+
+#### insight saved list
+
+List the environment&#39;s saved insights, last values and schedules
+
+`gregale insight saved list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight saved create
+
+Save an events, funnel or retention query
+
+`gregale insight saved create [--project <slug>] [--env <slug>] --kind <KIND> [--name <NAME>] [--days <N>] [--event <EVENT>] [--measure <MEASURE>] [--interval <INTERVAL>] [--where <KEY:VALUE>]... [--step <EVENT>]... [--window <DURATION>] [--start-event <EVENT>] [--return-event <EVENT>] [--period <PERIOD>] [--periods <N>] [--unit <UNIT>] [--by <BREAKDOWN>] [--digest <SCHEDULE>] [--alert <OP:THRESHOLD>] [--channel <ID>]... [--replace] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | events, funnel or retention | required |
+| `--name <NAME>` | display name (default the key) |  |
+| `--days <N>` | cover the last N days (default 7, 28 for retention) |  |
+| `--event <EVENT>` | events: the event |  |
+| `--measure <MEASURE>` | events: events (default) or value |  |
+| `--interval <INTERVAL>` | events: day (default) or hour |  |
+| `--where <KEY:VALUE>` | events: property filter KEY:VALUE (repeatable) |  |
+| `--step <EVENT>` | funnel: step event (repeatable, 2 to 6) |  |
+| `--window <DURATION>` | funnel: conversion window, 1h to 720h |  |
+| `--start-event <EVENT>` | retention: the start event |  |
+| `--return-event <EVENT>` | retention: the return event |  |
+| `--period <PERIOD>` | retention: day (default) or week |  |
+| `--periods <N>` | retention: periods after the cohort, 1 to 12 |  |
+| `--unit <UNIT>` | customer (default) or subject |  |
+| `--by <BREAKDOWN>` | breakdown: flag:KEY or property:KEY |  |
+| `--digest <SCHEDULE>` | send a daily or weekly digest |  |
+| `--alert <OP:THRESHOLD>` | alert when the value crosses OP:THRESHOLD (gt, gte, lt, lte); funnel and retention values are fractions |  |
+| `--channel <ID>` | notification channel ID for digests and alerts (repeatable) |  |
+| `--replace` | replace the saved insight with this key |  |
+
+Examples:
+
+```sh
+gregale insight saved create checkout-conv --kind funnel --step signup --step order_completed --days 14 --project shop
+gregale insight saved create orders --kind events --event order_completed --digest weekly --alert lt:100 --channel CHANNEL_ID --project shop
+```
+
+#### insight saved get
+
+Show a saved insight, its schedule and last scheduled run
+
+`gregale insight saved get [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight saved run
+
+Run a saved insight now, or export it as CSV
+
+`gregale insight saved run [--project <slug>] [--env <slug>] [--format <FORMAT>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--format <FORMAT>` | table (default), json or csv |  |
+
+#### insight saved delete
+
+Delete a saved insight; its digests and alert stop
+
+`gregale insight saved delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight key
+
+list · create · delete
+
+#### insight key list
+
+List the environment&#39;s ingest keys and when each was last used
+
+`gregale insight key list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight key create
+
+Create a server or browser ingest key; the key is shown once
+
+`gregale insight key create [--project <slug>] [--env <slug>] [--kind <KIND>] [--origin <ORIGIN>]... <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | server (default) or browser |  |
+| `--origin <ORIGIN>` | browser: allowed page origin (repeatable, 1 to 10) |  |
+
+Examples:
+
+```sh
+gregale insight key create backend
+gregale insight key create shop --kind browser --origin https://shop.example
+```
+
+#### insight key delete
+
+Revoke an ingest key; events sent with it are refused
+
+`gregale insight key delete [--project <slug>] [--env <slug>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight setting
+
+get · set
+
+#### insight setting get
+
+Show the environment&#39;s analytics settings
+
+`gregale insight setting get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight setting set
+
+Change the environment&#39;s analytics settings
+
+`gregale insight setting set [--project <slug>] [--env <slug>] --request-events <on|off>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--request-events <on|off>` | on or off | required |
+
+Examples:
+
+```sh
+gregale insight setting set --request-events on
+```
+
+### insight destination
+
+list · create · delete
+
+#### insight destination list
+
+List export destinations, their progress and last error
+
+`gregale insight destination list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight destination create
+
+Create a bucket or webhook export destination
+
+`gregale insight destination create [--project <slug>] [--env <slug>] --kind <KIND> [--url <URL>] [--endpoint <URL>] [--region <REGION>] [--bucket <NAME>] [--prefix <PREFIX>] [--access-key-id <ID>] [--secret-access-key-stdin] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | bucket or webhook | required |
+| `--url <URL>` | webhook: the https URL |  |
+| `--endpoint <URL>` | bucket: the S3-compatible service URL |  |
+| `--region <REGION>` | bucket: region (default auto) |  |
+| `--bucket <NAME>` | bucket: bucket name |  |
+| `--prefix <PREFIX>` | bucket: key prefix |  |
+| `--access-key-id <ID>` | bucket: access key ID (default $AWS_ACCESS_KEY_ID) |  |
+| `--secret-access-key-stdin` | bucket: read the secret access key from stdin (default $AWS_SECRET_ACCESS_KEY) |  |
+
+Examples:
+
+```sh
+gregale insight destination create warehouse --kind bucket --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1 --bucket acme-events --prefix gregale
+gregale insight destination create stream --kind webhook --url https://hooks.example.com/gregale
+```
+
+#### insight destination delete
+
+Delete an export destination; nothing more is sent to it
+
+`gregale insight destination delete [--project <slug>] [--env <slug>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight cohorts
+
+Save customer cohorts that flag rules can target
+
+Rules target a cohort with --attr cohort=KEY. Members are recomputed hourly; Hobby 1,000 / Pro 10,000 / Scale 100,000 customers per cohort, 20 cohorts per environment.
+
+#### insight cohorts list
+
+List the environment&#39;s cohorts and their member counts
+
+`gregale insight cohorts list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight cohorts create
+
+Save a cohort from an event, a missing event or a funnel
+
+`gregale insight cohorts create [--project <slug>] [--env <slug>] --kind <KIND> [--event <EVENT>] --days <N> [--min-count <N>] [--step <EVENT>]... [--window <DURATION>] [--where <KEY:VALUE>]... <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | did, did_not or funnel | required |
+| `--event <EVENT>` | the event (did, did_not) |  |
+| `--days <N>` | look back this many days | required |
+| `--min-count <N>` | did: at least this many events (default 1) |  |
+| `--step <EVENT>` | funnel step event (repeatable, 2 to 6) |  |
+| `--window <DURATION>` | funnel completion window, 1h to 720h |  |
+| `--where <KEY:VALUE>` | event property filter KEY:VALUE (repeatable) |  |
+
+Examples:
+
+```sh
+gregale insight cohort create power-buyers --kind did --event order_completed --min-count 3 --days 30 --project shop
+```
+
+#### insight cohorts get
+
+Show a cohort&#39;s definition, members and last refresh
+
+`gregale insight cohorts get [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight cohorts delete
+
+Delete a cohort; rules that target it stop matching
+
+`gregale insight cohorts delete [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight cohorts refresh
+
+Recompute a cohort&#39;s members now
+
+`gregale insight cohorts refresh [--project <slug>] [--env <slug>] <key>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight keys
+
+Create ingest keys to send events from any backend or browser
+
+A server key is secret and sends events from any backend to POST https://api.gregale.dev/v1/events. A browser key is publishable: it sends analytics events only, only from its allowed origins. 10 keys per environment; 20 batches a second per key.
+
+#### insight keys list
+
+List the environment&#39;s ingest keys and when each was last used
+
+`gregale insight keys list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight keys create
+
+Create a server or browser ingest key; the key is shown once
+
+`gregale insight keys create [--project <slug>] [--env <slug>] [--kind <KIND>] [--origin <ORIGIN>]... <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | server (default) or browser |  |
+| `--origin <ORIGIN>` | browser: allowed page origin (repeatable, 1 to 10) |  |
+
+Examples:
+
+```sh
+gregale insight key create backend
+gregale insight key create shop --kind browser --origin https://shop.example
+```
+
+#### insight keys delete
+
+Revoke an ingest key; events sent with it are refused
+
+`gregale insight keys delete [--project <slug>] [--env <slug>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+### insight settings
+
+Turn automatic request events on or off
+
+With request events on, each request your apps serve to a verified customer becomes a gregale.request event (route, method, status; latency as the value), up to 100 per telemetry row. Request events count toward the monthly event quota.
+
+#### insight settings get
+
+Show the environment&#39;s analytics settings
+
+`gregale insight settings get [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight settings set
+
+Change the environment&#39;s analytics settings
+
+`gregale insight settings set [--project <slug>] [--env <slug>] --request-events <on|off>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--request-events <on|off>` | on or off | required |
+
+Examples:
+
+```sh
+gregale insight setting set --request-events on
+```
+
+### insight export
+
+Download the environment&#39;s raw events as NDJSON
+
+`gregale insight export [--project <slug>] [--env <slug>] [--from <TIME>] [--until <TIME>] [--event <EVENT>] [--output <FILE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--from <TIME>` | RFC 3339 start (default 7 days ago) |  |
+| `--until <TIME>` | RFC 3339 end (default now) |  |
+| `--event <EVENT>` | only this event |  |
+| `--output <FILE>` | write to this file instead of stdout |  |
+
+Examples:
+
+```sh
+gregale insight export --from 2026-12-01T00:00:00Z --output events.ndjson
+```
+
+Pages of 10,000 events are fetched until the range is done; one JSON object per line with id, name, at, customer_id, subject_hash, value, properties, flags and source. The range stays within the plan&#39;s analytics retention.
+
+### insight destinations
+
+Send events daily to a bucket or continuously to a webhook
+
+A bucket gets each complete UTC day as gzipped NDJSON at PREFIX/environment=ENV/date=YYYY-MM-DD/events-N.ndjson.gz (100,000 events a file) after 00:15 UTC. A webhook gets new events every minute in signed batches of up to 500. Failed runs retry every 30 minutes. 5 destinations per environment.
+
+#### insight destinations list
+
+List export destinations, their progress and last error
+
+`gregale insight destinations list [--project <slug>] [--env <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+
+#### insight destinations create
+
+Create a bucket or webhook export destination
+
+`gregale insight destinations create [--project <slug>] [--env <slug>] --kind <KIND> [--url <URL>] [--endpoint <URL>] [--region <REGION>] [--bucket <NAME>] [--prefix <PREFIX>] [--access-key-id <ID>] [--secret-access-key-stdin] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--kind <KIND>` | bucket or webhook | required |
+| `--url <URL>` | webhook: the https URL |  |
+| `--endpoint <URL>` | bucket: the S3-compatible service URL |  |
+| `--region <REGION>` | bucket: region (default auto) |  |
+| `--bucket <NAME>` | bucket: bucket name |  |
+| `--prefix <PREFIX>` | bucket: key prefix |  |
+| `--access-key-id <ID>` | bucket: access key ID (default $AWS_ACCESS_KEY_ID) |  |
+| `--secret-access-key-stdin` | bucket: read the secret access key from stdin (default $AWS_SECRET_ACCESS_KEY) |  |
+
+Examples:
+
+```sh
+gregale insight destination create warehouse --kind bucket --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1 --bucket acme-events --prefix gregale
+gregale insight destination create stream --kind webhook --url https://hooks.example.com/gregale
+```
+
+#### insight destinations delete
+
+Delete an export destination; nothing more is sent to it
+
+`gregale insight destinations delete [--project <slug>] [--env <slug>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
 
 
 ## audit

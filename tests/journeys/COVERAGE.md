@@ -40,7 +40,7 @@ scenario tests turned off), `passing_run` (a warm real-VM run of the probe repor
 restored profiles, services, chaos, managed PostgreSQL and buckets, suites
 and the contained rehearsal features.
 
-Gregale Flags (inventory row 154, internal behind `customer_flags`) has
+Gregale Flags (inventory row 154, beta on every plan) has
 `TestFeatureFlagsJourney`: a project app evaluating flags with the Node
 runtime SDK, a customer rule served to one verified customer (API key),
 an `app.plan` attribute rule, a kill delivered by the gateway's
@@ -102,8 +102,9 @@ and deletes the route's app (`route_app_deleted`). Not covered: CPU splits,
 apps with bindings, the main app's resize, custom domains on the route's app,
 and the post-split rule guard.
 
-Flags, experiments and product analytics are not GA rows either: no
-capability registry entry lists them. `TestFlagsAndExperiments` skips when
+Flags, experiments and product analytics are a beta row (154), not GA:
+the capability registry lists them as `feature-flags`, `flag-notifications`,
+`product-analytics` and `saved-insights`. `TestFlagsAndExperiments` skips when
 Flags answer anything but 404 for a missing project. It deploys a one-service
 Compose project whose Node server uses the repository's flags SDK source
 (`sdk/node/src/flags.ts`, loaded with Node 24 type stripping), registers eight

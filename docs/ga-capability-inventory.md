@@ -45,9 +45,9 @@ Columns:
 | Tier | Rows | Meaning |
 |---|---|---|
 | `GA` | 49 | Ships in v1.0, billed, held to the "ready to charge" bar. |
-| `beta` | 32 | On for every account, labelled beta, may change, no service credits. |
+| `beta` | 33 | On for every account, labelled beta, may change, no service credits. |
 | `preview` | 46 | Off by default; released per account with a platform flag (design partners). |
-| `internal` | 42 | Hidden from customers; development frozen until after v1.0. |
+| `internal` | 41 | Hidden from customers; development frozen until after v1.0. |
 
 **How the tiers were chosen**
 - **GA** is the compute product the financial model sells: deploy (source,
@@ -302,7 +302,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | 151 | Plans, usage, invoices, overage cap, cost breakdown and forecast, FOCUS 1.4 invoice export | `billing`, `invoices`, `usage`, `gregale billing costs/forecast` | **MISSING** | `faas_billing_mode: disabled` | GA |
 | 152 | Budgets: policies, projections, alerts and channels, preview stops (GA, ADR-20261107160000); strict budgets that stop workloads stay beta | `gregale billing budgets`, `financial_budget_*` tables | `budgets` ga, `strict-budgets` beta | `pf: strict_budgets` (strict budgets only) | GA |
 | 153 | GDPR export, account deletion and restore during grace, DPA | `/v1/account/export`, `DELETE /v1/account`, `gregale account restore` | **MISSING** | — | GA |
-| 154 | Customer feature flags | | `feature-flags` internal | `pf: customer_flags` | internal |
+| 154 | Feature flags, experiments and product analytics: flags, rules, rollouts, runtime SDKs, event ingest, insights, saved insights, export and notifications (beta, ADR-20261210122852; Free gets flags without events) | `flags`, `analytics`, `gregale flag`, `gregale analytics events`, `@gregale/sdk-node/flags`, `gregale.flags`, `gregale-go/flags` | `feature-flags`, `flag-notifications` beta all plans; `product-analytics`, `saved-insights` beta Hobby+ | `pf: customer_flags`, `edge_flags`, `flag_notifications`, `product_analytics`, `saved_insights` (on by default) | beta |
 | 155 | Product control | `product-control` | `product-control` internal | env flag | internal |
 
 | 170 | Referral codes and conversion estimates | `/v1/referrals/*`, `referral_*`, `pkg/referrals`; explicit customer and salesperson codes, first-payment estimates, no payouts | **MISSING** | `env: FAAS_SALES_ENABLED=0` | preview |
