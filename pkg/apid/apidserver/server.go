@@ -5381,6 +5381,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-connections/self/budget", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfBudget(agentConnections))))
 	mux.HandleFunc("GET /v1/agent-connections/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(agentconnections.Budget(agentConnections)))))
 	mux.HandleFunc("PUT /v1/agent-connections/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetBudget(agentConnections)))))
+	// ADR-20261211105719: a keyless CI connection trusts one GitHub Actions
+	// workflow and branch instead of holding a stored key.
+	mux.HandleFunc("PUT /v1/agent-connections/{id}/github-actions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetGitHubActions(agentConnections)))))
 	// Opt-in approvals (ADR-20261104140058 amendment 2026-12-06).
 	mux.HandleFunc("GET /v1/account/agent-approvals", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.AccountApprovals(agentConnections))))
 	mux.HandleFunc("PUT /v1/account/agent-approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetAccountApprovals(agentConnections)))))

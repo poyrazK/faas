@@ -16,3 +16,29 @@ WHERE c.account_id = sqlc.arg(account_id)::uuid
   AND k.status IN ('active', 'grace')
   AND (k.expires_at IS NULL OR k.expires_at > now())
 ORDER BY c.key_id;
+
+-- name: PutAgentGitHubActionsTrust :one
+-- ADR-20261211105719: attaches (or replaces) the GitHub Actions trust of one
+-- of the account's active keys. No row when the key is not the account's or
+-- is no longer active.
+INSERT INTO agent_github_actions_trusts
+    (key_id, account_id, repository, repository_id, repository_owner_id, workflow_path, ref)
+SELECT k.id, k.account_id, sqlc.arg(repository)::text, sqlc.arg(repository_id)::bigint,
+       sqlc.arg(repository_owner_id)::bigint, sqlc.arg(workflow_path)::text, sqlc.arg(ref)::text
+FROM api_keys k
+WHERE k.id = sqlc.arg(key_id)::uuid AND k.account_id = sqlc.arg(account_id)::uuid
+  AND k.status = 'active' AND (k.expires_at IS NULL OR k.expires_at > now())
+ON CONFLICT (key_id) DO UPDATE
+   SET repository = EXCLUDED.repository,
+       repository_id = EXCLUDED.repository_id,
+       repository_owner_id = EXCLUDED.repository_owner_id,
+       workflow_path = EXCLUDED.workflow_path,
+       ref = EXCLUDED.ref,
+       updated_at = now()
+RETURNING key_id, account_id, repository, repository_id, repository_owner_id, workflow_path, ref, created_at, updated_at;
+
+-- name: GetAgentGitHubActionsTrust :one
+-- ADR-20261211105719: the trust the OIDC exchange verifies a run against.
+SELECT key_id, account_id, repository, repository_id, repository_owner_id, workflow_path, ref, created_at, updated_at
+FROM agent_github_actions_trusts
+WHERE key_id = sqlc.arg(key_id)::uuid;

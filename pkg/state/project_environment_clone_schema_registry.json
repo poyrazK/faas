@@ -38,6 +38,21 @@
     "kind": "account_identity"
   },
   {
+    "table": "agent_github_actions_trusts",
+    "columns": [
+      "account_id",
+      "created_at",
+      "key_id",
+      "ref",
+      "repository",
+      "repository_id",
+      "repository_owner_id",
+      "updated_at",
+      "workflow_path"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "project_postgres_promotion_capture_decisions",
     "columns": [
       "capture_expires_at",
@@ -15258,6 +15273,7 @@
     "table": "oidc_exchanged_tokens",
     "columns": [
       "account_id",
+      "agent_key_id",
       "app_id",
       "audience",
       "created_at",

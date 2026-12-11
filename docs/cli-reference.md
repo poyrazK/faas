@@ -12929,7 +12929,7 @@ Connect agents, host MCP servers, or call MCP tools
 
 Add Gregale&#39;s hosted MCP server to your agents
 
-`gregale mcp connect [--client <NAME>] [--project] [--toolsets <LIST>] [--headless] [--force] [--dry-run] [--yes] [--check] [--ci] [--repo <OWNER/NAME>] [--scopes <LIST>] [--approvals <LIST>]`
+`gregale mcp connect [--client <NAME>] [--project] [--toolsets <LIST>] [--headless] [--force] [--dry-run] [--yes] [--check] [--ci] [--repo <OWNER/NAME>] [--branch <NAME>] [--key] [--scopes <LIST>] [--approvals <LIST>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -12941,8 +12941,10 @@ Add Gregale&#39;s hosted MCP server to your agents
 | `--dry-run` | show what would be written |  |
 | `--yes` | connect every client found without asking |  |
 | `--check` | only check why an agent does not see Gregale; changes nothing |  |
-| `--ci` | set up an agent in GitHub Actions: key, repository secret, workflow |  |
+| `--ci` | set up an agent in GitHub Actions: a keyless agent connection and its workflow |  |
 | `--repo <OWNER/NAME>` | GitHub repository for --ci (default: the current clone&#39;s) |  |
+| `--branch <NAME>` | branch the keyless --ci workflow runs on (default: the repository&#39;s default branch) |  |
+| `--key` | with --ci, store an agent key as the repository secret GREGALE_AGENT_KEY instead |  |
 | `--scopes <LIST>` | agent key scopes for --ci (default: what --toolsets needs; agent,deploy:write for core) |  |
 | `--approvals <LIST>` | kinds of action the --ci key needs approval for (default: the account&#39;s, billing only unless changed; all; none) |  |
 
@@ -12955,6 +12957,7 @@ gregale mcp connect --client claude-code --project
 gregale mcp connect --headless --yes
 gregale mcp connect --check
 gregale mcp connect --ci --repo acme/api
+gregale mcp connect --ci --repo acme/api --branch release
 gregale mcp connect --headless --toolsets sandbox --yes
 ```
 
@@ -12965,6 +12968,8 @@ The agent signs in through your browser the first time it connects; nothing secr
 Claude Code is configured with claude mcp add; Codex&#39;s ~/.codex/config.toml gets only its [mcp_servers.gregale] table; Cursor, VS Code, Windsurf and Antigravity get a gregale entry in their JSON config, keeping everything else; Antigravity signs in only through the browser, so --headless skips it. Claude Desktop adds remote servers only in its settings, so connect prints those steps.
 
 --check changes nothing: it checks the hosted endpoint, each client&#39;s gregale entry, this directory&#39;s .mcp.json, the agent key in GREGALE_AGENT_KEY, your connected agents and approval requests waiting for you, and names the fix for each problem. It exits 1 when a check fails.
+
+--ci stores no key: it creates an agent connection that only .github/workflows/gregale-agent.yml on the branch (--branch, default the repository&#39;s default) may act as. Each run trades GitHub&#39;s OIDC token for a one-hour token; pull request runs are refused. --key stores an agent key as the GREGALE_AGENT_KEY secret instead. --force on a repository with that secret switches it to keyless, deleting the secret and revoking its key.
 
 ### mcp server
 

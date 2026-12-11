@@ -1401,6 +1401,10 @@ type APIKey struct {
 	// PlatformTenantID is set only on the synthetic APIKey projection for a
 	// tenant-bound self-service bearer. Persisted account keys leave it empty.
 	PlatformTenantID string
+	// AgentRunTokenID is set when a keyless CI run token authenticated as
+	// this key (ADR-20261211105719): the exchanged token's row id. Stores'
+	// key reads leave it empty.
+	AgentRunTokenID string `json:"-"`
 	// AppID is set only for per-app deploy-token principals. Legacy
 	// account/org API keys leave it empty; authz.LoadApp uses it as an
 	// additional tenant boundary when the principal is app-scoped.
@@ -10097,6 +10101,10 @@ type OIDCExchangedToken struct {
 	// deploy bearer minted under a trust policy Gregale created, and
 	// enforced like a per-app deploy token. Empty is account-wide.
 	AppID string
+	// AgentKeyID makes the bearer a keyless CI run token
+	// (ADR-20261211105719): it authenticates as this agent key, with the
+	// key's scopes, revocation and expiry, and Scopes is unused.
+	AgentKeyID string
 }
 
 // ToAPIKey projects the OIDC-bearer row into a synthetic state.APIKey

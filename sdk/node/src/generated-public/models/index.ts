@@ -92,6 +92,8 @@ export type { AgentClientRequest } from './AgentClientRequest.js';
 export type { AgentConnectionResponse } from './AgentConnectionResponse.js';
 export type { AgentConnectionsResponse } from './AgentConnectionsResponse.js';
 export type { AgentConnectionsRevokeAllResponse } from './AgentConnectionsRevokeAllResponse.js';
+export type { AgentGitHubActionsTrustRequest } from './AgentGitHubActionsTrustRequest.js';
+export type { AgentGitHubActionsTrustResponse } from './AgentGitHubActionsTrustResponse.js';
 export type { AgentUndoItem } from './AgentUndoItem.js';
 export type { AgentUndoPlan } from './AgentUndoPlan.js';
 export type { AgentUndoRequest } from './AgentUndoRequest.js';
