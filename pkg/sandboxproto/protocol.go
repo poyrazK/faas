@@ -127,6 +127,17 @@ const (
 	// dockerd until its socket answers, within TimeoutMillis. It answers
 	// DockerStartResult. Only vmmd sends it, once, after grow_workspace.
 	OpDockerStart = "docker_start"
+	// OpSessionState reports what of the session would outlive a capture
+	// other sessions restore (ADR-20261209094558 §1.2): how many session
+	// environment variables are set, never their names or values. Only vmmd
+	// sends it, before it captures a session as a checkpoint.
+	OpSessionState = "session_state"
+	// OpSync flushes the guest's filesystems to its drives (sync(2)), so a
+	// host-side backup of a drive holds what the guest wrote
+	// (ADR-20261209094558 §2.3). It needs no shell in the image. Only vmmd
+	// sends it; a guest-init from before it answers an error, and vmmd runs
+	// sync through /bin/sh instead.
+	OpSync = "sync"
 )
 
 // ForkedFromEnv names the fork's source session in a fork's commands.
@@ -134,7 +145,8 @@ const ForkedFromEnv = "GREGALE_FORKED_FROM"
 
 // IsHostOnly reports whether only vmmd may send op, never a caller.
 func IsHostOnly(op string) bool {
-	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpEgressTrust || op == OpDockerStart
+	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpEgressTrust || op == OpDockerStart ||
+		op == OpSessionState || op == OpSync
 }
 
 // Command users (ADR-20261027090013 §10).
@@ -323,6 +335,16 @@ type GrowWorkspaceResult struct {
 	ToBytes   int64 `json:"to_bytes"`
 }
 
+// SessionStateResult answers OpSessionState.
+type SessionStateResult struct {
+	EnvCount int `json:"env_count"`
+}
+
+// SyncResult answers OpSync.
+type SyncResult struct {
+	Synced bool `json:"synced"`
+}
+
 // handleRE is a background command's handle.
 var handleRE = regexp.MustCompile(`^c[0-9a-f]{16}$`)
 
@@ -390,6 +412,7 @@ func (r Request) Validate() error {
 		}
 	case OpDockerStart:
 		err = positive("timeout_ms", r.TimeoutMillis, MaxDockerStartMillis)
+	case OpSessionState:
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}
