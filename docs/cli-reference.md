@@ -44,6 +44,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`registry`](#registry) | Manage registry credentials, signing keys and published images |
 | [`test`](#test) | Run scenario suites, lifecycle checks, load tests and chaos |
 | [`app`](#app) | Inspect, change, scale and operate apps |
+| [`sandbox`](#sandbox) | Run code in disposable sandboxes and inspect past runs |
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
 | [`env`](#env) | Set, list and sync an app&#39;s sealed variables |
@@ -4482,6 +4483,152 @@ List blocked outbound connections, with why and how to allow each
 Show policy convergence and fresh gateway traffic wiring
 
 `gregale app traffic-status [<app>]`
+
+
+## sandbox
+
+Run code in disposable sandboxes and inspect past runs
+
+`gregale sandbox [<subcommand>]`
+
+### sandbox checkpoint
+
+Capture a running session&#39;s memory and disk once, then start sessions from it
+
+#### sandbox checkpoint create
+
+Checkpoint a running session and wait until it is ready
+
+`gregale sandbox checkpoint create --name <NAME> [--label <K=V>] [--no-wait] [--wait-timeout <D>] <session-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--name <NAME>` | the checkpoint&#39;s name: lowercase letters, digits and hyphens | required |
+| `--label <K=V>` | label K=V (repeatable) |  |
+| `--no-wait` | ask and return without waiting |  |
+| `--wait-timeout <D>` | maximum time to wait |  |
+
+Examples:
+
+```sh
+gregale sandbox checkpoint create 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --name warm
+```
+
+#### sandbox checkpoint list
+
+List checkpoints, newest first
+
+`gregale sandbox checkpoint list`
+
+#### sandbox checkpoint get
+
+Show one checkpoint
+
+`gregale sandbox checkpoint get <name>`
+
+#### sandbox checkpoint start
+
+Start sessions from a ready checkpoint, all or none
+
+`gregale sandbox checkpoint start [--count <N>] [--kind <KIND>] [--label <K=V>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--count <N>` | sessions to start, within the plan&#39;s SandboxForkMax |  |
+| `--kind <KIND>` | the sessions&#39; kind: ephemeral (default) or persistent | one of `ephemeral` · `persistent` |
+| `--label <K=V>` | label K=V (repeatable; default: the checkpoint&#39;s) |  |
+
+Examples:
+
+```sh
+gregale sandbox checkpoint start warm --count 5
+```
+
+#### sandbox checkpoint delete
+
+Delete a checkpoint; sessions started from it keep running
+
+`gregale sandbox checkpoint delete <name>`
+
+### sandbox volume
+
+Named volumes sessions share: one writer, or many readers of a version
+
+#### sandbox volume version
+
+List a volume&#39;s stored versions, newest first
+
+`gregale sandbox volume version <list>`
+
+##### sandbox volume version list
+
+List a volume&#39;s stored versions, newest first
+
+`gregale sandbox volume version list <name>`
+
+#### sandbox volume create
+
+Create an empty named volume
+
+`gregale sandbox volume create --size-gb <N> [--label <K=V>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--size-gb <N>` | the volume&#39;s size in GB, within the plan | required |
+| `--label <K=V>` | label K=V (repeatable) |  |
+
+Examples:
+
+```sh
+gregale sandbox volume create data --size-gb 10
+gregale sandbox session create --volume data:/data
+gregale sandbox session create --count 4 --volume data:/data:ro
+```
+
+#### sandbox volume list
+
+List named volumes, newest first
+
+`gregale sandbox volume list`
+
+#### sandbox volume get
+
+Show one named volume
+
+`gregale sandbox volume get <name>`
+
+#### sandbox volume publish
+
+Have the volume&#39;s writer store a version now, for readers to start on
+
+`gregale sandbox volume publish [--no-wait] [--wait-timeout <D>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--no-wait` | ask and return without waiting for the version |  |
+| `--wait-timeout <D>` | maximum time to wait |  |
+
+Examples:
+
+```sh
+gregale sandbox volume publish data
+```
+
+#### sandbox volume resize
+
+Grow a volume no session writes; it never shrinks
+
+`gregale sandbox volume resize --size-gb <N> <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--size-gb <N>` | the new size in GB | required |
+
+#### sandbox volume delete
+
+Delete a volume no live session attaches
+
+`gregale sandbox volume delete <name>`
 
 
 ## invocation
@@ -11549,8 +11696,8 @@ Create a receiver; omitted signing secret is generated and shown once
 Examples:
 
 ```sh
-gregale webhook account create --target-url https://ops.example.com/hooks --event deployment.live --event deployment.failed
-gregale webhook account create --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
+gregale webhook account add --target-url https://ops.example.com/hooks --event deployment.live --event deployment.failed
+gregale webhook account add --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
 ```
 
 Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished); a filter names up to 24.
