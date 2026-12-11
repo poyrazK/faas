@@ -105,7 +105,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Booted: func(_ context.Context, b sched.SandboxBooted) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: b.Method,
 				BootMs: b.BootMs, Actions: b.Actions, EgressPolicy: b.EgressPolicy, EgressProxy: b.EgressProxy, Reattached: b.Reattached, Base: b.Base,
-				CredentialBroker: b.CredentialBroker}}})
+				CredentialBroker: b.CredentialBroker, NetworkUpdate: b.NetworkUpdate, CredentialsUpdate: b.CredentialsUpdate}}})
 		},
 		Activity: func(_ context.Context, a sched.SandboxActivity) error {
 			ev := &scheddpb.SandboxRunActivity{CallsInFlight: int32(a.CallsInFlight)}
@@ -169,6 +169,10 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		},
 		Evacuate: func(_ context.Context, reason string) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Evacuate{Evacuate: &scheddpb.SandboxRunEvacuate{Reason: reason}}})
+		},
+		NetworkApplied: func(_ context.Context, a sched.SandboxNetworkApplied) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_NetworkApplied{NetworkApplied: &scheddpb.SandboxRunNetworkApplied{
+				Revision: a.Revision, Error: a.Error}}})
 		},
 		WebDomains: func(_ context.Context, d []sched.SandboxWebDomain) error {
 			frame := &scheddpb.SandboxRunWebDomains{Domains: make([]*scheddpb.SandboxRunWebDomain, 0, len(d))}
@@ -238,6 +242,11 @@ func watchSandboxFrames(ctx context.Context, stream scheddpb.Schedd_RunSandboxSe
 			case frame.GetFork() != nil:
 				req = sched.SandboxControl{Op: sched.SandboxOpFork, CaptureID: frame.GetFork().GetCaptureId(),
 					RequireNoSessionEnv: frame.GetFork().GetRequireNoSessionEnv()}
+			case frame.GetNetwork() != nil:
+				n := frame.GetNetwork()
+				req = sched.SandboxControl{Op: sched.SandboxOpNetwork, Network: &sched.SandboxNetworkUpdate{Revision: n.GetRevision(),
+					EgressAllow: n.GetEgressAllow(), EgressDeny: n.GetEgressDeny(),
+					CredentialsSealed: n.GetCredentialsSealed(), CredentialsSet: n.GetCredentialsSet()}}
 			case frame.GetVolumeVersion() != nil:
 				req = sched.SandboxControl{Op: sched.SandboxOpVolumeVersion}
 			default:

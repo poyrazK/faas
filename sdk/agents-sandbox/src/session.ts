@@ -27,6 +27,7 @@ import {
   type WriteStdinArgs,
 } from '@openai/agents-core/sandbox';
 import { GregaleApiError, type SandboxApi, type SandboxPortView, type SandboxView } from './api.js';
+import type { GregaleSandboxCredential } from './client.js';
 import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording, type GregaleRecordingEvent } from './recording.js';
 import { gzipped, tar, type TarEntry } from './tar.js';
 
@@ -587,6 +588,24 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       }
       await sleep(delay);
     }
+  }
+
+  /**
+   * Gregale only: changes the session's domain rules or brokered
+   * credentials while it lives (ADR-20261210094342). allow and deny replace
+   * the session's rules whole when either is given; credentials replace its
+   * credentials whole, and [] removes them. What is not given is kept. A
+   * running session applies the change before this resolves, cutting
+   * connections to addresses it no longer allows; a paused one takes it
+   * when it resumes. Resolves to 'live' or 'next_start'.
+   */
+  async updateNetwork(update: { allow?: string[]; deny?: string[]; credentials?: GregaleSandboxCredential[] }): Promise<'live' | 'next_start'> {
+    const json: Record<string, unknown> = {};
+    if (update.allow !== undefined || update.deny !== undefined) json.network = { allow: update.allow ?? [], deny: update.deny ?? [] };
+    if (update.credentials !== undefined) json.credentials = update.credentials;
+    if (Object.keys(json).length === 0) throw new TypeError('updateNetwork: give allow, deny or credentials');
+    const out = await this.#api.control<{ applied: 'live' | 'next_start' }>('PATCH', `/v1/sandboxes/${this.sandboxId}/network`, { json });
+    return out.applied;
   }
 
   /** Asks for a paused persistent session's resume; waitReady then waits for it. */

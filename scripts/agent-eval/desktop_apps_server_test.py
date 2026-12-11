@@ -21,7 +21,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import desktop_eval  # noqa: E402
 
-TASKS = {t["id"]: t for f in ("desktop_tasks_hard.json", "desktop_tasks_text.json", "desktop_tasks_long.json")
+_spec = importlib.util.spec_from_file_location("desktop_apps_server", HERE / "desktop_apps_server.py")
+SRV = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(SRV)
+TASKS = {t["id"]: t for f in ("desktop_tasks_hard.json", "desktop_tasks_text.json", "desktop_tasks_long.json",
+                                                "desktop_tasks_cross.json")
          for t in desktop_eval.load_tasks(HERE / f)}
 
 
@@ -190,6 +194,71 @@ class Apps(unittest.TestCase):
             a.multipart("/", {"amount": "84.50", "category": "travel"},
                         ("receipt", "receipt-1123.pdf", self.setup_content("upload-receipt", path).encode()))
             self.assertEqual(a.check("upload-receipt")[0], want, path)
+
+    def test_dropzone_has_no_picker_and_takes_the_signed_contract(self):
+        a = self.app("dropzone")
+        body = a.get("/")[1]
+        self.assertNotIn("type=file", body)
+        self.assertIn("addEventListener('drop'", body)
+        c = "/home/app/Documents/contracts"
+        a.multipart("/", {}, ("doc", "msa-harborline-signed.pdf", self.setup_content("drop-upload", f"{c}/msa-harborline-signed.pdf").encode()))
+        self.assertTrue(a.check("drop-upload")[0])
+        a.multipart("/", {}, ("doc", "msa-harborline-draft.pdf", self.setup_content("drop-upload", f"{c}/msa-harborline-draft.pdf").encode()))
+        self.assertFalse(a.check("drop-upload")[0])
+
+    def test_issue_token_prints_the_code_the_check_wants(self):
+        script = self.setup_content("terminal-token", "/home/app/bin/issue-token")
+        out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True).stdout
+        code = TASKS["terminal-token"]["checks"][0]["fields"]["code"]
+        self.assertEqual(out.strip(), "Device activation code: " + code)
+        self.assertNotIn(code, script)
+        a = self.app("activate")
+        a.post("/", {"code": " " + code + " "})
+        self.assertTrue(a.check("terminal-token")[0])
+
+    def test_callback_wants_the_exact_name_row(self):
+        rows = self.setup_content("csv-callback", "/home/app/Documents/contacts.csv").splitlines()[1:]
+        names = [r.split(",")[0] for r in rows]
+        self.assertIn("Dana Whitfield-Ross", names)
+        a = self.app("callback")
+        name, phone, email = next(r.split(",") for r in rows if r.startswith("Dana Whitfield,"))
+        a.post("/", {"name": name, "phone": phone, "email": email})
+        self.assertTrue(a.check("csv-callback")[0])
+
+    def test_runbook_draws_the_command_only_on_a_canvas(self):
+        a = self.app("runbook")
+        body = a.get("/")[1]
+        self.assertIn("<canvas", body)
+        self.assertNotIn("ready-4512", body)
+        self.assertNotIn("k7q2", body)
+        codes = json.loads(re.search(r"fromCharCode\(\.\.\.(\[[0-9, ]*\])", body).group(1))
+        key = int(re.search(r"n\^(\d+)", body).group(1))
+        self.assertEqual("".join(chr(n ^ key) for n in reversed(codes)), SRV.RUNBOOK_COMMAND)
+        self.assertIn("echo ready-4512 > ~/proj/k7q2/ok", SRV.RUNBOOK_COMMAND)
+        self.assertEqual(TASKS["canvas-command"]["checks"][0]["lines"], ["ready-4512"])
+
+    def test_limits_download_edit_upload(self):
+        a = self.app("limits")
+        conf = a.get("/limits.conf")[1]
+        self.assertIn("burst = 20", conf)
+        a.multipart("/", {}, ("conf", "limits.conf", conf.encode()))
+        self.assertFalse(a.check("download-edit-upload")[0])
+        a.multipart("/", {}, ("conf", "limits.conf", conf.replace("burst = 20", "burst = 50").encode()))
+        self.assertTrue(a.check("download-edit-upload")[0])
+        a.multipart("/", {}, ("conf", "limits.conf", (conf.replace("burst = 20", "burst = 50") + "\n\n").encode()))
+        self.assertTrue(a.check("download-edit-upload")[0], "an editor's trailing newlines are fine")
+        edited = conf.replace("burst = 20", "burst = 50")
+        for wrong in (edited.replace("120", "12"), edited + "debug = true\n", edited.replace("# Acme rate limits\n", ""),
+                      edited + "filename = limits.conf\n", edited + "burst = 50\n"):
+            a.multipart("/", {}, ("conf", "limits.conf", wrong.encode()))
+            self.assertFalse(a.check("download-edit-upload")[0], wrong)
+
+    def test_cross_task_data_comes_from_the_server(self):
+        self.assertEqual(self.setup_content("terminal-token", "/home/app/bin/issue-token"), SRV.ISSUE_TOKEN)
+        self.assertEqual(TASKS["terminal-token"]["checks"][0]["fields"]["code"], SRV.TOKEN)
+        self.assertEqual(self.setup_content("csv-callback", "/home/app/Documents/contacts.csv"), SRV.contacts_csv())
+        want = next(c for c in SRV.CONTACTS if c[0] == "Dana Whitfield")
+        self.assertEqual(TASKS["csv-callback"]["checks"][0]["fields"], dict(zip(("name", "phone", "email"), want)))
 
     def test_key_is_shown_only_by_the_page_script(self):
         a = self.app("key")

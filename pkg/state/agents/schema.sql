@@ -333,7 +333,13 @@ CREATE TABLE sandbox_sessions (
  credentials_set uuid,
  credentials jsonb CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array'),
  docker boolean NOT NULL DEFAULT false,
- created_by_key_id uuid
+ created_by_key_id uuid,
+ network_revision bigint NOT NULL DEFAULT 0,
+ network_applied_revision bigint NOT NULL DEFAULT 0,
+ network_live_update boolean NOT NULL DEFAULT false,
+ network_credentials_update boolean NOT NULL DEFAULT false,
+ network_live_lease text,
+ CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 
 CREATE TABLE sandbox_session_budget_charges (
