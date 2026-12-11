@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from event_generated import Input, contract
-from faas_sdk.preview import (
+from gregale.preview import (
     StripeWebhookAdapter,
     StripeWebhookIgnore,
     StripeWebhookStage,

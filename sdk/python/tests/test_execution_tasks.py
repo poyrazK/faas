@@ -1,9 +1,9 @@
 import json
 import httpx
-from faas_sdk.preview.client import AuthenticatedClient
-from faas_sdk.preview.api.runs import invoke_execution_task
-from faas_sdk.preview.models.invoke_execution_task_request import InvokeExecutionTaskRequest
-from faas_sdk.preview.models.execution_response import ExecutionResponse
+from gregale.preview.client import AuthenticatedClient
+from gregale.preview.api.runs import invoke_execution_task
+from gregale.preview.models.invoke_execution_task_request import InvokeExecutionTaskRequest
+from gregale.preview.models.execution_response import ExecutionResponse
 
 
 def test_task_invocation_keeps_retry_identity_and_typed_lineage():

@@ -810,7 +810,7 @@ jobs:
         env:
           POSTGRES_SERVICE_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          if ! grep -qE '^(cmd/gregale/templates/(rest-api-postgres-python/|python_postgres_test.go|embed.go)|pkg/e2etest/postgresstarter/|sdk/python/(faas_sdk/|scripts/sync_binding_starters.py|tests/(async_storage_fixture.py|test_async.*storage))|examples/object-storage-rotation-python/|scripts/ci/test_python_postgres_starter.sh|\.github/workflows/ci(-light)?\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
+          if ! grep -qE '^(cmd/gregale/templates/(rest-api-postgres-python/|python_postgres_test.go|embed.go)|pkg/e2etest/postgresstarter/|sdk/python/(gregale/|scripts/sync_binding_starters.py|tests/(async_storage_fixture.py|test_async.*storage))|examples/object-storage-rotation-python/|scripts/ci/test_python_postgres_starter.sh|\.github/workflows/ci(-light)?\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
             exit 0
           fi
           docker cp "$POSTGRES_SERVICE_CONTAINER:/var/lib/postgresql/data/qualification-server.crt" "$RUNNER_TEMP/python-starter-postgres-ca.pem"
@@ -818,7 +818,7 @@ jobs:
       - name: generated Python storage starter HTTPS and recovery
         if: matrix.shard == 1
         run: |
-          if ! grep -qE '^(cmd/gregale/templates/(object-storage-python/|python_storage_test.go|embed.go)|sdk/python/(faas_sdk/|scripts/sync_binding_starters.py)|scripts/ci/test_python_storage_starter.sh|\.github/workflows/ci(-light)?\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
+          if ! grep -qE '^(cmd/gregale/templates/(object-storage-python/|python_storage_test.go|embed.go)|sdk/python/(gregale/|scripts/sync_binding_starters.py)|scripts/ci/test_python_storage_starter.sh|\.github/workflows/ci(-light)?\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
             exit 0
           fi
           bash scripts/ci/test_python_storage_starter.sh

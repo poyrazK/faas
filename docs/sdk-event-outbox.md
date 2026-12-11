@@ -9,10 +9,10 @@ commit is acknowledged. This connects business changes to
 
 ## Install and migrate
 
-Use the preview entry: `@gregale/sdk-node/preview` or `faas_sdk.preview`. Install
+Use the preview entry: `@gregale/sdk-node/preview` or `gregale.preview`. Install
 `pg` for Node or `psycopg` for Python in the application. No driver is imported by
 the SDK. Generate payload types with `gregale-event-types` or
-`python -m faas_sdk.preview.event_types` from your event contract JSON.
+`python -m gregale.preview.event_types` from your event contract JSON.
 
 Apply `eventOutboxSchema` / `EVENT_OUTBOX_SCHEMA` explicitly in an application
 migration transaction, using the same primary database as your business tables.
@@ -48,7 +48,7 @@ await withEventOutboxTransaction(pool, async tx => {
 
 ```python
 import psycopg
-from faas_sdk.preview import (
+from gregale.preview import (
     EventPublisher, EventPublicationOptions, PsycopgEventOutboxPool,
     with_event_outbox_transaction,
 )
@@ -107,7 +107,7 @@ const status = await outbox.status('import:' + id, {timeoutMs: 1000, signal});
 ```
 
 ```python
-from faas_sdk.preview import EventOutbox, EventOutboxRecoveryOptions
+from gregale.preview import EventOutbox, EventOutboxRecoveryOptions
 outbox = EventOutbox(pool, scope=scope, token=worker_token)
 results = await outbox.recover(EventOutboxRecoveryOptions(timeout=20),
     max_events=100, concurrency=4, on_progress=record_safe_metadata)

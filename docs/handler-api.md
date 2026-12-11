@@ -154,7 +154,7 @@ at rest and never returned by the API.
   installed, a function call runs inside the SDK's request context with no
   wrapper: requests made through `createGregaleFetch` (Node,
   `@gregale/sdk-node`) or `GregaleReleaseTransport` /
-  `AsyncGregaleReleaseTransport` (Python, `faas_sdk`) carry the time left and
+  `AsyncGregaleReleaseTransport` (Python, `gregale`) carry the time left and
   the release, so the callee stops when the caller runs out of time. A
   private function needs `Authorization: Bearer <API key>`. For work that
   does not need an answer now, send a queue message instead.

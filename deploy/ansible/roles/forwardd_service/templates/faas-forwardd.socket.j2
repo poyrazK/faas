@@ -1,0 +1,20 @@
+# {{ ansible_managed }}
+# forwardd's unix listener (connection-survival ADR §1). systemd binds it as
+# faas-forward:faas 0660, which the unprivileged daemon could not do itself
+# (it is in no faas group, ADR §6), and holds it across forwardd restarts.
+[Unit]
+Description=Gregale forwardd listener
+Documentation=https://github.com/poyrazK/faas/blob/main/docs/adr/20261017-connection-survival-across-data-path-restarts.md
+Before=faas-forwardd.service
+
+[Socket]
+ListenStream={{ forwardd_socket_path }}
+SocketUser={{ forwardd_user }}
+SocketGroup=faas
+SocketMode=0660
+FileDescriptorName=forwardd
+Backlog=4096
+Service=faas-forwardd.service
+
+[Install]
+WantedBy=sockets.target

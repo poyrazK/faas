@@ -1,6 +1,6 @@
 """test_sse — unit tests for the SSE parser.
 
-The parser is hand-rolled (`faas_sdk._sse._parse_frame` +
+The parser is hand-rolled (`gregale._sse._parse_frame` +
 `iter_sse` + `aiter_sse`). These tests cover the canonical SSE wire
 shape: field/value pairs separated by `\\n`, terminated by `\\n\\n`;
 comments starting with `:` ignored; multi-line `data:` concatenated
@@ -12,7 +12,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from faas_sdk._sse import SseEvent, aiter_sse, iter_sse, parse_data_json
+from gregale._sse import SseEvent, aiter_sse, iter_sse, parse_data_json
 
 
 def _sse_response(body: bytes) -> httpx.Response:
@@ -78,7 +78,7 @@ def test_parse_frame_returns_none_on_pure_comment_frame() -> None:
     """
     # Hand-test the inner helper by feeding it a buffer with a
     # comment-only frame.
-    from faas_sdk._sse import _parse_frame
+    from gregale._sse import _parse_frame
 
     event, leftover = _parse_frame(": this is a comment\n\n")
     assert event is None

@@ -14,7 +14,7 @@ Stripe object. Thin events require a separate trusted snapshot resolver.
 
 ## Setup and generated types
 
-Upgrade the SDK, opt into `@gregale/sdk-node/preview` or `faas_sdk.preview`, and
+Upgrade the SDK, opt into `@gregale/sdk-node/preview` or `gregale.preview`, and
 configure a native **Stripe app-delivery endpoint** for `/webhooks/stripe` using
 the existing inbound-webhook management API. Pin its UUID, Stripe API version,
 mode and optional connected account. The endpoint's stored-workflow binding is
@@ -32,7 +32,7 @@ Generate the **business event payload** from its contract:
 
 ```sh
 gregale-event-types event-contract.json typescript event-generated.ts
-python -m faas_sdk.preview.event_types event-contract.json python event_generated.py
+python -m gregale.preview.event_types event-contract.json python event_generated.py
 ```
 
 Configure `createStripeWebhookAdapter(contract, definition)` in Node or

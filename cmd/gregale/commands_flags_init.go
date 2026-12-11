@@ -30,7 +30,7 @@ return flags.runRequest(request.headers, async () => {
   return response;
 });`,
 	"python": `import os
-from faas_sdk.preview import GregaleFlags, GregaleFlagsMiddleware
+from gregale.preview import GregaleFlags, GregaleFlagsMiddleware
 
 flags = GregaleFlags(api_url=os.environ["GREGALE_API_URL"])
 app = GregaleFlagsMiddleware(existing_app, flags)  # await flags.start() on startup

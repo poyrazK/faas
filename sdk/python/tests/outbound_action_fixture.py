@@ -10,12 +10,12 @@ from uuid import uuid4
 import httpx
 from compensation_fixture import Gates, ReceiptStore
 
-from faas_sdk.preview.outbound_action_state import OutboundActionActor, OutboundActionError
-from faas_sdk.preview.outbound_actions import OutboundAction
-from faas_sdk.preview.pipeline_state import PipelineScope
-from faas_sdk.preview.pipeline_tool_state import PipelineToolReceipt
-from faas_sdk.preview.stripe_refund_actions import StripeRefundActionProvider, stripe_refund_contract
-from faas_sdk.workflows import run_workflow_invocation
+from gregale.preview.outbound_action_state import OutboundActionActor, OutboundActionError
+from gregale.preview.outbound_actions import OutboundAction
+from gregale.preview.pipeline_state import PipelineScope
+from gregale.preview.pipeline_tool_state import PipelineToolReceipt
+from gregale.preview.stripe_refund_actions import StripeRefundActionProvider, stripe_refund_contract
+from gregale.workflows import run_workflow_invocation
 
 F = json.loads((Path(__file__).resolve().parents[2] / "request-contracts/outbound-actions.json").read_text())
 

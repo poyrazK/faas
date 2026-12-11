@@ -362,7 +362,7 @@ from __future__ import annotations
 
 import os
 
-from faas_sdk.preview.auth import AuthClient, AuthUnavailableError, InvalidTokenError, NoTokenError, bearer_token
+from gregale.preview.auth import AuthClient, AuthUnavailableError, InvalidTokenError, NoTokenError, bearer_token
 
 _url = os.environ.get("GREGALE_AUTH_URL")
 if not _url:

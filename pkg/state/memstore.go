@@ -19585,6 +19585,10 @@ func (m *MemStore) upsertComputeNodeLocked(node ComputeNode, preserveTargetURLOn
 		if preserveTargetURLOnConflict && existing.GatewayTargetURL != nil && n.GatewayTargetURL == nil {
 			n.GatewayTargetURL = existing.GatewayTargetURL
 		}
+		if !preserveTargetURLOnConflict {
+			// Only vmmd's registration writes forward_target_url.
+			n.ForwardTargetURL = existing.ForwardTargetURL
+		}
 	} else if n.ID == "" {
 		n.ID = uuid.NewString()
 	}

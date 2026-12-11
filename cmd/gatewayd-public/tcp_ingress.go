@@ -81,6 +81,11 @@ func startTCPIngress(ctx context.Context, log *slog.Logger, store *state.EdgeSto
 	nodes := gateway.NewNodeClientCache(func(dialCtx context.Context, target string) (*grpc.ClientConn, error) {
 		return overlay.Dial(dialCtx, overlay.New(target), vmmdTLS)
 	}, log).WithRestartNotices(store).WithNodeBinding(computeNodeName(store), dialBoundVMMD(vmmdTLS))
+	// Connection-survival ADR §1, slice 7b: the same forwardd preference as
+	// gatewayd-internal; the vmmd client leaf is the remote one ("all").
+	if nodes.PreferForwardd(os.Getenv(gateway.PreferForwarddEnv), store.ComputeNodeByID, vmmdTLS, os.Getenv("FAAS_NODE_NAME"), nil) {
+		log.Info("gatewayd-public: tcpd forwards prefer forwardd", "mode", os.Getenv(gateway.PreferForwarddEnv))
+	}
 	var certificates *tcpd.FileCertificateProvider
 	closeDependencies := func() {
 		_ = sched.Close()
