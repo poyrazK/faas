@@ -112,7 +112,7 @@ app.use(hooks.middleware()); // or: hooks.handle(req, res) in a plain http serve
 ```
 
 ```python
-from faas_sdk.lifecycle_runtime import LifecycleHooks
+from gregale.lifecycle_runtime import LifecycleHooks
 hooks = LifecycleHooks()
 hooks.recycle_sqlalchemy(engine)  # or hooks.expire_asyncpg(pool)
 app = hooks.asgi(app)             # hooks.wsgi(app) for Flask or Django

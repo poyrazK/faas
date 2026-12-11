@@ -41,7 +41,16 @@ func (h *Handler) BatchCreate(w http.ResponseWriter, r *http.Request, acct state
 	if !httpkit.DecodeJSONLimit(w, r, &body, int64(api.SandboxCreateRequestMaxBytes)) {
 		return
 	}
+	if body.Checkpoint != "" {
+		// ADR-20261209094558 §1.4: N sessions from a checkpoint is a start.
+		api.WriteProblem(w, api.ErrValidation("checkpoint is not a batch_create option; start N sessions from a checkpoint with POST /v1/sandbox-checkpoints/{id}/start {count}"))
+		return
+	}
 	if prob := batchCount(acct.Plan, body.Count); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := batchVolumesProblem(body.Count, body.Volumes); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}

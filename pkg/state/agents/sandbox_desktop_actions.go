@@ -118,6 +118,11 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		if !text(a.Target, api.SandboxDesktopTargetMaxBytes) || strings.HasPrefix(a.Target, "-") {
 			return "open needs target, a file path or URL that does not start with -"
 		}
+	case api.SandboxDesktopActionChooseFile:
+		// Amendment 26: a path the guest types into the file dialog.
+		if !text(a.Target, api.SandboxDesktopTargetMaxBytes) || strings.ContainsAny(a.Target, "\r\n") {
+			return "choose_file needs target, one line: the path of the file to choose"
+		}
 	case "desktop_tree":
 		if a.Scope != "" && !slices.Contains(api.SandboxDesktopTreeScopes, a.Scope) {
 			return "scope must be window (the focused window, the default) or all"

@@ -35,7 +35,7 @@ const desktopActStepsNote = " Several actions you can plan from one screenshot (
 // desktopStepArgs is one of action steps' actions: an act call's action and
 // its fields.
 type desktopStepArgs struct {
-	Action        string   `json:"action" jsonschema:"click, double_click, triple_click, right_click, middle_click, move, drag, mouse_down, mouse_up, scroll, type, key, launch, open or element"`
+	Action        string   `json:"action" jsonschema:"click, double_click, triple_click, right_click, middle_click, move, drag, mouse_down, mouse_up, scroll, type, key, launch, open, element or choose_file"`
 	X             *int     `json:"x,omitempty" jsonschema:"x, as for the call"`
 	Y             *int     `json:"y,omitempty" jsonschema:"y, with x"`
 	ToX           *int     `json:"to_x,omitempty" jsonschema:"drag's end x"`
@@ -47,7 +47,7 @@ type desktopStepArgs struct {
 	Keys          []string `json:"keys,omitempty" jsonschema:"key's keys or chords"`
 	App           string   `json:"app,omitempty" jsonschema:"launch's program"`
 	Args          []string `json:"args,omitempty" jsonschema:"launch's program arguments"`
-	Target        string   `json:"target,omitempty" jsonschema:"open's file path or URL"`
+	Target        string   `json:"target,omitempty" jsonschema:"open's file path or URL, or choose_file's file path"`
 	Ref           int      `json:"ref,omitempty" jsonschema:"element's [ref] from the last tree"`
 	ElementAction string   `json:"element_action,omitempty" jsonschema:"element's action"`
 }

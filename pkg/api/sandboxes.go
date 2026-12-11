@@ -267,6 +267,14 @@ const (
 	// not start its daemon (ADR-20261207161113 §1), for example an image
 	// without a Docker Engine; the session ends with the guest's reason.
 	CodeSandboxDockerUnavailable = "sandbox_docker_unavailable"
+	// CodeSandboxNetworkUpdateUnsupported: a running session's node
+	// predates live network updates (ADR-20261210094342 §2); nothing
+	// changed.
+	CodeSandboxNetworkUpdateUnsupported = "sandbox_network_update_unsupported"
+	// CodeSandboxNetworkUpdatePending: the change is recorded but the VM
+	// did not apply it within SandboxNetworkUpdateWaitSec; it still applies,
+	// or the session closes (ADR-20261210094342 §2).
+	CodeSandboxNetworkUpdatePending = "sandbox_network_update_pending"
 
 	// Exposed ports (ADR-20261027090013 §11).
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
@@ -392,6 +400,15 @@ type CreateSandboxRequest struct {
 	// preset; the session is queued until the image is cached (the
 	// image-run cache, ImageRunCachedImages).
 	Image string `json:"image,omitempty"`
+	// Checkpoint starts the session from a ready checkpoint, by id or name
+	// (ADR-20261209094558 §1.1): it restores the checkpoint's memory and
+	// disk, and takes its source's shape, so the request names no preset,
+	// image, template, size, network or snapshot of its own.
+	Checkpoint string `json:"checkpoint,omitempty"`
+	// Volumes attaches named volumes (ADR-20261209094558 §2.3): one
+	// read-write, or a stored version read-only. At most
+	// SandboxVolumeAttachMax.
+	Volumes []SandboxVolumeAttach `json:"volumes,omitempty"`
 	// Template boots the session from a sandbox template's newest finished
 	// build in place of a preset or image.
 	Template string `json:"template,omitempty"`
@@ -569,9 +586,16 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // read the accessibility tree and act on one of its elements (amendment 9).
 // desktop_steps runs several of the step kinds in order (amendment 23).
 // desktop_find_text reads where text is on the screen (amendment 25).
+// desktop_choose_file chooses a file in the open file dialog (amendment 26).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
 	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
-	"desktop_tree", "desktop_element", SandboxDesktopActionSteps, SandboxDesktopActionFindText}
+	"desktop_tree", "desktop_element", SandboxDesktopActionSteps, SandboxDesktopActionFindText, SandboxDesktopActionChooseFile}
+
+// SandboxDesktopActionChooseFile is the desktop kind that chooses a file in
+// the open file dialog (ADR-20261124075005 amendment 26): the guest types
+// its target, a path (~ the home folder), into the dialog's location field
+// and confirms it, refusing a path that is not there.
+const SandboxDesktopActionChooseFile = "desktop_choose_file"
 
 // SandboxDesktopActionFindText is the desktop kind that answers where a text
 // is on the screen, read by OCR (ADR-20261124075005 amendment 25). A
@@ -593,7 +617,7 @@ const SandboxDesktopActionSteps = "desktop_steps"
 // actions that change the screen; a screenshot, the window list, a tree and
 // steps itself are not steps.
 var SandboxDesktopStepKinds = []string{"desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down", "desktop_mouse_up",
-	"desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_element"}
+	"desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_element", SandboxDesktopActionChooseFile}
 
 // SandboxDesktopTreeScopes are what a desktop tree reads (ADR-20261124075005
 // amendment 9): the focused program's active window, or every program's
@@ -718,7 +742,12 @@ type SandboxEgress struct {
 	SandboxID string `json:"sandbox_id"`
 	Mode      string `json:"mode"`
 	SandboxEgressPolicy
-	Domains []SandboxEgressDomain `json:"domains"`
+	// Revision is the session's network policy revision, which each PATCH
+	// /v1/sandboxes/{id}/network bumps; AppliedRevision is the one its VM
+	// runs (ADR-20261210094342 §6).
+	Revision        int64                 `json:"revision"`
+	AppliedRevision int64                 `json:"applied_revision"`
+	Domains         []SandboxEgressDomain `json:"domains"`
 }
 
 // SandboxEgressDomain is one entry of a session's domain log. A grant names
@@ -889,6 +918,12 @@ type Sandbox struct {
 	Durability        string     `json:"durability,omitempty"`
 	ResumedCold       bool       `json:"resumed_cold,omitempty"`
 	ForkedFrom        string     `json:"forked_from,omitempty"`
+	// CheckpointID is the checkpoint the session started from
+	// (ADR-20261209094558 §1.4).
+	CheckpointID string `json:"checkpoint_id,omitempty"`
+	// Volumes are the named volumes the session attached at create
+	// (ADR-20261209094558 §2.3), on GET /v1/sandboxes/{id} only.
+	Volumes []SandboxVolumeAttachment `json:"volumes,omitempty"`
 	// CreatedByKeyID is the API key that created the session; absent for a
 	// sign-in (ADR-20261209153953 §1).
 	CreatedByKeyID string `json:"created_by_key_id,omitempty"`

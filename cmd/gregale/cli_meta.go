@@ -5819,6 +5819,8 @@ var cliCommands = []cliCommand{
 				{Name: "template", Short: "start from this sandbox template's newest build", Value: "T"},
 				{Name: "kind", Short: "ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 				{Name: "ram-mb", Short: "VM memory in MB, within the plan", Value: "N"},
+				{Name: "checkpoint", Short: "start from this checkpoint's memory and disk; it fixes the session's shape", Value: "NAME"},
+				{Name: "volume", Short: "attach a named volume NAME:/path[:rw|:ro[@VERSION]] (repeatable)", Value: "SPEC"},
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
 				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
 				{Name: "egress-proxy", Short: "a web session leaves through this egress proxy (see sandbox browser proxies)", Value: "NAME"},
@@ -5921,6 +5923,15 @@ var cliCommands = []cliCommand{
 				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
 				{Name: "kind", Short: "the forks' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3"}},
+			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "allow", Short: "allow a domain (repeatable); the rules replace the session's", Value: "DOMAIN"},
+				{Name: "deny", Short: "deny a domain (repeatable); the rules replace the session's", Value: "DOMAIN"},
+				{Name: "clear-rules", Short: "drop the session's own rules, keeping the account's policy", Bool: true},
+				{Name: "credential", Short: "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
+				{Name: "credential-value", Short: "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
+				{Name: "clear-credentials", Short: "remove every brokered credential", Bool: true},
+			}, Notes: []string{"A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account's policy still bounds every rule."},
+				Examples: []string{"gregale sandbox session network $SANDBOX_ID --allow github.com --allow pypi.org", "gregale sandbox session network $SANDBOX_ID --clear-credentials"}},
 			{Name: "port-forward", Short: "Forward a local port to a TCP port inside a session", Positionals: []string{"<id>", "<port>"},
 				Notes: []string{"Each local connection opens a TCP tunnel authorized by the session token; a paused persistent session resumes on the first one."},
 				Flags: []cliFlag{
@@ -5928,6 +5939,53 @@ var cliCommands = []cliCommand{
 					{Name: "address", Short: "local address to listen on (default 127.0.0.1)", Value: "ADDR"},
 				}, Examples: []string{"gregale sandbox session port-forward 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 5432"}},
 			{Name: subRm, Short: "Close a session; its memory and workspace go with it", Positionals: []string{"<id>"}},
+		},
+	},
+	{
+		// ADR-20261209094558 §1.
+		Name:    "sandbox-checkpoints",
+		DocSlug: "sandbox-checkpoints",
+		Short:   "Capture a running session's memory and disk once, then start sessions from it",
+		Subcommands: []cliSub{
+			{Name: subCreate, Short: "Checkpoint a running session and wait until it is ready", Positionals: []string{"<session-id>"}, Flags: []cliFlag{
+				{Name: "name", Short: "the checkpoint's name: lowercase letters, digits and hyphens", Value: "NAME", Req: true},
+				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
+				{Name: "no-wait", Short: "ask and return without waiting", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox checkpoint create 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --name warm"}},
+			{Name: subList, Short: "List checkpoints, newest first"},
+			{Name: subGet, Short: "Show one checkpoint", Positionals: []string{"<name>"}},
+			{Name: "start", Short: "Start sessions from a ready checkpoint, all or none", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
+				{Name: "kind", Short: "the sessions' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
+				{Name: "label", Short: "label K=V (repeatable; default: the checkpoint's)", Value: "K=V"},
+			}, Examples: []string{"gregale sandbox checkpoint start warm --count 5"}},
+			{Name: subRm, Short: "Delete a checkpoint; sessions started from it keep running", Positionals: []string{"<name>"}},
+		},
+	},
+	{
+		// ADR-20261209094558 §2.
+		Name:    "sandbox-volumes",
+		DocSlug: "sandbox-volumes",
+		Short:   "Named volumes sessions share: one writer, or many readers of a version",
+		Subcommands: []cliSub{
+			{Name: subCreate, Short: "Create an empty named volume", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "size-gb", Short: "the volume's size in GB, within the plan", Value: "N", Req: true},
+				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
+			}, Examples: []string{"gregale sandbox volume create data --size-gb 10",
+				"gregale sandbox session create --volume data:/data",
+				"gregale sandbox session create --count 4 --volume data:/data:ro"}},
+			{Name: subList, Short: "List named volumes, newest first"},
+			{Name: subGet, Short: "Show one named volume", Positionals: []string{"<name>"}},
+			{Name: "versions", Short: "List a volume's stored versions, newest first", Positionals: []string{"<name>"}},
+			{Name: "publish", Short: "Have the volume's writer store a version now, for readers to start on", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "no-wait", Short: "ask and return without waiting for the version", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox volume publish data"}},
+			{Name: "resize", Short: "Grow a volume no session writes; it never shrinks", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "size-gb", Short: "the new size in GB", Value: "N", Req: true},
+			}},
+			{Name: subRm, Short: "Delete a volume no live session attaches", Positionals: []string{"<name>"}},
 		},
 	},
 	{

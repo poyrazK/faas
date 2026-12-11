@@ -549,6 +549,8 @@ var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
 var SandboxSessionPoll = &sandboxSessionPoll
+var SandboxCheckpointPoll = &sandboxCheckpointPoll
+var SandboxVolumePoll = &sandboxVolumePoll
 
 // SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
 func SandboxPortForward(ctx context.Context, apiURL, token, id string, port int, ln net.Listener) error {
@@ -3756,6 +3758,11 @@ var ServeCompletedRestart = serveCompletedRestart
 // SandboxCredentialFlags exposes sandboxCredentialFlags (ADR-20261208174206).
 func SandboxCredentialFlags(groups, inline []string, getenv func(string) (string, bool)) ([]api.SandboxCredential, error) {
 	return sandboxCredentialFlags(groups, inline, getenv)
+}
+
+// SandboxNetworkRequest exposes sandboxNetworkRequest (ADR-20261210094342).
+func SandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
+	return sandboxNetworkRequest(allow, deny, clearRules, creds, clearCreds)
 }
 
 // SandboxJobSecretRefs exposes sandboxJobSecretRefs.

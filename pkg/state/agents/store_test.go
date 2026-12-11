@@ -146,7 +146,15 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261122132055 memory delta amendment: capture delta bases.
 		"20261210095318100_sandbox_capture_delta_base.sql",
 		// ADR-20261209153953: creator key, budget charges.
-		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql"} {
+		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql",
+		// ADR-20261209153953 amendment 1: close reasons.
+		"20261210204129100_sandbox_session_close_reason.sql", "20261210204129200_sandbox_session_close_reason_validate.sql",
+		// ADR-20261209094558 §1: checkpoints.
+		"20261211072955100_sandbox_checkpoints.sql", "20261211072955200_sandbox_checkpoints_validate.sql",
+		// ADR-20261209094558 §2: named volumes.
+		"20261211072955300_sandbox_named_volumes.sql",
+		// ADR-20261210094342: live network revisions.
+		"20261211091145100_sandbox_network_revision.sql", "20261211091145200_sandbox_network_revision_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

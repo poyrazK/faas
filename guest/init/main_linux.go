@@ -44,8 +44,8 @@ const (
 	layerMount         = "/overlay"
 	newRoot            = "/overlay/merged"
 	builderPATH        = "/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	railpackMiseSource = "/usr/local/lib/faas/mise/mise-2026.7.6"
-	railpackMiseTarget = "/tmp/railpack/mise/mise-2026.7.6"
+	railpackMiseSource = "/usr/local/lib/faas/mise/mise-2026.12.3"
+	railpackMiseTarget = "/tmp/railpack/mise/mise-2026.12.3"
 
 	// Sidecar roots are mounted read-only; /tmp is their only platform-owned
 	// writable filesystem. Keep inherited sidecars bounded even when their
@@ -1065,8 +1065,9 @@ func hasNameserver(data []byte) bool {
 }
 
 // ensureRailpackMise seeds Railpack's tmpfs-backed cache with the musl mise
-// binary shipped in the builder image. Railpack 0.31.1 downloads the glibc
-// linux-x64 asset by default, which cannot execute in the Alpine rootfs.
+// binary shipped in the builder image. The name must be the mise version
+// Railpack pins (core/mise/version.txt); on a mismatch Railpack downloads its
+// own copy on every build, beside this one in the same tmpfs.
 func ensureRailpackMise() error {
 	return stageExecutable(railpackMiseSource, railpackMiseTarget)
 }
@@ -2107,7 +2108,7 @@ func seedBuildEntropy() error {
 // images/builder-base.Dockerfile. Pin the multi-architecture index so the
 // builder's plan generator and BuildKit frontend cannot drift independently
 // when upstream moves the latest tag.
-const railpackFrontendRef = "ghcr.io/railwayapp/railpack-frontend:v0.38.0@sha256:b66c90368efcf6f2966cfa504cdbde93af7ba6092d676e0c7604cbc5ddf3acec"
+const railpackFrontendRef = "ghcr.io/railwayapp/railpack-frontend:v0.46.1@sha256:b496b103f716c43992c61bb525411f505942136811c336b30329421a038a59ef"
 
 // buildArgv constructs the build-engine argv for one BuildManifest. The
 // Dockerfile framework uses buildctl directly. Railpack first prepares its

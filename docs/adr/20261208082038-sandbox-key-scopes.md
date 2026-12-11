@@ -89,6 +89,56 @@ and `sandboxes:write`.
 - A headless agent that only needs a computer no longer holds deploy
   authority.
 - MCP browser sign-in (`MCPGrantableScopes`) does not offer the new scopes in
-  this change; a consent page entry can follow.
+  this change; amendment 2 adds `sandboxes:write` to it.
 - Removing `deploy:write` from the sandbox surfaces would need its own
   deprecation release; it is not planned.
+
+## Amendment 1 (2026-12-10): headless default stays `core`, with a hint
+
+Owner decision 2026-12-10 ("opt-in + hint"). Headless agents could not find
+sandboxes, because `--headless` and `--ci` default to the `core` toolset. The
+default does not change: adding the sandbox tools to every headless agent would
+widen what an unattended key does without anyone choosing it. Instead, when the
+selected toolsets include neither `sandbox` nor `all`,
+`gregale mcp connect --headless` prints a hint (and returns it as
+`sandbox_hint` in JSON) and `--ci` adds it to its next steps. The hint names
+the rerun with the selected toolsets plus `sandbox` and says that
+`--toolsets sandbox` alone mints a key that cannot deploy.
+
+## Amendment 2 (2026-12-10): browser sign-in can grant `sandboxes:write`
+
+Owner decision 2026-12-10. A person connecting an agent through MCP browser
+sign-in could give it sandboxes only together with deploy access. Now:
+
+- `sandboxes:write` is a grantable hosted MCP scope (`MCPGrantableScopes`) and
+  takes bit 8 of the sign-in code's scopes (`MCPCodeScopes`, after
+  `approvals:connect` at bit 7). The two-digit `MC2` field holds 8 bits, so a
+  code with bit 8 or higher uses a three-digit form, `MC3` + three hex digits
+  + 64 hex digits; the prefix stays part of the code's hash, so the scope set
+  cannot be changed. One- and two-digit codes are unchanged.
+- The consent page's optional access offers "Start sandboxes", unticked
+  (sandboxes stay opt-in, as in amendment 1, an exception to the
+  every-permission-ticked rule of ADR-20261127160000 §6). It may accompany a
+  connection without deploy access; such a connection lists the sandbox write
+  tools and nothing that deploys. With deploy access it adds nothing new:
+  `deploy:write` already reaches the sandbox routes.
+- An organization's agent policy may list `sandboxes:write`. A policy that
+  allows `deploy:write` allows it too, so policies saved before it existed
+  keep their sandbox writes; a policy without `deploy:write` can now allow
+  sandboxes alone.
+- `org_agent_policies.allowed_scopes` gets a wider CHECK covering every
+  grantable scope. The original CHECK allowed only `deploy:write`,
+  `secrets:request`, `storage:manage` and `postgres:manage`, so saving a
+  policy that listed `env:write`, `usage:read` or `data:read` failed on
+  Postgres; the replacement fixes that too.
+
+Compatibility: an N-1 apid refuses an `MC3` code request with 400; the
+hosted bridge then signs in without the sandbox capability, and the review
+page does not list it. While apid replicas of N and N-1 both serve, an `MC3`
+code minted on N and approved or exchanged on N-1 fails as an invalid code;
+the person starts the connection again. The window lasts one apid rollout
+and only affects people who ticked sandboxes. In the same window, an
+organization's default policy read from apid N lists `sandboxes:write`; a
+client that saves that list back to an N-1 replica gets 400 for the unknown
+scope and saves again after the rollout. Codes without the sandbox
+capability are unchanged.

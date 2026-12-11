@@ -51,7 +51,7 @@ try {
 ```
 
 Python has `capture_crash_snapshot` / `acapture_crash_snapshot` in
-`faas_sdk`, Go has `preview.CaptureCrashSnapshot`. Any language can call the
+`gregale`, Go has `preview.CaptureCrashSnapshot`. Any language can call the
 endpoint directly from inside the instance:
 
 ```sh

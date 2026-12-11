@@ -876,6 +876,11 @@ const SelfVerifiedRouteFailuresPerIPPerMinute = 30
 // quota.
 const AppWebhookMaxInFlightPerAccount = 16
 
+// AccountWebhookEventFilterMax caps how many events one account webhook
+// receiver's filter may name (ADR-20261210083328). The app_webhooks_scope_chk
+// constraint holds the same number; every account event fits under it.
+const AccountWebhookEventFilterMax = 24
+
 // WebhookSecretRotationOverlap is how long a rotated webhook secret stays
 // valid beside its replacement (ADR-20261101093517): outbound deliveries
 // carry a second signature made with it, and inbound generic endpoints
@@ -11044,6 +11049,20 @@ const (
 	// exploit scan cannot crowd out the events of customers' own rules.
 	EdgeWAFEmergencyEventsPerRuleApp = 10
 	EdgeWAFEmergencyEventsMax        = 500
+	// EdgeWAFMatchLocationsMax is how many match locations (VARIABLE or
+	// VARIABLE:key) a detection event names, and
+	// EdgeWAFMatchLocationKeyMaxBytes the longest key a location keeps;
+	// a longer key is left off (ADR-831 amendment 27). edge_rule_events
+	// checks both.
+	EdgeWAFMatchLocationsMax        = 8
+	EdgeWAFMatchLocationKeyMaxBytes = 64
+	// EdgeWAFBodyBrotliMaxWindowBits is the largest brotli window (log2)
+	// the gateway decodes before an in-path check. A decoder fills its ring
+	// buffer before it yields output, so a 14-byte stream declaring a 16 MiB
+	// window costs ~50 ms of CPU for the first 64 KiB, and 4 MiB (22, the
+	// brotli CLI and Go writer default) ~7 ms. A larger window is scored as
+	// sent (ADR-20261202210153 amendment 10).
+	EdgeWAFBodyBrotliMaxWindowBits = 22
 	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
 	// must be before suggestions offer to switch it to block
 	// (ADR-20261020105000 amendment 2). The review behind the offer reads
@@ -13075,6 +13094,16 @@ var (
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
 	SandboxEgressRefusedLogMax = 1000
+	// SandboxNetworkUpdateWaitSec bounds how long PATCH
+	// /v1/sandboxes/{id}/network waits for the running VM to apply the
+	// change (ADR-20261210094342 §2); past it apid answers
+	// sandbox_network_update_pending and the change still applies or the
+	// session closes.
+	SandboxNetworkUpdateWaitSec = 20
+	// SandboxNetworkApplyTimeoutSec bounds how long agentd waits for vmmd's
+	// answer to a network frame before it closes the session
+	// (ADR-20261210094342 §4).
+	SandboxNetworkApplyTimeoutSec = 30
 	// SandboxCredentialsMax bounds a session's brokered credentials
 	// (ADR-20261208174206 §1); SandboxCredentialHostsMax each one's hosts,
 	// SandboxCredentialValueMaxBytes its value, and SandboxCredentialFieldsMax
@@ -13227,6 +13256,26 @@ var (
 	// clients wait for every session of a batch to run, so a larger batch
 	// would leave some queued until the clients gave up on all of it.
 	SandboxBatchCreateMax = [4]int{0, 2, 5, 20}
+	// SandboxCheckpointsMax bounds an account's checkpoints
+	// (ADR-20261209094558 §1.6); each keeps a live capture and its volume
+	// backup until deleted, metered as sandbox storage. Failed ones count
+	// until deleted. SandboxCheckpointCaptureSec bounds how long a checkpoint
+	// waits for its capture and SandboxCheckpointUploadSec for the shared
+	// store to hold it before it fails.
+	SandboxCheckpointsMax       = [4]int{0, 3, 20, 100}
+	SandboxCheckpointCaptureSec = 600
+	SandboxCheckpointUploadSec  = 3600
+	// SandboxNamedVolumesMax bounds an account's named volumes and
+	// SandboxVolumeAttachMax the named volumes one session attaches
+	// (ADR-20261209094558 §2.6). A named volume's size is bounded by
+	// SandboxVolumeMaxGB. Versions younger than SandboxVolumeVersionKeepHours
+	// are kept beside the newest one and those a session or checkpoint names.
+	SandboxNamedVolumesMax        = [4]int{0, 5, 20, 100}
+	SandboxVolumeAttachMax        = [4]int{0, 2, 4, 8}
+	SandboxVolumeVersionKeepHours = 24
+	// SandboxVolumeMountPathMax bounds a named volume's mount path: the
+	// paths ride the guest's kernel command line.
+	SandboxVolumeMountPathMax = 96
 	// SandboxVolumeMaxGB bounds a persistent session's workspace volume, and
 	// SandboxVolumeDefaultGB is its size when create names none (§4). A
 	// running volume is backed up every SandboxVolumeBackupSec.
@@ -22809,12 +22858,20 @@ const UnclaimedDeployTTLDefault = UnclaimedDeployTTLHoursDefault * time.Hour
 // node uploads it for up to SandboxCaptureUploadSec, then leaves its copy to
 // eviction; agentd deletes a used capture only after that window. A resume
 // refused for want of its capture's node is claimed again after
-// SandboxResumeRetrySec.
+// SandboxResumeRetrySec. A session that writes named volumes uploads their
+// pause versions before it reports the pause (ADR-20261209094558 §2.5), so
+// its pause may take SandboxNamedVolumePauseSecPerGB longer per GB it writes.
+//
+// A resume pinned to its pause's node for a named volume that has no pause
+// version waits SandboxPinnedResumeWaitSec for that node, then boots from the
+// newest version without the capture.
 const (
-	SandboxPauseTimeoutSec      = 600
-	SandboxPersistentOverrunSec = 1800
-	SandboxCaptureUploadSec     = 86_400
-	SandboxResumeRetrySec       = 30
+	SandboxNamedVolumePauseSecPerGB = 15
+	SandboxPinnedResumeWaitSec      = 1800
+	SandboxPauseTimeoutSec          = 600
+	SandboxPersistentOverrunSec     = 1800
+	SandboxCaptureUploadSec         = 86_400
+	SandboxResumeRetrySec           = 30
 )
 
 // On-demand schema runs (ADR-20261201151132, `gregale postgres migrate`), on

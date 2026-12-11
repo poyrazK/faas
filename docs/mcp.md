@@ -53,6 +53,7 @@ still follows connection consent, including separate per-app diagnostic access:
 | Write access | Deploys, promotion, rollback, restart, scaling, custom domains and crons |
 | Non-secret configuration | Variable changes and configuration rollback (`env:write`) |
 | Usage and costs | App-attributed cost reads (`usage:read`), including on a read-only connection |
+| Start sandboxes | The sandbox tools (create, run commands and code, files, close) with `sandboxes:write`, including on a connection without deploy access. Unticked by default; select the **Run code in sandboxes** tools as well |
 | Ask me for secrets | `gregale_request_secret`, `gregale_get_secret_request` |
 | Buckets | `gregale_plan_bucket` |
 | Redis-compatible caches | `gregale_plan_redis` |
@@ -125,6 +126,12 @@ of those tools are listed.
 An agent that only needs a sandbox gets a key without deploy access:
 `gregale mcp connect --headless --toolsets sandbox` mints `agent` and
 `sandboxes:write`, and `--ci --toolsets sandbox` does the same.
+
+Sandboxes stay opt-in for headless agents: the default toolset is `core`, so a
+plain `--headless` or `--ci` connection lists no sandbox tools. Those commands
+then print a hint, also returned as `sandbox_hint` in `--json` output, naming
+the rerun that adds them, such as `--headless --toolsets core,sandbox`. That key
+keeps deploy access and can also start sandboxes.
 
 The key reaches every app in its account. Agent keys expire after 90 days by
 default; rotate them like any key. Revoking the key ends the agent's access at
@@ -239,7 +246,8 @@ gregale org agent policy set --org acme --agents deny
 ```
 
 The capabilities are `deploy:write`, `secrets:request`, `storage:manage`,
-`postgres:manage`, `env:write`, `usage:read` and `data:read`;
+`postgres:manage`, `env:write`, `usage:read`, `data:read` and
+`sandboxes:write` (a policy that allows `deploy:write` allows sandboxes too);
 `--capabilities ""` makes agents read-only. An organization
 that never set a policy allows agents with every capability. The policy
 applies to hosted MCP connections and to organization keys with the `agent`
@@ -1282,6 +1290,14 @@ person solves in the live view. Text answers keep 20,000 characters unless
 (`browser_evaluate`, `browser_run_code_unsafe`) are not offered; run code
 with `gregale_run_sandbox_command`. The same calls are kind `mcp` on
 `POST /v1/sandboxes/{id}/actions`, with `tool` and `arguments`.
+
+An agent's harness does not need to poll these sessions. Sessions publish
+`sandbox.ready`, `.paused`, `.resumed` and `.ended`, and jobs, actions and
+browser recordings publish `sandbox.job.finished`, `sandbox.action.finished`
+and `sandbox.recording.finished`, to the account's event bus and to account
+webhooks. Each carries the session's labels, so pass a label on
+`gregale_create_sandbox` to route them. See
+[account webhooks](account-release-webhooks.md#sandbox-events).
 
 ## Build and publish tools
 
@@ -6308,7 +6324,8 @@ Operate it with:
   The `gregale_management_mcp_*` series have no account, grant or app labels.
 - **Sign-up funnel:** `gregale_management_mcp_consent_total{step}` counts
   connections reaching each consent step (`started`, `sign_in_started`,
-  `signed_in`, `approved`, `denied`). apid's `apid_signups_total{method,source}`
+  `signed_in`, `approved`, `denied`); `sandboxes_unavailable` counts sign-ins
+  that went on without a ticked sandbox capability because apid refused it. apid's `apid_signups_total{method,source}`
   counts new accounts; `source="agent"` marks sign-ups that continued to an
   agent's approval. Each new account also gets an `auth.signup` audit event.
 - **Alerts:** `FaasHostedMCPDown`, `FaasHostedMCPRestarting` and

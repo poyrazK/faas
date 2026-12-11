@@ -48,7 +48,8 @@ func (q *Queries) ListEdgeRuleEventRuleIDs(ctx context.Context, db DBTX, arg Lis
 const listEdgeRuleEvents = `-- name: ListEdgeRuleEvents :many
 
 SELECT id, rule_id::text AS rule_id, app_id::text AS app_id, occurred_at, outcome, request_id, method, host, path,
-       coalesce(host(client_ip), '')::text AS client_ip, country, user_agent, waf_rule_ids, waf_categories, waf_score
+       coalesce(host(client_ip), '')::text AS client_ip, country, user_agent, waf_rule_ids, waf_categories, waf_score,
+       waf_match_locations
 FROM edge_rule_events
 WHERE app_id = $1::text::uuid
   AND occurred_at >= $2::timestamptz
@@ -76,21 +77,22 @@ type ListEdgeRuleEventsParams struct {
 }
 
 type ListEdgeRuleEventsRow struct {
-	ID            int64
-	RuleID        string
-	AppID         string
-	OccurredAt    pgtype.Timestamptz
-	Outcome       string
-	RequestID     string
-	Method        string
-	Host          string
-	Path          string
-	ClientIp      string
-	Country       string
-	UserAgent     string
-	WafRuleIds    []int32
-	WafCategories []string
-	WafScore      int32
+	ID                int64
+	RuleID            string
+	AppID             string
+	OccurredAt        pgtype.Timestamptz
+	Outcome           string
+	RequestID         string
+	Method            string
+	Host              string
+	Path              string
+	ClientIp          string
+	Country           string
+	UserAgent         string
+	WafRuleIds        []int32
+	WafCategories     []string
+	WafScore          int32
+	WafMatchLocations []string
 }
 
 // ADR-960/964 edge-rule events, read newest first for one app.
@@ -133,6 +135,7 @@ func (q *Queries) ListEdgeRuleEvents(ctx context.Context, db DBTX, arg ListEdgeR
 			&i.WafRuleIds,
 			&i.WafCategories,
 			&i.WafScore,
+			&i.WafMatchLocations,
 		); err != nil {
 			return nil, err
 		}

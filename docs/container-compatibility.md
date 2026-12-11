@@ -12,226 +12,56 @@ gregale deploy check --image registry.example.com/team/api@sha256:<digest>
 gregale deploy --image registry.example.com/team/api@sha256:<digest>
 ```
 
-For a private registry you are already logged in to with `docker login`, add
-`--docker-config ~/.docker` to `deploy --image`, `deploy check` or `doctor`; see
-[registry credentials](registry-credentials.md).
-
-An image that exists only on your machine deploys without a registry:
-
-```sh
-gregale deploy --local-image team/api:dev        # runs `docker image save`
-gregale deploy --image-archive api.tar           # a file from `docker save -o api.tar team/api:dev`
-```
-
-The CLI converts the saved image into a single-image Linux/amd64 OCI archive
-and uploads it through the resumable upload session. The archive may be as
-large as your plan's app layer (256 MB Free, 512 MB Hobby, 1 GB Pro, 2 GB
-Scale); larger images fail with `source_too_large`. Nothing is built: the image
-deploys exactly as saved. Set `GREGALE_DOCKER=podman` to save with a
-Docker-compatible client other than `docker`. Apps that require signed images
-and function apps only accept registry images. Pushing to a registry is still
-faster for large images and is the better choice in CI. A redeploy of the
-same app uploads only the layers its previous local image did not have, so
-changing the top layer of a large image sends just that layer; the CLI prints
-how many layers it reused, and falls back to a full upload if the previous
-image changed meanwhile. Local image deploys are
-being released gradually; an account without them gets "Local image deploys
-unavailable" and can deploy through a registry instead.
+Add `--docker-config ~/.docker` for a private registry you are signed in to
+([registry credentials](registry-credentials.md)). An image that exists only
+on your machine deploys without a registry with
+`gregale deploy --local-image` or `--image-archive`. See
+[Deploy a Docker image](container-deploy-image.md).
 
 ### Compose projects from local images
 
-A Compose project deploys from your local Docker with `--local-images`:
+`gregale deploy --local-images` builds a Compose project's images with your
+local Docker and uploads them, and the atomic release flags (`--atomic`,
+`--verify`, `--migrate`) work with it. Add `--boot` to check every image on
+your machine first. See
+[a Compose project from your machine](container-deploy-image.md#a-compose-project-from-your-machine).
 
-```sh
-gregale deploy --local-images                    # in the directory with compose.yaml
-gregale deploy --local-images --only api,web     # a subset of services
-```
+## Guides
 
-The CLI runs `docker compose build` for every selected service with `build:`,
-and also supplies every `image:` service whose tag exists only on this machine
-(it has no registry digest; Podman's `localhost/` digests count as local).
-Docker's containerd image store records a digest for images you build too, so
-there an `image:` tag looks pulled and Gregale pulls it from its registry;
-give such a service `build:` instead. Registry images are pulled by Gregale as before,
-and datastores such as Postgres or Redis stay managed services. The CLI plans
-the project first and uploads nothing unless the server accepts every local
-image; then it saves, converts and uploads each image, and one apply deploys
-them together with the rest of the project. One deploy supplies at most 32
-services this way, and each image counts against the app layer limit of your
-plan. Running the deploy again after rebuilding an image deploys the new
-image even when the Compose source did not change. `--local-images` cannot be combined with the other
-image or source flags.
+- [Deploy a Docker image](container-deploy-image.md)
+- [Check that an image boots before deploying](container-boot-check.md)
+- [How a container runs on Gregale](container-runtime.md)
+- [Random numbers and unique IDs after a snapshot restore](container-randomness.md)
+- [Docker health checks on Gregale](container-healthchecks.md)
+- [Build options in a Compose file](compose-build-options.md)
+- [Process, files and limits for a Compose service](compose-runtime-settings.md)
+- [Which Docker Compose keys Gregale supports](compose-keys.md)
+- [Fix a container that runs in Docker but not on Gregale](container-troubleshooting.md)
 
-An atomic release (`--atomic`, `--safe`, `--verify`, `--migrate` and the
-other release flags) works with `--local-images`: each uploaded image is
-staged dark with the rest of the project and cut over together, and a
-`--migrate` release command runs in the uploaded image. The release may mix
-`build:` services, local `image:` tags and registry images; registry tags are
-pinned to digests when the release is planned (see
-[project releases](project-releases.md#release-compose-images-and-source-together)). `--dry-run` and
-`--diff` show the plan, with each local-image service marked
-`image=from this machine (--local-images)`, without building or uploading
-anything; check the images themselves with `gregale doctor --boot`. An
-`image:` service's Compose `command:` and `entrypoint:` apply to its uploaded
-image as they would to a pulled one.
-
-```sh
-gregale deploy --local-images --dry-run          # the plan, nothing built
-gregale deploy --local-images --atomic --verify  # one coordinated release
-```
-
-Add `--boot` to check the image on your machine first:
-
-```sh
-gregale deploy --local-image team/api:dev --boot --healthcheck-path /healthz
-```
-
-It runs the same checks as `doctor --boot` (below) before the image is saved
-or uploaded, with the deployment's `--healthcheck-path`, the RAM of its
-`--size` (else the app's, or a new app's default) and the app's public host
-when the app exists. A crash, a listener on the wrong address or
-port, an out-of-memory kill or a failing health check stops the deploy with the
-findings, and nothing is uploaded; warnings are printed and the deploy goes on.
-`--boot-env-file FILE` passes variables the app needs to start to the local
-container only; set them on the app with `gregale env` or `gregale secrets` for
-the deployment. A worker or job (`--execution-mode`, or `gregale.yaml`) is
-checked without HTTP, and a `--healthcheck-grpc` deploy with gRPC health, as
-described below. `--boot` is refused with `--create-only`.
-Pressing Ctrl-C during the check stops the deploy.
+Deploying a Compose project or monorepo, and calls between its services, are
+covered under [multi-service apps](multi-service-apps.md#guides).
 
 ## Boot the image locally before deploying
 
 `doctor` and `deploy check` read image metadata only. Add `--boot` to also run
-the image with your local Docker, the way Gregale starts it: as linux/amd64, with
-`PORT` set to the serving port (the single exposed TCP port, otherwise 8080).
+the image with your local Docker, the way Gregale starts it, and catch a
+crash, a listener on the wrong address or port, an out-of-memory kill or a
+failing health check before you deploy:
 
 ```sh
 gregale doctor --image ghcr.io/acme/api:1.2 --boot
 gregale deploy check --image ghcr.io/acme/api:1.2 --boot --env-file .env
 ```
 
-It reports whether the container started or crashed (with its last output),
-answered `GET /` on `0.0.0.0:$PORT`, and was still running 10 seconds after it
-started. When nothing answers, it reads the container's listening sockets and
-names the mistake, such as a server bound to `127.0.0.1` or to a port other
-than `$PORT`; that diagnosis needs `cat` in the image. Pass the variables the
-app needs to start with `--env-file` (docker env-file format).
-
-A worker or job serves no HTTP. Pass `--execution-mode worker` or
-`--execution-mode job` (with `--app SLUG`, an existing worker or job app is
-checked as one without it) and the boot publishes no port and judges the
-process as Gregale does when it first boots a deployment: a process still
-running at the end of Gregale's observation window (the report shows its
-length) is a working worker, a job that exited 0 has completed, and any other
-exit is a startup failure. A worker that exits 0 is a warning, since it would
-stop instead of working; a job still running at the end of the window passes.
-
-The process runs for real on your machine: a job does its whole task, and a
-worker takes real work until the window ends and the container is removed.
-Pass env that points at test resources, never production credentials.
-
-Pass `--healthcheck-path /healthz` (the path you deploy with) to probe the
-app's readiness route instead of `/`. Gregale routes to an instance only once
-that path answers 2xx (after redirects), so `--boot` keeps polling it through
-the startup window and fails with `boot_health_failed` if it never passes. A
-redirect within the container is followed; one elsewhere, such as to the public
-`https://` URL, fails the check, as it does on Gregale. Gregale's probe sends the
-app's public host and `X-Forwarded-Proto: https`; with `--app SLUG` the boot
-sends that app's host too. Without it, a 400 is only a warning, because an app
-that allow-lists its host names (Django `ALLOWED_HOSTS`, Rails `config.hosts`)
-refuses the local address. Without a health path, any answer on `/` counts, as
-it does for readiness by connection.
-
-A gRPC service that deploys with `--healthcheck-grpc` is checked the same way
-with `--boot --healthcheck-grpc [--healthcheck-grpc-service NAME]`: the boot
-calls the standard `grpc.health.v1.Health/Check` over plaintext gRPC on
-`$PORT`, as Gregale's readiness probe does, and passes once it answers
-`SERVING`. It fails with `boot_grpc_health_missing` when the server does not
-implement the health service, `boot_grpc_service_unknown` when the health
-server does not know the service name, and `boot_grpc_health_failed` when it
-answers but never `SERVING` within the startup window. A server that serves
-only TLS is reported too: Gregale terminates TLS at its edge and probes the
-app in plaintext.
-
-An image with a `HEALTHCHECK` also gets it run by Docker, every second, with the
-retries scaled so the failure budget (retries × interval) stays the image's:
-an image checked every 30 s with 3 retries can fail for 90 s before it is
-unhealthy, as on Gregale. The start period is unchanged. `boot-healthcheck`
-reports healthy as soon as a check passes; after the startup window it reports
-unhealthy, or still within its retries, with the last check's output.
-
-The container gets the memory the app would get on Gregale, with no swap: the
-RAM of the app named with `--app`, otherwise your plan's default for a new app
-(512 MB when you are not signed in); `--ram MB` sets it directly. An app that
-needs more memory crashes with `boot_oom_killed` here instead of after the
-deploy. Give the app more RAM with `gregale app update APP --ram MB`. The guest
-kernel on Gregale uses a little of the app's RAM, so leave some headroom. The container is
-removed afterwards, and nothing runs on Gregale. On an Apple silicon Mac, Docker
-runs the amd64 image under emulation, so startup is slower than on Gregale.
-Set `GREGALE_DOCKER=podman` to use another Docker-compatible client.
-
-An image that exists only on your machine is checked too. When the registry
-cannot serve `--image`, `doctor` and `deploy check` read the image from your
-local Docker store (`docker image inspect`, linux/amd64 variant first) and run
-the same metadata checks on it; `--boot` then uses its serving port. The
-registry failure stays as a warning, because `deploy --image` pulls from the
-registry: deploy such an image with `gregale deploy --local-image`. The size
-check uses the unpacked size Docker reports. A registry that has the image but
-answers with the wrong platform or a malformed manifest is reported as is.
+See [Check that an image boots before deploying](container-boot-check.md)
+for health paths, workers and jobs, gRPC, memory and local-only images.
 
 ### Boot a Compose project locally
 
-In a directory with a Compose file, `--boot` checks the whole project with
-your local Docker:
-
-```sh
-gregale doctor --boot                          # every service Gregale would deploy
-gregale doctor --boot --env-file boot.env      # plus values for the boot only
-gregale deploy --local-images --boot           # the same check before anything is uploaded
-```
-
-It builds the `build:` services for linux/amd64, pulls the `image:` ones, and
-runs each service as Gregale would start it, with the checks above per
-service: it starts, listens on `0.0.0.0:$PORT`, answers its readiness probe or
-`/` (a worker must keep running and a job exit 0), passes its Compose or image
-HEALTHCHECK and stays up. Each service runs under its Compose memory limit,
-else `--ram` (`--size` for deploy), else the plan default. Every check names
-its service. A service Gregale builds from source, with no Dockerfile or
-image, is skipped with a "not checked locally" note.
-
-The project's datastores (Postgres, MySQL, Redis and the other images Gregale
-treats as datastores) run as throwaway containers from their Compose
-definitions, on a private network, with no volumes and no published ports.
-The boot waits for a datastore's healthcheck when it has one. Every
-container and the network are removed afterwards, also on failure or Ctrl-C.
-
-Each service gets:
-
-- its Compose environment (resolved by `docker compose config`, `env_file`
-  included), less `PORT` and the `GREGALE_` keys Gregale sets;
-- for a datastore it reaches only by the conventional key (`DATABASE_URL`
-  with `depends_on: [db]`), a URL to the local datastore built from the
-  datastore's own environment (`POSTGRES_USER`, `POSTGRES_PASSWORD`,
-  `POSTGRES_DB`, the MySQL/MariaDB equivalents, or `redis://db:6379`);
-- `GREGALE_SERVICE_<NAME>_URL` and `_HOST` for each service it depends on;
-- `PORT`, the serving port (the first Compose `ports:` target, else the
-  image's exposed port, else 8080);
-- the values from `--env-file` (`--boot-env-file` for deploy), which win over
-  the Compose ones. Env values are passed to Docker through its environment,
-  never on its command line, and nothing in the file is uploaded.
-
-A service that booted with Compose values Gregale does not import (values
-without `x-gregale-env-import: true`, `env_file` values, secrets) gets a
-`boot-env` warning naming them, so a project that works only because of local
-values says so. Set them with `gregale env set --app APP KEY=VALUE`.
-
-The local boot differs from Gregale in a few ways. `GREGALE_SERVICE_<NAME>_URL`
-points at the service's own port (`http://api.svc.gregale:8080`) instead of
-Gregale's service proxy port 10081, and `_HTTPS_URL` is not set; an app that
-reads the injected variable works either way. Each service also answers as
-`<name>` and `<name>.svc.gregale` on the boot network. Managed datastore
-versions and extensions, scale-to-zero, snapshots and private HTTPS are not
-reproduced.
+In a directory with a Compose file, `gregale doctor --boot` builds and runs
+every service Gregale would deploy, with throwaway datastores on a private
+network. See
+[boot a whole Compose project](container-boot-check.md#boot-a-whole-compose-project).
 
 Gregale preserves the OCI/Docker process model. Image metadata supplies the
 entrypoint, command, environment, working directory, user, health check, stop
@@ -317,113 +147,22 @@ logs and metrics, snapshots, autoscaling, and scale-to-zero.
 
 ## Runtime environment
 
-The process starts in the environment a container runtime provides:
-
-| | Gregale | Docker |
-|---|---|---|
-| Process user | The image's `USER`; without one, a registry image runs as root, and an app Gregale builds from a Dockerfile or from source runs as `app` (uid 1000) | The image's `USER`, else root |
-| `HOME` | The image or deployment value; else the user's passwd home when the user can write there; else `/tmp` | The image value, else the passwd home |
-| `PATH` | The image or deployment value, else `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` | Same |
-| Working directory | `WORKDIR`, created for the process user when missing | Same |
-| Open files (`ulimit -n`) | 65,536 soft, 1,048,576 hard, unless the Compose `ulimits` set it | Varies by host; Kubernetes gives 1,048,576 |
-| Other limits (`ulimit`) | The kernel defaults, or the Compose `ulimits` | The daemon defaults, or `ulimits` |
-| Hostname | The Compose `hostname`, else `gregale` | The `hostname`, else the container ID |
-| `/etc/hosts` | The image's file, plus `127.0.0.1 localhost` and `10.0.0.2 <hostname>` when it lacks them, then the Compose `extra_hosts` | Generated, with `extra_hosts`; image entries ignored |
-| `/tmp` | RAM-backed tmpfs, up to half the instance's RAM, starting with the image's `/tmp` files | The image's directory on the container disk |
-| `/dev/shm` | tmpfs, up to half the instance's RAM | 64 MB tmpfs |
-| `/dev/pts` | Mounted | Mounted |
-
-Files in `/tmp` and `/dev/shm` use the instance's memory: filling them hits
-the plan's RAM limit, not a disk-full error. Write large scratch files under
-the home directory or the working directory instead; that space counts against
-the ephemeral disk allowance.
-
-An app that runs as `app` cannot change files its image installed as root. A
-startup script that edits a config file in place, for example `sed -i` on a
-file under `/usr/local/etc`, fails with `Permission denied`, although the same
-image works under Docker, where it runs as root. Write the edited copy to
-`/tmp` or the home directory and start from that copy, or add `USER root` to
-the Dockerfile.
+The process starts in the environment a container runtime provides, with a
+few differences from Docker: an app Gregale builds runs as `app` (uid 1000)
+when its Dockerfile has no `USER`, `/tmp` and `/dev/shm` are in memory, and
+the hostname is `gregale` unless Compose sets one. See
+[How a container runs on Gregale](container-runtime.md) for the full
+comparison.
 
 ## Randomness after a snapshot restore
 
-A scaled-to-zero app wakes from a snapshot of its running process, so any
-random generator the process held in memory is restored with it. The guest
-kernel is reseeded on every wake, so anything that reads the kernel on each
-call is always safe: `/dev/urandom`, `getrandom(2)`, Go `crypto/rand`, Python
-`secrets`, `os.urandom` and `uuid.uuid4`, and Node `crypto.webcrypto`.
-
-For Node and Python, Gregale also reseeds the process itself before a woken
-instance serves traffic. It covers Node `crypto` (and the OpenSSL
-state behind TLS), `crypto.randomUUID`, `crypto.randomInt` and `Math.random`,
-and Python `random`, `ssl`, and numpy's global `numpy.random` functions. If a
-process cannot confirm the reseed, the instance cold-boots instead of waking
-from the snapshot.
-
-Java on Java 16 or newer is reseeded the same way:
-Gregale adds a small agent to `JAVA_TOOL_OPTIONS`, which resets `Math.random`,
-`ThreadLocalRandom`, `SplittableRandom` and the seed that a `new Random()`
-draws from. Every JVM then prints `Picked up JAVA_TOOL_OPTIONS: …` on stderr
-when it starts. Java's default `SecureRandom` reads the kernel and needs
-nothing.
-
-A JVM built with `jlink` cannot load any agent unless it includes the
-`java.instrument` module, and it would not start with one named. When the
-image holds such a JVM, Gregale leaves the agent out, so the app starts but
-its JVMs are not reseeded and Gregale warns on each wake. Add
-`--add-modules java.instrument` to the `jlink` command to keep the reseed.
-
-Go cannot be reseeded from outside the program. Use `crypto/rand` for anything
-that must be unique. To reseed generators your program owns, import
-`github.com/gregale-dev/gregale-go/reseed` and register a callback with
-`reseed.OnRestore`; Gregale runs it after each restore, before the instance
-serves traffic.
-
-Reseed these yourself, or avoid keeping them across a snapshot:
-
-- Go `math/rand` and `math/rand/v2` global functions, Ruby `Random`, and PHP
-  `mt_rand`. Two restores of one snapshot return the same Go values
-  (measured);
-- a Java `Random` object, or a `SecureRandom` you seed yourself or create as
-  `SHA1PRNG`, that your code created before the snapshot, and any JVM older
-  than Java 16;
-- generator objects your code created before the snapshot, such as Python
-  `random.Random()` or `numpy.random.default_rng()`;
-- values your code generated before the snapshot, such as a secret, nonce or
-  instance ID drawn once at startup: every instance restored from that snapshot
-  holds the same value. Draw them per request or per use, and take the serving
-  instance from the `X-Faas-Instance-Id` request header or, outside a request,
-  from the file named by `FAAS_INSTANCE_IDENTITY_FILE`, which Gregale rewrites
-  on every wake ([trace propagation](runtimes/trace-propagation.md#deployment-identity));
-- `Math.random` inside Node worker threads;
-- sidecars that run from their own root filesystem;
-- Bun and Deno, which do not load the Node reseed (in Bun, `Math.random`
-  returns the same sequence after every wake, measured, while
-  `crypto.randomUUID` and `crypto.getRandomValues` do not repeat); Python started with `-S`,
-  `-E` or `-I`, which skips the Python reseed; and any Node, Python or Java
-  process started with a cleared environment. Gregale logs a warning on each
-  wake when it finds such a process running, or a Go program that does not
-  import the `reseed` package;
-- OpenSSL copies bundled inside Python packages, such as `psycopg2-binary` and
-  `cryptography` wheels: the reseed reaches only the standard library's `ssl`;
-- ID libraries that keep a random pool or per-process state, other than the
-  ones Gregale resets: instances restored from one snapshot can generate the
-  same IDs. Gregale resets npm `uuid` (its random pool and its v1, v6 and v7
-  state), `nanoid` and `bson` `ObjectId` in Node, and `bson` `ObjectId` in
-  Python, on every restore.
-  Copies bundled into one file by esbuild or webpack, ES modules on Node older
-  than 22.15, and Go libraries are not reset: Go `rs/xid`, the MongoDB Go
-  driver's `ObjectID` and the OpenTelemetry Go SDK's trace IDs repeat, and
-  Gregale logs a warning on each wake of a Go app that uses them.
-
-A restore moves the app's clock forward by the time it spent parked. gunicorn
-would read that as hung workers and restart one on every wake; Gregale's
-Python preload stops that, and a worker that really hangs is still restarted
-after `--timeout`. Set `GREGALE_GUNICORN_FREEZE_GUARD=off` to turn this off.
-
-Setting `GREGALE_RESTORE_RESEED=off` in the app's environment disables the
-Node, Python and Java reseed. Only do that for an app that never generates tokens,
-keys, nonces or identifiers.
+A scaled-to-zero app wakes from a snapshot of its running process, so random
+generators it held in memory come back too. The kernel is reseeded on every
+wake, and Gregale reseeds Node, Python and Java 16+ processes before a woken
+instance serves traffic; Go programs use `crypto/rand` or the `reseed`
+package. See
+[Random numbers and unique IDs after a snapshot restore](container-randomness.md)
+for what is covered and what you need to handle.
 
 ## Support boundaries
 
@@ -443,81 +182,14 @@ that record keep their existing command behavior.
 
 ### Service dependencies and healthchecks
 
-Compose `depends_on: {backend: {condition: service_healthy}}` now holds the
-dependent workload's initial release until the captured backend deployment is
-live with traffic in the same environment. A failed dependency or a fixed
-15-minute wait deadline fails the candidate while the previous release keeps
-serving. `gregale release get` and the dashboard stage summary show the
-blocker. This gates release activation; candidate processes can boot while
-waiting. Declarations allow at most 100 dependency conditions per workload.
-Optional healthy dependencies and healthy job targets are rejected. A healthy
-gate on a Compose datastore such as `postgres` is accepted as a plain
-dependency, and a `service_completed_successfully` dependency runs as the
-release command of the waiting web service (or, when only workers wait, the worker) that shares its build
-([multi-service apps](multi-service-apps.md#start-order-and-migrations)).
-
-Compose `healthcheck:` overrides are also retained for prebuilt image workloads:
-
-```yaml
-services:
-  api:
-    image: ghcr.io/team/api:production
-    healthcheck:
-      test: [CMD-SHELL, 'curl -f http://localhost:$${PORT}/ready || exit 1']
-      interval: 15s
-      timeout: 250ms
-      start_period: 20s
-      start_interval: 500ms
-      retries: 3
-```
-
-String tests use `CMD-SHELL`; list tests accept `CMD`, `CMD-SHELL`, or `NONE`.
-`disable: true` disables an inherited image check. Omitted or zero timing/retry
-values and empty tests inherit image settings. Durations preserve exact timing;
-positive values must be at least 1ms. `$$` preserves a dollar for the guest
-command; scanning does not read the host environment to interpolate variables.
-The check runs inside the image and requires its executable or shell to exist.
-Accepted overrides, including the choice to inherit, survive app edits, retries,
-and rollback. JSON scan plans expose them as `image_healthcheck`.
-
-Newly assembled image deployments require a fresh successful command check
-before serving readiness, alongside the existing network or worker readiness
-and public-route verification. Startup grace, retries, and command timeouts
-apply within the startup deadline. A failed or missing result blocks promotion;
-boot, restore, and warm-pool resume cannot reuse a previous pass. `NONE` and
-absent checks retain ordinary readiness. Redeploy to add this gate to an
-existing deployment. Compose dependency release gates are described above. A Compose
-healthcheck on a source-built service is merged onto the built image's
-HEALTHCHECK and enforced the same way.
-A Dockerfile `HEALTHCHECK` on its own is enforced too:
-a source build's next deployment waits for its command check to pass, and
-recovers from repeated failures, like a pushed image. The check runs inside the
-built image, so the tools it calls (`curl`, `wget`) must be installed there. To
-keep ordinary readiness, use `HEALTHCHECK NONE`, drop the instruction, or set
-`healthcheck: {disable: true}` on the Compose service. Deployments built before
-this change keep their readiness until they are redeployed.
-
-A Compose healthcheck that only fetches the service's own serving port with
-`curl` or `wget` (`curl -f http://localhost:8080/actuator/health || exit 1`,
-or the `CMD` list form) runs from the platform instead: it becomes the
-service's HTTP readiness check on that path, with the same interval, timeout,
-retries and start period, and the command check (including an inherited image
-`HEALTHCHECK`) is set to `NONE`. The image then needs no `curl` or `wget`. A
-check of another port, with headers, a method other than GET, or any other
-shell syntax stays a command check. The plan notes each conversion.
-
-Required primary image checks also drive runtime recovery. Each serving
-instance executes fresh command attempts using the effective interval, timeout,
-startup grace, and consecutive failure threshold. Repeated command failures
-request scheduler-owned teardown and cold recovery, even if HTTP stays open.
-The declared command replaces implicit HTTP liveness, so the image does not
-need a /healthz endpoint. Explicit HTTP/gRPC liveness remains additional.
-Successful checks clear the failure streak; process replacement and serving
-resume start fresh monitoring. Missing or invalid transport proof requests
-infrastructure recovery without consuming the app's permanent restart budget.
-The existing restart circuit limits repeated confirmed failures. Failure
-diagnostics use image_healthcheck_unhealthy without publishing command output.
-Image health checks are not enabled for every account yet.
+Compose `depends_on: {backend: {condition: service_healthy}}` holds the
+dependent service's release until the backend's deployment is live, and a
+`service_completed_successfully` dependency runs as a release command
+([start order and migrations](compose-migrations.md)). Compose `healthcheck:`
+and Dockerfile `HEALTHCHECK` gate new deployments and replace instances that
+keep failing; a check that only curls the service's own port becomes HTTP
+readiness. Image health checks are not enabled for every account yet. See
+[Docker health checks on Gregale](container-healthchecks.md).
 
 Automatic image promotion also checks for newer accepted releases in the same
 app and environment scope. Older in-flight candidates become superseded, and
@@ -526,184 +198,39 @@ Explicit rollback retains its existing behavior.
 
 ### Override an image's process
 
-Prebuilt image services can also override the image's process:
-
-```yaml
-services:
-  api:
-    image: ghcr.io/team/api:production
-    entrypoint: [tini, --]
-    command: [node, server.js]
-    user: "1000:1000"
-    working_dir: /srv/app
-    stop_signal: SIGINT
-    stop_grace_period: 20s
-    env_file: [.env.production]
-```
-
-`entrypoint` replaces the image ENTRYPOINT and, as in Docker, drops its CMD, so
-`command` supplies the arguments; `entrypoint: []` clears the ENTRYPOINT and
-needs a `command`. String entrypoints are split on spaces; anything with quotes
-or shell syntax must use the list form. `user` takes a name or id with an
-optional `:group`, resolved against the image's `/etc/passwd` and `/etc/group`.
-`working_dir` must be an absolute path. `stop_signal` accepts the signals
-guest-init delivers (SIGTERM, SIGINT, SIGQUIT, SIGHUP, SIGUSR1, SIGUSR2), and
-`stop_grace_period` is capped by the plan. guest-init signals the process it
-started. A source-built Node or Python app whose start command (or npm script)
-is one simple command runs it with `exec`, so the app itself gets the signal; a
-compound command such as `cd src && node server.js` stays under `/bin/sh`,
-which does not forward it, so write `cd src && exec node server.js` if the app
-drains on SIGTERM. Like commands, these overrides are
-captured per deployment, so queued deployments and rollbacks keep them.
-Source-built services take the same overrides:
-an `entrypoint` is folded into the service's start command (the entrypoint,
-then the command), and `user`, `working_dir` and the stop contract are applied
-to the built image as a Dockerfile's USER, WORKDIR and STOPSIGNAL would be.
-
-`env_file` contributes variable names only. The scan lists them as required
-environment keys, exactly like `environment:`; values never leave the source,
-so set them with `gregale env set` or secrets. The project plan shows, per
-service, each name that will have no value in the target environment under
-**Needs a value**: names already configured on the app, supplied by
-`--secrets-file`, or set by Gregale itself (`PORT`, `GREGALE_*`) are left out.
+Compose `entrypoint`, `command`, `user`, `working_dir`, `stop_signal` and
+`stop_grace_period` override the image's process, for prebuilt and
+source-built services, and are captured per deployment. `env_file`
+contributes variable names only. See
+[override the image's process](compose-runtime-settings.md#override-the-images-process).
 
 ### Gregale keys in a Compose file
 
-Three more Gregale keys shape the apps a Compose file creates:
-
-```yaml
-x-gregale-slug-prefix: shop-    # new apps are shop-ui, shop-cart, ...
-x-gregale-public-auth: open     # or bearer; per service too
-services:
-  ui:
-    build: ./ui
-    x-gregale-startup-deadline: 90s
-```
-
-- `x-gregale-slug-prefix` (top level) names each new app `<prefix><service>`,
-  so short service names need not be unique across Gregale. Service names, and
-  the `<service>.svc.gregale` addresses built from them, do not change; an app
-  that already exists keeps its name. `gregale deploy --project --prefix P`
-  does the same and wins over the file.
-- `x-gregale-startup-deadline` (seconds or a duration, at most 120 s) is how
-  long a new instance may take to become ready. Without it, a healthcheck with
-  a `start_period` sets it to `start_period` plus `retries` × `interval`
-  (Docker's defaults: 3 and 30 s) when that is longer than the default 30 s. A
-  `lifecycle.startup_deadline_s` in `gregale.yaml` takes precedence over the
-  derived value. Either is capped at the plan's maximum (Free and Hobby 30 s,
-  Pro 60 s, Scale 120 s).
-- `x-gregale-public-auth` (`open` or `bearer`, top level or per service) sets
-  who may call a new app's public URL instead of the plan default; `bearer`
-  needs Hobby or above.
-
-The deadline and auth keys apply when an app is created; change an existing
-app with `gregale app update`.
+`x-gregale-slug-prefix` names new apps, `x-gregale-startup-deadline` sets how
+long a new instance may take to become ready, and `x-gregale-public-auth`
+sets a new app's public URL auth. See the
+[Gregale keys](compose-keys.md#gregale-keys) table.
 
 ### Compose key reference
 
-Every `x-gregale-*` key a Compose file can carry. Other Compose tools ignore
-them; `gregale project export` writes them back. `gregale guide compose-keys`
-prints this list in the terminal.
-
-| Key | Where | Values | Effect |
-| --- | --- | --- | --- |
-| `x-gregale-access` | service | `public`, `key` | `public`: the URL needs no Gregale API key, on every production deploy ([multi-service apps](multi-service-apps.md)). |
-| `x-gregale-allow-call-scopes` | service | map of caller to `methods`, `path_prefixes` | Methods and path prefixes each caller may call ([internal services](internal-services.md)). |
-| `x-gregale-allow-callers` | service | list of service names | Only these services may call it; `[]` denies all ([internal services](internal-services.md)). |
-| `x-gregale-app-protocol` | service | `http1`, `http2`, `grpc` | Wire protocol the service speaks ([multi-service apps](multi-service-apps.md)). |
-| `x-gregale-env-import` | top level | `true` | Import plain `environment:` values on a reviewed deploy (above). |
-| `x-gregale-platform-tenant-required` | service | `true`, `false` | Refuse traffic without a verified tenant ([platform tenants](platform-tenants.md)). |
-| `x-gregale-preview-calls` | service | `allow`, `deny` | Whether preview apps may call this production service ([internal services](internal-services.md)). |
-| `x-gregale-public-auth` | top level or service | `open`, `bearer` | Public URL auth of a new app (above). |
-| `x-gregale-renamed-from` | service | previous service name | A renamed service keeps its app ([multi-service apps](multi-service-apps.md)). |
-| `x-gregale-service-policy` | top level or service | `project` (default), `declared`, `account` | Which apps this service may call ([internal services](internal-services.md)). |
-| `x-gregale-service-reliability` | service | map of dependency to `timeout_ms`, `max_attempts`, … | Timeout and retries for calls to a `depends_on` target ([internal services](internal-services.md)). |
-| `x-gregale-service-transport` | service | `http`, `https` | Scheme of the service URLs injected into callers ([internal services](internal-services.md)). |
-| `x-gregale-slug-prefix` | top level | a prefix | New apps are named `<prefix><service>` (above). |
-| `x-gregale-startup-deadline` | service | seconds or a duration, ≤ 120 s | How long a new instance may take to become ready (above). |
-| `x-gregale-streaming` | service | `true`, `false` | Response streaming, as `gregale app <app> --streaming-enabled`. |
-| `x-gregale-wake-ahead` | service | `true`, `false` | Wake-ahead, as `gregale app wake-ahead <app> on`. |
-
-Some settings use standard Compose keys instead of an `x-gregale-*` key:
-
-- **RAM and CPU:** `deploy.resources.limits.memory` (or `mem_limit`) and
-  `cpus`; see [Memory and replica counts](#memory-and-replica-counts). A
-  service without `memory` starts with 128 MB.
-- **Instances:** `deploy.replicas` (or `scale`).
-- **A migration before each release:** a service the others wait for with
-  `depends_on: {migrate: {condition: service_completed_successfully}}`, or
-  `release:` in a `Procfile` (or `release.command` in `gregale.yaml`) in the
-  service's own directory
-  ([start order and migrations](multi-service-apps.md#start-order-and-migrations)).
-  The dry run prints it under the service as `release:`.
-- **Readiness:** `healthcheck:`; see [Service dependencies and healthchecks](#service-dependencies-and-healthchecks).
+Every `x-gregale-*` key, and the standard Compose keys Gregale reads for RAM,
+CPU, instances, migrations and readiness, are listed in
+[Which Docker Compose keys Gregale supports](compose-keys.md).
+`gregale guide compose-keys` prints the list in the terminal.
 
 ### Import environment values
 
-A Compose file can opt in to importing the plain values of `environment:`:
-
-```yaml
-x-gregale-env-import: true
-services:
-  api:
-    build: ./api
-    environment:
-      LOG_LEVEL: info                   # imported
-      STRIPE_KEY: sk_test_example       # not imported: looks like a secret
-      BILLING_URL: http://billing:8080  # not imported: Docker service address
-```
-
-A reviewed project apply (`gregale deploy`, the dashboard, or
-`gregale deploy --repo … --project`) writes each imported value into the
-service's app, in the deploy's environment, before any build starts; a GitHub
-push imports only the addresses of sibling services. Values are written only where the key is still unset: a
-value configured on the app, as a variable or a secret, is never replaced. The
-plan lists imported names under **Imported from Compose** and gives the reason
-for each value it skips: a secret-looking key or value, an address of another
-Compose service or the local machine, `$` interpolation, an entry read from the
-host, or an empty value. Values never appear in the plan, logs or audit events.
-`env_file` values are never imported. `compose.override.yaml` is part of the
-Compose model, so its values are imported too; keep local-only settings out of
-an opted-in project. Without the opt-in the plan marks importable values as
-"plain value in Compose" and shows the line that imports them. An env file missing from the
-source (for example a git-ignored `.env`) is a warning, or silent with
-`required: false`. Quoted values, including multi-line double- or
-single-quoted ones, are read to their closing quote; a malformed line is
-reported with its file and line number and skipped.
+With `x-gregale-env-import: true` at the top of the file, a reviewed deploy
+imports the plain values of `environment:` where the app has no value yet.
+Secret-looking values, `$` interpolation and `env_file` values are never
+imported. See
+[import plain values from Compose](compose-environment-variables.md#import-plain-values-from-compose).
 
 ### Build arguments and targets
 
-Source-built services pass `build.args` and `build.target` to their Dockerfile
-build, as `docker compose build` does:
-
-```yaml
-services:
-  api:
-    build:
-      context: ./api
-      target: production
-      args:
-        NODE_VERSION: 22
-        APP_VERSION: ${APP_VERSION:-dev}
-        SENTRY_RELEASE:
-```
-
-`args` takes the map or the list form. `${VAR}` reads the source's `.env`, like
-the rest of the file; `$VAR` without braces is passed literally and warns. A name
-without a value (`SENTRY_RELEASE:`, or `- SENTRY_RELEASE` in the list form) also
-reads `.env`; when `.env` does not set
-it, the argument is left out and the Dockerfile's `ARG` default applies, with a
-warning. `target` must name a stage the Dockerfile declares with `FROM … AS`;
-an unknown stage fails the scan. A service whose build context has no Dockerfile
-builds with Railpack, so its `args` and `target` are warned and ignored. Up to
-64 arguments of at most 4 KiB each are accepted (`DockerfileBuildArgsMax`,
-`DockerfileBuildArgValueMaxBytes`).
-
-Each deployment keeps the arguments and target it was planned with, and changing
-either rebuilds instead of reusing a cached image. A public build URL with the
-same name as an argument wins. Build arguments end up in the image history, so
-keep secrets out of them and set those with `gregale env set`. Plans show the
-target and the argument names, not their values.
+Source-built services pass `build.args` and `build.target` to their
+Dockerfile build, as `docker compose build` does. See
+[build arguments and targets](compose-build-options.md#build-arguments-and-targets).
 
 ### Build on a Gregale runner base
 
@@ -735,31 +262,9 @@ scan.
 
 ### Build-time secrets
 
-Build-time secrets use `build.secrets`:
-
-```yaml
-services:
-  api:
-    build:
-      context: ./api
-      secrets: [npm_token]          # RUN --mount=type=secret,id=npm_token ...
-secrets:
-  npm_token:
-    environment: NPM_TOKEN          # gregale env set NPM_TOKEN
-```
-
-Each entry names a top-level secret declared with `environment: NAME`; the
-build mounts the secret the app receives as `NAME` at runtime, under the id the
-entry gives (`{source, target}` sets the id to `target`). That is the app's own
-secret in the deployment's scope, an environment reference that points `NAME`
-at another secret, or a project environment secret the app inherits.
-A deployment with an explicit secret selection inherits no project secrets, at
-build or at runtime. `file:` and
-external secrets are not uploaded and are left out with a warning. The value is
-opened only inside the builder VM, mounted with BuildKit's secret mount, and
-never stored in the image, its cache or Gregale's records; a build whose
-secret is not set fails with its name. Builds with secrets run on a fresh
-builder. At most 16 secrets per build (`DockerfileBuildSecretsMax`).
+`build.secrets` mounts app secrets into `RUN --mount=type=secret` steps. The
+value is opened only inside the builder VM and never stored in the image. See
+[build-time secrets](compose-build-options.md#build-time-secrets).
 
 A token only the build needs can stay out of the running app, as with
 Docker: set it build-only.
@@ -776,97 +281,21 @@ says which keys that affects. `gregale env list` shows the class.
 
 ### Inline Dockerfiles
 
-`build.dockerfile_inline` writes the Dockerfile in the Compose file instead of
-the source:
-
-```yaml
-services:
-  api:
-    build:
-      context: ./api
-      dockerfile_inline: |
-        FROM node:22-alpine
-        WORKDIR /app
-        COPY . .
-        RUN npm ci --omit=dev
-        CMD ["node", "server.js"]
-```
-
-The service builds with this Dockerfile and the context's files, as with
-`docker compose build`, even when the context holds a `package.json` or its
-own Dockerfile. Compose interpolates the text, so write `$$` for a `$` the
-Dockerfile itself reads (`RUN echo $$HOME`). Setting both `build.dockerfile`
-and `build.dockerfile_inline` is refused. The text gets the same checks as a
-Dockerfile in the source: a datastore base image or a `VOLUME` is refused,
-and private base images pull with the app's registry credential. Changing it
-rebuilds. At most 64 KiB (`DockerfileInlineMaxBytes`).
+`build.dockerfile_inline` writes the Dockerfile in the Compose file. See
+[a Dockerfile inside the Compose file](compose-build-options.md#a-dockerfile-inside-the-compose-file).
 
 ### SSH keys at build time
 
-`build.ssh` lets a Dockerfile clone private repositories over SSH:
-
-```yaml
-services:
-  api:
-    build:
-      context: .
-      ssh: [default]                # RUN --mount=type=ssh git clone git@github.com:acme/lib.git
-```
-
-```dockerfile
-RUN mkdir -p -m 0700 ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
-RUN --mount=type=ssh git clone git@github.com:acme/lib.git /src/lib
-```
-
-Docker forwards your local SSH agent; Gregale builds remotely, so each id
-reads a private key from an app secret instead: `default` reads
-`BUILD_SSH_KEY`, any other id reads `BUILD_SSH_KEY_<ID>` (upper-cased, other
-characters as `_`), so `ssh: [github]` reads `BUILD_SSH_KEY_GITHUB`. Store the
-whole key file, for example
-`gregale env set BUILD_SSH_KEY="$(cat ~/.ssh/deploy_key)"`; a read-only
-deploy key is best. Keys protected by a passphrase are refused. A local path
-(`github=~/.ssh/id_ed25519`) is not uploaded and is reported with the secret to
-set. The Dockerfile checks host keys itself, as with Docker (the
-`ssh-keyscan` line above, or a committed `known_hosts`). Keys are opened only
-inside the builder VM, kept in its memory, and forwarded through BuildKit's
-SSH mount, so they never reach the image, its cache or Gregale's records.
-Like build secrets, the key is an ordinary app secret, so the running app
-also has it in its environment unless you set it with `--build-only`.
-Builds with SSH keys run on a fresh builder. At most 8 keys per build
-(`DockerfileBuildSSHMax`).
+`build.ssh` lets a Dockerfile clone private repositories over SSH, with each
+key read from an app secret such as `BUILD_SSH_KEY`. Set the key with
+`--build-only` to keep it out of the running app. See
+[SSH keys for private repositories](compose-build-options.md#ssh-keys-for-private-repositories).
 
 ### Other build options
 
-Dockerfile builds also apply these `build:` keys, as `docker compose build`
-does:
-
-```yaml
-services:
-  api:
-    build:
-      context: .
-      cache_from: [ghcr.io/acme/api:buildcache]   # or type=registry,ref=ghcr.io/acme/api:buildcache
-      network: none                               # RUN steps get no network
-      extra_hosts: ["git.corp.example:203.0.113.20"]
-      shm_size: 256m
-      ulimits:
-        nofile: {soft: 65536, hard: 65536}
-        memlock: -1
-      labels:
-        org.opencontainers.image.source: https://github.com/acme/api
-```
-
-| Key | Applied as | Notes |
-|---|---|---|
-| `cache_from` | BuildKit imports cache from each registry image | Pulled with the app's registry credential, like `FROM` images. A missing cache image is skipped. Gregale's own per-app build cache still applies. Other cache types (`type=local`, `type=gha`) are left out with a warning. At most 8 (`DockerfileBuildCacheFromMax`). |
-| `network` | `none` cuts the RUN steps off the network | `default` is the normal build network. `host` and named networks are left out with a warning. |
-| `extra_hosts` | Lines in the RUN steps' `/etc/hosts` | Same forms and limits as the service key. Egress rules are unchanged. |
-| `shm_size` | Size of the RUN steps' `/dev/shm` | At most 1024 MB (`DockerfileBuildShmSizeMaxMB`), since it is memory inside the 2048 MB build VM. |
-| `ulimits` | Resource limits of the RUN steps | Docker's names (`nofile`, `nproc`, `memlock`, …); a number or `{soft, hard}`; `-1` is unlimited. |
-| `labels` | Labels on the built image | Mapping or `key=value` list; at most 64 (`DockerfileBuildLabelsMax`). |
-
-`cache_to` is left out with a warning: Gregale keeps its own build cache, and
-builds do not push to your registry.
+Dockerfile builds also apply `cache_from`, `network`, `extra_hosts`,
+`shm_size`, `ulimits` and `labels` under `build:`. See
+[cache, network and other build keys](compose-build-options.md#cache-network-and-other-build-keys).
 
 ### Named build contexts
 
@@ -933,206 +362,43 @@ image.
 ### Hostname and extra hosts
 
 `hostname` names the service's guest, and each `extra_hosts` entry becomes a
-line in its `/etc/hosts`, as under Docker:
-
-```yaml
-services:
-  api:
-    image: ghcr.io/acme/api:1
-    hostname: api-1
-    extra_hosts:
-      - "billing.partner.example:203.0.113.10"   # or billing.partner.example=203.0.113.10
-      - "ldap.corp:2001:db8::5"
-```
-
-The hostname resolves to the guest's own address. List and mapping forms
-are accepted, and an entry may name several addresses. `host-gateway` (often
-`host.docker.internal:host-gateway`) is left out with a warning: a service has
-no host machine to reach, so call other services through `depends_on`. The
-names only resolve; the address must still be one the service may reach,
-and private and link-local ranges stay blocked for egress. Snapshots carry
-both, and changing either deploys the service again. At most 64 entries
-(`ExtraHostsMax`); a hostname is at most 64 characters.
+line in its `/etc/hosts`. See
+[hostname and extra hosts](compose-runtime-settings.md#hostname-and-extra-hosts).
 
 ### Process limits (ulimits)
 
-A service's `ulimits` are set on its app process before it starts, as under
-Docker:
-
-```yaml
-services:
-  search:
-    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
-    ulimits:
-      memlock: -1                       # soft and hard; -1 is unlimited
-      nofile: {soft: 65536, hard: 65536}
-```
-
-Names are Docker's (`memlock`, `nofile`, `nproc`, `stack`, `core`, …); a
-number sets soft and hard, `{soft, hard}` sets each, and `-1` is unlimited.
-Without `ulimits`, an app already gets 65,536 open files (1,048,576 hard).
-`nofile` can be at most 1,048,576 and never unlimited, which the kernel
-refuses. A value that cannot be applied is reported as a warning and left out.
-The limits apply to the service's main process and what it starts, not to
-sidecars, jobs or `gregale app exec` sessions.
+A service's `ulimits` are set on its app process before it starts. See
+[process limits](compose-runtime-settings.md#process-limits-ulimits).
 
 ### Secret files at runtime
 
-A service's own `secrets` become files in `/run/secrets`:
-
-```yaml
-services:
-  db-client:
-    image: example/app:1
-    environment:
-      DB_PASSWORD_FILE: /run/secrets/db_password
-    secrets:
-      - db_password                 # /run/secrets/db_password, mode 0444
-      - source: api_key
-        target: api.key             # /run/secrets/api.key
-        mode: 0400
-secrets:
-  db_password:
-    environment: DB_PASSWORD        # gregale env set DB_PASSWORD
-  api_key:
-    environment: API_KEY
-```
-
-Each entry names a top-level secret declared with `environment: NAME`; the file
-holds the secret the app receives as `NAME`, which is also in its environment.
-`target` is a file name in `/run/secrets` (an absolute path there is the same);
-a target elsewhere, a `file:` or external source is left out with a warning,
-and an undeclared name fails the scan. `mode` defaults to `0444`; the file is
-owned by the user the service runs as, and `uid`/`gid` are ignored. The files
-live in a memory-backed `/run/secrets` written before the service starts. An
-image that opts into live secret reload gets them rewritten with each new
-value; otherwise they change on the next start. A secret that is not set has
-no file. Only the service's main process gets the files, not sidecars, jobs or
-app tasks. At most 16 files per service (`SecretFilesMax`).
+A service's own `secrets` become files in `/run/secrets`. See
+[secrets as files](compose-runtime-settings.md#secrets-as-files).
 
 ### Config files
 
-A service's `configs` are written into its filesystem at deploy time:
-
-```yaml
-services:
-  proxy:
-    image: nginx:1.27
-    configs:
-      - source: nginx_conf
-        target: /etc/nginx/conf.d/default.conf
-      - motd                        # /motd, mode 0444
-configs:
-  nginx_conf:
-    file: ./nginx/default.conf      # a file in the deployed source
-  motd:
-    content: |
-      hello
-```
-
-Each entry names a top-level config declared with `file:` (a path in the
-uploaded source, relative to the Compose file that declares it) or `content:`;
-both take `${VAR}` values like the rest of the file, and configs declared in
-an included file work too. `target` is an absolute path and defaults to
-`/<source>`; it replaces a file the image has there. A target under `/proc`,
-`/sys`, `/dev`, `/tmp`, `/run/secrets`, `/run/faas` or `/etc/faas` is left out
-with a warning, and one that is a directory in the image fails the build.
-`mode` defaults to `0444`; the files are owned by root and `uid`/`gid` are
-ignored, so give a service that does not run as root a mode it can read. `environment:` and
-`external:` configs, and a `file:` outside the source or missing from it, are
-left out with a warning. The files are part of the app's image, so changing
-one deploys a new version, and they are not secret: use `secrets` for
-credentials. At most 32 configs per service (`ConfigFilesMax`), 64 KiB each
-(`ConfigFileMaxBytes`) and 256 KiB together (`ConfigFilesTotalMaxBytes`).
+A service's `configs` are written into its filesystem at deploy time. See
+[config files](compose-runtime-settings.md#config-files).
 
 ### Memory and replica counts
 
-A service's size and count set its app's settings:
-
-```yaml
-services:
-  api:
-    image: example/api:1
-    deploy:
-      replicas: 3                   # max_concurrency 3 (instances still park when idle)
-      resources:
-        limits:
-          memory: 512M              # ram_mb 512
-          cpus: "0.5"               # cpu_millicores 500
-```
-
-`memory` (or `mem_limit`) takes bytes or a `k`, `m`, `g` suffix in powers of
-1024 and is rounded up to whole MiB; more than the plan's RAM per app fails the
-plan. `cpus` (or the service-level `cpus`) is rounded up to an app CPU share,
-0.25, 0.5 or 1, with a warning; more than 1 is lowered to 1. `replicas` (or
-`scale`) caps a request-mode app's instances and fixes a worker's or service's
-replica count, within the plan's cap for that mode; it does not apply to jobs,
-and `replicas: 0` is ignored with a warning. Declared values are written on
-every apply and replace values set with `gregale app <slug> --ram` and the like; settings the
-file does not declare keep the app's. Reservations and the other `deploy` keys
-are warned.
-
-A new service whose file declares no memory starts with 128 MB
-(`ProjectWorkloadDefaultRAMMB`), not the default a standalone app gets (the
-plan's RAM, at most 512 MB). The
-project plan marks such services `memory=128MB (default)` and lists them under
-"Starts with the default 128 MB". Node and Python services often need more, so
-declare `memory`, or raise it with `gregale app <slug> --ram` after the deploy.
+`deploy.resources.limits.memory`, `cpus` and `deploy.replicas` set an app's
+RAM, CPU share and instance count on every deploy. A new service without
+`memory` starts with 128 MB. See
+[memory, CPU and instances](compose-runtime-settings.md#memory-cpu-and-instances).
 
 ### extends, include and profiles
 
-`extends` and top-level `include` are resolved as Compose resolves them:
-
-```yaml
-include:
-  - services/api/compose.yaml        # build: . there builds services/api
-services:
-  worker:
-    extends: {file: common/base.yaml, service: node}
-    command: [node, worker.js]
-```
-
-A service is merged onto its base with the override-file rules: mappings merge,
-`ports`, `env_file`, `profiles`, `depends_on` and `environment` append, and
-other values are replaced. Build contexts and `env_file` paths in another
-directory stay relative to their own file. Included services join the project;
-a service defined in two files, an unknown base, a cycle or a missing file fails
-the scan, as in Compose. Remote includes are not loaded and warn. An included
-file is interpolated with its own values: the
-including project's, overlaid by the files its `env_file` option names (from
-the including file's directory; a missing one fails the scan), or else by the
-`.env` beside the included file. `COMPOSE_PROFILES` is read from the root `.env`
-only. An include's `project_directory` is not applied and warns; paths resolve
-from the included file's directory. At most 32 files are linked in one scan.
-
-A service with `profiles:` is deployed only when one of its profiles is active.
-Activate profiles with `COMPOSE_PROFILES` in the source's `.env`, as Compose
-reads it there: comma-separated names, or `*` for every profile. Other services
-are skipped with a warning naming their profiles.
+`extends`, top-level `include` and `profiles:` resolve as Compose resolves
+them. See [extends and include](compose-keys.md#extends-and-include) and
+[profiles](compose-keys.md#profiles).
 
 ### Keys Gregale reports instead of applying
 
-The scan reports every other Compose key instead of dropping it silently:
-
-| Keys | Result |
-|---|---|
-| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`, `cache_from`, `network`, `extra_hosts`, `shm_size`, `ulimits`, `labels`, `additional_contexts`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `ulimits`, `user`, `working_dir`, `x-gregale-*` | Applied. |
-| `environment`, `env_file` | Names applied: the plan lists each one without a value under **Needs a value**. Plain `environment:` values are imported only with `x-gregale-env-import: true`, on a reviewed deploy; `env_file` values are never imported. See above. |
-| `container_name`, `init`, `stdin_open`, `tty`, `platform: linux/amd64`, `x-*` extensions | Ignored without a warning; they have no effect on a microVM service. |
-| `volumes`, `tmpfs` | Warning: no persistent volumes or bind mounts; each start gets a fresh filesystem. |
-| Other `deploy` keys (`restart_policy`, `placement`, `update_config`, `resources.reservations`, …), `cpu_shares`, `cpu_quota`, `cpuset`, `mem_reservation`, `memswap_limit` | Warning, with the reason for each. |
-| `restart` | Warning: the platform starts, parks and restarts services. |
-| `networks`, `network_mode`, `links`, `external_links` | Warning: services reach each other through `depends_on` service bindings. |
-| `cap_add`, `privileged`, `devices`, `security_opt`, `sysctls` and other kernel controls | Warning: each service runs in its own microVM. |
-| `dns`, `dns_search`, `domainname`, `mac_address` and other guest networking keys | Warning: guest networking is managed by the platform. |
-| `extra_hosts: name:host-gateway` | Warning: left out; a service has no host machine to reach. |
-| `labels`, `logging`, `pull_policy`, any other `platform` | Warning. |
-| `build.cache_to` | Warning: Gregale keeps its own build cache. |
-| Other `build.*` keys | Warning: the builder uses only the `build` keys listed as applied above. |
-| Any other service key | Warning: not supported. |
-
-Managed database and cache services (for example `postgres`) do not report
-their keys: the managed resource replaces the container.
+The scan applies the keys that make sense for a microVM service and reports
+every other key in the plan instead of dropping it silently. See
+[Which Docker Compose keys Gregale supports](compose-keys.md#applied-ignored-and-warned)
+for the full table.
 
 | Concern | Current contract | Qualification boundary |
 |---|---|---|

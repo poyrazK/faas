@@ -22,6 +22,10 @@ import (
 type SandboxClaim struct {
 	ID        string
 	AccountID string
+	// NetworkAppliedRevision is the network revision the session's VM last
+	// applied (ADR-20261210094342 §3): what a reattached VM still runs. A
+	// booted VM runs SandboxLease.NetworkRevision as of the claim.
+	NetworkAppliedRevision int64
 	// EgressProxyID and EgressProxySealed are a web session's customer
 	// egress proxy, its URL sealed to the fleet recipient
 	// (ADR-20261202083459 §1). An id without a sealed URL is a proxy
@@ -109,8 +113,11 @@ type SandboxClaim struct {
 	// ForkOf is a fork's source session (ADR-20261122132055 §3): Resume is
 	// the source's capture, which the shared store holds, and the volume
 	// restores from the source's backup VolumeBackupID.
-	ForkOf     string
-	LeaseToken string
+	ForkOf string
+	// CheckpointID: the session starts from a checkpoint
+	// (ADR-20261209094558 §1.4); it restores as a fork does.
+	CheckpointID string
+	LeaseToken   string
 	// CreatedAt is when apid admitted the session: the start of its
 	// sandbox_session_start_seconds queue stage (ADR-20261128180407).
 	CreatedAt time.Time
@@ -161,13 +168,30 @@ type SandboxCapture struct {
 // agentd holds the session.
 type SandboxLease struct {
 	CloseRequested bool
+	// CloseCode and CloseMessage are the outcome a requested close records:
+	// a revoked key's or exhausted budget's reason, "" for an ordinary close
+	// (ADR-20261209153953 amendment 1).
+	CloseCode, CloseMessage string
 	// PauseRequested: apid asked to pause a persistent session.
 	PauseRequested bool
 	// ForkRequested: apid queued forks of the running session and waits for
 	// its fork capture (ADR-20261122132055 §3).
 	ForkRequested bool
-	IdleTimeout   time.Duration
-	ExpiresAt     time.Time
+	// CheckpointRequested: apid recorded checkpoints of the running session
+	// and waits for their capture (ADR-20261209094558 §1.3).
+	CheckpointRequested bool
+	// VolumeVersionRequested: apid asked for a version of a named volume the
+	// session writes (ADR-20261209094558 §2.3).
+	VolumeVersionRequested bool
+	IdleTimeout            time.Duration
+	ExpiresAt              time.Time
+	// RenewedAt is the database's clock at the renewal: a capture or
+	// version asked for after it answers every request made by then, with
+	// no skew between agentd's clock and apid's rows.
+	RenewedAt time.Time
+	// NetworkRevision is the session's network policy revision
+	// (ADR-20261210094342 §3); agentd sends the VM a newer one.
+	NetworkRevision int64
 }
 
 // ClaimSandbox moves the oldest claimable queued session to starting under
@@ -260,7 +284,8 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		volumeBackup, forkOf = row.CaptureVolumeBackupID, row.CaptureSessionID
 	}
 	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed,
-		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet, ForkOf: forkOf, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
+		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet, ForkOf: forkOf,
+		CheckpointID: row.CheckpointID, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
 		VolumeGB: int(row.VolumeGb), VolumeBackupID: volumeBackup, VolumeNodeID: row.VolumeNodeID,
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,
@@ -270,8 +295,9 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		NetworkAppliedRevision: row.NetworkAppliedRevision,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
-			ExpiresAt: row.ExpiresAt.Time.UTC()}}, nil
+			ExpiresAt: row.ExpiresAt.Time.UTC(), NetworkRevision: row.NetworkRevision}}, nil
 }
 
 // MarkSandboxPlaced records the node schedd placed the session on, before
@@ -300,8 +326,11 @@ func (s *Store) RenewSandbox(ctx context.Context, id, token string, ttl time.Dur
 	if err != nil {
 		return SandboxLease{}, fmt.Errorf("renew session lease: %w", err)
 	}
-	return SandboxLease{CloseRequested: row.CloseRequested, PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
-		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC()}, nil
+	return SandboxLease{CloseRequested: row.CloseRequested, CloseCode: row.CloseReasonCode, CloseMessage: row.CloseReasonMessage,
+		PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
+		CheckpointRequested: row.CheckpointRequested, VolumeVersionRequested: row.VolumeVersionRequested,
+		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC(),
+		RenewedAt: row.RenewedAt.Time.UTC(), NetworkRevision: row.NetworkRevision}, nil
 }
 
 // MarkSandboxResumed moves a resumed session to ready on its new VM
