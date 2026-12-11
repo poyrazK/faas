@@ -791,6 +791,9 @@ type Instance struct {
 	// session's VM was resolved for, so a live policy change revokes only
 	// addresses no allowed name holds (ADR-20261210094342 §4).
 	sandboxGrantNames map[netip.Addr]map[string]struct{}
+	// sandboxRulePairs is when each address . port pair in a web-mode
+	// session's egress_rule_pairs set expires (ADR-20261211105334 §3).
+	sandboxRulePairs map[databaseEgressKey]time.Time
 	// sandboxNetworkBroken: a live network update failed part way, so the
 	// VM's policy is between two revisions and no later update may build on
 	// it (ADR-20261210094342 §4); the session ends.
@@ -5525,6 +5528,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 			return nil, fmt.Errorf("wake %s: %w", req.Instance, err)
 		}
 		applySandboxWebEgress(&nc, req.Plan)
+		if err := applySandboxRuleSets(&nc, req.sandboxEgressAllow, req.sandboxEgressDeny); err != nil {
+			return nil, fmt.Errorf("wake %s: %w", req.Instance, err)
+		}
 	case !req.ExecutionOnly:
 		applyTenantEgressPolicy(&nc, req.Plan, req.EgressPorts)
 		nc.DNSGated = nc.DNSGated && !m.dnsGatingOff

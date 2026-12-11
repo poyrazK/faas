@@ -1153,8 +1153,9 @@ func (s *Server) CaptureSandboxSnapshot(ctx context.Context, req *vmmdpb.Capture
 
 // sandboxEgressPolicy validates a start frame's domain policy
 // (ADR-20261117091026 §3) and puts it on the wake: rules only for a web-mode
-// session, each a domain rule, within SandboxEgressRulesMax (deny may hold
-// the account's and the session's).
+// session, each a domain rule or a port or range rule (ADR-20261211105334),
+// within SandboxEgressRulesMax (deny may hold the account's and the
+// session's).
 func sandboxEgressPolicy(start *vmmdpb.RunSandboxStart, wake *fcvm.SandboxWakeRequest, invalid func(string) *api.Problem) *api.Problem {
 	allow, deny := start.GetEgressAllow(), start.GetEgressDeny()
 	if len(allow)+len(deny) == 0 {
@@ -1163,13 +1164,8 @@ func sandboxEgressPolicy(start *vmmdpb.RunSandboxStart, wake *fcvm.SandboxWakeRe
 	if wake.Network != api.SandboxNetworkWeb {
 		return invalid("egress_allow and egress_deny need network_mode web")
 	}
-	if len(allow) > api.SandboxEgressRulesMax || len(deny) > 2*api.SandboxEgressRulesMax {
-		return invalid("the egress policy holds too many rules")
-	}
-	for _, rule := range append(slices.Clone(allow), deny...) {
-		if !api.ValidSandboxEgressRule(rule) {
-			return invalid("egress policy rule " + strconv.Quote(rule) + " is not a domain rule")
-		}
+	if why := fcvm.ValidSandboxEgressRules(allow, deny); why != "" {
+		return invalid(why)
 	}
 	wake.EgressAllow, wake.EgressDeny = slices.Clone(allow), slices.Clone(deny)
 	return nil

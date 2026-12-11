@@ -171,6 +171,12 @@ type Config struct {
 	// SandboxRegistries, but its DNS goes to the public-names resolver and
 	// the DNS gate admits whatever that resolver answered.
 	SandboxWeb bool
+	// SandboxRuleRanges and SandboxRuleDeny are a web-mode session's allowed
+	// ranges (each with its port) and denied ranges (ADR-20261211105334 §3),
+	// rendered into egress_rule_ranges and egress_rule_deny when the
+	// namespace is built. A live update replaces both.
+	SandboxRuleRanges []SandboxEgressRuleRange
+	SandboxRuleDeny   []netip.Prefix
 	// GuestMAC, when set, is the only MAC the guest may send from: with it,
 	// an ingress guard on the tap accepts only IPv4 from GuestIP and ARP for
 	// GuestIP, both from GuestMAC, and drops every other frame

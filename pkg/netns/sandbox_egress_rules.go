@@ -90,12 +90,78 @@ func (c Config) sandboxRuleSetsCommands(nft func(...string) []string, family str
 	if family == "ip6" {
 		addrType = "ipv6_addr"
 	}
-	return [][]string{
+	cmds := [][]string{
 		nft("add", "counter", family, "faas", EgressRuleDenyCounter, "{}"),
 		nft("add", "set", family, "faas", EgressRuleDenySet, "{", "type", addrType, ";", "flags", "interval", ";", "}"),
 		nft("add", "set", family, "faas", EgressRuleRangesSet, "{", "type", addrType, ".", "inet_service", ";", "flags", "interval", ";", "}"),
-		nft("add", "set", family, "faas", EgressRulePairsSet, "{", "type", addrType, ".", "inet_service", ";", "flags", "timeout", ";", "}"),
+		nft("add", "set", family, "faas", EgressRulePairsSet, "{", "type", addrType, ".", "inet_service", ";", "flags", "timeout", ";",
+			"size", strconv.Itoa(egressRulePairsSetSize), ";", "}"),
 	}
+	if d := ruleDenyElements(c.SandboxRuleDeny, family); len(d) > 0 {
+		cmds = append(cmds, nft("add", "element", family, "faas", EgressRuleDenySet, "{", strings.Join(d, ", "), "}"))
+	}
+	if a := ruleRangeElements(c.SandboxRuleRanges, family); len(a) > 0 {
+		cmds = append(cmds, nft("add", "element", family, "faas", EgressRuleRangesSet, "{", strings.Join(a, ", "), "}"))
+	}
+	return cmds
+}
+
+// egressRulePairsSetSize bounds a session's resolved port pairs per family:
+// the resolved addresses times a few ports each.
+const egressRulePairsSetSize = 4096
+
+// ruleDenyElements and ruleRangeElements render one family's elements. An
+// interval set refuses overlapping elements, and two CIDR ranges either nest
+// or are disjoint, so a range inside another (on the same port) is dropped.
+func ruleDenyElements(deny []netip.Prefix, family string) []string {
+	ranges := make([]SandboxEgressRuleRange, 0, len(deny))
+	for _, p := range deny {
+		ranges = append(ranges, SandboxEgressRuleRange{Prefix: p})
+	}
+	var out []string
+	for _, r := range outermostRanges(ranges, family) {
+		out = append(out, r.Prefix.String())
+	}
+	return out
+}
+
+func ruleRangeElements(ranges []SandboxEgressRuleRange, family string) []string {
+	var out []string
+	for _, r := range outermostRanges(ranges, family) {
+		if r.Port != 0 {
+			out = append(out, r.Prefix.String()+" . "+strconv.Itoa(int(r.Port)))
+		}
+	}
+	return out
+}
+
+// outermostRanges keeps family's valid ranges that no other range with the
+// same port holds, without duplicates, in a stable order.
+func outermostRanges(ranges []SandboxEgressRuleRange, family string) []SandboxEgressRuleRange {
+	var in []SandboxEgressRuleRange
+	for _, r := range ranges {
+		if r.Prefix.IsValid() && r.Prefix.Addr().Is4() == (family == "ip") {
+			in = append(in, SandboxEgressRuleRange{Prefix: r.Prefix.Masked(), Port: r.Port})
+		}
+	}
+	var out []SandboxEgressRuleRange
+	for i, r := range in {
+		inside := false
+		for j, o := range in {
+			if i == j || o.Port != r.Port || !o.Prefix.Contains(r.Prefix.Addr()) || o.Prefix.Bits() > r.Prefix.Bits() {
+				continue
+			}
+			// o holds r; of two equal ranges keep the first.
+			if o.Prefix.Bits() < r.Prefix.Bits() || j < i {
+				inside = true
+				break
+			}
+		}
+		if !inside {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // sandboxRuleChainRules drops new flows to a denied range and accepts new
@@ -127,17 +193,7 @@ func (c Config) SandboxRuleSetsReplaceCommands(deny []netip.Prefix, allow []Sand
 		cmds = append(cmds,
 			nft("flush", "set", family, "faas", EgressRuleDenySet),
 			nft("flush", "set", family, "faas", EgressRuleRangesSet))
-		var d, a []string
-		for _, p := range deny {
-			if p.Addr().Is4() == (family == "ip") {
-				d = append(d, p.String())
-			}
-		}
-		for _, r := range allow {
-			if r.Prefix.Addr().Is4() == (family == "ip") {
-				a = append(a, r.Prefix.String()+" . "+strconv.Itoa(int(r.Port)))
-			}
-		}
+		d, a := ruleDenyElements(deny, family), ruleRangeElements(allow, family)
 		if len(d) > 0 {
 			cmds = append(cmds, nft("add", "element", family, "faas", EgressRuleDenySet, "{", strings.Join(d, ", "), "}"))
 		}

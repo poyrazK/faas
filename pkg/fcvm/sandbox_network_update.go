@@ -14,9 +14,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/netns"
 )
 
 // SandboxNetworkUpdate is a running session's new network policy. It
@@ -52,8 +54,12 @@ func recordSandboxGrantNames(inst *Instance, name string, addrs []netip.Addr) {
 	// Forget addresses the VM no longer holds once the map outgrows what the
 	// egress sets can hold.
 	if len(inst.sandboxGrantNames) > 2*api.DNSGatedEgressInstanceFamilyMax {
+		paired := map[netip.Addr]bool{}
+		for k := range inst.sandboxRulePairs {
+			paired[k.addr] = true
+		}
 		for a := range inst.sandboxGrantNames {
-			if _, held := inst.resolvedEgress[a]; !held {
+			if _, held := inst.resolvedEgress[a]; !held && !paired[a] {
 				delete(inst.sandboxGrantNames, a)
 			}
 		}
@@ -84,49 +90,138 @@ type sandboxNetworkPlan struct {
 	// revoke leaves the egress_resolved sets; cut loses its open flows.
 	revoke []netip.Addr
 	cut    []netip.Addr
+	// addPairs and dropPairs change egress_rule_pairs
+	// (ADR-20261211105334 §3); dropped pairs lose their open flows unless
+	// their address is cut whole.
+	addPairs  map[databaseEgressKey]time.Time
+	dropPairs []netns.SandboxRulePair
+	// ranges and deny replace the range sets; cutRanges lose their flows.
+	ranges    []netns.SandboxEgressRuleRange
+	deny      []netip.Prefix
+	cutRanges []rangeCut
 }
 
 // planSandboxNetwork swaps the instance's domain policy and names the
 // addresses to revoke and cut. oldHosts are the hosts of credentials the
-// update changes or removes. Caller holds m.mu.
-func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string) sandboxNetworkPlan {
+// update changes or removes; ranges and deny are the new policy's range
+// sets. Caller holds m.mu.
+func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string, ranges []netns.SandboxEgressRuleRange,
+	denied []netip.Prefix, now time.Time) sandboxNetworkPlan {
 	inst.webAllow, inst.webDeny = slices.Clone(allow), slices.Clone(deny)
 	var credRules []string
 	for _, h := range oldHosts {
 		credRules = append(credRules, api.SandboxCredentialHostRule(h))
 	}
-	var plan sandboxNetworkPlan
+	plan := sandboxNetworkPlan{addPairs: map[databaseEgressKey]time.Time{}, ranges: ranges, deny: denied}
+	pairsByAddr := map[netip.Addr][]uint16{}
+	for k := range inst.sandboxRulePairs {
+		pairsByAddr[k.addr] = append(pairsByAddr[k.addr], k.port)
+	}
+	cutWhole := map[netip.Addr]bool{}
 	for a, names := range inst.sandboxGrantNames {
 		_, held := inst.resolvedEgress[a]
-		kept, credential := false, false
+		web, credential, overflow := false, false, false
+		var ports []uint16
 		for n := range names {
 			if n == sandboxGrantNamesOverflow {
-				kept = true
+				overflow = true
 				continue
 			}
 			if len(credRules) > 0 && api.SandboxEgressAllows(credRules, nil, n) {
 				credential = true
 			}
-			if !inst.Net.SandboxWeb || api.SandboxEgressAllows(inst.webAllow, inst.webDeny, n) {
-				kept = true
+			if !inst.Net.SandboxWeb {
+				web = true
 				continue
 			}
-			delete(names, n)
+			w, p := api.SandboxEgressNamePorts(inst.webAllow, inst.webDeny, n)
+			web = web || w
+			for _, port := range p {
+				if !slices.Contains(ports, port) {
+					ports = append(ports, port)
+				}
+			}
+			if !w && len(p) == 0 {
+				delete(names, n)
+			}
+		}
+		web = web || overflow
+		if !web && len(ports) == 0 && !overflow {
+			delete(inst.sandboxGrantNames, a)
 		}
 		switch {
-		case !kept:
-			delete(inst.sandboxGrantNames, a)
-			if held {
-				plan.revoke = append(plan.revoke, a)
-				plan.cut = append(plan.cut, a)
-			}
+		case !web && held:
+			plan.revoke = append(plan.revoke, a)
+			plan.cut = append(plan.cut, a)
+			cutWhole[a] = true
 		case credential && held:
 			plan.cut = append(plan.cut, a)
+			cutWhole[a] = true
+		}
+		if overflow {
+			continue
+		}
+		until := inst.resolvedEgress[a]
+		for _, port := range pairsByAddr[a] {
+			until = maxTime(until, inst.sandboxRulePairs[databaseEgressKey{a, port}])
+		}
+		for _, port := range pairsByAddr[a] {
+			if !slices.Contains(ports, port) {
+				plan.dropPairs = append(plan.dropPairs, netns.SandboxRulePair{Addr: a, Port: port})
+			}
+		}
+		for _, port := range ports {
+			if !slices.Contains(pairsByAddr[a], port) && until.Sub(now) >= time.Second {
+				plan.addPairs[databaseEgressKey{a, port}] = until
+			}
+		}
+		delete(pairsByAddr, a)
+	}
+	// Pairs whose address no name holds any more.
+	for a, ports := range pairsByAddr {
+		for _, port := range ports {
+			plan.dropPairs = append(plan.dropPairs, netns.SandboxRulePair{Addr: a, Port: port})
 		}
 	}
+	for _, p := range plan.dropPairs {
+		if cutWhole[p.Addr] {
+			continue
+		}
+		plan.cutRanges = append(plan.cutRanges, rangeCut{netip.PrefixFrom(p.Addr, p.Addr.BitLen()), p.Port})
+	}
+	plan.cutRanges = append(plan.cutRanges, sandboxRangeCuts(inst.Net.SandboxRuleRanges, ranges, inst.Net.SandboxRuleDeny, denied)...)
 	slices.SortFunc(plan.revoke, func(a, b netip.Addr) int { return a.Compare(b) })
 	slices.SortFunc(plan.cut, func(a, b netip.Addr) int { return a.Compare(b) })
+	slices.SortFunc(plan.dropPairs, func(a, b netns.SandboxRulePair) int {
+		if c := a.Addr.Compare(b.Addr); c != 0 {
+			return c
+		}
+		return int(a.Port) - int(b.Port)
+	})
 	return plan
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// commands is the plan's nft transaction: revoked addresses, pair changes
+// and the new range sets, applied together.
+func (p sandboxNetworkPlan) commands(nc netns.Config) [][]string {
+	var cmds [][]string
+	cmds = append(cmds, nc.ResolvedEgressDeleteCommands(p.revoke)...)
+	cmds = append(cmds, nc.SandboxRulePairsDeleteCommands(p.dropPairs)...)
+	for k, until := range p.addPairs {
+		ttl := time.Until(until)
+		cmds = append(cmds, nc.SandboxRulePairsAddCommands([]netns.SandboxRulePair{{Addr: k.addr, Port: k.port}}, ttl)...)
+	}
+	if nc.SandboxWeb {
+		cmds = append(cmds, nc.SandboxRuleSetsReplaceCommands(p.deny, p.ranges)...)
+	}
+	return cmds
 }
 
 // brokerHosts lists a broker's credential hosts.
@@ -230,6 +325,16 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 	if broker != nil && !registered {
 		return fmt.Errorf("%w: the session is not registered with the agent egress gateway", ErrCredentialBrokerUnsupported)
 	}
+	var ranges []netns.SandboxEgressRuleRange
+	var denied []netip.Prefix
+	if network == api.SandboxNetworkWeb {
+		m.mu.Lock()
+		denySet := inst.Net.DenySet
+		m.mu.Unlock()
+		if ranges, denied, err = sandboxRuleSets(u.EgressAllow, u.EgressDeny, denySet); err != nil {
+			return err
+		}
+	}
 	credsChanged := !sameBroker(reg.broker, broker)
 	var oldHosts []string
 	if credsChanged {
@@ -261,24 +366,43 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 		m.mu.Unlock()
 		return fmt.Errorf("fcvm: sandbox session on %s ended during the update", instance)
 	}
-	plan := planSandboxNetwork(inst, u.EgressAllow, u.EgressDeny, oldHosts)
+	now := time.Now()
+	pruneTimedGrants(inst.sandboxRulePairs, now)
+	plan := planSandboxNetwork(inst, u.EgressAllow, u.EgressDeny, oldHosts, ranges, denied, now)
 	for _, a := range plan.revoke {
 		delete(inst.resolvedEgress, a)
+	}
+	for _, p := range plan.dropPairs {
+		delete(inst.sandboxRulePairs, databaseEgressKey{p.Addr, p.Port})
+	}
+	if len(plan.addPairs) > 0 && inst.sandboxRulePairs == nil {
+		inst.sandboxRulePairs = make(map[databaseEgressKey]time.Time, len(plan.addPairs))
+	}
+	for k, until := range plan.addPairs {
+		inst.sandboxRulePairs[k] = until
+	}
+	if inst.Net.SandboxWeb {
+		inst.Net.SandboxRuleRanges, inst.Net.SandboxRuleDeny = ranges, denied
 	}
 	nc, generation := inst.Net, inst.nativeGeneration
 	m.mu.Unlock()
 
-	if nc.Netns != "" && (len(plan.revoke) > 0 || len(plan.cut) > 0) {
+	if cmds := plan.commands(nc); nc.Netns != "" && (len(cmds) > 0 || len(plan.cut) > 0 || len(plan.cutRanges) > 0) {
 		netCtx, err := m.nativeInstanceNetworkContext(ctx, instance, generation)
 		if err != nil {
 			return err
 		}
-		if err := m.runAtomicNetworkPolicy(netCtx, nc.Netns, nc.ResolvedEgressDeleteCommands(plan.revoke)); err != nil {
-			return fmt.Errorf("fcvm: revoke egress for %s: %w", instance, err)
+		if err := m.runAtomicNetworkPolicy(netCtx, nc.Netns, cmds); err != nil {
+			return fmt.Errorf("fcvm: replace egress for %s: %w", instance, err)
 		}
 		for _, a := range plan.cut {
 			if err := m.cutConntrackFlows(netCtx, nc.Netns, a); err != nil {
 				return fmt.Errorf("fcvm: cut flows to %s for %s: %w", a, instance, err)
+			}
+		}
+		for _, c := range plan.cutRanges {
+			if err := m.cutConntrackRange(netCtx, nc.Netns, c); err != nil {
+				return fmt.Errorf("fcvm: cut flows to %s for %s: %w", c.prefix, instance, err)
 			}
 		}
 	}
@@ -293,21 +417,27 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 	}
 	if m.log != nil {
 		m.log.Info("fcvm: sandbox network updated", "instance", instance, "revision", u.Revision, "allow", len(u.EgressAllow),
-			"deny", len(u.EgressDeny), "revoked", len(plan.revoke), "cut", len(plan.cut), "credentials_changed", credsChanged)
+			"deny", len(u.EgressDeny), "revoked", len(plan.revoke), "cut", len(plan.cut), "pairs_dropped", len(plan.dropPairs),
+			"ranges_cut", len(plan.cutRanges), "credentials_changed", credsChanged)
 	}
 	return nil
 }
 
 // cutConntrackFlows deletes the VM namespace's conntrack entries to addr:
-// the next packet of such a flow is a new flow the DNS gate checks. conntrack
-// exits non-zero when nothing matched, so a failed delete is checked with a
-// listing.
+// the next packet of such a flow is a new flow the DNS gate checks.
 func (m *Manager) cutConntrackFlows(ctx context.Context, namespace string, addr netip.Addr) error {
 	family := "ipv4"
 	if addr.Is6() {
 		family = "ipv6"
 	}
-	argv := []string{"ip", "netns", "exec", namespace, "conntrack", "-D", "-f", family, "-d", addr.String()}
+	return m.cutConntrack(ctx, namespace, []string{"-f", family, "-d", addr.String()})
+}
+
+// cutConntrack deletes the VM namespace's conntrack entries filter
+// matches. conntrack exits non-zero when nothing matched, so a failed delete
+// is checked with a listing.
+func (m *Manager) cutConntrack(ctx context.Context, namespace string, filter []string) error {
+	argv := append([]string{"ip", "netns", "exec", namespace, "conntrack", "-D"}, filter...)
 	runner, err := m.networkCommandRunner(ctx)
 	if err != nil {
 		return err
@@ -320,7 +450,7 @@ func (m *Manager) cutConntrackFlows(ctx context.Context, namespace string, addr 
 	if err != nil || capture == nil {
 		return delErr
 	}
-	out, err := capture.RunCapture(ctx, []string{"ip", "netns", "exec", namespace, "conntrack", "-L", "-f", family, "-d", addr.String()})
+	out, err := capture.RunCapture(ctx, append([]string{"ip", "netns", "exec", namespace, "conntrack", "-L"}, filter...))
 	if err != nil {
 		return errors.Join(delErr, err)
 	}

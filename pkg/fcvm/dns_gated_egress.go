@@ -58,18 +58,20 @@ func (m *Manager) resolvedEgressRefusalLocked(inst *Instance, source netip.Addr,
 
 // admitSandboxWebDomain records name's registrable domain against a web-mode
 // session's SandboxWebDistinctDomains budget (ADR-20261112121456 §4), or
-// names why it is refused. A domain once granted stays granted. Caller holds
-// m.mu.
-func admitSandboxWebDomain(inst *Instance, name string) string {
+// names why it is refused. A domain once granted stays granted. web says the
+// policy opens name on the web ports; ports are the ports its domain rules
+// with a port open (ADR-20261211105334 §3). Caller holds m.mu.
+func admitSandboxWebDomain(inst *Instance, name string) (web bool, ports []uint16, refused string) {
 	// The session's domain policy comes first, so a refused name never
 	// counts against the budget (ADR-20261117091026 §3).
-	if !api.SandboxEgressAllows(inst.webAllow, inst.webDeny, name) {
+	web, ports = api.SandboxEgressNamePorts(inst.webAllow, inst.webDeny, name)
+	if !web && len(ports) == 0 {
 		logSandboxWebRefusal(inst, sandboxWebName(name), SandboxWebRefusedPolicy)
-		return "sandbox egress policy refuses " + sandboxWebDomain(name)
+		return false, nil, "sandbox egress policy refuses " + sandboxWebDomain(name)
 	}
 	domain := sandboxWebDomain(name)
 	if _, ok := inst.webDomains[domain]; ok {
-		return ""
+		return web, ports, ""
 	}
 	limit := 0
 	if inst.Lease.Plan.Valid() {
@@ -77,14 +79,14 @@ func admitSandboxWebDomain(inst *Instance, name string) string {
 	}
 	if len(inst.webDomains) >= limit {
 		logSandboxWebRefusal(inst, domain, SandboxWebRefusedBudget)
-		return fmt.Sprintf("sandbox web distinct domain limit %d reached", limit)
+		return false, nil, fmt.Sprintf("sandbox web distinct domain limit %d reached", limit)
 	}
 	if inst.webDomains == nil {
 		inst.webDomains = make(map[string]struct{})
 	}
 	inst.webDomains[domain] = struct{}{}
 	inst.webLog = append(inst.webLog, SandboxWebDomain{Domain: domain, At: time.Now()})
-	return ""
+	return web, ports, ""
 }
 
 // Why a web-mode session was refused a domain (ADR-20261117091026 §4).
@@ -225,20 +227,33 @@ func (m *Manager) AllowResolvedEgressNamed(ctx context.Context, source netip.Add
 	if inst.Net.SandboxRegistries && !api.SandboxRegistryHost(name) {
 		gated = false
 	}
+	var rulePorts []uint16
 	if inst.Net.SandboxWeb {
 		if !api.SandboxWebHost(name) {
 			gated = false
 			if d := sandboxWebName(name); loggableSandboxWebName(d) {
 				logSandboxWebRefusal(inst, d, SandboxWebRefusedPlatform)
 			}
-		} else if reason := admitSandboxWebDomain(inst, name); reason != "" {
-			m.mu.Unlock()
-			return resolvedEgressRefused{reason}
+		} else {
+			web, ports, reason := admitSandboxWebDomain(inst, name)
+			if reason != "" {
+				m.mu.Unlock()
+				return resolvedEgressRefused{reason}
+			}
+			// A name only domain rules with a port open is not on the web
+			// ports (ADR-20261211105334 §3).
+			if gated {
+				rulePorts = ports
+			}
+			gated = gated && web
+			if len(rulePorts) > 0 {
+				recordSandboxGrantNames(inst, name, addrs)
+			}
 		}
 	}
 	database := databasePort != 0 && inst.Net.DatabaseEgress && inst.Net.Netns != ""
 	branch := database && inst.Net.EnvironmentBranchContained && inst.environmentBranch.allows(name, databasePort)
-	if !gated && !database {
+	if !gated && !database && len(rulePorts) == 0 {
 		m.mu.Unlock()
 		return nil
 	}
@@ -286,7 +301,7 @@ func (m *Manager) AllowResolvedEgressNamed(ctx context.Context, source netip.Add
 	}
 	nc, appID, generation, booting := inst.Net, inst.AppID, inst.nativeGeneration, inst.booting
 	m.mu.Unlock()
-	if len(add) == 0 && len(addDatabase) == 0 && len(addBranch) == 0 {
+	if len(add) == 0 && len(addDatabase) == 0 && len(addBranch) == 0 && len(rulePorts) == 0 {
 		return nil
 	}
 	if booting && generation == "" {
@@ -303,6 +318,9 @@ func (m *Manager) AllowResolvedEgressNamed(ctx context.Context, source netip.Add
 		return err
 	}
 	if err := m.refreshTimedEgress(ctx, id, nc, resolved, pairs); err != nil {
+		return fmt.Errorf("fcvm: allow resolved egress for %s: %w", id, err)
+	}
+	if err := m.grantSandboxRulePairs(ctx, inst, addrs, rulePorts, ttl); err != nil {
 		return fmt.Errorf("fcvm: allow resolved egress for %s: %w", id, err)
 	}
 	// A contained branch instance is never adopted, so its branch_db pairs

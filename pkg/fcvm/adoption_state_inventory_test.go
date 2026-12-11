@@ -213,6 +213,7 @@ var adoptionInstanceInventory = map[string]string{
 	"webLog":                   "refused", // its domain log (ADR-20261117091026 §4)
 	"webRefusedLogged":         "refused",
 	"sandboxGrantNames":        "refused", // names behind a session's granted addresses (ADR-20261210094342 §4)
+	"sandboxRulePairs":         "refused", // a session's resolved port pairs (ADR-20261211105334 §3); sessions are not adopted
 	"sandboxNetworkBroken":     "refused", // a live update failed part way; sessions are not adopted
 	"sandboxNetworkMu":         "refused",
 	"sandboxNetworkRevision":   "refused",
