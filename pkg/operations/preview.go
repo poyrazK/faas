@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -45,15 +46,48 @@ type PreviewCohort struct {
 type PreviewAdmission struct {
 	Path string
 	Now  func() time.Time
-	// General admits every tenant and execution kind of an app without a
-	// cohort (ADR-20261017102231 amendment 2): beta admission follows the
+	// General admits every tenant of an app without a cohort
+	// (ADR-20261017102231 amendment 2): beta admission follows the
 	// operator's hot switch and the account's operations flag instead of
-	// this file. Nil, or false for the app, falls back to the cohort file.
-	General func(account, app string) bool
+	// this file. A nil hook, or a decision that is not Open, falls back to
+	// the cohort file.
+	General func(account, app string) GeneralDecision
 }
 
-// ExecutionKinds are every execution family general admission opens.
-var ExecutionKinds = []string{ExecutionHTTP, ExecutionWorkflow, ExecutionJob}
+// GeneralDecision is one general-admission answer for an app.
+type GeneralDecision struct {
+	// Open admits the app's tenants for Kinds, whatever the cohort file says.
+	Open  bool
+	Kinds []string
+	// Reason names why an enabled switch did not open the app, for
+	// diagnostics; empty while the switch is off.
+	Reason string
+}
+
+// ExecutionKinds returns every execution family.
+func ExecutionKinds() []string {
+	return []string{ExecutionHTTP, ExecutionWorkflow, ExecutionJob}
+}
+
+// ParseExecutionKinds reads a comma-separated list of execution families.
+// Empty admits none; an unknown or repeated family is an error.
+func ParseExecutionKinds(list string) ([]string, error) {
+	kinds := []string{}
+	for _, part := range strings.Split(list, ",") {
+		kind := strings.TrimSpace(part)
+		if kind == "" {
+			continue
+		}
+		if !validExecutionKind(kind) {
+			return nil, fmt.Errorf("unknown execution kind %q", kind)
+		}
+		if slices.Contains(kinds, kind) {
+			return nil, fmt.Errorf("execution kind %q is listed twice", kind)
+		}
+		kinds = append(kinds, kind)
+	}
+	return kinds, nil
+}
 
 func NewPreviewAdmission(path string) (*PreviewAdmission, error) {
 	gate := &PreviewAdmission{Path: path}
@@ -134,11 +168,24 @@ func (g *PreviewAdmission) ObserveCohort(account, app, scope, tenant string) Pre
 		now = g.Now().UTC()
 	}
 	result := PreviewObservation{Code: "preview_not_configured", ObservedAt: now}
-	if g != nil && g.General != nil && g.General(account, app) {
+	var general GeneralDecision
+	if g != nil && g.General != nil {
+		general = g.General(account, app)
+	}
+	if general.Open {
 		result.Allowed, result.Code = true, "general_admission"
-		result.executionKinds = append([]string(nil), ExecutionKinds...)
+		result.executionKinds = append([]string(nil), general.Kinds...)
 		return result
 	}
+	cohort := g.observeCohortFile(account, app, scope, tenant, result)
+	if !cohort.Allowed && general.Reason != "" {
+		// The switch is on: report why it refused, not the unused file.
+		cohort.Code = general.Reason
+	}
+	return cohort
+}
+
+func (g *PreviewAdmission) observeCohortFile(account, app, scope, tenant string, result PreviewObservation) PreviewObservation {
 	if g == nil || g.Path == "" {
 		return result
 	}

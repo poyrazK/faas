@@ -184,6 +184,12 @@ func operationDoctorBlockerMessage(code string) string {
 		return "The selected deployment metadata is not live."
 	case "pending_capacity_exhausted":
 		return "The account-wide pending Operations limit is exhausted."
+	case "general_admission_flag_off":
+		return "General admission is on, but the operations flag is off for the account that owns this app."
+	case "general_admission_owner_inactive":
+		return "General admission is on, but the account that owns this app is suspended, held or deleted, or the app is deleted."
+	case "general_admission_unavailable":
+		return "General admission is on, but the app's owner could not be read; admission fails closed until the read succeeds."
 	case "preview_not_configured":
 		return "No preview policy is configured on this API node."
 	case "preview_policy_unavailable":

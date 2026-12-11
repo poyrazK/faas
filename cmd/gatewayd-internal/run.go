@@ -85,6 +85,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/knownhosts"
 	"github.com/onebox-faas/faas/pkg/logarchive"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/operations"
+	"github.com/onebox-faas/faas/pkg/operations/generaladmission"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/publicrouting"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
@@ -1347,6 +1349,9 @@ type runDeps struct {
 	// operationsGeneralAdmission reads operations_general_admission
 	// (ADR-20261017102231 amendment 2). Nil is off.
 	operationsGeneralAdmission func() bool
+	// operationsGeneralAdmissionKinds reads
+	// operations_general_admission_kinds. Nil opens every kind.
+	operationsGeneralAdmissionKinds func() []string
 	// Private identity is built only with the process-wide drain tracker.
 	runtimeIngressIdentity http.Handler
 	// cachedHostPolicy is set unless FAAS_TRAFFIC_AUTHORITATIVE_HOST_POLICY
@@ -1913,6 +1918,10 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	}
 	operationsGeneralAdmissionFlag := runtimeconfig.NewBoolFlag(false)
 	deps.operationsGeneralAdmission = operationsGeneralAdmissionFlag.Load
+	var operationsGeneralAdmissionKinds atomic.Pointer[[]string]
+	allOperationKinds := operations.ExecutionKinds()
+	operationsGeneralAdmissionKinds.Store(&allOperationKinds)
+	deps.operationsGeneralAdmissionKinds = func() []string { return *operationsGeneralAdmissionKinds.Load() }
 	hstsFlag := runtimeconfig.NewBoolFlag(httpsec.HSTSEnabledFromEnv(osGetenv))
 	httpsec.SetHSTSEnabled(hstsFlag.Load())
 	// On until the first reconcile applies the durable value, so a failed
@@ -2427,7 +2436,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		wafEmergency := &wafEmergencyApplier{rules: deps.wafEmergencyRules, revisions: pgStore,
 			disabled: os.Getenv("FAAS_EDGE_WAF_INLINE_DISABLED") == "1", log: log}
 		keys, apply := runtimeconfig.WithPlatformFlags(
-			append([]string{runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyHSTS, runtimeconfig.KeyAPIMonetization, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyOperationsGeneralAdmission, runtimeconfig.KeyGatewayAwaitingResponseMax, api.EdgeWAFEmergencyRulesKey}, runtimeconfig.RequestConcurrencyKeys...),
+			append([]string{runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyHSTS, runtimeconfig.KeyAPIMonetization, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyOperationsGeneralAdmission, runtimeconfig.KeyOperationsGeneralAdmissionKinds, runtimeconfig.KeyGatewayAwaitingResponseMax, api.EdgeWAFEmergencyRulesKey}, runtimeconfig.RequestConcurrencyKeys...),
 			func(ctx context.Context, key string, value json.RawMessage, version int64) error {
 				if handled, err := requestConcurrency.Apply(key, value); handled {
 					return err
@@ -2437,6 +2446,11 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 				}
 				if key == api.EdgeWAFEmergencyRulesKey {
 					return wafEmergency.apply(ctx, value, version)
+				}
+				if key == runtimeconfig.KeyOperationsGeneralAdmissionKinds {
+					kinds := generaladmission.KindsFromSetting(value)
+					operationsGeneralAdmissionKinds.Store(&kinds)
+					return nil
 				}
 				enabled, err := runtimeconfig.Bool(value)
 				if err != nil {

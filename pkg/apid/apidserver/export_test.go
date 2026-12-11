@@ -1355,12 +1355,13 @@ func (r *server) ConfigureOperations(p0 Config, p1 func(string) string) error {
 }
 
 const RuntimeConfigOperationsGeneralAdmission = runtimeConfigOperationsGeneralAdmission
+const RuntimeConfigOperationsGeneralAdmissionKinds = runtimeConfigOperationsGeneralAdmissionKinds
 
-// SetRuntimeBoolForTest stores a hot boolean setting and applies it, as the
-// runtime-config watcher would.
-func (r *server) SetRuntimeBoolForTest(t *testing.T, key string, value bool) {
+// SetRuntimeValueForTest stores a hot setting's JSON value and applies it, as
+// the runtime-config watcher would.
+func (r *server) SetRuntimeValueForTest(t *testing.T, key string, value json.RawMessage) {
 	t.Helper()
-	if _, err := r.store.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: key, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: boolJSON(value), ApplyMode: state.RuntimeConfigApplyHot, Reason: "test"}); err != nil {
+	if _, err := r.store.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: key, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: value, ApplyMode: state.RuntimeConfigApplyHot, Reason: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.runtimeConfig.reconcile(t.Context(), r.store); err != nil {

@@ -197,10 +197,15 @@ func TestOperationsPreviewAdmissionAndRollback(t *testing.T) {
 
 	// adr: 20261017102231 amendment 2 — the hot switch opens admission
 	// without a cohort file, to every tenant, and closing it refuses again.
-	srv.SetRuntimeBoolForTest(t, apidserver.RuntimeConfigOperationsGeneralAdmission, true)
+	srv.SetRuntimeValueForTest(t, apidserver.RuntimeConfigOperationsGeneralAdmission, json.RawMessage(`true`))
 	check(do(http.MethodPost, "/v1/platform-tenant-self/customer-operations", tokens[0], start, "general"), http.StatusAccepted)
 	check(do(http.MethodPost, "/v1/platform-tenant-self/customer-operations", tokens[1], start, "general-other-tenant"), http.StatusAccepted)
-	srv.SetRuntimeBoolForTest(t, apidserver.RuntimeConfigOperationsGeneralAdmission, false)
+	// Closing one kind stops new work of that kind only.
+	srv.SetRuntimeValueForTest(t, apidserver.RuntimeConfigOperationsGeneralAdmissionKinds, json.RawMessage(`"workflow,job"`))
+	check(do(http.MethodPost, "/v1/platform-tenant-self/customer-operations", tokens[0], start, "general-http-closed"), http.StatusServiceUnavailable)
+	srv.SetRuntimeValueForTest(t, apidserver.RuntimeConfigOperationsGeneralAdmissionKinds, json.RawMessage(`"http,workflow,job"`))
+	check(do(http.MethodPost, "/v1/platform-tenant-self/customer-operations", tokens[0], start, "general-http-reopened"), http.StatusAccepted)
+	srv.SetRuntimeValueForTest(t, apidserver.RuntimeConfigOperationsGeneralAdmission, json.RawMessage(`false`))
 	check(do(http.MethodPost, "/v1/platform-tenant-self/customer-operations", tokens[0], start, "general-closed"), http.StatusServiceUnavailable)
 	check(do(http.MethodGet, receipt.StatusURL, tokens[0], nil, ""), http.StatusOK)
 }

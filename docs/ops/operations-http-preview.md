@@ -147,12 +147,27 @@ release that reads it:
 gregalectl config set --key operations_general_admission --value true --reason "Operations beta" --yes
 ```
 
-Wait for an apply receipt from every apid and gatewayd-internal. Each node
-still needs its workload trust (`operations_workload_jwks_path`); a node
-without it stays closed. To close one account, turn the `operations` flag off
-for it. To roll back everyone, set the switch to `false`: new admission closes
-within one runtime-config refresh and accepted work keeps running, as in the
-cohort rollback below. While the switch is off, the cohort file decides again.
+Wait for an apply receipt from every apid and gatewayd-internal. Each apid
+node still needs its workload trust (`operations_workload_jwks_path`); an apid
+node without it stays closed. gatewayd-internal needs no trust: it enqueues
+route admissions, and the work reports to apid.
+
+Rolling back in beta uses the settings, not the cohort file. While the switch
+is on, the file cannot reopen or narrow admission.
+
+- One execution family: drop it from `operations_general_admission_kinds`, for
+  example `--key operations_general_admission_kinds --value workflow,job` to
+  stop new job Operations. Restore `http,workflow,job` to reopen it.
+- One account: turn the `operations` flag off for it.
+- Everyone: set `operations_general_admission` to `false`. New admission closes
+  within one runtime-config refresh, and the cohort file decides again.
+
+Accepted work keeps running in every case, as in the cohort rollback below.
+Suspended, abuse-held and deleted owners, and deleted apps, are refused
+without any setting. `customer-operations doctor` names why the switch refused
+an app: `general_admission_flag_off`, `general_admission_owner_inactive` or
+`general_admission_unavailable` (the owner read failed; apid and
+gatewayd-internal log a throttled warning).
 
 ## Roll back admission
 

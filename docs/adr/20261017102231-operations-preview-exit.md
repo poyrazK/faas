@@ -231,12 +231,28 @@ refuse every new Operation outside that file, whatever the flag says.
   owning account and decide the flag with its plan and organization, so a plan
   or organization rule on the flag applies on both daemons. The capability's
   flag consumers stay apid only, so such rules remain valid.
-- General admission needs the node's workload trust, as the cohort does. A
-  node without it stays closed.
+- On apid, general admission needs the node's workload trust, as the cohort
+  does: an apid node without it stays closed. gatewayd-internal holds no
+  workload trust. It only enqueues route admissions into the ledger, and the
+  work they start reports to apid.
+- A second hot setting, `operations_general_admission_kinds` (default
+  `http,workflow,job`), lists the execution families general admission
+  opens. Removing one stops new Operations of that kind without closing the
+  others. While the switch is on, the cohort file cannot reopen a kind the
+  list closed, so the file's per-kind rollback does not apply in beta.
+- The decision rests on the app's owner, not on the caller's account. Callers
+  have already authorized the app, so an organization member who did not
+  create it is admitted like its creator. An owner that is suspended,
+  abuse-held or deleted, or a deleted app, stays closed.
+- Each daemon reuses an app's owner read for 10 seconds; the switch, the kinds
+  and the flag are read on every decision. A failed read closes admission for
+  that app and logs a throttled warning.
 - Plan eligibility is unchanged: Free has no `Operations.Allowed`, so the
   plan limits refuse it before admission. The beta flag needs no plan rule.
 - The `operation doctor` preview check reports `general_admission` when the
-  switch admits the tenant.
+  switch admits the tenant. When the switch is on but refuses, it reports why:
+  `general_admission_flag_off`, `general_admission_owner_inactive` or
+  `general_admission_unavailable`.
 
 **Stage C becomes:** move `operations` and the five sub-capabilities in the
 beta scope to `beta` in the catalog, then turn `operations_general_admission`

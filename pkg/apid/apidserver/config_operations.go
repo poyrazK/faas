@@ -28,19 +28,26 @@ func (s *server) configureOperations(cfg Config, getenv func(string) string) err
 		return fmt.Errorf("configure Operations workload trust: %w", err)
 	}
 	s.operation.WorkloadVerifier = verifier
-	gate.General = s.operationsGeneralAdmission().Allows
+	gate.General = s.operationsGeneralAdmission().Decide
 	s.operation.Preview = gate
 	return nil
 }
 
-// operationsGeneralAdmission reads the hot switch and the capability gate at
-// decision time: the gate is wired after Operations, and both change live.
-func (s *server) operationsGeneralAdmission() generaladmission.Source {
-	return generaladmission.Source{
+// operationsGeneralAdmission reads the hot settings and the capability gate
+// at decision time: the gate is wired after Operations, and all change live.
+func (s *server) operationsGeneralAdmission() *generaladmission.Source {
+	return generaladmission.New(generaladmission.Source{
 		Switch: func() bool { return s.runtimeBool(runtimeConfigOperationsGeneralAdmission, false) },
-		Store:  s.store,
+		Kinds: func() []string {
+			if s.runtimeConfig == nil {
+				return operations.ExecutionKinds()
+			}
+			return generaladmission.KindsFromSetting(s.runtimeConfig.Value(runtimeConfigOperationsGeneralAdmissionKinds))
+		},
+		Store: s.store,
 		Enabled: func(capability string, subject platformflags.Subject) bool {
 			return s.capGate == nil || s.capGate.Enabled(capability, subject)
 		},
-	}
+		Log: s.log,
+	})
 }
