@@ -139,10 +139,12 @@ touch them. The tables below map each earlier name.
 | `gregale routes` | `gregale api route` |
 | `gregale runs` | `gregale sandbox` |
 | `gregale sandbox-browser` | `gregale sandbox browser` |
+| `gregale sandbox-checkpoints` | `gregale sandbox checkpoint` |
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
+| `gregale sandbox-volumes` | `gregale sandbox volume` |
 | `gregale scan` | `gregale deploy --plan` |
 | `gregale scheduled-releases` | `gregale release schedule` |
 | `gregale secrets` | `gregale env` |
@@ -726,6 +728,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
 | `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
+| `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |
 | `gregale secrets audit` | `gregale env audit` |
 | `gregale secrets check` | `gregale env check` |

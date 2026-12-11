@@ -77,16 +77,33 @@ type SandboxStore interface {
 	SupersededSandboxVolumeBackups(ctx context.Context, limit int, uploadWindow time.Duration) ([]agentstore.SandboxVolumeRef, error)
 	EndedSandboxVolumes(ctx context.Context, limit int) ([]agentstore.SandboxVolumeRef, error)
 	SandboxVolumeBackupIDs(ctx context.Context, sessionID string) ([]string, error)
+	MarkSandboxVolumeNodeCopyDeleted(ctx context.Context, sessionID string) error
 	MarkSandboxVolumeBackupDeleted(ctx context.Context, backupID string) error
 	DeleteSandboxVolume(ctx context.Context, sessionID string) error
+	SandboxVolumeAttachments(ctx context.Context, sessionID string) ([]agentstore.SandboxVolumeAttachment, error)
+	MarkSandboxPauseVersions(ctx context.Context, sessionID string, recorded []string) error
+	RecordSandboxNamedVolumeVersion(ctx context.Context, sessionID, token string, v agentstore.SandboxNamedVolumeVersionRecord) (bool, string, error)
+	ReleaseEndedSandboxNamedVolumeWriters(ctx context.Context) (int, error)
+	SupersededSandboxNamedVolumeVersions(ctx context.Context, keepHours, limit int) ([]agentstore.SandboxNamedVolumeVersionRef, error)
+	MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, versionID string) (bool, error)
+	DeletedSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeCopy, error)
+	ClearSandboxNamedVolumeNode(ctx context.Context, volumeID string) error
+	PendingSandboxNamedVolumeCopies(ctx context.Context, limit int) ([]agentstore.SandboxNamedVolumeCopyJob, error)
+	FinishSandboxNamedVolumeCopy(ctx context.Context, job agentstore.SandboxNamedVolumeCopyJob, versionID string) (bool, error)
 	// Forks (ADR-20261122132055 §3).
 	RecordSandboxFork(ctx context.Context, id, token string, c agentstore.SandboxCapture) (int, error)
 	RequeueSandboxForkElsewhere(ctx context.Context, id, token string) error
 	UnuploadedSandboxForkCaptures(ctx context.Context, limit int) ([]agentstore.SandboxCapture, error)
 	MarkSandboxForkCaptureUploaded(ctx context.Context, captureID string) error
 	SweepSandboxForks(ctx context.Context) (consumed, failed int, err error)
+	// Checkpoints (ADR-20261209094558 §1.3).
+	RecordSandboxCheckpointCapture(ctx context.Context, id, token string, c agentstore.SandboxCapture, asked time.Time) (int, error)
+	FailSandboxCheckpoints(ctx context.Context, id, token, code, message string, asked time.Time) (int, error)
+	MarkSandboxCheckpointsReady(ctx context.Context) (int, error)
+	SweepSandboxCheckpoints(ctx context.Context, captureWait, uploadWait time.Duration) (ready, failed, consumed int, err error)
 	// Storage metering (ADR-20261122132055 §8).
-	RecordSandboxStorageHour(ctx context.Context) (int, error)
+	RecordSandboxStorageHour(ctx context.Context, dedupVolumeBytes map[string]int64) (int, error)
+	MeteredSandboxVolumeManifests(ctx context.Context) ([]agentstore.SandboxVolumeManifestRef, error)
 }
 
 // SandboxSchedd opens RunSandbox streams; scheddpb.ScheddClient implements
@@ -218,7 +235,9 @@ type Sandboxes struct {
 	scfg    SandboxConfig
 	log     *slog.Logger
 	metrics *Metrics
-	now     func() time.Time
+	// manifests caches the volume manifests the storage meter read.
+	manifests manifestChunkCache
+	now       func() time.Time
 	// actions are the held sessions that take browser actions
 	// (ADR-20261117065818 §2).
 	actions sandboxActions
@@ -307,7 +326,7 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
 	return errors.Join(err, s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepBrowserRecordings(ctx), s.sweepScreenshots(ctx), s.sweepExtractions(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
-		s.sweepVolumes(ctx), s.sweepForks(ctx), s.meterStorage(ctx))
+		s.sweepVolumes(ctx), s.sweepForks(ctx), s.sweepCheckpoints(ctx), s.meterStorage(ctx))
 }
 
 func (s *Sandboxes) sweep(ctx context.Context) {
@@ -363,6 +382,13 @@ type session struct {
 	pauseAsked   time.Time
 	paused       bool
 	pauseRetryAt time.Time
+	// namedWriteGB is the size of the named volumes the session writes,
+	// set at its start.
+	namedWriteGB int
+	// pauseVersions are the named volumes the pause stored a version of;
+	// a written one missing pins the resume to this node
+	// (ADR-20261209094558 §2.5).
+	pauseVersions []string
 	// restoredFrom is the session's own pause capture its VM was restored
 	// from, nil otherwise: its next pause names it as the memory delta base
 	// while the chain is short enough (ADR-20261122132055 memory delta
@@ -391,6 +417,24 @@ type session struct {
 	forkID      string
 	forkAsked   time.Time
 	forkRetryAt time.Time
+	// lateForkID is a capture agentd stopped waiting for: vmmd may still
+	// answer it, and its objects are then recorded abandoned.
+	lateForkID string
+	// checkpointAskedAt is the database time of the renewal that reported
+	// the request a checkpoint capture answers: only checkpoints apid made
+	// by then take it (ADR-20261209094558 §1.2).
+	checkpointAskedAt time.Time
+	// versionAsked is when agentd last asked vmmd for named volume versions
+	// apid requested (ADR-20261209094558 §2.3); versionPending holds until
+	// a requested version is recorded. versionRequestedBy is the database
+	// time of the renewal that reported the request: the version answers
+	// the requests made by then.
+	versionAsked       time.Time
+	versionPending     bool
+	versionRequestedBy time.Time
+	// forkCheckpoint: the capture being taken is a checkpoint's
+	// (ADR-20261209094558).
+	forkCheckpoint bool
 }
 
 type sessionEnd struct{ state, code, message string }
@@ -518,12 +562,27 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 			start.VolumeBackupIntervalMs = int64(api.SandboxVolumeBackupSec) * 1000
 		}
 	}
+	var pinnedSince time.Time
+	if start.NamedVolumes, pinnedSince, err = s.sessionNamedVolumes(ctx, claim.ID); err != nil {
+		s.log.Warn("agentd: sandbox start waits for its named volumes", "sandbox_id", claim.ID, "err", err)
+		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
+		return
+	}
+	writeGB := 0
+	for _, v := range start.NamedVolumes {
+		if v.GetMode() == "rw" {
+			writeGB += int(v.GetSizeGb())
+		}
+	}
 	if r := claim.Reattach; r != nil {
 		// The VM runs on: take it over instead of booting one
 		// (ADR-20261122132055 §7).
 		start.Reattach = &scheddpb.SandboxRunReattach{NodeId: r.NodeID, Instance: r.InstanceID}
 		start.WorkspaceKey, start.VolumeGb, start.VolumeBackupId, start.VolumeSourceSandboxId = "", 0, "", ""
 		start.VolumeBackupIntervalMs = 0
+		// The running VM keeps its named volume drives and their writer
+		// state (ADR-20261209094558 §2.4).
+		start.NamedVolumes = nil
 	}
 	if c := claim.Resume; c != nil && claim.ForkOf != "" {
 		// A fork restores its source's capture. Until the shared store holds
@@ -541,8 +600,20 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		if c := claim.Resume; c != nil {
 			// Until the shared store holds the capture, only its node can
 			// restore it (ADR-20261122132055 §2).
+			// A named volume its pause stored no version of is only on the
+			// capture's node too (ADR-20261209094558 §2.5).
+			pinned := !pinnedSince.IsZero()
 			start.Resume = &scheddpb.SandboxRunResume{StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey,
-				FcVersion: c.FCVersion, MemBytes: c.MemBytes, NodeId: c.NodeID, RequireNode: !c.Remote}
+				FcVersion: c.FCVersion, MemBytes: c.MemBytes, NodeId: c.NodeID, RequireNode: !c.Remote || pinned}
+			if pinned && s.now().Sub(pinnedSince) > time.Duration(api.SandboxPinnedResumeWaitSec)*time.Second {
+				// That node has not taken it back (drained or gone): boot
+				// from the newest version without the capture, rather than
+				// wait on the node or mount an older volume under the
+				// capture's memory.
+				s.log.Warn("agentd: pinned sandbox resume gave up on its node; booting from the newest named volume versions",
+					"sandbox_id", claim.ID, "node", c.NodeID, "pinned_since", pinnedSince)
+				start.Resume = nil
+			}
 		}
 	}
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Start{Start: start}}); err != nil {
@@ -550,7 +621,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		return
 	}
 	ss := &session{claim: claim, lease: claim.SandboxLease, lastActivity: s.now(), persists: map[string]agentstore.SandboxSnapshot{}, pauseAsked: claimed,
-		frozen: claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{},
+		namedWriteGB: writeGB,
+		frozen:       claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{},
 		recordingSegs: map[string]recordingSegment{}}
 	// A running action of an earlier claim ran in a VM that is gone.
 	s.endOpenActions(ctx, claim, agentstore.SandboxActionRunning)
@@ -752,7 +824,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				if err := s.store.MarkSandboxReady(ctx, ss.claim.ID, ss.claim.LeaseToken, placed.GetNodeId(), placed.GetInstance()); err != nil {
 					return err
 				}
-				if ss.claim.ForkOf != "" {
+				if ss.claim.ForkOf != "" && ss.claim.CheckpointID == "" {
 					s.metrics.forkOutcome(forkStartOutcome(ss.claim, placed.GetNodeId(), ev.GetBooted().GetMethod()), 1)
 				}
 				s.metrics.sandboxStarted(sandboxStartSource(ss.claim), sandboxStartMethod(ev.GetBooted().GetMethod()), s.startTimes(ss, ev.GetBooted().GetBootMs()))
@@ -837,7 +909,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				return err
 			}
 		case ev.GetForkRefused() != nil:
-			s.forkRefused(ss, ev.GetForkRefused().GetReason())
+			s.forkRefused(ctx, ss, ev.GetForkRefused().GetReason())
 		case ev.GetEvacuate() != nil:
 			s.evacuate(ss, ev.GetEvacuate().GetReason(), send)
 		case ev.GetVolumeBackup() != nil:
@@ -918,7 +990,12 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 		freeze := ready && !frozen && !freezing && !pausing && idle >= s.scfg.IdleFreeze
 		ss.mu.Unlock()
 		if s.forkDue(ss, now) {
-			s.fork(ss, send)
+			s.fork(ctx, ss, send)
+		} else if s.checkpointDue(ss, now) {
+			s.checkpoint(ctx, ss, send)
+		}
+		if s.volumeVersionDue(ss, now) {
+			s.askVolumeVersion(ss, now, send)
 		}
 		sendFreeze := func() {
 			ss.mu.Lock()
@@ -930,7 +1007,7 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 			if pausing {
 				// A vmmd from before pauses never answers one; the VM runs on.
 				ss.mu.Lock()
-				stuck := ss.pausing && now.Sub(ss.pauseAsked) > s.scfg.PauseTimeout
+				stuck := ss.pausing && now.Sub(ss.pauseAsked) > s.pauseTimeout(ss)
 				ss.mu.Unlock()
 				if stuck {
 					s.pauseTimedOut(ctx, ss)
@@ -967,13 +1044,20 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 	}
 }
 
+// pauseTimeout is how long agentd waits for a pause: longer for a session
+// that writes named volumes, whose pause versions upload before vmmd
+// reports it (ADR-20261209094558 §2.5).
+func (s *Sandboxes) pauseTimeout(ss *session) time.Duration {
+	return s.scfg.PauseTimeout + time.Duration(ss.namedWriteGB*api.SandboxNamedVolumePauseSecPerGB)*time.Second
+}
+
 // overran reports a running persistent session PersistentOverrun past its
 // run limit with no capture outstanding: every pause was refused,
 // so it ends rather than run and bill on.
 func (s *Sandboxes) overran(ss *session, now time.Time) bool {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
-	if ss.lateCaptureID != "" && now.Sub(ss.lateAsked) > 3*s.scfg.PauseTimeout {
+	if ss.lateCaptureID != "" && now.Sub(ss.lateAsked) > 3*s.pauseTimeout(ss) {
 		s.log.Warn("agentd: gave up on a late sandbox capture", "sandbox_id", ss.claim.ID, "capture_id", ss.lateCaptureID)
 		ss.abandoned = append(ss.abandoned, ss.lateCaptureID)
 		ss.lateCaptureID = ""
@@ -1015,7 +1099,7 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 	}
 	captureID := uuid.NewString()
 	ss.mu.Lock()
-	ss.pausing, ss.captureID, ss.pauseAsked = true, captureID, s.now()
+	ss.pausing, ss.captureID, ss.pauseAsked, ss.pauseVersions = true, captureID, s.now(), nil
 	base := deltaBaseKey(ss.restoredFrom)
 	ss.mu.Unlock()
 	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "capture_id", captureID)
@@ -1077,6 +1161,14 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 			ID: id, NodeID: node, Reason: agentstore.SandboxVolumeBackupPause, Uploading: true}); err != nil {
 			return err
 		}
+	}
+	// A written named volume the pause stored no version of stays only on
+	// this node: the resume runs here (ADR-20261209094558 §2.5).
+	ss.mu.Lock()
+	versions := ss.pauseVersions
+	ss.mu.Unlock()
+	if err := s.store.MarkSandboxPauseVersions(context.WithoutCancel(ctx), ss.claim.ID, versions); err != nil {
+		return err
 	}
 	// An evacuated session resumes as soon as it can: on another node once
 	// its capture is uploaded, or on this one after vmmd's restart (§7).
@@ -1215,6 +1307,8 @@ func sandboxBase(c agentstore.SandboxClaim) string {
 // sandboxStartSource is the source label of a fresh session's start.
 func sandboxStartSource(c agentstore.SandboxClaim) string {
 	switch {
+	case c.CheckpointID != "":
+		return "checkpoint"
 	case c.ForkOf != "":
 		return "fork"
 	case c.Browser:

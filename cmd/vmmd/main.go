@@ -2259,6 +2259,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// left on this node alone reach the shared store.
 	go impl.PublishPendingSandboxCaptures(ctx)
 	go impl.PublishPendingSandboxVolumeBackups(ctx)
+	// ADR-20261209094558 §2.4: named volume read copies the last process
+	// left are removed before any session can take one.
+	impl.RemoveStaleNamedVolumeReads()
 	// ADR-20261118154632: builders on borrowed slots, and vmmd's forced
 	// give-back of their memory to tenants.
 	borrowedBuilders := vmmdgrpc.NewBorrowedBuilders(builderslots.NewReader(), ops.Registry(), log)

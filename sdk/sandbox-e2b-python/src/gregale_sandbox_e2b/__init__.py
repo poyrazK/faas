@@ -22,7 +22,7 @@ from .errors import (
     UnsupportedException,
 )
 from .filesystem import OUTSIDE_MAX_BYTES, WORKSPACE, EntryInfo, FileType, Filesystem, WriteEntry, WriteInfo
-from .sandbox import BrowserEndpoint, Sandbox, SandboxInfo, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo
+from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
 __all__ = [
     "DEFAULT_API_BASE",
@@ -63,6 +63,8 @@ __all__ = [
     "SandboxQuery",
     "SandboxState",
     "SnapshotInfo",
+    "CheckpointInfo",
+    "VolumeAttach",
     "TimeoutException",
     "UnsupportedException",
     "WriteEntry",

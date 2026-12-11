@@ -149,6 +149,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql",
 		// ADR-20261209153953 amendment 1: close reasons.
 		"20261210204129100_sandbox_session_close_reason.sql", "20261210204129200_sandbox_session_close_reason_validate.sql",
+		// ADR-20261209094558 §1: checkpoints.
+		"20261211072955100_sandbox_checkpoints.sql", "20261211072955200_sandbox_checkpoints_validate.sql",
+		// ADR-20261209094558 §2: named volumes.
+		"20261211072955300_sandbox_named_volumes.sql",
 		// ADR-20261210083758: extract kind (kind CHECK v11) and sandbox_extractions.
 		"20261211074236100_sandbox_browser_extract.sql", "20261211074236200_sandbox_browser_extract_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)

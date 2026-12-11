@@ -1385,11 +1385,22 @@ message SandboxRunRequest {
     // fork captures the running session without ending it
     // (ADR-20261122132055 §3); see vmmd's RunSandboxFork.
     SandboxRunFork fork = 9;
+    // volume_version asks for a version of every named volume the session
+    // writes now (ADR-20261209094558 §2.3); see vmmd's
+    // RunSandboxVolumeVersion. An older schedd ignores it.
+    SandboxRunVolumeVersion volume_version = 10;
   }
 }
 
+message SandboxRunVolumeVersion {}
+
 message SandboxRunFork {
   string capture_id = 1;
+  // require_no_session_env asks for a checkpoint capture
+  // (ADR-20261209094558 §1.2): vmmd refuses it with session_env_set while the
+  // session's environment holds variables. An older schedd or vmmd drops
+  // it, and its forked answer then lacks session_env_checked.
+  bool require_no_session_env = 2;
 }
 
 message SandboxRunPause {
@@ -1542,6 +1553,24 @@ message SandboxRunStart {
   // ADR-20261207161113 §3: start a Docker Engine in the session before it
   // is ready.
   bool docker = 37;
+  // ADR-20261209094558 §2.4: the session's named volumes, in drive order.
+  repeated SandboxRunNamedVolume named_volumes = 38;
+}
+
+// SandboxNamedVolume is one named volume a sandbox session attaches
+// (ADR-20261209094558 §2.4).
+message SandboxRunNamedVolume {
+  string volume_id = 1;
+  // mode: rw (the session writes the volume, holding its writer lease) or
+  // ro (a stored version, or the empty volume when version_id is empty).
+  string mode = 2;
+  string version_id = 3;
+  // mount_path is where guest-init mounts it.
+  string mount_path = 4;
+  int32 size_gb = 5;
+  // latest_version_id is the newest stored version: a writer's node copy
+  // is used only when it is that version or newer.
+  string latest_version_id = 6;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -1803,6 +1832,9 @@ message SandboxRunForked {
   int64 fork_ms = 6;
   bool has_backing = 7;
   string volume_backup_id = 8;
+  // session_env_checked: vmmd found the session's environment empty before
+  // the capture, as require_no_session_env asked (ADR-20261209094558 §1.2).
+  bool session_env_checked = 9;
 }
 
 message SandboxRunForkRefused {
@@ -1816,6 +1848,17 @@ message SandboxRunVolumeBackup {
   int64 uploaded_bytes = 4;
   int64 backup_ms = 5;
   bool incremental = 6;
+  // ADR-20261209094558 §2.4: named_volume_id marks a named volume's
+  // version, not the workspace volume's backup; final marks the one taken
+  // as the session ended, after which the writer lease is released.
+  string named_volume_id = 7;
+  bool final = 8;
+  // requested marks a version taken because volume_version asked for it.
+  bool requested = 9;
+  // pause marks the version a pause took once the VM was captured and
+  // gone: the writer keeps the lease, and its resume restores this one
+  // (ADR-20261209094558 §2.5).
+  bool pause = 10;
 }
 
 message DeleteSandboxVolumeRequest {
