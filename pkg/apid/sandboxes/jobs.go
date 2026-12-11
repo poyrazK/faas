@@ -175,7 +175,7 @@ func (h *Handler) prepareJob(r *http.Request, acct state.Account, req *agentstor
 	// its own hostname. A rerun still inherits stricter policy on its old job.
 	if req.RerunOf == "" && req.Network != nil {
 		for _, domain := range req.Network.Allow {
-			if api.SandboxEgressRuleCovered(domain, admission.EgressDeny) {
+			if api.SandboxEgressRuleDenied(domain, admission.EgressDeny) {
 				return admission, 0, api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxJobDomainDenied,
 					"Sandbox job domain denied", fmt.Sprintf("network.allow rule %q is blocked by the effective deny rules; remove the rule or adjust the deny policy", domain))
 			}

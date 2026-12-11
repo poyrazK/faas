@@ -46,6 +46,9 @@ type SandboxNetworkState struct {
 	LiveUpdate      bool
 	// CredentialsUpdate: the running VM can take brokered credentials.
 	CredentialsUpdate bool
+	// EgressProxied: the session leaves through a customer egress proxy, so
+	// its allow list holds no port or range rule (ADR-20261211105334 §2).
+	EgressProxied bool
 }
 
 // SandboxNetworkPolicy is the policy agentd sends a session's VM.
@@ -94,7 +97,7 @@ func (s *Store) SandboxNetworkState(ctx context.Context, accountID, id string) (
 		return SandboxNetworkState{}, fmt.Errorf("read sandbox network state: %w", err)
 	}
 	return SandboxNetworkState{State: row.State, Revision: row.NetworkRevision, AppliedRevision: row.NetworkAppliedRevision,
-		LiveUpdate: row.NetworkLiveUpdate, CredentialsUpdate: row.NetworkCredentialsUpdate}, nil
+		LiveUpdate: row.NetworkLiveUpdate, CredentialsUpdate: row.NetworkCredentialsUpdate, EgressProxied: row.EgressProxied}, nil
 }
 
 // SandboxNetworkPolicy reads the policy of a session agentd holds.

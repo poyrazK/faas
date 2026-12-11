@@ -776,8 +776,9 @@ func SandboxEgressRuleMatches(rule, name string) bool {
 }
 
 // SandboxEgressAllows reports whether a policy of allow and deny rules
-// grants name (ADR-20261117091026 §1). Deny wins; an empty allow allows
-// every name the platform does.
+// grants name on the web ports (ADR-20261117091026 §1). Deny wins; an empty
+// allow allows every name the platform does. Rules with a port or a range
+// never match here; see SandboxEgressNamePorts.
 func SandboxEgressAllows(allow, deny []string, name string) bool {
 	for _, rule := range deny {
 		if SandboxEgressRuleMatches(rule, name) {
@@ -796,10 +797,19 @@ func SandboxEgressAllows(allow, deny []string, name string) bool {
 }
 
 // SandboxEgressRuleCovered reports whether rule falls under one of allow:
-// every name rule matches, some allow rule matches too.
+// every name rule matches, some allow rule matches too, on the same port;
+// a range lies inside an allow range with the same port
+// (ADR-20261211105334 §2).
 func SandboxEgressRuleCovered(rule string, allow []string) bool {
-	for _, a := range allow {
-		if SandboxEgressRuleMatches(a, rule) {
+	r, err := ParseSandboxEgressRule(rule)
+	for _, s := range allow {
+		if err != nil {
+			if SandboxEgressRuleMatches(s, rule) {
+				return true
+			}
+			continue
+		}
+		if a, aerr := ParseSandboxEgressRule(s); aerr == nil && sandboxEgressRuleCoveredBy(r, a) {
 			return true
 		}
 	}

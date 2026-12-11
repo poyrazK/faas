@@ -82,7 +82,7 @@ func (h *Handler) updateNetwork(r *http.Request, acct state.Account, store Netwo
 	if prob := networkUpdatable(cur); prob != nil {
 		return api.UpdateSandboxNetworkResponse{}, prob
 	}
-	change, a, prob := h.networkChange(r, acct, sb, body)
+	change, a, prob := h.networkChange(r, acct, sb, cur, body)
 	if prob != nil {
 		return api.UpdateSandboxNetworkResponse{}, prob
 	}
@@ -154,7 +154,8 @@ func credentialsUpdatable(cur agentstore.SandboxNetworkState, change agentstore.
 // networkChange builds the session's new policy as create would: the
 // account's policy merged in, credentials checked and sealed, and their
 // hosts joined to the allow list.
-func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentstore.Sandbox, body api.UpdateSandboxNetworkRequest) (
+func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentstore.Sandbox, cur agentstore.SandboxNetworkState,
+	body api.UpdateSandboxNetworkRequest) (
 	agentstore.SandboxNetworkChange, agentstore.SandboxAdmission, *api.Problem) {
 	ctx := r.Context()
 	a := agentstore.SandboxAdmission{AccountID: acct.ID, NetworkMode: sb.NetworkMode, EgressAllow: slices.Clone(sb.EgressAllow),
@@ -168,6 +169,9 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		}
 		a.EgressAllow, a.EgressDeny = nil, nil
 		if prob := h.applyEgress(ctx, acct, &a, n); prob != nil {
+			return agentstore.SandboxNetworkChange{}, a, prob
+		}
+		if prob := h.addressRules(acct, a.EgressAllow, a.EgressDeny, cur.EgressProxied); prob != nil {
 			return agentstore.SandboxNetworkChange{}, a, prob
 		}
 	}

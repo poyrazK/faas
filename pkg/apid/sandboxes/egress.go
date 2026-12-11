@@ -12,6 +12,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -23,23 +24,59 @@ type EgressPolicyStore interface {
 	PutSandboxEgressPolicy(ctx context.Context, accountID string, allow, deny []string) (agentstore.SandboxEgressPolicy, error)
 }
 
-// validRules checks one list of a policy and returns it sorted and without
-// duplicates.
-func validRules(field string, rules []string) ([]string, *api.Problem) {
+// validRules checks one list of a policy and returns it in canonical form,
+// sorted and without duplicates. A rule is a domain, a domain with a port,
+// or a public address range with or without a port (ADR-20261211105334
+// §1); deny rules take no port.
+func validRules(field string, rules []string, deny bool) ([]string, *api.Problem) {
 	if len(rules) > api.SandboxEgressRulesMax {
 		return nil, api.ErrValidation(fmt.Sprintf("%s holds at most %d rules (SandboxEgressRulesMax); got %d", field,
 			api.SandboxEgressRulesMax, len(rules)))
 	}
+	denySet := netns.NewDefaultDenySet()
 	out := make([]string, 0, len(rules))
-	for _, r := range rules {
-		if !api.ValidSandboxEgressRule(r) {
-			return nil, api.ErrValidation(fmt.Sprintf("%s rule %q must be a lowercase public domain name such as example.com; "+
-				"it matches that name and every name below it", field, r))
+	for _, s := range rules {
+		r, err := api.ParseSandboxEgressRule(s)
+		if err != nil {
+			return nil, api.ErrValidation(fmt.Sprintf("%s rule %q %s; a domain rule matches that name and every name below it, "+
+				"on ports 80 and 443 unless it names one port (db.example.com:5432)", field, s, err))
 		}
-		out = append(out, r)
+		if deny && r.Port != 0 {
+			return nil, api.ErrValidation(fmt.Sprintf("%s rule %q names a port; a deny rule closes its name or range on every port", field, s))
+		}
+		if r.Prefix.IsValid() {
+			if r.Prefix.Addr().Is6() {
+				return nil, api.ErrValidation(fmt.Sprintf("%s rule %q is an IPv6 range; sandbox sessions reach IPv4 only for now", field, s))
+			}
+			if why := netns.SandboxEgressRangeRefusal(r.Prefix, denySet); why != "" {
+				return nil, api.ErrValidation(fmt.Sprintf("%s rule %q cannot be opened: %s", field, s, why))
+			}
+		}
+		out = append(out, r.String())
 	}
 	slices.Sort(out)
 	return slices.Compact(out), nil
+}
+
+// addressRules admits rules with a port or a range (ADR-20261211105334 §2):
+// on once vmmd, schedd and agentd enforce them, on paid plans, and not on a
+// session that sends its web traffic through a customer egress proxy.
+func (h *Handler) addressRules(acct state.Account, allow, deny []string, proxied bool) *api.Problem {
+	extendedAllow := api.SandboxEgressRulesExtended(allow)
+	if !extendedAllow && !api.SandboxEgressRulesExtended(deny) {
+		return nil
+	}
+	if !h.EgressAddressRules {
+		return api.ErrSandboxUnsupported("network.allow", "egress rules with a port or an address range are not on for this control plane yet")
+	}
+	if !api.SandboxEgressAddressRules[acct.Plan.PlanIndex()] {
+		return api.ErrAgentLimit(acct.Plan, "SandboxEgressAddressRules", 0, 1)
+	}
+	if proxied && extendedAllow {
+		return api.ErrValidation("a session with network.egress_proxy reaches ports 80 and 443 through its proxy only; " +
+			"remove the allow rules that name a port or an address range, or start the session without the proxy")
+	}
+	return nil
 }
 
 // egressPolicy reads the account's default policy, or the empty one when
@@ -70,11 +107,11 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 		}
 		return nil
 	}
-	allow, prob := validRules("network.allow", allow)
+	allow, prob := validRules("network.allow", allow, false)
 	if prob != nil {
 		return prob
 	}
-	if deny, prob = validRules("network.deny", deny); prob != nil {
+	if deny, prob = validRules("network.deny", deny, true); prob != nil {
 		return prob
 	}
 	account, prob := h.egressPolicy(ctx, acct)
@@ -97,6 +134,9 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 	deny = slices.Compact(deny)
 	if len(allow)+len(deny) > 0 && !h.EgressPolicy {
 		return api.ErrSandboxUnsupported("network.allow", "egress policies are not on for this control plane yet")
+	}
+	if prob := h.addressRules(acct, allow, deny, n != nil && n.EgressProxy != ""); prob != nil {
+		return prob
 	}
 	a.EgressAllow, a.EgressDeny = allow, deny
 	return nil
@@ -135,9 +175,12 @@ func (h *Handler) PutEgressPolicy(w http.ResponseWriter, r *http.Request, acct s
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	allow, prob := validRules("allow", body.Allow)
+	allow, prob := validRules("allow", body.Allow, false)
 	if prob == nil {
-		body.Deny, prob = validRules("deny", body.Deny)
+		body.Deny, prob = validRules("deny", body.Deny, true)
+	}
+	if prob == nil {
+		prob = h.addressRules(acct, allow, body.Deny, false)
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)

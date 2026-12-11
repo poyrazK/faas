@@ -2633,7 +2633,8 @@ RETURNING network_revision, state;
 -- hold only under the lease that recorded them.
 SELECT state, network_revision, network_applied_revision,
   coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
-  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update
+  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update,
+  (egress_proxy_id IS NOT NULL)::boolean AS egress_proxied
  FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: GetSandboxSessionNetworkPolicy :one

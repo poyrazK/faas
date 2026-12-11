@@ -3306,7 +3306,8 @@ func (q *Queries) GetSandboxSessionNetworkPolicy(ctx context.Context, db DBTX, a
 const getSandboxSessionNetworkState = `-- name: GetSandboxSessionNetworkState :one
 SELECT state, network_revision, network_applied_revision,
   coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
-  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update
+  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update,
+  (egress_proxy_id IS NOT NULL)::boolean AS egress_proxied
  FROM sandbox_sessions WHERE id=$1::text::uuid AND account_id=$2::text::uuid
 `
 
@@ -3321,6 +3322,7 @@ type GetSandboxSessionNetworkStateRow struct {
 	NetworkAppliedRevision   int64
 	NetworkLiveUpdate        bool
 	NetworkCredentialsUpdate bool
+	EgressProxied            bool
 }
 
 // ADR-20261210094342 §2: what apid waits on after a change. The VM's flags
@@ -3334,6 +3336,7 @@ func (q *Queries) GetSandboxSessionNetworkState(ctx context.Context, db DBTX, ar
 		&i.NetworkAppliedRevision,
 		&i.NetworkLiveUpdate,
 		&i.NetworkCredentialsUpdate,
+		&i.EgressProxied,
 	)
 	return i, err
 }
