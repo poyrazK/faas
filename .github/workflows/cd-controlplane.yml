@@ -1698,6 +1698,63 @@ jobs:
           exit 1
           REMOTE
 
+      # ADR-20261027090010, ADR-20261027090013: agentd is an optional unit,
+      # so deployctl's restart set (daemonunitspec.Registry) leaves it out.
+      # Without this step a release never reaches it: production's agentd ran
+      # rc.398's binary through rc.404. Its drop-in (agentd_service's, or the
+      # hand-rendered copy of it) marks it configured; this step restarts it
+      # from the release just activated and waits for it to stay active.
+      - name: Restart configured agent run daemon
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
+            root@${{ env.CP_HOST }} "bash -s -- '${RELEASE_ID}'" <<'REMOTE'
+          set -euo pipefail
+          release_id="$1"
+          dropin=/etc/systemd/system/faas-agentd.service.d/50-faas-agentd.conf
+          source_unit="/opt/faas/releases/${release_id}/optional-systemd/faas-agentd.service"
+          installed_unit=/etc/systemd/system/faas-agentd.service
+          binary="/opt/faas/releases/${release_id}/bin/agentd"
+
+          if [[ ! -s "$dropin" ]]; then
+            echo "faas-agentd is not configured; agent runs and sandbox sessions are off"
+            exit 0
+          fi
+          test -f "$source_unit"
+          test -x "$binary"
+          if [[ -L "$installed_unit" || ( -e "$installed_unit" && ! -f "$installed_unit" ) ]]; then
+            echo "faas-agentd unit path is not a regular file" >&2
+            exit 1
+          fi
+          staged_unit="${installed_unit}.new-${release_id}"
+          trap 'rm -f -- "$staged_unit"' EXIT
+          install -o root -g root -m 0644 "$source_unit" "$staged_unit"
+          mv -Tf "$staged_unit" "$installed_unit"
+          trap - EXIT
+
+          systemctl daemon-reload
+          systemctl reset-failed faas-agentd.service || true
+          systemctl enable faas-agentd.service
+          systemctl restart faas-agentd.service
+          # agentd has no readiness endpoint: require it active, running this
+          # release's binary, and still active 10 s later (a bad config exits).
+          for attempt in $(seq 1 30); do
+            pid="$(systemctl show faas-agentd.service -p MainPID --value)"
+            if systemctl is-active --quiet faas-agentd.service && [[ "$pid" != 0 ]] &&
+              [[ "$(readlink -f "/proc/${pid}/exe")" == "$(readlink -f "$binary")" ]]; then
+              sleep 10
+              if systemctl is-active --quiet faas-agentd.service &&
+                [[ "$(systemctl show faas-agentd.service -p MainPID --value)" == "$pid" ]]; then
+                echo "faas-agentd runs ${binary}"
+                exit 0
+              fi
+            fi
+            sleep 2
+          done
+          journalctl -u faas-agentd.service -n 100 --no-pager >&2
+          exit 1
+          REMOTE
+
       - name: Converge Prometheus config and rules
         run: |
           set -euo pipefail
