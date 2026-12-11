@@ -15,11 +15,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // DesktopEvalOptions configures NewDesktopEvalServer.
@@ -43,6 +45,10 @@ type DesktopEvalOptions struct {
 	NoText bool
 	// NoChooseFile leaves out choose_file, as before amendment 26.
 	NoChooseFile bool
+	// TypedCredentials are the eval desktop's typed credentials
+	// (amendment 27): with any, the act tool keeps type_secret and types
+	// them through gregale-desktop type-secret itself, as vmmd would.
+	TypedCredentials []DesktopEvalTypedCredential
 	Version      string
 }
 
@@ -80,7 +86,7 @@ func NewDesktopEvalServer(opts DesktopEvalOptions) (*mcp.Server, error) {
 	}
 	shotDescription, actDescription := desktopScreenshotDescription, desktopActDescription
 	shot, act := m.screenshotSandboxDesktop, m.actSandboxDesktop
-	act = desktopEvalNoBrokered(actSchema, &actDescription, act)
+	act = desktopEvalNoBrokered(actSchema, &actDescription, opts, act)
 	if opts.PixelsOnly && opts.TreeAlways {
 		return nil, errors.New("desktop eval server: PixelsOnly and TreeAlways exclude each other")
 	}
@@ -248,23 +254,97 @@ func desktopEvalNoChooseFile(actSchema *jsonschema.Schema, actDescription *strin
 	}
 }
 
-// desktopEvalNoBrokered leaves request_help and type_secret
-// (ADR-20261124075005 amendment 27) out of the eval's act tool: they run
-// through a session's actions API, which a desktop driven over Exec has not.
-func desktopEvalNoBrokered(actSchema *jsonschema.Schema, actDescription *string,
+// DesktopEvalTypedCredential is an eval task's fixture typed credential:
+// the agent asks for it by name and never sees Value.
+type DesktopEvalTypedCredential struct {
+	Name  string   `json:"name"`
+	Value string   `json:"value"`
+	Sites []string `json:"sites"`
+	TOTP  bool     `json:"totp,omitempty"`
+}
+
+// desktopEvalSecretEnv carries an eval credential's value to type-secret's
+// standard input. An eval's fixture values may sit in docker exec's argv on
+// the eval host; a session's never do (vmmd sends them on stdin).
+const desktopEvalSecretEnv = "GREGALE_EVAL_TYPED_SECRET"
+
+// desktopEvalNoBrokered leaves request_help (ADR-20261124075005 amendment
+// 27) out of the eval's act tool, and type_secret unless the eval has typed
+// credentials: on a real session both run through the actions API, which a
+// desktop driven over Exec has not.
+func desktopEvalNoBrokered(actSchema *jsonschema.Schema, actDescription *string, opts DesktopEvalOptions,
 	act func(context.Context, actSandboxDesktopArgs) (any, error),
 ) func(context.Context, actSandboxDesktopArgs) (any, error) {
-	*actDescription = strings.Replace(*actDescription, desktopActHelpNote, "", 1)
-	delete(actSchema.Properties, "reason")
-	delete(actSchema.Properties, "name")
-	if action := actSchema.Properties["action"]; action != nil {
-		action.Description = strings.Replace(action.Description, ", request_help, type_secret", "", 1)
+	creds := map[string]DesktopEvalTypedCredential{}
+	for _, c := range opts.TypedCredentials {
+		creds[c.Name] = c
 	}
-	refused := invalid("invalid_argument", "this desktop has no request_help or type_secret")
+	delete(actSchema.Properties, "reason")
+	if len(creds) == 0 {
+		*actDescription = strings.Replace(*actDescription, desktopActHelpNote, "", 1)
+		delete(actSchema.Properties, "name")
+		if action := actSchema.Properties["action"]; action != nil {
+			action.Description = strings.Replace(action.Description, ", request_help, type_secret", "", 1)
+		}
+	} else {
+		*actDescription = strings.Replace(*actDescription, desktopActHelpNote, desktopActTypeSecretNote, 1)
+		if action := actSchema.Properties["action"]; action != nil {
+			action.Description = strings.Replace(action.Description, ", request_help, type_secret", ", type_secret", 1)
+		}
+	}
 	return func(ctx context.Context, a actSandboxDesktopArgs) (any, error) {
-		if a.Action == "request_help" || a.Action == "type_secret" || a.Reason != "" || a.Name != "" {
-			return nil, refused
+		switch {
+		case a.Action == "request_help" || a.Reason != "":
+			return nil, invalid("invalid_argument", "this desktop has no request_help")
+		case a.Action == "type_secret" && len(creds) > 0:
+			return desktopEvalTypeSecret(ctx, opts.Exec, a, creds)
+		case a.Action == "type_secret" || a.Name != "":
+			return nil, invalid("invalid_argument", "this desktop has no type_secret")
 		}
 		return act(ctx, a)
 	}
+}
+
+// desktopActTypeSecretNote is the act tool's word on type_secret alone, for
+// an eval desktop with typed credentials.
+const desktopActTypeSecretNote = " type_secret types a typed credential the session was created with, by name, into the focused text or password field of a Chromium page on one of its sites; you never see the value."
+
+// desktopEvalTypeSecret types an eval credential as vmmd types a session's:
+// its value, or its TOTP seed's current code, on type-secret's standard input.
+func desktopEvalTypeSecret(ctx context.Context, exec DesktopExec, a actSandboxDesktopArgs,
+	creds map[string]DesktopEvalTypedCredential) (any, error) {
+	c, ok := creds[a.Name]
+	if !ok {
+		return nil, invalid("invalid_argument", "this desktop has no typed credential "+strconv.Quote(a.Name))
+	}
+	value := c.Value
+	if c.TOTP {
+		code, ok := api.SandboxTOTPCode(c.Value, time.Now())
+		if !ok {
+			return nil, invalid("invalid_argument", "typed credential "+a.Name+" holds no TOTP seed")
+		}
+		value = code
+	}
+	script := `printf %s "$` + desktopEvalSecretEnv + `" | exec ` + desktopCommand + ` type-secret --allow-http "$@"`
+	cmd := []string{"sh", "-c", script, "sh", "--name", c.Name}
+	for _, site := range c.Sites {
+		cmd = append(cmd, "--site", site)
+	}
+	res, err := exec(ctx, a.SandboxID, cmd, map[string]string{"DISPLAY": ":0", desktopEvalSecretEnv: value}, desktopActionTimeout, desktopTextOutputMax)
+	if err != nil {
+		return nil, err
+	}
+	stderr := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(res.Stderr), "gregale-desktop: "))
+	switch {
+	case res.TimedOut:
+		return nil, invalid("desktop_timeout", "the desktop did not finish type_secret")
+	case res.ExitCode == desktopHeld:
+		return nil, invalid("sandbox_desktop_human_control", nonEmpty(stderr, desktopHeldMessage))
+	case res.ExitCode != 0:
+		return nil, invalid("desktop_failed", nonEmpty(stderr, "type_secret failed"))
+	}
+	out := map[string]any{}
+	_ = json.Unmarshal([]byte(strings.TrimSpace(res.Stdout)), &out)
+	out["sandbox_id"], out["action"], out["done"] = a.SandboxID, a.Action, true
+	return out, nil
 }
