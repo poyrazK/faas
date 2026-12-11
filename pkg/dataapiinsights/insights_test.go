@@ -149,12 +149,13 @@ func TestAdviseSuggestsOnlyMissingIndexes(t *testing.T) {
 	}
 }
 
-// The runtime writes a qualified name that equals a sealed setting with its
-// dot escaped, so guest-init's log redaction cannot mask it; it parses the same.
+// The runtime writes a catalog name that contains a sealed setting value as
+// JSON escapes, so guest-init's log redaction cannot mask it; it parses the same.
 func TestParseLineReadsEscapedOperation(t *testing.T) {
 	line := strings.Replace(logLine(t, 1, "api.orders", byID, 3, 1), `"api.orders"`, `"api\u002eorders"`, 1)
 	wrapped, _ := json.Marshal(map[string]string{"line": line})
-	for _, content := range []string{line, string(wrapped)} {
+	every := strings.Replace(logLine(t, 3, "api.orders", byID, 3, 1), `"api.orders"`, `"\u0061\u0070\u0069\u002e\u006f\u0072\u0064\u0065\u0072\u0073"`, 1)
+	for _, content := range []string{line, string(wrapped), every} {
 		record, ok, unshaped := dataapiinsights.ParseLine(content)
 		if !ok || unshaped || record.Operation != "api.orders" {
 			t.Fatalf("ParseLine(%s) = %+v, %v, %v", content, record, ok, unshaped)

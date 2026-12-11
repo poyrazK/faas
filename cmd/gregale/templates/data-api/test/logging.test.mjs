@@ -172,13 +172,23 @@ test('search, embedding and storage maintenance failures keep their code in the 
   }
 })
 
-test('a qualified name equal to a sealed setting is written so log redaction cannot mask it', async () => {
+test('catalog names that contain an environment value are written so log redaction cannot mask them', async () => {
   const { logLine } = await import('../logging.mjs')
-  const record = { event: 'data_api_request', operation: 'api.journey_notes', other: 'api.kept_plain', job: { function: 'api.journey_notes' } }
-  const text = logLine(record, new Set(['api.journey_notes', 'https://issuer.example']))
-  assert.ok(!text.includes('api.journey_notes'), text)
-  assert.ok(text.includes('"api\\u002ejourney_notes"'), text)
-  assert.ok(text.includes('"api.kept_plain"'), text)
-  assert.deepEqual(JSON.parse(text), record)
-  assert.equal(logLine(record, new Set()), JSON.stringify(record))
+  const values = ['api.notes', 'analytics', 'customer', 'https://issuer.example']
+  const cases = [
+    { operation: 'api.notes', hidden: 'api.notes' },
+    { operation: 'api.notes_archive', hidden: 'api.notes' },
+    { operation: 'myapi.notes', hidden: 'api.notes' },
+    { operation: 'analytics.orders', hidden: 'analytics' },
+    { operation: 'api.orders', query_shape: { projection: ['*', 'customer_id'], filters: [{ column: 'customer_id', operator: 'eq' }], order: [{ column: 'customer_name', ascending: true, nulls_first: false }] }, hidden: 'customer' },
+  ]
+  for (const { hidden, ...record } of cases) {
+    record.event = 'data_api_request'
+    const text = logLine(record, values)
+    assert.ok(!text.includes(hidden), text)
+    assert.deepEqual(JSON.parse(text), record)
+  }
+  const plain = { event: 'data_api_request', operation: 'api.orders', code: 'api.notes', query_shape: { projection: ['id'], filters: [], order: [] } }
+  assert.equal(logLine(plain, values), JSON.stringify(plain), 'names without a value, and fields other than catalog names, are left alone')
+  assert.equal(logLine({ operation: 'api.notes' }, []), '{"operation":"api.notes"}')
 })
