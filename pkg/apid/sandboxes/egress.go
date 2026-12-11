@@ -185,6 +185,11 @@ func (h *Handler) GetEgress(w http.ResponseWriter, r *http.Request, acct state.A
 	out := api.SandboxEgress{SandboxID: sb.ID, Mode: sb.NetworkMode,
 		SandboxEgressPolicy: policyView(agentstore.SandboxEgressPolicy{Allow: sb.EgressAllow, Deny: sb.EgressDeny}),
 		Domains:             []api.SandboxEgressDomain{}}
+	if store, ok := h.Store.(NetworkUpdateStore); ok {
+		if cur, err := store.SandboxNetworkState(r.Context(), acct.ID, sb.ID); err == nil {
+			out.Revision, out.AppliedRevision = cur.Revision, cur.AppliedRevision
+		}
+	}
 	if store, ok := h.Store.(EgressLogStore); ok {
 		log, err := store.SandboxDomains(r.Context(), acct.ID, sb.ID)
 		if err != nil {

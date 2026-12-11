@@ -212,6 +212,10 @@ var adoptionInstanceInventory = map[string]string{
 	"webDeny":                  "refused",
 	"webLog":                   "refused", // its domain log (ADR-20261117091026 §4)
 	"webRefusedLogged":         "refused",
+	"sandboxGrantNames":        "refused", // names behind a session's granted addresses (ADR-20261210094342 §4)
+	"sandboxNetworkBroken":     "refused", // a live update failed part way; sessions are not adopted
+	"sandboxNetworkMu":         "refused",
+	"sandboxNetworkRevision":   "refused",
 	"TailCount":                "reset", // the host only ever sees decrements
 	"tailSecondsAccum":         "reset", // informational, not billed
 	"adoptionVCPUs":            "rebuilt",

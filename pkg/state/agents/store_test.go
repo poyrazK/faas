@@ -152,7 +152,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261209094558 §1: checkpoints.
 		"20261211072955100_sandbox_checkpoints.sql", "20261211072955200_sandbox_checkpoints_validate.sql",
 		// ADR-20261209094558 §2: named volumes.
-		"20261211072955300_sandbox_named_volumes.sql"} {
+		"20261211072955300_sandbox_named_volumes.sql",
+		// ADR-20261210094342: live network revisions.
+		"20261211091145100_sandbox_network_revision.sql", "20261211091145200_sandbox_network_revision_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
