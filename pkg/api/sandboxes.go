@@ -267,6 +267,14 @@ const (
 	// not start its daemon (ADR-20261207161113 §1), for example an image
 	// without a Docker Engine; the session ends with the guest's reason.
 	CodeSandboxDockerUnavailable = "sandbox_docker_unavailable"
+	// CodeSandboxNetworkUpdateUnsupported: a running session's node
+	// predates live network updates (ADR-20261210094342 §2); nothing
+	// changed.
+	CodeSandboxNetworkUpdateUnsupported = "sandbox_network_update_unsupported"
+	// CodeSandboxNetworkUpdatePending: the change is recorded but the VM
+	// did not apply it within SandboxNetworkUpdateWaitSec; it still applies,
+	// or the session closes (ADR-20261210094342 §2).
+	CodeSandboxNetworkUpdatePending = "sandbox_network_update_pending"
 
 	// Exposed ports (ADR-20261027090013 §11).
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
@@ -736,7 +744,12 @@ type SandboxEgress struct {
 	SandboxID string `json:"sandbox_id"`
 	Mode      string `json:"mode"`
 	SandboxEgressPolicy
-	Domains []SandboxEgressDomain `json:"domains"`
+	// Revision is the session's network policy revision, which each PATCH
+	// /v1/sandboxes/{id}/network bumps; AppliedRevision is the one its VM
+	// runs (ADR-20261210094342 §6).
+	Revision        int64                 `json:"revision"`
+	AppliedRevision int64                 `json:"applied_revision"`
+	Domains         []SandboxEgressDomain `json:"domains"`
 }
 
 // SandboxEgressDomain is one entry of a session's domain log. A grant names

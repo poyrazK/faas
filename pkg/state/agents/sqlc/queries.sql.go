@@ -3197,7 +3197,8 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m,
   coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
   coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies,
-  coalesce(sb.browser_dialogs, '')::text AS browser_dialogs, sb.docker
+  coalesce(sb.browser_dialogs, '')::text AS browser_dialogs, sb.docker,
+  sb.network_revision, sb.network_applied_revision
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_egress_proxies ep ON ep.id=sb.egress_proxy_id AND ep.account_id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
@@ -3282,6 +3283,8 @@ type GetSandboxSessionClaimRow struct {
 	BrowserCaptureBodies     bool
 	BrowserDialogs           string
 	Docker                   bool
+	NetworkRevision          int64
+	NetworkAppliedRevision   int64
 }
 
 // A session that starts from a persisted workspace carries its archive's
@@ -3355,6 +3358,76 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.BrowserCaptureBodies,
 		&i.BrowserDialogs,
 		&i.Docker,
+		&i.NetworkRevision,
+		&i.NetworkAppliedRevision,
+	)
+	return i, err
+}
+
+const getSandboxSessionNetworkPolicy = `-- name: GetSandboxSessionNetworkPolicy :one
+SELECT network_revision, coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
+  coalesce(credentials_sealed, ''::bytea)::bytea AS credentials_sealed, coalesce(credentials_set::text, '')::text AS credentials_set
+ FROM sandbox_sessions WHERE id=$1::text::uuid AND lease_token=$2::text
+`
+
+type GetSandboxSessionNetworkPolicyParams struct {
+	SessionID  string
+	LeaseToken string
+}
+
+type GetSandboxSessionNetworkPolicyRow struct {
+	NetworkRevision   int64
+	EgressAllow       []string
+	EgressDeny        []string
+	CredentialsSealed []byte
+	CredentialsSet    string
+}
+
+// ADR-20261210094342 §3: the policy agentd sends a running session's VM.
+func (q *Queries) GetSandboxSessionNetworkPolicy(ctx context.Context, db DBTX, arg GetSandboxSessionNetworkPolicyParams) (GetSandboxSessionNetworkPolicyRow, error) {
+	row := db.QueryRow(ctx, getSandboxSessionNetworkPolicy, arg.SessionID, arg.LeaseToken)
+	var i GetSandboxSessionNetworkPolicyRow
+	err := row.Scan(
+		&i.NetworkRevision,
+		&i.EgressAllow,
+		&i.EgressDeny,
+		&i.CredentialsSealed,
+		&i.CredentialsSet,
+	)
+	return i, err
+}
+
+const getSandboxSessionNetworkState = `-- name: GetSandboxSessionNetworkState :one
+SELECT state, network_revision, network_applied_revision,
+  coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
+  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update
+ FROM sandbox_sessions WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+`
+
+type GetSandboxSessionNetworkStateParams struct {
+	SessionID string
+	AccountID string
+}
+
+type GetSandboxSessionNetworkStateRow struct {
+	State                    string
+	NetworkRevision          int64
+	NetworkAppliedRevision   int64
+	NetworkLiveUpdate        bool
+	NetworkCredentialsUpdate bool
+}
+
+// ADR-20261210094342 §2: what apid waits on after a change. The VM's flags
+// hold only under the lease that recorded them.
+func (q *Queries) GetSandboxSessionNetworkState(ctx context.Context, db DBTX, arg GetSandboxSessionNetworkStateParams) (GetSandboxSessionNetworkStateRow, error) {
+	row := db.QueryRow(ctx, getSandboxSessionNetworkState, arg.SessionID, arg.AccountID)
+	var i GetSandboxSessionNetworkStateRow
+	err := row.Scan(
+		&i.State,
+		&i.NetworkRevision,
+		&i.NetworkAppliedRevision,
+		&i.NetworkLiveUpdate,
+		&i.NetworkCredentialsUpdate,
 	)
 	return i, err
 }
@@ -7732,6 +7805,27 @@ func (q *Queries) MarkSandboxPauseVersions(ctx context.Context, db DBTX, arg Mar
 	return result.RowsAffected(), nil
 }
 
+const markSandboxSessionNetworkApplied = `-- name: MarkSandboxSessionNetworkApplied :execrows
+UPDATE sandbox_sessions SET network_applied_revision=greatest(network_applied_revision, least($1::bigint, network_revision)),
+  updated_at=now()
+ WHERE id=$2::text::uuid AND lease_token=$3::text
+`
+
+type MarkSandboxSessionNetworkAppliedParams struct {
+	Revision   int64
+	SessionID  string
+	LeaseToken string
+}
+
+// ADR-20261210094342 §3: the revision the session's VM runs; it only rises.
+func (q *Queries) MarkSandboxSessionNetworkApplied(ctx context.Context, db DBTX, arg MarkSandboxSessionNetworkAppliedParams) (int64, error) {
+	result, err := db.Exec(ctx, markSandboxSessionNetworkApplied, arg.Revision, arg.SessionID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const markSandboxSessionPaused = `-- name: MarkSandboxSessionPaused :execrows
 WITH session AS (
   SELECT id, account_id FROM sandbox_sessions
@@ -9233,7 +9327,8 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>$1::doubl
   EXISTS (SELECT 1 FROM sandbox_named_volumes v WHERE v.writer_session_id=sandbox_sessions.id
            AND v.version_requested_at IS NOT NULL AND v.deleted_at IS NULL)::boolean AS volume_version_requested,
   coalesce(close_reason_code, '')::text AS close_reason_code, coalesce(close_reason_message, '')::text AS close_reason_message,
-  now()::timestamptz AS renewed_at
+  now()::timestamptz AS renewed_at,
+  network_revision
 `
 
 type RenewSandboxSessionLeaseParams struct {
@@ -9254,6 +9349,7 @@ type RenewSandboxSessionLeaseRow struct {
 	CloseReasonCode        string
 	CloseReasonMessage     string
 	RenewedAt              pgtype.Timestamptz
+	NetworkRevision        int64
 }
 
 // Renewing also records the last call agentd has seen, so last_activity_at
@@ -9277,6 +9373,7 @@ func (q *Queries) RenewSandboxSessionLease(ctx context.Context, db DBTX, arg Ren
 		&i.CloseReasonCode,
 		&i.CloseReasonMessage,
 		&i.RenewedAt,
+		&i.NetworkRevision,
 	)
 	return i, err
 }
@@ -10648,6 +10745,34 @@ func (q *Queries) SetSandboxSessionFrozen(ctx context.Context, db DBTX, arg SetS
 	return result.RowsAffected(), nil
 }
 
+const setSandboxSessionNetworkLive = `-- name: SetSandboxSessionNetworkLive :execrows
+UPDATE sandbox_sessions SET network_live_update=$1::boolean,
+  network_credentials_update=$2::boolean, network_live_lease=lease_token, updated_at=now()
+ WHERE id=$3::text::uuid AND lease_token=$4::text
+`
+
+type SetSandboxSessionNetworkLiveParams struct {
+	Live        bool
+	Credentials bool
+	SessionID   string
+	LeaseToken  string
+}
+
+// ADR-20261210094342 §3: whether the VM's node applies live network updates.
+// network_credentials_update: whether it can also take brokered credentials.
+func (q *Queries) SetSandboxSessionNetworkLive(ctx context.Context, db DBTX, arg SetSandboxSessionNetworkLiveParams) (int64, error) {
+	result, err := db.Exec(ctx, setSandboxSessionNetworkLive,
+		arg.Live,
+		arg.Credentials,
+		arg.SessionID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setSandboxSessionRecord = `-- name: SetSandboxSessionRecord :exec
 
 UPDATE sandbox_sessions SET record=true WHERE id=$1::text::uuid
@@ -10779,7 +10904,7 @@ func (q *Queries) StartSandboxAction(ctx context.Context, db DBTX, arg StartSand
 const startSandboxSession = `-- name: StartSandboxSession :execrows
 UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 'starting' END,
   resume_requested_at=CASE WHEN state='paused' THEN NULL ELSE resume_requested_at END, resume_not_before=NULL,
-  placed_node_id=NULL, placed_instance_id=NULL,
+  placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false,
   lease_token=$1::text, lease_owner=$2::text,
   lease_expires_at=now()+make_interval(secs=>$3::double precision), updated_at=now()
  WHERE id=$4::text::uuid
@@ -10794,7 +10919,9 @@ type StartSandboxSessionParams struct {
 	SessionID  string
 }
 
-// A queued session starts; a paused one asked to resume resumes.
+// A queued session starts; a paused one asked to resume resumes. The new VM
+// has not said whether its node applies live network updates or brokers
+// credentials, so a change waits for its boot (ADR-20261210094342 §2).
 func (q *Queries) StartSandboxSession(ctx context.Context, db DBTX, arg StartSandboxSessionParams) (int64, error) {
 	result, err := db.Exec(ctx, startSandboxSession,
 		arg.LeaseToken,
@@ -11015,6 +11142,67 @@ func (q *Queries) TryLockSandboxBudgetCharging(ctx context.Context, db DBTX) (bo
 	var locked bool
 	err := row.Scan(&locked)
 	return locked, err
+}
+
+const updateSandboxSessionNetwork = `-- name: UpdateSandboxSessionNetwork :one
+UPDATE sandbox_sessions SET egress_allow=$1::text[], egress_deny=$2::text[],
+  credentials_sealed=CASE WHEN $3::boolean THEN $4::bytea ELSE credentials_sealed END,
+  credentials_set=CASE WHEN $3::boolean THEN $5::text::uuid ELSE credentials_set END,
+  credentials=CASE WHEN $3::boolean THEN $6::jsonb ELSE credentials END,
+  network_revision=network_revision+1, updated_at=now()
+ WHERE id=$7::text::uuid AND account_id=$8::text::uuid
+ AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
+ AND (state NOT IN ('starting','resuming','ready','frozen','pausing') OR (network_live_update AND network_live_lease = lease_token))
+ AND network_revision=$9::bigint
+ AND (NOT $10::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
+   OR (network_credentials_update AND network_live_lease = lease_token))
+RETURNING network_revision, state
+`
+
+type UpdateSandboxSessionNetworkParams struct {
+	EgressAllow        []string
+	EgressDeny         []string
+	ReplaceCredentials bool
+	CredentialsSealed  []byte
+	CredentialsSet     pgtype.Text
+	Credentials        []byte
+	SessionID          string
+	AccountID          string
+	ExpectedRevision   int64
+	AddsCredentials    bool
+}
+
+type UpdateSandboxSessionNetworkRow struct {
+	NetworkRevision int64
+	State           string
+}
+
+// ADR-20261210094342 §1–§3: apid replaces a live session's domain policy
+// and, when replace_credentials, its brokered credentials, and bumps
+// network_revision for agentd. A session whose VM is booting or running on
+// a node that does not apply live updates is left alone (no row), and so is
+// one whose revision moved since apid read it: the change was built from an
+// older policy and would undo the newer one. A change that gives a booting or
+// running VM credentials also needs a VM that can take a broker. The VM's
+// flags hold only under the lease that recorded them (network_live_lease).
+// A pausing VM may still run on if its pause is refused, so it counts as
+// running.
+func (q *Queries) UpdateSandboxSessionNetwork(ctx context.Context, db DBTX, arg UpdateSandboxSessionNetworkParams) (UpdateSandboxSessionNetworkRow, error) {
+	row := db.QueryRow(ctx, updateSandboxSessionNetwork,
+		arg.EgressAllow,
+		arg.EgressDeny,
+		arg.ReplaceCredentials,
+		arg.CredentialsSealed,
+		arg.CredentialsSet,
+		arg.Credentials,
+		arg.SessionID,
+		arg.AccountID,
+		arg.ExpectedRevision,
+		arg.AddsCredentials,
+	)
+	var i UpdateSandboxSessionNetworkRow
+	err := row.Scan(&i.NetworkRevision, &i.State)
+	return i, err
 }
 
 const updateSandboxSessionTimeouts = `-- name: UpdateSandboxSessionTimeouts :execrows

@@ -1407,6 +1407,25 @@ func (c Config) DatabaseEgressAddCommands(addrs []netip.Addr, port uint16, ttl t
 	return cmds
 }
 
+// ResolvedEgressDeleteCommands removes addresses from the egress_resolved
+// sets at once (ADR-20261210094342 §4). Each is added first with a short
+// timeout, so the delete never fails on an address that already expired.
+// Run the entire result in one atomic nft transaction.
+func (c Config) ResolvedEgressDeleteCommands(addrs []netip.Addr) [][]string {
+	var cmds [][]string
+	for _, add := range c.ResolvedEgressAddCommands(addrs, time.Second) {
+		del := append([]string(nil), add...)
+		del[5] = "delete"
+		keys := strings.Split(del[len(del)-2], ", ")
+		for i, key := range keys {
+			keys[i], _, _ = strings.Cut(key, " timeout ")
+		}
+		del[len(del)-2] = strings.Join(keys, ", ")
+		cmds = append(cmds, add, del)
+	}
+	return cmds
+}
+
 // ResolvedEgressRefreshCommands renews timeouts on Linux 6.8 too, where
 // adding an existing element succeeds without updating its expiration.
 // Run the entire result in one atomic nft transaction.

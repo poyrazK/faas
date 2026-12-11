@@ -417,6 +417,8 @@ type session struct {
 	forkID      string
 	forkAsked   time.Time
 	forkRetryAt time.Time
+	// network is the VM's network revisions (ADR-20261210094342 §3).
+	network sessionNetwork
 	// lateForkID is a capture agentd stopped waiting for: vmmd may still
 	// answer it, and its objects are then recorded abandoned.
 	lateForkID string
@@ -803,13 +805,20 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			}
 			// A session with credentials never runs without its broker: an
 			// older schedd or vmmd that dropped them boots without saying so
-			// (fails closed, ADR-20261208174206 §6).
-			if len(ss.claim.CredentialsSealed) > 0 && !ev.GetBooted().GetCredentialBroker() {
+			// (fails closed, ADR-20261208174206 §6). A reattached VM with a
+			// network change still pending runs the credentials it last
+			// applied, not the row's: the pending change applies them or
+			// ends the session (ADR-20261210094342 §4).
+			networkPending := ss.claim.Reattach != nil && ss.claim.NetworkAppliedRevision < ss.claim.NetworkRevision
+			if len(ss.claim.CredentialsSealed) > 0 && !ev.GetBooted().GetCredentialBroker() && !networkPending {
 				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeCredentialBroker, "the node could not broker the session's credentials") {
 					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
 				}
 				continue
 			}
+			// The VM's network flags land before the row says ready, so a
+			// change made as soon as it does is not refused as unsupported.
+			s.networkBooted(ctx, ss, ev.GetBooted().GetNetworkUpdate(), ev.GetBooted().GetCredentialsUpdate())
 			switch {
 			case ss.claim.Reattach != nil:
 				// The session is ready where it was; only its stream is new.
@@ -914,6 +923,8 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			s.evacuate(ss, ev.GetEvacuate().GetReason(), send)
 		case ev.GetVolumeBackup() != nil:
 			s.recordVolumeBackup(ctx, ss, ev.GetVolumeBackup())
+		case ev.GetNetworkApplied() != nil:
+			s.networkApplied(ctx, ss, ev.GetNetworkApplied(), send)
 		}
 	}
 }
@@ -997,6 +1008,7 @@ func (s *Sandboxes) timeSession(ctx context.Context, ss *session, send func(*sch
 		if s.volumeVersionDue(ss, now) {
 			s.askVolumeVersion(ss, now, send)
 		}
+		s.syncNetwork(ctx, ss, send, closeVM)
 		sendFreeze := func() {
 			ss.mu.Lock()
 			ss.freezing = true

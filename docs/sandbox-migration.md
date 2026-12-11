@@ -296,3 +296,24 @@ The API takes `credentials` on `POST /v1/sandboxes`:
 - **Limits.** A session takes up to 20 credentials, each with up to 10 hosts and up to 8 header and 8 query names. A value is 8 to 4,096 bytes of printable ASCII, with no line breaks; a secret group value that is not is refused when the session is created. With `network.mode registries`, every credential host must be a registry or git host; use `web` for anything else.
 - **Templates.** A template's start and ready commands, code-interpreter kernels and every command see the placeholders, on a cold boot too.
 - **Plain HTTP.** The proxy never sends a credential over plain HTTP.
+
+## Change a running session's network
+
+A session's domain rules and brokered credentials can change while it lives (ADR-20261210094342). Its network mode and egress proxy cannot; start a new session for those.
+
+```sh
+gregale sandbox session network $SANDBOX_ID --allow github.com --allow pypi.org
+gregale sandbox session network $SANDBOX_ID --clear-credentials
+```
+
+The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), `credentials`, or both. The TypeScript SDK has `sandbox.updateNetwork({ allow, deny, credentials })` the Python SDK `sandbox.update_network(allow=..., deny=..., credentials=...)`, and the OpenAI Agents SDK sandbox `session.updateNetwork({ allow, deny, credentials })`.
+
+- **Replacement.** `allow` and `deny` replace the session's rules whole; `credentials` replaces its credentials whole, and `[]` removes them. What you leave out is kept. Replacing credentials alone is refused with 400 while the allow list still names a host of a credential you replace that no new credential keeps; send `network.allow` with the credentials to say whether the session keeps reaching it.
+- **Bounds.** The account's egress policy still bounds every rule. You can widen a session's rules up to the account's, never past them.
+- **Running sessions.** The call returns once the session applies the change, with `applied: "live"`. Connections to addresses no allowed name still covers are cut, and so are connections to credential hosts whose credentials changed. A session that cannot apply a change ends with `network_update_failed`, never on the old rules.
+- **Queued and paused sessions.** The change is recorded and applies when the session next starts: `applied: "next_start"`.
+- **Pending.** If the session has not applied the change within 20 seconds, the call answers 504 `sandbox_network_update_pending`; the change still applies, or the session ends.
+- **Older sessions.** A session running on a node from before this feature answers 409 `sandbox_network_update_unsupported` and nothing changes.
+- **Adding credentials.** A running session that started without the egress gateway that brokers credentials answers 409 `sandbox_network_update_unsupported` to a change that gives it credentials. Pause it, change its credentials, then resume it, or start a new session with them.
+- **Starting sessions and concurrent changes.** While a session's VM is starting or resuming, and when another change lands first, the call answers 409 `conflict` and nothing changes; retry once the session is ready, or after reading it again.
+- **History.** `GET /v1/sandboxes/{id}/egress` shows `revision` and `applied_revision`. Each change is audited as `sandbox.network.updated`, with credential names and hosts but never values.
