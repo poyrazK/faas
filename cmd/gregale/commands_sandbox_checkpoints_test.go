@@ -102,6 +102,16 @@ func (f *fakeCheckpointAPI) serve(t *testing.T) *httptest.Server {
 
 func runCheckpointCLI(t *testing.T, srv *httptest.Server, args ...string) (int, string) {
 	t.Helper()
+	setupCheckpointCLI(t, srv)
+	out, restore := main.CaptureStdout(t)
+	code := main.Run(args)
+	restore()
+	return code, out.String()
+}
+
+// setupCheckpointCLI points the CLI at srv with fast polls.
+func setupCheckpointCLI(t *testing.T, srv *httptest.Server) {
+	t.Helper()
 	main.ResetJSONOut(t)
 	oldVolume := *main.SandboxVolumePoll
 	*main.SandboxVolumePoll = time.Millisecond
@@ -113,10 +123,24 @@ func runCheckpointCLI(t *testing.T, srv *httptest.Server, args ...string) (int, 
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("FAAS_API", srv.URL)
 	t.Setenv("FAAS_TOKEN", "fp_test_x")
-	out, restore := main.CaptureStdout(t)
-	code := main.Run(args)
-	restore()
-	return code, out.String()
+}
+
+// --json prints the checkpoint and volume objects as JSON.
+func TestSandboxCheckpointAndVolumeJSON(t *testing.T) {
+	f := &fakeCheckpointAPI{}
+	srv := f.serve(t)
+	for _, args := range [][]string{
+		{"sandbox", "checkpoint", "get", "warm", "--json"},
+		{"sandbox", "volume", "list", "--json"},
+	} {
+		setupCheckpointCLI(t, srv)
+		out, restore := main.CaptureStdout(t)
+		code := main.Run(args)
+		restore()
+		if code != 0 || !json.Valid([]byte(out.String())) {
+			t.Fatalf("%v: code %d, out %q is not JSON", args, code, out.String())
+		}
+	}
 }
 
 // `gregale sandbox checkpoint create` asks for the checkpoint and waits

@@ -53,7 +53,7 @@ func cmdSandboxVolumeCreate(args []string) int {
 	flags, positional := splitArgsForFlags(args, "no-wait")
 	fs := newFlagSet("sandbox volume create", flag.ContinueOnError)
 	sizeGB := fs.Int("size-gb", 0, "the volume's size in GB, within the plan's SandboxVolumeMaxGB; with --from-version, at least the source's")
-	fromVersion := fs.String("from-version", "", "create it from a stored version of another volume (gregale sandbox volume versions)")
+	fromVersion := fs.String("from-version", "", "create it from a stored version of another volume (gregale sandbox volume version list)")
 	noWait := fs.Bool("no-wait", false, "with --from-version, return before the copy is stored")
 	waitTimeout := fs.Duration("wait-timeout", 5*time.Minute, "maximum time to wait for the copy")
 	var labelArgs multiFlag
@@ -157,7 +157,7 @@ func printSandboxVolume(v api.SandboxVolume) int {
 
 func cmdSandboxVolumeVersions(args []string) int {
 	if len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale sandbox volume versions <name>", "sandbox-volumes")
+		PrintUsage(os.Stderr, "usage: gregale sandbox volume version list <name>", "sandbox-volumes")
 		return 1
 	}
 	client, err := authedClient()
