@@ -35,13 +35,13 @@ func inlineConfigKeys() []string {
 func TestInlineConfigKeysMatchSDKHelpers(t *testing.T) {
 	want := inlineConfigKeys()
 
-	py, err := os.ReadFile("../../sdk/python/faas_sdk/functions.py")
+	py, err := os.ReadFile("../../sdk/python/gregale/functions.py")
 	if err != nil {
 		t.Fatal(err)
 	}
 	block := regexp.MustCompile(`(?s)FUNCTION_CONFIG_KEYS = frozenset\(\s*\{(.*?)\}`).FindSubmatch(py)
 	if block == nil {
-		t.Fatal("FUNCTION_CONFIG_KEYS not found in faas_sdk/functions.py")
+		t.Fatal("FUNCTION_CONFIG_KEYS not found in gregale/functions.py")
 	}
 	var pyKeys []string
 	for _, m := range regexp.MustCompile(`"([a-z_]+)"`).FindAllSubmatch(block[1], -1) {
@@ -49,7 +49,7 @@ func TestInlineConfigKeysMatchSDKHelpers(t *testing.T) {
 	}
 	sort.Strings(pyKeys)
 	if !slices.Equal(pyKeys, want) {
-		t.Errorf("faas_sdk FUNCTION_CONFIG_KEYS = %v\nwant %v", pyKeys, want)
+		t.Errorf("gregale FUNCTION_CONFIG_KEYS = %v\nwant %v", pyKeys, want)
 	}
 
 	ts, err := os.ReadFile("../../sdk/node/src/function-config.ts")

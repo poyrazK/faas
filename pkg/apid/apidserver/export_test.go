@@ -302,6 +302,7 @@ const CloudflaredMetricsDiscoveryPath = cloudflaredMetricsDiscoveryPath
 const S3GatewayComputeMetricsDiscoveryPath = s3GatewayComputeMetricsDiscoveryPath
 const CloudflaredS3MetricsDiscoveryPath = cloudflaredS3MetricsDiscoveryPath
 const AgentproxydNodeMetricsDiscoveryPath = agentproxydNodeMetricsDiscoveryPath
+const ForwarddMetricsDiscoveryPath = forwarddMetricsDiscoveryPath
 const ServiceCallerKeysCacheControl = serviceCallerKeysCacheControl
 
 // sessionCookie is the legacy session cookie name test fixtures send; the
@@ -710,6 +711,12 @@ var NewCloneCoordinatorFixture = newCloneCoordinatorFixture
 // fence; postgres binds a point-in-time-restorable managed database.
 func NewCloneSourceFixture(t *testing.T, postgres bool) cloneCoordinatorFixture {
 	return newCloneSourceFixture(t, cloneSourceData{postgres: postgres}, false)
+}
+
+// NewKeylessCloneSourceFixture builds a clone source whose first workload
+// holds a keyless binding to a bucket (ADR-20261208152756 amendment 1).
+func NewKeylessCloneSourceFixture(t *testing.T) cloneCoordinatorFixture {
+	return newCloneSourceFixture(t, cloneSourceData{objects: true, keylessBinding: true}, true)
 }
 
 var NewForceHarness = newForceHarness
@@ -1732,6 +1739,9 @@ func (r *server) CloudflaredS3MetricsDiscovery(p0 http.ResponseWriter, p1 *http.
 }
 func (r *server) AgentproxydNodeMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.agentproxydNodeMetricsDiscovery(p0, p1)
+}
+func (r *server) ForwarddMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
+	r.forwarddMetricsDiscovery(p0, p1)
 }
 func (r *server) SendTestAlertPresetCore(p0 context.Context, p1 state.Account, p2 string, p3 string) (api.TestAlertPresetResponse, *api.Problem) {
 	return r.sendTestAlertPresetCore(p0, p1, p2, p3)

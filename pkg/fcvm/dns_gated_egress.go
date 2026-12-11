@@ -245,6 +245,9 @@ func (m *Manager) AllowResolvedEgressNamed(ctx context.Context, source netip.Add
 	now := time.Now()
 	pruneTimedGrants(inst.resolvedEgress, now)
 	pruneTimedGrants(inst.databaseEgress, now)
+	if gated && (inst.Net.SandboxWeb || inst.Net.SandboxRegistries) {
+		recordSandboxGrantNames(inst, name, addrs)
+	}
 	var add []netip.Addr
 	var addDatabase, addBranch []netip.Addr
 	seen := make(map[netip.Addr]bool, len(addrs))

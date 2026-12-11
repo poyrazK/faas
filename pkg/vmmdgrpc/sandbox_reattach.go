@@ -70,6 +70,14 @@ func (s *Server) detachSandbox(wake fcvm.SandboxWakeRequest, act *sandboxActivit
 	return true
 }
 
+// releaseNamedVolumes drops the read-only named volume versions of a kept
+// VM once it is destroyed.
+func (a *sandboxActivity) releaseNamedVolumes() {
+	if a.releaseNamed != nil {
+		a.releaseNamed()
+	}
+}
+
 // reattachSandbox hands a detached VM to a new stream and serves it as the
 // stream that booted it did.
 func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmmdpb.RunSandboxStart) error {
@@ -103,12 +111,14 @@ func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmm
 		destroyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandboxDestroyTimeout)
 		defer cancel()
 		_ = d.vmm.Destroy(destroyCtx, instance)
+		act.releaseNamedVolumes()
 		s.endSandboxActivity(instance, act)
 		s.forgetSandboxActivity(instance, act.owner)
 	}()
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: d.method, Actions: act.runAction != nil, EgressPolicy: true, Reattached: true,
-		EgressProxy: d.wake.EgressProxyID != "", CredentialBroker: len(d.wake.CredentialsSealed) > 0,
+		EgressProxy: d.wake.EgressProxyID != "", CredentialBroker: act.credentialBroker(len(d.wake.CredentialsSealed) > 0),
+		NetworkUpdate: s.networkUpdates(), CredentialsUpdate: s.credentialUpdates(instance),
 	}}}); err != nil {
 		detached = s.detachSandbox(d.wake, act, d.vmm, d.method)
 		return err
@@ -143,6 +153,7 @@ func (s *Server) destroyDetached(ctx context.Context, d *detachedSandbox) {
 	destroyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandboxDestroyTimeout)
 	defer cancel()
 	_ = d.vmm.Destroy(destroyCtx, d.wake.Instance)
+	d.act.releaseNamedVolumes()
 	s.endSandboxActivity(d.wake.Instance, d.act)
 	s.forgetSandboxActivity(d.wake.Instance, d.act.owner)
 	if s.log != nil {

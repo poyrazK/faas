@@ -19,7 +19,7 @@ export function generateEventTypes(spec: EventContractSpec, language: 'typescrip
   }
   return lines.filter(line => line !== 'Output: TypeAlias = None').map(line =>
     line === '# Generated from a Gregale job contract.' ? '# Generated from a Gregale event contract.' :
-    line === 'from faas_sdk.job_runtime import JobContract' ? 'from faas_sdk.preview.event_contract import EventContract' : line
+    line === 'from gregale.job_runtime import JobContract' ? 'from gregale.preview.event_contract import EventContract' : line
   ).join('\n') + '\ncontract: EventContract[Input] = EventContract(json.loads(' + JSON.stringify(JSON.stringify(spec)) + '))\n';
 }
 if (process.argv[1] && pathToFileURL(await realpath(process.argv[1]).catch(() => '')).href === import.meta.url) {

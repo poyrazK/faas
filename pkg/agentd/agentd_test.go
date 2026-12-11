@@ -42,8 +42,6 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 			response_status integer NOT NULL, response_body bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
 			PRIMARY KEY (account_id, key));
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
-		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
-			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz, label text);
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
@@ -56,6 +54,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
+		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
+			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz, label text);
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
 		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
@@ -152,8 +152,15 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261209235620100_sandbox_credentials.sql", "20261209235620200_sandbox_credentials_validate.sql",
 		// ADR-20261122132055 memory delta amendment: capture delta bases.
 		"20261210095318100_sandbox_capture_delta_base.sql",
-		// ADR-20261209153953: creator key, budget charges.
-		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql"} {
+		// ADR-20261209153953: creator key, budget charges; amendment 1: close reasons.
+		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql",
+		"20261210204129100_sandbox_session_close_reason.sql", "20261210204129200_sandbox_session_close_reason_validate.sql",
+		// ADR-20261209094558 §1: checkpoints.
+		"20261211072955100_sandbox_checkpoints.sql", "20261211072955200_sandbox_checkpoints_validate.sql",
+		// ADR-20261209094558 §2: named volumes.
+		"20261211072955300_sandbox_named_volumes.sql",
+		// ADR-20261210094342: live network revisions.
+		"20261211091145100_sandbox_network_revision.sql", "20261211091145200_sandbox_network_revision_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

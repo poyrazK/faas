@@ -233,6 +233,16 @@ func TestMCPConnectHeadlessProjectDryRun(t *testing.T) {
 	if strings.Count(out, "fp_live_agentsecret") != 1 || !strings.Contains(out, "export GREGALE_AGENT_KEY=") || !strings.Contains(out, "24 tools") {
 		t.Fatalf("headless output:\n%s", out)
 	}
+	// Sandboxes stay opt-in, but a headless agent is told how to add them.
+	if !strings.Contains(out, "rerun with --client claude-code,codex --headless --force --toolsets core,sandbox") {
+		t.Fatalf("headless output lacks the sandbox hint:\n%s", out)
+	}
+	if code, out, _ := f.run(t, "--client", "claude-code", "--headless", "--force", "--toolsets", "core,sandbox"); code != 0 || strings.Contains(out, "no sandbox tools") {
+		t.Fatalf("a connection with sandbox still got the hint: %d\n%s", code, out)
+	}
+	if code, out, _ := f.runArgs(t, "--json", "mcp", "connect", "--client", "claude-code", "--headless", "--force"); code != 0 || !strings.Contains(out, `"sandbox_hint"`) {
+		t.Fatalf("JSON lacks sandbox_hint: %d\n%s", code, out)
+	}
 }
 
 func TestMCPConnectRefusals(t *testing.T) {
@@ -660,7 +670,7 @@ func TestMCPConnectCI(t *testing.T) {
 			t.Fatalf("workflow lacks %q:\n%s", want, workflow)
 		}
 	}
-	if !strings.Contains(out, "gh workflow run gregale-agent.yml --repo acme/api") {
+	if !strings.Contains(out, "gh workflow run gregale-agent.yml --repo acme/api") || !strings.Contains(out, "rerun with --ci --repo acme/api --force --toolsets core,sandbox") {
 		t.Fatalf("output:\n%s", out)
 	}
 

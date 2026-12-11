@@ -57,7 +57,10 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		DesktopBase: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_BASE")) == "1",
 		// ADR-20261122132055: persistent sessions are on once agentd,
 		// schedd and vmmd pause and resume them.
-		Persistent: strings.TrimSpace(getenv("FAAS_SANDBOX_PERSISTENT")) == "1",
+		Persistent:  strings.TrimSpace(getenv("FAAS_SANDBOX_PERSISTENT")) == "1",
+		Checkpoints: strings.TrimSpace(getenv("FAAS_SANDBOX_CHECKPOINTS")) == "1",
+		// ADR-20261209094558 §2: named volumes, once agentd and vmmd mount them.
+		NamedVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_NAMED_VOLUMES")) == "1",
 		// ADR-20261116182615 rollout: browser sessions are on once vmmd,
 		// schedd and agentd carry them.
 		Browser: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1",
@@ -83,6 +86,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261117091026 rollout: domain policies are on once vmmd,
 		// schedd and agentd enforce them.
 		EgressPolicy: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_POLICY")) == "1",
+		// ADR-20261210094342 §7 rollout: live network changes are on once
+		// vmmd, schedd and agentd apply them.
+		NetworkUpdate: strings.TrimSpace(getenv("FAAS_SANDBOX_NETWORK_UPDATE")) == "1",
 		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
 		// vmmd, schedd and agentd carry them and the agent egress gateway
 		// runs.
@@ -181,6 +187,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			s.agentAPI.DesktopSteps = strings.TrimSpace(getenv("FAAS_AGENT_DESKTOP_STEPS")) == "1"
 			// Amendment 25: find_text and clicks by text, likewise.
 			s.agentAPI.DesktopText = strings.TrimSpace(getenv("FAAS_AGENT_DESKTOP_TEXT")) == "1"
+			// Amendment 26: choose_file, likewise.
+			s.agentAPI.DesktopChooseFile = strings.TrimSpace(getenv("FAAS_AGENT_DESKTOP_CHOOSE_FILE")) == "1"
 		}
 		// ADR-20261207200000: gregale_sandbox, once its switch is on.
 		if strings.TrimSpace(getenv("FAAS_AGENT_SANDBOX_TOOL")) == "1" {

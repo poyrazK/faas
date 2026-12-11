@@ -11,8 +11,8 @@ from contextlib import aclosing
 from urllib.parse import urlsplit
 
 import httpx
-from faas_sdk.preview import LiveJob, realtime_live_job_source
-from faas_sdk.preview.realtime_websocket import RealtimeWebSocketSession
+from gregale.preview import LiveJob, realtime_live_job_source
+from gregale.preview.realtime_websocket import RealtimeWebSocketSession
 from websockets.asyncio.client import connect
 
 

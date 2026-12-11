@@ -1072,8 +1072,8 @@ that are off for the account (help, completion, man pages, suggestions) from
 `hidden_capabilities` in `GET /v1/capabilities`, and logged-out CLIs follow
 tier defaults. The anonymous OpenAPI spec and `/docs` publish only what every
 account gets, and the SDKs are generated from `sdk/openapi.yaml` (GA and beta):
-`@gregale/sdk-node`, `faas_sdk` and `faas.Client` cover GA and beta, and
-`@gregale/sdk-node/preview`, `faas_sdk.preview` and `sdk/go/preview` add the
+`@gregale/sdk-node`, `gregale` and `faas.Client` cover GA and beta, and
+`@gregale/sdk-node/preview`, `gregale.preview` and `sdk/go/preview` add the
 preview capabilities, their helpers included. 236 of 246 flags are enforced; the rest are VM behavior
 or CLI-side.
 

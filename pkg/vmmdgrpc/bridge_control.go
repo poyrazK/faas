@@ -27,6 +27,11 @@ const (
 	bridgeControlReadTimeout = time.Second
 	// bridgeActivityShadowTick is how often the shadow pass compares counts.
 	bridgeActivityShadowTick = 5 * time.Second
+	// bridgeActivityMaxFailedReads is how many passes in a row may fail to
+	// read a held instance's bridges before vmmd releases its hold: a
+	// bridge whose control socket is gone must not keep its instance
+	// active for ever.
+	bridgeActivityMaxFailedReads = 6
 )
 
 // Shadow comparison results.
@@ -54,10 +59,15 @@ func RegisterInstanceBridgeMetrics(reg prometheus.Registerer) error {
 			instanceBridgeGateOps.WithLabelValues(op, r)
 		}
 	}
-	if err := reg.Register(instanceBridgeActivityChecks); err != nil {
-		return err
+	for _, op := range []string{"put", "remove", "error"} {
+		instanceBridgeRegistryOps.WithLabelValues(op)
 	}
-	return reg.Register(instanceBridgeGateOps)
+	for _, c := range []prometheus.Collector{instanceBridgeActivityChecks, instanceBridgeGateOps, instanceBridgeRegistryOps, instanceBridgeEvents} {
+		if err := reg.Register(c); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // instanceBridgeControlEnabled reports whether bridge units get a control
@@ -191,24 +201,29 @@ func (m *streamBridgeManager) closeControl(entry *streamBridgeEntry) {
 }
 
 // bridgeActivity is one bridge's counters, or why they could not be read.
+// newReported is how many reported exchanges (forwardd's) it admitted since
+// the last read.
 type bridgeActivity struct {
-	instance string
-	stats    instancebridge.Stats
-	err      error
+	instance    string
+	stats       instancebridge.Stats
+	newReported uint64
+	err         error
 }
 
 // readBridgeActivity reads the counters of every bridge with a control
-// connection. Reads happen outside the manager's lock.
+// connection, and the reported-exchange count of those that report. Reads
+// happen outside the manager's lock.
 func (m *streamBridgeManager) readBridgeActivity(ctx context.Context) []bridgeActivity {
 	type target struct {
-		instance string
-		client   *instancebridge.ControlClient
+		entry   *streamBridgeEntry
+		client  *instancebridge.ControlClient
+		reports bool
 	}
 	m.mu.Lock()
 	targets := make([]target, 0, len(m.entries))
 	for _, entry := range m.entries {
 		if entry.control != nil && !entry.closed {
-			targets = append(targets, target{entry.instance, entry.control})
+			targets = append(targets, target{entry, entry.control, entry.reports})
 		}
 	}
 	m.mu.Unlock()
@@ -217,7 +232,144 @@ func (m *streamBridgeManager) readBridgeActivity(ctx context.Context) []bridgeAc
 		// The client's own timeout starts once it holds the connection,
 		// which gate requests share.
 		stats, err := t.client.Stats(ctx)
-		out = append(out, bridgeActivity{instance: t.instance, stats: stats, err: err})
+		a := bridgeActivity{instance: t.entry.instance, stats: stats, err: err}
+		if err == nil && t.reports {
+			if total, rerr := t.client.Reported(ctx); rerr == nil {
+				m.mu.Lock()
+				if total >= t.entry.reportedSeen {
+					a.newReported = total - t.entry.reportedSeen
+				}
+				t.entry.reportedSeen = total
+				m.mu.Unlock()
+			}
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// applyBridgeActivity makes vmmd's activity tracker see the work only the
+// bridges carry (forwardd's, connection-survival ADR P2), so idle
+// accounting, quiet pause and the scale signal count it: an instance whose
+// bridge is busy while vmmd sees nothing in flight is held active until the
+// bridge is idle, a bridge's later last end moves the instance's last
+// activity forward, and reported exchanges add to its request count.
+// Instances with no reading release their hold.
+func (s *Server) applyBridgeActivity(reads []bridgeActivity) {
+	type agg struct {
+		busy     bool
+		lastEnd  time.Time
+		reported uint64
+		failed   bool
+	}
+	byInstance := map[string]*agg{}
+	for _, b := range reads {
+		a := byInstance[b.instance]
+		if a == nil {
+			a = &agg{}
+			byInstance[b.instance] = a
+		}
+		if b.err != nil {
+			a.failed = true
+			continue
+		}
+		a.busy = a.busy || b.stats.Busy()
+		if b.stats.LastEnd.After(a.lastEnd) {
+			a.lastEnd = b.stats.LastEnd
+		}
+		a.reported += b.newReported
+	}
+	m := s.streamBridges
+	for instance, a := range byInstance {
+		held := m.activityHeld(instance)
+		inflight, _ := s.activity.Inflight(instance)
+		switch {
+		case a.busy && !held && inflight == 0:
+			s.activity.Hold(instance)
+			m.setActivityHeld(instance, true)
+		case !a.busy && held && !a.failed:
+			s.activity.End(instance)
+			m.setActivityHeld(instance, false)
+		case !a.busy && held && m.noteActivityReadFailed(instance) >= bridgeActivityMaxFailedReads:
+			m.log.Warn("vmmd: releasing bridge activity hold after failed control reads", "instance", instance,
+				"reads", bridgeActivityMaxFailedReads)
+			s.activity.End(instance)
+			m.setActivityHeld(instance, false)
+		}
+		if !a.failed {
+			m.clearActivityReadFailures(instance)
+		}
+		s.activity.Observe(instance, a.reported, a.lastEnd)
+	}
+	for _, instance := range m.heldInstances() {
+		if _, ok := byInstance[instance]; !ok {
+			s.activity.End(instance)
+			m.setActivityHeld(instance, false)
+		}
+	}
+}
+
+func (m *streamBridgeManager) activityHeld(instance string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.activityHolds[instance]
+}
+
+func (m *streamBridgeManager) setActivityHeld(instance string, held bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !held {
+		delete(m.activityHolds, instance)
+		delete(m.activityReadFailures, instance)
+		return
+	}
+	if m.activityHolds == nil {
+		m.activityHolds = map[string]bool{}
+	}
+	m.activityHolds[instance] = true
+}
+
+// takeActivityHold drops instance's bridge activity hold and its failed
+// reads, and reports whether there was a hold.
+func (m *streamBridgeManager) takeActivityHold(instance string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	held := m.activityHolds[instance]
+	delete(m.activityHolds, instance)
+	delete(m.activityReadFailures, instance)
+	return held
+}
+
+// noteActivityReadFailed counts a failed read of held instance's bridges and
+// returns the failures in a row.
+func (m *streamBridgeManager) noteActivityReadFailed(instance string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.activityReadFailures == nil {
+		m.activityReadFailures = map[string]int{}
+	}
+	m.activityReadFailures[instance]++
+	return m.activityReadFailures[instance]
+}
+
+func (m *streamBridgeManager) clearActivityReadFailures(instance string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.activityReadFailures, instance)
+}
+
+func (m *streamBridgeManager) heldInstances() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]string, 0, len(m.activityHolds))
+	for instance := range m.activityHolds {
+		out = append(out, instance)
 	}
 	return out
 }
@@ -257,14 +409,21 @@ func (s *Server) RunInstanceBridgeActivityShadow(ctx context.Context) {
 		// Gate-capable bridges that lost their control connection or resume
 		// watcher (bridge_gate.go).
 		s.streamBridges.repairGates(ctx)
-		for _, b := range s.streamBridges.readBridgeActivity(ctx) {
+		reads := s.streamBridges.readBridgeActivity(ctx)
+		for _, b := range reads {
 			inflight, _ := s.activity.Inflight(b.instance)
+			if s.streamBridges.activityHeld(b.instance) {
+				inflight-- // vmmd's hold for the bridge's own work
+			}
 			result := compareBridgeActivity(b, inflight)
 			instanceBridgeActivityChecks.WithLabelValues(result).Inc()
 			if result == bridgeActivityBridgeBusy {
-				s.log.Warn("vmmd: instance bridge reports activity vmmd does not",
+				// Expected once forwardd carries traffic; vmmd holds the
+				// instance active for it (applyBridgeActivity).
+				s.log.Debug("vmmd: instance bridge reports activity vmmd does not",
 					"instance", b.instance, "bridge_inflight", b.stats.Inflight, "bridge_sessions", b.stats.Sessions)
 			}
 		}
+		s.applyBridgeActivity(reads)
 	}
 }

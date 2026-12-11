@@ -791,6 +791,24 @@ type Instance struct {
 	// ones a session reports.
 	webLog           []SandboxWebDomain
 	webRefusedLogged map[string]bool
+	// sandboxGrantNames are the names each granted address of a sandbox
+	// session's VM was resolved for, so a live policy change revokes only
+	// addresses no allowed name holds (ADR-20261210094342 §4).
+	sandboxGrantNames map[netip.Addr]map[string]struct{}
+	// sandboxNetworkBroken: a live network update failed part way, so the
+	// VM's policy is between two revisions and no later update may build on
+	// it (ADR-20261210094342 §4); the session ends.
+	sandboxNetworkBroken bool
+	// sandboxNetworkMu serialises live network updates to the VM;
+	// sandboxNetworkRevision is the last one applied, so a revision sent
+	// again (after a stream reattach) is answered without redoing it.
+	sandboxNetworkMu       *sync.Mutex
+	sandboxNetworkRevision int64
+	// sandboxGrantNamesUnknown: the session was adopted across a vmmd
+	// restart, so the addresses granted before it have no recorded names;
+	// the next policy change revokes them (ADR-20261122132055 amendment
+	// "adoption across a vmmd restart").
+	sandboxGrantNamesUnknown bool
 	// TailCount (issue #667 / ADR-078) is the in-memory
 	// mirror of the per-instance `tail_count` SQL column.
 	// Incremented by the runner's WaitGroup each time a
@@ -4163,6 +4181,15 @@ type WakeRequest struct {
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string
+	// sandboxNamedVolumes are a sandbox session's named volumes
+	// (ADR-20261209094558 §2.4), which WakeSandbox sets; such a wake always
+	// cold boots.
+	sandboxNamedVolumes []SandboxNamedVolumeDrive
+	// sandboxColdLayerKey is the drive1 a sandbox session's capture restore
+	// cold boots on when the capture cannot restore (ADR-20261209094558
+	// §1.4): the capture's own drive, so the disk outlives its memory.
+	// WakeSandbox sets it for a session capture without a workspace volume.
+	sandboxColdLayerKey string
 	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
 	// plan's workspace (WakeSandbox sets it).
 	sandboxLayerBytes int64
@@ -6373,17 +6400,18 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			// path. Non-empty → Restore stages one extra drive
 			// per entry (read-only for sidecars, read-write for
 			// the main workload's drive1). Additive per ADR-016.
-			Workloads:          buildWorkloadsForRestore(req),
-			SecretsEnvJSON:     req.preparedSecretsEnvJSON,
-			APIEnvJSON:         req.preparedAPIEnvJSON,
-			ServiceDiscoveryIP: serviceDiscoveryIP,
-			Networkless:        req.networkless(),
-			KeepPaused:         req.KeepPaused,
-			AgentInput:         req.agentRunOnly,
-			InputKey:           req.agentRunInputKey,
-			SandboxVolume:      req.sandboxVolume,
-			SandboxLayerBytes:  req.sandboxLayerBytes,
-			sandboxTrackDirty:  req.sandboxTrackDirty,
+			Workloads:           buildWorkloadsForRestore(req),
+			SecretsEnvJSON:      req.preparedSecretsEnvJSON,
+			APIEnvJSON:          req.preparedAPIEnvJSON,
+			ServiceDiscoveryIP:  serviceDiscoveryIP,
+			Networkless:         req.networkless(),
+			KeepPaused:          req.KeepPaused,
+			AgentInput:          req.agentRunOnly,
+			InputKey:            req.agentRunInputKey,
+			SandboxVolume:       req.sandboxVolume,
+			SandboxNamedVolumes: req.sandboxNamedVolumes,
+			SandboxLayerBytes:   req.sandboxLayerBytes,
+			sandboxTrackDirty:   req.sandboxTrackDirty,
 		}
 		if timings != nil {
 			// ADR-192: hand the pre-restore Manager phases to the VMM so
@@ -9636,6 +9664,9 @@ func workloadNamesFor(sidecars []WorkloadSpec) []string {
 func layerKeyForColdBoot(req WakeRequest) string {
 	if len(req.Sidecars) > 0 {
 		return ""
+	}
+	if req.sandboxColdLayerKey != "" {
+		return req.sandboxColdLayerKey
 	}
 	return req.LayerKey
 }

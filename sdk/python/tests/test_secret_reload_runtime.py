@@ -14,8 +14,8 @@ from queue import Empty, Queue
 
 import pytest
 
-from faas_sdk.preview.object_storage_runtime import ObjectStorageBinding, ObjectStorageBindingError
-from faas_sdk.secret_reload_runtime import (
+from gregale.preview.object_storage_runtime import ObjectStorageBinding, ObjectStorageBindingError
+from gregale.secret_reload_runtime import (
     SecretConsumer,
     SecretReloadCancellation,
     SecretReloadCoordinator,
@@ -562,7 +562,7 @@ def test_late_connect_cannot_post_after_transport_deadline(monkeypatch):
             if threading.current_thread().name == "gregale-secret-ack":
                 drained.set()
 
-    monkeypatch.setattr("faas_sdk.secret_reload_runtime.http.client.HTTPConnection", DelayedConnection)
+    monkeypatch.setattr("gregale.secret_reload_runtime.http.client.HTTPConnection", DelayedConnection)
     cancel = SecretReloadCancellation([threading.Event()]).with_timeout(0.05)
     try:
         with pytest.raises(SecretReloadError):
@@ -601,8 +601,8 @@ def test_real_child_atomic_rotation_revocation_and_shutdown(tmp_path):
     child = r"""
 import signal
 import threading
-from faas_sdk.preview.object_storage_runtime import ObjectStorageBinding, ObjectStorageBindingError
-from faas_sdk.secret_reload_runtime import SecretReloadCoordinator
+from gregale.preview.object_storage_runtime import ObjectStorageBinding, ObjectStorageBindingError
+from gregale.secret_reload_runtime import SecretReloadCoordinator
 binding = ObjectStorageBinding("ASSETS", lambda c: c.secret_access_key)
 done = threading.Event()
 runtime = SecretReloadCoordinator([binding.secret_consumer()], cancel=done)
@@ -655,7 +655,7 @@ except ObjectStorageBindingError:
             }
 
         # The first acknowledgement waits for a cold interpreter to import
-        # faas_sdk and start the coordinator; a busy CI runner has taken
+        # gregale and start the coordinator; a busy CI runner has taken
         # longer than 5 s for that alone.
         ack("a", "applied", timeout=30)
         assert (tmp_path / "ready").stat().st_mode & 0o777 == 0o600

@@ -19,6 +19,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
@@ -138,6 +139,10 @@ type SandboxWakeRequest struct {
 	// /workspace. A warm snapshot has no such drive, so a session with a
 	// volume cold-boots unless it restores its own capture.
 	Volume string
+	// NamedVolumes are the session's named volumes (ADR-20261209094558
+	// §2.4), host files vmmd prepared, attached after its other drives. No
+	// snapshot has their drives, so the session cold-boots.
+	NamedVolumes []SandboxNamedVolumeDrive
 	// EgressProxy is a web session's customer egress proxy
 	// (ADR-20261202083459 §1): its URL sealed to the fleet recipient by
 	// apid, bound to EgressProxyID. vmmd opens it and hands it to the agent
@@ -169,6 +174,19 @@ type SandboxWakeRequest struct {
 	Docker bool
 }
 
+// sandboxColdLayerKey is the drive a session capture restore cold boots on
+// when its capture cannot restore (ADR-20261209094558 §1.4): the capture's
+// drive1, the session's root filesystem as it was captured, so what was
+// installed survives without the memory. A session with a workspace volume
+// keeps its disk on the volume and cold boots its layer; any other wake
+// cold boots its layer as before.
+func sandboxColdLayerKey(req SandboxWakeRequest) string {
+	if !req.SessionCapture || req.Snapshot == nil || req.Volume != "" {
+		return ""
+	}
+	return state.SnapshotDriveKey(state.Snapshot{StorageKey: req.Snapshot.StorageKey})
+}
+
 // WakeSandbox cold-boots one sandbox session VM on the execution-only path
 // (a fresh jail, cgroup and lease; a network only in registries or web mode) and
 // returns once
@@ -196,6 +214,21 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	}
 	if req.Volume != "" && !req.SessionCapture {
 		req.Snapshot = nil
+	}
+	if len(req.NamedVolumes) > 0 {
+		if err := validNamedVolumeDrives(req.NamedVolumes); err != nil {
+			return nil, err
+		}
+		// A fork or checkpoint restores its source's capture with the same
+		// read-only versions (ADR-20261209094558 §2.5); a writer always
+		// cold boots, and so does any other session with named volumes.
+		// A resume restores its own pause capture with its writer's volume
+		// as the pause left it.
+		if !req.SessionCapture {
+			req.Snapshot = nil
+		} else if req.ForkedFrom != "" && !allNamedVolumesReadOnly(req.NamedVolumes) {
+			return nil, errors.New("fcvm: a fork restores read-only named volumes only")
+		}
 	}
 	if req.Snapshot != nil && req.Snapshot.Networkless == networked {
 		return nil, fmt.Errorf("fcvm: a %s sandbox cannot restore this snapshot's network", req.Network)
@@ -265,8 +298,9 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, sandboxEgressTrustBoot: trustBoot, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
-		sandboxVolume: req.Volume, sandboxLayerBytes: layerBytes,
-		sandboxTrackDirty: req.Snapshot != nil, sandboxEgressProxy: upstream, sandboxBroker: broker,
+		sandboxVolume: req.Volume, sandboxNamedVolumes: req.NamedVolumes, sandboxLayerBytes: layerBytes,
+		sandboxColdLayerKey: sandboxColdLayerKey(req),
+		sandboxTrackDirty:   req.Snapshot != nil, sandboxEgressProxy: upstream, sandboxBroker: broker,
 		sandboxDocker: req.Docker && req.Network != api.SandboxNetworkNone,
 	})
 	if err != nil {
@@ -357,6 +391,24 @@ func (m *Manager) markSandboxForked(ctx context.Context, dialer SandboxDialer, r
 		}
 	}
 	m.log.Warn("fcvm: sandbox fork not marked", "instance", req.Instance, "forked_from", req.ForkedFrom, "err", err)
+}
+
+// SandboxSessionEnvCount asks a session's guest how many session
+// environment variables are set, before vmmd captures it as a
+// checkpoint (ADR-20261209094558 §1.2). A guest-init from before session_state
+// answers with a *sandboxproto.GuestError.
+func (m *Manager) SandboxSessionEnvCount(ctx context.Context, instance, sandboxID string) (int, error) {
+	conn, err := m.DialSandboxSession(ctx, instance, sandboxID)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = conn.Close() }()
+	var res sandboxproto.SessionStateResult
+	if err := sandboxproto.Do(ctx, conn, sandboxproto.Request{Op: sandboxproto.OpSessionState},
+		func(uint32, []byte) error { return nil }, &res); err != nil {
+		return 0, fmt.Errorf("sandbox session state: %w", err)
+	}
+	return res.EnvCount, nil
 }
 
 // sandboxForkMarkTimeout bounds telling a fork's guest it is one.
@@ -466,6 +518,44 @@ func prewarmSandboxDesktop(ctx context.Context, dialer SandboxDialer, instance s
 // copies in from the snapshot's memory file. A variable only so the warm
 // restore benchmark can compare both captures.
 var desktopPrewarmDropCaches = true
+
+// SyncSandbox flushes a running session guest's filesystems to its drives
+// as root, so a host-side backup of a drive holds what the guest wrote
+// (ADR-20261209094558 §2.3).
+func (m *Manager) SyncSandbox(ctx context.Context, instance string) error {
+	dialer, ok := m.vmm.(SandboxDialer)
+	if !ok {
+		return errors.New("fcvm: the vmm cannot dial sandbox sessions")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	conn, err := dialer.DialSandbox(ctx, instance)
+	if err != nil {
+		return fmt.Errorf("fcvm: sandbox %s sync: %w", instance, err)
+	}
+	defer func() { _ = conn.Close() }()
+	var synced sandboxproto.SyncResult
+	if err := sandboxproto.Do(ctx, conn, sandboxproto.Request{Op: sandboxproto.OpSync},
+		func(uint32, []byte) error { return nil }, &synced); err == nil && synced.Synced {
+		return nil
+	}
+	// A guest-init from before OpSync: sync through the image's shell, on a
+	// fresh connection.
+	_ = conn.Close()
+	if conn, err = dialer.DialSandbox(ctx, instance); err != nil {
+		return fmt.Errorf("fcvm: sandbox %s sync: %w", instance, err)
+	}
+	var res sandboxproto.ExecResult
+	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"/bin/sh", "-c", "sync"}, RunAs: sandboxproto.RunAsRoot,
+		TimeoutMillis: 25_000, MaxOutputBytes: 4096}
+	if err := sandboxproto.Do(ctx, conn, op, func(uint32, []byte) error { return nil }, &res); err != nil {
+		return fmt.Errorf("fcvm: sandbox %s sync: %w", instance, err)
+	}
+	if res.ExitCode != 0 || res.TimedOut {
+		return fmt.Errorf("fcvm: sandbox %s sync exited %d (timed out %v)", instance, res.ExitCode, res.TimedOut)
+	}
+	return nil
+}
 
 // dropSandboxCaches syncs and drops the guest's clean page cache as root.
 func dropSandboxCaches(ctx context.Context, dialer SandboxDialer, instance string) error {

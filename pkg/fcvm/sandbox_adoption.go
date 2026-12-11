@@ -28,6 +28,9 @@ type resourceAdoptionSandbox struct {
 	WebAllow   []string `json:"web_allow,omitempty"`
 	WebDeny    []string `json:"web_deny,omitempty"`
 	WebDomains []string `json:"web_domains,omitempty"`
+	// NetworkRevision is the last live network update applied
+	// (ADR-20261210094342); each one rewrites the record.
+	NetworkRevision int64 `json:"network_revision,omitempty"`
 	// Session is the owner's state (start parameters, usage baseline),
 	// opaque to this package and handed back by AdoptedSandboxes.
 	Session json.RawMessage `json:"session,omitempty"`
@@ -82,7 +85,7 @@ func (m *Manager) SetSandboxAdoptable(instance, sandboxID string, session json.R
 // sandbox. The caller holds m.mu.
 func (m *Manager) sandboxAdoptableLocked(inst *Instance) bool {
 	return m.adoptSandboxSessions && inst.SandboxID != "" && inst.ExecutionOnly && inst.sandboxSession != nil &&
-		!inst.agentEgressIP.IsValid()
+		!inst.agentEgressIP.IsValid() && !inst.sandboxNetworkBroken
 }
 
 // sandboxAdoptionBlockLocked is inst's sandbox block when it is adoptable.
@@ -96,6 +99,8 @@ func (m *Manager) sandboxAdoptionBlockLocked(inst *Instance) (json.RawMessage, b
 		WebAllow:  slices.Clone(inst.webAllow),
 		WebDeny:   slices.Clone(inst.webDeny),
 		Session:   bytes.Clone(inst.sandboxSession),
+
+		NetworkRevision: inst.sandboxNetworkRevision,
 	}
 	switch {
 	case inst.Net.SandboxRegistries:
@@ -158,6 +163,27 @@ func adoptedSandboxInstance(inst *Instance, b resourceAdoptionSandbox) {
 	case api.SandboxNetworkWeb:
 		applySandboxWebEgress(&inst.Net, inst.Plan)
 	}
+	inst.sandboxNetworkRevision = b.NetworkRevision
+	inst.sandboxGrantNamesUnknown = true
+}
+
+// recordSandboxNetworkUpdate rewrites an adoptable session's record after a
+// live network update, so a successor restores the policy now in force, or,
+// after a failed one, the record that no longer says adoptable. It returns
+// an error only when the record may still say adoptable with an older
+// policy.
+func (m *Manager) recordSandboxNetworkUpdate(instance string, inst *Instance) error {
+	m.mu.Lock()
+	recorded := inst.sandboxSession != nil
+	m.mu.Unlock()
+	w := m.adoption.Load()
+	if !recorded || w == nil {
+		return nil
+	}
+	if err := m.commitAdoption(instance, w); err != nil && !errors.Is(err, errAdoptionRecordStale) {
+		return fmt.Errorf("fcvm: record sandbox %s network update: %w", instance, err)
+	}
+	return nil
 }
 
 // AdoptedSandbox is a session VM this vmmd adopted at startup.

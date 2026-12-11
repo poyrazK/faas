@@ -1542,9 +1542,21 @@ func (e *Engine) WithJobExitWaiter(w JobExitWaiter) *Engine {
 	return e
 }
 
-func (e *Engine) startJobExitWatch(ctx context.Context, spec JobExitSpec) {
+// jobExitWatchKey names one claimed attempt: a retry gets a new lease token
+// and so a new key.
+func jobExitWatchKey(runID string, taskIndex int, leaseToken string) string {
+	return runID + "/" + strconv.Itoa(taskIndex) + "/" + leaseToken
+}
+
+// startJobExitWatch supervises one claimed attempt's exit. It reports false,
+// starting nothing, when this process already supervises that attempt.
+func (e *Engine) startJobExitWatch(ctx context.Context, spec JobExitSpec) bool {
 	if e.jobExitWaiter == nil {
-		return
+		return false
+	}
+	key := jobExitWatchKey(spec.RunID, spec.TaskIndex, spec.LeaseToken)
+	if _, loaded := e.jobExitWatches.LoadOrStore(key, struct{}{}); loaded {
+		return false
 	}
 	lifecycleCtx := e.jobContext //nolint:contextcheck // exit supervision is owned by the engine lifecycle, not the dispatch request.
 	if lifecycleCtx == nil {
@@ -1553,6 +1565,7 @@ func (e *Engine) startJobExitWatch(ctx context.Context, spec JobExitSpec) {
 		lifecycleCtx = context.WithoutCancel(ctx)
 	}
 	go func() {
+		defer e.jobExitWatches.Delete(key)
 		waitCtx := lifecycleCtx
 		cancel := func() {}
 		if spec.Deadline > 0 {
@@ -1568,6 +1581,8 @@ func (e *Engine) startJobExitWatch(ctx context.Context, spec JobExitSpec) {
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
 				class, code = "timeout", 124
 			}
+			e.log.Warn("sched: job exit wait failed", "run", spec.RunID, "task", spec.TaskIndex,
+				"instance", spec.InstanceID, "node", spec.NodeID, "class", class, "err", err)
 			if herr := e.HandleJobExit(context.WithoutCancel(lifecycleCtx), spec.AccountID, spec.RunID, spec.TaskIndex, code, class, spec.LeaseToken); errors.Is(herr, ErrLeaseHeldByOther) {
 				e.cleanupJobInstance(context.WithoutCancel(lifecycleCtx), spec.InstanceID, spec.NodeID, "stale_job_exit")
 			} else if herr != nil {
@@ -1585,6 +1600,7 @@ func (e *Engine) startJobExitWatch(ctx context.Context, spec JobExitSpec) {
 			e.log.Warn("sched: handle job exit", "run", spec.RunID, "task", spec.TaskIndex, "err", herr)
 		}
 	}()
+	return true
 }
 
 // WithJobLeaser wires the token-only lease primitive into the engine. Use

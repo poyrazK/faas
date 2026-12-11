@@ -102,6 +102,78 @@ func sandboxAdoptionInstance() *Instance {
 	return inst
 }
 
+// ADR-20261210094342 live network updates on an adoptable session: each one
+// rewrites the record, so a successor restores the policy and revision in
+// force; a session whose update failed part way stops being adoptable.
+func TestSandboxNetworkUpdateRewritesTheAdoptionRecord(t *testing.T) {
+	f := newAdoptionFixture(t)
+	m := newTestManager(&fakeRunner{}, &fakeVMM{})
+	m.resourceJournal = f.journal
+	m.adoptSandboxSessions = true
+	inst := sandboxAdoptionInstance()
+	inst.Lease = f.lease
+	inst.resolvedEgress = map[netip.Addr]time.Time{}
+	m.mu.Lock()
+	m.live[idLive] = inst
+	m.mu.Unlock()
+	m.adoption.Store(&adoptionWriter{dirty: map[string]struct{}{}, signal: make(chan struct{}, 1), procDir: f.proc, now: time.Now})
+	block := func() resourceAdoptionSandbox {
+		t.Helper()
+		r := f.record()
+		if r.Adoption == nil || r.Adoption.Kind != adoptionKindSandbox {
+			t.Fatalf("record = %+v; want kind sandbox", r.Adoption)
+		}
+		b, err := decodeSandboxAdoption(r.Adoption)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if err := m.UpdateSandboxNetwork(t.Context(), idLive, SandboxNetworkUpdate{Revision: 3, EgressAllow: []string{"github.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	if b := block(); b.NetworkRevision != 3 || !slices.Equal(b.WebAllow, []string{"github.com"}) || len(b.WebDeny) != 0 {
+		t.Fatalf("record after the update = %+v", b)
+	}
+	adopted := &Instance{Plan: inst.Plan}
+	adoptedSandboxInstance(adopted, block())
+	if adopted.sandboxNetworkRevision != 3 || !adopted.sandboxGrantNamesUnknown {
+		t.Fatalf("adopted revision %d, unknown grants %v", adopted.sandboxNetworkRevision, adopted.sandboxGrantNamesUnknown)
+	}
+	m.mu.Lock()
+	inst.sandboxNetworkBroken = true
+	adoptable := m.sandboxAdoptableLocked(inst)
+	m.mu.Unlock()
+	if adoptable {
+		t.Fatal("a session whose update failed part way is still adoptable")
+	}
+	if err := m.recordSandboxNetworkUpdate(idLive, inst); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.record(); r.Adoption != nil && r.Adoption.Kind == adoptionKindSandbox {
+		t.Fatal("a broken session's record still says sandbox")
+	}
+}
+
+// After adoption the grants from before the restart have no names: the
+// first policy change revokes them, and a change of nothing else keeps them.
+func TestPlanSandboxNetworkRevokesUnnamedGrantsOfAnAdoptedSession(t *testing.T) {
+	inst := sbnWebInstance()
+	inst.sandboxGrantNamesUnknown = true
+	inst.resolvedEgress[netip.MustParseAddr("192.0.2.9")] = time.Now().Add(time.Minute)
+	sbnGrant(inst, "github.com", "192.0.2.1")
+	if plan := planSandboxNetwork(inst, nil, nil, nil); len(plan.revoke) != 0 || !inst.sandboxGrantNamesUnknown {
+		t.Fatalf("unchanged policy revoked %v", plan.revoke)
+	}
+	plan := planSandboxNetwork(inst, []string{"github.com"}, nil, nil)
+	if want := sbnAddrs("192.0.2.9"); !slices.Equal(plan.revoke, want) || !slices.Equal(plan.cut, want) {
+		t.Fatalf("revoke %v cut %v, want %v", plan.revoke, plan.cut, want)
+	}
+	if inst.sandboxGrantNamesUnknown {
+		t.Fatal("unknown grants still marked after the revoke")
+	}
+}
+
 func TestSandboxAdoptionBlockRoundTrip(t *testing.T) {
 	m := &Manager{adoptSandboxSessions: true, fcVersion: testFCVersion}
 	inst := sandboxAdoptionInstance()

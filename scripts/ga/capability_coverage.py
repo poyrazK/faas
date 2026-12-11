@@ -182,6 +182,8 @@ RULES = [
     (r"^credential-(scheduler|outbound|uploads|attach|dev-bridge|data-api)-(keys-file|writes|plain-lookup)$", "INFRA"),
     # vmmd's instance bridge switches (connection-survival ADR): data-path plumbing.
     (r"^(instance-)?bridge-(unprivileged|sessions|unit|drop-to-uid)$", "INFRA"),
+    # forwardd, the node forwarder of the same ADR (P2), and its wiring.
+    (r"^(forwardd|forwardd-routing|forward-group|forward-target-url)$", "INFRA"),
     (r"auth-rpc|rekey|standby-warmup|service-capacity-policy|service-recovery|worker-recovery|production-lifecycle-review|app-service-address-cursor|warm-hint|capdecl|renderer|role-templating|safetext|publicdest|cursor|^data$|dispatch|hostsize|authcode|cosign|daemonenv|daemonunit|cpstate|drills|grafana|pki|guestmemproto|resumetimingproto|loglevel|logsanitize|lruutil|jsonschemautil|httpjson|middleware|nodeclaim|nodejoin|nodereport|promql|redact|crashcrypt|crashcapturewire|markers-internal", "INFRA"),
     (r"^declarative-response-caching$", "Declarative response caching"),
     (r"crash-capture", "Crash snapshots"),
@@ -403,11 +405,16 @@ PRIORITY_RULES = [
     (r"^/v1/sales/inquiries(?:/|$)|^sales-(?:inquiries|intake)(?:-|$)", "Website sales inquiries"),
     (r"^/v1/sales(?:/|$)|^/dashboard/sales$|^sales(?:-|$)", "Sales workspace and lead management"),
     (r"^docs-and-trust$", "Docs site and trust pages"),
+    # The AI budget alert guide is an alert rule guide, not a billing budget.
+    (r"^alerts-ai-budget$", "Alerts, notification channels"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
     # ADR-20261208115402: managed prompts and access tokens stay preview while
     # the AI gateway is beta, so they have their own inventory row.
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
     (r"^security-headers$", "Edge rules (incl"),
+    # Edge rule task guides; without this, rate-limits reads as infra and
+    # rule-testing as tooling, and the others match no rule.
+    (r"^edge-(ip-rules|maintenance|request-validation|rate-limits|rule-testing)$", "Edge rules (incl"),
     (r"^signed-urls$", "Object storage"),
     # ADR-20261121230052: these object-storage sub-features stay preview while
     # the rest of object storage is GA, so they have their own inventory row.
@@ -420,6 +427,10 @@ PRIORITY_RULES = [
     # builds on it stay preview, so they have their own inventory row.
     (r"^realtime-(access|channels|occupancy|publishers|push|tickets|workers)$", "Realtime preview:"),
     (r"^durableentity$", "Durable entities"),
+    # Compose project and container task guides map to their overview's
+    # rows; without this they match unrelated keywords (keys, rollback, SDKs).
+    (r"^compose-", "Projects: multi-app apply"),
+    (r"^container-(deploy-image|runtime|healthchecks|boot-check|randomness|troubleshooting)$", "Container / OCI image deploys"),
     (r"^appmetrics$", "App, service and account metrics"),
     (r"^otlpmetrics$", "Custom metrics and OTLP"),
     (r"^apislogs$", "Logs, tail"),

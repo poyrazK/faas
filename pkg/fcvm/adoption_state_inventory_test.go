@@ -213,8 +213,13 @@ var adoptionInstanceInventory = map[string]string{
 	"webDeny":                  "rebuilt",
 	"webLog":                   "reset", // its domain log since the last drain (ADR-20261117091026 §4); entries not yet drained are lost
 	"webRefusedLogged":         "reset",
-	"TailCount":                "reset", // the host only ever sees decrements
-	"tailSecondsAccum":         "reset", // informational, not billed
+	"sandboxGrantNames":        "reset",   // names behind granted addresses (ADR-20261210094342 §4); sandboxGrantNamesUnknown revokes the unnamed ones at the next policy change
+	"sandboxGrantNamesUnknown": "rebuilt", // set for every adopted session
+	"sandboxNetworkBroken":     "refused", // a session whose live update failed part way is not adoptable; its record says execution
+	"sandboxNetworkMu":         "reset",   // created at the first update
+	"sandboxNetworkRevision":   "rebuilt", // in the sandbox block; every update rewrites the record
+	"TailCount":                "reset",   // the host only ever sees decrements
+	"tailSecondsAccum":         "reset",   // informational, not billed
 	"adoptionVCPUs":            "rebuilt",
 	"adoptionMemSizeMiB":       "rebuilt",
 	"adoptionOp":               "reset", // resolved before adoption (slice 3)
