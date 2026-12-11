@@ -40,8 +40,7 @@ class OIDCExchangeRequest:
     """Optional app slug for audit attribution. Empty skips the audit app attribution."""
     capability: OIDCExchangeRequestCapability | Unset = UNSET
     """Optional closed OIDC capability profile. Omitting it requests a deploy bearer. `agent` exchanges a GitHub
-    Actions token for an hour's `fp_run_` token acting as the agent connection named by `connection`
-    (ADR-20261211105719)."""
+    Actions token for an hour's `fp_run_` token acting as the agent connection named by `connection`."""
     connection: UUID | Unset = UNSET
     """The agent connection (its API key id) the `agent` capability exchanges for. Only with capability `agent`."""
     browser_check: PreviewBrowserCheckRequest | Unset = UNSET

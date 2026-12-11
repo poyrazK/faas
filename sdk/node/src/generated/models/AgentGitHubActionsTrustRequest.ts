@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * The GitHub Actions workflow and branch whose runs may act as an agent key connection (ADR-20261211105719).
+ * The GitHub Actions workflow and branch whose runs may act as an agent key connection.
  */
 export type AgentGitHubActionsTrustRequest = {
   /**

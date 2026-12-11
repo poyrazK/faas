@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * The GitHub Actions trust of a keyless agent connection (ADR-20261211105719).
+ * The GitHub Actions trust of a keyless agent connection.
  */
 export type AgentGitHubActionsTrustResponse = {
   connection_id: string;

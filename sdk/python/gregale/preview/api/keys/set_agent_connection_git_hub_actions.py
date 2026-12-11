@@ -92,7 +92,7 @@ def sync_detailed(
 ) -> Response[AgentGitHubActionsTrustResponse | Problem]:
     """Let a GitHub Actions workflow run as a connected agent without a stored key.
 
-     Keyless CI (ADR-20261211105719). Runs of one repository's workflow on
+     Keyless CI. Runs of one repository's workflow on
     one branch may exchange their GitHub Actions OIDC token (audience
     `gregale`) at `POST /v1/auth/oidc/exchange` with capability `agent`
     and this connection's id for an hour's `fp_run_` token. That token
@@ -104,7 +104,7 @@ def sync_detailed(
     Args:
         id (str):
         body (AgentGitHubActionsTrustRequest): The GitHub Actions workflow and branch whose runs
-            may act as an agent key connection (ADR-20261211105719).
+            may act as an agent key connection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,7 +134,7 @@ def sync(
 ) -> AgentGitHubActionsTrustResponse | Problem | None:
     """Let a GitHub Actions workflow run as a connected agent without a stored key.
 
-     Keyless CI (ADR-20261211105719). Runs of one repository's workflow on
+     Keyless CI. Runs of one repository's workflow on
     one branch may exchange their GitHub Actions OIDC token (audience
     `gregale`) at `POST /v1/auth/oidc/exchange` with capability `agent`
     and this connection's id for an hour's `fp_run_` token. That token
@@ -146,7 +146,7 @@ def sync(
     Args:
         id (str):
         body (AgentGitHubActionsTrustRequest): The GitHub Actions workflow and branch whose runs
-            may act as an agent key connection (ADR-20261211105719).
+            may act as an agent key connection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -171,7 +171,7 @@ async def asyncio_detailed(
 ) -> Response[AgentGitHubActionsTrustResponse | Problem]:
     """Let a GitHub Actions workflow run as a connected agent without a stored key.
 
-     Keyless CI (ADR-20261211105719). Runs of one repository's workflow on
+     Keyless CI. Runs of one repository's workflow on
     one branch may exchange their GitHub Actions OIDC token (audience
     `gregale`) at `POST /v1/auth/oidc/exchange` with capability `agent`
     and this connection's id for an hour's `fp_run_` token. That token
@@ -183,7 +183,7 @@ async def asyncio_detailed(
     Args:
         id (str):
         body (AgentGitHubActionsTrustRequest): The GitHub Actions workflow and branch whose runs
-            may act as an agent key connection (ADR-20261211105719).
+            may act as an agent key connection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -211,7 +211,7 @@ async def asyncio(
 ) -> AgentGitHubActionsTrustResponse | Problem | None:
     """Let a GitHub Actions workflow run as a connected agent without a stored key.
 
-     Keyless CI (ADR-20261211105719). Runs of one repository's workflow on
+     Keyless CI. Runs of one repository's workflow on
     one branch may exchange their GitHub Actions OIDC token (audience
     `gregale`) at `POST /v1/auth/oidc/exchange` with capability `agent`
     and this connection's id for an hour's `fp_run_` token. That token
@@ -223,7 +223,7 @@ async def asyncio(
     Args:
         id (str):
         body (AgentGitHubActionsTrustRequest): The GitHub Actions workflow and branch whose runs
-            may act as an agent key connection (ADR-20261211105719).
+            may act as an agent key connection.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -12,7 +12,7 @@ T = TypeVar("T", bound="AgentGitHubActionsTrustResponse")
 
 @_attrs_define
 class AgentGitHubActionsTrustResponse:
-    """The GitHub Actions trust of a keyless agent connection (ADR-20261211105719)."""
+    """The GitHub Actions trust of a keyless agent connection."""
 
     connection_id: str
     repository: str

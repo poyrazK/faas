@@ -508,7 +508,7 @@ export class KeysService {
   }
   /**
    * Let a GitHub Actions workflow run as a connected agent without a stored key.
-   * Keyless CI (ADR-20261211105719). Runs of one repository's workflow on
+   * Keyless CI. Runs of one repository's workflow on
    * one branch may exchange their GitHub Actions OIDC token (audience
    * `gregale`) at `POST /v1/auth/oidc/exchange` with capability `agent`
    * and this connection's id for an hour's `fp_run_` token. That token

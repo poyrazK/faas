@@ -70749,7 +70749,7 @@ paths:
       operationId: setAgentConnectionGitHubActions
       summary: Let a GitHub Actions workflow run as a connected agent without a stored key.
       description: |
-        Keyless CI (ADR-20261211105719). Runs of one repository's workflow on
+        Keyless CI. Runs of one repository's workflow on
         one branch may exchange their GitHub Actions OIDC token (audience
         `gregale`) at `POST /v1/auth/oidc/exchange` with capability `agent`
         and this connection's id for an hour's `fp_run_` token. That token
@@ -151776,7 +151776,7 @@ components:
         floor: { type: array, items: { type: string }, description: "The organization's minimum, when it set one." }
 
     AgentGitHubActionsTrustRequest:
-      description: The GitHub Actions workflow and branch whose runs may act as an agent key connection (ADR-20261211105719).
+      description: The GitHub Actions workflow and branch whose runs may act as an agent key connection.
       type: object
       required: [repository, repository_id, repository_owner_id, branch]
       properties:
@@ -151786,7 +151786,7 @@ components:
         workflow_path: { type: string, description: 'The workflow file. Default `.github/workflows/gregale-agent.yml`.' }
         branch: { type: string, description: 'The branch the workflow runs on, without `refs/heads/`.', example: main }
     AgentGitHubActionsTrustResponse:
-      description: The GitHub Actions trust of a keyless agent connection (ADR-20261211105719).
+      description: The GitHub Actions trust of a keyless agent connection.
       type: object
       required: [connection_id, repository, repository_id, repository_owner_id, workflow_path, ref, audience, created_at, updated_at]
       properties:
@@ -161278,7 +161278,7 @@ components:
         capability:
           type: string
           enum: [environment-preflight, preview-read, preview-verify, preview-browser-check, production-smoke, staged-deployment-check, agent]
-          description: Optional closed OIDC capability profile. Omitting it requests a deploy bearer. `agent` exchanges a GitHub Actions token for an hour's `fp_run_` token acting as the agent connection named by `connection` (ADR-20261211105719).
+          description: Optional closed OIDC capability profile. Omitting it requests a deploy bearer. `agent` exchanges a GitHub Actions token for an hour's `fp_run_` token acting as the agent connection named by `connection`.
         connection:
           type: string
           format: uuid
