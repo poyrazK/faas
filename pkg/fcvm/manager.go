@@ -471,6 +471,10 @@ type Instance struct {
 	// it serves sandbox calls, and only for that session. WakeSandbox sets
 	// it.
 	SandboxID string
+	// sandboxSession is the session owner's state while the session may be
+	// adopted across a vmmd restart, nil otherwise (sandbox_adoption.go).
+	// Guarded by Manager.mu.
+	sandboxSession json.RawMessage
 	// agentEgressIP is the VM's address in this node's agent tunnel slice
 	// (ADR-20261117185346 §2); invalid for a VM on the tenant path.
 	agentEgressIP netip.Addr
@@ -800,6 +804,11 @@ type Instance struct {
 	// again (after a stream reattach) is answered without redoing it.
 	sandboxNetworkMu       *sync.Mutex
 	sandboxNetworkRevision int64
+	// sandboxGrantNamesUnknown: the session was adopted across a vmmd
+	// restart, so the addresses granted before it have no recorded names;
+	// the next policy change revokes them (ADR-20261122132055 amendment
+	// "adoption across a vmmd restart").
+	sandboxGrantNamesUnknown bool
 	// TailCount (issue #667 / ADR-078) is the in-memory
 	// mirror of the per-instance `tail_count` SQL column.
 	// Incremented by the runner's WaitGroup each time a
@@ -1094,6 +1103,8 @@ type Manager struct {
 	adoptAdmittedRuntimes bool
 	// adoptionDriveBase: see WithAdoptionDriveBase.
 	adoptionDriveBase bool
+	// adoptSandboxSessions: see WithSandboxAdoption.
+	adoptSandboxSessions bool
 	// sandboxSlice holds faas-tenant-sandbox.slice's startup weight while
 	// sessions start (sandbox_slice.go).
 	sandboxSlice sandboxSliceCPU

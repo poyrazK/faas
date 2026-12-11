@@ -93,10 +93,16 @@ vmmd_cpu_template: ""
 #   no blocks); later ones can skip the drain.
 # - vmmd_adopt_admitted_runtimes also adopts runtime-admitted guests (ADR-595
 #   re-bind); needs vmmd_adopt_running_vms.
+# - vmmd_adopt_sandbox_sessions also hands sandbox sessions to the restarted
+#   vmmd instead of ending them (ADR-20261122132055 amendment "adoption across
+#   a vmmd restart"); needs vmmd_adopt_running_vms. Turn it on only once every
+#   rollback target reads sandbox records (rc.402) and agentd and schedd run
+#   with FAAS_SANDBOX_EPHEMERAL_DETACH=1 (faas_agentd_sandbox_ephemeral_detach).
 # Set them per host (host_vars) to canary one node.
 vmmd_adoption_record: false
 vmmd_adopt_running_vms: false
 vmmd_adopt_admitted_runtimes: false
+vmmd_adopt_sandbox_sessions: false
 
 # vmmd_flat_tenant_cgroups launches new tenant VMs directly under
 # faas-tenant.slice instead of their plan's sub-slice (ADR-20261109172421

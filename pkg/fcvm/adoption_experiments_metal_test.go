@@ -67,7 +67,7 @@ type adoptionExperimentGuest struct {
 func adoptionExperimentEnv(t *testing.T) []string {
 	t.Helper()
 	var env []string
-	for _, key := range []string{"FAAS_TEST_KERNEL", "FAAS_TEST_BASE_ROOTFS", "FAAS_TEST_LAYER_ROOTFS", "FAAS_TEST_FC_VERSION", "FAAS_TEST_VMMD_BINARY", "FAAS_METAL_ACCEPTANCE_ROOT", "FAAS_TEST_FLAT_TENANT_CGROUPS", "PATH"} {
+	for _, key := range []string{"FAAS_TEST_KERNEL", "FAAS_TEST_BASE_ROOTFS", "FAAS_TEST_LAYER_ROOTFS", "FAAS_TEST_FC_VERSION", "FAAS_TEST_VMMD_BINARY", "FAAS_METAL_ACCEPTANCE_ROOT", "FAAS_TEST_FLAT_TENANT_CGROUPS", "FAAS_TEST_AGENT_RUN_BASE", "PATH"} {
 		if v := os.Getenv(key); v != "" {
 			env = append(env, "--setenv="+key+"="+v)
 		}
