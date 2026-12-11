@@ -30,7 +30,7 @@ var cliTreeVerbs = []string{
 	"unprotect", "qualify", "reconcile", "reconnect", "refresh", "rehearse", "reopen", "require",
 	"resize", "resync", "retire", "revoke", "review", "scan", "split", "start", "stop", "subscribe",
 	"unsubscribe", "suggest", "suspend", "test", "track", "use", "validate", "override", "advise",
-	"reset", "pull", "push", "signal", "generate", "void", "draft", "handoff", "end",
+	"reset", "pull", "push", "signal", "generate", "extract", "void", "draft", "handoff", "end",
 	"open", "fail", "move", "repair", "rebuild", "follow", "checkout", "request",
 	// `mcp server credentials declare` declares a credential consumers supply.
 	"declare",
