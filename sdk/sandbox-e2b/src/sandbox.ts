@@ -384,6 +384,27 @@ export class Sandbox {
   }
 
   /**
+   * Gregale only: changes the session's domain rules or brokered credentials
+   * while it lives (ADR-20261210094342). allow and deny replace the
+   * session's rules whole when either is given; credentials replace its
+   * credentials whole, and [] removes them. What is not given is kept. A
+   * running session applies the change before this resolves, cutting
+   * connections to addresses it no longer allows; a paused one takes it
+   * when it resumes.
+   */
+  async updateNetwork(
+    update: { allow?: string[]; deny?: string[]; credentials?: SandboxCredential[] },
+    opts: { signal?: AbortSignal } = {},
+  ): Promise<SandboxNetworkUpdate> {
+    const json: Record<string, unknown> = {};
+    if (update.allow !== undefined || update.deny !== undefined) json.network = { allow: update.allow ?? [], deny: update.deny ?? [] };
+    if (update.credentials !== undefined) json.credentials = update.credentials;
+    if (Object.keys(json).length === 0) throw new InvalidArgumentError('give allow, deny or credentials');
+    // The control plane waits up to 20 s for the session to apply it.
+    return this.#conn.control<SandboxNetworkUpdate>('PATCH', '/network', { json, signal: opts.signal, timeoutMs: 30_000 });
+  }
+
+  /**
    * Gregale only: replaces the session's environment, which every later
    * command gets under its own envs. It is kept in the session's memory, not
    * stored; an empty object clears it. Answers the names now set.
@@ -626,6 +647,16 @@ export type CheckpointInfo = {
 function sandboxOpts(a?: string | SandboxOpts, b?: SandboxOpts): SandboxOpts {
   return typeof a === 'string' ? { ...b, template: a } : (a ?? {});
 }
+
+/** A network change as the session took it (ADR-20261210094342). */
+export type SandboxNetworkUpdate = {
+  sandbox_id: string;
+  revision: number;
+  /** live: the running session applied it; next_start: it applies when the session next starts. */
+  applied: 'live' | 'next_start';
+  network: { mode: string; allow?: string[]; deny?: string[] };
+  credentials: { env: string; hosts: string[]; source: string; placeholder: string }[];
+};
 
 /** One brokered credential (ADR-20261208174206 §1). */
 export type SandboxCredential = {

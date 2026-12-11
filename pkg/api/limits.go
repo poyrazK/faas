@@ -13094,6 +13094,16 @@ var (
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
 	SandboxEgressRefusedLogMax = 1000
+	// SandboxNetworkUpdateWaitSec bounds how long PATCH
+	// /v1/sandboxes/{id}/network waits for the running VM to apply the
+	// change (ADR-20261210094342 §2); past it apid answers
+	// sandbox_network_update_pending and the change still applies or the
+	// session closes.
+	SandboxNetworkUpdateWaitSec = 20
+	// SandboxNetworkApplyTimeoutSec bounds how long agentd waits for vmmd's
+	// answer to a network frame before it closes the session
+	// (ADR-20261210094342 §4).
+	SandboxNetworkApplyTimeoutSec = 30
 	// SandboxCredentialsMax bounds a session's brokered credentials
 	// (ADR-20261208174206 §1); SandboxCredentialHostsMax each one's hosts,
 	// SandboxCredentialValueMaxBytes its value, and SandboxCredentialFieldsMax

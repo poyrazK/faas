@@ -41,6 +41,14 @@ func (c *Client) GetSandboxEgress(ctx context.Context, id string) (SandboxEgress
 	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/egress", nil, &out)
 }
 
+// UpdateSandboxNetwork replaces a session's domain policy and/or its
+// brokered credentials while it runs (ADR-20261210094342), and waits for its
+// VM to apply the change.
+func (c *Client) UpdateSandboxNetwork(ctx context.Context, id string, req UpdateSandboxNetworkRequest) (UpdateSandboxNetworkResponse, error) {
+	var out UpdateSandboxNetworkResponse
+	return out, c.do(ctx, "PATCH", "/v1/sandboxes/"+url.PathEscape(id)+"/network", req, &out)
+}
+
 // PauseSandbox asks for a persistent session's pause (ADR-20261122132055);
 // the session answers pausing until its capture is taken.
 func (c *Client) PauseSandbox(ctx context.Context, id string) (Sandbox, error) {
