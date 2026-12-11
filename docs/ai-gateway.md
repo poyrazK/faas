@@ -304,7 +304,7 @@ await aiGatewayFeedback({ integration: id, callId: response.headers.get('x-grega
 ```
 
 ```python
-from faas_sdk.preview import ai_gateway_url, ai_gateway_headers, ai_gateway_feedback
+from gregale.preview import ai_gateway_url, ai_gateway_headers, ai_gateway_feedback
 
 client = OpenAI(base_url=ai_gateway_url(integration=id) + "/v1", api_key="unused")
 headers = ai_gateway_headers(user=user, tags={"feature": "search"}, trace=task_id)
@@ -325,7 +325,7 @@ const stream = await aiPrompt('support-reply').stream({ question }); // OpenAI c
 ```
 
 ```python
-from faas_sdk.preview import ai_prompt
+from gregale.preview import ai_prompt
 
 result = ai_prompt("support-reply").run({"question": question}, user=user)
 print(result.text, result.version)

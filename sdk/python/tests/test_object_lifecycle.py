@@ -5,15 +5,15 @@ from uuid import UUID
 
 import httpx
 
-from faas_sdk.preview.api.storage import (
+from gregale.preview.api.storage import (
     create_object_lifecycle_scan,
     delete_object_bucket_lifecycle,
     get_object_bucket_lifecycle,
     get_object_lifecycle_scan,
     put_object_bucket_lifecycle,
 )
-from faas_sdk.client import AuthenticatedClient
-from faas_sdk.preview.models import (
+from gregale.client import AuthenticatedClient
+from gregale.preview.models import (
     ObjectBucketLifecycle,
     ObjectBucketLifecycleRequest,
     ObjectLifecycleRule,

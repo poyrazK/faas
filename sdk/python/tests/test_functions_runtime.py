@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from faas_sdk.functions_runtime import FunctionCallError, Functions, function_base_url, functions_from_env
+from gregale.functions_runtime import FunctionCallError, Functions, function_base_url, functions_from_env
 
 
 def test_functions_from_env_reads_the_deploy_map():

@@ -38,6 +38,9 @@ var supportBinaryNames = []string{
 	// ADR-20261117185346 amendment 2026-12-06: a compute host that places
 	// the agent gateway on itself runs agentproxyd from the active release.
 	"agentproxyd",
+	// Connection-survival ADR P2: forwardd, started by the forwardd_service
+	// role from the active release.
+	"forwardd",
 	"schedd-brokerq-apply",
 	"s3-gatewayd",
 	"vmmd-jail-helper",

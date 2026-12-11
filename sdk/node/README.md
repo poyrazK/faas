@@ -30,10 +30,6 @@ webhook requests. See
 [`docs/webhook-receiver-verification.md`](../../docs/webhook-receiver-verification.md)
 for usage and delivery-ID deduplication guidance.
 
-> **Publication:** this client SDK is Apache-2.0 licensed and configured for
-> public npm access. It is not published to npm yet. Use the installation
-> steps below; [SDK publishing](../README-publishing.md) tracks release setup.
->
 > **Heads-up: pre-1.0.** Version `0.1.0` is the pre-1.0 signal. The
 > public API may shift between `0.x` releases. Pin to an exact version
 > in your `package.json` until `1.0.0` ships.
@@ -53,27 +49,12 @@ and the [reviewed CSV example](../../examples/sdk-csv-jobs/README.md#event-trigg
 
 ## Install
 
-Install from a pinned checkout of the public SDK repository.
-npm cannot install a package from a subdirectory of a git repo, and `dist/`
-is a build artifact that is not committed.
-
 ```sh
-git clone https://github.com/gregale-dev/gregale-js.git
-cd gregale-js
-git checkout <commit>
-cd packages/sdk-node
-npm ci && npm run build
-npm pack --pack-destination /tmp     # -> /tmp/gregale-sdk-node-0.1.0.tgz
-
-cd /path/to/your/project
-npm install /tmp/gregale-sdk-node-0.1.0.tgz
+npm install @gregale/sdk-node
 ```
 
-Replace `<commit>` with the full SHA of the SDK revision you reviewed. Commit
-the tarball inside your project and the updated lockfile for reproducible
-builds; see [Install the SDKs](../../docs/sdks.md#node). Maintainers can also
-obtain a verified tarball from the `sdk-mirror` workflow's
-`sdk-install-gregale-js` artifact, with its checksum in `sdk-install.json`.
+The package is Apache-2.0 licensed. Commit the updated lockfile for
+reproducible builds; see [Install the SDKs](../../docs/sdks.md#node).
 
 ### First request
 
@@ -3121,7 +3102,7 @@ See [batch publication](../../docs/events.md#batch-event-publishing).
 ## Event retention health
 
 The generated events service exposes `getEventRetentionHealth` (Node) or
-`faas_sdk.api.events.get_event_retention_health` (Python). Filter receipt
+`gregale.api.events.get_event_retention_health` (Python). Filter receipt
 observations by source/app and choose an expiry lookahead; storage utilization
 remains account-wide. Recovery preflight also returns current receipt expiry
 warnings and current retention holds. See [retention health](../../docs/events.md#retention-health-and-expiry-alerts).

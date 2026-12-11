@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from faas_sdk.preview import (
+from gregale.preview import (
     EventContract,
     PipelineScope,
     StripeWebhookAdapter,
@@ -17,9 +17,9 @@ from faas_sdk.preview import (
     StripeWebhookStage,
     stripe_delivery_context_from_headers,
 )
-from faas_sdk.preview._event_outbox_protocol import SQL as OUTBOX
-from faas_sdk.preview._stripe_webhook_protocol import SQL, STRIPE_WEBHOOK_SCHEMA
-from faas_sdk.preview.stripe_webhook_state import digest, receipt_id
+from gregale.preview._event_outbox_protocol import SQL as OUTBOX
+from gregale.preview._stripe_webhook_protocol import SQL, STRIPE_WEBHOOK_SCHEMA
+from gregale.preview.stripe_webhook_state import digest, receipt_id
 
 ROOT = Path(__file__).resolve().parents[1] / "request-contracts"
 if not ROOT.exists():

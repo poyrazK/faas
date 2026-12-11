@@ -39,6 +39,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/bridgeproc"
+	"github.com/onebox-faas/faas/pkg/bridgeregistry"
 	"github.com/onebox-faas/faas/pkg/sdunit"
 )
 
@@ -234,6 +235,11 @@ func (m *streamBridgeManager) startEntryUnit(ctx context.Context, entry *streamB
 	if err := entry.identity.prepareSocketDir(entry.socket); err != nil {
 		return fmt.Errorf("stream bridge socket: %w", err)
 	}
+	shared, err := entry.identity.shareSocketDir(entry.socket)
+	if err != nil {
+		return fmt.Errorf("stream bridge socket: %w", err)
+	}
+	env = append(env[:len(env):len(env)], shared...)
 	netnsPath := filepath.Join(netnsRunDir, netnsName)
 	info, err := os.Lstat(netnsPath)
 	if err != nil {
@@ -309,7 +315,9 @@ func (m *streamBridgeManager) removeStaleSocketDirs() {
 	}
 	for _, d := range dirs {
 		dir := filepath.Join(bridgeRunRoot, d.Name())
-		if !keep[dir] {
+		// Registry directories are vmmd's own; the registry pass prunes
+		// them (bridge_registry.go).
+		if !keep[dir] && !bridgeregistry.IsRegistryDir(dir) {
 			// A bridge uid owned it; RemoveAll does not follow its symlinks.
 			_ = os.RemoveAll(dir)
 		}

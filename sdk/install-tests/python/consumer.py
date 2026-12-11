@@ -2,12 +2,12 @@
 import sys
 from importlib.resources import files
 
-from faas_sdk import ErrNotFound, FaaSClient
-from faas_sdk.api.account import get_account
-from faas_sdk.api.apps import get_app
-from faas_sdk.models.account_response import AccountResponse
-from faas_sdk.models.app_response import AppResponse
-from faas_sdk.workflows import workflow
+from gregale import ErrNotFound, FaaSClient
+from gregale.api.account import get_account
+from gregale.api.apps import get_app
+from gregale.models.account_response import AccountResponse
+from gregale.models.app_response import AppResponse
+from gregale.workflows import workflow
 
 client = FaaSClient(base_url=sys.argv[1], token="sdk-install-fixture")
 try:
@@ -18,7 +18,7 @@ try:
     assert isinstance(app, AppResponse)
     assert app.slug == "hello-world"
     assert callable(workflow)
-    assert files("faas_sdk").joinpath("py.typed").is_file()
+    assert files("gregale").joinpath("py.typed").is_file()
     try:
         get_app.sync("missing-app-404", client=client.inner)
     except ErrNotFound as error:

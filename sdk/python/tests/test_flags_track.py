@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-from faas_sdk.preview.flags import GREGALE_FLAG_CONTEXT_HEADER, GregaleFlags
+from gregale.preview.flags import GREGALE_FLAG_CONTEXT_HEADER, GregaleFlags
 
 TENANT = "00000000-0000-4000-8000-000000000001"
 NOW_MS = datetime(2026, 11, 15, 12, tzinfo=timezone.utc).timestamp() * 1000

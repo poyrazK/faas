@@ -1,10 +1,10 @@
 import httpx
 
-from faas_sdk.preview.api.managed_postgres import (
+from gregale.preview.api.managed_postgres import (
     list_org_managed_postgres_bindings,
     list_org_managed_postgres_databases,
 )
-from faas_sdk.client import AuthenticatedClient
+from gregale.client import AuthenticatedClient
 
 
 def test_company_postgres_paths_preserve_organization() -> None:

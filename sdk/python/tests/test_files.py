@@ -9,9 +9,9 @@ from urllib.parse import unquote
 import httpx
 import pytest
 
-from faas_sdk import JobContext, JobError
-from faas_sdk.preview import FaaSClient
-from faas_sdk.preview.files import (
+from gregale import JobContext, JobError
+from gregale.preview import FaaSClient
+from gregale.preview.files import (
     BytesFileSource,
     FileBucket,
     FileCheckpoint,
@@ -326,7 +326,7 @@ async def test_portable_checkpoint_and_fingerprint():
     v = json.loads((ROOT / "files-portable.json").read_text())
     assert await file_source_digest(BytesFileSource(DATA)) == v["fixed_block_digest"]
     assert FileCheckpoint.from_dict(v["checkpoint"]).to_dict() == v["checkpoint"]
-    assert not hasattr(__import__("faas_sdk"), "FileBucket")
+    assert not hasattr(__import__("gregale"), "FileBucket")
 
 
 async def test_deadlines_own_body_and_checkpoint_callbacks():

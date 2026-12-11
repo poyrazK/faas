@@ -27,7 +27,7 @@ from psycopg import sql
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root / "sdk/python"))
-    from faas_sdk.preview import (
+    from gregale.preview import (
         operation_request_from_headers,
         with_repairable_operation_transaction,
     )
