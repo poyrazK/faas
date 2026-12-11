@@ -12730,6 +12730,15 @@ var (
 	// Only live task instances count against JobConcurrentPerAccount.
 	JobMaxTasksPerRun = [4]int{0, 100, 1000, 5000}
 
+	// JobPrefixMaxObjectsPerRun caps the objects one prefix run may select
+	// (ADR-20261211103408). A larger selection fails the run with the limit
+	// and the observed count; nothing is truncated.
+	JobPrefixMaxObjectsPerRun = [4]int{0, 1000, 25000, 100000}
+
+	// JobPrefixMaxObjectsPerTask caps a prefix run's per_task batch, on
+	// every plan.
+	JobPrefixMaxObjectsPerTask = 1000
+
 	// JobMaxRetries is the maximum retry count per task before
 	// dead-letter. Retries use the capped exponential backoff
 	// (JobBackoffBaseSeconds × 2^(attempt-1), capped at

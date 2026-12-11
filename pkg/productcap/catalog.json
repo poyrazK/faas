@@ -3211,6 +3211,30 @@
       ]
     },
     {
+      "id": "job-object-prefix-runs",
+      "name": "Jobs over a bucket prefix",
+      "category": "async",
+      "description": "Run a job over the objects under a bucket prefix, with filters, objects per task, skipped outputs, incremental cron runs and a run-scoped storage credential.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/jobs",
+      "acceptance_test": "pkg/apid/apidserver/job_prefix_runs_test.go::TestJobPrefixRunListsDispatchesAndIssuesCredential",
+      "parent": "workflows-and-jobs",
+      "consumers": [
+        "schedd"
+      ],
+      "routes": [
+        "/v1/runtime/job-runs"
+      ],
+      "cli": [
+        "job run"
+      ]
+    },
+    {
       "id": "jobs",
       "name": "Jobs",
       "category": "async",

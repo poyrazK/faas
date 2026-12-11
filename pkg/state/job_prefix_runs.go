@@ -2,9 +2,12 @@ package state
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -816,3 +820,36 @@ var (
 	_ JobPrefixRunStore = (*PgStore)(nil)
 	_ JobPrefixRunStore = (*MemStore)(nil)
 )
+
+// credTagJobPrefixTaskCapability binds a prefix run task's runtime
+// capability (ADR-20261211103408 §5) to its own tag, so it is never valid as
+// any other scheduler-family digest.
+const credTagJobPrefixTaskCapability credhash.Tag = "job_prefix_runs.task_capability"
+
+func jobPrefixTaskCapabilityMaterial(runID string, taskIndex int, instanceID, lease string) []byte {
+	return []byte("gregale:job-prefix-run:task:v1\x00" + runID + "\x00" + strconv.Itoa(taskIndex) + "\x00" + instanceID + "\x00" + lease)
+}
+
+func legacyJobPrefixTaskCapability(material []byte) string {
+	digest := sha256.Sum256(material)
+	return hex.EncodeToString(digest[:])
+}
+
+// JobPrefixTaskCapability is the capability schedd hands a prefix run task's
+// attempt: an HMAC under the scheduler key over the run, task, instance and
+// the attempt's lease token.
+func JobPrefixTaskCapability(runID string, taskIndex int, instanceID, lease string) string {
+	material := jobPrefixTaskCapabilityMaterial(runID, taskIndex, instanceID, lease)
+	return credhash.For(credhash.FamilyScheduler).Derive(credTagJobPrefixTaskCapability, material, legacyJobPrefixTaskCapability(material))
+}
+
+// JobPrefixTaskCapabilityMatches reports whether presented is the capability
+// of rt's current attempt; a finished or reclaimed attempt has a different
+// lease, so its capability no longer matches.
+func JobPrefixTaskCapabilityMatches(rt JobTaskRuntime, presented string) bool {
+	if rt.InstanceID == "" || rt.LeaseToken == "" {
+		return false
+	}
+	material := jobPrefixTaskCapabilityMaterial(rt.RunID, rt.TaskIndex, rt.InstanceID, rt.LeaseToken)
+	return credhash.For(credhash.FamilyScheduler).DerivedMatches(credTagJobPrefixTaskCapability, material, legacyJobPrefixTaskCapability(material), presented)
+}
