@@ -381,12 +381,11 @@ app.post('/orders/fulfill', async (req, res) => {
     headers: req.headers, method: req.method,
     path: req.originalUrl, body: req.rawBody,
   }, pool, async tx => {
-    const { rows } = await tx.query(
-      "UPDATE orders SET status='fulfilled' WHERE id=$1 AND customer_id=$2 RETURNING id,status",
-      [input.orderId, customerId],
-    );
-    if (rows.length !== 1) throw new Error('Order unavailable');
-    return { orderId: rows[0].id, status: rows[0].status };
+    // Your business write, on the supplied transaction (for example an
+    // update of the order row scoped to this customer).
+    const order = await markOrderFulfilled(tx, input.orderId, customerId);
+    if (!order) throw new Error('Order unavailable');
+    return { orderId: order.id, status: order.status };
   });
   res.type('application/json').send(receipt.body);
 });
@@ -908,7 +907,7 @@ Install the current `customerOperationReceiptSchema` explicitly in your applicat
 
 ```js
 const receipt = await operations.transaction(request, pool, async tx => {
-  await tx.query('UPDATE orders SET status = $1 WHERE id = $2', ['fulfilled', orderID]);
+  await markOrderFulfilled(tx, orderID); // your business write on tx
   tx.milestone('order-fulfilled', {order_id: orderID, status: 'fulfilled'});
   return {order_id: orderID, status: 'fulfilled'};
 });
@@ -1026,7 +1025,7 @@ operation_workflows:
 
 ```ts
 await runtime.transaction(request, pool, async tx => {
-  await tx.query("UPDATE orders SET status = 'fulfilled' WHERE id = $1", [orderID]);
+  await markOrderFulfilled(tx, orderID); // your business write on tx
   tx.milestone('order-fulfilled', {order_id: orderID, workflow_run_id: workflowRunID});
   tx.workflowTransition('order-lifecycle', workflowRunID, 'fulfillment-in-progress', 'completed');
   return {order_id: orderID, status: 'fulfilled'};
