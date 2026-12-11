@@ -33,7 +33,7 @@ func TestProcessOne_UpstreamFetchFailureIsInfra(t *testing.T) {
 			log:       "[build]\n./main.go:3:2: undefined: foo\n",
 			wantClass: state.FailureUserError,
 			wantCode:  api.CodeBuildFailed,
-			wantError: "build exited 75",
+			wantError: "build exited 75: ./main.go:3:2: undefined: foo",
 		},
 		{
 			name:      "a supported npm step retains its own exit code",
