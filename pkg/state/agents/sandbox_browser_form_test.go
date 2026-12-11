@@ -13,7 +13,9 @@ import (
 
 func TestValidateSandboxActionFormActions(t *testing.T) {
 	yes := true
-	form := func(f api.SandboxBrowserForm) agents.SandboxActionArgs { return agents.SandboxActionArgs{SandboxBrowserForm: f} }
+	form := func(f api.SandboxBrowserForm) agents.SandboxActionArgs {
+		return agents.SandboxActionArgs{SandboxBrowserForm: f}
+	}
 	for _, tc := range []struct {
 		kind string
 		a    agents.SandboxActionArgs
