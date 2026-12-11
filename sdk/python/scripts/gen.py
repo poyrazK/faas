@@ -223,6 +223,7 @@ ROOT_WRAPPER_MODULES = (
     "async_secret_reload_runtime.py",
     "lifecycle_runtime.py",
     "workflows.py",
+    "workflow_agents.py",
     "functions.py",
     "functions_runtime.py",
     "_binding_client_runtime.py",

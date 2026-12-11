@@ -148,6 +148,95 @@ timeouts. If customer data needs that shape, wrap it, for example as
   `workflow/<run-id>/<step-name>`, unchanged across attempts. Delivery is at
   least once, as for declarative steps; pass the key to external APIs.
 
+## Run an AI agent
+
+`runAgent` (Node) and `run_agent` (Python) run an AI agent inside a workflow.
+Each model call and each tool call is a step, so the agent survives crashes,
+deploys and scale-to-zero. A tool can wait for a person to approve it.
+
+```ts
+import { anthropic, defineAgent, defineTool, defineWorkflow, runAgent } from '@gregale/sdk-node/workflows';
+
+const lookupOrder = defineTool({
+  name: 'lookup_order',
+  description: 'Looks up an order by ID.',
+  inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+  run: async ({ id }) => orders.get(id),
+});
+
+const refundOrder = defineTool({
+  name: 'refund_order',
+  description: 'Refunds an order.',
+  inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+  requiresApproval: true,
+  run: async ({ id }, { idempotencyKey }) => payments.refund(id, { idempotencyKey }),
+});
+
+const support = defineAgent({
+  name: 'support',
+  model: anthropic({ model: 'claude-sonnet-5-5', maxTokens: 2048 }),
+  system: 'You answer questions about orders. Refund only when asked.',
+  tools: [lookupOrder, refundOrder],
+  approval: { timeout: '4h', notify: async (request) => slack.post(`Approve ${request.tool}? ${request.event}`) },
+});
+
+export const supportFlow = defineWorkflow('support', async (input: { question: string }, wf) => {
+  const result = await runAgent(wf, support, input.question);
+  return { answer: result.text, stop: result.stopReason };
+});
+```
+
+```python
+from gregale.workflows import Agent, ApprovalPolicy, Tool, anthropic, run_agent, workflow
+
+support = Agent(
+    name="support",
+    model=anthropic("claude-sonnet-5-5", max_tokens=2048),
+    system="You answer questions about orders. Refund only when asked.",
+    tools=[
+        Tool("lookup_order", "Looks up an order by ID.", ORDER_ID_SCHEMA, lookup_order),
+        Tool("refund_order", "Refunds an order.", ORDER_ID_SCHEMA, refund_order, requires_approval=True),
+    ],
+    approval=ApprovalPolicy(timeout="4h"),
+)
+
+@workflow("support")
+async def support_flow(input, wf):
+    result = await run_agent(wf, support, input["question"])
+    return {"answer": result.text, "stop": result.stop_reason}
+```
+
+- **Models.** `anthropic(...)` and `openai(...)` read `ANTHROPIC_BASE_URL`/
+  `ANTHROPIC_API_KEY` and `OPENAI_BASE_URL`/`OPENAI_API_KEY`. Run
+  `gregale add ai --app my-app --provider anthropic` once and the app calls the
+  model through the [AI gateway](ai-gateway.md) with no key of its own. For any
+  other provider, pass `customModel(fn)` (`custom_model` in Python).
+- **Tools** of one turn run at the same time, each as its own step, and retry
+  under the tool's `retry` policy (default 3 attempts). Pass the step's
+  `idempotencyKey` to APIs with side effects. A tool that still fails, an
+  unknown tool or invalid arguments reach the model as an error result, and
+  the run goes on.
+- **Approvals.** A tool with `requiresApproval` runs only after a person sends
+  `{"approved": true}` as the event the run waits for:
+
+  ```sh
+  gregale workflow events RUN_ID agent.support.approval.1.0 --payload '{"approved":true}'
+  ```
+
+  The event is `agent.<agent>.approval.<turn>.<call>`; `notify` gets it, so it
+  can link to it. A denial (`{"approved": false, "reason": "..."}`) or a
+  timeout (default 1 day) gives the model a "not approved" result instead.
+- **Limits.** A run records at most 1.5 MiB and 1,000 operations (see
+  [Limits](#limits)). Tool results are cut to `maxResultBytes` (default 16 KiB)
+  before they are recorded, an agent stops after `maxTurns` (default 20)
+  turns, and it stops with `stopReason: "journal_limit"` before it would pass
+  the run's limits. Keep large data in your database or a bucket and give the
+  model an ID.
+- **Result.** `{ text, stopReason, turns, usage, messages }`. `stopReason` is
+  the model's own reason, `max_turns` or `journal_limit`.
+- **Testing.** `runWorkflowLocally` runs an agent with a scripted
+  `customModel` and the approval events you pass in.
+
 ## Following runs from the CLI
 
 Use `gregale workflow run NAME --app APP --wait` to start once and follow the

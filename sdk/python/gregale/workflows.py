@@ -536,3 +536,22 @@ async def run_workflow_locally(
         if not response["ops"]:
             return LocalRunResult("failed", error="workflow made no progress", journal=journal, invocations=invocation)
     return LocalRunResult("failed", error=f"workflow did not finish within {max_invocations} invocations", journal=journal, invocations=max_invocations)
+
+
+# The durable agent loop (ADR-20261211080000) builds on the primitives above.
+from .workflow_agents import (  # noqa: E402, F401 - re-exported
+    Agent,
+    AgentResult,
+    AgentUsage,
+    ApprovalPolicy,
+    ApprovalRequest,
+    ModelAdapter,
+    ModelRequest,
+    Tool,
+    ToolCall,
+    ToolResult,
+    anthropic,
+    custom_model,
+    openai,
+    run_agent,
+)
