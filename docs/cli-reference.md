@@ -44,6 +44,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`registry`](#registry) | Manage registry credentials, signing keys and published images |
 | [`test`](#test) | Run scenario suites, lifecycle checks, load tests and chaos |
 | [`app`](#app) | Inspect, change, scale and operate apps |
+| [`sandbox`](#sandbox) | Run code in disposable sandboxes and inspect past runs |
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
 | [`env`](#env) | Set, list and sync an app&#39;s sealed variables |
@@ -4482,6 +4483,152 @@ List blocked outbound connections, with why and how to allow each
 Show policy convergence and fresh gateway traffic wiring
 
 `gregale app traffic-status [<app>]`
+
+
+## sandbox
+
+Run code in disposable sandboxes and inspect past runs
+
+`gregale sandbox [<subcommand>]`
+
+### sandbox checkpoint
+
+Capture a running session&#39;s memory and disk once, then start sessions from it
+
+#### sandbox checkpoint create
+
+Checkpoint a running session and wait until it is ready
+
+`gregale sandbox checkpoint create --name <NAME> [--label <K=V>] [--no-wait] [--wait-timeout <D>] <session-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--name <NAME>` | the checkpoint&#39;s name: lowercase letters, digits and hyphens | required |
+| `--label <K=V>` | label K=V (repeatable) |  |
+| `--no-wait` | ask and return without waiting |  |
+| `--wait-timeout <D>` | maximum time to wait |  |
+
+Examples:
+
+```sh
+gregale sandbox checkpoint create 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --name warm
+```
+
+#### sandbox checkpoint list
+
+List checkpoints, newest first
+
+`gregale sandbox checkpoint list`
+
+#### sandbox checkpoint get
+
+Show one checkpoint
+
+`gregale sandbox checkpoint get <name>`
+
+#### sandbox checkpoint start
+
+Start sessions from a ready checkpoint, all or none
+
+`gregale sandbox checkpoint start [--count <N>] [--kind <KIND>] [--label <K=V>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--count <N>` | sessions to start, within the plan&#39;s SandboxForkMax |  |
+| `--kind <KIND>` | the sessions&#39; kind: ephemeral (default) or persistent | one of `ephemeral` · `persistent` |
+| `--label <K=V>` | label K=V (repeatable; default: the checkpoint&#39;s) |  |
+
+Examples:
+
+```sh
+gregale sandbox checkpoint start warm --count 5
+```
+
+#### sandbox checkpoint delete
+
+Delete a checkpoint; sessions started from it keep running
+
+`gregale sandbox checkpoint delete <name>`
+
+### sandbox volume
+
+Named volumes sessions share: one writer, or many readers of a version
+
+#### sandbox volume version
+
+List a volume&#39;s stored versions, newest first
+
+`gregale sandbox volume version <list>`
+
+##### sandbox volume version list
+
+List a volume&#39;s stored versions, newest first
+
+`gregale sandbox volume version list <name>`
+
+#### sandbox volume create
+
+Create an empty named volume
+
+`gregale sandbox volume create --size-gb <N> [--label <K=V>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--size-gb <N>` | the volume&#39;s size in GB, within the plan | required |
+| `--label <K=V>` | label K=V (repeatable) |  |
+
+Examples:
+
+```sh
+gregale sandbox volume create data --size-gb 10
+gregale sandbox session create --volume data:/data
+gregale sandbox session create --count 4 --volume data:/data:ro
+```
+
+#### sandbox volume list
+
+List named volumes, newest first
+
+`gregale sandbox volume list`
+
+#### sandbox volume get
+
+Show one named volume
+
+`gregale sandbox volume get <name>`
+
+#### sandbox volume publish
+
+Have the volume&#39;s writer store a version now, for readers to start on
+
+`gregale sandbox volume publish [--no-wait] [--wait-timeout <D>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--no-wait` | ask and return without waiting for the version |  |
+| `--wait-timeout <D>` | maximum time to wait |  |
+
+Examples:
+
+```sh
+gregale sandbox volume publish data
+```
+
+#### sandbox volume resize
+
+Grow a volume no session writes; it never shrinks
+
+`gregale sandbox volume resize --size-gb <N> <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--size-gb <N>` | the new size in GB | required |
+
+#### sandbox volume delete
+
+Delete a volume no live session attaches
+
+`gregale sandbox volume delete <name>`
 
 
 ## invocation
@@ -11549,8 +11696,8 @@ Create a receiver; omitted signing secret is generated and shown once
 Examples:
 
 ```sh
-gregale webhook account create --target-url https://ops.example.com/hooks --event deployment.live --event deployment.failed
-gregale webhook account create --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
+gregale webhook account add --target-url https://ops.example.com/hooks --event deployment.live --event deployment.failed
+gregale webhook account add --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
 ```
 
 Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished); a filter names up to 24.
@@ -12780,7 +12927,7 @@ Connect agents, host MCP servers, or call MCP tools
 
 Add Gregale&#39;s hosted MCP server to your agents
 
-`gregale mcp connect [--client <NAME>] [--project] [--toolsets <LIST>] [--headless] [--force] [--dry-run] [--yes] [--check] [--ci] [--repo <OWNER/NAME>] [--scopes <LIST>] [--approvals <LIST>]`
+`gregale mcp connect [--client <NAME>] [--project] [--toolsets <LIST>] [--headless] [--force] [--dry-run] [--yes] [--check] [--ci] [--repo <OWNER/NAME>] [--branch <NAME>] [--key] [--scopes <LIST>] [--approvals <LIST>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -12792,8 +12939,10 @@ Add Gregale&#39;s hosted MCP server to your agents
 | `--dry-run` | show what would be written |  |
 | `--yes` | connect every client found without asking |  |
 | `--check` | only check why an agent does not see Gregale; changes nothing |  |
-| `--ci` | set up an agent in GitHub Actions: key, repository secret, workflow |  |
+| `--ci` | set up an agent in GitHub Actions: a keyless agent connection and its workflow |  |
 | `--repo <OWNER/NAME>` | GitHub repository for --ci (default: the current clone&#39;s) |  |
+| `--branch <NAME>` | branch the keyless --ci workflow runs on (default: the repository&#39;s default branch) |  |
+| `--key` | with --ci, store an agent key as the repository secret GREGALE_AGENT_KEY instead |  |
 | `--scopes <LIST>` | agent key scopes for --ci (default: what --toolsets needs; agent,deploy:write for core) |  |
 | `--approvals <LIST>` | kinds of action the --ci key needs approval for (default: the account&#39;s, billing only unless changed; all; none) |  |
 
@@ -12806,6 +12955,7 @@ gregale mcp connect --client claude-code --project
 gregale mcp connect --headless --yes
 gregale mcp connect --check
 gregale mcp connect --ci --repo acme/api
+gregale mcp connect --ci --repo acme/api --branch release
 gregale mcp connect --headless --toolsets sandbox --yes
 ```
 
@@ -12816,6 +12966,8 @@ The agent signs in through your browser the first time it connects; nothing secr
 Claude Code is configured with claude mcp add; Codex&#39;s ~/.codex/config.toml gets only its [mcp_servers.gregale] table; Cursor, VS Code, Windsurf and Antigravity get a gregale entry in their JSON config, keeping everything else; Antigravity signs in only through the browser, so --headless skips it. Claude Desktop adds remote servers only in its settings, so connect prints those steps.
 
 --check changes nothing: it checks the hosted endpoint, each client&#39;s gregale entry, this directory&#39;s .mcp.json, the agent key in GREGALE_AGENT_KEY, your connected agents and approval requests waiting for you, and names the fix for each problem. It exits 1 when a check fails.
+
+--ci stores no key: it creates an agent connection that only .github/workflows/gregale-agent.yml on the branch (--branch, default the repository&#39;s default) may act as. Each run trades GitHub&#39;s OIDC token for a one-hour token; pull request runs are refused. --key stores an agent key as the GREGALE_AGENT_KEY secret instead. --force on a repository with that secret switches it to keyless, deleting the secret and revoking its key.
 
 ### mcp server
 

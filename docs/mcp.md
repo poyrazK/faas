@@ -133,6 +133,34 @@ then print a hint, also returned as `sandbox_hint` in `--json` output, naming
 the rerun that adds them, such as `--headless --toolsets core,sandbox`. That key
 keeps deploy access and can also start sandboxes.
 
+### Keyless CI agents
+
+`gregale mcp connect --ci` sets up an agent in GitHub Actions without a
+stored credential (ADR-20261211105719). It creates an agent connection, an
+agent key that nobody holds, and lets one workflow act as it:
+`.github/workflows/gregale-agent.yml` in that repository, on the repository's
+default branch or the one `--branch` names. Each run asks GitHub for an OIDC
+token with audience `gregale` and trades it for a one-hour token:
+
+```sh
+curl -sS -X POST https://api.gregale.dev/v1/auth/oidc/exchange \
+  -H 'Content-Type: application/json' \
+  -d '{"provider":"github","token":"<GitHub OIDC token>","aud":"gregale","capability":"agent","connection":"<connection id>"}'
+```
+
+The `fp_run_` token it returns acts as the connection: the connection's
+scopes, toolsets, approvals, budget and activity log apply to every run, and
+revoking it with `gregale mcp connection revoke` stops every run at its next
+request. Gregale checks the token's repository and owner IDs, workflow file
+and branch, and refuses pull request runs. A run longer than an hour
+exchanges again. The workflow `connect` writes does all of this; commit it
+to the trusted branch.
+
+`--key` stores an agent key as the repository secret `GREGALE_AGENT_KEY`
+instead. Rerunning `--ci --force` on a repository with that secret switches it
+to keyless: it deletes the secret and revokes the repository's earlier CI
+keys.
+
 The key reaches every app in its account. Agent keys expire after 90 days by
 default; rotate them like any key. Revoking the key ends the agent's access at
 its next request. The hosted journal preserves completed receipts and resumable

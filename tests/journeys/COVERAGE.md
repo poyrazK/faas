@@ -19,6 +19,17 @@ expiry, rotation, catalog drift and revocation. See the
 It does not certify external OAuth provider login/refresh or API/bridge restart
 recovery; local preparation checks do not establish deployed acceptance.
 
+Keyless CI agent connections (ADR-20261211105719) have `TestKeylessCIAgent`
+(full tier): `trust_the_workflow` (an admin trusts one repository workflow and
+branch to an agent key connection; skips on an API without the route),
+`only_an_admin_sets_it`, `only_an_agent_key_takes_it`,
+`malformed_branch_refused`, `exchange_mints_nothing_unverified` (an unsigned
+GitHub-issuer token gets a 401 and no `fp_run_` token) and
+`revoked_connection_takes_no_trust`. Not covered: a real run token, which
+needs a GitHub Actions run (pull request refusal, branch pinning and the
+token acting as its key are unit-tested in `pkg/oidc` and
+`pkg/auth/middleware`), and `mcp connect --ci`, which needs `gh`.
+
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
 `preflight` (capability and developer-slot checks; fails when the account has
