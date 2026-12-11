@@ -9,7 +9,7 @@ Install the exported receipt schema explicitly as your database owner:
 
 - Node: `operationReceiptSchema` from `@gregale/sdk-node`.
 - Go: `preview.OperationReceiptSchema`.
-- Python: `operation_receipt_schema` from `faas_sdk`.
+- Python: `operation_receipt_schema` from `gregale`.
 
 The canonical DDL is [pkg/operationinbox/schema.sql](../pkg/operationinbox/schema.sql).
 It creates `public.gregale_operation_inbox`. The application role needs SELECT
@@ -100,7 +100,7 @@ The target includes the original encoded path and query string. With an
 exclusively leased psycopg connection configured with `autocommit=True`:
 
 ```python
-from faas_sdk.preview import with_operation_transaction
+from gregale.preview import with_operation_transaction
 
 def business(cursor):
     order = fulfill_order(cursor, operation.platform_tenant_id, order_id)

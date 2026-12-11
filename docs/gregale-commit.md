@@ -1100,7 +1100,7 @@ gregale commit inspect SOURCE EVENT
 containing the Commit receipt, original event type, optional schema version and
 publication descriptor. It excludes event data. Go `ListCommitPublications`,
 Node `QueuesService.listCommitPublications`, and Python
-`faas_sdk.api.queues.list_commit_publications` expose the same read.
+`gregale.api.queues.list_commit_publications` expose the same read.
 
 Pages sort by acceptance time and receipt UUID descending, default to 50 items,
 and allow up to 200. Pass `next_before` unchanged for the next page; an absent

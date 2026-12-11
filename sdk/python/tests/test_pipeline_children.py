@@ -8,9 +8,9 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from faas_sdk import JobContract, JobInput
-from faas_sdk.job_runtime import job_value_hash
-from faas_sdk.preview import (
+from gregale import JobContract, JobInput
+from gregale.job_runtime import job_value_hash
+from gregale.preview import (
     PIPELINE_CHILDREN_SCHEMA,
     JobPipeline,
     NativePipelineChildrenTransport,
@@ -26,7 +26,7 @@ from faas_sdk.preview import (
     pipeline_children_intent,
     pipeline_children_live_snapshot,
 )
-from faas_sdk.workflows import WORKFLOW_CODE_PROTOCOL, run_workflow_invocation
+from gregale.workflows import WORKFLOW_CODE_PROTOCOL, run_workflow_invocation
 
 ROOT = Path(__file__).resolve().parents[1] / "request-contracts"
 if not ROOT.exists():

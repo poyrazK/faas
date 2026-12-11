@@ -31,7 +31,7 @@ const toolkit = createApplicationToolkit([
 ```
 
 ```python
-from faas_sdk.preview import ApplicationToolkit, ToolkitMount
+from gregale.preview import ApplicationToolkit, ToolkitMount
 
 toolkit = ApplicationToolkit([
     ToolkitMount(

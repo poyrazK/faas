@@ -117,7 +117,7 @@ func TestUDPStreamGRPCDeadlineBeforeInit(t *testing.T) {
 }
 
 type udpReceiveFailureStream struct {
-	udpTestStream
+	grpc.BidiStreamingServer[vmmdpb.ForwardUDPRequest, vmmdpb.ForwardUDPResponse]
 	ctx context.Context
 	err error
 }

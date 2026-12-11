@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -536,6 +537,13 @@ type ComputeNodeConfig struct {
 	// Single-host dev keeps the default; multi-host deployments
 	// override per-host via env-overlay or TOML.
 	HostBridgeCIDR string `toml:"host_bridge_cidr"`
+	// ForwardTargetURL is this node's forwardd overlay target
+	// (tcp://host:port), written to compute_nodes.forward_target_url at
+	// registration. Empty clears the column, so callers forward through
+	// vmmd (connection-survival ADR §1, slice 6). FAAS_FORWARD_TARGET_URL
+	// overrides it; the forwardd_service role sets that drop-in only on
+	// nodes whose forwardd listens on the overlay.
+	ForwardTargetURL string `toml:"forward_target_url"`
 	// PublicIface is the host's outward-facing NIC used by the runtime
 	// nftables renderer. The deployment sets FAAS_PUBLIC_IFACE from the same
 	// Ansible fact/host variable that renders /etc/nftables.conf, so wake-time
@@ -994,6 +1002,9 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	if v := os.Getenv("FAAS_VMMD_TARGET_URL"); v != "" {
 		c.ComputeNode.TargetURL = v
 	}
+	if v := os.Getenv("FAAS_FORWARD_TARGET_URL"); v != "" {
+		c.ComputeNode.ForwardTargetURL = v
+	}
 	// Mega-PR-B (issue #911 / ADR-110 Tier-1 BLOCKING Commit 1):
 	// env-var overlay for [compute_node].host_bridge_cidr so the
 	// per-host bridge CIDR is configurable without a TOML edit
@@ -1425,6 +1436,11 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 					"set a routable FQDN or IP for multi-box routing, or use [compute_node].overlay_ip to auto-derive. "+
 					"Docs: docs/runbooks/multi-host-rollout.md §3.5",
 				raw)
+		}
+	}
+	if raw := strings.TrimSpace(c.ComputeNode.ForwardTargetURL); raw != "" {
+		if err := validateForwardTargetURL(raw); err != nil {
+			return nil, fmt.Errorf("vmmd: [compute_node].forward_target_url %q invalid: %w", raw, err)
 		}
 	}
 	// Mega-PR-B review M3: validate [compute_node].overlay_cidr
@@ -1861,4 +1877,25 @@ func parseIdleLadderMode(v string) (string, error) {
 	default:
 		return "", fmt.Errorf("vmmd: idle_ladder (FAAS_IDLE_LADDER) must be off, observe or on (got %q)", v)
 	}
+}
+
+// forwardTargetURLPattern mirrors compute_nodes_forward_target_url_chk
+// (migration 20261211060345100), so a bad value fails at LoadConfig
+// rather than at the registration upsert.
+var forwardTargetURLPattern = regexp.MustCompile(`^tcp://[^/\s]+:[0-9]{1,5}$`)
+
+// validateForwardTargetURL accepts a routable tcp://host:port dial
+// target for forwardd's overlay listener.
+func validateForwardTargetURL(raw string) error {
+	if !forwardTargetURLPattern.MatchString(raw) {
+		return errors.New("want tcp://host:port")
+	}
+	wildcard, err := targetURLIsWildcardDial(raw)
+	if err != nil {
+		return err
+	}
+	if wildcard {
+		return errors.New("a bind form (0.0.0.0 / ::) is not a routable dial target")
+	}
+	return nil
 }

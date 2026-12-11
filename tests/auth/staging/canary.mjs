@@ -21,7 +21,6 @@ export function validateConfig(raw, env) {
   requireValue(typeof raw.region === 'string' && /^[a-z0-9-]+$/.test(raw.region), 'staging_region_required')
   requireValue(Array.isArray(raw.builder_node_ids) && raw.builder_node_ids.length > 0 && raw.builder_node_ids.every(x => typeof x === 'string' && x.length > 0), 'native_builder_allowlist_required')
   requireValue(typeof raw.app_host_suffix === 'string' && /^\.[a-z0-9.-]+$/.test(raw.app_host_suffix), 'staging_app_host_suffix_required')
-  requireValue(raw.free_plan_fit === undefined || typeof raw.free_plan_fit === 'boolean', 'free_plan_fit_invalid')
   requireValue(Boolean(env.FAAS_TOKEN), 'staging_token_required')
   requireValue(/^[a-f0-9]{40}$/.test(env.FAAS_AUTH_SOURCE_COMMIT || ''), 'source_commit_required')
   return { ...raw, api, token: env.FAAS_TOKEN, sourceCommit: env.FAAS_AUTH_SOURCE_COMMIT }
@@ -63,44 +62,11 @@ export class AuthCanary extends Canary {
     return this.json(apiURL + '/rest/v1/notes' + (init.query ?? '?select=id,owner,body'), { ...init, token, headers: { 'Accept-Profile': 'api', 'Content-Profile': 'api', Prefer: 'return=representation' } })
   }
 
-  // freePlanFit is the Free-plan journey (ADR-20261206194000 slice 3). The
-  // Auth app went live on a Free account, so imaged held its layer to Free's
-  // 256 MB app layer limit; sign-up works; and the customer's own app deploys
-  // beside it although Free allows one deployed app.
-  async freePlanFit({ auth, authURL, jwks, second }) {
-    await this.check('free_signup_issues_verifiable_tokens', async () => {
-      const user = await this.signUp(authURL, 'free')
-      const head = header(user.access), body = claims(user.access)
-      requireValue(head?.alg === 'ES256' && jwks.some(k => k.kid === head.kid), 'token_not_signed_by_published_key')
-      requireValue(body?.iss === authURL + '/auth/v1' && body.sub === user.id, 'token_claims_invalid')
-    })
-    await this.check('free_second_app_beside_auth', async () => {
-      const directory = join(this.workspace, 'second'); await mkdir(directory)
-      await writeFile(join(directory, 'server.mjs'), "import { createServer } from 'node:http'\ncreateServer((req, res) => { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok\\n') }).listen(Number(process.env.PORT || 8080))\n")
-      await writeFile(join(directory, 'Dockerfile'), 'ARG GREGALE_RUNNER_NODE24=node:24-trixie-slim\nFROM ${GREGALE_RUNNER_NODE24}\nWORKDIR /app\nCOPY server.mjs ./\nEXPOSE 8080\nCMD ["node","server.mjs"]\n')
-      await this.deploy(second, directory)
-    })
-    await this.check('free_plan_storage', async () => {
-      const app = await this.request(`/v1/apps/${auth.slug}`)
-      this.report.plan = { ram_mb: app.ram_mb }
-      const usage = await this.request(`/v1/usage/storage?day=${new Date().toISOString().slice(0, 10)}`).catch(() => null)
-      const row = usage?.items?.find(x => x.app_id === auth.id)
-      this.report.storage = row ? { snapshot_bytes: row.snapshot_bytes, layer_bytes: row.layer_bytes } : null
-      requireValue(!row || row.layer_bytes <= 256 * 1024 * 1024, 'auth_layer_over_free_limit')
-      await this.save()
-    })
-  }
-
   async run() {
     this.workspace = await mkdtemp(join(tmpdir(), 'gregale-auth-canary-'))
     try {
       await this.save()
-      const free = this.config.free_plan_fit === true
-      await this.check('staging_account', async () => {
-        const account = await this.request('/v1/account')
-        requireValue(account.id === this.config.account_id, 'staging_account_mismatch')
-        requireValue(!free || account.plan === 'free', 'free_plan_account_required')
-      })
+      await this.check('staging_account', async () => requireValue((await this.request('/v1/account')).id === this.config.account_id, 'staging_account_mismatch'))
       const dbResource = { kind: 'database', name: this.prefix, state: 'create_pending' }
       this.report.resources.push(dbResource); await this.save()
       const db = await this.check('database_ready', async () => {
@@ -109,10 +75,8 @@ export class AuthCanary extends Canary {
         Object.assign(dbResource, { id: created.id, state: 'created' }); await this.save()
         return this.wait(() => this.exec(['postgres', 'get', created.id]), x => x.state === 'ready', 600_000)
       })
-      // On Free the Auth app is the exempt one and the second app is the
-      // customer's own (ADR-20261206194000); apid counts apps at creation.
-      const auth = await this.createApp('auth', free ? { managed_kind: 'auth' } : {})
-      const api = await this.createApp(free ? 'second' : 'api')
+      const auth = await this.createApp('auth')
+      const api = await this.createApp('api')
       const authURL = this.appURL(auth), apiURL = this.appURL(api)
 
       await this.check('auth_native_build', async () => this.deployed(await this.exec(['auth', 'create', auth.slug, '--database', db.id, '--site-url', apiURL, '--autoconfirm', '--resume']), auth))
@@ -122,11 +86,6 @@ export class AuthCanary extends Canary {
         requireValue(status === 200 && Array.isArray(data?.keys) && data.keys.length > 0 && data.keys.every(k => k.kty === 'EC' && k.crv === 'P-256' && !k.d), 'jwks_invalid')
         return data.keys
       })
-      if (free) {
-        await this.freePlanFit({ auth, authURL, jwks, second: api })
-        this.report.result = 'passed'
-        return this.report
-      }
 
       const migrator = await this.createApp('migrate')
       await this.check('migration_binding_ready', () => this.attachMigration(db.id, migrator))

@@ -21051,7 +21051,8 @@ func scanComputeNode(row pgx.Row) (ComputeNode, error) {
 		&n.ReleaseID, &n.ManifestHash, &n.HostCertificate, &n.CertFingerprint,
 		&n.Role, &n.Generation, &n.Lifecycle, &n.LifecycleGeneration,
 		&n.Readiness, &n.ReadinessReason,
-		&n.CPUTemplate, &n.CPUModel, &n.WakeBreakerOpenUntil, &n.WakeBreakerReason, &n.CPUPressureUntil); err != nil {
+		&n.CPUTemplate, &n.CPUModel, &n.WakeBreakerOpenUntil, &n.WakeBreakerReason, &n.CPUPressureUntil,
+		&n.ForwardTargetURL); err != nil {
 		return ComputeNode{}, mapErr(err)
 	}
 	return n, nil
@@ -21065,7 +21066,7 @@ func (s *pgCore) ActiveComputeNodes(ctx context.Context) ([]ComputeNode, error) 
 		       public_ip, public_ip_set_at,
 		       release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		       lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 		  from compute_nodes
 		 where active = true
 		 order by name
@@ -21098,7 +21099,7 @@ func (s *PgStore) ListAllComputeNodes(ctx context.Context) ([]ComputeNode, error
 		       public_ip, public_ip_set_at,
 		       release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		       lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 		  from compute_nodes
 		 order by name
 	`)
@@ -21125,7 +21126,7 @@ func (s *pgCore) ComputeNodeByID(ctx context.Context, id string) (ComputeNode, e
 		       public_ip, public_ip_set_at,
 		       release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		       lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 		  from compute_nodes
 		 where id = $1
 	`, id)
@@ -21144,7 +21145,7 @@ func (s *PgStore) ComputeNodeByName(ctx context.Context, name string) (ComputeNo
 		       public_ip, public_ip_set_at,
 		       release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		       lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 		  from compute_nodes
 		 where name = $1
 	`, name)
@@ -21871,7 +21872,7 @@ func (s *PgStore) CreateComputeNode(ctx context.Context, node ComputeNode) (Comp
 		          public_ip, public_ip_set_at,
 		          release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		          lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 	`, node.Name, node.TargetURL, node.OverlayIP, node.VPCPUs, node.MemMB, node.MaxConcurrency,
 		node.AdmissionCeilingMB, node.VCPUBudget, string(lifecycle),
 		node.Region, node.Zone, node.GatewayTargetURL,
@@ -21956,7 +21957,7 @@ func (s *PgStore) UpsertComputeNode(ctx context.Context, node ComputeNode) (Comp
 		          public_ip, public_ip_set_at,
 		          release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		          lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 	`, node.Name, node.TargetURL, node.OverlayIP, node.VPCPUs, node.MemMB, node.MaxConcurrency,
 		node.AdmissionCeilingMB, node.VCPUBudget,
 		node.Region, node.Zone, node.GatewayTargetURL,
@@ -22036,7 +22037,7 @@ func (s *PgStore) UpsertComputeNodeFromOperator(ctx context.Context, node Comput
 		          public_ip, public_ip_set_at,
 		          release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		          lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 	`, node.Name, node.TargetURL, node.VPCPUs, node.MemMB, node.MaxConcurrency,
 		node.AdmissionCeilingMB, vcpuBudget, lifecycle,
 		node.Region, node.Zone, node.ScheddTargetURL, node.GatewayTargetURL,
@@ -22129,13 +22130,16 @@ func (s *PgStore) UpsertComputeNodeFromVmmd(ctx context.Context, node ComputeNod
 		    (name, target_url, overlay_ip, vpcpus, mem_mb, max_concurrency, admission_ceiling_mb, vcpu_budget, lifecycle,
 		     region, zone, schedd_target_url, gateway_target_url,
 		     public_ip, public_ip_set_at,
-		     release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation)
+		     release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
+		     forward_target_url)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, 'active'::compute_node_lifecycle,
 		        $9, $10, $11,
 		        $12, $13,
-		        $14, $15, $16, $17, $18, $19, $20)
+		        $14, $15, $16, $17, $18, $19, $20,
+		        $21)
 		on conflict (name) do update
 		  set vpcpus              = excluded.vpcpus,
+		      forward_target_url  = excluded.forward_target_url,
 		      mem_mb              = excluded.mem_mb,
 		      max_concurrency     = excluded.max_concurrency,
 		      admission_ceiling_mb = excluded.admission_ceiling_mb,
@@ -22160,13 +22164,13 @@ func (s *PgStore) UpsertComputeNodeFromVmmd(ctx context.Context, node ComputeNod
 		          public_ip, public_ip_set_at,
 		          release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		          lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 	`, node.Name, node.TargetURL, node.OverlayIP, node.VPCPUs, node.MemMB, node.MaxConcurrency,
 		node.AdmissionCeilingMB, node.VCPUBudget,
 		node.Region, node.Zone, node.ScheddTargetURL, node.GatewayTargetURL,
 		node.PublicIp, node.PublicIpSetAt,
 		node.ReleaseID, node.ManifestHash, node.HostCertificate, node.CertFingerprint,
-		node.Role, node.Generation)
+		node.Role, node.Generation, node.ForwardTargetURL)
 	n, err := scanComputeNode(row)
 	if err != nil {
 		return ComputeNode{}, fmt.Errorf("state: upsert compute_node (vmmd) %q: %w", node.Name, err)
@@ -22422,7 +22426,7 @@ func (s *PgStore) ListComputeNodes(ctx context.Context, includeInactive bool) ([
 		       public_ip, public_ip_set_at,
 		       release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		       lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 		  from compute_nodes
 	`
 	if !includeInactive {
@@ -22459,7 +22463,7 @@ func (s *PgStore) ListComputeNodesPage(ctx context.Context, includeInactive bool
 		       public_ip, public_ip_set_at,
 		       release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		       lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 		  from compute_nodes
 	`
 	if !includeInactive {

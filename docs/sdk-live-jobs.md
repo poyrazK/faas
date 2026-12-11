@@ -90,7 +90,7 @@ The CSV example implements this behavior on token changes.
 
 ```py
 from contextlib import aclosing
-from faas_sdk.preview import LiveJob, RealtimeWebSocketClient, realtime_live_job_source
+from gregale.preview import LiveJob, RealtimeWebSocketClient, realtime_live_job_source
 
 async def token():
     ticket = await app_json(f"/files/{import_id}/live-ticket")

@@ -287,7 +287,7 @@ jobs:
       ARCHES: ${{ github.event_name == 'pull_request' && 'amd64' || 'amd64 arm64' }}
       BUILDKIT_VERSION: "0.32.2"
       BUILDKIT_REVISION: "991535e0973488b6a429096d21fa13f81f2d89d8"
-      RAILPACK_VERSION: "0.38.0"
+      RAILPACK_VERSION: "0.46.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 

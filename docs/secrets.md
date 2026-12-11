@@ -21,6 +21,20 @@ the config guard, `env exec`), [secrets from the terminal](cli-secrets.md)
 (delivery watching, required keys, templates) and
 [reload without a restart](secrets-reload.md) (in-process credential reload).
 
+## Guides
+
+- [Add, change and remove secrets for an app](secrets-set.md)
+- [Rotate a secret and undo a bad rotation](secrets-rotate.md)
+- [Get reminded when a secret is due for rotation](secrets-rotation-reminders.md)
+- [Import secrets from Doppler, 1Password, AWS Secrets Manager or Vault](secrets-import.md)
+- [Share one secret across several apps](secret-groups.md)
+- [Keep build-only tokens out of the running app](secrets-build-only.md)
+- [Check that a new secret value reached your app](secrets-delivery.md)
+- [Fail CI when a required secret is missing](secrets-ci-check.md)
+- [Run a command locally with an app's secrets](secrets-run-locally.md)
+- [Create, scope and rotate API keys](api-keys.md)
+- [Make an app private: API key, password or IP allowlist](app-access-control.md)
+
 ## Start here
 
 ```bash
@@ -40,95 +54,21 @@ current value has been delivered. That is all most apps need.
 
 ### Move from Doppler or 1Password
 
-Copy a project's secrets in one step, without exporting a plaintext file. The
-import runs the provider's own CLI with your login, so sign in there first
-(`doppler login`, or unlock 1Password).
-
-1. Preview what would be written. Nothing is written, and no value is shown:
-
-   ```bash
-   gregale env import doppler:shop/prd --app api --env production --dry-run
-   ```
-
-   The plan lists the keys it would create, the keys that already exist (kept
-   unless you pass `--overwrite`), and any key it cannot import, such as a
-   name with a dash. Rename those with `--prefix`, pick keys with `--only`, or
-   leave them out with `--skip-invalid`.
-
-2. Import, and restart so running instances read the values:
-
-   ```bash
-   gregale env import doppler:shop/prd --app api --env production --restart
-   ```
-
-   From 1Password, name the vault and item instead:
-   `gregale env import op://Production/api --app api --env production`.
-
-3. Check delivery:
-
-   ```bash
-   gregale env list --app api --env production
-   ```
-
-   Imported keys show `pending` until the restarted instances are running,
-   then `delivered`. See
-   [Import from another secret manager](#import-from-another-secret-manager)
-   for AWS Secrets Manager and Vault, and for importing into a project
-   environment or a secret group.
+`gregale env import` copies a project's secrets from Doppler, 1Password, AWS
+Secrets Manager or Vault in one step, without a plaintext file: preview with
+`--dry-run`, import with `--restart`, then check delivery with `env list`. See
+[Import secrets from another secret manager](secrets-import.md).
 
 ### Rotate a key safely
 
-1. Write the new value and apply it now. Read it from your shell or stdin so it
-   does not land in your shell history:
-
-   ```bash
-   printf 'STRIPE_SECRET_KEY=%s\n' "$NEW_KEY" | gregale env rotate --app api --from-stdin --restart
-   ```
-
-   The restart is a rolling replacement: new instances start with the new
-   value before the old ones are drained.
-
-2. Check that it arrived and the app is healthy:
-
-   ```bash
-   gregale env list --app api
-   ```
-
-   The key shows `delivered` and `rotated today`. A
-   [config guard](env.md#config-guard) watches the first traffic after the
-   change and reports a regression.
-
-3. If the new value breaks the app, put the previous one back and restart:
-
-   ```bash
-   gregale env rotate --undo STRIPE_SECRET_KEY --app api --restart
-   ```
-
-   Earlier values stay sealed for 30 days (at most 10 per key). After a leak,
-   once the new value works, destroy the earlier ones so nothing can bring
-   the leaked value back. The current value stays:
-
-   ```bash
-   gregale env version purge STRIPE_SECRET_KEY --app api
-   ```
-
-   This purges the app's own key. A key shared by the
-   [project environment](#project-environment-secrets) keeps its earlier
-   values apart, for up to 30 days, and cannot be purged per key yet; the
-   command warns when the app's environment also shares the key.
-
-4. Ask to be reminded next time:
-
-   ```bash
-   gregale secrets rotation set STRIPE_SECRET_KEY --every 90d --app api
-   ```
-
-   Overdue keys are marked in `env list`, named by `gregale deploy`, and can be
-   sent in a weekly digest; see [Rotation](#rotation).
-
-A key in a secret group rotates the same way with `gregale secret-group rotate
-<group> --from-stdin --restart`, which restarts every linked app still running
-the old value; `--undo` takes it back.
+Write the new value with `gregale env rotate --from-stdin --restart`, check
+that it shows `delivered`, take it back with `env rotate --undo` if it breaks
+the app, and after a leak destroy the earlier values with
+`gregale env version purge`. A key shared by the
+[project environment](#project-environment-secrets) keeps its earlier values
+apart, for up to 30 days, and cannot be purged per key yet; the command warns
+when the app's environment also shares the key. See
+[Rotate a secret and undo a bad rotation](secrets-rotate.md).
 
 ### Share keys across apps
 
@@ -159,40 +99,13 @@ Keep live and test credentials in separate groups (`stripe-live`,
 
 ### Local dev and CI
 
-Run a command locally with a non-production app environment's variables and
-sealed values, without writing a `.env` file:
-
-```bash
-gregale env exec --env development -- npm run dev
-```
-
-Production and protected environments are refused, and every run asks for an
-authenticator code and is recorded. It opens the app's own sealed values in
-that environment, not a project environment's shared secrets, secret-group
-values or default-scope sealed values; set those yourself if the command needs
-them. See [Run locally with an environment](env.md#run-locally-with-an-environment).
-
-In CI, fail the build when a required key is missing or a key is overdue for
-rotation:
-
-```bash
-gregale env check --app api --env production
-gregale env audit --fail-on-stale
-```
-
-`env check` compares the key names listed in `.gregale/required-secrets.json`
-(found at the project root) or passed with `--required KEY` against the app's
-own sealed secrets in that one scope, and fails on a missing or undelivered one
-([required configuration](cli-secrets.md#check-required-secret-configuration)).
-A key the app gets from a secret group, its project environment or a plain
-variable is reported missing, so list only keys sealed on the app itself. A
-key set while the app is parked stays `pending` until the next wake, so run
-`env check` after the deploy, not before it.
-`env audit --fail-on-stale` covers every app on the account and exits non-zero
-when any key is past its [rotation](#rotation) interval; run it as a separate
-scheduled job so one stale key elsewhere does not block every build. Give the
-CI token `secrets:write` and `apps:read` (which `env check` and `env audit`
-need) plus the scopes it needs to deploy, and pass values on stdin.
+`gregale env exec --env development -- npm run dev` runs a command locally
+with a non-production app environment's variables and sealed values, without
+writing a `.env` file; see
+[Run a command locally with an app's secrets](secrets-run-locally.md). In CI,
+`gregale env check` fails the build when a required key is missing or not
+delivered, and `gregale env audit --fail-on-stale` when a key is overdue for
+rotation; see [Fail CI when a required secret is missing](secrets-ci-check.md).
 
 ## Where a key's value comes from
 

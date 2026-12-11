@@ -3957,6 +3957,8 @@ type ComputeNode struct {
 	WakeBreakerOpenUntil    pgtype.Timestamptz
 	WakeBreakerReason       pgtype.Text
 	CpuPressureUntil        pgtype.Timestamptz
+	// forwardd's overlay target on this node (tcp://host:port), written by vmmd's registration; NULL forwards through vmmd (connection-survival ADR §1).
+	ForwardTargetUrl pgtype.Text
 }
 
 type ComputeNodeDbLogin struct {
@@ -5944,21 +5946,22 @@ type EdgeRuleChangeLog struct {
 }
 
 type EdgeRuleEvent struct {
-	ID            int64
-	RuleID        pgtype.UUID
-	AppID         pgtype.UUID
-	OccurredAt    pgtype.Timestamptz
-	Outcome       string
-	RequestID     string
-	Method        string
-	Host          string
-	Path          string
-	ClientIp      *netip.Addr
-	Country       string
-	UserAgent     string
-	WafRuleIds    []int32
-	WafCategories []string
-	WafScore      int32
+	ID                int64
+	RuleID            pgtype.UUID
+	AppID             pgtype.UUID
+	OccurredAt        pgtype.Timestamptz
+	Outcome           string
+	RequestID         string
+	Method            string
+	Host              string
+	Path              string
+	ClientIp          *netip.Addr
+	Country           string
+	UserAgent         string
+	WafRuleIds        []int32
+	WafCategories     []string
+	WafScore          int32
+	WafMatchLocations []string
 }
 
 type EdgeRuleHeaderSecret struct {
@@ -19351,6 +19354,10 @@ type SandboxSession struct {
 	Credentials []byte
 	// ADR-20261209153953 §1: the API key that created the session; NULL for a console or CLI sign-in and agent tool sessions. apid writes it at insert.
 	CreatedByKeyID pgtype.UUID
+	// ADR-20261209153953 amendment 1: the outcome code a requested close records (key_revoked, budget_exhausted); NULL for an ordinary close. apid writes it with close_requested_at.
+	CloseReasonCode pgtype.Text
+	// ADR-20261209153953 amendment 1: the outcome message a requested close records with close_reason_code.
+	CloseReasonMessage pgtype.Text
 }
 
 // ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.
