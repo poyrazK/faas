@@ -28,6 +28,9 @@ type Host interface {
 	IssueApp(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, bool)
 	// WriteIssueError maps a store error to the Issues problem shapes.
 	WriteIssueError(w http.ResponseWriter, err error)
+	// Actor is the account that made the request: a team member acting on
+	// a team account, otherwise the account itself.
+	Actor(r *http.Request, acct state.Account) string
 	Audit(ctx context.Context, action, accountID string, fields map[string]any)
 	Log() *slog.Logger
 }
@@ -85,7 +88,7 @@ func (s Service) Link(w http.ResponseWriter, r *http.Request, acct state.Account
 		}
 		ids = append(ids, id)
 	}
-	out, err := store.LinkIssueCustomers(r.Context(), acct.ID, app.ID, r.PathValue("issue_id"), acct.ID, ids, in.Affected)
+	out, err := store.LinkIssueCustomers(r.Context(), acct.ID, app.ID, r.PathValue("issue_id"), s.Host.Actor(r, acct), ids, in.Affected)
 	if errors.Is(err, state.ErrNotFound) && len(ids) > 0 {
 		// The issue or a named customer is unknown; say which.
 		if _, lerr := store.ListIssueCustomerLinks(r.Context(), acct.ID, app.ID, r.PathValue("issue_id")); lerr == nil {

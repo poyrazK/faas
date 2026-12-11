@@ -191,3 +191,39 @@ func TestPgSubjectKeySealed(t *testing.T) {
 		t.Fatalf("with a sealer: users %d, %v", users, err)
 	}
 }
+
+func TestPgSubjectKeyNotCachedFromRolledBackTx(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	account, app := seedPgAccountAndApp(t, s, ctx)
+	tenant := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO platform_tenants(id,account_id,external_ref,name) VALUES($1,$2,$3,$3)`, tenant, account.ID, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	event := state.APIConsumerUsageEvent{EventID: uuid.NewString(), AccountID: account.ID, AppID: app.ID,
+		ConsumerKey: state.AnonymousConsumerKey, PlatformTenantID: tenant, PlatformTenantJWTAuthorizationRuleID: uuid.NewString(),
+		SubjectHash: api.SubjectHash("alice"), WindowStart: time.Now().UTC().Truncate(time.Minute), RequestCount: 1, BillableUnits: 1}
+	lost, err := s.SubjectDigestInRolledBackTx(ctx, event)
+	if err != nil || lost == nil {
+		t.Fatalf("digest in tx = %x, %v", lost, err)
+	}
+	if s.SubjectKeyCached(account.ID) {
+		t.Fatal("a key from a rolled-back transaction was cached")
+	}
+	if _, err := s.RecordAPIConsumerUsage(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	if !s.SubjectKeyCached(account.ID) {
+		t.Fatal("committed key was not cached")
+	}
+	kept, err := s.SubjectDigest(ctx, account.ID, api.SubjectHash("alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(kept, lost) {
+		t.Fatal("digest still uses the rolled-back key")
+	}
+	var stored []byte
+	if err := pool.QueryRow(ctx, `SELECT subject_digest FROM platform_tenant_user_minutes WHERE account_id=$1`, account.ID).Scan(&stored); err != nil || !bytes.Equal(stored, kept) {
+		t.Fatalf("stored digest %x, want %x (%v)", stored, kept, err)
+	}
+}

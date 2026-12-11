@@ -18,15 +18,16 @@ GROUP BY app_id;
 -- name: Customer360Issues :many
 -- Issues whose verified customer includes the tenant in the window, by
 -- canonical issue, and issues the owner linked to the tenant (slice 4)
--- that are open or resolved in the window, most recent first. A linked
--- issue with no events of the tenant sorts by its last occurrence.
+-- that were open at some time in the window: first seen before its end and
+-- not resolved before its start. Most recent first; a linked issue with no
+-- events of the tenant sorts by its last occurrence.
 WITH hits AS (
   SELECT COALESCE(l.canonical_issue_id, e.issue_id) AS issue_id,
          count(*)::bigint AS events, max(e.occurred_at)::timestamptz AS last_event_at
   FROM issue_events e
   LEFT JOIN issue_group_links l ON l.issue_id = e.issue_id
   WHERE e.app_id = ANY(sqlc.arg(app_ids)::uuid[])
-    AND e.received_at >= sqlc.arg(since)
+    AND e.received_at >= sqlc.arg(since) AND e.received_at < sqlc.arg(until)
     AND e.verified_platform_tenant_id = sqlc.arg(tenant_id)
   GROUP BY 1
 ), linked AS (
@@ -44,7 +45,8 @@ JOIN app_issues i ON i.id = c.issue_id
 LEFT JOIN hits h ON h.issue_id = c.issue_id
 LEFT JOIN linked lk ON lk.issue_id = c.issue_id
 WHERE i.account_id = sqlc.arg(account_id)
-  AND (h.issue_id IS NOT NULL OR i.state <> 'resolved' OR i.resolved_at >= sqlc.arg(since))
+  AND (h.issue_id IS NOT NULL
+       OR (i.first_seen_at < sqlc.arg(until) AND (i.state <> 'resolved' OR i.resolved_at >= sqlc.arg(since))))
 ORDER BY COALESCE(h.last_event_at, i.last_seen_at) DESC, i.id
 LIMIT sqlc.arg(row_limit);
 
@@ -77,18 +79,20 @@ WHERE s.account_id = sqlc.arg(account_id) AND s.period_start = sqlc.arg(period_s
   AND s.revision = (SELECT max(o.revision) FROM platform_tenant_statements o
                     WHERE o.platform_tenant_id = s.platform_tenant_id AND o.period_start = s.period_start
                       AND o.period_end = s.period_end AND o.status <> 'superseded')
-GROUP BY s.platform_tenant_id, s.currency;
+GROUP BY s.platform_tenant_id, s.currency
+ORDER BY s.platform_tenant_id, s.currency;
 
 -- name: Customer360AccountIssueCounts :many
--- How many distinct canonical issues reached each tenant since the given
--- time, and how many of them are still open.
+-- How many distinct canonical issues reached each tenant in the window,
+-- and how many of them are still open.
 SELECT e.verified_platform_tenant_id AS platform_tenant_id,
        count(DISTINCT COALESCE(l.canonical_issue_id, e.issue_id))::bigint AS issues,
        count(DISTINCT COALESCE(l.canonical_issue_id, e.issue_id)) FILTER (WHERE i.state = 'open')::bigint AS open_issues
 FROM issue_events e
 LEFT JOIN issue_group_links l ON l.issue_id = e.issue_id
 JOIN app_issues i ON i.id = COALESCE(l.canonical_issue_id, e.issue_id)
-WHERE e.app_id = ANY(sqlc.arg(app_ids)::uuid[]) AND e.received_at >= sqlc.arg(since)
+WHERE e.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+  AND e.received_at >= sqlc.arg(since) AND e.received_at < sqlc.arg(until)
   AND e.verified_platform_tenant_id IS NOT NULL AND i.account_id = sqlc.arg(account_id)
 GROUP BY e.verified_platform_tenant_id;
 

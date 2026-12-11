@@ -100,8 +100,11 @@ func (s *PgStore) SetSubjectKeySealer(sealer SubjectKeySealer) {
 }
 
 // key returns the account's digest key, creating it the first time when
-// create is set. ok is false when the account has none.
-func (r *subjectKeyring) key(ctx context.Context, db sqlc.DBTX, accountID string, create bool) ([]byte, bool, error) {
+// create is set. ok is false when the account has none. Only a key read
+// through the pool is cached: one read or inserted inside a transaction may
+// still roll back, so a caller holding a transaction passes cache false and
+// warms the cache after commit (warmSubjectKey).
+func (r *subjectKeyring) key(ctx context.Context, db sqlc.DBTX, accountID string, create, cache bool) ([]byte, bool, error) {
 	acct := issueUUID(accountID)
 	if !acct.Valid {
 		return nil, false, ErrInvalidArgument
@@ -127,7 +130,9 @@ func (r *subjectKeyring) key(ctx context.Context, db sqlc.DBTX, accountID string
 			if len(key) != 32 {
 				return nil, false, fmt.Errorf("%w: opened key is %d bytes", ErrSubjectKeyUnavailable, len(key))
 			}
-			r.cache.Store(accountID, key)
+			if cache {
+				r.cache.Store(accountID, key)
+			}
 			return key, true, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -161,7 +166,7 @@ func (r *subjectKeyring) eventSubjectDigest(ctx context.Context, tx pgx.Tx, even
 	if !ok || event.PlatformTenantID == "" {
 		return nil, nil
 	}
-	key, _, err := r.key(ctx, tx, event.AccountID, true)
+	key, _, err := r.key(ctx, tx, event.AccountID, true, false)
 	if errors.Is(err, ErrSubjectKeyUnavailable) {
 		return nil, nil
 	}
@@ -169,6 +174,16 @@ func (r *subjectKeyring) eventSubjectDigest(ctx context.Context, tx pgx.Tx, even
 		return nil, err
 	}
 	return subjectDigest(key, hash), nil
+}
+
+// warmSubjectKey caches the event's account key once the transaction that
+// may have created it has committed. Errors are ignored: the next event reads
+// the key again.
+func (r *subjectKeyring) warmSubjectKey(ctx context.Context, db sqlc.DBTX, event APIConsumerUsageEvent) {
+	if _, ok := subjectHashBytes(event.SubjectHash); !ok || event.PlatformTenantID == "" {
+		return
+	}
+	_, _, _ = r.key(ctx, db, event.AccountID, false, true)
 }
 
 // SubjectDigester turns a gateway subject hash (api.SubjectHash) into the
@@ -186,7 +201,7 @@ func (s *PgStore) SubjectDigest(ctx context.Context, accountID, subjectHash stri
 	if !ok {
 		return nil, ErrInvalidArgument
 	}
-	key, _, err := s.subjectKeys.key(ctx, s.pool, accountID, true)
+	key, _, err := s.subjectKeys.key(ctx, s.pool, accountID, true, true)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +250,7 @@ func (s *PgStore) Customer360UserActivity(ctx context.Context, accountID, tenant
 	if !ok || !until.After(since) {
 		return nil, ErrInvalidArgument
 	}
-	key, ok, err := s.subjectKeys.key(ctx, s.pool, accountID, false)
+	key, ok, err := s.subjectKeys.key(ctx, s.pool, accountID, false, true)
 	if errors.Is(err, ErrSubjectKeyUnavailable) || (err == nil && !ok) {
 		return []Customer360UserApp{}, nil
 	}

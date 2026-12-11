@@ -54,6 +54,7 @@ func (s *PgStore) RecordAPIConsumerUsage(ctx context.Context, event APIConsumerU
 			if err := tx.Commit(ctx); err != nil {
 				return false, err
 			}
+			s.subjectKeys.warmSubjectKey(ctx, s.pool, event)
 		}
 		return false, nil
 	}
@@ -148,6 +149,7 @@ func (s *PgStore) RecordAPIConsumerUsage(ctx context.Context, event APIConsumerU
 	if err := tx.Commit(ctx); err != nil {
 		return false, err
 	}
+	s.subjectKeys.warmSubjectKey(ctx, s.pool, event)
 	return inserted, nil
 }
 

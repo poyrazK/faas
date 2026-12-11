@@ -47,6 +47,10 @@ func (h issueCustomersHost) WriteIssueError(w http.ResponseWriter, err error) {
 	writeIssueError(w, err)
 }
 
+func (h issueCustomersHost) Actor(r *http.Request, acct state.Account) string {
+	return actorAccount(r, acct).ID
+}
+
 func (h issueCustomersHost) Audit(ctx context.Context, action, accountID string, fields map[string]any) {
 	h.s.audit.Emit(ctx, action, &accountID, fields)
 }

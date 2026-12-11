@@ -256,7 +256,7 @@ func (g *gather) issues() {
 			g.in.AppNames[a.ID] = a.Slug
 		}
 	}
-	issues, err := store.Customer360Issues(g.ctx, g.acct.ID, g.in.Tenant.ID, ids, g.in.Start, api.Customer360MaxIssues)
+	issues, err := store.Customer360Issues(g.ctx, g.acct.ID, g.in.Tenant.ID, ids, g.in.Start, g.in.End, api.Customer360MaxIssues)
 	if err != nil {
 		g.missing(PartIssues, err)
 		return

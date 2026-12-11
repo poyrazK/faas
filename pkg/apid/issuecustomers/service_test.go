@@ -20,14 +20,15 @@ import (
 type fakeStore struct {
 	linked   []string
 	affected bool
+	actor    string
 }
 
 func (f *fakeStore) ListIssueCustomerLinks(context.Context, string, string, string) (api.IssueCustomerLinks, error) {
 	return api.IssueCustomerLinks{IssueID: "i", Customers: []api.IssueCustomerLink{}}, nil
 }
 
-func (f *fakeStore) LinkIssueCustomers(_ context.Context, _, _, _, _ string, ids []string, affected bool) (api.IssueCustomerLinks, error) {
-	f.linked, f.affected = ids, affected
+func (f *fakeStore) LinkIssueCustomers(_ context.Context, _, _, _, actor string, ids []string, affected bool) (api.IssueCustomerLinks, error) {
+	f.linked, f.affected, f.actor = ids, affected, actor
 	return api.IssueCustomerLinks{IssueID: "i", Added: int64(len(ids)), Customers: []api.IssueCustomerLink{}}, nil
 }
 
@@ -55,7 +56,12 @@ func (h *fakeHost) IssueApp(http.ResponseWriter, *http.Request, state.Account) (
 	return state.App{ID: "app", Slug: "my-api"}, true
 }
 
-func (h *fakeHost) WriteIssueError(w http.ResponseWriter, err error) { api.WriteProblem(w, api.ErrInternal(err.Error())) }
+func (h *fakeHost) WriteIssueError(w http.ResponseWriter, err error) {
+	api.WriteProblem(w, api.ErrInternal(err.Error()))
+}
+
+// Actor stands in for the team member behind the request.
+func (h *fakeHost) Actor(*http.Request, state.Account) string { return "member" }
 
 func (h *fakeHost) Audit(_ context.Context, action, _ string, _ map[string]any) {
 	h.audits = append(h.audits, action)
@@ -104,6 +110,9 @@ func TestLinkResolvesNames(t *testing.T) {
 			}
 			if strings.Join(host.store.linked, ",") != strings.Join(tc.linked, ",") {
 				t.Fatalf("linked %v, want %v", host.store.linked, tc.linked)
+			}
+			if host.store.actor != "member" {
+				t.Fatalf("actor %q, want the member behind the request", host.store.actor)
 			}
 			var out api.IssueCustomerLinks
 			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.IssueID != "i" {

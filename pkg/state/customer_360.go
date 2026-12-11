@@ -19,17 +19,19 @@ type Customer360Store interface {
 	// denominator of the tenant's cost share and its health baseline.
 	Customer360AppTraffic(ctx context.Context, accountID string, appIDs []string, since, until time.Time) (map[string]Customer360AppTraffic, error)
 	// Customer360Issues lists the canonical issues whose events were
-	// verified to the tenant since the given time, most recent first.
-	Customer360Issues(ctx context.Context, accountID, tenantID string, appIDs []string, since time.Time, limit int) ([]Customer360Issue, error)
+	// verified to the tenant in a window, or linked to it and open in the
+	// window, most recent first.
+	Customer360Issues(ctx context.Context, accountID, tenantID string, appIDs []string, since, until time.Time, limit int) ([]Customer360Issue, error)
 	// Customer360AccountUsage is every tenant's usage per app, for the
 	// ranked list.
 	Customer360AccountUsage(ctx context.Context, accountID string, since, until time.Time) ([]Customer360TenantAppUsage, error)
 	// Customer360AccountRevenue sums each tenant's current statement
-	// revisions for exactly one period, per currency.
+	// revisions for exactly one period, per currency, ordered by tenant
+	// and currency.
 	Customer360AccountRevenue(ctx context.Context, accountID string, periodStart, periodEnd time.Time) ([]Customer360TenantRevenue, error)
 	// Customer360AccountIssueCounts counts the canonical issues that
-	// reached each tenant since the given time.
-	Customer360AccountIssueCounts(ctx context.Context, accountID string, appIDs []string, since time.Time) (map[string]Customer360IssueCount, error)
+	// reached each tenant in a window.
+	Customer360AccountIssueCounts(ctx context.Context, accountID string, appIDs []string, since, until time.Time) (map[string]Customer360IssueCount, error)
 	// Customer360Activity lists the tenant's platform_tenant.* and
 	// product.customer.* audit records in a window, newest first (slice 1c).
 	Customer360Activity(ctx context.Context, accountID, tenantID string, since, until time.Time, limit int) ([]Customer360Activity, error)
@@ -153,13 +155,16 @@ func (s *PgStore) Customer360AppTraffic(ctx context.Context, accountID string, a
 	return out, nil
 }
 
-func (s *PgStore) Customer360Issues(ctx context.Context, accountID, tenantID string, appIDs []string, since time.Time, limit int) ([]Customer360Issue, error) {
+func (s *PgStore) Customer360Issues(ctx context.Context, accountID, tenantID string, appIDs []string, since, until time.Time, limit int) ([]Customer360Issue, error) {
 	if len(appIDs) == 0 || limit <= 0 {
 		return []Customer360Issue{}, nil
 	}
+	if !until.After(since) {
+		return nil, ErrInvalidArgument
+	}
 	rows, err := sqlc.New().Customer360Issues(ctx, s.pool, sqlc.Customer360IssuesParams{
 		AccountID: issueUUID(accountID), TenantID: issueUUID(tenantID), AppIds: customer360UUIDs(appIDs),
-		Since: issueTime(since.UTC()), RowLimit: int32(min(limit, 1000))}) //nolint:gosec // bounded above
+		Since: issueTime(since.UTC()), Until: issueTime(until.UTC()), RowLimit: int32(min(limit, 1000))}) //nolint:gosec // bounded above
 	if err != nil {
 		return nil, err
 	}
@@ -202,13 +207,16 @@ func (s *PgStore) Customer360AccountRevenue(ctx context.Context, accountID strin
 	return out, nil
 }
 
-func (s *PgStore) Customer360AccountIssueCounts(ctx context.Context, accountID string, appIDs []string, since time.Time) (map[string]Customer360IssueCount, error) {
+func (s *PgStore) Customer360AccountIssueCounts(ctx context.Context, accountID string, appIDs []string, since, until time.Time) (map[string]Customer360IssueCount, error) {
 	out := map[string]Customer360IssueCount{}
 	if len(appIDs) == 0 {
 		return out, nil
 	}
+	if !until.After(since) {
+		return nil, ErrInvalidArgument
+	}
 	rows, err := sqlc.New().Customer360AccountIssueCounts(ctx, s.pool, sqlc.Customer360AccountIssueCountsParams{
-		AccountID: issueUUID(accountID), AppIds: customer360UUIDs(appIDs), Since: issueTime(since.UTC())})
+		AccountID: issueUUID(accountID), AppIds: customer360UUIDs(appIDs), Since: issueTime(since.UTC()), Until: issueTime(until.UTC())})
 	if err != nil {
 		return nil, err
 	}

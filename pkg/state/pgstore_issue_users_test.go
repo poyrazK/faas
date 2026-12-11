@@ -146,3 +146,60 @@ func TestPgIssueIdentifiedUsersFromTrace(t *testing.T) {
 		t.Fatalf("detail impact: %+v, %v", detail.Impact, err)
 	}
 }
+
+// adr: 20261209093623 — a request whose audit row names no user counts no
+// user, even when its trace has an exact telemetry row with one; and a trace
+// with a second telemetry row is not unique, whatever that row names.
+func TestPgIssueSubjectDigestNeedsTheOnlyRow(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	account, app := seedPgAccountAndApp(t, s, ctx)
+	deployment := seedPgDeployment(t, s, ctx, app)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tenant := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO platform_tenants(id,account_id,external_ref,name) VALUES($1,$2,$3,$3)`, tenant, account.ID, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := s.SubjectDigest(ctx, account.ID, api.SubjectHash("dave"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uuidOf := func(id string) pgtype.UUID { return pgtype.UUID{Bytes: uuid.MustParse(id), Valid: true} }
+	telemetry := func(trace string, tenantID pgtype.UUID, digest []byte) {
+		t.Helper()
+		if err := s.InsertRequestTelemetry(ctx, sqlc.InsertRequestTelemetryParams{AccountID: uuidOf(account.ID), AppID: uuidOf(app.ID),
+			DeploymentID: uuidOf(deployment.ID), ReceivedAt: pgtype.Timestamptz{Time: now, Valid: true}, Route: "GET /", Method: "GET",
+			Status: 500, Count: 1, UaFamily: "__unknown__", ReferrerHost: "__none__", Country: "__unknown__",
+			TraceID: pgtype.Text{String: trace, Valid: true}, PlatformTenantID: tenantID, SubjectDigest: digest}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	audited, shared := strings.Repeat("e", 32), strings.Repeat("f", 32)
+	// The audited request carries no subject hash, so its row has no digest.
+	if _, err := s.RecordAPIConsumerUsage(ctx, state.APIConsumerUsageEvent{EventID: uuid.NewString(), AccountID: account.ID, AppID: app.ID,
+		ConsumerKey: state.AnonymousConsumerKey, PlatformTenantID: tenant, PlatformTenantJWTAuthorizationRuleID: uuid.NewString(),
+		WindowStart: now.Truncate(time.Minute), RequestCount: 1, ErrorCount: 1, BillableUnits: 1,
+		Audit: &state.RequestAuditEvidence{RouteTemplate: "GET /", Method: "GET", HTTPStatus: 500, OccurredAt: now,
+			DeploymentID: deployment.ID, RequestID: "req-no-user", TraceID: audited}}); err != nil {
+		t.Fatal(err)
+	}
+	telemetry(audited, uuidOf(tenant), digest)
+	telemetry(shared, uuidOf(tenant), digest)
+	telemetry(shared, pgtype.UUID{}, nil)
+	for _, event := range []api.IssueEvent{
+		{EventID: uuid.NewString(), OccurredAt: now, ExceptionType: "Error", SourceKind: "exception", RequestID: "req-no-user", TraceID: audited},
+		{EventID: uuid.NewString(), OccurredAt: now, ExceptionType: "Error", SourceKind: "exception", TraceID: shared},
+	} {
+		if _, err := s.RecordIssue(ctx, state.RecordIssueParams{Credential: state.IssueCredential{AccountID: account.ID, AppID: app.ID,
+			DeploymentID: deployment.ID, Environment: "application"}, Event: event, Fingerprint: strings.Repeat("c", 64), Title: "Error",
+			PayloadHash: strings.Repeat("d", 64), GroupingVersion: 1, Limits: api.PlanPro.IssueLimits(), Now: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var events, withUser int
+	if err := pool.QueryRow(ctx, `SELECT count(*), count(verified_subject_digest) FROM issue_events WHERE app_id=$1`, app.ID).Scan(&events, &withUser); err != nil {
+		t.Fatal(err)
+	}
+	if events != 2 || withUser != 0 {
+		t.Fatalf("events %d, with a user %d; want 2 and 0", events, withUser)
+	}
+}

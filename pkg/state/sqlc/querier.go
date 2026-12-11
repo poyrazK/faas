@@ -389,6 +389,14 @@ type Querier interface {
 	// The organizations that could not link come first: they need the owner.
 	AuthCustomerOrgList(ctx context.Context, db DBTX, arg AuthCustomerOrgListParams) ([]AuthCustomerOrg, error)
 	AuthCustomerOrgUpsert(ctx context.Context, db DBTX, arg AuthCustomerOrgUpsertParams) (AuthCustomerOrg, error)
+	// A tenant that already uses the organization's ID as its external ref.
+	AuthCustomerTenantByRef(ctx context.Context, db DBTX, arg AuthCustomerTenantByRefParams) (PlatformTenant, error)
+	AuthCustomerTenantCount(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
+	AuthCustomerTenantCreate(ctx context.Context, db DBTX, arg AuthCustomerTenantCreateParams) (PlatformTenant, error)
+	// The tenant a linked organization follows.
+	AuthCustomerTenantGet(ctx context.Context, db DBTX, arg AuthCustomerTenantGetParams) (PlatformTenant, error)
+	// Suspends the tenant; no row when it is already suspended.
+	AuthCustomerTenantSuspend(ctx context.Context, db DBTX, arg AuthCustomerTenantSuspendParams) (PlatformTenant, error)
 	AuthorizeBaseImageProducerInsert(ctx context.Context, db DBTX, id string) error
 	AuthorizeBaseImageScanInsert(ctx context.Context, db DBTX, id pgtype.UUID) error
 	AuthorizeBindingReleaseDeactivation(ctx context.Context, db DBTX, arg AuthorizeBindingReleaseDeactivationParams) (bool, error)
@@ -1386,8 +1394,8 @@ type Querier interface {
 	// Run after locking the claim: an allowlist writer may have committed while
 	// that lock was being acquired, so this read needs its own fresh snapshot.
 	CustomDomainTLSAdmissionAllowed(ctx context.Context, db DBTX, arg CustomDomainTLSAdmissionAllowedParams) (bool, error)
-	// How many distinct canonical issues reached each tenant since the given
-	// time, and how many of them are still open.
+	// How many distinct canonical issues reached each tenant in the window,
+	// and how many of them are still open.
 	Customer360AccountIssueCounts(ctx context.Context, db DBTX, arg Customer360AccountIssueCountsParams) ([]Customer360AccountIssueCountsRow, error)
 	// The current revision of each tenant's statement for exactly one period,
 	// summed per tenant and currency.
@@ -1408,8 +1416,9 @@ type Querier interface {
 	Customer360AppTraffic(ctx context.Context, db DBTX, arg Customer360AppTrafficParams) ([]Customer360AppTrafficRow, error)
 	// Issues whose verified customer includes the tenant in the window, by
 	// canonical issue, and issues the owner linked to the tenant (slice 4)
-	// that are open or resolved in the window, most recent first. A linked
-	// issue with no events of the tenant sorts by its last occurrence.
+	// that were open at some time in the window: first seen before its end and
+	// not resolved before its start. Most recent first; a linked issue with no
+	// events of the tenant sorts by its last occurrence.
 	Customer360Issues(ctx context.Context, db DBTX, arg Customer360IssuesParams) ([]Customer360IssuesRow, error)
 	// SLO burn alert episodes of the given apps that opened or resolved in a
 	// window, most recent change first (slice 1c).
@@ -4217,9 +4226,10 @@ type Querier interface {
 	IssueReopenGroup(ctx context.Context, db DBTX, id pgtype.UUID) error
 	IssueReparentGroup(ctx context.Context, db DBTX, arg IssueReparentGroupParams) error
 	IssueRequestAttribution(ctx context.Context, db DBTX, arg IssueRequestAttributionParams) ([]IssueRequestAttributionRow, error)
-	// The end user behind an issue's request (ADR-20261209093623 slice 3b): only
-	// from the audit row that names the same tenant.
-	IssueRequestSubjectDigest(ctx context.Context, db DBTX, arg IssueRequestSubjectDigestParams) ([][]byte, error)
+	// The end user behind an issue's request (ADR-20261209093623 slice 3b): every
+	// audit row of the request, with or without a digest, so the caller can tell
+	// a request that names no user from one that has no audit row.
+	IssueRequestSubjectDigest(ctx context.Context, db DBTX, arg IssueRequestSubjectDigestParams) ([]IssueRequestSubjectDigestRow, error)
 	IssueRequestTraceJournal(ctx context.Context, db DBTX, arg IssueRequestTraceJournalParams) ([]pgtype.Text, error)
 	IssueRetireSourceMaps(ctx context.Context, db DBTX, arg IssueRetireSourceMapsParams) (IssueSourceMapArtifact, error)
 	IssueRevokeToken(ctx context.Context, db DBTX, arg IssueRevokeTokenParams) (int64, error)
@@ -4306,9 +4316,10 @@ type Querier interface {
 	IssueTeamMembers(ctx context.Context, db DBTX, teamID pgtype.UUID) ([]pgtype.UUID, error)
 	IssueTeamReferenced(ctx context.Context, db DBTX, teamID pgtype.UUID) (bool, error)
 	IssueTokenStillValid(ctx context.Context, db DBTX, arg IssueTokenStillValidParams) (bool, error)
-	// The end user behind an issue's trace (ADR-20261209093623 slice 3c): only an
-	// exact single-request telemetry row that names the same tenant.
-	IssueTraceSubjectDigest(ctx context.Context, db DBTX, arg IssueTraceSubjectDigestParams) ([][]byte, error)
+	// The end user behind an issue's trace (ADR-20261209093623 slice 3c): every
+	// telemetry row of the trace, so the caller uses one only when it is the
+	// trace's sole row, records a single request and names the same tenant.
+	IssueTraceSubjectDigest(ctx context.Context, db DBTX, arg IssueTraceSubjectDigestParams) ([]IssueTraceSubjectDigestRow, error)
 	IssueTrackerAutoReopenComplete(ctx context.Context, db DBTX, arg IssueTrackerAutoReopenCompleteParams) (IssueTrackerAutoSync, error)
 	IssueTrackerAutoSyncClaim(ctx context.Context, db DBTX, arg IssueTrackerAutoSyncClaimParams) (IssueTrackerAutoSync, error)
 	IssueTrackerAutoSyncDisable(ctx context.Context, db DBTX, linkID pgtype.UUID) (IssueTrackerAutoSync, error)

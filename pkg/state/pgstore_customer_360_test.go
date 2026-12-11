@@ -89,7 +89,7 @@ func TestPgCustomer360Reads(t *testing.T) {
 		}
 	}
 	revenue, err := s.Customer360AccountRevenue(ctx, account.ID, month, month.Add(time.Hour))
-	if err != nil || len(revenue) != 2 {
+	if err != nil || len(revenue) != 2 || revenue[0].TenantID > revenue[1].TenantID {
 		t.Fatalf("revenue = %+v, %v", revenue, err)
 	}
 	for _, r := range revenue {
@@ -116,16 +116,24 @@ func TestPgCustomer360Reads(t *testing.T) {
 	mine := record("a", tenant)
 	record("a", tenant)
 	record("c", other)
-	issues, err := s.Customer360Issues(ctx, account.ID, tenant, []string{app.ID}, start, api.Customer360MaxIssues)
+	until := time.Now().UTC().Add(time.Hour)
+	issues, err := s.Customer360Issues(ctx, account.ID, tenant, []string{app.ID}, start, until, api.Customer360MaxIssues)
 	if err != nil || len(issues) != 1 || issues[0].ID != mine || issues[0].Events != 2 || issues[0].Title != "Error a" {
 		t.Fatalf("issues = %+v, %v", issues, err)
 	}
-	counts, err := s.Customer360AccountIssueCounts(ctx, account.ID, []string{app.ID}, start)
+	counts, err := s.Customer360AccountIssueCounts(ctx, account.ID, []string{app.ID}, start, until)
 	if err != nil || counts[tenant] != (state.Customer360IssueCount{Issues: 1, OpenIssues: 1}) || counts[other].Issues != 1 {
 		t.Fatalf("issue counts = %+v, %v", counts, err)
 	}
+	// A window that ended before the events counts none of them.
+	if issues, err := s.Customer360Issues(ctx, account.ID, tenant, []string{app.ID}, start.Add(-time.Hour), start, 10); err != nil || len(issues) != 0 {
+		t.Fatalf("issues of an earlier window = %+v, %v", issues, err)
+	}
+	if counts, err := s.Customer360AccountIssueCounts(ctx, account.ID, []string{app.ID}, start.Add(-time.Hour), start); err != nil || len(counts) != 0 {
+		t.Fatalf("issue counts of an earlier window = %+v, %v", counts, err)
+	}
 	// Another account cannot read the tenant's issues.
-	if issues, err := s.Customer360Issues(ctx, uuid.NewString(), tenant, []string{app.ID}, start, 10); err != nil || len(issues) != 0 {
+	if issues, err := s.Customer360Issues(ctx, uuid.NewString(), tenant, []string{app.ID}, start, until, 10); err != nil || len(issues) != 0 {
 		t.Fatalf("foreign account issues = %+v, %v", issues, err)
 	}
 }

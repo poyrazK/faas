@@ -248,3 +248,120 @@ func (q *Queries) AuthCustomerOrgUpsert(ctx context.Context, db DBTX, arg AuthCu
 	)
 	return i, err
 }
+
+const authCustomerTenantByRef = `-- name: AuthCustomerTenantByRef :one
+SELECT id, account_id, external_ref, name, status, created_at, updated_at FROM platform_tenants
+WHERE account_id = $1 AND external_ref = $2
+`
+
+type AuthCustomerTenantByRefParams struct {
+	AccountID   pgtype.UUID
+	ExternalRef string
+}
+
+// A tenant that already uses the organization's ID as its external ref.
+func (q *Queries) AuthCustomerTenantByRef(ctx context.Context, db DBTX, arg AuthCustomerTenantByRefParams) (PlatformTenant, error) {
+	row := db.QueryRow(ctx, authCustomerTenantByRef, arg.AccountID, arg.ExternalRef)
+	var i PlatformTenant
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.ExternalRef,
+		&i.Name,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const authCustomerTenantCount = `-- name: AuthCustomerTenantCount :one
+SELECT count(*)::bigint FROM platform_tenants WHERE account_id = $1
+`
+
+func (q *Queries) AuthCustomerTenantCount(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, authCustomerTenantCount, accountID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const authCustomerTenantCreate = `-- name: AuthCustomerTenantCreate :one
+INSERT INTO platform_tenants (account_id, external_ref, name)
+VALUES ($1, $2, $3)
+RETURNING id, account_id, external_ref, name, status, created_at, updated_at
+`
+
+type AuthCustomerTenantCreateParams struct {
+	AccountID   pgtype.UUID
+	ExternalRef string
+	Name        string
+}
+
+func (q *Queries) AuthCustomerTenantCreate(ctx context.Context, db DBTX, arg AuthCustomerTenantCreateParams) (PlatformTenant, error) {
+	row := db.QueryRow(ctx, authCustomerTenantCreate, arg.AccountID, arg.ExternalRef, arg.Name)
+	var i PlatformTenant
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.ExternalRef,
+		&i.Name,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const authCustomerTenantGet = `-- name: AuthCustomerTenantGet :one
+SELECT id, account_id, external_ref, name, status, created_at, updated_at FROM platform_tenants
+WHERE account_id = $1 AND id = $2
+`
+
+type AuthCustomerTenantGetParams struct {
+	AccountID pgtype.UUID
+	ID        pgtype.UUID
+}
+
+// The tenant a linked organization follows.
+func (q *Queries) AuthCustomerTenantGet(ctx context.Context, db DBTX, arg AuthCustomerTenantGetParams) (PlatformTenant, error) {
+	row := db.QueryRow(ctx, authCustomerTenantGet, arg.AccountID, arg.ID)
+	var i PlatformTenant
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.ExternalRef,
+		&i.Name,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const authCustomerTenantSuspend = `-- name: AuthCustomerTenantSuspend :one
+UPDATE platform_tenants SET status = 'suspended', updated_at = now()
+WHERE account_id = $1 AND id = $2 AND status <> 'suspended'
+RETURNING id, account_id, external_ref, name, status, created_at, updated_at
+`
+
+type AuthCustomerTenantSuspendParams struct {
+	AccountID pgtype.UUID
+	ID        pgtype.UUID
+}
+
+// Suspends the tenant; no row when it is already suspended.
+func (q *Queries) AuthCustomerTenantSuspend(ctx context.Context, db DBTX, arg AuthCustomerTenantSuspendParams) (PlatformTenant, error) {
+	row := db.QueryRow(ctx, authCustomerTenantSuspend, arg.AccountID, arg.ID)
+	var i PlatformTenant
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.ExternalRef,
+		&i.Name,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}

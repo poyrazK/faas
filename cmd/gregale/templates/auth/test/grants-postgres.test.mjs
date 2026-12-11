@@ -9,6 +9,7 @@ import { readdir } from 'node:fs/promises'
 import { route, sqlError } from '../authz.mjs'
 import { applyGregaleMigrations, sqlDirectory } from '../migrate.mjs'
 import { newSecret } from '../serviceaccounts.mjs'
+import { emailTypes } from '../email.mjs'
 
 const database = process.env.GREGALE_AUTH_GRANTS_TEST_DATABASE_URL
 test('role grants, invitation limits and self-service providers against PostgreSQL', { skip: !database }, async t => {
@@ -198,5 +199,13 @@ test('role grants, invitation limits and self-service providers against PostgreS
     await pool.query('UPDATE gregale_auth.event_settings SET enabled = false')
     await pool.query(`DELETE FROM gregale_auth.event_outbox WHERE type LIKE 'auth.organization.%'`)
     await pool.query('DELETE FROM gregale_auth.organizations WHERE id = $1', [existing])
+  })
+
+  await t.test('every email type the app sends can hold a saved template (sql/0033)', async () => {
+    for (const type of Object.keys(emailTypes)) {
+      await pool.query(`INSERT INTO gregale_auth.email_templates (type, subject, body) VALUES ($1, 'Subject', 'Body')
+        ON CONFLICT (type) DO NOTHING`, [type])
+    }
+    await pool.query('DELETE FROM gregale_auth.email_templates WHERE type = ANY($1)', [Object.keys(emailTypes)])
   })
 })

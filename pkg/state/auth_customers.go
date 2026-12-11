@@ -228,8 +228,26 @@ func (a authOrgApply) record(ctx context.Context, tenantID, status string) (Auth
 	return authCustomerOrgFromRow(row), nil
 }
 
-func (a authOrgApply) tenant(ctx context.Context, query string, args ...any) (PlatformTenant, error) {
-	return scanPlatformTenant(a.tx.QueryRow(ctx, query, args...))
+// authCustomerTenant reads a platform_tenants row the way scanPlatformTenant
+// does: no row is ErrNotFound and an unknown status is an error.
+func authCustomerTenant(row sqlc.PlatformTenant, err error) (PlatformTenant, error) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PlatformTenant{}, ErrNotFound
+	}
+	if err != nil {
+		return PlatformTenant{}, err
+	}
+	tenant := PlatformTenant{ID: issueID(row.ID), AccountID: issueID(row.AccountID), ExternalRef: row.ExternalRef, Name: row.Name,
+		Status: row.Status, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}
+	if !validPlatformTenantStatus(tenant.Status) {
+		return PlatformTenant{}, fmt.Errorf("platform tenant %s has invalid status %q", tenant.ID, tenant.Status)
+	}
+	return tenant, nil
+}
+
+func (a authOrgApply) tenantByID(ctx context.Context, id string) (PlatformTenant, error) {
+	return authCustomerTenant(a.q.AuthCustomerTenantGet(ctx, a.tx, sqlc.AuthCustomerTenantGetParams{
+		AccountID: issueUUID(a.change.AccountID), ID: issueUUID(id)}))
 }
 
 // created makes a new organization a tenant named after its slug. A linked
@@ -241,8 +259,7 @@ func (a authOrgApply) created(ctx context.Context) (AuthCustomerOrgResult, error
 		return AuthCustomerOrgResult{}, err
 	}
 	if found && (cur.Status == AuthCustomerOrgLinked || cur.Status == AuthCustomerOrgDeleted) {
-		tenant, err := a.tenant(ctx, `select `+platformTenantCols+` from platform_tenants where account_id = $1::uuid and id = $2::uuid`,
-			a.change.AccountID, cur.PlatformTenantID)
+		tenant, err := a.tenantByID(ctx, cur.PlatformTenantID)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return AuthCustomerOrgResult{}, err
 		}
@@ -250,8 +267,8 @@ func (a authOrgApply) created(ctx context.Context) (AuthCustomerOrgResult, error
 	}
 	// A tenant this organization did not make is never adopted: the owner
 	// made it for something else, or another Auth app's organization did.
-	_, err = a.tenant(ctx, `select `+platformTenantCols+` from platform_tenants where account_id = $1::uuid and external_ref = $2`,
-		a.change.AccountID, a.change.OrgID)
+	_, err = authCustomerTenant(a.q.AuthCustomerTenantByRef(ctx, a.tx, sqlc.AuthCustomerTenantByRefParams{
+		AccountID: issueUUID(a.change.AccountID), ExternalRef: a.change.OrgID}))
 	switch {
 	case err == nil:
 		org, err := a.record(ctx, "", AuthCustomerOrgConflict)
@@ -259,16 +276,16 @@ func (a authOrgApply) created(ctx context.Context) (AuthCustomerOrgResult, error
 	case !errors.Is(err, ErrNotFound):
 		return AuthCustomerOrgResult{}, err
 	}
-	var count int
-	if err := a.tx.QueryRow(ctx, `select count(*) from platform_tenants where account_id = $1::uuid`, a.change.AccountID).Scan(&count); err != nil {
+	count, err := a.q.AuthCustomerTenantCount(ctx, a.tx, issueUUID(a.change.AccountID))
+	if err != nil {
 		return AuthCustomerOrgResult{}, err
 	}
-	if count >= a.change.TenantLimit {
+	if count >= int64(a.change.TenantLimit) {
 		org, err := a.record(ctx, "", AuthCustomerOrgOverLimit)
 		return AuthCustomerOrgResult{Org: org}, err
 	}
-	tenant, err := a.tenant(ctx, `insert into platform_tenants (account_id, external_ref, name)
-		values ($1::uuid, $2, $3) returning `+platformTenantCols, a.change.AccountID, a.change.OrgID, a.change.Slug)
+	tenant, err := authCustomerTenant(a.q.AuthCustomerTenantCreate(ctx, a.tx, sqlc.AuthCustomerTenantCreateParams{
+		AccountID: issueUUID(a.change.AccountID), ExternalRef: a.change.OrgID, Name: a.change.Slug}))
 	if err != nil {
 		return AuthCustomerOrgResult{}, err
 	}
@@ -291,13 +308,11 @@ func (a authOrgApply) deleted(ctx context.Context) (AuthCustomerOrgResult, error
 		}
 		return AuthCustomerOrgResult{Org: AuthCustomerOrg{AppID: a.change.AppID, OrgID: a.change.OrgID, Slug: a.change.Slug, Status: AuthCustomerOrgDeleted}}, nil
 	}
-	tenant, err := a.tenant(ctx, `update platform_tenants set status = $3, updated_at = now()
-		where account_id = $1::uuid and id = $2::uuid and status <> $3
-		returning `+platformTenantCols, a.change.AccountID, cur.PlatformTenantID, PlatformTenantSuspended)
+	tenant, err := authCustomerTenant(a.q.AuthCustomerTenantSuspend(ctx, a.tx, sqlc.AuthCustomerTenantSuspendParams{
+		AccountID: issueUUID(a.change.AccountID), ID: issueUUID(cur.PlatformTenantID)}))
 	suspended := err == nil
 	if errors.Is(err, ErrNotFound) {
-		tenant, err = a.tenant(ctx, `select `+platformTenantCols+` from platform_tenants where account_id = $1::uuid and id = $2::uuid`,
-			a.change.AccountID, cur.PlatformTenantID)
+		tenant, err = a.tenantByID(ctx, cur.PlatformTenantID)
 		if errors.Is(err, ErrNotFound) {
 			err = nil // the owner removed the tenant; nothing to suspend
 		}

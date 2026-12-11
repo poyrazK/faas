@@ -18,14 +18,16 @@ SELECT e.verified_platform_tenant_id AS platform_tenant_id,
 FROM issue_events e
 LEFT JOIN issue_group_links l ON l.issue_id = e.issue_id
 JOIN app_issues i ON i.id = COALESCE(l.canonical_issue_id, e.issue_id)
-WHERE e.app_id = ANY($1::uuid[]) AND e.received_at >= $2
-  AND e.verified_platform_tenant_id IS NOT NULL AND i.account_id = $3
+WHERE e.app_id = ANY($1::uuid[])
+  AND e.received_at >= $2 AND e.received_at < $3
+  AND e.verified_platform_tenant_id IS NOT NULL AND i.account_id = $4
 GROUP BY e.verified_platform_tenant_id
 `
 
 type Customer360AccountIssueCountsParams struct {
 	AppIds    []pgtype.UUID
 	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
 	AccountID pgtype.UUID
 }
 
@@ -35,10 +37,15 @@ type Customer360AccountIssueCountsRow struct {
 	OpenIssues       int64
 }
 
-// How many distinct canonical issues reached each tenant since the given
-// time, and how many of them are still open.
+// How many distinct canonical issues reached each tenant in the window,
+// and how many of them are still open.
 func (q *Queries) Customer360AccountIssueCounts(ctx context.Context, db DBTX, arg Customer360AccountIssueCountsParams) ([]Customer360AccountIssueCountsRow, error) {
-	rows, err := db.Query(ctx, customer360AccountIssueCounts, arg.AppIds, arg.Since, arg.AccountID)
+	rows, err := db.Query(ctx, customer360AccountIssueCounts,
+		arg.AppIds,
+		arg.Since,
+		arg.Until,
+		arg.AccountID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +73,7 @@ WHERE s.account_id = $1 AND s.period_start = $2 AND s.period_end = $3
                     WHERE o.platform_tenant_id = s.platform_tenant_id AND o.period_start = s.period_start
                       AND o.period_end = s.period_end AND o.status <> 'superseded')
 GROUP BY s.platform_tenant_id, s.currency
+ORDER BY s.platform_tenant_id, s.currency
 `
 
 type Customer360AccountRevenueParams struct {
@@ -287,14 +295,14 @@ WITH hits AS (
          count(*)::bigint AS events, max(e.occurred_at)::timestamptz AS last_event_at
   FROM issue_events e
   LEFT JOIN issue_group_links l ON l.issue_id = e.issue_id
-  WHERE e.app_id = ANY($4::uuid[])
-    AND e.received_at >= $2
-    AND e.verified_platform_tenant_id = $5
+  WHERE e.app_id = ANY($5::uuid[])
+    AND e.received_at >= $3 AND e.received_at < $2
+    AND e.verified_platform_tenant_id = $6
   GROUP BY 1
 ), linked AS (
   SELECT l.issue_id FROM issue_customer_links l
-  WHERE l.account_id = $1 AND l.platform_tenant_id = $5
-    AND l.app_id = ANY($4::uuid[])
+  WHERE l.account_id = $1 AND l.platform_tenant_id = $6
+    AND l.app_id = ANY($5::uuid[])
 ), candidates AS (
   SELECT issue_id FROM hits UNION SELECT issue_id FROM linked
 )
@@ -306,13 +314,15 @@ JOIN app_issues i ON i.id = c.issue_id
 LEFT JOIN hits h ON h.issue_id = c.issue_id
 LEFT JOIN linked lk ON lk.issue_id = c.issue_id
 WHERE i.account_id = $1
-  AND (h.issue_id IS NOT NULL OR i.state <> 'resolved' OR i.resolved_at >= $2)
+  AND (h.issue_id IS NOT NULL
+       OR (i.first_seen_at < $2 AND (i.state <> 'resolved' OR i.resolved_at >= $3)))
 ORDER BY COALESCE(h.last_event_at, i.last_seen_at) DESC, i.id
-LIMIT $3
+LIMIT $4
 `
 
 type Customer360IssuesParams struct {
 	AccountID pgtype.UUID
+	Until     pgtype.Timestamptz
 	Since     pgtype.Timestamptz
 	RowLimit  int32
 	AppIds    []pgtype.UUID
@@ -335,11 +345,13 @@ type Customer360IssuesRow struct {
 
 // Issues whose verified customer includes the tenant in the window, by
 // canonical issue, and issues the owner linked to the tenant (slice 4)
-// that are open or resolved in the window, most recent first. A linked
-// issue with no events of the tenant sorts by its last occurrence.
+// that were open at some time in the window: first seen before its end and
+// not resolved before its start. Most recent first; a linked issue with no
+// events of the tenant sorts by its last occurrence.
 func (q *Queries) Customer360Issues(ctx context.Context, db DBTX, arg Customer360IssuesParams) ([]Customer360IssuesRow, error) {
 	rows, err := db.Query(ctx, customer360Issues,
 		arg.AccountID,
+		arg.Until,
 		arg.Since,
 		arg.RowLimit,
 		arg.AppIds,

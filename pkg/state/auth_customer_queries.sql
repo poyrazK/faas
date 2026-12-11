@@ -51,3 +51,27 @@ LIMIT sqlc.arg(row_limit);
 SELECT status, count(*)::bigint AS orgs FROM auth_customer_orgs
 WHERE app_id = sqlc.arg(app_id) AND account_id = sqlc.arg(account_id)
 GROUP BY status;
+
+-- name: AuthCustomerTenantGet :one
+-- The tenant a linked organization follows.
+SELECT id, account_id, external_ref, name, status, created_at, updated_at FROM platform_tenants
+WHERE account_id = sqlc.arg(account_id) AND id = sqlc.arg(id);
+
+-- name: AuthCustomerTenantByRef :one
+-- A tenant that already uses the organization's ID as its external ref.
+SELECT id, account_id, external_ref, name, status, created_at, updated_at FROM platform_tenants
+WHERE account_id = sqlc.arg(account_id) AND external_ref = sqlc.arg(external_ref);
+
+-- name: AuthCustomerTenantCount :one
+SELECT count(*)::bigint FROM platform_tenants WHERE account_id = sqlc.arg(account_id);
+
+-- name: AuthCustomerTenantCreate :one
+INSERT INTO platform_tenants (account_id, external_ref, name)
+VALUES (sqlc.arg(account_id), sqlc.arg(external_ref), sqlc.arg(name))
+RETURNING id, account_id, external_ref, name, status, created_at, updated_at;
+
+-- name: AuthCustomerTenantSuspend :one
+-- Suspends the tenant; no row when it is already suspended.
+UPDATE platform_tenants SET status = 'suspended', updated_at = now()
+WHERE account_id = sqlc.arg(account_id) AND id = sqlc.arg(id) AND status <> 'suspended'
+RETURNING id, account_id, external_ref, name, status, created_at, updated_at;

@@ -225,9 +225,11 @@ shown and no exchange rate is applied. A part that cannot be read is named in
    collapsed bucket row is not one request, so collapse clears it, as it
    clears the public request ID), and apid stores the digest
    (`request_telemetry.subject_digest`) only on single-request rows with a
-   tenant, caching each account's key in memory. An issue event whose request
-   ID has no audited user takes the digest from the one exact telemetry row
-   of its trace that names its tenant. Requests that are neither audited nor
+   tenant, caching each account's key once the transaction that wrote it
+   commits. An issue event whose request ID has no audit row takes the digest
+   from its trace, when the trace has exactly one telemetry row, that row
+   records one request and it names the event's tenant; an audit row without
+   a user settles it, and the event counts no one. Requests that are neither audited nor
    kept as exact telemetry carry no user, so the count stays a lower bound.
 4. **Issue links and notice:** 4a (built): `issue_customer_links`,
    `gregale debug issue customers link|unlink|list` and its endpoints,

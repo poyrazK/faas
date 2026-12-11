@@ -81,9 +81,13 @@ func TestPgIssueCustomerLinks(t *testing.T) {
 
 	// The 360 view lists and marks the linked issue, even for the manual
 	// customer with no events of its own.
-	issues, err := s.Customer360Issues(ctx, account.ID, manual, []string{app.ID}, now.Add(-time.Hour), 10)
+	issues, err := s.Customer360Issues(ctx, account.ID, manual, []string{app.ID}, now.Add(-time.Hour), now.Add(time.Hour), 10)
 	if err != nil || len(issues) != 1 || !issues[0].Linked || issues[0].Events != 0 {
 		t.Fatalf("360 issues of the manual customer: %+v, %v", issues, err)
+	}
+	// Not in a window that ended before the issue was first seen.
+	if issues, err := s.Customer360Issues(ctx, account.ID, manual, []string{app.ID}, now.Add(-2*time.Hour), now.Add(-time.Hour), 10); err != nil || len(issues) != 0 {
+		t.Fatalf("360 issues of an earlier window: %+v, %v", issues, err)
 	}
 
 	// Unlink one; issue.resolved carries the other two, IDs and refs only.

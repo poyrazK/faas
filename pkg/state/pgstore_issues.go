@@ -620,10 +620,12 @@ func issueMakeGroupRoom(ctx context.Context, q *sqlc.Queries, tx sqlc.DBTX, app 
 }
 
 // issueSubjectDigest is the end user behind the event (ADR-20261209093623
-// slices 3b, 3c): the digest on the request audit row of its request ID, or
-// else on the exact telemetry row of its trace ID, only when that row names
-// tenant and is the only match. Otherwise it is nil and the event counts no
-// user.
+// slices 3b, 3c): the digest on the request audit row of its request ID, or,
+// only when the request has no audit row, on the telemetry row of its trace
+// ID. Either row must be the only one of its request or trace, name the
+// tenant and, for telemetry, record a single request. An audit row without a
+// digest settles it: the event counts no user rather than borrowing one from
+// the trace.
 func issueSubjectDigest(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, in RecordIssueParams, tenant pgtype.UUID) ([]byte, error) {
 	if !tenant.Valid {
 		return nil, nil
@@ -632,23 +634,26 @@ func issueSubjectDigest(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, in R
 	since, until := issueTime(in.Event.OccurredAt.Add(-api.IssueMaxClockSkew)), issueTime(in.Event.OccurredAt.Add(api.IssueMaxClockSkew))
 	if in.Event.RequestID != "" {
 		rows, err := q.IssueRequestSubjectDigest(ctx, db, sqlc.IssueRequestSubjectDigestParams{AccountID: issueUUID(c.AccountID), AppID: issueUUID(c.AppID),
-			DeploymentID: issueUUID(c.DeploymentID), RequestID: in.Event.RequestID, TenantID: tenant, Since: since, Until: until})
+			DeploymentID: issueUUID(c.DeploymentID), RequestID: in.Event.RequestID, Since: since, Until: until})
 		if err != nil || len(rows) > 1 {
 			return nil, err
 		}
 		if len(rows) == 1 {
-			return rows[0], nil
+			if rows[0].PlatformTenantID != tenant {
+				return nil, nil
+			}
+			return rows[0].SubjectDigest, nil
 		}
 	}
 	if in.Event.TraceID == "" {
 		return nil, nil
 	}
 	rows, err := q.IssueTraceSubjectDigest(ctx, db, sqlc.IssueTraceSubjectDigestParams{AccountID: issueUUID(c.AccountID), AppID: issueUUID(c.AppID),
-		DeploymentID: issueUUID(c.DeploymentID), TraceID: pgtype.Text{String: in.Event.TraceID, Valid: true}, TenantID: tenant, Since: since, Until: until})
-	if err != nil || len(rows) != 1 {
+		DeploymentID: issueUUID(c.DeploymentID), TraceID: pgtype.Text{String: in.Event.TraceID, Valid: true}, Since: since, Until: until})
+	if err != nil || len(rows) != 1 || rows[0].Count != 1 || rows[0].PlatformTenantID != tenant {
 		return nil, err
 	}
-	return rows[0], nil
+	return rows[0].SubjectDigest, nil
 }
 
 func issueAttribution(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, in RecordIssueParams) (pgtype.UUID, pgtype.UUID, error) {

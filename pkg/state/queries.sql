@@ -13081,20 +13081,20 @@ WHERE account_id=sqlc.arg(account_id) AND app_id=sqlc.arg(app_id) AND deployment
 AND request_id=sqlc.arg(request_id) AND occurred_at >= sqlc.arg(since) AND occurred_at <= sqlc.arg(until) LIMIT 2;
 
 -- name: IssueRequestSubjectDigest :many
--- The end user behind an issue's request (ADR-20261209093623 slice 3b): only
--- from the audit row that names the same tenant.
-SELECT subject_digest FROM request_audit_events
+-- The end user behind an issue's request (ADR-20261209093623 slice 3b): every
+-- audit row of the request, with or without a digest, so the caller can tell
+-- a request that names no user from one that has no audit row.
+SELECT subject_digest, platform_tenant_id FROM request_audit_events
 WHERE account_id=sqlc.arg(account_id) AND app_id=sqlc.arg(app_id) AND deployment_id=sqlc.arg(deployment_id)
-AND request_id=sqlc.arg(request_id) AND occurred_at >= sqlc.arg(since) AND occurred_at <= sqlc.arg(until)
-AND platform_tenant_id=sqlc.arg(tenant_id) AND subject_digest IS NOT NULL LIMIT 2;
+AND request_id=sqlc.arg(request_id) AND occurred_at >= sqlc.arg(since) AND occurred_at <= sqlc.arg(until) LIMIT 2;
 
 -- name: IssueTraceSubjectDigest :many
--- The end user behind an issue's trace (ADR-20261209093623 slice 3c): only an
--- exact single-request telemetry row that names the same tenant.
-SELECT subject_digest FROM request_telemetry
+-- The end user behind an issue's trace (ADR-20261209093623 slice 3c): every
+-- telemetry row of the trace, so the caller uses one only when it is the
+-- trace's sole row, records a single request and names the same tenant.
+SELECT subject_digest, platform_tenant_id, count FROM request_telemetry
 WHERE account_id=sqlc.arg(account_id) AND app_id=sqlc.arg(app_id) AND deployment_id=sqlc.arg(deployment_id)
-AND trace_id=sqlc.arg(trace_id) AND count=1 AND received_at >= sqlc.arg(since) AND received_at <= sqlc.arg(until)
-AND platform_tenant_id=sqlc.arg(tenant_id) AND subject_digest IS NOT NULL LIMIT 2;
+AND trace_id=sqlc.arg(trace_id) AND received_at >= sqlc.arg(since) AND received_at <= sqlc.arg(until) LIMIT 2;
 
 -- name: IssueRequestTraceJournal :many
 SELECT trace_id FROM request_id_journal WHERE account_id=sqlc.arg(account_id) AND app_id=sqlc.arg(app_id)

@@ -45134,10 +45134,9 @@ func (q *Queries) IssueRequestAttribution(ctx context.Context, db DBTX, arg Issu
 }
 
 const issueRequestSubjectDigest = `-- name: IssueRequestSubjectDigest :many
-SELECT subject_digest FROM request_audit_events
+SELECT subject_digest, platform_tenant_id FROM request_audit_events
 WHERE account_id=$1 AND app_id=$2 AND deployment_id=$3
-AND request_id=$4 AND occurred_at >= $5 AND occurred_at <= $6
-AND platform_tenant_id=$7 AND subject_digest IS NOT NULL LIMIT 2
+AND request_id=$4 AND occurred_at >= $5 AND occurred_at <= $6 LIMIT 2
 `
 
 type IssueRequestSubjectDigestParams struct {
@@ -45147,12 +45146,17 @@ type IssueRequestSubjectDigestParams struct {
 	RequestID    string
 	Since        pgtype.Timestamptz
 	Until        pgtype.Timestamptz
-	TenantID     pgtype.UUID
 }
 
-// The end user behind an issue's request (ADR-20261209093623 slice 3b): only
-// from the audit row that names the same tenant.
-func (q *Queries) IssueRequestSubjectDigest(ctx context.Context, db DBTX, arg IssueRequestSubjectDigestParams) ([][]byte, error) {
+type IssueRequestSubjectDigestRow struct {
+	SubjectDigest    []byte
+	PlatformTenantID pgtype.UUID
+}
+
+// The end user behind an issue's request (ADR-20261209093623 slice 3b): every
+// audit row of the request, with or without a digest, so the caller can tell
+// a request that names no user from one that has no audit row.
+func (q *Queries) IssueRequestSubjectDigest(ctx context.Context, db DBTX, arg IssueRequestSubjectDigestParams) ([]IssueRequestSubjectDigestRow, error) {
 	rows, err := db.Query(ctx, issueRequestSubjectDigest,
 		arg.AccountID,
 		arg.AppID,
@@ -45160,19 +45164,18 @@ func (q *Queries) IssueRequestSubjectDigest(ctx context.Context, db DBTX, arg Is
 		arg.RequestID,
 		arg.Since,
 		arg.Until,
-		arg.TenantID,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := [][]byte{}
+	items := []IssueRequestSubjectDigestRow{}
 	for rows.Next() {
-		var subject_digest []byte
-		if err := rows.Scan(&subject_digest); err != nil {
+		var i IssueRequestSubjectDigestRow
+		if err := rows.Scan(&i.SubjectDigest, &i.PlatformTenantID); err != nil {
 			return nil, err
 		}
-		items = append(items, subject_digest)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -45482,10 +45485,9 @@ func (q *Queries) IssueTokenStillValid(ctx context.Context, db DBTX, arg IssueTo
 }
 
 const issueTraceSubjectDigest = `-- name: IssueTraceSubjectDigest :many
-SELECT subject_digest FROM request_telemetry
+SELECT subject_digest, platform_tenant_id, count FROM request_telemetry
 WHERE account_id=$1 AND app_id=$2 AND deployment_id=$3
-AND trace_id=$4 AND count=1 AND received_at >= $5 AND received_at <= $6
-AND platform_tenant_id=$7 AND subject_digest IS NOT NULL LIMIT 2
+AND trace_id=$4 AND received_at >= $5 AND received_at <= $6 LIMIT 2
 `
 
 type IssueTraceSubjectDigestParams struct {
@@ -45495,12 +45497,18 @@ type IssueTraceSubjectDigestParams struct {
 	TraceID      pgtype.Text
 	Since        pgtype.Timestamptz
 	Until        pgtype.Timestamptz
-	TenantID     pgtype.UUID
 }
 
-// The end user behind an issue's trace (ADR-20261209093623 slice 3c): only an
-// exact single-request telemetry row that names the same tenant.
-func (q *Queries) IssueTraceSubjectDigest(ctx context.Context, db DBTX, arg IssueTraceSubjectDigestParams) ([][]byte, error) {
+type IssueTraceSubjectDigestRow struct {
+	SubjectDigest    []byte
+	PlatformTenantID pgtype.UUID
+	Count            int32
+}
+
+// The end user behind an issue's trace (ADR-20261209093623 slice 3c): every
+// telemetry row of the trace, so the caller uses one only when it is the
+// trace's sole row, records a single request and names the same tenant.
+func (q *Queries) IssueTraceSubjectDigest(ctx context.Context, db DBTX, arg IssueTraceSubjectDigestParams) ([]IssueTraceSubjectDigestRow, error) {
 	rows, err := db.Query(ctx, issueTraceSubjectDigest,
 		arg.AccountID,
 		arg.AppID,
@@ -45508,19 +45516,18 @@ func (q *Queries) IssueTraceSubjectDigest(ctx context.Context, db DBTX, arg Issu
 		arg.TraceID,
 		arg.Since,
 		arg.Until,
-		arg.TenantID,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := [][]byte{}
+	items := []IssueTraceSubjectDigestRow{}
 	for rows.Next() {
-		var subject_digest []byte
-		if err := rows.Scan(&subject_digest); err != nil {
+		var i IssueTraceSubjectDigestRow
+		if err := rows.Scan(&i.SubjectDigest, &i.PlatformTenantID, &i.Count); err != nil {
 			return nil, err
 		}
-		items = append(items, subject_digest)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

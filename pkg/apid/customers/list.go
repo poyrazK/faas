@@ -251,7 +251,7 @@ func (l *lister) issues() {
 	for _, a := range apps {
 		ids = append(ids, a.ID)
 	}
-	if l.in.Issues, err = store.Customer360AccountIssueCounts(l.ctx, l.acct.ID, ids, l.start); err != nil {
+	if l.in.Issues, err = store.Customer360AccountIssueCounts(l.ctx, l.acct.ID, ids, l.start, l.end); err != nil {
 		l.missing(PartIssues, err)
 	}
 }
