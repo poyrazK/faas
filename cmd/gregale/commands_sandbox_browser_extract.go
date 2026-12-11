@@ -19,7 +19,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxBrowserExtractUsage = "usage: gregale sandbox browser extract <sandbox-id> --integration ID --model MODEL " +
+const sandboxBrowserExtractUsage = "usage: gregale sandbox browser data extract <sandbox-id> --integration ID --model MODEL " +
 	"--schema JSON|@FILE|- [--instruction TEXT] [--selector CSS]"
 
 func cmdSandboxBrowserExtract(args []string) int {
