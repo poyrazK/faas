@@ -152,7 +152,7 @@ See [Plans and pricing](plans.md#at-a-glance).
 
 HTTP 410 Gone · App deleted; App was deleted while wake was in flight
 
-See [Alerts](alerts.md), [Crons](crons.md).
+See [Verify and handle alert webhooks](alerts-webhooks.md), [Alerts](alerts.md), [Crons](crons.md).
 
 ### `app_has_borrowed_bucket_bindings`
 
@@ -198,7 +198,7 @@ HTTP 403 Forbidden · App too large
 
 The built app is larger than your plan's app filesystem
 
-See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Next.js app](deploy-nextjs.md), [Deploy a Spring Boot app](deploy-spring-boot.md).
+See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Fix a container that runs in Docker but not on Gregale](container-troubleshooting.md), [Deploy a Next.js app](deploy-nextjs.md).
 
 ### `app_log_drain_invalid`
 
@@ -602,7 +602,7 @@ HTTP 409 Conflict · No PostgreSQL capture binding selected
 
 HTTP 403 Forbidden · Challenge required
 
-See [Edge rules](edge-rules.md), [Security](security.md).
+See [Block bots and scrapers with a browser challenge](browser-challenge.md), [Edge rules](edge-rules.md), [Security](security.md).
 
 ### `cli_auth_code_pending`
 
@@ -980,7 +980,7 @@ HTTP 405 Method Not Allowed · Dry-run is POST-only; use POST /v1/apps/{slug}/op
 
 HTTP 422 Unprocessable Entity · Edge feature not released
 
-See [Security](security.md).
+See [Block bots and scrapers with a browser challenge](browser-challenge.md), [Security](security.md), [Add a web application firewall (WAF) to your app](waf.md).
 
 ### `edge_overloaded`
 
@@ -1006,7 +1006,7 @@ HTTP 404 Not Found · Edge rule list not found
 
 HTTP 503 Service Unavailable · Endpoint in maintenance
 
-See [Edge rules](edge-rules.md).
+See [Show a maintenance response for part of an app](edge-maintenance.md), [Edge rules](edge-rules.md).
 
 ### `edge_rule_not_found`
 
@@ -1388,7 +1388,7 @@ HTTP 503 Service Unavailable · Gateway overloaded
 
 HTTP 403 Forbidden · Country not allowed; Country denied
 
-See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+See [Block or allow countries](edge-geo-blocking.md), [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
 ### `github_account_conflict`
 
@@ -1568,7 +1568,7 @@ See [Errors](errors.md).
 
 The response's `title` and `detail` describe the failure.
 
-See [Security](security.md).
+See [Block deploys that fail security checks](deploy-security-guard.md), [Security](security.md).
 
 ### `image_base_changed`
 
@@ -1584,7 +1584,7 @@ HTTP 403 Forbidden · Egress denied
 
 HTTP 422 Unprocessable Entity
 
-See [Container compatibility](container-compatibility.md).
+See [Container compatibility](container-compatibility.md), [Fix a container that runs in Docker but not on Gregale](container-troubleshooting.md).
 
 ### `image_not_found`
 
@@ -1900,7 +1900,7 @@ See [CLI guide](cli-setup.md).
 
 HTTP 403 Forbidden · IP address not allowed; IP denied; IP not allowed
 
-See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+See [Allow or block IP addresses](edge-ip-rules.md), [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
 ## J
 
@@ -3206,7 +3206,7 @@ See [Registry credentials](registry-credentials.md).
 
 HTTP 402 Payment Required · Basic public-URL auth is not available on this plan
 
-See [Authentication](auth.md#app-access-control).
+See [Authentication](auth.md#app-access-control), [Make an app private: API key, password or IP allowlist](app-access-control.md).
 
 ### `plan_public_auth_bearer_not_allowed`
 
@@ -3218,7 +3218,7 @@ See [Authentication](auth.md#app-access-control).
 
 HTTP 403 Forbidden · Plan doesn't allow a public-auth IP allowlist
 
-See [Authentication](auth.md#app-access-control).
+See [Authentication](auth.md#app-access-control), [Make an app private: API key, password or IP allowlist](app-access-control.md).
 
 ### `plan_queue_backlog_bytes`
 
@@ -3836,7 +3836,7 @@ HTTP 409 Conflict · Rollback undo unavailable
 
 HTTP 409 Conflict · No workloads selected
 
-See [Deploy a multi-service app](multi-service-apps.md).
+See [Deploy a Docker Compose project or monorepo](compose-deploy.md).
 
 ### `project_services_call_each_other`
 
@@ -3978,7 +3978,7 @@ HTTP 503 Service Unavailable · Request admission unavailable
 
 HTTP 429 Too Many Requests · Rate limit exceeded; Pre-auth rate limit exceeded
 
-See [Edge rules](edge-rules.md).
+See [Rate limit an API without changing code](edge-rate-limits.md), [Edge rules](edge-rules.md), [Limit failed login attempts](login-rate-limits.md).
 
 ### `realtime_connection_limit`
 
@@ -4306,7 +4306,7 @@ See [Functions and runtimes](functions.md).
 
 HTTP 422 Unprocessable Entity · Invalid request
 
-See [Edge rules](edge-rules.md).
+See [Validate request bodies with JSON Schema at the edge](edge-request-validation.md), [Edge rules](edge-rules.md).
 
 ### `reset_token_expired`
 
@@ -4534,7 +4534,7 @@ HTTP 410 Gone · Secret entry unavailable
 
 HTTP 409 Conflict · Secret group key conflict
 
-See [Secrets](secrets.md).
+See [Share one secret across several apps](secret-groups.md), [Secrets](secrets.md).
 
 ### `secret_group_linked`
 
@@ -4552,7 +4552,7 @@ HTTP 404 Not Found · Secret group value not found
 
 HTTP 400 Bad Request · Invalid secret key
 
-See [Secrets](secrets.md).
+See [Secrets](secrets.md), [Add, change and remove secrets for an app](secrets-set.md).
 
 ### `secret_not_found`
 
@@ -4604,7 +4604,7 @@ See [Secrets](secrets.md).
 
 HTTP 403 Forbidden or 409 Conflict or 503 Service Unavailable · App is security quarantined; Security posture blocks this deploy
 
-See [Security](security.md#app-deploy-guard).
+See [Security](security.md#app-deploy-guard), [Block deploys that fail security checks](deploy-security-guard.md).
 
 ### `security_quarantine_recovery_blocked`
 
@@ -4722,7 +4722,7 @@ See [Deploy from a GitHub source ref](source-ref.md#failure-modes).
 
 HTTP 413 Request Entity Too Large · Source too large; Entry too large; Image too large
 
-See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md).
+See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Docker image](container-deploy-image.md), [Fix a container that runs in Docker but not on Gregale](container-troubleshooting.md).
 
 ### `stage_dependency_restore_failed`
 
@@ -5124,7 +5124,7 @@ See [Authentication](auth.md#email-verification), [Errors](errors.md).
 
 HTTP 403 Forbidden · Request blocked
 
-See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md), [Add a web application firewall (WAF) to your app](waf.md).
 
 ### `waf_emergency_network_limited`
 
