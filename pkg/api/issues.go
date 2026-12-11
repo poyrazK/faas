@@ -96,8 +96,12 @@ type Issue struct {
 // in the standard 24-hour inbox window.
 type IssueImpactSummary struct {
 	IdentifiedCustomers int64 `json:"identified_customers"`
-	ObservedEvents      int64 `json:"observed_events"`
-	UnattributedEvents  int64 `json:"unattributed_events"`
+	// IdentifiedUsers counts the distinct end users of verified customers,
+	// known by the digest of a JWT rule's sub (ADR-20261209093623). It
+	// counts only occurrences whose request was audited.
+	IdentifiedUsers    int64 `json:"identified_users,omitempty"`
+	ObservedEvents     int64 `json:"observed_events"`
+	UnattributedEvents int64 `json:"unattributed_events"`
 	// UnknownHTTPBatches is the number of legacy HTTP records whose original
 	// folded weight was not stored. ObservedEvents is then a lower bound.
 	UnknownHTTPBatches int64 `json:"unknown_http_batches,omitempty"`
@@ -237,6 +241,7 @@ type IssueImpact struct {
 	WindowStart         time.Time `json:"window_start"`
 	WindowEnd           time.Time `json:"window_end"`
 	IdentifiedCustomers int64     `json:"identified_customers"`
+	IdentifiedUsers     int64     `json:"identified_users,omitempty"`
 	ObservedEvents      int64     `json:"observed_events"`
 	UnattributedEvents  int64     `json:"unattributed_events"`
 	UnknownHTTPBatches  int64     `json:"unknown_http_batches,omitempty"`

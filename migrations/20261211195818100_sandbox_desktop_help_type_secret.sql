@@ -1,4 +1,4 @@
--- filename: 20261211171809100_sandbox_desktop_help_type_secret.sql
+-- filename: 20261211195818100_sandbox_desktop_help_type_secret.sql
 -- migration-compat: expand
 
 -- +goose Up

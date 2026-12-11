@@ -1,7 +1,7 @@
--- filename: 20261211171809200_sandbox_desktop_help_type_secret_validate.sql
+-- filename: 20261211195818200_sandbox_desktop_help_type_secret_validate.sql
 -- migration-compat: expand
 -- ADR-20261124075005 amendment 27: validates the kind CHECK added NOT VALID
--- by 20261211171809100, then drops the previous kind CHECK, which refuses
+-- by 20261211195818100, then drops the previous kind CHECK, which refuses
 -- desktop_request_help and desktop_type_secret. Each step is its own
 -- transaction, so the validation scans under a lock that never blocks
 -- writes, and only the drop takes a brief exclusive lock.
@@ -18,7 +18,7 @@ ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v11_c
 -- +goose Down
 SET lock_timeout = '5s';
 -- The previous kind CHECK comes back NOT VALID: desktop_request_help and
--- desktop_type_secret rows may exist until 20261211171809100's down deletes
+-- desktop_type_secret rows may exist until 20261211195818100's down deletes
 -- them.
 -- +goose StatementBegin
 DO $actions$

@@ -1,4 +1,4 @@
--- filename: 20261211171809300_sandbox_desktop_help_challenges.sql
+-- filename: 20261211195818300_sandbox_desktop_help_challenges.sql
 -- migration-compat: expand
 
 -- +goose Up
