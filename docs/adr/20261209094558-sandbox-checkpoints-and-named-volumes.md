@@ -265,7 +265,7 @@ Not built yet:
 
 Rollout steps 3–5 (§6) are built behind `FAAS_SANDBOX_NAMED_VOLUMES` (with `FAAS_SANDBOX_PERSISTENT`). Where they differ from §2:
 
-- **Schema:** migration `20261210185718300` adds `sandbox_named_volumes` (the writer lease is `writer_session_id`, unique), `sandbox_named_volume_versions` and `sandbox_session_volume_attachments` (with each attachment's drive `position`). New tables only, `sandbox_checkpoint_volumes` (§2.5) among them.
+- **Schema:** migration `20261211060332300` adds `sandbox_named_volumes` (the writer lease is `writer_session_id`, unique), `sandbox_named_volume_versions` and `sandbox_session_volume_attachments` (with each attachment's drive `position`). New tables only, `sandbox_checkpoint_volumes` (§2.5) among them.
 - **Routes:**
   - `POST|GET /v1/sandbox-volumes`;
   - `GET|PATCH|DELETE /v1/sandbox-volumes/{id}` (id or name);
