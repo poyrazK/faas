@@ -164,7 +164,14 @@ and skips when browsers are off; with an operator's proxy
 (`GREGALE_E2E_EGRESS_PROXY_URL`, `GREGALE_E2E_EGRESS_PROXY_IP`, optional
 `GREGALE_E2E_IP_ECHO_URL`) it registers it with `gregale sandbox browser
 proxies add`, starts a web session through it and sees the proxy's address
-from a command and from the browser.
+from a command and from the browser. `TestHeadlessAgentSandbox`
+(ADR-20261208082038, ADR-20261209153953, full tier) checks that a dry-run
+`gregale mcp connect --headless` prints the sandbox hint, then uses the key
+that `--toolsets sandbox` mints (`agent`, `sandboxes:write`). Over Gregale MCP
+the key lists the sandbox tools and no deploy tools; it writes a file, runs a
+command that reads it and reads the result back. The test also checks that
+the key cannot create an app, that the session records `created_by_key_id`,
+and that revoking the key closes the running session with `key_revoked`.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not
