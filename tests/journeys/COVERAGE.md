@@ -111,7 +111,7 @@ view: the SDK refresh error and the workload-identity and runtime-flags
 statuses. Subject units, ratio, percentile, bandit and segment results stay
 with the apidserver tests.
 `TestFlagsSDKs` runs the same contract against the Python and Go flags
-SDKs (`sdk/python/faas_sdk/preview/flags.py`, `sdk/go`), each in its own
+SDKs (`sdk/python/gregale/preview/flags.py`, `sdk/go`), each in its own
 one-service project built from the repository's source: the SDK's variant
 matches `flag inspect`, `track()` accepts a verified customer's conversion
 and drops nothing, and a kill serves the fallback until it is unset.
@@ -166,6 +166,15 @@ and skips when browsers are off; with an operator's proxy
 proxies add`, starts a web session through it and sees the proxy's address
 from a command and from the browser.
 
+`TestSandboxEvents` (full tier, ADR-20261210083328) deploys
+`testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
+(`sandbox.ready`, `sandbox.ended`), points an account webhook receiver
+(`sandbox.ended`, CloudEvents format) at the same function, opens and closes a
+labelled session, and checks the function's log for `sandbox.ready` and
+`sandbox.ended` from the bus and `sandbox.ended` as a signed webhook, each
+carrying the session's label. It skips where events, account webhooks or
+sessions are not offered.
+
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not
 report `application-auth` hidden (the `application_auth` platform flag), and
@@ -213,7 +222,12 @@ keyless in production, and makes a full environment clone
 keyless binding with no stored key and reads and writes its own bucket with a
 `GRGW` credential, and that `audit` lists no stored-key binding. It skips while
 full environment clones are not admitted on the target (ADR-590), or keyless
-bindings are not released to the account.
+bindings are not released to the account. A full clone also refuses an
+unversioned bucket (`object_versioning_required`), and the production storage
+region has no versioning, so on production it skips. It is a GA check, not a
+beta gate step (ADR-20261210085843 amendment 3); until then
+`TestPGFullCloneCopiesKeylessBindingKeyless` covers the copy against Postgres,
+up to the bucket publication proof that full clones still lack.
 gregale.yaml `keyless: true`, staging bindings and the 30-minute credential
 expiry are not run either.
 

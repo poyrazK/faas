@@ -5,8 +5,8 @@ from __future__ import annotations
 import datetime
 import uuid
 
-from faas_sdk.preview.api.delayed_tasks import list_delayed_tasks
-from faas_sdk.preview.models import (
+from gregale.preview.api.delayed_tasks import list_delayed_tasks
+from gregale.preview.models import (
     DelayedTaskAfterRequest,
     DelayedTaskAfterRequestHeaders,
     DelayedTaskAfterRequestPayload,

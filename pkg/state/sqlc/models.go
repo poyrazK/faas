@@ -3957,6 +3957,8 @@ type ComputeNode struct {
 	WakeBreakerOpenUntil    pgtype.Timestamptz
 	WakeBreakerReason       pgtype.Text
 	CpuPressureUntil        pgtype.Timestamptz
+	// forwardd's overlay target on this node (tcp://host:port), written by vmmd's registration; NULL forwards through vmmd (connection-survival ADR §1).
+	ForwardTargetUrl pgtype.Text
 }
 
 type ComputeNodeDbLogin struct {

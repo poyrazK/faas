@@ -87,7 +87,7 @@ export function generatePipelineTaskTypes(
   const pyNames = names.map((name) => JSON.stringify(name)).join(", ");
   return (
     header +
-    "from typing import Never\nfrom faas_sdk.preview import PipelineTaskClient, PipelineTaskTransport\n" +
+    "from typing import Never\nfrom gregale.preview import PipelineTaskClient, PipelineTaskTransport\n" +
     `\n# Pipeline Task binding SHA-256 ${fingerprint}\n` +
     body +
     reply +

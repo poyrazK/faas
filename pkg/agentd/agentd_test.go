@@ -156,7 +156,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql",
 		"20261210204129100_sandbox_session_close_reason.sql", "20261210204129200_sandbox_session_close_reason_validate.sql",
 		// ADR-20261210094342: live network revisions.
-		"20261210204506100_sandbox_network_revision.sql", "20261210204506200_sandbox_network_revision_validate.sql"} {
+		"20261211091145100_sandbox_network_revision.sql", "20261211091145200_sandbox_network_revision_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

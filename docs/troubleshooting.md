@@ -61,8 +61,15 @@ private registry needs its credentials; see
 
 Code: `build_failed`.
 
-The build log names the step, for example `[build 3/5] RUN npm run build`.
-Run `docker build .` locally to reproduce it.
+The error names the failed step and the line that says why, for example
+`step "[build 3/5] RUN npm run build" failed: …`, and
+`gregale inspect <app> --errors` shows that step's last output lines. Run
+`docker build .` locally to reproduce it.
+
+A step that reads `/run/secrets/<id>` fails with `No such file or directory`
+when the deploy passes no build secret with that id: map the id to an app
+secret under `build.secrets` in `gregale.yaml`
+([Dockerfile builds](deploys.md#dockerfile-builds)).
 
 ### The build ran out of memory or time
 

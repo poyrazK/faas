@@ -876,6 +876,11 @@ const SelfVerifiedRouteFailuresPerIPPerMinute = 30
 // quota.
 const AppWebhookMaxInFlightPerAccount = 16
 
+// AccountWebhookEventFilterMax caps how many events one account webhook
+// receiver's filter may name (ADR-20261210083328). The app_webhooks_scope_chk
+// constraint holds the same number; every account event fits under it.
+const AccountWebhookEventFilterMax = 24
+
 // WebhookSecretRotationOverlap is how long a rotated webhook secret stays
 // valid beside its replacement (ADR-20261101093517): outbound deliveries
 // carry a second signature made with it, and inbound generic endpoints

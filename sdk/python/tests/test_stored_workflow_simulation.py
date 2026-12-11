@@ -3,12 +3,12 @@ import json
 import httpx
 import pytest
 
-from faas_sdk import AuthenticatedClient
-from faas_sdk.preview.api.workflows import simulate_stored_workflow
-from faas_sdk.preview.models.stored_workflow_simulation_step import StoredWorkflowSimulationStep
-from faas_sdk.preview.models.simulate_stored_workflow_request import SimulateStoredWorkflowRequest
-from faas_sdk.preview.models.simulate_stored_workflow_response import SimulateStoredWorkflowResponse
-from faas_sdk.types import UNSET
+from gregale import AuthenticatedClient
+from gregale.preview.api.workflows import simulate_stored_workflow
+from gregale.preview.models.stored_workflow_simulation_step import StoredWorkflowSimulationStep
+from gregale.preview.models.simulate_stored_workflow_request import SimulateStoredWorkflowRequest
+from gregale.preview.models.simulate_stored_workflow_response import SimulateStoredWorkflowResponse
+from gregale.types import UNSET
 
 REQUEST = {
     "definition": {

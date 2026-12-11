@@ -150,7 +150,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261209153953 amendment 1: close reasons.
 		"20261210204129100_sandbox_session_close_reason.sql", "20261210204129200_sandbox_session_close_reason_validate.sql",
 		// ADR-20261210094342: live network revisions.
-		"20261210204506100_sandbox_network_revision.sql", "20261210204506200_sandbox_network_revision_validate.sql"} {
+		"20261211091145100_sandbox_network_revision.sql", "20261211091145200_sandbox_network_revision_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
