@@ -83,7 +83,7 @@ func testCustomerOperationKind(t *testing.T, tg *target, kind customerOperationK
 		}
 	})
 	if kind.job {
-		s.step("create_job", r.createJob)
+		s.step("create_job", func(st *testing.T) { r.createJob(st, t) })
 	}
 	s.step("deploy_starter", r.deployStarter)
 	s.step("tenant_credential", r.mintTenantToken)
@@ -133,19 +133,26 @@ npm install --silent --no-audit --no-fund --ignore-scripts @gregale/sdk-node@0.1
 printf '%s' "$JOURNEY_JOB_SOURCE" > job.mjs
 exec node job.mjs`
 
-// createJob registers the journey's two Jobs: the export, and a copy whose
-// 60 s run timeout is the bounded definition's deadline (job operations take
-// their deadline from the run, not from limits).
-func (r *customerOperationRun) createJob(t *testing.T) {
+// customerOperationBoundedJobTimeout is the bounded Job's run timeout, its
+// definition's deadline (job operations take their deadline from the run, not
+// from limits). The run also installs the SDK, so it leaves that install
+// minutes of room: the cut must land on a claimed, held attempt.
+const customerOperationBoundedJobTimeout = 240 * time.Second
+
+// createJob registers the journey's two Jobs: the export and the bounded
+// copy. Their deletion is registered on the kind's test, not this step's, so
+// they live until every later step has run.
+func (r *customerOperationRun) createJob(t, kind *testing.T) {
 	tg := r.tg
 	r.jobName, r.boundedJob = tg.slug("ops-job"), tg.slug("ops-job-b")
-	for _, job := range []struct{ name, timeout string }{{r.jobName, "300"}, {r.boundedJob, "60"}} {
-		t.Cleanup(func() {
-			if tg.keep && t.Failed() {
+	bounded := strconv.Itoa(int(customerOperationBoundedJobTimeout / time.Second))
+	for _, job := range []struct{ name, timeout string }{{r.jobName, "300"}, {r.boundedJob, bounded}} {
+		kind.Cleanup(func() {
+			if tg.keep && kind.Failed() {
 				return
 			}
-			if res := tg.run(t, time.Minute, "job", "delete", job.name); res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
-				t.Logf("warning: cleanup could not delete job %s (%s)", job.name, res.problem())
+			if res := tg.run(kind, time.Minute, "job", "delete", job.name); res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
+				kind.Logf("warning: cleanup could not delete job %s (%s)", job.name, res.problem())
 			}
 		})
 		tg.ok(t, 2*time.Minute, "job", "create", job.name, "--image", "node:22-bookworm-slim",
@@ -255,12 +262,12 @@ func (r *customerOperationRun) cancelRunning(t *testing.T) {
 }
 
 // deadlineRecovery holds an Operation past its deadline (60 s; for the job
-// kind, its Job's 60 s run timeout). The cut attempt
+// kind, the bounded Job's run timeout). The cut attempt
 // may have had an effect, so the platform asks for reconciliation and the
 // owner records the decision.
 func (r *customerOperationRun) deadlineRecovery(t *testing.T) {
 	id := r.start(t, r.boundedID, customerOperationHold, "deadline")
-	op := r.waitFor(t, id, "requires reconciliation after the deadline", 5*time.Minute, func(op map[string]any) bool {
+	op := r.waitFor(t, id, "requires reconciliation after the deadline", customerOperationBoundedJobTimeout+5*time.Minute, func(op map[string]any) bool {
 		if state := str(op, "state"); state == "succeeded" || state == "failed" || state == "cancelled" {
 			t.Fatalf("deadline cut settled %s (%s) without a recovery decision: %s", state, str(op, "failure_code"), compact(op))
 		}
