@@ -5134,7 +5134,7 @@ func (h *Handler) markFailedOnUnhandledError(ctx context.Context, depID string, 
 		return
 	}
 	switch current.Status {
-	case state.DeployFailed, state.DeployLive, state.DeploySuperseded, state.DeployCancelled:
+	case state.DeployFailed, state.DeployLive, state.DeploySuperseded, state.DeployCancelled, state.DeployBuilt:
 		// Inner path already handled it (or it's a success). The
 		// catch-all must NEVER clobber a terminal-good row.
 		return

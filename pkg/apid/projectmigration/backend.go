@@ -218,7 +218,7 @@ func (b Backend) observe(ctx context.Context, r state.ProjectMigrationRecord) (a
 		if gate := stages.BuildDependencyGate; gate != nil {
 			s.BuildWait = &api.ProjectMigrationBuildWait{Status: gate.Status, Code: gate.Code, Detail: gate.Blocker, DeadlineAt: gate.DeadlineAt}
 		}
-		if d.Status.IsTerminal() {
+		if d.Status.IsTerminal() && d.Status != state.DeployBuilt {
 			s.Status, s.Reason = string(d.Status), ""
 			if s.BuildWait != nil && s.BuildWait.Status == "failed" {
 				s.Reason = s.BuildWait.Code
@@ -244,7 +244,7 @@ func (b Backend) observe(ctx context.Context, r state.ProjectMigrationRecord) (a
 		if build.Status == state.BuildQueued && s.BuildWait != nil && s.BuildWait.Status == "waiting" {
 			s.Status = "waiting"
 		}
-		if d.Status.IsTerminal() {
+		if d.Status.IsTerminal() && d.Status != state.DeployBuilt {
 			out.Status = "attention"
 		}
 		if err := b.evidence(ctx, s); err != nil {

@@ -117,7 +117,7 @@ func waitForProjectApplyTimeouts(ctx context.Context, c *Client, apply api.Apply
 			if waited.buildOK && waited.build.Status != api.BuildStatusSucceeded {
 				apply.Builds[i].Error = "build " + waited.build.Status
 			}
-			if isTerminalDeploymentStatus(waited.deployment.Status) && waited.deployment.Status != statusLive {
+			if isTerminalDeploymentStatus(waited.deployment.Status) && waited.deployment.Status != statusLive && waited.deployment.Status != deploymentStatusBuilt {
 				if waited.deployment.Error != "" {
 					apply.Builds[i].Error = "deployment failed: " + waited.deployment.Error
 				} else {
@@ -131,7 +131,7 @@ func waitForProjectApplyTimeouts(ctx context.Context, c *Client, apply api.Apply
 
 func terminalBuildStatusForDeployment(status string) string {
 	switch status {
-	case statusLive:
+	case statusLive, deploymentStatusBuilt:
 		return api.BuildStatusSucceeded
 	case deploymentStatusCancelled:
 		return api.BuildStatusCancelled
