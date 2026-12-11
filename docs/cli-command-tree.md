@@ -614,6 +614,7 @@ touch them. The tables below map each earlier name.
 | `gregale platform-tenants plan-history` | `gregale api tenant plan history` |
 | `gregale platform-tenants plan-update` | `gregale api tenant plan update` |
 | `gregale platform-tenants plans` | `gregale api tenant plan list` |
+| `gregale platform-tenants ranking` | `gregale api tenant ranking list` |
 | `gregale platform-tenants rate-card-create` | `gregale api tenant rate-card create` |
 | `gregale platform-tenants rate-cards` | `gregale api tenant rate-card list` |
 | `gregale platform-tenants set-plan` | `gregale api tenant plan set` |
