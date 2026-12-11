@@ -1291,6 +1291,14 @@ person solves in the live view. Text answers keep 20,000 characters unless
 with `gregale_run_sandbox_command`. The same calls are kind `mcp` on
 `POST /v1/sandboxes/{id}/actions`, with `tool` and `arguments`.
 
+An agent's harness does not need to poll these sessions. Sessions publish
+`sandbox.ready`, `.paused`, `.resumed` and `.ended`, and jobs, actions and
+browser recordings publish `sandbox.job.finished`, `sandbox.action.finished`
+and `sandbox.recording.finished`, to the account's event bus and to account
+webhooks. Each carries the session's labels, so pass a label on
+`gregale_create_sandbox` to route them. See
+[account webhooks](account-release-webhooks.md#sandbox-events).
+
 ## Build and publish tools
 
 The opt-in `build-tools` catalog connects an agent's source files to Gregale's
