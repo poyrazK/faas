@@ -116,7 +116,7 @@ element descriptions and targets). `browser_click` already takes
 
 ### 7. CLI and Python SDK
 
-`gregale sandbox browser act <session> <kind>` posts any browser action
+`gregale sandbox browser action run <session> <kind>` posts any browser action
 kind with flags for its fields (`--ref`, `--selector`, `--url`, `--text`,
 `--value` repeated, `--path` repeated, `--button`, `--clicks`, `--to-ref`,
 `--to-selector`, `--checked`/`--unchecked`, `--wait-for`, `--wait-ms`,

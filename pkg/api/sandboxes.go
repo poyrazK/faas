@@ -1261,6 +1261,11 @@ type SandboxActionResult struct {
 	ScreenshotURL string `json:"screenshot_url,omitempty"`
 	// PDFURL serves a pdf action's kept PDF (ADR-20261208072512 §3).
 	PDFURL string `json:"pdf_url,omitempty"`
+	// Button and the form fields are a browser action's
+	// (ADR-20261211201414): its selector, click's button and count, drag's
+	// target and check's state.
+	Button string `json:"button,omitempty"`
+	SandboxBrowserForm
 }
 
 // SandboxActionRequest is POST /v1/sandboxes/{id}/actions
