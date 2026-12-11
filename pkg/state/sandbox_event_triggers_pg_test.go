@@ -174,8 +174,17 @@ func TestPg_SandboxEventTriggersPublish(t *testing.T) {
 		if err = rows.Scan(&event, &source, &payload); err != nil {
 			t.Fatal(err)
 		}
-		if source != ids[event] || strings.Contains(payload, "secret") {
-			t.Fatalf("delivery %s: source_event_id %s, bus id %s, payload %s", event, source, ids[event], payload)
+		// The payload's event_id is the bus event's id, so a receiver on both
+		// paths can match them (ADR-20261210083328 amendment 1).
+		var body struct {
+			EventID   string `json:"event_id"`
+			SandboxID string `json:"sandbox_id"`
+		}
+		if err = json.Unmarshal([]byte(payload), &body); err != nil {
+			t.Fatalf("delivery %s payload %s: %v", event, payload, err)
+		}
+		if source != ids[event] || body.EventID != ids[event] || body.SandboxID == "" || strings.Contains(payload, "secret") {
+			t.Fatalf("delivery %s: source_event_id %s, payload event_id %s, bus id %s, payload %s", event, source, body.EventID, ids[event], payload)
 		}
 		delivered = append(delivered, event)
 	}
