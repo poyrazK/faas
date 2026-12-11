@@ -24,7 +24,7 @@ class IssueImpact:
     coverage: str
     identified_users: int | Unset = UNSET
     """Distinct end users of verified customers in this window (window_start to window_end), by JWT sub digest,
-    from audited requests and exact trace samples; a lower bound (ADR-20261209093623)."""
+    from audited requests and exact trace samples; a lower bound."""
     unknown_http_batches: int | Unset = UNSET
     """Legacy HTTP batches in this impact window have unknown folded weights; observed events are a lower bound."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

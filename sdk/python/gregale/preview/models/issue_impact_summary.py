@@ -20,7 +20,7 @@ class IssueImpactSummary:
     unattributed_events: int
     identified_users: int | Unset = UNSET
     """Distinct end users of verified customers, by JWT sub digest, from audited requests and exact trace samples;
-    a lower bound (ADR-20261209093623)."""
+    a lower bound."""
     unknown_http_batches: int | Unset = UNSET
     """Legacy HTTP records with unknown folded weights; observed event counts are lower bounds."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
