@@ -341,8 +341,7 @@ test('typed helpers preserve generated return types and legacy list signatures',
     client.deployments.iterateBuilds({ status: 'invented' });
     // @ts-expect-error pagination limits stay outside generated API parameters
     client.deployments.getBuilds({ maxPages: 2 });
-    // @ts-expect-error preview-only flag management is excluded from the public client.
-    client.flags.getProjectFlags;
+    void client.flags.getProjectFlags;
     // @ts-expect-error preview namespaces stay excluded
     client.queues;
   }

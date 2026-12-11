@@ -264,6 +264,8 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		LegacyEnv:    []string{"FAAS_FLAGS_ENABLED"},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/flags", "PUT /v1/projects/{slug}/environments/{environment}/flags", "POST /v1/projects/{slug}/environments/{environment}/flags/{key}/inspect"},
+		// Beta (ADR-20261210122852): on for every account until an operator writes it.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:         ApplicationAuth,
@@ -541,6 +543,9 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/events"},
 		RetireBy:     "2027-06-30",
+		// Beta (ADR-20261210122852): on for Hobby, Pro and Scale until an operator
+		// writes it. Free has no events to analyze.
+		Default: Definition{Enabled: true, Rules: []Rule{{ID: "beta-plans", Plans: []string{"hobby", "pro", "scale"}, Value: ptrTrue()}}},
 	},
 	{
 		Key:   EdgeFlags,
@@ -551,6 +556,8 @@ var catalog = []Spec{
 		Consumers:  []string{"apid", "gatewayd-internal"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",
+		// Beta (ADR-20261210122852): on for every account until an operator writes it.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:        FlagNotifications,
@@ -564,6 +571,8 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/flags/notifications"},
 		RetireBy:     "2027-06-30",
+		// Beta (ADR-20261210122852): on for every account until an operator writes it.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:        SavedInsights,
@@ -576,6 +585,9 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/saved"},
 		RetireBy:     "2027-06-30",
+		// Beta (ADR-20261210122852): on for Hobby, Pro and Scale until an operator
+		// writes it. Free has no events to analyze.
+		Default: Definition{Enabled: true, Rules: []Rule{{ID: "beta-plans", Plans: []string{"hobby", "pro", "scale"}, Value: ptrTrue()}}},
 	},
 	{
 		Key:   QuietPauseUnbilled,
@@ -961,4 +973,10 @@ func IsConfigKey(configKey string) bool {
 	}
 	_, ok := FlagKeyFromConfigKey(configKey)
 	return ok
+}
+
+// ptrTrue is a rule's value: true, for a default written in the catalog.
+func ptrTrue() *bool {
+	v := true
+	return &v
 }

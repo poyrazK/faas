@@ -31735,6 +31735,914 @@ paths:
           content:
             text/html:
               schema: {type: string}
+  /v1/projects/{slug}/environments/{environment}/flags:
+    parameters:
+      - {$ref: '#/components/parameters/FlagsProjectSlug'}
+      - {$ref: '#/components/parameters/FlagsEnvironment'}
+    get:
+      tags: [flags]
+      operationId: getProjectFlags
+      summary: Read current or historical feature flag configuration.
+      description: Requires operator enablement via FAAS_FLAGS_ENABLED. Account-scoped read credentials only; app deploy tokens cannot read project-wide targeting lists.
+      parameters:
+        - {name: version, in: query, description: Historical version; omit for current., schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: Current or selected historical configuration publication.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeatureFlagVersion'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [flags]
+      operationId: publishProjectFlags
+      summary: Publish an atomic feature flag configuration.
+      description: Requires deploy-write scope and MFA when configured. expected_version zero creates the first version; conflicting writes return 409. Customers must belong to the account. Allocation seeds are immutable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateFeatureFlagsRequest'}
+      responses:
+        '200':
+          description: Newly committed configuration with its assigned version.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeatureFlagVersion'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /v1/projects/{slug}/environments/{environment}/flags/versions:
+    parameters:
+      - {$ref: '#/components/parameters/FlagsProjectSlug'}
+      - {$ref: '#/components/parameters/FlagsEnvironment'}
+    get:
+      tags: [flags]
+      operationId: listProjectFlagVersions
+      summary: List up to 100 immutable configuration versions.
+      description: Returns publication audit metadata in descending order; use before_version to continue history.
+      parameters:
+        - {name: before_version, in: query, description: Exclusive version boundary for older history pages., schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: Configuration history in descending version order.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/FeatureFlagVersion'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/environments/{environment}/flags/lifecycle:
+    parameters:
+      - {$ref: '#/components/parameters/FlagsProjectSlug'}
+      - {$ref: '#/components/parameters/FlagsEnvironment'}
+    get:
+      tags: [flags]
+      operationId: getProjectFlagLifecycle
+      summary: Report each flag's owner, expiry, last change and use.
+      description: "Flags whose attention list is not empty need a decision: expired, expires_soon (within 7 days), stale (serves one value and unchanged for 14 days), never_evaluated (enabled, no decision in 7 days of retained request telemetry) or no_owner. An hourly check also records one flags.lifecycle_attention audit event per flag, reason and configuration version."
+      responses:
+        '200':
+          description: Lifecycle report for the current configuration.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FlagLifecycleReport'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/environments/{environment}/flags/notifications:
+    parameters:
+      - {$ref: '#/components/parameters/FlagsProjectSlug'}
+      - {$ref: '#/components/parameters/FlagsEnvironment'}
+    get:
+      tags: [flags]
+      operationId: getProjectFlagNotifications
+      summary: Read the channels an environment's flag notifications go to.
+      description: "Experiment decisions (ship a variant, keep control) and problems (guardrail rollback, sample ratio mismatch) of experiments without their own channels, a weekly digest of flags that need a decision and flag expiries go to these notification channels. Needs the flag_notifications release."
+      responses:
+        '200':
+          description: The environment's flag notification channels; empty when off.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FlagNotificationSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [flags]
+      operationId: setProjectFlagNotifications
+      summary: Replace the channels an environment's flag notifications go to.
+      description: "Up to 5 of the account's notification channels; an empty list turns the environment's flag notifications off. Queued notifications keep the channels they were queued with."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FlagNotificationSettingsRequest'}
+      responses:
+        '200':
+          description: The environment's new flag notification channels.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FlagNotificationSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/environments/{environment}/flags/rollback:
+    parameters:
+      - {$ref: '#/components/parameters/FlagsProjectSlug'}
+      - {$ref: '#/components/parameters/FlagsEnvironment'}
+    post:
+      tags: [flags]
+      operationId: rollbackProjectFlags
+      summary: Publish a previous flag configuration as a new version.
+      description: Requires the current expected_version and preserves allocation seeds; history remains immutable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RollbackFeatureFlagsRequest'}
+      responses:
+        '200':
+          description: New publication restored from the requested historical configuration.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeatureFlagVersion'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /v1/projects/{slug}/environments/{environment}/flags/{key}/inspect:
+    parameters:
+      - {$ref: '#/components/parameters/FlagsProjectSlug'}
+      - {$ref: '#/components/parameters/FlagsEnvironment'}
+      - {$ref: '#/components/parameters/FlagsKey'}
+    post:
+      tags: [flags]
+      operationId: inspectProjectFlag
+      summary: Explain a current or historical customer decision without exposure.
+      description: Simulates ordered customer rules against the selected immutable configuration; this call records no application exposure.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InspectFeatureFlagRequest'}
+      responses:
+        '200':
+          description: Evaluation explanation for the supplied customer context.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FlagDecision'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/environments/{environment}/flags/{key}/requests:
+    parameters:
+      - {$ref: '#/components/parameters/FlagsProjectSlug'}
+      - {$ref: '#/components/parameters/FlagsEnvironment'}
+      - {$ref: '#/components/parameters/FlagsKey'}
+    get:
+      tags: [flags]
+      operationId: listProjectFlagRequests
+      summary: Inspect retained requests with application-reported flag evidence.
+      description: Debugger entitlement and retention apply. Counts weight collapsed telemetry rows; rows with different decisions remain separate. These are operational observations, not exactly-once exposure counts or causal experiment results.
+      parameters:
+        - {name: customer_id, in: query, description: Verified platform tenant UUID., schema: {type: string, format: uuid}}
+        - {name: value, in: query, description: Filter the evaluated boolean., schema: {type: boolean}}
+        - {name: variant, in: query, description: Filter the selected named variant; mutually exclusive with value., schema: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}}
+        - {name: used, in: query, description: Filter application-reported exposure., schema: {type: boolean}}
+        - {name: since, in: query, description: Lookback clamped to plan retention., schema: {type: string, default: 24h}}
+        - {name: cursor, in: query, description: Cursor from the preceding page; preserve filters., schema: {type: string}}
+      responses:
+        '200':
+          description: Retained request cohort page with stable pagination window.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FlagEvidencePage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/environments/{environment}/flags/{key}/outcomes:
+    parameters:
+      - {$ref: '#/components/parameters/FlagsProjectSlug'}
+      - {$ref: '#/components/parameters/FlagsEnvironment'}
+      - {$ref: '#/components/parameters/FlagsKey'}
+    get:
+      tags: [flags]
+      operationId: getProjectFlagOutcomes
+      summary: Compare retained request outcomes by evaluated flag value.
+      description: Debugger entitlement and retention apply. Counts weight collapsed telemetry rows; used is application-reported. Optional rule and configuration-version filters isolate a targeting decision. HTTP 5xx rates and request-weighted latency percentiles are operational observations, not causal experiment results. Latencies use conservative bucket upper bounds.
+      parameters:
+        - {name: customer_id, in: query, description: Restrict the rollup to one gateway-attributed customer UUID., schema: {type: string, format: uuid}}
+        - {name: rule_id, in: query, description: Restrict the rollup to decisions matched by one targeting rule., schema: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}}
+        - {name: config_version, in: query, description: Restrict the rollup to one immutable flag configuration version., schema: {type: integer, format: int64, minimum: 1}}
+        - {name: since, in: query, description: Aggregation duration capped by the account's debugger retention., schema: {type: string, default: 24h}}
+      responses:
+        '200':
+          description: Bounded retained request outcomes grouped by decision type and value.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FlagOutcomesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/environments/{environment}/flags/{key}/rollout/promote:
+    parameters:
+      - {$ref: '#/components/parameters/FlagsProjectSlug'}
+      - {$ref: '#/components/parameters/FlagsEnvironment'}
+      - {$ref: '#/components/parameters/FlagsKey'}
+    post:
+      tags: [flags]
+      operationId: promoteProjectFlagRollout
+      summary: Promote one progressive flag rollout stage when its health gates pass.
+      description: Requires deploy-write scope and MFA. Evidence is isolated to the target rule and its configured window. A held result is a successful evaluation with no configuration change; latency is the conservative upper bound of retained telemetry buckets.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FlagRolloutPromotionRequest'}
+      responses:
+        '200':
+          description: Stage promotion, health hold, or completed rollout with evidence summary.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FlagRolloutPromotion'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/environments/{environment}/flags/{key}/kill:
+    parameters:
+      - {$ref: '#/components/parameters/FlagsProjectSlug'}
+      - {$ref: '#/components/parameters/FlagsEnvironment'}
+      - {$ref: '#/components/parameters/FlagsKey'}
+    post:
+      tags: [flags]
+      operationId: killProjectFlag
+      summary: Kill one flag on the latest configuration.
+      description: Requires deploy-write scope and MFA. Sets the flag's kill on the latest published configuration, so every evaluation serves the application's fallback. Takes no expected version, re-reads the configuration when another publish wins the race, and is idempotent; changed is false when the flag was already killed. Unlike other flag writes, an agent connection needs no person's approval for it. Revive a flag by publishing the configuration.
+      responses:
+        '200':
+          description: The flag is killed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeatureFlagKillResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/runtime/flags:
+    get:
+      tags: [flags]
+      operationId: getRuntimeFlags
+      summary: Read the live workload’s project-environment flag bundle.
+      description: Requires an RS256 workload identity token with audience gregale:flags from an active app instance. Project and environment are derived from the deployment; query parameters cannot select another scope. Clients advertise runtime evaluation capabilities; a bundle using a capability is withheld from older clients that do not advertise it.
+      parameters:
+        - name: X-Faas-Flags-Capabilities
+          in: header
+          required: false
+          description: Comma-separated optional runtime SDK capabilities. Subject-aware SDKs advertise subject-targeting-v1.
+          schema: {type: string, maxLength: 256}
+      security:
+        - flagsWorkloadIdentity: []
+      responses:
+        '200':
+          description: Runtime configuration for the authenticated workload environment.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FlagsBundle'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '426': {description: Runtime SDK does not support a capability used by the current flag bundle.}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/environments/{environment}/insights/events:
+    get:
+      tags: [flags]
+      operationId: getProjectInsightEvents
+      summary: Read a product analytics event series.
+      description: "Counts, distinct units and summed value of one track() event per time bucket, optionally filtered by properties and broken down by a flag's served value or a property. Requires the product_analytics platform flag and a plan with analytics retention. The range defaults to the last 7 days and is bounded by the plan's analytics retention and AnalyticsQueryMaxDays."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: event, in: query, required: true, description: Event name., schema: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$'}}
+        - {name: interval, in: query, required: false, description: Bucket size., schema: {type: string, enum: [hour, day], default: day}}
+        - {name: unit, in: query, required: false, description: What Units counts., schema: {type: string, enum: [customer, subject], default: customer}}
+        - {name: by, in: query, required: false, description: "Breakdown: flag:KEY or property:KEY.", schema: {type: string, maxLength: 80}}
+        - {name: where, in: query, required: false, description: "Repeatable KEY:VALUE property filter.", schema: {type: array, items: {type: string}}, style: form, explode: true}
+        - {name: from, in: query, required: false, description: Range start (RFC 3339)., schema: {type: string, format: date-time}}
+        - {name: until, in: query, required: false, description: Range end (RFC 3339); defaults to now., schema: {type: string, format: date-time}}
+      responses:
+        '200':
+          description: The event series.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightEventSeries'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/funnel:
+    post:
+      tags: [flags]
+      operationId: postProjectInsightFunnel
+      summary: Compute a product analytics funnel.
+      description: "Read-only. Units that did the steps in order, each step after the previous one, within the window from the first step. A flag breakdown uses the flag value carried by the unit's first-step event."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InsightFunnelRequest'}
+      responses:
+        '200':
+          description: Units and conversion per step, overall and per breakdown value.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightFunnel'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/retention:
+    post:
+      tags: [flags]
+      operationId: postProjectInsightRetention
+      summary: Compute product analytics retention.
+      description: "Read-only. Cohorts units by the period of their first start event and reports which sent the return event in each following period; only ended periods count. The range defaults to the last 28 days."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InsightRetentionRequest'}
+      responses:
+        '200':
+          description: Overall, per-cohort and per-breakdown retention.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightRetention'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/requests:
+    get:
+      tags: [flags]
+      operationId: getProjectInsightRequests
+      summary: Read request telemetry by flag value.
+      description: "Requests, server errors and p95 latency per served value of one flag, from request telemetry and within its retention. The range defaults to the last day."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: flag, in: query, required: true, description: Flag key., schema: {type: string}}
+        - {name: from, in: query, required: false, description: Start of the request telemetry range (RFC 3339); defaults to one day ago., schema: {type: string, format: date-time}}
+        - {name: until, in: query, required: false, description: End of the request telemetry range (RFC 3339); defaults to now., schema: {type: string, format: date-time}}
+      responses:
+        '200':
+          description: Request telemetry per flag value.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightRequests'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/saved:
+    get:
+      tags: [flags]
+      operationId: listProjectSavedInsights
+      summary: List the environment's saved insights.
+      description: "Saved insights with their query, schedule, last scheduled value and alert state. Anyone who can read the project lists them. Requires the saved_insights and product_analytics platform flags."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      responses:
+        '200':
+          description: The environment's saved insights.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedInsightList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [flags]
+      operationId: createProjectSavedInsight
+      summary: Save an insight.
+      description: "Saves an events, funnel or retention query over the last range_days days, with an optional daily or weekly digest and threshold alert sent to the account's notification channels. At most 50 per environment (409 saved_insight_limit)."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SavedInsightRequest'}
+      responses:
+        '201':
+          description: The created saved insight.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedInsight'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/saved/{key}:
+    get:
+      tags: [flags]
+      operationId: getProjectSavedInsight
+      summary: Read one saved insight.
+      description: "A saved insight's query, schedule, last scheduled value, alert state and last error."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: Saved insight key., schema: {type: string}}
+      responses:
+        '200':
+          description: The saved insight.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedInsight'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    put:
+      tags: [flags]
+      operationId: replaceProjectSavedInsight
+      summary: Replace a saved insight.
+      description: "Replaces the query and schedule. Changing the query, range or alert resets the alert state to ok."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: Key of the saved insight to replace., schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SavedInsightRequest'}
+      responses:
+        '200':
+          description: The replaced saved insight.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedInsight'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    delete:
+      tags: [flags]
+      operationId: deleteProjectSavedInsight
+      summary: Delete a saved insight.
+      description: "Its digests and alert stop."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: Key of the saved insight to delete., schema: {type: string}}
+      responses:
+        '204': {description: The saved insight is deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/run:
+    get:
+      tags: [flags]
+      operationId: runProjectSavedInsight
+      summary: Run a saved insight now.
+      description: "Read-only. Runs the saved query over its last range_days days, clamped to the plan's analytics retention, and returns its value and result. format=csv returns a CSV attachment instead: one row per series point, funnel step or retention period."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: Key of the saved insight to run., schema: {type: string}}
+        - {name: format, in: query, required: false, description: "json (default) or csv.", schema: {type: string, enum: [json, csv]}}
+      responses:
+        '200':
+          description: The saved insight's value and result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedInsightResult'}
+            text/csv:
+              schema: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/keys:
+    get:
+      tags: [flags]
+      operationId: listProjectAnalyticsIngestKeys
+      summary: List the environment's analytics ingest keys.
+      description: "Active server and browser ingest keys with their display prefix, allowed origins and last use; never the keys. Requires product analytics on a plan that keeps analytics."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      responses:
+        '200':
+          description: The environment's active ingest keys.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsIngestKeyList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [flags]
+      operationId: createProjectAnalyticsIngestKey
+      summary: Create an analytics ingest key.
+      description: "A server key (gik_s_) is a secret for POST /v1/events from any backend. A browser key (gik_p_) is publishable: analytics events only, from 1 to 10 allowed https origins (http only for localhost). The key is returned once. At most 10 active keys per environment (409 analytics_ingest_key_limit)."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateAnalyticsIngestKeyRequest'}
+      responses:
+        '201':
+          description: The created key, with the key itself.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsIngestKey'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/keys/{id}:
+    delete:
+      tags: [flags]
+      operationId: revokeProjectAnalyticsIngestKey
+      summary: Revoke an analytics ingest key.
+      description: "Events sent with the key are refused from then on."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: id, in: path, required: true, description: Ingest key ID., schema: {type: string, format: uuid}}
+      responses:
+        '204': {description: The key is revoked.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/settings:
+    get:
+      tags: [flags]
+      operationId: getProjectAnalyticsSettings
+      summary: Read the environment's analytics settings.
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      responses:
+        '200':
+          description: The environment's analytics settings.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    patch:
+      tags: [flags]
+      operationId: updateProjectAnalyticsSettings
+      summary: Change the environment's analytics settings.
+      description: "request_events turns each request the environment's apps serve to a verified customer into a gregale.request event (route, method and status properties; latency as the value), from that moment on. Request events count toward the monthly event quota."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateAnalyticsSettingsRequest'}
+      responses:
+        '200':
+          description: The updated settings.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsSettings'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/export:
+    get:
+      tags: [flags]
+      operationId: exportProjectAnalyticsEvents
+      summary: Download the environment's raw analytics events.
+      description: "Read-only. One NDJSON page of up to 10,000 events, oldest id first, within the plan's analytics retention. A full page names the next cursor in the X-Gregale-Next-Cursor header."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: from, in: query, required: false, description: "RFC 3339 start; default 7 days ago.", schema: {type: string, format: date-time}}
+        - {name: until, in: query, required: false, description: "RFC 3339 end; default now.", schema: {type: string, format: date-time}}
+        - {name: event, in: query, required: false, description: Only this event., schema: {type: string}}
+        - {name: cursor, in: query, required: false, description: "The previous page's X-Gregale-Next-Cursor.", schema: {type: string}}
+      responses:
+        '200':
+          description: One page of events, one AnalyticsExportEvent per line.
+          headers:
+            X-Gregale-Next-Cursor:
+              description: The next page's cursor; absent on the last page.
+              schema: {type: string}
+          content:
+            application/x-ndjson:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/export/destinations:
+    get:
+      tags: [flags]
+      operationId: listProjectAnalyticsExportDestinations
+      summary: List the environment's analytics export destinations.
+      description: "Bucket and webhook exports with their progress and last error; never their secrets."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      responses:
+        '200':
+          description: The environment's export destinations.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsExportDestinationList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [flags]
+      operationId: createProjectAnalyticsExportDestination
+      summary: Create an analytics export destination.
+      description: "A bucket (any S3-compatible service) gets each complete UTC day as gzipped NDJSON at <prefix>/environment=<slug>/date=YYYY-MM-DD/events-<n>.ndjson.gz. A webhook gets new events every minute in signed batches of up to 500; its signing secret is returned once. Secrets are sealed at rest; the target must pass the egress check. At most 5 per environment (409 analytics_export_destination_limit)."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateAnalyticsExportDestinationRequest'}
+      responses:
+        '201':
+          description: The created destination.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalyticsExportDestination'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/insights/export/destinations/{name}:
+    delete:
+      tags: [flags]
+      operationId: deleteProjectAnalyticsExportDestination
+      summary: Delete an analytics export destination.
+      description: "Nothing more is sent to it."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: name, in: path, required: true, description: Destination name., schema: {type: string}}
+      responses:
+        '204': {description: The destination is deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/events:
+    options:
+      tags: [flags]
+      operationId: preflightAnalyticsEvents
+      summary: CORS preflight for browser analytics events.
+      description: "Allows POST with Authorization and Content-Type from any origin; the POST itself checks the browser key's allowed origins."
+      security: []
+      responses:
+        '204': {description: The preflight answer.}
+    post:
+      tags: [flags]
+      operationId: postAnalyticsEvents
+      summary: Send analytics events with an ingest key.
+      description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments. Each key sends at most 20 batches a second."
+      security:
+        - analyticsIngestKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IngestEventsRequest'}
+      responses:
+        '200':
+          description: What happened to each ingested event, and this month's event usage.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FlagEventsResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/environments/{environment}/cohorts:
+    get:
+      tags: [flags]
+      operationId: listProjectInsightCohorts
+      summary: List the environment's cohorts.
+      description: "Saved cohorts with their definition, member count, the plan's member bound and the last refresh. Flag rules target a cohort with the gregale.cohort attribute. Requires product analytics."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      responses:
+        '200':
+          description: The environment's cohorts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightCohortList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [flags]
+      operationId: createProjectInsightCohort
+      summary: Save a cohort.
+      description: "Members are computed within a minute, then hourly. At most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale 100,000)."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InsightCohortRequest'}
+      responses:
+        '201':
+          description: The saved cohort, before its first refresh.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightCohort'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/cohorts/{key}:
+    get:
+      tags: [flags]
+      operationId: getProjectInsightCohort
+      summary: Read one cohort.
+      description: "A cohort's definition, member count and last refresh; a failed refresh keeps the previous members and reports refresh_error."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: Cohort key., schema: {type: string}}
+      responses:
+        '200':
+          description: The cohort.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightCohort'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    delete:
+      tags: [flags]
+      operationId: deleteProjectInsightCohort
+      summary: Delete a cohort.
+      description: "Rules that target the cohort stop matching its customers within a minute."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: Key of the cohort to delete., schema: {type: string}}
+      responses:
+        '204': {description: The cohort is deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/projects/{slug}/environments/{environment}/cohorts/{key}/refresh:
+    post:
+      tags: [flags]
+      operationId: refreshProjectInsightCohort
+      summary: Recompute a cohort now.
+      description: "Asks for the cohort's members to be recomputed on the next reconciler pass instead of at the hourly refresh."
+      parameters:
+        - {$ref: '#/components/parameters/FlagsProjectSlug'}
+        - {$ref: '#/components/parameters/FlagsEnvironment'}
+        - {name: key, in: path, required: true, description: Key of the cohort to recompute., schema: {type: string}}
+      responses:
+        '202':
+          description: The refresh is requested.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InsightCohort'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/runtime/flags/events:
+    post:
+      tags: [flags]
+      operationId: postRuntimeFlagEvents
+      summary: Report conversion events for flag experiments.
+      description: "Requires the same workload identity as getRuntimeFlags. Account, app and environment come from the token. Each event names the verified customer of the request it belongs to; events for customers that are not active platform tenants of the account are dropped. Accepted events count against the plan's monthly event quota (FlagEventsPerMonth); events over quota are dropped and counted, never billed."
+      parameters:
+        - name: X-Faas-Flags-Capabilities
+          in: header
+          required: false
+          description: Comma-separated optional runtime SDK capabilities. SDKs that report events advertise track-v1; SDKs that send subject, properties and flags also advertise track-v2.
+          schema: {type: string, maxLength: 256}
+      security:
+        - flagsWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FlagEventsRequest'}
+      responses:
+        '200':
+          description: What happened to each event of the batch, and the month's usage.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FlagEventsResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/apps/{slug}/realtime/endpoints/{id}/principals/messages/{message_id}/receipt:
     parameters:
       - $ref: '#/components/parameters/ManagedRealtimeSlugPath'
@@ -36463,6 +37371,24 @@ components:
         minLength: 3
         maxLength: 33
         pattern: '^[a-z0-9][a-z0-9-]*[a-z0-9]$'
+    FlagsProjectSlug:
+      name: slug
+      in: path
+      required: true
+      description: Project that owns this environment flag configuration.
+      schema: {type: string}
+    FlagsEnvironment:
+      name: environment
+      in: path
+      required: true
+      description: Named environment whose flag configuration is selected.
+      schema: {type: string}
+    FlagsKey:
+      name: key
+      in: path
+      required: true
+      description: Application flag key to evaluate or filter retained evidence.
+      schema: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
     PublicStatusEventID:
       name: public_id
       in: path
@@ -41639,6 +42565,604 @@ components:
           description: Plan fee plus every meter's projected usage charge for the month, in millicents. Present only when every meter has an available forecast; it excludes the components listed in missing_bill_components.
         bill_estimate_available: {type: boolean}
         missing_bill_components: {type: array, items: {type: string}}
+    FlagRule:
+      description: Ordered targeting rule; customer/group and subject constraints combine with AND. Subject rules require a customer or group constraint. Subject IDs are opaque application IDs and are evaluated only after application authentication. Boolean flags require a boolean value; variant flags may omit value to use weighted assignment. Progressive rollout is limited to boolean true rules.
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
+        customers: {type: array, maxItems: 1000, uniqueItems: true, items: {type: string, format: uuid}}
+        group: {type: string, description: Owner-managed customer group key.}
+        subjects: {type: array, minItems: 1, maxItems: 1000, uniqueItems: true, items: {type: string, pattern: '^[!-~]{1,128}$'}, description: "Opaque application subject IDs, matched inside the selected customers/group. Use stable internal IDs, not emails or display names."}
+        rollout: {type: integer, minimum: 0, maximum: 10000, description: "Basis points of eligible customers by default, or eligible subjects when rollout_unit is subject; omitted means all eligible targets."}
+        rollout_unit: {type: string, enum: [customer, subject], description: Allocation unit for rollout percentages. Omitted preserves customer-level allocation. Subject rollout requires a customer or group constraint and an authenticated subject context.}
+        attributes: {type: array, minItems: 1, maxItems: 8, items: {$ref: '#/components/schemas/FlagCondition'}, description: "Request attribute conditions; all must hold. Runtime SDKs need capability attribute-targeting-v1."}
+        progression: {$ref: '#/components/schemas/ProgressiveRollout'}
+        value:
+          oneOf:
+            - {type: boolean}
+            - {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$', description: Directly select a configured variant.}
+        experiment: {$ref: '#/components/schemas/FlagRuleExperiment'}
+    FlagRuleExperiment:
+      description: "The running experiment of a weighted rule, set when the experiment starts and cleared when it stops. Apid writes it; a configuration update must carry it unchanged. Runtime SDKs need capabilities experiment-layers-v1 and subject-exposures-v1."
+      type: object
+      additionalProperties: false
+      required: [key, control, unit]
+      properties:
+        key: {type: string, description: Experiment key.}
+        control: {type: string, description: "The variant held-out customers see."}
+        unit: {type: string, enum: [customer, subject]}
+        layer: {type: string, description: "Exclusive layer whose slice [from, to) the experiment holds."}
+        from: {type: integer, minimum: 0, maximum: 10000}
+        to: {type: integer, minimum: 0, maximum: 10000}
+    FlagHoldout:
+      description: "The environment holdout: basis_points of customers, chosen by seed, see every running experiment's control."
+      type: object
+      additionalProperties: false
+      required: [seed, basis_points]
+      properties:
+        seed: {type: string}
+        basis_points: {type: integer, minimum: 0, maximum: 2000}
+    FlagLayer:
+      description: "An exclusive experiment layer: experiments in one layer hold disjoint slices of its customers (or subjects)."
+      type: object
+      additionalProperties: false
+      required: [key, seed]
+      properties:
+        key: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
+        seed: {type: string}
+    FlagRolloutMetric:
+      description: "Gates an automatic stage on a conversion event: customers the stage serves are compared with every other customer that evaluated the flag. The stage rolls back to 0 when their rate is clearly more than max_decrease lower, and advances only with min_units in each group and no such decrease."
+      type: object
+      additionalProperties: false
+      required: [event]
+      properties:
+        event: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$'}
+        max_decrease: {type: number, minimum: 0, maximum: 1, description: "Tolerated absolute conversion rate decrease; 0 means 0.01."}
+        min_units: {type: integer, minimum: 0, maximum: 1000000, description: "Customers each group needs before a stage advances; 0 means 100."}
+    FlagLifecycleReport:
+      description: Lifecycle of every flag in the current configuration.
+      type: object
+      required: [config_version, generated_at, flags]
+      properties:
+        config_version: {type: integer, format: int64, minimum: 0}
+        generated_at: {type: string, format: date-time}
+        flags: {type: array, items: {$ref: '#/components/schemas/FlagLifecycle'}}
+    FlagLifecycle:
+      description: One flag's owner, expiry, last change and recent use.
+      type: object
+      required: [key, last_changed_version, last_changed_at, serves_one_value, evidence, attention]
+      properties:
+        key: {type: string}
+        owner: {type: string}
+        expires_at: {type: string, format: date}
+        last_changed_version: {type: integer, format: int64, description: "Newest version that changed this flag, within the last 200 versions."}
+        last_changed_at: {type: string, format: date-time}
+        serves_one_value: {type: boolean, description: "True when every request gets the same value (disabled, killed, no rules, or a first rule matching everybody)."}
+        evaluated_requests: {type: integer, format: int64, description: Requests with a decision for this flag in the last 7 days of retained telemetry.}
+        evidence: {type: string, enum: [available, unavailable]}
+        attention: {type: array, items: {type: string, enum: [expired, expires_soon, stale, never_evaluated, no_owner]}}
+    FlagCondition:
+      description: "One request attribute condition. gregale.country (ISO 3166-1 alpha-2) and gregale.ua_family are verified by the gateway; app.<name> attributes are supplied by the application after it authenticates the user. A missing attribute never matches, including not_in. ends_with applies only to app.* attributes."
+      type: object
+      additionalProperties: false
+      required: [attribute, op, values]
+      properties:
+        attribute: {type: string, pattern: '^(gregale\.(country|ua_family)|app\.[a-z][a-z0-9_]{0,31})$'}
+        op: {type: string, enum: [in, not_in, ends_with]}
+        values: {type: array, minItems: 1, maxItems: 100, uniqueItems: true, items: {type: string, pattern: '^[ -~]{1,128}$'}}
+    ProgressiveRollout:
+      description: Health-gated stages for a boolean true rule. Promotion is manual by default; auto_advance opts into server-managed promotion after a full healthy evidence window. The rule rollout must equal stages[current_stage]; stages must strictly increase and end at 10000 basis points.
+      type: object
+      additionalProperties: false
+      required:
+        - stages
+        - current_stage
+        - minimum_used_requests
+        - maximum_http_5xx_rate_basis_points
+        - maximum_p95_latency_ms
+        - window_seconds
+      properties:
+        stages:
+          type: array
+          minItems: 2
+          maxItems: 8
+          items:
+            type: integer
+            minimum: 1
+            maximum: 10000
+          description: Strictly increasing rollout percentages in basis points, ending at 10000.
+        current_stage:
+          type: integer
+          minimum: 0
+          maximum: 7
+          description: Zero-based active stage index.
+        auto_advance:
+          type: boolean
+          default: false
+          description: When true, the platform automatically advances one stage after the full observation window passes all evidence gates. Omitted or false keeps promotion manual.
+        minimum_used_requests:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 100000000
+          description: Minimum application-reported used requests for the targeted rule before promotion.
+        maximum_http_5xx_rate_basis_points:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: Highest allowed 5xx rate for the targeted rule; 100 basis points is one percent.
+        maximum_p95_latency_ms:
+          type: integer
+          minimum: 1
+          maximum: 600000
+          description: Highest allowed conservative p95 latency bucket bound for the targeted rule.
+        window_seconds:
+          type: integer
+          minimum: 60
+          maximum: 604800
+          description: Evidence lookback window; must fit within debugger retention.
+        metric: {$ref: '#/components/schemas/FlagRolloutMetric'}
+    FlagRolloutPromotionRequest:
+      description: Optimistic stage promotion request; an expected-version conflict requires a fresh read.
+      type: object
+      additionalProperties: false
+      required: [expected_version, rule_id]
+      properties:
+        expected_version: {type: integer, format: int64, minimum: 0}
+        rule_id: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
+    FeatureFlagKillResponse:
+      description: A killed flag and the configuration version that holds the kill.
+      type: object
+      additionalProperties: false
+      required: [key, killed, changed, version]
+      properties:
+        key: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
+        killed: {type: boolean, description: Always true.}
+        changed: {type: boolean, description: False when the flag was already killed and no configuration was published.}
+        version: {type: integer, format: int64, minimum: 1}
+    FlagRolloutPromotion:
+      description: Health-gate evaluation for a progressive rollout stage. A held or complete status does not publish a new configuration version.
+      type: object
+      required: [status, flag, rule_id, config_version, current_stage, stage_count, rollout_basis_points, request_count, used_count, http_5xx_count, http_5xx_rate, p95_latency_ms, latency_quantized, minimum_used_requests, maximum_http_5xx_rate_basis_points, maximum_p95_latency_ms]
+      properties:
+        status: {type: string, enum: [held, promoted, complete]}
+        reason: {type: string, enum: [insufficient_used_requests, http_5xx_rate_exceeded, p95_latency_exceeded, all_stages_complete]}
+        flag: {type: string}
+        rule_id: {type: string}
+        config_version: {type: integer, format: int64, minimum: 0, description: "Current version after promotion, unchanged when held or complete."}
+        current_stage: {type: integer, minimum: 1, description: "One-based ordinal of the currently configured stage."}
+        stage_count: {type: integer, minimum: 2}
+        rollout_basis_points: {type: integer, minimum: 1, maximum: 10000, description: "Active rollout percentage in basis points."}
+        next_rollout_basis_points: {type: integer, minimum: 1, maximum: 10000, description: "Next configured percentage after promotion, omitted when already at the final stage."}
+        request_count: {type: integer, format: int64, minimum: 0}
+        used_count: {type: integer, format: int64, minimum: 0}
+        http_5xx_count: {type: integer, format: int64, minimum: 0}
+        http_5xx_rate: {type: number, minimum: 0, maximum: 1, description: "Observed 5xx count divided by the target rule request count."}
+        p95_latency_ms: {type: integer, minimum: 0}
+        latency_quantized: {type: boolean, description: True when p95 came from stored bucket bounds; false when no matching evidence was available.}
+        minimum_used_requests: {type: integer, format: int64, minimum: 1}
+        maximum_http_5xx_rate_basis_points: {type: integer, minimum: 0, maximum: 10000}
+        maximum_p95_latency_ms: {type: integer, minimum: 1}
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+    FlagVariant:
+      description: Variant allocation weight in basis points; all weights on a flag total 10000.
+      type: object
+      additionalProperties: false
+      required: [key, weight]
+      properties:
+        key: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
+        weight: {type: integer, minimum: 0, maximum: 10000}
+    FeatureFlag:
+      description: Application behavior flag; business logic must check it explicitly. Omitted type means boolean for backward compatibility.
+      type: object
+      additionalProperties: false
+      required: [key, enabled, default, rules]
+      properties:
+        key: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
+        description: {type: string, maxLength: 512}
+        type: {type: string, enum: [boolean, variant], default: boolean}
+        enabled: {type: boolean}
+        owner: {type: string, maxLength: 128, description: "Who decides about this flag, for example a team or an email. Not used in evaluation."}
+        expires_at: {type: string, format: date, description: Date after which the lifecycle report marks the flag expired. Not used in evaluation.}
+        killed: {type: boolean, default: false, description: "Forces every evaluation to the application's fallback (reason killed), whatever the default, rules or inherited decisions say. Gregale's gateway also reports killed flags on each request, so a kill applies on the next request. SDKs without capability kill-v1 receive bundles without killed flags."}
+        default:
+          description: Boolean fallback for boolean flags or named fallback variant for variant flags.
+          oneOf:
+            - {type: boolean}
+            - {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
+        seed: {type: string, maxLength: 128, description: Server-supplied stable allocation seed; omit for a new flag.}
+        rules: {type: array, maxItems: 32, items: {$ref: '#/components/schemas/FlagRule'}}
+        variants: {type: array, minItems: 2, maxItems: 16, items: {$ref: '#/components/schemas/FlagVariant'}, description: Required for variant flags; weights must total 10000 basis points.}
+        edge: {$ref: '#/components/schemas/FlagEdge'}
+    FlagEdge:
+      description: "Edge routing of a variant flag: the gateway evaluates the flag for GET and HEAD requests to a routed path and rewrites the path for the decided variant, so apps without an SDK serve it. Verified customers bucket as in an SDK; anonymous visitors by a first-party cookie. Needs the edge_flags platform flag to add or change; runtime bundles leave it out."
+      type: object
+      additionalProperties: false
+      required: [routes]
+      properties:
+        routes: {type: array, minItems: 1, maxItems: 8, items: {$ref: '#/components/schemas/FlagEdgeRoute'}}
+    FlagEdgeRoute:
+      description: "One routed path: /page matches exactly, /prefix/* matches the prefix and everything under it. Variants without an action serve the request unchanged."
+      type: object
+      additionalProperties: false
+      required: [path, variants]
+      properties:
+        path: {type: string, maxLength: 256, pattern: '^/'}
+        variants:
+          type: object
+          minProperties: 1
+          description: Variant key to the action requests decided as that variant get.
+          additionalProperties: {$ref: '#/components/schemas/FlagEdgeAction'}
+    FlagEdgeAction:
+      description: What a variant does to a routed request.
+      type: object
+      additionalProperties: false
+      required: [rewrite]
+      properties:
+        rewrite: {type: string, maxLength: 256, pattern: '^/', description: "The path served instead: the whole path for an exact route, the prefix for a /prefix/* route."}
+    FlagsConfig:
+      description: Complete atomic environment configuration; omitted flags are removed from current evaluation.
+      type: object
+      additionalProperties: false
+      required: [flags, groups]
+      properties:
+        flags: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/FeatureFlag'}}
+        groups:
+          type: object
+          maxProperties: 100
+          additionalProperties: {type: array, maxItems: 1000, uniqueItems: true, items: {type: string, format: uuid}}
+        holdout: {$ref: '#/components/schemas/FlagHoldout'}
+        layers: {type: array, maxItems: 10, items: {$ref: '#/components/schemas/FlagLayer'}}
+    FlagNotificationSettings:
+      description: An environment's flag notification channels.
+      type: object
+      required: [channel_ids]
+      properties:
+        channel_ids: {type: array, maxItems: 5, items: {type: string, format: uuid}, description: "Notification channel IDs; empty when the environment's flag notifications are off."}
+        updated_by: {type: string, description: The account that last changed them.}
+        updated_at: {type: string, format: date-time}
+    FlagNotificationSettingsRequest:
+      description: New flag notification channels for an environment.
+      type: object
+      additionalProperties: false
+      required: [channel_ids]
+      properties:
+        channel_ids: {type: array, maxItems: 5, items: {type: string, format: uuid}, description: "Up to 5 of the account's notification channels; empty turns notifications off."}
+    FlagEvent:
+      description: One conversion event a runtime SDK reports for experiments.
+      type: object
+      additionalProperties: false
+      required: [name, customer_id]
+      properties:
+        name: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$', description: Conversion event name.}
+        customer_id: {type: string, format: uuid, description: Verified customer (platform tenant) of the request the event belongs to.}
+        value: {type: integer, format: int64, minimum: -1000000000000, maximum: 1000000000000, description: "Optional integer value, such as cents."}
+        at: {type: string, format: date-time, description: "When the event happened; within the last 24 hours. Defaults to now."}
+        subject: {type: string, maxLength: 128, description: "Optional end-user subject of the request; only its hash is stored."}
+        properties:
+          type: object
+          maxProperties: 10
+          description: "Optional string properties; keys match ^[a-z][a-z0-9_]{0,63}$, values are at most 256 bytes."
+          additionalProperties: {type: string, maxLength: 256}
+        flags:
+          type: object
+          maxProperties: 32
+          description: "Served value, as a string, of each flag the request evaluated before the event."
+          additionalProperties: {type: string}
+    InsightEventPoint:
+      description: One time bucket and breakdown value of an event series.
+      type: object
+      required: [start, events, units, value]
+      properties:
+        start: {type: string, format: date-time}
+        breakdown: {type: string, description: "Breakdown value; (none) without the flag or property, (other) past the breakdown bound."}
+        events: {type: integer, format: int64}
+        units: {type: integer, format: int64, description: "Distinct customers or subjects; for (other) a sum that may count a unit more than once."}
+        value: {type: integer, format: int64}
+    InsightEventSeries:
+      description: A product analytics event series.
+      type: object
+      required: [event, unit, interval, from, until, points]
+      properties:
+        event: {type: string}
+        unit: {type: string, enum: [customer, subject]}
+        interval: {type: string, enum: [hour, day]}
+        by: {type: string}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        points: {type: array, items: {$ref: '#/components/schemas/InsightEventPoint'}}
+    InsightStepRequest:
+      description: "A funnel or retention step: an event and property values its events must carry."
+      type: object
+      additionalProperties: false
+      required: [event]
+      properties:
+        event: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$'}
+        where: {type: object, maxProperties: 10, additionalProperties: {type: string}, description: Property values the step's events must carry.}
+    InsightFunnelRequest:
+      description: A funnel query.
+      type: object
+      additionalProperties: false
+      required: [steps]
+      properties:
+        steps: {type: array, minItems: 2, maxItems: 6, items: {$ref: '#/components/schemas/InsightStepRequest'}}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        window: {type: string, description: "Go duration from the first step to the last, 1h to 720h; default 168h."}
+        unit: {type: string, enum: [customer, subject], default: customer}
+        by: {type: string, description: "flag:KEY or property:KEY."}
+    InsightFunnelStep:
+      description: Units and conversion of one funnel step.
+      type: object
+      required: [event, units, conversion_from_first, conversion_from_previous]
+      properties:
+        event: {type: string}
+        units: {type: integer, format: int64}
+        conversion_from_first: {type: number, format: double}
+        conversion_from_previous: {type: number, format: double}
+    InsightFunnelBreakdown:
+      description: A funnel for one breakdown value.
+      type: object
+      required: [value, steps]
+      properties:
+        value: {type: string}
+        steps: {type: array, items: {$ref: '#/components/schemas/InsightFunnelStep'}}
+    InsightFunnel:
+      description: A funnel result.
+      type: object
+      required: [unit, window, from, until, steps, truncated]
+      properties:
+        unit: {type: string, enum: [customer, subject]}
+        window: {type: string}
+        by: {type: string}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        steps: {type: array, items: {$ref: '#/components/schemas/InsightFunnelStep'}}
+        breakdowns: {type: array, items: {$ref: '#/components/schemas/InsightFunnelBreakdown'}}
+        truncated: {type: boolean, description: The query read AnalyticsQueryMaxUnits units and left the rest out.}
+    InsightRetentionRequest:
+      description: A retention query.
+      type: object
+      additionalProperties: false
+      required: [start, return]
+      properties:
+        start: {$ref: '#/components/schemas/InsightStepRequest'}
+        return: {$ref: '#/components/schemas/InsightStepRequest'}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        period: {type: string, enum: [day, week], default: day}
+        periods: {type: integer, minimum: 1, maximum: 12}
+        unit: {type: string, enum: [customer, subject], default: customer}
+        by: {type: string, description: "Split cohorts by flag:KEY or property:KEY."}
+    InsightRetentionRow:
+      description: A retention cohort, breakdown value or the overall row.
+      type: object
+      required: [units, eligible, returned, rates]
+      properties:
+        start: {type: string, format: date-time, description: Cohort start; absent on the overall and breakdown rows.}
+        value: {type: string, description: Breakdown value.}
+        units: {type: integer, format: int64}
+        eligible: {type: array, items: {type: integer, format: int64}, description: "Units whose period k has ended (index k-1)."}
+        returned: {type: array, items: {type: integer, format: int64}}
+        rates: {type: array, items: {type: number, format: double}}
+    InsightRetention:
+      description: A retention result.
+      type: object
+      required: [unit, period, periods, from, until, overall, cohorts, truncated]
+      properties:
+        unit: {type: string, enum: [customer, subject]}
+        period: {type: string, enum: [day, week]}
+        periods: {type: integer}
+        by: {type: string}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        overall: {$ref: '#/components/schemas/InsightRetentionRow'}
+        cohorts: {type: array, items: {$ref: '#/components/schemas/InsightRetentionRow'}}
+        breakdowns: {type: array, items: {$ref: '#/components/schemas/InsightRetentionRow'}}
+        truncated: {type: boolean}
+    InsightRequestVariant:
+      description: Request telemetry for one value of a flag.
+      type: object
+      required: [value, requests, server_errors, server_error_rate, p95_ms]
+      properties:
+        value: {type: string}
+        requests: {type: integer, format: int64}
+        server_errors: {type: integer, format: int64}
+        server_error_rate: {type: number, format: double}
+        p95_ms: {type: integer, format: int64}
+    InsightCohortRequest:
+      description: "A cohort to save. did: customers that sent the event at least min_count times in the last within_days days; did_not: customers active in the last 30 days that did not send it; funnel: customers that completed the steps within the window, starting in the last within_days days."
+      type: object
+      additionalProperties: false
+      required: [key, kind, within_days]
+      properties:
+        key: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$', description: "Cohort key, used in gregale.cohort rule conditions."}
+        kind: {type: string, enum: [did, did_not, funnel]}
+        event: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$', description: The event for did and did_not.}
+        where: {type: object, maxProperties: 10, additionalProperties: {type: string}, description: "Property values the did or did_not event must carry."}
+        within_days: {type: integer, minimum: 1, maximum: 90, description: "Look-back in days, at most the plan's analytics retention."}
+        min_count: {type: integer, minimum: 1, maximum: 1000, description: "did: minimum events (default 1)."}
+        steps: {type: array, minItems: 2, maxItems: 6, items: {$ref: '#/components/schemas/InsightStepRequest'}, description: The funnel's steps.}
+        window: {type: string, description: "funnel: Go duration from the first step to the last, 1h to 720h."}
+    InsightCohort:
+      description: "A saved cohort and its last refresh."
+      allOf:
+        - {$ref: '#/components/schemas/InsightCohortRequest'}
+        - type: object
+          required: [members, truncated, max_members, refresh_requested_at, created_by, created_at]
+          properties:
+            members: {type: integer, description: Customers in the cohort after the last refresh.}
+            truncated: {type: boolean, description: "More customers matched than max_members; the lowest customer IDs were kept."}
+            max_members: {type: integer, description: "The plan's member bound."}
+            refreshed_at: {type: string, format: date-time}
+            refresh_requested_at: {type: string, format: date-time}
+            refresh_error: {type: string, description: "Why the last refresh failed; the previous members are kept."}
+            created_by: {type: string}
+            created_at: {type: string, format: date-time}
+    InsightCohortList:
+      description: An environment's cohorts.
+      type: object
+      required: [cohorts]
+      properties:
+        cohorts: {type: array, items: {$ref: '#/components/schemas/InsightCohort'}}
+    InsightRequests:
+      description: Request telemetry by flag value.
+      type: object
+      required: [flag, from, until, variants]
+      properties:
+        flag: {type: string}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        variants: {type: array, items: {$ref: '#/components/schemas/InsightRequestVariant'}}
+    InsightEventsQuery:
+      description: "A saved events insight: the event series query and the measure its value totals."
+      type: object
+      additionalProperties: false
+      required: [event]
+      properties:
+        event: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$'}
+        where: {type: object, maxProperties: 10, additionalProperties: {type: string}}
+        interval: {type: string, enum: [day, hour], default: day}
+        unit: {type: string, enum: [customer, subject], default: customer}
+        by: {type: string, description: "Breakdown of the series: flag:KEY or property:KEY."}
+        measure: {type: string, enum: [events, value], default: events, description: "What the insight's value totals."}
+    SavedInsightAlert:
+      description: "Fires when the saved insight's value compares to threshold; funnel and retention values are fractions."
+      type: object
+      additionalProperties: false
+      required: [comparison, threshold]
+      properties:
+        comparison: {type: string, enum: [gt, gte, lt, lte]}
+        threshold: {type: number, format: double}
+    SavedInsightRequest:
+      description: "A saved insight: exactly the query of its kind, without from or until, over the last range_days days. A digest or alert needs at least one notification channel."
+      type: object
+      additionalProperties: false
+      required: [key, kind]
+      properties:
+        key: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
+        name: {type: string, maxLength: 128, description: Display name; defaults to the key.}
+        kind: {type: string, enum: [events, funnel, retention]}
+        events: {$ref: '#/components/schemas/InsightEventsQuery'}
+        funnel: {$ref: '#/components/schemas/InsightFunnelRequest'}
+        retention: {$ref: '#/components/schemas/InsightRetentionRequest'}
+        range_days: {type: integer, minimum: 1, maximum: 90, description: "Days each run covers; default 7 (28 for retention), at most the plan's analytics retention."}
+        digest: {type: string, enum: [daily, weekly], description: "Send the value to the channels at 08:00 UTC, weekly on Mondays. PagerDuty channels get no digests."}
+        alert: {$ref: '#/components/schemas/SavedInsightAlert'}
+        channel_ids: {type: array, maxItems: 5, items: {type: string, format: uuid}, description: The account's notification channels for digests and alerts.}
+    SavedInsight:
+      description: "A saved insight and its last scheduled run. Its value is an events total, a funnel's overall conversion or the first-period retention rate."
+      allOf:
+        - {$ref: '#/components/schemas/SavedInsightRequest'}
+        - type: object
+          required: [alert_state, created_by, created_at, updated_at]
+          properties:
+            alert_state: {type: string, enum: [ok, firing], description: The alert's state after the last successful scheduled run.}
+            last_value: {type: number, format: double}
+            last_run_at: {type: string, format: date-time}
+            last_error: {type: string}
+            next_digest_at: {type: string, format: date-time}
+            created_by: {type: string}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+    SavedInsightList:
+      description: An environment's saved insights.
+      type: object
+      required: [insights]
+      properties:
+        insights: {type: array, items: {$ref: '#/components/schemas/SavedInsight'}}
+    SavedInsightResult:
+      description: One run of a saved insight.
+      type: object
+      required: [key, kind, from, until]
+      properties:
+        key: {type: string}
+        kind: {type: string, enum: [events, funnel, retention]}
+        value: {type: number, format: double, description: "Absent when there is no data: a funnel without entrants, or retention before a period has ended."}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        events: {$ref: '#/components/schemas/InsightEventSeries'}
+        funnel: {$ref: '#/components/schemas/InsightFunnel'}
+        retention: {$ref: '#/components/schemas/InsightRetention'}
+    CreateAnalyticsIngestKeyRequest:
+      description: Creates an analytics ingest key.
+      type: object
+      additionalProperties: false
+      required: [kind, name]
+      properties:
+        kind: {type: string, enum: [server, browser]}
+        name: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$'}
+        allowed_origins:
+          type: array
+          maxItems: 10
+          description: "Browser keys only: 1 to 10 origins, scheme://host[:port]."
+          items: {type: string}
+    AnalyticsIngestKey:
+      description: An analytics ingest key; key is set only in the response that created it.
+      type: object
+      required: [id, kind, name, key_prefix, allowed_origins, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [server, browser]}
+        name: {type: string}
+        key_prefix: {type: string}
+        allowed_origins: {type: array, items: {type: string}}
+        created_at: {type: string, format: date-time}
+        last_used_at: {type: string, format: date-time}
+        key: {type: string}
+    AnalyticsIngestKeyList:
+      description: An environment's active ingest keys.
+      type: object
+      required: [keys]
+      properties:
+        keys: {type: array, items: {$ref: '#/components/schemas/AnalyticsIngestKey'}}
+    AnalyticsSettings:
+      description: An environment's analytics settings.
+      type: object
+      required: [request_events]
+      properties:
+        request_events: {type: boolean}
+        updated_at: {type: string, format: date-time}
+    UpdateAnalyticsSettingsRequest:
+      description: Changes an environment's analytics settings; an omitted field keeps its value.
+      type: object
+      additionalProperties: false
+      properties:
+        request_events: {type: boolean}
+    IngestEvent:
+      description: "One event for POST /v1/events: a FlagEvent whose customer is named by customer_id or customer_ref."
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$'}
+        customer_id: {type: string, format: uuid}
+        customer_ref: {type: string, maxLength: 256, description: The platform tenant's external reference.}
+        value: {type: integer, format: int64, minimum: -1000000000000, maximum: 1000000000000}
+        at: {type: string, format: date-time}
+        subject: {type: string, maxLength: 128}
+        properties:
+          type: object
+          maxProperties: 10
+          additionalProperties: {type: string, maxLength: 256}
+        flags:
+          type: object
+          maxProperties: 32
+          additionalProperties: {type: string}
+    IngestEventsRequest:
+      description: A batch of events sent with an ingest key.
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: {$ref: '#/components/schemas/IngestEvent'}
     AnalyticsExportEvent:
       description: One exported analytics event (an NDJSON line).
       type: object
@@ -41653,6 +43177,223 @@ components:
         properties: {type: object, additionalProperties: {type: string}}
         flags: {type: object, additionalProperties: {type: string}}
         source: {type: string, enum: [app, server, browser, request]}
+    CreateAnalyticsExportDestinationRequest:
+      description: "Creates a bucket or webhook export. A bucket needs endpoint, bucket, access_key_id and secret_access_key; a webhook needs url."
+      type: object
+      additionalProperties: false
+      required: [kind, name]
+      properties:
+        kind: {type: string, enum: [bucket, webhook]}
+        name: {type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$'}
+        endpoint: {type: string, format: uri}
+        region: {type: string}
+        bucket: {type: string}
+        prefix: {type: string, maxLength: 200}
+        access_key_id: {type: string, maxLength: 128}
+        secret_access_key: {type: string, maxLength: 512}
+        url: {type: string, format: uri}
+    AnalyticsExportDestination:
+      description: An analytics export destination; signing_secret is set only in the response that created a webhook destination.
+      type: object
+      required: [id, kind, name, config, enabled, cursor_event_id, next_attempt_at, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [bucket, webhook]}
+        name: {type: string}
+        config: {type: object, additionalProperties: {type: string}}
+        enabled: {type: boolean}
+        exported_through_day: {type: string, format: date}
+        cursor_event_id: {type: integer, format: int64}
+        next_attempt_at: {type: string, format: date-time}
+        last_success_at: {type: string, format: date-time}
+        last_error: {type: string}
+        created_at: {type: string, format: date-time}
+        signing_secret: {type: string}
+    AnalyticsExportDestinationList:
+      description: An environment's export destinations.
+      type: object
+      required: [destinations]
+      properties:
+        destinations: {type: array, items: {$ref: '#/components/schemas/AnalyticsExportDestination'}}
+    FlagEventsRequest:
+      description: A batch of runtime conversion events.
+      type: object
+      additionalProperties: false
+      properties:
+        events:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/FlagEvent'}
+          description: "1 to 100 events, or none when the batch carries only exposures."
+        exposures:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/FlagExposure'}
+    FlagExposure:
+      description: "One end user's exposure to a running subject experiment's rule, which SDKs report at most hourly per subject and variant. Only the subject's hash is kept."
+      type: object
+      additionalProperties: false
+      required: [flag, rule_id, variant, customer_id, subject]
+      properties:
+        flag: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
+        rule_id: {type: string, maxLength: 64}
+        variant: {type: string, maxLength: 128}
+        customer_id: {type: string, format: uuid}
+        subject: {type: string, pattern: '^[!-~]{1,128}$'}
+        at: {type: string, format: date-time}
+    FlagEventsResponse:
+      description: Accepted and dropped events of a batch, with the month's event usage.
+      type: object
+      required: [accepted, dropped, month]
+      properties:
+        accepted: {type: integer}
+        exposures: {type: integer, description: "Exposures that matched a running subject experiment of an active customer."}
+        dropped:
+          type: object
+          required: [quota, unknown_customer, name_limit, invalid]
+          properties:
+            quota: {type: integer, description: Over the monthly event quota.}
+            unknown_customer: {type: integer, description: Not an active platform tenant of the account.}
+            name_limit: {type: integer, description: A new event name over the environment's name bound.}
+            invalid: {type: integer, description: "Invalid name or value, or a time outside the accepted window."}
+        month:
+          type: object
+          required: [limit, accepted, dropped]
+          properties:
+            limit: {type: integer, format: int64}
+            accepted: {type: integer, format: int64}
+            dropped: {type: integer, format: int64}
+    FlagsBundle:
+      description: Immutable runtime configuration snapshot.
+      allOf:
+        - {$ref: '#/components/schemas/FlagsConfig'}
+        - type: object
+          required: [environment_id, version]
+          properties:
+            environment_id: {type: string, format: uuid}
+            version: {type: integer, format: int64, minimum: 0}
+    FeatureFlagVersion:
+      description: Configuration publication with audit metadata; version zero is an unpublished empty environment.
+      allOf:
+        - {$ref: '#/components/schemas/FlagsBundle'}
+        - type: object
+          required: [actor, created_at]
+          properties:
+            actor: {type: string, description: Publishing account identity.}
+            created_at: {type: string, format: date-time}
+            restored_from: {type: integer, format: int64, minimum: 1}
+    UpdateFeatureFlagsRequest:
+      description: Optimistic atomic configuration publication.
+      type: object
+      additionalProperties: false
+      required: [expected_version, config]
+      properties:
+        expected_version: {type: integer, format: int64, minimum: 0}
+        config: {$ref: '#/components/schemas/FlagsConfig'}
+    RollbackFeatureFlagsRequest:
+      description: Publish the selected historical version while checking current version.
+      type: object
+      additionalProperties: false
+      required: [expected_version, version]
+      properties:
+        expected_version: {type: integer, format: int64, minimum: 0}
+        version: {type: integer, format: int64, minimum: 1}
+    InspectFeatureFlagRequest:
+      description: Owner-authorized simulation context; does not record exposure.
+      type: object
+      additionalProperties: false
+      properties:
+        customer_id: {type: string, format: uuid, description: Omit for anonymous evaluation.}
+        subject_id: {type: string, pattern: '^[!-~]{1,128}$', description: Opaque application subject ID after authentication; requires customer_id and does not record the ID in evidence.}
+        version: {type: integer, format: int64, minimum: 0, description: Zero or omitted selects current configuration.}
+        fallback: {type: boolean, default: false}
+        fallback_variant: {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$', description: Fallback variant for an absent flag; configured variant flags use their own default.}
+        attributes:
+          type: object
+          maxProperties: 18
+          description: Simulated request attributes (gregale.country, gregale.ua_family, app.<name>) for attribute-targeted rules.
+          additionalProperties: {type: string, pattern: '^[ -~]{1,128}$'}
+    FlagDecision:
+      description: Explainable boolean or named-variant decision against a configuration version.
+      type: object
+      required: [flag, value, config_version, reason, source]
+      properties:
+        flag: {type: string}
+        value:
+          oneOf:
+            - {type: boolean}
+            - {type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$'}
+        type: {type: string, enum: [boolean, variant], description: Present as variant for named-variant decisions; omitted for legacy boolean decisions.}
+        config_version: {type: integer, format: int64, minimum: 0}
+        rule_id: {type: string}
+        reason: {type: string, enum: [flag_missing, default, disabled, customer_missing, subject_missing, rule_match, configuration_stale, type_mismatch, killed]}
+        bucket: {type: integer, minimum: 0, maximum: 9999, description: Boolean rollout bucket or weighted variant assignment bucket.}
+        rollout_bucket: {type: integer, minimum: 0, maximum: 9999, description: Eligibility bucket for rollout-gated variant rules.}
+        source: {type: string, enum: [configuration, fallback, inherited]}
+        inherited_from:
+          type: object
+          required: [app_id, environment_id]
+          properties:
+            app_id: {type: string, format: uuid}
+            environment_id: {type: string, format: uuid}
+    FlagEvidence:
+      description: Application-reported evaluation and exposure, attributed by the gateway.
+      allOf:
+        - {$ref: '#/components/schemas/FlagDecision'}
+        - type: object
+          required: [used]
+          properties:
+            used: {type: boolean}
+    FlagRequestEvidence:
+      description: Retained request aggregate containing bounded flag decisions.
+      type: object
+      required: [id, app_id, deployment_id, received_at, route, method, status, latency_ms, count, cold_boot, flags]
+      properties:
+        id: {type: string, format: uuid}
+        app_id: {type: string, format: uuid}
+        deployment_id: {type: string, format: uuid}
+        customer_id: {type: string, format: uuid}
+        received_at: {type: string, format: date-time}
+        route: {type: string}
+        method: {type: string}
+        status: {type: integer}
+        latency_ms: {type: integer}
+        count: {type: integer}
+        cold_boot: {type: boolean}
+        trace_id: {type: string}
+        flags: {type: array, maxItems: 32, items: {$ref: '#/components/schemas/FlagEvidence'}}
+    FlagEvidencePage:
+      description: Stable window of up to 100 retained request aggregates; preserve filters for pagination.
+      type: object
+      required: [items, window_start, window_end]
+      properties:
+        items: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/FlagRequestEvidence'}}
+        next_cursor: {type: string}
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+    FlagOutcomesResponse:
+      description: Operational outcomes grouped by evaluated flag type and value over one bounded window.
+      type: object
+      required: [outcomes, truncated, window_start, window_end]
+      properties:
+        outcomes: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/FlagOutcome'}}
+        truncated: {type: boolean, description: True when additional low-volume cohorts were omitted after retaining the 100 highest-volume groups.}
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+    FlagOutcome:
+      description: Request-weighted observations for one boolean value or named variant. Boolean values are encoded as the strings "true" and "false".
+      type: object
+      required: [type, value, request_count, used_count, http_5xx_count, http_5xx_rate, p50_latency_ms, p95_latency_ms, latency_quantized]
+      properties:
+        type: {type: string, enum: [boolean, variant]}
+        value: {type: string, description: Boolean value "true"/"false" or the selected variant key.}
+        request_count: {type: integer, format: int64, minimum: 1}
+        used_count: {type: integer, format: int64, minimum: 0, description: Application-reported requests where the decision was marked used.}
+        http_5xx_count: {type: integer, format: int64, minimum: 0}
+        http_5xx_rate: {type: number, minimum: 0, maximum: 1, description: HTTP 5xx request count divided by request_count.}
+        p50_latency_ms: {type: integer, minimum: 0, description: Request-weighted nearest-rank p50 from stored latency bucket upper bounds.}
+        p95_latency_ms: {type: integer, minimum: 0, description: Request-weighted nearest-rank p95 from stored latency bucket upper bounds.}
+        latency_quantized: {type: boolean, enum: [true], description: Latency values are conservative bucket upper bounds.}
     PostgresChangeFeed:
       description: Allowlisted columns of one table whose row changes are captured.
       type: object

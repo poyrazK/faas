@@ -226,7 +226,7 @@ test('public and preview client surfaces preserve generated signatures and capab
   const preview = createPreviewClient('https://preview.test');
   assert.equal('queues' in client, false);
   assert.equal(typeof preview.queues, 'object');
-  assert.equal('flags' in client, false);
+  assert.equal(typeof client.flags.getProjectFlags, 'function');
   assert.equal(typeof preview.flags.postAnalyticsEvents, 'function');
   assert.equal(typeof preview.flags.getProjectAnalyticsSettings, 'function');
   assert.ok(Object.isFrozen(client) && Object.isFrozen(client.apps));
@@ -236,12 +236,10 @@ test('public and preview client surfaces preserve generated signatures and capab
     void result;
     // @ts-expect-error slug remains required
     client.apps.getApp({});
-    // @ts-expect-error preview-only flag management is excluded from the public client.
-    client.flags.getProjectFlags;
+    // Flag management is in the default client since the beta.
+    void client.flags.getProjectFlags;
     // @ts-expect-error preview-only namespace is excluded from the default entry
     client.queues;
-    // @ts-expect-error analytics ingestion and settings are preview-only
-    client.flags;
     // @ts-expect-error generated static names are accessed through namespaces
     client.AppsService;
     // @ts-expect-error clients expose no global installation lifecycle
