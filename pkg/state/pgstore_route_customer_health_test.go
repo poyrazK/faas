@@ -85,6 +85,8 @@ func TestPgCustomerHealthMaskedRegressionAndHistoricalAttribution(t *testing.T) 
 	}
 	q := &sqlc.Queries{}
 	windows := routeHealthFixtureWindows()
+	var subject []byte // the next rows' end-user digest (slice 3d)
+	user := func(b byte) []byte { d := make([]byte, 32); d[0] = b; return d }
 	insert := func(dep, customer, tenantID, route, method string, count, status, latency int32, at time.Time) {
 		t.Helper()
 		p := sqlc.InsertRequestTelemetryParams{AccountID: mustPgUUID(t, a.ID), AppID: mustPgUUID(t, app.ID), DeploymentID: mustPgUUID(t, dep), Route: route, Method: method, Status: status, LatencyMs: latency, ReceivedAt: state.NewPgtypeTime(at), Count: count, UaFamily: "__unknown__", ReferrerHost: "__none__", Country: "__unknown__", GuestRuntime: "__unknown__", GuestOutcome: "missing", FlagEvidenceJson: "[]"}
@@ -93,6 +95,7 @@ func TestPgCustomerHealthMaskedRegressionAndHistoricalAttribution(t *testing.T) 
 		}
 		if tenantID != "" {
 			p.PlatformTenantID = mustPgUUID(t, tenantID)
+			p.SubjectDigest = subject
 		}
 		if err := q.InsertRequestTelemetry(t.Context(), pool, p); err != nil {
 			t.Fatal(err)
@@ -107,8 +110,17 @@ func TestPgCustomerHealthMaskedRegressionAndHistoricalAttribution(t *testing.T) 
 			if dep == candidate.ID {
 				status, latency = 500, 1000
 			}
+			// Candidate users 1 (5xx) and 2; stable rows name other users,
+			// who must not count.
+			first, second := user(1), user(2)
+			if dep == stable.ID {
+				first, second = user(3), user(4)
+			}
+			subject = first
 			insert(dep, consumer.ID, tenant.ID, "POST /checkout", "POST", 20, status, latency, w.Start.Add(time.Second))
+			subject = second
 			insert(dep, consumer.ID, tenant.ID, "POST /checkout", "POST", 80, 200, 100, w.Start.Add(time.Second))
+			subject = nil
 			// Neither a label/method mismatch nor an expanded URL belongs to a selected cohort.
 			insert(dep, consumer.ID, tenant.ID, "POST /checkout", "GET", 999, 500, 1000, w.Start.Add(time.Second))
 			insert(dep, consumer.ID, tenant.ID, "POST /checkout/123", "POST", 999, 500, 1000, w.Start.Add(time.Second))
@@ -137,9 +149,15 @@ func TestPgCustomerHealthMaskedRegressionAndHistoricalAttribution(t *testing.T) 
 			t.Fatal("foreign/current tenant was inferred")
 		}
 		if c.CustomerID != tenant.ID {
+			if c.Users != 0 || c.AffectedUsers != 0 {
+				t.Fatalf("users without digests: %+v", c)
+			}
 			continue
 		}
 		found = true
+		if c.Users != 2 || c.AffectedUsers != 1 {
+			t.Fatalf("cohort users: %d affected %d, want 2 and 1", c.Users, c.AffectedUsers)
+		}
 		if c.Health.Status != "regressed" || c.Health.LatencyStatus != "regressed" {
 			t.Fatalf("cohort: %+v", c)
 		}

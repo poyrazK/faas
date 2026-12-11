@@ -951,6 +951,10 @@ type APIConsumerUsageEvent struct {
 	// MeterUnits are the units the app reported for a billable consumer
 	// request, by meter (ADR-1318).
 	MeterUnits map[string]int64
+	// SubjectHash is hex SHA-256 of the verified JWT sub that attributed the
+	// request to PlatformTenantID. Only its per-account HMAC is stored
+	// (ADR-20261209093623); an invalid value is dropped, never an error.
+	SubjectHash string
 }
 
 // DiscoveredAPIRoute is a capped, per-app inventory entry. The count reflects
@@ -9136,6 +9140,7 @@ type EdgeRuleJWTAction struct {
 	Algorithms                     []string               `json:"algorithms"`
 	RequiredClaims                 map[string]string      `json:"required_claims,omitempty"`
 	PlatformTenantExternalRefClaim string                 `json:"platform_tenant_external_ref_claim,omitempty"`
+	PlatformTenantUnresolved       string                 `json:"platform_tenant_unresolved,omitempty"`
 	MCP                            *api.MCPResourcePolicy `json:"mcp,omitempty"`
 	RequireExp                     bool                   `json:"require_exp,omitempty"`
 }

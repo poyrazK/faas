@@ -1009,6 +1009,7 @@ from .edge_rule_hit_stats_response import EdgeRuleHitStatsResponse
 from .edge_rule_ip_action import EdgeRuleIPAction
 from .edge_rule_jwt_action import EdgeRuleJWTAction
 from .edge_rule_jwt_action_algorithms_item import EdgeRuleJWTActionAlgorithmsItem
+from .edge_rule_jwt_action_platform_tenant_unresolved import EdgeRuleJWTActionPlatformTenantUnresolved
 from .edge_rule_jwt_action_required_claims import EdgeRuleJWTActionRequiredClaims
 from .edge_rule_limit_action import EdgeRuleLimitAction
 from .edge_rule_list_response import EdgeRuleListResponse
@@ -5263,6 +5264,7 @@ __all__ = (
     "EdgeRuleIPAction",
     "EdgeRuleJWTAction",
     "EdgeRuleJWTActionAlgorithmsItem",
+    "EdgeRuleJWTActionPlatformTenantUnresolved",
     "EdgeRuleJWTActionRequiredClaims",
     "EdgeRuleLimitAction",
     "EdgeRuleListResponse",

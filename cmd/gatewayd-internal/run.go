@@ -3889,6 +3889,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					PlatformTenantId:                     row.PlatformTenantID,
 					PlatformTenantSurfaceId:              row.PlatformTenantSurfaceID,
 					PlatformTenantJwtAuthorizationRuleId: row.PlatformTenantJWTAuthorizationRuleID,
+					SubjectHash:                          row.SubjectHash,
 					UsageOutboxed:                        row.UsageOutboxed,
 					NodeId:                               row.NodeID,
 					Region:                               row.Region,

@@ -1,0 +1,89 @@
+package customers_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/customers"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+func TestHealth(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		customer state.Customer360AppUsage
+		app      state.Customer360AppTraffic
+		verdict  string
+		rate     int64
+	}{
+		{"too few customer requests", state.Customer360AppUsage{Requests: 19, Errors: 19}, state.Customer360AppTraffic{Requests: 1000}, api.Customer360HealthUnknown, 10_000},
+		{"too few app requests", state.Customer360AppUsage{Requests: 50, Errors: 50}, state.Customer360AppTraffic{Requests: 19}, api.Customer360HealthUnknown, 10_000},
+		{"same as app", state.Customer360AppUsage{Requests: 100, Errors: 5}, state.Customer360AppTraffic{Requests: 1000, Errors: 50}, api.Customer360HealthOK, 500},
+		{"twice the app", state.Customer360AppUsage{Requests: 100, Errors: 10}, state.Customer360AppTraffic{Requests: 1000, Errors: 50}, api.Customer360HealthWorse, 1000},
+		{"twice a tiny rate", state.Customer360AppUsage{Requests: 1000, Errors: 2}, state.Customer360AppTraffic{Requests: 100_000, Errors: 100}, api.Customer360HealthOK, 20},
+		{"errors when the app has none", state.Customer360AppUsage{Requests: 50, Errors: 1}, state.Customer360AppTraffic{Requests: 50}, api.Customer360HealthWorse, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := customers.Health(tc.customer, tc.app)
+			if h.Verdict != tc.verdict || h.ErrorRateBasisPoints != tc.rate {
+				t.Fatalf("health = %+v, want %s at %d bp", h, tc.verdict, tc.rate)
+			}
+		})
+	}
+	h := customers.Health(state.Customer360AppUsage{Requests: 4, ComputeMS: 100}, state.Customer360AppTraffic{Requests: 10, RequestTimeMS: 300})
+	if h.AvgComputeMS != 25 || h.AppAvgRequestMS != 30 {
+		t.Fatalf("averages = %+v", h)
+	}
+}
+
+func TestRank(t *testing.T) {
+	in := customers.RankInputs{
+		Tenants: []state.PlatformTenant{{ID: "t1", Name: "Alpha"}, {ID: "t2", Name: "Beta"}, {ID: "t3", Name: "Gamma"}},
+		Usage: []state.Customer360TenantAppUsage{
+			{TenantID: "t1", Customer360AppUsage: state.Customer360AppUsage{AppID: "a1", Requests: 10, ComputeMS: 500}},
+			{TenantID: "t2", Customer360AppUsage: state.Customer360AppUsage{AppID: "a1", Requests: 30, Errors: 4, ComputeMS: 100}},
+			{TenantID: "gone", Customer360AppUsage: state.Customer360AppUsage{AppID: "a1", Requests: 99, ComputeMS: 99}},
+		},
+		AppTraffic:        map[string]state.Customer360AppTraffic{"a1": {RequestTimeMS: 1000}},
+		AppCostMillicents: map[string]int64{"a1": 10_000},
+		CostCurrency:      "USD",
+		Revenue: []state.Customer360TenantRevenue{{TenantID: "t1", Currency: "USD", AmountMillicents: 6_000},
+			{TenantID: "t2", Currency: "USD", AmountMillicents: 500}, {TenantID: "t2", Currency: "EUR", AmountMillicents: 9_999}},
+		Issues: map[string]state.Customer360IssueCount{"t3": {Issues: 2, OpenIssues: 1}, "t2": {Issues: 3}},
+	}
+	order := func(sort string, limit int) string {
+		in.Sort, in.Limit = sort, limit
+		var ids []string
+		for _, e := range customers.Rank(in) {
+			ids = append(ids, e.Customer.ID)
+		}
+		return strings.Join(ids, ",")
+	}
+	for _, tc := range []struct{ sort, want string }{
+		{api.Customer360SortImpact, "t3,t2,t1"},
+		{api.Customer360SortCost, "t1,t2,t3"},
+		{api.Customer360SortRevenue, "t1,t2,t3"},
+		{api.Customer360SortRequests, "t2,t1,t3"},
+		// t2: 500 − 1,000 = −500; t1: 6,000 − 5,000 = 1,000; t3 has no statement.
+		{api.Customer360SortMargin, "t2,t1,t3"},
+	} {
+		if got := order(tc.sort, 0); got != tc.want {
+			t.Fatalf("sort %s = %s, want %s", tc.sort, got, tc.want)
+		}
+	}
+	if got := order(api.Customer360SortCost, 2); got != "t1,t2" {
+		t.Fatalf("limit = %s", got)
+	}
+	in.Sort, in.Limit = api.Customer360SortCost, 0
+	rows := customers.Rank(in)
+	if rows[0].CostMillicents != 5_000 || rows[0].MarginMillicents == nil || *rows[0].MarginMillicents != 1_000 {
+		t.Fatalf("t1 = %+v", rows[0])
+	}
+	if rows[1].RevenueMillicents != 500 || rows[1].RevenueCurrency != "USD" {
+		t.Fatalf("t2 revenue mixes currencies: %+v", rows[1])
+	}
+	if rows[2].MarginMillicents != nil {
+		t.Fatalf("t3 margin without revenue = %d", *rows[2].MarginMillicents)
+	}
+}
