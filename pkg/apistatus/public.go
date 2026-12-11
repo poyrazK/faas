@@ -20,17 +20,23 @@ func ReadPublic(ctx context.Context, store state.APIStatusStore, appID string, n
 	if err != nil {
 		return api.MCPListingStatus{}, fmt.Errorf("list status hours: %w", err)
 	}
-	return Public(hours, now), nil
+	maint, err := listMaintenance(ctx, store, appID, stripSince, now)
+	if err != nil {
+		return api.MCPListingStatus{}, err
+	}
+	return Public(hours, maint, now), nil
 }
 
-// Public builds the public status block from an app's hours.
-func Public(hours []state.APIStatusHour, now time.Time) api.MCPListingStatus {
+// Public builds the public status block from an app's hours and
+// maintenance.
+func Public(hours []state.APIStatusHour, maint []state.APIStatusMaintenance, now time.Time) api.MCPListingStatus {
 	now = now.UTC()
 	today := now.Truncate(24 * time.Hour)
-	strip := Summarize(hours, today.AddDate(0, 0, -(api.MCPListingStatusStripDays-1)), now)
-	window := Summarize(hours, today.AddDate(0, 0, -(api.MCPListingStatusWindowDays-1)), now)
+	strip := Summarize(hours, maint, today.AddDate(0, 0, -(api.MCPListingStatusStripDays-1)), now)
+	window := Summarize(hours, maint, today.AddDate(0, 0, -(api.MCPListingStatusWindowDays-1)), now)
 	out := api.MCPListingStatus{
-		Window: api.MCPListingStatusSpan{Days: api.MCPListingStatusWindowDays, EnoughCalls: window.Enough},
+		Window: api.MCPListingStatusSpan{Days: api.MCPListingStatusWindowDays, EnoughCalls: window.Enough,
+			MaintenanceHours: window.MaintenanceHours},
 		Days:   make([]api.MCPListingStatusDay, len(strip.Days)),
 	}
 	if window.Enough {
@@ -39,7 +45,8 @@ func Public(hours []state.APIStatusHour, now time.Time) api.MCPListingStatus {
 		out.Window.P50MS, out.Window.P95MS = window.P50MS, window.P95MS
 	}
 	for i, d := range strip.Days {
-		day := api.MCPListingStatusDay{Date: d.Start.Format(time.DateOnly), EnoughCalls: d.Enough}
+		day := api.MCPListingStatusDay{Date: d.Start.Format(time.DateOnly), EnoughCalls: d.Enough,
+			MaintenanceHours: d.MaintenanceHours}
 		if d.Enough {
 			day.AvailabilityPercent = d.AvailabilityPercent
 		}

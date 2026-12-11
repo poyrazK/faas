@@ -37,7 +37,12 @@ type MCPServerStatusWindow struct {
 	// EnoughCalls is false below APIStatusMinDailyCalls counted calls per
 	// day; the percentages are then too noisy to show.
 	EnoughCalls bool `json:"enough_calls"`
-	// AvailabilityPercent = 100 × (1 − platform_errors / counted).
+	// MaintenanceHours counts the hours that overlap a readiness
+	// maintenance window. Their calls are left out of availability, and
+	// still count toward everything else.
+	MaintenanceHours int `json:"maintenance_hours,omitempty"`
+	// AvailabilityPercent = 100 × (1 − platform_errors / counted) over the
+	// hours outside maintenance.
 	AvailabilityPercent float64 `json:"availability_percent"`
 	// ErrorPercent = 100 × (app_errors + platform_errors) / counted.
 	ErrorPercent float64 `json:"error_percent"`

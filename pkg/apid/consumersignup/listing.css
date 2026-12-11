@@ -38,3 +38,4 @@ ol.strip li { flex: 1; border-radius: 1px; background: var(--line); }
 ol.strip li.good { background: #2e9d5b; }
 ol.strip li.fair { background: #d9a400; }
 ol.strip li.poor { background: #d0453a; }
+ol.strip li.maint { background: #5b7fb8; }

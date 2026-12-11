@@ -120,6 +120,7 @@
     if (w.enough_calls) {
       let text = pct(w.availability_percent || 0) + " available, " + pct(w.error_percent || 0) + " errors over " + w.days + " days";
       if (w.p50_ms) text += " · p50 " + w.p50_ms + " ms, p95 " + w.p95_ms + " ms";
+      if (w.maintenance_hours) text += " · " + w.maintenance_hours + " h of scheduled maintenance not counted";
       $("status-summary").textContent = text;
     } else {
       $("status-summary").textContent = "Not enough calls in the last " + (w.days || 30) + " days to show a record.";
@@ -132,6 +133,10 @@
         const a = d.availability_percent || 0;
         level = a >= 99.9 ? "good" : a >= 99 ? "fair" : "poor";
         label = d.date + ": " + pct(a) + " available";
+      }
+      if (d.maintenance_hours) {
+        if (!d.enough_calls) level = "maint";
+        label += ", " + d.maintenance_hours + " h scheduled maintenance";
       }
       li.className = level;
       li.title = label;

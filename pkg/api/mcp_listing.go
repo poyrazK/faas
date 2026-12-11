@@ -188,6 +188,9 @@ type MCPListingStatusSpan struct {
 	EnoughCalls         bool    `json:"enough_calls"`
 	AvailabilityPercent float64 `json:"availability_percent,omitempty"`
 	ErrorPercent        float64 `json:"error_percent,omitempty"`
+	// MaintenanceHours are hours in a readiness maintenance window; they
+	// are left out of the availability.
+	MaintenanceHours int `json:"maintenance_hours,omitempty"`
 	P50MS               int     `json:"p50_ms,omitempty"`
 	P95MS               int     `json:"p95_ms,omitempty"`
 }
@@ -198,6 +201,7 @@ type MCPListingStatusDay struct {
 	Date                string  `json:"date"`
 	EnoughCalls         bool    `json:"enough_calls"`
 	AvailabilityPercent float64 `json:"availability_percent,omitempty"`
+	MaintenanceHours    int     `json:"maintenance_hours,omitempty"`
 }
 
 // MCPListingIncident is an open readiness incident as the public sees it.

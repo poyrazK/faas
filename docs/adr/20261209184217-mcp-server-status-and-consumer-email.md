@@ -70,7 +70,10 @@ Definitions, per window:
 - A day with fewer than `api.APIStatusMinDailyCalls = 20` counted calls
   (a window: that many per day) shows "not enough calls", never 100 %.
 - Hours inside a readiness maintenance window are shown as maintenance and
-  left out of availability.
+  left out of availability. A clock hour counts as maintenance when any
+  part of it overlaps a window of any scope (a cancelled window up to its
+  cancellation); its calls still count toward the error rate and latency.
+  A span whose counted calls all fell in maintenance shows 100 %.
 
 ### 3. Public status block (opt-in)
 

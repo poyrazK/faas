@@ -55,6 +55,9 @@ func renderMCPUptime(w io.Writer, r api.MCPServerStatusResponse, byDay bool) {
 		if d.EnoughCalls {
 			avail, errs = fmt.Sprintf("%.2f%%", d.AvailabilityPercent), fmt.Sprintf("%.2f%%", d.ErrorPercent)
 		}
+		if d.MaintenanceHours > 0 {
+			avail += fmt.Sprintf(" (%dh maint)", d.MaintenanceHours)
+		}
 		_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%d\t%s\t%s\n", d.Start.Format("2006-01-02"), d.Calls, avail, errs, d.Refusals, uptimeMS(d.P50MS), uptimeMS(d.P95MS))
 	}
 	_ = tw.Flush()
@@ -65,8 +68,12 @@ func uptimeLine(w api.MCPServerStatusWindow) string {
 	if !w.EnoughCalls {
 		return fmt.Sprintf("not enough calls (%d)", w.Calls)
 	}
-	return fmt.Sprintf("%.2f%% available, %.2f%% errors, p50 %s, p95 %s over %d calls",
+	line := fmt.Sprintf("%.2f%% available, %.2f%% errors, p50 %s, p95 %s over %d calls",
 		w.AvailabilityPercent, w.ErrorPercent, uptimeMS(w.P50MS), uptimeMS(w.P95MS), w.Calls)
+	if w.MaintenanceHours > 0 {
+		line += fmt.Sprintf(" (%d maintenance hours left out of availability)", w.MaintenanceHours)
+	}
+	return line
 }
 
 func uptimeMS(ms int) string {

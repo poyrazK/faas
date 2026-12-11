@@ -21,7 +21,7 @@ func TestPublicStatusBlock(t *testing.T) {
 		// Today: enough calls on its own day.
 		{AppID: appA, HourStart: today.Add(time.Hour), Calls: 600, PlatformErrors: 6, AppErrors: 6},
 	}
-	got := apistatus.Public(hours, now)
+	got := apistatus.Public(hours, nil, now)
 	if len(got.Days) != api.MCPListingStatusStripDays || got.Window.Days != api.MCPListingStatusWindowDays {
 		t.Fatalf("days=%d window=%+v", len(got.Days), got.Window)
 	}
@@ -40,7 +40,7 @@ func TestPublicStatusBlock(t *testing.T) {
 	if w := got.Window; !w.EnoughCalls || math.Abs(w.AvailabilityPercent-99) > 1e-9 || math.Abs(w.ErrorPercent-2) > 1e-9 {
 		t.Fatalf("window = %+v", w)
 	}
-	if quiet := apistatus.Public([]state.APIStatusHour{{AppID: appA, HourStart: today, Calls: 5}}, now); quiet.Window.EnoughCalls || quiet.Window.AvailabilityPercent != 0 {
+	if quiet := apistatus.Public([]state.APIStatusHour{{AppID: appA, HourStart: today, Calls: 5}}, nil, now); quiet.Window.EnoughCalls || quiet.Window.AvailabilityPercent != 0 {
 		t.Fatalf("quiet window = %+v, want not enough calls", quiet.Window)
 	}
 }

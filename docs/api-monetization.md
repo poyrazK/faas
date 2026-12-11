@@ -1072,6 +1072,10 @@ prints the 7-day line under its tables.
   platform working: they are left out of counted calls.
 - **Latency** (p50, p95) covers calls your server answered.
 - A day with fewer than 20 counted calls shows "not enough calls".
+- Hours that overlap a maintenance window (`gregale alert maintenance
+  create --app my-mcp ...`, any scope) are shown as maintenance and left
+  out of availability; their calls still count toward errors and latency.
+  The public status block shows them too.
 
 ### Consumer email
 

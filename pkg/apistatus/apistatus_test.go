@@ -87,7 +87,7 @@ func TestSummarize(t *testing.T) {
 		{AppID: appA, HourStart: day2.Add(5 * time.Hour), Calls: 5, LatencyHist: hist(400, 5), LatencyMaxMS: 400},
 		{AppID: appA, HourStart: day2.Add(48 * time.Hour), Calls: 99}, // after until
 	}
-	s := apistatus.Summarize(hours, day1.Add(7*time.Hour), day2.Add(24*time.Hour))
+	s := apistatus.Summarize(hours, nil, day1.Add(7*time.Hour), day2.Add(24*time.Hour))
 	if len(s.Days) != 2 || !s.Start.Equal(day1) {
 		t.Fatalf("days = %d start %v", len(s.Days), s.Start)
 	}
@@ -104,7 +104,7 @@ func TestSummarize(t *testing.T) {
 	if s.Calls != 115 || s.Counted != 105 || !s.Enough {
 		t.Fatalf("window = %+v", s.Window)
 	}
-	if empty := apistatus.Summarize(nil, day2, day1); len(empty.Days) != 0 || empty.Calls != 0 {
+	if empty := apistatus.Summarize(nil, nil, day2, day1); len(empty.Days) != 0 || empty.Calls != 0 {
 		t.Fatalf("empty = %+v", empty)
 	}
 }
@@ -156,5 +156,40 @@ func TestFlusherRetriesAndTrims(t *testing.T) {
 	f.Flush(ctx)
 	if len(store.deleted) != 2 {
 		t.Fatalf("retention ran %d times after an hour, want 2", len(store.deleted))
+	}
+}
+
+// adr: 20261209184217 — hours that overlap a readiness maintenance window
+// are shown as maintenance and
+// left out of availability; their calls still count as errors.
+func TestSummarizeLeavesMaintenanceOutOfAvailability(t *testing.T) {
+	day := t0.Truncate(24 * time.Hour)
+	hours := []state.APIStatusHour{
+		{AppID: appA, HourStart: day.Add(1 * time.Hour), Calls: 100, PlatformErrors: 1},
+		{AppID: appA, HourStart: day.Add(2 * time.Hour), Calls: 50, PlatformErrors: 40, Refusals: 10},
+		{AppID: appA, HourStart: day.Add(5 * time.Hour), Calls: 10, PlatformErrors: 10},
+	}
+	maint := []state.APIStatusMaintenance{
+		// 02:30–02:45 overlaps the 02:00 hour only.
+		{Start: day.Add(150 * time.Minute), End: day.Add(165 * time.Minute)},
+		// A window cancelled at 06:00: 05:00–06:00.
+		{Start: day.Add(5 * time.Hour), End: day.Add(6 * time.Hour)},
+	}
+	s := apistatus.Summarize(hours, maint, day, day.Add(24*time.Hour))
+	d := s.Days[0]
+	if d.MaintenanceHours != 2 || s.MaintenanceHours != 2 {
+		t.Fatalf("maintenance hours day=%d window=%d, want 2", d.MaintenanceHours, s.MaintenanceHours)
+	}
+	// Outside maintenance: 100 counted, 1 platform error.
+	if math.Abs(d.AvailabilityPercent-99) > 1e-9 {
+		t.Fatalf("availability = %v, want 99", d.AvailabilityPercent)
+	}
+	// Errors keep every hour: 51 / 150 counted.
+	if d.Counted != 150 || math.Abs(d.ErrorPercent-100*51.0/150) > 1e-9 {
+		t.Fatalf("errors = %+v", d)
+	}
+	all := apistatus.Summarize(hours[1:2], maint, day, day.Add(24*time.Hour))
+	if all.AvailabilityPercent != 100 {
+		t.Fatalf("all counted calls in maintenance: availability = %v, want 100", all.AvailabilityPercent)
 	}
 }

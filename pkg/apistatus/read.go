@@ -22,7 +22,11 @@ func Read(ctx context.Context, store state.APIStatusStore, appSlug, appID string
 	if err != nil {
 		return api.MCPServerStatusResponse{}, fmt.Errorf("list status hours: %w", err)
 	}
-	sum := Summarize(hours, since, now)
+	maint, err := listMaintenance(ctx, store, appID, since, now)
+	if err != nil {
+		return api.MCPServerStatusResponse{}, err
+	}
+	sum := Summarize(hours, maint, since, now)
 	out := api.MCPServerStatusResponse{
 		App: appSlug, GeneratedAt: now, Days: days,
 		Window: wireWindow(sum.Window),
@@ -34,12 +38,26 @@ func Read(ctx context.Context, store state.APIStatusStore, appSlug, appID string
 	return out, nil
 }
 
+// listMaintenance lists appID's maintenance in [since, until) when store
+// keeps it.
+func listMaintenance(ctx context.Context, store state.APIStatusStore, appID string, since, until time.Time) ([]state.APIStatusMaintenance, error) {
+	ms, ok := store.(state.APIStatusMaintenanceStore)
+	if !ok {
+		return nil, nil
+	}
+	maint, err := ms.ListAPIStatusMaintenance(ctx, appID, since, until)
+	if err != nil {
+		return nil, fmt.Errorf("list status maintenance: %w", err)
+	}
+	return maint, nil
+}
+
 func wireWindow(w Window) api.MCPServerStatusWindow {
 	return api.MCPServerStatusWindow{
 		Start: w.Start, End: w.End,
 		Calls: w.Calls, Counted: w.Counted,
 		AppErrors: w.AppErrors, PlatformErrors: w.PlatformErrors, Refusals: w.Refusals,
-		EnoughCalls:         w.Enough,
+		EnoughCalls: w.Enough, MaintenanceHours: w.MaintenanceHours,
 		AvailabilityPercent: w.AvailabilityPercent, ErrorPercent: w.ErrorPercent,
 		P50MS: w.P50MS, P95MS: w.P95MS, LatencyMaxMS: w.LatencyMaxMS,
 	}
