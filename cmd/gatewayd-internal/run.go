@@ -1340,6 +1340,13 @@ type runDeps struct {
 	// (ADR-20261023115741) from platformFlags. Nil releases every
 	// capability; runOnPool sets it.
 	capabilityAllowed func(capability, accountID string) bool
+	// capabilitySubject decides a capability for a full subject (account,
+	// plan, organization), for the few decisions that load the account.
+	// Nil releases every capability; runOnPool sets it.
+	capabilitySubject func(capability string, subject platformflags.Subject) bool
+	// operationsGeneralAdmission reads operations_general_admission
+	// (ADR-20261017102231 amendment 2). Nil is off.
+	operationsGeneralAdmission func() bool
 	// Private identity is built only with the process-wide drain tracker.
 	runtimeIngressIdentity http.Handler
 	// cachedHostPolicy is set unless FAAS_TRAFFIC_AUTHORITATIVE_HOST_POLICY
@@ -1896,11 +1903,16 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	apiMonetizationFlag := runtimeconfig.NewBoolFlag(api.APIMonetizationEnabled())
 	deps.apiMonetization = apiMonetizationFlag.Load
 	deps.platformFlags = platformflags.NewSet(capflags.Bootstrap(osGetenv))
-	capabilityAllowed, err := capabilityDecision(deps.platformFlags)
+	capabilitySubject, err := capabilitySubjectDecision(deps.platformFlags)
 	if err != nil {
 		return err
 	}
-	deps.capabilityAllowed = capabilityAllowed
+	deps.capabilitySubject = capabilitySubject
+	deps.capabilityAllowed = func(capability, accountID string) bool {
+		return capabilitySubject(capability, platformflags.Subject{AccountID: accountID})
+	}
+	operationsGeneralAdmissionFlag := runtimeconfig.NewBoolFlag(false)
+	deps.operationsGeneralAdmission = operationsGeneralAdmissionFlag.Load
 	hstsFlag := runtimeconfig.NewBoolFlag(httpsec.HSTSEnabledFromEnv(osGetenv))
 	httpsec.SetHSTSEnabled(hstsFlag.Load())
 	// On until the first reconcile applies the durable value, so a failed
@@ -2415,7 +2427,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		wafEmergency := &wafEmergencyApplier{rules: deps.wafEmergencyRules, revisions: pgStore,
 			disabled: os.Getenv("FAAS_EDGE_WAF_INLINE_DISABLED") == "1", log: log}
 		keys, apply := runtimeconfig.WithPlatformFlags(
-			append([]string{runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyHSTS, runtimeconfig.KeyAPIMonetization, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyGatewayAwaitingResponseMax, api.EdgeWAFEmergencyRulesKey}, runtimeconfig.RequestConcurrencyKeys...),
+			append([]string{runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyHSTS, runtimeconfig.KeyAPIMonetization, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyOperationsGeneralAdmission, runtimeconfig.KeyGatewayAwaitingResponseMax, api.EdgeWAFEmergencyRulesKey}, runtimeconfig.RequestConcurrencyKeys...),
 			func(ctx context.Context, key string, value json.RawMessage, version int64) error {
 				if handled, err := requestConcurrency.Apply(key, value); handled {
 					return err
@@ -2435,6 +2447,8 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 					tenantSurfacesFlag.Store(enabled)
 				case runtimeconfig.KeyFullEnvironmentClones:
 					fullEnvironmentClonesFlag.Store(enabled)
+				case runtimeconfig.KeyOperationsGeneralAdmission:
+					operationsGeneralAdmissionFlag.Store(enabled)
 				case runtimeconfig.KeyAPIMonetization:
 					apiMonetizationFlag.Store(enabled)
 				case runtimeconfig.KeyHSTS:

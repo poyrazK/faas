@@ -45,7 +45,15 @@ type PreviewCohort struct {
 type PreviewAdmission struct {
 	Path string
 	Now  func() time.Time
+	// General admits every tenant and execution kind of an app without a
+	// cohort (ADR-20261017102231 amendment 2): beta admission follows the
+	// operator's hot switch and the account's operations flag instead of
+	// this file. Nil, or false for the app, falls back to the cohort file.
+	General func(account, app string) bool
 }
+
+// ExecutionKinds are every execution family general admission opens.
+var ExecutionKinds = []string{ExecutionHTTP, ExecutionWorkflow, ExecutionJob}
 
 func NewPreviewAdmission(path string) (*PreviewAdmission, error) {
 	gate := &PreviewAdmission{Path: path}
@@ -126,6 +134,11 @@ func (g *PreviewAdmission) ObserveCohort(account, app, scope, tenant string) Pre
 		now = g.Now().UTC()
 	}
 	result := PreviewObservation{Code: "preview_not_configured", ObservedAt: now}
+	if g != nil && g.General != nil && g.General(account, app) {
+		result.Allowed, result.Code = true, "general_admission"
+		result.executionKinds = append([]string(nil), ExecutionKinds...)
+		return result
+	}
 	if g == nil || g.Path == "" {
 		return result
 	}

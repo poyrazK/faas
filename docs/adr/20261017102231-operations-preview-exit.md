@@ -1,7 +1,8 @@
 # ADR-20261017102231 · Leaving the Customer Operations preview
 
 - **Status:** proposed; amendment 1 (2026-12-10, owner decisions) replaces
-  Stages 1–3 with Stages A–C
+  Stages 1–3 with Stages A–C; amendment 2 (2026-12-11) makes the beta gate the
+  hot setting `operations_general_admission` on the existing `operations` flag
 - **Date:** 2026-10-17
 - **Owner:** Operations maintainers
 - **Related:** [ADR-521](521-customer-operations.md),
@@ -150,7 +151,9 @@ Gate, over 7 consecutive days:
 - `leakcheck` is clean on every compute node;
 - no Operation needed a database repair or break-glass SQL.
 
-**Stage C: beta.** A new platform flag `operations` (capability `operations`;
+**Stage C: beta.** (Amendment 2 replaces the new flag below with the existing
+`operations` capability flag plus the hot setting `operations_general_admission`.)
+A new platform flag `operations` (capability `operations`;
 consumers apid and gatewayd-internal; plan and organization attributes) opens
 admission for every kind to accounts whose plan sets `Operations.Allowed`.
 That is Hobby, Pro and Scale today; Free has no Operations. Admission reads the
@@ -203,3 +206,48 @@ preview note.
 - **A new OVH bare-metal test host.** It matches production hardware, but
   qualification would wait for procurement. Bare-metal latency is measured
   after beta, on production.
+
+## Amendment 2 (2026-12-11) · The beta gate is a hot switch on the existing flag
+
+### Context
+
+Amendment 1's Stage C names a new platform flag `operations`. That flag
+already exists: every catalog capability gets a generated flag
+(ADR-20261023115741), and `operations` is in the catalog as preview for Hobby,
+Pro and Scale. Moving the capability to beta turns its flag on by default. What
+the fleet lacks is a way to admit new Operations without the preview cohort
+file (`operations_preview_policy_path`, ADR-666). apid and gatewayd-internal
+refuse every new Operation outside that file, whatever the flag says.
+
+### Decision
+
+- A hot runtime setting `operations_general_admission` (boolean, default off,
+  `gregalectl config set`) opens admission without a cohort. While it is on,
+  any app whose owning account has the `operations` flag on admits every
+  tenant and every execution kind (HTTP, workflow, job). While it is off, the
+  cohort file decides, as before.
+- apid decides at definition registration and at tenant submission.
+  gatewayd-internal decides at public route admission. Both load the app's
+  owning account and decide the flag with its plan and organization, so a plan
+  or organization rule on the flag applies on both daemons. The capability's
+  flag consumers stay apid only, so such rules remain valid.
+- General admission needs the node's workload trust, as the cohort does. A
+  node without it stays closed.
+- Plan eligibility is unchanged: Free has no `Operations.Allowed`, so the
+  plan limits refuse it before admission. The beta flag needs no plan rule.
+- The `operation doctor` preview check reports `general_admission` when the
+  switch admits the tenant.
+
+**Stage C becomes:** move `operations` and the five sub-capabilities in the
+beta scope to `beta` in the catalog, then turn `operations_general_admission`
+on after every apid and gatewayd-internal runs the release that reads it.
+Rollback is the switch off: new admission closes within one runtime-config
+refresh, and accepted work keeps running. Turning the flag off for one
+account closes that account alone. Stage B still runs on the cohort file.
+
+### Rejected alternatives
+
+- **A `general` mode in the cohort file.** It stays a per-host file edited by
+  hand or Ansible, and hosts can disagree.
+- **Skip the cohort when the catalog says beta.** Rollback would need a code
+  release.

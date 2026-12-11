@@ -135,6 +135,25 @@ a fleet-wide atomic replacement, configuration distributor or automatic renewal.
 An expired window closes admission until another explicit bounded grant is
 installed. Keep node clocks synchronized.
 
+## General admission (beta)
+
+From beta (ADR-20261017102231 amendment 2) the cohort file stops being the
+gate. The hot setting `operations_general_admission` opens every execution kind
+to every tenant of any app whose owning account has the `operations` platform
+flag on. Turn it on only after every apid and gatewayd-internal runs the
+release that reads it:
+
+```sh
+gregalectl config set --key operations_general_admission --value true --reason "Operations beta" --yes
+```
+
+Wait for an apply receipt from every apid and gatewayd-internal. Each node
+still needs its workload trust (`operations_workload_jwks_path`); a node
+without it stays closed. To close one account, turn the `operations` flag off
+for it. To roll back everyone, set the switch to `false`: new admission closes
+within one runtime-config refresh and accepted work keeps running, as in the
+cohort rollback below. While the switch is off, the cohort file decides again.
+
 ## Roll back admission
 
 To roll back a native family while retaining HTTP ingress, atomically replace

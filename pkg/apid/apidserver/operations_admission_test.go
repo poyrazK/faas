@@ -194,4 +194,13 @@ func TestOperationsPreviewAdmissionAndRollback(t *testing.T) {
 	}
 	check(do(http.MethodPost, "/v1/platform-tenant-self/customer-operations", tokens[0], start, "default"), http.StatusServiceUnavailable)
 	check(do(http.MethodGet, receipt.StatusURL, tokens[0], nil, ""), http.StatusOK)
+
+	// adr: 20261017102231 amendment 2 — the hot switch opens admission
+	// without a cohort file, to every tenant, and closing it refuses again.
+	srv.SetRuntimeBoolForTest(t, apidserver.RuntimeConfigOperationsGeneralAdmission, true)
+	check(do(http.MethodPost, "/v1/platform-tenant-self/customer-operations", tokens[0], start, "general"), http.StatusAccepted)
+	check(do(http.MethodPost, "/v1/platform-tenant-self/customer-operations", tokens[1], start, "general-other-tenant"), http.StatusAccepted)
+	srv.SetRuntimeBoolForTest(t, apidserver.RuntimeConfigOperationsGeneralAdmission, false)
+	check(do(http.MethodPost, "/v1/platform-tenant-self/customer-operations", tokens[0], start, "general-closed"), http.StatusServiceUnavailable)
+	check(do(http.MethodGet, receipt.StatusURL, tokens[0], nil, ""), http.StatusOK)
 }

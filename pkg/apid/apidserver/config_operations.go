@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/onebox-faas/faas/pkg/operations"
+	"github.com/onebox-faas/faas/pkg/operations/generaladmission"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 )
 
@@ -26,6 +28,19 @@ func (s *server) configureOperations(cfg Config, getenv func(string) string) err
 		return fmt.Errorf("configure Operations workload trust: %w", err)
 	}
 	s.operation.WorkloadVerifier = verifier
+	gate.General = s.operationsGeneralAdmission().Allows
 	s.operation.Preview = gate
 	return nil
+}
+
+// operationsGeneralAdmission reads the hot switch and the capability gate at
+// decision time: the gate is wired after Operations, and both change live.
+func (s *server) operationsGeneralAdmission() generaladmission.Source {
+	return generaladmission.Source{
+		Switch: func() bool { return s.runtimeBool(runtimeConfigOperationsGeneralAdmission, false) },
+		Store:  s.store,
+		Enabled: func(capability string, subject platformflags.Subject) bool {
+			return s.capGate == nil || s.capGate.Enabled(capability, subject)
+		},
+	}
 }

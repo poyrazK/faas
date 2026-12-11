@@ -118,6 +118,9 @@ func (s *Service) observeOperationDoctor(ctx context.Context, acct state.Account
 	r.Checks = append(r.Checks, s.ObserveOperationPending(ctx, acct.ID, int64(limits.PendingPerAccount)))
 	p := s.Preview.ObserveCohort(acct.ID, dep.AppID, dep.Scope, tenant.ID)
 	preview := operationDoctorFact("preview", p.Allowed, p.Code, p.Code, "Selected tenant is in the currently observed preview window.", "Have the platform operator inspect the bounded cohort and UTC window; this report grants no admission.")
+	if p.Code == "general_admission" {
+		preview.Message = "General admission is open to this account; no preview cohort is needed."
+	}
 	r.Checks = append(r.Checks, preview)
 	r.Checks = append(r.Checks, operationDoctorConfiguration("workload_trust", s.WorkloadVerifier != nil, "Configure valid Operations workload trust on the API node."), operationDoctorConfiguration("result_storage", s.ArtifactStorage != nil, "Configure private retained-result storage on the API node."))
 	if len(definitions) == 0 {
