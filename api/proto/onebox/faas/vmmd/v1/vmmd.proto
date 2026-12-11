@@ -3632,10 +3632,33 @@ message RunSandboxRequest {
     // answers volume_backup events with requested set. An older vmmd ignores
     // it.
     RunSandboxVolumeVersion volume_version = 9;
+    // network replaces the running session's domain policy and brokered
+    // credentials (ADR-20261210094342 §3): vmmd answers network_applied. An
+    // older vmmd ignores it; agentd sends one only after
+    // booted.network_update.
+    RunSandboxNetwork network = 10;
   }
 }
 
 message RunSandboxVolumeVersion {}
+
+// RunSandboxNetwork is a running session's new network policy
+// (ADR-20261210094342 §4). It replaces the policy and the credentials whole:
+// empty credentials_sealed removes every credential.
+message RunSandboxNetwork {
+  int64 revision = 1;
+  repeated string egress_allow = 2;
+  repeated string egress_deny = 3;
+  bytes credentials_sealed = 4;
+  string credentials_set = 5;
+}
+
+// RunSandboxNetworkApplied answers network: error is empty when the VM runs
+// revision; otherwise the update failed and the session must end.
+message RunSandboxNetworkApplied {
+  int64 revision = 1;
+  string error = 2;
+}
 
 // RunSandboxFork names a fork's capture, a UUID agentd chose, kept under
 // storagekey.SandboxSessionSnapshotNamespace(account) like a pause's.
@@ -4116,6 +4139,9 @@ message RunSandboxEvent {
     // resumes after, another ends. Sent only at vmmd's stop; an older
     // reader ends the stream, which the stop ends anyway.
     RunSandboxEvacuate evacuate = 17;
+    // network_applied answers network (ADR-20261210094342 §3). Sent only in
+    // answer to network, so an older reader never sees one.
+    RunSandboxNetworkApplied network_applied = 18;
   }
 }
 
@@ -4229,6 +4255,13 @@ message RunSandboxBooted {
   // credential_broker: the VM's brokered credentials are registered and the
   // guest trusts the session CA (ADR-20261208174206 §6).
   bool credential_broker = 12;
+  // network_update is set by a vmmd that applies network frames to this
+  // running session (ADR-20261210094342 §3).
+  bool network_update = 13;
+  // credentials_update: a network frame can give this running session
+  // brokered credentials, because its VM is registered with the agent
+  // egress gateway (ADR-20261210094342 §3).
+  bool credentials_update = 14;
 }
 
 // RunSandboxActivity reports the session's calls, at most once a second

@@ -665,6 +665,11 @@ type SandboxSession struct {
 	Credentials                 []byte
 	Docker                      bool
 	CreatedByKeyID              pgtype.UUID
+	NetworkRevision             int64
+	NetworkAppliedRevision      int64
+	NetworkLiveUpdate           bool
+	NetworkCredentialsUpdate    bool
+	NetworkLiveLease            pgtype.Text
 }
 
 type SandboxSessionBudgetCharge struct {
