@@ -37951,6 +37951,35 @@ CREATE TABLE public.agent_execution_workflows (
 
 
 --
+-- Name: agent_github_actions_trusts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_github_actions_trusts (
+    key_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    repository text NOT NULL,
+    repository_id bigint NOT NULL,
+    repository_owner_id bigint NOT NULL,
+    workflow_path text NOT NULL,
+    ref text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_github_actions_trusts_ref_check CHECK ((ref ~ '^refs/heads/[^[:space:][:cntrl:]]{1,255}$'::text)),
+    CONSTRAINT agent_github_actions_trusts_repository_check CHECK ((repository ~ '^[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}$'::text)),
+    CONSTRAINT agent_github_actions_trusts_repository_id_check CHECK ((repository_id > 0)),
+    CONSTRAINT agent_github_actions_trusts_repository_owner_id_check CHECK ((repository_owner_id > 0)),
+    CONSTRAINT agent_github_actions_trusts_workflow_path_check CHECK ((workflow_path ~ '^\.github/workflows/[A-Za-z0-9_.-]{1,100}\.ya?ml$'::text))
+);
+
+
+--
+-- Name: TABLE agent_github_actions_trusts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_github_actions_trusts IS 'ADR-20261211105719: the GitHub Actions workflow (repository IDs, workflow file, branch) whose OIDC token may be exchanged for a run token acting as key_id.';
+
+
+--
 -- Name: agent_github_subscriptions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -61280,8 +61309,16 @@ CREATE TABLE public.oidc_exchanged_tokens (
     scopes text[] DEFAULT ARRAY['deploy:write'::text] NOT NULL,
     app_id uuid,
     github_push jsonb,
+    agent_key_id uuid,
     CONSTRAINT oidc_exchanged_tokens_scopes_v3_check CHECK (((scopes <@ ARRAY['deploy:write'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'previews:read'::text, 'previews:verify'::text]) AND (cardinality(scopes) > 0)))
 );
+
+
+--
+-- Name: COLUMN oidc_exchanged_tokens.agent_key_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.oidc_exchanged_tokens.agent_key_id IS 'ADR-20261211105719: the agent key a keyless CI run token acts as; NULL for deploy, preview and log bearers.';
 
 
 --
@@ -76732,6 +76769,14 @@ ALTER TABLE ONLY public.agent_deliveries
 
 ALTER TABLE ONLY public.agent_execution_workflows
     ADD CONSTRAINT agent_execution_workflows_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_github_actions_trusts agent_github_actions_trusts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_github_actions_trusts
+    ADD CONSTRAINT agent_github_actions_trusts_pkey PRIMARY KEY (key_id);
 
 
 --
@@ -94119,6 +94164,13 @@ CREATE UNIQUE INDEX agent_execution_workflows_principal_key ON public.agent_exec
 
 
 --
+-- Name: agent_github_actions_trusts_account; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_github_actions_trusts_account ON public.agent_github_actions_trusts USING btree (account_id);
+
+
+--
 -- Name: agent_github_subscriptions_endpoint_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -102912,6 +102964,13 @@ CREATE UNIQUE INDEX object_write_multipart_hold_idx ON public.object_storage_wri
 --
 
 CREATE INDEX object_write_pending_key_idx ON public.object_storage_write_admissions USING btree (bucket_id, key_hash) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: oidc_exchanged_tokens_agent_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX oidc_exchanged_tokens_agent_key ON public.oidc_exchanged_tokens USING btree (agent_key_id) WHERE (agent_key_id IS NOT NULL);
 
 
 --
@@ -117514,6 +117573,22 @@ ALTER TABLE ONLY public.agent_execution_workflows
 
 
 --
+-- Name: agent_github_actions_trusts agent_github_actions_trusts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_github_actions_trusts
+    ADD CONSTRAINT agent_github_actions_trusts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_github_actions_trusts agent_github_actions_trusts_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_github_actions_trusts
+    ADD CONSTRAINT agent_github_actions_trusts_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_github_subscriptions agent_github_subscriptions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -129671,6 +129746,14 @@ ALTER TABLE ONLY public.object_version_references
 
 ALTER TABLE ONLY public.oidc_exchanged_tokens
     ADD CONSTRAINT oidc_exchanged_tokens_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: oidc_exchanged_tokens oidc_exchanged_tokens_agent_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.oidc_exchanged_tokens
+    ADD CONSTRAINT oidc_exchanged_tokens_agent_key_id_fkey FOREIGN KEY (agent_key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
 
 
 --

@@ -79,6 +79,8 @@ from .agent_connection_response_approvals_item import AgentConnectionResponseApp
 from .agent_connection_response_kind import AgentConnectionResponseKind
 from .agent_connections_response import AgentConnectionsResponse
 from .agent_connections_revoke_all_response import AgentConnectionsRevokeAllResponse
+from .agent_git_hub_actions_trust_request import AgentGitHubActionsTrustRequest
+from .agent_git_hub_actions_trust_response import AgentGitHubActionsTrustResponse
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -4346,6 +4348,8 @@ __all__ = (
     "AgentConnectionResponseKind",
     "AgentConnectionsResponse",
     "AgentConnectionsRevokeAllResponse",
+    "AgentGitHubActionsTrustRequest",
+    "AgentGitHubActionsTrustResponse",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",

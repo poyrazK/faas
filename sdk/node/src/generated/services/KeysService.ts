@@ -14,6 +14,8 @@ import type { AgentBudgetResponse } from '../models/AgentBudgetResponse.js';
 import type { AgentClientRequest } from '../models/AgentClientRequest.js';
 import type { AgentConnectionsResponse } from '../models/AgentConnectionsResponse.js';
 import type { AgentConnectionsRevokeAllResponse } from '../models/AgentConnectionsRevokeAllResponse.js';
+import type { AgentGitHubActionsTrustRequest } from '../models/AgentGitHubActionsTrustRequest.js';
+import type { AgentGitHubActionsTrustResponse } from '../models/AgentGitHubActionsTrustResponse.js';
 import type { AgentUndoPlan } from '../models/AgentUndoPlan.js';
 import type { AgentUndoRequest } from '../models/AgentUndoRequest.js';
 import type { AgentUndoResult } from '../models/AgentUndoResult.js';
@@ -484,6 +486,53 @@ export class KeysService {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/agent-connections/{id}/budget',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Let a GitHub Actions workflow run as a connected agent without a stored key.
+   * Keyless CI (ADR-20261211105719). Runs of one repository's workflow on
+   * one branch may exchange their GitHub Actions OIDC token (audience
+   * `gregale`) at `POST /v1/auth/oidc/exchange` with capability `agent`
+   * and this connection's id for an hour's `fp_run_` token. That token
+   * acts as the connection's agent key: its scopes, approvals, budget and
+   * activity apply, and revoking the connection stops it. Pull request
+   * runs are refused. Replaces the connection's previous trust. Needs an
+   * admin credential; only an agent key connection takes one.
+   *
+   * @returns AgentGitHubActionsTrustResponse The connection's trust.
+   * @throws ApiError
+   */
+  public static setAgentConnectionGitHubActions({
+    id,
+    requestBody,
+  }: {
+    /**
+     * API key id of the agent key connection.
+     */
+    id: string,
+    requestBody: AgentGitHubActionsTrustRequest,
+  }): CancelablePromise<AgentGitHubActionsTrustResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/agent-connections/{id}/github-actions',
       path: {
         'id': id,
       },

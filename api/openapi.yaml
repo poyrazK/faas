@@ -70737,6 +70737,43 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/agent-connections/{id}/github-actions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the agent key connection.
+        schema: { type: string }
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionGitHubActions
+      summary: Let a GitHub Actions workflow run as a connected agent without a stored key.
+      description: |
+        Keyless CI (ADR-20261211105719). Runs of one repository's workflow on
+        one branch may exchange their GitHub Actions OIDC token (audience
+        `gregale`) at `POST /v1/auth/oidc/exchange` with capability `agent`
+        and this connection's id for an hour's `fp_run_` token. That token
+        acts as the connection's agent key: its scopes, approvals, budget and
+        activity apply, and revoking the connection stops it. Pull request
+        runs are refused. Replaces the connection's previous trust. Needs an
+        admin credential; only an agent key connection takes one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentGitHubActionsTrustRequest' }
+      responses:
+        '200':
+          description: The connection's trust.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentGitHubActionsTrustResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/agent-connections/{id}/approvals:
     parameters:
       - name: id
@@ -151738,6 +151775,30 @@ components:
         source: { type: string, enum: [connection, account, default], description: "Where the setting comes from." }
         floor: { type: array, items: { type: string }, description: "The organization's minimum, when it set one." }
 
+    AgentGitHubActionsTrustRequest:
+      description: The GitHub Actions workflow and branch whose runs may act as an agent key connection (ADR-20261211105719).
+      type: object
+      required: [repository, repository_id, repository_owner_id, branch]
+      properties:
+        repository: { type: string, description: 'OWNER/NAME.', example: acme/api }
+        repository_id: { type: integer, format: int64, minimum: 1, description: "GitHub's immutable repository id." }
+        repository_owner_id: { type: integer, format: int64, minimum: 1, description: "GitHub's immutable id of the repository's owner." }
+        workflow_path: { type: string, description: 'The workflow file. Default `.github/workflows/gregale-agent.yml`.' }
+        branch: { type: string, description: 'The branch the workflow runs on, without `refs/heads/`.', example: main }
+    AgentGitHubActionsTrustResponse:
+      description: The GitHub Actions trust of a keyless agent connection (ADR-20261211105719).
+      type: object
+      required: [connection_id, repository, repository_id, repository_owner_id, workflow_path, ref, audience, created_at, updated_at]
+      properties:
+        connection_id: { type: string }
+        repository: { type: string }
+        repository_id: { type: integer, format: int64 }
+        repository_owner_id: { type: integer, format: int64 }
+        workflow_path: { type: string }
+        ref: { type: string, description: 'refs/heads/<branch>.' }
+        audience: { type: string, description: 'The aud the workflow requests its OIDC token for.' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     AgentBudgetRequest:
       description: "Sets an agent connection's budget: exactly one of monthly_cents, unlimited or default."
       type: object
@@ -161216,8 +161277,12 @@ components:
           description: "Optional app slug for audit attribution. Empty skips the audit app attribution."
         capability:
           type: string
-          enum: [environment-preflight, preview-read, preview-verify, preview-browser-check, production-smoke, staged-deployment-check]
-          description: Optional closed OIDC capability profile. Omitting it requests a deploy bearer.
+          enum: [environment-preflight, preview-read, preview-verify, preview-browser-check, production-smoke, staged-deployment-check, agent]
+          description: Optional closed OIDC capability profile. Omitting it requests a deploy bearer. `agent` exchanges a GitHub Actions token for an hour's `fp_run_` token acting as the agent connection named by `connection` (ADR-20261211105719).
+        connection:
+          type: string
+          format: uuid
+          description: The agent connection (its API key id) the `agent` capability exchanges for. Only with capability `agent`.
         browser_check:
           $ref: '#/components/schemas/PreviewBrowserCheckRequest'
         production_smoke:
@@ -161256,7 +161321,7 @@ components:
       properties:
         bearer:
           type: string
-          description: "Opaque bearer, format `fp_oidc_<48 hex>`. Use in `Authorization: Bearer …` on routes allowed by the returned scope profile."
+          description: "Opaque bearer, format `fp_oidc_<48 hex>`, or `fp_run_<48 hex>` for the `agent` capability. Use in `Authorization: Bearer …` on routes allowed by the returned scope profile, or, for a run token, as its agent key."
         expires_in:
           type: integer
           description: "Seconds until the bearer expires (300 today)."
