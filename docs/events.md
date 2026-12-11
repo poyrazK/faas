@@ -113,7 +113,7 @@ without a webhook receiver
 | `gregale.builds` | `build.succeeded`, `build.failed` | A build finishes | `app_id`, `deployment_id`, `build_id`, `status`; `failure_class` on failure |
 | `gregale.apps` | `app.parked`, `app.woken` | An app finishes parking or waking | `app_id`, `transition_id` |
 | `gregale.jobs` | `job.run_finished` | A job run reaches `succeeded`, `failed`, `cancelled` or `dead_letter` | `job_id`, `run_id`, `status`, `tasks_succeeded`, `tasks_failed`, `tasks_cancelled` |
-| `gregale.issues` | `issue.created`, `issue.regressed`, `issue.resolved`, `issue.reopened`, `issue.ignored`, `issue.assigned` | An issue opens, regresses, changes state or is assigned | `app_id`, `issue_id`, `environment`; `regression_count`, `state`, `fixed_deployment_id`, `assignee_account_id` or `assignee_team_id` where they apply |
+| `gregale.issues` | `issue.created`, `issue.regressed`, `issue.resolved`, `issue.reopened`, `issue.ignored`, `issue.assigned` | An issue opens, regresses, changes state or is assigned | `app_id`, `issue_id`, `environment`; `regression_count`, `state`, `fixed_deployment_id`, `assignee_account_id` or `assignee_team_id` where they apply; on `issue.resolved`, `linked_customers` (each linked customer's tenant `id` and `external_ref`, and `auth_app_id` and `auth_org_id` when the customer is an Auth organization) when the issue has any |
 | `gregale.product` | `product.customer.created`, `product.customer.plan_changed`, `product.customer.trial_converted`, `product.customer.trial_fell_back` | A Product Control customer is added, changes plan, or their trial ends | `app_id`, `tenant_id`, `plan`; `previous_plan`, `revision`, `trial` where they apply |
 | `gregale.product` | `product.customer.payment_method_saved`, `product.customer.payment_method_removed`, `product.customer.suspended`, `product.customer.unsuspended` | A customer's payment method or suspension changes | `app_id`, `tenant_id` |
 | `gregale.product` | `product.customer.overdue_blocked`, `product.customer.overdue_unblocked` | An overdue invoice blocks a customer, or the block lifts | `app_id`, `tenant_id`, `document_id`; `due_at` when blocked |
@@ -161,7 +161,7 @@ unchanged.
 
 ### Start from a starter
 
-Five stored workflow starters react to platform events without handler code.
+Six stored workflow starters react to platform events without handler code.
 Each step calls the provider through an
 [outbound integration](outbound-integrations.md):
 
@@ -177,6 +177,7 @@ gregale workflow stored init --template deploy-failed-slack
 | `alert-incident-io` | `gregale.alerts` `alert.*` | incident.io HTTP alert source: fire on `alert.opened`, resolve on `alert.resolved` |
 | `budget-stop-incident-io` | `gregale.budgets` `budget.stopped` | incident.io HTTP alert source |
 | `customer-lifecycle-slack` | `gregale.product` `product.customer.*` | Slack `chat.postMessage` |
+| `issue-resolved-notify-customers` | `gregale.issues` `issue.resolved` | Your Auth app: mail each linked customer organization's owners and admins ([customer updates](application-auth.md#customer-updates)) |
 
 Each starter's README covers the integration setup, and its scenarios simulate
 sample events before you publish

@@ -30,6 +30,9 @@ func cmdIssues(args []string) int {
 	if len(args) > 0 && args[0] == "links" {
 		return cmdIssueTrackerLinks(args[1:])
 	}
+	if len(args) > 0 && args[0] == "customers" {
+		return cmdIssueCustomers(args[1:])
+	}
 	if len(args) > 0 && args[0] == "teams" {
 		return cmdIssueTeams(args[1:])
 	}

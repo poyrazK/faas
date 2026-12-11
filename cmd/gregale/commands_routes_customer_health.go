@@ -50,6 +50,9 @@ func prepareCustomerHealthReport(r *api.RouteHealthReport, opts api.RouteHealthR
 		var candidate, stable int64
 		identities := map[string]bool{}
 		for _, customer := range route.Customers {
+			if customer.Users < 0 || customer.AffectedUsers < 0 || customer.AffectedUsers > customer.Users {
+				return errors.New("invalid customer user counts")
+			}
 			if opts.CustomerDetails {
 				if _, err := uuid.Parse(customer.CustomerID); err != nil || identities[customer.CustomerID] {
 					return errors.New("invalid customer identity")
@@ -130,6 +133,9 @@ func renderRouteCustomerHealth(c *api.RouteCustomerHealthReport) {
 				label = customer.CustomerID
 			}
 			_, _ = fmt.Fprintf(osStdout, "    %s: %s (%s)\n", label, customer.Health.Status, previewReportText(customer.Health.Reason))
+			if customer.Users > 0 {
+				_, _ = fmt.Fprintf(osStdout, "      Identified candidate users: %d; with a 5xx: %d (lower bound)\n", customer.Users, customer.AffectedUsers)
+			}
 			renderRouteClientErrors(customer.Health.ClientErrors, "      ")
 			for _, w := range customer.Health.Windows {
 				_, _ = fmt.Fprintf(osStdout, "      %s–%s candidate %d/%d 5xx (%.1f%%), stable %d/%d (%.1f%%): %s (%s)\n", w.Start.Format("15:04:05Z"), w.End.Format("15:04:05Z"), w.Candidate.ServerErrors, w.Candidate.Requests, w.Candidate.ErrorRate*100, w.Stable.ServerErrors, w.Stable.Requests, w.Stable.ErrorRate*100, w.Status, previewReportText(w.Reason))

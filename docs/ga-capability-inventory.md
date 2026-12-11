@@ -297,6 +297,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | 146 | Org application standards (ADR-595) | `application-standard-*` | **MISSING** | — | internal |
 | 147 | Application Auth: end-user auth on GoTrue | `/v1/auth`, `gregale auth` | **MISSING** | `pf: application_auth` | preview |
 | 148 | Platform tenants | `platform-tenant-self` (80 routes) | **MISSING** | — | internal |
+| 179 | Customer 360 and the support loop: one owner view per platform tenant, Auth organizations as tenants, identified users, issues linked to customers (ADR-20261209093623) | `/v1/account/customers`, `/v1/apps/{slug}/auth-customers`, `/v1/apps/{slug}/issues/{issue_id}/customers`, `auth_customer_links`, `auth_customer_orgs`, `platform_tenant_user_minutes`, `issue_customer_links`, `account_subject_keys`, `api tenant overview` | `customer-360` internal | capability `customer-360` | internal |
 | 149 | API consumers: end-customer keys (ADR-120) | `consumers` | **MISSING** | — | internal |
 | 150 | API monetization: rate cards, consumer plans, billing, signup | `consumer-*`, `rate-cards` | `api-monetization` internal | `pf: api_monetization` | internal |
 | 151 | Plans, usage, invoices, overage cap, cost breakdown and forecast, FOCUS 1.4 invoice export | `billing`, `invoices`, `usage`, `gregale billing costs/forecast` | **MISSING** | `faas_billing_mode: disabled` | GA |

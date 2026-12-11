@@ -455,6 +455,9 @@ type authStatus struct {
 	// Warnings come from the running app's settings: an issuer that is not
 	// the app's URL, and security settings to review.
 	Warnings []string `json:"warnings,omitempty"`
+	// Customers says whether organizations become platform tenants
+	// (ADR-20261209093623); absent when the account's plan has none.
+	Customers *api.AuthCustomersResponse `json:"customers,omitempty"`
 }
 
 func cmdAuthStatus(args []string) int {
@@ -494,6 +497,13 @@ func cmdAuthStatus(args []string) int {
 		}
 	}
 	status.Issuer, status.JWKSURL = issuer, issuer+"/.well-known/jwks.json"
+	var customers string
+	if c, err := client.GetAuthCustomers(ctx, app.Slug); err == nil {
+		status.Customers = &c
+		var warnings []string
+		customers, warnings = authCustomersSummary(c)
+		status.Warnings = append(status.Warnings, warnings...)
+	}
 	if jsonOutput {
 		return jsonOut(writeJSON(status))
 	}
@@ -503,6 +513,9 @@ func cmdAuthStatus(args []string) int {
 	}
 	PrintOK(osStdout, "Auth for %s is %s", status.App, state)
 	_, _ = fmt.Fprintf(osStdout, "  issuer:   %s\n  jwks:     %s\n  audience: %s\n", status.Issuer, status.JWKSURL, status.Audience)
+	if customers != "" {
+		_, _ = fmt.Fprintf(osStdout, "  customers: %s\n", customers)
+	}
 	for _, warning := range status.Warnings {
 		PrintWarn(osStderr, "%s", warning)
 	}

@@ -645,6 +645,7 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 	}
 	// A bucket representative cannot be read as an individual request.
 	row.PublicRequestID = ""
+	row.SubjectHash = ""
 	row.LatencyMS = requestTelemetryLatencyBucketUpperBound(row.LatencyMS)
 	row.WakeWaitMS = requestTelemetryLatencyBucketUpperBound(row.WakeWaitMS)
 	row.GuestDurationMS = requestTelemetryLatencyBucketUpperBound(row.GuestDurationMS)
