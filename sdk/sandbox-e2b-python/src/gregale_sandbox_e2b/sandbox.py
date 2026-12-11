@@ -858,6 +858,21 @@ class Sandbox:
             raise SandboxException("the page's image is over 1 MiB; take the viewport instead" if too_large else "the screenshot was not kept")
         return self._conn.control_bytes("GET", f"/actions/{res['seq']}/screenshot")
 
+    def browser_act(self, kind: str, **fields: Any) -> Dict[str, Any]:
+        """Runs one browser action to its end and returns it: {seq, kind,
+        result (the page snapshot), screenshot_url, ...}; a failed action
+        raises with its output. fields are the actions API's, in snake case:
+        url, ref, text, submit, key, direction, values, wait_for, wait_ms,
+        paths, tab, max_chars, screenshot, full_page, dialog, and the form
+        and page action fields (ADR-20261211201414): selector (a CSS selector
+        in place of ref), button and click_count (click), to_ref or
+        to_selector (drag) and checked (check). For example
+        browser_act("click", selector="#row", click_count=2),
+        browser_act("drag", ref=3, to_selector="#done"),
+        browser_act("check", selector="#terms", checked=True) or
+        browser_act("wait", wait_for="network_idle"). Needs browser=True."""
+        return self._browser_action({"kind": kind, **{k: v for k, v in fields.items() if v is not None}})
+
     # Structured extraction (ADR-20261210083758).
 
     def browser_extract(
