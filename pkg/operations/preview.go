@@ -199,7 +199,7 @@ func (g *PreviewAdmission) observeCohortFile(account, app, scope, tenant string,
 		return result
 	}
 	// Observe time after the read, as admission did before diagnostics existed.
-	now = time.Now().UTC()
+	now := time.Now().UTC()
 	if g.Now != nil {
 		now = g.Now().UTC()
 	}
