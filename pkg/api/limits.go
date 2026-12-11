@@ -12739,6 +12739,11 @@ var (
 	// every plan.
 	JobPrefixMaxObjectsPerTask = 1000
 
+	// JobPrefixMaxScannedPerRun caps how many objects one prefix listing
+	// reads, before filters, on every plan, so a huge prefix with a narrow
+	// filter cannot list forever.
+	JobPrefixMaxScannedPerRun = 1_000_000
+
 	// JobMaxRetries is the maximum retry count per task before
 	// dead-letter. Retries use the capped exponential backoff
 	// (JobBackoffBaseSeconds × 2^(attempt-1), capped at

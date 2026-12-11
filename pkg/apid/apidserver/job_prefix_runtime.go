@@ -1,0 +1,163 @@
+package apidserver
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/object"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// Runtime routes of a prefix run's task (ADR-20261211103408 §5). A task
+// authenticates with the capability schedd put in its environment, which
+// is bound to the task's current attempt: it stops working when the lease
+// ends, the attempt is reclaimed, or the run ends.
+
+// jobPrefixTaskScope is an authenticated task of a listed prefix run.
+type jobPrefixTaskScope struct {
+	runtime state.JobTaskRuntime
+	listing state.JobPrefixListing
+	account state.Account
+	bucket  state.ObjectBucket
+}
+
+func jobPrefixRuntimeRefused(w http.ResponseWriter) {
+	api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeJobPrefixRuntimeRefused, "Task not live",
+		"the capability does not name a live attempt of this task"))
+}
+
+// presentedTaskCapability reads the Authorization header: the raw token
+// (as AWS container credential clients send it) or a Bearer token.
+func presentedTaskCapability(r *http.Request) string {
+	h := strings.TrimSpace(r.Header.Get("Authorization"))
+	if after, ok := strings.CutPrefix(h, "Bearer "); ok {
+		return strings.TrimSpace(after)
+	}
+	return h
+}
+
+// jobPrefixTask authenticates a runtime request. It writes the problem and
+// returns false on failure; every refusal looks the same to the caller.
+func (s *server) jobPrefixTask(w http.ResponseWriter, r *http.Request) (jobPrefixTaskScope, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	var scope jobPrefixTaskScope
+	st, ok := s.jobPrefixStore()
+	index, err := strconv.Atoi(r.PathValue("index"))
+	presented := presentedTaskCapability(r)
+	if !ok || err != nil || index < 0 || presented == "" {
+		jobPrefixRuntimeRefused(w)
+		return scope, false
+	}
+	ctx := r.Context()
+	scope.runtime, err = st.JobTaskRuntime(ctx, r.PathValue("run"), index)
+	if err != nil || !scope.runtime.Live(time.Now()) || !state.JobPrefixTaskCapabilityMatches(scope.runtime, presented) {
+		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrInvalidArgument) {
+			s.log.Error("job task runtime lookup failed", "run", r.PathValue("run"), "err", err)
+		}
+		jobPrefixRuntimeRefused(w)
+		return scope, false
+	}
+	scope.listing, err = st.JobPrefixListingForDispatch(ctx, scope.runtime.RunID)
+	if err != nil || scope.listing.Status != state.JobPrefixListingListed {
+		jobPrefixRuntimeRefused(w)
+		return scope, false
+	}
+	scope.account, err = s.store.AccountByID(ctx, scope.runtime.AccountID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not load the task's account"))
+		return scope, false
+	}
+	if s.capGate != nil && !s.capGate.Enabled(api.JobPrefixCapability, jobPrefixSubject(scope.account)) {
+		api.WriteProblem(w, jobPrefixProblem(http.StatusForbidden, api.CodeJobPrefixUnavailable, "Prefix runs unavailable",
+			"jobs over a bucket prefix are not enabled for this account"))
+		return scope, false
+	}
+	buckets, ok := s.store.(state.ObjectBucketStore)
+	if !ok {
+		jobPrefixRuntimeRefused(w)
+		return scope, false
+	}
+	scope.bucket, err = buckets.GetObjectBucket(ctx, scope.account.ID, scope.listing.Spec.AppID, scope.listing.Spec.BucketID)
+	if err != nil || scope.bucket.State != "ready" {
+		object.BucketProblem(w, firstErr(err, state.ErrConflict))
+		return scope, false
+	}
+	return scope, true
+}
+
+func firstErr(err, fallback error) error {
+	if err != nil {
+		return err
+	}
+	return fallback
+}
+
+func (s *server) issueJobPrefixCredential(r *http.Request, scope jobPrefixTaskScope) (object.JobTaskCredential, error) {
+	return s.object.IssueJobTaskCredential(r.Context(), object.JobTaskCredentialRequest{
+		Account: scope.account, Bucket: scope.bucket, RunID: scope.runtime.RunID, TaskIndex: scope.runtime.TaskIndex,
+		InstanceID: scope.runtime.InstanceID, ReadPrefix: scope.listing.Spec.Prefix, WritePrefix: scope.listing.Spec.OutputPrefix,
+		LeaseExpiresAt: *scope.runtime.LeaseExpiresAt,
+	}, time.Now())
+}
+
+// getJobPrefixTaskCredential handles GET /v1/runtime/job-runs/{run}/tasks/
+// {index}/object-credentials: the AWS container credentials document.
+func (s *server) getJobPrefixTaskCredential(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.jobPrefixTask(w, r)
+	if !ok {
+		return
+	}
+	c, err := s.issueJobPrefixCredential(r, scope)
+	if err != nil {
+		s.log.Error("issue job task credential failed", "run", scope.runtime.RunID, "task", scope.runtime.TaskIndex, "err", err)
+		object.BucketProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, api.JobPrefixTaskCredentialResponse{AccessKeyID: c.AccessKeyID,
+		SecretAccessKey: c.SecretAccessKey, Token: c.Token, Expiration: c.ExpiresAt.UTC()})
+}
+
+// getJobPrefixTaskObjects handles GET /v1/runtime/job-runs/{run}/tasks/
+// {index}/objects: the task's objects, presigned when the run asked.
+func (s *server) getJobPrefixTaskObjects(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.jobPrefixTask(w, r)
+	if !ok {
+		return
+	}
+	st, _ := s.jobPrefixStore()
+	objects, err := st.JobRunObjectsForTask(r.Context(), scope.runtime.RunID, scope.runtime.TaskIndex)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not read the task's objects"))
+		return
+	}
+	resp := api.JobPrefixTaskObjectsResponse{RunID: scope.runtime.RunID, TaskIndex: scope.runtime.TaskIndex,
+		Bucket: scope.listing.BucketName, Prefix: scope.listing.Spec.Prefix, OutputPrefix: scope.listing.Spec.OutputPrefix,
+		Endpoint: scope.listing.Endpoint, Region: scope.listing.Region, Objects: make([]api.JobPrefixTaskObject, 0, len(objects))}
+	var cred object.JobTaskCredential
+	if scope.listing.Spec.Presign && len(objects) > 0 {
+		if cred, err = s.issueJobPrefixCredential(r, scope); err != nil {
+			s.log.Error("issue job task credential failed", "run", scope.runtime.RunID, "task", scope.runtime.TaskIndex, "err", err)
+			object.BucketProblem(w, err)
+			return
+		}
+	}
+	now := time.Now()
+	for _, o := range objects {
+		item := api.JobPrefixTaskObject{Ordinal: o.Ordinal, Key: o.Key, VersionID: o.VersionID, Size: o.Size, ETag: o.ETag, LastModified: o.LastModified}
+		if cred.AccessKeyID != "" {
+			url, expires, err := object.PresignJobTaskGet(r.Context(), cred, scope.listing.BucketName, o.Key, o.VersionID, now)
+			if err != nil {
+				s.log.Error("presign job task object failed", "run", scope.runtime.RunID, "err", err)
+				api.WriteProblem(w, api.ErrCapacity("could not presign the task's objects"))
+				return
+			}
+			item.URL, item.URLExpiresAt = url, &expires
+		}
+		resp.Objects = append(resp.Objects, item)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}

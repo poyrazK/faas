@@ -58,6 +58,16 @@ func ParseURI(raw string) (appID, bucketID, prefix string, err error) {
 	return appID, bucketID, prefix, nil
 }
 
+// ObjectRef names one listed object for a task: its obj:// URI, with the
+// pinned version on a versioned bucket.
+func ObjectRef(appID, bucketID, key, versionID string) string {
+	ref := "obj://" + appID + "/" + bucketID + "/" + key
+	if versionID != "" {
+		ref += "?versionId=" + versionID
+	}
+	return ref
+}
+
 // URI is the inverse of ParseURI.
 func URI(appID, bucketID, prefix string) string {
 	return "obj://" + appID + "/" + bucketID + "/" + prefix

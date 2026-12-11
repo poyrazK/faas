@@ -452,6 +452,7 @@ func (s *server) getJob(w http.ResponseWriter, r *http.Request, acct state.Accou
 	}
 	resp := jobResponse(j)
 	resp.Labels = s.resourceLabels(r, acct, state.LabelKindJob, j.ID)
+	s.jobInputPrefixResponse(r.Context(), acct, &resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -497,6 +498,9 @@ func (s *server) listJobRuns(w http.ResponseWriter, r *http.Request, acct state.
 	if len(out) < limit {
 		total = offset + len(out)
 	}
+	merged := s.mergeJobPrefixListings(r.Context(), acct, job, offset, out)
+	total += len(merged) - len(out)
+	out = merged
 	writeJSON(w, http.StatusOK, api.ListJobRunsResponse{
 		Runs:       out,
 		Limit:      limit,
@@ -517,10 +521,14 @@ func (s *server) getJobRun(w http.ResponseWriter, r *http.Request, acct state.Ac
 		return
 	}
 	if !ok {
-		s.notFound(w, "no such run")
+		if !s.jobPrefixListingRead(w, r, acct, runID) {
+			s.notFound(w, "no such run")
+		}
 		return
 	}
-	writeJSON(w, http.StatusOK, jobRunResponse(run, job))
+	resp := jobRunResponse(run, job)
+	s.decorateJobRunListing(r.Context(), acct, &resp)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // listJobRunTasks handles GET /v1/jobs/{name}/runs/{id}/tasks.
@@ -710,6 +718,11 @@ func (s *server) replayFailedJobRun(w http.ResponseWriter, r *http.Request, acct
 	}
 	if !ok || job.Name != r.PathValue("name") {
 		s.notFound(w, "no such run")
+		return
+	}
+	if s.isJobPrefixRun(r.Context(), acct, source.ID) {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeJobPrefixReplayUnsupported, "Replay unsupported",
+			"a prefix run cannot be replayed; start a new run over the prefix (skip_if_exists skips finished objects)"))
 		return
 	}
 	idx := acct.Plan.PlanIndex()
@@ -920,6 +933,10 @@ func (s *server) createJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, prob)
 		return
 	}
+	prefixPatch, ok := s.prepareJobInputPrefix(w, r, acct, req.InputPrefix, false, false)
+	if !ok {
+		return
+	}
 	limit := api.JobMaxPerAccount[acct.Plan.PlanIndex()]
 	var created state.Job
 	var err error
@@ -981,7 +998,13 @@ func (s *server) createJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 	})
 	_ = s.notif.Notify(r.Context(), db.NotifyJobChanged,
 		fmt.Sprintf(`{"kind":"created","job_id":"%s","account_id":"%s"}`, created.ID, acct.ID))
-	writeJSON(w, http.StatusCreated, jobResponse(created))
+	resp := jobResponse(created)
+	if prob := s.storeJobInputPrefix(r.Context(), acct, created.ID, prefixPatch); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	s.jobInputPrefixResponse(r.Context(), acct, &resp)
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 // updateJob handles PATCH /v1/jobs/{name}. Two-step IDOR-safe
@@ -1136,6 +1159,10 @@ func (s *server) updateJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, prob)
 		return
 	}
+	prefixPatch, ok := s.prepareJobInputPrefix(w, r, acct, req.InputPrefix, req.ClearInputPrefix, req.ResetCheckpoint)
+	if !ok {
+		return
+	}
 	var updated state.Job
 	if schedulePatch != nil || timezonePatch != nil || req.SchedulePolicy != nil || req.FailureRules != nil {
 		updater, ok := s.store.(state.JobScheduleUpdateStore)
@@ -1167,7 +1194,13 @@ func (s *server) updateJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 	})
 	_ = s.notif.Notify(r.Context(), db.NotifyJobChanged,
 		fmt.Sprintf(`{"kind":"updated","job_id":"%s","account_id":"%s"}`, updated.ID, acct.ID))
-	writeJSON(w, http.StatusOK, jobResponse(updated))
+	if prob := s.storeJobInputPrefix(r.Context(), acct, updated.ID, prefixPatch); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	resp := jobResponse(updated)
+	s.jobInputPrefixResponse(r.Context(), acct, &resp)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // deleteJob handles DELETE /v1/jobs/{name}. Soft-delete via
@@ -1257,6 +1290,13 @@ func (s *server) createJobRun(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeValidation,
 			"Job image unavailable", "update image_ref to retry materialization before creating a run"))
 		return
+	}
+	prefixSpec, prefixRun, ok := s.jobRunPrefix(w, r, acct, j, req)
+	if !ok {
+		return
+	}
+	if prefixRun {
+		req.Tasks = 1 // the lister sets the real count; the shared checks below need one
 	}
 	if req.InputManifestURI != "" || req.InputManifestSHA256 != "" {
 		if req.InputManifestURI == "" || req.InputManifestSHA256 == "" || len(req.Inputs) != 0 {
@@ -1443,6 +1483,15 @@ func (s *server) createJobRun(w http.ResponseWriter, r *http.Request, acct state
 	req.FailurePolicy = failurePolicy
 	req.EligibleAt = eligibleAt
 	req.LatestStartAt = latestStartAt
+	if prefixRun {
+		if _, managed := r.Context().Value(exclusiveJobSubmissionKey{}).(exclusiveJobSubmission); managed {
+			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeJobPrefixInvalid, "Invalid input_prefix",
+				"prefix runs cannot be submitted as exclusive operations"))
+			return
+		}
+		s.acceptJobPrefixRun(w, r, acct, j, req, prefixSpec)
+		return
+	}
 	if submission, managed := r.Context().Value(exclusiveJobSubmissionKey{}).(exclusiveJobSubmission); managed {
 		limits, _ := api.LimitsFor(acct.Plan)
 		if !limits.AsyncInvokeAllowed {
@@ -1512,6 +1561,9 @@ func (s *server) cancelJobRun(w http.ResponseWriter, r *http.Request, acct state
 	runID := r.PathValue("id")
 	if !acct.Plan.JobsAllowed() {
 		api.WriteProblem(w, api.ErrPlanJobsNotAllowed(acct.Plan))
+		return
+	}
+	if s.cancelJobPrefixListing(w, r, acct, runID) {
 		return
 	}
 	j, run, ok, err := s.resolveJobRun(r.Context(), runID, acct)

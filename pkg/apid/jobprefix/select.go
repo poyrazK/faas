@@ -49,6 +49,14 @@ func (e TooManyTasksError) Error() string {
 // ErrCancelled stops a listing whose run was cancelled.
 var ErrCancelled = errors.New("listing cancelled")
 
+// ScanLimitError reports a prefix that holds more objects than a listing
+// reads, before any filter.
+type ScanLimitError struct{ Limit int }
+
+func (e ScanLimitError) Error() string {
+	return fmt.Sprintf("the prefix holds more than %d objects to scan; use a narrower prefix", e.Limit)
+}
+
 // Limits caps one listing.
 type Limits struct {
 	MaxObjects int
@@ -182,7 +190,7 @@ func each(ctx context.Context, src Source, prefix string, maxListed int, alive f
 		for _, o := range page.Objects {
 			listed++
 			if maxListed > 0 && listed > maxListed {
-				return fmt.Errorf("the prefix holds more than %d objects to scan; use a narrower prefix", maxListed)
+				return ScanLimitError{Limit: maxListed}
 			}
 			if err := visit(o); err != nil {
 				return err

@@ -1,0 +1,358 @@
+package apidserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/jobprefix"
+	"github.com/onebox-faas/faas/pkg/db"
+	"github.com/onebox-faas/faas/pkg/objectstorage"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// The prefix lister (ADR-20261211103408 §2) turns a listing row into a job
+// run: it lists the bucket, records the selected objects, then creates the
+// run under the reserved ID. Every step is idempotent, so a listing whose
+// lease lapses mid-way is safely listed again by the next claim.
+
+const (
+	jobPrefixListLease    = 10 * time.Minute
+	jobPrefixListTick     = 2 * time.Second
+	jobPrefixListPerTick  = 8
+	jobPrefixMaxAttempts  = 5
+	jobPrefixObjectsBatch = 1000
+	jobPrefixPageSize     = 1000
+)
+
+// errJobPrefixTerminal marks a failure that a retry cannot fix.
+type errJobPrefixTerminal struct{ code, detail string }
+
+func (e errJobPrefixTerminal) Error() string { return e.code + ": " + e.detail }
+
+func jobPrefixTerminal(code, detail string) error { return errJobPrefixTerminal{code: code, detail: detail} }
+
+// runJobPrefixLister claims and lists prefix runs until ctx ends.
+func (s *server) runJobPrefixLister(ctx context.Context) {
+	st, ok := s.jobPrefixStore()
+	if !ok {
+		return
+	}
+	tick := time.NewTicker(jobPrefixListTick)
+	defer tick.Stop()
+	for {
+		for i := 0; i < jobPrefixListPerTick && s.listOneJobPrefix(ctx, st); i++ {
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// listOneJobPrefix lists one claimed listing; false when none was due.
+func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStore) bool {
+	l, ok, err := st.ClaimJobPrefixListing(ctx, jobPrefixListLease)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.Error("claim prefix listing failed", "err", err)
+		}
+		return false
+	}
+	if !ok {
+		return false
+	}
+	err = s.listJobPrefix(ctx, st, l)
+	var terminal errJobPrefixTerminal
+	switch {
+	case err == nil, errors.Is(err, jobprefix.ErrCancelled), errors.Is(err, state.ErrConflict):
+		// done, cancelled, or the lease moved on: nothing to record
+	case errors.As(err, &terminal):
+		s.failJobPrefixListing(ctx, st, l, terminal.code, terminal.detail)
+	case l.Attempts >= jobPrefixMaxAttempts:
+		s.failJobPrefixListing(ctx, st, l, api.CodeJobPrefixListingFailed, "listing the bucket kept failing; retry the run")
+	default:
+		backoff := time.Duration(1<<min(l.Attempts, 6)) * 5 * time.Second
+		if rerr := st.RetryJobPrefixListing(ctx, l.RunID, l.LeaseToken, time.Now().Add(backoff), err.Error()); rerr != nil && !errors.Is(rerr, state.ErrConflict) {
+			s.log.Error("retry prefix listing failed", "run", l.RunID, "err", rerr)
+		}
+	}
+	if err != nil && !errors.Is(err, jobprefix.ErrCancelled) {
+		s.log.Warn("prefix listing did not finish", "run", l.RunID, "job", l.JobID, "attempt", l.Attempts, "err", err)
+	}
+	return true
+}
+
+func (s *server) failJobPrefixListing(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing, code, detail string) {
+	if err := st.FailJobPrefixListing(ctx, l.RunID, l.LeaseToken, code, detail); err != nil && !errors.Is(err, state.ErrConflict) {
+		s.log.Error("fail prefix listing failed", "run", l.RunID, "err", err)
+		return
+	}
+	s.audit.Emit(ctx, "job.run.input_listing_failed", &l.AccountID, map[string]any{"job_id": l.JobID, "run_id": l.RunID, "code": code})
+	s.notifyJobRun(ctx, "run_finished", l)
+}
+
+func (s *server) notifyJobRun(ctx context.Context, kind string, l state.JobPrefixListing) {
+	_ = s.notif.Notify(ctx, db.NotifyJobChanged,
+		fmt.Sprintf(`{"kind":"%s","job_id":"%s","run_id":"%s","account_id":"%s"}`, kind, l.JobID, l.RunID, l.AccountID))
+}
+
+// listJobPrefix runs one listing to its end. Errors other than
+// errJobPrefixTerminal are retried.
+func (s *server) listJobPrefix(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing) error {
+	j, acct, bucket, provider, err := s.jobPrefixListingTargets(ctx, l)
+	if err != nil {
+		return err
+	}
+	versioned := s.jobPrefixBucketVersioned(ctx, bucket)
+	var src jobprefix.Source = providerListing{provider: provider, physical: bucket.PhysicalName, before: s.object.CustomerObjectRequestRecorder(bucket)}
+	if versioned {
+		refs, _ := s.store.(state.ObjectVersionReferenceStore)
+		src = versionListing{svc: objectstorage.VersionListingService{Provider: provider, References: refs,
+			BeforeRequest: s.object.CustomerObjectRequestRecorder(bucket)}, bucket: bucket}
+	}
+	var since time.Time
+	if l.Spec.Incremental {
+		since, err = st.JobPrefixCheckpoint(ctx, j.ID)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			return fmt.Errorf("read checkpoint: %w", err)
+		}
+	}
+	idx := acct.Plan.PlanIndex()
+	started := time.Now().UTC()
+	alive := func(ctx context.Context) bool { return jobPrefixListingAlive(ctx, st, l) }
+	sel, err := jobprefix.Select(ctx, src, l.Spec, since, jobprefix.Limits{MaxObjects: api.JobPrefixMaxObjectsPerRun[idx],
+		MaxTasks: api.JobMaxTasksPerRun[idx], MaxListed: api.JobPrefixMaxScannedPerRun}, alive)
+	if err != nil {
+		return jobPrefixSelectError(err)
+	}
+	if err := s.recordJobPrefixObjects(ctx, st, l, sel.Objects); err != nil {
+		return err
+	}
+	if err := st.RecordJobPrefixListingResult(ctx, l.RunID, l.LeaseToken, state.JobPrefixListingResult{
+		Listed: sel.Listed, Selected: len(sel.Objects), SkippedExisting: sel.SkippedExisting, Tasks: sel.Tasks,
+		BucketName: bucket.Name, Endpoint: s.objectStorage.PublicEndpoint, Region: s.objectStorage.PublicRegion,
+		Versioned: versioned, ListedAt: started,
+	}); err != nil {
+		return err
+	}
+	if sel.Tasks == 0 {
+		if err := st.FinishJobPrefixListing(ctx, l.RunID, l.LeaseToken, state.JobPrefixListingEmpty); err != nil {
+			return err
+		}
+		s.notifyJobRun(ctx, "run_finished", l)
+		return nil
+	}
+	return s.createJobPrefixRun(ctx, st, l, j, sel)
+}
+
+// jobPrefixListingTargets loads what a listing needs, refusing one whose
+// job, account, capability or bucket went away.
+func (s *server) jobPrefixListingTargets(ctx context.Context, l state.JobPrefixListing) (state.Job, state.Account, state.ObjectBucket, objectstorage.Provider, error) {
+	var bucket state.ObjectBucket
+	j, err := s.store.JobGetByID(ctx, l.JobID)
+	if errors.Is(err, state.ErrNotFound) || err == nil && (j.Status == "deleted" || j.AccountID != l.AccountID) {
+		return j, state.Account{}, bucket, nil, jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the job was deleted")
+	}
+	if err != nil {
+		return j, state.Account{}, bucket, nil, fmt.Errorf("load job: %w", err)
+	}
+	acct, err := s.store.AccountByID(ctx, l.AccountID)
+	if err != nil {
+		return j, acct, bucket, nil, fmt.Errorf("load account: %w", err)
+	}
+	if s.capGate != nil && !s.capGate.Enabled(api.JobPrefixCapability, jobPrefixSubject(acct)) {
+		return j, acct, bucket, nil, jobPrefixTerminal(api.CodeJobPrefixUnavailable, "jobs over a bucket prefix are not enabled for this account")
+	}
+	buckets, ok := s.store.(state.ObjectBucketStore)
+	if !ok || !s.object.ObjectStorageEnabled() {
+		return j, acct, bucket, nil, jobPrefixTerminal(api.CodeJobPrefixUnavailable, "object storage is unavailable")
+	}
+	bucket, err = buckets.GetObjectBucket(ctx, acct.ID, l.Spec.AppID, l.Spec.BucketID)
+	if errors.Is(err, state.ErrNotFound) || err == nil && bucket.State != "ready" {
+		return j, acct, bucket, nil, jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the bucket is not ready or was deleted")
+	}
+	if err != nil {
+		return j, acct, bucket, nil, fmt.Errorf("load bucket: %w", err)
+	}
+	backend, err := s.objectStorage.Resolve(bucket.BackendID, bucket.BackendFingerprint)
+	if err != nil {
+		return j, acct, bucket, nil, fmt.Errorf("resolve bucket backend: %w", err)
+	}
+	return j, acct, bucket, backend.Provider, nil
+}
+
+// jobPrefixBucketVersioned reports whether a listing pins versions: the
+// bucket's versioning is observed Enabled and settled.
+func (s *server) jobPrefixBucketVersioned(ctx context.Context, b state.ObjectBucket) bool {
+	v, ok := s.store.(state.ObjectBucketVersioningStore)
+	if !ok {
+		return false
+	}
+	cfg, err := v.GetObjectBucketVersioning(ctx, b.AccountID, b.AppID, b.ID)
+	return err == nil && cfg.ObservedStatus == "Enabled" && cfg.State == "ready"
+}
+
+func jobPrefixSelectError(err error) error {
+	var tooLarge jobprefix.TooLargeError
+	var tooMany jobprefix.TooManyTasksError
+	var scan jobprefix.ScanLimitError
+	switch {
+	case errors.As(err, &tooLarge):
+		return jobPrefixTerminal(api.CodeJobPrefixTooLarge, err.Error())
+	case errors.As(err, &tooMany):
+		return jobPrefixTerminal(api.CodeJobPrefixTooManyTasks, err.Error())
+	case errors.As(err, &scan):
+		return jobPrefixTerminal(api.CodeJobPrefixTooLarge, err.Error())
+	case errors.Is(err, jobprefix.ErrCancelled), errors.Is(err, context.Canceled):
+		return jobprefix.ErrCancelled
+	}
+	return fmt.Errorf("list bucket: %w", err)
+}
+
+func (s *server) recordJobPrefixObjects(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing, objects []state.JobRunObject) error {
+	if err := st.ResetJobRunObjects(ctx, l.RunID); err != nil {
+		return fmt.Errorf("reset run objects: %w", err)
+	}
+	for start := 0; start < len(objects); start += jobPrefixObjectsBatch {
+		end := min(start+jobPrefixObjectsBatch, len(objects))
+		if err := st.InsertJobRunObjects(ctx, l.RunID, objects[start:end]); err != nil {
+			return fmt.Errorf("record run objects: %w", err)
+		}
+	}
+	return nil
+}
+
+// createJobPrefixRun creates the run the listing reserved, from the request
+// apid accepted. A run that already exists (a retried listing) is kept.
+func (s *server) createJobPrefixRun(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing, j state.Job, sel jobprefix.Selection) error {
+	if _, err := s.store.JobRunGetByID(ctx, l.RunID); err == nil {
+		return s.finishJobPrefixRun(ctx, st, l)
+	} else if !errors.Is(err, state.ErrNotFound) {
+		return fmt.Errorf("check run: %w", err)
+	}
+	var req api.CreateJobRunRequest
+	if err := json.Unmarshal(l.RunRequest, &req); err != nil {
+		return jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the run request could not be read")
+	}
+	envOverrides, prob := encodeEnvOverrides(req.EnvOverrides)
+	if prob != nil {
+		return jobPrefixTerminal(api.CodeJobPrefixListingFailed, prob.Detail)
+	}
+	opts := state.JobRunOptions{ID: l.RunID, FailureRules: req.FailureRules, CommandArgs: req.Arguments,
+		ExecutionClass: req.ExecutionClass, EligibleAt: req.EligibleAt, LatestStartAt: req.LatestStartAt, FailurePolicy: req.FailurePolicy}
+	if l.Spec.PerTask == 1 {
+		opts.Inputs = jobPrefixRunInputs(l, sel.Objects)
+	}
+	if !jobPrefixListingAlive(ctx, st, l) {
+		return jobprefix.ErrCancelled
+	}
+	run, _, err := s.store.JobRunCreate(ctx, j.ID, l.AccountID, l.TriggerKind, req.Parallelism, req.RetryMax, req.TaskTimeoutSec,
+		envOverrides, sel.Tasks, opts)
+	if errors.Is(err, state.ErrConflict) {
+		return jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the job's image is unavailable; update image_ref and run again")
+	}
+	if err != nil {
+		return fmt.Errorf("create run: %w", err)
+	}
+	s.audit.Emit(ctx, "job.run.input_listed", &l.AccountID, map[string]any{
+		"job_id": j.ID, "run_id": run.ID, "tasks": run.Tasks, "objects": len(sel.Objects),
+	})
+	return s.finishJobPrefixRun(ctx, st, l)
+}
+
+// finishJobPrefixRun marks the listing listed. A listing cancelled while
+// the run was created cancels the run.
+func (s *server) finishJobPrefixRun(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing) error {
+	err := st.FinishJobPrefixListing(ctx, l.RunID, l.LeaseToken, state.JobPrefixListingListed)
+	if errors.Is(err, state.ErrConflict) {
+		if cur, gerr := st.JobPrefixListing(ctx, l.AccountID, l.RunID); gerr == nil && cur.Status == state.JobPrefixListingCancelled {
+			if _, cerr := s.store.JobRunCancel(ctx, l.RunID); cerr != nil {
+				return fmt.Errorf("cancel run of a cancelled listing: %w", cerr)
+			}
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	s.notifyJobRun(ctx, "run_created", l)
+	return nil
+}
+
+func jobPrefixListingAlive(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing) bool {
+	held, err := st.JobPrefixListingHeld(ctx, l.RunID, l.LeaseToken)
+	return err == nil && held
+}
+
+// jobPrefixRunInputs names one object per task as the task's input: its
+// ordinal and an obj:// reference that pins the version when there is one.
+func jobPrefixRunInputs(l state.JobPrefixListing, objects []state.JobRunObject) []state.JobInput {
+	inputs := make([]state.JobInput, len(objects))
+	for i, o := range objects {
+		inputs[i] = state.JobInput{ID: strconv.Itoa(o.Ordinal), Ref: jobprefix.ObjectRef(l.Spec.AppID, l.Spec.BucketID, o.Key, o.VersionID)}
+	}
+	return inputs
+}
+
+// providerListing lists an unversioned bucket.
+type providerListing struct {
+	provider objectstorage.Provider
+	physical string
+	before   func(context.Context) error
+}
+
+func (p providerListing) List(ctx context.Context, prefix, cursor string) (jobprefix.Page, error) {
+	if p.before != nil {
+		if err := p.before(ctx); err != nil {
+			return jobprefix.Page{}, err
+		}
+	}
+	page, err := p.provider.ListObjects(ctx, p.physical, prefix, cursor, jobPrefixPageSize)
+	if err != nil {
+		return jobprefix.Page{}, err
+	}
+	out := jobprefix.Page{Objects: make([]jobprefix.Object, 0, len(page.Items)), Next: page.NextCursor}
+	for _, o := range page.Items {
+		out.Objects = append(out.Objects, jobprefix.Object{Key: o.Key, ETag: o.ETag, Size: o.Size, LastModified: o.LastModified})
+	}
+	return out, nil
+}
+
+// versionListing lists a versioned bucket and keeps each key's current
+// version, so the run reads exactly what was listed.
+type versionListing struct {
+	svc    objectstorage.VersionListingService
+	bucket state.ObjectBucket
+}
+
+func (v versionListing) List(ctx context.Context, prefix, cursor string) (jobprefix.Page, error) {
+	req := api.ObjectVersionListRequest{Prefix: prefix, Limit: api.MaxObjectS3ListItems}
+	if cursor != "" {
+		var markers [2]string
+		if err := json.Unmarshal([]byte(cursor), &markers); err != nil {
+			return jobprefix.Page{}, fmt.Errorf("version cursor: %w", err)
+		}
+		req.KeyMarker, req.VersionIDMarker = markers[0], markers[1]
+	}
+	list, err := v.svc.Do(ctx, v.bucket, req)
+	if err != nil {
+		return jobprefix.Page{}, err
+	}
+	out := jobprefix.Page{Objects: make([]jobprefix.Object, 0, len(list.Items))}
+	for _, o := range list.Items {
+		if o.IsLatest && !o.DeleteMarker {
+			out.Objects = append(out.Objects, jobprefix.Object{Key: o.Key, VersionID: o.VersionID, ETag: o.ETag, Size: o.SizeBytes, LastModified: o.LastModified})
+		}
+	}
+	if list.NextKeyMarker != "" {
+		next, _ := json.Marshal([2]string{list.NextKeyMarker, list.NextVersionIDMarker})
+		out.Next = string(next)
+	}
+	return out, nil
+}

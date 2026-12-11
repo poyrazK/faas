@@ -220,7 +220,7 @@ func followJobRun(ctx context.Context, client *api.Client, job api.JobResponse, 
 				}
 			}
 			return last, 1, nil
-		case "queued", "running":
+		case "queued", "running", api.JobRunStatusListing:
 		default:
 			return last, 1, errors.New("unknown Job run status")
 		}

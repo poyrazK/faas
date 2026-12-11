@@ -368,6 +368,15 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 		env["GREGALE_INPUT_ID"] = task.InputID
 		env["GREGALE_INPUT_REF"] = task.InputRef
 	}
+	prefixEnv, err := e.jobPrefixDispatchEnv(ctx, run.ID, taskIndex, instanceID, string(tok))
+	if err != nil {
+		e.rollbackUnbootedJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt, 0, "job_prefix_context_unavailable",
+			"the prefix run's task context is unavailable; retry the run")
+		return JobWakeResult{}, fmt.Errorf("sched: WakeJob prefix env: %w", err)
+	}
+	for key, value := range prefixEnv {
+		env[key] = value
+	}
 	startHeld := false
 	var sealedEnv []fcvm.SealedEnvEntry
 	var runtimeInputs *state.RuntimeConfigInputs
