@@ -30460,7 +30460,9 @@ BEGIN
             || jsonb_build_object('data', payload),
             now());
     INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
-    SELECT w.id, NULL, w.account_id, p_type, payload, event_id
+    -- event_id goes last, so a data key of that name can never replace it.
+    SELECT w.id, NULL, w.account_id, p_type,
+           payload || jsonb_build_object('event_id', event_id::text), event_id
       FROM app_webhooks w
      WHERE w.account_id = p_account AND w.scope = 'account' AND w.enabled
        AND p_type = ANY(w.event_filter)

@@ -3,6 +3,7 @@ package journeys
 import (
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -77,4 +78,24 @@ func TestSandboxEvents(t *testing.T) {
 			})
 		})
 	}
+	// A webhook payload's event_id is the bus event's id
+	// (ADR-20261210083328 amendment 1): the same sandbox.ended logs one id on
+	// both paths.
+	s.check("webhook_event_id_matches_bus", func(t *testing.T) {
+		if !hooks {
+			t.Skip("no account receiver: this account cannot create account webhooks")
+		}
+		res := tg.run(t, time.Minute, "logs", slug, "--grep", j.id, "--since", "30m")
+		if res.exit != 0 {
+			t.Fatalf("gregale logs: %s", res.problem())
+		}
+		ids := map[string]string{}
+		re := regexp.MustCompile(`e2e-sandbox-event via=(bus|webhook) type=sandbox\.ended sandbox=` + regexp.QuoteMeta(j.id) + ` label=\S* event=(\S*)`)
+		for _, m := range re.FindAllStringSubmatch(string(res.stdout), -1) {
+			ids[m[1]] = m[2]
+		}
+		if ids["bus"] == "" || ids["bus"] != ids["webhook"] {
+			t.Fatalf("sandbox.ended event id: bus %q, webhook event_id %q; want the same", ids["bus"], ids["webhook"])
+		}
+	})
 }
