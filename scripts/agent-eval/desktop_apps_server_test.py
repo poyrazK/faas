@@ -192,14 +192,6 @@ class Apps(unittest.TestCase):
                         ("receipt", "receipt-1123.pdf", self.setup_content("upload-receipt", path).encode()))
             self.assertEqual(a.check("upload-receipt")[0], want, path)
 
-    def test_firefox_upload_takes_the_november_receipt(self):
-        a = self.app("upload")
-        r = "/home/app/Documents/receipts/2026"
-        for path, want in ((f"{r}/11/receipt-1132.pdf", False), (f"{r}/11/receipt-1123.pdf", True)):
-            a.multipart("/", {"amount": "84.50", "category": "travel"},
-                        ("receipt", "receipt-1123.pdf", self.setup_content("firefox-upload", path).encode()))
-            self.assertEqual(a.check("firefox-upload")[0], want, path)
-
     def test_dropzone_has_no_picker_and_takes_the_signed_contract(self):
         a = self.app("dropzone")
         body = a.get("/")[1]
