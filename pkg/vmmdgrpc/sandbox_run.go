@@ -656,14 +656,11 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				return stream.Send(paused)
 			case msg.GetFork() != nil:
 				ev = s.forkSandbox(ctx, instance, act, msg.GetFork())
-<<<<<<< HEAD
 			case msg.GetNetwork() != nil:
 				go s.runSandboxNetwork(ctx, instance, act, msg.GetNetwork())
-=======
 			case msg.GetVolumeVersion() != nil:
 				act.namedVersionWanted.Store(true)
 				s.backupNamedVolumesInBackground(ctx, instance, act)
->>>>>>> origin/main
 			case msg.GetPersistGrant() != nil:
 				act.persists.deliver(msg.GetPersistGrant().GetRequestId(), msg)
 			case msg.GetPersistRecorded() != nil:
