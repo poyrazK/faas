@@ -3,10 +3,10 @@ import json
 from pathlib import Path
 
 import pytest
-from faas_sdk.job_runtime import JobContract
-from faas_sdk.preview.pipeline_state import PipelineScope
-from faas_sdk.preview.query_tool_mcp import QueryMCPError, QueryToolMCP
-from faas_sdk.preview.query_tools import QueryActor, QueryResource, QueryTool, QueryToolError
+from gregale.job_runtime import JobContract
+from gregale.preview.pipeline_state import PipelineScope
+from gregale.preview.query_tool_mcp import QueryMCPError, QueryToolMCP
+from gregale.preview.query_tools import QueryActor, QueryResource, QueryTool, QueryToolError
 
 F = json.loads((Path(__file__).resolve().parents[2] / "request-contracts/query-tools.json").read_text())
 

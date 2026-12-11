@@ -81,7 +81,7 @@ consumeQueue({ app: 'my-worker', queue: 'jobs', concurrency: 4 }, async (message
 
 ```python
 import asyncio
-from faas_sdk.preview.queue_consumer import consume_queue
+from gregale.preview.queue_consumer import consume_queue
 
 async def handle(message):
     await process_job(message.payload)

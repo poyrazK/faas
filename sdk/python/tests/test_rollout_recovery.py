@@ -1,8 +1,8 @@
 from uuid import UUID
 
-from faas_sdk.preview.api.deployments import recover_rollout
-from faas_sdk.preview.models.recover_rollout_request import RecoverRolloutRequest
-from faas_sdk.preview.models.rollout_recovery_receipt import RolloutRecoveryReceipt
+from gregale.preview.api.deployments import recover_rollout
+from gregale.preview.models.recover_rollout_request import RecoverRolloutRequest
+from gregale.preview.models.rollout_recovery_receipt import RolloutRecoveryReceipt
 
 
 def test_exact_canary_recovery_request_pins_both_deployments() -> None:
@@ -40,9 +40,9 @@ def test_recovery_receipt_preserves_exact_restoration() -> None:
 def test_service_abort_202_preserves_acceptance_and_pending_handoff() -> None:
     import httpx
 
-    from faas_sdk.client import AuthenticatedClient
-    from faas_sdk.preview.models.rollout_transition_response import RolloutTransitionResponse
-    from faas_sdk.types import UNSET
+    from gregale.client import AuthenticatedClient
+    from gregale.preview.models.rollout_transition_response import RolloutTransitionResponse
+    from gregale.types import UNSET
 
     candidate = "a2b9cc53-907f-4b5c-88a4-fd0c21214556"
     predecessor = "5b87c415-7c93-4932-acab-a3c90e98be86"

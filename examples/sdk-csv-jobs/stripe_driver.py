@@ -8,7 +8,7 @@ import os
 from dataclasses import asdict
 
 import psycopg
-from faas_sdk.preview import (
+from gregale.preview import (
     PipelineScope,
     PsycopgEventOutboxPool,
     StripeWebhookDelivery,

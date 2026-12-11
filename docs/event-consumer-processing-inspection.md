@@ -136,7 +136,7 @@ and trusted owner scope through the existing request constructor:
 
 ```python
 from dataclasses import asdict
-from faas_sdk.preview import ainspect_event_consumer_processing, event_consumer_request_from_headers
+from gregale.preview import ainspect_event_consumer_processing, event_consumer_request_from_headers
 
 request = event_consumer_request_from_headers(headers, original_body, account_id, app_id)
 async with diagnostic_pool.connection() as connection:

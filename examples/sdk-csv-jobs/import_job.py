@@ -11,7 +11,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from faas_sdk import (
+from gregale import (
     FaaSClient,
     JobCheckpoint,
     JobInput,

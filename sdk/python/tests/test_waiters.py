@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from faas_sdk import (
+from gregale import (
     BuildWaitOptions,
     DeploymentWaitOptions,
     ErrNotFound,
@@ -25,9 +25,9 @@ from faas_sdk import (
     WaiterProgress,
     WaiterTimeoutError,
 )
-from faas_sdk.models.build_response import BuildResponse
-from faas_sdk.models.release_timeline import ReleaseTimeline
-from faas_sdk.preview import FaaSClient as PreviewClient
+from gregale.models.build_response import BuildResponse
+from gregale.models.release_timeline import ReleaseTimeline
+from gregale.preview import FaaSClient as PreviewClient
 
 SDK = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = SDK / "request-contracts/waiters.json"
@@ -435,7 +435,7 @@ async def test_concurrent_waiters_keep_policies_and_deadlines_local():
 
 
 async def test_poll_jitter_grows_with_a_cap(monkeypatch):
-    import faas_sdk._waiters as waiters
+    import gregale._waiters as waiters
 
     bounds, delays, calls = [], [], []
     original_sleep = asyncio.sleep
@@ -611,7 +611,7 @@ async def test_native_http_accounts_are_isolated_and_stopped_reads_close_sockets
 
 @pytest.mark.parametrize("resource", ["build", "deployment"])
 async def test_progress_and_error_copies_preserve_generated_serialization(resource):
-    from faas_sdk.types import UNSET
+    from gregale.types import UNSET
 
     body = build(status="failed") if resource == "build" else release("held")
     if resource == "deployment":

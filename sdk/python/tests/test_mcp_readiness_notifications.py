@@ -1,6 +1,6 @@
-from faas_sdk.preview.models.mcp_readiness_notification_action import MCPReadinessNotificationAction
-from faas_sdk.preview.models.mcp_readiness_notification_queues import MCPReadinessNotificationQueues
-from faas_sdk.preview.models.mcp_readiness_notification_receipt import MCPReadinessNotificationReceipt
+from gregale.preview.models.mcp_readiness_notification_action import MCPReadinessNotificationAction
+from gregale.preview.models.mcp_readiness_notification_queues import MCPReadinessNotificationQueues
+from gregale.preview.models.mcp_readiness_notification_receipt import MCPReadinessNotificationReceipt
 
 
 def test_notification_recovery_contract_round_trip():

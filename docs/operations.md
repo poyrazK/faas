@@ -548,7 +548,7 @@ runtime reporting; configuring trust does not open admission.
 The Node `GregaleOperations.runRequest(headers, handler)` helper keeps this
 authority isolated per HTTP request and fetches fresh workload identity for each
 report. Its public `context()` omits the capability. Python provides the same
-request isolation through `faas_sdk.preview.operations_runtime.GregaleOperations`.
+request isolation through `gregale.preview.operations_runtime.GregaleOperations`.
 These HTTP helpers reject native Job and workflow contexts.
 
 Node handlers can opt into `runCancellableRequest(headers, async scope => ...)`.
@@ -1157,7 +1157,7 @@ Node customer clients expose `client.workflowAttention({appID, scope, workflow,
 targetOperation, reason, limit, cursor})`; the generated `OperationsService`
 also exposes both account and customer endpoints. Python provides
 `list_account_workflow_attention` and `list_platform_tenant_self_workflow_attention`
-modules in `faas_sdk.api.operations`, with synchronous and asynchronous calls.
+modules in `gregale.api.operations`, with synchronous and asynchronous calls.
 
 The dashboard queue is at
 `/dashboard/apps/{slug}/customer-operations/attention`. Filter by environment,
@@ -1904,7 +1904,7 @@ tx.workflowTransition('order-approval', workflowRunID, 'reviewing', 'approved');
 
 Go provides `tx.BusinessDecision(name, preview.OperationBusinessDecision{...})`;
 Python provides `tx.business_decision(name, OperationBusinessDecision(...))`
-with the model from `faas_sdk.preview.business_decisions`. Node exports
+with the model from `gregale.preview.business_decisions`. Node exports
 `businessDecisionPayload(decision)` and Python offers `decision.to_payload()`;
 Go exports `OperationBusinessDecisionPayload`. These payloads can also be used as
 actual milestone facts in the transactional readiness guard.
@@ -2035,7 +2035,7 @@ Go exposes `tx.ReconcileWorkflowState(ctx, milestone, scope, subject, input, rea
 The reader receives `OperationMilestoneListOptions` and returns
 `OperationMilestonesResponse`, using the tenant-self feed. Python exposes
 `await tx.reconcile_workflow_state(milestone, scope, subject, input, read)` with
-`OperationWorkflowReconciliationInput` from `faas_sdk.preview.workflow_reconciliation`;
+`OperationWorkflowReconciliationInput` from `gregale.preview.workflow_reconciliation`;
 its async reader receives keyword options as a dictionary and returns the typed
 `OperationMilestonesResponse`. Adapt that dictionary to the generated tenant-self
 endpoint's UUID/keyword arguments. Reader/validation failures prevent commit even
@@ -2276,7 +2276,7 @@ const preview = await customerClient.workflowActionPreview({
 Go provides `client.PreviewPlatformTenantSelfWorkflowActions(ctx, request)` and
 `client.PreviewAccountWorkflowActions(ctx, slug, request)`. Python provides
 `preview_platform_tenant_self_workflow_actions` and `preview_account_workflow_actions`
-under `faas_sdk.api.operations` with typed action preview request/response models.
+under `gregale.api.operations` with typed action preview request/response models.
 The Node generated `OperationsService` exposes both account and self endpoints.
 
 To perform a selected action, enter the business transaction, lock and authorize
@@ -2330,7 +2330,7 @@ const blockers = tx.reportBusinessInvariant('invariant-checked', {
 Go exposes `tx.ReportBusinessInvariant(milestone, preview.OperationBusinessInvariant,
 currentBlockers)` and returns updated blockers plus an error. Python exposes
 `tx.report_business_invariant(milestone, OperationBusinessInvariant(...), current)`
-with the model from `faas_sdk.preview.business_invariants`. Node also exports
+with the model from `gregale.preview.business_invariants`. Node also exports
 `businessInvariantPayload` and `applyBusinessInvariant`; Go exports the payload
 model. Invariant codes are at most 54 lowercase slug bytes; opaque versions are
 at most 64 UTF-8 bytes; public descriptions at most 256; workflow instances at
@@ -2486,7 +2486,7 @@ queuing a transition; it can be used for pending/failed observations or a
 completion fact alongside a separately queued transition. Go exposes
 `tx.BusinessEffect(name, preview.OperationBusinessEffect)` and its payload type.
 Python exposes `tx.business_effect(name, OperationBusinessEffect(...))`, with the
-model from `faas_sdk.preview.business_effects`; `effect.to_payload()` supplies a fact to
+model from `gregale.preview.business_effects`; `effect.to_payload()` supplies a fact to
 its transactional guard. Node exports `businessEffectPayload`. Guards derive
 planned effects from the actual payloads they queue, replacing caller plans.
 Do not queue the same fact separately when the guard already queues it.
@@ -2571,7 +2571,7 @@ ID for a separate compensation attempt if the application distinguishes attempts
 Go exposes `tx.BusinessCompensation(name, preview.OperationBusinessCompensation)`
 and `OperationBusinessEffectReference`; Python exposes
 `tx.business_compensation(name, OperationBusinessCompensation(...))`, with models
-from `faas_sdk.preview.business_compensation`. Node exports `businessCompensationPayload`;
+from `gregale.preview.business_compensation`. Node exports `businessCompensationPayload`;
 Python offers `report.to_payload()`; Go exports the payload type.
 
 Source IDs are canonical lowercase nonzero UUIDs. Workflow names are at most 63

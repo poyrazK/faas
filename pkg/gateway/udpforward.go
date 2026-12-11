@@ -51,7 +51,7 @@ func (f UDPForwarder) ServePeer(ctx context.Context, peer DatagramPeer, target T
 	if closer != nil {
 		defer func() { _ = closer.Close() }()
 	}
-	stream, err := cli.ForwardUDPStream(wire.ForwardContext(streamCtx)) //nolint:contextcheck // retains idle cancellation and replaces inherited route metadata.
+	stream, err := cli.ForwardUDPStream(wire.ForwardContext(withForwarddRoute(streamCtx, routingWake(target), false))) //nolint:contextcheck // retains idle cancellation and replaces inherited route metadata.
 	if err != nil {
 		return err
 	}
@@ -62,7 +62,7 @@ func (f UDPForwarder) ServePeer(ctx context.Context, peer DatagramPeer, target T
 	if maxDatagrams == 0 || maxDatagrams > api.UDPStreamMaxDatagrams {
 		maxDatagrams = api.UDPStreamMaxDatagrams
 	}
-	if err := stream.Send(&vmmdpb.ForwardUDPRequest{Frame: &vmmdpb.ForwardUDPRequest_Init{Init: &vmmdpb.ForwardUDPRequestInit{Instance: target.InstanceID, Port: uint32(target.Port), MaxBytes: maxBytes, MaxDatagrams: maxDatagrams}}}); err != nil {
+	if err := stream.Send(&vmmdpb.ForwardUDPRequest{Frame: &vmmdpb.ForwardUDPRequest_Init{Init: &vmmdpb.ForwardUDPRequestInit{Instance: target.InstanceID, Port: uint32(target.Port), MaxBytes: maxBytes, MaxDatagrams: maxDatagrams, WakeId: routingWake(target)}}}); err != nil {
 		return err
 	}
 	ready, err := stream.Recv()

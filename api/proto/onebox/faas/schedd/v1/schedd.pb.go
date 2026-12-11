@@ -4456,7 +4456,7 @@ type SandboxRunAction struct {
 	// api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
 	// api.ValidateSandboxBrowserPDF. Empty: the defaults.
 	Pdf []byte `protobuf:"bytes,26,opt,name=pdf,proto3" json:"pdf,omitempty"`
-	// extract_selector narrows an extract action's page to the first element
+	// extract_selector narrows an extract action's page to the elements
 	// it matches (ADR-20261210083758 §2); empty reads the whole page. The
 	// integration, model and schema never reach the VM.
 	ExtractSelector string `protobuf:"bytes,27,opt,name=extract_selector,json=extractSelector,proto3" json:"extract_selector,omitempty"`
