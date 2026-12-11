@@ -45,7 +45,7 @@ func TestCreateActionDesktopRefusals(t *testing.T) {
 		code           int
 		detail         string
 	}{
-		{"another desktop action", "sbx-desk", `{"kind":"desktop_click","x":1,"y":1}`, http.StatusConflict, "desktop_request_help"},
+		{"another desktop action", "sbx-desk", `{"kind":"desktop_screenshot"}`, http.StatusConflict, "desktop_request_help"},
 		{"a browser action", "sbx-desk", `{"kind":"snapshot"}`, http.StatusConflict, "browser: true"},
 		{"an unknown reason", "sbx-desk", `{"kind":"desktop_request_help","reason":"bored"}`, http.StatusBadRequest, "reason"},
 		{"no reason", "sbx-desk", `{"kind":"desktop_request_help"}`, http.StatusBadRequest, "reason"},

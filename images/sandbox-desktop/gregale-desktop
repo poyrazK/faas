@@ -3107,6 +3107,21 @@ def chromium_app(at):
     return None
 
 
+def active_window(app):
+    """app's active window: Chromium is one program for all its windows, and
+    an inactive one keeps its own focused element, which must not be taken
+    for the field the person sees. app itself when no window says it is
+    active."""
+    try:
+        for i in range(min(app.child_count(), TREE_CHILDREN_MAX)):
+            child = app.child(i)
+            if child is not None and "active" in safe_states(child):
+                return child
+    except Exception:  # noqa: BLE001 - a program that left mid-read
+        pass
+    return app
+
+
 def walk_focused(root, at, visit_max=SECRET_VISIT_MAX):
     """The deepest focused element under root, read depth first, at most
     visit_max elements, skipping subtrees that are not showing."""
@@ -3189,7 +3204,7 @@ def cmd_request_help(_args, marker=None, connected=None, now=time.time):
     try:
         at = atspi()
         app = chromium_app(at)
-        focused = walk_focused(app, at) if app is not None else None
+        focused = walk_focused(active_window(app), at) if app is not None else None
         urls = page_urls(focused, at) if focused is not None else []
         origin = url_origin(urls[-1]) if urls else ""
     except (RuntimeError, OSError):
@@ -3219,7 +3234,7 @@ def cmd_type_secret(args, stdin=None, at=None, typer=None):
     app = chromium_app(at)
     if app is None:
         raise RuntimeError("the focused window is not Chromium; click the field on the sign-in page first")
-    field = walk_focused(app, at)
+    field = walk_focused(active_window(app), at)
     role = field.role() if field is not None else ""
     if field is None or role not in SECRET_FIELD_ROLES or "editable" not in safe_states(field):
         raise RuntimeError(f"the focused element is {'a ' + role if role else 'nothing'}, not a text or password field; "

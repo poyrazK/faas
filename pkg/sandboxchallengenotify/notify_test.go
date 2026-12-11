@@ -287,7 +287,7 @@ func TestDesktopHelpRequestsNameTheReasonAndTheDesktopView(t *testing.T) {
 		t.Fatalf("emails %d, channel sends %d", len(mail.sent), len(channels.sent))
 	}
 	for _, text := range []string{mail.sent[0], channels.sent[0].Summary} {
-		for _, want := range []string{"sbx-1", "a verification code", "https://login.acme.com", "gregale sandbox desktop watch sbx-1"} {
+		for _, want := range []string{"sbx-1", "a verification code", "https://login.acme.com", "gregale sandbox session watch sbx-1"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("message lacks %q:\n%s", want, text)
 			}

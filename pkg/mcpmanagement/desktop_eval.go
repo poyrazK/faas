@@ -80,6 +80,7 @@ func NewDesktopEvalServer(opts DesktopEvalOptions) (*mcp.Server, error) {
 	}
 	shotDescription, actDescription := desktopScreenshotDescription, desktopActDescription
 	shot, act := m.screenshotSandboxDesktop, m.actSandboxDesktop
+	act = desktopEvalNoBrokered(actSchema, &actDescription, act)
 	if opts.PixelsOnly && opts.TreeAlways {
 		return nil, errors.New("desktop eval server: PixelsOnly and TreeAlways exclude each other")
 	}
@@ -242,6 +243,27 @@ func desktopEvalNoChooseFile(actSchema *jsonschema.Schema, actDescription *strin
 			if st.Action == "choose_file" {
 				return nil, refused
 			}
+		}
+		return act(ctx, a)
+	}
+}
+
+// desktopEvalNoBrokered leaves request_help and type_secret
+// (ADR-20261124075005 amendment 27) out of the eval's act tool: they run
+// through a session's actions API, which a desktop driven over Exec has not.
+func desktopEvalNoBrokered(actSchema *jsonschema.Schema, actDescription *string,
+	act func(context.Context, actSandboxDesktopArgs) (any, error),
+) func(context.Context, actSandboxDesktopArgs) (any, error) {
+	*actDescription = strings.Replace(*actDescription, desktopActHelpNote, "", 1)
+	delete(actSchema.Properties, "reason")
+	delete(actSchema.Properties, "name")
+	if action := actSchema.Properties["action"]; action != nil {
+		action.Description = strings.Replace(action.Description, ", request_help, type_secret", "", 1)
+	}
+	refused := invalid("invalid_argument", "this desktop has no request_help or type_secret")
+	return func(ctx context.Context, a actSandboxDesktopArgs) (any, error) {
+		if a.Action == "request_help" || a.Action == "type_secret" || a.Reason != "" || a.Name != "" {
+			return nil, refused
 		}
 		return act(ctx, a)
 	}
