@@ -339,6 +339,8 @@ type internalCallResult struct {
 	aborted     bool
 	ttfbMS      *int64
 	outcome     replayOutcome
+	// callID is the call's X-Gregale-AI-Call ID, its request-log entry.
+	callID string
 }
 
 func (r internalCallResult) succeeded() bool {
@@ -359,7 +361,7 @@ func (h *Handler) internalCall(ctx context.Context, principal internalPrincipal,
 	started := time.Now()
 	serveReplay(h, recorder, request, attempt.translator)
 	result := internalCallResult{status: recorder.status, body: recorder.body, contentType: recorder.header.Get("Content-Type"),
-		aborted: recorder.aborted, outcome: *outcome}
+		aborted: recorder.aborted, outcome: *outcome, callID: recorder.header.Get(api.OutboundAICallHeader)}
 	if !recorder.firstByte.IsZero() {
 		ttfb := recorder.firstByte.Sub(started).Milliseconds()
 		result.ttfbMS = &ttfb

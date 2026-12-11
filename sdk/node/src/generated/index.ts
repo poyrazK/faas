@@ -86,6 +86,8 @@ export type { AgentConnectionResponse } from './models/AgentConnectionResponse.j
 export type { AgentConnectionsResponse } from './models/AgentConnectionsResponse.js';
 export type { AgentConnectionsRevokeAllResponse } from './models/AgentConnectionsRevokeAllResponse.js';
 export type { AgentExecutionFileGrant } from './models/AgentExecutionFileGrant.js';
+export type { AgentGitHubActionsTrustRequest } from './models/AgentGitHubActionsTrustRequest.js';
+export type { AgentGitHubActionsTrustResponse } from './models/AgentGitHubActionsTrustResponse.js';
 export type { AgentUndoItem } from './models/AgentUndoItem.js';
 export type { AgentUndoPlan } from './models/AgentUndoPlan.js';
 export type { AgentUndoRequest } from './models/AgentUndoRequest.js';

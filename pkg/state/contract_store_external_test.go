@@ -26,6 +26,7 @@ type contractTestStore interface {
 	state.ExecutionTaskStore
 	state.ExecutionAdmissionStore
 	state.Store // teststorecheck:allow the one Store-sized interface the contracts alias
+	state.AgentGitHubActionsTrustStore
 	state.RollbackTrafficStore
 	state.DeploymentLayerUploadStore
 	state.BuildAffinityClaimStore

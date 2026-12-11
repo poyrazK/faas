@@ -415,6 +415,19 @@ type AgentExecutionWorkflow struct {
 	FinishedAt      pgtype.Timestamptz
 }
 
+// ADR-20261211105719: the GitHub Actions workflow (repository IDs, workflow file, branch) whose OIDC token may be exchanged for a run token acting as key_id.
+type AgentGithubActionsTrust struct {
+	KeyID             pgtype.UUID
+	AccountID         pgtype.UUID
+	Repository        string
+	RepositoryID      int64
+	RepositoryOwnerID int64
+	WorkflowPath      string
+	Ref               string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
 // ADR-20261030125501 gregale_github_subscribe rows written by apid: a thread receives a repository's gregale.github events until expires_at.
 type AgentGithubSubscription struct {
 	ID         pgtype.UUID
@@ -13277,6 +13290,8 @@ type OidcExchangedToken struct {
 	Scopes     []string
 	AppID      pgtype.UUID
 	GithubPush []byte
+	// ADR-20261211105719: the agent key a keyless CI run token acts as; NULL for deploy, preview and log bearers.
+	AgentKeyID pgtype.UUID
 }
 
 type OidcTrustPolicy struct {
@@ -19306,6 +19321,31 @@ type SandboxEgressProxy struct {
 	AupAcceptedAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	Country       pgtype.Text
+}
+
+type SandboxExtraction struct {
+	ActionID      pgtype.UUID
+	SessionID     pgtype.UUID
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	Schema        []byte
+	Instruction   string
+	PageUrl       string
+	PageTitle     string
+	PageText      string
+	PageTruncated bool
+	State         string
+	ClaimedAt     pgtype.Timestamptz
+	Data          []byte
+	ErrorCode     pgtype.Text
+	ErrorDetail   pgtype.Text
+	AiRequestID   pgtype.Text
+	InputTokens   int64
+	OutputTokens  int64
+	Calls         int32
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
 }
 
 type SandboxJob struct {

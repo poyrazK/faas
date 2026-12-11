@@ -133,6 +133,8 @@ from .agent_connection_response_kind import AgentConnectionResponseKind
 from .agent_connections_response import AgentConnectionsResponse
 from .agent_connections_revoke_all_response import AgentConnectionsRevokeAllResponse
 from .agent_execution_file_grant import AgentExecutionFileGrant
+from .agent_git_hub_actions_trust_request import AgentGitHubActionsTrustRequest
+from .agent_git_hub_actions_trust_response import AgentGitHubActionsTrustResponse
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -1799,6 +1801,7 @@ from .deployment_cron_staging_snapshot import DeploymentCronStagingSnapshot
 from .deployment_dependency_gate import DeploymentDependencyGate
 from .deployment_dependency_gate_status import DeploymentDependencyGateStatus
 from .deployment_dependency_pin import DeploymentDependencyPin
+from .deployment_dependency_pin_kind import DeploymentDependencyPinKind
 from .deployment_failed_webhook_payload import DeploymentFailedWebhookPayload
 from .deployment_failed_webhook_payload_status import DeploymentFailedWebhookPayloadStatus
 from .deployment_failure_evidence import DeploymentFailureEvidence
@@ -9048,6 +9051,8 @@ __all__ = (
     "AgentConnectionsResponse",
     "AgentConnectionsRevokeAllResponse",
     "AgentExecutionFileGrant",
+    "AgentGitHubActionsTrustRequest",
+    "AgentGitHubActionsTrustResponse",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -10671,6 +10676,7 @@ __all__ = (
     "DeploymentDependencyGate",
     "DeploymentDependencyGateStatus",
     "DeploymentDependencyPin",
+    "DeploymentDependencyPinKind",
     "DeploymentFailedWebhookPayload",
     "DeploymentFailedWebhookPayloadStatus",
     "DeploymentFailureEvidence",

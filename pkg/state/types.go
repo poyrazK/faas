@@ -161,6 +161,11 @@ const (
 	// schema CHECK constraint migrations/00360 widens to accept
 	// this value.
 	DeployCancelled DeploymentStatus = "cancelled"
+	// DeployBuilt is the terminal exit of a build-only deployment: a Compose
+	// service other builds read as service:<name> and that never serves
+	// (ADR-20261209221722 amendment 2). Its image is built and kept; nothing
+	// images, snapshots, routes or bills it.
+	DeployBuilt DeploymentStatus = "built"
 )
 
 // IsTerminal reports whether the status is a terminal exit
@@ -170,7 +175,7 @@ const (
 // that can move it to DeploySuperseded.
 func (s DeploymentStatus) IsTerminal() bool {
 	switch s {
-	case DeployFailed, DeploySuperseded, DeployCancelled:
+	case DeployFailed, DeploySuperseded, DeployCancelled, DeployBuilt:
 		return true
 	}
 	return false
@@ -1397,6 +1402,10 @@ type APIKey struct {
 	// PlatformTenantID is set only on the synthetic APIKey projection for a
 	// tenant-bound self-service bearer. Persisted account keys leave it empty.
 	PlatformTenantID string
+	// AgentRunTokenID is set when a keyless CI run token authenticated as
+	// this key (ADR-20261211105719): the exchanged token's row id. Stores'
+	// key reads leave it empty.
+	AgentRunTokenID string `json:"-"`
 	// AppID is set only for per-app deploy-token principals. Legacy
 	// account/org API keys leave it empty; authz.LoadApp uses it as an
 	// additional tenant boundary when the principal is app-scoped.
@@ -3633,6 +3642,10 @@ type BuildProvenance struct {
 	// DevPatch is the builder's ADR-740 source map. Nil for builds whose
 	// guest did not report one.
 	DevPatch *api.DevPatchSourceMap
+	// BuildOnly tells CompleteBuild to end the deployment as DeployBuilt: its
+	// image is built and kept, and nothing images or runs it
+	// (ADR-20261209221722 amendment 2). Not stored with the provenance.
+	BuildOnly bool
 }
 
 // CustomDomainCertStatus is the durable TLS lifecycle for a legacy custom
@@ -10092,6 +10105,10 @@ type OIDCExchangedToken struct {
 	// deploy bearer minted under a trust policy Gregale created, and
 	// enforced like a per-app deploy token. Empty is account-wide.
 	AppID string
+	// AgentKeyID makes the bearer a keyless CI run token
+	// (ADR-20261211105719): it authenticates as this agent key, with the
+	// key's scopes, revocation and expiry, and Scopes is unused.
+	AgentKeyID string
 }
 
 // ToAPIKey projects the OIDC-bearer row into a synthetic state.APIKey
