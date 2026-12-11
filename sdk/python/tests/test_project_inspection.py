@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from faas_sdk import (
+from gregale import (
     FaaSClient,
     ProjectInspectionError,
     ProjectInspectionOptions,
@@ -22,7 +22,7 @@ from faas_sdk import (
     load_source_deployment_state,
     validate_project_plan,
 )
-from faas_sdk.preview import inspect_project as inspect_preview_project
+from gregale.preview import inspect_project as inspect_preview_project
 
 CONTRACT = Path(__file__).resolve().parents[1] / "request-contracts/project-inspection.json"
 if not CONTRACT.exists():
@@ -243,7 +243,7 @@ async def test_project_workflow_stale_or_excluded_inputs_prevent_http(tmp_path):
                 project, options=SourceDeploymentOptions(state_path=tmp_path / "stale.json", timeout=5)
             )
         fresh = await inspect_project(root, options=ProjectInspectionOptions(app_slug="api"))
-        from faas_sdk.models.upload_deploy_options import UploadDeployOptions
+        from gregale.models.upload_deploy_options import UploadDeployOptions
 
         with pytest.raises(SourceDeploymentError):
             await client.deploy_source(

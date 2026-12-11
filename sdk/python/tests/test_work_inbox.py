@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from faas_sdk.preview import (
+from gregale.preview import (
     PipelineScope,
     PipelineToolError,
     QueryActor,
@@ -17,7 +17,7 @@ from faas_sdk.preview import (
     create_work_inbox,
     work_inbox_position,
 )
-from faas_sdk.preview.pipeline_tool_state import identity as pipeline_tool_identity
+from gregale.preview.pipeline_tool_state import identity as pipeline_tool_identity
 
 FIXTURE = json.loads((Path(__file__).resolve().parents[2] / "request-contracts/work-inbox-cases.json").read_text())
 ROWS = [WorkInboxCandidate(**x) for x in FIXTURE["candidates"]]

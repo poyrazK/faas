@@ -2,7 +2,8 @@ package fnadapter
 
 // PythonWorkflow serves a workflow function (ADR-20261113120824 §1): an
 // engine call (X-Faas-Workflow-Mode: code) runs handler(input, wf) under the
-// protocol core of the faas_sdk in the function's dependencies.
+// protocol core of the gregale SDK in the function's dependencies (or its
+// pre-rename import name faas_sdk).
 const PythonWorkflow = `
 def _workflow_headers(request):
     out = {}
@@ -34,9 +35,12 @@ def _workflow_problem(status, code, detail):
 
 async def _workflow_envelope(request):
     try:
-        from faas_sdk import workflows as _workflows
+        from gregale import workflows as _workflows
     except ImportError:
-        return _workflow_problem(500, "workflow_sdk_missing", "a workflow function needs faas_sdk in its dependencies")
+        try:
+            from faas_sdk import workflows as _workflows
+        except ImportError:
+            return _workflow_problem(500, "workflow_sdk_missing", "a workflow function needs gregale-sdk in its dependencies")
     if not _workflow_headers(request).get("x-faas-workflow-run-id"):
         return _whole(403, {"content-type": "application/json"}, {"error": "workflow entry handlers only accept Gregale workflow calls"})
     try:

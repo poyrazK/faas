@@ -3,8 +3,8 @@
 import json
 from pathlib import Path
 
-from faas_sdk.preview import OutboundActionMCP
-from faas_sdk.workflows import run_workflow_invocation
+from gregale.preview import OutboundActionMCP
+from gregale.workflows import run_workflow_invocation
 from refund_backend import backend
 
 

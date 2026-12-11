@@ -8,8 +8,8 @@ import sys
 from pathlib import Path
 
 import psycopg
-from faas_sdk import JobContract
-from faas_sdk.preview import (
+from gregale import JobContract
+from gregale.preview import (
     NativePipelineGateTransport,
     PipelineGateActor,
     PipelineGateError,

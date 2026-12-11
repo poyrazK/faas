@@ -4,12 +4,12 @@ import json
 
 import httpx
 
-from faas_sdk.preview.api.apps import app_tcp_listener_tls_status, create_app_udp_listener, update_app_tcp_listener
-from faas_sdk.client import AuthenticatedClient
-from faas_sdk.preview.models.create_udp_listener_request import CreateUDPListenerRequest
-from faas_sdk.preview.models.tcp_listener_tls_config import TCPListenerTLSConfig
-from faas_sdk.preview.models.update_tcp_listener_request import UpdateTCPListenerRequest
-from faas_sdk.types import UNSET
+from gregale.preview.api.apps import app_tcp_listener_tls_status, create_app_udp_listener, update_app_tcp_listener
+from gregale.client import AuthenticatedClient
+from gregale.preview.models.create_udp_listener_request import CreateUDPListenerRequest
+from gregale.preview.models.tcp_listener_tls_config import TCPListenerTLSConfig
+from gregale.preview.models.update_tcp_listener_request import UpdateTCPListenerRequest
+from gregale.types import UNSET
 
 
 def test_tcp_policy_mutations_have_typed_bodies():

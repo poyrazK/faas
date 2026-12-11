@@ -1509,6 +1509,65 @@
         }
       },
       "description": "Place of each pause capture in its memory delta chain, 0 for a whole image (ADR-20261122132055 memory delta amendment). Bounded by SandboxCaptureDeltaChainMax (8)."
+    },
+    {
+      "type": "timeseries",
+      "title": "Sandbox checkpoints (per hour)",
+      "id": 29,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 95
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(sandbox_checkpoints_total[1h])) by (outcome)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "ADR-20261209094558 §1: sandbox checkpoints by outcome: captured, refused (a final vmmd refusal such as session_env_set) or orphaned (the source ended or the checkpoint timed out)."
     }
   ]
 }

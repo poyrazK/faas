@@ -6,7 +6,7 @@ from uuid import UUID
 import pytest
 
 
-@pytest.mark.parametrize("prefix", ["faas_sdk", "faas_sdk.preview"])
+@pytest.mark.parametrize("prefix", ["gregale", "gregale.preview"])
 def test_atomic_variable_batch_serializes_the_original_request(prefix):
     models = importlib.import_module(f"{prefix}.models")
     apply = importlib.import_module(f"{prefix}.api.env.apply_env_batch")
@@ -27,7 +27,7 @@ def test_atomic_variable_batch_serializes_the_original_request(prefix):
     assert models.EnvBatchRequest.from_dict(original).to_dict() == original
 
 
-@pytest.mark.parametrize("prefix", ["faas_sdk", "faas_sdk.preview"])
+@pytest.mark.parametrize("prefix", ["gregale", "gregale.preview"])
 def test_database_reservation_is_explicit_and_stable(prefix):
     models = importlib.import_module(f"{prefix}.models")
     request_id = UUID("582a9075-03d9-4434-a0ef-e4475508d928")

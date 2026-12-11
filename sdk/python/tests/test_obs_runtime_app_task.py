@@ -1,6 +1,6 @@
 import pytest
 
-from faas_sdk.preview.models import ObsRuntimeAppTaskHealth, ObsRuntimeBuilds
+from gregale.preview.models import ObsRuntimeAppTaskHealth, ObsRuntimeBuilds
 
 
 CLASSES = tuple((kind, cls) for kind in ("release", "manual", "cron") for cls in

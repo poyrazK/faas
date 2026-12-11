@@ -153,7 +153,7 @@ gregale deploy
 
 With the SDK installed you can use the typed helpers instead:
 `export const config = defineConfig({...})` from `@gregale/sdk-node`, or
-`@function(cron="0 8 * * *")` from `faas_sdk` on `handler`.
+`@function(cron="0 8 * * *")` from `gregale` on `handler`.
 
 - **Keys** are the `functions:` entry fields above, in snake_case or
   camelCase, plus two shorthands: `cron` (a schedule or list, called on
@@ -405,7 +405,7 @@ export default async function handler(event) {
 }
 ```
 
-In Python, use `from faas_sdk.functions_runtime import functions` and
+In Python, use `from gregale.functions_runtime import functions` and
 `await functions.users.call(...)`, or `call_sync` and `send_sync` in a
 synchronous handler.
 

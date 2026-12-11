@@ -1,0 +1,61 @@
+---
+# forwardd (connection-survival ADR §1, P2 slice 5c): the unprivileged
+# per-node forwarder that answers Forward* from the bridge registry.
+#
+# Off by default. On, the role:
+# - creates the faas-forward user and group (no other group, ADR §6);
+# - installs /etc/faas/forwardd.toml and the socket and service units, and
+#   starts them from the active release (which must carry forwardd);
+# - installs a vmmd drop-in naming the group (FAAS_FORWARD_GROUP), so
+#   vmmd shares the bridge registry and each unit bridge's data socket with
+#   it. vmmd reads it at its next restart; this role does not restart vmmd.
+# No caller prefers forwardd yet (slice 7), so turning it on changes no
+# traffic. Requests through it need FAAS_INSTANCE_BRIDGE_CONTROL=1,
+# FAAS_INSTANCE_BRIDGE_GATE=1 and FAAS_INSTANCE_BRIDGE_REGISTRY=1 on vmmd.
+forwardd_enabled: false
+
+forwardd_user: faas-forward
+forwardd_socket_path: /run/faas/forwardd.sock
+forwardd_registry_root: /run/faas-ibridge
+# Loopback, or with the overlay listener on, the overlay target's host: the
+# control plane's Prometheus then scrapes it there (apid's
+# forwardd-targets HTTP-SD lists nodes that publish forward_target_url, and
+# nftables admits the control plane to forwardd_metrics_port).
+forwardd_metrics_port: 9161
+forwardd_metrics_addr: >-
+  {{ ((forwardd_overlay_target_url | regex_replace('^tcp://(.+):[0-9]+$', '\1')) ~ ':' ~ (forwardd_metrics_port | string))
+     if (forwardd_overlay_enabled | bool) else ('127.0.0.1:' ~ (forwardd_metrics_port | string)) }}
+
+# Overlay listener (connection-survival ADR §1, §6; P2 slice 6). Off by
+# default. On, forwardd also listens on forwardd_overlay_listen_addr with
+# mTLS: its server leaf is the fleet PKI's forwarder feature leaf (CN = this
+# node's faas_node_name, SAN forwardd.faas), issued on the control plane and
+# reloaded on SIGHUP when a run renews it. It admits only gatewayd,
+# gatewayd-internal and schedd leaves. vmmd then registers
+# forwardd_overlay_target_url as compute_nodes.forward_target_url
+# (FAAS_FORWARD_TARGET_URL), which callers prefer from slice 7 on. Turning
+# the listener off removes the drop-in, and vmmd clears the column at its
+# next restart. Opening the port in nftables comes with the callers.
+forwardd_overlay_enabled: false
+forwardd_overlay_port: 50054
+forwardd_overlay_listen_addr: "tcp://0.0.0.0:{{ forwardd_overlay_port }}"
+# vmmd's routable target host on this node, with forwardd's port.
+forwardd_overlay_target_url: >-
+  {{ 'tcp://' ~ ((faas_vmmd_target_url | default('')) | regex_replace('^tcp://(.+):[0-9]+$', '\1'))
+     ~ ':' ~ (forwardd_overlay_port | string) }}
+forwardd_tls_issuer_host: "{{ groups['control_plane'] | default([]) | first | default('') }}"
+forwardd_tls_dir: /etc/faas/tls/forwardd
+forwardd_tls_ca_path: /etc/faas/tls/ca/ca.crt
+
+# Slice 7: the gateways' FAAS_GATEWAY_PREFER_FORWARDD on this node:
+# "local" (its own node, on the unix socket), "all" (peers too, over mTLS,
+# once they admit forwardd_overlay_port) or "" (off). Only nodes that publish
+# a forward target are preferred, so this needs forwardd_overlay_enabled
+# somewhere. The drop-ins take effect at each gateway's next restart;
+# this role never restarts them.
+forwardd_gateway_prefer: ""
+# The units that read it: gatewayd-internal's forwards and gatewayd-public's
+# tcpd/udpd ingress (slice 7b).
+forwardd_gateway_units:
+  - faas-gatewayd-internal
+  - faas-gatewayd-public

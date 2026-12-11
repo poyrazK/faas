@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from faas_sdk import JobCheckpoint, JobContext, JobContract, JobInput, prepare_job_input
-from faas_sdk.job_runtime import job_bytes, job_hash
-from faas_sdk.preview.file_pipelines import (
+from gregale import JobCheckpoint, JobContext, JobContract, JobInput, prepare_job_input
+from gregale.job_runtime import job_bytes, job_hash
+from gregale.preview.file_pipelines import (
     FILE_PIPELINE_SCHEMA,
     FileDelivery,
     FilePipeline,

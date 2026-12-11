@@ -314,7 +314,10 @@ type Server struct {
 	sandboxStorage storage.StorageBackend
 	// sandboxVolumes keeps persistent sessions' workspace volumes
 	// (ADR-20261122132055 §4); nil refuses sessions with one.
-	sandboxVolumes       *fcvm.SandboxVolumes
+	sandboxVolumes *fcvm.SandboxVolumes
+	// namedVolumeReads counts the VMs reading each materialised named
+	// volume version (ADR-20261209094558 §2.4).
+	namedVolumeReads     materialised
 	executionFileStorage storage.StorageBackend
 
 	vmm VmmdAPI
@@ -690,6 +693,7 @@ func (s *Server) ForgetActivity(instance string) {
 	if s == nil || s.activity == nil {
 		return
 	}
+	s.streamBridges.takeActivityHold(instance)
 	s.activity.Forget(instance)
 }
 

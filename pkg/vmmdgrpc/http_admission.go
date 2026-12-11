@@ -9,6 +9,7 @@ import (
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -62,20 +63,34 @@ func admitHTTPForward[Req, Resp any](s *Server, stream grpc.BidiStreamingServer[
 		}
 		return nil, nil, err
 	}
+	if err := s.admitBesideBridges(instance); err != nil {
+		release()
+		return nil, nil, err
+	}
 	return newAdmittedHTTPStream(stream, ctx), release, nil
 }
 
-// instanceBusy refuses a request the instance has no capacity for before it
-// reaches the guest. A zero limit leaves the limit out of the problem.
-func instanceBusy(limit, observed int) error {
-	p := api.NewProblem(http.StatusTooManyRequests, api.CodeConcurrencyThrottled,
-		"App busy", "The instance has no free request capacity.")
-	if limit > 0 {
-		p = p.WithLimit(int64(limit), int64(observed))
+// admitBesideBridges refuses a forward vmmd admitted when, with the
+// exchanges forwardd carries through the instance's bridges (their OPEN
+// events, connection-survival ADR P2), the instance is past its cap. The
+// bridges count vmmd's forwards against the same cap for forwardd's.
+func (s *Server) admitBesideBridges(instance string) error {
+	open := s.streamBridges.bridgeReportedOpen(instance)
+	if open == 0 {
+		return nil
 	}
-	p.DocsURL = "https://gregale.dev/docs/plans#what-each-limit-means"
-	return grpcerr.ToStatus(p)
+	state := s.httpAdmissionEnforcement(instance)
+	if state == nil || !state.GetEnabled() || state.GetLimit() <= 0 {
+		return nil
+	}
+	if observed := state.GetInflight() + int64(open); observed > state.GetLimit() {
+		return instanceBusy(int(state.GetLimit()), int(observed))
+	}
+	return nil
 }
+
+// instanceBusy: see forwardstream.InstanceBusy.
+func instanceBusy(limit, observed int) error { return forwardstream.InstanceBusy(limit, observed) }
 
 func httpAdmissionUnavailable() error {
 	return grpcerr.ToStatus(api.NewProblem(http.StatusServiceUnavailable, api.CodeHTTPAdmissionUnavailable,
