@@ -129,7 +129,7 @@ func newCloneCoordinatorFixture(t *testing.T, withData bool) cloneCoordinatorFix
 // cloneSourceData selects the managed data a clone source fixture binds: a
 // point-in-time-restorable database bound to every workload, and a bucket
 // bound to the first.
-type cloneSourceData struct{ postgres, objects bool }
+type cloneSourceData struct{ postgres, objects, keylessBinding bool }
 
 // newCloneSourceFixture builds a project with two live production workloads,
 // and optionally managed data, without creating a clone operation.
@@ -256,7 +256,41 @@ func newCloneSourceFixture(t *testing.T, data cloneSourceData, fences bool) clon
 		if err := store.FinishObjectBucket(ctx, bucket.ID, "source", "ready"); err != nil {
 			t.Fatal(err)
 		}
-		capturedCloneObjectWorkerSourceCredentials(t, srv, store, account, f.apps[0], []state.ObjectBucket{bucket})
+		if data.keylessBinding {
+			capturedCloneKeylessSourceBinding(t, srv, store, account, f.apps[0], bucket)
+			// Admission sizes the source buckets against the account's
+			// storage limits, which needs a policy, a finished bucket
+			// inventory and a fresh usage report (object_storage_usage_stale).
+			// The current-objects inventory finishes only before versioning
+			// is required, so it runs first.
+			srv.objectStorage.Accounting = api.ObjectStoragePolicy{MaxAccountBytes: 1 << 30, MaxBucketBytes: 1 << 29, MaxAccountKeys: 100000,
+				MaxMonthlyCostMillicents: 1 << 30, MaxMonthlyRequests: 1 << 30, MaxMonthlyEgressBytes: 1 << 30, MaxMonthlyAuthorizations: 1 << 30, MaxReportAgeSeconds: 3600}
+			if err := store.ClaimObjectInventory(ctx, bucket.ID, "fixture"); err != nil {
+				t.Fatal("claim inventory: ", err)
+			}
+			if err := store.FinishObjectInventory(ctx, bucket.ID, "fixture", 0, 0); err != nil {
+				t.Fatal("finish inventory: ", err)
+			}
+			// Full-clone admission copies only versioned buckets
+			// (object_versioning_required). Versioning is ready only after
+			// a verified all-versions inventory that started once the
+			// configuration had propagated, as the cutover trigger demands.
+			inventory := uuid.NewString()
+			if _, err := pool.Exec(ctx, `INSERT INTO object_storage_capacity_reconciliations (id, bucket_id, state, deadline_at, created_at, finished_at, inventory_scope, inventory_verified)
+				VALUES ($1, $2, 'completed', now() + interval '1 hour', now() - interval '30 seconds', now(), 'all_versions', true)`, inventory, bucket.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO object_bucket_versioning (bucket_id, desired_status, observed_status, state, versions_required, propagation_until, capacity_job_id)
+				VALUES ($1, 'Enabled', 'Enabled', 'ready', true, now() - interval '1 minute', $2)`, bucket.ID, inventory); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.RecordObjectUsageReport(ctx, api.ObjectStorageUsageReport{AccountID: account.ID, BackendID: backend.ID, BackendFingerprint: backend.Fingerprint,
+				Source: "fixture", PeriodStart: state.ObjectStoragePeriod(time.Now()), ObservedAt: time.Now().Add(-time.Second)}); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			capturedCloneObjectWorkerSourceCredentials(t, srv, store, account, f.apps[0], []state.ObjectBucket{bucket})
+		}
 		// The bucket versioning job is not under test here.
 		srv.cloneTargetVersioning = func(context.Context, state.ObjectBucket) (bool, error) { return true, nil }
 	}

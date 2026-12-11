@@ -47,6 +47,9 @@ operation with an argv, never shell text:
                                                  (amendment 25)
   click-text [--button B] [--double|--triple] -- TEXT
                                                  clicks the one place TEXT is
+  choose-file -- PATH                            types PATH into the open
+                                                 file dialog and confirms,
+                                                 one JSON line (amendment 26)
   clipboard get / clipboard set -- TEXT          the desktop's clipboard
   view --listen PORT --vnc PORT [--view-only]    one live view port's server
                                                  (amendment 8), run by start
@@ -130,7 +133,7 @@ SETTLE_BEFORE_TIMEOUT_S = 0.2
 SETTLE_POINTER_IDLE_S = {"click": 0.45, "click-text": 0.45, "drag": 0.45, "move": 0.25, "down": 0.25, "up": 0.25, "scroll": 0.25}
 ACT_JPEG_QUALITY = 70
 ACT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key",
-                "launch", "open", "windows", "window", "cursor", "tree", "element", "find-text", "click-text"}
+                "launch", "open", "windows", "window", "cursor", "tree", "element", "find-text", "click-text", "choose-file"}
 # x11vnc serves VNC on loopback; `view`, websockify's proxy, serves the page
 # and noVNC and bridges to it.
 # 6080 takes input, 6081 is view only (ADR-20261124075005 §5).
@@ -531,9 +534,17 @@ def wait_new_window(before, app=None, timeout=LAUNCH_WAIT_S, lines=None, active=
 
 
 def launched(before, what, app=None):
-    """Prints the window the program opened, or that none came up."""
+    """Prints the window the program opened, or that none came up, and the
+    desktop user's home folder (ADR-20261124075005 amendment 26): agents
+    otherwise guess it when they type a path into a file dialog."""
     line = wait_new_window(before, app)
     print(line if line else f"{what} started; no new window took focus within {LAUNCH_WAIT_S:g} s")
+    print(f"home: {home_dir()}")
+
+
+def home_dir():
+    """The desktop user's home folder."""
+    return os.environ.get("HOME") or os.path.expanduser("~")
 
 
 def cmd_launch(args):
@@ -559,6 +570,113 @@ def cmd_open(args):
     before = window_ids()
     detach(["xdg-open", args.target], "xdg-open")
     launched(before, "xdg-open")
+
+
+# choose-file (ADR-20261124075005 amendment 26) types a path into the open
+# file dialog's location field. A file dialog is a window whose title names
+# opening, saving or picking a file or folder: GTK's "Open File", "Save File",
+# Firefox's "File Upload", Qt's "Open", "Select Folder".
+FILE_DIALOG_RE = re.compile(
+    r"^(?:open|save|upload|choose|select|attach|insert|import|export|add)\b.*\b(?:files?|folders?|directory|images?|pictures?|photos?|documents?)\b"
+    r"|^(?:file upload|open|save as|save|open files?|open folder)$", re.IGNORECASE)
+CHOOSE_FILE_PATH_MAX = 4096
+CHOOSE_FILE_CLOSE_S = 3.0
+CHOOSE_FILE_LIST_MAX = 20
+# How choose-file confirms (measured on Chromium's GTK dialog, 2026-12-10):
+# Return in the location field closes the dialog without handing Chromium the
+# file, so it presses the accept button by its mnemonic (_Open, or _Save in a
+# Save dialog). When another file's name starts with the path's (a.pdf and
+# a.pdf.bak) the field's completion list opens a moment after the typing and
+# takes the mnemonic, so choose-file waits CHOOSE_FILE_COMPLETION_S for it,
+# moves focus off the field (Tab), which closes it, and waits
+# CHOOSE_FILE_FOCUS_S. Escape would cancel the dialog when no list is open.
+CHOOSE_FILE_COMPLETION_S = 0.5
+CHOOSE_FILE_FOCUS_S = 0.3
+SAVE_DIALOG_RE = re.compile(r"^save\b", re.IGNORECASE)
+# A dialog that picks a folder; any other takes a file, and pressing Open on
+# a folder's path closed Chromium's dialog with nothing chosen.
+FOLDER_DIALOG_RE = re.compile(r"\b(?:folders?|directory)\b", re.IGNORECASE)
+
+
+def folder_listing(path):
+    """The first CHOOSE_FILE_LIST_MAX names in a folder, for a refusal."""
+    try:
+        names = sorted(os.listdir(path))
+    except OSError:
+        names = []
+    shown = ", ".join(names[:CHOOSE_FILE_LIST_MAX]) + (", ..." if len(names) > CHOOSE_FILE_LIST_MAX else "")
+    return shown or "nothing"
+
+
+def choose_file_path(arg, home=None):
+    """The absolute path choose-file types: ~ and ~/ are the home folder and
+    a relative path is under it; raises UsageError for a path that is not
+    there, naming the home folder and what the nearest folder holds."""
+    home = home or home_dir()
+    if not arg or "\0" in arg or "\n" in arg or len(arg) > CHOOSE_FILE_PATH_MAX:
+        raise UsageError(f"choose-file needs one path of at most {CHOOSE_FILE_PATH_MAX} bytes")
+    path = home + arg[1:] if arg == "~" or arg.startswith("~/") else arg
+    path = os.path.normpath(os.path.join(home, path))
+    if os.path.exists(path):
+        return path
+    near = os.path.dirname(path)
+    while near != "/" and not os.path.isdir(near):
+        near = os.path.dirname(near)
+    raise UsageError(f"no file {path} (home is {home}); {near} holds: {folder_listing(near)}")
+
+
+def file_dialogs(lines, active):
+    """The file dialogs among windows lines ("id<TAB>class<TAB>title"), the
+    focused one first."""
+    found = []
+    for line in lines:
+        wid, _, title = (line.split("\t", 2) + ["", ""])[:3]
+        if FILE_DIALOG_RE.search(title.strip()):
+            found.append((wid, title.strip()))
+    found.sort(key=lambda d: d[0] != active)
+    return found
+
+
+def cmd_choose_file(args, lines=None, active=None, xdo=run, now=time.monotonic, sleep=time.sleep):
+    """Chooses a file in the open file dialog: focuses it, opens its location
+    field (ctrl+l), types the absolute path, drops any completion the field
+    added after it (Delete), moves focus off the field (Tab) and presses the
+    accept button by its mnemonic (alt+o, or alt+s in a Save dialog). Prints
+    one JSON line: the path, the dialog, and whether the dialog closed within
+    CHOOSE_FILE_CLOSE_S. A folder's path is refused, naming what the folder
+    holds, unless the dialog picks a folder."""
+    words = args.path[1:] if args.path[:1] == ["--"] else args.path
+    if len(words) != 1:
+        raise UsageError("choose-file needs one path")
+    path = choose_file_path(words[0])
+    lines = lines or (lambda: list(window_lines(None)))
+    active = active or active_window
+    dialogs = file_dialogs(lines(), active())
+    if not dialogs:
+        raise RuntimeError("no file dialog is open; click the button that opens one (Browse, Choose file, Upload) first")
+    wid, title = dialogs[0]
+    if os.path.isdir(path) and not FOLDER_DIALOG_RE.search(title):
+        raise UsageError(f"{path} is a folder and {title!r} takes a file; it holds: {folder_listing(path)}")
+    xdo(["xdotool", "windowactivate", "--sync", wid])
+    # ctrl+a: the field may still hold an earlier path.
+    xdo(["xdotool", "key", "--clearmodifiers", "ctrl+l", "ctrl+a"])
+    xdo(type_argv(path))
+    xdo(["xdotool", "key", "--clearmodifiers", "Delete"])
+    sleep(CHOOSE_FILE_COMPLETION_S)
+    xdo(["xdotool", "key", "--clearmodifiers", "Tab"])
+    sleep(CHOOSE_FILE_FOCUS_S)
+    xdo(["xdotool", "key", "--clearmodifiers", "alt+s" if SAVE_DIALOG_RE.search(title) else "alt+o"])
+    deadline = now() + CHOOSE_FILE_CLOSE_S
+    closed = False
+    while now() < deadline:
+        if all(line.split("\t", 1)[0] != wid for line in lines()):
+            closed = True
+            break
+        sleep(0.1)
+    out = {"chose": path, "dialog": title, "closed": closed}
+    if not closed:
+        out["note"] = f"the dialog is still open after {CHOOSE_FILE_CLOSE_S:g} s; take a screenshot"
+    print(json.dumps(out, ensure_ascii=False))
 
 
 def window_lines(app):
@@ -2146,7 +2264,7 @@ class Parser(argparse.ArgumentParser):
 # command itself, as before.
 SERVER_SOCKET = "gregale-desktop.sock"
 SERVED_COMMANDS = {"act", "screenshot", "click", "move", "down", "up", "drag", "scroll", "type", "key", "cursor",
-                   "size", "launch", "open", "windows", "window", "tree", "element", "clipboard", "find-text", "click-text"}
+                   "size", "launch", "open", "windows", "window", "tree", "element", "clipboard", "find-text", "click-text", "choose-file"}
 SERVER_REQUEST_MAX = 1 << 20
 SERVER_REQUEST_TIMEOUT_S = 2.0
 
@@ -2426,6 +2544,8 @@ def parser():
     clicks.add_argument("--double", action="store_true")
     clicks.add_argument("--triple", action="store_true")
     s.add_argument("text", nargs=argparse.REMAINDER)
+    s = sub.add_parser("choose-file")
+    s.add_argument("path", nargs=argparse.REMAINDER)
     s = sub.add_parser("clipboard")
     s.add_argument("action", choices=["get", "set"])
     s.add_argument("text", nargs="?")
@@ -2922,6 +3042,7 @@ COMMANDS = {
     "act": cmd_act, "record-on": cmd_record_on, "recording-take": cmd_recording_take,
     "recording-ack": cmd_recording_ack, "record-loop": cmd_record_loop, "clipboard": cmd_clipboard,
     "view": cmd_view, "tree": cmd_tree, "element": cmd_element, "find-text": cmd_find_text, "click-text": cmd_click_text,
+    "choose-file": cmd_choose_file,
     "profile-save": cmd_profile_save, "profile-save-clear": cmd_profile_save_clear,
     "profile-load": cmd_profile_load, "profile-handback": cmd_profile_handback, "serve": cmd_serve,
 }

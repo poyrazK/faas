@@ -113,6 +113,11 @@ days**: that browser then skips the code at sign-in (not for sensitive
 actions) until it expires or you forget it on the account page. Operator
 accounts are always asked. See [account](account.md#profile-sign-in-and-sessions).
 
+## Guides
+
+- [Create, scope and rotate API keys](api-keys.md)
+- [Make an app private: API key, password or IP allowlist](app-access-control.md)
+
 ## API keys
 
 An API key lets a script, CI job or agent act for your account. Create one

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func capturedCloneManagedObjectCredentials(captured map[string]projectCloneWorkloadValues) []string {
@@ -25,7 +27,7 @@ func capturedCloneManagedObjectCredentials(captured map[string]projectCloneWorkl
 
 func validateClonePreparedObjectIdentity(clone ProjectEnvironmentClone, sourceID string, prepared ProjectEnvironmentCloneObjectCredentialPreparation) error {
 	if prepared.OperationID != clone.CloneOperationID || prepared.SourceCredentialID != sourceID || prepared.Credential.ManagedAppID != prepared.AppID ||
-		prepared.Credential.ManagedScope != clone.TargetSlug || len(prepared.Secrets) != 6 {
+		prepared.Credential.ManagedScope != clone.TargetSlug || !cloneObjectBindingSecretCount(prepared.Credential, len(prepared.Secrets)) {
 		return ErrProjectEnvironmentCloneManagedValueProof
 	}
 	for _, id := range clone.PreparedManagedBindingIDs {
@@ -34,6 +36,18 @@ func validateClonePreparedObjectIdentity(clone ProjectEnvironmentClone, sourceID
 		}
 	}
 	return ErrProjectEnvironmentCloneManagedValueProof
+}
+
+// cloneObjectBindingSecretCount reports whether n is the size of c's variable
+// set: six for a keyed binding, and for a keyless one its keyless variables
+// alone or with the AWS SDK defaults (ADR-20261208152756 amendment 1).
+// validObjectS3ComputeBindingRequest checks the keys themselves.
+func cloneObjectBindingSecretCount(c ObjectS3Credential, n int) bool {
+	if !c.Keyless {
+		return n == 6
+	}
+	keyless := len(api.ObjectStorageKeylessBindingSuffixes)
+	return n == keyless || n == keyless+len(api.ObjectStorageKeylessAWSDefaults)
 }
 
 func cloneObjectPreparationProofError(sourceID string, cause ...error) error {
