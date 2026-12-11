@@ -76,7 +76,7 @@ func agentRequest(t *testing.T) ExchangeRequest {
 // token naming the connection's key, whatever its GitHub token's exp.
 func TestAgentExchangeMintsRunToken(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
 	h, tokens, audit, v := newAgentHarness(t, fakeAgentTrusts{testConnection: testAgentTrust}, agentRunClaims(), now)
 	rr := agentExchange(t, h, agentRequest(t))
 	if rr.Code != http.StatusOK {
