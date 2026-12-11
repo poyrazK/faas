@@ -55,7 +55,7 @@ deployment registered:
 gregale deploy --name exports --create-only --no-require-authn
 gregale env set --app exports GREGALE_API_URL=https://api.gregale.dev GREGALE_EXPORT_SCOPE=production HOST=0.0.0.0
 gregale deploy --name exports --platform-tenant-required
-gregale operation definitions get customer-export --app exports --deployment DEPLOYMENT_ID
+gregale operation definitions get customer-export --app exports --release DEPLOYMENT_ID
 gregale operation doctor --app exports --release DEPLOYMENT_ID
 ```
 
@@ -208,7 +208,7 @@ dead delivery, without running your business work again:
 
 ```sh
 gregale operation delivery get ID --app exports
-gregale operation retry-delivery ID --app exports --receipt-file retry.json \
+gregale operation delivery retry ID --app exports --receipt-file retry.json \
   --delivery DELIVERY_ID --expected-replay-generation N --retry-id export-42-notify
 ```
 

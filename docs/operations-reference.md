@@ -123,7 +123,7 @@ bindings live at `PUT /v1/apps/{slug}/inbound-webhooks/{id}/operation-binding`.
 | `gregale operation approve` | Decide an approval. |
 | `gregale operation inspect` | Read the recovery view. |
 | `gregale operation recover` | Preview or record a resolution. |
-| `gregale operation delivery`, `retry-delivery` | Inspect and retry completion delivery. |
+| `gregale operation delivery get`, `delivery retry` | Inspect and retry completion delivery. |
 | `gregale operation milestones` | Read milestones. |
 
 Add `--self` to act as the customer with a tenant token, and `--json` for
