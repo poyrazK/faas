@@ -64,4 +64,4 @@ then publish with `gregale workflow stored publish --app APP_SLUG --name issue-r
 using the version returned by apply. Publishing enables automatic starts from
 the platform event.
 
-Docs: https://gregale.dev/docs/platform-tenants#link-an-issue-to-the-customers-it-hurt
+Docs: `docs/platform-tenants.md`, section "Link an issue to the customers it hurt".

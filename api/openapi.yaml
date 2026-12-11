@@ -169741,7 +169741,7 @@ components:
         window_start: { type: string, format: date-time }
         window_end: { type: string, format: date-time }
         identified_customers: { type: integer }
-        identified_users: { type: integer, format: int64, minimum: 0, description: "Distinct end users of verified customers, by JWT sub digest, from audited requests and exact trace samples; a lower bound (ADR-20261209093623)." }
+        identified_users: { type: integer, format: int64, minimum: 0, description: "Distinct end users of verified customers in this window (window_start to window_end), by JWT sub digest, from audited requests and exact trace samples; a lower bound (ADR-20261209093623)." }
         observed_events: { type: integer }
         unattributed_events: { type: integer }
         unknown_http_batches: { type: integer, format: int64, minimum: 0, description: Legacy HTTP batches in this impact window have unknown folded weights; observed events are a lower bound. }
