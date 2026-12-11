@@ -154,10 +154,11 @@ func ValidateSandboxBrowserPDF(kind string, p *SandboxBrowserPDF) string {
 
 // SandboxBrowserTakesFullPage reports whether kind's screenshot may be the
 // whole page (ADR-20261208072512 §1): a page action of the browser's own,
-// not mcp, a capture read, a storage state action, pdf or a desktop kind.
+// not mcp, a capture read, a storage state action, pdf, extract or a
+// desktop kind.
 func SandboxBrowserTakesFullPage(kind string) bool {
 	return slices.Contains(SandboxBrowserActionKinds, kind) && kind != SandboxBrowserActionMCP && kind != SandboxBrowserActionPDF &&
-		!IsSandboxBrowserCaptureKind(kind) && !IsSandboxBrowserStorageStateKind(kind)
+		kind != SandboxBrowserActionExtract && !IsSandboxBrowserCaptureKind(kind) && !IsSandboxBrowserStorageStateKind(kind)
 }
 
 // ValidateSandboxBrowserFullPage says why full_page does not go with kind

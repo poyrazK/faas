@@ -590,6 +590,51 @@ func (q *Queries) ClaimSandboxBrowserChallenges(ctx context.Context, db DBTX, ar
 	return items, nil
 }
 
+const claimSandboxExtraction = `-- name: ClaimSandboxExtraction :one
+UPDATE sandbox_extractions e SET state = 'running', claimed_at = now()
+ WHERE e.action_id = (SELECT p.action_id FROM sandbox_extractions p WHERE p.state = 'pending'
+   ORDER BY p.created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+RETURNING e.action_id::text AS action_id, e.session_id::text AS session_id, e.account_id::text AS account_id,
+  e.integration_id::text AS integration_id, e.model, e.schema, e.instruction, e.page_url, e.page_title, e.page_text,
+  e.page_truncated, e.created_at
+`
+
+type ClaimSandboxExtractionRow struct {
+	ActionID      string
+	SessionID     string
+	AccountID     string
+	IntegrationID string
+	Model         string
+	Schema        []byte
+	Instruction   string
+	PageUrl       string
+	PageTitle     string
+	PageText      string
+	PageTruncated bool
+	CreatedAt     pgtype.Timestamptz
+}
+
+// outboundd's worker claims the oldest pending extraction.
+func (q *Queries) ClaimSandboxExtraction(ctx context.Context, db DBTX) (ClaimSandboxExtractionRow, error) {
+	row := db.QueryRow(ctx, claimSandboxExtraction)
+	var i ClaimSandboxExtractionRow
+	err := row.Scan(
+		&i.ActionID,
+		&i.SessionID,
+		&i.AccountID,
+		&i.IntegrationID,
+		&i.Model,
+		&i.Schema,
+		&i.Instruction,
+		&i.PageUrl,
+		&i.PageTitle,
+		&i.PageText,
+		&i.PageTruncated,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const claimSandboxJob = `-- name: ClaimSandboxJob :one
 UPDATE sandbox_jobs AS j
 SET lease_token = $1::text, lease_until = now() + make_interval(secs => $2::int)
@@ -765,6 +810,43 @@ func (q *Queries) CompleteSandboxBrowserRecordingSegment(ctx context.Context, db
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const completeSandboxExtraction = `-- name: CompleteSandboxExtraction :one
+UPDATE sandbox_extractions SET state = 'done', finished_at = now(), data = $1::jsonb,
+  error_code = $2::text, error_detail = $3::text,
+  ai_request_id = $4::text, input_tokens = $5::bigint,
+  output_tokens = $6::bigint, calls = $7::integer
+ WHERE action_id = $8::text::uuid AND state = 'running'
+RETURNING session_id::text AS session_id
+`
+
+type CompleteSandboxExtractionParams struct {
+	Data         []byte
+	ErrorCode    pgtype.Text
+	ErrorDetail  pgtype.Text
+	AiRequestID  pgtype.Text
+	InputTokens  int64
+	OutputTokens int64
+	Calls        int32
+	ActionID     string
+}
+
+// outboundd's worker writes a claimed extraction's data or error and usage.
+func (q *Queries) CompleteSandboxExtraction(ctx context.Context, db DBTX, arg CompleteSandboxExtractionParams) (string, error) {
+	row := db.QueryRow(ctx, completeSandboxExtraction,
+		arg.Data,
+		arg.ErrorCode,
+		arg.ErrorDetail,
+		arg.AiRequestID,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.Calls,
+		arg.ActionID,
+	)
+	var session_id string
+	err := row.Scan(&session_id)
+	return session_id, err
 }
 
 const completeSandboxSnapshot = `-- name: CompleteSandboxSnapshot :execrows
@@ -1318,6 +1400,15 @@ func (q *Queries) DeleteSandboxEgressProxy(ctx context.Context, db DBTX, arg Del
 	return result.RowsAffected(), nil
 }
 
+const deleteSandboxExtraction = `-- name: DeleteSandboxExtraction :exec
+DELETE FROM sandbox_extractions WHERE action_id = $1::text::uuid
+`
+
+func (q *Queries) DeleteSandboxExtraction(ctx context.Context, db DBTX, actionID string) error {
+	_, err := db.Exec(ctx, deleteSandboxExtraction, actionID)
+	return err
+}
+
 const deleteSandboxNamedVolume = `-- name: DeleteSandboxNamedVolume :exec
 UPDATE sandbox_named_volumes SET deleted_at=now(), updated_at=now() WHERE id=$1::text::uuid
 `
@@ -1489,8 +1580,9 @@ WITH ended AS (
    FROM sandbox_sessions sb
    WHERE a.session_id=$1::text::uuid AND a.state = ANY($2::text[]) AND sb.id=a.session_id
    AND sb.lease_token=$3::text
-   RETURNING a.endpoint_id
-)
+   RETURNING a.id, a.endpoint_id
+),
+gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
 SELECT count(*) FILTER (WHERE endpoint_id IS NOT NULL)::integer AS to_deliver FROM ended
 `
 
@@ -1501,9 +1593,11 @@ type EndOpenSandboxActionsParams struct {
 }
 
 // Ends a session's actions that will not run to their end: on a fresh
-// claim (a running action's VM is gone) and as the session ends. It counts
+// claim (a running action's VM is gone) and as the session ends, with any
+// extraction waiting on them. It counts
 // the ended actions apid delivers into a thread (ADR-20261124075005
 // amendment 20): an HTTP API action is settled as it ends.
+// An ended extract's page text goes with it (ADR-20261210083758 §3).
 func (q *Queries) EndOpenSandboxActions(ctx context.Context, db DBTX, arg EndOpenSandboxActionsParams) (int32, error) {
 	row := db.QueryRow(ctx, endOpenSandboxActions, arg.SessionID, arg.States, arg.LeaseToken)
 	var to_deliver int32
@@ -4010,7 +4104,8 @@ SELECT sb.id, sb.account_id, n.next_seq,
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY($4::text[])) AS capture_reads,
    count(*) FILTER (WHERE a.kind <> ALL($4::text[])) AS actions,
-   count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs
+   count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs,
+   count(*) FILTER (WHERE a.kind = 'extract') AS extracts
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = $5::text::uuid AND sb.account_id = $6::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
@@ -4018,6 +4113,7 @@ SELECT sb.id, sb.account_id, n.next_seq,
    THEN n.capture_reads < $7::integer
    ELSE n.actions < least($7::integer, coalesce(sb.max_actions, $7::integer)) END
  AND ($1::text <> 'pdf' OR n.pdfs < $8::integer)
+ AND ($1::text <> 'extract' OR n.extracts < $9::integer)
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq
 `
@@ -4031,6 +4127,7 @@ type InsertSandboxAPIActionParams struct {
 	AccountID      string
 	MaxActions     int32
 	MaxPdfs        int32
+	MaxExtracts    int32
 }
 
 type InsertSandboxAPIActionRow struct {
@@ -4044,7 +4141,7 @@ type InsertSandboxAPIActionRow struct {
 // against max_actions alone; any other action counts the others, against
 // the session's own max_actions too (ADR-20261206083500 amendment 1). A
 // pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
-// §3). The count is checked in the same statement that takes the seq: two actions
+// §3), an extract fewer than max_extracts (ADR-20261210083758 §5). The count is checked in the same statement that takes the seq: two actions
 // racing for the last one read the same max(seq), so one of them fails on
 // (session_id, seq) and retries against the new count. A session that
 // ended or is full inserts nothing (no row, like a repeat).
@@ -4058,6 +4155,7 @@ func (q *Queries) InsertSandboxAPIAction(ctx context.Context, db DBTX, arg Inser
 		arg.AccountID,
 		arg.MaxActions,
 		arg.MaxPdfs,
+		arg.MaxExtracts,
 	)
 	var i InsertSandboxAPIActionRow
 	err := row.Scan(&i.ID, &i.Seq)
@@ -4263,6 +4361,56 @@ type InsertSandboxCheckpointVolumesParams struct {
 // A checkpoint keeps its source's read-only versions.
 func (q *Queries) InsertSandboxCheckpointVolumes(ctx context.Context, db DBTX, arg InsertSandboxCheckpointVolumesParams) (int64, error) {
 	result, err := db.Exec(ctx, insertSandboxCheckpointVolumes, arg.CheckpointID, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertSandboxExtraction = `-- name: InsertSandboxExtraction :execrows
+
+INSERT INTO sandbox_extractions (action_id, session_id, account_id, integration_id, model, schema, instruction,
+  page_url, page_title, page_text, page_truncated)
+SELECT a.id, a.session_id, a.account_id, $1::text::uuid, $2::text, $3::jsonb,
+  $4::text, $5::text, $6::text, $7::text,
+  $8::boolean
+ FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
+ WHERE a.id = $9::text::uuid AND a.state = 'running' AND a.kind = 'extract'
+ AND sb.lease_token = $10::text
+ON CONFLICT (action_id) DO NOTHING
+`
+
+type InsertSandboxExtractionParams struct {
+	IntegrationID string
+	Model         string
+	Schema        []byte
+	Instruction   string
+	PageUrl       string
+	PageTitle     string
+	PageText      string
+	PageTruncated bool
+	ActionID      string
+	LeaseToken    string
+}
+
+// ADR-20261210083758 §3: an extract action's model call. agentd inserts
+// the row when the guest has read the page, outboundd's worker claims it and
+// writes the answer, and agentd ends the action and deletes the row.
+// agentd hands a running extract action's page to outboundd, under its
+// session's lease. A repeat (agentd retrying) inserts nothing.
+func (q *Queries) InsertSandboxExtraction(ctx context.Context, db DBTX, arg InsertSandboxExtractionParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxExtraction,
+		arg.IntegrationID,
+		arg.Model,
+		arg.Schema,
+		arg.Instruction,
+		arg.PageUrl,
+		arg.PageTitle,
+		arg.PageText,
+		arg.PageTruncated,
+		arg.ActionID,
+		arg.LeaseToken,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -8064,6 +8212,24 @@ func (q *Queries) NotifySandboxActionEnded(ctx context.Context, db DBTX, session
 	return err
 }
 
+const notifySandboxExtractionCreated = `-- name: NotifySandboxExtractionCreated :exec
+SELECT pg_notify('sandbox_extraction_created', $1::text)
+`
+
+func (q *Queries) NotifySandboxExtractionCreated(ctx context.Context, db DBTX, actionID string) error {
+	_, err := db.Exec(ctx, notifySandboxExtractionCreated, actionID)
+	return err
+}
+
+const notifySandboxExtractionDone = `-- name: NotifySandboxExtractionDone :exec
+SELECT pg_notify('sandbox_extraction_done', $1::text)
+`
+
+func (q *Queries) NotifySandboxExtractionDone(ctx context.Context, db DBTX, sessionID string) error {
+	_, err := db.Exec(ctx, notifySandboxExtractionDone, sessionID)
+	return err
+}
+
 const notifySandboxSessionRequest = `-- name: NotifySandboxSessionRequest :exec
 SELECT pg_notify('sandbox_session_request', $1::text)
 `
@@ -9964,6 +10130,8 @@ SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesc
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = ANY($1::text[]))::integer AS capture_reads,
   -- ADR-20261208072512 §3: pdf actions have their own cap.
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'pdf')::integer AS pdfs,
+  -- ADR-20261210083758 §5: so do extract actions.
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'extract')::integer AS extracts,
   sb.record,
   (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions,
   coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
@@ -10000,6 +10168,7 @@ type SandboxActionThreadRow struct {
 	Actions           int32
 	CaptureReads      int32
 	Pdfs              int32
+	Extracts          int32
 	Record            bool
 	Desktop           bool
 	MaxActions        int32
@@ -10027,6 +10196,7 @@ func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxA
 		&i.Actions,
 		&i.CaptureReads,
 		&i.Pdfs,
+		&i.Extracts,
 		&i.Record,
 		&i.Desktop,
 		&i.MaxActions,
@@ -10233,6 +10403,89 @@ func (q *Queries) SandboxEgressProxyInUse(ctx context.Context, db DBTX, arg Sand
 	var in_use bool
 	err := row.Scan(&in_use)
 	return in_use, err
+}
+
+const sandboxExtractionExists = `-- name: SandboxExtractionExists :one
+SELECT EXISTS (SELECT 1 FROM sandbox_extractions WHERE action_id = $1::text::uuid)::boolean
+`
+
+func (q *Queries) SandboxExtractionExists(ctx context.Context, db DBTX, actionID string) (bool, error) {
+	row := db.QueryRow(ctx, sandboxExtractionExists, actionID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const sandboxExtractionsToEnd = `-- name: SandboxExtractionsToEnd :many
+SELECT e.action_id::text AS action_id, e.session_id::text AS session_id, e.state, e.data, coalesce(e.error_code, '')::text AS error_code,
+  coalesce(e.error_detail, '')::text AS error_detail, coalesce(e.ai_request_id, '')::text AS ai_request_id,
+  e.integration_id::text AS integration_id, e.model, e.page_url, e.page_title, e.page_truncated,
+  e.input_tokens, e.output_tokens, e.calls
+ FROM sandbox_extractions e
+ WHERE e.session_id = ANY($1::text[]::uuid[])
+ AND (e.state = 'done' OR e.created_at < now() - make_interval(secs => $2::integer))
+ ORDER BY e.created_at
+`
+
+type SandboxExtractionsToEndParams struct {
+	SessionIds []string
+	TimeoutSec int32
+}
+
+type SandboxExtractionsToEndRow struct {
+	ActionID      string
+	SessionID     string
+	State         string
+	Data          []byte
+	ErrorCode     string
+	ErrorDetail   string
+	AiRequestID   string
+	IntegrationID string
+	Model         string
+	PageUrl       string
+	PageTitle     string
+	PageTruncated bool
+	InputTokens   int64
+	OutputTokens  int64
+	Calls         int32
+}
+
+// agentd's extractions to end for its sessions: done ones, and ones older
+// than the timeout, which end as timed out (§3).
+func (q *Queries) SandboxExtractionsToEnd(ctx context.Context, db DBTX, arg SandboxExtractionsToEndParams) ([]SandboxExtractionsToEndRow, error) {
+	rows, err := db.Query(ctx, sandboxExtractionsToEnd, arg.SessionIds, arg.TimeoutSec)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxExtractionsToEndRow{}
+	for rows.Next() {
+		var i SandboxExtractionsToEndRow
+		if err := rows.Scan(
+			&i.ActionID,
+			&i.SessionID,
+			&i.State,
+			&i.Data,
+			&i.ErrorCode,
+			&i.ErrorDetail,
+			&i.AiRequestID,
+			&i.IntegrationID,
+			&i.Model,
+			&i.PageUrl,
+			&i.PageTitle,
+			&i.PageTruncated,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.Calls,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sandboxJobUsesSecrets = `-- name: SandboxJobUsesSecrets :one
@@ -10868,6 +11121,22 @@ func (q *Queries) SupersededSandboxNamedVolumeVersions(ctx context.Context, db D
 		return nil, err
 	}
 	return items, nil
+}
+
+const sweepOrphanSandboxExtractions = `-- name: SweepOrphanSandboxExtractions :execrows
+DELETE FROM sandbox_extractions e USING sandbox_actions a
+ WHERE a.id = e.action_id AND (a.state = 'done' OR e.created_at < now() - interval '1 hour')
+`
+
+// Deletes extractions whose action ended without agentd deleting them (its
+// session ended another way), and any older than an hour: page text never
+// outlives its action (ADR-20261210083758 §3).
+func (q *Queries) SweepOrphanSandboxExtractions(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, sweepOrphanSandboxExtractions)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const takeSandboxNamedVolumeWriter = `-- name: TakeSandboxNamedVolumeWriter :execrows

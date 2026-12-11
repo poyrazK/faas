@@ -28,7 +28,7 @@ BEGIN
       CHECK (kind IN ('navigate', 'click', 'type', 'press', 'scroll', 'back', 'snapshot',
                       'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close', 'mcp',
                       'network', 'console', 'network_body', 'har',
-                      'storage_state_import', 'storage_state_export', 'pdf',
+                      'storage_state_import', 'storage_state_export', 'pdf', 'extract',
                       'desktop_screenshot', 'desktop_click', 'desktop_move', 'desktop_drag', 'desktop_mouse_down',
                       'desktop_mouse_up', 'desktop_scroll', 'desktop_type', 'desktop_key', 'desktop_launch',
                       'desktop_open', 'desktop_windows', 'desktop_tree', 'desktop_element', 'desktop_steps', 'desktop_find_text',

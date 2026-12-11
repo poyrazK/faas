@@ -291,6 +291,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// ADR-997: replays recorded by apid run through this daemon's handler.
 	replayWorker := &outbound.AIReplayWorker{Store: backend, Handler: handler, Log: log}
 	go replayWorker.Run(ctx)
+	// ADR-20261210083758: sandbox browser extractions ask the account's
+	// model through this daemon's handler.
+	if sandboxExtractEnabled(os.Getenv) {
+		startSandboxExtractWorker(ctx, pool, handler, log)
+	}
 	// ADR-1340: model canaries are judged here and rolled back when they do
 	// worse than their route's first target.
 	canaryEvaluator := &outbound.AIRouteCanaryEvaluator{Store: backend, Prompts: backend, Metrics: outboundMetrics, Log: log}

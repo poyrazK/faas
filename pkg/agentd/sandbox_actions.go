@@ -56,6 +56,10 @@ type actionSession struct {
 	// helpReason is the running action's reason when it is a desktop's
 	// request_help (ADR-20261124075005 amendment 27 §1).
 	helpReason string
+	// extract is the running extract action's arguments; extracting is
+	// set once its page is with outboundd (ADR-20261210083758 §3).
+	extract    *api.SandboxBrowserExtract
+	extracting bool
 }
 
 // sandboxActions is a replica's sessions that take actions.
@@ -164,7 +168,7 @@ func (s *Sandboxes) PumpActionsOnce(ctx context.Context) error {
 	}
 	now := s.now()
 	var idle []string
-	var overdue []*actionSession
+	var overdue, extracting []*actionSession
 	s.actions.mu.Lock()
 	for id, as := range s.actions.sessions {
 		switch {
@@ -172,12 +176,28 @@ func (s *Sandboxes) PumpActionsOnce(ctx context.Context) error {
 			idle = append(idle, id)
 		case now.After(as.deadline):
 			overdue = append(overdue, as)
+		case as.extracting:
+			extracting = append(extracting, as)
 		}
 	}
 	s.actions.mu.Unlock()
 	for _, as := range overdue {
-		s.endAction(ctx, as, as.running, nil, []byte("the action did not finish within its timeout"), agentstore.SandboxActionKept{})
+		s.actions.mu.Lock()
+		running, extracting, extract := as.running, as.extracting, as.extract != nil
+		s.actions.mu.Unlock()
+		if extracting {
+			code := 1
+			s.endAction(ctx, as, running, &code, extractFailure(api.CodeSandboxExtractTimeout,
+				"the model did not answer within the extraction's time"), agentstore.SandboxActionKept{})
+		} else {
+			s.endAction(ctx, as, running, nil, []byte("the action did not finish within its timeout"), agentstore.SandboxActionKept{})
+		}
+		if extract {
+			// An extraction handed off just now is no longer read.
+			s.dropExtraction(ctx, running)
+		}
 	}
+	s.endExtractions(ctx, extracting)
 	if len(idle) == 0 {
 		return nil
 	}
@@ -233,6 +253,10 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 	if a.Kind == api.SandboxDesktopActionRequestHelp {
 		as.helpReason = a.Args.Text
 	}
+	as.extract, as.extracting = nil, false
+	if a.Kind == api.SandboxBrowserActionExtract {
+		as.extract = a.Args.Extract
+	}
 	s.actions.mu.Unlock()
 	s.actions.touch(s.now())
 	maxChars := a.Args.MaxChars
@@ -245,7 +269,8 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 		MaxOutputBytes: int64(api.SandboxTaskOutputMaxBytes), Screenshot: a.Args.Screenshot, Values: a.Args.Values,
 		WaitFor: a.Args.WaitFor, WaitMs: a.Args.WaitMS, Paths: a.Args.Paths, Tab: int32(a.Args.Tab),
 		Desktop: desktopActionFrame(a), McpTool: a.Args.Tool, McpArguments: a.Args.Arguments, Capture: captureFrame(a),
-		Dialog: dialogFrame(a), StorageState: storageStateFrame(a), Exec: execFrame(a), FullPage: a.Args.FullPage, Pdf: pdfFrame(a)}}}
+		Dialog: dialogFrame(a), StorageState: storageStateFrame(a), Exec: execFrame(a), FullPage: a.Args.FullPage, Pdf: pdfFrame(a),
+		ExtractSelector: extractSelector(a)}}}
 	if err := as.send(frame); err != nil {
 		s.endAction(ctx, as, a.ID, nil, []byte("the session's VM is gone"), agentstore.SandboxActionKept{})
 	}
@@ -325,6 +350,24 @@ func (s *Sandboxes) actionDone(ctx context.Context, ss *session, d *scheddpb.San
 		code, output = -1, []byte(d.GetError())
 	} else if d.GetTimedOut() {
 		code, output = -1, []byte("the action timed out")
+	}
+	s.actions.mu.Lock()
+	extract, mine := as.extract, as.running == d.GetActionId() && !as.extracting
+	s.actions.mu.Unlock()
+	if extract != nil && mine {
+		// ADR-20261210083758 §3: the page goes to outboundd, and the
+		// action ends with the model's answer.
+		if code == 0 {
+			var waits bool
+			if waits, output = s.handOffExtraction(ctx, as, d.GetActionId(), extract, output); waits {
+				return
+			}
+		} else {
+			output = extractGuestFailure(output)
+		}
+		code = 1
+		s.endAction(ctx, as, d.GetActionId(), &code, output, agentstore.SandboxActionKept{})
+		return
 	}
 	var kept agentstore.SandboxActionKept
 	// vmmd stored them at the keys it derives from the session and action.

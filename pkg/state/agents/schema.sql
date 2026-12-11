@@ -522,6 +522,31 @@ CREATE TABLE sandbox_actions (
  screenshot_key text,
  screenshot_bytes bigint
 );
+-- ADR-20261210083758 §3 (migration 20261211163609100).
+CREATE TABLE sandbox_extractions (
+ action_id uuid PRIMARY KEY,
+ session_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ integration_id uuid NOT NULL,
+ model text NOT NULL,
+ schema jsonb NOT NULL,
+ instruction text NOT NULL DEFAULT '',
+ page_url text NOT NULL,
+ page_title text NOT NULL DEFAULT '',
+ page_text text NOT NULL,
+ page_truncated boolean NOT NULL DEFAULT false,
+ state text NOT NULL DEFAULT 'pending',
+ claimed_at timestamptz,
+ data jsonb,
+ error_code text,
+ error_detail text,
+ ai_request_id text,
+ input_tokens bigint NOT NULL DEFAULT 0,
+ output_tokens bigint NOT NULL DEFAULT 0,
+ calls integer NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz
+);
 CREATE TABLE sandbox_session_usage (
  sandbox_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,

@@ -573,11 +573,13 @@ const SandboxBrowserLivePort = 9223
 
 // Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
 // ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2,
-// ADR-20261208072512 §2), as gregale-browser act takes them.
+// ADR-20261208072512 §2, ADR-20261210083758 §1), as gregale-browser act
+// takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
 	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP,
 	SandboxBrowserActionNetwork, SandboxBrowserActionConsole, SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR,
-	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport, SandboxBrowserActionPDF}
+	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport, SandboxBrowserActionPDF,
+	SandboxBrowserActionExtract}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -1337,6 +1339,9 @@ type SandboxActionRequest struct {
 	// actions the API takes on a desktop session.
 	Reason string `json:"reason,omitempty"`
 	Name   string `json:"name,omitempty"`
+	// Extract is an extract action's integration, model, schema,
+	// instruction and selector (ADR-20261210083758 §1).
+	Extract *SandboxBrowserExtract `json:"extract,omitempty"`
 }
 
 // SandboxBrowserProfileRef names a browser profile and how a session holds

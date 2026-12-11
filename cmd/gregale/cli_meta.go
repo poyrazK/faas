@@ -5935,7 +5935,7 @@ var cliCommands = []cliCommand{
 				{Name: "credential-value", Short: "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
 				{Name: "clear-credentials", Short: "remove every brokered credential", Bool: true},
 			}, Notes: []string{"A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account's policy still bounds every rule."},
-				Examples: []string{"gregale sandbox session network $SANDBOX_ID --allow github.com --allow pypi.org", "gregale sandbox session network $SANDBOX_ID --clear-credentials"}},
+				Examples: []string{"gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org", "gregale sandbox session network update $SANDBOX_ID --clear-credentials"}},
 			{Name: "watch", Short: "Print a desktop session's live view link, to watch it or take over its mouse and keyboard", Positionals: []string{"<id>"},
 				Notes:    []string{"The link carries a short-lived preview token: open it once in your browser and do not share it. While you are connected to the interactive view after the agent asked for help, the agent's input waits; close the tab or press the hand-back button to give it back."},
 				Flags:    []cliFlag{{Name: "view-only", Short: "the view without mouse and keyboard", Bool: true}},
@@ -6103,6 +6103,18 @@ var cliCommands = []cliCommand{
 					{Name: "full-page", Short: "the whole page, not the viewport", Bool: true},
 					{Name: "output", Short: "write it to this file, - for stdout (default screenshot-SEQ.jpg)", Value: "FILE"},
 				}, Examples: []string{"gregale sandbox browser screenshot capture 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --full-page --output page.jpg"}},
+			// ADR-20261210083758: structured extraction.
+			{Name: "extract", Short: "Have a model read a browser session's page and answer JSON that matches a schema", Positionals: []string{"<sandbox-id>"},
+				Notes: []string{"The model is called through one of the account's AI gateway integrations; its provider bills that integration's account, and the integration's budgets and guardrails apply.",
+					"The page is read as text and structure, not pixels. A page longer than 100,000 characters is cut to its start; --selector narrows it.",
+					"The data is page content a model read: it can be wrong. An answer that does not match the schema is asked for once more, then the command fails."},
+				Flags: []cliFlag{
+					{Name: "integration", Short: "the AI gateway integration to call the model through (gregale ai integration list)", Value: "ID"},
+					{Name: "model", Short: "the model to ask, as the integration's provider names it", Value: "MODEL"},
+					{Name: "schema", Short: "the answer's JSON Schema: inline JSON, @FILE, or - for stdin; its top level is an object", Value: "JSON"},
+					{Name: "instruction", Short: "what to extract, in words (default: the schema's descriptions)", Value: "TEXT"},
+					{Name: "selector", Short: "read only the elements this CSS selector matches (default: the whole page)", Value: "CSS"},
+				}, Examples: []string{"gregale sandbox browser data extract 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model gpt-4o-mini --schema @product.schema.json --selector main"}},
 			// ADR-20261205144118 §2: device presets for --device.
 			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",
