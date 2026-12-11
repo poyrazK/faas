@@ -19,6 +19,23 @@ sandbox_*
 browser_*
 desktop_profile_*
 
+# Customer email (preview, ADR-20261209094951; docs/email.md is unpublished until beta).
+# Listed one by one: the account codes email_missing, email_not_verified and
+# email_verification_required are published.
+email_allowance_reached
+email_batch_size
+email_binding_missing
+email_daily_ramp
+email_held
+email_not_found
+email_paused
+email_rate_limited
+email_refused
+email_suppression_protected
+email_test_limit
+email_test_recipient
+email_unavailable
+
 # API monetization, API consumers, tenant surfaces and platform tenants
 # (internal, or preview with unpublished docs).
 consumer_*

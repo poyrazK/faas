@@ -1038,67 +1038,15 @@ See [Networking](networking.md#outbound-connections).
 
 HTTP 409 Conflict · Egress proxy unavailable
 
-### `email_allowance_reached`
-
-HTTP 429 Too Many Requests · Monthly email allowance reached
-
-### `email_batch_size`
-
-HTTP 400 Bad Request · Batch size out of range
-
-### `email_binding_missing`
-
-HTTP 403 Forbidden · Email binding missing
-
-### `email_daily_ramp`
-
-HTTP 429 Too Many Requests · New sender daily limit reached
-
-### `email_held`
-
-HTTP 403 Forbidden · Email sending held
-
 ### `email_missing`
 
 HTTP 400 Bad Request · Missing Email
-
-### `email_not_found`
-
-HTTP 404 Not Found · Not found
 
 ### `email_not_verified`
 
 HTTP 401 Unauthorized · Email not verified
 
 See [Authentication](auth.md#email-verification).
-
-### `email_paused`
-
-HTTP 403 Forbidden · Email sending paused
-
-### `email_rate_limited`
-
-HTTP 429 Too Many Requests · Email limit reached
-
-### `email_refused`
-
-HTTP 400 Bad Request · Email request refused
-
-### `email_suppression_protected`
-
-HTTP 409 Conflict · Complaint suppression kept
-
-### `email_test_limit`
-
-HTTP 429 Too Many Requests · Test domain limit reached
-
-### `email_test_recipient`
-
-HTTP 403 Forbidden · Test domain recipient refused
-
-### `email_unavailable`
-
-HTTP 503 Service Unavailable · Email unavailable
 
 ### `email_verification_required`
 
