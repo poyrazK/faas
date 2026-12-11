@@ -1,8 +1,8 @@
 """Deprecated: import from ``gregale.flags``.
 
-Feature flags entered beta (ADR-20261210122852 §3) and the runtime client moved
-to ``gregale.flags``. This module forwards every name to it, with a
-DeprecationWarning, for at least one release cycle after the beta release.
+The runtime client moved to its stable import path, ``gregale.flags``
+(ADR-20261210122852 §3). This module forwards every name to it, with a
+DeprecationWarning, for at least one release cycle after flags reach beta.
 """
 
 from __future__ import annotations

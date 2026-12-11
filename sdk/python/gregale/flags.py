@@ -1,7 +1,8 @@
 """Runtime feature flag evaluation for managed Gregale workloads.
 
-Feature flags are in beta (ADR-20261210122852); ``gregale.preview`` keeps
-deprecated aliases of these names for one release cycle.
+This is the stable import path (ADR-20261210122852 §3); ``gregale.preview``
+keeps deprecated aliases of these names for one release cycle after flags
+reach beta.
 
 The client evaluates immutable configuration locally. Request identity is only
 trusted when this module is used behind Gregale's gateway, which replaces the

@@ -307,87 +307,87 @@ export { createIssueReporter, type IssueContext, type IssueReporterOptions, type
 export { buildIssueSourceMapManifest, loadIssueSourceMapManifest, type IssueSourceMapManifestOptions } from './issue-source-map-manifest.js';
 export { createIssueContext, type IssueBreadcrumbEntry, type IssueContextSnapshot } from './issue-context.js';
 
-// The flags runtime client moved to '@gregale/sdk-node/flags' when feature flags
-// entered beta (ADR-20261210122852 §3). These deprecated aliases keep preview
-// imports working for at least one release cycle.
+// The flags runtime client moved to its stable path, '@gregale/sdk-node/flags'
+// (ADR-20261210122852 §3). These deprecated aliases keep preview imports
+// working for at least one release cycle after flags reach beta.
 import * as stableFlags from './flags.js';
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const GregaleFlags = stableFlags.GregaleFlags;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type GregaleFlags = stableFlags.GregaleFlags;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const evaluateFlag = stableFlags.evaluateFlag;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const evaluateVariant = stableFlags.evaluateVariant;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const flagBucket = stableFlags.flagBucket;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const flagVariantBucket = stableFlags.flagVariantBucket;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const flagSubjectBucket = stableFlags.flagSubjectBucket;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const flagSubjectVariantBucket = stableFlags.flagSubjectVariantBucket;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const validFlagSubjectID = stableFlags.validFlagSubjectID;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const validFlagAttributeValue = stableFlags.validFlagAttributeValue;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const matchFlagConditions = stableFlags.matchFlagConditions;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const GREGALE_FLAG_EVIDENCE_HEADER = stableFlags.GREGALE_FLAG_EVIDENCE_HEADER;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const GREGALE_FLAG_CONTEXT_HEADER = stableFlags.GREGALE_FLAG_CONTEXT_HEADER;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const GREGALE_FLAG_PROPAGATION_HEADER = stableFlags.GREGALE_FLAG_PROPAGATION_HEADER;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const GREGALE_CLIENT_COUNTRY_HEADER = stableFlags.GREGALE_CLIENT_COUNTRY_HEADER;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const GREGALE_CLIENT_UA_FAMILY_HEADER = stableFlags.GREGALE_CLIENT_UA_FAMILY_HEADER;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const GREGALE_FLAG_KILLS_HEADER = stableFlags.GREGALE_FLAG_KILLS_HEADER;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export const parseFlagKills = stableFlags.parseFlagKills;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type FlagsBundle = stableFlags.FlagsBundle;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type FlagRule = stableFlags.FlagRule;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type VariantFlagRule = stableFlags.VariantFlagRule;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type FlagCondition = stableFlags.FlagCondition;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type FlagAttributes = stableFlags.FlagAttributes;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type ProgressiveRollout = stableFlags.ProgressiveRollout;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type FeatureFlag = stableFlags.FeatureFlag;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type FlagDefinition = stableFlags.FlagDefinition;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type BooleanFeatureFlag = stableFlags.BooleanFeatureFlag;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type VariantFeatureFlag = stableFlags.VariantFeatureFlag;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type WeightedVariant = stableFlags.WeightedVariant;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type BooleanFlagDecision = stableFlags.BooleanFlagDecision;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type VariantFlagDecision = stableFlags.VariantFlagDecision;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type AnyFlagDecision = stableFlags.AnyFlagDecision;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type FlagDecision = stableFlags.FlagDecision;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type FlagEvidence = stableFlags.FlagEvidence;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type VariantFlagEvidence = stableFlags.VariantFlagEvidence;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type AnyFlagEvidence = stableFlags.AnyFlagEvidence;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type FlagRequestHeaders = stableFlags.FlagRequestHeaders;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type FlagDecisionOrigin = stableFlags.FlagDecisionOrigin;
-/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias goes away after the beta release cycle (ADR-20261210122852). */
+/** @deprecated Import from '@gregale/sdk-node/flags'; this preview alias is removed one release cycle after flags reach beta (ADR-20261210122852). */
 export type GregaleFlagsOptions = stableFlags.GregaleFlagsOptions;
 
 export { FlagsService } from './generated/services/FlagsService.js';

@@ -4,6 +4,7 @@
 // flag configuration and keeps it fresh, and Middleware gives each request its
 // customer so Boolean and Variant can decide.
 //
-// Feature flags are in beta (ADR-20261210122852). Package preview keeps
-// deprecated aliases of these names for one release cycle.
+// This is the stable import path (ADR-20261210122852 §3). Package preview
+// keeps deprecated aliases of these names for one release cycle after flags
+// reach beta.
 package flags

@@ -2,9 +2,9 @@ package preview
 
 import "github.com/gregale-dev/gregale-go/flags"
 
-// The flags client moved to package flags when feature flags entered beta
+// The flags client moved to package flags, its stable import path
 // (ADR-20261210122852 §3). These aliases keep existing imports compiling for
-// at least one release cycle after the beta release.
+// at least one release cycle after flags reach beta.
 
 // Deprecated: use flags.GregaleFlags.
 type GregaleFlags = flags.GregaleFlags
