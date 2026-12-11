@@ -20,22 +20,52 @@ var errDataAPIScaleOutUnavailable = errors.New("this control plane does not acce
 
 // dataAPIScaleOutPolicy is the app's scaling policy declaring
 // per_instance_concurrency for an engine pool of pool connections (0 means
-// the default pool), so the gateway adds an instance once the pool and its
-// headroom are busy; nil when the app already declares that value. With
-// keepExisting any value already on the app is left alone: an owner's choice,
-// or an API set up before.
-func dataAPIScaleOutPolicy(app api.AppResponse, pool int, keepExisting bool) *api.ScalingPolicy {
+// the default pool for the app's RAM), so the gateway adds an instance once
+// the pool and its headroom are busy; nil when the app already declares that
+// value. With keepExisting a value already on the app is left alone when it
+// is an owner's choice: a value the CLI never declares by default, or any
+// value beside a DATA_API_POOL (poolSet). A default the CLI declared for
+// another pool or app size moves to this one (ADR-20261021180534 amendment 1).
+func dataAPIScaleOutPolicy(app api.AppResponse, pool int, keepExisting, poolSet bool) *api.ScalingPolicy {
 	current := 0
 	if app.ScalingPolicy != nil {
 		current = app.ScalingPolicy.PerInstanceConcurrency
 	}
-	want := api.DataAPIPerInstanceConcurrency(pool)
-	if current == want || (keepExisting && current != 0) {
+	want := api.DataAPIPerInstanceConcurrency(pool, app.RAMMB)
+	if current == want {
+		return nil
+	}
+	if keepExisting && current != 0 && (poolSet || !api.IsDataAPIDefaultPerInstanceConcurrency(current)) {
 		return nil
 	}
 	policy := scalingPolicyFromApp(app)
 	policy.PerInstanceConcurrency = want
 	return policy
+}
+
+// dataAPIScaleOutPolicyChecked is dataAPIScaleOutPolicy that reads whether
+// the app sets DATA_API_POOL when a kept default would otherwise move.
+// poolSet is what the caller already knows (a pool in the same request).
+func dataAPIScaleOutPolicyChecked(ctx context.Context, client *api.Client, app api.AppResponse, pool int, keepExisting, poolSet bool) *api.ScalingPolicy {
+	if keepExisting && !poolSet && dataAPIScaleOutPolicy(app, pool, true, false) != nil && app.ScalingPolicy != nil && app.ScalingPolicy.PerInstanceConcurrency != 0 {
+		poolSet = dataAPIPoolConfigured(ctx, client, app.Slug)
+	}
+	return dataAPIScaleOutPolicy(app, pool, keepExisting, poolSet)
+}
+
+// dataAPIPoolConfigured reports whether the app sets DATA_API_POOL in its
+// default scope. A failed read counts as set, so the stored value stays.
+func dataAPIPoolConfigured(ctx context.Context, client *api.Client, slug string) bool {
+	list, err := client.ListSecrets(ctx, slug)
+	if err != nil {
+		return true
+	}
+	for _, secret := range list.Secrets {
+		if secret.Key == dataAPIPoolKey {
+			return true
+		}
+	}
+	return false
 }
 
 // dataAPIScaleOutRefused reports whether the control plane refused the
@@ -48,7 +78,7 @@ func dataAPIScaleOutRefused(err error) bool {
 // applyDataAPIScaleOut writes dataAPIScaleOutPolicy for an app already read.
 // It returns the value the app now declares.
 func applyDataAPIScaleOut(ctx context.Context, client *api.Client, app api.AppResponse, pool int, keepExisting bool) (int, error) {
-	policy := dataAPIScaleOutPolicy(app, pool, keepExisting)
+	policy := dataAPIScaleOutPolicyChecked(ctx, client, app, pool, keepExisting, false)
 	if policy == nil {
 		if app.ScalingPolicy == nil {
 			return 0, nil

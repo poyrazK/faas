@@ -2135,6 +2135,7 @@ CREATE TABLE public.apps (
     route_of_app_id uuid,
     github_ci_gate jsonb,
     managed_kind text,
+    github_native_preview_required boolean DEFAULT false NOT NULL,
     CONSTRAINT apps_app_cpu_policy_revision_positive CHECK ((app_cpu_policy_revision > 0)),
     CONSTRAINT apps_app_protocol_chk CHECK ((app_protocol = ANY (ARRAY['http1'::text, 'http2'::text, 'grpc'::text]))),
     CONSTRAINT apps_autoscale_target_cpu_pct_range CHECK (((autoscale_target_cpu_pct IS NULL) OR ((autoscale_target_cpu_pct >= 0) AND (autoscale_target_cpu_pct <= 100)))),
@@ -38177,6 +38178,27 @@ COMMENT ON COLUMN public.agent_runs.deadline_credit_max_sec IS 'ADR-202610270900
 
 
 --
+-- Name: agent_sandbox_spend; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_sandbox_spend (
+    key_id uuid NOT NULL,
+    month date NOT NULL,
+    spent_millicents bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_sandbox_spend_month_check CHECK ((month = (date_trunc('month'::text, (month)::timestamp with time zone))::date)),
+    CONSTRAINT agent_sandbox_spend_spent_millicents_check CHECK ((spent_millicents >= 0))
+);
+
+
+--
+-- Name: TABLE agent_sandbox_spend; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_sandbox_spend IS 'ADR-20261209153953 §3: an agent key''s measured sandbox use per UTC month; apid is the only writer.';
+
+
+--
 -- Name: agent_sandbox_task_calls; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -38726,6 +38748,7 @@ CREATE TABLE public.analytics_cohorts (
     refresh_error text DEFAULT ''::text NOT NULL,
     created_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    refresh_claimed_until timestamp with time zone,
     CONSTRAINT analytics_cohorts_chk CHECK (((key ~ '^[a-z][a-z0-9_-]{0,63}$'::text) AND (jsonb_typeof(definition) = 'object'::text) AND ((definition ->> 'kind'::text) = ANY (ARRAY['did'::text, 'did_not'::text, 'funnel'::text])) AND (members >= 0) AND (length(refresh_error) <= 512) AND ((length(created_by) >= 1) AND (length(created_by) <= 256))))
 );
 
@@ -47782,6 +47805,7 @@ CREATE TABLE public.edge_rule_events (
     waf_rule_ids integer[] DEFAULT '{}'::integer[] NOT NULL,
     waf_categories text[] DEFAULT '{}'::text[] NOT NULL,
     waf_score integer DEFAULT 0 NOT NULL,
+    waf_match_locations text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT edge_rule_events_country_check CHECK ((length(country) <= 8)),
     CONSTRAINT edge_rule_events_host_check CHECK ((length(host) <= 253)),
     CONSTRAINT edge_rule_events_method_check CHECK ((length(method) <= 16)),
@@ -47789,7 +47813,8 @@ CREATE TABLE public.edge_rule_events (
     CONSTRAINT edge_rule_events_path_check CHECK ((octet_length(path) <= 1024)),
     CONSTRAINT edge_rule_events_request_id_check CHECK ((length(request_id) <= 128)),
     CONSTRAINT edge_rule_events_user_agent_check CHECK ((octet_length(user_agent) <= 256)),
-    CONSTRAINT edge_rule_events_waf_chk CHECK (((cardinality(waf_rule_ids) <= 32) AND (cardinality(waf_categories) <= 16) AND ((waf_score >= 0) AND (waf_score <= 10000))))
+    CONSTRAINT edge_rule_events_waf_chk CHECK (((cardinality(waf_rule_ids) <= 32) AND (cardinality(waf_categories) <= 16) AND ((waf_score >= 0) AND (waf_score <= 10000)))),
+    CONSTRAINT edge_rule_events_waf_locations_chk CHECK (((cardinality(waf_match_locations) <= 8) AND (octet_length(array_to_string(waf_match_locations, ''::text)) <= 1024)))
 );
 
 
@@ -61465,7 +61490,7 @@ CREATE TABLE public.org_agent_policies (
     updated_by uuid,
     approval_categories text[] DEFAULT '{}'::text[] NOT NULL,
     max_agent_budget_cents bigint,
-    CONSTRAINT org_agent_policies_allowed_scopes_check CHECK ((allowed_scopes <@ ARRAY['deploy:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'postgres:manage'::text])),
+    CONSTRAINT org_agent_policies_allowed_scopes_v2_check CHECK ((allowed_scopes <@ ARRAY['deploy:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'postgres:manage'::text, 'env:write'::text, 'usage:read'::text, 'data:read'::text, 'sandboxes:write'::text])),
     CONSTRAINT org_agent_policies_approval_categories_v2_check CHECK ((approval_categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'undo'::text]))
 );
 
@@ -71746,7 +71771,7 @@ CREATE TABLE public.sandbox_actions (
     pdf_bytes bigint,
     CONSTRAINT sandbox_actions_args_check CHECK (((jsonb_typeof(args) = 'object'::text) AND (octet_length((args)::text) <= 8192))),
     CONSTRAINT sandbox_actions_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
-    CONSTRAINT sandbox_actions_kind_v10_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
+    CONSTRAINT sandbox_actions_kind_v11_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'desktop_choose_file'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
     CONSTRAINT sandbox_actions_origin_check CHECK ((((endpoint_id IS NOT NULL) AND (thread_id IS NOT NULL) AND (tool_call_id IS NOT NULL) AND (issued_at IS NOT NULL) AND (idempotency_key IS NULL)) OR ((endpoint_id IS NULL) AND (thread_id IS NULL) AND (tool_call_id IS NULL) AND (issued_at IS NULL) AND (idempotency_key IS NOT NULL) AND ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))))),
     CONSTRAINT sandbox_actions_output_check CHECK (((output IS NULL) OR (octet_length(output) <= 262144))),
     CONSTRAINT sandbox_actions_pdf_bytes_check CHECK (((pdf_bytes IS NULL) OR ((pdf_bytes >= 1) AND (pdf_bytes <= 26214400)))),
@@ -72137,6 +72162,26 @@ COMMENT ON COLUMN public.sandbox_ports.tcp_public_port IS 'ADR-20261027090013 it
 
 
 --
+-- Name: sandbox_session_budget_charges; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_session_budget_charges (
+    sandbox_id uuid NOT NULL,
+    key_id uuid NOT NULL,
+    charged_millicents bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_session_budget_charges_charged_millicents_check CHECK ((charged_millicents >= 0))
+);
+
+
+--
+-- Name: TABLE sandbox_session_budget_charges; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_session_budget_charges IS 'ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.';
+
+
+--
 -- Name: sandbox_session_captures; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -72158,8 +72203,11 @@ CREATE TABLE public.sandbox_session_captures (
     volume_backup_id uuid,
     purpose text DEFAULT 'pause'::text NOT NULL,
     uploaded_at timestamp with time zone,
+    delta_base uuid,
+    delta_depth smallint DEFAULT 0 NOT NULL,
     CONSTRAINT sandbox_session_captures_check CHECK (((state = 'consumed'::text) = (consumed_at IS NOT NULL))),
     CONSTRAINT sandbox_session_captures_check1 CHECK (((state = 'consumed'::text) OR ((fc_version <> ''::text) AND (mem_bytes > 0)))),
+    CONSTRAINT sandbox_session_captures_delta_chk CHECK ((((delta_depth >= 0) AND (delta_depth <= 8)) AND ((delta_base IS NULL) = (delta_depth = 0)) AND (delta_base IS DISTINCT FROM id))),
     CONSTRAINT sandbox_session_captures_mem_bytes_check CHECK ((mem_bytes >= 0)),
     CONSTRAINT sandbox_session_captures_node_id_check CHECK ((node_id <> ''::text)),
     CONSTRAINT sandbox_session_captures_purpose_check CHECK ((purpose = ANY (ARRAY['pause'::text, 'fork'::text]))),
@@ -72329,8 +72377,13 @@ CREATE TABLE public.sandbox_sessions (
     credentials_sealed bytea,
     credentials_set uuid,
     credentials jsonb,
+    created_by_key_id uuid,
+    close_reason_code text,
+    close_reason_message text,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
+    CONSTRAINT sandbox_sessions_close_reason_code_check CHECK (((close_reason_code IS NULL) OR (close_reason_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
+    CONSTRAINT sandbox_sessions_close_reason_message_check CHECK (((close_reason_message IS NULL) OR (length(close_reason_message) <= 1024))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
     CONSTRAINT sandbox_sessions_credentials_check CHECK (((credentials IS NULL) OR (jsonb_typeof(credentials) = 'array'::text))),
     CONSTRAINT sandbox_sessions_credentials_sealed_check CHECK (((credentials_sealed IS NULL) OR ((octet_length(credentials_sealed) >= 1) AND (octet_length(credentials_sealed) <= 262144)))),
@@ -72439,6 +72492,27 @@ COMMENT ON COLUMN public.sandbox_sessions.credentials_set IS 'ADR-20261208174206
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.credentials IS 'ADR-20261208174206 the brokered credentials as GET shows them: variable, hosts, header and query names, placeholder, source; never a value.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.created_by_key_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.created_by_key_id IS 'ADR-20261209153953 §1: the API key that created the session; NULL for a console or CLI sign-in and agent tool sessions. apid writes it at insert.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.close_reason_code; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.close_reason_code IS 'ADR-20261209153953 amendment 1: the outcome code a requested close records (key_revoked, budget_exhausted); NULL for an ordinary close. apid writes it with close_requested_at.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.close_reason_message; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.close_reason_message IS 'ADR-20261209153953 amendment 1: the outcome message a requested close records with close_reason_code.';
 
 
 --
@@ -76391,6 +76465,14 @@ ALTER TABLE public.agent_runs
 
 ALTER TABLE ONLY public.agent_runs
     ADD CONSTRAINT agent_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_sandbox_spend agent_sandbox_spend_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_sandbox_spend
+    ADD CONSTRAINT agent_sandbox_spend_pkey PRIMARY KEY (key_id, month);
 
 
 --
@@ -91602,6 +91684,14 @@ ALTER TABLE public.sandbox_ports
 
 
 --
+-- Name: sandbox_session_budget_charges sandbox_session_budget_charges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_budget_charges
+    ADD CONSTRAINT sandbox_session_budget_charges_pkey PRIMARY KEY (sandbox_id);
+
+
+--
 -- Name: sandbox_session_captures sandbox_session_captures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105994,6 +106084,13 @@ CREATE INDEX sandbox_session_captures_consumed ON public.sandbox_session_capture
 
 
 --
+-- Name: sandbox_session_captures_delta_base; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_session_captures_delta_base ON public.sandbox_session_captures USING btree (delta_base) WHERE (delta_base IS NOT NULL);
+
+
+--
 -- Name: sandbox_session_captures_live_pause; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -106019,6 +106116,20 @@ CREATE INDEX sandbox_sessions_account_created_idx ON public.sandbox_sessions USI
 --
 
 CREATE INDEX sandbox_sessions_browser_profile_idx ON public.sandbox_sessions USING btree (browser_profile_id) WHERE (browser_profile_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_sessions_created_by_key_closed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_created_by_key_closed_idx ON public.sandbox_sessions USING btree (closed_at) WHERE (created_by_key_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_sessions_created_by_key_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_created_by_key_open_idx ON public.sandbox_sessions USING btree (created_by_key_id) WHERE ((created_by_key_id IS NOT NULL) AND (closed_at IS NULL));
 
 
 --
@@ -117051,6 +117162,14 @@ ALTER TABLE ONLY public.agent_runs
 
 ALTER TABLE ONLY public.agent_runs
     ADD CONSTRAINT agent_runs_version_fkey FOREIGN KEY (agent_id, agent_version) REFERENCES public.agent_versions(agent_id, version) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_sandbox_spend agent_sandbox_spend_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_sandbox_spend
+    ADD CONSTRAINT agent_sandbox_spend_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
 
 
 --
@@ -134923,6 +135042,22 @@ ALTER TABLE ONLY public.sandbox_ports
 
 ALTER TABLE ONLY public.sandbox_ports
     ADD CONSTRAINT sandbox_ports_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_budget_charges sandbox_session_budget_charges_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_budget_charges
+    ADD CONSTRAINT sandbox_session_budget_charges_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_budget_charges sandbox_session_budget_charges_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_budget_charges
+    ADD CONSTRAINT sandbox_session_budget_charges_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

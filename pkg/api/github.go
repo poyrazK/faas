@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"net/url"
 	"strconv"
 )
 
@@ -65,6 +66,15 @@ func (c *Client) DisconnectGitHubConnection(ctx context.Context, slug string) (G
 func (c *Client) GetGitHubDeploymentPolicy(ctx context.Context, slug string) (GitHubDeploymentPolicy, error) {
 	var out GitHubDeploymentPolicy
 	return out, c.do(ctx, "GET", "/v1/apps/"+slug+"/github/deployment-policy", nil, &out)
+}
+
+// CheckGitHubPreviewRoot validates that a proposed standalone binding can run
+// the root-only GitHub Actions response check.
+func (c *Client) CheckGitHubPreviewRoot(ctx context.Context, slug, repo, branch string, installationID int64) error {
+	query := url.Values{"preview_repository": {repo}, "preview_branch": {branch},
+		"preview_installation": {strconv.FormatInt(installationID, 10)}}
+	var out GitHubDeploymentPolicy
+	return c.do(ctx, "GET", "/v1/apps/"+slug+"/github/deployment-policy?"+query.Encode(), nil, &out)
 }
 
 // PatchGitHubDeploymentPolicy updates the project-level GitHub deployment

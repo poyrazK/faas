@@ -43,6 +43,7 @@ func (s *server) appScalingHandler() httpkit.AccountHandler {
 			return validateUpdateApp(&req, account, api.MustLimitsFor(account.Plan), app)
 		},
 		After: func(r *http.Request, account state.Account, app state.App, receipt api.AppScalingReceipt) {
+			s.followDataAPIScalingRAM(r, app, receipt)
 			_ = s.notif.Notify(r.Context(), db.NotifyAppChanged, string(safetext.JSONObject(appChangedNotice{Kind: "updated", Slug: app.Slug, AppID: app.ID})))
 			s.audit.Emit(r.Context(), "app.scaling", &account.ID, map[string]any{"app_id": app.ID, "scope": receipt.Scope, "request_id": receipt.RequestID, "revision": receipt.Revision})
 			s.recordAppActivity(r.Context(), r, account, app, state.OrgActivity{Kind: "app.updated", ResourceType: "app", ResourceID: app.ID, ResourceLabel: app.Slug, SourceType: "app.scaling", SourceID: receipt.RequestID, Data: activityData(map[string]any{"scope": receipt.Scope, "revision": receipt.Revision, "settings": receipt.Settings})})

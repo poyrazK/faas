@@ -363,6 +363,11 @@ type session struct {
 	pauseAsked   time.Time
 	paused       bool
 	pauseRetryAt time.Time
+	// restoredFrom is the session's own pause capture its VM was restored
+	// from, nil otherwise: its next pause names it as the memory delta base
+	// while the chain is short enough (ADR-20261122132055 memory delta
+	// amendment). The capture sweep keeps it while the session runs.
+	restoredFrom *agentstore.SandboxCapture
 	// lateCaptureID is a pause agentd stopped waiting for: vmmd may still
 	// capture it, so its Paused is taken until 3× PauseTimeout after
 	// lateAsked.
@@ -875,10 +880,20 @@ func (s *Sandboxes) keepSession(ctx context.Context, ss *session, closeVM, stop 
 		ss.mu.Lock()
 		ss.lease = lease
 		ss.mu.Unlock()
-		if lease.CloseRequested && ss.decide(agentstore.SandboxClosed, sandboxOutcomeClosed, "") {
+		if code, msg := closeOutcome(lease); lease.CloseRequested && ss.decide(agentstore.SandboxClosed, code, msg) {
 			closeVM()
 		}
 	}
+}
+
+// closeOutcome is the outcome a requested close records: apid's reason when
+// it closed the session for its key or budget (ADR-20261209153953 amendment
+// 1), an ordinary close otherwise.
+func closeOutcome(lease agentstore.SandboxLease) (string, string) {
+	if lease.CloseCode != "" {
+		return lease.CloseCode, lease.CloseMessage
+	}
+	return sandboxOutcomeClosed, ""
 }
 
 // timeSession checks the session's timers every tick: its end, its idle
@@ -1001,11 +1016,24 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 	captureID := uuid.NewString()
 	ss.mu.Lock()
 	ss.pausing, ss.captureID, ss.pauseAsked = true, captureID, s.now()
+	base := deltaBaseKey(ss.restoredFrom)
 	ss.mu.Unlock()
 	s.log.Info("agentd: pausing sandbox", "sandbox_id", ss.claim.ID, "why", why, "capture_id", captureID)
-	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Pause{Pause: &scheddpb.SandboxRunPause{CaptureId: captureID}}}); err != nil {
+	pause := &scheddpb.SandboxRunPause{CaptureId: captureID, DeltaBaseKey: base}
+	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Pause{Pause: pause}}); err != nil {
 		s.pauseRefused(ctx, ss, "send failed")
 	}
+}
+
+// deltaBaseKey is the mem key a pause names as its memory delta base: the
+// capture the VM was restored from, unless the chain under it is already
+// SandboxCaptureDeltaChainMax deep (ADR-20261122132055 memory delta
+// amendment). vmmd uses it only with its switch on and for a small Diff.
+func deltaBaseKey(restored *agentstore.SandboxCapture) string {
+	if restored == nil || restored.DeltaDepth >= api.SandboxCaptureDeltaChainMax {
+		return ""
+	}
+	return restored.StorageKey
 }
 
 // markPaused records vmmd's capture: the session is paused and holds no
@@ -1013,6 +1041,7 @@ func (s *Sandboxes) pause(ctx context.Context, ss *session, why string, send fun
 func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.SandboxRunPaused) error {
 	ss.mu.Lock()
 	captureID, node, asked, evacuated := ss.captureID, ss.placedNode, ss.pauseAsked, ss.evacuate != ""
+	restored := ss.restoredFrom
 	late := captureID == "" && ss.lateCaptureID != ""
 	if late {
 		captureID, asked = ss.lateCaptureID, ss.lateAsked
@@ -1033,6 +1062,14 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	capture := agentstore.SandboxCapture{ID: captureID, NodeID: node, StorageKey: p.GetStorageKey(), VMStateStorageKey: p.GetVmstateStorageKey(),
 		FCVersion: p.GetFcVersion(), MemBytes: p.GetMemBytes(), VMStateBytes: p.GetVmstateBytes(), HasBacking: p.GetHasBacking(),
 		VolumeBackupID: p.GetVolumeBackupId()}
+	if b := p.GetDeltaBaseKey(); b != "" {
+		// vmmd uploads the memory as a delta only against the base this
+		// replica named; anything else is a broken vmmd.
+		if restored == nil || b != restored.StorageKey {
+			return status.Error(codes.Internal, "vmmd used a memory delta base agentd did not name")
+		}
+		capture.DeltaBase, capture.DeltaDepth = restored.ID, restored.DeltaDepth+1
+	}
 	if id := p.GetVolumeBackupId(); id != "" {
 		// The capture's volume backup is the session's newest; it uploads
 		// after the pause (ADR-20261122132055 §4).
@@ -1051,6 +1088,7 @@ func (s *Sandboxes) markPaused(ctx context.Context, ss *session, p *scheddpb.San
 	ss.paused, ss.pausing, ss.lateCaptureID = true, false, ""
 	ss.mu.Unlock()
 	s.metrics.sandboxPausedIn(s.now().Sub(asked))
+	s.metrics.sandboxCaptureDepth(capture.DeltaDepth)
 	s.log.Info("agentd: sandbox paused", "sandbox_id", ss.claim.ID, "node", node, "capture_id", captureID,
 		"mem_bytes", p.GetMemBytes(), "pause_ms", p.GetPauseMs())
 	return nil
@@ -1131,6 +1169,9 @@ func (s *Sandboxes) markResumed(ctx context.Context, ss *session, placed *schedd
 	}
 	ss.mu.Lock()
 	ss.lease.ExpiresAt = s.now().Add(run)
+	if restored && ss.claim.ForkOf == "" {
+		ss.restoredFrom = ss.claim.Resume
+	}
 	asked := ss.pauseAsked
 	ss.mu.Unlock()
 	source, reason := resumeCold, "no_capture"
@@ -1274,7 +1315,8 @@ func (s *Sandboxes) sweepDurability(ctx context.Context) error {
 	}()
 	for _, c := range captures {
 		snap := state.Snapshot{StorageKey: c.StorageKey}
-		keys := []string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}
+		// A delta capture rebuilds from its bases, so they count too.
+		keys := append([]string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}, c.DeltaChainKeys...)
 		if c.HasBacking {
 			keys = append(keys, state.SnapshotBackingKey(snap))
 		}

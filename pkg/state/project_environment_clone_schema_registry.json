@@ -239,6 +239,16 @@
     "kind": "operational"
   },
   {
+    "table": "agent_sandbox_spend",
+    "columns": [
+      "key_id",
+      "month",
+      "spent_millicents",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_key_budgets",
     "columns": [
       "key_id",
@@ -3638,6 +3648,7 @@
       "github_install_binding_id",
       "github_install_id",
       "github_install_linked_at",
+      "github_native_preview_required",
       "github_owner_id",
       "github_preview_enabled",
       "github_production_branch",
@@ -7078,6 +7089,7 @@
       "rule_id",
       "user_agent",
       "waf_categories",
+      "waf_match_locations",
       "waf_rule_ids",
       "waf_score"
     ],
@@ -19800,6 +19812,16 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_session_budget_charges",
+    "columns": [
+      "charged_millicents",
+      "key_id",
+      "sandbox_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_session_usage",
     "columns": [
       "account_id",
@@ -19870,9 +19892,12 @@
       "browser_dialogs",
       "browser_profile_id",
       "browser_profile_mode",
+      "close_reason_code",
+      "close_reason_message",
       "close_requested_at",
       "closed_at",
       "created_at",
+      "created_by_key_id",
       "credentials",
       "credentials_sealed",
       "credentials_set",
@@ -19956,6 +19981,8 @@
       "checked_at",
       "consumed_at",
       "created_at",
+      "delta_base",
+      "delta_depth",
       "fc_version",
       "has_backing",
       "id",
@@ -25463,6 +25490,7 @@
       "id",
       "key",
       "members",
+      "refresh_claimed_until",
       "refresh_error",
       "refresh_requested_at",
       "refreshed_at",

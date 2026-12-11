@@ -61,6 +61,8 @@ func TestDesktopActionCommands(t *testing.T) {
 			SettleMs: 500}), []string{"launch", "firefox", "--", "-new-tab", "https://e.com"}},
 		{"open", desktopAction("desktop_open", "", "", &vmmdpb.RunSandboxDesktopAction{Target: "/workspace/a.pdf", SettleMs: 500}),
 			[]string{"open", "/workspace/a.pdf"}},
+		{"choose file", desktopAction("desktop_choose_file", "", "", &vmmdpb.RunSandboxDesktopAction{Target: "-a b.pdf", SettleMs: 500}),
+			[]string{"choose-file", "--", "-a b.pdf"}},
 		{"windows", desktopAction("desktop_windows", "", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}), []string{"windows"}},
 		{"tree", desktopAction("desktop_tree", "", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
 			[]string{"tree", "--scope", "window"}},
@@ -183,6 +185,8 @@ func TestDesktopActionRefusals(t *testing.T) {
 		{"find long text", desktopAction("desktop_find_text", strings.Repeat("a", api.SandboxDesktopFindTextMaxChars+1), "",
 			&vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "text"},
 		{"click two lines", desktopAction("desktop_click", "a\nb", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "text"},
+		{"choose no file", desktopAction("desktop_choose_file", "", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "target"},
+		{"choose two lines", desktopAction("desktop_choose_file", "", "", &vmmdpb.RunSandboxDesktopAction{Target: "a\nb"}), desktopWake(), "target"},
 		{"unknown", desktopAction("desktop_exec", "", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "no browser actions"},
 	} {
 		if argv, problem := vmmdgrpc.SessionActionCommand(tc.a, tc.wake); !strings.Contains(problem, tc.want) {

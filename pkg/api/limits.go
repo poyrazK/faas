@@ -791,6 +791,10 @@ const MCPBrowserAuthorizationTTL = time.Hour
 // extends it to MCPLoginKeyIdle from now, never past MCPLoginKeyMaxAge after
 // it was created. A connection unused for a week ends; every one ends within
 // 30 days of consent.
+// CLILoginKeyLabel marks the key `gregale login` mints: a sign-in, which a
+// sandbox session never records as its creator (ADR-20261209153953 §1).
+const CLILoginKeyLabel = "cli-login"
+
 const (
 	MCPLoginKeyLabel  = "mcp-login"
 	MCPLoginKeyIdle   = 7 * 24 * time.Hour
@@ -11040,6 +11044,20 @@ const (
 	// exploit scan cannot crowd out the events of customers' own rules.
 	EdgeWAFEmergencyEventsPerRuleApp = 10
 	EdgeWAFEmergencyEventsMax        = 500
+	// EdgeWAFMatchLocationsMax is how many match locations (VARIABLE or
+	// VARIABLE:key) a detection event names, and
+	// EdgeWAFMatchLocationKeyMaxBytes the longest key a location keeps;
+	// a longer key is left off (ADR-831 amendment 27). edge_rule_events
+	// checks both.
+	EdgeWAFMatchLocationsMax        = 8
+	EdgeWAFMatchLocationKeyMaxBytes = 64
+	// EdgeWAFBodyBrotliMaxWindowBits is the largest brotli window (log2)
+	// the gateway decodes before an in-path check. A decoder fills its ring
+	// buffer before it yields output, so a 14-byte stream declaring a 16 MiB
+	// window costs ~50 ms of CPU for the first 64 KiB, and 4 MiB (22, the
+	// brotli CLI and Go writer default) ~7 ms. A larger window is scored as
+	// sent (ADR-20261202210153 amendment 10).
+	EdgeWAFBodyBrotliMaxWindowBits = 22
 	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
 	// must be before suggestions offer to switch it to block
 	// (ADR-20261020105000 amendment 2). The review behind the offer reads
@@ -13212,6 +13230,11 @@ var (
 	SandboxReattachGraceSec = 120
 	// SandboxForkMax bounds the forks one request makes (§3).
 	SandboxForkMax = [4]int{0, 1, 10, 100}
+	// SandboxCaptureDeltaChainMax bounds the memory deltas a pause capture's
+	// upload may sit on before its own whole image (memory delta amendment):
+	// a restore elsewhere rebuilds at most this many, and the next capture
+	// past it uploads whole.
+	SandboxCaptureDeltaChainMax = 8
 	// SandboxBatchCreateMax bounds the sessions one batch create starts
 	// (ADR-20261027090013 item 16); the queued and persistent caps still
 	// hold for the whole batch. It equals AgentRunConcurrentPerAccount: the
@@ -19185,11 +19208,27 @@ const (
 	// largest DATA_API_POOL an owner may set.
 	DataAPIDefaultPoolConnections = 2
 	DataAPIMaxPoolConnections     = 8
+	// The default on an app of DataAPILargePoolMinRAMMB or more (amendment 1,
+	// 2026-12-10). A request holds its connection for its database round
+	// trips (~90 ms to Neon us-east-2 from BHS), so one instance serves about
+	// pool / request time: on production 18 req/s with two connections and
+	// 35 with four, while the runtime and Neon's pooler both scaled linearly
+	// to eight.
+	DataAPILargeDefaultPoolConnections = 4
 	// A pool above the default needs an app of at least this much RAM. The
 	// runtime (Node gateway + PostgREST 14.3) measured 96 MB idle and 151 MB
 	// at peak with the default pool, 197 MB at peak with 8 connections, before
-	// guest overhead: the default fits a 256 MB app, a larger pool does not.
-	DataAPILargePoolMinRAMMB = 512
+	// guest overhead: the default fits a 256 MB app, a larger pool fits this.
+	// It is one 64 MB step under the 512 MB default app, so every 512 MB app
+	// clears it whatever its guest kernel keeps.
+	DataAPILargePoolMinRAMMB = 448
+	// The runtime cannot see its app's RAM, only its VM's memory, which the
+	// guest kernel trims by a few tens of MB. It picks the larger default when
+	// that memory reaches the same threshold, so it never picks it where the
+	// CLI does not: an app just above the threshold may run two connections
+	// beside a per-instance concurrency declared for four, which only lets
+	// two more requests wait inside the instance.
+	DataAPILargeDefaultPoolMinMemoryBytes = DataAPILargePoolMinRAMMB << 20
 	// Requests one Data API instance takes before the platform adds another
 	// (scaling_policy.per_instance_concurrency, ADR-20261022203523 amendment
 	// 2): the engine pool plus this headroom, so the pool stays busy while

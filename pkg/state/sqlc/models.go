@@ -584,6 +584,14 @@ type AgentRunUsage struct {
 	RecordedAt          pgtype.Timestamptz
 }
 
+// ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.
+type AgentSandboxSpend struct {
+	KeyID           pgtype.UUID
+	Month           pgtype.Date
+	SpentMillicents int64
+	UpdatedAt       pgtype.Timestamptz
+}
+
 // ADR-20261116182615 gregale_browse links written by apid: the thread and tool call a finished sandbox task answers.
 type AgentSandboxTaskCall struct {
 	SandboxID   pgtype.UUID
@@ -868,18 +876,19 @@ type AnalyticsArchiveDay struct {
 }
 
 type AnalyticsCohort struct {
-	ID                 pgtype.UUID
-	AccountID          pgtype.UUID
-	EnvironmentID      pgtype.UUID
-	Key                string
-	Definition         []byte
-	Members            int32
-	Truncated          bool
-	RefreshedAt        pgtype.Timestamptz
-	RefreshRequestedAt pgtype.Timestamptz
-	RefreshError       string
-	CreatedBy          string
-	CreatedAt          pgtype.Timestamptz
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	EnvironmentID       pgtype.UUID
+	Key                 string
+	Definition          []byte
+	Members             int32
+	Truncated           bool
+	RefreshedAt         pgtype.Timestamptz
+	RefreshRequestedAt  pgtype.Timestamptz
+	RefreshError        string
+	CreatedBy           string
+	CreatedAt           pgtype.Timestamptz
+	RefreshClaimedUntil pgtype.Timestamptz
 }
 
 type AnalyticsCohortMember struct {
@@ -1611,6 +1620,7 @@ type App struct {
 	RouteOfAppID                      pgtype.UUID
 	GithubCiGate                      []byte
 	ManagedKind                       pgtype.Text
+	GithubNativePreviewRequired       bool
 }
 
 type AppApiRoute struct {
@@ -5934,21 +5944,22 @@ type EdgeRuleChangeLog struct {
 }
 
 type EdgeRuleEvent struct {
-	ID            int64
-	RuleID        pgtype.UUID
-	AppID         pgtype.UUID
-	OccurredAt    pgtype.Timestamptz
-	Outcome       string
-	RequestID     string
-	Method        string
-	Host          string
-	Path          string
-	ClientIp      *netip.Addr
-	Country       string
-	UserAgent     string
-	WafRuleIds    []int32
-	WafCategories []string
-	WafScore      int32
+	ID                int64
+	RuleID            pgtype.UUID
+	AppID             pgtype.UUID
+	OccurredAt        pgtype.Timestamptz
+	Outcome           string
+	RequestID         string
+	Method            string
+	Host              string
+	Path              string
+	ClientIp          *netip.Addr
+	Country           string
+	UserAgent         string
+	WafRuleIds        []int32
+	WafCategories     []string
+	WafScore          int32
+	WafMatchLocations []string
 }
 
 type EdgeRuleHeaderSecret struct {
@@ -19333,6 +19344,20 @@ type SandboxSession struct {
 	CredentialsSet pgtype.UUID
 	// ADR-20261208174206 the brokered credentials as GET shows them: variable, hosts, header and query names, placeholder, source; never a value.
 	Credentials []byte
+	// ADR-20261209153953 §1: the API key that created the session; NULL for a console or CLI sign-in and agent tool sessions. apid writes it at insert.
+	CreatedByKeyID pgtype.UUID
+	// ADR-20261209153953 amendment 1: the outcome code a requested close records (key_revoked, budget_exhausted); NULL for an ordinary close. apid writes it with close_requested_at.
+	CloseReasonCode pgtype.Text
+	// ADR-20261209153953 amendment 1: the outcome message a requested close records with close_reason_code.
+	CloseReasonMessage pgtype.Text
+}
+
+// ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.
+type SandboxSessionBudgetCharge struct {
+	SandboxID         pgtype.UUID
+	KeyID             pgtype.UUID
+	ChargedMillicents int64
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type SandboxSessionCapture struct {
@@ -19353,6 +19378,8 @@ type SandboxSessionCapture struct {
 	VolumeBackupID    pgtype.UUID
 	Purpose           string
 	UploadedAt        pgtype.Timestamptz
+	DeltaBase         pgtype.UUID
+	DeltaDepth        int16
 }
 
 // ADR-20261117091026 domains a web-mode sandbox session was granted or refused, written by agentd from vmmd's domain log.

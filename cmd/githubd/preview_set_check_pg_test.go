@@ -110,8 +110,66 @@ func TestLoadPRPreviewSetCheck_CurrentHeadAndFullClosure(t *testing.T) {
 	}
 	check, err = loadPRPreviewSetCheck(ctx, pool, 77, set.RepoFullName, 42, shaA)
 	if err != nil || !check.Verified || !strings.Contains(check.Summary, "Application response verified (HTTP 200)") ||
-		!strings.Contains(check.Summary, "deployment="+proof.DeploymentID) || !strings.Contains(check.Summary, shaA) {
+		!strings.Contains(check.Summary, "/deployments/"+proof.DeploymentID+")") || !strings.Contains(check.Summary, shaA) {
 		t.Fatalf("current preview verification = (%+v, %v)", check, err)
+	}
+	// An enrolled parent must fail a live preview that only has a manual
+	// receipt. Both the native requirement and the exact native receipt are
+	// needed before the GitHub App check can succeed.
+	parentID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `insert into apps (id, account_id, slug, ram_mb, max_concurrency, project_id)
+		values ($1, $2, 'preview-set-api', 256, 1, $3)`, parentID, accountID, projectID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sets.UpsertGithubInstallBinding(ctx, state.GitHubBinding{AccountID: accountID, AppID: parentID,
+		InstallID: 77, RepoFullName: set.RepoFullName, BindingID: uuid.NewString()}); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := sets.GetGitHubDeployPolicy(ctx, projectID, accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.PreviewMode = state.PreviewModeApp
+	var latestID string
+	var originalGeneration int64
+	if err := pool.QueryRow(ctx, `select d.id::text, u.generation from deployments d
+		join github_check_updates u on u.deployment_id=d.id
+		where d.app_id=$1 and d.commit_sha=$2 order by d.created_at desc, d.id desc limit 1`, workerID, shaA).
+		Scan(&latestID, &originalGeneration); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `update github_check_updates set status='succeeded' where deployment_id=$1`, latestID); err != nil {
+		t.Fatal(err)
+	}
+	required := true
+	policy, err = sets.UpdateGitHubDeployPolicyWithNativePreview(ctx, policy, parentID, &required)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queuedGeneration int64
+	var queuedStatus string
+	if err := pool.QueryRow(ctx, `select generation, status from github_check_updates where deployment_id=$1`, latestID).
+		Scan(&queuedGeneration, &queuedStatus); err != nil || queuedStatus != "pending" || queuedGeneration != originalGeneration+1 {
+		t.Fatalf("existing check was not requeued: %d %q (%v)", queuedGeneration, queuedStatus, err)
+	}
+	branch := policy
+	branch.PreviewMode = state.PreviewModeBranch
+	if _, err := sets.UpdateGitHubDeployPolicyWithNativePreview(ctx, branch, parentID, nil); !errors.Is(err, state.ErrNativePreviewRequiresAppMode) {
+		t.Fatalf("enrolled project switched to branch mode: %v", err)
+	}
+	if _, err := sets.UpdateGitHubDeployPolicyWithNativePreview(ctx, policy, uuid.NewString(), &required); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("enrollment with a missing binding = %v", err)
+	}
+	// Failed policy changes must leave the current version available for
+	// the subsequent opt-out below.
+	check, err = loadPRPreviewSetCheck(ctx, pool, 77, set.RepoFullName, 42, shaA)
+	if err != nil || check.Verified || check.Phase != githubdgrpc.CheckPhaseFailed ||
+		!strings.Contains(check.Summary, "verification unavailable") {
+		t.Fatalf("required native preview accepted a manual receipt = (%+v, %v)", check, err)
+	}
+	required = false
+	if _, err := sets.UpdateGitHubDeployPolicyWithNativePreview(ctx, policy, parentID, &required); err != nil {
+		t.Fatal(err)
 	}
 	failedProof := proof
 	failedProof.HTTPStatus, failedProof.Verified = 503, false
@@ -121,7 +179,7 @@ func TestLoadPRPreviewSetCheck_CurrentHeadAndFullClosure(t *testing.T) {
 	check, err = loadPRPreviewSetCheck(ctx, pool, 77, set.RepoFullName, 42, shaA)
 	if err != nil || check.Verified || check.Phase != githubdgrpc.CheckPhaseLive ||
 		!strings.Contains(check.Summary, "Application response check returned HTTP 503") ||
-		!strings.Contains(check.Summary, "deployment="+proof.DeploymentID) {
+		!strings.Contains(check.Summary, "/deployments/"+proof.DeploymentID+")") {
 		t.Fatalf("failed response with a ready preview = (%+v, %v)", check, err)
 	}
 	// GitHub keys the static check by repository and commit, not PR. A second

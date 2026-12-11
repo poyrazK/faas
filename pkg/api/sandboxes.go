@@ -569,9 +569,16 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // read the accessibility tree and act on one of its elements (amendment 9).
 // desktop_steps runs several of the step kinds in order (amendment 23).
 // desktop_find_text reads where text is on the screen (amendment 25).
+// desktop_choose_file chooses a file in the open file dialog (amendment 26).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
 	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
-	"desktop_tree", "desktop_element", SandboxDesktopActionSteps, SandboxDesktopActionFindText}
+	"desktop_tree", "desktop_element", SandboxDesktopActionSteps, SandboxDesktopActionFindText, SandboxDesktopActionChooseFile}
+
+// SandboxDesktopActionChooseFile is the desktop kind that chooses a file in
+// the open file dialog (ADR-20261124075005 amendment 26): the guest types
+// its target, a path (~ the home folder), into the dialog's location field
+// and confirms it, refusing a path that is not there.
+const SandboxDesktopActionChooseFile = "desktop_choose_file"
 
 // SandboxDesktopActionFindText is the desktop kind that answers where a text
 // is on the screen, read by OCR (ADR-20261124075005 amendment 25). A
@@ -593,7 +600,7 @@ const SandboxDesktopActionSteps = "desktop_steps"
 // actions that change the screen; a screenshot, the window list, a tree and
 // steps itself are not steps.
 var SandboxDesktopStepKinds = []string{"desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down", "desktop_mouse_up",
-	"desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_element"}
+	"desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_element", SandboxDesktopActionChooseFile}
 
 // SandboxDesktopTreeScopes are what a desktop tree reads (ADR-20261124075005
 // amendment 9): the focused program's active window, or every program's
@@ -889,6 +896,9 @@ type Sandbox struct {
 	Durability        string     `json:"durability,omitempty"`
 	ResumedCold       bool       `json:"resumed_cold,omitempty"`
 	ForkedFrom        string     `json:"forked_from,omitempty"`
+	// CreatedByKeyID is the API key that created the session; absent for a
+	// sign-in (ADR-20261209153953 §1).
+	CreatedByKeyID string `json:"created_by_key_id,omitempty"`
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its workspace volume's newest backup (ADR-20261122132055 §8).
 	StoredBytes int64 `json:"stored_bytes,omitempty"`

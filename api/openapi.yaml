@@ -116429,8 +116429,14 @@ components:
       type: object
       required: [project_id, root_dir, ignored_paths, preview_enabled, preview_ttl_hours, preview_service_policy, production_trigger]
       properties:
+        native_preview_required:
+          type: boolean
+          description: Require an exact native response receipt for this app's GitHub preview check.
         ci_gate: { $ref: '#/components/schemas/GitHubCIGate' }
         project_id: { type: string, format: uuid }
+        workload_root_dir:
+          type: string
+          description: Repository-relative directory of this app's workload. An explicit workload directory takes precedence over the project root.
         root_dir:
           type: string
           maxLength: 255
@@ -116504,6 +116510,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        native_preview_required:
+          type: boolean
+          description: Set or clear this app's exact-release native check requirement.
         ci_gate: { $ref: '#/components/schemas/GitHubCIGate' }
         root_dir: { type: string, maxLength: 255 }
         ignored_paths:
@@ -149195,6 +149204,11 @@ components:
           description: CRS attack categories of a kind=waf detection (sqli, xss, lfi, ...).
           items: { type: string }
         waf_score: { type: integer, minimum: 0, maximum: 10000, description: CRS inbound anomaly score of a kind=waf detection. }
+        waf_locations:
+          type: array
+          maxItems: 8
+          description: Where in the request a kind=waf detection or a Gregale emergency rule matched, as VARIABLE or VARIABLE:key (ARGS:q, REQUEST_HEADERS:x-api-version, REQUEST_BODY). Never the matched value; a key that may hold it is left off.
+          items: { type: string }
 
     EdgeWAFEmergencyAppResponse:
       description: The Gregale WAF emergency rules that check an app's requests, and the ones it excludes.

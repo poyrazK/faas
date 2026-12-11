@@ -152,6 +152,7 @@ func TestPgStore_EdgeRuleEvents(t *testing.T) {
 	if err := s.RecordEdgeRuleEvents(ctx, []state.EdgeRuleEvent{{
 		RuleID: rule.ID, AppID: app, OccurredAt: base, Outcome: state.EdgeRuleEventBlocked, Method: "GET", Path: "/login",
 		WAFRuleIDs: []int{913100, 942100}, WAFCategories: []string{"scanner", "sqli"}, WAFScore: 10,
+		WAFLocations: []string{"ARGS:a,b", "REQUEST_HEADERS:x-api-version"},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +161,11 @@ func TestPgStore_EdgeRuleEvents(t *testing.T) {
 		len(blocked[0].WAFRuleIDs) != 2 || blocked[0].WAFRuleIDs[1] != 942100 || len(blocked[0].WAFCategories) != 2 || blocked[0].WAFCategories[0] != "scanner" {
 		t.Fatalf("blocked = %+v, %v", blocked, err)
 	}
-	if logged[0].WAFRuleIDs != nil || logged[0].WAFCategories != nil || logged[0].WAFScore != 0 {
+	// ADR-831 amendment 27: match locations round-trip, commas included.
+	if got := blocked[0].WAFLocations; len(got) != 2 || got[0] != "ARGS:a,b" || got[1] != "REQUEST_HEADERS:x-api-version" {
+		t.Fatalf("locations = %q", got)
+	}
+	if logged[0].WAFRuleIDs != nil || logged[0].WAFCategories != nil || logged[0].WAFScore != 0 || logged[0].WAFLocations != nil {
 		t.Fatalf("plain event carries WAF detail: %+v", logged[0])
 	}
 	n, err := s.PruneEdgeRuleEvents(ctx, base.Add(-state.EdgeRuleEventRetention))

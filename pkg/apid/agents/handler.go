@@ -114,6 +114,11 @@ type Handler struct {
 	// once schedd, agentd and vmmd run them and the desktop image has
 	// Tesseract. Unset, the tool neither lists nor takes them.
 	DesktopText bool
+	// DesktopChooseFile offers gregale_desktop's choose_file action
+	// (ADR-20261124075005 amendment 26), FAAS_AGENT_DESKTOP_CHOOSE_FILE; set
+	// once schedd, agentd and vmmd run it and the desktop image has
+	// gregale-desktop choose-file. Unset, the tool neither lists nor takes it.
+	DesktopChooseFile bool
 	// ExecOpen admits gregale_sandbox's sessions (sandbox_tool.go), whose
 	// actions BrowserSessions records too; nil leaves the tool unlisted
 	// (ADR-20261207200000).
