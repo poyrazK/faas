@@ -52,15 +52,16 @@ release that renders them.
 
 ## 2. schedd on the control plane
 
-No Ansible template renders these yet. Write the drop-in by hand:
+`roles/control_plane_service` renders schedd's
+`60-faas-schedd-agents.conf` from the control-plane vars (production's are
+in `group_vars/control_plane/agent_runs.yml`):
 
-```ini
-# /etc/systemd/system/faas-schedd.service.d/60-agents.conf
-[Service]
-Environment=FAAS_SCHEDD_AGENT_RUNS=1
-Environment=FAAS_SCHEDD_AGENT_RUN_NODES=<compute node names, e.g. bhs-2.faas,bhs-3.faas>
-Environment=FAAS_SCHEDD_SANDBOXES=1
-Environment=FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE=1
+```yaml
+faas_schedd_agent_runs: true
+faas_schedd_agent_run_nodes: [bhs-3.faas, bhs-2.faas]   # schedd node names
+faas_schedd_sandboxes: true
+faas_schedd_sandbox_measured_charge: true
+faas_schedd_sandbox_ephemeral_detach: false
 ```
 
 List a node only once it runs a release with `vmmd_agent_runs` on: an
@@ -68,9 +69,16 @@ older vmmd refuses the session. Turn measured charge on only once every
 listed node publishes its charges (step 1); until then sessions are
 charged `ram_mb` + 8 MB once their start grace ends.
 
+Converge only this role; it restarts schedd when the drop-in changes:
+
 ```bash
-systemctl daemon-reload && systemctl restart faas-schedd
+ansible-playbook -i deploy/ansible/.generated/inventory/hosts.ini deploy/ansible/bootstrap.yml \
+  --limit control_plane -e '{"faas_cp_converge_roles": ["control_plane_service"]}'
 ```
+
+With `faas_schedd_agent_runs` on, the role deletes the 2026-12-04 hand
+drop-in `/etc/systemd/system/faas-schedd.service.d/60-agents.conf`; off, it
+renders nothing and leaves a hand drop-in alone.
 
 ## 3. agentd on the control plane
 
