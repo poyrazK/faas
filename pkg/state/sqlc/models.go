@@ -19346,6 +19346,10 @@ type SandboxSession struct {
 	Credentials []byte
 	// ADR-20261209153953 §1: the API key that created the session; NULL for a console or CLI sign-in and agent tool sessions. apid writes it at insert.
 	CreatedByKeyID pgtype.UUID
+	// ADR-20261209153953 amendment 1: the outcome code a requested close records (key_revoked, budget_exhausted); NULL for an ordinary close. apid writes it with close_requested_at.
+	CloseReasonCode pgtype.Text
+	// ADR-20261209153953 amendment 1: the outcome message a requested close records with close_reason_code.
+	CloseReasonMessage pgtype.Text
 	// ADR-20261210094342 the session's network policy revision; apid bumps it with each PATCH /v1/sandboxes/{id}/network.
 	NetworkRevision int64
 	// ADR-20261210094342 the network revision the session's VM runs, recorded by agentd.

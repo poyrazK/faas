@@ -165,6 +165,10 @@ type SandboxCapture struct {
 // agentd holds the session.
 type SandboxLease struct {
 	CloseRequested bool
+	// CloseCode and CloseMessage are the outcome a requested close records:
+	// a revoked key's or exhausted budget's reason, "" for an ordinary close
+	// (ADR-20261209153953 amendment 1).
+	CloseCode, CloseMessage string
 	// PauseRequested: apid asked to pause a persistent session.
 	PauseRequested bool
 	// ForkRequested: apid queued forks of the running session and waits for
@@ -308,7 +312,8 @@ func (s *Store) RenewSandbox(ctx context.Context, id, token string, ttl time.Dur
 	if err != nil {
 		return SandboxLease{}, fmt.Errorf("renew session lease: %w", err)
 	}
-	return SandboxLease{CloseRequested: row.CloseRequested, PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
+	return SandboxLease{CloseRequested: row.CloseRequested, CloseCode: row.CloseReasonCode, CloseMessage: row.CloseReasonMessage,
+		PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
 		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC(),
 		NetworkRevision: row.NetworkRevision}, nil
 }

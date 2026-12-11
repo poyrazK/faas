@@ -891,10 +891,20 @@ func (s *Sandboxes) keepSession(ctx context.Context, ss *session, closeVM, stop 
 		ss.mu.Lock()
 		ss.lease = lease
 		ss.mu.Unlock()
-		if lease.CloseRequested && ss.decide(agentstore.SandboxClosed, sandboxOutcomeClosed, "") {
+		if code, msg := closeOutcome(lease); lease.CloseRequested && ss.decide(agentstore.SandboxClosed, code, msg) {
 			closeVM()
 		}
 	}
+}
+
+// closeOutcome is the outcome a requested close records: apid's reason when
+// it closed the session for its key or budget (ADR-20261209153953 amendment
+// 1), an ordinary close otherwise.
+func closeOutcome(lease agentstore.SandboxLease) (string, string) {
+	if lease.CloseCode != "" {
+		return lease.CloseCode, lease.CloseMessage
+	}
+	return sandboxOutcomeClosed, ""
 }
 
 // timeSession checks the session's timers every tick: its end, its idle
