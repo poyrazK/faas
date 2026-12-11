@@ -1008,37 +1008,45 @@ jobs:
           }
           REF="${IMAGE_NAME}:sha-${AGENT_SOURCE_SHA}"
 
-          # Same wait as builder-base: consume the tag only after that
-          # commit's images.yml run succeeded (it scans and smokes the image).
-          IMAGE_RUN_SUCCEEDED=false
+          # Wait for that commit's images.yml run, but judge only its
+          # agent-base job: it builds, scans, smokes, promotes and attests
+          # agent-base:sha-<commit>. The run's other bases must not hold
+          # every release on an unrelated failed image.
+          JOB_NAME="agent-base (linux/amd64)"
+          IMAGE_JOB_SUCCEEDED=false
           for attempt in $(seq 1 "$IMAGE_WAIT_ATTEMPTS"); do
-            IMAGE_RUNS="$(gh api --method GET \
+            RUN_JSON="$(gh api --method GET \
               "repos/${GITHUB_REPOSITORY}/actions/workflows/images.yml/runs" \
               -f branch=main \
               -f event=push \
               -f head_sha="$AGENT_SOURCE_SHA" \
               -f per_page=100 \
-              --jq '[.workflow_runs[] | {databaseId: .id, headSha: .head_sha, status, conclusion, url: .html_url}]')"
-            IMAGE_RUN_URL="$(jq -r --arg sha "$AGENT_SOURCE_SHA" '
-              [.[] | select(.headSha == $sha and .conclusion == "success")]
-              | sort_by(.databaseId) | last | .url // empty' <<< "$IMAGE_RUNS")"
-            if [[ -n "$IMAGE_RUN_URL" ]]; then
-              echo "agent-base publisher succeeded: $IMAGE_RUN_URL"
-              IMAGE_RUN_SUCCEEDED=true
-              break
-            fi
-            LATEST_IMAGE_RUN="$(jq -c --arg sha "$AGENT_SOURCE_SHA" '
-              [.[] | select(.headSha == $sha)]
-              | sort_by(.databaseId) | last // empty' <<< "$IMAGE_RUNS")"
-            if [[ -n "$LATEST_IMAGE_RUN" ]]; then
-              IMAGE_RUN_STATUS="$(jq -r '.status' <<< "$LATEST_IMAGE_RUN")"
-              IMAGE_RUN_CONCLUSION="$(jq -r '.conclusion // empty' <<< "$LATEST_IMAGE_RUN")"
-              IMAGE_RUN_URL="$(jq -r '.url' <<< "$LATEST_IMAGE_RUN")"
-              if [[ "$IMAGE_RUN_STATUS" == "completed" ]]; then
-                echo "::error::agent-base publisher for $AGENT_SOURCE_SHA finished with $IMAGE_RUN_CONCLUSION: $IMAGE_RUN_URL" >&2
+              | jq -c --arg sha "$AGENT_SOURCE_SHA" \
+                '[.workflow_runs[] | select(.head_sha == $sha)] | sort_by(.id) | last // empty | {id, status, url: .html_url}')"
+            if [[ -n "$RUN_JSON" ]]; then
+              RUN_ID="$(jq -r '.id' <<< "$RUN_JSON")"
+              RUN_STATUS="$(jq -r '.status' <<< "$RUN_JSON")"
+              RUN_URL="$(jq -r '.url' <<< "$RUN_JSON")"
+              JOB_JSON="$(gh api --paginate \
+                "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+                | jq -c --arg name "$JOB_NAME" '.jobs[] | select(.name == $name) | {status, conclusion, url: .html_url}' \
+                | tail -n 1)"
+              if [[ -n "$JOB_JSON" && "$(jq -r '.status' <<< "$JOB_JSON")" == completed ]]; then
+                JOB_CONCLUSION="$(jq -r '.conclusion // empty' <<< "$JOB_JSON")"
+                JOB_URL="$(jq -r '.url' <<< "$JOB_JSON")"
+                if [[ "$JOB_CONCLUSION" == success ]]; then
+                  echo "agent-base publisher job succeeded: $JOB_URL"
+                  IMAGE_JOB_SUCCEEDED=true
+                  break
+                fi
+                echo "::error::agent-base publisher job for $AGENT_SOURCE_SHA finished with $JOB_CONCLUSION: $JOB_URL" >&2
                 exit 1
               fi
-              echo "waiting for agent-base publisher ($IMAGE_RUN_STATUS): $IMAGE_RUN_URL"
+              if [[ -z "$JOB_JSON" && "$RUN_STATUS" == completed ]]; then
+                echo "::error::images.yml run $RUN_URL for $AGENT_SOURCE_SHA has no $JOB_NAME job" >&2
+                exit 1
+              fi
+              echo "waiting for $JOB_NAME in $RUN_URL ($RUN_STATUS)"
             else
               echo "waiting for images.yml publisher for agent-base source $AGENT_SOURCE_SHA"
             fi
@@ -1046,7 +1054,7 @@ jobs:
               sleep "$IMAGE_WAIT_SECONDS"
             fi
           done
-          [[ "$IMAGE_RUN_SUCCEEDED" == true ]] || {
+          [[ "$IMAGE_JOB_SUCCEEDED" == true ]] || {
             echo "::error::timed out waiting for images.yml to publish agent-base source $AGENT_SOURCE_SHA" >&2
             exit 1
           }

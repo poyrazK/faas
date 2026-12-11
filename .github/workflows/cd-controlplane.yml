@@ -1704,6 +1704,10 @@ jobs:
       # rc.398's binary through rc.404. Its drop-in (agentd_service's, or the
       # hand-rendered copy of it) marks it configured; this step restarts it
       # from the release just activated and waits for it to stay active.
+      # The restart ends live ephemeral sandbox sessions until
+      # FAAS_SANDBOX_EPHEMERAL_DETACH is on (ADR-20261122132055 amendment
+      # "adoption across a vmmd restart"), as any agentd restart does; an
+      # agentd already on this release's binary (a re-run) is left alone.
       - name: Restart configured agent run daemon
         run: |
           set -euo pipefail
@@ -1733,6 +1737,12 @@ jobs:
           trap - EXIT
 
           systemctl daemon-reload
+          pid="$(systemctl show faas-agentd.service -p MainPID --value)"
+          if systemctl is-active --quiet faas-agentd.service && [[ "$pid" != 0 ]] &&
+            [[ "$(readlink -f "/proc/${pid}/exe")" == "$(readlink -f "$binary")" ]]; then
+            echo "faas-agentd already runs ${binary}"
+            exit 0
+          fi
           systemctl reset-failed faas-agentd.service || true
           systemctl enable faas-agentd.service
           systemctl restart faas-agentd.service
