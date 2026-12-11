@@ -2,6 +2,7 @@ package agentd
 
 import (
 	"encoding/json"
+	"slices"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 
@@ -58,6 +59,18 @@ func pdfFrame(a agentstore.SandboxAction) []byte {
 // extractSelector is an extract action's selector for the guest
 // (ADR-20261210083758 §2); its integration, model and schema stay with
 // agentd and outboundd.
+// browserFormFrame puts a browser action's ADR-20261211201414 fields on its
+// stream frame: the selector, click's button and count, drag's target and
+// check's state. A desktop action's button travels in its desktop fields.
+func browserFormFrame(a agentstore.SandboxAction, f *scheddpb.SandboxRunAction) {
+	if !slices.Contains(api.SandboxBrowserActionKinds, a.Kind) {
+		return
+	}
+	form := a.Args.SandboxBrowserForm
+	f.Selector, f.Button, f.ToSelector, f.Checked = form.Selector, a.Args.Button, form.ToSelector, form.Checked
+	f.ClickCount, f.ToRef = int32(form.ClickCount), int32(form.ToRef) //nolint:gosec // G115: validated by apid.
+}
+
 func extractSelector(a agentstore.SandboxAction) string {
 	if a.Args.Extract == nil {
 		return ""
