@@ -12991,6 +12991,19 @@ var (
 	// reaches a CAPTCHA asks a person to solve it at most once per interval
 	// (ADR-20261202083459 §3).
 	SandboxBrowserChallengeNotifyIntervalSec = 900
+	// SandboxDesktopHelpHoldSec: a desktop's help request (ADR-20261124075005
+	// amendment 27 §1) holds the agent's mouse and keyboard actions while a
+	// person is in the interactive view, until they leave or the request is
+	// this old, so a request nobody answered never holds a session.
+	SandboxDesktopHelpHoldSec = 1800
+	// SandboxTypedCredentialValueMaxBytes bounds a typed credential's value
+	// (amendment 27 §2): 1 to this many bytes of printable ASCII, since a
+	// password can be shorter than a brokered value's floor. A TOTP seed
+	// decodes from base32 to SandboxTypedCredentialTOTPSeedMinBytes to
+	// SandboxTypedCredentialTOTPSeedMaxBytes.
+	SandboxTypedCredentialValueMaxBytes    = 4096
+	SandboxTypedCredentialTOTPSeedMinBytes = 10
+	SandboxTypedCredentialTOTPSeedMaxBytes = 64
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).

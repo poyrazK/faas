@@ -266,3 +266,37 @@ func TestChallengesWithoutMail(t *testing.T) {
 		t.Fatalf("sent %d, finished %v", len(ch.sent), challenges.finished)
 	}
 }
+
+// adr: 20261124075005 amendment 27 §1 — a desktop agent's help request goes
+// through the same pipeline with its own message: the reason as a fixed
+// phrase, the site, and how to open the desktop's interactive view.
+func TestDesktopHelpRequestsNameTheReasonAndTheDesktopView(t *testing.T) {
+	verified := time.Now()
+	challenges := &fakeChallenges{finished: map[string]string{}, bound: map[string][]string{"acct-1": {"ch-slack"}},
+		due: []agentstore.BrowserChallenge{{ID: "h-1", AccountID: "acct-1", SandboxID: "sbx-1", Provider: "desktop",
+			Kind: agentstore.ChallengeKindDesktopHelp, Reason: "verification_code", PageOrigin: "https://login.acme.com",
+			CreatedAt: time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)}}}
+	channels := &fakeChannels{all: map[string][]state.NotificationChannel{"acct-1": {{ID: "ch-slack", Name: "ops-slack"}}}}
+	mail := &fakeMail{}
+	n := &sandboxchallengenotify.Notifier{Challenges: challenges, Mail: mail, ChannelList: channels, Channels: channels,
+		Accounts: fakeAccounts{"acct-1": {ID: "acct-1", Email: "a@example.com", EmailVerifiedAt: &verified}}}
+	if err := n.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(mail.sent) != 1 || len(channels.sent) != 1 {
+		t.Fatalf("emails %d, channel sends %d", len(mail.sent), len(channels.sent))
+	}
+	for _, text := range []string{mail.sent[0], channels.sent[0].Summary} {
+		for _, want := range []string{"sbx-1", "a verification code", "https://login.acme.com", "gregale sandbox desktop watch sbx-1"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("message lacks %q:\n%s", want, text)
+			}
+		}
+		if strings.Contains(strings.ToLower(text), "captcha (") || strings.Contains(strings.ToLower(text), "token") {
+			t.Errorf("message reads as a CAPTCHA or names a token:\n%s", text)
+		}
+	}
+	if !strings.Contains(mail.sent[0], "|The agent on your sandbox desktop is asking for help|") {
+		t.Errorf("subject: %s", mail.sent[0])
+	}
+}

@@ -670,7 +670,9 @@ CREATE TABLE sandbox_browser_challenges (
  last_error text,
  created_at timestamptz NOT NULL DEFAULT now(),
  channels_notified_at timestamptz,
- channels_delivered boolean NOT NULL DEFAULT false
+ channels_delivered boolean NOT NULL DEFAULT false,
+ kind text NOT NULL DEFAULT 'captcha',
+ reason text
 );
 CREATE TABLE sandbox_browser_challenge_channels (
  account_id uuid NOT NULL,
