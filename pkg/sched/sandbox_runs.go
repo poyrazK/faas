@@ -337,6 +337,9 @@ type SandboxAction struct {
 	// validates both.
 	FullPage bool
 	PDF      []byte
+	// ExtractSelector narrows an extract action's page (ADR-20261210083758
+	// §2).
+	ExtractSelector string
 }
 
 // SandboxDesktopAction is a desktop action's fields, relayed as agentd
@@ -1260,7 +1263,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
 				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog),
 				StorageState: sandboxStorageStateToVMMProto(a.StorageState), Exec: sandboxExecToVMMProto(a.Exec),
-				FullPage: a.FullPage, Pdf: a.PDF}}}
+				FullPage: a.FullPage, Pdf: a.PDF, ExtractSelector: a.ExtractSelector}}}
 		}
 	}
 	return nil

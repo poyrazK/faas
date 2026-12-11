@@ -290,11 +290,16 @@ const AIUsageCallerEvaluation = "evaluation"
 // calls (ADR 20261112194947).
 const AIUsageCallerSemanticCache = "semantic_cache"
 
+// AIUsageCallerSandboxExtract aggregates sandbox browser extractions'
+// model calls (ADR-20261210083758 §3).
+const AIUsageCallerSandboxExtract = "sandbox_extract"
+
 // appCaller reports whether a settled caller is an app ID, which has app
 // budgets, minute counters and alert webhooks.
 func appCaller(caller string) bool {
 	switch caller {
-	case AIUsageCallerRuns, AIUsageCallerReplay, AIUsageCallerModeration, AIUsageCallerEvaluation, AIUsageCallerSemanticCache, aiBatchReader:
+	case AIUsageCallerRuns, AIUsageCallerReplay, AIUsageCallerModeration, AIUsageCallerEvaluation, AIUsageCallerSemanticCache,
+		AIUsageCallerSandboxExtract, aiBatchReader:
 		return false
 	}
 	return true

@@ -1,5 +1,5 @@
 -- migration-compat: expand
--- filename: 20261211115225400_request_telemetry_subject_digest.sql
+-- filename: 20261211181908400_request_telemetry_subject_digest.sql
 
 -- ADR-20261209093623 slice 3c: an exact single-request telemetry row keeps
 -- the digest of the end user behind it (the per-account HMAC of

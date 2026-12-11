@@ -49,10 +49,11 @@ type SandboxBrowserDialogReport struct {
 }
 
 // SandboxBrowserDialogKind reports whether kind takes a dialog answer: every
-// browser action but the capture reads, the storage state kinds, pdf and
-// mcp, whose dialogs the session's policy answers.
+// browser action but the capture reads, the storage state kinds, pdf,
+// extract and mcp, whose dialogs the session's policy answers.
 func SandboxBrowserDialogKind(kind string) bool {
-	return kind != SandboxBrowserActionMCP && kind != SandboxBrowserActionPDF && !IsSandboxBrowserCaptureKind(kind) &&
+	return kind != SandboxBrowserActionMCP && kind != SandboxBrowserActionPDF && kind != SandboxBrowserActionExtract &&
+		!IsSandboxBrowserCaptureKind(kind) &&
 		!IsSandboxBrowserStorageStateKind(kind) && slices.Contains(SandboxBrowserActionKinds, kind)
 }
 

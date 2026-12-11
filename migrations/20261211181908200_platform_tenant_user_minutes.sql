@@ -1,5 +1,5 @@
 -- migration-compat: expand
--- filename: 20261211115225200_platform_tenant_user_minutes.sql
+-- filename: 20261211181908200_platform_tenant_user_minutes.sql
 
 -- ADR-20261209093623 slice 3: users as digests. When a verified JWT rule
 -- attributes a request to a platform tenant, the gateway sends SHA-256 of

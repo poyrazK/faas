@@ -796,6 +796,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_OUTBOUNDD_RELAY_TLS_CERT_PATH` | outboundd | `dropin` |  |  | `` | outboundd/server outbound-relay feature leaf; control_plane_service 99-faas-outbound-relay.conf sets it for a tcp:// relay (ADR-989); overrides outboundd.toml |
 | `FAAS_OUTBOUNDD_RELAY_TLS_KEY_PATH` | outboundd | `dropin` |  |  | `` | outboundd/server outbound-relay feature leaf; control_plane_service 99-faas-outbound-relay.conf sets it for a tcp:// relay (ADR-989); overrides outboundd.toml |
 | `FAAS_OUTBOUNDD_ROLE` | outboundd, shared | `dropin` |  |  | `` |  |
+| `FAAS_OUTBOUNDD_SANDBOX_EXTRACT` | outboundd | `default` |  |  | `` | ADR-20261210083758 §7 rollout: 1 runs the sandbox browser extraction worker, which asks the account's AI integration for the extract action's JSON; turn on before apid's FAAS_SANDBOX_BROWSER_EXTRACT |
 | `FAAS_OUTBOUNDD_WORKLOAD_IDENTITY_JWKS_PATH` | outboundd | `dropin` |  |  | `` | workload-identity JWKS the relay verifies assertions against (ADR-989, ADR-1141); control_plane_service 99-faas-outbound-relay.conf sets it with the relay and it overrides workload_identity_jwks_path in outboundd.toml |
 | `FAAS_OUTBOUND_AGENT_WEB_FETCH` | outboundd | `default` |  |  | `` | ADR-20261027090016 amendment 1: 1 lists the capability gateway's web_fetch tool to agent runs whose version allows it; keep off in production until outboundd's fetches leave from an agent egress address |
 | `FAAS_OVERLAY_INTERFACE` | vmmd | `default` |  |  | `` |  |
@@ -1035,6 +1036,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_SAMPLE_INTERVAL` | meterd | `default` |  |  | `` |  |
 | `FAAS_SANDBOX_BROWSER` | apid | `default` |  |  | `` | ADR-20261116182615 rollout: 1 admits sandbox create with browser: true once vmmd, schedd and agentd carry it |
 | `FAAS_SANDBOX_BROWSER_ACTIONS_API` | apid | `default` |  |  | `` | ADR-20261128180713 §3 rollout: 1 serves the browser actions HTTP API (POST/GET /v1/sandboxes/{id}/actions) once vmmd, schedd and agentd carry the new action kinds |
+| `FAAS_SANDBOX_BROWSER_EXTRACT` | apid | `default` |  |  | `` | ADR-20261210083758 §7 rollout: 1 admits the extract browser action once outboundd runs its extraction worker (FAAS_OUTBOUNDD_SANDBOX_EXTRACT); off, apid refuses it with sandbox_extract_unavailable |
 | `FAAS_SANDBOX_BROWSER_LIVE` | apid | `default` |  |  | `` | ADR-20261128180713 §1 rollout: 1 serves POST /v1/sandboxes/{id}/live (live view and takeover links) once gatewayd-internal passes the preview token mode and the agent-base image serves the live port |
 | `FAAS_SANDBOX_BROWSER_PROFILES` | apid | `default` |  |  | `` | ADR-20261128180713 §2 rollout: 1 admits browser_profile on sandbox create and the /v1/browser-profiles routes once vmmd, schedd and agentd load and save profiles |
 | `FAAS_SANDBOX_BROWSER_RECORDING` | apid | `default` |  |  | `` | ADR-20261201081510 rollout: 1 admits record on browser sandbox create and serves the recording routes once vmmd uploads recordings, agentd reserves their segments and the agent-base image carries the recorder |

@@ -1,5 +1,5 @@
 -- migration-compat: expand
--- filename: 20261211115225300_issue_subject_digests.sql
+-- filename: 20261211181908300_issue_subject_digests.sql
 
 -- ADR-20261209093623 slice 3b: an issue counts its end users. A request audit
 -- row keeps the digest of the user behind it (the same per-account HMAC as

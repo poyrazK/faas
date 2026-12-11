@@ -1,5 +1,5 @@
 -- migration-compat: expand
--- filename: 20261211115225100_auth_customer_links.sql
+-- filename: 20261211181908100_auth_customer_links.sql
 
 -- ADR-20261209093623 slice 2: a Gregale Auth app's organizations become the
 -- account's platform tenants. auth_customer_links records which Auth apps
