@@ -90,6 +90,7 @@ type sandboxNetworkPlan struct {
 // addresses to revoke and cut. oldHosts are the hosts of credentials the
 // update changes or removes. Caller holds m.mu.
 func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string) sandboxNetworkPlan {
+	policyChanged := !slices.Equal(inst.webAllow, allow) || !slices.Equal(inst.webDeny, deny)
 	inst.webAllow, inst.webDeny = slices.Clone(allow), slices.Clone(deny)
 	var credRules []string
 	for _, h := range oldHosts {
@@ -123,6 +124,18 @@ func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string) sandboxN
 		case credential && held:
 			plan.cut = append(plan.cut, a)
 		}
+	}
+	// An adopted session's grants from before the restart have no names, so
+	// a policy change cannot tell which a refused name holds: revoke them
+	// all; the guest's next lookup grants again what is still allowed.
+	if inst.sandboxGrantNamesUnknown && policyChanged && inst.Net.SandboxWeb {
+		for a := range inst.resolvedEgress {
+			if _, named := inst.sandboxGrantNames[a]; !named {
+				plan.revoke = append(plan.revoke, a)
+				plan.cut = append(plan.cut, a)
+			}
+		}
+		inst.sandboxGrantNamesUnknown = false
 	}
 	slices.SortFunc(plan.revoke, func(a, b netip.Addr) int { return a.Compare(b) })
 	slices.SortFunc(plan.cut, func(a, b netip.Addr) int { return a.Compare(b) })
@@ -244,6 +257,17 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 			inst.sandboxNetworkRevision = max(inst.sandboxNetworkRevision, u.Revision)
 		}
 		m.mu.Unlock()
+		// A successor must restore the policy now in force; a broken VM's
+		// record stops saying adoptable, so a restart kills it. A record
+		// left with the older policy fails the update, which ends the
+		// session (sandboxAdoptableLocked refuses a broken VM).
+		if rerr := m.recordSandboxNetworkUpdate(instance, inst); rerr != nil && err == nil {
+			m.mu.Lock()
+			inst.sandboxNetworkBroken = true
+			m.mu.Unlock()
+			_ = m.recordSandboxNetworkUpdate(instance, inst)
+			err = rerr
+		}
 	}()
 	// The gateway takes the new broker before any flow is cut: a guest that
 	// reconnects at once must not reach the old one, which still swaps in
