@@ -21,6 +21,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import desktop_eval  # noqa: E402
 
+_spec = importlib.util.spec_from_file_location("desktop_apps_server", HERE / "desktop_apps_server.py")
+SRV = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(SRV)
 TASKS = {t["id"]: t for f in ("desktop_tasks_hard.json", "desktop_tasks_text.json", "desktop_tasks_long.json",
                                                 "desktop_tasks_cross.json")
          for t in desktop_eval.load_tasks(HERE / f)}
@@ -226,9 +229,12 @@ class Apps(unittest.TestCase):
         a = self.app("runbook")
         body = a.get("/")[1]
         self.assertIn("<canvas", body)
-        self.assertIn("fillText(", body)
-        cmd = json.loads(re.search(r"fillText\((\"[^\"]*\")", body).group(1))
-        self.assertIn("ready-4512", cmd)
+        self.assertNotIn("ready-4512", body)
+        self.assertNotIn("k7q2", body)
+        codes = json.loads(re.search(r"fromCharCode\(\.\.\.(\[[0-9, ]*\])", body).group(1))
+        key = int(re.search(r"n\^(\d+)", body).group(1))
+        self.assertEqual("".join(chr(n ^ key) for n in reversed(codes)), SRV.RUNBOOK_COMMAND)
+        self.assertIn("echo ready-4512 > ~/proj/k7q2/ok", SRV.RUNBOOK_COMMAND)
         self.assertEqual(TASKS["canvas-command"]["checks"][0]["lines"], ["ready-4512"])
 
     def test_limits_download_edit_upload(self):
@@ -239,8 +245,20 @@ class Apps(unittest.TestCase):
         self.assertFalse(a.check("download-edit-upload")[0])
         a.multipart("/", {}, ("conf", "limits.conf", conf.replace("burst = 20", "burst = 50").encode()))
         self.assertTrue(a.check("download-edit-upload")[0])
-        a.multipart("/", {}, ("conf", "limits.conf", conf.replace("burst = 20", "burst = 50").replace("120", "12").encode()))
-        self.assertFalse(a.check("download-edit-upload")[0])
+        a.multipart("/", {}, ("conf", "limits.conf", (conf.replace("burst = 20", "burst = 50") + "\n\n").encode()))
+        self.assertTrue(a.check("download-edit-upload")[0], "an editor's trailing newlines are fine")
+        edited = conf.replace("burst = 20", "burst = 50")
+        for wrong in (edited.replace("120", "12"), edited + "debug = true\n", edited.replace("# Acme rate limits\n", ""),
+                      edited + "filename = limits.conf\n", edited + "burst = 50\n"):
+            a.multipart("/", {}, ("conf", "limits.conf", wrong.encode()))
+            self.assertFalse(a.check("download-edit-upload")[0], wrong)
+
+    def test_cross_task_data_comes_from_the_server(self):
+        self.assertEqual(self.setup_content("terminal-token", "/home/app/bin/issue-token"), SRV.ISSUE_TOKEN)
+        self.assertEqual(TASKS["terminal-token"]["checks"][0]["fields"]["code"], SRV.TOKEN)
+        self.assertEqual(self.setup_content("csv-callback", "/home/app/Documents/contacts.csv"), SRV.contacts_csv())
+        want = next(c for c in SRV.CONTACTS if c[0] == "Dana Whitfield")
+        self.assertEqual(TASKS["csv-callback"]["checks"][0]["fields"], dict(zip(("name", "phone", "email"), want)))
 
     def test_key_is_shown_only_by_the_page_script(self):
         a = self.app("key")

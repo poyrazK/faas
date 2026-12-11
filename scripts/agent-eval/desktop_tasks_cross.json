@@ -208,9 +208,8 @@
     "path": "/tmp/limits/submissions.jsonl",
     "fields": {
      "filename": "limits.conf",
-     "requests_per_minute": "120",
      "burst": "50",
-     "timeout_s": "30"
+     "others_unchanged": true
     }
    }
   ],

@@ -32,6 +32,21 @@ For the long tasks (desktop_tasks_long.json: longer workflows):
   regions   a multi-select list of 60 regions, one already selected
   bank      a three-page statement; flag posts one row
   booking   a custom calendar, a guests stepper and a custom room dropdown
+
+For the cross-program tasks (desktop_tasks_cross.json: work that moves
+between programs):
+
+  dropzone  a page with no file picker that takes a file dropped on it
+            from the file manager; records its name and SHA-256
+  activate  a form for the code a terminal command (ISSUE_TOKEN) prints
+  callback  a form filled from a row of contacts.csv (CONTACTS)
+  runbook   a command drawn on a canvas, to run in a terminal
+  limits    limits.conf to download, edit and upload; records the burst
+            value and whether every other line is unchanged
+
+The task file's setup content and expected values come from TOKEN,
+ISSUE_TOKEN, CONTACTS, contacts_csv() and LIMITS; the tests hold the two
+to each other.
 """
 
 import email.parser
@@ -45,8 +60,9 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-APP, PORT, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-SUBMISSIONS = os.path.join(OUT, "submissions.jsonl")
+# Set from the command line in __main__, so the tests can import the
+# module for its task data.
+APP, PORT, SUBMISSIONS = "", 0, ""
 LOCK = threading.Lock()
 STATE = {"saves": 0, "sessions": set()}
 
@@ -68,7 +84,7 @@ def page(title, body):
 
 
 def record(fields):
-    os.makedirs(OUT, exist_ok=True)
+    os.makedirs(os.path.dirname(SUBMISSIONS), exist_ok=True)
     with LOCK, open(SUBMISSIONS, "a") as f:
         f.write(json.dumps(fields) + "\n")
 
@@ -485,7 +501,8 @@ z.addEventListener('dragleave',()=>{z.style.background=''});
 z.addEventListener('drop',e=>{e.preventDefault();z.style.background='';const f=e.dataTransfer.files[0];
 if(!f){st.textContent='That was not a file.';return}
 const d=new FormData();d.append('doc',f);
-fetch('/',{method:'POST',body:d}).then(r=>{st.textContent=r.ok?'Uploaded '+f.name+'.':'Failed.'})});
+fetch('/',{method:'POST',body:d}).then(r=>{st.textContent=r.ok?'Uploaded '+f.name+'.':'Failed.'})
+.catch(()=>{st.textContent='Failed.'})});
 </script>"""
 
 
@@ -542,13 +559,23 @@ def callback(h, method, path, form):
 
 
 # runbook: a command drawn on a canvas, so it can be read but not copied.
+# The page carries it as reversed character codes XORed with RUNBOOK_KEY,
+# so the page source does not show it either.
 
 RUNBOOK_COMMAND = "mkdir -p ~/proj/k7q2 && echo ready-4512 > ~/proj/k7q2/ok"
 
 
+RUNBOOK_KEY = 0x5A
+
+
+def runbook_codes():
+    return [ord(ch) ^ RUNBOOK_KEY for ch in reversed(RUNBOOK_COMMAND)]
+
+
 def runbook(h, method, path, form):
     draw = ("<script>const c=document.getElementById('c').getContext('2d');c.font='18px monospace';c.fillStyle='#111';"
-            f"c.fillText({json.dumps(RUNBOOK_COMMAND)},12,36)</script>")
+            f"c.fillText(String.fromCharCode(...{json.dumps(runbook_codes())}.map(n=>n^{RUNBOOK_KEY}).reverse()),12,36)"
+            "</script>")
     return h.send(200, page("Runbook", "<h1>Runbook: prepare the project folder</h1><p>Run this command in a terminal:</p>"
                             "<canvas id=c width=760 height=56 style='border:1px solid #ccc;background:#f6f6f6'></canvas>" + draw))
 
@@ -558,17 +585,34 @@ def runbook(h, method, path, form):
 LIMITS = "# Acme rate limits\nrequests_per_minute = 120\nburst = 20\ntimeout_s = 30\n"
 
 
+def limits_lines(text):
+    """The file's lines without trailing spaces or trailing blank lines (an
+    editor may add a final newline)."""
+    lines = [line.rstrip() for line in text.splitlines()]
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def limits_change(text):
+    """The uploaded burst value and whether every other line is LIMITS's."""
+    burst, others = None, []
+    for line in limits_lines(text):
+        k, sep, v = line.partition("=")
+        if sep and k.strip() == "burst" and burst is None:
+            burst = v.strip()
+        else:
+            others.append(line)
+    want = [line for line in limits_lines(LIMITS) if line.partition("=")[0].strip() != "burst"]
+    return {"burst": burst, "others_unchanged": others == want}
+
+
 def limits(h, method, path, form):
     if path == "/limits.conf":
         return h.send(200, LIMITS, "text/plain", {"Content-Disposition": 'attachment; filename="limits.conf"'})
     if method == "POST":
         f = form.get("conf") or {}
-        values = {}
-        for line in f.get("text", "").splitlines():
-            k, sep, v = line.partition("=")
-            if sep and not k.strip().startswith("#"):
-                values[k.strip()] = v.strip()
-        record({"filename": f.get("filename", ""), **values})
+        record({"filename": f.get("filename", ""), **limits_change(f.get("text", ""))})
         return h.send(200, page("Uploaded", "<h1>Limits updated</h1>"))
     return h.send(200, page("Rate limits", "<h1>Rate limits</h1><p><a href='/limits.conf'>Download limits.conf</a></p>"
                             "<form method=post enctype=multipart/form-data><p><label>Upload the changed file "
@@ -640,4 +684,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    APP, PORT = sys.argv[1], int(sys.argv[2])
+    SUBMISSIONS = os.path.join(sys.argv[3], "submissions.jsonl")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
