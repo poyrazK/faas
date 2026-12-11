@@ -48,7 +48,7 @@ def with_gregale_request_context(headers):
         current.reset(token)
 `
 
-const pythonSyncContextHandler = `import faas_sdk.release_context as rc
+const pythonSyncContextHandler = `import gregale.release_context as rc
 
 def handler(event, ctx):
     if event["path"] == "/stream":
@@ -63,7 +63,7 @@ def handler(event, ctx):
 `
 
 const pythonAsyncContextHandler = `import asyncio
-import faas_sdk.release_context as rc
+import gregale.release_context as rc
 
 async def handler(event, ctx):
     await asyncio.sleep(0.01)
@@ -159,7 +159,7 @@ func TestPythonFunctionAdapterRunsHandlersInTheSDKRequestContext(t *testing.T) {
 		{name: "async", handler: pythonAsyncContextHandler, paths: []string{"/", "/stream"}},
 	} {
 		dir := writeAdapterFiles(t, map[string]string{
-			"faas_sdk/__init__.py": "from . import release_context\n", "faas_sdk/release_context.py": fakePythonSDK,
+			"gregale/__init__.py": "from . import release_context\n", "gregale/release_context.py": fakePythonSDK,
 			".faas-handler.py": tc.handler, "handler.py": pythonFunctionAdapter,
 		})
 		// Concurrency 1 serves requests one by one; 2 shares the worker on

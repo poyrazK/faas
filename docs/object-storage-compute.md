@@ -55,7 +55,7 @@ With Python and [Boto3 configuration](https://docs.aws.amazon.com/boto3/latest/g
 ```python
 import boto3
 from botocore.config import Config
-from faas_sdk.preview.object_storage_runtime import ObjectStorageBinding
+from gregale.preview.object_storage_runtime import ObjectStorageBinding
 
 storage = ObjectStorageBinding("GREGALE_S3_ASSETS", lambda c: boto3.client(
     "s3", endpoint_url=c.endpoint, region_name=c.region,
@@ -185,12 +185,12 @@ it. Supply appropriate factory/readiness timeouts. SIGHUP requires a Unix runtim
 
 ### Synchronous Python reload coordinator
 
-Use `faas_sdk.secret_reload_runtime` with the binding configured above:
+Use `gregale.secret_reload_runtime` with the binding configured above:
 
 ```python
 import signal
 import threading
-from faas_sdk.secret_reload_runtime import SecretReloadCoordinator
+from gregale.secret_reload_runtime import SecretReloadCoordinator
 
 shutdown = threading.Event()
 reload = SecretReloadCoordinator([storage.secret_consumer()], cancel=shutdown)
@@ -229,16 +229,16 @@ Stopping does not join arbitrary callbacks or destroy previously acquired client
 
 ### Async Python clients and streaming
 
-Use `faas_sdk.preview.async_object_storage_runtime.AsyncObjectStorageBinding` with
-`faas_sdk.async_secret_reload_runtime.AsyncSecretReloadCoordinator` for
+Use `gregale.preview.async_object_storage_runtime.AsyncObjectStorageBinding` with
+`gregale.async_secret_reload_runtime.AsyncSecretReloadCoordinator` for
 loop-owned S3 libraries. The existing synchronous APIs remain unchanged. Core
 imports no database or S3 driver. Factories receive the same immutable explicit
 `ObjectStorageClientConfig`, including bucket, credentials, path addressing and
 `when_required` checksum settings, plus an async cancellation token.
 
 ```python
-from faas_sdk.preview.async_object_storage_runtime import AsyncObjectStorageBinding
-from faas_sdk.async_secret_reload_runtime import AsyncSecretReloadCoordinator
+from gregale.preview.async_object_storage_runtime import AsyncObjectStorageBinding
+from gregale.async_secret_reload_runtime import AsyncSecretReloadCoordinator
 
 # App-supplied async callbacks. validate(client, bucket, cancel) must complete a
 # readiness check and close any response body before returning None.

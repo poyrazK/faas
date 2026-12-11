@@ -126,7 +126,7 @@ func TestNodeAdapterServesWorkflowFunctions(t *testing.T) {
 	}
 }
 
-// The Python adapter runs handler(input, wf) under faas_sdk's real protocol
+// The Python adapter runs handler(input, wf) under gregale's real protocol
 // core: the first call runs the new step and reports its result.
 func TestPythonAdapterServesWorkflowFunctions(t *testing.T) {
 	bin, err := exec.LookPath("python3")
@@ -138,10 +138,10 @@ func TestPythonAdapterServesWorkflowFunctions(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := append(os.Environ(), "PYTHONPATH="+sdk)
-	check := exec.Command(bin, "-c", "import faas_sdk.workflows")
+	check := exec.Command(bin, "-c", "import gregale.workflows")
 	check.Env = env
 	if check.Run() != nil {
-		t.Skip("faas_sdk does not import here (its dependencies are not installed)")
+		t.Skip("gregale does not import here (its dependencies are not installed)")
 	}
 	dir := t.TempDir()
 	handler := "async def handler(input, wf):\n" +

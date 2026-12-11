@@ -44253,7 +44253,9 @@ CREATE TABLE public.compute_nodes (
     wake_breaker_open_until timestamp with time zone,
     wake_breaker_reason text,
     cpu_pressure_until timestamp with time zone,
+    forward_target_url text,
     CONSTRAINT compute_nodes_admission_ceiling_mb_check CHECK ((admission_ceiling_mb > 0)),
+    CONSTRAINT compute_nodes_forward_target_url_chk CHECK (((forward_target_url IS NULL) OR (forward_target_url ~ '^tcp://[^/[:space:]]+:[0-9]{1,5}$'::text))),
     CONSTRAINT compute_nodes_gateway_target_url_scheme_chk CHECK (((gateway_target_url IS NULL) OR (gateway_target_url ~ '^tcp://[^/:][^/]*:[0-9]+$'::text))),
     CONSTRAINT compute_nodes_last_recovery_outcome_chk CHECK (((last_recovery_outcome IS NULL) OR (last_recovery_outcome = ANY (ARRAY['succeeded'::text, 'failed'::text, 'partial'::text])))),
     CONSTRAINT compute_nodes_lifecycle_generation_check CHECK ((lifecycle_generation > 0)),
@@ -44352,6 +44354,13 @@ COMMENT ON COLUMN public.compute_nodes.cpu_model IS 'Host CPU signature <class>/
 --
 
 COMMENT ON COLUMN public.compute_nodes.edge_listener_heartbeat_at IS 'Last time this node''s gatewayd-internal edge-rule listener reported alive (database clock); NULL before its first report (ADR-091).';
+
+
+--
+-- Name: COLUMN compute_nodes.forward_target_url; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.compute_nodes.forward_target_url IS 'forwardd''s overlay target on this node (tcp://host:port), written by vmmd''s registration; NULL forwards through vmmd (connection-survival ADR §1).';
 
 
 --

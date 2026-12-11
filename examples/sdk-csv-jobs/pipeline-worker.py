@@ -8,9 +8,9 @@ import os
 import re
 from pathlib import Path
 
-from faas_sdk import JobContract, run_job_task
-from faas_sdk.job_runtime import job_hash
-from faas_sdk.preview import FaaSClient, FileOptions, read_pipeline_artifact
+from gregale import JobContract, run_job_task
+from gregale.job_runtime import job_hash
+from gregale.preview import FaaSClient, FileOptions, read_pipeline_artifact
 from worker import handler as import_handler
 
 

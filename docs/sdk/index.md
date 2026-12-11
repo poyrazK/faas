@@ -8,11 +8,12 @@ for the current install paths and what is still blocking release.
 |----------|-------------------------|------------------|---------------------------|------------------------------------|
 | Go       | `github.com/gregale-dev/gregale-go` | `faas`  | `sdk/go/internal/`        | hand-written (extracted from `pkg/api/` in PR 2) |
 | Node     | `@gregale/sdk-node`     | `@gregale/sdk-node` | `sdk/node/src/generated/` | `openapi-typescript-codegen@0.31.0` |
-| Python   | `gregale-sdk`           | `faas_sdk`       | `sdk/python/faas_sdk/`    | `openapi-python-client==0.29.0`     |
+| Python   | `gregale-sdk`           | `gregale`       | `sdk/python/gregale/`    | `openapi-python-client==0.29.0`     |
 
-The Python install name and import name differ on purpose (`pip install
-gregale-sdk` → `import faas_sdk`), because `faas-sdk` on PyPI is an unrelated
-package owned by Sonra Intelligence Ltd.
+The Python install name and import name differ (`pip install gregale-sdk` →
+`import gregale`). Never install `faas-sdk` from PyPI: it is an unrelated
+package owned by Sonra Intelligence Ltd. Before the first registry release the
+import name was `faas_sdk`; that name still works as a deprecated alias.
 
 All three consume the same canonical OpenAPI contract the apid daemon serves
 (`api/openapi.yaml`). Generated output is committed per ADR-013.

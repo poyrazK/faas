@@ -2,14 +2,14 @@ import json
 
 import httpx
 
-from faas_sdk.preview.api.workflows import (
+from gregale.preview.api.workflows import (
     get_stored_workflow_failure_policy,
     resume_stored_workflow_failure_pause,
     set_stored_workflow_failure_policy,
 )
-from faas_sdk.client import AuthenticatedClient
-from faas_sdk.preview.models.resume_stored_workflow_failure_pause_request import ResumeStoredWorkflowFailurePauseRequest
-from faas_sdk.preview.models.set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
+from gregale.client import AuthenticatedClient
+from gregale.preview.models.resume_stored_workflow_failure_pause_request import ResumeStoredWorkflowFailurePauseRequest
+from gregale.preview.models.set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
 
 
 def test_failure_policy_wire_preserves_false_and_generation():

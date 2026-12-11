@@ -1,8 +1,8 @@
-from faas_sdk.preview.api.workflows.start_stored_workflow_live_verification import _get_kwargs
-from faas_sdk.preview.models.stored_workflow_live_expectation import StoredWorkflowLiveExpectation
-from faas_sdk.preview.models.stored_workflow_live_verification import StoredWorkflowLiveVerification
-from faas_sdk.preview.models.stored_workflow_test_case import StoredWorkflowTestCase
-from faas_sdk.preview.models.start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
+from gregale.preview.api.workflows.start_stored_workflow_live_verification import _get_kwargs
+from gregale.preview.models.stored_workflow_live_expectation import StoredWorkflowLiveExpectation
+from gregale.preview.models.stored_workflow_live_verification import StoredWorkflowLiveVerification
+from gregale.preview.models.stored_workflow_test_case import StoredWorkflowTestCase
+from gregale.preview.models.start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
 
 
 def test_live_expectations_preserve_null_zero_and_large_numbers():
@@ -62,11 +62,11 @@ def test_live_start_requires_explicit_key_and_target_fences():
 def test_shared_suite_metadata_routes_and_missing_run_identity():
     from uuid import UUID
 
-    from faas_sdk.preview.api.workflows.get_stored_workflow_live_suite import _get_kwargs as get_kwargs
-    from faas_sdk.preview.api.workflows.list_stored_workflow_live_suites import _get_kwargs as list_kwargs
-    from faas_sdk.preview.api.workflows.save_stored_workflow_live_suite import _get_kwargs as save_kwargs
-    from faas_sdk.preview.models.stored_workflow_live_suite import StoredWorkflowLiveSuite
-    from faas_sdk.preview.models.save_stored_workflow_live_suite_request import SaveStoredWorkflowLiveSuiteRequest
+    from gregale.preview.api.workflows.get_stored_workflow_live_suite import _get_kwargs as get_kwargs
+    from gregale.preview.api.workflows.list_stored_workflow_live_suites import _get_kwargs as list_kwargs
+    from gregale.preview.api.workflows.save_stored_workflow_live_suite import _get_kwargs as save_kwargs
+    from gregale.preview.models.stored_workflow_live_suite import StoredWorkflowLiveSuite
+    from gregale.preview.models.save_stored_workflow_live_suite_request import SaveStoredWorkflowLiveSuiteRequest
 
     suite_id = UUID("00000000-0000-4000-8000-000000000010")
     run_id = "00000000-0000-4000-8000-000000000011"
@@ -119,8 +119,8 @@ def test_shared_suite_metadata_routes_and_missing_run_identity():
 def test_suite_comparison_reads_explicit_pair_and_preserves_unknown_evidence():
     from uuid import UUID
 
-    from faas_sdk.preview.api.workflows.compare_stored_workflow_live_suites import _get_kwargs
-    from faas_sdk.preview.models.stored_workflow_live_suite_comparison import StoredWorkflowLiveSuiteComparison
+    from gregale.preview.api.workflows.compare_stored_workflow_live_suites import _get_kwargs
+    from gregale.preview.models.stored_workflow_live_suite_comparison import StoredWorkflowLiveSuiteComparison
 
     candidate = UUID("00000000-0000-4000-8000-000000000001")
     baseline = UUID("00000000-0000-4000-8000-000000000002")
@@ -169,11 +169,11 @@ def test_suite_comparison_reads_explicit_pair_and_preserves_unknown_evidence():
 def test_managed_suites_preserve_target_and_explicit_continuation():
     from uuid import UUID
 
-    from faas_sdk.preview.api.workflows.advance_stored_workflow_live_suite import _get_kwargs as advance_kwargs
-    from faas_sdk.preview.api.workflows.start_stored_workflow_live_suite import _get_kwargs as start_kwargs
-    from faas_sdk.preview.models.advance_stored_workflow_live_suite_request import AdvanceStoredWorkflowLiveSuiteRequest
-    from faas_sdk.preview.models.stored_workflow_live_suite_summary import StoredWorkflowLiveSuiteSummary
-    from faas_sdk.preview.models.start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
+    from gregale.preview.api.workflows.advance_stored_workflow_live_suite import _get_kwargs as advance_kwargs
+    from gregale.preview.api.workflows.start_stored_workflow_live_suite import _get_kwargs as start_kwargs
+    from gregale.preview.models.advance_stored_workflow_live_suite_request import AdvanceStoredWorkflowLiveSuiteRequest
+    from gregale.preview.models.stored_workflow_live_suite_summary import StoredWorkflowLiveSuiteSummary
+    from gregale.preview.models.start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 
     suite_id = UUID("0199e820-0000-7000-8000-000000000010")
     body = {
@@ -212,12 +212,12 @@ def test_managed_suites_preserve_target_and_explicit_continuation():
 def test_named_baselines_preserve_explicit_promotion_and_audit_receipts():
     from uuid import UUID
 
-    from faas_sdk.preview.api.workflows.get_stored_workflow_live_baseline import _get_kwargs as get_head
-    from faas_sdk.preview.api.workflows.get_stored_workflow_live_baseline_history import _get_kwargs as get_history
-    from faas_sdk.preview.api.workflows.promote_stored_workflow_live_baseline import _get_kwargs as promote
-    from faas_sdk.preview.models.stored_workflow_live_baseline import StoredWorkflowLiveBaseline
-    from faas_sdk.preview.models.stored_workflow_live_baseline_history import StoredWorkflowLiveBaselineHistory
-    from faas_sdk.preview.models.promote_stored_workflow_live_baseline_request import PromoteStoredWorkflowLiveBaselineRequest
+    from gregale.preview.api.workflows.get_stored_workflow_live_baseline import _get_kwargs as get_head
+    from gregale.preview.api.workflows.get_stored_workflow_live_baseline_history import _get_kwargs as get_history
+    from gregale.preview.api.workflows.promote_stored_workflow_live_baseline import _get_kwargs as promote
+    from gregale.preview.models.stored_workflow_live_baseline import StoredWorkflowLiveBaseline
+    from gregale.preview.models.stored_workflow_live_baseline_history import StoredWorkflowLiveBaselineHistory
+    from gregale.preview.models.promote_stored_workflow_live_baseline_request import PromoteStoredWorkflowLiveBaselineRequest
 
     promotion_id = UUID("00000000-0000-4000-8000-000000000020")
     suite_id = "00000000-0000-4000-8000-000000000010"
@@ -268,8 +268,8 @@ def test_named_baselines_preserve_explicit_promotion_and_audit_receipts():
     history = {"promotions": [receipt]}
     assert StoredWorkflowLiveBaselineHistory.from_dict(history).to_dict() == history
 
-    from faas_sdk.preview.api.workflows.list_stored_workflow_live_baselines import _get_kwargs as list_baselines
-    from faas_sdk.preview.models.list_stored_workflow_live_baselines_response import ListStoredWorkflowLiveBaselinesResponse
+    from gregale.preview.api.workflows.list_stored_workflow_live_baselines import _get_kwargs as list_baselines
+    from gregale.preview.models.list_stored_workflow_live_baselines_response import ListStoredWorkflowLiveBaselinesResponse
 
     listing = list_baselines("billing", "case/report")
     assert listing["method"] == "get"
@@ -294,10 +294,10 @@ def test_named_baselines_preserve_explicit_promotion_and_audit_receipts():
 
 
 def test_baseline_retirement_request_and_history_roundtrip():
-    from faas_sdk.preview.api.workflows.retire_stored_workflow_live_baseline import _get_kwargs
-    from faas_sdk.preview.models.stored_workflow_live_baseline_history import StoredWorkflowLiveBaselineHistory
-    from faas_sdk.preview.models.stored_workflow_live_baseline_retirement import StoredWorkflowLiveBaselineRetirement
-    from faas_sdk.preview.models.retire_stored_workflow_live_baseline_request import RetireStoredWorkflowLiveBaselineRequest
+    from gregale.preview.api.workflows.retire_stored_workflow_live_baseline import _get_kwargs
+    from gregale.preview.models.stored_workflow_live_baseline_history import StoredWorkflowLiveBaselineHistory
+    from gregale.preview.models.stored_workflow_live_baseline_retirement import StoredWorkflowLiveBaselineRetirement
+    from gregale.preview.models.retire_stored_workflow_live_baseline_request import RetireStoredWorkflowLiveBaselineRequest
 
     identity = "00000000-0000-4000-8000-000000000014"
     request = RetireStoredWorkflowLiveBaselineRequest(expected_revision=3)
