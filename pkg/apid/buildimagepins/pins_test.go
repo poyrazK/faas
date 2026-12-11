@@ -32,6 +32,8 @@ func (builtStore) ListReplacedBuiltDeployments(context.Context, time.Time, int) 
 
 func (builtStore) RetireBuiltDeployment(context.Context, string) (bool, error) { return false, nil }
 
+func (builtStore) BuildImagePinned(context.Context, string) (bool, error) { return false, nil }
+
 func (f fakeStore) ListApps(context.Context, string) ([]state.App, error) { return f.apps, nil }
 
 func (f fakeStore) LiveDeploymentForScope(_ context.Context, appID, _ string) (state.Deployment, error) {
