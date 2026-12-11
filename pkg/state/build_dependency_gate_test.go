@@ -264,3 +264,72 @@ func TestMigrationBuildWaitRejectsMissingForeignAndOtherScopeTargets(t *testing.
 		}
 	}
 }
+
+// adr: 20261209221722 — an image pin waits for the pinned deployment's build,
+// not for it to serve, and works outside the default scope.
+func TestImageBuildDependencyGate(t *testing.T) {
+	for _, backend := range []string{"memory", "postgres"} {
+		for _, scenario := range []string{"built", "waiting", "failed", "api-pin-in-staging"} {
+			t.Run(backend+"/"+scenario, func(t *testing.T) {
+				s, web, _, _, _ := buildWaitFixture(t, backend, false)
+				base, err := s.CreateApp(t.Context(), state.App{AccountID: web.AccountID, ProjectID: web.ProjectID, Slug: "wait-base-" + backend, WorkloadName: "base", Type: state.AppTypeApp, WorkloadClass: state.WorkloadClassHTTP})
+				if err != nil {
+					t.Fatal(err)
+				}
+				dep, err := s.CreateDeployment(t.Context(), state.Deployment{AppID: base.ID, Kind: state.DeploymentKindDockerfile, Scope: "staging"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				depBuild, err := s.CreateBuild(t.Context(), dep.ID, state.DeploymentKindDockerfile, 0, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				pin := state.DeploymentDependencyPin{Service: "base", AppID: base.ID, DeploymentID: dep.ID, Kind: state.DependencyPinImage}
+				if scenario == "api-pin-in-staging" {
+					pin.Kind = ""
+				}
+				candidate, err := s.CreateDeployment(t.Context(), state.Deployment{AppID: web.ID, Kind: state.DeploymentKindDockerfile, Scope: "staging", BuildDependencies: []state.DeploymentDependencyPin{pin}})
+				if scenario == "api-pin-in-staging" {
+					if !errors.Is(err, state.ErrInvalidArgument) {
+						t.Fatalf("API pin outside the default scope: %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				build, err := s.CreateBuild(t.Context(), candidate.ID, state.DeploymentKindDockerfile, 0, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, code := "waiting", ""
+				switch scenario {
+				case "built":
+					if _, err := s.ClaimQueuedBuild(t.Context(), depBuild.ID); err != nil {
+						t.Fatal(err)
+					}
+					if err := s.UpdateBuildStatus(t.Context(), depBuild.ID, state.BuildSucceeded, "", true, true); err != nil {
+						t.Fatal(err)
+					}
+					want = "ready"
+				case "failed":
+					if _, err := s.SetDeploymentFailed(t.Context(), dep.ID, "test_failure", "test"); err != nil {
+						t.Fatal(err)
+					}
+					want, code = "failed", "build_dependency_failed"
+				}
+				claim, err := s.ClaimQueuedBuild(t.Context(), build.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				gate, err := s.(state.BuildDependencyGateStore).CheckBuildDependencies(t.Context(), claim, time.Now())
+				if err != nil || gate.Status != want || gate.Code != code && code != "" {
+					t.Fatalf("gate = %+v, %v; want %s %s", gate, err, want, code)
+				}
+				if scenario == "waiting" && gate.Blocker != `Waiting for service "base" to build the image this build reads.` {
+					t.Fatalf("blocker = %q", gate.Blocker)
+				}
+			})
+		}
+	}
+}

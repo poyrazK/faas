@@ -18952,7 +18952,7 @@ SELECT EXISTS(SELECT 1 FROM environment_gitops_effects WHERE source_id=$1::uuid 
      AND ((g.generation=s.generation AND g.intent_version=s.intent_version AND g.revision_id=s.approved_revision_id)
        OR EXISTS(SELECT 1 FROM jsonb_array_elements(g.members) member
          JOIN deployments d ON d.id=(member->>'candidate_deployment_id')::uuid
-         WHERE d.status NOT IN ('failed','superseded','cancelled')
+         WHERE d.status NOT IN ('failed','superseded','cancelled','built')
            AND NOT (d.status IN ('snapshotting','live') AND (coalesce(d.rootfs_path,'')<>'' OR coalesce(d.rootfs_key,'')<>'')))))
  OR EXISTS(SELECT 1 FROM environment_qualification_executions e
    LEFT JOIN instances i ON i.id=e.instance_id

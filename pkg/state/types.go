@@ -161,6 +161,11 @@ const (
 	// schema CHECK constraint migrations/00360 widens to accept
 	// this value.
 	DeployCancelled DeploymentStatus = "cancelled"
+	// DeployBuilt is the terminal exit of a build-only deployment: a Compose
+	// service other builds read as service:<name> and that never serves
+	// (ADR-20261209221722 amendment 2). Its image is built and kept; nothing
+	// images, snapshots, routes or bills it.
+	DeployBuilt DeploymentStatus = "built"
 )
 
 // IsTerminal reports whether the status is a terminal exit
@@ -170,7 +175,7 @@ const (
 // that can move it to DeploySuperseded.
 func (s DeploymentStatus) IsTerminal() bool {
 	switch s {
-	case DeployFailed, DeploySuperseded, DeployCancelled:
+	case DeployFailed, DeploySuperseded, DeployCancelled, DeployBuilt:
 		return true
 	}
 	return false
@@ -3637,6 +3642,10 @@ type BuildProvenance struct {
 	// DevPatch is the builder's ADR-740 source map. Nil for builds whose
 	// guest did not report one.
 	DevPatch *api.DevPatchSourceMap
+	// BuildOnly tells CompleteBuild to end the deployment as DeployBuilt: its
+	// image is built and kept, and nothing images or runs it
+	// (ADR-20261209221722 amendment 2). Not stored with the provenance.
+	BuildOnly bool
 }
 
 // CustomDomainCertStatus is the durable TLS lifecycle for a legacy custom

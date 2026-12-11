@@ -65,7 +65,43 @@ func CreateBuildDrive1(ctx context.Context, dest string, m api.BuildManifest, so
 func createBuildDrive1(ctx context.Context, dest string, m api.BuildManifest, sourcePath, dependencyCache string) (bool, error) {
 	return createBuildDrive1WithCacheStager(ctx, dest, m, sourcePath, "", dependencyCache, func(src, dst string, maxBytes int64) error {
 		return stageDependencyCacheForDrive(src, dst, maxBytes, os.Link)
-	})
+	}, nil)
+}
+
+// stageServiceContextArchives places each service context image
+// (ADR-20261209221722) where the guest reads it, linked when the download
+// shares the staging filesystem and copied otherwise.
+func stageServiceContextArchives(root string, archives map[int]string) error {
+	for i, src := range archives {
+		dst := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(api.DockerfileBuildServiceContextArchive(i), "/")))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		if err := os.Link(src, dst); err == nil {
+			continue
+		}
+		if err := copyRegularFile(src, dst); err != nil {
+			return fmt.Errorf("stage service image %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func copyRegularFile(src, dst string) error {
+	in, err := os.Open(src) //nolint:forbidigo // a builderd download under its own cache dir, not a customer path
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 type dependencyCacheStager func(src, dst string, maxBytes int64) error
@@ -73,7 +109,7 @@ type dependencyCacheStager func(src, dst string, maxBytes int64) error
 // createBuildDrive1WithCacheStager keeps the cache snapshot boundary injectable
 // so VMMDriver can serialize it against cache publication without holding that
 // lock across source staging or the comparatively expensive mke2fs operation.
-func createBuildDrive1WithCacheStager(ctx context.Context, dest string, m api.BuildManifest, sourcePath, sourceSHA256, dependencyCache string, stageCache dependencyCacheStager) (bool, error) {
+func createBuildDrive1WithCacheStager(ctx context.Context, dest string, m api.BuildManifest, sourcePath, sourceSHA256, dependencyCache string, stageCache dependencyCacheStager, serviceContexts map[int]string) (bool, error) {
 	if dest == "" {
 		return false, fmt.Errorf("builderd: empty drive1 path")
 	}
@@ -143,6 +179,9 @@ func createBuildDrive1WithCacheStager(ctx context.Context, dest string, m api.Bu
 	}
 	if err := writeBuildEntropy(mp); err != nil {
 		return false, fmt.Errorf("builderd: write entropy seed: %w", err)
+	}
+	if err := stageServiceContextArchives(mp, serviceContexts); err != nil {
+		return false, fmt.Errorf("builderd: %w", err)
 	}
 	// guest-init mounts drive1 at /overlay and uses /overlay/upper as the
 	// overlay upperdir. Put the build manifest and source below upper/ so they
