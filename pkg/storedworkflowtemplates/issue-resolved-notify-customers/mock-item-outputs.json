@@ -1,0 +1,13 @@
+{
+  "notify": [
+    {
+      "status": 200,
+      "body": {
+        "organization": "11111111-2222-4333-8444-555555555555",
+        "roles": ["owner", "admin"],
+        "sent": 2
+      }
+    },
+    null
+  ]
+}
