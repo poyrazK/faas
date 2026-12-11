@@ -3913,8 +3913,9 @@ order by p.account_id, p.install_id;
 -- Returns the full row (with created_at server-stamped).
 insert into oidc_exchanged_tokens
     (id, account_id, token_hash, expires_at, issuer_url, subject,
-     audience, jti, scopes, app_id, github_push)
-values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, sqlc.narg(app_id)::uuid, sqlc.narg(github_push)::jsonb)
+     audience, jti, scopes, app_id, github_push, agent_key_id)
+values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, sqlc.narg(app_id)::uuid, sqlc.narg(github_push)::jsonb,
+        sqlc.narg(agent_key_id)::uuid)
 returning id, account_id, token_hash, expires_at, issuer_url,
           subject, audience, coalesce(jti, '') as jti, scopes,
           created_at;
@@ -3923,12 +3924,17 @@ returning id, account_id, token_hash, expires_at, issuer_url,
 -- Bearer hot-path lookup. Filters past-TTL rows out at the SQL
 -- layer so the pg contract is "WHERE expires_at > NOW()". The
 -- MemStore mirror in pkg/state/memstore.go lazy-deletes instead.
-select id, account_id, token_hash, expires_at, issuer_url, subject,
-       audience, coalesce(jti, '') as jti, scopes, created_at,
-       coalesce(app_id::text, '')::text as app_id, github_push
-from oidc_exchanged_tokens
-where token_hash = $1
-  and expires_at > now();
+-- A keyless CI run token (ADR-20261211105719) also returns its agent key's
+-- stored hash, which the store authenticates the key by.
+select t.id, t.account_id, t.token_hash, t.expires_at, t.issuer_url, t.subject,
+       t.audience, coalesce(t.jti, '') as jti, t.scopes, t.created_at,
+       coalesce(t.app_id::text, '')::text as app_id, t.github_push,
+       coalesce(t.agent_key_id::text, '')::text as agent_key_id,
+       k.key_sha256 as agent_key_hash
+from oidc_exchanged_tokens t
+left join api_keys k on k.id = t.agent_key_id
+where t.token_hash = $1
+  and t.expires_at > now();
 
 -- name: DeleteOIDCExchangedToken :exec
 -- Operator-driven revoke path (PR-C). Returns 0 rows on miss;

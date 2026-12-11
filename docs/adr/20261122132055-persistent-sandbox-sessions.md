@@ -335,6 +335,38 @@ gateway holds no database credentials and signs nothing, so it asks apid.
 
 **Evidence before step 2 turns on:** a metal test that starts a session, restarts vmmd, reattaches and finds its workspace file and non-decreasing usage, then a leakcheck. After that, a production check that a session survives a release rollout.
 
+**Step 2, node side as built (`pkg/fcvm`, dark).**
+
+- **Switch.** `Manager.WithSandboxAdoption`. vmmd reads it from `FAAS_VMMD_ADOPT_SANDBOX_SESSIONS` (owner side below).
+- **Marked by the owner.** A session is journaled as kind `sandbox` only while its owner has marked it adoptable (`SetSandboxAdoptable` with the owner's opaque state). Clearing the mark rewrites the record before the call returns, so a task never starts in a VM whose record still says adoptable. Every other session stays kind `execution` and is killed at a restart, as before.
+- **Block.** Sandbox id, network mode, web allow and deny lists, the granted domains, and the owner's state. Adoption decodes it strictly and kills a session whose block has a field it does not know.
+- **Not adoptable here.** A session on the agent tunnel (its registration is not journaled) is never marked. A session whose record carries an interrupted pause or fork capture (operation `park` or `snapshot`) or stop is killed. An interrupted freeze or thaw resumes, as for apps.
+- **Adopted.** The successor restores the session id, the mode's egress (fixed ports, DNS gating, guest MAC), the domain sets and the owner's state, and checks that the surviving namespace is DNS-gated. A quiet-paused session is resumed. No probe loops start: `Wake` starts none for a session. `AdoptedSandboxes` lists the adopted sessions for the owner.
+- **Metal.** `TestMetalAdoptionKinds/sandbox_session_adopted_running`: a session writes a file, its vmmd is SIGKILLed, the successor adopts it running, lists it with its state, and reads the file back; then a leakcheck.
+
+**Step 2, owner side as built (`pkg/vmmdgrpc`, `cmd/vmmd`, dark).**
+
+- **Switch.** vmmd's `adopt_sandbox_sessions` (`FAAS_VMMD_ADOPT_SANDBOX_SESSIONS`), off by default; needs `adopt_running_vms`. Ansible renders it (step 4).
+- **Marked.** A booted session is marked adoptable when its start is detachable and it has no task, no egress proxy, no credential broker, no recording and no read-write profile; their state is not journaled, so those are evacuated as before. The owner state is the start request with its commands, sealed proxy and snapshot cleared, the boot method, the volume backup interval, the domain log flag and a usage baseline.
+- **Stop.** Before evacuating, a stopping vmmd hands each marked session over: it records one usage snapshot as the successor's base, sends the domain log and that same snapshot, and ends the stream `Unavailable` without destroying the VM. A marked session already detached is handed over too. Evacuation and the destroy of detached VMs then skip them. A session with a pause, fork capture or volume backup in flight is not handed over but evacuated, and a handover fences new pauses and forks. A reattach that reaches the stopping vmmd for a handed-off session answers `Unavailable`, so agentd tries again against the successor. The VM's time from the handover to the successor's meter start (the evacuation wait and the restart) is not metered.
+- **Start.** After adopting, before serving, vmmd rebuilds each adopted session's activity (actions, volume backups, domain log, a meter that continues the recorded usage) and keeps it detached for `SandboxReattachGraceSec`. agentd's reattach takes it over as after a lost stream. A state it cannot read (another version, an unknown field, another session) destroys the VM.
+- **Not yet:** ephemeral sessions until step 3 is on; after a crash (no handover) the successor's meter continues from the last recorded baseline, zero for a session never handed over, so the store ignores its records until they pass the total reported before the crash.
+
+**Step 3 as built (control plane, dark).**
+
+- **Switch.** `FAAS_SANDBOX_EPHEMERAL_DETACH=1` on agentd and schedd, off by default. Set both, and before any node turns on step 2.
+- **schedd.** An ephemeral session without a task boots detachable, as a persistent one, and its reattach is accepted. A session with a task never is.
+- **agentd.** An ephemeral session without a task whose stream ends `Unavailable` while ready is left for a reattach instead of failing `vm_lost`. The lease sweep keeps it within `SandboxReattachGraceSec` past its lease, and the detached-session claim takes it over (`FailExpiredLiveSandboxSessions` and `ClaimDetachedSandboxSession` take an `ephemeral_detach` argument; no migration). A reattach that finds no VM ends it `vm_lost`, as before.
+- **Mixed switches.** schedd on and agentd off: the VM waits the grace on its node, then is destroyed, and the session ends with its stream as before. agentd on and schedd off: the reattach is refused as invalid and the session ends `vm_lost`.
+
+**Step 4 as built (rollout plumbing, all off).**
+
+- **vmmd.** `vmmd_adopt_sandbox_sessions` (default false, needs `vmmd_adopt_running_vms`) renders `FAAS_VMMD_ADOPT_SANDBOX_SESSIONS` in the role's `99-faas-adoption.conf` and node_join's `zz-faas-adoption.conf`, and in the environment of both adoption checks, so the candidate judges sessions as the restarted vmmd will.
+- **agentd.** `faas_agentd_sandbox_ephemeral_detach` (default false) renders `FAAS_SANDBOX_EPHEMERAL_DETACH` in `50-faas-agentd.conf`. schedd's copy is set in its agent drop-in, like its other sandbox switches.
+- **Adoption check.** `vmmd adoption-check` reports `sandboxes`, the sessions the candidate adopts; a session it would kill is listed in `killed` and does not force a drain.
+- **Metal evidence** (2026-12-10, gregale-test: AWS nested KVM, Firecracker 1.10.0): `TestMetalAdoptionKinds` sandbox, warm-spare and app-task scenarios PASS on 6c54c2f39e plus the role-unit env fix; the old vmmd is SIGKILLed and the successor adopts the session `Running` in 8 ms, lists it with its owner's state, and reads the file written before the restart. leakcheck clean. Rerun after the review fixes (08ec3a3ad9) with a registries-networked session added (`networked_sandbox_session_adopted_running`): all four scenarios PASS, the networked session's DNS-gated egress restored from the live nft sets; leakcheck clean.
+- **Turning on.** Once rc.402 is every node's rollback floor: agentd and schedd first, then one node's vmmd switch (host_vars), then the rest.
+
 ### Amendment: pause captures uploaded as memory deltas (2026-12-10)
 
 A pause answers once its capture is on the node (§2, `durability: node`); the background upload then sends the whole memory image, about 2 GB for a desktop, even when the guest changed tens of MB since its last resume. The desktop capture bench (ADR-20261124075005 amendment 6) measured later diffs of 29–74 MB against 2 GB images. The upload's size sets how long a session stays `durability: node`, what the shared store holds and bills (§8), and what a resume on another node downloads. Owner decisions, 2026-12-10: upload a pause capture's memory as a delta against the session's previous capture, keep the chain bounded, sandbox captures only.

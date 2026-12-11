@@ -16,8 +16,9 @@ class OIDCExchangeResponse:
     """Body for `POST /v1/auth/oidc/exchange` success response."""
 
     bearer: str
-    """Opaque bearer, format `fp_oidc_<48 hex>`. Use in `Authorization: Bearer …` on routes allowed by the returned
-    scope profile."""
+    """Opaque bearer, format `fp_oidc_<48 hex>`, or `fp_run_<48 hex>` for the `agent` capability. Use in
+    `Authorization: Bearer …` on routes allowed by the returned scope profile, or, for a run token, as its agent
+    key."""
     expires_in: int
     """Seconds until the bearer expires (300 today)."""
     token_id: str
