@@ -6,7 +6,7 @@ import "github.com/onebox-faas/faas/pkg/api"
 // app_webhooks_scope_chk constraint. Account receivers must opt in to a
 // non-empty subset of release and environment events, never a wildcard.
 func validAccountReleaseWebhookFilter(events []string) bool {
-	if len(events) == 0 || len(events) > len(api.AllowedAccountReleaseWebhookEvents)+len(api.AllowedAccountAgentWebhookEvents)+len(api.AllowedAccountRunWebhookEvents) {
+	if len(events) == 0 || len(events) > api.AccountWebhookEventFilterMax {
 		return false
 	}
 	seen := make(map[string]struct{}, len(events))
@@ -16,7 +16,11 @@ func validAccountReleaseWebhookFilter(events []string) bool {
 			AppWebhookEventRolloutCompleted, AppWebhookEventRolloutAborted, AppWebhookEventEnvironmentGitOpsChanged,
 			AppWebhookEvent(api.AgentRunFinishedWebhookEvent), AppWebhookEvent(api.AgentRunApprovalRequestedWebhookEvent),
 			AppWebhookEvent(api.AgentApprovalRequestedWebhookEvent), AppWebhookEvent(api.AgentApprovalApprovedWebhookEvent),
-			AppWebhookEvent(api.AgentApprovalDeniedWebhookEvent):
+			AppWebhookEvent(api.AgentApprovalDeniedWebhookEvent),
+			AppWebhookEvent(api.SandboxEventReady), AppWebhookEvent(api.SandboxEventPaused),
+			AppWebhookEvent(api.SandboxEventResumed), AppWebhookEvent(api.SandboxEventEnded),
+			AppWebhookEvent(api.SandboxEventJobFinished), AppWebhookEvent(api.SandboxEventActionFinished),
+			AppWebhookEvent(api.SandboxEventRecordingFinished):
 		default:
 			return false
 		}

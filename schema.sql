@@ -27666,7 +27666,7 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
-                            'gregale.domains') $$;
+                            'gregale.domains', 'gregale.sandboxes') $$;
 
 
 --
@@ -30382,6 +30382,152 @@ BEGIN
     PERFORM publish_platform_event(OLD.account_id, 'gregale.product', 'product.customer.overdue_unblocked',
         jsonb_build_object('app_id', OLD.app_id, 'tenant_id', OLD.tenant_id, 'document_id', OLD.document_id),
         NULL, 'app:' || OLD.app_id::text);
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_sandbox_action_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_action_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- An action ended while still pending (EndOpenSandboxActions, as its
+    -- session ends or is claimed again) never ran: nothing finished.
+    IF NEW.state <> 'done' OR OLD.state IN ('done', 'pending') THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_sandbox_event(NEW.account_id, 'sandbox.action.finished', jsonb_build_object(
+        'sandbox_id', NEW.session_id,
+        'action_id', NEW.id,
+        'kind', NEW.kind,
+        'exit_code', NEW.exit_code,
+        'labels', (SELECT s.labels FROM sandbox_sessions s WHERE s.id = NEW.session_id)));
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_sandbox_event(uuid, text, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_event(p_account uuid, p_type text, p_data jsonb) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    event_id uuid := gen_random_uuid();
+    payload jsonb := jsonb_strip_nulls(p_data);
+BEGIN
+    IF payload->'labels' = '{}'::jsonb THEN
+        payload := payload - 'labels';
+    END IF;
+    INSERT INTO events (actor, kind, subject, data, at)
+    VALUES ('platform', 'event.published', p_account,
+            jsonb_build_object(
+                'specversion', '1.0',
+                'id', event_id::text,
+                'source', 'gregale.sandboxes',
+                'type', p_type,
+                'time', now(),
+                'datacontenttype', 'application/json',
+                'accountid', p_account::text)
+            || jsonb_build_object('data', payload),
+            now());
+    INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
+    SELECT w.id, NULL, w.account_id, p_type, payload, event_id
+      FROM app_webhooks w
+     WHERE w.account_id = p_account AND w.scope = 'account' AND w.enabled
+       AND p_type = ANY(w.event_filter)
+    ON CONFLICT DO NOTHING;
+END;
+$$;
+
+
+--
+-- Name: publish_sandbox_job_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_job_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.state IS NOT DISTINCT FROM OLD.state
+       OR NEW.state NOT IN ('succeeded', 'failed', 'cancelled')
+       OR OLD.state IN ('succeeded', 'failed', 'cancelled') THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_sandbox_event(NEW.account_id, 'sandbox.job.finished', jsonb_build_object(
+        'sandbox_id', NEW.sandbox_id,
+        'job_id', NEW.id,
+        'state', NEW.state,
+        'exit_code', CASE WHEN jsonb_typeof(NEW.progress->'exit_code') = 'number' THEN NEW.progress->'exit_code' END,
+        'signal', CASE WHEN jsonb_typeof(NEW.progress->'signal') = 'number' THEN NEW.progress->'signal' END,
+        'failure_code', NULLIF(NEW.progress->'failure'->>'code', ''),
+        'failure_phase', NULLIF(NEW.progress->'failure'->>'phase', ''),
+        'labels', (SELECT s.labels FROM sandbox_sessions s WHERE s.id = NEW.sandbox_id)));
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_sandbox_recording_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_recording_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.state <> 'finished' OR OLD.state = 'finished' THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_sandbox_event(NEW.account_id, 'sandbox.recording.finished', jsonb_build_object(
+        'sandbox_id', NEW.sandbox_id,
+        'recording_id', NEW.id,
+        'labels', (SELECT s.labels FROM sandbox_sessions s WHERE s.id = NEW.sandbox_id)));
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_sandbox_session_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_session_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    typ text;
+    base jsonb;
+BEGIN
+    IF NEW.state IS NOT DISTINCT FROM OLD.state THEN
+        RETURN NULL;
+    END IF;
+    IF NEW.state = 'ready' AND OLD.state IN ('queued', 'starting') THEN
+        typ := 'sandbox.ready';
+    ELSIF NEW.state = 'ready' AND OLD.state IN ('paused', 'resuming') THEN
+        typ := 'sandbox.resumed';
+    ELSIF NEW.state = 'paused' AND OLD.state <> 'resuming' THEN
+        -- A resume whose lease ran out goes back to paused
+        -- (ReturnExpiredResumingSandboxSessions): still the same pause.
+        typ := 'sandbox.paused';
+    ELSIF NEW.state IN ('closed', 'expired', 'failed') AND OLD.state NOT IN ('closed', 'expired', 'failed') THEN
+        typ := 'sandbox.ended';
+    ELSE
+        RETURN NULL;
+    END IF;
+    base := jsonb_build_object('sandbox_id', NEW.id, 'labels', NEW.labels);
+    IF typ = 'sandbox.ended' THEN
+        base := base || jsonb_build_object('state', NEW.state, 'outcome_code', NEW.outcome_code);
+    ELSE
+        base := base || jsonb_build_object('kind', NEW.kind, 'preset', NEW.preset, 'forked_from', NEW.forked_from);
+    END IF;
+    PERFORM publish_sandbox_event(NEW.account_id, typ, base);
     RETURN NULL;
 END;
 $$;
@@ -41775,7 +41921,7 @@ CREATE TABLE public.app_webhooks (
     data_change_filter jsonb,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 12)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
 
@@ -115653,10 +115799,31 @@ CREATE TRIGGER runtime_upgrade_verification_guard BEFORE INSERT OR UPDATE ON pub
 
 
 --
+-- Name: sandbox_actions sandbox_actions_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_actions_platform_events AFTER UPDATE OF state ON public.sandbox_actions FOR EACH ROW EXECUTE FUNCTION public.publish_sandbox_action_events();
+
+
+--
 -- Name: sandbox_sessions sandbox_boot_artifact_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER sandbox_boot_artifact_guard BEFORE INSERT OR UPDATE OF pinned_template_rootfs_key, pinned_registry_rootfs_key ON public.sandbox_sessions FOR EACH ROW EXECUTE FUNCTION public.guard_sandbox_boot_artifacts();
+
+
+--
+-- Name: sandbox_browser_recordings sandbox_browser_recordings_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_browser_recordings_platform_events AFTER UPDATE OF state ON public.sandbox_browser_recordings FOR EACH ROW EXECUTE FUNCTION public.publish_sandbox_recording_events();
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_jobs_platform_events AFTER UPDATE OF state ON public.sandbox_jobs FOR EACH ROW EXECUTE FUNCTION public.publish_sandbox_job_events();
 
 
 --
@@ -115671,6 +115838,13 @@ CREATE TRIGGER sandbox_session_claimable_notify AFTER INSERT ON public.sandbox_s
 --
 
 CREATE TRIGGER sandbox_session_claimable_update_notify AFTER UPDATE OF state, resume_requested_at ON public.sandbox_sessions FOR EACH ROW WHEN (((old.state <> ALL (ARRAY['starting'::text, 'resuming'::text])) AND (((new.state = 'queued'::text) AND (old.state <> 'queued'::text)) OR ((new.state = 'paused'::text) AND (new.resume_requested_at IS NOT NULL) AND ((old.state <> 'paused'::text) OR (old.resume_requested_at IS NULL)) AND ((new.resume_not_before IS NULL) OR (new.resume_not_before <= now())))))) EXECUTE FUNCTION public.notify_sandbox_session_claimable();
+
+
+--
+-- Name: sandbox_sessions sandbox_sessions_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_sessions_platform_events AFTER UPDATE OF state ON public.sandbox_sessions FOR EACH ROW EXECUTE FUNCTION public.publish_sandbox_session_events();
 
 
 --

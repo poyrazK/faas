@@ -243,6 +243,30 @@ Create the session with `"docker": true` (CLI `gregale sandbox session create --
 | `registries` (default) | npm, PyPI, crates.io, the Go module proxy, GitHub, the Alpine, Debian and Ubuntu mirrors, and the container registries Docker pulls from, over HTTPS only |
 | `web` | Not available yet |
 
+## React to sandbox events
+
+A session that becomes ready, pauses, resumes or ends, and a sandbox job,
+action or browser recording that finishes, publishes an event. Receive them
+on a signed account webhook, or subscribe an app to the `gregale.sandboxes`
+source:
+
+```sh
+gregale webhooks account add --target-url https://agents.example.com/hooks \
+  --event sandbox.job.finished --event sandbox.ended
+```
+
+```yaml
+event_triggers:
+  - source: gregale.sandboxes
+    type: sandbox.job.finished
+```
+
+Each event carries the sandbox ID and the session's labels (from `--label`
+or the SDK's `metadata`), so a receiver can route on them. Keep secrets out of
+labels. Events never carry logs, commands, or messages. See
+[account webhooks](account-release-webhooks.md#sandbox-events) for every type
+and field.
+
 ## Keep API keys out of the sandbox
 
 A brokered credential reaches the session only as a placeholder. Gregale's egress proxy swaps the placeholder for the real value on requests to the hosts you name, so code in the sandbox can use the key but never read it.
