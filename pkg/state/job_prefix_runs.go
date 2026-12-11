@@ -166,14 +166,6 @@ type JobPrefixRunStore interface {
 	JobTaskRuntime(ctx context.Context, runID string, taskIndex int) (JobTaskRuntime, error)
 }
 
-func validJobPrefixListingStatus(s string) bool {
-	switch s {
-	case JobPrefixListingListing, JobPrefixListingListed, JobPrefixListingEmpty, JobPrefixListingFailed, JobPrefixListingCancelled:
-		return true
-	}
-	return false
-}
-
 func validJobRunObjects(objects []JobRunObject) bool {
 	for _, o := range objects {
 		if o.Ordinal < 0 || o.TaskIndex < 0 || o.Key == "" || len(o.Key) > 1024 || len(o.VersionID) > 1024 || o.Size < 0 || len(o.ETag) > 256 {
