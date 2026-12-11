@@ -87,6 +87,7 @@ func (s *server) buildOIDCHandler() *oidcHandler {
 		Policies:        storeAsOIDCTrustPolicyStore(s.store),
 		Tokens:          storeAsTokenExchangeStore(s.store),
 		Lookups:         s.oidcAccountLookup(),
+		AgentTrusts:     oidcAgentTrusts(s.store),
 		Audit:           auditorAsOIDCEmitter(s.audit),
 		Log:             s.log,
 		// nil Clock = time.Now. The handler stamps ExpiresAt
@@ -94,6 +95,15 @@ func (s *server) buildOIDCHandler() *oidcHandler {
 		// clock via HandlerDeps.Clock.
 	})
 	return &oidcHandler{inner: h}
+}
+
+// oidcAgentTrusts is the store's keyless CI trusts (ADR-20261211105719), or
+// nil, which refuses the agent capability, for a store without them.
+func oidcAgentTrusts(store state.Store) oidc.AgentTrustLookup {
+	if trusts, ok := store.(state.AgentGitHubActionsTrustStore); ok {
+		return trusts
+	}
+	return nil
 }
 
 // The narrow interfaces below are pkg/oidc-side contracts. The

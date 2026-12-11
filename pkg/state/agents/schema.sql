@@ -522,7 +522,7 @@ CREATE TABLE sandbox_actions (
  screenshot_key text,
  screenshot_bytes bigint
 );
--- ADR-20261210083758 §3 (migration 20261211104840100).
+-- ADR-20261210083758 §3 (migration 20261211163609100).
 CREATE TABLE sandbox_extractions (
  action_id uuid PRIMARY KEY,
  session_id uuid NOT NULL,

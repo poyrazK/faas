@@ -156,7 +156,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261210094342: live network revisions.
 		"20261211091145100_sandbox_network_revision.sql", "20261211091145200_sandbox_network_revision_validate.sql",
 		// ADR-20261210083758: extract kind (kind CHECK v11) and sandbox_extractions.
-		"20261211104840100_sandbox_browser_extract.sql", "20261211104840200_sandbox_browser_extract_validate.sql"} {
+		"20261211163609100_sandbox_browser_extract.sql", "20261211163609200_sandbox_browser_extract_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
