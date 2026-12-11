@@ -21,6 +21,7 @@ func TestCreateActionFormActions(t *testing.T) {
 		`{"kind":"check","ref":1,"checked":true}`,
 		`{"kind":"wait","wait_for":"network_idle"}`,
 		`{"kind":"wait","wait_for":"selector","selector":".done"}`,
+		`{"kind":"mcp","tool":"browser_drag","arguments":{"startTarget":"e1","endTarget":"e2"}}`,
 	} {
 		if w, _ := f.act(t, "sbx-web", body, ""); w.Code != http.StatusServiceUnavailable ||
 			!strings.Contains(w.Body.String(), api.CodeSandboxBrowserFormActionsUnavailable) {

@@ -76,7 +76,8 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	args, p := apiActionArgs(body, sb.NetworkMode, api.SandboxBrowserActionTimeoutSec[acct.Plan.PlanIndex()])
-	if p == nil && !h.BrowserFormActions && api.UsesSandboxBrowserFormActions(body.Kind, args.Button, args.WaitFor, args.SandboxBrowserForm) {
+	if p == nil && !h.BrowserFormActions && (api.UsesSandboxBrowserFormActions(body.Kind, args.Button, args.WaitFor, args.SandboxBrowserForm) ||
+		body.Kind == api.SandboxBrowserActionMCP && body.Tool == api.SandboxBrowserMCPDragTool) {
 		p = api.ErrSandboxBrowserFormActionsUnavailable()
 	}
 	if p == nil {
