@@ -3107,7 +3107,7 @@ def chromium_app(at):
     return None
 
 
-def active_window(app):
+def chromium_active_window(app):
     """app's active window: Chromium is one program for all its windows, and
     an inactive one keeps its own focused element, which must not be taken
     for the field the person sees. app itself when no window says it is
@@ -3204,7 +3204,7 @@ def cmd_request_help(_args, marker=None, connected=None, now=time.time):
     try:
         at = atspi()
         app = chromium_app(at)
-        focused = walk_focused(active_window(app), at) if app is not None else None
+        focused = walk_focused(chromium_active_window(app), at) if app is not None else None
         urls = page_urls(focused, at) if focused is not None else []
         origin = url_origin(urls[-1]) if urls else ""
     except (RuntimeError, OSError):
@@ -3234,7 +3234,7 @@ def cmd_type_secret(args, stdin=None, at=None, typer=None):
     app = chromium_app(at)
     if app is None:
         raise RuntimeError("the focused window is not Chromium; click the field on the sign-in page first")
-    field = walk_focused(active_window(app), at)
+    field = walk_focused(chromium_active_window(app), at)
     role = field.role() if field is not None else ""
     if field is None or role not in SECRET_FIELD_ROLES or "editable" not in safe_states(field):
         raise RuntimeError(f"the focused element is {'a ' + role if role else 'nothing'}, not a text or password field; "
