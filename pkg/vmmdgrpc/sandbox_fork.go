@@ -76,6 +76,14 @@ func (s *Server) forkSandbox(ctx context.Context, instance string, act *sandboxA
 		return refuse("busy")
 	}
 	defer act.forking.Store(false)
+	// A handover checks forking after fencing; checking the fence after
+	// taking forking means one of the two always sees the other.
+	act.mu.Lock()
+	fenced := act.pausing || act.handingOff || act.handedOff.Load()
+	act.mu.Unlock()
+	if fenced {
+		return refuse("busy")
+	}
 	if err := s.thawSandbox(ctx, instance, act); err != nil {
 		s.log.Warn("sandbox: thaw before a fork failed", "instance", instance, "err", err)
 		return refuse("failed")

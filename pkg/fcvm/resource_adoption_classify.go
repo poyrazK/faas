@@ -81,6 +81,9 @@ type AdoptionVerdict struct {
 	Resolved string
 	// Admission is set for an adopted guest booted under an ADR-595 receipt.
 	Admission *AdoptionAdmission
+	// Sandbox marks a sandbox session record (ADR-20261122132055 amendment
+	// "adoption across a vmmd restart"), adopted or killed.
+	Sandbox bool
 }
 
 // AdoptionAdmission is the serving receipt an adopted guest carries and the
@@ -159,6 +162,9 @@ type adoptionClassifier struct {
 	// check. It reads through the process, not the /run/netns name: the
 	// successor may not see the predecessor's binding (fsn-4, V-A1a).
 	vethPeer func(ctx context.Context, pid int, host, peer string) (bool, error)
+	// adoptSandboxes adopts kind sandbox records instead of killing them
+	// (WithSandboxAdoption).
+	adoptSandboxes bool
 }
 
 // DryRunAdoption classifies every guest record in the resource journal
@@ -176,6 +182,8 @@ func (m *Manager) DryRunAdoption(ctx context.Context) (AdoptionDryRunReport, err
 		procRoot: "/proc", cgroupRoot: cgroupRoot, netRoot: "/sys/class/net",
 		bootID: boot, api: firecrackerAPIState, pidfd: adoptionPidfdCheck,
 		vethPeer: vethPeerInProcessNetns,
+
+		adoptSandboxes: m.adoptSandboxSessions,
 	}
 	return c.run(ctx, m.resourceJournal)
 }
@@ -265,7 +273,7 @@ func (c adoptionClassifier) guestGone(r resourceJournalRecord) (AdoptionVerdict,
 // classify applies proof steps 1–6 in order and reports the first failure.
 // A record whose guest is gone says so, whatever step would refuse it first.
 func (c adoptionClassifier) classify(ctx context.Context, r resourceJournalRecord) AdoptionVerdict {
-	resolved, refused, ok := classifyRecord(r)
+	resolved, refused, ok := classifyRecord(r, c.adoptSandboxes)
 	if !ok {
 		if gone, isGone := c.guestGone(r); isGone {
 			return gone
@@ -284,7 +292,7 @@ func (c adoptionClassifier) classify(ctx context.Context, r resourceJournalRecor
 // candidate vmmd binary can judge before a release restarts the running one
 // (ADR §4 "Capability check"). It returns how an interrupted operation
 // resolves, or the refusal.
-func classifyRecord(r resourceJournalRecord) (resolved string, refused AdoptionVerdict, ok bool) {
+func classifyRecord(r resourceJournalRecord, adoptSandboxes bool) (resolved string, refused AdoptionVerdict, ok bool) {
 	id := r.Lease.Instance
 	a := r.Adoption
 	if r.Version != resourceAdoptionVersion || a == nil {
@@ -292,14 +300,18 @@ func classifyRecord(r resourceJournalRecord) (resolved string, refused AdoptionV
 	}
 	// An app task, execution or builder is killed, not adopted: the one
 	// stream or call that owned it ended with the predecessor
-	// (AdoptionResolvedKilled). So is a sandbox session in this release: it
-	// reads the kind so that the release which adopts sessions can roll
-	// back to it (ADR-20261122132055 amendment "adoption across a vmmd
-	// restart"); the session's owner reattaches, gets NotFound, and resumes
-	// a persistent session from its volume.
+	// (AdoptionResolvedKilled). So is a sandbox session unless this vmmd
+	// adopts sessions (ADR-20261122132055 amendment "adoption across a vmmd
+	// restart"), and an adopted one whose pause or fork capture was cut
+	// short: its owner reattaches, gets NotFound, and resumes a persistent
+	// session from its volume.
+	sandbox := a.Kind == adoptionKindSandbox
 	kill := a.Kind == adoptionKindAppTask || a.Kind == adoptionKindExecution || a.Kind == adoptionKindBuilder ||
-		a.Kind == adoptionKindSandbox
-	if a.Kind != adoptionKindApp && a.Kind != adoptionKindJob && !kill {
+		sandbox && !adoptSandboxes
+	if sandbox && !kill && a.Lifecycle.Op != nil && a.Lifecycle.Op.Kind != adoptionOpFreeze && a.Lifecycle.Op.Kind != adoptionOpThaw {
+		kill = true
+	}
+	if a.Kind != adoptionKindApp && a.Kind != adoptionKindJob && !sandbox && !kill {
 		return "", refuse(id, adoptionRefusedKind, "kind "+a.Kind+" is not adoptable"), false
 	}
 	if a.Lifecycle.State == adoptionStateStopping {

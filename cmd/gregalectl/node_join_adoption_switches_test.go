@@ -13,7 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var adoptionSwitchEnv = []string{"FAAS_VMMD_ADOPTION_RECORD", "FAAS_VMMD_ADOPT_RUNNING_VMS", "FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES"}
+var adoptionSwitchEnv = []string{"FAAS_VMMD_ADOPTION_RECORD", "FAAS_VMMD_ADOPT_RUNNING_VMS", "FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES", "FAAS_VMMD_ADOPT_SANDBOX_SESSIONS"}
 
 func TestNodeJoinRendersTheAdoptionSwitches(t *testing.T) {
 	dropin := nodeJoinTask(t, "Install the vmmd restart adoption switches")

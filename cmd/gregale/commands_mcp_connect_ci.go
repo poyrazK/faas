@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,9 +18,11 @@ import (
 )
 
 // gregale mcp connect --ci sets up an agent that runs in GitHub Actions
-// (ADR-20261109121411 §8): it mints an agent key, stores it as the
-// repository secret GREGALE_AGENT_KEY with gh, and writes a workflow that
-// gives an agent Gregale's hosted MCP server. The key is never printed or
+// (ADR-20261109121411 §8). By default the connection is keyless
+// (ADR-20261211105719): it mints an agent key nobody holds, lets the
+// repository's agent workflow on one branch act as it through GitHub's OIDC
+// token, and writes that workflow. --key instead stores the key as the
+// repository secret GREGALE_AGENT_KEY with gh. A key is never printed or
 // written to disk; gh reads it on stdin.
 
 const (
@@ -49,13 +52,26 @@ type mcpConnectCIOptions struct {
 	Force    bool
 	DryRun   bool
 	URL      string
+	// Key keeps the stored-secret flow; Branch is the branch a keyless
+	// connection trusts (default: the repository's default branch).
+	Key    bool
+	Branch string
+	// APIBase is the API the workflow exchanges its OIDC token at.
+	APIBase string
 }
 
 type mcpConnectCIResult struct {
 	Repo     string `json:"repo"`
-	Secret   string `json:"secret"`
+	Secret   string `json:"secret,omitempty"`
 	KeyID    string `json:"agent_key_id,omitempty"`
 	Workflow string `json:"workflow"`
+	// Keyless: the workflow acts as the connection through GitHub's OIDC
+	// token on Branch; no secret is stored. SecretDeleted and RevokedKeys
+	// report what a --force switch from a stored key removed.
+	Keyless       bool     `json:"keyless"`
+	Branch        string   `json:"branch,omitempty"`
+	SecretDeleted bool     `json:"secret_deleted,omitempty"`
+	RevokedKeys   []string `json:"revoked_keys,omitempty"`
 	// WorkflowStatus is written, kept (it existed) or would_write.
 	WorkflowStatus string   `json:"workflow_status"`
 	DryRun         bool     `json:"dry_run,omitempty"`
@@ -79,9 +95,15 @@ func runMCPConnectCI(opts mcpConnectCIOptions) int {
 	if !ciRepoRe.MatchString(opts.Repo) {
 		return printErr("Invalid --repo", fmt.Errorf("%q is not OWNER/NAME", opts.Repo))
 	}
-	if out, err := mcpConnectRun("gh", "secret", "list", "--repo", opts.Repo, "--json", "name"); err != nil {
+	out, err := mcpConnectRun("gh", "secret", "list", "--repo", opts.Repo, "--json", "name")
+	if err != nil {
 		return printErr("Cannot read the repository's secrets", fmt.Errorf("%s needs admin access with gh: %s", opts.Repo, oneLine(out)))
-	} else if ciSecretExists(out) && !opts.Force {
+	}
+	hasSecret := ciSecretExists(out)
+	if !opts.Key {
+		return runMCPConnectCIKeyless(opts, hasSecret)
+	}
+	if hasSecret && !opts.Force {
 		return printErr("Secret already set", fmt.Errorf("%s already has %s; pass --force to mint a new key and replace it (revoke the old key with gregale mcp connection revoke)", opts.Repo, ciSecretName))
 	}
 	res := mcpConnectCIResult{Repo: opts.Repo, Secret: ciSecretName, Workflow: ciWorkflowPath, DryRun: opts.DryRun}
@@ -162,12 +184,123 @@ func mintAgentKey(label string, scopes []string, approvals *[]string) (api.APIKe
 	return key, err
 }
 
+// ghRepository is what a keyless connection pins of the repository.
+type ghRepository struct {
+	FullName      string `json:"full_name"`
+	ID            int64  `json:"id"`
+	OwnerID       int64  `json:"owner_id"`
+	DefaultBranch string `json:"default_branch"`
+}
+
+func ghRepositoryInfo(repo string) (ghRepository, error) {
+	out, err := mcpConnectRun("gh", "api", "repos/"+repo, "--jq", `{full_name: .full_name, id: .id, owner_id: .owner.id, default_branch: .default_branch}`)
+	if err != nil {
+		return ghRepository{}, fmt.Errorf("gh api repos/%s failed: %s", repo, oneLine(out))
+	}
+	var info ghRepository
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &info); err != nil || info.ID <= 0 || info.OwnerID <= 0 || info.FullName == "" {
+		return ghRepository{}, fmt.Errorf("gh api repos/%s returned no repository IDs", repo)
+	}
+	return info, nil
+}
+
+// runMCPConnectCIKeyless sets up a keyless connection (ADR-20261211105719):
+// an agent key nobody holds, trusted to the repository's agent workflow on
+// one branch. --force replaces the workflow and, after the new connection
+// works, deletes a stored-key secret and revokes the repository's other CI
+// keys.
+func runMCPConnectCIKeyless(opts mcpConnectCIOptions, hasSecret bool) int {
+	if hasSecret && !opts.Force {
+		return printErr("Secret already set", fmt.Errorf("%s has %s from a stored-key setup; pass --force to switch it to keyless (the secret is deleted and its key revoked), or --key to keep a stored key", opts.Repo, ciSecretName))
+	}
+	if fileExists(ciWorkflowPath) && !opts.Force && !opts.DryRun {
+		return printErr("Workflow already exists", fmt.Errorf("%s exists; a keyless connection writes its own (it names the connection), so pass --force to replace it", ciWorkflowPath))
+	}
+	info, err := ghRepositoryInfo(opts.Repo)
+	if err != nil {
+		return printErr("Cannot read the repository", err)
+	}
+	trust := api.AgentGitHubActionsTrustRequest{Repository: info.FullName, RepositoryID: info.ID, RepositoryOwnerID: info.OwnerID,
+		WorkflowPath: ciWorkflowPath, Branch: opts.Branch}
+	if trust.Branch == "" {
+		trust.Branch = info.DefaultBranch
+	}
+	if err := trust.Normalize(); err != nil {
+		return printErr("Invalid --branch", err)
+	}
+	res := mcpConnectCIResult{Repo: info.FullName, Workflow: ciWorkflowPath, Keyless: true, Branch: trust.Branch, DryRun: opts.DryRun}
+	if opts.DryRun {
+		res.WorkflowStatus = "would_write"
+		return printMCPConnectCI(res, opts, ciKeylessWorkflow(opts, "<connection id>", trust.Branch))
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not signed in", err)
+	}
+	key, err := mintAgentKey(ciKeyLabel(info.FullName), opts.Scopes, opts.Approvals)
+	if err != nil {
+		return printErr("Could not mint an agent key", err)
+	}
+	res.KeyID = key.ID
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := client.SetAgentConnectionGitHubActions(ctx, key.ID, trust); err != nil {
+		_ = client.DeleteKey(ctx, key.ID)
+		var ae *api.APIError
+		if errors.As(err, &ae) && (ae.Problem.Status == http.StatusNotFound || ae.Problem.Status == http.StatusMethodNotAllowed) {
+			return printErr("Keyless CI unavailable", errors.New("this Gregale API does not offer keyless CI connections yet; rerun with --key to store an agent key as a repository secret"))
+		}
+		return printErr("Could not trust the workflow", fmt.Errorf("%w; the minted key was revoked", err))
+	}
+	if err := os.MkdirAll(filepath.Dir(ciWorkflowPath), 0o755); err != nil {
+		return printErr("Could not write the workflow", err)
+	}
+	if err := writeConfigAtomic(ciWorkflowPath, []byte(ciKeylessWorkflow(opts, key.ID, trust.Branch))); err != nil {
+		return printErr("Could not write the workflow", err)
+	}
+	res.WorkflowStatus = "written"
+	if opts.Force {
+		res.SecretDeleted, res.RevokedKeys = retireStoredCIKeys(ctx, client, info.FullName, key.ID, hasSecret)
+	}
+	return printMCPConnectCI(res, opts, "")
+}
+
+// retireStoredCIKeys removes what an earlier connect left for the repository:
+// the GREGALE_AGENT_KEY secret and the repository's other active CI keys.
+// Best effort: what it could not remove is left for the person to see.
+func retireStoredCIKeys(ctx context.Context, client *api.Client, repo, keep string, hasSecret bool) (bool, []string) {
+	deleted := false
+	if hasSecret {
+		_, err := mcpConnectRun("gh", "secret", "delete", ciSecretName, "--repo", repo)
+		deleted = err == nil
+	}
+	keys, err := client.ListKeys(ctx)
+	if err != nil {
+		return deleted, nil
+	}
+	var revoked []string
+	for _, k := range keys {
+		if k.ID == keep || k.Label != ciKeyLabel(repo) || k.RevokedAt != "" || k.Status == "revoked" || !slices.Contains(k.Scopes, api.ScopeAgent) {
+			continue
+		}
+		if client.DeleteKey(ctx, k.ID) == nil {
+			revoked = append(revoked, k.ID)
+		}
+	}
+	return deleted, revoked
+}
+
 // ciSandboxRerun is the --ci rerun that adds sandboxes to this setup: the
 // same repository, scopes and approvals, and --force so the kept workflow
 // is replaced. Explicit scopes gain sandboxes:write unless they already
 // reach sandboxes.
 func ciSandboxRerun(repo string, opts mcpConnectCIOptions) string {
 	rerun := "--ci --repo " + repo
+	if opts.Key {
+		rerun += " --key"
+	} else if opts.Branch != "" {
+		rerun += " --branch " + opts.Branch
+	}
 	if opts.ScopesFlag != "" {
 		scopes := opts.ScopesFlag
 		if !slices.Contains(opts.Scopes, api.ScopeDeployWrite) && !slices.Contains(opts.Scopes, api.ScopeSandboxesWrite) {
@@ -182,6 +315,9 @@ func ciSandboxRerun(repo string, opts mcpConnectCIOptions) string {
 }
 
 func printMCPConnectCI(res mcpConnectCIResult, opts mcpConnectCIOptions, workflow string) int {
+	if res.Keyless {
+		return printMCPConnectCIKeyless(res, opts, workflow)
+	}
 	res.Next = []string{
 		"gh secret set ANTHROPIC_API_KEY --repo " + res.Repo + "   # the workflow's agent is Claude Code; swap it for yours",
 		"git add " + ciWorkflowPath + " && git commit -m 'Add Gregale agent workflow' && git push",
@@ -215,14 +351,97 @@ func printMCPConnectCI(res mcpConnectCIResult, opts mcpConnectCIOptions, workflo
 	return 0
 }
 
+func printMCPConnectCIKeyless(res mcpConnectCIResult, opts mcpConnectCIOptions, workflow string) int {
+	res.Next = []string{
+		"gh secret set ANTHROPIC_API_KEY --repo " + res.Repo + "   # the workflow's agent is Claude Code; swap it for yours",
+		"git add " + ciWorkflowPath + " && git commit -m 'Add Gregale agent workflow' && git push   # to " + res.Branch,
+		"gh workflow run gregale-agent.yml --repo " + res.Repo + " --ref " + res.Branch + " -f task='List my apps and their status'",
+	}
+	if hint := sandboxToolsetHint(opts.Toolsets, ciSandboxRerun(res.Repo, opts)); hint != "" {
+		res.Next = append(res.Next, hint)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(res))
+	}
+	if res.DryRun {
+		_, _ = fmt.Fprintf(osStdout, "Would create a keyless agent connection (%s) that %s's %s on %s may act as, and write it:\n\n%s\n",
+			strings.Join(opts.Scopes, ","), res.Repo, ciWorkflowPath, res.Branch, workflow)
+		_, _ = fmt.Fprintln(osStdout, "Dry run: nothing was minted or written.")
+		return 0
+	}
+	_, _ = fmt.Fprintf(osStdout, "Agent connection %s created; no key is stored. Runs of %s on %s in %s act as it for an hour each.\n",
+		res.KeyID, ciWorkflowPath, res.Branch, res.Repo)
+	_, _ = fmt.Fprintf(osStdout, "Wrote %s.\n", ciWorkflowPath)
+	if res.SecretDeleted {
+		_, _ = fmt.Fprintf(osStdout, "Deleted the %s secret.\n", ciSecretName)
+	}
+	if len(res.RevokedKeys) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "Revoked the repository's earlier CI keys: %s.\n", strings.Join(res.RevokedKeys, ", "))
+	}
+	_, _ = fmt.Fprintln(osStdout, "Next:")
+	for _, n := range res.Next {
+		_, _ = fmt.Fprintln(osStdout, "  "+n)
+	}
+	return 0
+}
+
+// ciKeylessWorkflow is the keyless workflow (ADR-20261211105719): each run
+// trades its GitHub OIDC token for an hour's token acting as the connection,
+// then runs as the stored-key workflow does.
+func ciKeylessWorkflow(opts mcpConnectCIOptions, connection, branch string) string {
+	steps := ciWorkflowSteps(opts.URL, opts.Toolsets, "--ci --force", "the agent token")
+	return strings.NewReplacer("{{API}}", strings.TrimRight(opts.APIBase, "/"), "{{CONN}}", connection, "{{BRANCH}}", branch,
+		"{{URL}}", opts.URL, "{{STEPS}}", steps).Replace(`# Written by gregale mcp connect --ci. An agent works on Gregale as the agent
+# connection {{CONN}}, with no stored key: each run trades its GitHub OIDC
+# token for an hour's token. Gregale trusts only this workflow on {{BRANCH}},
+# never a pull request's run. Requests of the kinds the connection asks
+# approval for (billing changes by default) wait for a person to approve them
+# in Gregale; the agent prints the review link.
+name: Gregale agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: What the agent should do on Gregale
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GREGALE_API: {{API}}
+      GREGALE_CONNECTION: {{CONN}}
+      GREGALE_MCP_URL: {{URL}}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get a Gregale agent token
+        run: |
+          oidc=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=gregale" | jq -r '.value // empty')
+          body=$(jq -n --arg token "$oidc" --arg connection "$GREGALE_CONNECTION" \
+            '{provider: "github", token: $token, aud: "gregale", capability: "agent", connection: $connection}')
+          resp=$(curl -sS -X POST "$GREGALE_API/v1/auth/oidc/exchange" -H 'Content-Type: application/json' -d "$body")
+          token=$(jq -r '.bearer // empty' <<<"$resp")
+          if [ -z "$token" ]; then
+            echo "::error::Gregale refused this run: $(jq -r '.detail // .title // .' <<<"$resp"); run gregale mcp connect --ci --force"
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          echo "GREGALE_AGENT_KEY=$token" >> "$GITHUB_ENV"
+{{STEPS}}`)
+}
+
 // ciWorkflow is the GitHub Actions workflow: run on demand with a task, check
 // the key opens an MCP session, then give Claude Code Gregale's tools.
 func ciWorkflow(url, toolsets string) string {
-	headers := `"Authorization": "Bearer ${GREGALE_AGENT_KEY}"`
-	if toolsets != "" {
-		headers += `, "Gregale-MCP-Toolsets": "` + toolsets + `"`
-	}
-	return strings.NewReplacer("{{URL}}", url, "{{HEADERS}}", headers).Replace(`# Written by gregale mcp connect --ci. An agent works on Gregale with the
+	return strings.NewReplacer("{{URL}}", url, "{{STEPS}}", ciWorkflowSteps(url, toolsets, "--ci --key --force", "the agent key")).Replace(`# Written by gregale mcp connect --ci --key. An agent works on Gregale with the
 # agent key in the GREGALE_AGENT_KEY secret. Requests of the kinds the key
 # asks approval for (billing changes by default) wait for a person to approve
 # them in Gregale; the agent prints the review link.
@@ -247,15 +466,26 @@ jobs:
       GREGALE_MCP_URL: {{URL}}
     steps:
       - uses: actions/checkout@v4
+{{STEPS}}`)
+}
 
-      - name: Check the agent key
+// ciWorkflowSteps are the steps both workflows end with: check what
+// GREGALE_AGENT_KEY holds opens an MCP session (rerun is the connect command
+// that fixes a refusal), then give Claude Code Gregale's tools.
+func ciWorkflowSteps(url, toolsets, rerun, what string) string {
+	headers := `"Authorization": "Bearer ${GREGALE_AGENT_KEY}"`
+	if toolsets != "" {
+		headers += `, "Gregale-MCP-Toolsets": "` + toolsets + `"`
+	}
+	return strings.NewReplacer("{{URL}}", url, "{{HEADERS}}", headers, "{{WHAT}}", what, "{{RERUN}}", rerun).Replace(`
+      - name: Check {{WHAT}}
         run: |
           status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$GREGALE_MCP_URL" \
             -H "Authorization: Bearer $GREGALE_AGENT_KEY" \
             -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"gregale-ci","version":"1"}}}')
           if [ "$status" != 200 ]; then
-            echo "::error::Gregale refused the agent key (HTTP $status); run gregale mcp connect --ci --force"
+            echo "::error::Gregale refused {{WHAT}} (HTTP $status); run gregale mcp connect {{RERUN}}"
             exit 1
           fi
 
