@@ -49,7 +49,7 @@ type DesktopEvalOptions struct {
 	// (amendment 27): with any, the act tool keeps type_secret and types
 	// them through gregale-desktop type-secret itself, as vmmd would.
 	TypedCredentials []DesktopEvalTypedCredential
-	Version      string
+	Version          string
 }
 
 // The pixels variant's descriptions are the tools' own without the tree.
