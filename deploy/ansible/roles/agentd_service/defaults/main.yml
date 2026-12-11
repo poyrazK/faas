@@ -48,6 +48,12 @@ faas_agentd_sandbox_concurrency: ""
 # Persisted sandbox workspaces (ADR-20261027090013 step 7), stored in the
 # artifact store (storage.env). Needs faas_agentd_sandboxes.
 faas_agentd_sandbox_workspaces: false
+# Ephemeral sessions survive a lost stream (ADR-20261122132055 amendment
+# "adoption across a vmmd restart", step 3): agentd keeps a session without a
+# task for a reattach instead of ending it. schedd needs the same
+# FAAS_SANDBOX_EPHEMERAL_DETACH=1 (its agent drop-in). Turn both on before any
+# node sets vmmd_adopt_sandbox_sessions.
+faas_agentd_sandbox_ephemeral_detach: false
 
 # Loopback /metrics (agent_deliveries_total and friends).
 faas_agentd_metrics_listen: "127.0.0.1:9109"

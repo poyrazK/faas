@@ -15,11 +15,12 @@
 #   Cloudflare-fronted site on them would become unbilled egress.
 # - Managed Postgres (Neon): Neon already includes 500 GB of egress per
 #   database, so app→database bytes are not billed again. Apps connect to
-#   <endpoint>.<region>.aws.neon.tech, a CNAME of the regional host below;
+#   <endpoint>.<region>.aws.neon.tech, a CNAME of a regional host below;
 #   vmmd resolves it every 5 minutes and keeps each address internal for 24 h.
 #   The regional addresses are shared by every Neon project in the region, so
 #   a customer's own Neon database there is exempt too (amendment, accepted
 #   trade-off).
 faas_vmmd_internal_egress_cidrs: []
 faas_vmmd_internal_egress_hosts:
+  - us-east-1.aws.neon.tech
   - us-east-2.aws.neon.tech

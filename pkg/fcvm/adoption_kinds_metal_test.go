@@ -18,6 +18,10 @@ package fcvm
 //     its drive handoff from the recorded pins through Firecracker's own
 //     descriptors (docs/adr/20261018-runtime-admission-rebind.md, open
 //     question 1; runtime_drive_handoff_adopt.go).
+//   - A sandbox session marked adoptable (ADR-20261122132055 amendment
+//     "adoption across a vmmd restart", step 2) is adopted running: the
+//     successor lists it with its owner's state and the file the session
+//     wrote before the restart is still there.
 //   - A job whose command exits while no vmmd runs: both vmmds are one
 //     Type=notify unit with an fd store, restarted by Restart=on-failure, as
 //     faas-vmmd.service is. The exit frame waits in the stored listener's
@@ -63,6 +67,11 @@ const (
 	adoptionJobRestartSec = 20
 	adoptionJobExitCode   = 3
 	adoptionJobLeaseToken = "adoption-metal-lease"
+	// adoptionSandboxID and adoptionSandboxMarker are the adopted session
+	// and the file content it writes before the restart.
+	adoptionSandboxID     = "sbx-adopt"
+	adoptionSandboxMarker = "written-before-the-restart"
+	adoptionSandboxState  = `{"owner":"metal"}`
 )
 
 func TestMetalAdoptionKinds(t *testing.T) {
@@ -96,6 +105,28 @@ func TestMetalAdoptionKinds(t *testing.T) {
 		res := runAdoptionKind(t, "admitted-measured")
 		if res["adopted"] != true || res["held"] != true || res["captured"] != true || res["published"] != true || (res["destroyed"] != true && res["torn_down"] != true) {
 			t.Fatalf("measured admitted guest: %v", res)
+		}
+	})
+	t.Run("sandbox session adopted running", func(t *testing.T) {
+		if os.Getenv("FAAS_TEST_AGENT_RUN_BASE") == "" {
+			t.Skip("set FAAS_TEST_AGENT_RUN_BASE")
+		}
+		res := runAdoptionKind(t, "sandbox")
+		if res["adopted"] != true || res["listed"] != true || res["api_after_adoption"] != "Running" || res["marker"] != adoptionSandboxMarker ||
+			res["destroyed"] != true {
+			t.Fatalf("sandbox session: %v", res)
+		}
+	})
+	// A registries session's namespace has DNS gating and no database
+	// egress set; adoption restores its egress from the live nft sets.
+	t.Run("networked sandbox session adopted running", func(t *testing.T) {
+		if os.Getenv("FAAS_TEST_AGENT_RUN_BASE") == "" {
+			t.Skip("set FAAS_TEST_AGENT_RUN_BASE")
+		}
+		res := runAdoptionKind(t, "sandbox-registries")
+		if res["adopted"] != true || res["listed"] != true || res["api_after_adoption"] != "Running" || res["marker"] != adoptionSandboxMarker ||
+			res["destroyed"] != true {
+			t.Fatalf("registries sandbox session: %v", res)
 		}
 	})
 	t.Run("job exit sent while no vmmd runs", func(t *testing.T) {
@@ -247,6 +278,10 @@ func adoptionKindBootRole(t *testing.T, dir, instance string) {
 		inst, err = bootAdmittedWarm(t, ctx, m, dir, instance, base, layer)
 	case "admitted-measured":
 		inst, err = bootAdmittedMeasured(t, ctx, m, dir, instance, base, layer)
+	case "sandbox":
+		inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkNone)
+	case "sandbox-registries":
+		inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkRegistries)
 	case "apptask":
 		inst, err = m.WakeAppTask(ctx, AppTaskWakeRequest{WakeRequest: WakeRequest{
 			Instance: instance, AccountID: "acct-adopt", AppID: "app-adopt", DeploymentID: "dep-adopt",
@@ -260,6 +295,25 @@ func adoptionKindBootRole(t *testing.T, dir, instance string) {
 	}
 	recordAdoptionExperimentGuest(t, dir, m, journal, inst)
 	select {}
+}
+
+// bootAdoptableSandbox starts a session in network mode, writes the marker
+// file and marks it adoptable, as its owner does once no task runs in it.
+func bootAdoptableSandbox(t *testing.T, ctx context.Context, m *Manager, instance, network string) (*Instance, error) {
+	m.WithSandboxAdoption(true)
+	inst, err := m.WakeSandbox(ctx, SandboxWakeRequest{Instance: instance, SandboxID: adoptionSandboxID, AccountID: "acct-adopt",
+		Plan: api.PlanPro, BaseKey: os.Getenv("FAAS_TEST_AGENT_RUN_BASE"), LayerKey: sandboxRootLayer(t), VcpuCount: 1, MemSizeMiB: 512,
+		CPUMillicores: 1000, Network: network})
+	if err != nil {
+		return nil, err
+	}
+	if out, code := rootExec(t, m, instance, adoptionSandboxID, "printf "+adoptionSandboxMarker+" > /tmp/adoption-marker"); code != 0 {
+		return nil, fmt.Errorf("write marker: exit %d: %s", code, out)
+	}
+	if ok, err := m.SetSandboxAdoptable(instance, adoptionSandboxID, json.RawMessage(adoptionSandboxState)); err != nil || !ok {
+		return nil, fmt.Errorf("mark adoptable: %v %v", ok, err)
+	}
+	return inst, nil
 }
 
 // bootWarmSpare primes a snapshot from a cold boot, parks it and restores
@@ -293,11 +347,30 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 	g := readAdoptionKindGuest(t, dir)
 	m, journal := adoptionKindManager(t, ctx, dir, false)
 	m.WithRuntimeAdmissionNodeID(os.Getenv(adoptionNodeEnv)).WithAdoptAdmittedRuntimes(true)
+	kind := os.Getenv(adoptionKindEnv)
+	if strings.HasPrefix(kind, "sandbox") {
+		m.WithSandboxAdoption(true)
+	}
 	rep, ok := adoptSurvivors(ctx, m, res)
 	if !ok {
 		return
 	}
-	switch kind := os.Getenv(adoptionKindEnv); kind {
+	switch kind {
+	case "sandbox", "sandbox-registries":
+		res["adopted"] = rep.Adopted == 1 && m.HasInstanceOwnership(g.Instance)
+		listed := m.AdoptedSandboxes()
+		res["listed"] = len(listed) == 1 && listed[0].Instance == g.Instance && listed[0].SandboxID == adoptionSandboxID &&
+			string(listed[0].Session) == adoptionSandboxState
+		res["api_after_adoption"] = apiState(ctx, g)
+		out, code := rootExec(t, m, g.Instance, adoptionSandboxID, "cat /tmp/adoption-marker")
+		if code == 0 {
+			res["marker"] = strings.TrimSpace(out)
+		}
+		if err := m.Destroy(ctx, g.Instance); err != nil {
+			res["destroy_error"] = err.Error()
+			return
+		}
+		res["destroyed"] = true
 	case "admitted-warm", "admitted-measured":
 		defer removeAdmittedArtifacts(dir)
 		adoptAdmittedGuest(ctx, m, dir, g, rep, kind, res)
