@@ -68,7 +68,7 @@ month and 0 days of analytics retention; Hobby 100,000 and 30 days; Pro
 3. **Stable SDK imports.** The flags clients move out of the preview entry
    points:
    - Node: `@gregale/sdk-node/flags` (from `@gregale/sdk-node/preview`);
-   - Python: `faas_sdk.flags` (from `faas_sdk.preview`);
+   - Python: `gregale.flags` (from `gregale.preview`);
    - Go: package `flags` (from `preview`).
 
    The preview paths keep re-exporting the same names, marked deprecated, for
