@@ -15,7 +15,9 @@ import (
 
 type jobPrefixTestStore = contractTestStore
 
-func TestJobPrefixRunsMem(t *testing.T) { jobPrefixRunsSuite(t, state.NewMemStore(), state.DefaultLocalNodeName) }
+func TestJobPrefixRunsMem(t *testing.T) {
+	jobPrefixRunsSuite(t, state.NewMemStore(), state.DefaultLocalNodeName)
+}
 func TestJobPrefixRunsPG(t *testing.T) {
 	st, ctx := pgStore(t)
 	jobPrefixRunsSuite(t, st, resolveDefaultLocal(t, ctx, st))
