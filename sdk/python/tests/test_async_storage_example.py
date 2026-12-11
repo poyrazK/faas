@@ -11,9 +11,9 @@ pytest.importorskip("aiobotocore")
 pytest.importorskip("fastapi")
 
 from async_storage_fixture import SignedS3, finish_stream, load_example, open_stream, projection
-from faas_sdk.preview.async_object_storage_runtime import AsyncObjectStorageBinding
-from faas_sdk.preview.object_storage_runtime import ObjectStorageBindingError
-from faas_sdk.secret_reload_runtime import SecretReloadError
+from gregale.preview.async_object_storage_runtime import AsyncObjectStorageBinding
+from gregale.preview.object_storage_runtime import ObjectStorageBindingError
+from gregale.secret_reload_runtime import SecretReloadError
 
 
 @pytest.fixture(autouse=True)

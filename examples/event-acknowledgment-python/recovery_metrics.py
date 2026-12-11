@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from faas_sdk.preview import (
+from gregale.preview import (
     EVENT_ACKNOWLEDGMENT_INTENT_HEALTH_PROMETHEUS_CONTENT_TYPE,
     EventAcknowledgmentIntentHealthMetrics,
     EventAcknowledgmentIntentHealthMetricsOptions,

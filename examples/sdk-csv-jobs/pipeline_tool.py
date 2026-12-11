@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from faas_sdk.job_runtime import job_value_hash
-from faas_sdk.preview import (
+from gregale.job_runtime import job_value_hash
+from gregale.preview import (
     PipelineGateStore,
     PipelineScope,
     PipelineTool,

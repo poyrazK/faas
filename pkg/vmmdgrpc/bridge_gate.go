@@ -88,6 +88,8 @@ func (s *Server) InstanceBridgeGate() fcvm.QuietBridgeGate {
 		return nil
 	}
 	s.streamBridges.setResumer(s.resumeForBridge)
+	// forwardd's exchanges reach vmmd as bridge events (bridge_events.go).
+	s.streamBridges.setEventHandler(s.handleBridgeEvent, s.bridgeHTTPCap)
 	return bridgeGate{m: s.streamBridges}
 }
 
@@ -132,6 +134,7 @@ type gateTarget struct {
 	client   *instancebridge.ControlClient
 	watching bool
 	noFreeze bool
+	reports  bool
 }
 
 // gateTargets lists instance's gate-capable bridges.
@@ -141,7 +144,7 @@ func (m *streamBridgeManager) gateTargets(instance string) []gateTarget {
 	var out []gateTarget
 	for _, entry := range m.entries {
 		if entry.instance == instance && entry.gate && !entry.closed {
-			out = append(out, gateTarget{entry, entry.control, entry.watch != nil, entry.noFreeze})
+			out = append(out, gateTarget{entry, entry.control, entry.watch != nil, entry.noFreeze, entry.reports})
 		}
 	}
 	return out
@@ -490,7 +493,7 @@ func (m *streamBridgeManager) startResumeWatcher(ctx context.Context, entry *str
 			}
 			m.mu.Unlock()
 		}()
-		if err := watchResumes(ctx, entry, resume); err != nil && ctx.Err() == nil {
+		if err := m.watchBridge(ctx, entry, resume); err != nil && ctx.Err() == nil {
 			m.log.Warn("vmmd: instance bridge resume watcher stopped", "instance", entry.instance, "err", err)
 		}
 	}()

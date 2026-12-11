@@ -5,10 +5,10 @@ import json
 import httpx
 import pytest
 
-from faas_sdk import FaaSClient
-from faas_sdk.preview.api.projects import create_project_environment
-from faas_sdk.preview.models import CreateProjectEnvironmentRequest, ProjectEnvironmentResponse
-from faas_sdk.types import UNSET
+from gregale import FaaSClient
+from gregale.preview.api.projects import create_project_environment
+from gregale.preview.models import CreateProjectEnvironmentRequest, ProjectEnvironmentResponse
+from gregale.types import UNSET
 
 
 @pytest.mark.parametrize("include_reference_count", [True, False])

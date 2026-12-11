@@ -1,5 +1,5 @@
-from faas_sdk.preview.models import WorkerScaling
-from faas_sdk.types import Unset
+from gregale.preview.models import WorkerScaling
+from gregale.types import Unset
 
 
 def test_worker_custom_metric_name_round_trips() -> None:

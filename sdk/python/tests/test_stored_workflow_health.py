@@ -3,9 +3,9 @@ import datetime
 import httpx
 import pytest
 
-from faas_sdk.preview.api.workflows import get_stored_workflow_health
-from faas_sdk.client import AuthenticatedClient
-from faas_sdk.types import UNSET
+from gregale.preview.api.workflows import get_stored_workflow_health
+from gregale.client import AuthenticatedClient
+from gregale.types import UNSET
 
 
 @pytest.mark.parametrize("with_queue", [True, False])

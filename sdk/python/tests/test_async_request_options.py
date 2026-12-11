@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from faas_sdk import (
+from gregale import (
     ErrCapacity,
     ErrNotFound,
     FaaSClient,
@@ -19,9 +19,9 @@ from faas_sdk import (
     RetryOptions,
     RetryPolicy,
 )
-from faas_sdk.api.deployments import get_build
-from faas_sdk.preview import FaaSClient as PreviewClient
-from faas_sdk.preview.api.deployments import get_build as preview_get_build
+from gregale.api.deployments import get_build
+from gregale.preview import FaaSClient as PreviewClient
+from gregale.preview.api.deployments import get_build as preview_get_build
 
 _SDK = Path(__file__).resolve().parents[1]
 _CONTRACT = _SDK / "request-contracts/async-options.json"

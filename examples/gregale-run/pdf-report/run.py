@@ -3,7 +3,7 @@ import json
 import os
 import sys
 
-from faas_sdk.preview import FaaSClient, TaskDestination
+from gregale.preview import FaaSClient, TaskDestination
 
 from bindings import TaskResult, bind_task
 

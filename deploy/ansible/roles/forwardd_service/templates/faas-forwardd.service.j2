@@ -1,0 +1,49 @@
+# {{ ansible_managed }}
+# forwardd (connection-survival ADR §1, §6): answers Forward* from the bridge
+# registry, as faas-forward with no capabilities. It reads the registry and
+# connects to bridges' data sockets through its group, which vmmd gives both
+# (FAAS_FORWARD_GROUP); it has no other privilege.
+[Unit]
+Description=Gregale forwardd — bridge forwarder
+Documentation=https://github.com/poyrazK/faas/blob/main/docs/adr/20261017-connection-survival-across-data-path-restarts.md
+Requires=faas-forwardd.socket
+After=faas-forwardd.socket faas-vmmd.service
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User={{ forwardd_user }}
+Group={{ forwardd_user }}
+ExecStart=/opt/faas/current/bin/forwardd -config /etc/faas/forwardd.toml
+# Re-reads the overlay leaf (slice 6); the unix listener ignores it.
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2s
+MemoryHigh=768M
+MemoryMax=1G
+TasksMax=8192
+LimitNOFILE=65536
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallArchitectures=native
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectHostname=yes
+ProtectClock=yes
+ProtectProc=invisible
+ReadOnlyPaths=/etc/faas {{ forwardd_registry_root }}
+
+[Install]
+WantedBy=multi-user.target

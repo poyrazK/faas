@@ -1,7 +1,7 @@
 """A direct node lookup preserves intent unknowns and completed submission history."""
 
-from faas_sdk.preview.models.obs_node_probe_notifications import ObsNodeProbeNotifications
-from faas_sdk.types import UNSET
+from gregale.preview.models.obs_node_probe_notifications import ObsNodeProbeNotifications
+from gregale.types import UNSET
 
 
 def snapshot() -> dict:

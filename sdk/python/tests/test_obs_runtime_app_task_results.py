@@ -1,6 +1,6 @@
 import pytest
 
-from faas_sdk.preview.models import ObsRuntimeAppTaskResults, ObsRuntimeBuilds
+from gregale.preview.models import ObsRuntimeAppTaskResults, ObsRuntimeBuilds
 
 
 @pytest.mark.parametrize("state", ("baseline", "unchanged", "succeeded", "failed", "timed_out", "cancelled", "queued", "requeued_restores", "failed_runs", "recovery_cancelled", "counter_reset", "sparse"))
