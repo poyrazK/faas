@@ -58,6 +58,8 @@ faas_code_runs_enabled: false
 # A dedicated active Scale platform account turns on pristine template
 # capture for faas_execution_template_shapes, a list of api.ExecutionSnapshotShape
 # objects, e.g. [{runtime: node24, memory_mb: 512, ephemeral_disk_mb: 512}].
-# Capture needs the local artifact backend (schedd and vmmd refuse S3).
+# Templates are node-local on any artifact backend (ADR-171 amendment 2):
+# vmmd_service points vmmd at /srv/fc/native-snap, and each node captures and
+# restores only its own. Restarts vmmd when first turned on.
 faas_execution_template_account_id: ""
 faas_execution_template_shapes: []

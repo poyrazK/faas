@@ -18682,6 +18682,8 @@ type RuntimeSnapshot struct {
 	RetiredAt           pgtype.Timestamptz
 	Profile             string
 	FcVersion           string
+	// Compute node whose private native tree holds the template (ADR-171 amendment 2); empty = fleet-wide scope of a single local-backend node.
+	NodeID string
 }
 
 type RuntimeUpgradeExternalFenceAuthority struct {

@@ -8007,7 +8007,7 @@ INSERT INTO runtime_snapshots (
     fc_version, catalog_key, runtime, profile, architecture, kernel_digest, guest_executor_digest,
     base_image_digest, memory_mb, ephemeral_disk_mb, format_version,
     storage_key, snapshot_digest, mem_bytes, vm_state_bytes, sanitized,
-    payload_free, state, created_at, published_at, retired_at
+    payload_free, state, created_at, published_at, retired_at, node_id
 )
 VALUES (
     sqlc.arg(fc_version), sqlc.arg(catalog_key), sqlc.arg(runtime), sqlc.arg(profile), sqlc.arg(architecture),
@@ -8016,7 +8016,7 @@ VALUES (
     sqlc.arg(format_version), sqlc.arg(storage_key), sqlc.arg(snapshot_digest),
     sqlc.arg(mem_bytes), sqlc.arg(vm_state_bytes), sqlc.arg(sanitized),
     sqlc.arg(payload_free), sqlc.arg(state), sqlc.arg(created_at),
-    sqlc.arg(published_at), sqlc.arg(retired_at)
+    sqlc.arg(published_at), sqlc.arg(retired_at), sqlc.arg(node_id)
 )
 RETURNING *;
 

@@ -211,6 +211,37 @@ func TestPgStoreRuntimeSnapshotRetainsProfile(t *testing.T) {
 	}
 }
 
+// ADR-171 amendment 2: a template row names the node whose private tree holds
+// it, and two nodes publish the same identity side by side.
+func TestPgStoreRuntimeSnapshotNodeScope(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	base := state.RuntimeSnapshotRecord{FCVersion: "1.17.0", Runtime: api.ExecutionRuntimeNode24, Architecture: "amd64", KernelDigest: strings.Repeat("a", 64), GuestExecutorDigest: strings.Repeat("b", 64), BaseImageDigest: strings.Repeat("c", 64), MemoryMB: 512, EphemeralDiskMB: 512, FormatVersion: 2, SnapshotDigest: strings.Repeat("d", 64), MemBytes: 512 << 20, VMStateBytes: 4096, Sanitized: true, PayloadFree: true, State: state.RuntimeSnapshotStateReady, CreatedAt: time.Now().UTC()}
+	unscoped := "execution-snapshots/v2/node24/amd64/firecracker-1.17.0/memory-512/disk-512/kernel-" + base.KernelDigest + "/executor-" + base.GuestExecutorDigest + "/base-" + base.BaseImageDigest
+	for i, node := range []string{"0b6a3c1e-1f2d-4c5b-9a8e-7d6c5b4a3f2e", "7f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"} {
+		r := base
+		r.NodeID = node
+		r.CatalogKey = unscoped + "/node-" + node
+		r.StorageKey = "snap/00000000-0000-0000-0000-000000000000/captures/" + node + "/v2/mem"
+		if _, err := store.PublishRuntimeSnapshot(ctx, r); err != nil {
+			t.Fatalf("node %d: %v", i, err)
+		}
+		got, err := store.LookupRuntimeSnapshot(ctx, r.CatalogKey)
+		if err != nil || got.NodeID != node {
+			t.Fatalf("node scope lost: %+v, %v", got, err)
+		}
+	}
+	wrong := base
+	wrong.NodeID = "0b6a3c1e-1f2d-4c5b-9a8e-7d6c5b4a3f2e"
+	wrong.CatalogKey = unscoped
+	wrong.StorageKey = "snap/00000000-0000-0000-0000-000000000000/captures/wrong/v2/mem"
+	if _, err := store.PublishRuntimeSnapshot(ctx, wrong); err == nil {
+		t.Fatal("catalog key without the node segment accepted for a node-scoped row")
+	}
+	if _, err := pool.Exec(ctx, `update runtime_snapshots set node_id='a/b' where node_id<>''`); err == nil {
+		t.Fatal("database accepted a node scope that is not one key segment")
+	}
+}
+
 func pgExecutionParams(t *testing.T, accountID string, admittedAt time.Time, timeoutMS int, payload string) state.CreateExecutionParams {
 	t.Helper()
 	request := api.CreateExecutionRequest{

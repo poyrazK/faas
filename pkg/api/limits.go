@@ -22582,6 +22582,10 @@ const (
 	ExecutionTemplateCaptureConcurrency = 1
 	ExecutionTemplateShapesMax          = 32
 	ExecutionTemplateShapesMaxBytes     = 16 << 10
+	// ExecutionTemplateRetiredGrace is how long a superseded template's
+	// objects outlive its retirement (ADR-171 amendment 2): a run resolved just
+	// before retirement may still be restoring from it. Longer than any run.
+	ExecutionTemplateRetiredGrace = time.Hour
 )
 
 const ExecutionTemplateFCVersionMaxBytes = 64

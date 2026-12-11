@@ -116196,7 +116196,7 @@ func (q *Queries) RuntimeConfigReceiptRequired(ctx context.Context, db DBTX, arg
 }
 
 const runtimeSnapshotByCatalogKey = `-- name: RuntimeSnapshotByCatalogKey :one
-SELECT id, catalog_key, runtime, architecture, kernel_digest, guest_executor_digest, base_image_digest, memory_mb, ephemeral_disk_mb, format_version, storage_key, snapshot_digest, mem_bytes, vm_state_bytes, sanitized, payload_free, state, created_at, published_at, retired_at, profile, fc_version FROM runtime_snapshots
+SELECT id, catalog_key, runtime, architecture, kernel_digest, guest_executor_digest, base_image_digest, memory_mb, ephemeral_disk_mb, format_version, storage_key, snapshot_digest, mem_bytes, vm_state_bytes, sanitized, payload_free, state, created_at, published_at, retired_at, profile, fc_version, node_id FROM runtime_snapshots
 WHERE catalog_key = $1
 `
 
@@ -116226,6 +116226,7 @@ func (q *Queries) RuntimeSnapshotByCatalogKey(ctx context.Context, db DBTX, cata
 		&i.RetiredAt,
 		&i.Profile,
 		&i.FcVersion,
+		&i.NodeID,
 	)
 	return i, err
 }
@@ -116235,7 +116236,7 @@ INSERT INTO runtime_snapshots (
     fc_version, catalog_key, runtime, profile, architecture, kernel_digest, guest_executor_digest,
     base_image_digest, memory_mb, ephemeral_disk_mb, format_version,
     storage_key, snapshot_digest, mem_bytes, vm_state_bytes, sanitized,
-    payload_free, state, created_at, published_at, retired_at
+    payload_free, state, created_at, published_at, retired_at, node_id
 )
 VALUES (
     $1, $2, $3, $4, $5,
@@ -116244,9 +116245,9 @@ VALUES (
     $11, $12, $13,
     $14, $15, $16,
     $17, $18, $19,
-    $20, $21
+    $20, $21, $22
 )
-RETURNING id, catalog_key, runtime, architecture, kernel_digest, guest_executor_digest, base_image_digest, memory_mb, ephemeral_disk_mb, format_version, storage_key, snapshot_digest, mem_bytes, vm_state_bytes, sanitized, payload_free, state, created_at, published_at, retired_at, profile, fc_version
+RETURNING id, catalog_key, runtime, architecture, kernel_digest, guest_executor_digest, base_image_digest, memory_mb, ephemeral_disk_mb, format_version, storage_key, snapshot_digest, mem_bytes, vm_state_bytes, sanitized, payload_free, state, created_at, published_at, retired_at, profile, fc_version, node_id
 `
 
 type RuntimeSnapshotInsertParams struct {
@@ -116271,6 +116272,7 @@ type RuntimeSnapshotInsertParams struct {
 	CreatedAt           pgtype.Timestamptz
 	PublishedAt         pgtype.Timestamptz
 	RetiredAt           pgtype.Timestamptz
+	NodeID              string
 }
 
 // Runtime snapshot catalog (ADR-171 follow-up / durable publication boundary).
@@ -116298,6 +116300,7 @@ func (q *Queries) RuntimeSnapshotInsert(ctx context.Context, db DBTX, arg Runtim
 		arg.CreatedAt,
 		arg.PublishedAt,
 		arg.RetiredAt,
+		arg.NodeID,
 	)
 	var i RuntimeSnapshot
 	err := row.Scan(
@@ -116323,12 +116326,13 @@ func (q *Queries) RuntimeSnapshotInsert(ctx context.Context, db DBTX, arg Runtim
 		&i.RetiredAt,
 		&i.Profile,
 		&i.FcVersion,
+		&i.NodeID,
 	)
 	return i, err
 }
 
 const runtimeSnapshotRecords = `-- name: RuntimeSnapshotRecords :many
-SELECT id, catalog_key, runtime, architecture, kernel_digest, guest_executor_digest, base_image_digest, memory_mb, ephemeral_disk_mb, format_version, storage_key, snapshot_digest, mem_bytes, vm_state_bytes, sanitized, payload_free, state, created_at, published_at, retired_at, profile, fc_version FROM runtime_snapshots ORDER BY catalog_key
+SELECT id, catalog_key, runtime, architecture, kernel_digest, guest_executor_digest, base_image_digest, memory_mb, ephemeral_disk_mb, format_version, storage_key, snapshot_digest, mem_bytes, vm_state_bytes, sanitized, payload_free, state, created_at, published_at, retired_at, profile, fc_version, node_id FROM runtime_snapshots ORDER BY catalog_key
 `
 
 // Both ready and retired entries retain their immutable native objects.
@@ -116364,6 +116368,7 @@ func (q *Queries) RuntimeSnapshotRecords(ctx context.Context, db DBTX) ([]Runtim
 			&i.RetiredAt,
 			&i.Profile,
 			&i.FcVersion,
+			&i.NodeID,
 		); err != nil {
 			return nil, err
 		}

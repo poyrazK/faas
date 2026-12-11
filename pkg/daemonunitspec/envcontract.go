@@ -1382,6 +1382,7 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_VMMD_LISTEN_ADDR", Owners: []string{"vmmd"}, Source: EnvSourceDropin},
 	{Name: "FAAS_VMMD_LOCAL_DATA_SOCKET", Owners: []string{"vmmd"}, Source: EnvSourceDefault, Note: "optional boolean switch (ADR-20261030230157): vmmd also serves /run/faas/vmmd-data.sock to this node's gatewayd-internal, by peer uid and for its forwarding RPCs only; overrides TOML local_data_socket; default off, and off removes the socket"},
 	{Name: "FAAS_VMMD_LOG_ARCHIVE_SPOOL_ROOT", Owners: []string{"vmmd", "shared"}, Source: EnvSourceDefault, Note: "optional compute-side spool override; defaults to /var/log/faas/vmmd-archive so vmmd and apid do not share active files on single-box hosts"},
+	{Name: "FAAS_VMMD_NATIVE_RUNTIME_SNAPSHOT_ROOT", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Note: "ADR-171 amendment 2: overrides vmmd.toml native_runtime_snapshot_root, the private tree node-local code-run templates publish to (/srv/fc/native-snap, root:faas 2750); 99-faas-vmmd-code-run-templates.conf from vmmd_service when template capture is on"},
 	{Name: "FAAS_VMMD_NODE_KEY_PATH", Owners: []string{"vmmd"}, Source: EnvSourceDefault},
 	{Name: "FAAS_VMMD_OUTBOUND_CLIENT_TLS_CA_PATH", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Note: "split-box app outbound relay (ADR-989); vmmd_service 99-faas-outbound-relay.conf"},
 	{Name: "FAAS_VMMD_OUTBOUND_CLIENT_TLS_CERT_PATH", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Note: "node-identity vmmd/outboundd-client leaf (ADR-989)"},

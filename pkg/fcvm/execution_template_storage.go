@@ -20,8 +20,14 @@ type executionTemplateStorage struct {
 }
 
 func (v *JailerVMM) executionTemplateStorage(ctx context.Context, memory string) (storage.StorageBackend, error) {
-	if storage.IsRemoteBackendKind(os.Getenv("FAAS_STORAGE_BACKEND")) {
-		return nil, errors.New("fcvm: execution templates require the local snapshot backend")
+	// The legacy producer publishes all four objects through this adapter
+	// into the private native tree, so the shared backend's kind does not
+	// matter: templates are node-local and their catalog rows name the node
+	// (ADR-171 amendment 2). The native producer instead publishes runtime
+	// captures to a remote shared backend (nativeSnapshotPublicationBackend),
+	// which these node-scoped rows cannot describe; it stays refused there.
+	if v.nativeRecovery != nil && storage.IsRemoteBackendKind(os.Getenv("FAAS_STORAGE_BACKEND")) {
+		return nil, errors.New("fcvm: native execution templates require the local snapshot backend")
 	}
 	if v.nativeRecovery != nil && (!v.nativeRuntimeCaptureEnabled() || v.nativeRecovery.journal == nil || !v.nativeRecovery.journal.owners) {
 		return nil, errors.New("fcvm: native execution templates require runtime capture and launch owner records")
