@@ -1,11 +1,14 @@
 from typing import Literal
 
-JobRunResponseAggregateStatus = Literal["cancelled", "dead_letter", "failed", "queued", "running", "succeeded"]
+JobRunResponseAggregateStatus = Literal[
+    "cancelled", "dead_letter", "failed", "listing", "queued", "running", "succeeded"
+]
 
 JOB_RUN_RESPONSE_AGGREGATE_STATUS_VALUES: set[JobRunResponseAggregateStatus] = {
     "cancelled",
     "dead_letter",
     "failed",
+    "listing",
     "queued",
     "running",
     "succeeded",

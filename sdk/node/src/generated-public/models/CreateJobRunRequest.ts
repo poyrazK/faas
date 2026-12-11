@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { FailureRules } from './FailureRules.js';
+import type { JobPrefixInput } from './JobPrefixInput.js';
 import type { JobRunInput } from './JobRunInput.js';
 /**
  * Atomic fan-out into indexed task records; supply `tasks`, an ordered
@@ -29,6 +30,10 @@ export type CreateJobRunRequest = {
    * SHA-256 of the external manifest's exact bytes; required with input_manifest_uri.
    */
   input_manifest_sha256?: string;
+  /**
+   * Run over the objects under a bucket prefix (preview job-object-prefix-runs). Excludes tasks, inputs and an input manifest. The run is accepted with aggregate_status listing; tasks exist once the listing finishes. A run without tasks, inputs or manifest uses the job's stored prefix.
+   */
+  input_prefix?: JobPrefixInput;
   execution_class?: 'standard' | 'flexible';
   failure_policy?: 'continue' | 'fail_fast';
   /**

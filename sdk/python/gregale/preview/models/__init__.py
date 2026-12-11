@@ -3244,6 +3244,10 @@ from .issue_tracker_provider_status_state import IssueTrackerProviderStatusState
 from .job_artifact_download_response import JobArtifactDownloadResponse
 from .job_deleted_response import JobDeletedResponse
 from .job_finished_webhook_payload import JobFinishedWebhookPayload
+from .job_prefix_input import JobPrefixInput
+from .job_prefix_task_credential_response import JobPrefixTaskCredentialResponse
+from .job_prefix_task_object import JobPrefixTaskObject
+from .job_prefix_task_objects_response import JobPrefixTaskObjectsResponse
 from .job_registry_credential_list_response import JobRegistryCredentialListResponse
 from .job_registry_credential_response import JobRegistryCredentialResponse
 from .job_response import JobResponse
@@ -3253,6 +3257,9 @@ from .job_response_kind import JobResponseKind
 from .job_response_status import JobResponseStatus
 from .job_run_cancelled_response import JobRunCancelledResponse
 from .job_run_input import JobRunInput
+from .job_run_input_listing import JobRunInputListing
+from .job_run_input_listing_error_code import JobRunInputListingErrorCode
+from .job_run_input_listing_status import JobRunInputListingStatus
 from .job_run_response import JobRunResponse
 from .job_run_response_aggregate_status import JobRunResponseAggregateStatus
 from .job_run_response_effective_env_snapshot import JobRunResponseEffectiveEnvSnapshot
@@ -12064,6 +12071,10 @@ __all__ = (
     "JobArtifactDownloadResponse",
     "JobDeletedResponse",
     "JobFinishedWebhookPayload",
+    "JobPrefixInput",
+    "JobPrefixTaskCredentialResponse",
+    "JobPrefixTaskObject",
+    "JobPrefixTaskObjectsResponse",
     "JobRegistryCredentialListResponse",
     "JobRegistryCredentialResponse",
     "JobResponse",
@@ -12073,6 +12084,9 @@ __all__ = (
     "JobResponseStatus",
     "JobRunCancelledResponse",
     "JobRunInput",
+    "JobRunInputListing",
+    "JobRunInputListingErrorCode",
+    "JobRunInputListingStatus",
     "JobRunResponse",
     "JobRunResponseAggregateStatus",
     "JobRunResponseEffectiveEnvSnapshot",

@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { FailureRules } from './FailureRules.js';
+import type { JobRunInputListing } from './JobRunInputListing.js';
 /**
  * Wire projection of state.JobRun. Aggregate counters are recomputed by the scheduler after every terminal task transition.
  */
@@ -54,7 +55,11 @@ export type JobRunResponse = {
   ram_mb_snapshot?: number;
   effective_env_snapshot?: Record<string, string>;
   source_run_id?: string;
-  aggregate_status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'dead_letter';
+  /**
+   * listing while a prefix run's listing runs; it has no tasks until then.
+   */
+  aggregate_status: 'listing' | 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'dead_letter';
+  input_listing?: JobRunInputListing;
   tasks_succeeded: number;
   tasks_failed: number;
   tasks_cancelled: number;
