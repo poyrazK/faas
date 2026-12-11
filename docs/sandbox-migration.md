@@ -121,6 +121,7 @@ POST /v1/sandboxes
 | `POST /v1/sandboxes/{id}/pause` | Pauses the session. Its memory is captured on the node, then copied to object storage; the view shows `paused_at` and `durability` (`node`, then `remote`) |
 | `POST /v1/sandboxes/{id}/resume` | Resumes it, on its node when it can, anywhere once its pause is in object storage. A data-plane call to a paused session also resumes it: the call waits up to 30 s, then answers 503 with `Retry-After`. The answer carries a fresh token in `X-Gregale-Sandbox-Token`, which the clients use for the next calls |
 | `POST /v1/sandboxes/{id}/fork` `{ "count": 3, "kind": "ephemeral" }` | Starts `count` new sessions from this one's memory and `/workspace` as they are now: a running session is captured without stopping, a paused one forks from its pause. Each fork gets its own network address and tokens, and its kernel random state and clock are reseeded; forks are ephemeral unless `kind` says otherwise |
+| `POST /v1/sandboxes/{id}/checkpoints` `{ "name": "warm-env" }` | Saves a running session as a reusable checkpoint: its memory, root filesystem and `/workspace` volume are captured without stopping it. `POST /v1/sandboxes` `{ "checkpoint": "warm-env" }` starts one session from it, and `POST /v1/sandbox-checkpoints/warm-env/start` `{ "count": 10 }` starts many, with installed packages and running processes in place, for as long as the checkpoint exists. The session must have no session environment variables set (`session_env_set` otherwise). The checkpoint is `saving` until its capture is in object storage, then `ready`; its `stored_bytes` bill as sandbox storage until `DELETE /v1/sandbox-checkpoints/warm-env` |
 | `PATCH /v1/sandboxes/{id}` `{ "volume_gb": 50 }` | Grows the volume |
 | `GET /v1/sandboxes?state=paused` | Lists paused sessions |
 
@@ -241,6 +242,30 @@ Create the session with `"docker": true` (CLI `gregale sandbox session create --
 | `none` | Nothing |
 | `registries` (default) | npm, PyPI, crates.io, the Go module proxy, GitHub, the Alpine, Debian and Ubuntu mirrors, and the container registries Docker pulls from, over HTTPS only |
 | `web` | Not available yet |
+
+## React to sandbox events
+
+A session that becomes ready, pauses, resumes or ends, and a sandbox job,
+action or browser recording that finishes, publishes an event. Receive them
+on a signed account webhook, or subscribe an app to the `gregale.sandboxes`
+source:
+
+```sh
+gregale webhooks account add --target-url https://agents.example.com/hooks \
+  --event sandbox.job.finished --event sandbox.ended
+```
+
+```yaml
+event_triggers:
+  - source: gregale.sandboxes
+    type: sandbox.job.finished
+```
+
+Each event carries the sandbox ID and the session's labels (from `--label`
+or the SDK's `metadata`), so a receiver can route on them. Keep secrets out of
+labels. Events never carry logs, commands, or messages. See
+[account webhooks](account-release-webhooks.md#sandbox-events) for every type
+and field.
 
 ## Keep API keys out of the sandbox
 

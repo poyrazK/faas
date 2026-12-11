@@ -129,19 +129,20 @@ func (m *Manager) coldBootSpecForWake(nc netns.Config, req WakeRequest, serviceD
 		// (main + sidecars). buildWorkloadsForColdBoot emits an
 		// empty slice on the legacy single-workload path so
 		// BootColdBoot falls through to the LayerKey branch.
-		Workloads:          buildWorkloadsForColdBoot(req),
-		SecretsEnvJSON:     req.preparedSecretsEnvJSON,
-		APIEnvJSON:         req.preparedAPIEnvJSON,
-		ServiceDiscoveryIP: serviceDiscoveryIP,
-		Networkless:        req.networkless(),
-		GuestMAC:           nc.GuestMAC,
-		AppTask:            req.AppTaskOnly,
-		ExecutionGuest:     req.ExecutionOnly,
-		AgentInput:         req.agentRunOnly,
-		InputKey:           req.agentRunInputKey,
-		BuildKitSeedDrive:  builderSeedDrive(req),
-		SandboxVolume:      req.sandboxVolume,
-		SandboxLayerBytes:  req.sandboxLayerBytes,
+		Workloads:           buildWorkloadsForColdBoot(req),
+		SecretsEnvJSON:      req.preparedSecretsEnvJSON,
+		APIEnvJSON:          req.preparedAPIEnvJSON,
+		ServiceDiscoveryIP:  serviceDiscoveryIP,
+		Networkless:         req.networkless(),
+		GuestMAC:            nc.GuestMAC,
+		AppTask:             req.AppTaskOnly,
+		ExecutionGuest:      req.ExecutionOnly,
+		AgentInput:          req.agentRunOnly,
+		InputKey:            req.agentRunInputKey,
+		BuildKitSeedDrive:   builderSeedDrive(req),
+		SandboxVolume:       req.sandboxVolume,
+		SandboxNamedVolumes: req.sandboxNamedVolumes,
+		SandboxLayerBytes:   req.sandboxLayerBytes,
 	}
 }
 

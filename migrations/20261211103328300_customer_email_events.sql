@@ -14,7 +14,7 @@ CREATE OR REPLACE FUNCTION platform_event_drops_unreceived(source text) RETURNS 
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
-                            'gregale.domains', 'gregale.email') $$;
+                            'gregale.domains', 'gregale.sandboxes', 'gregale.email') $$;
 
 CREATE OR REPLACE FUNCTION publish_customer_email_platform_events() RETURNS trigger
     LANGUAGE plpgsql
@@ -79,5 +79,5 @@ CREATE OR REPLACE FUNCTION platform_event_drops_unreceived(source text) RETURNS 
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
-                            'gregale.domains') $$;
+                            'gregale.domains', 'gregale.sandboxes') $$;
 -- +goose StatementEnd

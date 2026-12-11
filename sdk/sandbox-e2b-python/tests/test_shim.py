@@ -22,6 +22,7 @@ from gregale_sandbox_e2b import (
     PtySize,
     Sandbox,
     SandboxException,
+    VolumeAttach,
     SandboxNotFoundException,
     SandboxQuery,
     SandboxState,
@@ -63,6 +64,8 @@ class FakeGregale:
         self.links: List[Dict[str, Any]] = []
         self.controls: List[str] = []
         self.fork_req: Optional[Dict[str, Any]] = None
+        self.checkpoint_req: Optional[Dict[str, Any]] = None
+        self.checkpoint_polls = 0
         self.created: Optional[Dict[str, Any]] = None
         self.patched: Optional[Dict[str, Any]] = None
         self.deleted = 0
@@ -112,6 +115,12 @@ class FakeGregale:
                 if self.created.get("kind"):
                     self.kind = self.created["kind"]
                 return js(201, self.view())
+            if method == "POST" and path == f"{base}/checkpoints":
+                self.checkpoint_req = json.loads(text)
+                return js(202, {"id": "kp-1", "name": "warm", "state": "saving"})
+            if method == "GET" and path == "/v1/sandbox-checkpoints/warm":
+                self.checkpoint_polls += 1
+                return js(200, {"id": "kp-1", "name": "warm", "state": "ready" if self.checkpoint_polls >= 2 else "saving"})
             if method == "GET" and path == f"/v1/sandboxes/{FORK}":
                 self.state = "ready" if self.state == "queued" else self.state
                 return js(200, {**self.view(), "id": FORK, "state": "ready", "kind": "ephemeral", "forked_from": ID, "token": "sbx-1"})
@@ -287,6 +296,29 @@ class ShimTest(unittest.TestCase):
         time_sleep = time.sleep
         self.addCleanup(setattr, time, "sleep", time_sleep)
         time.sleep = lambda s: None  # the fake starts queued; skip the backoff
+
+    # adr: 20261209094558 §1, §2
+    def test_checkpoints_and_named_volumes(self) -> None:
+        sbx = Sandbox.create("base", **self.opts)
+        k = sbx.create_checkpoint("warm", metadata={"team": "a"}, poll=0)
+        self.assertEqual(k.state, "ready")
+        self.assertEqual(self.fake.checkpoint_req, {"name": "warm", "labels": {"team": "a"}})
+        self.assertEqual(self.fake.checkpoint_polls, 2)
+        Sandbox.create(
+            checkpoint="warm",
+            volumes=[VolumeAttach("data", "/data"), VolumeAttach("cache", "/cache", mode="ro", version="v1")],
+            **self.opts,
+        )
+        self.assertEqual(
+            self.fake.created,
+            {
+                "checkpoint": "warm",
+                "volumes": [
+                    {"volume": "data", "mount_path": "/data", "mode": "rw"},
+                    {"volume": "cache", "mount_path": "/cache", "mode": "ro", "version": "v1"},
+                ],
+            },
+        )
 
     def test_create_maps_e2b_options_and_waits_for_the_vm(self) -> None:
         sbx = Sandbox.create("base", timeout=120.5, metadata={"team": "evals"}, envs={"CI": "1"}, allow_internet_access=False, ports=[3000], **self.opts)
