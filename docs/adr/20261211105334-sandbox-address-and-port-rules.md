@@ -1,6 +1,6 @@
 # ADR-20261211105334 · Sandbox egress rules with ports and address ranges
 
-- **Status:** proposed (owner decisions, 2026-12-11: rule shape "Both", ports "Any TCP port", plans "Paid plans only", families "IPv4 and IPv6")
+- **Status:** proposed (owner decisions, 2026-12-11: rule shape "Both", ports "Any TCP port", plans "Paid plans only", families "IPv4 and IPv6", with IPv6 refused by apid until sandboxes have IPv6 egress, §1)
 - **Date:** 2026-12-11
 - **Amends (when accepted):**
   - ADR-20261117091026 §2 and "Rejected alternatives: address or CIDR rules": a web-mode session's allow list may name a TCP port on a domain rule and may hold address-range rules. Domain rules without a port keep their meaning, ports 80 and 443.
@@ -30,9 +30,10 @@ Rules stay strings in `network.allow` and `network.deny`, at create, in the acco
 | `203.0.113.0/24:22` | that range, port 22 only |
 | `[2001:db8::/48]:22`, `[2001:db8::7]:22` | an IPv6 range or address with a port; brackets are required with a port |
 
-- A port is one TCP port, 1–65535. 25, 465 and 587 are refused: mail stays blocked on every plan. To open several ports, write one rule per port.
+- A port is one TCP port, 1–65535. Mail ports (25, 465, 587, 2525) are refused: mail stays blocked on every plan. So are 53 and 853: the guest's DNS is pinned to the bridge resolver, so such a rule could never be used. Unlike an app's extra ports (ADR-361), SSH, RDP and the rest stay open, because a rule names the customer's own hosts. To open several ports, write one rule per port.
 - A port rule does not open 80 or 443 as well: `db.example.com:5432` alone reaches only 5432. Add `db.example.com` for the web ports.
 - An address range must lie wholly in public space. A range that overlaps any range the platform denies is refused when the rule is written: RFC 1918, carrier-grade NAT, loopback, link-local, the metadata address, multicast, the platform's own ranges, and the rest of the shared lateral-movement deny set. This is checked against the same set the VM's firewall uses, so the two cannot drift.
+- **IPv6 is deferred.** The owner chose both families, and the parser, vmmd's checks and the firewall sets take IPv6. But a sandbox VM has no IPv6 address and the agent egress gateway forwards IPv4 only, so an IPv6 rule could never be used. apid refuses IPv6 ranges with a clear message until sandbox sessions get IPv6 egress; lifting that is one check in apid.
 - Ranges have a minimum prefix length, `SandboxEgressRangeMinPrefixV4` (16) and `SandboxEgressRangeMinPrefixV6` (32), so one rule cannot open a port to a large share of the internet.
 - `deny` takes domain rules and address ranges, without ports: a denied name or range is closed on every port. Deny wins over allow, as today.
 - Rules are UDP-free. Every rule is TCP; the guest still sends no other traffic (ADR-361).
@@ -42,7 +43,7 @@ Rules stay strings in `network.allow` and `network.deny`, at create, in the acco
 - **Paid plans only.** Free keeps domain rules on ports 80 and 443. A port or address rule from a Free account is refused with the standard plan-limit problem (`SandboxEgressAddressRules`, a per-plan boolean in `pkg/api/limits.go`: Free false, Hobby, Pro and Scale true).
 - Every rule counts toward `SandboxEgressRulesMax` (100 per list), as today.
 - **Web mode only.** `registries` keeps its fixed registry list and `none` stays closed.
-- **Not with a customer egress proxy.** A session with `network.egress_proxy` sends its web traffic through the proxy, which only carries ports 80 and 443 (ADR-20261202083459). A port or address rule on such a session is refused with 422; it would leave beside the proxy, from the node's address, which is the opposite of what the proxy is for.
+- **Not with a customer egress proxy.** A session with `network.egress_proxy` sends its web traffic through the proxy, which only carries ports 80 and 443 (ADR-20261202083459). A port or address allow rule on such a session is refused with 400 `validation` (deny ranges are fine); it would leave beside the proxy, from the node's address, which is the opposite of what the proxy is for.
 - **Bounded by the account policy.** When the account's allow list is empty, it bounds nothing, as for domains today. When it is not empty, a session rule must fall under one account rule:
   - a domain rule with port *p* under an account domain rule with port *p* covering the name;
   - a range with port *p* inside an account range with port *p*;
@@ -64,7 +65,7 @@ Both forms reuse the shapes the platform already runs for bound databases.
   Step 4 sits before the DNS gate because a range has no name to resolve. It cannot open a mail port or a private address: those elements are refused when the rule is written (§1), vmmd checks them again before rendering, and the lateral-movement drop runs first in any case.
 - **Live updates** (ADR-20261210094342 §4) replace both sets in the same atomic `nft -f` transaction that swaps the domain policy. Pairs no allowed rule still holds leave `egress_rule_pairs` at once. Open flows to removed pairs and to addresses in removed ranges are cut with `conntrack -D` (`--mask-dst` for ranges), as for revoked addresses today.
 - **Logs and abuse.** New flows accepted by step 4 count in the existing flow record, fan-out and rate limits. The blocked-attempts log (`network blocked`) shows drops by port. The web-domain log (`GET /v1/sandboxes/{id}/egress`) keeps listing names; it does not list range traffic.
-- **Persistent sessions** rebuild both sets from their row on resume and keep them in the adoption journal's sandbox block, like the domain lists.
+- **Restarts and resumes.** vmmd kills sandbox sessions when it restarts rather than adopting them (ADR-20261122132055), so nothing new goes in the adoption journal. A resumed or restarted session rebuilds both sets from its row's rules when its namespace is built, before the guest runs.
 
 ### 4. Rollout and skew
 
@@ -75,7 +76,7 @@ Both forms reuse the shapes the platform already runs for bound databases.
 ### 5. Surfaces
 
 - API: the same fields; `GET /v1/sandboxes/{id}` and the account policy show the rules as written.
-- CLI: `--allow` and `--deny` take the new forms on `sandbox session create`, `sandbox session network` and `sandbox egress-policy set`.
+- CLI: `--allow` and `--deny` take the new forms on `sandbox session network`, and sandbox job definitions accept them in `network.allow` and `network.deny`. The account policy has no CLI command; it is set through the API.
 - SDKs: unchanged types (string lists); docs and examples gain port and range rules.
 - Docs: `docs/sandbox-migration.md` (network section), limits table.
 

@@ -95,6 +95,9 @@ type sandboxNetworkPlan struct {
 	// their address is cut whole.
 	addPairs  map[databaseEgressKey]time.Time
 	dropPairs []netns.SandboxRulePair
+	// addResolved joins egress_resolved: addresses only a port rule held
+	// whose name a web rule now opens.
+	addResolved map[netip.Addr]time.Time
 	// ranges and deny replace the range sets; cutRanges lose their flows.
 	ranges    []netns.SandboxEgressRuleRange
 	deny      []netip.Prefix
@@ -112,7 +115,7 @@ func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string, ranges [
 	for _, h := range oldHosts {
 		credRules = append(credRules, api.SandboxCredentialHostRule(h))
 	}
-	plan := sandboxNetworkPlan{addPairs: map[databaseEgressKey]time.Time{}, ranges: ranges, deny: denied}
+	plan := sandboxNetworkPlan{addPairs: map[databaseEgressKey]time.Time{}, addResolved: map[netip.Addr]time.Time{}, ranges: ranges, deny: denied}
 	pairsByAddr := map[netip.Addr][]uint16{}
 	for k := range inst.sandboxRulePairs {
 		pairsByAddr[k.addr] = append(pairsByAddr[k.addr], k.port)
@@ -175,6 +178,9 @@ func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string, ranges [
 				plan.addPairs[databaseEgressKey{a, port}] = until
 			}
 		}
+		if web && !held && inst.Net.SandboxWeb && until.Sub(now) >= time.Second {
+			plan.addResolved[a] = until
+		}
 		delete(pairsByAddr, a)
 	}
 	// Pairs whose address no name holds any more.
@@ -213,6 +219,9 @@ func maxTime(a, b time.Time) time.Time {
 func (p sandboxNetworkPlan) commands(nc netns.Config) [][]string {
 	var cmds [][]string
 	cmds = append(cmds, nc.ResolvedEgressDeleteCommands(p.revoke)...)
+	for a, until := range p.addResolved {
+		cmds = append(cmds, nc.ResolvedEgressAddCommands([]netip.Addr{a}, time.Until(until))...)
+	}
 	cmds = append(cmds, nc.SandboxRulePairsDeleteCommands(p.dropPairs)...)
 	for k, until := range p.addPairs {
 		ttl := time.Until(until)
@@ -380,6 +389,9 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 	}
 	for k, until := range plan.addPairs {
 		inst.sandboxRulePairs[k] = until
+	}
+	for a, until := range plan.addResolved {
+		inst.resolvedEgress[a] = until
 	}
 	if inst.Net.SandboxWeb {
 		inst.Net.SandboxRuleRanges, inst.Net.SandboxRuleDeny = ranges, denied

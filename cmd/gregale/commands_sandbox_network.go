@@ -16,7 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxSessionNetworkUsage = "usage: gregale sandbox session network <id> [--allow DOMAIN]... [--deny DOMAIN]... [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--clear-credentials]"
+const sandboxSessionNetworkUsage = "usage: gregale sandbox session network <id> [--allow RULE]... [--deny RULE]... [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--clear-credentials]"
 
 // sandboxNetworkRequest builds the change the flags ask for; ok is false
 // when they ask for none or contradict each other.
@@ -48,8 +48,8 @@ func cmdSandboxSessionNetwork(args []string) int {
 	flags, positional := splitArgsForFlags(args, "clear-rules", "clear-credentials")
 	fs := newFlagSet("sandbox session network", flag.ContinueOnError)
 	var allow, deny, credentialArgs, credentialValueArgs multiFlag
-	fs.Var(&allow, "allow", "allow a domain (repeatable); the rules replace the session's")
-	fs.Var(&deny, "deny", "deny a domain (repeatable); the rules replace the session's")
+	fs.Var(&allow, "allow", "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's")
+	fs.Var(&deny, "deny", "deny a domain or a public range on every port (repeatable); the rules replace the session's")
 	clearRules := fs.Bool("clear-rules", false, "drop the session's own rules, keeping the account's policy")
 	fs.Var(&credentialArgs, "credential", "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials")
 	fs.Var(&credentialValueArgs, "credential-value", "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials")

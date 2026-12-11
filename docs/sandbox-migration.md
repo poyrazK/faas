@@ -316,3 +316,28 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 - **Adding credentials.** A running session that started without the egress gateway that brokers credentials answers 409 `sandbox_network_update_unsupported` to a change that gives it credentials. Pause it, change its credentials, then resume it, or start a new session with them.
 - **Starting sessions and concurrent changes.** While a session's VM is starting or resuming, and when another change lands first, the call answers 409 `conflict` and nothing changes; retry once the session is ready, or after reading it again.
 - **History.** `GET /v1/sandboxes/{id}/egress` shows `revision` and `applied_revision`. Each change is audited as `sandbox.network.updated`, with credential names and hosts but never values.
+
+## Reach your own hosts and ports
+
+On a paid plan, a `web` session's rules can open other TCP ports and public IPv4 ranges (ADR-20261211105334). Use them for your own database, SSH host or partner network:
+
+```sh
+gregale sandbox session network $SANDBOX_ID \
+  --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22
+```
+
+| Rule | Opens |
+|---|---|
+| `example.com` | `example.com` and every name below it, ports 80 and 443 |
+| `db.example.com:5432` | the same names, port 5432 only |
+| `203.0.113.0/24` or `203.0.113.7` | that range (an address is a `/32`), ports 80 and 443 |
+| `203.0.113.0/24:22` | that range, port 22 only |
+
+- **One port per rule.** Write one rule per port. A rule with a port does not open 80 or 443 too; add the bare rule for those.
+- **Ports.** Any TCP port but mail (25, 465, 587, 2525) and DNS (53, 853), which stays on Gregale's resolver.
+- **Ranges.** Public IPv4 only, no wider than `/16`. Private, loopback, link-local, carrier-grade NAT, multicast and reserved ranges are refused, as are Gregale's own. Range traffic is not checked against DNS: every host in the range is reachable on that port. Gregale shows ranges canonically (`203.0.113.7` becomes `203.0.113.7/32`).
+- **Deny.** `deny` takes names and ranges, without a port, and closes them on every port.
+- **Bounds.** When the account's egress policy has an allow list, a rule with a port or a range must fall under an account rule with the same port.
+- **Not with a proxy.** A session that leaves through an egress proxy refuses rules with a port or a range: that traffic would leave beside the proxy.
+- **Free plan.** Domain rules on ports 80 and 443 only; other rules answer 403 `agent_limit` naming `SandboxEgressAddressRules`.
+- **IPv6.** Sessions reach IPv4 only for now, so IPv6 ranges are refused.

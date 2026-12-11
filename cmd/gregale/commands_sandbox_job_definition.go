@@ -77,8 +77,12 @@ func validateSandboxJobDefinitionNetwork(network *api.SandboxNetwork) error {
 			return api.ErrValidation(fmt.Sprintf("%s accepts at most %d rules", rules.field, api.SandboxEgressRulesMax))
 		}
 		for _, domain := range rules.domains {
-			if !api.ValidSandboxEgressRule(domain) {
-				return api.ErrValidation(fmt.Sprintf("%s rule %q must be a lowercase public domain name", rules.field, domain))
+			r, err := api.ParseSandboxEgressRule(domain)
+			if err != nil {
+				return api.ErrValidation(fmt.Sprintf("%s rule %q %s", rules.field, domain, err))
+			}
+			if rules.field == "network.deny" && r.Port != 0 {
+				return api.ErrValidation(fmt.Sprintf("%s rule %q names a port; a deny rule closes its name or range on every port", rules.field, domain))
 			}
 		}
 	}

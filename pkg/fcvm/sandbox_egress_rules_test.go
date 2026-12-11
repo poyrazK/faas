@@ -74,6 +74,9 @@ func TestPlanSandboxNetworkRulePairs(t *testing.T) {
 	if len(plan.addPairs) != 1 || !plan.addPairs[databaseEgressKey{web, 8443}].Equal(until) {
 		t.Fatalf("add pairs %v", plan.addPairs)
 	}
+	if len(plan.addResolved) != 0 {
+		t.Fatalf("add resolved %v: every web name was already held", plan.addResolved)
+	}
 	var cuts []string
 	for _, c := range plan.cutRanges {
 		cuts = append(cuts, fmt.Sprintf("%s:%d", c.prefix, c.port))
@@ -158,5 +161,21 @@ func TestWebSandboxRefusesABadRangeAtBoot(t *testing.T) {
 	req.EgressAllow = []string{"10.0.0.0/16:5432"}
 	if _, err := m.WakeSandbox(t.Context(), req); err == nil || !strings.Contains(err.Error(), "cannot be opened") {
 		t.Fatalf("WakeSandbox = %v, want the range refused", err)
+	}
+}
+
+// A name only a port rule held gets the web ports when a web rule now
+// opens it, without the guest resolving it again.
+func TestPlanSandboxNetworkPortNameBecomesWeb(t *testing.T) {
+	inst := sbnWebInstance()
+	inst.webAllow = []string{"db.example.com:5432"}
+	now := time.Now()
+	until := now.Add(time.Minute)
+	db := netip.MustParseAddr("192.0.2.10")
+	recordSandboxGrantNames(inst, "db.example.com", []netip.Addr{db})
+	inst.sandboxRulePairs = map[databaseEgressKey]time.Time{{db, 5432}: until}
+	plan := planSandboxNetwork(inst, []string{"db.example.com"}, nil, nil, nil, nil, now)
+	if !plan.addResolved[db].Equal(until) || !slices.Equal(plan.dropPairs, []netns.SandboxRulePair{{Addr: db, Port: 5432}}) {
+		t.Fatalf("add resolved %v drop pairs %v", plan.addResolved, plan.dropPairs)
 	}
 }
