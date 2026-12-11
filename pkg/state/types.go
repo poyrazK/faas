@@ -10100,6 +10100,9 @@ type OIDCExchangedToken struct {
 	// (ADR-20261211105719): it authenticates as this agent key, with the
 	// key's scopes, revocation and expiry, and Scopes is unused.
 	AgentKeyID string
+	// AgentScopes narrows a run token (ADR-20261211105719 amendment 1): its
+	// requests get the key's scopes also listed here. Nil: all of them.
+	AgentScopes []string
 }
 
 // ToAPIKey projects the OIDC-bearer row into a synthetic state.APIKey

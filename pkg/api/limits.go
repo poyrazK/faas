@@ -23040,3 +23040,7 @@ const (
 	// Postgres prints them (sandbox_actions.args CHECK).
 	SandboxActionArgsMaxBytes = 8192
 )
+
+// AgentRunScopesMax bounds the scopes one keyless CI run may narrow its token
+// to (ADR-20261211105719 amendment 1); the spec's maxItems matches.
+const AgentRunScopesMax = 64
