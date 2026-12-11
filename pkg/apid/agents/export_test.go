@@ -18,3 +18,9 @@ func DesktopToolSchemaChooseFile(chooseFile bool) string {
 	t := desktopTool(desktopToolOptions{Steps: true, ChooseFile: chooseFile})
 	return t.Description + fmt.Sprint(t.InputSchema)
 }
+
+// BrowserToolProperties is gregale_browser's input schema properties with
+// the form actions on or off, for its test.
+func BrowserToolProperties(form bool) map[string]any {
+	return browserTool(false, form).InputSchema["properties"].(map[string]any) //nolint:forcetypeassert // browserTool builds it.
+}

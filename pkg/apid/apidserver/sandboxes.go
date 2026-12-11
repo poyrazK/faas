@@ -187,6 +187,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		s.agentAPI.BrowserOpen = h.AdmitBrowserSession
 		// ADR-20261210083758: its extract action, under the same switch.
 		s.agentAPI.BrowserExtract = h.BrowserExtract
+		// ADR-20261211201414 §6: its form and page actions, likewise.
+		s.agentAPI.BrowserFormActions = h.BrowserFormActions
 		// ADR-20261124075005 amendment 4: gregale_desktop, once desktops
 		// are on.
 		if h.DesktopBase {
