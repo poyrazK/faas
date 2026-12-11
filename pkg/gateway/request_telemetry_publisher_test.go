@@ -31,6 +31,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // makeCollapseRow is the test-side row factory for collapse tests.
@@ -330,11 +332,14 @@ func TestCollapseRequestTelemetry_KeepsBoundedExactSamples(t *testing.T) {
 			fmt.Sprintf("%032x", i+1), base.Add(time.Duration(i)*time.Millisecond))
 		row.exactSample = true
 		row.PublicRequestID = fmt.Sprintf("public-%d", i)
+		row.SubjectHash = api.SubjectHash(fmt.Sprintf("user-%d", i))
 		rows = append(rows, row)
 	}
 	for i := range 4 {
-		rows = append(rows, makeCollapseRow(accountID, appID, deployID, "GET /checkout", "GET", 200, 13, false,
-			fmt.Sprintf("%032x", 100+i), base.Add(time.Duration(i)*time.Millisecond)))
+		row := makeCollapseRow(accountID, appID, deployID, "GET /checkout", "GET", 200, 13, false,
+			fmt.Sprintf("%032x", 100+i), base.Add(time.Duration(i)*time.Millisecond))
+		row.SubjectHash = api.SubjectHash("user-200")
+		rows = append(rows, row)
 	}
 
 	collapsed := collapseRequestTelemetry(rows)
@@ -355,13 +360,18 @@ func TestCollapseRequestTelemetry_KeepsBoundedExactSamples(t *testing.T) {
 		t.Fatalf("exact rows = %d, want %d", len(exact), requestTelemetryExactPerBucket)
 	}
 	for i, row := range exact {
+		// ADR-20261209093623 slice 3c: an exact row keeps its user.
+		if row.SubjectHash != api.SubjectHash(fmt.Sprintf("user-%d", i)) {
+			t.Fatalf("exact row %d subject hash = %q", i, row.SubjectHash)
+		}
 		if row.PublicRequestID != fmt.Sprintf("public-%d", i) || row.TraceID != fmt.Sprintf("%032x", i+1) || row.LatencyMS != 13 || !row.ReceivedAt.Equal(base.Add(time.Duration(i)*time.Millisecond)) {
 			t.Fatalf("exact row %d = trace %s latency %d at %v; want its own trace, exact latency and time", i, row.TraceID, row.LatencyMS, row.ReceivedAt)
 		}
 	}
 	// The remaining 7 errors fold into one bucket row; the 200s are not
 	// exact samples and fold into their own.
-	if len(folded) != 2 || folded[0].Status != 500 || folded[0].Count != 12-requestTelemetryExactPerBucket || folded[1].Count != 4 || folded[0].PublicRequestID != "" || folded[1].PublicRequestID != "" {
+	if len(folded) != 2 || folded[0].Status != 500 || folded[0].Count != 12-requestTelemetryExactPerBucket || folded[1].Count != 4 || folded[0].PublicRequestID != "" || folded[1].PublicRequestID != "" ||
+		folded[0].SubjectHash != "" || folded[1].SubjectHash != "" {
 		t.Fatalf("folded rows = %+v", folded)
 	}
 }

@@ -63,6 +63,10 @@ type Querier interface {
 	AccountIDByGitHubOIDCRepositoryIdentity(ctx context.Context, db DBTX, arg AccountIDByGitHubOIDCRepositoryIdentityParams) (pgtype.UUID, error)
 	AccountOAuthProviderUnlinked(ctx context.Context, db DBTX, arg AccountOAuthProviderUnlinkedParams) (bool, error)
 	AccountPendingDeletionEmail(ctx context.Context, db DBTX, accountID pgtype.UUID) (string, error)
+	// Platform tenant end users as digests (ADR-20261209093623 slice 3).
+	// Creates the account's digest key once; a concurrent insert keeps the first.
+	AccountSubjectKeyEnsure(ctx context.Context, db DBTX, arg AccountSubjectKeyEnsureParams) error
+	AccountSubjectKeyGet(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]byte, error)
 	AccountsByIDs(ctx context.Context, db DBTX, dollar_1 []pgtype.UUID) ([]AccountsByIDsRow, error)
 	AcknowledgeEnvironmentGitOpsEffect(ctx context.Context, db DBTX, arg AcknowledgeEnvironmentGitOpsEffectParams) (int64, error)
 	AcknowledgeEnvironmentWorkloadRetirementGateway(ctx context.Context, db DBTX, arg AcknowledgeEnvironmentWorkloadRetirementGatewayParams) (int64, error)
@@ -370,6 +374,29 @@ type Querier interface {
 	// jsonb's canonical text, so the digest does not depend on how a row was
 	// written.
 	AuditLogWindowPage(ctx context.Context, db DBTX, arg AuditLogWindowPageParams) ([]AuditLogWindowPageRow, error)
+	AuthCustomerLinkDelete(ctx context.Context, db DBTX, arg AuthCustomerLinkDeleteParams) (int64, error)
+	AuthCustomerLinkGet(ctx context.Context, db DBTX, arg AuthCustomerLinkGetParams) (AuthCustomerLink, error)
+	// Auth organizations as platform tenants (ADR-20261209093623 slice 2).
+	// apid is the only writer of both tables.
+	// Links an app the account owns; linking again changes nothing.
+	AuthCustomerLinkInsert(ctx context.Context, db DBTX, arg AuthCustomerLinkInsertParams) (int64, error)
+	// Taken inside the transaction that applies an organization change, so an
+	// unlink waits for it and the change never lands on a removed link.
+	AuthCustomerLinkLock(ctx context.Context, db DBTX, arg AuthCustomerLinkLockParams) (pgtype.UUID, error)
+	AuthCustomerOrgCounts(ctx context.Context, db DBTX, arg AuthCustomerOrgCountsParams) ([]AuthCustomerOrgCountsRow, error)
+	AuthCustomerOrgDelete(ctx context.Context, db DBTX, arg AuthCustomerOrgDeleteParams) error
+	AuthCustomerOrgGet(ctx context.Context, db DBTX, arg AuthCustomerOrgGetParams) (AuthCustomerOrg, error)
+	// The organizations that could not link come first: they need the owner.
+	AuthCustomerOrgList(ctx context.Context, db DBTX, arg AuthCustomerOrgListParams) ([]AuthCustomerOrg, error)
+	AuthCustomerOrgUpsert(ctx context.Context, db DBTX, arg AuthCustomerOrgUpsertParams) (AuthCustomerOrg, error)
+	// A tenant that already uses the organization's ID as its external ref.
+	AuthCustomerTenantByRef(ctx context.Context, db DBTX, arg AuthCustomerTenantByRefParams) (PlatformTenant, error)
+	AuthCustomerTenantCount(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
+	AuthCustomerTenantCreate(ctx context.Context, db DBTX, arg AuthCustomerTenantCreateParams) (PlatformTenant, error)
+	// The tenant a linked organization follows.
+	AuthCustomerTenantGet(ctx context.Context, db DBTX, arg AuthCustomerTenantGetParams) (PlatformTenant, error)
+	// Suspends the tenant; no row when it is already suspended.
+	AuthCustomerTenantSuspend(ctx context.Context, db DBTX, arg AuthCustomerTenantSuspendParams) (PlatformTenant, error)
 	AuthorizeBaseImageProducerInsert(ctx context.Context, db DBTX, id string) error
 	AuthorizeBaseImageScanInsert(ctx context.Context, db DBTX, id pgtype.UUID) error
 	AuthorizeBindingReleaseDeactivation(ctx context.Context, db DBTX, arg AuthorizeBindingReleaseDeactivationParams) (bool, error)
@@ -1370,6 +1397,42 @@ type Querier interface {
 	// Run after locking the claim: an allowlist writer may have committed while
 	// that lock was being acquired, so this read needs its own fresh snapshot.
 	CustomDomainTLSAdmissionAllowed(ctx context.Context, db DBTX, arg CustomDomainTLSAdmissionAllowedParams) (bool, error)
+	// How many distinct canonical issues reached each tenant in the window,
+	// and how many of them are still open.
+	Customer360AccountIssueCounts(ctx context.Context, db DBTX, arg Customer360AccountIssueCountsParams) ([]Customer360AccountIssueCountsRow, error)
+	// The current revision of each tenant's statement for exactly one period,
+	// summed per tenant and currency.
+	Customer360AccountRevenue(ctx context.Context, db DBTX, arg Customer360AccountRevenueParams) ([]Customer360AccountRevenueRow, error)
+	// Every tenant's usage per app over the window, for the ranked list.
+	Customer360AccountUsage(ctx context.Context, db DBTX, arg Customer360AccountUsageParams) ([]Customer360AccountUsageRow, error)
+	// The tenant's platform_tenant.* and product.customer.* audit records in a
+	// window, newest first (slice 1c). Only the kind, time and the IDs and plan
+	// or status the record names are read, never its actor.
+	Customer360ActivityEvents(ctx context.Context, db DBTX, arg Customer360ActivityEventsParams) ([]Customer360ActivityEventsRow, error)
+	// Customer 360 reads (ADR-20261209093623). Read-only; every query is
+	// scoped to one account and a bounded time window.
+	// Each app's total requests, errors and request time over the window, from
+	// every caller: the denominator that shares the app's cost across its
+	// customers and the baseline a customer's health is compared with. Route
+	// rows cover every request once. The hour tier is written with every flush
+	// (the minute tier is kept only 48 hours), so it covers a whole month.
+	Customer360AppTraffic(ctx context.Context, db DBTX, arg Customer360AppTrafficParams) ([]Customer360AppTrafficRow, error)
+	// Issues whose verified customer includes the tenant in the window, by
+	// canonical issue, and issues the owner linked to the tenant (slice 4)
+	// that were open at some time in the window: first seen before its end and
+	// not resolved before its start. Most recent first; a linked issue with no
+	// events of the tenant sorts by its last occurrence.
+	Customer360Issues(ctx context.Context, db DBTX, arg Customer360IssuesParams) ([]Customer360IssuesRow, error)
+	// SLO burn alert episodes of the given apps that opened or resolved in a
+	// window, most recent change first (slice 1c).
+	Customer360SLOEpisodes(ctx context.Context, db DBTX, arg Customer360SLOEpisodesParams) ([]Customer360SLOEpisodesRow, error)
+	// The tenant's usage per app over the window.
+	Customer360TenantUsage(ctx context.Context, db DBTX, arg Customer360TenantUsageParams) ([]Customer360TenantUsageRow, error)
+	// Each app's distinct users of the tenant over the window, and how many of
+	// them had at least one failed request.
+	Customer360TenantUsers(ctx context.Context, db DBTX, arg Customer360TenantUsersParams) ([]Customer360TenantUsersRow, error)
+	// One user's requests per app for the tenant over the window.
+	Customer360UserActivity(ctx context.Context, db DBTX, arg Customer360UserActivityParams) ([]Customer360UserActivityRow, error)
 	CustomerOperationAccountPlan(ctx context.Context, db DBTX, accountID pgtype.UUID) (string, error)
 	// ADR-20261016123221: fleet-wide pending Operations by state and wait kind, read
 	// through the partial index of pending Operations.
@@ -4058,6 +4121,24 @@ type Querier interface {
 	IssueCreateSplitGroup(ctx context.Context, db DBTX, arg IssueCreateSplitGroupParams) (AppIssue, error)
 	IssueCreateSplitRule(ctx context.Context, db DBTX, arg IssueCreateSplitRuleParams) (IssueSplitRule, error)
 	IssueCreateTrackerLink(ctx context.Context, db DBTX, arg IssueCreateTrackerLinkParams) (IssueTrackerLink, error)
+	// Verified customers the issue (and the issues merged into it) hurt that
+	// are not linked yet, most events first.
+	IssueCustomerAffectedTenants(ctx context.Context, db DBTX, arg IssueCustomerAffectedTenantsParams) ([]IssueCustomerAffectedTenantsRow, error)
+	IssueCustomerLinkCount(ctx context.Context, db DBTX, issueID pgtype.UUID) (int64, error)
+	IssueCustomerLinkDelete(ctx context.Context, db DBTX, arg IssueCustomerLinkDeleteParams) (int64, error)
+	// Links made together keep the order given (most events first for
+	// --affected): each row is a microsecond after the one before it, so lists
+	// and the issue.resolved event, which order by created_at, follow it.
+	// clock_timestamp, not now(), so manual links made first in the same
+	// transaction stay ahead of the affected ones.
+	IssueCustomerLinkInsert(ctx context.Context, db DBTX, arg IssueCustomerLinkInsertParams) (int64, error)
+	// The named tenants that belong to the account, and whether each is
+	// linked already. Unknown IDs are absent, so the caller can tell them apart.
+	IssueCustomerLinkKnownTenants(ctx context.Context, db DBTX, arg IssueCustomerLinkKnownTenantsParams) ([]IssueCustomerLinkKnownTenantsRow, error)
+	// ADR-20261209093623 slice 4: customers (platform tenants) linked to a
+	// canonical issue. apid is the only writer; callers lock the app first
+	// (IssueLockApp), which serializes the cap check against concurrent links.
+	IssueCustomerLinkList(ctx context.Context, db DBTX, arg IssueCustomerLinkListParams) ([]IssueCustomerLinkListRow, error)
 	// Both correlation hints must agree with any retained request evidence.
 	IssueDebugRequest(ctx context.Context, db DBTX, arg IssueDebugRequestParams) ([]pgtype.UUID, error)
 	IssueDeleteImpactAlertPolicy(ctx context.Context, db DBTX, appID pgtype.UUID) error
@@ -4154,6 +4235,10 @@ type Querier interface {
 	IssueReopenGroup(ctx context.Context, db DBTX, id pgtype.UUID) error
 	IssueReparentGroup(ctx context.Context, db DBTX, arg IssueReparentGroupParams) error
 	IssueRequestAttribution(ctx context.Context, db DBTX, arg IssueRequestAttributionParams) ([]IssueRequestAttributionRow, error)
+	// The end user behind an issue's request (ADR-20261209093623 slice 3b): every
+	// audit row of the request, with or without a digest, so the caller can tell
+	// a request that names no user from one that has no audit row.
+	IssueRequestSubjectDigest(ctx context.Context, db DBTX, arg IssueRequestSubjectDigestParams) ([]IssueRequestSubjectDigestRow, error)
 	IssueRequestTraceJournal(ctx context.Context, db DBTX, arg IssueRequestTraceJournalParams) ([]pgtype.Text, error)
 	IssueRetireSourceMaps(ctx context.Context, db DBTX, arg IssueRetireSourceMapsParams) (IssueSourceMapArtifact, error)
 	IssueRevokeToken(ctx context.Context, db DBTX, arg IssueRevokeTokenParams) (int64, error)
@@ -4240,6 +4325,10 @@ type Querier interface {
 	IssueTeamMembers(ctx context.Context, db DBTX, teamID pgtype.UUID) ([]pgtype.UUID, error)
 	IssueTeamReferenced(ctx context.Context, db DBTX, teamID pgtype.UUID) (bool, error)
 	IssueTokenStillValid(ctx context.Context, db DBTX, arg IssueTokenStillValidParams) (bool, error)
+	// The end user behind an issue's trace (ADR-20261209093623 slice 3c): every
+	// telemetry row of the trace, so the caller uses one only when it is the
+	// trace's sole row, records a single request and names the same tenant.
+	IssueTraceSubjectDigest(ctx context.Context, db DBTX, arg IssueTraceSubjectDigestParams) ([]IssueTraceSubjectDigestRow, error)
 	IssueTrackerAutoReopenComplete(ctx context.Context, db DBTX, arg IssueTrackerAutoReopenCompleteParams) (IssueTrackerAutoSync, error)
 	IssueTrackerAutoSyncClaim(ctx context.Context, db DBTX, arg IssueTrackerAutoSyncClaimParams) (IssueTrackerAutoSync, error)
 	IssueTrackerAutoSyncDisable(ctx context.Context, db DBTX, linkID pgtype.UUID) (IssueTrackerAutoSync, error)
@@ -7120,6 +7209,7 @@ type Querier interface {
 	PlainReplayParent(ctx context.Context, db DBTX, arg PlainReplayParentParams) (Invocation, error)
 	PlainReplayRecordChild(ctx context.Context, db DBTX, arg PlainReplayRecordChildParams) error
 	PlatformTenantIDsByExternalRef(ctx context.Context, db DBTX, arg PlatformTenantIDsByExternalRefParams) ([]PlatformTenantIDsByExternalRefRow, error)
+	PlatformTenantUserMinuteAdd(ctx context.Context, db DBTX, arg PlatformTenantUserMinuteAddParams) error
 	// Records an attempt that waited on a lock too long. The item keeps its state,
 	// wait reason and capacity wait, so a capacity wait stays on the slot-release
 	// wake path; only when it is next tried changes. A recorded event wake moves
@@ -9496,7 +9586,8 @@ type Querier interface {
 	// closed windows as aggregate health. Rank before bounding output and sorting
 	// weighted latency. Request-time attribution never follows today's tenant link.
 	// Like the guard, skip platform refusals and requests that named their
-	// deployment, and rank only warm, bounded latency.
+	// deployment, and rank only warm, bounded latency. Users count distinct
+	// subject digests on exact candidate rows only, so they are a lower bound.
 	RouteCustomerHealthObservation(ctx context.Context, db DBTX, arg RouteCustomerHealthObservationParams) ([]byte, error)
 	// Live advisory reads only. Each code has its own weighted numerator and the
 	// entire deployment/route/window request count as denominator. No request expansion.

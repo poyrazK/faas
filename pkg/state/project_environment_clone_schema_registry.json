@@ -10589,7 +10589,8 @@
       "payload_hash",
       "received_at",
       "verified_consumer_id",
-      "verified_platform_tenant_id"
+      "verified_platform_tenant_id",
+      "verified_subject_digest"
     ],
     "kind": "operational"
   },
@@ -20928,6 +20929,7 @@
       "request_id",
       "route_template",
       "source_ip",
+      "subject_digest",
       "trace_id"
     ],
     "kind": "operational"
@@ -21079,6 +21081,7 @@
       "route",
       "spans_summary",
       "status",
+      "subject_digest",
       "trace_id",
       "trace_inferred",
       "ua_family",
@@ -26863,5 +26866,63 @@
       "updated_at"
     ],
     "kind": "account_identity"
+  },
+  {
+    "table": "account_subject_keys",
+    "columns": [
+      "account_id",
+      "created_at",
+      "key_sealed"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "auth_customer_links",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "auth_customer_orgs",
+    "columns": [
+      "account_id",
+      "app_id",
+      "org_id",
+      "platform_tenant_id",
+      "slug",
+      "status",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "issue_customer_links",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "issue_id",
+      "linked_by_account_id",
+      "platform_tenant_id",
+      "source"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "platform_tenant_user_minutes",
+    "columns": [
+      "account_id",
+      "app_id",
+      "error_count",
+      "platform_tenant_id",
+      "request_count",
+      "subject_digest",
+      "updated_at",
+      "window_start"
+    ],
+    "kind": "operational"
   }
 ]
