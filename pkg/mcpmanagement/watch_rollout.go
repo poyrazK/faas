@@ -27,8 +27,12 @@ type watchRolloutResult struct {
 	Failed          bool                          `json:"failed"`
 	TimedOut        bool                          `json:"watch_timed_out"`
 	CompletionBasis string                        `json:"completion_basis"`
-	Blockers        []string                      `json:"blockers"`
-	NextRead        string                        `json:"next_read"`
+	// RequestHealthUnobservable marks a request release that is fully
+	// serving with fresh structural health whose request check cannot be
+	// observed on the account's plan. More reads cannot complete it.
+	RequestHealthUnobservable bool     `json:"request_health_unobservable,omitempty"`
+	Blockers                  []string `json:"blockers"`
+	NextRead                  string   `json:"next_read"`
 }
 
 func (m *management) watchRollout(ctx context.Context, args waitArgs) (any, error) {
@@ -65,7 +69,7 @@ func (m *management) watchRollout(ctx context.Context, args waitArgs) (any, erro
 			return nil, err
 		}
 		last = &out
-		if out.Completed || out.Failed {
+		if out.Completed || out.Failed || out.RequestHealthUnobservable {
 			return out, nil
 		}
 		timer := time.NewTimer(time.Second)
@@ -154,6 +158,7 @@ func deriveRolloutWatch(out *watchRolloutResult, d api.DeploymentResponse) {
 		return
 	}
 	out.Healthy = watchedHealthFresh(out.Health, d.ID, out.CheckedAt)
+	restricted := !out.Healthy && watchedHealthPlanRestricted(out.Health, d.ID, out.CheckedAt)
 	if !out.Live {
 		out.Blockers = append(out.Blockers, "artifact_not_live")
 		out.NextRead = "gregale_wait_deployment"
@@ -164,7 +169,11 @@ func deriveRolloutWatch(out *watchRolloutResult, d api.DeploymentResponse) {
 		return
 	}
 	if !out.Healthy {
-		out.Blockers = append(out.Blockers, "exact_deployment_health_unconfirmed")
+		blocker := "exact_deployment_health_unconfirmed"
+		if restricted {
+			blocker = reasonRequestHealthPlanRestricted
+		}
+		out.Blockers = append(out.Blockers, blocker)
 		if out.Live {
 			out.NextRead = "gregale_get_health"
 		}
@@ -176,8 +185,12 @@ func deriveRolloutWatch(out *watchRolloutResult, d api.DeploymentResponse) {
 	switch out.Mode {
 	case api.ExecutionModeRequest:
 		out.CompletionBasis = "current_serving_release_and_fresh_health"
-		out.Completed = out.Live && out.Healthy && d.TrafficPercent == 100 && d.RolloutState == "complete"
-		if !out.Completed {
+		serving := out.Live && d.TrafficPercent == 100 && d.RolloutState == "complete"
+		out.Completed = serving && out.Healthy
+		// next_read stays read-only; the active GET is offered only by
+		// gregale_verify_plan's verification.next.
+		out.RequestHealthUnobservable = serving && restricted
+		if !out.Completed && !out.RequestHealthUnobservable {
 			out.Blockers = append(out.Blockers, "serving_promotion_or_rollout_unconfirmed")
 		}
 	case api.ExecutionModeService:
@@ -205,7 +218,34 @@ func deriveRolloutWatch(out *watchRolloutResult, d api.DeploymentResponse) {
 }
 
 func watchedHealthFresh(h api.AppHealthResponse, id string, now time.Time) bool {
-	if h.Status != "healthy" || len(h.ServingDeploymentIDs) != 1 || h.ServingDeploymentIDs[0] != id || h.ValidForSeconds <= 0 {
+	return h.Status == "healthy" && watchedHealthCurrent(h, id, now)
+}
+
+// reasonRequestHealthPlanRestricted: the release serves, but the plan has no
+// per-app request telemetry, so health stays "unknown" by design.
+const reasonRequestHealthPlanRestricted = "request_health_plan_restricted"
+
+// watchedHealthPlanRestricted reports fresh health for exactly id whose only
+// open check is the plan-restricted request check. Every structural check
+// passed; request success is unobserved, not confirmed.
+func watchedHealthPlanRestricted(h api.AppHealthResponse, id string, now time.Time) bool {
+	if h.Status != "unknown" || !watchedHealthCurrent(h, id, now) {
+		return false
+	}
+	restricted := false
+	for _, c := range h.Checks {
+		switch {
+		case c.Code == "requests" && c.Status == "unknown" && c.Reason == "request_plan_restricted":
+			restricted = true
+		case c.Status != "pass" && c.Status != "not_applicable":
+			return false
+		}
+	}
+	return restricted
+}
+
+func watchedHealthCurrent(h api.AppHealthResponse, id string, now time.Time) bool {
+	if len(h.ServingDeploymentIDs) != 1 || h.ServingDeploymentIDs[0] != id || h.ValidForSeconds <= 0 {
 		return false
 	}
 	evaluated, err := time.Parse(time.RFC3339Nano, h.EvaluatedAt)
