@@ -243,7 +243,16 @@ beta scope to `beta` in the catalog, then turn `operations_general_admission`
 on after every apid and gatewayd-internal runs the release that reads it.
 Rollback is the switch off: new admission closes within one runtime-config
 refresh, and accepted work keeps running. Turning the flag off for one
-account closes that account alone. Stage B still runs on the cohort file.
+account closes that account alone.
+
+**Stage B uses the same gate.** The daily journey (`TestCustomerOperations`)
+creates new apps on every run, so a cohort file cannot name them. Stage B
+turns `operations_general_admission` on while the catalog still says preview,
+so the `operations` flag stays off by default, and adds account rules on the
+flag for the internal accounts: the owner's, the journey account and the
+Product Control pilot. No host needs a cohort file. Turning the switch off ends
+the cohort at once. The cohort file stays as the fallback while the switch is
+off.
 
 ### Rejected alternatives
 
