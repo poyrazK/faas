@@ -289,6 +289,13 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 			return nil, "target is not a file path or URL"
 		}
 		return []string{"open", t}, ""
+	case api.SandboxDesktopActionChooseFile:
+		// Amendment 26: choose-file types the path into the file dialog.
+		t := d.GetTarget()
+		if t == "" || len(t) > api.SandboxDesktopTargetMaxBytes || !utf8.ValidString(t) || strings.ContainsAny(t, "\x00\r\n") {
+			return nil, "target is not one line of a file path"
+		}
+		return []string{"choose-file", "--", t}, ""
 	}
 	return nil, "kind must be one of " + strings.Join(api.SandboxDesktopActionKinds, ", ")
 }
