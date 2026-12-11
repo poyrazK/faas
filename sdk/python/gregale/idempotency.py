@@ -1,4 +1,4 @@
-"""faas_sdk.idempotency - Idempotency-Key auto-mint.
+"""gregale.idempotency - Idempotency-Key auto-mint.
 
 Public API mirrors the Go SDK's `faas.WithIdempotencyKey` and the
 Node SDK's `withIdempotencyKey`. The contract:
@@ -76,8 +76,8 @@ def with_idempotency_key(key: IdempotencyKey) -> _IdempotencyToken:
 
     Usage::
 
-        from faas_sdk import with_idempotency_key
-        from faas_sdk.api.apps import create_app
+        from gregale import with_idempotency_key
+        from gregale.api.apps import create_app
 
         with with_idempotency_key("deploy-2026-07-27-abc"):
             create_app.sync(client=client, slug="hello", source_url="...")

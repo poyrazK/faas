@@ -1,6 +1,6 @@
 """Typed calls between functions of one project (ADR-20261111150000).
 
-    from faas_sdk.functions_runtime import functions
+    from gregale.functions_runtime import functions
 
     async def handler(event, ctx):
         user = await functions.users.call({"id": "42"})

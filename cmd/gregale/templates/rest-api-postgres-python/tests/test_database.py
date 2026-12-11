@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 class NoRepositorySDK(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname == "faas_sdk" or fullname.startswith("faas_sdk."):
+        if fullname == "gregale" or fullname.startswith("gregale."):
             raise AssertionError("Starter depends on a separately installed SDK")
 
 

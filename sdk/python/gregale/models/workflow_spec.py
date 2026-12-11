@@ -38,8 +38,8 @@ class WorkflowSpec:
     the value from their immutable definition snapshot."""
     code: WorkflowCodeSpec | Unset = UNSET
     """A code-first workflow's entry handler. Exactly one of run or path. Gregale POSTs the run's journal to it at
-    every durable boundary; the SDKs (@gregale/sdk-node/workflows, faas_sdk.workflows) answer with the operations
-    the code reaches next. A code workflow has an empty steps list."""
+    every durable boundary; the SDKs (@gregale/sdk-node/workflows, gregale.workflows) answer with the operations the
+    code reaches next. A code workflow has an empty steps list."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

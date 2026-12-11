@@ -1941,19 +1941,19 @@ data-api-staging-smoke: ## Opt-in Data API staging check for candidate readiness
 	@bash scripts/ci/run-data-api-staging-canary.sh --mode smoke
 
 .PHONY: sdk-gen-python
-sdk-gen-python: ## Regenerate sdk/python/faas_sdk from api/openapi.yaml
+sdk-gen-python: ## Regenerate sdk/python/gregale from api/openapi.yaml
 	@cd sdk/python && .venv/bin/python scripts/gen.py
 
 .PHONY: sdk-gen-python-check
 sdk-gen-python-check: ## Regenerate + assert clean diff (CI's `sdk-gen-python` job)
 	@cd sdk/python && .venv/bin/python scripts/gen.py
-	@git diff --exit-code -- sdk/python/faas_sdk/
+	@git diff --exit-code -- sdk/python/gregale/
 
 .PHONY: sdk-gen-python-twice
 sdk-gen-python-twice: ## Determinism check: regen twice, must produce zero diff
 	@cd sdk/python && .venv/bin/python scripts/gen.py
 	@cd sdk/python && .venv/bin/python scripts/gen.py
-	@git diff --exit-code -- sdk/python/faas_sdk/
+	@git diff --exit-code -- sdk/python/gregale/
 	@echo "sdk-gen-python-twice: OK"
 
 .PHONY: sdk-gen

@@ -1,10 +1,10 @@
-"""faas_sdk._wrapper - `FaaSClient` constructor.
+"""gregale._wrapper - `FaaSClient` constructor.
 
 Thin convenience class that builds the generator's `Client` and
 installs the wrapper BaseTransport chain on top of its inner
 `httpx.Client`. Service calls go through the inner client::
 
-    from faas_sdk.api.apps import list_apps
+    from gregale.api.apps import list_apps
     apps = list_apps.sync(client=client.inner)
 
 `client.inner` is the wrapped generator `Client`; `client.httpx_client`
@@ -92,8 +92,8 @@ class FaaSClient:
     Construct once at process start, reuse across requests. Reachable
     service namespaces are accessed through the inner generator client::
 
-        from faas_sdk.api.apps import list_apps
-        from faas_sdk.api.account import get_v1_account
+        from gregale.api.apps import list_apps
+        from gregale.api.account import get_v1_account
 
         client = FaaSClient(
             base_url="https://faas.example.com",
@@ -275,7 +275,7 @@ class FaaSClient:
     @property
     def httpx_client(self) -> httpx.Client:
         """The chain-bearing underlying `httpx.Client`. Use this
-        for `stream()` and SSE (see `faas_sdk.iter_sse`)."""
+        for `stream()` and SSE (see `gregale.iter_sse`)."""
         return self._gen.get_httpx_client()
 
     @property
@@ -283,7 +283,7 @@ class FaaSClient:
         """The chain-bearing underlying `httpx.AsyncClient`.
 
         Use this for async streaming helpers such as
-        :func:`faas_sdk.awatch_execution`.
+        :func:`gregale.awatch_execution`.
         """
         return self._gen.get_async_httpx_client()
 

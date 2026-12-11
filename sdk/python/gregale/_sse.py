@@ -1,4 +1,4 @@
-"""faas_sdk._sse - Server-Sent Events stream parser.
+"""gregale._sse - Server-Sent Events stream parser.
 
 Mirrors the Go SDK's `pkg/api/sse.go::Decoder` and the Node SDK's
 `sdk/node/src/sse.ts::streamSse`. Yields typed `SseEvent` records

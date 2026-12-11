@@ -1,11 +1,11 @@
 import httpx
 
-from faas_sdk.preview.api.storage import (
+from gregale.preview.api.storage import (
     list_org_object_buckets,
     list_org_object_storage_compute_bindings,
     revoke_org_object_s3_credential,
 )
-from faas_sdk.client import AuthenticatedClient
+from gregale.client import AuthenticatedClient
 
 
 def test_company_object_storage_preserves_ownership_paths() -> None:

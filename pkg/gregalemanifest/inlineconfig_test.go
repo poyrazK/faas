@@ -72,7 +72,7 @@ def handler(event, ctx):
 		},
 		{
 			name: "python decorator", file: "handler.py",
-			src: `from faas_sdk import function
+			src: `from gregale import function
 
 @function(queue="thumbs", ram_mb=256,
           cron="0 * * * *")

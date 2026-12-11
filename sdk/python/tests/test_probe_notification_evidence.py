@@ -2,8 +2,8 @@
 
 import pytest
 
-from faas_sdk.preview.models.obs_node_probe_notifications import ObsNodeProbeNotifications
-from faas_sdk.preview.models.obs_serving_health import ObsServingHealth
+from gregale.preview.models.obs_node_probe_notifications import ObsNodeProbeNotifications
+from gregale.preview.models.obs_serving_health import ObsServingHealth
 
 
 @pytest.mark.parametrize("reason", ["no_submission_yet", "telemetry_missing", "telemetry_invalid", "source_unavailable"])

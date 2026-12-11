@@ -1,4 +1,4 @@
-"""Generate payload types: python -m faas_sdk.preview.event_types CONTRACT LANGUAGE OUTPUT."""
+"""Generate payload types: python -m gregale.preview.event_types CONTRACT LANGUAGE OUTPUT."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def generate_event_types(spec: dict[str, Any], language: Literal["typescript", "
         )
     replacements = {
         "# Generated from a Gregale job contract.": "# Generated from a Gregale event contract.",
-        "from faas_sdk.job_runtime import JobContract": "from faas_sdk.preview.event_contract import EventContract",
+        "from gregale.job_runtime import JobContract": "from gregale.preview.event_contract import EventContract",
     }
     return (
         "\n".join(replacements.get(line, line) for line in lines if line != "Output: TypeAlias = None")
@@ -53,4 +53,4 @@ if __name__ == "__main__":
             generate_event_types(json.loads(Path(source).read_text()), cast(Literal["typescript", "python"], language))
         )
     except Exception:
-        raise SystemExit("Use python -m faas_sdk.preview.event_types CONTRACT.json typescript|python OUTPUT") from None
+        raise SystemExit("Use python -m gregale.preview.event_types CONTRACT.json typescript|python OUTPUT") from None

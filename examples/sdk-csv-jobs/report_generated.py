@@ -2,7 +2,7 @@
 # ruff: noqa: F401
 import json
 from typing import Literal, NotRequired, TypeAlias, TypedDict
-from faas_sdk.job_runtime import JobContract
+from gregale.job_runtime import JobContract
 Input = TypedDict("Input", {"import_id": str, "owner_id": str, "rejections": list[str]})
 Output_scope = TypedDict("Output_scope", {"base_url": str, "app_slug": str, "bucket": str})
 Output = TypedDict("Output", {"version": Literal[1], "scope": Output_scope, "owner_id": str, "key": str, "version_id": NotRequired[str], "size_bytes": int, "sha256": str})

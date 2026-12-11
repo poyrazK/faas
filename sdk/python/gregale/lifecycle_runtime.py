@@ -4,7 +4,7 @@ Serves the gregale.yaml ``lifecycle.before_checkpoint`` and
 ``lifecycle.after_restore`` callbacks (docs/cold-wake.md) for ASGI and WSGI
 apps, with the platform's header, loopback and time checks built in::
 
-    from faas_sdk.lifecycle_runtime import LifecycleHooks
+    from gregale.lifecycle_runtime import LifecycleHooks
 
     hooks = LifecycleHooks()
     hooks.recycle_sqlalchemy(engine)          # or hooks.expire_asyncpg(pool)

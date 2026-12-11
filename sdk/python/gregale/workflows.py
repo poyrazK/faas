@@ -7,7 +7,7 @@ stored result; the first new ones run (steps) or are reported (waits), and the
 function is suspended until Gregale calls again. Code outside steps must
 therefore be deterministic and must not await I/O.
 
-    from faas_sdk.workflows import serve_workflows, workflow
+    from gregale.workflows import serve_workflows, workflow
 
     @workflow("order_followup")
     async def order_followup(order, wf):

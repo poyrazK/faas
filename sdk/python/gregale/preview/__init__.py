@@ -1,10 +1,10 @@
-"""faas_sdk.preview - the complete Python SDK (ADR-20261023115741).
+"""gregale.preview - the complete Python SDK (ADR-20261023115741).
 
-`faas_sdk` covers generally available and beta capabilities. This package
+`gregale` covers generally available and beta capabilities. This package
 adds every preview and internal capability: the complete generated client
-from `api/openapi.yaml` under `faas_sdk.preview.api` and
-`faas_sdk.preview.models`, and the helpers built on it. It re-exports
-`faas_sdk` too; its `FaaSClient` adds the disposable Runs helpers. apid
+from `api/openapi.yaml` under `gregale.preview.api` and
+`gregale.preview.models`, and the helpers built on it. It re-exports
+`gregale` too; its `FaaSClient` adds the disposable Runs helpers. apid
 serves a preview capability only to the accounts it is released to;
 elsewhere its calls answer 404 no such API route.
 """
@@ -1486,11 +1486,11 @@ __all__ = (
 
 
 def __getattr__(name: str):
-    # The package's lazily loaded model classes (faas_sdk._LAZY_MODELS).
+    # The package's lazily loaded model classes (gregale._LAZY_MODELS).
     from .. import _LAZY_MODELS
 
     if name not in _LAZY_MODELS:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     from importlib import import_module
 
-    return getattr(import_module("faas_sdk"), name)
+    return getattr(import_module("gregale"), name)

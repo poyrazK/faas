@@ -58,7 +58,7 @@ await issues.close();
 Python:
 
 ```python
-from faas_sdk.preview import IssueReporter
+from gregale.preview import IssueReporter
 
 issues = IssueReporter(api_url, "exports")  # token optional on Gregale
 try:
@@ -1522,7 +1522,7 @@ A `created` result means GitHub accepted the ticket but Gregale attachment needs
 
 After an app rename, new receipts continue to match the stable app ID. For an older receipt, provide `--original-app-slug OLD_SLUG` (or `original_app_slug` in the API) and preserve the original description. For a confirmed `created` receipt, manually attaching its exact ticket URL also reconciles it when the original connection is unavailable. Unconfirmed dispatches still require provider verification.
 
-The API is `POST /v1/apps/{slug}/issues/{issue_id}/native-tickets` with `request_id`, `repository`, `title`, optional `description`, `recovery_url` and `original_app_slug`. Go exposes `CreateNativeIssueTicket`, Node `AppsService.createNativeIssueTicket`, and Python `faas_sdk.api.apps.create_native_issue_ticket`. Native Linear ticket creation is described below; automatic GitHub push is described below.
+The API is `POST /v1/apps/{slug}/issues/{issue_id}/native-tickets` with `request_id`, `repository`, `title`, optional `description`, `recovery_url` and `original_app_slug`. Go exposes `CreateNativeIssueTicket`, Node `AppsService.createNativeIssueTicket`, and Python `gregale.api.apps.create_native_issue_ticket`. Native Linear ticket creation is described below; automatic GitHub push is described below.
 
 ## Automatic native GitHub lifecycle sync
 
@@ -1546,7 +1546,7 @@ Unexpected provider edits, a changed source group or connection, ignored/unsuppo
 
 Disabling remains available when repository access is revoked and invalidates the worker claim. A GitHub write already dispatched during disable cannot be recalled. The provider and Gregale do not share an atomic transaction, so a concurrent edit on either side can race an automatic push.
 
-The API is GET/PUT `/v1/apps/{slug}/issues/{issue_id}/tracker-links/{link_id}/auto-sync`. PUT always supplies `enabled` and `expected_revision`; enabling also supplies `expected_status` from the native status read and `expected_issue_state`. Go exposes `GetIssueTrackerAutoSync`/`UpdateIssueTrackerAutoSync`, Node uses `AppsService.getIssueTrackerAutoSync`/`updateIssueTrackerAutoSync`, and Python exposes the corresponding `faas_sdk.api.apps` operations. Native Linear lifecycle sync is described below; provider callbacks and automatic inbound resolution remain separate work.
+The API is GET/PUT `/v1/apps/{slug}/issues/{issue_id}/tracker-links/{link_id}/auto-sync`. PUT always supplies `enabled` and `expected_revision`; enabling also supplies `expected_status` from the native status read and `expected_issue_state`. Go exposes `GetIssueTrackerAutoSync`/`UpdateIssueTrackerAutoSync`, Node uses `AppsService.getIssueTrackerAutoSync`/`updateIssueTrackerAutoSync`, and Python exposes the corresponding `gregale.api.apps` operations. Native Linear lifecycle sync is described below; provider callbacks and automatic inbound resolution remain separate work.
 
 ## Connect a Linear team
 
@@ -1571,7 +1571,7 @@ GET/PUT `/v1/apps/{slug}/issue-tracker-linear-connection` exposes this owner-onl
 configuration. PUT supplies `connected` and `expected_revision`; connecting also
 requires `team_id` and `api_key`, while disconnect must omit both. Go exposes
 `GetIssueTrackerLinearConnection`/`UpdateIssueTrackerLinearConnection`, Node uses
-matching `AppsService` operations, and Python exposes matching `faas_sdk.api.apps`
+matching `AppsService` operations, and Python exposes matching `gregale.api.apps`
 operations. Native Linear creation and lifecycle sync are described below; OAuth remains separate work. Existing explicit CLI Linear operations still use a local key.
 
 ## Native Linear ticket creation
@@ -1609,7 +1609,7 @@ recalled by disconnect or a concurrent edit.
 POST `/v1/apps/{slug}/issues/{issue_id}/native-linear-tickets` accepts `request_id`,
 `team_id`, `title`, optional `description`, `recover`, `recovery_url` and `original_app_slug`. Go exposes
 `CreateNativeLinearIssueTicket`, Node uses `AppsService.createNativeLinearIssueTicket`,
-and Python exposes `faas_sdk.api.apps.create_native_linear_issue_ticket`. This uses
+and Python exposes `gregale.api.apps.create_native_linear_issue_ticket`. This uses
 the stored personal API key; Native Linear lifecycle sync is described below; OAuth remains separate work.
 
 ## Native Linear lifecycle sync
@@ -1649,7 +1649,7 @@ returns `NativeLinearIssueTrackerStatus`. POST supplies `desired_state`, `expect
 `expected_connection_revision`, `expected_group_fingerprint` and, when changing
 lifecycle, `linear_state_id`. Go exposes `GetNativeLinearIssueTrackerStatus` and
 `UpdateNativeLinearIssueTrackerStatus`; Node exposes matching `AppsService` methods,
-and Python exposes matching `faas_sdk.api.apps` operations. A provider write already
+and Python exposes matching `gregale.api.apps` operations. A provider write already
 dispatched cannot be recalled by disconnect or another edit; preview again after
 an unconfirmed outcome. OAuth and provider callbacks remain separate work. Automatic outbound Linear
 sync is described below.
