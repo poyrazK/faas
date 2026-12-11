@@ -1801,6 +1801,7 @@ from .deployment_cron_staging_snapshot import DeploymentCronStagingSnapshot
 from .deployment_dependency_gate import DeploymentDependencyGate
 from .deployment_dependency_gate_status import DeploymentDependencyGateStatus
 from .deployment_dependency_pin import DeploymentDependencyPin
+from .deployment_dependency_pin_kind import DeploymentDependencyPinKind
 from .deployment_failed_webhook_payload import DeploymentFailedWebhookPayload
 from .deployment_failed_webhook_payload_status import DeploymentFailedWebhookPayloadStatus
 from .deployment_failure_evidence import DeploymentFailureEvidence
@@ -10668,6 +10669,7 @@ __all__ = (
     "DeploymentDependencyGate",
     "DeploymentDependencyGateStatus",
     "DeploymentDependencyPin",
+    "DeploymentDependencyPinKind",
     "DeploymentFailedWebhookPayload",
     "DeploymentFailedWebhookPayloadStatus",
     "DeploymentFailureEvidence",
