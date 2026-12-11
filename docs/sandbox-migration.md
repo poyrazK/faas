@@ -301,8 +301,8 @@ The API takes `credentials` on `POST /v1/sandboxes`:
 A session's domain rules and brokered credentials can change while it lives (ADR-20261210094342). Its network mode and egress proxy cannot; start a new session for those.
 
 ```sh
-gregale sandbox session network $SANDBOX_ID --allow github.com --allow pypi.org
-gregale sandbox session network $SANDBOX_ID --clear-credentials
+gregale sandbox session network set $SANDBOX_ID --allow github.com --allow pypi.org
+gregale sandbox session network set $SANDBOX_ID --clear-credentials
 ```
 
 The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), `credentials`, or both. The TypeScript SDK has `sandbox.updateNetwork({ allow, deny, credentials })` the Python SDK `sandbox.update_network(allow=..., deny=..., credentials=...)`, and the OpenAI Agents SDK sandbox `session.updateNetwork({ allow, deny, credentials })`.
