@@ -129,6 +129,20 @@ deployment gets a new terminal status instead of a separate build record.
   deployment once a newer built, live or superseded deployment of its app and
   environment is older than `BuildOnlyRetireAfter` (1 h) and no pending or
   building deployment's build gate pins it, then soft-deletes the row.
+- A build no project apply queued (a push deploy, a preview, a retry) has no
+  pin. Builderd reads the service's live deployment in the build's
+  environment, or else its newest `built` one; with neither the build fails
+  as the customer's, naming the service.
+- Image pins read only the build, so their target may be a job or a
+  deployment an environment holds, and the reader may itself be held. API
+  pins keep their rules.
+- Builderd refuses to keep an image larger than
+  `DockerfileBuildServiceImageMaxBytes`, failing the service that built it,
+  and stages at most `DockerfileBuildServiceImagesMaxBytes` (6 GiB) of
+  service images for one build.
+- Imaged deletes a kept image with its deployment's layers only when every
+  layer was actually deleted and no pending or building deployment's build
+  gate pins it.
 - Known limit: a service that served before it became base-only keeps its
   last live deployment until that is retired by other means; the new `built`
   deployment does not supersede it.

@@ -14,34 +14,34 @@ import (
 )
 
 func (h *Handler) deleteLayerArtifact(ctx context.Context, backend storage.StorageBackend, key string) error {
+	_, err := h.deleteLayerArtifactIfUnreferenced(ctx, backend, key)
+	return err
+}
+
+// deleteLayerArtifactIfUnreferenced reports whether the layer was deleted;
+// false with no error means a deployment still references it.
+func (h *Handler) deleteLayerArtifactIfUnreferenced(ctx context.Context, backend storage.StorageBackend, key string) (bool, error) {
 	claim, eligible, err := h.store.ClaimLayerArtifactDeletion(ctx, key)
 	if err != nil {
-		return fmt.Errorf("claim layer deletion: %w", err)
+		return false, fmt.Errorf("claim layer deletion: %w", err)
 	}
 	if !eligible {
 		h.log.Info("imaged: retained referenced layer", "key", key)
-		return nil
+		return false, nil
 	}
 	if err := backend.Delete(ctx, key); err != nil && !storage.IsNotFound(err) {
-		return fmt.Errorf("delete claimed layer: %w", err)
+		return false, fmt.Errorf("delete claimed layer: %w", err)
 	}
 	if err := h.store.CompleteLayerArtifactDeletion(ctx, claim); err != nil {
-		return fmt.Errorf("complete layer deletion: %w", err)
+		return false, fmt.Errorf("complete layer deletion: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 func (h *Handler) deleteDeploymentLayers(ctx context.Context, backend storage.StorageBackend, deployment state.Deployment, appSlug string) error {
 	layers, err := h.store.ListDeploymentSidecarLayers(ctx, deployment.ID)
 	if err != nil {
 		return fmt.Errorf("list deployment layers for deletion: %w", err)
-	}
-	// The image archive a build kept for the services that read it
-	// (ADR-20261209221722) goes with the deployment. Nothing references it
-	// once its readers have built, so it skips the layer claim, and a failed
-	// delete leaves an orphan rather than holding back the layers.
-	if err := backend.Delete(ctx, storagekey.AppBuildImage(appSlug, deployment.ID)); err != nil && !storage.IsNotFound(err) {
-		h.log.Warn("imaged: delete kept build image", "deployment", deployment.ID, "err", err)
 	}
 	keys := map[string]bool{storagekey.AppLayer(appSlug, deployment.ID): true}
 	if deployment.RootfsKey != "" {
@@ -58,12 +58,35 @@ func (h *Handler) deleteDeploymentLayers(ctx context.Context, backend storage.St
 	}
 	sort.Strings(ordered)
 	var failures []error
+	retained := false
 	for _, key := range ordered {
-		if err := h.deleteLayerArtifact(ctx, backend, key); err != nil {
+		deleted, err := h.deleteLayerArtifactIfUnreferenced(ctx, backend, key)
+		if err != nil {
 			failures = append(failures, err)
 		}
+		retained = retained || !deleted
+	}
+	if !retained {
+		h.deleteKeptBuildImage(ctx, backend, deployment.ID, appSlug)
 	}
 	return errors.Join(failures...)
+}
+
+// deleteKeptBuildImage deletes the image archive a build kept for the
+// services that read it (ADR-20261209221722) once the deployment's layers
+// are gone and no unfinished build pins it. A failed delete leaves an orphan
+// rather than holding back the layers.
+func (h *Handler) deleteKeptBuildImage(ctx context.Context, backend storage.StorageBackend, deploymentID, appSlug string) {
+	if st, ok := h.store.(state.BuiltDeploymentStore); ok {
+		pinned, err := st.BuildImagePinned(ctx, deploymentID)
+		if err != nil || pinned {
+			h.log.Info("imaged: kept build image still read", "deployment", deploymentID, "err", err)
+			return
+		}
+	}
+	if err := backend.Delete(ctx, storagekey.AppBuildImage(appSlug, deploymentID)); err != nil && !storage.IsNotFound(err) {
+		h.log.Warn("imaged: delete kept build image", "deployment", deploymentID, "err", err)
+	}
 }
 
 func (h *Handler) retryLayerArtifactDeletions(ctx context.Context) error {

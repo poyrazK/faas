@@ -24,6 +24,36 @@ type BuiltDeploymentStore interface {
 	// RetireBuiltDeployment soft-deletes a DeployBuilt deployment once its
 	// artifacts are gone. False when it is no longer built or already gone.
 	RetireBuiltDeployment(ctx context.Context, deploymentID string) (bool, error)
+	// BuildImagePinned reports whether a pending or building deployment's
+	// build gate pins deploymentID's kept image.
+	BuildImagePinned(ctx context.Context, deploymentID string) (bool, error)
+}
+
+func (s *PgStore) BuildImagePinned(ctx context.Context, deploymentID string) (bool, error) {
+	return sqlc.New().BuildImagePinned(ctx, s.pool, deploymentID)
+}
+
+func (m *MemStore) BuildImagePinned(_ context.Context, deploymentID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.buildImagePinnedLocked()[deploymentID], nil
+}
+
+// buildImagePinnedLocked is the set of deployments a pending or building
+// deployment's build gate pins.
+func (m *MemStore) buildImagePinnedLocked() map[string]bool {
+	pinned := map[string]bool{}
+	for _, d := range m.deployments {
+		if (d.Status != DeployPending && d.Status != DeployBuilding) || d.DeletedAt != nil {
+			continue
+		}
+		if gate, err := buildGateFromStages(d.StageState); err == nil && gate != nil {
+			for _, pin := range gate.Dependencies {
+				pinned[pin.DeploymentID] = true
+			}
+		}
+	}
+	return pinned
 }
 
 // ReplacedBuiltDeployment is one build-only deployment whose kept image and
@@ -92,17 +122,7 @@ func (m *MemStore) LatestBuiltDeploymentForScope(_ context.Context, appID, scope
 func (m *MemStore) ListReplacedBuiltDeployments(_ context.Context, replacedBefore time.Time, limit int) ([]ReplacedBuiltDeployment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	pinned := map[string]bool{}
-	for _, d := range m.deployments {
-		if (d.Status != DeployPending && d.Status != DeployBuilding) || d.DeletedAt != nil {
-			continue
-		}
-		if gate, err := buildGateFromStages(d.StageState); err == nil && gate != nil {
-			for _, pin := range gate.Dependencies {
-				pinned[pin.DeploymentID] = true
-			}
-		}
-	}
+	pinned := m.buildImagePinnedLocked()
 	var replaced []Deployment
 	for _, d := range m.deployments {
 		app, ok := m.apps[d.AppID]

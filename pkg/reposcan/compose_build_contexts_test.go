@@ -161,6 +161,7 @@ func TestComposeBuildContextsBaseOnly(t *testing.T) {
 		{"ports", "    ports: [9000]\n", "", false},
 		{"expose", "    expose: [9000]\n", "", false},
 		{"command", "    command: [\"run\"]\n", "", false},
+		{"entrypoint", "    entrypoint: [\"node\", \"queue.js\"]\n", "", false},
 		{"healthcheck", "    healthcheck:\n      test: [\"CMD\", \"true\"]\n", "", false},
 		{"depended on", "", "    depends_on: [base]\n", false},
 		{"scaled to zero", "    ports: [9000]\n    deploy:\n      replicas: 0\n", "", true},

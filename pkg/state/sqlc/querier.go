@@ -471,6 +471,9 @@ type Querier interface {
 	BootstrapObjectStorageTimeline(ctx context.Context, db DBTX) error
 	BuildByDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (BuildByDeploymentRow, error)
 	BuildByID(ctx context.Context, db DBTX, id pgtype.UUID) (BuildByIDRow, error)
+	// Whether a pending or building deployment's build gate pins the deployment's
+	// kept image.
+	BuildImagePinned(ctx context.Context, db DBTX, deploymentID string) (bool, error)
 	// ADR-20261118154632: elastic builder slots.
 	// How many times borrowed slots gave this build back to the queue.
 	BuildPreemptions(ctx context.Context, db DBTX, buildID pgtype.UUID) (int32, error)
@@ -8574,6 +8577,9 @@ type Querier interface {
 	RecordApplicationStandardLogInventory(ctx context.Context, db DBTX, arg RecordApplicationStandardLogInventoryParams) ([]byte, error)
 	RecordApplicationStandardSnapshotCapture(ctx context.Context, db DBTX, arg RecordApplicationStandardSnapshotCaptureParams) (int64, error)
 	RecordBindingVerificationRunStep(ctx context.Context, db DBTX, arg RecordBindingVerificationRunStepParams) error
+	// A build-only deployment ends here as built (ADR-20261209221722 amendment
+	// 2): nothing lists it for imaging and it never takes traffic.
+	RecordBuildDeploymentArtifact(ctx context.Context, db DBTX, arg RecordBuildDeploymentArtifactParams) error
 	RecordCheckedProjectDeactivation(ctx context.Context, db DBTX, arg RecordCheckedProjectDeactivationParams) error
 	RecordCloneCheckpointMigrationAdoption(ctx context.Context, db DBTX, arg RecordCloneCheckpointMigrationAdoptionParams) error
 	RecordCloneCheckpointMigrationResume(ctx context.Context, db DBTX, arg RecordCloneCheckpointMigrationResumeParams) error

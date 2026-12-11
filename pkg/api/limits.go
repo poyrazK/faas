@@ -21975,6 +21975,10 @@ const (
 	// service:<name> context that builderd stages for a build
 	// (ADR-20261209221722); the builder drive's scratch space holds it.
 	DockerfileBuildServiceImageMaxBytes int64 = 4 << 30
+	// DockerfileBuildServiceImagesMaxBytes caps the service:<name> images one
+	// build stages together: they sit on the builder drive beside the source,
+	// and the guest unpacks each one there.
+	DockerfileBuildServiceImagesMaxBytes int64 = 6 << 30
 )
 
 // BuildOnlyRetireAfter is how long a build-only deployment's kept image and

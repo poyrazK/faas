@@ -86,7 +86,7 @@ func (s *PgStore) CheckBuildDependencies(ctx context.Context, claim Build, now t
 		return nil, err
 	}
 	updated, err := evaluateBuildDependencies(gate, now, func(pin DeploymentDependencyPin) (buildDependencyTarget, error) {
-		target, err := sqlc.New().ReadBuildDependencyTarget(ctx, tx, sqlc.ReadBuildDependencyTargetParams{CandidateID: mustPgUUID(claim.DeploymentID), DependencyID: mustPgUUID(pin.DeploymentID), DependencyAppID: mustPgUUID(pin.AppID), Service: pin.Service})
+		target, err := sqlc.New().ReadBuildDependencyTarget(ctx, tx, sqlc.ReadBuildDependencyTargetParams{CandidateID: mustPgUUID(claim.DeploymentID), DependencyID: mustPgUUID(pin.DeploymentID), DependencyAppID: mustPgUUID(pin.AppID), Service: pin.Service, ImagePin: pin.Kind == DependencyPinImage})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return buildDependencyTarget{}, nil
 		}

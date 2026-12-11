@@ -37,7 +37,7 @@ func newBuildDependencyGate(candidate Deployment, pins []DeploymentDependencyPin
 	// A migration's API pins wait in the default scope; image pins
 	// (ADR-20261209221722) come from a project apply into any environment.
 	imagesOnly := !slices.ContainsFunc(pins, func(p DeploymentDependencyPin) bool { return p.Kind != DependencyPinImage })
-	if len(pins) > api.ProjectMigrationMaxServices || candidate.EnvironmentWorkloadHeld() || (!imagesOnly && normalizedDeploymentScope(candidate.Scope) != api.DefaultEnvScope) ||
+	if len(pins) > api.ProjectMigrationMaxServices || (!imagesOnly && (candidate.EnvironmentWorkloadHeld() || normalizedDeploymentScope(candidate.Scope) != api.DefaultEnvScope)) ||
 		(candidate.Kind != DeploymentKindTarball && candidate.Kind != DeploymentKindDockerfile && candidate.Kind != DeploymentKindGitHub) {
 		return nil, ErrInvalidArgument
 	}
@@ -250,5 +250,9 @@ func (m *MemStore) CheckBuildDependencies(_ context.Context, claim Build, now ti
 }
 
 func buildDependencyTargetAllowed(owner, target App, candidate, dep Deployment, pin DeploymentDependencyPin) bool {
-	return owner.ProjectID != "" && target.AccountID == owner.AccountID && target.ProjectID == owner.ProjectID && target.Status != AppDeleted && target.WorkloadName == pin.Service && target.ID != owner.ID && target.PreviewOfSlug == "" && owner.PreviewOfSlug == "" && target.WorkloadClass != WorkloadClassJob && target.Manifest.ExecutionMode != api.ExecutionModeJob && dep.AppID == target.ID && normalizedDeploymentScope(dep.Scope) == normalizedDeploymentScope(candidate.Scope) && !dep.EnvironmentWorkloadHeld()
+	// An image pin reads only the build, so the target may be a job or held
+	// by an environment; an API pin needs it to serve.
+	serves := pin.Kind == DependencyPinImage ||
+		(target.WorkloadClass != WorkloadClassJob && target.Manifest.ExecutionMode != api.ExecutionModeJob && !dep.EnvironmentWorkloadHeld())
+	return owner.ProjectID != "" && target.AccountID == owner.AccountID && target.ProjectID == owner.ProjectID && target.Status != AppDeleted && target.WorkloadName == pin.Service && target.ID != owner.ID && target.PreviewOfSlug == "" && owner.PreviewOfSlug == "" && serves && dep.AppID == target.ID && normalizedDeploymentScope(dep.Scope) == normalizedDeploymentScope(candidate.Scope)
 }

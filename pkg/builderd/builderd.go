@@ -1288,7 +1288,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	}
 
 	// Images of other services this build reads (ADR-20261209221722).
-	serviceImages, removeServiceImages, serviceImagesErr := b.fetchServiceContextImages(ctx, dockerfileBuild, buildGate, filepath.Join(defaultCacheDir(b.cfg), "service-images"))
+	serviceImages, removeServiceImages, serviceImagesErr := b.fetchServiceContextImages(ctx, app, dep.Scope, dockerfileBuild, buildGate, filepath.Join(defaultCacheDir(b.cfg), "service-images"))
 	if serviceImagesErr != nil {
 		class := state.FailureInfra
 		if errors.Is(serviceImagesErr, errServiceImageUnavailable) {
@@ -2197,7 +2197,11 @@ func (b *Builderd) completeBuild(ctx context.Context, build state.Build, dep sta
 	// Before the build succeeds: a build that reads this image waits for
 	// that, then fetches it (ADR-20261209221722).
 	if err := b.exportBuildImage(ctx, app, dep, result.LayerPath); err != nil {
-		b.markFailed(ctx, build, state.FailureInfra, "could not keep the built image for the services that read it: "+err.Error(), buildStart)
+		class := state.FailureInfra
+		if errors.Is(err, errServiceImageUnavailable) {
+			class = state.FailureUserError
+		}
+		b.markFailed(ctx, build, class, "could not keep the built image for the services that read it: "+err.Error(), buildStart)
 		return BuildResult{}, fmt.Errorf("builderd: export build image: %w", err)
 	}
 	prov := state.BuildProvenance{

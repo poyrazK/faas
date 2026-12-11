@@ -11,6 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const buildImagePinned = `-- name: BuildImagePinned :one
+SELECT EXISTS (SELECT 1 FROM deployment_build_dependency_gates g JOIN deployments r ON r.id=g.deployment_id
+ WHERE r.status IN ('pending','building') AND r.deleted_at IS NULL
+   AND g.progress->'dependencies' @> jsonb_build_array(jsonb_build_object('deployment_id', $1::text)))::boolean AS pinned
+`
+
+// Whether a pending or building deployment's build gate pins the deployment's
+// kept image.
+func (q *Queries) BuildImagePinned(ctx context.Context, db DBTX, deploymentID string) (bool, error) {
+	row := db.QueryRow(ctx, buildImagePinned, deploymentID)
+	var pinned bool
+	err := row.Scan(&pinned)
+	return pinned, err
+}
+
 const deferBuildDependencyClaim = `-- name: DeferBuildDependencyClaim :exec
 UPDATE builds SET status='queued',started_at=NULL WHERE id=$1 AND status='running'
 `
@@ -142,8 +157,8 @@ WHERE d.id=$2::uuid AND a.id=$3::uuid
  AND a.account_id=owner.account_id AND a.project_id=owner.project_id AND owner.project_id IS NOT NULL
  AND a.id<>owner.id AND a.workload_name=$4::text AND a.status<>'deleted'
  AND coalesce(a.preview_of_slug,'')='' AND coalesce(owner.preview_of_slug,'')=''
- AND a.workload_class<>'job' AND coalesce(a.manifest->>'execution_mode','')<>'job'
- AND d.scope=candidate.scope AND d.environment_workload_runtime IS NULL
+ AND ($5::boolean OR (a.workload_class<>'job' AND coalesce(a.manifest->>'execution_mode','')<>'job'))
+ AND d.scope=candidate.scope AND ($5::boolean OR d.environment_workload_runtime IS NULL)
 FOR SHARE OF d
 `
 
@@ -152,6 +167,7 @@ type ReadBuildDependencyTargetParams struct {
 	DependencyID    pgtype.UUID
 	DependencyAppID pgtype.UUID
 	Service         string
+	ImagePin        bool
 }
 
 type ReadBuildDependencyTargetRow struct {
@@ -168,6 +184,7 @@ func (q *Queries) ReadBuildDependencyTarget(ctx context.Context, db DBTX, arg Re
 		arg.DependencyID,
 		arg.DependencyAppID,
 		arg.Service,
+		arg.ImagePin,
 	)
 	var i ReadBuildDependencyTargetRow
 	err := row.Scan(
@@ -178,6 +195,35 @@ func (q *Queries) ReadBuildDependencyTarget(ctx context.Context, db DBTX, arg Re
 		&i.Built,
 	)
 	return i, err
+}
+
+const recordBuildDeploymentArtifact = `-- name: RecordBuildDeploymentArtifact :exec
+UPDATE deployments SET rootfs_path=$1::text, rootfs_key=$2::text,
+ rootfs_bytes=$3::bigint,
+ status=CASE WHEN $4::boolean THEN 'built' ELSE status END,
+ traffic_percent=CASE WHEN $4::boolean THEN 0 ELSE traffic_percent END
+WHERE id=$5::uuid
+`
+
+type RecordBuildDeploymentArtifactParams struct {
+	RootfsPath   string
+	RootfsKey    string
+	RootfsBytes  int64
+	BuildOnly    bool
+	DeploymentID pgtype.UUID
+}
+
+// A build-only deployment ends here as built (ADR-20261209221722 amendment
+// 2): nothing lists it for imaging and it never takes traffic.
+func (q *Queries) RecordBuildDeploymentArtifact(ctx context.Context, db DBTX, arg RecordBuildDeploymentArtifactParams) error {
+	_, err := db.Exec(ctx, recordBuildDeploymentArtifact,
+		arg.RootfsPath,
+		arg.RootfsKey,
+		arg.RootfsBytes,
+		arg.BuildOnly,
+		arg.DeploymentID,
+	)
+	return err
 }
 
 const retireBuiltDeployment = `-- name: RetireBuiltDeployment :execrows

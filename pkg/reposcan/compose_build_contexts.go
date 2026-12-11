@@ -145,7 +145,7 @@ func markComposeImageExports(seeds []workloadSeed) error {
 }
 
 // composeBaseOnly reports a service other builds read whose image never
-// serves: scaled to zero, or with no ports, no expose, no command, no
+// serves: scaled to zero, or with no ports, no expose, no command or entrypoint, no
 // healthcheck, no schedule, and nothing that depends on it. Compose would
 // start it and let it exit; Gregale builds it and runs nothing
 // (ADR-20261209221722 amendment 2).
@@ -153,7 +153,7 @@ func composeBaseOnly(s workloadSeed, dependedOn map[string]bool) bool {
 	if s.scaledToZero {
 		return true
 	}
-	return len(s.ports) == 0 && s.internalPorts == nil && len(s.command) == 0 && s.healthcheck == nil &&
+	return len(s.ports) == 0 && s.internalPorts == nil && len(s.command) == 0 && (s.imageProcess == nil || s.imageProcess.Entrypoint == nil) && s.healthcheck == nil &&
 		s.readinessCheck == nil && s.schedule == "" && len(s.schedules) == 0 && !dependedOn[s.name]
 }
 
