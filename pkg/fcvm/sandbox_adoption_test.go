@@ -112,6 +112,7 @@ func TestSandboxNetworkUpdateRewritesTheAdoptionRecord(t *testing.T) {
 	m.adoptSandboxSessions = true
 	inst := sandboxAdoptionInstance()
 	inst.Lease = f.lease
+	inst.Method, inst.adoptionVCPUs, inst.adoptionMemSizeMiB = WakeColdBoot, 1, 512
 	inst.resolvedEgress = map[netip.Addr]time.Time{}
 	m.mu.Lock()
 	m.live[idLive] = inst
