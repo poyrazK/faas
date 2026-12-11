@@ -251,11 +251,15 @@ Credentials without a write prefix are unchanged.
   update` takes the same flags with `--input-prefix`, plus `--incremental`,
   `--clear-input-prefix` and `--reset-checkpoint`. `job run` without a task
   selection runs over the job's stored prefix.
-- **gregale.yaml:** a job's `input_prefix:` block, with the same fields.
+- **gregale.yaml (follow-up):** a job's `input_prefix:` block, with the same
+  fields. It rides the environment workload-intent machinery, which must
+  resolve app and bucket names to IDs when it materializes a job, so it
+  ships after the preview; until then the CLI and API set a job's prefix.
 - **Docs:** `docs/jobs.md` gets a "Jobs over a bucket prefix" section.
 - **Journey:** `TestJobOverBucketPrefix` uploads objects, runs a
-  thumbnail-style job with `skip_if_exists`, checks the outputs, re-runs and
-  checks that nothing is redone.
+  job with `skip_if_exists` and an output prefix, checks the outputs and
+  that the run's credential cannot write outside the output prefix, re-runs
+  and checks that nothing is redone.
 
 Replaying a prefix run's failed inputs is refused at first
 (`job_prefix_replay_unsupported`). It is a follow-up.
