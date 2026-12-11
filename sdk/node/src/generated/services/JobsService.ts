@@ -36,7 +36,7 @@ export class JobsService {
   protected static readonly clientConfig?: typeof OpenAPI;
   /**
    * List a prefix run task's objects.
-   * The objects assigned to this task, in key order, presigned when the run set presign (preview job-object-prefix-runs, ADR-20261211103408). Only the task's live attempt may call it, with the capability the scheduler injected; it answers no-store.
+   * The objects assigned to this task, in key order, presigned when the run set presign (preview job-object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler injected; it answers no-store.
    * @returns JobPrefixTaskObjectsResponse The task's objects.
    * @throws ApiError
    */
@@ -74,7 +74,7 @@ export class JobsService {
   }
   /**
    * Issue a prefix run task's S3 credential.
-   * An AWS container credentials document for a credential that reads the run's prefix and writes only its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-runs, ADR-20261211103408). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
+   * An AWS container credentials document for a credential that reads the run's prefix and writes only its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
    * @returns JobPrefixTaskCredentialResponse The task's run-scoped credential, as an AWS container credentials document.
    * @throws ApiError
    */

@@ -81,16 +81,24 @@ ALTER TABLE object_storage_workload_credentials
     ADD COLUMN IF NOT EXISTS job_run_id uuid,
     ADD COLUMN IF NOT EXISTS task_index integer,
     ADD COLUMN IF NOT EXISTS write_key_prefix text;
-ALTER TABLE object_storage_workload_credentials
-    ADD CONSTRAINT object_storage_workload_credentials_job_scope_check CHECK (
-        (task_index IS NULL OR task_index >= 0)
-        AND (write_key_prefix IS NULL OR (octet_length(write_key_prefix) BETWEEN 1 AND 512 AND left(write_key_prefix, 1) <> '/'))
-    ) NOT VALID;
-ALTER TABLE object_storage_workload_credentials
-    ADD CONSTRAINT object_storage_workload_credentials_caller_check CHECK (
-        (caller_app_id IS NOT NULL AND job_run_id IS NULL AND task_index IS NULL AND write_key_prefix IS NULL)
-        OR (caller_app_id IS NULL AND job_run_id IS NOT NULL AND task_index IS NOT NULL AND binding_id IS NULL)
-    ) NOT VALID;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'object_storage_workload_credentials'::regclass
+                   AND conname = 'object_storage_workload_credentials_job_scope_check') THEN
+        ALTER TABLE object_storage_workload_credentials
+            ADD CONSTRAINT object_storage_workload_credentials_job_scope_check CHECK (
+                (task_index IS NULL OR task_index >= 0)
+                AND (write_key_prefix IS NULL OR (octet_length(write_key_prefix) BETWEEN 1 AND 512 AND left(write_key_prefix, 1) <> '/'))
+            ) NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'object_storage_workload_credentials'::regclass
+                   AND conname = 'object_storage_workload_credentials_caller_check') THEN
+        ALTER TABLE object_storage_workload_credentials
+            ADD CONSTRAINT object_storage_workload_credentials_caller_check CHECK (
+                (caller_app_id IS NOT NULL AND job_run_id IS NULL AND task_index IS NULL AND write_key_prefix IS NULL)
+                OR (caller_app_id IS NULL AND job_run_id IS NOT NULL AND task_index IS NOT NULL AND binding_id IS NULL)
+            ) NOT VALID;
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS object_storage_workload_credentials_job_idx
     ON object_storage_workload_credentials (job_run_id, task_index) WHERE job_run_id IS NOT NULL;
 -- +goose StatementEnd

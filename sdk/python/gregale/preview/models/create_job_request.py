@@ -27,7 +27,7 @@ class CreateJobRequest:
     image_ref: str
     command: list[str]
     input_prefix: JobPrefixInput | Unset = UNSET
-    """A bucket prefix a run, or a job's runs, list (ADR-20261211103408)."""
+    """A bucket prefix a run, or a job's runs, list."""
     kind: CreateJobRequestKind | Unset = "batch"
     schedule: str | Unset = UNSET
     """Optional five-field cron expression. When present, the job becomes recurring and the scheduler creates one

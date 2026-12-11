@@ -72,8 +72,8 @@ def sync_detailed(
     """List a prefix run task's objects.
 
      The objects assigned to this task, in key order, presigned when the run set presign (preview job-
-    object-prefix-runs, ADR-20261211103408). Only the task's live attempt may call it, with the
-    capability the scheduler injected; it answers no-store.
+    object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler
+    injected; it answers no-store.
 
     Args:
         run (UUID):
@@ -108,8 +108,8 @@ def sync(
     """List a prefix run task's objects.
 
      The objects assigned to this task, in key order, presigned when the run set presign (preview job-
-    object-prefix-runs, ADR-20261211103408). Only the task's live attempt may call it, with the
-    capability the scheduler injected; it answers no-store.
+    object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler
+    injected; it answers no-store.
 
     Args:
         run (UUID):
@@ -139,8 +139,8 @@ async def asyncio_detailed(
     """List a prefix run task's objects.
 
      The objects assigned to this task, in key order, presigned when the run set presign (preview job-
-    object-prefix-runs, ADR-20261211103408). Only the task's live attempt may call it, with the
-    capability the scheduler injected; it answers no-store.
+    object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler
+    injected; it answers no-store.
 
     Args:
         run (UUID):
@@ -173,8 +173,8 @@ async def asyncio(
     """List a prefix run task's objects.
 
      The objects assigned to this task, in key order, presigned when the run set presign (preview job-
-    object-prefix-runs, ADR-20261211103408). Only the task's live attempt may call it, with the
-    capability the scheduler injected; it answers no-store.
+    object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler
+    injected; it answers no-store.
 
     Args:
         run (UUID):

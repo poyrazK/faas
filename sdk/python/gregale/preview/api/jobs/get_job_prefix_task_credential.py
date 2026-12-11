@@ -73,8 +73,7 @@ def sync_detailed(
 
      An AWS container credentials document for a credential that reads the run's prefix and writes only
     its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-
-    runs, ADR-20261211103408). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers
-    no-store.
+    runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
 
     Args:
         run (UUID):
@@ -110,8 +109,7 @@ def sync(
 
      An AWS container credentials document for a credential that reads the run's prefix and writes only
     its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-
-    runs, ADR-20261211103408). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers
-    no-store.
+    runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
 
     Args:
         run (UUID):
@@ -142,8 +140,7 @@ async def asyncio_detailed(
 
      An AWS container credentials document for a credential that reads the run's prefix and writes only
     its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-
-    runs, ADR-20261211103408). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers
-    no-store.
+    runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
 
     Args:
         run (UUID):
@@ -177,8 +174,7 @@ async def asyncio(
 
      An AWS container credentials document for a credential that reads the run's prefix and writes only
     its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-
-    runs, ADR-20261211103408). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers
-    no-store.
+    runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
 
     Args:
         run (UUID):

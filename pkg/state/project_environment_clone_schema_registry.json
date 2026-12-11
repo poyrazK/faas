@@ -11243,6 +11243,69 @@
     "kind": "operational"
   },
   {
+    "table": "job_input_prefixes",
+    "columns": [
+      "account_id",
+      "checkpoint_reset_at",
+      "created_at",
+      "incremental",
+      "job_id",
+      "spec",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "job_prefix_listings",
+    "columns": [
+      "account_id",
+      "attempts",
+      "bucket_name",
+      "created_at",
+      "endpoint",
+      "error_code",
+      "error_detail",
+      "finished_at",
+      "job_id",
+      "lease_expires_at",
+      "lease_token",
+      "listed_at",
+      "listed_count",
+      "listing_started_at",
+      "next_attempt_at",
+      "region",
+      "run_id",
+      "run_request",
+      "selected_count",
+      "skipped_existing",
+      "spec",
+      "status",
+      "tasks",
+      "trigger_kind",
+      "versioned"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_run_objects",
+    "columns": [
+      "etag",
+      "key",
+      "last_modified",
+      "ordinal",
+      "run_id",
+      "size",
+      "task_index",
+      "version_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "job_task_attempts",
     "columns": [
       "attempt",
@@ -26065,10 +26128,13 @@
       "expires_at",
       "id",
       "instance_id",
+      "job_run_id",
       "key_prefix",
       "kid",
       "permission",
-      "secret_sealed"
+      "secret_sealed",
+      "task_index",
+      "write_key_prefix"
     ],
     "kind": "operational"
   },

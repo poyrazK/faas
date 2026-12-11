@@ -51,7 +51,7 @@ class CreateJobRunRequest:
     input_manifest_sha256: str | Unset = UNSET
     """SHA-256 of the external manifest's exact bytes; required with input_manifest_uri."""
     input_prefix: JobPrefixInput | Unset = UNSET
-    """A bucket prefix a run, or a job's runs, list (ADR-20261211103408)."""
+    """A bucket prefix a run, or a job's runs, list."""
     execution_class: CreateJobRunRequestExecutionClass | Unset = "standard"
     failure_policy: CreateJobRunRequestFailurePolicy | Unset = "continue"
     eligible_at: datetime.datetime | Unset = UNSET

@@ -14,7 +14,7 @@ T = TypeVar("T", bound="JobPrefixInput")
 
 @_attrs_define
 class JobPrefixInput:
-    """A bucket prefix a run, or a job's runs, list (ADR-20261211103408)."""
+    """A bucket prefix a run, or a job's runs, list."""
 
     uri: str
     """obj://<app-id>/<bucket-id>/<prefix>; the prefix may be empty."""

@@ -43,7 +43,7 @@ class UpdateJobRequest:
     """Versioned explicit classification policy for failed Job partitions, command-Cron executions, and HTTP Cron
     outcome codes. HTTP status is not a business outcome matcher."""
     input_prefix: JobPrefixInput | Unset = UNSET
-    """A bucket prefix a run, or a job's runs, list (ADR-20261211103408)."""
+    """A bucket prefix a run, or a job's runs, list."""
     clear_input_prefix: bool | Unset = UNSET
     """Remove the job's stored input prefix."""
     reset_checkpoint: bool | Unset = UNSET

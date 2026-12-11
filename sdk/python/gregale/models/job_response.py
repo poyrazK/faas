@@ -49,7 +49,7 @@ class JobResponse:
     timezone: str | Unset = UNSET
     """IANA timezone used to evaluate the recurring schedule."""
     input_prefix: JobPrefixInput | Unset = UNSET
-    """A bucket prefix a run, or a job's runs, list (ADR-20261211103408)."""
+    """A bucket prefix a run, or a job's runs, list."""
     last_scheduled_at: datetime.datetime | Unset = UNSET
     """Most recent scheduled occurrence that created a run."""
     schedule_policy: SchedulePolicy | Unset = UNSET

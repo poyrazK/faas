@@ -25149,7 +25149,7 @@ paths:
       tags: [jobs]
       operationId: getJobPrefixTaskObjects
       summary: List a prefix run task's objects.
-      description: "The objects assigned to this task, in key order, presigned when the run set presign (preview job-object-prefix-runs, ADR-20261211103408). Only the task's live attempt may call it, with the capability the scheduler injected; it answers no-store."
+      description: "The objects assigned to this task, in key order, presigned when the run set presign (preview job-object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler injected; it answers no-store."
       parameters:
       - $ref: '#/components/parameters/JobPrefixRunId'
       - $ref: '#/components/parameters/JobPrefixTaskIndex'
@@ -25168,7 +25168,7 @@ paths:
       tags: [jobs]
       operationId: getJobPrefixTaskCredential
       summary: Issue a prefix run task's S3 credential.
-      description: "An AWS container credentials document for a credential that reads the run's prefix and writes only its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-runs, ADR-20261211103408). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store."
+      description: "An AWS container credentials document for a credential that reads the run's prefix and writes only its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store."
       parameters:
       - $ref: '#/components/parameters/JobPrefixRunId'
       - $ref: '#/components/parameters/JobPrefixTaskIndex'
@@ -91305,7 +91305,7 @@ components:
       type: apiKey
       in: header
       name: Authorization
-      description: "A prefix run task's capability (ADR-20261211103408), bound to the task's current attempt; the scheduler injects it as AWS_CONTAINER_AUTHORIZATION_TOKEN. Sent raw, as AWS SDKs do, or as a Bearer token."
+      description: "A prefix run task's capability, bound to the task's current attempt; the scheduler injects it as AWS_CONTAINER_AUTHORIZATION_TOKEN. Sent raw, as AWS SDKs do, or as a Bearer token."
     dataAPIConnectionsWorkloadIdentity:
       type: http
       scheme: bearer
@@ -140686,7 +140686,7 @@ components:
         created_at: { type: string, format: date-time }
 
     JobPrefixInput:
-      description: "A bucket prefix a run, or a job's runs, list (ADR-20261211103408)."
+      description: "A bucket prefix a run, or a job's runs, list."
       type: object
       required: [uri]
       properties:

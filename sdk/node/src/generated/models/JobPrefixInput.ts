@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * A bucket prefix a run, or a job's runs, list (ADR-20261211103408).
+ * A bucket prefix a run, or a job's runs, list.
  */
 export type JobPrefixInput = {
   /**
