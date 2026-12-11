@@ -36,7 +36,7 @@ func (s *server) configureOperations(cfg Config, getenv func(string) string) err
 // operationsGeneralAdmission reads the hot settings and the capability gate
 // at decision time: the gate is wired after Operations, and all change live.
 func (s *server) operationsGeneralAdmission() *generaladmission.Source {
-	return generaladmission.New(generaladmission.Source{
+	return generaladmission.New(generaladmission.Config{
 		Switch: func() bool { return s.runtimeBool(runtimeConfigOperationsGeneralAdmission, false) },
 		Kinds: func() []string {
 			if s.runtimeConfig == nil {

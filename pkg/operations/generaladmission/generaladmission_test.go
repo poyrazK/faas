@@ -77,22 +77,22 @@ func TestSourceDecide(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		source generaladmission.Source
+		source generaladmission.Config
 		app    string
 		open   bool
 		kinds  []string
 		reason string
 	}{
-		{"paid owner", generaladmission.Source{Switch: on, Store: mem, Enabled: paidPlans}, paidApp.ID, true, operations.ExecutionKinds(), ""},
-		{"kinds narrowed", generaladmission.Source{Switch: on, Kinds: noJobs, Store: mem, Enabled: paidPlans}, paidApp.ID, true, noJobs(), ""},
-		{"free owner", generaladmission.Source{Switch: on, Store: mem, Enabled: paidPlans}, freeApp.ID, false, nil, generaladmission.ReasonFlagOff},
-		{"suspended owner", generaladmission.Source{Switch: on, Store: mem, Enabled: paidPlans}, heldApp.ID, false, nil, generaladmission.ReasonOwnerClosed},
-		{"deleted app", generaladmission.Source{Switch: on, Store: mem, Enabled: paidPlans}, goneApp.ID, false, nil, generaladmission.ReasonOwnerClosed},
-		{"unknown app", generaladmission.Source{Switch: on, Store: mem, Enabled: paidPlans}, "00000000-0000-0000-0000-000000000000", false, nil, generaladmission.ReasonUnavailable},
-		{"no store", generaladmission.Source{Switch: on, Enabled: paidPlans}, paidApp.ID, false, nil, generaladmission.ReasonUnavailable},
-		{"switch off", generaladmission.Source{Switch: func() bool { return false }, Store: mem, Enabled: paidPlans}, paidApp.ID, false, nil, ""},
-		{"no switch", generaladmission.Source{Store: mem, Enabled: paidPlans}, paidApp.ID, false, nil, ""},
-		{"no flag catalog", generaladmission.Source{Switch: on, Store: mem}, freeApp.ID, true, operations.ExecutionKinds(), ""},
+		{"paid owner", generaladmission.Config{Switch: on, Store: mem, Enabled: paidPlans}, paidApp.ID, true, operations.ExecutionKinds(), ""},
+		{"kinds narrowed", generaladmission.Config{Switch: on, Kinds: noJobs, Store: mem, Enabled: paidPlans}, paidApp.ID, true, noJobs(), ""},
+		{"free owner", generaladmission.Config{Switch: on, Store: mem, Enabled: paidPlans}, freeApp.ID, false, nil, generaladmission.ReasonFlagOff},
+		{"suspended owner", generaladmission.Config{Switch: on, Store: mem, Enabled: paidPlans}, heldApp.ID, false, nil, generaladmission.ReasonOwnerClosed},
+		{"deleted app", generaladmission.Config{Switch: on, Store: mem, Enabled: paidPlans}, goneApp.ID, false, nil, generaladmission.ReasonOwnerClosed},
+		{"unknown app", generaladmission.Config{Switch: on, Store: mem, Enabled: paidPlans}, "00000000-0000-0000-0000-000000000000", false, nil, generaladmission.ReasonUnavailable},
+		{"no store", generaladmission.Config{Switch: on, Enabled: paidPlans}, paidApp.ID, false, nil, generaladmission.ReasonUnavailable},
+		{"switch off", generaladmission.Config{Switch: func() bool { return false }, Store: mem, Enabled: paidPlans}, paidApp.ID, false, nil, ""},
+		{"no switch", generaladmission.Config{Store: mem, Enabled: paidPlans}, paidApp.ID, false, nil, ""},
+		{"no flag catalog", generaladmission.Config{Switch: on, Store: mem}, freeApp.ID, true, operations.ExecutionKinds(), ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -105,7 +105,7 @@ func TestSourceDecide(t *testing.T) {
 		})
 	}
 	seen = platformflags.Subject{}
-	generaladmission.New(generaladmission.Source{Switch: on, Store: mem, Enabled: paidPlans}).Decide(paid.ID, paidApp.ID)
+	generaladmission.New(generaladmission.Config{Switch: on, Store: mem, Enabled: paidPlans}).Decide(paid.ID, paidApp.ID)
 	if seen.AccountID != paid.ID || seen.Plan != string(api.PlanPro) {
 		t.Fatalf("decided subject %+v, want the owning account with its plan", seen)
 	}
@@ -127,7 +127,7 @@ func TestSourceOwnerCache(t *testing.T) {
 	store := &countingStore{mem: mem}
 	now := time.Now()
 	clock := func() time.Time { return now }
-	source := generaladmission.New(generaladmission.Source{Switch: func() bool { return true }, Store: store, Now: clock})
+	source := generaladmission.New(generaladmission.Config{Switch: func() bool { return true }, Store: store, Now: clock})
 
 	store.fail.Store(true)
 	if got := source.Decide(owner.ID, app.ID); got.Open || got.Reason != generaladmission.ReasonUnavailable {

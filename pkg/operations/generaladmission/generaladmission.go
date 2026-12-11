@@ -49,8 +49,8 @@ type Store interface {
 	AppByID(context.Context, string) (state.App, error)
 }
 
-// Source is one daemon's view of general admission. Build it with New.
-type Source struct {
+// Config is one daemon's view of general admission.
+type Config struct {
 	// Switch reads operations_general_admission. Nil is off.
 	Switch func() bool
 	// Kinds reads operations_general_admission_kinds. Nil opens every kind.
@@ -61,7 +61,12 @@ type Source struct {
 	Enabled func(capability string, subject platformflags.Subject) bool
 	Log     *slog.Logger
 	Now     func() time.Time
+}
 
+// Source decides general admission and keeps the owner cache. Build it with
+// New; pass its Decide to the preview gate.
+type Source struct {
+	Config
 	owners   sync.Map // app ID -> cachedOwner
 	lastWarn atomic.Int64
 }
@@ -72,9 +77,9 @@ type cachedOwner struct {
 	until   time.Time
 }
 
-// New returns a Source. Pass the result's Decide to the preview gate.
-func New(s Source) *Source {
-	return &Source{Switch: s.Switch, Kinds: s.Kinds, Store: s.Store, Enabled: s.Enabled, Log: s.Log, Now: s.Now}
+// New returns a Source for cfg.
+func New(cfg Config) *Source {
+	return &Source{Config: cfg}
 }
 
 // Decide answers for one app. Callers have already authorized the account
