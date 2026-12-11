@@ -22,10 +22,14 @@ func (m *MemStore) CompleteBuild(_ context.Context, claim Build, path, key strin
 		return ErrNotFound
 	}
 	dep.RootfsPath, dep.RootfsKey, dep.RootfsBytes = path, key, bytes
+	if prov.BuildOnly {
+		dep.Status, dep.TrafficPercent = DeployBuilt, 0
+	}
 	b.Status, b.FinishedAt = BuildSucceeded, time.Now()
 	if prov.SBOMStorageKey == "" {
 		prov.SBOMStorageKey = m.buildProvenance[claim.ID].SBOMStorageKey
 	}
+	prov.BuildOnly = false
 	m.putDeploymentLocked(dep.ID, dep)
 	m.putBuildLocked(b.ID, b)
 	m.buildProvenance[b.ID] = prov
