@@ -493,7 +493,7 @@ from .files import (
     PathFileSource,
     file_source_digest,
 )
-from .flags import (
+from ..flags import (
     GREGALE_CLIENT_COUNTRY_HEADER,
     GREGALE_CLIENT_UA_FAMILY_HEADER,
     GREGALE_FLAG_CONTEXT_HEADER,

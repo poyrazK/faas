@@ -298,7 +298,8 @@ relies on the gateway replacing reserved headers. It does not authenticate an
 arbitrary public request by itself.
 
 ```ts
-import { createGregaleFetch, GregaleFlags, GREGALE_FLAG_EVIDENCE_HEADER } from '@gregale/sdk-node/preview';
+import { createGregaleFetch } from '@gregale/sdk-node';
+import { GregaleFlags, GREGALE_FLAG_EVIDENCE_HEADER } from '@gregale/sdk-node/flags';
 
 const flags = new GregaleFlags({ apiURL: process.env.GREGALE_API_URL! });
 await flags.start();
@@ -368,7 +369,7 @@ replaces the response evidence header before response headers are sent:
 
 ~~~python
 import os
-from gregale.preview import GregaleFlags, GregaleFlagsMiddleware
+from gregale.flags import GregaleFlags, GregaleFlagsMiddleware
 
 flags = GregaleFlags(api_url=os.environ["GREGALE_API_URL"])
 async def on_startup():
@@ -412,7 +413,7 @@ or proof of a business side effect.
 
 ~~~python
 import httpx
-from gregale.preview import AsyncGregaleFlagsTransport
+from gregale.flags import AsyncGregaleFlagsTransport
 
 service_client = httpx.AsyncClient(transport=AsyncGregaleFlagsTransport(flags))
 ~~~
@@ -424,35 +425,37 @@ as the Node and Python clients. Start it with Gregale's HTTPS API URL and apply
 its middleware to handlers served behind the Gregale gateway:
 
 ```go
-flags, err := preview.NewGregaleFlags(preview.GregaleFlagsOptions{
+import "github.com/gregale-dev/gregale-go/flags"
+
+flagClient, err := flags.NewGregaleFlags(flags.GregaleFlagsOptions{
     APIURL: os.Getenv("GREGALE_API_URL"),
 })
 if err != nil {
     return err
 }
-if err := flags.Start(ctx); err != nil {
+if err := flagClient.Start(ctx); err != nil {
     return err
 }
-defer flags.Close()
+defer flagClient.Close()
 
-app := flags.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+app := flagClient.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
     actor, err := authenticate(r)
     if err != nil {
         http.Error(w, "unauthorized", http.StatusUnauthorized)
         return
     }
-    subjectContext, err := flags.WithSubject(r.Context(), actor.StableID)
+    subjectContext, err := flagClient.WithSubject(r.Context(), actor.StableID)
     if err != nil {
         http.Error(w, "flag subject unavailable", http.StatusInternalServerError)
         return
     }
     r = r.WithContext(subjectContext)
-    decision, err := flags.Boolean(r.Context(), "new-export", false)
+    decision, err := flagClient.Boolean(r.Context(), "new-export", false)
     if err != nil {
         http.Error(w, "flag context unavailable", http.StatusInternalServerError)
         return
     }
-    if err := flags.Used(r.Context(), "new-export"); err != nil {
+    if err := flagClient.Used(r.Context(), "new-export"); err != nil {
         http.Error(w, "flag evidence unavailable", http.StatusInternalServerError)
         return
     }
@@ -464,7 +467,7 @@ app := flags.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Req
 }))
 ```
 
-Use `flags.Variant(ctx, key, fallback)` for named variants. The middleware pins
+Use `flagClient.Variant(ctx, key, fallback)` for named variants. The middleware pins
 one configuration version per request and writes bounded decision evidence
 before response headers are committed. `Start` performs a best-effort initial
 refresh and refreshes every 15 seconds by default. Configuration is considered
@@ -476,12 +479,12 @@ Pass the request context through the standard `net/http` client to carry only
 decisions marked used into managed service calls:
 
 ```go
-serviceHTTP := &http.Client{Transport: preview.GregaleFlagsTransport{Flags: flags}}
+serviceHTTP := &http.Client{Transport: flags.GregaleFlagsTransport{Flags: flagClient}}
 request, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
     "http://billing.svc.gregale/exports", body)
 ```
 
-For queued work, set `flags.PropagationHeader(r.Context())` as the message's
+For queued work, set `flagClient.PropagationHeader(r.Context())` as the message's
 `flag_context`. Caller-provided customer and flag-context headers are trusted
 only when Gregale's gateway replaces them; do not use the middleware on arbitrary
 public ingress. Decision evidence is application-reported behavior, not
@@ -979,7 +982,7 @@ flags.track("order_completed", 4200, properties={"plan": "pro"})
 ```
 
 ```go
-flags.TrackWith(ctx, "order_completed", preview.TrackOptions{Value: 4200, Properties: map[string]string{"plan": "pro"}})
+flagClient.TrackWith(ctx, "order_completed", flags.TrackOptions{Value: 4200, Properties: map[string]string{"plan": "pro"}})
 ```
 
 SDKs that send these fields advertise the `track-v2` capability; older SDKs
