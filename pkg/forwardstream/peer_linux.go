@@ -1,6 +1,6 @@
 //go:build linux
 
-package vmmdgrpc
+package forwardstream
 
 import (
 	"syscall"
@@ -8,9 +8,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// unixPeerUID returns the uid of the process that created the peer socket,
+// PeerUID returns the uid of the process that created the peer socket,
 // as the kernel recorded it at connect time.
-func unixPeerUID(conn syscall.Conn) (int, error) {
+func PeerUID(conn syscall.Conn) (int, error) {
 	raw, err := conn.SyscallConn()
 	if err != nil {
 		return 0, err

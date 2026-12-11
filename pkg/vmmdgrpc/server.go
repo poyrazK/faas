@@ -690,6 +690,7 @@ func (s *Server) ForgetActivity(instance string) {
 	if s == nil || s.activity == nil {
 		return
 	}
+	s.streamBridges.takeActivityHold(instance)
 	s.activity.Forget(instance)
 }
 

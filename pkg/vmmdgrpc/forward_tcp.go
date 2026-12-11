@@ -3,7 +3,6 @@ package vmmdgrpc
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +12,7 @@ import (
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
-	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/instancebridge"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -190,110 +189,15 @@ func closeFiles(files ...*os.File) {
 	}
 }
 
-func tcpBridgeBodyLoop(stream grpc.BidiStreamingServer[vmmdpb.ForwardTCPRequest, vmmdpb.ForwardTCPResponse], stdinW io.WriteCloser, requestedMax int64) (chan error, *sync.WaitGroup) {
-	maxBytes := api.RawTCPStreamMaxBytes
-	if requestedMax > 0 && requestedMax < maxBytes {
-		maxBytes = requestedMax
-	}
-	errCh := make(chan error, 1)
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer func() { _ = stdinW.Close() }()
-		var total int64
-		for {
-			frame, err := stream.Recv()
-			if errors.Is(err, io.EOF) {
-				errCh <- nil
-				return
-			}
-			if err != nil {
-				errCh <- err
-				return
-			}
-			if frame == nil {
-				errCh <- status.Error(codes.InvalidArgument, "TCP stream received an empty frame")
-				return
-			}
-			if _, ok := frame.GetFrame().(*vmmdpb.ForwardTCPRequest_BodyChunk); !ok {
-				errCh <- status.Error(codes.InvalidArgument, "TCP stream body frame expected")
-				return
-			}
-			chunk := frame.GetBodyChunk()
-			if len(chunk) == 0 {
-				continue
-			}
-			total += int64(len(chunk))
-			if total > maxBytes {
-				errCh <- status.Errorf(codes.ResourceExhausted, "TCP stream request exceeded %d bytes", maxBytes)
-				return
-			}
-			if _, err := stdinW.Write(chunk); err != nil {
-				errCh <- err
-				return
-			}
-		}
-	}()
-	return errCh, &wg
+// The TCP pumps are pkg/forwardstream's, which forwardd shares.
+func tcpBridgeBodyLoop(stream forwardstream.TCPStream, w io.WriteCloser, requestedMax int64) (chan error, *sync.WaitGroup) {
+	return forwardstream.TCPBodyLoop(stream, w, requestedMax)
 }
 
-func tcpBridgePumpBody(stream grpc.BidiStreamingServer[vmmdpb.ForwardTCPRequest, vmmdpb.ForwardTCPResponse], stdoutR io.Reader, requestedMax int64) error {
-	maxBytes := api.RawTCPStreamMaxBytes
-	if requestedMax > 0 && requestedMax < maxBytes {
-		maxBytes = requestedMax
-	}
-	buf := make([]byte, 32*1024)
-	var total int64
-	for {
-		n, err := stdoutR.Read(buf)
-		if n > 0 {
-			total += int64(n)
-			if total > maxBytes {
-				return status.Errorf(codes.ResourceExhausted, "TCP stream response exceeded %d bytes", maxBytes)
-			}
-			if sendErr := stream.Send(&vmmdpb.ForwardTCPResponse{
-				Frame: &vmmdpb.ForwardTCPResponse_BodyChunk{BodyChunk: append([]byte(nil), buf[:n]...)},
-			}); sendErr != nil {
-				return status.Errorf(codes.Canceled, "send TCP response: %v", sendErr)
-			}
-		}
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return status.Errorf(codes.Unavailable, "read TCP bridge: %v", err)
-		}
-	}
+func tcpBridgePumpBody(stream forwardstream.TCPStream, r io.Reader, requestedMax int64) error {
+	return forwardstream.TCPPumpBody(stream, r, requestedMax)
 }
 
 func tcpBridgeFinish(run bridgeWaiter, bodyErrCh <-chan error, bodyWG *sync.WaitGroup, streamCtx context.Context, stderr func() string) error {
-	waitErr := run.Wait()
-	if instanceStopped(streamCtx) {
-		return status.Error(codes.Unavailable, "TCP stream: instance stopped")
-	}
-	done := make(chan struct{})
-	go func() { bodyWG.Wait(); close(done) }()
-	var bodyErr error
-	select {
-	case <-done:
-		bodyErr = <-bodyErrCh
-	case <-streamCtx.Done():
-		if instanceStopped(streamCtx) {
-			return status.Error(codes.Unavailable, "TCP stream: instance stopped")
-		}
-		bodyErr = status.Errorf(codes.Canceled, "TCP stream body: %v", streamCtx.Err())
-	case <-time.After(2 * time.Second):
-		bodyErr = errors.New("TCP stream body did not terminate")
-	}
-	if st, ok := status.FromError(bodyErr); ok && st.Code() == codes.ResourceExhausted {
-		return bodyErr
-	}
-	if bodyErr != nil && !errors.Is(bodyErr, io.EOF) {
-		return status.Errorf(codes.Unavailable, "TCP stream request: %v", bodyErr)
-	}
-	if waitErr != nil {
-		return status.Errorf(codes.Unavailable, "TCP bridge exited: %v (stderr=%q)", waitErr, stderr())
-	}
-	return nil
+	return forwardstream.TCPFinish(run, bodyErrCh, bodyWG, streamCtx, stderr, instanceStopped)
 }
