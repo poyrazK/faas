@@ -1,14 +1,14 @@
 # Gregale Flags
 
-Gregale Flags releases already deployed application behavior to selected platform
-customers without a new deployment. The initial operator qualification supports boolean flags,
-named string variants, explicit customer lists, owner-managed customer groups,
-authenticated application subject targeting, sticky weighted allocation and
-customer- or subject-level percentage rollout, versioned configuration,
-rollback, a decision inspector, Node, Python and Go runtime SDKs, and request
-cohort evidence. Business
-logic must explicitly check a flag. Flags do not grant
-permissions or paid entitlements and are independent from deployment traffic splits.
+Gregale Flags releases already deployed application behavior to selected
+customers without a new deployment: boolean and variant flags, targeting by
+customer, user and request attributes, staged rollouts, a kill switch,
+experiments and product analytics, with Node, Python and Go runtime SDKs.
+Business logic must explicitly check a flag. Flags do not grant permissions or
+paid entitlements and are independent from deployment traffic splits.
+
+Every command, configuration field, API route, error code and limit is in the
+[Flags reference](flags-reference.md).
 
 ## Start in five minutes
 
@@ -161,19 +161,12 @@ gregale flag apply --project exports --file flags.json
 gregale flag inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
 ```
 
-The update replaces the full configuration atomically. Omitted flags are removed.
-The server supplies immutable allocation seeds. An outdated `expected_version`
-returns `409 flags_version_conflict`; read again before editing. Management uses
-account-scoped read/deploy-write credentials and the existing MFA policy.
-
-Rules run in order and the first match wins. Customer lists, group membership and
-percentage eligibility combine with AND. A rollout of `1000` means 10% of eligible
-customers; `10000` means all. Allocation hashes the stable environment flag seed,
-flag key and verified customer ID. Increasing the percentage retains the original
-cohort. Variant assignment uses a separate stable hash, so rollout eligibility does
-not skew the configured variant weights. Everyone within the same customer receives
-the same allocation unless a rule opts into subject allocation. Anonymous requests
-never match customer rules. Flags with no matching rule use `default`.
+The update replaces the full configuration atomically; omitted flags are
+removed. An outdated `expected_version` returns `409 flags_version_conflict`;
+read again before editing. Rules run in order and the first match wins; a
+rollout of `1000` means 10% of eligible customers and `10000` all of them. The
+[reference](flags-reference.md#rules) lists every field and how allocation
+works.
 
 ## Target authenticated application users
 
@@ -291,8 +284,8 @@ gregale flag inspect --project exports --key new-export --customer-id 11111111-1
 
 ## Check behavior in a Node application
 
-Use `@gregale/sdk-node` in a managed Gregale VM. The workload needs the existing
-loopback identity endpoint and operator-configured signing/trust described below.
+Use `@gregale/sdk-node/flags` in an app running on Gregale; it authenticates
+with the app's workload identity, so it needs no key.
 Only accept these context headers on the app's Gregale gateway listener: the SDK
 relies on the gateway replacing reserved headers. It does not authenticate an
 arbitrary public request by itself.
@@ -349,15 +342,11 @@ per request are recorded. Recording may be absent on an application crash, cache
 response, edge response, overflow or disabled debugger; absence is not false.
 `flags.close()` stops refresh on shutdown.
 
-Refresh defaults to 15 seconds. Configuration freshness is bounded to at most
-60 seconds, configurable downward through `maxStaleMs`. Each request pins one
-version. After inactivity beyond that window, the SDK attempts a refresh with a
-2-second default timeout before running the handler. Failure uses the explicit
-fallback, with reason `configuration_stale`. Missing flags also use the fallback.
-Startup during a configuration outage also permits explicit fallback behavior.
-Disabling a defined flag uses its configured default; use `default: false` for an
-off switch. Changes do not interrupt requests already using an earlier version.
-Do not use this mechanism for an instantaneous security revocation; use `gregale flag kill set` for an emergency stop of application behavior.
+The SDK refreshes every 15 seconds and serves your fallback when its
+configuration is more than 60 seconds old or a flag is missing; see
+[Runtime SDKs](flags-reference.md#runtime-sdks). Changes do not interrupt
+requests already using an earlier version. For an emergency stop of
+application behavior, use `gregale flag kill set`.
 
 ### Use flags in a Python ASGI application
 
@@ -525,7 +514,7 @@ or entitlement.
 
 A variant flag can route requests at Gregale's gateway, so a page serves its
 variants without an SDK: a static site, a marketing page, or a route your code
-does not branch on (ADR-20261124212701). For each GET or HEAD request to a
+does not branch on. For each GET or HEAD request to a
 routed path, the gateway decides the flag and rewrites the path for the decided
 variant before the response cache and your app see it:
 
@@ -564,10 +553,8 @@ target is an ordinary path of your app.
   shared caches such as Cloudflare. Request logs and analytics show the path
   served (`/pricing-b`), not the one requested.
 
-Limits: 16 routed flags per environment, 8 paths per flag, paths up to 256
-bytes without query, fragment or dot segments. Edge routing is released by
-the `edge_flags` platform flag; without it, adding or changing routes answers
-403 and the gateway serves requests unchanged.
+An environment routes at most 16 flags, 8 paths each; paths are up to 256
+bytes without query, fragment or dot segments.
 
 ## Carry decisions into queued work
 
@@ -704,15 +691,8 @@ match the rule's weights (`sample_ratio_mismatch`), something other than the
 flag decides who sees what, and the results are not trustworthy. Customers who
 saw more than one variant (because the rule changed) are left out and counted.
 
-Limits (`pkg/api/limits.go`): conversion events per month by plan, Free 0,
-Hobby 100,000, Pro 1,000,000, Scale 5,000,000; events over the quota are
-dropped and counted, never billed. Daily event rows are kept as long as the
-plan keeps request telemetry (Hobby 3 days, Pro 7, Scale 14); each running
-experiment keeps its own per-customer record for its whole lifetime, so
-results cover experiments longer than that. 20 running and 200 total
-experiments per environment, 100 event names per environment, one running
-experiment per rule. Units are verified customers; per-end-user (subject)
-experiments are not supported yet.
+Experiments need a plan with events (Hobby or higher, see [Limits](#limits)).
+An environment runs at most 20 experiments, one per rule.
 
 ### Measure a value instead of a conversion
 
@@ -732,8 +712,7 @@ gregale flag experiment create checkout-revenue --flag checkout --rule everyone-
 ### Measure a funnel or retention
 
 With product analytics on ([Analyze product events](#analyze-product-events)),
-an experiment can measure what customers do over hours or weeks
-([ADR-20261119102741](adr/20261119102741-experiment-funnel-retention-metrics-cuped-cohorts.md)):
+an experiment can measure what customers do over hours or weeks:
 
 - `--metric-kind funnel` with 2 to 6 `--step` events and a `--window` (1h to
   720h): a customer converts when it sends the first step after its first
@@ -818,8 +797,7 @@ with `gregale_list_flag_experiments` and
 ### Experiment on end users
 
 By default the units are customers. When each customer has many end users, an
-experiment can count them instead
-([ADR-20261119173702](adr/20261119173702-experiment-subject-units-layers-bandits-metric-rollouts.md)).
+experiment can count them instead.
 Give the rule `rollout_unit: subject` (the SDK then splits by customer and
 subject), turn product analytics on, and create the experiment with
 `--unit subject`:
@@ -904,7 +882,7 @@ retention.
 Gregale can tell your team when an experiment needs a decision and when flags
 need cleaning up, on the notification channels you already use for alerts
 (Slack, PagerDuty, email; find their IDs with `gregale alert channel list`).
-Set the channels per environment (ADR-20261125085913):
+Set the channels per environment:
 
 ```sh
 gregale flag notify set --channel CHANNEL_ID --project shop --env production
@@ -935,31 +913,18 @@ What is sent:
 Each notification is sent once: a recommendation that comes back after
 changing does not repeat. Gregale only notifies; it never ships, stops or
 deletes anything for you. Up to 5 channels per environment or experiment.
-Failed deliveries are retried with backoff for up to 6 attempts. Flag
-notifications are released account by account; until then the commands
-answer 403.
+Failed deliveries are retried with backoff for up to 6 attempts.
 
 ## Analyze product events
 
 The same `track()` events also feed product analytics: event series, funnels
-and retention, each of which can be split by the variant a customer saw
-([ADR-20261117084505](adr/20261117084505-product-analytics-events-funnels-retention.md)).
-It is behind the `product_analytics` platform flag and needs a plan with
-analytics retention:
-
-| Plan | Raw event retention |
-|---|---|
-| Free | off |
-| Hobby | 30 days |
-| Pro | 90 days |
-| Scale | 365 days |
-
-Analytics events share the monthly event quota with experiments; an event is
+and retention, each of which can be split by the variant a customer saw.
+It needs a plan with analytics retention, Hobby or higher (see
+[Limits](#limits)). Analytics events share the monthly event quota with experiments; an event is
 counted once.
 
 The last 90 days answer every query. On Scale, older days move to Gregale's
-archive storage, sealed with your account's key
-([ADR-20261208165344](adr/20261208165344-analytics-cold-tier.md)). For those
+archive storage, sealed with your account's key. For those
 days you can still chart an event per day and download every event; funnels,
 retention, breakdowns, filters and hourly series cover the last 90 days only
 and answer older ranges with `analytics_range_archived`.
@@ -991,8 +956,7 @@ keep working without them.
 ### Send events from any backend or a browser
 
 `track()` sends events from apps that run on Gregale. Events from anywhere
-else go to `POST https://api.gregale.dev/v1/events` with an ingest key
-([ADR-20261205221000](adr/20261205221000-analytics-event-sources-and-export.md)):
+else go to `POST https://api.gregale.dev/v1/events` with an ingest key:
 
 ```
 gregale insight key create backend                      # server key, secret
@@ -1098,12 +1062,7 @@ gregale insight request list --project shop --flag checkout
   `insight request list` reads request telemetry and follows its shorter
   retention.
 
-The API routes are under
-`/v1/projects/{slug}/environments/{environment}/insights` (`GET events`,
-`POST funnel`, `POST retention`, `GET requests`; all read-only). MCP agents use
-`gregale_get_insight_events`, `gregale_get_insight_funnel`,
-`gregale_get_insight_retention` and `gregale_get_insight_requests`
-(diagnose toolset).
+The [reference](flags-reference.md#api) lists the API routes and MCP tools.
 
 ### Target a cohort
 
@@ -1135,17 +1094,13 @@ so rules use `in` and `not_in` on cohort keys like any other gateway
 attribute; `ends_with` is refused. Membership seen by a request can lag a
 refresh by up to a minute, and if the lookup fails the attribute is missing,
 so neither `in` nor `not_in` matches. Runtime SDKs need capability
-`cohort-targeting-v1`. The API routes are under
-`/v1/projects/{slug}/environments/{environment}/cohorts`; MCP agents list
-cohorts with `gregale_list_insight_cohorts` (diagnose toolset).
+`cohort-targeting-v1`.
 
 ### Save, share and export an insight
 
 A saved insight is a named events, funnel or retention query over the last
 `--days` days (default 7, 28 for retention). Anyone who can read the project
 lists and runs it; saving, replacing and deleting one needs deploy rights.
-An operator releases saved insights with the `saved_insights` platform flag
-(on top of `product_analytics`).
 
 ```bash
 gregale insight saved create checkout-conv --kind funnel --step signup --step order_completed --days 14 --project shop
@@ -1178,16 +1133,11 @@ gregale insight saved create orders --kind events --event order_completed --days
 - Replace a saved insight with `gregale insight saved create KEY --replace ...`;
   changing its query, range or alert resets the alert state.
 
-An environment holds at most 50 saved insights. The API routes are under
-`/v1/projects/{slug}/environments/{environment}/insights/saved`
-(`GET /{key}/run?format=csv` exports). MCP agents use
-`gregale_list_saved_insights` and `gregale_run_saved_insight` (diagnose
-toolset).
+An environment holds at most 50 saved insights.
 
 ### Export raw events
 
-Raw events leave Gregale three ways
-([ADR-20261205221000](adr/20261205221000-analytics-event-sources-and-export.md) §5).
+Raw events leave Gregale three ways.
 Each event is one JSON object per line: `id`, `name`, `at`, `customer_id`,
 `subject_hash`, `value`, `properties`, `flags` and `source` (`app`, `server`,
 `browser` or `request`).
@@ -1327,11 +1277,6 @@ after their first evaluation. When their rate is clearly more than
 and audits `flags.rollout_auto_rolled_back`. The stage advances only when
 both groups have `min_units` customers and the rate is not clearly worse.
 
-The SDK does not add flags to cache keys automatically. Avoid shared caches for
-customer-dependent behavior unless their keys include the relevant customer and
-behavior identity and you invalidate them when configuration changes. Cache hits
-do not represent a fresh SDK evaluation or exposure.
-
 ## Limits
 
 | Plan | Events a month | Analytics retention | Cohort members |
@@ -1345,75 +1290,6 @@ Flags, rules, rollouts, `flag inspect` and edge routing work on every plan.
 Free has no event quota, so creating an experiment, an ingest key, an export
 destination or a saved insight there answers `402 plan_feature_gated`;
 upgrade to Hobby or higher to measure. Events over a plan's monthly quota are
-dropped and counted, never billed.
+dropped and counted, never billed. Every other limit is in the
+[reference](flags-reference.md#limits).
 
-## Operator trust and recovery
-
-Configure the existing vmmd workload identity signer. Publish its public JWKS
-(including retiring public keys during rotation) to a local apid file. Never copy
-the private signing key into apid or the app image.
-
-```toml
-# apid.toml
-flags_enabled = true
-flags_workload_jwks_path = "/etc/faas/workload-identity-public.jwks.json"
-flags_workload_issuer = "https://identity.gregale.dev"
-```
-
-Release Flags with the `customer_flags` platform flag
-([platform flags](ops/platform-flags.md), ADR-1700): `gregalectl flags enable
---key customer_flags` and then `allow` one account at a time, or a rollout.
-It applies without a restart. `flags_enabled` / `FAAS_FLAGS_ENABLED=1`
-(disabled by default) is only its boot fallback, releasing Flags to every
-account until an operator writes the flag. Environment overrides for workload
-trust are `FAAS_FLAGS_WORKLOAD_JWKS_PATH` and
-`FAAS_FLAGS_WORKLOAD_ISSUER`. With neither set, Flags uses the cluster
-workload trust Ansible installs (`workload_jwks_path`, ADR-1141; see
-[workload identity](workload-identity.md)). Missing trust leaves the runtime endpoint unavailable;
-malformed configured trust fails startup. Restart apid after replacing the public
-JWKS file. Tokens must use the `gregale:flags` audience, last at most five minutes,
-and identify an active account and live app instance. Runtime clients cannot
-select another project or environment. Keys issued for federation are rejected.
-
-Recover a bad release by publishing or rolling back a configuration with the
-current expected version. During an API outage the SDK uses last known configuration
-within the freshness window, then application defaults. Flags share existing app
-and debugger operations; no new scheduler or privileged daemon is required.
-
-## Acceptance and current boundaries
-
-```bash
-DATABASE_URL=postgres://... make test-flags
-```
-
-This gate builds the Node SDK and runs evaluator, SDK, gateway, API and real
-PostgreSQL coverage, including attribute targeting, the gateway kill list and
-the lifecycle report. Against a deployed Gregale with Flags on, the
-`TestFeatureFlagsJourney` journey (`scripts/e2e-journeys.sh`) checks the same
-features end to end through the CLI and a real app. The integrated scenario targets three of four customers,
-checks forged context replacement, filters their errors, and observes disablement
-in the same Node process after simulated inactivity. This is application and
-configuration acceptance; it does not exercise a native VM restore.
-
-The `e2e-native.yml` hardware gate also runs
-`TestFeatureFlagsNativeParkRestoreMetal` as a required test. It deploys a real
-Node app, changes its configuration while parked, waits past the SDK freshness
-bound, then verifies that the restored VM refreshes configuration and persists
-the new decision with verified customer attribution. A skip fails the native
-gate. The full runner needs the dedicated KVM host and fixtures described in
-[`docs/ops/e2e-native-ci.md`](ops/e2e-native-ci.md); the focused target is
-`make test-flags-metal` on a suitably provisioned host. Flags remain internal
-until this native qualification has a green run.
-
-Safeguards from `pkg/api/limits.go`: 100 flags and 100 groups per environment,
-32 rules and 16 variants per flag, 1000 customer IDs per list, 256 KiB configuration, 32 evidence
-entries and 16 KiB decoded evidence per request.
-
-Synchronous decision inheritance is available for managed service calls when
-the Node SDK fetch helper is explicitly configured. Producers can also carry
-marked decisions into `queues/send` and the app inbox. Attribute targeting
-(see above) covers gateway and application attributes on requests. Propagation
-through cron, delayed tasks, and external broker deliveries remains future
-work; those workloads otherwise evaluate flags using their own environment and
-verified customer identity. Automatic advancement runs as a
-bounded apid reconciliation loop and remains opt-in per rule.
