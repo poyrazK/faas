@@ -166,6 +166,15 @@ and skips when browsers are off; with an operator's proxy
 proxies add`, starts a web session through it and sees the proxy's address
 from a command and from the browser.
 
+`TestSandboxEvents` (full tier, ADR-20261210083328) deploys
+`testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
+(`sandbox.ready`, `sandbox.ended`), points an account webhook receiver
+(`sandbox.ended`, CloudEvents format) at the same function, opens and closes a
+labelled session, and checks the function's log for `sandbox.ready` and
+`sandbox.ended` from the bus and `sandbox.ended` as a signed webhook, each
+carrying the session's label. It skips where events, account webhooks or
+sessions are not offered.
+
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not
 report `application-auth` hidden (the `application_auth` platform flag), and
