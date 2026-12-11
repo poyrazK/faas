@@ -4106,6 +4106,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions/{seq}/screenshot", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ActionScreenshot)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions/{seq}/pdf", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ActionPDF)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/egress", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgress)))))
+	mux.HandleFunc("PATCH /v1/sandboxes/{id}/network", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).UpdateNetwork)))))
 	mux.HandleFunc("GET /v1/sandbox-egress-proxies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListEgressProxies)))))
 	mux.HandleFunc("POST /v1/sandbox-egress-proxies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateEgressProxy))))))
 	mux.HandleFunc("DELETE /v1/sandbox-egress-proxies/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteEgressProxy)))))

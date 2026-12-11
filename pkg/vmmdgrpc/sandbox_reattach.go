@@ -42,6 +42,12 @@ func (s *Server) detachSandbox(wake fcvm.SandboxWakeRequest, act *sandboxActivit
 		return false
 	}
 	s.sandboxDetachMu.Lock()
+	// A session handed to the successor while its stream was ending stays
+	// running for it; HandOffSandboxes sets handedOff under this lock.
+	if act.handedOff.Load() {
+		s.sandboxDetachMu.Unlock()
+		return true
+	}
 	if s.sandboxStopping {
 		s.sandboxDetachMu.Unlock()
 		return false
@@ -78,6 +84,13 @@ func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmm
 	instance := start.GetInstance()
 	v, ok := s.sandboxDetached.Load(instance)
 	if !ok {
+		// A session handed to the successor is reattached there: tell the
+		// owner to try again rather than that its VM is gone.
+		if r, found := s.sandboxRuns.Load(instance); found {
+			if act := r.(*sandboxActivity); act.handedOff.Load() && act.sandboxID == start.GetSandboxId() && act.accountID == start.GetAccountId() {
+				return errSandboxHandedOff
+			}
+		}
 		return status.Error(codes.NotFound, "no detached VM of this session on this node")
 	}
 	d := v.(*detachedSandbox)
@@ -104,7 +117,8 @@ func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmm
 	}()
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: d.method, Actions: act.runAction != nil, EgressPolicy: true, Reattached: true,
-		EgressProxy: d.wake.EgressProxyID != "", CredentialBroker: len(d.wake.CredentialsSealed) > 0,
+		EgressProxy: d.wake.EgressProxyID != "", CredentialBroker: act.credentialBroker(len(d.wake.CredentialsSealed) > 0),
+		NetworkUpdate: s.networkUpdates(), CredentialsUpdate: s.credentialUpdates(instance),
 	}}}); err != nil {
 		detached = s.detachSandbox(d.wake, act, d.vmm, d.method)
 		return err
@@ -117,7 +131,10 @@ func (s *Server) reattachSandbox(stream vmmdpb.Vmmd_RunSandboxServer, start *vmm
 	act.dirty = true
 	act.mu.Unlock()
 	err := s.serveSandbox(ctx, stream, instance, act)
-	if err != nil {
+	switch {
+	case act.handedOff.Load():
+		detached = true // The successor adopts the VM.
+	case err != nil:
 		detached = s.detachSandbox(d.wake, act, d.vmm, d.method)
 	}
 	return err
@@ -144,9 +161,10 @@ func (s *Server) destroyDetached(ctx context.Context, d *detachedSandbox) {
 	}
 }
 
-// StopDetachingSandboxes is called when vmmd stops: sessions are not
-// adopted, so no VM is kept for a reattach from here on, and those kept
-// already are destroyed. It returns how many it destroyed.
+// StopDetachingSandboxes is called when vmmd stops: no VM is kept for a
+// reattach from here on, and those kept already are destroyed, except the
+// ones HandOffSandboxes gave to the successor. It returns how many it
+// destroyed.
 func (s *Server) StopDetachingSandboxes(ctx context.Context) int {
 	s.sandboxDetachMu.Lock()
 	s.sandboxStopping = true

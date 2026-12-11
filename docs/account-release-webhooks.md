@@ -127,17 +127,18 @@ gregale webhooks account add \
   --event sandbox.job.finished --event sandbox.ended
 ```
 
-Fields without a value are left out, and so is `labels` when the session has
-none. Payloads never carry failure or outcome messages, logs, commands, or an
+Every payload also has `event_id`, the same ID the event has on your event
+bus. Fields without a value are left out, and so is `labels` when the session
+has none. Payloads never carry failure or outcome messages, logs, commands, or an
 action's input or output; read those from the API with the IDs. Labels are
 sent as you set them, so keep secrets out of them. The idle freeze between
 calls sends nothing. `sandbox.action.finished` fires once per action, so
 subscribe to it only if you need every step. Sandbox deliveries have no
 `app_id`. The same events reach your
 [event bus](events.md#platform-events) as source `gregale.sandboxes`. A
-webhook delivery carries its own ID, not the bus event's `id`: deduplicate
-each path on its own (webhooks by `X-Faas-Delivery-Id`), or match the two by
-the IDs in the payload. An action cancelled before it starts sends nothing; an
+webhook payload's `event_id` equals the bus event's `id`, so a receiver that
+takes both deduplicates on it. `X-Faas-Delivery-Id` and the CloudEvents `id`
+identify the delivery to one receiver, as for every account webhook. An action cancelled before it starts sends nothing; an
 action cut off by its session ending has no `exit_code`.
 
 A receiver's filter takes up to 24 events.

@@ -19482,6 +19482,16 @@ type SandboxSession struct {
 	CheckpointRequestedAt pgtype.Timestamptz
 	// ADR-20261209094558 §1.4: the checkpoint this session started from.
 	CheckpointID pgtype.UUID
+	// ADR-20261210094342 the session's network policy revision; apid bumps it with each PATCH /v1/sandboxes/{id}/network.
+	NetworkRevision int64
+	// ADR-20261210094342 the network revision the session's VM runs, recorded by agentd.
+	NetworkAppliedRevision int64
+	// ADR-20261210094342 whether the running VM's node applies live network updates, recorded by agentd at boot.
+	NetworkLiveUpdate bool
+	// ADR-20261210094342 whether the running VM can take brokered credentials in a live update, recorded by agentd at boot.
+	NetworkCredentialsUpdate bool
+	// ADR-20261210094342 the lease token that recorded network_live_update and network_credentials_update; they hold only under it.
+	NetworkLiveLease pgtype.Text
 }
 
 // ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.

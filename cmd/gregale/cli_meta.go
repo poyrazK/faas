@@ -5944,6 +5944,15 @@ var cliCommands = []cliCommand{
 				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
 				{Name: "kind", Short: "the forks' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3"}},
+			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "allow", Short: "allow a domain (repeatable); the rules replace the session's", Value: "DOMAIN"},
+				{Name: "deny", Short: "deny a domain (repeatable); the rules replace the session's", Value: "DOMAIN"},
+				{Name: "clear-rules", Short: "drop the session's own rules, keeping the account's policy", Bool: true},
+				{Name: "credential", Short: "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
+				{Name: "credential-value", Short: "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
+				{Name: "clear-credentials", Short: "remove every brokered credential", Bool: true},
+			}, Notes: []string{"A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account's policy still bounds every rule."},
+				Examples: []string{"gregale sandbox session network $SANDBOX_ID --allow github.com --allow pypi.org", "gregale sandbox session network $SANDBOX_ID --clear-credentials"}},
 			{Name: "port-forward", Short: "Forward a local port to a TCP port inside a session", Positionals: []string{"<id>", "<port>"},
 				Notes: []string{"Each local connection opens a TCP tunnel authorized by the session token; a paused persistent session resumes on the first one."},
 				Flags: []cliFlag{

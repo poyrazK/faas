@@ -26,7 +26,9 @@ func (p *Provider) ProbeAuthCredentials(ctx context.Context, id string) (evidenc
 		defer cancel()
 		owner, cleanupErr := p.qualificationOwnerConnection(cleanup, id)
 		if cleanupErr == nil {
-			_, cleanupErr = owner.Exec(cleanup, "DROP TABLE IF EXISTS auth."+roleIdentifier(fixture)+", public."+roleIdentifier(fixture))
+			// Only the public fixture: the schema owner is denied the auth
+			// schema, whose fixture the auth login drops itself on success.
+			_, cleanupErr = owner.Exec(cleanup, "DROP TABLE IF EXISTS public."+roleIdentifier(fixture))
 			_ = owner.Close(cleanup)
 		}
 		for _, r := range []managedpostgres.CredentialRequest{request, replacement, writerRequest} {
@@ -90,6 +92,12 @@ func (p *Provider) ProbeAuthCredentials(ctx context.Context, id string) (evidenc
 		return evidence, managedpostgres.ErrUnavailable
 	}
 	evidence.RotationPreservesData = true
+	// The auth table belongs to the auth owner, which the cleanup's
+	// customer schema owner cannot drop (it is denied the auth schema), so
+	// the auth login drops its own fixture while it still has access.
+	if _, err := newConn.Exec(ctx, "DROP TABLE auth."+roleIdentifier(fixture)); err != nil {
+		return evidence, managedpostgres.ErrUnavailable
+	}
 	return evidence, nil
 }
 

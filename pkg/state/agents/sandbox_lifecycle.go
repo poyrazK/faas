@@ -22,6 +22,10 @@ import (
 type SandboxClaim struct {
 	ID        string
 	AccountID string
+	// NetworkAppliedRevision is the network revision the session's VM last
+	// applied (ADR-20261210094342 §3): what a reattached VM still runs. A
+	// booted VM runs SandboxLease.NetworkRevision as of the claim.
+	NetworkAppliedRevision int64
 	// EgressProxyID and EgressProxySealed are a web session's customer
 	// egress proxy, its URL sealed to the fleet recipient
 	// (ADR-20261202083459 §1). An id without a sealed URL is a proxy
@@ -185,6 +189,9 @@ type SandboxLease struct {
 	// version asked for after it answers every request made by then, with
 	// no skew between agentd's clock and apid's rows.
 	RenewedAt time.Time
+	// NetworkRevision is the session's network policy revision
+	// (ADR-20261210094342 §3); agentd sends the VM a newer one.
+	NetworkRevision int64
 }
 
 // ClaimSandbox moves the oldest claimable queued session to starting under
@@ -232,10 +239,11 @@ type SandboxPlacement struct {
 
 // ClaimDetachedSandbox takes over a running persistent session whose
 // replica stopped renewing, within grace of its lease (ADR-20261122132055
-// §7): the claim reattaches to its VM.
+// §7): the claim reattaches to its VM. With WithSandboxEphemeralDetach, an
+// ephemeral session without a task too.
 func (s *Store) ClaimDetachedSandbox(ctx context.Context, owner, token string, ttl, grace time.Duration) (SandboxClaim, bool, error) {
 	row, err := s.q.ClaimDetachedSandboxSession(ctx, s.pool, sqlc.ClaimDetachedSandboxSessionParams{LeaseToken: token, LeaseOwner: owner,
-		TtlSeconds: ttl.Seconds(), GraceSeconds: grace.Seconds()})
+		TtlSeconds: ttl.Seconds(), EphemeralDetach: s.ephemeralDetach, GraceSeconds: grace.Seconds()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxClaim{}, false, nil
 	}
@@ -288,8 +296,9 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		NetworkAppliedRevision: row.NetworkAppliedRevision,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
-			ExpiresAt: row.ExpiresAt.Time.UTC()}}, nil
+			ExpiresAt: row.ExpiresAt.Time.UTC(), NetworkRevision: row.NetworkRevision}}, nil
 }
 
 // MarkSandboxPlaced records the node schedd placed the session on, before
@@ -322,7 +331,7 @@ func (s *Store) RenewSandbox(ctx context.Context, id, token string, ttl time.Dur
 		PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
 		CheckpointRequested: row.CheckpointRequested, VolumeVersionRequested: row.VolumeVersionRequested,
 		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC(),
-		RenewedAt: row.RenewedAt.Time.UTC()}, nil
+		RenewedAt: row.RenewedAt.Time.UTC(), NetworkRevision: row.NetworkRevision}, nil
 }
 
 // MarkSandboxResumed moves a resumed session to ready on its new VM
@@ -530,7 +539,8 @@ func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expi
 		return requeued, 0, 0, fmt.Errorf("pause expired persistent sessions: %w", err)
 	}
 	requeued += paused
-	if failed, err = s.q.FailExpiredLiveSandboxSessions(ctx, s.pool, grace); err != nil {
+	if failed, err = s.q.FailExpiredLiveSandboxSessions(ctx, s.pool, sqlc.FailExpiredLiveSandboxSessionsParams{
+		EphemeralDetach: s.ephemeralDetach, GraceSeconds: grace}); err != nil {
 		return requeued, 0, 0, fmt.Errorf("fail expired sessions: %w", err)
 	}
 	if expired, err = s.q.ExpireQueuedSandboxSessions(ctx, s.pool); err != nil {

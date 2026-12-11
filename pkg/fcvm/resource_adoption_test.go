@@ -248,7 +248,7 @@ func TestSandboxAdoptionRecordReopensWithUnknownSessionFields(t *testing.T) {
 	if !json.Valid(r.Adoption.Sandbox) || !strings.Contains(string(r.Adoption.Sandbox), "usage_baseline") {
 		t.Fatalf("sandbox block lost across reopen: %s", r.Adoption.Sandbox)
 	}
-	resolved, _, ok := classifyRecord(r)
+	resolved, _, ok := classifyRecord(r, false)
 	if !ok || resolved != AdoptionResolvedKilled {
 		t.Fatalf("classifyRecord(sandbox) = %q, %v; want killed", resolved, ok)
 	}

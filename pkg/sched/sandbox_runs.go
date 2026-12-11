@@ -129,6 +129,9 @@ type SandboxAdmission struct {
 	// Reattach takes over a persistent session's VM that kept running on
 	// its node when its stream ended (ADR-20261122132055 §7).
 	Reattach *SandboxReattach
+	// ephemeralReattach: RunSandbox admits Reattach for an ephemeral
+	// session because SandboxEphemeralDetach is on.
+	ephemeralReattach bool
 	// Base names the platform drive0 a preset session boots in place of the
 	// agent base (AgentRunConfig.SandboxBases); empty is the agent base.
 	// Booted echoes it (ADR-20261128180407 amendment 2).
@@ -277,6 +280,12 @@ type SandboxBooted struct {
 	// CredentialBroker: the VM's credentials are brokered and its guest
 	// trusts the session CA (ADR-20261208174206 §6).
 	CredentialBroker bool
+	// NetworkUpdate: the VM's vmmd applies live network updates
+	// (ADR-20261210094342 §3).
+	NetworkUpdate bool
+	// CredentialsUpdate: a live update can give the VM brokered
+	// credentials (ADR-20261210094342 §3).
+	CredentialsUpdate bool
 	// Reattached: the running VM took the new stream (ADR-20261122132055
 	// §7); nothing booted.
 	Reattached bool
@@ -464,6 +473,13 @@ type SandboxSpec struct {
 	Reattach   bool
 }
 
+// detachable reports whether a's VM outlives a lost stream for a reattach:
+// a persistent session's without a task, and with SandboxEphemeralDetach an
+// ephemeral one's without a task.
+func (r *AgentRunner) detachable(a SandboxAdmission) bool {
+	return (a.Persistent || r.cfg.SandboxEphemeralDetach) && a.Task == nil
+}
+
 // SandboxControl is a request agentd sends a live session's VM: a freeze,
 // a close, an answer to a workspace persist (ADR-20261027090013 step 7), or
 // a browser action (ADR-20261117065818 §2).
@@ -480,6 +496,25 @@ type SandboxControl struct {
 	// DeltaBaseKey is a pause's delta base: the mem key of the session's
 	// previous capture (memory delta amendment), or empty.
 	DeltaBaseKey string
+	// Network is a live network update (ADR-20261210094342 §3).
+	Network *SandboxNetworkUpdate
+}
+
+// SandboxNetworkUpdate is a running session's new domain policy and
+// credentials (ADR-20261210094342 §3); it replaces both whole.
+type SandboxNetworkUpdate struct {
+	Revision          int64
+	EgressAllow       []string
+	EgressDeny        []string
+	CredentialsSealed []byte
+	CredentialsSet    string
+}
+
+// SandboxNetworkApplied is vmmd's answer to a network update: Error is empty
+// when the VM runs Revision.
+type SandboxNetworkApplied struct {
+	Revision int64
+	Error    string
 }
 
 // SandboxOp is what a SandboxControl asks.
@@ -495,6 +530,8 @@ const (
 	// SandboxOpFork takes a fork capture CaptureID of the running session
 	// (ADR-20261122132055 §3).
 	SandboxOpFork
+	// SandboxOpNetwork applies a live network update (ADR-20261210094342).
+	SandboxOpNetwork
 	// SandboxOpVolumeVersion asks for a version of every named volume the
 	// session writes now (ADR-20261209094558 §2.3).
 	SandboxOpVolumeVersion
@@ -631,6 +668,9 @@ type SandboxHooks struct {
 	// VolumeBackup relays a backup of the session's volume taken while it
 	// runs (ADR-20261122132055 §4).
 	VolumeBackup func(ctx context.Context, b SandboxVolumeBackup) error
+	// NetworkApplied relays vmmd's answer to a network update
+	// (ADR-20261210094342 §3).
+	NetworkApplied func(ctx context.Context, a SandboxNetworkApplied) error
 }
 
 type sandboxVMMClient interface {
@@ -677,6 +717,11 @@ func (r *AgentRunner) SandboxesEnabled() bool { return r != nil && r.cfg.Sandbox
 func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed func(AgentRunPlacement) error, hooks SandboxHooks, control <-chan SandboxControl) error {
 	if r.cfg.SandboxLayerKey == "" {
 		return ErrAgentRunsDisabled
+	}
+	if a.Reattach != nil && !a.Persistent && r.detachable(a) {
+		// An ephemeral session reattaches as a persistent one does; the
+		// admission's checks name persistence for it.
+		a.ephemeralReattach = true
 	}
 	if err := a.validate(); err != nil {
 		return err
@@ -778,7 +823,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Docker: a.Docker, Persistent: a.Persistent && a.Task == nil}
+		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Docker: a.Docker, Persistent: r.detachable(a)}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -869,7 +914,7 @@ func (a SandboxAdmission) validate() error {
 		a.Volume.GB == 0 && (a.Volume.BackupID != "" || a.Volume.BackupEvery != 0 || a.Volume.SourceSandboxID != "") ||
 		a.Volume.SourceSandboxID != "" && (!a.fork() || a.Volume.BackupID == "") || !a.Persistent && a.Volume.BackupEvery != 0:
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("a %d GB volume is not a persistent session's or a fork's within the %s plan", a.Volume.GB, a.Plan)}
-	case a.Reattach != nil && (!a.Persistent || a.Resume != nil || a.Reattach.NodeID == "" ||
+	case a.Reattach != nil && (!a.Persistent && !a.ephemeralReattach || a.Resume != nil || a.Reattach.NodeID == "" ||
 		a.Reattach.Instance != SandboxInstanceID(a.SandboxID)):
 		return &AgentRunInvalidError{Reason: "only a running persistent session reattaches, to its own instance on its node"}
 	case a.Persistent && api.SandboxPersistentMax[idx] == 0:
@@ -1068,7 +1113,8 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.Booted != nil {
 				b := event.GetBooted()
 				err = hooks.Booted(ctx, SandboxBooted{Method: b.GetMethod().String(), BootMs: b.GetBootMs(), Actions: b.GetActions(), EgressPolicy: b.GetEgressPolicy(),
-					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached(), CredentialBroker: b.GetCredentialBroker()})
+					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached(), CredentialBroker: b.GetCredentialBroker(),
+					NetworkUpdate: b.GetNetworkUpdate(), CredentialsUpdate: b.GetCredentialsUpdate()})
 			}
 		case event.GetActivity() != nil:
 			if hooks.Activity != nil {
@@ -1155,6 +1201,11 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.Evacuate != nil {
 				err = hooks.Evacuate(ctx, event.GetEvacuate().GetReason())
 			}
+		case event.GetNetworkApplied() != nil:
+			if hooks.NetworkApplied != nil {
+				a := event.GetNetworkApplied()
+				err = hooks.NetworkApplied(ctx, SandboxNetworkApplied{Revision: a.GetRevision(), Error: a.GetError()})
+			}
 		default:
 			return errors.New("sched: sandbox stream returned an empty event")
 		}
@@ -1191,6 +1242,12 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 		if req.CaptureID != "" {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Fork{Fork: &vmmdpb.RunSandboxFork{CaptureId: req.CaptureID,
 				RequireNoSessionEnv: req.RequireNoSessionEnv}}}
+		}
+	case SandboxOpNetwork:
+		if n := req.Network; n != nil {
+			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Network{Network: &vmmdpb.RunSandboxNetwork{
+				Revision: n.Revision, EgressAllow: n.EgressAllow, EgressDeny: n.EgressDeny,
+				CredentialsSealed: n.CredentialsSealed, CredentialsSet: n.CredentialsSet}}}
 		}
 	case SandboxOpVolumeVersion:
 		return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_VolumeVersion{VolumeVersion: &vmmdpb.RunSandboxVolumeVersion{}}}
