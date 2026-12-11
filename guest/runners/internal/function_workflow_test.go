@@ -172,7 +172,16 @@ func TestPythonAdapterServesWorkflowFunctions(t *testing.T) {
 	if status, body := workflowRequest(t, url, map[string]string{"X-Faas-Workflow-Mode": "code"}); status != http.StatusForbidden {
 		t.Fatalf("call without the run id = %d %s, want 403", status, body)
 	}
-	stamped := serveAdapter(t, "python312", bin, filepath.Join(dir, "adapter.py"), append(env, "FAAS_FUNCTION_WORKFLOW=1"))
+	// The worker pool is keyed by executable and arguments, not environment
+	// (one VM, one environment), so the stamped adapter needs its own path or
+	// it would reuse the unstamped worker above.
+	stampedDir := t.TempDir()
+	for name, body := range map[string]string{"adapter.py": fnadapter.Python, ".faas-handler.py": handler} {
+		if err := os.WriteFile(filepath.Join(stampedDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stamped := serveAdapter(t, "python312", bin, filepath.Join(stampedDir, "adapter.py"), append(env, "FAAS_FUNCTION_WORKFLOW=1"))
 	if status, body := workflowRequest(t, stamped, nil); status != http.StatusNotFound || !strings.Contains(body, "workflow_function_not_invocable") {
 		t.Fatalf("plain request to a workflow function = %d %s, want 404 workflow_function_not_invocable", status, body)
 	}
