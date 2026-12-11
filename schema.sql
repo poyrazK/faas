@@ -23757,6 +23757,27 @@ END $$;
 
 
 --
+-- Name: issue_linked_customers(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.issue_linked_customers(issue uuid) RETURNS jsonb
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', t.id, 'external_ref', t.external_ref,
+                         'auth_app_id', o.app_id, 'auth_org_id', o.org_id))
+                     ORDER BY l.created_at, t.id)
+    FROM issue_customer_links l
+    JOIN platform_tenants t ON t.id = l.platform_tenant_id AND t.account_id = l.account_id
+    LEFT JOIN LATERAL (
+        SELECT a.app_id, a.org_id FROM auth_customer_orgs a
+        WHERE a.platform_tenant_id = t.id AND a.account_id = t.account_id AND a.status = 'linked'
+        ORDER BY a.updated_at DESC, a.app_id LIMIT 1
+    ) o ON true
+    WHERE l.issue_id = issue
+$$;
+
+
+--
 -- Name: issue_slack_revoke_mfa_links(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -30228,7 +30249,8 @@ BEGIN
             CASE NEW.state WHEN 'resolved' THEN 'issue.resolved' WHEN 'ignored' THEN 'issue.ignored'
                            ELSE 'issue.reopened' END,
             base || jsonb_strip_nulls(jsonb_build_object('state', NEW.state,
-                'fixed_deployment_id', CASE WHEN NEW.state = 'resolved' THEN NEW.fixed_deployment_id END)),
+                'fixed_deployment_id', CASE WHEN NEW.state = 'resolved' THEN NEW.fixed_deployment_id END,
+                'linked_customers', CASE WHEN NEW.state = 'resolved' THEN issue_linked_customers(NEW.id) END)),
             environment, producer);
     END IF;
     IF NEW.assignee_account_id IS DISTINCT FROM OLD.assignee_account_id
@@ -37585,6 +37607,25 @@ CREATE TABLE public.account_spend_snapshot (
 
 
 --
+-- Name: account_subject_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.account_subject_keys (
+    account_id uuid NOT NULL,
+    key_sealed bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT account_subject_keys_key_sealed_chk CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 4096)))
+);
+
+
+--
+-- Name: TABLE account_subject_keys; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.account_subject_keys IS 'Per-account HMAC key for end-user subject digests, sealed to the account seal domain (ADR-20261209093623).';
+
+
+--
 -- Name: environment_git_sources; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -42484,6 +42525,49 @@ CREATE TABLE public.audit_log_anchors (
     CONSTRAINT audit_log_anchors_rows_digest_check CHECK ((rows_digest ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT audit_log_anchors_seq_check CHECK ((seq > 0))
 );
+
+
+--
+-- Name: auth_customer_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.auth_customer_links (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE auth_customer_links; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.auth_customer_links IS 'Gregale Auth apps whose organizations become platform tenants (ADR-20261209093623).';
+
+
+--
+-- Name: auth_customer_orgs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.auth_customer_orgs (
+    app_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid,
+    slug text NOT NULL,
+    status text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT auth_customer_orgs_slug_chk CHECK ((slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'::text)),
+    CONSTRAINT auth_customer_orgs_status_chk CHECK ((status = ANY (ARRAY['linked'::text, 'conflict'::text, 'over_limit'::text, 'deleted'::text]))),
+    CONSTRAINT auth_customer_orgs_tenant_chk CHECK (((status = ANY (ARRAY['linked'::text, 'deleted'::text])) = (platform_tenant_id IS NOT NULL)))
+);
+
+
+--
+-- Name: TABLE auth_customer_orgs; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.auth_customer_orgs IS 'Each linked Auth organization and the platform tenant it became (ADR-20261209093623).';
 
 
 --
@@ -54296,6 +54380,29 @@ CREATE TABLE public.issue_compound_alert_receipts (
 
 
 --
+-- Name: issue_customer_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_customer_links (
+    issue_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    source text NOT NULL,
+    linked_by_account_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT issue_customer_links_source_chk CHECK ((source = ANY (ARRAY['manual'::text, 'affected'::text])))
+);
+
+
+--
+-- Name: TABLE issue_customer_links; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.issue_customer_links IS 'Customers (platform tenants) an owner linked to an issue (ADR-20261209093623 slice 4).';
+
+
+--
 -- Name: issue_event_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -54329,9 +54436,17 @@ CREATE TABLE public.issue_events (
     attribution_version integer DEFAULT 1 NOT NULL,
     occurrence_weight_known boolean DEFAULT false NOT NULL,
     http_time_buckets jsonb DEFAULT '[]'::jsonb NOT NULL,
+    verified_subject_digest bytea,
     CONSTRAINT issue_events_payload_hash_check CHECK ((payload_hash ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT issue_events_payload_v2_check CHECK (((jsonb_typeof(payload) = 'object'::text) AND (octet_length((payload)::text) <= 1048576)))
 );
+
+
+--
+-- Name: COLUMN issue_events.verified_subject_digest; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.issue_events.verified_subject_digest IS 'End user digest copied from the request audit row that verified the tenant (ADR-20261209093623).';
 
 
 --
@@ -63883,6 +63998,31 @@ CREATE TABLE public.platform_tenant_usage_minutes (
 
 
 --
+-- Name: platform_tenant_user_minutes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_user_minutes (
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    subject_digest bytea NOT NULL,
+    window_start timestamp with time zone NOT NULL,
+    request_count bigint DEFAULT 0 NOT NULL,
+    error_count bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_tenant_user_minutes_counts_chk CHECK (((request_count >= 0) AND (error_count >= 0) AND (error_count <= request_count))),
+    CONSTRAINT platform_tenant_user_minutes_digest_chk CHECK ((octet_length(subject_digest) = 32))
+);
+
+
+--
+-- Name: TABLE platform_tenant_user_minutes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.platform_tenant_user_minutes IS 'Requests per platform tenant end user (subject digest) per app per minute (ADR-20261209093623).';
+
+
+--
 -- Name: platform_tenant_workflow_schedule_cursors; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -69746,6 +69886,7 @@ CREATE TABLE public.request_audit_events (
     request_id text DEFAULT ''::text NOT NULL,
     source_ip inet,
     received_at timestamp with time zone DEFAULT now() NOT NULL,
+    subject_digest bytea,
     CONSTRAINT request_audit_events_commit_sha_check CHECK ((length(commit_sha) <= 64)),
     CONSTRAINT request_audit_events_http_status_check CHECK (((http_status >= 100) AND (http_status <= 599))),
     CONSTRAINT request_audit_events_latency_ms_check CHECK (((latency_ms >= 0) AND (latency_ms <= 86400000))),
@@ -69754,6 +69895,13 @@ CREATE TABLE public.request_audit_events (
     CONSTRAINT request_audit_events_route_template_check CHECK (((length(route_template) >= 1) AND (length(route_template) <= 256))),
     CONSTRAINT request_audit_events_trace_id_check CHECK (((trace_id = ''::text) OR (length(trace_id) = 32)))
 );
+
+
+--
+-- Name: COLUMN request_audit_events.subject_digest; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.request_audit_events.subject_digest IS 'HMAC under account_subject_keys of SHA-256 of the verified JWT sub (ADR-20261209093623).';
 
 
 --
@@ -69824,6 +69972,7 @@ CREATE TABLE public.request_telemetry (
     wake_wait_ms integer DEFAULT 0 NOT NULL,
     latency_sum_ms bigint,
     admitted_minute timestamp with time zone,
+    subject_digest bytea,
     CONSTRAINT request_telemetry_client_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text, 'gregale-async_invoke'::text, 'gregale-exclusive_operation'::text, 'gregale-inbound_webhook'::text, 'gregale-queue'::text, 'gregale-delayed_task'::text, 'gregale-cron'::text, 'gregale-replay'::text]))),
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
@@ -69847,6 +69996,13 @@ CREATE TABLE public.request_telemetry (
     CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
 )
 PARTITION BY RANGE (received_at);
+
+
+--
+-- Name: COLUMN request_telemetry.subject_digest; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.request_telemetry.subject_digest IS 'HMAC under account_subject_keys of SHA-256 of the verified JWT sub, exact rows with a tenant only (ADR-20261209093623).';
 
 
 --
@@ -69898,6 +70054,7 @@ CREATE TABLE public.request_telemetry_202612 (
     wake_wait_ms integer DEFAULT 0 NOT NULL,
     latency_sum_ms bigint,
     admitted_minute timestamp with time zone,
+    subject_digest bytea,
     CONSTRAINT request_telemetry_client_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text, 'gregale-async_invoke'::text, 'gregale-exclusive_operation'::text, 'gregale-inbound_webhook'::text, 'gregale-queue'::text, 'gregale-delayed_task'::text, 'gregale-cron'::text, 'gregale-replay'::text]))),
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
@@ -69971,6 +70128,7 @@ CREATE TABLE public.request_telemetry_202701 (
     wake_wait_ms integer DEFAULT 0 NOT NULL,
     latency_sum_ms bigint,
     admitted_minute timestamp with time zone,
+    subject_digest bytea,
     CONSTRAINT request_telemetry_client_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text, 'gregale-async_invoke'::text, 'gregale-exclusive_operation'::text, 'gregale-inbound_webhook'::text, 'gregale-queue'::text, 'gregale-delayed_task'::text, 'gregale-cron'::text, 'gregale-replay'::text]))),
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
@@ -70044,6 +70202,7 @@ CREATE TABLE public.request_telemetry_202702 (
     wake_wait_ms integer DEFAULT 0 NOT NULL,
     latency_sum_ms bigint,
     admitted_minute timestamp with time zone,
+    subject_digest bytea,
     CONSTRAINT request_telemetry_client_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text, 'gregale-async_invoke'::text, 'gregale-exclusive_operation'::text, 'gregale-inbound_webhook'::text, 'gregale-queue'::text, 'gregale-delayed_task'::text, 'gregale-cron'::text, 'gregale-replay'::text]))),
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
@@ -70169,6 +70328,7 @@ CREATE TABLE public.request_telemetry_default (
     wake_wait_ms integer DEFAULT 0 NOT NULL,
     latency_sum_ms bigint,
     admitted_minute timestamp with time zone,
+    subject_digest bytea,
     CONSTRAINT request_telemetry_client_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text, 'gregale-async_invoke'::text, 'gregale-exclusive_operation'::text, 'gregale-inbound_webhook'::text, 'gregale-queue'::text, 'gregale-delayed_task'::text, 'gregale-cron'::text, 'gregale-replay'::text]))),
     CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
     CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
@@ -76771,6 +76931,14 @@ ALTER TABLE ONLY public.account_spend_snapshot
 
 
 --
+-- Name: account_subject_keys account_subject_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.account_subject_keys
+    ADD CONSTRAINT account_subject_keys_pkey PRIMARY KEY (account_id);
+
+
+--
 -- Name: accounts accounts_email_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -79004,6 +79172,22 @@ ALTER TABLE ONLY public.audit_log_anchors
 
 ALTER TABLE ONLY public.audit_log
     ADD CONSTRAINT audit_log_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: auth_customer_links auth_customer_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_customer_links
+    ADD CONSTRAINT auth_customer_links_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: auth_customer_orgs auth_customer_orgs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_customer_orgs
+    ADD CONSTRAINT auth_customer_orgs_pkey PRIMARY KEY (app_id, org_id);
 
 
 --
@@ -84431,6 +84615,14 @@ ALTER TABLE ONLY public.issue_compound_alert_receipts
 
 
 --
+-- Name: issue_customer_links issue_customer_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_customer_links
+    ADD CONSTRAINT issue_customer_links_pkey PRIMARY KEY (issue_id, platform_tenant_id);
+
+
+--
 -- Name: issue_event_usage issue_event_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -84452,6 +84644,14 @@ ALTER TABLE ONLY public.issue_events
 
 ALTER TABLE ONLY public.issue_events
     ADD CONSTRAINT issue_events_pkey PRIMARY KEY (app_id, deployment_id, event_id);
+
+
+--
+-- Name: issue_events issue_events_verified_subject_digest_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.issue_events
+    ADD CONSTRAINT issue_events_verified_subject_digest_chk CHECK (((verified_subject_digest IS NULL) OR ((octet_length(verified_subject_digest) = 32) AND (verified_platform_tenant_id IS NOT NULL)))) NOT VALID;
 
 
 --
@@ -88439,6 +88639,14 @@ ALTER TABLE ONLY public.platform_tenant_usage_minutes
 
 
 --
+-- Name: platform_tenant_user_minutes platform_tenant_user_minutes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_user_minutes
+    ADD CONSTRAINT platform_tenant_user_minutes_pkey PRIMARY KEY (account_id, platform_tenant_id, app_id, window_start, subject_digest);
+
+
+--
 -- Name: platform_tenant_workflow_schedule_cursors platform_tenant_workflow_schedule_cursors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -91260,6 +91468,14 @@ ALTER TABLE ONLY public.request_analytics_rollup_windows
 
 ALTER TABLE ONLY public.request_audit_events
     ADD CONSTRAINT request_audit_events_pkey PRIMARY KEY (event_id);
+
+
+--
+-- Name: request_audit_events request_audit_events_subject_digest_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.request_audit_events
+    ADD CONSTRAINT request_audit_events_subject_digest_chk CHECK (((subject_digest IS NULL) OR ((octet_length(subject_digest) = 32) AND (platform_tenant_id IS NOT NULL)))) NOT VALID;
 
 
 --
@@ -96204,6 +96420,13 @@ CREATE INDEX audit_log_received_at_idx ON public.audit_log USING btree (received
 
 
 --
+-- Name: auth_customer_orgs_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX auth_customer_orgs_tenant_idx ON public.auth_customer_orgs USING btree (platform_tenant_id) WHERE (platform_tenant_id IS NOT NULL);
+
+
+--
 -- Name: automatic_route_checks_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -100670,6 +100893,13 @@ CREATE INDEX issue_activity_list_idx ON public.issue_activity USING btree (issue
 
 
 --
+-- Name: issue_customer_links_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_customer_links_tenant_idx ON public.issue_customer_links USING btree (platform_tenant_id, issue_id);
+
+
+--
 -- Name: issue_events_app_request_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -104069,6 +104299,20 @@ CREATE INDEX platform_tenant_trials_account_idx ON public.platform_tenant_trials
 --
 
 CREATE INDEX platform_tenant_usage_minutes_read_idx ON public.platform_tenant_usage_minutes USING btree (account_id, platform_tenant_id, window_start, app_id, consumer_key);
+
+
+--
+-- Name: platform_tenant_user_minutes_subject_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_user_minutes_subject_idx ON public.platform_tenant_user_minutes USING btree (account_id, subject_digest, window_start);
+
+
+--
+-- Name: platform_tenant_user_minutes_window_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_user_minutes_window_idx ON public.platform_tenant_user_minutes USING btree (window_start);
 
 
 --
@@ -117723,6 +117967,14 @@ ALTER TABLE ONLY public.account_spend_snapshot
 
 
 --
+-- Name: account_subject_keys account_subject_keys_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.account_subject_keys
+    ADD CONSTRAINT account_subject_keys_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_approval_channel_bindings agent_approval_channel_bindings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -120776,6 +121028,38 @@ ALTER TABLE ONLY public.apps
 
 ALTER TABLE ONLY public.apps
     ADD CONSTRAINT apps_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE SET NULL;
+
+
+--
+-- Name: auth_customer_links auth_customer_links_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_customer_links
+    ADD CONSTRAINT auth_customer_links_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: auth_customer_links auth_customer_links_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_customer_links
+    ADD CONSTRAINT auth_customer_links_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: auth_customer_orgs auth_customer_orgs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_customer_orgs
+    ADD CONSTRAINT auth_customer_orgs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: auth_customer_orgs auth_customer_orgs_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_customer_orgs
+    ADD CONSTRAINT auth_customer_orgs_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
@@ -126851,6 +127135,30 @@ ALTER TABLE ONLY public.issue_compound_alert_receipts
 
 
 --
+-- Name: issue_customer_links issue_customer_links_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_customer_links
+    ADD CONSTRAINT issue_customer_links_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_customer_links issue_customer_links_issue_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_customer_links
+    ADD CONSTRAINT issue_customer_links_issue_id_fkey FOREIGN KEY (issue_id) REFERENCES public.app_issues(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_customer_links issue_customer_links_platform_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_customer_links
+    ADD CONSTRAINT issue_customer_links_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: issue_events issue_events_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -131048,6 +131356,14 @@ ALTER TABLE ONLY public.platform_tenant_usage_minutes
 
 ALTER TABLE ONLY public.platform_tenant_usage_minutes
     ADD CONSTRAINT platform_tenant_usage_minutes_tenant_fk FOREIGN KEY (account_id, platform_tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_user_minutes platform_tenant_user_minutes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_user_minutes
+    ADD CONSTRAINT platform_tenant_user_minutes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

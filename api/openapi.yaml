@@ -107331,6 +107331,8 @@ components:
       required: [health]
       properties:
         customer_id: { type: string, format: uuid, description: Present only when customer_details=true. Identity names and external references are excluded. }
+        users: { type: integer, format: int64, minimum: 0, description: "Distinct identified end users (keyed digests of the JWT subject) on exact candidate request rows. A lower bound: collapsed rows and requests without a verified subject name no user. Omitted when zero." }
+        affected_users: { type: integer, format: int64, minimum: 0, description: "Of users, those with at least one candidate 5xx. A lower bound. Omitted when zero." }
         health: { $ref: '#/components/schemas/RouteHealthFinding' }
     RouteCustomerHealthRoute:
       type: object
@@ -150090,7 +150092,11 @@ components:
           minLength: 1
           maxLength: 128
           pattern: '^[^\s]{1,128}$'
-          description: Optional verified custom JWT claim name whose exact value resolves to a platform tenant external_ref in the app owner's account. Supports namespaced claims. When set, unknown, suspended, or unavailable tenants are rejected before the request reaches the guest.
+          description: Optional verified custom JWT claim name whose exact value resolves to a platform tenant external_ref in the app owner's account. Supports namespaced claims. When set, unknown, suspended, or unavailable tenants are rejected before the request reaches the guest, unless platform_tenant_unresolved is pass.
+        platform_tenant_unresolved:
+          type: string
+          enum: [reject, pass]
+          description: What a verified token whose platform_tenant_external_ref_claim is absent or names no tenant does. reject (the default) answers 403 platform_tenant_identity_rejected; pass lets it through unattributed, for a customer whose tenant is still being created. A suspended tenant is rejected either way. Needs platform_tenant_external_ref_claim.
         require_exp:
           type: boolean
           description: 'Reject tokens that carry no `exp` claim. Defaults to true when omitted, because a token minted without `exp` never expires; set false to accept such tokens (`exp` is then validated only when present). Rules saved before this default keep their saved value, and responses show the field only when it is true.'
@@ -169861,6 +169867,7 @@ components:
       required: [identified_customers, observed_events, unattributed_events]
       properties:
         identified_customers: { type: integer }
+        identified_users: { type: integer, format: int64, minimum: 0, description: "Distinct end users of verified customers, by JWT sub digest, from audited requests and exact trace samples; a lower bound." }
         observed_events: { type: integer }
         unattributed_events: { type: integer }
         unknown_http_batches: { type: integer, format: int64, minimum: 0, description: Legacy HTTP records with unknown folded weights; observed event counts are lower bounds. }
@@ -169942,6 +169949,7 @@ components:
         window_start: { type: string, format: date-time }
         window_end: { type: string, format: date-time }
         identified_customers: { type: integer }
+        identified_users: { type: integer, format: int64, minimum: 0, description: "Distinct end users of verified customers in this window (window_start to window_end), by JWT sub digest, from audited requests and exact trace samples; a lower bound." }
         observed_events: { type: integer }
         unattributed_events: { type: integer }
         unknown_http_batches: { type: integer, format: int64, minimum: 0, description: Legacy HTTP batches in this impact window have unknown folded weights; observed events are a lower bound. }

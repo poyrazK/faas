@@ -229,6 +229,13 @@ type AccountSpendSnapshot struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+// Per-account HMAC key for end-user subject digests, sealed to the account seal domain (ADR-20261209093623).
+type AccountSubjectKey struct {
+	AccountID pgtype.UUID
+	KeySealed []byte
+	CreatedAt pgtype.Timestamptz
+}
+
 type ActiveEnvironmentGitSource struct {
 	ID                     pgtype.UUID
 	AccountID              pgtype.UUID
@@ -3010,6 +3017,24 @@ type AuditLogAnchor struct {
 	Mac         string
 	KeyID       string
 	CreatedAt   pgtype.Timestamptz
+}
+
+// Gregale Auth apps whose organizations become platform tenants (ADR-20261209093623).
+type AuthCustomerLink struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+// Each linked Auth organization and the platform tenant it became (ADR-20261209093623).
+type AuthCustomerOrg struct {
+	AppID            pgtype.UUID
+	OrgID            pgtype.UUID
+	AccountID        pgtype.UUID
+	PlatformTenantID pgtype.UUID
+	Slug             string
+	Status           string
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type AutomaticRouteCheck struct {
@@ -9253,6 +9278,17 @@ type IssueCompoundAlertReceipt struct {
 	LastAlertAt pgtype.Timestamptz
 }
 
+// Customers (platform tenants) an owner linked to an issue (ADR-20261209093623 slice 4).
+type IssueCustomerLink struct {
+	IssueID           pgtype.UUID
+	PlatformTenantID  pgtype.UUID
+	AccountID         pgtype.UUID
+	AppID             pgtype.UUID
+	Source            string
+	LinkedByAccountID pgtype.UUID
+	CreatedAt         pgtype.Timestamptz
+}
+
 type IssueEvent struct {
 	ID                       pgtype.UUID
 	AppID                    pgtype.UUID
@@ -9271,6 +9307,8 @@ type IssueEvent struct {
 	AttributionVersion       int32
 	OccurrenceWeightKnown    bool
 	HttpTimeBuckets          []byte
+	// End user digest copied from the request audit row that verified the tenant (ADR-20261209093623).
+	VerifiedSubjectDigest []byte
 }
 
 type IssueEventUsage struct {
@@ -14689,6 +14727,18 @@ type PlatformTenantUsageMinute struct {
 	ResponseBytes    int64
 }
 
+// Requests per platform tenant end user (subject digest) per app per minute (ADR-20261209093623).
+type PlatformTenantUserMinute struct {
+	AccountID        pgtype.UUID
+	PlatformTenantID pgtype.UUID
+	AppID            pgtype.UUID
+	SubjectDigest    []byte
+	WindowStart      pgtype.Timestamptz
+	RequestCount     int64
+	ErrorCount       int64
+	UpdatedAt        pgtype.Timestamptz
+}
+
 type PlatformTenantWorkflowScheduleCursor struct {
 	AppID            pgtype.UUID
 	PlatformTenantID pgtype.UUID
@@ -17912,6 +17962,8 @@ type RequestAuditEvent struct {
 	RequestID        string
 	SourceIp         *netip.Addr
 	ReceivedAt       pgtype.Timestamptz
+	// HMAC under account_subject_keys of SHA-256 of the verified JWT sub (ADR-20261209093623).
+	SubjectDigest []byte
 }
 
 type RequestIDJournal struct {
@@ -17969,6 +18021,8 @@ type RequestTelemetry struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	// HMAC under account_subject_keys of SHA-256 of the verified JWT sub, exact rows with a tenant only (ADR-20261209093623).
+	SubjectDigest []byte
 }
 
 type RequestTelemetry202612 struct {
@@ -18016,6 +18070,7 @@ type RequestTelemetry202612 struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 type RequestTelemetry202701 struct {
@@ -18063,6 +18118,7 @@ type RequestTelemetry202701 struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 type RequestTelemetry202702 struct {
@@ -18110,6 +18166,7 @@ type RequestTelemetry202702 struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 type RequestTelemetryAppGap struct {
@@ -18184,6 +18241,7 @@ type RequestTelemetryDefault struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 type ReservedIpInventory struct {

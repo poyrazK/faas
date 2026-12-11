@@ -504,8 +504,14 @@ type ConsumerUsageEvent struct {
 	// (ADR-20261104120000). Empty from older gateways, which count as
 	// production.
 	DiscoveredDeploymentId string `protobuf:"bytes,19,opt,name=discovered_deployment_id,json=discoveredDeploymentId,proto3" json:"discovered_deployment_id,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Hex SHA-256 of the verified JWT's sub, set only when a JWT rule
+	// attributed the request to platform_tenant_id. The raw sub never leaves
+	// the gateway; apid stores an HMAC of this hash under a per-account key
+	// (ADR-20261209093623). An older apid ignores it, which loses only the
+	// user count, so no receipt field holds the event for it.
+	SubjectHash   string `protobuf:"bytes,20,opt,name=subject_hash,json=subjectHash,proto3" json:"subject_hash,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ConsumerUsageEvent) Reset() {
@@ -667,6 +673,13 @@ func (x *ConsumerUsageEvent) GetMeterUnits() map[string]int64 {
 func (x *ConsumerUsageEvent) GetDiscoveredDeploymentId() string {
 	if x != nil {
 		return x.DiscoveredDeploymentId
+	}
+	return ""
+}
+
+func (x *ConsumerUsageEvent) GetSubjectHash() string {
+	if x != nil {
+		return x.SubjectHash
 	}
 	return ""
 }
@@ -1055,8 +1068,13 @@ type IncrementRequestTelemetryRequest struct {
 	// Gateway-minted ID for an exact preview request sample. Empty on
 	// collapsed observations and with older gateways.
 	PublicRequestId string `protobuf:"bytes,49,opt,name=public_request_id,json=publicRequestId,proto3" json:"public_request_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Hex SHA-256 of the verified JWT's sub, on exact rows with
+	// platform_tenant_id only (ADR-20261209093623). apid keeps an HMAC of it
+	// under the account's key so an issue matched by trace ID counts its
+	// user. Empty on collapsed rows and from older gateways.
+	SubjectHash   string `protobuf:"bytes,50,opt,name=subject_hash,json=subjectHash,proto3" json:"subject_hash,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *IncrementRequestTelemetryRequest) Reset() {
@@ -1428,6 +1446,13 @@ func (x *IncrementRequestTelemetryRequest) GetAdmittedMinuteUnixMs() int64 {
 func (x *IncrementRequestTelemetryRequest) GetPublicRequestId() string {
 	if x != nil {
 		return x.PublicRequestId
+	}
+	return ""
+}
+
+func (x *IncrementRequestTelemetryRequest) GetSubjectHash() string {
+	if x != nil {
+		return x.SubjectHash
 	}
 	return ""
 }
@@ -2379,7 +2404,7 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"#RecordRequestIDJournalBatchResponse\x12\x1a\n" +
 	"\brecorded\x18\x01 \x01(\x05R\brecorded\x12!\n" +
 	"\fnot_entitled\x18\x02 \x01(\x05R\vnotEntitled\x12\x1a\n" +
-	"\brejected\x18\x03 \x01(\x05R\brejected\"\xc5\a\n" +
+	"\brejected\x18\x03 \x01(\x05R\brejected\"\xe8\a\n" +
 	"\x12ConsumerUsageEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
 	"\n" +
@@ -2405,7 +2430,8 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\x0eresponse_bytes\x18\x11 \x01(\x03R\rresponseBytes\x12X\n" +
 	"\vmeter_units\x18\x12 \x03(\v27.onebox.faas.apid.v1.ConsumerUsageEvent.MeterUnitsEntryR\n" +
 	"meterUnits\x128\n" +
-	"\x18discovered_deployment_id\x18\x13 \x01(\tR\x16discoveredDeploymentId\x1a=\n" +
+	"\x18discovered_deployment_id\x18\x13 \x01(\tR\x16discoveredDeploymentId\x12!\n" +
+	"\fsubject_hash\x18\x14 \x01(\tR\vsubjectHash\x1a=\n" +
 	"\x0fMeterUnitsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"\xfd\x02\n" +
@@ -2432,7 +2458,7 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\t \x01(\tR\trequestId\x12\x1b\n" +
 	"\tsource_ip\x18\n" +
-	" \x01(\tR\bsourceIp\"\xb7\x0f\n" +
+	" \x01(\tR\bsourceIp\"\xda\x0f\n" +
 	" IncrementRequestTelemetryRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
@@ -2491,7 +2517,8 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\x0elatency_sum_ms\x18. \x01(\x03H\x00R\flatencySumMs\x88\x01\x01\x12)\n" +
 	"\x0elatency_max_ms\x18/ \x01(\x05H\x01R\flatencyMaxMs\x88\x01\x01\x125\n" +
 	"\x17admitted_minute_unix_ms\x180 \x01(\x03R\x14admittedMinuteUnixMs\x12*\n" +
-	"\x11public_request_id\x181 \x01(\tR\x0fpublicRequestIdB\x11\n" +
+	"\x11public_request_id\x181 \x01(\tR\x0fpublicRequestId\x12!\n" +
+	"\fsubject_hash\x182 \x01(\tR\vsubjectHashB\x11\n" +
 	"\x0f_latency_sum_msB\x11\n" +
 	"\x0f_latency_max_ms\"\xea\x03\n" +
 	"\x19RequestAnalyticsRollupRow\x12\x1d\n" +

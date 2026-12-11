@@ -9958,13 +9958,19 @@ var edgeRuleJWTAllowedAlgs = map[string]struct{}{
 
 // EdgeRuleJWTAction validates an inbound Bearer JWT.
 type EdgeRuleJWTAction struct {
-	Issuer                         string             `json:"issuer"`
-	Audience                       []string           `json:"audience,omitempty"`
-	JWKSURL                        string             `json:"jwks_url"`
-	Algorithms                     []string           `json:"algorithms"`
-	RequiredClaims                 map[string]string  `json:"required_claims,omitempty"`
-	PlatformTenantExternalRefClaim string             `json:"platform_tenant_external_ref_claim,omitempty"`
-	MCP                            *MCPResourcePolicy `json:"mcp,omitempty"`
+	Issuer                         string            `json:"issuer"`
+	Audience                       []string          `json:"audience,omitempty"`
+	JWKSURL                        string            `json:"jwks_url"`
+	Algorithms                     []string          `json:"algorithms"`
+	RequiredClaims                 map[string]string `json:"required_claims,omitempty"`
+	PlatformTenantExternalRefClaim string            `json:"platform_tenant_external_ref_claim,omitempty"`
+	// PlatformTenantUnresolved is what a verified token whose claim is
+	// absent or names no tenant does: "" or "reject" answers 403
+	// platform_tenant_identity_rejected; "pass" lets it through unattributed
+	// (ADR-20261209093623, `--customers auth-orgs`). A suspended tenant is
+	// rejected either way.
+	PlatformTenantUnresolved string             `json:"platform_tenant_unresolved,omitempty"`
+	MCP                      *MCPResourcePolicy `json:"mcp,omitempty"`
 	// RequireExp rejects tokens without an `exp` claim. Nil means true: a
 	// token minted without exp would never expire, so accepting one takes
 	// an explicit false (ADR-091 amendment 2026-10-27). Rules saved before
@@ -10044,8 +10050,23 @@ func (a *EdgeRuleJWTAction) Validate() *Problem {
 			return ErrValidation("platform_tenant_external_ref_claim must name a custom JWT claim (1-128 characters, no whitespace), not a registered JWT claim")
 		}
 	}
+	switch a.PlatformTenantUnresolved {
+	case "", EdgeRuleTenantUnresolvedReject:
+	case EdgeRuleTenantUnresolvedPass:
+		if claim == "" {
+			return ErrValidation("platform_tenant_unresolved needs platform_tenant_external_ref_claim")
+		}
+	default:
+		return ErrValidation(`platform_tenant_unresolved must be "reject" or "pass"`)
+	}
 	return nil
 }
+
+// Values of EdgeRuleJWTAction.PlatformTenantUnresolved.
+const (
+	EdgeRuleTenantUnresolvedReject = "reject"
+	EdgeRuleTenantUnresolvedPass   = "pass"
+)
 
 // EdgeRuleIPAction is a CIDR allow/deny evaluator.
 type EdgeRuleIPAction struct {

@@ -41,7 +41,7 @@ func (s *PgStore) RecordAPIConsumerUsage(ctx context.Context, event APIConsumerU
 		// envelope. Replay must fill the missing exact record without applying
 		// the financial increment twice.
 		if event.Audit != nil {
-			if err := insertRequestAuditTx(ctx, tx, event); err != nil {
+			if err := insertRequestAuditTx(ctx, tx, s.subjectKeys, event); err != nil {
 				return false, err
 			}
 		}
@@ -54,6 +54,7 @@ func (s *PgStore) RecordAPIConsumerUsage(ctx context.Context, event APIConsumerU
 			if err := tx.Commit(ctx); err != nil {
 				return false, err
 			}
+			s.subjectKeys.warmSubjectKey(ctx, s.pool, event)
 		}
 		return false, nil
 	}
@@ -97,6 +98,9 @@ func (s *PgStore) RecordAPIConsumerUsage(ctx context.Context, event APIConsumerU
 				return false, err
 			}
 		}
+		if err := recordTenantUserTx(ctx, tx, s.subjectKeys, event); err != nil {
+			return false, err
+		}
 	}
 	_, err = tx.Exec(ctx, `
 		insert into api_consumer_usage_minutes
@@ -133,7 +137,7 @@ func (s *PgStore) RecordAPIConsumerUsage(ctx context.Context, event APIConsumerU
 		}
 	}
 	if event.Audit != nil {
-		if err := insertRequestAuditTx(ctx, tx, event); err != nil {
+		if err := insertRequestAuditTx(ctx, tx, s.subjectKeys, event); err != nil {
 			return false, err
 		}
 	}
@@ -145,6 +149,7 @@ func (s *PgStore) RecordAPIConsumerUsage(ctx context.Context, event APIConsumerU
 	if err := tx.Commit(ctx); err != nil {
 		return false, err
 	}
+	s.subjectKeys.warmSubjectKey(ctx, s.pool, event)
 	return inserted, nil
 }
 
@@ -233,26 +238,34 @@ func recordMeterUnitsTx(ctx context.Context, tx pgx.Tx, event APIConsumerUsageEv
 	return nil
 }
 
-func insertRequestAuditTx(ctx context.Context, tx pgx.Tx, event APIConsumerUsageEvent) error {
+func insertRequestAuditTx(ctx context.Context, tx pgx.Tx, keys *subjectKeyring, event APIConsumerUsageEvent) error {
 	audit := event.Audit
 	if audit == nil {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `
+	// The user digest lets an issue that cites this request count its user
+	// (ADR-20261209093623 slice 3b). The stored tenant comes from the usage
+	// event row, so the digest is kept only when that row has one.
+	digest, err := keys.eventSubjectDigest(ctx, tx, event)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
 		insert into request_audit_events
 		       (event_id, account_id, app_id, consumer_key, platform_tenant_id,
 		        route_template, method, http_status, latency_ms, trace_id,
-		        deployment_id, commit_sha, occurred_at, request_id, source_ip)
+		        deployment_id, commit_sha, occurred_at, request_id, source_ip, subject_digest)
 		select u.event_id, u.account_id, u.app_id, u.consumer_key, u.platform_tenant_id,
 		       $4, $5, $6, $7, $8, nullif($9::text, '')::uuid, $10, $11, $12,
-		       nullif($13::text, '')::inet
+		       nullif($13::text, '')::inet,
+		       case when u.platform_tenant_id is not null then $14::bytea end
 		  from api_consumer_usage_events u
 		  join apps a on a.id = u.app_id and a.account_id = u.account_id
 		 where u.event_id = $1::uuid and u.account_id = $2::uuid and u.app_id = $3::uuid
 		on conflict (event_id) do nothing`,
 		event.EventID, event.AccountID, event.AppID,
 		audit.RouteTemplate, audit.Method, audit.HTTPStatus, audit.LatencyMS,
-		audit.TraceID, audit.DeploymentID, audit.CommitSHA, audit.OccurredAt.UTC(), audit.RequestID, audit.SourceIP)
+		audit.TraceID, audit.DeploymentID, audit.CommitSHA, audit.OccurredAt.UTC(), audit.RequestID, audit.SourceIP, digest)
 	if err != nil {
 		return err
 	}
