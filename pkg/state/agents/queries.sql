@@ -534,7 +534,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
-  paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
+  paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from, coalesce(checkpoint_id::text, '')::text AS checkpoint_id,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
@@ -557,7 +557,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(desktop_resolution, '')::text AS desktop_resolution,
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
-  paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
+  paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from, coalesce(checkpoint_id::text, '')::text AS checkpoint_id,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
@@ -715,6 +715,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   (sb.close_requested_at IS NOT NULL)::boolean AS close_requested,
   coalesce(ws.storage_key, '')::text AS workspace_key,
   (sb.workspace_snapshot_id IS NOT NULL AND (ws.id IS NULL OR ws.state <> 'ready' OR ws.delete_requested_at IS NOT NULL OR ws.expires_at <= now()))::boolean AS workspace_missing,
+  coalesce(sb.checkpoint_id::text, '')::text AS checkpoint_id,
   coalesce(sb.pinned_template_rootfs_key, sb.pinned_registry_rootfs_key,
     CASE WHEN NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' THEN j.image_storage_key END,
     tpl.rootfs_key, '')::text AS image_key,
@@ -792,7 +793,11 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
   (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
-  coalesce(close_reason_code, '')::text AS close_reason_code, coalesce(close_reason_message, '')::text AS close_reason_message;
+  (checkpoint_requested_at IS NOT NULL)::boolean AS checkpoint_requested,
+  EXISTS (SELECT 1 FROM sandbox_named_volumes v WHERE v.writer_session_id=sandbox_sessions.id
+           AND v.version_requested_at IS NOT NULL AND v.deleted_at IS NULL)::boolean AS volume_version_requested,
+  coalesce(close_reason_code, '')::text AS close_reason_code, coalesce(close_reason_message, '')::text AS close_reason_message,
+  now()::timestamptz AS renewed_at;
 
 -- name: MarkSandboxSessionResumed :execrows
 -- A resumed session is ready again (ADR-20261122132055 §2): its capture is
@@ -803,7 +808,7 @@ WITH session AS (
    WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='resuming'
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM session) AND state='live'
+   WHERE session_id IN (SELECT id FROM session) AND state='live' AND purpose <> 'checkpoint'
 )
 UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
   last_activity_at=now(), paused_at=NULL, durability=NULL, resumed_cold=sqlc.arg(resumed_cold)::boolean,
@@ -941,19 +946,21 @@ UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=N
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting';
 
 -- name: RequeueSandboxForkElsewhere :execrows
--- A fork its capture's node refused goes back to the queue to wait for the
--- shared store to hold the capture, then starts on any node.
+-- A fork, or a session from a checkpoint (ADR-20261209094558 §1.4), its
+-- capture's node refused goes back to the queue to wait for the shared
+-- store to hold the capture, then starts on any node.
 UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL,
   fork_local_refused_at=coalesce(fork_local_refused_at, now()), updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting'
- AND forked_from IS NOT NULL;
+ AND fork_capture_id IS NOT NULL;
 
 -- name: FinishSandboxSession :execrows
 -- A session that ends, from resuming too, never restores its capture: it
 -- is used, so the sweep deletes it.
 WITH used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id=sqlc.arg(session_id)::text::uuid AND state='live' AND sqlc.arg(state)::text IN ('closed','expired','failed')
+   WHERE session_id=sqlc.arg(session_id)::text::uuid AND state='live' AND purpose <> 'checkpoint'
+   AND sqlc.arg(state)::text IN ('closed','expired','failed')
    AND EXISTS (SELECT 1 FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
      AND state IN ('starting','ready','frozen','pausing','resuming'))
 )
@@ -1040,7 +1047,7 @@ WITH ended AS (
   RETURNING id
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM ended) AND state='live'
+   WHERE session_id IN (SELECT id FROM ended) AND state='live' AND purpose <> 'checkpoint'
 )
 SELECT id::text AS id FROM ended;
 
@@ -1083,7 +1090,7 @@ ON CONFLICT (id) DO NOTHING;
 -- (ADR-20261122132055 §2).
 WITH RECURSIVE picked AS (
   SELECT cap.id, cap.delta_base, cap.checked_at, cap.created_at FROM sandbox_session_captures cap JOIN sandbox_sessions sb ON sb.id=cap.session_id
-   WHERE cap.state='live' AND sb.state='paused' AND sb.durability='node'
+   WHERE cap.state='live' AND cap.purpose='pause' AND sb.state='paused' AND sb.durability='node'
    ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id LIMIT sqlc.arg(max_rows)::integer
 ), chain(capture_id, id, storage_key, delta_base, depth) AS (
   -- The bases a delta capture rebuilds from (memory delta amendment).
@@ -1125,7 +1132,8 @@ RETURNING coalesce((SELECT node_id FROM prev), '')::text AS previous_node_id;
 
 -- name: RecordSandboxVolumeBackup :one
 -- One backup vmmd reported for a session agentd holds; it becomes the
--- session's newest. A replayed report changes nothing.
+-- session's newest, unless it is an abandoned capture's (newest false),
+-- which the sweep deletes as superseded. A replayed report changes nothing.
 WITH backup AS (
   INSERT INTO sandbox_volume_backups (id, session_id, account_id, node_id, reason, state, size_bytes, data_chunks, uploaded_bytes)
   SELECT sqlc.arg(backup_id)::text::uuid, sb.id, sb.account_id, sqlc.arg(node_id)::text, sqlc.arg(reason)::text,
@@ -1134,7 +1142,8 @@ WITH backup AS (
   ON CONFLICT (id) DO NOTHING
   RETURNING session_id, id
 ), latest AS (
-  UPDATE sandbox_volumes v SET latest_backup_id=b.id, updated_at=now() FROM backup b WHERE v.session_id=b.session_id
+  UPDATE sandbox_volumes v SET latest_backup_id=b.id, updated_at=now() FROM backup b
+   WHERE v.session_id=b.session_id AND sqlc.arg(newest)::boolean
   RETURNING v.session_id
 )
 SELECT count(*)::bigint AS recorded FROM backup;
@@ -1143,7 +1152,8 @@ SELECT count(*)::bigint AS recorded FROM backup;
 UPDATE sandbox_volume_backups SET state='stored' WHERE id=sqlc.arg(backup_id)::text::uuid AND state='uploading';
 
 -- name: ListSupersededSandboxVolumeBackups :many
--- Backups older than their session's newest that no live capture names: the
+-- Backups other than their session's newest that no live capture names
+-- (older ones, and abandoned captures' recorded after it): the
 -- sweep deletes their manifests. A pause's upload still running is left
 -- until vmmd would have given it up (upload_window_seconds, from
 -- api.SandboxCaptureUploadSec).
@@ -1151,7 +1161,7 @@ SELECT b.id::text AS id, b.session_id::text AS session_id, b.account_id::text AS
   FROM sandbox_volume_backups b
   JOIN sandbox_volumes v ON v.session_id=b.session_id
   JOIN sandbox_volume_backups l ON l.id=v.latest_backup_id
- WHERE b.state <> 'deleted' AND b.id <> l.id AND b.created_at < l.created_at
+ WHERE b.state <> 'deleted' AND b.id <> l.id
    AND (b.state='stored' OR b.created_at < now() - make_interval(secs=>sqlc.arg(upload_window_seconds)::double precision))
    AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
      AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))
@@ -1159,17 +1169,37 @@ SELECT b.id::text AS id, b.session_id::text AS session_id, b.account_id::text AS
 
 -- name: ListEndedSandboxVolumes :many
 -- Volumes of sessions that ended: the sweep deletes the node's copy and
--- every backup, then the row.
-SELECT v.session_id::text AS session_id, v.account_id::text AS account_id, v.node_id
+-- every backup, then the row. A backup a live capture (a checkpoint's, or
+-- one a fork still starts from) names stays, and with it the row (held);
+-- the node copy goes once that backup is stored, since starts restore it
+-- from the shared store. A held volume with its copy gone and no other
+-- backup left is not listed again.
+SELECT v.session_id::text AS session_id, v.account_id::text AS account_id, v.node_id,
+  EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'deleted' AND EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting')))))::boolean AS held
   FROM sandbox_volumes v JOIN sandbox_sessions sb ON sb.id=v.session_id
  WHERE sb.state IN ('closed','expired','failed')
-   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id
-     WHERE b.session_id=v.session_id AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))
+   AND NOT EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'stored' AND b.state <> 'deleted'
+     AND EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting')))))
+   AND (v.node_copy_deleted_at IS NULL
+     OR EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'deleted'
+       AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))))
  ORDER BY v.updated_at, v.session_id LIMIT sqlc.arg(max_rows)::integer;
 
+-- name: MarkSandboxVolumeNodeCopyDeleted :exec
+-- A held ended volume's node copy is gone; the row stays for its backup.
+UPDATE sandbox_volumes SET node_copy_deleted_at=coalesce(node_copy_deleted_at, now()), updated_at=now()
+ WHERE session_id=sqlc.arg(session_id)::text::uuid;
+
 -- name: ListSandboxVolumeBackupIDs :many
-SELECT id::text AS id FROM sandbox_volume_backups
- WHERE session_id=sqlc.arg(session_id)::text::uuid AND state <> 'deleted' ORDER BY created_at, id;
+-- A session's backups not deleted that no live capture holds.
+SELECT b.id::text AS id FROM sandbox_volume_backups b
+ WHERE b.session_id=sqlc.arg(session_id)::text::uuid AND b.state <> 'deleted'
+   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))
+ ORDER BY b.created_at, b.id;
 
 -- name: MarkSandboxVolumeBackupDeleted :execrows
 UPDATE sandbox_volume_backups SET state='deleted', deleted_at=now()
@@ -1188,8 +1218,19 @@ DELETE FROM sandbox_volumes v USING sandbox_sessions sb
 -- an account's saved browser profiles count too, with or without paused
 -- sessions, and ADR-20261201081510 §4 its stored browser recordings.
 -- Organization profiles (ADR-20261203195815 §1) are not an account's and
--- are left out: this table keys accounts.
-WITH paused AS (
+-- are left out: this table keys accounts. ADR-20261209094558 §1.6: a
+-- checkpoint's capture adds to capture bytes and its volume backup's data
+-- chunks to volume bytes, for as long as the checkpoint is not deleted;
+-- §2.6: a named volume's stored versions add their data chunks to volume
+-- bytes until the sweep deletes them. §1.6/§2.6: agentd passes each
+-- account's volume bytes with shared chunks counted once (dedup_*), read
+-- from the manifests MeteredSandboxVolumeManifests lists; an account it
+-- does not pass is summed per backup as before.
+WITH dedup AS (
+  -- Two arrays of one length, zipped.
+  SELECT unnest(sqlc.arg(dedup_account_ids)::text[])::uuid AS account_id,
+    unnest(sqlc.arg(dedup_volume_bytes)::bigint[])::bigint AS volume_bytes
+), paused AS (
   SELECT sb.account_id, count(*)::integer AS sessions,
     coalesce(sum(cap.bytes), 0)::bigint AS capture_bytes, coalesce(sum(vol.bytes), 0)::bigint AS volume_bytes
     FROM sandbox_sessions sb
@@ -1199,6 +1240,19 @@ WITH paused AS (
       JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id WHERE v.session_id=sb.id AND b.state <> 'deleted') vol ON true
    WHERE sb.state='paused'
    GROUP BY sb.account_id
+), checkpoints AS (
+  SELECT k.account_id, coalesce(sum(c.mem_bytes + c.vmstate_bytes), 0)::bigint AS capture_bytes,
+    coalesce(sum(b.data_chunks::bigint * 4194304), 0)::bigint AS volume_bytes
+    FROM sandbox_checkpoints k
+    JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
+    LEFT JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
+   WHERE k.deleted_at IS NULL
+   GROUP BY k.account_id
+), named AS (
+  SELECT x.account_id, sum(x.data_chunks::bigint * 4194304)::bigint AS volume_bytes
+    FROM sandbox_named_volume_versions x
+   WHERE x.state='stored'
+   GROUP BY x.account_id
 ), profiles AS (
   SELECT p.account_id, sum(p.bytes)::bigint AS bytes FROM sandbox_browser_profiles p
    JOIN accounts a ON a.id = p.account_id
@@ -1211,16 +1265,47 @@ WITH paused AS (
    GROUP BY g.account_id
 ), accounts_metered AS (
   SELECT account_id FROM paused UNION SELECT account_id FROM profiles UNION SELECT account_id FROM recordings
+  UNION SELECT account_id FROM checkpoints UNION SELECT account_id FROM named
 )
 INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes,
   browser_recording_bytes)
 SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
-  coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0), coalesce(pa.volume_bytes, 0), coalesce(pr.bytes, 0), coalesce(rc.bytes, 0)
+  coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0) + coalesce(ck.capture_bytes, 0),
+  coalesce(dd.volume_bytes, coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0) + coalesce(nv.volume_bytes, 0)), coalesce(pr.bytes, 0),
+  coalesce(rc.bytes, 0)
   FROM accounts_metered m
   LEFT JOIN paused pa ON pa.account_id=m.account_id
   LEFT JOIN profiles pr ON pr.account_id=m.account_id
   LEFT JOIN recordings rc ON rc.account_id=m.account_id
+  LEFT JOIN checkpoints ck ON ck.account_id=m.account_id
+  LEFT JOIN named nv ON nv.account_id=m.account_id
+  LEFT JOIN dedup dd ON dd.account_id=m.account_id
 ON CONFLICT (account_id, hour) DO NOTHING;
+
+-- name: MeteredSandboxVolumeManifests :many
+-- The volume manifests RecordSandboxStorageHour meters: paused sessions'
+-- newest backups, live checkpoints' backups and named volumes' stored
+-- versions. owner_id is the manifest's volume in its key. Accounts this
+-- UTC hour already metered are left out: their row stands.
+SELECT m.account_id::text AS account_id, m.owner_id, m.manifest_id, m.data_chunks FROM (
+SELECT sb.account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
+  FROM sandbox_sessions sb
+  JOIN sandbox_volumes v ON v.session_id=sb.id
+  JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id AND b.state <> 'deleted'
+ WHERE sb.state='paused'
+UNION ALL
+SELECT k.account_id, b.session_id::text, b.id::text, b.data_chunks
+  FROM sandbox_checkpoints k
+  JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
+  JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
+ WHERE k.deleted_at IS NULL
+UNION ALL
+SELECT x.account_id, x.volume_id::text, x.id::text, x.data_chunks
+  FROM sandbox_named_volume_versions x
+ WHERE x.state='stored'
+) m
+ WHERE NOT EXISTS (SELECT 1 FROM sandbox_storage_hours h WHERE h.account_id=m.account_id
+                    AND h.hour = date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC');
 
 -- name: ListSandboxStorageHours :many
 -- An account's metered hours from from_hour (inclusive) to to_hour
@@ -1313,10 +1398,12 @@ SELECT count(*)::bigint AS forks FROM forks;
 -- Captures forks wait for that the shared store may not hold yet: a live
 -- fork capture, or a pause capture a queued fork names (its session may have
 -- resumed before the upload). agentd checks each and marks it uploaded once
--- the store holds it, and its forks become claimable.
+-- the store holds it, and its forks become claimable. A live checkpoint
+-- capture too (ADR-20261209094558 §1.3): its checkpoint is ready once
+-- uploaded.
 WITH RECURSIVE picked AS (
   SELECT cap.id, cap.delta_base FROM sandbox_session_captures cap WHERE cap.uploaded_at IS NULL
-   AND ((cap.purpose='fork' AND cap.state='live')
+   AND ((cap.purpose IN ('fork','checkpoint') AND cap.state='live')
      OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=cap.id AND f.state='queued'))
    ORDER BY cap.created_at, cap.id LIMIT sqlc.arg(max_rows)::integer
 ), chain(capture_id, id, storage_key, delta_base, depth) AS (
@@ -1356,11 +1443,14 @@ UPDATE sandbox_sessions f SET state='failed', outcome_code='fork_source_ended',
 -- the volume grows when the session resumes, never shrinks. The capture's
 -- memory holds the filesystem at its old size, so a grow uses the capture
 -- up: the session resumes cold onto the grown volume, its files kept and
--- its processes started again.
+-- its processes started again. A session with a checkpoint still saving
+-- is not grown (ADR-20261209094558 §1.4): that capture is taken at the
+-- size the checkpoint recorded.
 WITH old AS (
   SELECT id, coalesce(volume_gb, 0) AS volume_gb FROM sandbox_sessions
    WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
      AND kind='persistent' AND state='paused' AND coalesce(volume_gb, 0) <= sqlc.arg(volume_gb)::integer
+     AND checkpoint_requested_at IS NULL
    FOR UPDATE
 ), grown AS (
   UPDATE sandbox_sessions sb SET volume_gb=sqlc.arg(volume_gb)::integer, updated_at=now()
@@ -1368,7 +1458,7 @@ WITH old AS (
   RETURNING sb.id, old.volume_gb < sqlc.arg(volume_gb)::integer AS larger
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live'
+   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live' AND purpose <> 'checkpoint'
 )
 SELECT id::text AS id FROM grown;
 
@@ -2509,3 +2599,463 @@ SELECT EXISTS (
     SELECT 1 FROM runtime_config_entries
     WHERE config_key='sandbox_cli_app_grants_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
 ) AS enabled;
+
+-- name: GetSandboxCheckpointSource :one
+-- ADR-20261209094558 §1.1: the session a checkpoint names, locked so the
+-- checkpoint sees one state.
+SELECT sb.state, (sb.task_kind IS NOT NULL)::boolean AS is_task,
+  (sb.close_requested_at IS NOT NULL)::boolean AS close_requested
+ FROM sandbox_sessions sb WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+ FOR UPDATE OF sb;
+
+-- name: CountSandboxCheckpoints :one
+-- An account's checkpoints (SandboxCheckpointsMax), failed ones too: each
+-- keeps its name until deleted.
+SELECT count(*)::bigint FROM sandbox_checkpoints WHERE account_id=sqlc.arg(account_id)::text::uuid AND deleted_at IS NULL;
+
+-- name: InsertSandboxCheckpoint :one
+-- A checkpoint takes its source session's shape and waits, saving, for the
+-- capture agentd records.
+INSERT INTO sandbox_checkpoints (account_id, name, source_session_id, labels, kind, preset, ram_mb, vcpu, network_mode,
+  volume_gb, browser, docker, image_ref)
+SELECT src.account_id, sqlc.arg(name)::text, src.id, sqlc.arg(labels)::jsonb, src.kind, src.preset, src.ram_mb, src.vcpu,
+  src.network_mode, src.volume_gb, src.browser, src.docker, src.image_ref
+ FROM sandbox_sessions src WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
+ON CONFLICT (account_id, name) WHERE deleted_at IS NULL DO NOTHING
+RETURNING id::text AS id;
+
+-- name: RequestSandboxCheckpoint :execrows
+-- A running source's checkpoint capture is agentd's: apid records the
+-- request.
+UPDATE sandbox_sessions SET checkpoint_requested_at=coalesce(checkpoint_requested_at, now()), updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+ AND state IN ('ready','frozen');
+
+-- name: RecordSandboxCheckpointCapture :one
+-- vmmd captured the running source for its saving checkpoints: the capture,
+-- with the volume backup taken at the same point, is theirs and the request
+-- is answered. Only checkpoints made before agentd asked (asked_at) take
+-- it: a later one may follow writes the capture missed, so its request
+-- stays for the next capture. A checkpoint deleted meanwhile leaves the
+-- capture to the orphan sweep.
+WITH source AS (
+  SELECT id, account_id FROM sandbox_sessions
+   WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
+), capture AS (
+  INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
+    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, purpose)
+  SELECT sqlc.arg(capture_id)::text::uuid, id, account_id, sqlc.arg(node_id)::text, sqlc.arg(storage_key)::text,
+    sqlc.arg(vmstate_storage_key)::text, sqlc.arg(fc_version)::text, sqlc.arg(mem_bytes)::bigint, sqlc.arg(vmstate_bytes)::bigint,
+    sqlc.arg(has_backing)::boolean, NULLIF(sqlc.arg(volume_backup_id)::text, '')::uuid, 'checkpoint'
+  FROM source
+  RETURNING id, session_id
+), saved AS (
+  UPDATE sandbox_checkpoints k SET capture_id=c.id, updated_at=now() FROM capture c
+   WHERE k.source_session_id=c.session_id AND k.state='saving' AND k.capture_id IS NULL AND k.deleted_at IS NULL
+     AND k.created_at <= sqlc.arg(asked_at)::timestamptz
+  RETURNING k.id
+), answered AS (
+  UPDATE sandbox_sessions sb SET checkpoint_requested_at=NULL, updated_at=now() FROM capture c WHERE sb.id=c.session_id
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoints o WHERE o.source_session_id=sb.id AND o.state='saving'
+     AND o.capture_id IS NULL AND o.deleted_at IS NULL AND o.created_at > sqlc.arg(asked_at)::timestamptz)
+)
+SELECT count(*)::bigint AS checkpoints FROM saved;
+
+-- name: FailSandboxCheckpoints :execrows
+-- vmmd refused the capture: the source's saving checkpoints made before
+-- agentd asked (asked_at) fail, and the request is answered unless a later
+-- one still waits for a capture.
+WITH source AS (
+  SELECT id FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
+), answered AS (
+  UPDATE sandbox_sessions sb SET checkpoint_requested_at=NULL, updated_at=now() FROM source s WHERE sb.id=s.id
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoints o WHERE o.source_session_id=sb.id AND o.state='saving'
+     AND o.capture_id IS NULL AND o.deleted_at IS NULL AND o.created_at > sqlc.arg(asked_at)::timestamptz)
+)
+UPDATE sandbox_checkpoints k SET state='failed', outcome_code=sqlc.arg(outcome_code)::text,
+  outcome_message=sqlc.narg(outcome_message)::text, updated_at=now()
+  FROM source s WHERE k.source_session_id=s.id AND k.state='saving' AND k.capture_id IS NULL
+   AND k.created_at <= sqlc.arg(asked_at)::timestamptz;
+
+-- name: MarkSandboxCheckpointsReady :execrows
+-- A saving checkpoint whose capture (and volume backup) the shared store
+-- holds is ready.
+UPDATE sandbox_checkpoints k SET state='ready', ready_at=now(), updated_at=now()
+  FROM sandbox_session_captures c
+ WHERE c.id=k.capture_id AND k.state='saving' AND c.state='live' AND c.uploaded_at IS NOT NULL;
+
+-- name: FailOrphanedSandboxCheckpoints :one
+-- A checkpoint never captured, whose source ended or which waited past
+-- capture_seconds, or never uploaded within upload_seconds, fails. A source
+-- left with no checkpoint waiting for a capture has its request cleared,
+-- so agentd takes no capture nobody holds.
+WITH failed AS (
+UPDATE sandbox_checkpoints k SET state='failed',
+  outcome_code=CASE WHEN k.capture_id IS NOT NULL THEN 'upload_timeout'
+    WHEN src.state IN ('closed','expired','failed') THEN 'source_ended' ELSE 'capture_timeout' END,
+  outcome_message=CASE WHEN k.capture_id IS NOT NULL THEN 'the checkpoint capture never reached the shared store'
+    WHEN src.state IN ('closed','expired','failed') THEN 'the session ended before the checkpoint was captured'
+    ELSE 'the session was not captured in time' END,
+  updated_at=now()
+  FROM sandbox_sessions src
+ WHERE src.id=k.source_session_id AND k.state='saving'
+   AND ((k.capture_id IS NULL AND (src.state IN ('closed','expired','failed')
+       OR k.created_at < now()-make_interval(secs=>sqlc.arg(capture_seconds)::double precision)))
+     -- The upload window runs from the capture, however long it took.
+     OR (k.capture_id IS NOT NULL AND coalesce((SELECT c.created_at FROM sandbox_session_captures c WHERE c.id=k.capture_id), k.created_at)
+         < now()-make_interval(secs=>sqlc.arg(upload_seconds)::double precision)))
+RETURNING k.id, k.source_session_id
+), cleared AS (
+  UPDATE sandbox_sessions sb SET checkpoint_requested_at=NULL, updated_at=now()
+   WHERE sb.id IN (SELECT source_session_id FROM failed) AND sb.checkpoint_requested_at IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoints o WHERE o.source_session_id=sb.id AND o.state='saving'
+       AND o.capture_id IS NULL AND o.id NOT IN (SELECT id FROM failed))
+)
+SELECT count(*)::bigint FROM failed;
+
+-- name: ConsumeOrphanedSandboxCheckpointCaptures :execrows
+-- A checkpoint capture no live checkpoint holds is used; the capture sweep
+-- deletes its objects once no session restoring it is still starting.
+UPDATE sandbox_session_captures cap SET state='consumed', consumed_at=now()
+ WHERE cap.purpose='checkpoint' AND cap.state='live' AND cap.created_at < now() - interval '1 minute'
+ AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoints k WHERE k.capture_id=cap.id AND k.deleted_at IS NULL
+   AND k.state IN ('saving','ready'));
+
+-- name: ListSandboxCheckpoints :many
+-- An account's checkpoints, newest first; ref narrows to one by id or name.
+SELECT k.id::text AS id, k.account_id::text AS account_id, k.name, k.state,
+  coalesce(k.outcome_code, '')::text AS outcome_code, coalesce(k.outcome_message, '')::text AS outcome_message,
+  k.source_session_id::text AS source_session_id, coalesce(k.capture_id::text, '')::text AS capture_id, k.labels,
+  k.kind, k.preset, k.ram_mb, coalesce(k.vcpu, 0)::integer AS vcpu, k.network_mode, coalesce(k.volume_gb, 0)::integer AS volume_gb,
+  k.browser, k.docker, coalesce(k.image_ref, '')::text AS image_ref, k.created_at, k.ready_at,
+  coalesce(c.mem_bytes + c.vmstate_bytes, 0)::bigint AS capture_bytes,
+  coalesce(b.data_chunks::bigint * 4194304, 0)::bigint AS volume_bytes,
+  coalesce(src.requires_app_read, false)::boolean AS requires_app_read
+ FROM sandbox_checkpoints k
+ LEFT JOIN sandbox_sessions src ON src.id=k.source_session_id
+ LEFT JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
+ LEFT JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
+ WHERE k.account_id=sqlc.arg(account_id)::text::uuid AND k.deleted_at IS NULL
+   AND (sqlc.arg(ref)::text = '' OR k.name=sqlc.arg(ref)::text OR k.id::text=sqlc.arg(ref)::text)
+ ORDER BY k.created_at DESC, k.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: DeleteSandboxCheckpoint :one
+-- A deleted checkpoint frees its name; its capture is consumed by the
+-- orphan sweep and deleted once no session restoring it is starting.
+UPDATE sandbox_checkpoints SET deleted_at=now(), updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND deleted_at IS NULL
+   AND (name=sqlc.arg(ref)::text OR id::text=sqlc.arg(ref)::text)
+RETURNING id::text AS id;
+
+-- name: GetUsableSandboxCheckpoint :one
+-- The capture sessions from a checkpoint restore, locked against a delete
+-- until they are inserted.
+SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capture_id, k.source_session_id::text AS source_session_id
+ FROM sandbox_checkpoints k
+ WHERE k.account_id=sqlc.arg(account_id)::text::uuid AND k.deleted_at IS NULL
+   AND (k.name=sqlc.arg(ref)::text OR k.id::text=sqlc.arg(ref)::text)
+ FOR SHARE OF k;
+
+-- name: InsertSandboxFromCheckpoint :one
+-- ADR-20261209094558 §1.4: a session from a checkpoint is a new session
+-- with the checkpoint's source's network, image and browser, desktop and
+-- Docker settings, as a fork has its source's, and the checkpoint's own
+-- shape (RAM, vCPUs, volume size): the source may have grown its volume
+-- since, and the capture's memory holds the filesystem at the checkpoint's
+-- size. It restores the checkpoint's capture, so it is claimable at once.
+-- Like a fork it keeps the source's brokered credentials (ADR-20261208174206
+-- §6): the capture's guest trusts that CA and holds those placeholders.
+INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,max_actions,
+  locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
+  browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  credentials_sealed,credentials_set,credentials,created_by_key_id)
+SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, k.ram_mb, src.network_mode,
+  coalesce(sqlc.narg(idle_timeout_sec)::integer, src.idle_timeout_sec),
+  sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
+  src.egress_allow, src.egress_deny, k.vcpu, k.volume_gb, sqlc.arg(checkpoint_id)::text::uuid, sqlc.arg(capture_id)::text::uuid,
+  src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
+  src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
+  src.browser_capture_bodies,src.browser_dialogs,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
+  src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
+  src.credentials_sealed,src.credentials_set,src.credentials,sqlc.narg(created_by_key_id)::text::uuid
+ FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=sqlc.arg(checkpoint_id)::text::uuid AND k.source_session_id=src.id
+ WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
+RETURNING id::text AS id;
+
+-- name: CountSandboxNamedVolumes :one
+-- An account's named volumes (SandboxNamedVolumesMax, ADR-20261209094558 §2.6).
+SELECT count(*)::bigint FROM sandbox_named_volumes WHERE account_id=sqlc.arg(account_id)::text::uuid AND deleted_at IS NULL;
+
+-- name: InsertSandboxNamedVolume :one
+-- A new named volume, empty or a copy of copy_from_version_id to come; a
+-- live volume's name refuses it (no row).
+INSERT INTO sandbox_named_volumes (account_id, name, size_gb, labels, copy_from_version_id)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(size_gb)::integer, sqlc.arg(labels)::jsonb,
+  NULLIF(sqlc.arg(copy_from_version_id)::text, '')::uuid)
+ON CONFLICT (account_id, name) WHERE deleted_at IS NULL DO NOTHING
+RETURNING id::text AS id;
+
+-- name: ListSandboxNamedVolumes :many
+-- An account's named volumes, newest first; ref narrows to one by id or
+-- name. stored_bytes is the data of the versions kept (§2.6).
+SELECT v.id::text AS id, v.account_id::text AS account_id, v.name, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
+  coalesce(v.writer_session_id::text, '')::text AS writer_session_id, v.version_requested_at, v.labels, v.created_at, v.updated_at,
+  coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id,
+  coalesce(lv.id::text, '')::text AS latest_version_id, lv.stored_at AS latest_version_at,
+  coalesce(lv.size_bytes, 0)::bigint AS latest_version_bytes,
+  (coalesce((SELECT sum(x.data_chunks)::bigint FROM sandbox_named_volume_versions x
+             WHERE x.volume_id=v.id AND x.state='stored'), 0) * 4194304)::bigint AS stored_bytes
+ FROM sandbox_named_volumes v
+ LEFT JOIN sandbox_named_volume_versions lv ON lv.id=v.latest_version_id AND lv.state='stored'
+ WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.deleted_at IS NULL
+   AND (sqlc.arg(ref)::text = '' OR v.name=sqlc.arg(ref)::text OR v.id::text=sqlc.arg(ref)::text)
+ ORDER BY v.created_at DESC, v.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListSandboxNamedVolumeVersions :many
+-- A named volume's versions, newest first.
+SELECT x.id::text AS id, x.volume_id::text AS volume_id, coalesce(x.session_id::text, '')::text AS session_id,
+  x.reason, x.state, x.size_bytes, x.data_chunks, x.created_at, x.stored_at
+ FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+ WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.id=sqlc.arg(volume_id)::text::uuid AND x.state <> 'deleted'
+ ORDER BY x.created_at DESC, x.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: LockSandboxNamedVolume :one
+-- A live named volume locked for an attach, a grow or a delete.
+SELECT v.id::text AS id, v.size_gb, coalesce(v.writer_session_id::text, '')::text AS writer_session_id,
+  coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
+  coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id
+ FROM sandbox_named_volumes v
+ WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.deleted_at IS NULL
+   AND (v.name=sqlc.arg(ref)::text OR v.id::text=sqlc.arg(ref)::text)
+ FOR UPDATE;
+
+-- name: SandboxNamedVolumeVersionSource :one
+-- A stored version of a live volume of the account, which a new volume
+-- copies (from_version, ADR-20261209094558 §2.4).
+SELECT v.id::text AS volume_id, v.size_gb
+ FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+ WHERE x.id=sqlc.arg(version_id)::text::uuid AND x.state='stored'
+   AND v.account_id=sqlc.arg(account_id)::text::uuid AND v.deleted_at IS NULL
+ FOR SHARE OF x;
+
+-- name: PendingSandboxNamedVolumeCopies :many
+-- Live volumes whose copy of another volume's version is not yet stored.
+SELECT v.id::text AS volume_id, v.account_id::text AS account_id, x.id::text AS source_version_id,
+  x.volume_id::text AS source_volume_id, x.node_id AS source_node_id, x.size_bytes, x.data_chunks
+ FROM sandbox_named_volumes v JOIN sandbox_named_volume_versions x ON x.id=v.copy_from_version_id
+ WHERE v.deleted_at IS NULL AND x.state='stored'
+ ORDER BY v.created_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: FinishSandboxNamedVolumeCopy :one
+-- agentd stored the copied manifest as the volume's first version.
+WITH pending AS (
+  SELECT v.id, v.account_id FROM sandbox_named_volumes v
+   WHERE v.id=sqlc.arg(volume_id)::text::uuid AND v.copy_from_version_id=sqlc.arg(source_version_id)::text::uuid
+     AND v.deleted_at IS NULL
+), version AS (
+  INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, node_id, reason, state, size_bytes, data_chunks, stored_at)
+  SELECT sqlc.arg(version_id)::text::uuid, p.id, p.account_id, sqlc.arg(node_id)::text, 'copy', 'stored',
+    sqlc.arg(size_bytes)::bigint, sqlc.arg(data_chunks)::integer, now()
+  FROM pending p
+  ON CONFLICT (id) DO NOTHING
+  RETURNING volume_id
+)
+UPDATE sandbox_named_volumes v SET latest_version_id=sqlc.arg(version_id)::text::uuid, copy_from_version_id=NULL, updated_at=now()
+ FROM version x WHERE v.id=x.volume_id
+RETURNING v.id::text AS id;
+
+-- name: StoredSandboxNamedVolumeVersion :one
+-- Whether version is a stored version of the volume. The row stays locked
+-- until the attachment commits, so the sweep sees the attachment before it
+-- deletes the version.
+SELECT EXISTS (SELECT 1 FROM sandbox_named_volume_versions
+ WHERE id=sqlc.arg(version_id)::text::uuid AND volume_id=sqlc.arg(volume_id)::text::uuid AND state='stored'
+ FOR SHARE)::boolean;
+
+-- name: TakeSandboxNamedVolumeWriter :execrows
+-- The writer lease: a volume with no writer takes the session.
+UPDATE sandbox_named_volumes SET writer_session_id=sqlc.arg(session_id)::text::uuid, updated_at=now()
+ WHERE id=sqlc.arg(volume_id)::text::uuid AND writer_session_id IS NULL;
+
+-- name: InsertSandboxSessionVolumeAttachment :exec
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(volume_id)::text::uuid, sqlc.arg(account_id)::text::uuid,
+  sqlc.arg(mode)::text, NULLIF(sqlc.arg(version_id)::text, '')::uuid, sqlc.arg(mount_path)::text, sqlc.arg(position)::smallint);
+
+-- name: ListSandboxSessionVolumeAttachments :many
+-- A session's named volumes in drive order, with what vmmd needs to
+-- prepare them: the size, and the newest version a writer starts from.
+SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::text, '')::text AS version_id, a.mount_path,
+  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing_at
+ FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
+ WHERE a.session_id=sqlc.arg(session_id)::text::uuid
+ ORDER BY a.position;
+
+-- name: MarkSandboxPauseVersions :execrows
+-- A pause stored a version of each volume in recorded and none of the
+-- session's other written volumes: their copies stay on the pause's node,
+-- and the resume runs there (ADR-20261209094558 §2.5). A paused writer
+-- answers no request: the pause's version, or the one before it, is its
+-- newest.
+WITH att AS (
+  UPDATE sandbox_session_volume_attachments
+     SET pause_version_missing_at = CASE WHEN volume_id::text = ANY(sqlc.arg(recorded)::text[]) THEN NULL
+       ELSE coalesce(pause_version_missing_at, now()) END
+   WHERE session_id=sqlc.arg(session_id)::text::uuid AND mode='rw'
+  RETURNING volume_id
+)
+UPDATE sandbox_named_volumes v SET version_requested_at=NULL, updated_at=now()
+  FROM att WHERE v.id=att.volume_id AND v.version_requested_at IS NOT NULL;
+
+-- name: GrowSandboxNamedVolume :execrows
+-- A volume grows only while no session writes it, and never shrinks.
+UPDATE sandbox_named_volumes SET size_gb=sqlc.arg(size_gb)::integer, updated_at=now()
+ WHERE id=sqlc.arg(volume_id)::text::uuid AND writer_session_id IS NULL AND size_gb <= sqlc.arg(size_gb)::integer;
+
+-- name: CountLiveSandboxNamedVolumeAttachments :one
+-- Live sessions that attach the volume, either way.
+SELECT count(*)::bigint FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
+ WHERE a.volume_id=sqlc.arg(volume_id)::text::uuid AND s.closed_at IS NULL;
+
+-- name: DeleteSandboxNamedVolume :exec
+-- A deleted volume frees its name; its versions' manifests are deleted by
+-- the sweep.
+UPDATE sandbox_named_volumes SET deleted_at=now(), updated_at=now() WHERE id=sqlc.arg(volume_id)::text::uuid;
+
+-- name: SandboxSessionVolumeCarry :one
+-- What a fork or checkpoint of the session would carry (ADR-20261209094558
+-- §2.5): its attachments, and those it cannot (a writer, or a reader of a
+-- volume that had no version).
+SELECT count(*)::bigint AS attached,
+  count(*) FILTER (WHERE mode <> 'ro' OR version_id IS NULL)::bigint AS uncarried
+ FROM sandbox_session_volume_attachments WHERE session_id=sqlc.arg(session_id)::text::uuid;
+
+-- name: CopySandboxSessionVolumeAttachments :execrows
+-- A fork attaches its source's read-only versions, in the same drives.
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+SELECT sqlc.arg(to_session_id)::text::uuid, a.volume_id, a.account_id, 'ro', a.version_id, a.mount_path, a.position
+ FROM sandbox_session_volume_attachments a
+ WHERE a.session_id=sqlc.arg(from_session_id)::text::uuid AND a.mode='ro' AND a.version_id IS NOT NULL;
+
+-- name: InsertSandboxCheckpointVolumes :execrows
+-- A checkpoint keeps its source's read-only versions.
+INSERT INTO sandbox_checkpoint_volumes (checkpoint_id, volume_id, account_id, version_id, mount_path, position)
+SELECT sqlc.arg(checkpoint_id)::text::uuid, a.volume_id, a.account_id, a.version_id, a.mount_path, a.position
+ FROM sandbox_session_volume_attachments a
+ WHERE a.session_id=sqlc.arg(session_id)::text::uuid AND a.mode='ro' AND a.version_id IS NOT NULL;
+
+-- name: CountSandboxCheckpointVolumes :one
+SELECT count(*)::bigint FROM sandbox_checkpoint_volumes WHERE checkpoint_id=sqlc.arg(checkpoint_id)::text::uuid;
+
+-- name: AttachSandboxCheckpointVolumes :execrows
+-- A session started from a checkpoint attaches its versions, of volumes
+-- still live.
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+SELECT sqlc.arg(session_id)::text::uuid, c.volume_id, c.account_id, 'ro', c.version_id, c.mount_path, c.position
+ FROM sandbox_checkpoint_volumes c JOIN sandbox_named_volumes v ON v.id=c.volume_id AND v.deleted_at IS NULL
+ WHERE c.checkpoint_id=sqlc.arg(checkpoint_id)::text::uuid;
+
+-- name: CountLiveSandboxCheckpointsOfVolume :one
+-- Live checkpoints whose sessions attach the volume.
+SELECT count(*)::bigint FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
+ WHERE c.volume_id=sqlc.arg(volume_id)::text::uuid AND k.deleted_at IS NULL;
+
+-- name: RecordSandboxNamedVolumeVersion :one
+-- The writer's vmmd stored a version of its named volume: it is the
+-- newest, on the writer's node. Only the session holding the writer lease,
+-- under its lease token, records one; the final one, taken as the session
+-- ended, releases the lease (ADR-20261209094558 §2.4). It returns the node
+-- that held the writer's copy before, when another: that copy is stale.
+WITH holder AS (
+  SELECT v.id, v.account_id, coalesce(v.node_id, '') AS prev_node FROM sandbox_named_volumes v JOIN sandbox_sessions s ON s.id=v.writer_session_id
+   WHERE v.id=sqlc.arg(volume_id)::text::uuid AND s.id=sqlc.arg(session_id)::text::uuid
+     AND s.lease_token=sqlc.arg(lease_token)::text AND v.deleted_at IS NULL
+), version AS (
+  INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, session_id, node_id, reason, state, size_bytes,
+    data_chunks, uploaded_bytes, stored_at)
+  SELECT sqlc.arg(version_id)::text::uuid, h.id, h.account_id, sqlc.arg(session_id)::text::uuid, sqlc.arg(node_id)::text,
+    sqlc.arg(reason)::text, 'stored', sqlc.arg(size_bytes)::bigint, sqlc.arg(data_chunks)::integer,
+    sqlc.arg(uploaded_bytes)::bigint, now()
+  FROM holder h
+  ON CONFLICT (id) DO NOTHING
+  RETURNING volume_id
+)
+UPDATE sandbox_named_volumes v SET latest_version_id=sqlc.arg(version_id)::text::uuid, node_id=sqlc.arg(node_id)::text,
+  writer_session_id=CASE WHEN sqlc.arg(final)::boolean THEN NULL ELSE v.writer_session_id END,
+  -- A requested version answers every request made before agentd asked for
+  -- it; a final one ends the writer, and with it any request.
+  version_requested_at=CASE WHEN sqlc.arg(final)::boolean THEN NULL
+    WHEN v.version_requested_at <= sqlc.arg(requested_before)::timestamptz THEN NULL ELSE v.version_requested_at END,
+  updated_at=now()
+ FROM version x WHERE v.id=x.volume_id
+RETURNING v.id::text AS id, (SELECT h.prev_node FROM holder h)::text AS previous_node_id;
+
+-- name: RequestSandboxNamedVolumeVersion :one
+-- apid asks the volume's writer for a version now (ADR-20261209094558 §2.3):
+-- the writer's lease renewal reports it to agentd. No row: no writer that
+-- runs or will, so no renewal would report it; a paused writer's newest
+-- version is its pause's.
+UPDATE sandbox_named_volumes v SET version_requested_at=coalesce(v.version_requested_at, now()), updated_at=now()
+  FROM sandbox_sessions s
+ WHERE v.id=sqlc.arg(volume_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid
+   AND v.deleted_at IS NULL AND s.id=v.writer_session_id
+   AND s.state IN ('queued','starting','ready','frozen','resuming')
+RETURNING v.version_requested_at;
+
+-- name: ReleaseEndedSandboxNamedVolumeWriters :many
+-- A writer that ended without a final version (its node was lost, or the
+-- backup failed) gives the lease up after a minute; the next writer starts
+-- from the newest stored version.
+UPDATE sandbox_named_volumes v SET writer_session_id=NULL, version_requested_at=NULL, updated_at=now()
+  FROM sandbox_sessions s
+ WHERE s.id=v.writer_session_id AND s.closed_at IS NOT NULL AND s.closed_at < now() - interval '1 minute'
+RETURNING v.id::text AS id, v.account_id::text AS account_id;
+
+-- name: SupersededSandboxNamedVolumeVersions :many
+-- Versions no longer kept (ADR-20261209094558 §2.6): not the newest, not
+-- one a live reader attaches, older than the keep window. A deleted
+-- volume keeps none, but a version a pending copy names stays until the
+-- copy is stored.
+SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::text AS account_id
+ FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+ WHERE x.state='stored'
+   AND (v.deleted_at IS NOT NULL OR (
+        x.id IS DISTINCT FROM v.latest_version_id
+    AND x.created_at < now() - make_interval(hours => sqlc.arg(keep_hours)::integer)
+    AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
+                     WHERE a.version_id=x.id AND s.closed_at IS NULL)))
+   AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
+                    WHERE c.version_id=x.id AND k.deleted_at IS NULL)
+ ORDER BY x.created_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: LockSandboxNamedVolumeVersion :exec
+-- Waits out a create that attaches or copies the version (it holds the row
+-- FOR SHARE), so the next statement sees what it wrote.
+SELECT id FROM sandbox_named_volume_versions WHERE id=sqlc.arg(version_id)::text::uuid FOR UPDATE;
+
+-- name: MarkSandboxNamedVolumeVersionDeleted :execrows
+-- The sweep's conditions again, after the lock: a version attached, copied
+-- or made newest since it was listed stays.
+UPDATE sandbox_named_volume_versions x SET state='deleted', deleted_at=now()
+  FROM sandbox_named_volumes v
+ WHERE x.id=sqlc.arg(version_id)::text::uuid AND v.id=x.volume_id AND x.state='stored'
+   AND (v.deleted_at IS NOT NULL OR (
+        x.id IS DISTINCT FROM v.latest_version_id
+    AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
+                     WHERE a.version_id=x.id AND s.closed_at IS NULL)))
+   AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
+                    WHERE c.version_id=x.id AND k.deleted_at IS NULL);
+
+-- name: DeletedSandboxNamedVolumeCopies :many
+-- Deleted named volumes whose node still holds the writer's copy.
+SELECT v.id::text AS volume_id, v.account_id::text AS account_id, v.node_id::text AS node_id
+ FROM sandbox_named_volumes v
+ WHERE v.deleted_at IS NOT NULL AND v.node_id IS NOT NULL
+ ORDER BY v.deleted_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ClearSandboxNamedVolumeNode :exec
+UPDATE sandbox_named_volumes SET node_id=NULL, updated_at=now()
+ WHERE id=sqlc.arg(volume_id)::text::uuid AND deleted_at IS NOT NULL;

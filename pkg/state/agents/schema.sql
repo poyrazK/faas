@@ -305,6 +305,8 @@ CREATE TABLE sandbox_sessions (
  fork_capture_id uuid,
  fork_requested_at timestamptz,
  fork_local_refused_at timestamptz,
+ checkpoint_requested_at timestamptz,
+ checkpoint_id uuid,
  pause_requested_at timestamptz,
  resume_requested_at timestamptz,
  paused_at timestamptz,
@@ -370,12 +372,38 @@ CREATE TABLE sandbox_session_captures (
  delta_base uuid,
  delta_depth smallint NOT NULL DEFAULT 0
 );
+CREATE TABLE sandbox_checkpoints (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ source_session_id uuid NOT NULL,
+ capture_id uuid,
+ state text NOT NULL DEFAULT 'saving',
+ outcome_code text,
+ outcome_message text,
+ labels jsonb NOT NULL DEFAULT '{}',
+ kind text NOT NULL,
+ preset text NOT NULL,
+ ram_mb integer NOT NULL,
+ vcpu smallint,
+ network_mode text NOT NULL,
+ volume_gb integer,
+ browser boolean NOT NULL DEFAULT false,
+ docker boolean NOT NULL DEFAULT false,
+ image_ref text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ ready_at timestamptz,
+ deleted_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_checkpoints_name ON sandbox_checkpoints (account_id, name) WHERE deleted_at IS NULL;
 CREATE TABLE sandbox_volumes (
  session_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
  node_id text NOT NULL,
  size_gb integer NOT NULL,
  latest_backup_id uuid,
+ node_copy_deleted_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -393,6 +421,59 @@ CREATE TABLE sandbox_volume_backups (
  deleted_at timestamptz
 );
 
+CREATE TABLE sandbox_named_volumes (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ size_gb integer NOT NULL,
+ node_id text,
+ writer_session_id uuid,
+ version_requested_at timestamptz,
+ latest_version_id uuid,
+ copy_from_version_id uuid,
+ labels jsonb NOT NULL DEFAULT '{}',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ deleted_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_named_volumes_name ON sandbox_named_volumes (account_id, name) WHERE deleted_at IS NULL;
+CREATE TABLE sandbox_named_volume_versions (
+ id uuid PRIMARY KEY,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ session_id uuid,
+ node_id text NOT NULL,
+ reason text NOT NULL,
+ state text NOT NULL,
+ size_bytes bigint NOT NULL DEFAULT 0,
+ data_chunks integer NOT NULL DEFAULT 0,
+ uploaded_bytes bigint NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ stored_at timestamptz,
+ deleted_at timestamptz
+);
+CREATE TABLE sandbox_checkpoint_volumes (
+ checkpoint_id uuid NOT NULL,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ version_id uuid NOT NULL,
+ mount_path text NOT NULL,
+ position smallint NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (checkpoint_id, volume_id)
+);
+CREATE TABLE sandbox_session_volume_attachments (
+ session_id uuid NOT NULL,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ mode text NOT NULL,
+ version_id uuid,
+ mount_path text NOT NULL,
+ position smallint NOT NULL,
+ pause_version_missing_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (session_id, volume_id)
+);
 CREATE TABLE sandbox_storage_hours (
  account_id uuid NOT NULL,
  hour timestamptz NOT NULL,

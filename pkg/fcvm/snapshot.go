@@ -251,6 +251,11 @@ type RestoreSpec struct {
 	// session's workspace volume, bound in under the name its capture
 	// recorded.
 	SandboxVolume string
+	// SandboxNamedVolumes are the restore counterpart of ColdBootSpec's: a
+	// fork's or checkpoint's read-only versions, or a resume's drives with
+	// its writer's volume, staged under the jail names the capture recorded
+	// (ADR-20261209094558 §2.5).
+	SandboxNamedVolumes []SandboxNamedVolumeDrive
 	// SandboxLayerBytes is the restore counterpart of ColdBootSpec's: the
 	// staged drive1 is sparse-extended to it before the load.
 	SandboxLayerBytes int64

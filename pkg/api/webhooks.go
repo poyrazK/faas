@@ -221,6 +221,14 @@ const AgentRunApprovalRequestedWebhookEvent = "agent_run.approval_requested"
 // AllowedAccountAgentWebhookEvents are the account events agent runs add.
 var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent}
 
+// AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, job, action
+// and recording events account receivers may name (ADR-20261210083328). The
+// same events reach the account's bus as source gregale.sandboxes.
+var AllowedAccountSandboxWebhookEvents = []string{
+	SandboxEventReady, SandboxEventPaused, SandboxEventResumed, SandboxEventEnded,
+	SandboxEventJobFinished, SandboxEventActionFinished, SandboxEventRecordingFinished,
+}
+
 // ReservedAppWebhookEvent reports whether typ names an event Gregale itself
 // delivers to webhooks. An app's explicit outbox delivery cannot use one: it
 // is signed with the same secret and sent with the same envelope and
@@ -232,7 +240,7 @@ func ReservedAppWebhookEvent(typ string) bool {
 	if strings.HasPrefix(typ, ReservedPlatformTenantWebhookEventPrefix) {
 		return true
 	}
-	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, DatadogWebhookEvents} {
+	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, AllowedAccountSandboxWebhookEvents, DatadogWebhookEvents} {
 		if slices.Contains(set, typ) {
 			return true
 		}

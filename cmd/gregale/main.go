@@ -693,6 +693,10 @@ func run(args []string) (status int) {
 		return cmdSandboxJobs(args[1:])
 	case "sandbox-sessions":
 		return cmdSandboxSessions(args[1:])
+	case "sandbox-checkpoints":
+		return cmdSandboxCheckpoints(args[1:])
+	case "sandbox-volumes":
+		return cmdSandboxVolumes(args[1:])
 	case "sandbox-browser":
 		return cmdSandboxBrowser(args[1:])
 	case "sandbox-desktop":

@@ -12,6 +12,13 @@ CreateAccountReleaseWebhookRequestEventFilterItem = Literal[
     "execution.pipeline.finished",
     "rollout.aborted",
     "rollout.completed",
+    "sandbox.action.finished",
+    "sandbox.ended",
+    "sandbox.job.finished",
+    "sandbox.paused",
+    "sandbox.ready",
+    "sandbox.recording.finished",
+    "sandbox.resumed",
 ]
 
 CREATE_ACCOUNT_RELEASE_WEBHOOK_REQUEST_EVENT_FILTER_ITEM_VALUES: set[
@@ -28,6 +35,13 @@ CREATE_ACCOUNT_RELEASE_WEBHOOK_REQUEST_EVENT_FILTER_ITEM_VALUES: set[
     "execution.pipeline.finished",
     "rollout.aborted",
     "rollout.completed",
+    "sandbox.action.finished",
+    "sandbox.ended",
+    "sandbox.job.finished",
+    "sandbox.paused",
+    "sandbox.ready",
+    "sandbox.recording.finished",
+    "sandbox.resumed",
 }
 
 

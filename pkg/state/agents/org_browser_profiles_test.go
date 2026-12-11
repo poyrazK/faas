@@ -76,7 +76,7 @@ func TestOrgBrowserProfiles(t *testing.T) {
 		save.StorageKey); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.RecordSandboxStorageHour(ctx); err != nil {
+	if _, err := s.RecordSandboxStorageHour(ctx, nil); err != nil {
 		t.Fatalf("storage metering with a saved organization profile: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='closed', closed_at=now() WHERE id IN ($1, $2)`, writer.ID, reader.ID); err != nil {

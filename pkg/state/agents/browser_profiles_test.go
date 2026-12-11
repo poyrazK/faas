@@ -245,7 +245,7 @@ func TestStorageMeterCountsSavedProfiles(t *testing.T) {
 	if err := s.CompleteBrowserProfileSave(ctx, save.ID, sb.ID, 4096, digest, []byte("sealed")); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := s.RecordSandboxStorageHour(ctx); err != nil || n != 1 {
+	if n, err := s.RecordSandboxStorageHour(ctx, nil); err != nil || n != 1 {
 		t.Fatalf("recorded %d accounts, %v", n, err)
 	}
 	hours, err := s.SandboxStorageHours(ctx, account, time.Now().Add(-2*time.Hour), time.Now().Add(time.Hour))

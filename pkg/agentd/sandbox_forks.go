@@ -31,30 +31,47 @@ func (s *Sandboxes) forkDue(ss *session, now time.Time) bool {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if ss.forking && now.Sub(ss.forkAsked) > sandboxForkTimeout {
-		ss.forking, ss.forkID, ss.forkRetryAt = false, "", now.Add(sandboxForkRetry)
+		ss.forkTimedOut(now)
 	}
 	return ss.lease.ForkRequested && ss.ready && ss.end == nil && !ss.forking && !ss.pausing && !ss.paused &&
 		!now.Before(ss.forkRetryAt)
 }
 
+// forkTimedOut gives up a capture vmmd has not answered; ss.mu is held. A
+// late answer is recorded as abandoned, so the sweep deletes what it wrote.
+func (ss *session) forkTimedOut(now time.Time) {
+	ss.lateForkID = ss.forkID
+	ss.forking, ss.forkCheckpoint, ss.forkID, ss.forkRetryAt = false, false, "", now.Add(sandboxForkRetry)
+}
+
 // fork asks vmmd for a fork capture of the running session.
-func (s *Sandboxes) fork(ss *session, send func(*scheddpb.SandboxRunRequest) error) {
+func (s *Sandboxes) fork(ctx context.Context, ss *session, send func(*scheddpb.SandboxRunRequest) error) {
 	captureID := uuid.NewString()
 	ss.mu.Lock()
 	ss.forking, ss.forkID, ss.forkAsked = true, captureID, s.now()
 	ss.mu.Unlock()
 	s.log.Info("agentd: forking sandbox", "sandbox_id", ss.claim.ID, "capture_id", captureID)
 	if err := send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Fork{Fork: &scheddpb.SandboxRunFork{CaptureId: captureID}}}); err != nil {
-		s.forkRefused(ss, "send failed")
+		s.forkRefused(ctx, ss, "send failed")
 	}
 }
 
 // markForked records vmmd's fork capture: the forks waiting for one
-// restore it once it is uploaded. The session runs on.
+// restore it once it is uploaded. The session runs on. A checkpoint
+// capture goes to its saving checkpoints instead (ADR-20261209094558).
 func (s *Sandboxes) markForked(ctx context.Context, ss *session, f *scheddpb.SandboxRunForked) error {
 	ss.mu.Lock()
-	captureID, node, asked := ss.forkID, ss.placedNode, ss.forkAsked
+	captureID, node, asked, checkpoint, late := ss.forkID, ss.placedNode, ss.forkAsked, ss.forkCheckpoint, ss.lateForkID
+	if captureID == "" {
+		ss.lateForkID = ""
+	}
 	ss.mu.Unlock()
+	if checkpoint && captureID != "" {
+		return s.markCheckpointCaptured(ctx, ss, f)
+	}
+	if captureID == "" && late != "" {
+		return s.abandonLateFork(ctx, ss, node, late, f)
+	}
 	if captureID == "" {
 		return errors.New("vmmd forked a session agentd did not fork")
 	}
@@ -86,12 +103,42 @@ func (s *Sandboxes) markForked(ctx context.Context, ss *session, f *scheddpb.San
 	return nil
 }
 
-// forkRefused leaves the request for the next try after sandboxForkRetry.
-func (s *Sandboxes) forkRefused(ss *session, reason string) {
+// abandonLateFork records a capture vmmd took after agentd stopped waiting
+// for it, and its volume backup, as abandoned: the sweeps delete them. The
+// request it answered is asked for again.
+func (s *Sandboxes) abandonLateFork(ctx context.Context, ss *session, node, captureID string, f *scheddpb.SandboxRunForked) error {
+	if id := f.GetVolumeBackupId(); id != "" {
+		if _, err := s.store.RecordSandboxVolumeBackup(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxVolumeBackup{
+			ID: id, NodeID: node, Reason: agentstore.SandboxVolumeBackupFork, Uploading: true, Abandoned: true}); err != nil {
+			return err
+		}
+	}
+	if err := s.store.RecordAbandonedSandboxCapture(ctx, ss.claim.ID, agentstore.SandboxCapture{ID: captureID, NodeID: node,
+		StorageKey: f.GetStorageKey(), VMStateStorageKey: f.GetVmstateStorageKey()}); err != nil {
+		return err
+	}
+	s.log.Warn("agentd: late sandbox fork capture abandoned", "sandbox_id", ss.claim.ID, "capture_id", captureID)
+	return nil
+}
+
+// forkRefused leaves the request for the next try after sandboxForkRetry;
+// a checkpoint capture's final refusal fails its checkpoints.
+func (s *Sandboxes) forkRefused(ctx context.Context, ss *session, reason string) {
 	ss.mu.Lock()
-	ss.forking, ss.forkID, ss.forkRetryAt = false, "", s.now().Add(sandboxForkRetry)
+	if !ss.forking {
+		// The answer to a capture agentd stopped waiting for: nothing was
+		// taken, and the request is asked for again.
+		ss.lateForkID = ""
+		ss.mu.Unlock()
+		return
+	}
+	checkpoint, askedAt := ss.forkCheckpoint, ss.checkpointAskedAt
+	ss.forking, ss.forkCheckpoint, ss.forkID, ss.forkRetryAt = false, false, "", s.now().Add(sandboxForkRetry)
 	ss.mu.Unlock()
-	s.log.Info("agentd: sandbox fork refused", "sandbox_id", ss.claim.ID, "reason", reason)
+	s.log.Info("agentd: sandbox fork refused", "sandbox_id", ss.claim.ID, "reason", reason, "checkpoint", checkpoint)
+	if checkpoint {
+		s.checkpointRefused(ctx, ss, reason, askedAt)
+	}
 }
 
 // sweepForks marks the captures forks wait for uploaded once the shared
