@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
@@ -30,37 +32,13 @@ const (
 	EgressRuleDenyCounter = "egress_rule_deny_drop"
 )
 
-// sandboxSpecialRangesV4 are IPv4 ranges outside the platform deny set that
-// are still not public unicast: "this network", loopback, the IETF and
-// documentation-free special blocks a host cannot reach, multicast and the
-// reserved and broadcast space.
-var sandboxSpecialRangesV4 = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("127.0.0.0/8"),
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("224.0.0.0/3"),
-}
-
-// globalUnicastV6 holds every IPv6 address a rule may name.
-var globalUnicastV6 = netip.MustParsePrefix("2000::/3")
-
 // SandboxEgressRangeRefusal says why a sandbox rule may not name range p
-// (ADR-20261211105334 §1), or returns "" when p lies wholly in public
-// unicast space and overlaps no entry of deny.
+// (ADR-20261211105334 §1), or returns "": apid's check
+// (api.SandboxEgressRangeRefusal), then this node's deny set (empty is the
+// default), which may hold more than the platform's.
 func SandboxEgressRangeRefusal(p netip.Prefix, deny DenySet) string {
-	if !p.IsValid() || p != p.Masked() {
-		return "it is not a valid range"
-	}
-	if p.Addr().Is6() && !(globalUnicastV6.Bits() <= p.Bits() && globalUnicastV6.Contains(p.Addr())) {
-		return "it is outside global unicast IPv6 space (2000::/3)"
-	}
-	if p.Addr().Is4() {
-		for _, s := range sandboxSpecialRangesV4 {
-			if p.Overlaps(s) {
-				return fmt.Sprintf("it overlaps %s, which is not public unicast space", s)
-			}
-		}
+	if why := api.SandboxEgressRangeRefusal(p); why != "" {
+		return why
 	}
 	if len(deny.Entries) == 0 {
 		deny = NewDefaultDenySet()

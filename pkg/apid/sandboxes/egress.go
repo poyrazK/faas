@@ -12,7 +12,6 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
-	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -33,7 +32,6 @@ func validRules(field string, rules []string, deny bool) ([]string, *api.Problem
 		return nil, api.ErrValidation(fmt.Sprintf("%s holds at most %d rules (SandboxEgressRulesMax); got %d", field,
 			api.SandboxEgressRulesMax, len(rules)))
 	}
-	denySet := netns.NewDefaultDenySet()
 	out := make([]string, 0, len(rules))
 	for _, s := range rules {
 		r, err := api.ParseSandboxEgressRule(s)
@@ -48,7 +46,7 @@ func validRules(field string, rules []string, deny bool) ([]string, *api.Problem
 			if r.Prefix.Addr().Is6() {
 				return nil, api.ErrValidation(fmt.Sprintf("%s rule %q is an IPv6 range; sandbox sessions reach IPv4 only for now", field, s))
 			}
-			if why := netns.SandboxEgressRangeRefusal(r.Prefix, denySet); why != "" {
+			if why := api.SandboxEgressRangeRefusal(r.Prefix); why != "" {
 				return nil, api.ErrValidation(fmt.Sprintf("%s rule %q cannot be opened: %s", field, s, why))
 			}
 		}

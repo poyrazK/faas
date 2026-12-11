@@ -225,3 +225,44 @@ func SandboxEgressRuleDenied(s string, deny []string) bool {
 	}
 	return false
 }
+
+// sandboxSpecialRangesV4 are IPv4 ranges outside TenantEgressDenyCIDRs that
+// are still not public unicast: "this network", loopback, the IETF protocol
+// block, benchmarking, and multicast with the reserved and broadcast space.
+var sandboxSpecialRangesV4 = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("224.0.0.0/3"),
+}
+
+// sandboxGlobalUnicastV6 holds every IPv6 address a rule may name.
+var sandboxGlobalUnicastV6 = netip.MustParsePrefix("2000::/3")
+
+// SandboxEgressRangeRefusal says why a sandbox rule may not name range p
+// (ADR-20261211105334 §1), or returns "" when p lies wholly in public
+// unicast space and overlaps none of TenantEgressDenyCIDRs. vmmd checks the
+// node's own deny set again (netns.SandboxEgressRangeRefusal).
+func SandboxEgressRangeRefusal(p netip.Prefix) string {
+	if !p.IsValid() || p != p.Masked() {
+		return "it is not a valid range"
+	}
+	if p.Addr().Is6() && (sandboxGlobalUnicastV6.Bits() > p.Bits() || !sandboxGlobalUnicastV6.Contains(p.Addr())) {
+		return "it is outside global unicast IPv6 space (2000::/3)"
+	}
+	if p.Addr().Is4() {
+		for _, s := range sandboxSpecialRangesV4 {
+			if p.Overlaps(s) {
+				return fmt.Sprintf("it overlaps %s, which is not public unicast space", s)
+			}
+		}
+	}
+	for _, c := range TenantEgressDenyCIDRs {
+		d := netip.MustParsePrefix(c)
+		if d.Addr().Is4() == p.Addr().Is4() && p.Overlaps(d) {
+			return fmt.Sprintf("it overlaps %s, which sandboxes never reach", d)
+		}
+	}
+	return ""
+}
