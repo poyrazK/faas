@@ -8,17 +8,52 @@ package vmmdgrpc
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
 // sandboxForker is the VMM surface a fork needs; *fcvm.Manager has it.
 type sandboxForker interface {
 	ForkSandbox(ctx context.Context, f fcvm.SandboxFork) (fcvm.SandboxForked, error)
+}
+
+// sandboxEnvCounter asks a guest how many session environment variables
+// are set (ADR-20261209094558 §1.2); *fcvm.Manager has it.
+type sandboxEnvCounter interface {
+	SandboxSessionEnvCount(ctx context.Context, instance, sandboxID string) (int, error)
+}
+
+// sandboxSessionStateTimeout bounds the guest's session_state answer.
+const sandboxSessionStateTimeout = 5 * time.Second
+
+// noSessionEnvRefusal checks, for a checkpoint capture, that the
+// session's environment is empty: every session restored from the template
+// would inherit it. It returns the refusal reason, or "" to go on.
+func (s *Server) noSessionEnvRefusal(ctx context.Context, instance, sandboxID string) string {
+	counter, ok := s.vmm.(sandboxEnvCounter)
+	if !ok {
+		return "unsupported"
+	}
+	stateCtx, cancel := context.WithTimeout(ctx, sandboxSessionStateTimeout)
+	defer cancel()
+	n, err := counter.SandboxSessionEnvCount(stateCtx, instance, sandboxID)
+	var guestErr *sandboxproto.GuestError
+	switch {
+	case errors.As(err, &guestErr):
+		return "unsupported_guest"
+	case err != nil:
+		s.log.Warn("sandbox: session state before a checkpoint capture failed", "instance", instance, "err", err)
+		return "failed"
+	case n > 0:
+		return "session_env_set"
+	}
+	return ""
 }
 
 // forkSandbox captures the session VM and answers forked, or fork_refused;
@@ -45,6 +80,11 @@ func (s *Server) forkSandbox(ctx context.Context, instance string, act *sandboxA
 		s.log.Warn("sandbox: thaw before a fork failed", "instance", instance, "err", err)
 		return refuse("failed")
 	}
+	if f.GetRequireNoSessionEnv() {
+		if reason := s.noSessionEnvRefusal(ctx, instance, act.sandboxID); reason != "" {
+			return refuse(reason)
+		}
+	}
 	spec := fcvm.SandboxFork{Instance: instance, SandboxID: act.sandboxID, AccountID: act.accountID, CaptureID: f.GetCaptureId()}
 	if act.volume && s.sandboxVolumes != nil && s.sandboxStorage != nil {
 		spec.Volumes, spec.VolumeBackupID = s.sandboxVolumes, uuid.NewString()
@@ -67,5 +107,5 @@ func (s *Server) forkSandbox(ctx context.Context, instance string, act *sandboxA
 		Snapshot: &vmmdpb.AgentRunSnapshot{StorageKey: snap.StorageKey, VmstateStorageKey: snap.VMStateStorageKey,
 			FcVersion: snap.FCVersion, MemBytes: snap.MemBytes},
 		VmstateBytes: forked.Info.VMStateBytes, ForkMs: time.Since(started).Milliseconds(), HasBacking: forked.HasBacking,
-		VolumeBackupId: volumeBackup}}}
+		VolumeBackupId: volumeBackup, SessionEnvChecked: f.GetRequireNoSessionEnv()}}}
 }

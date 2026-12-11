@@ -36,4 +36,4 @@ type ExecutionFinishedWebhookPayload struct {
 }
 
 // AllowedAccountWebhookEvents is the public account-receiver CLI vocabulary.
-var AllowedAccountWebhookEvents = append(append([]string{}, AllowedAccountReleaseWebhookEvents...), AllowedAccountRunWebhookEvents...)
+var AllowedAccountWebhookEvents = append(append(append([]string{}, AllowedAccountReleaseWebhookEvents...), AllowedAccountRunWebhookEvents...), AllowedAccountSandboxWebhookEvents...)

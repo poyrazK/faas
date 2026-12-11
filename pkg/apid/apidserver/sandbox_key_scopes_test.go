@@ -56,6 +56,17 @@ func TestSandboxKeyScopes(t *testing.T) {
 		{reader, http.MethodPost, "/v1/sandbox-jobs", false},
 		{reader, http.MethodPost, "/v1/sandboxes", false},
 		{reader, http.MethodGet, sandbox, false},
+		// ADR-20261209094558: checkpoints and named volumes.
+		{writer, http.MethodPost, sandbox + "/checkpoints", true},
+		{writer, http.MethodPost, "/v1/sandbox-checkpoints/00000000-0000-4000-8000-0000000000ee/start", true},
+		{writer, http.MethodPost, "/v1/sandbox-volumes", true},
+		{writer, http.MethodPost, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/versions", true},
+		{reader, http.MethodGet, "/v1/sandbox-checkpoints", true},
+		{reader, http.MethodGet, "/v1/sandbox-volumes", true},
+		{reader, http.MethodGet, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff/versions", true},
+		{reader, http.MethodPost, sandbox + "/checkpoints", false},
+		{reader, http.MethodPost, "/v1/sandbox-volumes", false},
+		{reader, http.MethodDelete, "/v1/sandbox-volumes/00000000-0000-4000-8000-0000000000ff", false},
 	} {
 		r := e.do(t, tc.method, tc.path, nil, map[string]string{"Authorization": "Bearer " + tc.key})
 		refused := r.Code == http.StatusForbidden && strings.Contains(strings.ToLower(r.Body.String()), "scope")

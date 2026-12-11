@@ -690,7 +690,7 @@ export async function POST(request: Request) {
 ```
 
 ```python
-from faas_sdk.preview.trigger_batch import handle_trigger_batch
+from gregale.preview.trigger_batch import handle_trigger_batch
 
 def handler(request):
     return handle_trigger_batch(request.body, lambda record: save_order(record.data))

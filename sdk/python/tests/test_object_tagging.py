@@ -6,10 +6,10 @@ from uuid import UUID
 import httpx
 import pytest
 
-from faas_sdk.preview.api.storage import delete_object_bucket_tags, get_object_bucket_tags, put_object_bucket_tags
-from faas_sdk.client import AuthenticatedClient
-from faas_sdk.preview.models import ObjectTaggingRequest, ObjectTaggingRequestTags, ObjectTaggingResult
-from faas_sdk.types import UNSET, Unset
+from gregale.preview.api.storage import delete_object_bucket_tags, get_object_bucket_tags, put_object_bucket_tags
+from gregale.client import AuthenticatedClient
+from gregale.preview.models import ObjectTaggingRequest, ObjectTaggingRequestTags, ObjectTaggingResult
+from gregale.types import UNSET, Unset
 
 
 @pytest.mark.parametrize("version", [UNSET, "null", "ad7b43a1-4a3f-4f6d-9518-d1f0e4c79b78"])

@@ -54,7 +54,7 @@ await issues.close();
 Python:
 
 ```python
-from faas_sdk.preview import IssueReporter
+from gregale.preview import IssueReporter
 
 issues = IssueReporter(api_url, "exports")
 try:

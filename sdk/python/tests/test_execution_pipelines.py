@@ -1,10 +1,10 @@
 import json
 
 import httpx
-from faas_sdk.preview.api.runs import cancel_execution_pipeline, create_managed_execution_workflow_v2
-from faas_sdk.preview.client import AuthenticatedClient
-from faas_sdk.preview.models.create_managed_execution_workflow_request import CreateManagedExecutionWorkflowRequest
-from faas_sdk.preview.models.managed_execution_workflow_response import ManagedExecutionWorkflowResponse
+from gregale.preview.api.runs import cancel_execution_pipeline, create_managed_execution_workflow_v2
+from gregale.preview.client import AuthenticatedClient
+from gregale.preview.models.create_managed_execution_workflow_request import CreateManagedExecutionWorkflowRequest
+from gregale.preview.models.managed_execution_workflow_response import ManagedExecutionWorkflowResponse
 
 
 def test_pipeline_v2_batch_and_attempt_lineage():
@@ -83,8 +83,8 @@ def test_pipeline_v2_batch_and_attempt_lineage():
 
 
 def test_pipeline_completion_round_trip_and_legacy_absence():
-    from faas_sdk.preview.models.execution_pipeline_response import ExecutionPipelineResponse
-    from faas_sdk.preview.types import UNSET
+    from gregale.preview.models.execution_pipeline_response import ExecutionPipelineResponse
+    from gregale.preview.types import UNSET
 
     legacy = ExecutionPipelineResponse.from_dict({"deadline_at": "2026-11-16T01:00:00Z", "steps": []})
     assert legacy.completion is UNSET
@@ -108,7 +108,7 @@ def test_pipeline_completion_round_trip_and_legacy_absence():
 
 def test_pipeline_watch_gap_cursor_and_terminal():
     from types import SimpleNamespace
-    from faas_sdk.preview.execution_pipeline_progress import watch_execution_pipeline
+    from gregale.preview.execution_pipeline_progress import watch_execution_pipeline
 
     seen = []
     def handler(request):

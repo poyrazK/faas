@@ -121,6 +121,8 @@ without a webhook receiver
 | `gregale.budgets` | `budget.threshold_crossed`, `budget.stopped` | A financial budget crosses a threshold, or stops work | `policy_id`, `revision`, `period_start`; `threshold_millicents`, or `period_end` and `resume_rule` |
 | `gregale.postgres` | `postgres.ready`, `postgres.failed`, `postgres.deleted` | A managed database becomes ready (after it is created, and again after each change such as a resize; `previous_state` tells them apart), fails or is deleted | `database_id`, `state`, `previous_state`; `error_code` on failure |
 | `gregale.domains` | `domain.verified`, `domain.certificate_issued`, `domain.certificate_failed` | A custom domain verifies, or its certificate is issued or fails | `app_id`, `domain`; `cert_expires_at` when issued |
+| `gregale.sandboxes` | `sandbox.ready`, `sandbox.paused`, `sandbox.resumed`, `sandbox.ended` | A sandbox first becomes ready (a fork too), pauses, resumes, or closes, expires or fails. The idle freeze between calls publishes nothing | `sandbox_id`, `labels`; `kind`, `preset`, `forked_from`, or `state` and `outcome_code` when it ends |
+| `gregale.sandboxes` | `sandbox.job.finished`, `sandbox.action.finished`, `sandbox.recording.finished` | A sandbox job succeeds, fails or is cancelled; an action finishes; a browser recording finishes | `sandbox_id`, `labels`; `job_id`, `state`, `exit_code`, `signal`, `failure_code`, `failure_phase`; `action_id`, `kind`, `exit_code`; or `recording_id` |
 | `gregale.storage` | `object.created`, `object.removed` | See [object storage events](object-storage.md#events-and-notifications) | |
 
 `environment` is `production` for production deployments and issues,
@@ -148,6 +150,9 @@ Platform events follow three rules:
   custom domain's hostname), the new state and short codes, never people's
   names, email or postal addresses, or text a person wrote such as issue
   titles or alert rule names. Read the rest from the API with the IDs.
+  The one exception is `gregale.sandboxes`: its events carry the sandbox's
+  `labels`, so a receiver can route by them without a lookup. Keep secrets
+  and personal data out of sandbox labels.
 
 Each transition is a new event with its own `id`: a deployment that goes live
 again after a rollback publishes a second `deployment.live`. You cannot publish

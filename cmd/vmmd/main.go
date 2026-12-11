@@ -2259,6 +2259,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// left on this node alone reach the shared store.
 	go impl.PublishPendingSandboxCaptures(ctx)
 	go impl.PublishPendingSandboxVolumeBackups(ctx)
+	// ADR-20261209094558 §2.4: named volume read copies the last process
+	// left are removed before any session can take one.
+	impl.RemoveStaleNamedVolumeReads()
 	// ADR-20261118154632: builders on borrowed slots, and vmmd's forced
 	// give-back of their memory to tenants.
 	borrowedBuilders := vmmdgrpc.NewBorrowedBuilders(builderslots.NewReader(), ops.Registry(), log)
@@ -2318,6 +2321,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		log.Warn("vmmd: instance bridge activity metric not registered", "err", err)
 	}
 	go impl.RunInstanceBridgeActivityShadow(ctx)
+	// The bridge registry forwardd will read (connection-survival ADR P1d
+	// slice 4): returns at once unless FAAS_INSTANCE_BRIDGE_REGISTRY=1.
+	go impl.RunInstanceBridgeRegistry(ctx)
 	if err := enableDatabaseVMs(ctx, impl, cfg.DatabaseVMs, mgr.JailLeases(), log); err != nil {
 		return err
 	}

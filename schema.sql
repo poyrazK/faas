@@ -27687,7 +27687,7 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
-                            'gregale.domains') $$;
+                            'gregale.domains', 'gregale.sandboxes') $$;
 
 
 --
@@ -30404,6 +30404,152 @@ BEGIN
     PERFORM publish_platform_event(OLD.account_id, 'gregale.product', 'product.customer.overdue_unblocked',
         jsonb_build_object('app_id', OLD.app_id, 'tenant_id', OLD.tenant_id, 'document_id', OLD.document_id),
         NULL, 'app:' || OLD.app_id::text);
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_sandbox_action_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_action_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- An action ended while still pending (EndOpenSandboxActions, as its
+    -- session ends or is claimed again) never ran: nothing finished.
+    IF NEW.state <> 'done' OR OLD.state IN ('done', 'pending') THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_sandbox_event(NEW.account_id, 'sandbox.action.finished', jsonb_build_object(
+        'sandbox_id', NEW.session_id,
+        'action_id', NEW.id,
+        'kind', NEW.kind,
+        'exit_code', NEW.exit_code,
+        'labels', (SELECT s.labels FROM sandbox_sessions s WHERE s.id = NEW.session_id)));
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_sandbox_event(uuid, text, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_event(p_account uuid, p_type text, p_data jsonb) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    event_id uuid := gen_random_uuid();
+    payload jsonb := jsonb_strip_nulls(p_data);
+BEGIN
+    IF payload->'labels' = '{}'::jsonb THEN
+        payload := payload - 'labels';
+    END IF;
+    INSERT INTO events (actor, kind, subject, data, at)
+    VALUES ('platform', 'event.published', p_account,
+            jsonb_build_object(
+                'specversion', '1.0',
+                'id', event_id::text,
+                'source', 'gregale.sandboxes',
+                'type', p_type,
+                'time', now(),
+                'datacontenttype', 'application/json',
+                'accountid', p_account::text)
+            || jsonb_build_object('data', payload),
+            now());
+    INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
+    SELECT w.id, NULL, w.account_id, p_type, payload, event_id
+      FROM app_webhooks w
+     WHERE w.account_id = p_account AND w.scope = 'account' AND w.enabled
+       AND p_type = ANY(w.event_filter)
+    ON CONFLICT DO NOTHING;
+END;
+$$;
+
+
+--
+-- Name: publish_sandbox_job_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_job_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.state IS NOT DISTINCT FROM OLD.state
+       OR NEW.state NOT IN ('succeeded', 'failed', 'cancelled')
+       OR OLD.state IN ('succeeded', 'failed', 'cancelled') THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_sandbox_event(NEW.account_id, 'sandbox.job.finished', jsonb_build_object(
+        'sandbox_id', NEW.sandbox_id,
+        'job_id', NEW.id,
+        'state', NEW.state,
+        'exit_code', CASE WHEN jsonb_typeof(NEW.progress->'exit_code') = 'number' THEN NEW.progress->'exit_code' END,
+        'signal', CASE WHEN jsonb_typeof(NEW.progress->'signal') = 'number' THEN NEW.progress->'signal' END,
+        'failure_code', NULLIF(NEW.progress->'failure'->>'code', ''),
+        'failure_phase', NULLIF(NEW.progress->'failure'->>'phase', ''),
+        'labels', (SELECT s.labels FROM sandbox_sessions s WHERE s.id = NEW.sandbox_id)));
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_sandbox_recording_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_recording_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.state <> 'finished' OR OLD.state = 'finished' THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_sandbox_event(NEW.account_id, 'sandbox.recording.finished', jsonb_build_object(
+        'sandbox_id', NEW.sandbox_id,
+        'recording_id', NEW.id,
+        'labels', (SELECT s.labels FROM sandbox_sessions s WHERE s.id = NEW.sandbox_id)));
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_sandbox_session_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_session_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    typ text;
+    base jsonb;
+BEGIN
+    IF NEW.state IS NOT DISTINCT FROM OLD.state THEN
+        RETURN NULL;
+    END IF;
+    IF NEW.state = 'ready' AND OLD.state IN ('queued', 'starting') THEN
+        typ := 'sandbox.ready';
+    ELSIF NEW.state = 'ready' AND OLD.state IN ('paused', 'resuming') THEN
+        typ := 'sandbox.resumed';
+    ELSIF NEW.state = 'paused' AND OLD.state <> 'resuming' THEN
+        -- A resume whose lease ran out goes back to paused
+        -- (ReturnExpiredResumingSandboxSessions): still the same pause.
+        typ := 'sandbox.paused';
+    ELSIF NEW.state IN ('closed', 'expired', 'failed') AND OLD.state NOT IN ('closed', 'expired', 'failed') THEN
+        typ := 'sandbox.ended';
+    ELSE
+        RETURN NULL;
+    END IF;
+    base := jsonb_build_object('sandbox_id', NEW.id, 'labels', NEW.labels);
+    IF typ = 'sandbox.ended' THEN
+        base := base || jsonb_build_object('state', NEW.state, 'outcome_code', NEW.outcome_code);
+    ELSE
+        base := base || jsonb_build_object('kind', NEW.kind, 'preset', NEW.preset, 'forked_from', NEW.forked_from);
+    END IF;
+    PERFORM publish_sandbox_event(NEW.account_id, typ, base);
     RETURN NULL;
 END;
 $$;
@@ -41816,7 +41962,7 @@ CREATE TABLE public.app_webhooks (
     data_change_filter jsonb,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 12)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
 
@@ -44191,7 +44337,9 @@ CREATE TABLE public.compute_nodes (
     wake_breaker_open_until timestamp with time zone,
     wake_breaker_reason text,
     cpu_pressure_until timestamp with time zone,
+    forward_target_url text,
     CONSTRAINT compute_nodes_admission_ceiling_mb_check CHECK ((admission_ceiling_mb > 0)),
+    CONSTRAINT compute_nodes_forward_target_url_chk CHECK (((forward_target_url IS NULL) OR (forward_target_url ~ '^tcp://[^/[:space:]]+:[0-9]{1,5}$'::text))),
     CONSTRAINT compute_nodes_gateway_target_url_scheme_chk CHECK (((gateway_target_url IS NULL) OR (gateway_target_url ~ '^tcp://[^/:][^/]*:[0-9]+$'::text))),
     CONSTRAINT compute_nodes_last_recovery_outcome_chk CHECK (((last_recovery_outcome IS NULL) OR (last_recovery_outcome = ANY (ARRAY['succeeded'::text, 'failed'::text, 'partial'::text])))),
     CONSTRAINT compute_nodes_lifecycle_generation_check CHECK ((lifecycle_generation > 0)),
@@ -44290,6 +44438,13 @@ COMMENT ON COLUMN public.compute_nodes.cpu_model IS 'Host CPU signature <class>/
 --
 
 COMMENT ON COLUMN public.compute_nodes.edge_listener_heartbeat_at IS 'Last time this node''s gatewayd-internal edge-rule listener reported alive (database clock); NULL before its first report (ADR-091).';
+
+
+--
+-- Name: COLUMN compute_nodes.forward_target_url; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.compute_nodes.forward_target_url IS 'forwardd''s overlay target on this node (tcp://host:port), written by vmmd''s registration; NULL forwards through vmmd (connection-survival ADR §1).';
 
 
 --
@@ -61605,7 +61760,7 @@ CREATE TABLE public.org_agent_policies (
     updated_by uuid,
     approval_categories text[] DEFAULT '{}'::text[] NOT NULL,
     max_agent_budget_cents bigint,
-    CONSTRAINT org_agent_policies_allowed_scopes_check CHECK ((allowed_scopes <@ ARRAY['deploy:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'postgres:manage'::text])),
+    CONSTRAINT org_agent_policies_allowed_scopes_v2_check CHECK ((allowed_scopes <@ ARRAY['deploy:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'postgres:manage'::text, 'env:write'::text, 'usage:read'::text, 'data:read'::text, 'sandboxes:write'::text])),
     CONSTRAINT org_agent_policies_approval_categories_v2_check CHECK ((approval_categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'undo'::text]))
 );
 
@@ -71931,7 +72086,7 @@ CREATE TABLE public.sandbox_actions (
     pdf_bytes bigint,
     CONSTRAINT sandbox_actions_args_check CHECK (((jsonb_typeof(args) = 'object'::text) AND (octet_length((args)::text) <= 8192))),
     CONSTRAINT sandbox_actions_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
-    CONSTRAINT sandbox_actions_kind_v10_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
+    CONSTRAINT sandbox_actions_kind_v11_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'desktop_choose_file'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
     CONSTRAINT sandbox_actions_origin_check CHECK ((((endpoint_id IS NOT NULL) AND (thread_id IS NOT NULL) AND (tool_call_id IS NOT NULL) AND (issued_at IS NOT NULL) AND (idempotency_key IS NULL)) OR ((endpoint_id IS NULL) AND (thread_id IS NULL) AND (tool_call_id IS NULL) AND (issued_at IS NULL) AND (idempotency_key IS NOT NULL) AND ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))))),
     CONSTRAINT sandbox_actions_output_check CHECK (((output IS NULL) OR (octet_length(output) <= 262144))),
     CONSTRAINT sandbox_actions_pdf_bytes_check CHECK (((pdf_bytes IS NULL) OR ((pdf_bytes >= 1) AND (pdf_bytes <= 26214400)))),
@@ -72155,6 +72310,77 @@ COMMENT ON TABLE public.sandbox_browser_recordings IS 'ADR-20261201081510 browse
 
 
 --
+-- Name: sandbox_checkpoint_volumes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_checkpoint_volumes (
+    checkpoint_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    version_id uuid NOT NULL,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_checkpoint_volumes_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT sandbox_checkpoint_volumes_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE sandbox_checkpoint_volumes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_checkpoint_volumes IS 'ADR-20261209094558 §2.5: the read-only named volume versions a checkpoint''s sessions attach.';
+
+
+--
+-- Name: sandbox_checkpoints; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_checkpoints (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    source_session_id uuid NOT NULL,
+    capture_id uuid,
+    state text DEFAULT 'saving'::text NOT NULL,
+    outcome_code text,
+    outcome_message text,
+    labels jsonb DEFAULT '{}'::jsonb NOT NULL,
+    kind text NOT NULL,
+    preset text NOT NULL,
+    ram_mb integer NOT NULL,
+    vcpu smallint,
+    network_mode text NOT NULL,
+    volume_gb integer,
+    browser boolean DEFAULT false NOT NULL,
+    docker boolean DEFAULT false NOT NULL,
+    image_ref text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    ready_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    CONSTRAINT sandbox_checkpoints_check CHECK (((state <> 'failed'::text) OR (outcome_code IS NOT NULL))),
+    CONSTRAINT sandbox_checkpoints_check1 CHECK (((state <> 'ready'::text) OR ((capture_id IS NOT NULL) AND (ready_at IS NOT NULL)))),
+    CONSTRAINT sandbox_checkpoints_kind_check CHECK ((kind = ANY (ARRAY['ephemeral'::text, 'persistent'::text]))),
+    CONSTRAINT sandbox_checkpoints_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT sandbox_checkpoints_network_mode_check CHECK ((network_mode = ANY (ARRAY['none'::text, 'registries'::text, 'web'::text]))),
+    CONSTRAINT sandbox_checkpoints_outcome_code_check CHECK (((outcome_code IS NULL) OR ((char_length(outcome_code) >= 1) AND (char_length(outcome_code) <= 64)))),
+    CONSTRAINT sandbox_checkpoints_outcome_message_check CHECK (((outcome_message IS NULL) OR (char_length(outcome_message) <= 1024))),
+    CONSTRAINT sandbox_checkpoints_preset_check CHECK (((char_length(preset) >= 1) AND (char_length(preset) <= 64))),
+    CONSTRAINT sandbox_checkpoints_ram_mb_check CHECK ((ram_mb > 0)),
+    CONSTRAINT sandbox_checkpoints_state_check CHECK ((state = ANY (ARRAY['saving'::text, 'ready'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: TABLE sandbox_checkpoints; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_checkpoints IS 'ADR-20261209094558 §1: a running session captured (memory and disk) for many sessions to start from, until deleted.';
+
+
+--
 -- Name: sandbox_cli_apps; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -72292,6 +72518,73 @@ CREATE TABLE public.sandbox_jobs (
 
 
 --
+-- Name: sandbox_named_volume_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_named_volume_versions (
+    id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    session_id uuid,
+    node_id text NOT NULL,
+    reason text NOT NULL,
+    state text NOT NULL,
+    size_bytes bigint DEFAULT 0 NOT NULL,
+    data_chunks integer DEFAULT 0 NOT NULL,
+    uploaded_bytes bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    stored_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    CONSTRAINT sandbox_named_volume_versions_check CHECK (((state = 'deleted'::text) = (deleted_at IS NOT NULL))),
+    CONSTRAINT sandbox_named_volume_versions_check1 CHECK (((state <> 'stored'::text) OR (stored_at IS NOT NULL))),
+    CONSTRAINT sandbox_named_volume_versions_data_chunks_check CHECK ((data_chunks >= 0)),
+    CONSTRAINT sandbox_named_volume_versions_node_id_check CHECK ((node_id <> ''::text)),
+    CONSTRAINT sandbox_named_volume_versions_reason_check CHECK ((reason = ANY (ARRAY['periodic'::text, 'pause'::text, 'end'::text, 'requested'::text, 'copy'::text]))),
+    CONSTRAINT sandbox_named_volume_versions_size_bytes_check CHECK ((size_bytes >= 0)),
+    CONSTRAINT sandbox_named_volume_versions_state_check CHECK ((state = ANY (ARRAY['uploading'::text, 'stored'::text, 'deleted'::text]))),
+    CONSTRAINT sandbox_named_volume_versions_uploaded_bytes_check CHECK ((uploaded_bytes >= 0))
+);
+
+
+--
+-- Name: TABLE sandbox_named_volume_versions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_named_volume_versions IS 'ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.';
+
+
+--
+-- Name: sandbox_named_volumes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_named_volumes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    size_gb integer NOT NULL,
+    node_id text,
+    writer_session_id uuid,
+    version_requested_at timestamp with time zone,
+    latest_version_id uuid,
+    copy_from_version_id uuid,
+    labels jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    CONSTRAINT sandbox_named_volumes_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT sandbox_named_volumes_node_id_check CHECK (((node_id IS NULL) OR (node_id <> ''::text))),
+    CONSTRAINT sandbox_named_volumes_size_gb_check CHECK (((size_gb >= 1) AND (size_gb <= 1024)))
+);
+
+
+--
+-- Name: TABLE sandbox_named_volumes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_named_volumes IS 'ADR-20261209094558 §2: an account''s sandbox volume apart from any session; one writer, many read-only versions.';
+
+
+--
 -- Name: sandbox_ports; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -72370,7 +72663,7 @@ CREATE TABLE public.sandbox_session_captures (
     CONSTRAINT sandbox_session_captures_delta_chk CHECK ((((delta_depth >= 0) AND (delta_depth <= 8)) AND ((delta_base IS NULL) = (delta_depth = 0)) AND (delta_base IS DISTINCT FROM id))),
     CONSTRAINT sandbox_session_captures_mem_bytes_check CHECK ((mem_bytes >= 0)),
     CONSTRAINT sandbox_session_captures_node_id_check CHECK ((node_id <> ''::text)),
-    CONSTRAINT sandbox_session_captures_purpose_check CHECK ((purpose = ANY (ARRAY['pause'::text, 'fork'::text]))),
+    CONSTRAINT sandbox_session_captures_purpose_v2_check CHECK ((purpose = ANY (ARRAY['pause'::text, 'fork'::text, 'checkpoint'::text]))),
     CONSTRAINT sandbox_session_captures_state_check CHECK ((state = ANY (ARRAY['live'::text, 'consumed'::text]))),
     CONSTRAINT sandbox_session_captures_storage_key_check CHECK ((storage_key ~~ 'snap/sandbox-session-%/captures/%/v2/mem'::text)),
     CONSTRAINT sandbox_session_captures_vmstate_bytes_check CHECK ((vmstate_bytes >= 0)),
@@ -72448,6 +72741,34 @@ CREATE TABLE public.sandbox_session_usage (
 --
 
 COMMENT ON TABLE public.sandbox_session_usage IS 'ADR-20261027090013 step 11 measured private memory of sandbox session VMs, cumulative, written by agentd from vmmd''s usage frames; not billed yet.';
+
+
+--
+-- Name: sandbox_session_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_session_volume_attachments (
+    session_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    mode text NOT NULL,
+    version_id uuid,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    pause_version_missing_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_session_volume_attachments_check CHECK (((mode = 'ro'::text) OR (version_id IS NULL))),
+    CONSTRAINT sandbox_session_volume_attachments_mode_check CHECK ((mode = ANY (ARRAY['rw'::text, 'ro'::text]))),
+    CONSTRAINT sandbox_session_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT sandbox_session_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE sandbox_session_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_session_volume_attachments IS 'ADR-20261209094558 §2.3: the named volumes a session attached at create, read-write or a version read-only.';
 
 
 --
@@ -72538,8 +72859,19 @@ CREATE TABLE public.sandbox_sessions (
     credentials_set uuid,
     credentials jsonb,
     created_by_key_id uuid,
+    close_reason_code text,
+    close_reason_message text,
+    checkpoint_requested_at timestamp with time zone,
+    checkpoint_id uuid,
+    network_revision bigint DEFAULT 0 NOT NULL,
+    network_applied_revision bigint DEFAULT 0 NOT NULL,
+    network_live_update boolean DEFAULT false NOT NULL,
+    network_credentials_update boolean DEFAULT false NOT NULL,
+    network_live_lease text,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
+    CONSTRAINT sandbox_sessions_close_reason_code_check CHECK (((close_reason_code IS NULL) OR (close_reason_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
+    CONSTRAINT sandbox_sessions_close_reason_message_check CHECK (((close_reason_message IS NULL) OR (length(close_reason_message) <= 1024))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
     CONSTRAINT sandbox_sessions_credentials_check CHECK (((credentials IS NULL) OR (jsonb_typeof(credentials) = 'array'::text))),
     CONSTRAINT sandbox_sessions_credentials_sealed_check CHECK (((credentials_sealed IS NULL) OR ((octet_length(credentials_sealed) >= 1) AND (octet_length(credentials_sealed) <= 262144)))),
@@ -72558,6 +72890,7 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_locale_check CHECK (((locale IS NULL) OR (locale ~ '^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$'::text))),
     CONSTRAINT sandbox_sessions_max_actions_check CHECK (((max_actions IS NULL) OR (max_actions > 0))),
     CONSTRAINT sandbox_sessions_network_mode_check CHECK ((network_mode = ANY (ARRAY['none'::text, 'registries'::text, 'web'::text]))),
+    CONSTRAINT sandbox_sessions_network_revision_check CHECK (((network_revision >= 0) AND (network_applied_revision >= 0) AND (network_applied_revision <= network_revision))),
     CONSTRAINT sandbox_sessions_node_id_check CHECK (((node_id IS NULL) OR ((char_length(node_id) >= 1) AND (char_length(node_id) <= 128)))),
     CONSTRAINT sandbox_sessions_outcome_code_check CHECK (((outcome_code IS NULL) OR (outcome_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT sandbox_sessions_outcome_message_check CHECK (((outcome_message IS NULL) OR (char_length(outcome_message) <= 2048))),
@@ -72569,7 +72902,7 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_user_agent_check CHECK (((user_agent IS NULL) OR (((char_length(user_agent) >= 1) AND (char_length(user_agent) <= 512)) AND (user_agent ~ '^[ -~]+$'::text)))),
     CONSTRAINT sandbox_sessions_vcpu_check CHECK (((vcpu IS NULL) OR ((vcpu >= 1) AND (vcpu <= 16)))),
     CONSTRAINT sandbox_sessions_viewport_check CHECK ((((viewport_width IS NULL) AND (viewport_height IS NULL) AND (viewport_scale IS NULL) AND (viewport_mobile IS NULL)) OR ((viewport_width IS NOT NULL) AND (viewport_height IS NOT NULL) AND (viewport_scale IS NOT NULL) AND (viewport_mobile IS NOT NULL) AND ((viewport_width >= 240) AND (viewport_width <= 3840)) AND ((viewport_height >= 240) AND (viewport_height <= 2160)) AND ((viewport_scale >= (1)::double precision) AND (viewport_scale <= (4)::double precision))))),
-    CONSTRAINT sandbox_sessions_volume_gb_v2_check CHECK (((volume_gb IS NULL) OR (((kind = 'persistent'::text) OR (forked_from IS NOT NULL)) AND ((volume_gb >= 1) AND (volume_gb <= 1024)))))
+    CONSTRAINT sandbox_sessions_volume_gb_v3_check CHECK (((volume_gb IS NULL) OR (((kind = 'persistent'::text) OR (forked_from IS NOT NULL) OR (checkpoint_id IS NOT NULL)) AND ((volume_gb >= 1) AND (volume_gb <= 1024)))))
 );
 
 
@@ -72655,6 +72988,69 @@ COMMENT ON COLUMN public.sandbox_sessions.credentials IS 'ADR-20261208174206 the
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.created_by_key_id IS 'ADR-20261209153953 §1: the API key that created the session; NULL for a console or CLI sign-in and agent tool sessions. apid writes it at insert.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.close_reason_code; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.close_reason_code IS 'ADR-20261209153953 amendment 1: the outcome code a requested close records (key_revoked, budget_exhausted); NULL for an ordinary close. apid writes it with close_requested_at.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.close_reason_message; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.close_reason_message IS 'ADR-20261209153953 amendment 1: the outcome message a requested close records with close_reason_code.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.checkpoint_requested_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.checkpoint_requested_at IS 'ADR-20261209094558 §1.3: apid asked agentd for a checkpoint capture of this running session.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.checkpoint_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.checkpoint_id IS 'ADR-20261209094558 §1.4: the checkpoint this session started from.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_revision; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_revision IS 'ADR-20261210094342 the session''s network policy revision; apid bumps it with each PATCH /v1/sandboxes/{id}/network.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_applied_revision; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_applied_revision IS 'ADR-20261210094342 the network revision the session''s VM runs, recorded by agentd.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_live_update; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_live_update IS 'ADR-20261210094342 whether the running VM''s node applies live network updates, recorded by agentd at boot.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_credentials_update; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_credentials_update IS 'ADR-20261210094342 whether the running VM can take brokered credentials in a live update, recorded by agentd at boot.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_live_lease; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_live_lease IS 'ADR-20261210094342 the lease token that recorded network_live_update and network_credentials_update; they hold only under it.';
 
 
 --
@@ -72744,6 +73140,7 @@ CREATE TABLE public.sandbox_volumes (
     latest_backup_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    node_copy_deleted_at timestamp with time zone,
     CONSTRAINT sandbox_volumes_node_id_check CHECK ((node_id <> ''::text)),
     CONSTRAINT sandbox_volumes_size_gb_check CHECK ((size_gb > 0))
 );
@@ -91786,6 +92183,30 @@ ALTER TABLE ONLY public.sandbox_browser_recordings
 
 
 --
+-- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_checkpoint_id_position_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoint_volumes
+    ADD CONSTRAINT sandbox_checkpoint_volumes_checkpoint_id_position_key UNIQUE (checkpoint_id, "position");
+
+
+--
+-- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoint_volumes
+    ADD CONSTRAINT sandbox_checkpoint_volumes_pkey PRIMARY KEY (checkpoint_id, volume_id);
+
+
+--
+-- Name: sandbox_checkpoints sandbox_checkpoints_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoints
+    ADD CONSTRAINT sandbox_checkpoints_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_cli_apps sandbox_cli_apps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -91866,6 +92287,22 @@ ALTER TABLE ONLY public.sandbox_jobs
 
 
 --
+-- Name: sandbox_named_volume_versions sandbox_named_volume_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_named_volume_versions
+    ADD CONSTRAINT sandbox_named_volume_versions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_named_volumes sandbox_named_volumes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_named_volumes
+    ADD CONSTRAINT sandbox_named_volumes_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_ports sandbox_ports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -91911,6 +92348,30 @@ ALTER TABLE ONLY public.sandbox_session_domains
 
 ALTER TABLE ONLY public.sandbox_session_usage
     ADD CONSTRAINT sandbox_session_usage_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_pkey PRIMARY KEY (session_id, volume_id);
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_session_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_session_id_mount_path_key UNIQUE (session_id, mount_path);
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_session_id_position_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_session_id_position_key UNIQUE (session_id, "position");
 
 
 --
@@ -106261,6 +106722,41 @@ CREATE INDEX sandbox_browser_recordings_expires_idx ON public.sandbox_browser_re
 
 
 --
+-- Name: sandbox_checkpoint_volumes_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_checkpoint_volumes_version ON public.sandbox_checkpoint_volumes USING btree (version_id);
+
+
+--
+-- Name: sandbox_checkpoint_volumes_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_checkpoint_volumes_volume ON public.sandbox_checkpoint_volumes USING btree (volume_id);
+
+
+--
+-- Name: sandbox_checkpoints_capture; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_checkpoints_capture ON public.sandbox_checkpoints USING btree (capture_id) WHERE (capture_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_checkpoints_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_checkpoints_name ON public.sandbox_checkpoints USING btree (account_id, name) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: sandbox_checkpoints_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_checkpoints_source ON public.sandbox_checkpoints USING btree (source_session_id) WHERE (state = 'saving'::text);
+
+
+--
 -- Name: sandbox_cli_apps_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -106296,6 +106792,27 @@ CREATE INDEX sandbox_jobs_runnable_idx ON public.sandbox_jobs USING btree (next_
 
 
 --
+-- Name: sandbox_named_volume_versions_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_named_volume_versions_volume ON public.sandbox_named_volume_versions USING btree (volume_id, created_at DESC) WHERE (state <> 'deleted'::text);
+
+
+--
+-- Name: sandbox_named_volumes_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_named_volumes_name ON public.sandbox_named_volumes USING btree (account_id, name) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: sandbox_named_volumes_writer; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_named_volumes_writer ON public.sandbox_named_volumes USING btree (writer_session_id) WHERE (writer_session_id IS NOT NULL);
+
+
+--
 -- Name: sandbox_ports_tcp_public_port_uniq; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -106328,6 +106845,20 @@ CREATE UNIQUE INDEX sandbox_session_captures_live_pause ON public.sandbox_sessio
 --
 
 CREATE INDEX sandbox_session_usage_account_idx ON public.sandbox_session_usage USING btree (account_id, updated_at DESC);
+
+
+--
+-- Name: sandbox_session_volume_attachments_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_session_volume_attachments_version ON public.sandbox_session_volume_attachments USING btree (version_id) WHERE (version_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_session_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_session_volume_attachments_volume ON public.sandbox_session_volume_attachments USING btree (volume_id);
 
 
 --
@@ -115809,10 +116340,31 @@ CREATE TRIGGER runtime_upgrade_verification_guard BEFORE INSERT OR UPDATE ON pub
 
 
 --
+-- Name: sandbox_actions sandbox_actions_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_actions_platform_events AFTER UPDATE OF state ON public.sandbox_actions FOR EACH ROW EXECUTE FUNCTION public.publish_sandbox_action_events();
+
+
+--
 -- Name: sandbox_sessions sandbox_boot_artifact_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER sandbox_boot_artifact_guard BEFORE INSERT OR UPDATE OF pinned_template_rootfs_key, pinned_registry_rootfs_key ON public.sandbox_sessions FOR EACH ROW EXECUTE FUNCTION public.guard_sandbox_boot_artifacts();
+
+
+--
+-- Name: sandbox_browser_recordings sandbox_browser_recordings_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_browser_recordings_platform_events AFTER UPDATE OF state ON public.sandbox_browser_recordings FOR EACH ROW EXECUTE FUNCTION public.publish_sandbox_recording_events();
+
+
+--
+-- Name: sandbox_jobs sandbox_jobs_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_jobs_platform_events AFTER UPDATE OF state ON public.sandbox_jobs FOR EACH ROW EXECUTE FUNCTION public.publish_sandbox_job_events();
 
 
 --
@@ -115827,6 +116379,13 @@ CREATE TRIGGER sandbox_session_claimable_notify AFTER INSERT ON public.sandbox_s
 --
 
 CREATE TRIGGER sandbox_session_claimable_update_notify AFTER UPDATE OF state, resume_requested_at ON public.sandbox_sessions FOR EACH ROW WHEN (((old.state <> ALL (ARRAY['starting'::text, 'resuming'::text])) AND (((new.state = 'queued'::text) AND (old.state <> 'queued'::text)) OR ((new.state = 'paused'::text) AND (new.resume_requested_at IS NOT NULL) AND ((old.state <> 'paused'::text) OR (old.resume_requested_at IS NULL)) AND ((new.resume_not_before IS NULL) OR (new.resume_not_before <= now())))))) EXECUTE FUNCTION public.notify_sandbox_session_claimable();
+
+
+--
+-- Name: sandbox_sessions sandbox_sessions_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_sessions_platform_events AFTER UPDATE OF state ON public.sandbox_sessions FOR EACH ROW EXECUTE FUNCTION public.publish_sandbox_session_events();
 
 
 --
@@ -135271,6 +135830,54 @@ ALTER TABLE ONLY public.sandbox_browser_recordings
 
 
 --
+-- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoint_volumes
+    ADD CONSTRAINT sandbox_checkpoint_volumes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_checkpoint_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoint_volumes
+    ADD CONSTRAINT sandbox_checkpoint_volumes_checkpoint_id_fkey FOREIGN KEY (checkpoint_id) REFERENCES public.sandbox_checkpoints(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoint_volumes
+    ADD CONSTRAINT sandbox_checkpoint_volumes_version_id_fkey FOREIGN KEY (version_id) REFERENCES public.sandbox_named_volume_versions(id);
+
+
+--
+-- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoint_volumes
+    ADD CONSTRAINT sandbox_checkpoint_volumes_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_checkpoints sandbox_checkpoints_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoints
+    ADD CONSTRAINT sandbox_checkpoints_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_checkpoints sandbox_checkpoints_source_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_checkpoints
+    ADD CONSTRAINT sandbox_checkpoints_source_session_id_fkey FOREIGN KEY (source_session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_cli_apps sandbox_cli_apps_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -135324,6 +135931,38 @@ ALTER TABLE ONLY public.sandbox_jobs
 
 ALTER TABLE ONLY public.sandbox_jobs
     ADD CONSTRAINT sandbox_jobs_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_named_volume_versions sandbox_named_volume_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_named_volume_versions
+    ADD CONSTRAINT sandbox_named_volume_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_named_volume_versions sandbox_named_volume_versions_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_named_volume_versions
+    ADD CONSTRAINT sandbox_named_volume_versions_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_named_volumes sandbox_named_volumes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_named_volumes
+    ADD CONSTRAINT sandbox_named_volumes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_named_volumes sandbox_named_volumes_writer_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_named_volumes
+    ADD CONSTRAINT sandbox_named_volumes_writer_session_id_fkey FOREIGN KEY (writer_session_id) REFERENCES public.sandbox_sessions(id) ON DELETE SET NULL;
 
 
 --
@@ -135396,6 +136035,38 @@ ALTER TABLE ONLY public.sandbox_session_usage
 
 ALTER TABLE ONLY public.sandbox_session_usage
     ADD CONSTRAINT sandbox_session_usage_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_version_id_fkey FOREIGN KEY (version_id) REFERENCES public.sandbox_named_volume_versions(id);
+
+
+--
+-- Name: sandbox_session_volume_attachments sandbox_session_volume_attachments_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_session_volume_attachments
+    ADD CONSTRAINT sandbox_session_volume_attachments_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
 
 
 --

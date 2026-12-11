@@ -23,6 +23,19 @@ Every flag is listed under [`gregale edge rule create`](cli#edge-rules-create).
 The API is `POST /v1/apps/{slug}/edge-rules`, `GET`, `PATCH` and `DELETE
 /v1/edge-rules/{id}`.
 
+## Guides
+
+- [Redirect URLs or a whole domain at the edge](edge-redirects.md)
+- [Rewrite paths or serve them from another app](edge-rewrites.md)
+- [Add CORS headers to an API without changing code](edge-cors.md)
+- [Require a valid JWT before requests reach your API](edge-jwt.md)
+- [Allow or block IP addresses](edge-ip-rules.md)
+- [Block or allow countries](edge-geo-blocking.md)
+- [Rate limit an API without changing code](edge-rate-limits.md)
+- [Validate request bodies with JSON Schema at the edge](edge-request-validation.md)
+- [Show a maintenance response for part of an app](edge-maintenance.md)
+- [Test edge rules safely and roll them back](edge-rule-testing.md)
+
 ## Matching
 
 A rule applies to a request when every selector it sets matches.

@@ -1,5 +1,5 @@
-from faas_sdk.models import WorkerScaling
-from faas_sdk.types import Unset
+from gregale.models import WorkerScaling
+from gregale.types import Unset
 
 
 def test_worker_scaling_unset_instances_do_not_become_wire_values() -> None:

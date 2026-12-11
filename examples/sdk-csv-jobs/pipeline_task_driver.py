@@ -7,7 +7,7 @@ import sys
 from contextlib import aclosing
 
 import httpx
-from faas_sdk.preview import (
+from gregale.preview import (
     JobContract,
     PipelineTaskApprovalClient,
     PipelineTaskClarification,

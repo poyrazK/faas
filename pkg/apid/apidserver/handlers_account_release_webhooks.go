@@ -16,7 +16,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// validateAccountReleaseWebhookFilter accepts release events, and agent run
+// validateAccountReleaseWebhookFilter accepts release and sandbox events
+// (ADR-20261210083328), and agent run
 // events for an account in the agent_runs rollout (ADR-20261027090010 §8). Outside
 // it the agent events are rejected like any unknown event.
 func validateAccountReleaseWebhookFilter(events []string, agentEvents bool, runEvents ...bool) *api.Problem {
@@ -27,6 +28,7 @@ func validateAccountReleaseWebhookFilter(events []string, agentEvents bool, runE
 	if agentEvents {
 		vocabulary = append(append([]string{}, vocabulary...), api.AllowedAccountAgentWebhookEvents...)
 	}
+	vocabulary = append(vocabulary, api.AllowedAccountSandboxWebhookEvents...)
 	if len(events) == 0 || len(events) > len(vocabulary) {
 		return api.ErrAppWebhookInvalid(fmt.Sprintf("event_filter must contain 1–%d account events", len(vocabulary)))
 	}
