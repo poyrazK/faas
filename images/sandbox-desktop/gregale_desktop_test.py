@@ -1636,5 +1636,126 @@ class FindText(unittest.TestCase):
         self.assertIn("click-text", gd.SERVED_COMMANDS)
 
 
+class ChooseFile(unittest.TestCase):
+    """choose-file (ADR-20261124075005 amendment 26)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        os.makedirs(os.path.join(self.home, "Documents", "receipts"))
+        for name in ("receipt-1123.pdf", "receipt-1132.pdf"):
+            with open(os.path.join(self.home, "Documents", "receipts", name), "w") as f:
+                f.write("x")
+        self.old_home = os.environ.get("HOME")
+        os.environ["HOME"] = self.home
+
+    def tearDown(self):
+        if self.old_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self.old_home
+        self.tmp.cleanup()
+
+    def test_paths(self):
+        want = os.path.join(self.home, "Documents", "receipts", "receipt-1123.pdf")
+        for arg in ("~/Documents/receipts/receipt-1123.pdf", "Documents/receipts/receipt-1123.pdf", want,
+                    "~/Documents/../Documents/receipts/receipt-1123.pdf"):
+            with self.subTest(arg=arg):
+                self.assertEqual(gd.choose_file_path(arg), want)
+        self.assertEqual(gd.choose_file_path("~"), self.home)
+
+    def test_missing_path_names_home_and_the_nearest_folder(self):
+        with self.assertRaises(gd.UsageError) as e:
+            gd.choose_file_path("/app/Documents/receipts/receipt-1123.pdf")
+        self.assertIn("home is " + self.home, str(e.exception))
+        with self.assertRaises(gd.UsageError) as e:
+            gd.choose_file_path("~/Documents/receipts/2026/receipt.pdf")
+        self.assertIn("receipts holds: receipt-1123.pdf, receipt-1132.pdf", str(e.exception))
+        for bad in ("", "a\nb", "x" * 5000):
+            with self.assertRaises(gd.UsageError):
+                gd.choose_file_path(bad)
+
+    def test_dialog_titles(self):
+        for title in ("Open File", "Open Files", "Save File", "File Upload", "Select Folder", "Open", "Choose an image to upload",
+                      "Insert Image", "Save As"):
+            with self.subTest(title=title):
+                self.assertTrue(gd.FILE_DIALOG_RE.search(title))
+        for title in ("Expenses - Chromium", "Opening hours", "Terminal", "Save the whales - Chromium"):
+            with self.subTest(title=title):
+                self.assertFalse(gd.FILE_DIALOG_RE.search(title))
+
+    def run_choose(self, path, windows, gone_after=1):
+        calls, looks, clock = [], [0], [0.0]
+
+        def lines():
+            looks[0] += 1
+            return windows if looks[0] <= gone_after else windows[:-1]
+
+        def sleep(d):
+            clock[0] += d
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_choose_file(gd.parse(["choose-file", "--", path]), lines=lines, active=lambda: "9", xdo=calls.append,
+                               now=lambda: clock[0], sleep=sleep)
+        return calls, json.loads(out.getvalue())
+
+    def test_types_the_path_into_the_dialog(self):
+        windows = ["7\tchromium.Chromium\tExpenses - Chromium", "9\tchromium.Chromium\tOpen File"]
+        calls, got = self.run_choose("~/Documents/receipts/receipt-1123.pdf", windows, gone_after=2)
+        path = os.path.join(self.home, "Documents", "receipts", "receipt-1123.pdf")
+        self.assertEqual(calls, [["xdotool", "windowactivate", "--sync", "9"], ["xdotool", "key", "--clearmodifiers", "ctrl+l", "ctrl+a"],
+                                 gd.type_argv(path), ["xdotool", "key", "--clearmodifiers", "Delete"],
+                                 ["xdotool", "key", "--clearmodifiers", "Tab"], ["xdotool", "key", "--clearmodifiers", "alt+o"]])
+        self.assertEqual(got, {"chose": path, "dialog": "Open File", "closed": True})
+
+    def test_save_dialog_presses_save(self):
+        calls, _ = self.run_choose("~/Documents/receipts/receipt-1123.pdf", ["9\tmousepad.Mousepad\tSave As"], gone_after=2)
+        self.assertEqual(calls[-1], ["xdotool", "key", "--clearmodifiers", "alt+s"])
+
+    def test_dialog_still_open(self):
+        windows = ["9\tchromium.Chromium\tOpen File"]
+        _, got = self.run_choose("~/Documents/receipts/receipt-1123.pdf", windows, gone_after=10**6)
+        self.assertFalse(got["closed"])
+        self.assertIn("still open", got["note"])
+
+    def test_folder_is_refused_with_its_names(self):
+        with self.assertRaises(gd.UsageError) as e:
+            self.run_choose("~/Documents/receipts", ["9\tchromium.Chromium\tOpen File"])
+        self.assertIn("is a folder", str(e.exception))
+        self.assertIn("holds: receipt-1123.pdf, receipt-1132.pdf", str(e.exception))
+
+    def test_folder_dialog_takes_a_folder(self):
+        calls, got = self.run_choose("~/Documents", ["9\tchromium.Chromium\tSelect Folder"], gone_after=2)
+        self.assertTrue(got["closed"])
+        self.assertEqual(calls[-1], ["xdotool", "key", "--clearmodifiers", "alt+o"])
+
+    def test_no_dialog(self):
+        with self.assertRaises(RuntimeError) as e:
+            gd.cmd_choose_file(gd.parse(["choose-file", "--", "~"]), lines=lambda: ["7\tchromium.Chromium\tExpenses"],
+                               active=lambda: "7", xdo=lambda a: None)
+        self.assertIn("no file dialog is open", str(e.exception))
+
+    def test_one_path(self):
+        with self.assertRaises(gd.UsageError):
+            gd.cmd_choose_file(gd.parse(["choose-file", "--", "a", "b"]), lines=lambda: [], active=lambda: "", xdo=lambda a: None)
+
+    def test_act_and_server_run_it(self):
+        self.assertIn("choose-file", gd.ACT_COMMANDS)
+        self.assertIn("choose-file", gd.SERVED_COMMANDS)
+
+    def test_launch_names_home(self):
+        real = gd.wait_new_window
+        gd.wait_new_window = lambda before, app: "2\tmousepad.Mousepad\tUntitled"
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                gd.launched({}, "mousepad", "mousepad")
+        finally:
+            gd.wait_new_window = real
+        self.assertEqual(out.getvalue(), f"2\tmousepad.Mousepad\tUntitled\nhome: {self.home}\n")
+
+
 if __name__ == "__main__":
     unittest.main()

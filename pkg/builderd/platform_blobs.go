@@ -43,22 +43,27 @@ const platformBlobsDir = ".platform-blobs"
 // images/builder-base.Dockerfile that platformLayers was made for. A test
 // fails when they differ; scripts/railpack-platform-layers.sh prints the list
 // for a new version.
-const platformLayersRailpackVersion = "0.38.0"
+const platformLayersRailpackVersion = "0.46.1"
+
+// platformLayersMiseVersion is the mise this Railpack pins (its
+// core/mise/version.txt), which names the builder image below. The builder
+// base must stage the same mise (MISE_VERSION) for guest-init; a test checks.
+const platformLayersMiseVersion = "2026.12.3"
 
 // platformLayers are the amd64 layer digests of
-// ghcr.io/railwayapp/railpack-builder:mise-2026.8.13, the public image every
+// ghcr.io/railwayapp/railpack-builder:mise-2026.12.3, the public image every
 // Railpack plan of this version starts from. `mode=max` cache exports carry
 // these layers unchanged. Only blobs on this list are ever shared between
 // caches: nothing an app's build produced is.
 var platformLayers = map[string]struct{}{
-	"27ee9a8250487842a26b1ffa1215982ba9ae27010bce1997d52f9f8628578d17": {},
-	"00f78834a2fef03250be89a7741ff39d0e6bbd860298ea129a84ce5eadda1f6d": {},
-	"cbc19164244e861d91ebd80a17e2c78c5be43a8059a32ab6fc459a92002b22f2": {},
+	"133e21d3e00f3d2179ee10bc16a86f143abd8d09d42089b8b8542a3f01c80448": {},
+	"f0be6780dc18eb58a60fabb4c8bedb0c3ea852f4f3c7d199d0dd2ca073068d3c": {},
+	"c2acb1a7e2440113768de2c5a81ca8c6c89281a433d4e9f05eecc3082aac2c04": {},
 	"4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1": {},
-	"97ddafb7ae42dc361ead5750681f5140a4cffac033a60f8ab568bfbb2a898acd": {},
-	"59e1e910848fd38e4673fa08caf31b12559689ba3a52e317dee727d8a5a730ac": {},
-	"2469fb8031239dea7cedae095763566c1d91935cb4467346f5c0f7de3b18ea1a": {},
-	"d97750091828c7b76f05003a751ca0ef6162c858da66cb5ec7628fcfeca39147": {},
+	"b10654da6bfdea5a4c8aef12c2a5a7b656772476c3800c45ab461e9bcf6d5a90": {},
+	"ccbd8b620c3466bc8565739cd66eb996f725c75e99492d8e811aeca0cabc93e9": {},
+	"7cb532bb469cd993315f69f42f41221354614007e7710619ed9425c2e2a63b0d": {},
+	"2cf7f253f2039fd666016c05d6ab3f3a3f4bfc9d9282a5dc98f4b3f49157424e": {},
 }
 
 // sharePlatformBlobs replaces each listed blob of the staged cache at dir with
