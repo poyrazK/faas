@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/forwardstream"
 )
 
 // localDataMethods are the RPCs gatewayd-internal calls on vmmd: request
@@ -117,5 +118,5 @@ func connPeerUID(conn net.Conn) (int, error) {
 	if !ok {
 		return 0, fmt.Errorf("%T has no file descriptor", conn)
 	}
-	return unixPeerUID(sc)
+	return forwardstream.PeerUID(sc)
 }

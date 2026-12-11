@@ -111,14 +111,14 @@ is retired too. Validation errors and panics are sanitized and retire candidates
 
 ## Python
 
-`faas_sdk.preview.postgres_pool_runtime` supports synchronous, thread-safe drivers such
+`gregale.preview.postgres_pool_runtime` supports synchronous, thread-safe drivers such
 as `psycopg_pool.ConnectionPool`. Factory and validator callbacks receive a
 cancellation object with `is_set()`. Validators must return `None`; async
 factories and validators are rejected.
 
 ```python
 from psycopg_pool import ConnectionPool
-from faas_sdk.preview.postgres_pool_runtime import PostgresPoolBinding
+from gregale.preview.postgres_pool_runtime import PostgresPoolBinding
 
 def factory(config, cancel):
     return ConnectionPool(conninfo=config.connection_string, min_size=0,
@@ -147,8 +147,8 @@ be thread-safe.
 
 ## Async Python
 
-Use `faas_sdk.preview.async_postgres_pool_runtime.AsyncPostgresPoolBinding` with
-`faas_sdk.async_secret_reload_runtime.AsyncSecretReloadCoordinator`. Factories,
+Use `gregale.preview.async_postgres_pool_runtime.AsyncPostgresPoolBinding` with
+`gregale.async_secret_reload_runtime.AsyncSecretReloadCoordinator`. Factories,
 validators and retirement hooks return awaitables and run on one owning event
 loop, including late-candidate cleanup. The SDK imports no PostgreSQL driver.
 The synchronous helper's worker/retirement threads must not own async driver
@@ -157,8 +157,8 @@ objects. See the runnable
 TLS policy, bounded SQL, partial-allocation cleanup and lifespan wiring.
 
 ```python
-from faas_sdk.preview.async_postgres_pool_runtime import AsyncPostgresPoolBinding
-from faas_sdk.async_secret_reload_runtime import AsyncSecretReloadCoordinator
+from gregale.preview.async_postgres_pool_runtime import AsyncPostgresPoolBinding
+from gregale.async_secret_reload_runtime import AsyncSecretReloadCoordinator
 
 # App-supplied async callbacks; validator must connect and return its connection.
 database = AsyncPostgresPoolBinding("DATABASE_URL", make_pool,

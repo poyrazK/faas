@@ -81,7 +81,7 @@ func TestBridgeSessionLooksLikeTheBridgeProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn := s.conn()
+	conn := sessionConn(s)
 	defer conn.close()
 	if _, err := conn.input.Write([]byte("ping")); err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestBridgeSessionReportsAFailedEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn := s.conn()
+	conn := sessionConn(s)
 	defer conn.close()
 	go func() {
 		chunk := make([]byte, 64*1024)
@@ -144,7 +144,7 @@ func TestBridgeSessionDialFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn := s.conn()
+	conn := sessionConn(s)
 	defer conn.close()
 	if got, _ := io.ReadAll(conn.output); len(got) != 0 || !bridgeFailed(conn.run.Wait()) || conn.stderr() == "" {
 		t.Fatalf("raw dial failure: output %q, stderr %q", got, conn.stderr())
@@ -186,7 +186,7 @@ func TestBridgeSessionEndsWithItsContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn := s.conn()
+	conn := sessionConn(s)
 	defer conn.close()
 	done := make(chan error, 1)
 	go func() { _, _ = io.ReadAll(conn.output); done <- conn.run.Wait() }()

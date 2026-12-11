@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-from faas_sdk.preview import (
+from gregale.preview import (
     EventContract,
     EventOutbox,
     EventOutboxError,

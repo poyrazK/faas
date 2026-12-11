@@ -2,9 +2,9 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from faas_sdk.preview.api.apps import create_app_tcp_listener, update_app_tcp_listener
-from faas_sdk.client import AuthenticatedClient
-from faas_sdk.preview.models import CreateTCPListenerRequest, TCPListenerTLSConfig, UpdateTCPListenerRequest
+from gregale.preview.api.apps import create_app_tcp_listener, update_app_tcp_listener
+from gregale.client import AuthenticatedClient
+from gregale.preview.models import CreateTCPListenerRequest, TCPListenerTLSConfig, UpdateTCPListenerRequest
 
 
 def test_generated_tls_intent_survives_real_http_transport():

@@ -7,8 +7,8 @@ import re
 from pathlib import Path
 
 import psycopg
-from faas_sdk.job_runtime import JobContract
-from faas_sdk.preview import (
+from gregale.job_runtime import JobContract
+from gregale.preview import (
     PipelineScope,
     QueryActor,
     QueryResource,

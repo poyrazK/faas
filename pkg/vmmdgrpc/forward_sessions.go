@@ -77,6 +77,17 @@ func instanceStopped(ctx context.Context) bool {
 func (s *Server) forgetForwarding(ctx context.Context, instance string) {
 	s.streamBridges.forget(context.WithoutCancel(ctx), instance)
 	s.closeForwardSessions(instance)
+	s.releaseBridgeHold(instance)
+}
+
+// releaseBridgeHold ends the activity hold vmmd keeps for work only the
+// instance's bridges carried (bridge_control.go) when the instance stops.
+// The instance id comes back at the next wake: a hold left behind would end
+// a request of the new wake instead.
+func (s *Server) releaseBridgeHold(instance string) {
+	if s.streamBridges.takeActivityHold(instance) {
+		s.endActivity(instance)
+	}
 }
 
 // suspendForwarding is forgetForwarding for a guest frozen in place

@@ -84,6 +84,49 @@ func (a *ActivityTracker) begin(instanceID, invocation string, attempt int) {
 	a.mu.Unlock()
 }
 
+// Hold counts one unit of work in flight for instanceID that some other
+// component carries, without counting a request: vmmd holds an instance
+// active while only its bridge reports work (forwardd's streams,
+// connection-survival ADR P2). End releases it.
+func (a *ActivityTracker) Hold(instanceID string) {
+	if instanceID == "" {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.state[instanceID]
+	if !ok {
+		s = &instanceState{}
+		a.state[instanceID] = s
+	}
+	s.inflight++
+	s.lastAt = a.now()
+}
+
+// Observe records n requests another component carried for instanceID (the
+// bridge's reported exchanges, connection-survival ADR P2), the last of
+// them active at at: they count in total, and lastAt, and quietAt while
+// nothing is in flight, move forward to at. inflight does not change.
+func (a *ActivityTracker) Observe(instanceID string, n uint64, at time.Time) {
+	if instanceID == "" || (n == 0 && at.IsZero()) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.state[instanceID]
+	if !ok {
+		s = &instanceState{}
+		a.state[instanceID] = s
+	}
+	s.total += n
+	if at.After(s.lastAt) {
+		s.lastAt = at
+	}
+	if s.inflight == 0 && s.executions == 0 && at.After(s.quietAt) {
+		s.quietAt = at
+	}
+}
+
 // End decrements the in-flight counter for instanceID. Empty
 // instanceID is a no-op; missing state is a no-op (idempotent
 // — see Regression contract in doc.go). inflight is clamped

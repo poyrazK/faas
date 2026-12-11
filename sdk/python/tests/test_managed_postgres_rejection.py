@@ -3,7 +3,7 @@ from importlib import import_module
 import pytest
 
 
-@pytest.mark.parametrize("package", ["faas_sdk", "faas_sdk.preview"])
+@pytest.mark.parametrize("package", ["gregale", "gregale.preview"])
 @pytest.mark.parametrize("kind", ["resize", "compute_policy_change"])
 def test_confirmed_rejection_decodes_in_public_and_preview_clients(package: str, kind: str) -> None:
     module = import_module(f"{package}.models.managed_postgres_{kind}")
