@@ -76,6 +76,9 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	args, p := apiActionArgs(body, sb.NetworkMode, api.SandboxBrowserActionTimeoutSec[acct.Plan.PlanIndex()])
+	if p == nil && !h.BrowserFormActions && api.UsesSandboxBrowserFormActions(body.Kind, args.Button, args.WaitFor, args.SandboxBrowserForm) {
+		p = api.ErrSandboxBrowserFormActionsUnavailable()
+	}
 	if p == nil {
 		p = h.extractRefusal(r.Context(), store, acct.ID, body.Kind, args)
 	}
@@ -124,7 +127,7 @@ func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec
 	args := agentstore.SandboxActionArgs{URL: body.URL, Ref: body.Ref, Submit: body.Submit, Key: body.Key, Direction: body.Direction,
 		MaxChars: body.MaxChars, Screenshot: body.Screenshot, Values: body.Values, WaitFor: body.WaitFor, WaitMS: body.WaitMS,
 		Paths: body.Paths, Tab: body.Tab, Dialog: body.Dialog, StorageState: body.StorageState, FullPage: body.FullPage, PDF: body.PDF,
-		Extract: body.Extract}
+		Extract: body.Extract, Button: body.Button, SandboxBrowserForm: body.SandboxBrowserForm}
 	if body.Text != nil {
 		args.Text = *body.Text
 	}
