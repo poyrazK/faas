@@ -49,7 +49,25 @@ function outcome(code, status) {
   return status >= 400 ? 'rejected' : 'completed'
 }
 
-function writeLog(record) { process.stderr.write(JSON.stringify(record) + '\n') }
+function writeLog(record) { process.stderr.write(logLine(record) + '\n') }
+
+// Data API settings are sealed app variables, and guest-init masks every
+// sealed value in the app's output. A setting such as DATA_API_PUBLIC_READ=
+// api.notes therefore masked the operation of each request to api.notes, and
+// `data-api insights` dropped the line. A qualified name that equals an
+// environment value is written with its dot as the JSON escape \u002e: the same string,
+// but not the masked bytes. Secrets in values never reach these lines.
+const qualifiedName = /"([A-Za-z_][A-Za-z0-9_]{0,62})\.([A-Za-z_][A-Za-z0-9_]{0,62})"/g
+let environmentValues = null
+function dottedEnvironmentValues() {
+  environmentValues ??= new Set(Object.values(process.env).filter(value => value?.includes('.')))
+  return environmentValues
+}
+export function logLine(record, values = dottedEnvironmentValues()) {
+  const text = JSON.stringify(record)
+  if (!values.size) return text
+  return text.replace(qualifiedName, (match, schema, name) => values.has(`${schema}.${name}`) ? `"${schema}\\u002e${name}"` : match)
+}
 
 // DATA_API_SLOW_QUERY_MS (ADR-20261130200000): a request whose database
 // transaction took at least this long also logs a data_api_slow_query line,

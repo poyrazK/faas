@@ -171,3 +171,14 @@ test('search, embedding and storage maintenance failures keep their code in the 
     assert.equal(records[0].outcome, outcome, code)
   }
 })
+
+test('a qualified name equal to a sealed setting is written so log redaction cannot mask it', async () => {
+  const { logLine } = await import('../logging.mjs')
+  const record = { event: 'data_api_request', operation: 'api.journey_notes', other: 'api.kept_plain', job: { function: 'api.journey_notes' } }
+  const text = logLine(record, new Set(['api.journey_notes', 'https://issuer.example']))
+  assert.ok(!text.includes('api.journey_notes'), text)
+  assert.ok(text.includes('"api\\u002ejourney_notes"'), text)
+  assert.ok(text.includes('"api.kept_plain"'), text)
+  assert.deepEqual(JSON.parse(text), record)
+  assert.equal(logLine(record, new Set()), JSON.stringify(record))
+})

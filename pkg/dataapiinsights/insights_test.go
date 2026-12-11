@@ -148,3 +148,20 @@ func TestAdviseSuggestsOnlyMissingIndexes(t *testing.T) {
 		t.Fatalf("migration %s", migration)
 	}
 }
+
+// The runtime writes a qualified name that equals a sealed setting with its
+// dot escaped, so guest-init's log redaction cannot mask it; it parses the same.
+func TestParseLineReadsEscapedOperation(t *testing.T) {
+	line := strings.Replace(logLine(t, 1, "api.orders", byID, 3, 1), `"api.orders"`, `"api\u002eorders"`, 1)
+	wrapped, _ := json.Marshal(map[string]string{"line": line})
+	for _, content := range []string{line, string(wrapped)} {
+		record, ok, unshaped := dataapiinsights.ParseLine(content)
+		if !ok || unshaped || record.Operation != "api.orders" {
+			t.Fatalf("ParseLine(%s) = %+v, %v, %v", content, record, ok, unshaped)
+		}
+	}
+	redacted := strings.Replace(logLine(t, 2, "api.orders", byID, 3, 1), `"api.orders"`, `"[REDACTED:DATA_API_PUBLIC_READ]"`, 1)
+	if _, ok, _ := dataapiinsights.ParseLine(redacted); ok {
+		t.Fatal("a masked operation parsed")
+	}
+}
