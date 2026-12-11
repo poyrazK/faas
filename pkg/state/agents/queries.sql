@@ -698,10 +698,12 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id FROM sandbox_session
  ORDER BY sb.created_at, sb.id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF sb SKIP LOCKED;
 
 -- name: StartSandboxSession :execrows
--- A queued session starts; a paused one asked to resume resumes.
+-- A queued session starts; a paused one asked to resume resumes. The new VM
+-- has not said whether its node applies live network updates or brokers
+-- credentials, so a change waits for its boot (ADR-20261210094342 §2).
 UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 'starting' END,
   resume_requested_at=CASE WHEN state='paused' THEN NULL ELSE resume_requested_at END, resume_not_before=NULL,
-  placed_node_id=NULL, placed_instance_id=NULL,
+  placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false,
   lease_token=sqlc.arg(lease_token)::text, lease_owner=sqlc.arg(lease_owner)::text,
   lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid
@@ -752,7 +754,8 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m,
   coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
   coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies,
-  coalesce(sb.browser_dialogs, '')::text AS browser_dialogs, sb.docker
+  coalesce(sb.browser_dialogs, '')::text AS browser_dialogs, sb.docker,
+  sb.network_revision, sb.network_applied_revision
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_egress_proxies ep ON ep.id=sb.egress_proxy_id AND ep.account_id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
@@ -797,7 +800,8 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(
   EXISTS (SELECT 1 FROM sandbox_named_volumes v WHERE v.writer_session_id=sandbox_sessions.id
            AND v.version_requested_at IS NOT NULL AND v.deleted_at IS NULL)::boolean AS volume_version_requested,
   coalesce(close_reason_code, '')::text AS close_reason_code, coalesce(close_reason_message, '')::text AS close_reason_message,
-  now()::timestamptz AS renewed_at;
+  now()::timestamptz AS renewed_at,
+  network_revision;
 
 -- name: MarkSandboxSessionResumed :execrows
 -- A resumed session is ready again (ADR-20261122132055 §2): its capture is
@@ -2599,6 +2603,57 @@ SELECT EXISTS (
     SELECT 1 FROM runtime_config_entries
     WHERE config_key='sandbox_cli_app_grants_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
 ) AS enabled;
+
+-- name: UpdateSandboxSessionNetwork :one
+-- ADR-20261210094342 §1–§3: apid replaces a live session's domain policy
+-- and, when replace_credentials, its brokered credentials, and bumps
+-- network_revision for agentd. A session whose VM is booting or running on
+-- a node that does not apply live updates is left alone (no row), and so is
+-- one whose revision moved since apid read it: the change was built from an
+-- older policy and would undo the newer one. A change that gives a booting or
+-- running VM credentials also needs a VM that can take a broker. The VM's
+-- flags hold only under the lease that recorded them (network_live_lease).
+-- A pausing VM may still run on if its pause is refused, so it counts as
+-- running.
+UPDATE sandbox_sessions SET egress_allow=sqlc.narg(egress_allow)::text[], egress_deny=sqlc.narg(egress_deny)::text[],
+  credentials_sealed=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_sealed)::bytea ELSE credentials_sealed END,
+  credentials_set=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_set)::text::uuid ELSE credentials_set END,
+  credentials=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials)::jsonb ELSE credentials END,
+  network_revision=network_revision+1, updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+ AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
+ AND (state NOT IN ('starting','resuming','ready','frozen','pausing') OR (network_live_update AND network_live_lease = lease_token))
+ AND network_revision=sqlc.arg(expected_revision)::bigint
+ AND (NOT sqlc.arg(adds_credentials)::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
+   OR (network_credentials_update AND network_live_lease = lease_token))
+RETURNING network_revision, state;
+
+-- name: GetSandboxSessionNetworkState :one
+-- ADR-20261210094342 §2: what apid waits on after a change. The VM's flags
+-- hold only under the lease that recorded them.
+SELECT state, network_revision, network_applied_revision,
+  coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
+  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update
+ FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: GetSandboxSessionNetworkPolicy :one
+-- ADR-20261210094342 §3: the policy agentd sends a running session's VM.
+SELECT network_revision, coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
+  coalesce(credentials_sealed, ''::bytea)::bytea AS credentials_sealed, coalesce(credentials_set::text, '')::text AS credentials_set
+ FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
+
+-- name: MarkSandboxSessionNetworkApplied :execrows
+-- ADR-20261210094342 §3: the revision the session's VM runs; it only rises.
+UPDATE sandbox_sessions SET network_applied_revision=greatest(network_applied_revision, least(sqlc.arg(revision)::bigint, network_revision)),
+  updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
+
+-- name: SetSandboxSessionNetworkLive :execrows
+-- ADR-20261210094342 §3: whether the VM's node applies live network updates.
+-- network_credentials_update: whether it can also take brokered credentials.
+UPDATE sandbox_sessions SET network_live_update=sqlc.arg(live)::boolean,
+  network_credentials_update=sqlc.arg(credentials)::boolean, network_live_lease=lease_token, updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
 
 -- name: GetSandboxCheckpointSource :one
 -- ADR-20261209094558 §1.1: the session a checkpoint names, locked so the

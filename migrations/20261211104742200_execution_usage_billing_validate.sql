@@ -1,8 +1,8 @@
--- filename: 20261211075709200_execution_usage_billing_validate.sql
+-- filename: 20261211104742200_execution_usage_billing_validate.sql
 -- migration-compat: expand
 --
 -- ADR-171 amendment 1, step 2: prove the wider usage checks added by
--- 20261211075709100 and drop the narrow ones they replace. Existing app and
+-- 20261211104742100 and drop the narrow ones they replace. Existing app and
 -- job rows satisfy both; only after this may a writer use meter_kind
 -- 'execution'.
 

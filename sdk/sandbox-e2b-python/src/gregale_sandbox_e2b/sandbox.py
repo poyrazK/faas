@@ -489,6 +489,34 @@ class Sandbox:
         """
         return list(self._conn.json("PUT", "/env", json_body={"env": envs}, timeout=request_timeout)["names"])
 
+    def update_network(
+        self,
+        allow: Optional[List[str]] = None,
+        deny: Optional[List[str]] = None,
+        credentials: Optional[List[Dict[str, Any]]] = None,
+        request_timeout: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Gregale only: changes the session's domain rules or brokered
+        credentials while it lives (ADR-20261210094342).
+
+        allow and deny replace the session's rules whole when either is
+        given; credentials replace its credentials whole, and [] removes
+        them. What is not given is kept. A running session applies the
+        change before this returns, cutting connections to addresses it no
+        longer allows; a paused one takes it when it resumes. Returns the
+        change: revision, applied ("live" or "next_start"), network and
+        credentials.
+        """
+        body: Dict[str, Any] = {}
+        if allow is not None or deny is not None:
+            body["network"] = {"allow": list(allow or []), "deny": list(deny or [])}
+        if credentials is not None:
+            body["credentials"] = list(credentials)
+        if not body:
+            raise InvalidArgumentException("give allow, deny or credentials")
+        # The control plane waits up to 20 s for the session to apply it.
+        return self._conn.control("PATCH", "/network", json_body=body, timeout=request_timeout or 30.0)
+
     def is_running(self) -> bool:
         try:
             return _is_live(self._conn.read())

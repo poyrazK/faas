@@ -1,0 +1,126 @@
+package agents
+
+// Live network updates (ADR-20261210094342 §3): apid replaces a session's
+// domain policy and credentials on its row and bumps network_revision;
+// agentd reads the policy for the session's VM and records the revision the
+// VM runs.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+// ErrSandboxNetworkRefused: the session has ended, or it runs on a node
+// that does not apply live network updates; nothing changed.
+var ErrSandboxNetworkRefused = errors.New("agents: sandbox network update refused")
+
+// ErrSandboxNetworkConflict: the session's network changed since the caller
+// read it at ExpectedRevision; nothing changed, and the caller reads again.
+var ErrSandboxNetworkConflict = errors.New("agents: sandbox network changed concurrently")
+
+// SandboxNetworkChange is a new policy for a session. Credentials change
+// only with ReplaceCredentials; then nil sealed credentials remove them.
+// ExpectedRevision is the revision the change was built from.
+type SandboxNetworkChange struct {
+	ExpectedRevision   int64
+	EgressAllow        []string
+	EgressDeny         []string
+	ReplaceCredentials bool
+	CredentialsSealed  []byte
+	CredentialsSet     string
+	Credentials        []api.SandboxCredentialView
+}
+
+// SandboxNetworkState is what apid waits on after a change.
+type SandboxNetworkState struct {
+	State           string
+	Revision        int64
+	AppliedRevision int64
+	LiveUpdate      bool
+	// CredentialsUpdate: the running VM can take brokered credentials.
+	CredentialsUpdate bool
+}
+
+// SandboxNetworkPolicy is the policy agentd sends a session's VM.
+type SandboxNetworkPolicy struct {
+	Revision          int64
+	EgressAllow       []string
+	EgressDeny        []string
+	CredentialsSealed []byte
+	CredentialsSet    string
+}
+
+// UpdateSandboxNetwork records c on session id and returns the new revision
+// and the session's state, then nudges the agentd replica that holds it.
+func (s *Store) UpdateSandboxNetwork(ctx context.Context, accountID, id string, c SandboxNetworkChange) (int64, string, error) {
+	params := sqlc.UpdateSandboxSessionNetworkParams{EgressAllow: optRules(c.EgressAllow), EgressDeny: optRules(c.EgressDeny),
+		ReplaceCredentials: c.ReplaceCredentials, ExpectedRevision: c.ExpectedRevision, SessionID: id, AccountID: accountID,
+		AddsCredentials: c.ReplaceCredentials && len(c.CredentialsSealed) > 0}
+	if c.ReplaceCredentials && len(c.CredentialsSealed) > 0 {
+		views, err := json.Marshal(c.Credentials)
+		if err != nil {
+			return 0, "", fmt.Errorf("encode sandbox credentials: %w", err)
+		}
+		params.CredentialsSealed, params.CredentialsSet, params.Credentials = c.CredentialsSealed, optText(c.CredentialsSet), views
+	}
+	row, err := s.q.UpdateSandboxSessionNetwork(ctx, s.pool, params)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if cur, rerr := s.SandboxNetworkState(ctx, accountID, id); rerr == nil && cur.Revision != c.ExpectedRevision {
+			return 0, "", ErrSandboxNetworkConflict
+		}
+		return 0, "", ErrSandboxNetworkRefused
+	}
+	if err != nil {
+		return 0, "", fmt.Errorf("update sandbox network: %w", err)
+	}
+	s.nudgeSandboxSession(ctx, id)
+	return row.NetworkRevision, row.State, nil
+}
+
+// SandboxNetworkState reads session id's network revisions.
+func (s *Store) SandboxNetworkState(ctx context.Context, accountID, id string) (SandboxNetworkState, error) {
+	row, err := s.q.GetSandboxSessionNetworkState(ctx, s.pool, sqlc.GetSandboxSessionNetworkStateParams{SessionID: id, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SandboxNetworkState{}, ErrNotFound
+	}
+	if err != nil {
+		return SandboxNetworkState{}, fmt.Errorf("read sandbox network state: %w", err)
+	}
+	return SandboxNetworkState{State: row.State, Revision: row.NetworkRevision, AppliedRevision: row.NetworkAppliedRevision,
+		LiveUpdate: row.NetworkLiveUpdate, CredentialsUpdate: row.NetworkCredentialsUpdate}, nil
+}
+
+// SandboxNetworkPolicy reads the policy of a session agentd holds.
+func (s *Store) SandboxNetworkPolicy(ctx context.Context, id, token string) (SandboxNetworkPolicy, error) {
+	row, err := s.q.GetSandboxSessionNetworkPolicy(ctx, s.pool, sqlc.GetSandboxSessionNetworkPolicyParams{SessionID: id, LeaseToken: token})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SandboxNetworkPolicy{}, ErrLeaseLost
+	}
+	if err != nil {
+		return SandboxNetworkPolicy{}, fmt.Errorf("read sandbox network policy: %w", err)
+	}
+	return SandboxNetworkPolicy{Revision: row.NetworkRevision, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny,
+		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet}, nil
+}
+
+// MarkSandboxNetworkApplied records that the session's VM runs revision.
+func (s *Store) MarkSandboxNetworkApplied(ctx context.Context, id, token string, revision int64) error {
+	n, err := s.q.MarkSandboxSessionNetworkApplied(ctx, s.pool, sqlc.MarkSandboxSessionNetworkAppliedParams{SessionID: id,
+		LeaseToken: token, Revision: revision})
+	return fenced(n, err, "mark sandbox network applied")
+}
+
+// SetSandboxNetworkLive records whether the session's VM applies live
+// network updates, and whether those can give it brokered credentials.
+func (s *Store) SetSandboxNetworkLive(ctx context.Context, id, token string, live, credentials bool) error {
+	n, err := s.q.SetSandboxSessionNetworkLive(ctx, s.pool, sqlc.SetSandboxSessionNetworkLiveParams{SessionID: id, LeaseToken: token,
+		Live: live, Credentials: live && credentials})
+	return fenced(n, err, "set sandbox network live")
+}
