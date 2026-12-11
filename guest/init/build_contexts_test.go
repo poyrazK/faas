@@ -1,8 +1,12 @@
 package main
 
 import (
+	"archive/tar"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -44,5 +48,74 @@ func TestExtractBuildContexts(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "none")); !os.IsNotExist(err) {
 		t.Fatalf("created a contexts root without contexts: %v", err)
+	}
+}
+
+// adr: 20261209221722 — a service context's staged image archive unpacks to
+// an OCI layout naming one image; entries outside it or links are refused.
+func TestUnpackServiceContexts(t *testing.T) {
+	root := t.TempDir()
+	digest := "sha256:" + strings.Repeat("a", 64)
+	writeTar(t, filepath.Join(root, "1.tar"), map[string]string{
+		"oci-layout": `{"imageLayoutVersion":"1.0.0"}`,
+		"index.json": `{"manifests":[{"digest":"` + digest + `"}]}`,
+		"blobs/sha256/" + strings.Repeat("a", 64): "{}",
+	})
+	m := api.BuildManifest{DockerfileBuild: &api.DockerfileBuildOptions{Contexts: []api.DockerfileBuildContext{
+		{Name: "a", Image: "alpine"}, {Name: "base", Service: "base"},
+	}}}
+	if err := unpackServiceContexts(m, root); err != nil {
+		t.Fatalf("unpackServiceContexts: %v", err)
+	}
+	if got, err := ociLayoutDigest(filepath.Join(root, "1")); err != nil || got != digest {
+		t.Fatalf("ociLayoutDigest = %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "1.tar")); !os.IsNotExist(err) {
+		t.Fatalf("archive kept after unpacking: %v", err)
+	}
+
+	for name, entries := range map[string]map[string]string{
+		"escape":     {"../evil": "x"},
+		"two images": {"index.json": `{"manifests":[{"digest":"` + digest + `"},{"digest":"` + digest + `"}]}`},
+		"no index":   {"oci-layout": "{}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeTar(t, filepath.Join(dir, "0.tar"), entries)
+			m := api.BuildManifest{DockerfileBuild: &api.DockerfileBuildOptions{Contexts: []api.DockerfileBuildContext{{Name: "base", Service: "base"}}}}
+			if err := unpackServiceContexts(m, dir); err == nil {
+				t.Fatal("unpackServiceContexts accepted a bad archive")
+			}
+		})
+	}
+	t.Run("missing archive", func(t *testing.T) {
+		m := api.BuildManifest{DockerfileBuild: &api.DockerfileBuildOptions{Contexts: []api.DockerfileBuildContext{{Name: "base", Service: "base"}}}}
+		if err := unpackServiceContexts(m, t.TempDir()); err == nil {
+			t.Fatal("unpackServiceContexts accepted a missing archive")
+		}
+	})
+}
+
+func writeTar(t *testing.T, path string, entries map[string]string) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(f)
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		body := entries[name]
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

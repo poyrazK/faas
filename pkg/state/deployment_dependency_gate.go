@@ -24,7 +24,15 @@ type DeploymentDependencyPin struct {
 	Service      string `json:"service"`
 	AppID        string `json:"app_id"`
 	DeploymentID string `json:"deployment_id"`
+	// Kind is "" for a dependency that must serve, or DependencyPinImage on a
+	// build gate for a service whose built image the build reads
+	// (ADR-20261209221722).
+	Kind string `json:"kind,omitempty"`
 }
+
+// DependencyPinImage pins the build of a service:<name> context: it waits
+// for that deployment's build to succeed, not for it to serve.
+const DependencyPinImage = "image"
 
 // DeploymentDependencyGate is also projected under stage_state.dependency_gate.
 // Its deadline starts when the candidate first presents its own readiness proof.

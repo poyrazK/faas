@@ -1255,6 +1255,10 @@ func runBuildOnce(m api.BuildManifest) error {
 		if err := extractBuildContexts(m.BuildContext, buildContextsRoot); err != nil {
 			return writeAndPoweroff(m, err, "")
 		}
+		// Images of other services (ADR-20261209221722) staged by builderd.
+		if err := unpackServiceContexts(m, api.DockerfileBuildServiceContextsDir); err != nil {
+			return writeAndPoweroff(m, err, "")
+		}
 		// The legacy packer wraps a self-contained source directory in one
 		// transport directory. Only flatten when the build context and
 		// working directory are the same; a workspace build must preserve

@@ -17,16 +17,32 @@ import (
 
 // DockerfileBuildContext is one named context. Exactly one source is set:
 // Local, a directory of the uploaded project or connected repository; Image, a
-// registry image (docker-image://); or URL, an HTTPS Git repository or
-// tarball.
+// registry image (docker-image://); URL, an HTTPS Git repository or tarball;
+// or Service, the image another service of the project builds
+// (ADR-20261209221722), which builderd stages as an OCI layout.
 type DockerfileBuildContext struct {
 	Name string `json:"name"`
 	// Local is slash-separated and relative to the source root: the project
 	// directory a CLI deploy uploads, or the repository root.
-	Local string `json:"local,omitempty"`
-	Image string `json:"image,omitempty"`
-	URL   string `json:"url,omitempty"`
+	Local   string `json:"local,omitempty"`
+	Image   string `json:"image,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Service string `json:"service,omitempty"`
 }
+
+// DockerfileBuildServiceContextsDir is where builderd stages the image
+// archive of each service context on the builder drive, as <index>.tar by
+// the context's index in DockerfileBuildOptions.Contexts.
+const DockerfileBuildServiceContextsDir = "/build/service-contexts"
+
+// DockerfileBuildServiceContextArchive is the staged archive of the service
+// context at index i.
+func DockerfileBuildServiceContextArchive(i int) string {
+	return DockerfileBuildServiceContextsDir + "/" + strconv.Itoa(i) + ".tar"
+}
+
+// dockerfileBuildServiceName is a Compose service name.
+var dockerfileBuildServiceName = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
 
 // DockerfileBuildContextsDir is the directory of a staged build archive that
 // holds its local contexts, one subdirectory per context, named by the
@@ -45,7 +61,7 @@ func ValidateDockerfileBuildContext(c DockerfileBuildContext) error {
 		return fmt.Errorf("build.additional_contexts name %q must be a lowercase image name", c.Name)
 	}
 	sources := 0
-	for _, source := range []string{c.Local, c.Image, c.URL} {
+	for _, source := range []string{c.Local, c.Image, c.URL, c.Service} {
 		if source != "" {
 			sources++
 		}
@@ -62,6 +78,11 @@ func ValidateDockerfileBuildContext(c DockerfileBuildContext) error {
 		}
 		if _, err := dockerfilebase.Canonical(c.Image); err != nil {
 			return fmt.Errorf("build.additional_contexts.%s: %q is not an image reference: %w", c.Name, c.Image, err)
+		}
+		return nil
+	case c.Service != "":
+		if !dockerfileBuildServiceName.MatchString(c.Service) {
+			return fmt.Errorf("build.additional_contexts.%s: %q is not a service name", c.Name, c.Service)
 		}
 		return nil
 	default:
@@ -131,8 +152,10 @@ func (o *DockerfileBuildOptions) LocalContextDirs() []string {
 }
 
 // ContextBuildKitArgs returns the buildctl flags for the named contexts.
-// localDir maps the local context at index i to its directory in the builder.
-func (o *DockerfileBuildOptions) ContextBuildKitArgs(localDir func(i int, c DockerfileBuildContext) string) []string {
+// localDir maps the local context at index i to its directory in the builder;
+// serviceLayout maps a service context to the OCI layout directory it was
+// unpacked to and the digest of its image manifest.
+func (o *DockerfileBuildOptions) ContextBuildKitArgs(localDir func(i int, c DockerfileBuildContext) string, serviceLayout func(i int, c DockerfileBuildContext) (dir, digest string)) []string {
 	if o == nil {
 		return nil
 	}
@@ -146,6 +169,10 @@ func (o *DockerfileBuildOptions) ContextBuildKitArgs(localDir func(i int, c Dock
 			argv = append(argv, "--opt", "context:"+c.Name+"=docker-image://"+c.Image)
 		case c.URL != "":
 			argv = append(argv, "--opt", "context:"+c.Name+"="+c.URL)
+		case c.Service != "":
+			name := DockerfileBuildContextLocalName(i)
+			dir, digest := serviceLayout(i, c)
+			argv = append(argv, "--oci-layout", name+"="+dir, "--opt", "context:"+c.Name+"=oci-layout://"+name+"@"+digest)
 		}
 	}
 	return argv
