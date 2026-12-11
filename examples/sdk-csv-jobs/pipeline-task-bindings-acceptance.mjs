@@ -93,7 +93,7 @@ async function generateBindings({ manifest, selector, home, env, pythonCommand, 
   const ts = join(cwd, "csv_task.mts");
   const py = join(cwd, "csv_task.py");
   const nodeCLI = [join(sdkRoot, "dist", "pipeline-task-types.js")];
-  const pythonCLI = ["-m", "faas_sdk.preview.pipeline_task_types"];
+  const pythonCLI = ["-m", "gregale.preview.pipeline_task_types"];
   const options = { cwd, env, timeout: 30000 };
   await writeFile(source, JSON.stringify(manifest));
   const commands = [

@@ -4,7 +4,7 @@
 `test_smoke.py` so a tweak lands in one place. The convention is
 `<use>-YYYY-MM-DD-<tag>`: callers pin a stable `Idempotency-Key`
 across retries, and the test fixture mirrors the CI-deploy pattern
-documented in `faas_sdk.idempotency` and the README's idempotency
+documented in `gregale.idempotency` and the README's idempotency
 contract.
 """
 

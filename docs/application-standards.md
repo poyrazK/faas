@@ -581,7 +581,7 @@ For example, `local.json` can contain:
 fresh enrollment read. SDK methods are `SetApplicationStandardLocalIntent`,
 `ApproveApplicationStandardException` and `RevokeApplicationStandardException`
 in Go, their lower-camel-case equivalents on Node's `OrgsService`, and the
-corresponding snake-case endpoints in Python's `faas_sdk.api.orgs`.
+corresponding snake-case endpoints in Python's `gregale.api.orgs`.
 
 Successful writes save intent or retained approval history. Changed intent
 queues installation and retains the last installed projection; it does not

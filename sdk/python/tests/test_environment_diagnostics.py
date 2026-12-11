@@ -5,7 +5,7 @@ import asyncio
 import httpx
 import pytest
 
-from faas_sdk.preview import FaaSClient
+from gregale.preview import FaaSClient
 
 
 def _page(status: str, *, sequence: int = 8) -> dict[str, object]:

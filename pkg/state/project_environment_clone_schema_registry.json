@@ -4862,6 +4862,7 @@
       "drain_completed_at",
       "drain_initiated_at",
       "edge_listener_heartbeat_at",
+      "forward_target_url",
       "gateway_target_url",
       "generation",
       "host_certificate",

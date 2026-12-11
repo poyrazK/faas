@@ -1,6 +1,6 @@
 import pytest
 
-from faas_sdk.preview.models import ObsRuntimeBuilds, ObsRuntimePostCaptureHealth
+from gregale.preview.models import ObsRuntimeBuilds, ObsRuntimePostCaptureHealth
 
 
 CLASSES = ("publication_pending", "activation_pending", "dependency_held", "compatibility_held",

@@ -6,8 +6,8 @@ import json
 import os
 from pathlib import Path
 
-from faas_sdk.job_runtime import JobContract, job_value_hash
-from faas_sdk.preview import (
+from gregale.job_runtime import JobContract, job_value_hash
+from gregale.preview import (
     CompensationActor,
     CompensationCommand,
     CompensationSourceStage,

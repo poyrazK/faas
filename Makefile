@@ -8,7 +8,7 @@ export GOOS GOARCH
 TLS_CUTOVER_MODE ?= dry-run
 PKGS    := ./...
 COVERAGE_DIR := coverage
-DAEMONS := apid profiled bridged gatewayd-public gatewayd-internal realtimed s3-gatewayd livequeryd mcp-bridged maild mail-report mail-metrics mail-feedback mailctl schedd vmmd pgproxyd dbbackupd vmmd-jail-helper vmmd-guestdisk vmmd-raw-bridge vmmd-tcp-bridge vmmd-udp-bridge vmmd-stream-bridge builderd imaged meterd githubd outboundd agentd agentproxyd edgednsd signd secretd neond hostage-gen
+DAEMONS := apid profiled bridged gatewayd-public gatewayd-internal realtimed s3-gatewayd livequeryd mcp-bridged maild mail-report mail-metrics mail-feedback mailctl schedd vmmd pgproxyd dbbackupd vmmd-jail-helper vmmd-guestdisk vmmd-raw-bridge vmmd-tcp-bridge vmmd-udp-bridge vmmd-stream-bridge builderd imaged meterd githubd outboundd agentd agentproxyd forwardd edgednsd signd secretd neond hostage-gen
 GOVULNCHECK_VERSION ?= 1.7.0
 # gregale is the customer-facing CLI; gregalectl is the
 # operator-only companion CLI (issue #911 / ADR-110 PR-6.5).
@@ -1941,19 +1941,19 @@ data-api-staging-smoke: ## Opt-in Data API staging check for candidate readiness
 	@bash scripts/ci/run-data-api-staging-canary.sh --mode smoke
 
 .PHONY: sdk-gen-python
-sdk-gen-python: ## Regenerate sdk/python/faas_sdk from api/openapi.yaml
+sdk-gen-python: ## Regenerate sdk/python/gregale from api/openapi.yaml
 	@cd sdk/python && .venv/bin/python scripts/gen.py
 
 .PHONY: sdk-gen-python-check
 sdk-gen-python-check: ## Regenerate + assert clean diff (CI's `sdk-gen-python` job)
 	@cd sdk/python && .venv/bin/python scripts/gen.py
-	@git diff --exit-code -- sdk/python/faas_sdk/
+	@git diff --exit-code -- sdk/python/gregale/
 
 .PHONY: sdk-gen-python-twice
 sdk-gen-python-twice: ## Determinism check: regen twice, must produce zero diff
 	@cd sdk/python && .venv/bin/python scripts/gen.py
 	@cd sdk/python && .venv/bin/python scripts/gen.py
-	@git diff --exit-code -- sdk/python/faas_sdk/
+	@git diff --exit-code -- sdk/python/gregale/
 	@echo "sdk-gen-python-twice: OK"
 
 .PHONY: sdk-gen
