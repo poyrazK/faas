@@ -114,6 +114,20 @@ type sandboxActivity struct {
 	volume            bool
 	volumeBackupEvery time.Duration
 	volumeBackingUp   atomic.Bool
+	// namedWriters are the named volumes the session writes
+	// (ADR-20261209094558 §2.4), backed up as versions every
+	// SandboxVolumeBackupSec and as it closes; namedBackingUp runs one
+	// periodic backup at a time.
+	namedWriters []namedVolumeWriter
+	// releaseNamed drops the session's read-only named volume versions
+	// once its VM is destroyed, whichever stream or timer destroys it: a
+	// VM kept for a reattach still has them open (ADR-20261209094558 §2.4).
+	releaseNamed   func()
+	namedBackingUp atomic.Bool
+	// namedVersionWanted: agentd asked for a version now
+	// (RunSandboxVolumeVersion); the background backup takes one more,
+	// marked requested, once any backup already running ends.
+	namedVersionWanted atomic.Bool
 	// forking runs one fork capture at a time (ADR-20261122132055 §3).
 	forking atomic.Bool
 	// gone: a pause captured and destroyed the VM; detached: its stream
@@ -278,6 +292,11 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		opErr = problem
 		return grpcerr.ToStatus(problem)
 	}
+	namedVolumes, problem := namedVolumesFromProto(first.GetStart())
+	if problem != nil {
+		opErr = problem
+		return grpcerr.ToStatus(problem)
+	}
 	profile := first.GetStart().GetBrowserProfile()
 	// A browser profile goes with a browser session, a desktop profile with
 	// a desktop (ADR-20261124075005 amendment 10), and neither with a task.
@@ -309,6 +328,27 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 			opErr = err
 			return err
 		}
+	}
+	var namedWriters []namedVolumeWriter
+	releaseNamed := func() {}
+	// vmKept: the VM was kept for a reattach, which releases the versions
+	// when it destroys the VM.
+	vmKept := false
+	if len(namedVolumes) > 0 {
+		writers, release, err := s.prepareNamedVolumes(ctx, &wake, namedVolumes)
+		if err != nil {
+			opErr = err
+			return err
+		}
+		releaseNamed = sync.OnceFunc(release)
+		// Deferred before the VM's destroy, so it runs after it: a reader's
+		// version is removed only once no VM has it open.
+		defer func() {
+			if !vmKept {
+				releaseNamed()
+			}
+		}()
+		namedWriters = writers
 	}
 	// The boot and the desktop's or browser's start commands, which fcvm
 	// runs over its own dial rather than SandboxCall, are in flight until
@@ -370,6 +410,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	act := newSandboxActivity(wake.SandboxID, wake.Plan)
 	act.accountID, act.owner = wake.AccountID, owner
 	act.volume, act.volumeBackupEvery = volumeGB > 0, volumeEvery
+	act.namedWriters, act.releaseNamed = namedWriters, releaseNamed
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
@@ -417,6 +458,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	// (ADR-20261122132055 §7).
 	if first.GetStart().GetDetachable() && task == nil && opErr != nil {
 		detached = s.detachSandbox(wake, act, sandboxVMM, wakeMethodFrom(inst.Method))
+		vmKept = detached
 	}
 	return opErr
 }
@@ -492,6 +534,12 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		defer t.Stop()
 		volumeTick = t.C
 	}
+	var namedTick <-chan time.Time
+	if len(act.namedWriters) > 0 {
+		t := time.NewTicker(namedVolumeBackupEvery())
+		defer t.Stop()
+		namedTick = t.C
+	}
 	// A session that keeps running is squeezed on a timer (ADR-20261205174347
 	// §5.1); an idle one is squeezed by its freeze.
 	var squeezeTick <-chan time.Time
@@ -505,6 +553,21 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 	finishClose := func() error {
 		if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 			return err
+		}
+		// The final versions go out before the stream ends: recording one
+		// releases its writer lease (ADR-20261209094558 §2.4).
+		if err := s.awaitNamedBackups(ctx, act, stream); err != nil {
+			return err
+		}
+		// The VM still runs: what the session wrote last is flushed to
+		// its drives before the final version reads them.
+		if len(act.namedWriters) > 0 {
+			s.syncSandboxGuest(ctx, instance, act)
+		}
+		for _, ev := range s.backupNamedVolumes(ctx, act, true, false) {
+			if err := stream.Send(ev); err != nil {
+				return err
+			}
 		}
 		if act.usage != nil {
 			act.usageStopped = true
@@ -560,6 +623,18 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				// The VM is gone: its last records, then paused, end the
 				// stream (ADR-20261122132055 §2).
 				act.gone.Store(true)
+				// The VM is gone, so each named volume is as the capture
+				// left it: its pause version is what the resume restores
+				// (ADR-20261209094558 §2.5).
+				if err := s.awaitNamedBackups(ctx, act, stream); err != nil {
+					return err
+				}
+				for _, ev := range s.backupNamedVolumes(ctx, act, false, false) {
+					ev.GetVolumeBackup().Pause = true
+					if err := stream.Send(ev); err != nil {
+						return err
+					}
+				}
 				if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 					return err
 				}
@@ -575,6 +650,9 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				return stream.Send(paused)
 			case msg.GetFork() != nil:
 				ev = s.forkSandbox(ctx, instance, act, msg.GetFork())
+			case msg.GetVolumeVersion() != nil:
+				act.namedVersionWanted.Store(true)
+				s.backupNamedVolumesInBackground(ctx, instance, act)
 			case msg.GetPersistGrant() != nil:
 				act.persists.deliver(msg.GetPersistGrant().GetRequestId(), msg)
 			case msg.GetPersistRecorded() != nil:
@@ -598,6 +676,8 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			}
 		case <-volumeTick:
 			s.backupSandboxVolume(ctx, act)
+		case <-namedTick:
+			s.backupNamedVolumesInBackground(ctx, instance, act)
 		case <-squeezeTick:
 			// Synchronous, so it never races this loop's freeze; a close
 			// saving its profile needs the guest's memory as it is.

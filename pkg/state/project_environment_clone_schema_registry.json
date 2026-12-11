@@ -19893,6 +19893,8 @@
       "browser_dialogs",
       "browser_profile_id",
       "browser_profile_mode",
+      "checkpoint_id",
+      "checkpoint_requested_at",
       "close_reason_code",
       "close_reason_message",
       "close_requested_at",
@@ -20006,6 +20008,7 @@
       "account_id",
       "created_at",
       "latest_backup_id",
+      "node_copy_deleted_at",
       "node_id",
       "session_id",
       "size_gb",
@@ -20027,6 +20030,100 @@
       "size_bytes",
       "state",
       "uploaded_bytes"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_checkpoints",
+    "columns": [
+      "account_id",
+      "browser",
+      "capture_id",
+      "created_at",
+      "deleted_at",
+      "docker",
+      "id",
+      "image_ref",
+      "kind",
+      "labels",
+      "name",
+      "network_mode",
+      "outcome_code",
+      "outcome_message",
+      "preset",
+      "ram_mb",
+      "ready_at",
+      "source_session_id",
+      "state",
+      "updated_at",
+      "vcpu",
+      "volume_gb"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_checkpoint_volumes",
+    "columns": [
+      "account_id",
+      "checkpoint_id",
+      "created_at",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_named_volumes",
+    "columns": [
+      "account_id",
+      "copy_from_version_id",
+      "created_at",
+      "deleted_at",
+      "id",
+      "labels",
+      "latest_version_id",
+      "name",
+      "node_id",
+      "size_gb",
+      "updated_at",
+      "version_requested_at",
+      "writer_session_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_named_volume_versions",
+    "columns": [
+      "account_id",
+      "created_at",
+      "data_chunks",
+      "deleted_at",
+      "id",
+      "node_id",
+      "reason",
+      "session_id",
+      "size_bytes",
+      "state",
+      "stored_at",
+      "uploaded_bytes",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_session_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "mode",
+      "mount_path",
+      "pause_version_missing_at",
+      "position",
+      "session_id",
+      "version_id",
+      "volume_id"
     ],
     "kind": "operational"
   },

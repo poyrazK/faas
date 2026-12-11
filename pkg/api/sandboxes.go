@@ -392,6 +392,15 @@ type CreateSandboxRequest struct {
 	// preset; the session is queued until the image is cached (the
 	// image-run cache, ImageRunCachedImages).
 	Image string `json:"image,omitempty"`
+	// Checkpoint starts the session from a ready checkpoint, by id or name
+	// (ADR-20261209094558 §1.1): it restores the checkpoint's memory and
+	// disk, and takes its source's shape, so the request names no preset,
+	// image, template, size, network or snapshot of its own.
+	Checkpoint string `json:"checkpoint,omitempty"`
+	// Volumes attaches named volumes (ADR-20261209094558 §2.3): one
+	// read-write, or a stored version read-only. At most
+	// SandboxVolumeAttachMax.
+	Volumes []SandboxVolumeAttach `json:"volumes,omitempty"`
 	// Template boots the session from a sandbox template's newest finished
 	// build in place of a preset or image.
 	Template string `json:"template,omitempty"`
@@ -896,6 +905,12 @@ type Sandbox struct {
 	Durability        string     `json:"durability,omitempty"`
 	ResumedCold       bool       `json:"resumed_cold,omitempty"`
 	ForkedFrom        string     `json:"forked_from,omitempty"`
+	// CheckpointID is the checkpoint the session started from
+	// (ADR-20261209094558 §1.4).
+	CheckpointID string `json:"checkpoint_id,omitempty"`
+	// Volumes are the named volumes the session attached at create
+	// (ADR-20261209094558 §2.3), on GET /v1/sandboxes/{id} only.
+	Volumes []SandboxVolumeAttachment `json:"volumes,omitempty"`
 	// CreatedByKeyID is the API key that created the session; absent for a
 	// sign-in (ADR-20261209153953 §1).
 	CreatedByKeyID string `json:"created_by_key_id,omitempty"`
