@@ -1164,7 +1164,11 @@ func (s *server) updateJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 		return
 	}
 	var updated state.Job
-	if schedulePatch != nil || timezonePatch != nil || req.SchedulePolicy != nil || req.FailureRules != nil {
+	if jobUpdateOnlyPrefix(req) {
+		// A prefix change leaves the job row alone, so it is allowed while
+		// runs are active: runs already accepted keep the spec they listed.
+		updated = j
+	} else if schedulePatch != nil || timezonePatch != nil || req.SchedulePolicy != nil || req.FailureRules != nil {
 		updater, ok := s.store.(state.JobScheduleUpdateStore)
 		if !ok {
 			api.WriteProblem(w, api.ErrCapacity("scheduled job updates are unavailable"))

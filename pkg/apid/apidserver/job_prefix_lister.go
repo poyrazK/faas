@@ -34,7 +34,9 @@ type errJobPrefixTerminal struct{ code, detail string }
 
 func (e errJobPrefixTerminal) Error() string { return e.code + ": " + e.detail }
 
-func jobPrefixTerminal(code, detail string) error { return errJobPrefixTerminal{code: code, detail: detail} }
+func jobPrefixTerminal(code, detail string) error {
+	return errJobPrefixTerminal{code: code, detail: detail}
+}
 
 // runJobPrefixLister claims and lists prefix runs until ctx ends.
 func (s *server) runJobPrefixLister(ctx context.Context) {
@@ -45,7 +47,10 @@ func (s *server) runJobPrefixLister(ctx context.Context) {
 	tick := time.NewTicker(jobPrefixListTick)
 	defer tick.Stop()
 	for {
-		for i := 0; i < jobPrefixListPerTick && s.listOneJobPrefix(ctx, st); i++ {
+		for i := 0; i < jobPrefixListPerTick; i++ {
+			if !s.listOneJobPrefix(ctx, st) {
+				break
+			}
 		}
 		select {
 		case <-ctx.Done():

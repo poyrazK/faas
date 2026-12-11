@@ -59,38 +59,60 @@ read the bucket. The bucket must be `ready` and in the caller's account.
 
 ### 2. Listing happens after the run is accepted
 
-A prefix run is created with status `listing` and no tasks. The request
-returns at once (201, the run, `status: listing`). Listing 100,000 objects
+A prefix run is accepted before anything is listed. Listing 100,000 objects
 takes too long to hold an HTTP request open, and cron runs are created by
 schedd, which has no object storage provider.
 
-apid's prefix-run lister claims `listing` runs under a lease (one at a time
-per run, retried with backoff on provider errors) and then:
+Acceptance writes a `job_prefix_listings` row, not a run. The row reserves
+the run's ID and keeps the spec and the run request apid accepted. The
+request returns at once: 201 and the run, with `aggregate_status: listing`
+and `input_listing.status: listing`. Run reads, run lists and cancel
+understand a run that is still only a listing. The `job_runs` table and its
+CHECKs are unchanged: a `listing` status there would break the N-1
+scheduler, and a run with zero tasks breaks `tasks >= 1`.
 
-1. Lists the prefix page by page (`ObjectV2Lister`, or the version lister
-   on a versioned bucket, §3), applying `include`, the size bounds,
-   `modified_after` and the incremental checkpoint (§6).
+apid's prefix lister claims due listings under a lease (`FOR UPDATE SKIP
+LOCKED`; a lapsed lease is reclaimed) and then:
+
+1. Lists the prefix page by page (the provider listing, or the version
+   listing on a versioned bucket, §3), applying `include`, the size bounds,
+   `modified_after` and the incremental checkpoint (§6). Each provider
+   request is recorded like a customer's request. A listing reads at most
+   `api.JobPrefixMaxScannedPerRun` (1,000,000) objects before filters.
 2. Removes objects whose output already exists (§4).
 3. Refuses a selection larger than `api.JobPrefixMaxObjectsPerRun` (Hobby
-   1,000, Pro 25,000, Scale 100,000). The run fails with
+   1,000, Pro 25,000, Scale 100,000). The listing fails with
    `job_prefix_too_large`, the limit and the observed count. Nothing is
    truncated silently.
-4. In one transaction:
-   - writes the selection to `job_run_objects`, in key order, `(run_id,
-     ordinal, task_index, key, version_id, size, etag, last_modified)`;
-   - creates `ceil(n / per_task)` tasks;
-   - records `input_listed_at`, the counts (listed, selected, skipped as
-     existing) and the endpoint and region a task's SDK uses;
-   - moves the run to `queued`.
+4. Writes the selection to `job_run_objects` in key order: `(run_id,
+   ordinal, task_index, key, version_id, size, etag, last_modified)`. It
+   first deletes what an interrupted attempt wrote.
+5. Records the result on the listing: the counts (listed, selected, skipped
+   as existing), `listed_at` (when this listing started), and the bucket
+   name, endpoint and region a task's SDK uses.
+6. Creates the run with `JobRunCreate` under the reserved ID with
+   `ceil(n / per_task)` tasks. With `per_task: 1` each task gets the
+   object as its input (§5). A run that already exists, from an attempt
+   that stopped after this step, is kept.
+7. Marks the listing `listed`. With nothing selected it marks the listing
+   `empty`, and the run reads as `succeeded` with zero tasks; no run row is
+   created. This is the common incremental case.
 
-   With nothing selected, the run moves straight to `succeeded` with zero
-   tasks, which is the common incremental case.
+Every step is idempotent and every write is fenced by the lease, so a
+lister that dies mid-way is replaced safely.
 
 The task count still obeys `JobMaxTasksPerRun`: `per_task` must be large
-enough, otherwise the run fails with `job_prefix_too_many_tasks`, and the
-error names the `per_task` that would fit. A failed listing fails the run
-(`input_listing_failed`) with no tasks. Cancelling a run while it is
-`listing` stops the lister at its next page.
+enough, otherwise the listing fails with `job_prefix_too_many_tasks`, and
+the error names the `per_task` that would fit. A listing that keeps failing
+(provider errors, five attempts with backoff) fails with
+`input_listing_failed`. A failed listing reads as a `failed` run with no
+tasks. Cancelling a run while it lists marks the listing `cancelled`; the
+lister stops at its next page, and if it created the run in the meantime it
+cancels it.
+
+A prefix run cannot be submitted as an exclusive (locked) operation, and a
+prefix run cannot be replayed (`job_prefix_replay_unsupported`): a new run
+over the prefix with `skip_if_exists` does the remaining work.
 
 Listing is not billed. Tasks bill as job tasks do today.
 
@@ -159,19 +181,26 @@ plus `?versionId=` when pinned), and `GREGALE_INPUT_KEY`. A one-object task
 then needs no extra call.
 
 The capability is an HMAC under the scheduler's credential family, as for
-job operations (`operationJobCapability`). It is computed over a new tag,
-the run, the task index, the instance and the attempt's lease token. apid
+job operations. It is computed over its own tag
+(`job_prefix_runs.task_capability`), the run, the task index, the instance
+and the attempt's lease token. apid
 recomputes it and checks the task row: `claimed`, on that instance, lease
-unexpired, run not cancelled. AWS SDKs send it in the `Authorization`
-header.
+unexpired, run not cancelled. AWS SDKs send it as the raw `Authorization`
+header; `Bearer` is accepted too. Both runtime routes answer `no-store`.
 
 `GET .../objects` returns the task's objects in order: key, version ID,
 size, ETag and last modified. With `presign`, it also returns a presigned
-GET URL valid until the attempt's lease expires, and for at most an hour.
+GET URL for each object. apid signs it with a fresh run-scoped credential
+of the task, path-style against the public S3 endpoint, so the gateway
+meters it and refuses it once the attempt ends. It is valid until that
+credential expires (the lease, at most 30 minutes) and never longer than
+`api.JobPrefixPresignMaxTTL` (one hour).
 
 The credential is a row in `object_storage_workload_credentials` with
 `job_run_id` and `task_index` set and no `caller_app_id`. A CHECK requires
-exactly one of the two callers. Its access key keeps the `GRGW` prefix, so
+exactly one of the two callers (added `NOT VALID`, validated by the next
+migration). It acts for the bucket's own app (`ManagedAppID`), so it never
+reaches bucket settings. Its access key keeps the `GRGW` prefix, so
 the gateway's resolution routing is unchanged. The resolve query gains the
 job branch described above. A new `write_key_prefix` column carries
 `output_prefix`.
@@ -180,8 +209,9 @@ job branch described above. A new `write_key_prefix` column carries
 
 A job's stored `input_prefix` may set `incremental: true`. Its runs, cron or
 manual, then select only objects last modified at or after the job's
-checkpoint. The checkpoint is the `input_listed_at` of the most recent
-prefix run of that job that finished `succeeded`. It moves only on success,
+checkpoint. The checkpoint is the latest `listed_at` among the job's
+listings that ended `empty`, or `listed` with a run that `succeeded`, after
+the job's last checkpoint reset. It moves only on success,
 so a failed run's objects are offered again. Delivery is at least once: an
 object written in the same instant as a listing may be processed twice. A
 job without a checkpoint processes the whole prefix on its first run.
@@ -213,11 +243,14 @@ Credentials without a write prefix are unchanged.
 - **API:** `input_prefix` on run creation and on jobs. Runs report
   `input_listing` (status, listed, selected, skipped_existing, listed_at,
   error). Two runtime routes serve objects and credentials.
-- **CLI:** `gregale job run <job> --prefix obj://… [--include G]…
+- **CLI:** `gregale job run <job> --prefix APP/BUCKET/PREFIX [--match G]…
   [--min-size N] [--max-size N] [--modified-after T] [--skip-if-exists T]
-  [--per-task N] [--output-prefix P] [--presign]`. `--bucket NAME [--app
-  APP] --prefix P` resolves the URI. `gregale job create|update` takes the
-  same flags plus `--incremental` and `--reset-checkpoint`.
+  [--per-task N] [--output-prefix P] [--presign]`. App and bucket may be
+  names or IDs, or the whole reference an `obj://` URI. (`--match`, because
+  `job run --include` already filters collected artifacts.) `gregale job
+  update` takes the same flags with `--input-prefix`, plus `--incremental`,
+  `--clear-input-prefix` and `--reset-checkpoint`. `job run` without a task
+  selection runs over the job's stored prefix.
 - **gregale.yaml:** a job's `input_prefix:` block, with the same fields.
 - **Docs:** `docs/jobs.md` gets a "Jobs over a bucket prefix" section.
 - **Journey:** `TestJobOverBucketPrefix` uploads objects, runs a
@@ -240,9 +273,15 @@ Replaying a prefix run's failed inputs is refused at first
   N-1 gateway's resolve query requires an app, so it refuses job
   credentials (fails closed) until the control plane is upgraded. Deploy
   order is data, then control plane.
-- schedd's cron path writes runs in `listing` status. A run stays in
-  `listing` until apid lists it, so apid being down delays cron prefix runs
-  but doesn't lose them.
+- schedd's cron path writes a listing, not a run, for a job with a stored
+  prefix, as it already writes scheduled runs. The listing's ID is derived
+  from the occurrence, so a tick retried before the cursor advanced finds
+  the same listing. A run stays a listing until apid lists it, so apid
+  being down delays cron prefix runs but doesn't lose them. Scheduled
+  prefix runs do not carry the occurrence metadata that ordinary scheduled
+  runs record (`scheduled_for`); that is a follow-up.
+- A task needs `GREGALE_API_URL`; a scheduler without one refuses to start
+  a prefix run's tasks (`job_prefix_context_unavailable`).
 
 ## Alternatives considered
 

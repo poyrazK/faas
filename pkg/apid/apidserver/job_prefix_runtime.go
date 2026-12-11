@@ -30,14 +30,30 @@ func jobPrefixRuntimeRefused(w http.ResponseWriter) {
 		"the capability does not name a live attempt of this task"))
 }
 
-// presentedTaskCapability reads the Authorization header: the raw token
-// (as AWS container credential clients send it) or a Bearer token.
-func presentedTaskCapability(r *http.Request) string {
-	h := strings.TrimSpace(r.Header.Get("Authorization"))
-	if after, ok := strings.CutPrefix(h, "Bearer "); ok {
-		return strings.TrimSpace(after)
+// presentedTaskCapabilities reads the Authorization headers: the raw token
+// (as AWS container credential clients send it) or a Bearer token. A client
+// that also sends an account token sends two headers; each is tried.
+func presentedTaskCapabilities(r *http.Request) []string {
+	var out []string
+	for _, h := range r.Header.Values("Authorization") {
+		h = strings.TrimSpace(h)
+		if after, ok := strings.CutPrefix(h, "Bearer "); ok {
+			h = strings.TrimSpace(after)
+		}
+		if h != "" && len(out) < 2 {
+			out = append(out, h)
+		}
 	}
-	return h
+	return out
+}
+
+func taskCapabilityMatches(rt state.JobTaskRuntime, presented []string) bool {
+	for _, p := range presented {
+		if state.JobPrefixTaskCapabilityMatches(rt, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // jobPrefixTask authenticates a runtime request. It writes the problem and
@@ -47,14 +63,14 @@ func (s *server) jobPrefixTask(w http.ResponseWriter, r *http.Request) (jobPrefi
 	var scope jobPrefixTaskScope
 	st, ok := s.jobPrefixStore()
 	index, err := strconv.Atoi(r.PathValue("index"))
-	presented := presentedTaskCapability(r)
-	if !ok || err != nil || index < 0 || presented == "" {
+	presented := presentedTaskCapabilities(r)
+	if !ok || err != nil || index < 0 || len(presented) == 0 {
 		jobPrefixRuntimeRefused(w)
 		return scope, false
 	}
 	ctx := r.Context()
 	scope.runtime, err = st.JobTaskRuntime(ctx, r.PathValue("run"), index)
-	if err != nil || !scope.runtime.Live(time.Now()) || !state.JobPrefixTaskCapabilityMatches(scope.runtime, presented) {
+	if err != nil || !scope.runtime.Live(time.Now()) || !taskCapabilityMatches(scope.runtime, presented) {
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrInvalidArgument) {
 			s.log.Error("job task runtime lookup failed", "run", r.PathValue("run"), "err", err)
 		}

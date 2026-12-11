@@ -345,6 +345,15 @@ func (s *server) storeJobInputPrefix(ctx context.Context, acct state.Account, jo
 	return nil
 }
 
+// jobUpdateOnlyPrefix reports whether a job update changes only the stored
+// prefix or its checkpoint.
+func jobUpdateOnlyPrefix(req api.UpdateJobRequest) bool {
+	return (req.InputPrefix != nil || req.ClearInputPrefix || req.ResetCheckpoint) &&
+		req.SchedulePolicy == nil && req.FailureRules == nil && req.ImageRef == nil && req.Command == nil &&
+		req.EnvOverrides == nil && req.RAMMB == nil && req.TaskTimeoutSec == nil && req.MaxParallelism == nil &&
+		req.RetryMax == nil && req.Status == nil && req.Schedule == nil && req.Timezone == nil
+}
+
 // jobInputPrefixResponse adds a job's stored prefix to its response.
 func (s *server) jobInputPrefixResponse(ctx context.Context, acct state.Account, resp *api.JobResponse) {
 	st, ok := s.jobPrefixStore()
