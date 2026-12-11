@@ -282,7 +282,7 @@ func sandboxActionFromProto(a *scheddpb.SandboxRunAction) *sched.SandboxAction {
 		Desktop: desktopActionFromProto(a.GetDesktop()), MCPTool: a.GetMcpTool(), MCPArguments: a.GetMcpArguments(),
 		Capture: sandboxCaptureFromProto(a.GetCapture()), Dialog: sandboxDialogFromProto(a.GetDialog()),
 		StorageState: sandboxStorageStateFromProto(a.GetStorageState()), Exec: sandboxExecFromProto(a.GetExec()),
-		FullPage: a.GetFullPage(), PDF: a.GetPdf()}
+		FullPage: a.GetFullPage(), PDF: a.GetPdf(), ExtractSelector: a.GetExtractSelector()}
 }
 
 // sandboxStorageStateFromProto is a storage state action's workspace file
