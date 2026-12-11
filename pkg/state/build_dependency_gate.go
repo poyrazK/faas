@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -33,28 +34,33 @@ func newBuildDependencyGate(candidate Deployment, pins []DeploymentDependencyPin
 	if len(pins) == 0 {
 		return nil, nil
 	}
-	if len(pins) > api.ProjectMigrationMaxServices || candidate.EnvironmentWorkloadHeld() || normalizedDeploymentScope(candidate.Scope) != api.DefaultEnvScope ||
+	// A migration's API pins wait in the default scope; image pins
+	// (ADR-20261209221722) come from a project apply into any environment.
+	imagesOnly := !slices.ContainsFunc(pins, func(p DeploymentDependencyPin) bool { return p.Kind != DependencyPinImage })
+	if len(pins) > api.ProjectMigrationMaxServices || (!imagesOnly && (candidate.EnvironmentWorkloadHeld() || normalizedDeploymentScope(candidate.Scope) != api.DefaultEnvScope)) ||
 		(candidate.Kind != DeploymentKindTarball && candidate.Kind != DeploymentKindDockerfile && candidate.Kind != DeploymentKindGitHub) {
 		return nil, ErrInvalidArgument
 	}
-	seen := map[string]bool{}
+	seen := map[DeploymentDependencyPin]bool{}
 	for _, p := range pins {
-		if p.Service == "" || !validStandardResourceRead(p.AppID, p.DeploymentID) || p.AppID == candidate.AppID || p.DeploymentID == candidate.ID || seen[p.Service] {
+		key := DeploymentDependencyPin{Service: p.Service, Kind: p.Kind}
+		if p.Service == "" || (p.Kind != "" && p.Kind != DependencyPinImage) || !validStandardResourceRead(p.AppID, p.DeploymentID) || p.AppID == candidate.AppID || p.DeploymentID == candidate.ID || seen[key] {
 			return nil, ErrInvalidArgument
 		}
-		seen[p.Service] = true
+		seen[key] = true
 	}
 	pins = slices.Clone(pins)
 	slices.SortFunc(pins, func(a, b DeploymentDependencyPin) int {
-		if a.Service < b.Service {
-			return -1
+		if c := strings.Compare(a.Service, b.Service); c != 0 {
+			return c
 		}
-		if a.Service > b.Service {
-			return 1
-		}
-		return 0
+		return strings.Compare(a.Kind, b.Kind)
 	})
-	gate := &BuildDependencyGate{Dependencies: pins, Status: "waiting", Code: "build_dependency_not_ready", Blocker: "Waiting for the selected API deployments before building.", DeadlineAt: now.UTC().Add(api.ProjectMigrationBuildWaitTimeout)}
+	blocker := "Waiting for the selected API deployments before building."
+	if imagesOnly {
+		blocker = "Waiting for the services whose images this build reads."
+	}
+	gate := &BuildDependencyGate{Dependencies: pins, Status: "waiting", Code: "build_dependency_not_ready", Blocker: blocker, DeadlineAt: now.UTC().Add(api.ProjectMigrationBuildWaitTimeout)}
 	raw, err := json.Marshal(gate)
 	if err != nil || len(raw) > api.ProjectMigrationBuildGateMaxBytes {
 		return nil, ErrInvalidArgument
@@ -73,21 +79,64 @@ func BuildDependencyDigest(gate *BuildDependencyGate) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func evaluateBuildDependencies(gate BuildDependencyGate, now time.Time, lookup func(DeploymentDependencyPin) (Deployment, bool, error)) (BuildDependencyGate, error) {
+// buildDependencyTarget is a pinned deployment as a build gate sees it.
+type buildDependencyTarget struct {
+	Deployment
+	// Latest is false once a newer deployment of the app exists in the scope.
+	Latest bool
+	// Built reports a succeeded build of the deployment.
+	Built bool
+}
+
+// buildDependencyTimeout fails a gate whose wait expired.
+func buildDependencyTimeout(gate *BuildDependencyGate) {
+	gate.Status, gate.Code, gate.Blocker = "failed", "build_dependency_timeout", "The API wait expired. Check the connected APIs, then retry the affected migration services."
+	if !slices.ContainsFunc(gate.Dependencies, func(p DeploymentDependencyPin) bool { return p.Kind != DependencyPinImage }) {
+		gate.Blocker = "The wait for the services whose images this build reads expired. Check their builds, then deploy the project again."
+	}
+}
+
+// evaluateImagePin applies an image pin (ADR-20261209221722): ready once the
+// pinned deployment's build has succeeded. The pin names the exact build, so
+// a later deployment of that service does not change what this build reads.
+// It reports whether the gate ended.
+func evaluateImagePin(gate *BuildDependencyGate, pin DeploymentDependencyPin, target buildDependencyTarget) bool {
+	switch {
+	case target.ID == "":
+		gate.Status, gate.Code, gate.Blocker = "failed", "build_dependency_failed", fmt.Sprintf("Service %q, whose image this build reads, is unavailable. Deploy the project again.", pin.Service)
+	case target.Built:
+		return false
+	case target.Status.IsTerminal():
+		gate.Status, gate.Code, gate.Blocker = "failed", "build_dependency_failed", fmt.Sprintf("Service %q did not build, so this build, which reads its image, did not run. Fix its build, then deploy the project again.", pin.Service)
+	default:
+		gate.Status, gate.Code, gate.Blocker = "waiting", "build_dependency_not_ready", fmt.Sprintf("Waiting for service %q to build the image this build reads.", pin.Service)
+		return false
+	}
+	return true
+}
+
+func evaluateBuildDependencies(gate BuildDependencyGate, now time.Time, lookup func(DeploymentDependencyPin) (buildDependencyTarget, error)) (BuildDependencyGate, error) {
 	if gate.Status == "failed" {
 		return gate, nil
 	}
 	if gate.Status == "waiting" && !now.Before(gate.DeadlineAt) {
-		gate.Status, gate.Code, gate.Blocker = "failed", "build_dependency_timeout", "The API wait expired. Check the connected APIs, then retry the affected migration services."
+		buildDependencyTimeout(&gate)
 		gate.CheckAfter = time.Time{}
 		return gate, nil
 	}
 	gate.Status, gate.Code, gate.Blocker = "ready", "", ""
 	for _, pin := range gate.Dependencies {
-		dep, latest, err := lookup(pin)
+		target, err := lookup(pin)
 		if err != nil {
 			return gate, err
 		}
+		if pin.Kind == DependencyPinImage {
+			if evaluateImagePin(&gate, pin, target) {
+				return gate, nil
+			}
+			continue
+		}
+		dep, latest := target.Deployment, target.Latest
 		if dep.ID == "" {
 			gate.Status, gate.Code, gate.Blocker = "failed", "build_dependency_failed", fmt.Sprintf("API %q is unavailable. Fix it, then retry the affected migration services.", pin.Service)
 			return gate, nil
@@ -106,7 +155,7 @@ func evaluateBuildDependencies(gate BuildDependencyGate, now time.Time, lookup f
 	}
 	if gate.Status == "waiting" {
 		if !now.Before(gate.DeadlineAt) {
-			gate.Status, gate.Code, gate.Blocker = "failed", "build_dependency_timeout", "The API wait expired. Check the connected APIs, then retry the affected migration services."
+			buildDependencyTimeout(&gate)
 		} else {
 			gate.CheckAfter = now.UTC().Add(api.ProjectMigrationBuildWaitPoll)
 		}
@@ -165,19 +214,24 @@ func (m *MemStore) CheckBuildDependencies(_ context.Context, claim Build, now ti
 		return nil, ErrConflict
 	}
 	owner := m.apps[candidate.AppID]
-	updated, err := evaluateBuildDependencies(*gate, now, func(pin DeploymentDependencyPin) (Deployment, bool, error) {
+	updated, err := evaluateBuildDependencies(*gate, now, func(pin DeploymentDependencyPin) (buildDependencyTarget, error) {
 		target, ok := m.apps[pin.AppID]
 		dep, found := m.deployments[pin.DeploymentID]
 		if !ok || !found || !buildDependencyTargetAllowed(owner, target, candidate, dep, pin) {
-			return Deployment{}, false, nil
+			return buildDependencyTarget{}, nil
 		}
-		latest := true
+		out := buildDependencyTarget{Deployment: dep, Latest: true}
 		for _, other := range m.deployments {
 			if other.AppID == pin.AppID && normalizedDeploymentScope(other.Scope) == normalizedDeploymentScope(candidate.Scope) && other.Revision > dep.Revision {
-				latest = false
+				out.Latest = false
 			}
 		}
-		return dep, latest, nil
+		for _, b := range m.builds {
+			if b.DeploymentID == dep.ID && b.Status == BuildSucceeded {
+				out.Built = true
+			}
+		}
+		return out, nil
 	})
 	if err != nil {
 		return nil, err
@@ -196,5 +250,9 @@ func (m *MemStore) CheckBuildDependencies(_ context.Context, claim Build, now ti
 }
 
 func buildDependencyTargetAllowed(owner, target App, candidate, dep Deployment, pin DeploymentDependencyPin) bool {
-	return owner.ProjectID != "" && target.AccountID == owner.AccountID && target.ProjectID == owner.ProjectID && target.Status != AppDeleted && target.WorkloadName == pin.Service && target.ID != owner.ID && target.PreviewOfSlug == "" && owner.PreviewOfSlug == "" && target.WorkloadClass != WorkloadClassJob && target.Manifest.ExecutionMode != api.ExecutionModeJob && dep.AppID == target.ID && normalizedDeploymentScope(dep.Scope) == normalizedDeploymentScope(candidate.Scope) && !dep.EnvironmentWorkloadHeld()
+	// An image pin reads only the build, so the target may be a job or held
+	// by an environment; an API pin needs it to serve.
+	serves := pin.Kind == DependencyPinImage ||
+		(target.WorkloadClass != WorkloadClassJob && target.Manifest.ExecutionMode != api.ExecutionModeJob && !dep.EnvironmentWorkloadHeld())
+	return owner.ProjectID != "" && target.AccountID == owner.AccountID && target.ProjectID == owner.ProjectID && target.Status != AppDeleted && target.WorkloadName == pin.Service && target.ID != owner.ID && target.PreviewOfSlug == "" && owner.PreviewOfSlug == "" && serves && dep.AppID == target.ID && normalizedDeploymentScope(dep.Scope) == normalizedDeploymentScope(candidate.Scope)
 }

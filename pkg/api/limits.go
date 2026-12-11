@@ -22033,7 +22033,25 @@ const (
 	// DockerfileBuildContextURLMaxBytes caps one HTTPS context URL; a name and
 	// an image reference are capped by DockerfileBuildRefMaxBytes.
 	DockerfileBuildContextURLMaxBytes = 2048
+	// DockerfileBuildServiceImageMaxBytes caps the image archive of one
+	// service:<name> context that builderd stages for a build
+	// (ADR-20261209221722); the builder drive's scratch space holds it.
+	DockerfileBuildServiceImageMaxBytes int64 = 4 << 30
+	// DockerfileBuildServiceImagesMaxBytes caps the service:<name> images one
+	// build stages together: they sit on the builder drive beside the source,
+	// and the guest unpacks each one there.
+	DockerfileBuildServiceImagesMaxBytes int64 = 6 << 30
 )
+
+// BuildOnlyRetireAfter is how long a build-only deployment's kept image and
+// layer outlive the newer deployment that replaced it, once no unfinished
+// build reads them (ADR-20261209221722 amendment 2). It covers an apply that
+// pinned the old image just before the newer one finished.
+const BuildOnlyRetireAfter = time.Hour
+
+// BuildOnlyRetireBatch caps the build-only deployments one imaged GC tick
+// retires.
+const BuildOnlyRetireBatch = 50
 
 // SecretFilesMax caps the Compose secrets one service writes to
 // /run/secrets (ADR-20261023090000). guest-init sizes the tmpfs it mounts
