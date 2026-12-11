@@ -111,7 +111,7 @@ view: the SDK refresh error and the workload-identity and runtime-flags
 statuses. Subject units, ratio, percentile, bandit and segment results stay
 with the apidserver tests.
 `TestFlagsSDKs` runs the same contract against the Python and Go flags
-SDKs (`sdk/python/gregale/preview/flags.py`, `sdk/go`), each in its own
+SDKs (`sdk/python/gregale/flags.py`, `sdk/go`), each in its own
 one-service project built from the repository's source: the SDK's variant
 matches `flag inspect`, `track()` accepts a verified customer's conversion
 and drops nothing, and a kill serves the fallback until it is unset.

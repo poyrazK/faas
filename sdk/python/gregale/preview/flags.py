@@ -12,6 +12,9 @@ from typing import Any
 
 from .. import flags as _flags
 
+# Star imports resolve each name through __getattr__, so they warn too.
+__all__ = list(_flags.__all__)
+
 
 def __getattr__(name: str) -> Any:
     value = getattr(_flags, name)

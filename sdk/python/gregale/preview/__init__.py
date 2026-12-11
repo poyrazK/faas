@@ -162,6 +162,27 @@ from .._typed_jobs import JobRunOptions as JobRunOptions
 from .._typed_jobs import JobSubmitOptions as JobSubmitOptions
 from .._typed_jobs import TypedJob as TypedJob
 from .._typed_jobs import TypedJobRun as TypedJobRun
+from ..flags import (
+    GREGALE_CLIENT_COUNTRY_HEADER,
+    GREGALE_CLIENT_UA_FAMILY_HEADER,
+    GREGALE_FLAG_CONTEXT_HEADER,
+    GREGALE_FLAG_EVIDENCE_HEADER,
+    GREGALE_FLAG_KILLS_HEADER,
+    GREGALE_FLAG_PROPAGATION_HEADER,
+    AsyncGregaleFlagsTransport,
+    FlagDecision,
+    GregaleFlags,
+    GregaleFlagsMiddleware,
+    evaluate_flag,
+    evaluate_variant,
+    flag_bucket,
+    flag_subject_bucket,
+    flag_subject_variant_bucket,
+    flag_variant_bucket,
+    match_conditions,
+    parse_kills,
+    validate_bundle,
+)
 from ..job_runtime import JobCode as JobCode
 from ..job_runtime import JobContext as JobContext
 from ..job_runtime import JobContract as JobContract
@@ -176,6 +197,7 @@ from ..job_runtime import prepare_job_input as prepare_job_input
 from ..job_runtime import read_job_input as read_job_input
 from ..job_runtime import run_job_task as run_job_task
 from ..job_runtime import run_local_job_batch as run_local_job_batch
+from . import flags as flags  # deprecated alias of gregale.flags
 from ._binding_creation import (
     BindingVerificationCreationError,
     acreate_binding_verification_from_review,
@@ -492,27 +514,6 @@ from .files import (
     FileUploadResult,
     PathFileSource,
     file_source_digest,
-)
-from ..flags import (
-    GREGALE_CLIENT_COUNTRY_HEADER,
-    GREGALE_CLIENT_UA_FAMILY_HEADER,
-    GREGALE_FLAG_CONTEXT_HEADER,
-    GREGALE_FLAG_EVIDENCE_HEADER,
-    GREGALE_FLAG_KILLS_HEADER,
-    GREGALE_FLAG_PROPAGATION_HEADER,
-    AsyncGregaleFlagsTransport,
-    FlagDecision,
-    GregaleFlags,
-    GregaleFlagsMiddleware,
-    evaluate_flag,
-    evaluate_variant,
-    flag_bucket,
-    flag_subject_bucket,
-    flag_subject_variant_bucket,
-    flag_variant_bucket,
-    match_conditions,
-    parse_kills,
-    validate_bundle,
 )
 from .issues import IssueReporter
 from .job_pipeline_client import (
