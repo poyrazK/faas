@@ -191,8 +191,8 @@ type MCPListingStatusSpan struct {
 	// MaintenanceHours are hours in a readiness maintenance window; they
 	// are left out of the availability.
 	MaintenanceHours int `json:"maintenance_hours,omitempty"`
-	P50MS               int     `json:"p50_ms,omitempty"`
-	P95MS               int     `json:"p95_ms,omitempty"`
+	P50MS            int `json:"p50_ms,omitempty"`
+	P95MS            int `json:"p95_ms,omitempty"`
 }
 
 // MCPListingStatusDay is one UTC day of the strip.

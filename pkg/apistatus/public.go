@@ -37,7 +37,7 @@ func Public(hours []state.APIStatusHour, maint []state.APIStatusMaintenance, now
 	out := api.MCPListingStatus{
 		Window: api.MCPListingStatusSpan{Days: api.MCPListingStatusWindowDays, EnoughCalls: window.Enough,
 			MaintenanceHours: window.MaintenanceHours},
-		Days:   make([]api.MCPListingStatusDay, len(strip.Days)),
+		Days: make([]api.MCPListingStatusDay, len(strip.Days)),
 	}
 	if window.Enough {
 		out.Window.AvailabilityPercent = window.AvailabilityPercent
