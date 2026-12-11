@@ -166,7 +166,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261210083758: extract kind and sandbox_extractions.
 		"20261211163609100_sandbox_browser_extract.sql", "20261211163609200_sandbox_browser_extract_validate.sql",
 		// Kind CHECK v12: both kinds the two v11 migrations added.
-		"20261211191342100_sandbox_actions_kind_v12.sql", "20261211191342200_sandbox_actions_kind_v12_validate.sql"} {
+		"20261211191342100_sandbox_actions_kind_v12.sql", "20261211191342200_sandbox_actions_kind_v12_validate.sql",
+		// ADR-20261211201414: drag and check (kind CHECK v13).
+		"20261211205620100_sandbox_browser_form_actions.sql", "20261211205620200_sandbox_browser_form_actions_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

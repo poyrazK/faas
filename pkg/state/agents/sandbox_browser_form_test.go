@@ -4,6 +4,8 @@
 package agents_test
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -44,6 +46,32 @@ func TestValidateSandboxActionFormActions(t *testing.T) {
 		got := agents.ValidateSandboxAction(tc.kind, tc.a, api.SandboxNetworkWeb, 30)
 		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
 			t.Errorf("ValidateSandboxAction(%s, %+v) = %q, want %q", tc.kind, tc.a, got, tc.want)
+		}
+	}
+}
+
+// TestSandboxFormActionsAreStored holds the kind CHECK to drag and check and
+// keeps their fields in the action's args.
+func TestSandboxFormActionsAreStored(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{Browser: true, NetworkMode: "web"})
+	yes := true
+	for i, tc := range []struct {
+		kind string
+		args agents.SandboxActionArgs
+	}{
+		{api.SandboxBrowserActionDrag, agents.SandboxActionArgs{SandboxBrowserForm: api.SandboxBrowserForm{Selector: ".card", ToRef: 4}}},
+		{api.SandboxBrowserActionCheck, agents.SandboxActionArgs{Ref: 2, SandboxBrowserForm: api.SandboxBrowserForm{Checked: &yes}}},
+		{"click", agents.SandboxActionArgs{Ref: 3, Button: "right", SandboxBrowserForm: api.SandboxBrowserForm{ClickCount: 2}}},
+	} {
+		a, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, tc.kind, tc.args, fmt.Sprintf("form-%d", i), 10)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.kind, err)
+		}
+		if a.Kind != tc.kind || a.Args.Selector != tc.args.Selector || a.Args.ToRef != tc.args.ToRef || a.Args.Button != tc.args.Button ||
+			a.Args.ClickCount != tc.args.ClickCount || (a.Args.Checked == nil) != (tc.args.Checked == nil) {
+			t.Fatalf("%s stored %+v", tc.kind, a.Args)
 		}
 	}
 }
