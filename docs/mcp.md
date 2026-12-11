@@ -5649,10 +5649,11 @@ and structured output.
 
 Mutation completion and runtime verification are separate. Apply results and
 plan receipts include `verification` with a goal, value-free checks and exact
-resource IDs. When `verification.next` is present, call the indicated
-`gregale_verify_plan` with the original `plan_id`, respecting `after_seconds`.
-The tool performs one bounded set of passive reads; it does not repeat writes,
-wake an app or promote a staged deployment.
+resource IDs. When `verification.next` is present, call the indicated tool
+with its exact arguments, respecting `after_seconds`. Usually that is
+`gregale_verify_plan` with the original `plan_id`. The tool performs one
+bounded set of passive reads; it does not repeat writes, wake an app or promote
+a staged deployment.
 
 | Verification status | Meaning |
 |---|---|
@@ -5663,6 +5664,16 @@ wake an app or promote a staged deployment.
 | `blocked` | A prerequisite such as explicit promotion or an unchanged configuration revision is missing. |
 | `unknown` | The available evidence does not establish the goal. |
 | `not_required` | The stated goal, such as a committed change without a requested restart, needs no additional runtime check. |
+
+Some plans, including Free, have no per-app request telemetry, so app health
+for a fully serving release stays `unknown`. When every structural check
+passes and only the request check is plan-restricted, verification ends with
+`unknown` and the check reason `request_health_plan_restricted` instead of
+polling. Its `next` has no `after_seconds`: it names
+`gregale_verify_application_response` for the exact deployment, an active GET
+that can wake the app and run its code. Verification does not run that GET
+itself and never reports `verified` from deployment status alone. The same
+applies to restart verification.
 
 Restart verification follows the exact `wake_id`, then requires fresh passive
 health evaluated at or after restart processing completed. Configuration must
@@ -11127,6 +11138,11 @@ running generation with no starting, draining or retired resident rows;
 `completion_basis` explicitly limits this to residency, not queue processing,
 delivery acknowledgements or desired replica counts. A queued/running build
 cannot establish completion. Historical releases are not reported completed.
+On plans without per-app request telemetry, such as Free, a fully serving
+request release with otherwise clean health returns at once with
+`request_health_unobservable: true`, blocker `request_health_plan_restricted`
+and `completed: false`: more passive reads cannot observe request success.
+`gregale_verify_application_response` can check the deployment actively.
 
 `basis: sequential_passive_reads` means these independently collected facts are
 not an atomic snapshot. `blockers` contains fixed identifiers and `next_read`

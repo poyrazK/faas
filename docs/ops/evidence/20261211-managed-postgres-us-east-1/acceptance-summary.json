@@ -1,0 +1,304 @@
+{
+  "date": "2026-12-11",
+  "purpose": "Neon us-east-1 backend before production approval (ADR-20261028103115 amendment 1)",
+  "backend_id": "neon-production-use1",
+  "backend_fingerprint": "c11509d2d89b8185fcb3275e9052f3cec6e76d8ce283ede41f7cc7906b1ebfc4",
+  "spec": {
+    "Region": "us-east-1",
+    "PostgresMajor": 18,
+    "Class": "development",
+    "Availability": "single_zone",
+    "ScaleToZero": true,
+    "StorageLimitBytes": 1073741824,
+    "RestoreWindowSeconds": 86400
+  },
+  "artifact_version": 8,
+  "run_host": "bhs-1 (control plane; provider key stayed on the host)",
+  "provider_run": {
+    "started_at": "2026-12-11T11:11:54.818449474Z",
+    "completed_at": "2026-12-11T12:06:31.799537706Z",
+    "checks": [
+      {
+        "name": "provider_present",
+        "passed": true
+      },
+      {
+        "name": "resource_identity",
+        "passed": true
+      },
+      {
+        "name": "spec_valid",
+        "passed": true
+      },
+      {
+        "name": "capabilities_valid",
+        "passed": true
+      },
+      {
+        "name": "spec_supported",
+        "passed": true
+      },
+      {
+        "name": "provision",
+        "passed": true
+      },
+      {
+        "name": "provision_observed",
+        "passed": true
+      },
+      {
+        "name": "provision_idempotent",
+        "passed": true
+      },
+      {
+        "name": "provision_idempotent_identity",
+        "passed": true
+      },
+      {
+        "name": "inspect",
+        "passed": true
+      },
+      {
+        "name": "inspect_observed",
+        "passed": true
+      },
+      {
+        "name": "restore_source_identity",
+        "passed": true
+      },
+      {
+        "name": "usage",
+        "passed": true
+      },
+      {
+        "name": "usage_valid",
+        "passed": true
+      },
+      {
+        "name": "credentials_issue",
+        "passed": true
+      },
+      {
+        "name": "credentials_valid",
+        "passed": true
+      },
+      {
+        "name": "credentials_idempotent",
+        "passed": true
+      },
+      {
+        "name": "scale_to_zero_probe",
+        "passed": true
+      },
+      {
+        "name": "deletion_hold_probe",
+        "passed": true
+      },
+      {
+        "name": "credential_privileges_probe",
+        "passed": true
+      },
+      {
+        "name": "read_only_credentials_probe",
+        "passed": true
+      },
+      {
+        "name": "data_api_credentials_probe",
+        "passed": true
+      },
+      {
+        "name": "auth_credentials_probe",
+        "passed": true
+      },
+      {
+        "name": "compute_resize_probe",
+        "passed": true
+      },
+      {
+        "name": "compute_policy_probe",
+        "passed": true
+      },
+      {
+        "name": "restore_prepare",
+        "passed": true
+      },
+      {
+        "name": "restore",
+        "passed": true
+      },
+      {
+        "name": "restore_lineage",
+        "passed": true
+      },
+      {
+        "name": "restore_observed",
+        "passed": true
+      },
+      {
+        "name": "restore_ready",
+        "passed": true
+      },
+      {
+        "name": "restore_idempotent",
+        "passed": true
+      },
+      {
+        "name": "restore_idempotent_lineage",
+        "passed": true
+      },
+      {
+        "name": "restore_credentials_issue",
+        "passed": true
+      },
+      {
+        "name": "restore_credentials_valid",
+        "passed": true
+      },
+      {
+        "name": "restore_data_verified",
+        "passed": true
+      },
+      {
+        "name": "restore_credentials_isolated",
+        "passed": true
+      },
+      {
+        "name": "restore_credentials_revoke",
+        "passed": true
+      },
+      {
+        "name": "restore_delete",
+        "passed": true
+      },
+      {
+        "name": "restore_delete_complete",
+        "passed": true
+      },
+      {
+        "name": "restore_cleanup",
+        "passed": true
+      },
+      {
+        "name": "credentials_revoke",
+        "passed": true
+      },
+      {
+        "name": "delete",
+        "passed": true
+      },
+      {
+        "name": "delete_recovery",
+        "passed": true
+      },
+      {
+        "name": "delete_complete",
+        "passed": true
+      },
+      {
+        "name": "delete_recovery_complete",
+        "passed": true
+      }
+    ],
+    "scale_to_zero": {
+      "suspended": true,
+      "resumed": true,
+      "wake_latency_ms": 1207
+    },
+    "credential_privileges": {
+      "runtime_restricted": true,
+      "migration_separated": true,
+      "rotation_preserves_data": true
+    },
+    "credential_access": [
+      "read_write",
+      "read_only",
+      "migration",
+      "data_api",
+      "auth"
+    ],
+    "read_only_credentials": {
+      "restricted": true,
+      "password_recovered": true,
+      "rotation_preserves_data": true,
+      "revoked": true
+    },
+    "data_api_credentials": {
+      "schema_isolated": true,
+      "rls_enforced": true,
+      "password_recovered": true,
+      "rotation_preserves_data": true,
+      "revoked": true
+    },
+    "auth_credentials": {
+      "schema_owned": true,
+      "customer_isolated": true,
+      "password_recovered": true,
+      "rotation_preserves_data": true,
+      "revoked": true
+    },
+    "class_resize": true,
+    "scale_to_zero_update": true,
+    "storage_resize": false,
+    "major_upgrade": false,
+    "deletion_hold": {
+      "suspended_while_held": true,
+      "refused_while_held": true,
+      "resumed_after_release": true
+    }
+  },
+  "lifecycle": {
+    "checks": [
+      {
+        "name": "service_present",
+        "passed": true
+      },
+      {
+        "name": "binding_service_present",
+        "passed": true
+      },
+      {
+        "name": "lifecycle_identity",
+        "passed": true
+      },
+      {
+        "name": "lifecycle_access",
+        "passed": true
+      },
+      {
+        "name": "lifecycle_spec",
+        "passed": true
+      },
+      {
+        "name": "database_create",
+        "passed": true
+      },
+      {
+        "name": "database_ready",
+        "passed": true
+      },
+      {
+        "name": "binding_create",
+        "passed": true
+      },
+      {
+        "name": "binding_ready",
+        "passed": true
+      },
+      {
+        "name": "binding_delete",
+        "passed": true
+      },
+      {
+        "name": "database_delete",
+        "passed": true
+      }
+    ]
+  },
+  "staging_readiness": {
+    "ready": false,
+    "reasons": [
+      "approval_missing"
+    ]
+  },
+  "private_report_sha256": "d092a82dd1282ce6168c5b3e6ab093d31d718acc16544f58ee630f93d6e9ee7a"
+}

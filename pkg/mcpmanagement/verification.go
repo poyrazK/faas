@@ -142,9 +142,12 @@ func (m *management) verifyPlan(ctx context.Context, args planLookupArgs) (any, 
 	}
 	now := time.Now().UTC()
 	v.CheckedAt = &now
-	if v.Status == "verified" || v.Status == "failed" || v.Status == "blocked" || v.Status == "not_required" {
+	switch {
+	case v.Status == "verified" || v.Status == "failed" || v.Status == "blocked" || v.Status == "not_required":
 		v.Next = nil
-	} else if v.Next != nil {
+	case awaitsActiveCheck(v):
+		// Re-reading cannot change this answer; next is the active check.
+	case v.Next != nil:
 		seconds := int64(2)
 		v.Next.AfterSeconds = &seconds
 	}
@@ -230,7 +233,39 @@ func (m *management) verifyRestartHealth(ctx context.Context, t verificationTarg
 		v.Status, v.Checks[1].Status, v.Checks[1].Reason = "blocked", "blocked", "configuration_changed_during_verification"
 		return v, nil
 	}
-	return assessRestartHealth(v, health, completed), nil
+	v = assessRestartHealth(v, health, completed)
+	if v.Status == "unknown" && restartHealthPlanRestricted(health, completed) {
+		v = m.awaitActiveCheck(v, 1, t, health.LatestDeploymentID)
+	}
+	return v, nil
+}
+
+func restartHealthPlanRestricted(health api.AppHealthResponse, completed time.Time) bool {
+	evaluated, err := time.Parse(time.RFC3339Nano, health.EvaluatedAt)
+	return health.LatestDeploymentID != "" && err == nil && !evaluated.Before(completed) && watchedHealthPlanRestricted(health, health.LatestDeploymentID, time.Now())
+}
+
+// awaitActiveCheck ends verification for health the plan cannot observe
+// (ADR-20261103202626, amendment 2026-12-10). It never reports "verified":
+// next is an active GET on the exact deployment, not another poll.
+func (m *management) awaitActiveCheck(v Verification, check int, t verificationTarget, deploymentID string) Verification {
+	v.Status, v.Checks[check].Status, v.Checks[check].Reason = "unknown", "unknown", reasonRequestHealthPlanRestricted
+	args := map[string]any{"app": t.app, "deployment_id": deploymentID}
+	if scope := namedScope(t.scope); scope != "" {
+		args["project"], args["environment"] = t.project, scope
+	}
+	r := m.recoveryTool(Recovery{Action: "inspect"}, "gregale_verify_application_response", args)
+	v.Next = &r
+	return v
+}
+
+func awaitsActiveCheck(v Verification) bool {
+	for _, c := range v.Checks {
+		if c.Reason == reasonRequestHealthPlanRestricted {
+			return true
+		}
+	}
+	return false
 }
 
 func assessRestartHealth(v Verification, health api.AppHealthResponse, completed time.Time) Verification {
@@ -260,6 +295,8 @@ func (m *management) verifyRelease(ctx context.Context, t verificationTarget, v 
 		v.Status, v.Checks[0].Status, v.Checks[0].Reason = "verified", "verified", out.CompletionBasis
 	case out.Live && out.Deployment.TrafficPercent == 0 && out.Mode == api.ExecutionModeRequest:
 		v.Status, v.Checks[0].Status, v.Checks[0].Reason = "blocked", "blocked", "explicit_promotion_required"
+	case out.RequestHealthUnobservable:
+		v = m.awaitActiveCheck(v, 0, t, t.deploymentID)
 	}
 	if out.Mode == api.ExecutionModeWorker {
 		v.Goal = "worker_generation_residency"

@@ -104,7 +104,7 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		}
 	case "desktop_launch":
 		if !desktopApp.MatchString(a.App) {
-			return "launch needs app, a program name like firefox"
+			return "launch needs app, a program name like chromium"
 		}
 		if len(a.AppArgs) > api.SandboxDesktopAppArgsMax {
 			return fmt.Sprintf("launch takes at most %d app_args", api.SandboxDesktopAppArgsMax)

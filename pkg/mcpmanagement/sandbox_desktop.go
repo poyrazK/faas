@@ -110,7 +110,7 @@ type actSandboxDesktopArgs struct {
 	Amount        int      `json:"amount,omitempty" jsonschema:"scroll's wheel clicks, 1 to 50; default 3"`
 	Text          string   `json:"text,omitempty" jsonschema:"type's text, at most 4096 characters, entered as keystrokes; or element's set_text text; or, for a click kind without x and y, the text on the screen to click the middle of (it fails naming the places when the text is not on the screen or is there more than once)"`
 	Keys          []string `json:"keys,omitempty" jsonschema:"key's keys or chords pressed in order, e.g. [\"ctrl+l\"], [\"Return\"]; names like enter, esc, tab, backspace, up and ctrl, alt, shift, super work"`
-	App           string   `json:"app,omitempty" jsonschema:"launch's program, e.g. firefox, chromium, xfce4-terminal, mousepad"`
+	App           string   `json:"app,omitempty" jsonschema:"launch's program: chromium (the web browser), xfce4-terminal, mousepad (text editor) or thunar (file manager)"`
 	Args          []string `json:"args,omitempty" jsonschema:"launch's program arguments, at most 16 of at most 1024 bytes each"`
 	Target        string   `json:"target,omitempty" jsonschema:"open's file path or URL (at most 2048 bytes), opened with the desktop's default application; or choose_file's file path (~ is the home folder)"`
 	Ref           int      `json:"ref,omitempty" jsonschema:"element's [ref] from the last tree (ask for one with tree true); it holds until the next tree"`
@@ -739,7 +739,7 @@ func desktopActionArgv(a actSandboxDesktopArgs) ([][]string, error) {
 		return [][]string{append([]string{"key", "--"}, a.Keys...)}, nil
 	case "launch":
 		if !desktopApp.MatchString(a.App) {
-			return nil, invalid("invalid_argument", "launch needs app, a program name like firefox")
+			return nil, invalid("invalid_argument", "launch needs app, a program name like chromium")
 		}
 		if len(a.Args) > api.SandboxDesktopAppArgsMax {
 			return nil, invalid("invalid_argument", fmt.Sprintf("launch takes at most %d args", api.SandboxDesktopAppArgsMax))
