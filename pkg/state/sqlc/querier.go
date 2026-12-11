@@ -4308,15 +4308,45 @@ type Querier interface {
 	// either still materializing (a worker may be writing an unpublished
 	// attempt) or publishes exactly this key.
 	JobArtifactReferenced(ctx context.Context, db DBTX, arg JobArtifactReferencedParams) (bool, error)
+	JobInputPrefixDelete(ctx context.Context, db DBTX, arg JobInputPrefixDeleteParams) (int64, error)
+	JobInputPrefixGet(ctx context.Context, db DBTX, arg JobInputPrefixGetParams) (JobInputPrefixGetRow, error)
+	JobInputPrefixResetCheckpoint(ctx context.Context, db DBTX, arg JobInputPrefixResetCheckpointParams) (int64, error)
+	// Jobs over a bucket prefix (ADR-20261211103408).
+	JobInputPrefixUpsert(ctx context.Context, db DBTX, arg JobInputPrefixUpsertParams) error
 	JobInstancesInBillingWindow(ctx context.Context, db DBTX, arg JobInstancesInBillingWindowParams) ([]JobInstancesInBillingWindowRow, error)
+	// The checkpoint of an incremental job: the newest listing that ended with
+	// nothing to do, or whose run succeeded, after the last reset.
+	JobPrefixCheckpoint(ctx context.Context, db DBTX, jobID pgtype.UUID) (pgtype.Timestamptz, error)
+	JobPrefixListingCancel(ctx context.Context, db DBTX, arg JobPrefixListingCancelParams) (int64, error)
+	// Lease the oldest due listing. A lapsed lease is reclaimed.
+	JobPrefixListingClaim(ctx context.Context, db DBTX, arg JobPrefixListingClaimParams) (JobPrefixListingClaimRow, error)
+	JobPrefixListingFail(ctx context.Context, db DBTX, arg JobPrefixListingFailParams) (int64, error)
+	JobPrefixListingFinish(ctx context.Context, db DBTX, arg JobPrefixListingFinishParams) (int64, error)
+	// What schedd adds to a prefix run's task environment.
+	JobPrefixListingForDispatch(ctx context.Context, db DBTX, runID pgtype.UUID) (JobPrefixListingForDispatchRow, error)
+	JobPrefixListingGet(ctx context.Context, db DBTX, arg JobPrefixListingGetParams) (JobPrefixListingGetRow, error)
+	JobPrefixListingInsert(ctx context.Context, db DBTX, arg JobPrefixListingInsertParams) error
+	// The listing's outcome, written before the run is created, so a crash
+	// between the two resumes with the same objects and counts.
+	JobPrefixListingRecordResult(ctx context.Context, db DBTX, arg JobPrefixListingRecordResultParams) (int64, error)
+	JobPrefixListingRetry(ctx context.Context, db DBTX, arg JobPrefixListingRetryParams) (int64, error)
+	JobPrefixListingStillListing(ctx context.Context, db DBTX, arg JobPrefixListingStillListingParams) (bool, error)
+	JobPrefixListingsForJob(ctx context.Context, db DBTX, arg JobPrefixListingsForJobParams) ([]JobPrefixListingsForJobRow, error)
 	// ADR-1330: an interactive image run's session, read by schedd at dispatch.
 	JobRunAttachSession(ctx context.Context, db DBTX, runID pgtype.UUID) (JobRunAttachSessionRow, error)
+	JobRunObjectsDelete(ctx context.Context, db DBTX, runID pgtype.UUID) error
+	JobRunObjectsForTask(ctx context.Context, db DBTX, arg JobRunObjectsForTaskParams) ([]JobRunObjectsForTaskRow, error)
+	// One page of a run's selection as a JSON array; the lister writes at most
+	// 1,000 per call.
+	JobRunObjectsInsertBatch(ctx context.Context, db DBTX, arg JobRunObjectsInsertBatchParams) (int64, error)
 	// ADR-1330: the interactive job task an attach reaches, scoped to the account
 	// and job name, with the state and node of its current instance (if any).
 	JobTaskAttachTarget(ctx context.Context, db DBTX, arg JobTaskAttachTargetParams) (JobTaskAttachTargetRow, error)
 	// ADR-1163: the job task a live log stream follows, scoped to the account
 	// and job name, with the node of its current instance (if any).
 	JobTaskLogTarget(ctx context.Context, db DBTX, arg JobTaskLogTargetParams) (JobTaskLogTargetRow, error)
+	// The live attempt a runtime call presents a capability for.
+	JobTaskRuntimeAuthority(ctx context.Context, db DBTX, arg JobTaskRuntimeAuthorityParams) (JobTaskRuntimeAuthorityRow, error)
 	KeyedReplayAdvanceLane(ctx context.Context, db DBTX, arg KeyedReplayAdvanceLaneParams) error
 	KeyedReplayChild(ctx context.Context, db DBTX, id pgtype.UUID) (Invocation, error)
 	KeyedReplayChildID(ctx context.Context, db DBTX, parentInvocationID pgtype.UUID) (pgtype.UUID, error)
@@ -6810,10 +6840,13 @@ type Querier interface {
 	// owner rule object_storage_credential_live applies to compute keys. A grant
 	// that uses: drops is revoked by deleting the row (ObjectWorkloadCredentialDelete);
 	// one whose access or prefix changed is rescoped (ObjectWorkloadCredentialRegrant).
+	// A job task's credential has no caller app; it resolves while its attempt
+	// holds the lease, and carries a separate write prefix (ADR-20261211103408).
 	// A credential issued from a keyless binding (ADR-20261208152756) resolves
 	// only while that binding is active and keyless, with the binding's current
 	// permission and key prefix, so revoking or narrowing it applies at once.
 	ObjectWorkloadCredentialResolve(ctx context.Context, db DBTX, accessKeyID string) (ObjectWorkloadCredentialResolveRow, error)
+	ObjectWorkloadJobCredentialInsert(ctx context.Context, db DBTX, arg ObjectWorkloadJobCredentialInsertParams) error
 	ObjectWriteInsert(ctx context.Context, db DBTX, arg ObjectWriteInsertParams) error
 	ObjectWriteKeyFenced(ctx context.Context, db DBTX, arg ObjectWriteKeyFencedParams) (bool, error)
 	ObjectWriteProtectionBucketLock(ctx context.Context, db DBTX, id pgtype.UUID) error

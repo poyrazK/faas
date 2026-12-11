@@ -1,0 +1,141 @@
+-- Jobs over a bucket prefix (ADR-20261211103408).
+
+-- name: JobInputPrefixUpsert :exec
+INSERT INTO job_input_prefixes (job_id, account_id, spec, incremental)
+VALUES (sqlc.arg(job_id), sqlc.arg(account_id), sqlc.arg(spec), sqlc.arg(incremental))
+ON CONFLICT (job_id) DO UPDATE
+SET spec = EXCLUDED.spec, incremental = EXCLUDED.incremental, updated_at = now()
+WHERE job_input_prefixes.account_id = EXCLUDED.account_id;
+
+-- name: JobInputPrefixGet :one
+SELECT job_id, account_id, spec, incremental, checkpoint_reset_at
+FROM job_input_prefixes
+WHERE job_id = sqlc.arg(job_id) AND account_id = sqlc.arg(account_id);
+
+-- name: JobInputPrefixDelete :execrows
+DELETE FROM job_input_prefixes WHERE job_id = sqlc.arg(job_id) AND account_id = sqlc.arg(account_id);
+
+-- name: JobInputPrefixResetCheckpoint :execrows
+UPDATE job_input_prefixes SET checkpoint_reset_at = now(), updated_at = now()
+WHERE job_id = sqlc.arg(job_id) AND account_id = sqlc.arg(account_id);
+
+-- name: JobPrefixCheckpoint :one
+-- The checkpoint of an incremental job: the newest listing that ended with
+-- nothing to do, or whose run succeeded, after the last reset.
+SELECT COALESCE(max(l.listed_at), 'epoch'::timestamptz)::timestamptz AS checkpoint
+FROM job_prefix_listings l
+LEFT JOIN job_runs r ON r.id = l.run_id
+WHERE l.job_id = sqlc.arg(job_id)
+  AND (l.status = 'empty' OR (l.status = 'listed' AND r.aggregate_status = 'succeeded'))
+  AND l.listed_at > COALESCE((SELECT p.checkpoint_reset_at FROM job_input_prefixes p WHERE p.job_id = sqlc.arg(job_id)), 'epoch'::timestamptz);
+
+-- name: JobPrefixListingInsert :exec
+INSERT INTO job_prefix_listings (run_id, job_id, account_id, trigger_kind, spec, run_request)
+VALUES (sqlc.arg(run_id), sqlc.arg(job_id), sqlc.arg(account_id), sqlc.arg(trigger_kind), sqlc.arg(spec), sqlc.arg(run_request));
+
+-- name: JobPrefixListingClaim :one
+-- Lease the oldest due listing. A lapsed lease is reclaimed.
+UPDATE job_prefix_listings l
+SET lease_token = sqlc.arg(lease_token), lease_expires_at = sqlc.arg(lease_expires_at),
+    attempts = l.attempts + 1, listing_started_at = COALESCE(l.listing_started_at, now())
+WHERE l.run_id = (
+    SELECT d.run_id FROM job_prefix_listings d
+    WHERE d.status = 'listing' AND d.next_attempt_at <= now()
+      AND (d.lease_expires_at IS NULL OR d.lease_expires_at <= now())
+    ORDER BY d.next_attempt_at
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING l.run_id, l.job_id, l.account_id, l.trigger_kind, l.spec, l.run_request, l.attempts, l.created_at;
+
+-- name: JobPrefixListingRecordResult :execrows
+-- The listing's outcome, written before the run is created, so a crash
+-- between the two resumes with the same objects and counts.
+UPDATE job_prefix_listings
+SET listed_count = sqlc.arg(listed_count), selected_count = sqlc.arg(selected_count),
+    skipped_existing = sqlc.arg(skipped_existing), tasks = sqlc.arg(tasks),
+    bucket_name = sqlc.arg(bucket_name), endpoint = sqlc.arg(endpoint), region = sqlc.arg(region),
+    versioned = sqlc.arg(versioned), listed_at = sqlc.arg(listed_at)
+WHERE run_id = sqlc.arg(run_id) AND status = 'listing' AND lease_token = sqlc.arg(lease_token);
+
+-- name: JobPrefixListingFinish :execrows
+UPDATE job_prefix_listings
+SET status = sqlc.arg(status), finished_at = now(), lease_token = NULL, lease_expires_at = NULL
+WHERE run_id = sqlc.arg(run_id) AND status = 'listing' AND lease_token = sqlc.arg(lease_token)
+  AND sqlc.arg(status)::text IN ('listed', 'empty') AND listed_at IS NOT NULL;
+
+-- name: JobPrefixListingFail :execrows
+UPDATE job_prefix_listings
+SET status = 'failed', finished_at = now(), lease_token = NULL, lease_expires_at = NULL,
+    error_code = sqlc.arg(error_code), error_detail = sqlc.narg(error_detail)
+WHERE run_id = sqlc.arg(run_id) AND status = 'listing' AND lease_token = sqlc.arg(lease_token);
+
+-- name: JobPrefixListingRetry :execrows
+UPDATE job_prefix_listings
+SET lease_token = NULL, lease_expires_at = NULL, next_attempt_at = sqlc.arg(next_attempt_at),
+    error_detail = sqlc.narg(error_detail)
+WHERE run_id = sqlc.arg(run_id) AND status = 'listing' AND lease_token = sqlc.arg(lease_token);
+
+-- name: JobPrefixListingCancel :execrows
+UPDATE job_prefix_listings
+SET status = 'cancelled', finished_at = now(), lease_token = NULL, lease_expires_at = NULL
+WHERE run_id = sqlc.arg(run_id) AND account_id = sqlc.arg(account_id) AND status = 'listing';
+
+-- name: JobPrefixListingStillListing :one
+SELECT (status = 'listing' AND lease_token = sqlc.arg(lease_token))::boolean AS listing
+FROM job_prefix_listings WHERE run_id = sqlc.arg(run_id);
+
+-- name: JobPrefixListingGet :one
+SELECT run_id, job_id, account_id, trigger_kind, spec, status, attempts, listed_count, selected_count,
+       skipped_existing, tasks, listing_started_at, listed_at, bucket_name, endpoint, region, versioned,
+       error_code, error_detail, created_at, finished_at
+FROM job_prefix_listings
+WHERE run_id = sqlc.arg(run_id) AND account_id = sqlc.arg(account_id);
+
+-- name: JobPrefixListingsForJob :many
+SELECT run_id, job_id, account_id, trigger_kind, spec, status, attempts, listed_count, selected_count,
+       skipped_existing, tasks, listing_started_at, listed_at, bucket_name, endpoint, region, versioned,
+       error_code, error_detail, created_at, finished_at
+FROM job_prefix_listings
+WHERE job_id = sqlc.arg(job_id) AND account_id = sqlc.arg(account_id)
+ORDER BY created_at DESC
+LIMIT sqlc.arg(row_limit);
+
+-- name: JobPrefixListingForDispatch :one
+-- What schedd adds to a prefix run's task environment.
+SELECT l.spec, l.bucket_name, l.endpoint, l.region, l.versioned
+FROM job_prefix_listings l
+WHERE l.run_id = sqlc.arg(run_id) AND l.status = 'listed';
+
+-- name: JobRunObjectsDelete :exec
+DELETE FROM job_run_objects WHERE run_id = sqlc.arg(run_id);
+
+-- name: JobRunObjectsInsertBatch :execrows
+-- One page of a run's selection as a JSON array; the lister writes at most
+-- 1,000 per call.
+INSERT INTO job_run_objects (run_id, ordinal, task_index, key, version_id, size, etag, last_modified)
+SELECT sqlc.arg(run_id)::uuid, o.ordinal, o.task_index, o.key, NULLIF(o.version_id, ''), o.size, NULLIF(o.etag, ''), o.last_modified
+FROM jsonb_to_recordset(sqlc.arg(objects)::jsonb)
+     AS o(ordinal int, task_index int, key text, version_id text, size bigint, etag text, last_modified timestamptz);
+
+-- name: JobRunObjectsForTask :many
+SELECT ordinal, key, version_id, size, etag, last_modified
+FROM job_run_objects
+WHERE run_id = sqlc.arg(run_id) AND task_index = sqlc.arg(task_index)
+ORDER BY ordinal;
+
+-- name: JobTaskRuntimeAuthority :one
+-- The live attempt a runtime call presents a capability for.
+SELECT t.status, t.attempt, t.instance_id::text AS instance_id, t.lease_token::text AS lease_token,
+       t.lease_expires_at, r.account_id, r.job_id, r.aggregate_status
+FROM job_tasks t
+JOIN job_runs r ON r.id = t.run_id
+WHERE t.run_id = sqlc.arg(run_id) AND t.task_index = sqlc.arg(task_index);
+
+-- name: ObjectWorkloadJobCredentialInsert :exec
+INSERT INTO object_storage_workload_credentials
+    (id, account_id, bucket_id, caller_app_id, instance_id, access_key_id, secret_sealed, kid, permission, key_prefix,
+     created_at, expires_at, job_run_id, task_index, write_key_prefix)
+VALUES (sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(bucket_id), NULL, sqlc.arg(instance_id), sqlc.arg(access_key_id),
+        sqlc.arg(secret_sealed), sqlc.arg(kid), sqlc.arg(permission), sqlc.narg(key_prefix),
+        sqlc.arg(created_at), sqlc.arg(expires_at), sqlc.arg(job_run_id), sqlc.arg(task_index), sqlc.narg(write_key_prefix));
