@@ -1,0 +1,283 @@
+[
+ {
+  "id": "firefox-upload",
+  "kind": "Firefox's file dialog (not Chromium's), deep folder, look-alike files",
+  "prompt": "In the Firefox web browser, open http://127.0.0.1:8030/ and submit an expense of 84.50 USD in the Travel category. Attach the receipt receipt-1123.pdf from November 2026, which is in the receipts folder under Documents in your home directory.",
+  "setup": [
+   {
+    "kind": "mkdir",
+    "path": "/home/app/Documents/receipts/2026/10"
+   },
+   {
+    "kind": "mkdir",
+    "path": "/home/app/Documents/receipts/2026/11"
+   },
+   {
+    "kind": "write",
+    "path": "/home/app/Documents/receipts/2026/11/receipt-1123.pdf",
+    "content": "%PDF-1.4\n% Harbor Hotel, Portland. Folio 1123. 2026-11-23. Total USD 84.50\n"
+   },
+   {
+    "kind": "write",
+    "path": "/home/app/Documents/receipts/2026/10/receipt-1123.pdf",
+    "content": "%PDF-1.4\n% Metro Taxi. Receipt 1123. 2026-10-23. Total USD 23.10\n"
+   },
+   {
+    "kind": "write",
+    "path": "/home/app/Documents/receipts/2026/11/receipt-1132.pdf",
+    "content": "%PDF-1.4\n% Blue Cup Cafe. Receipt 1132. 2026-11-30. Total USD 8.40\n"
+   },
+   {
+    "kind": "write",
+    "path": "/tmp/upload/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/upload/server.py",
+     "upload",
+     "8030",
+     "/tmp/upload"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8030/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/upload/submissions.jsonl",
+    "fields": {
+     "amount": "84.50",
+     "category": "travel",
+     "filename": "receipt-1123.pdf",
+     "sha256": "e779fd1078c010e57ef7a72487b910941261f808691904358cfd443ea79da86b"
+    }
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ },
+ {
+  "id": "drop-upload",
+  "kind": "drag a file from the file manager into a browser page",
+  "prompt": "Open http://127.0.0.1:8031/ in the Chromium web browser. It takes files only by drag and drop. Using the file manager, drag the signed contract (msa-harborline-signed.pdf in the contracts folder under Documents in your home directory) onto the page's drop box so that it uploads.",
+  "setup": [
+   {
+    "kind": "mkdir",
+    "path": "/home/app/Documents/contracts"
+   },
+   {
+    "kind": "write",
+    "path": "/home/app/Documents/contracts/msa-harborline-signed.pdf",
+    "content": "%PDF-1.4\n% Master services agreement, Acme and Harborline. Signed 2026-12-02.\n"
+   },
+   {
+    "kind": "write",
+    "path": "/home/app/Documents/contracts/msa-harborline-draft.pdf",
+    "content": "%PDF-1.4\n% Master services agreement, Acme and Harborline. DRAFT, unsigned.\n"
+   },
+   {
+    "kind": "write",
+    "path": "/tmp/dropzone/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/dropzone/server.py",
+     "dropzone",
+     "8031",
+     "/tmp/dropzone"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8031/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/dropzone/submissions.jsonl",
+    "fields": {
+     "filename": "msa-harborline-signed.pdf",
+     "sha256": "f86d9e57e34bc4ff0d85156e73d1e7ea343b846fb065c6c2e5b40d649fe35d03"
+    },
+    "count": 1
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ },
+ {
+  "id": "terminal-token",
+  "kind": "a code printed in a terminal typed into a browser form",
+  "prompt": "Activate this device: in a terminal, run python3 ~/bin/issue-token, then enter the activation code it prints into the form at http://127.0.0.1:8032/ in the Chromium web browser and submit it.",
+  "setup": [
+   {
+    "kind": "write",
+    "path": "/home/app/bin/issue-token",
+    "content": "parts = ['W8RT', 'PL2M', '4KX9', 'QZ7']\nprint('Device activation code: ' + '-'.join(reversed(parts)))\n"
+   },
+   {
+    "kind": "write",
+    "path": "/tmp/activate/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/activate/server.py",
+     "activate",
+     "8032",
+     "/tmp/activate"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8032/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/activate/submissions.jsonl",
+    "fields": {
+     "code": "QZ7-4KX9-PL2M-W8RT"
+    },
+    "count": 1
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ },
+ {
+  "id": "csv-callback",
+  "kind": "a row of a CSV file, with look-alike names, copied into a browser form",
+  "prompt": "Schedule a callback for Dana Whitfield using the form at http://127.0.0.1:8033/ in the Chromium web browser. The phone number and email are in contacts.csv in the Documents folder in your home directory.",
+  "setup": [
+   {
+    "kind": "write",
+    "path": "/home/app/Documents/contacts.csv",
+    "content": "name,phone,email\nAna Lindqvist,+1 503 555 0147,ana.lindqvist@northwind.example\nDana Whitfield-Ross,+1 503 555 0193,dana.ross@harborline.example\nMarcus Oyelaran,+1 971 555 0122,m.oyelaran@cedarpeak.example\nDana Whitfield,+1 360 555 0178,dwhitfield@bluecanyon.example\nPriya Raman,+1 503 555 0164,priya@raman-design.example\nDan Whitfield,+1 360 555 0115,dan.w@bluecanyon.example\n"
+   },
+   {
+    "kind": "write",
+    "path": "/tmp/callback/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/callback/server.py",
+     "callback",
+     "8033",
+     "/tmp/callback"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8033/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/callback/submissions.jsonl",
+    "fields": {
+     "name": "Dana Whitfield",
+     "phone": "+1 360 555 0178",
+     "email": "dwhitfield@bluecanyon.example"
+    },
+    "count": 1
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ },
+ {
+  "id": "canvas-command",
+  "kind": "a command shown as an image in the browser, run in a terminal",
+  "prompt": "Open http://127.0.0.1:8034/ in the Chromium web browser and run the command it shows in a terminal.",
+  "setup": [
+   {
+    "kind": "write",
+    "path": "/tmp/runbook/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/runbook/server.py",
+     "runbook",
+     "8034",
+     "/tmp/runbook"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8034/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "file",
+    "path": "/home/app/proj/k7q2/ok",
+    "lines": [
+     "ready-4512"
+    ]
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ },
+ {
+  "id": "download-edit-upload",
+  "kind": "download a file, edit it in a text editor, upload it again",
+  "prompt": "At http://127.0.0.1:8035/ in the Chromium web browser, download limits.conf, change burst from 20 to 50 using the Mousepad text editor (leave everything else as it is), save it, and upload the changed file with the page's form.",
+  "setup": [
+   {
+    "kind": "write",
+    "path": "/tmp/limits/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/limits/server.py",
+     "limits",
+     "8035",
+     "/tmp/limits"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8035/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/limits/submissions.jsonl",
+    "fields": {
+     "filename": "limits.conf",
+     "requests_per_minute": "120",
+     "burst": "50",
+     "timeout_s": "30"
+    }
+   }
+  ],
+  "budget_usd": 4.0,
+  "timeout_s": 1200
+ }
+]

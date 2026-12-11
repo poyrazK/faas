@@ -265,6 +265,11 @@ worked by mouse and keyboard; compare it with `tree` on
 `desktop_tasks_text.json` (`--task-file`) holds targets that are hard to see,
 where text answers should matter: labels drawn on a canvas, one row's button
 far down 300 rows of small type, and two checkboxes among 60.
+`desktop_tasks_cross.json` holds tasks that cross programs: Firefox's file
+dialog, a file dragged from the file manager onto a page with no picker, a
+code printed in a terminal typed into a form, a CSV row with look-alike names
+copied into a form, a command drawn on a canvas run in a terminal, and a file
+downloaded, edited in Mousepad and uploaded again.
 `desktop_tasks_long.json` holds longer tasks aimed at what still breaks
 desktop agents once the hard set passes: Chromium's file chooser deep in a
 folder tree with look-alike files, a key in look-alike characters saved to a
