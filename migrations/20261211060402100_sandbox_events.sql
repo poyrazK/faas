@@ -1,4 +1,4 @@
--- filename: 20261210203931100_sandbox_events.sql
+-- filename: 20261211060402100_sandbox_events.sql
 -- migration-compat: expand
 
 -- ADR-20261210083328: sandbox sessions, sandbox jobs, sandbox actions and
@@ -11,7 +11,7 @@
 --
 -- No transaction: each statement commits on its own, so no step holds locks
 -- on more than one existing table (migration-lint lock-fanout). Every step
--- is re-runnable. 20261210203931200 validates the widened receiver CHECK.
+-- is re-runnable. 20261211060402200 validates the widened receiver CHECK.
 -- +goose NO TRANSACTION
 
 -- +goose Up
@@ -186,7 +186,7 @@ FOR EACH ROW EXECUTE FUNCTION publish_sandbox_recording_events();
 
 -- Account receivers may name the seven sandbox types, and up to 24 events
 -- (AccountWebhookEventFilterMax). Replacing the CHECK locks app_webhooks
--- briefly; it is added NOT VALID and 20261210203931200 validates it. The
+-- briefly; it is added NOT VALID and 20261211060402200 validates it. The
 -- marker makes replay a no-op.
 -- +goose StatementBegin
 DO $do$
