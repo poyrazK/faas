@@ -123,7 +123,7 @@ func (s *PgStore) DeleteCustomerEmailBinding(ctx context.Context, appID, environ
 func (s *PgStore) CustomerEmailBindings(ctx context.Context, appID string) ([]CustomerEmailBinding, error) {
 	app, err := parsePgUUID(appID)
 	if err != nil {
-		return []CustomerEmailBinding{}, nil
+		return []CustomerEmailBinding{}, nil //nolint:nilerr // a malformed app id has no bindings, not an error
 	}
 	rows, err := sqlc.New().ListCustomerEmailBindings(ctx, s.pool, app)
 	if err != nil {
@@ -139,7 +139,7 @@ func (s *PgStore) CustomerEmailBindings(ctx context.Context, appID string) ([]Cu
 func (s *PgStore) CustomerEmailBound(ctx context.Context, appID, environment string) (bool, error) {
 	app, err := parsePgUUID(appID)
 	if err != nil {
-		return false, nil
+		return false, nil //nolint:nilerr // a malformed app id is never bound
 	}
 	bound, err := sqlc.New().CustomerEmailBindingExists(ctx, s.pool, sqlc.CustomerEmailBindingExistsParams{AppID: app, Environment: environment})
 	return bound, mapErr(err)
