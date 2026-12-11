@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -161,7 +162,9 @@ func jobRunInputListing(l state.JobPrefixListing) *api.JobRunInputListing {
 // exist (yet, or ever): listing, failed, cancelled, or empty (succeeded with
 // no tasks).
 func jobPrefixListingRunResponse(l state.JobPrefixListing, j state.Job) api.JobRunResponse {
-	status := api.JobRunStatusListing
+	// A run still listing reports queued: aggregate_status keeps the values
+	// released clients know, and input_listing.status says it is listing.
+	status := "queued"
 	switch l.Status {
 	case state.JobPrefixListingEmpty:
 		status = "succeeded"
@@ -206,17 +209,21 @@ func (s *server) jobPrefixListingRead(w http.ResponseWriter, r *http.Request, ac
 	return true
 }
 
-// mergeJobPrefixListings decorates listed runs and, on the first page, puts
-// prefix runs without a job run (still listing, failed, cancelled or empty)
-// first.
-func (s *server) mergeJobPrefixListings(ctx context.Context, acct state.Account, job state.Job, offset int, runs []api.JobRunResponse) []api.JobRunResponse {
+// mergeJobPrefixListings decorates listed runs and, on the first page,
+// merges in prefix runs without a job run (still listing, failed,
+// cancelled or empty) by creation time. The page stays at limit: a listing
+// older than the page's oldest run is left out of a full page, and kept is
+// how many of runs the page shows, so the next page's offset (which counts
+// runs only) starts after them. At least one run stays on a full page so
+// paging always moves on.
+func (s *server) mergeJobPrefixListings(ctx context.Context, acct state.Account, job state.Job, offset, limit int, runs []api.JobRunResponse) (merged []api.JobRunResponse, kept int) {
 	st, ok := s.jobPrefixStore()
 	if !ok {
-		return runs
+		return runs, len(runs)
 	}
 	listings, err := st.JobPrefixListingsForJob(ctx, acct.ID, job.ID, 100)
 	if err != nil || len(listings) == 0 {
-		return runs
+		return runs, len(runs)
 	}
 	byRun := make(map[string]state.JobPrefixListing, len(listings))
 	for _, l := range listings {
@@ -229,15 +236,54 @@ func (s *server) mergeJobPrefixListings(ctx context.Context, acct state.Account,
 		}
 	}
 	if offset > 0 {
-		return runs
+		return runs, len(runs)
+	}
+	full := len(runs) >= limit
+	var oldest time.Time
+	if full && len(runs) > 0 {
+		oldest = jobRunCreatedAt(runs[len(runs)-1])
 	}
 	var pending []api.JobRunResponse
 	for _, l := range listings {
-		if _, unlisted := byRun[l.RunID]; unlisted && l.Status != state.JobPrefixListingListed {
-			pending = append(pending, jobPrefixListingRunResponse(l, job))
+		if _, unlisted := byRun[l.RunID]; !unlisted || l.Status == state.JobPrefixListingListed {
+			continue
 		}
+		if full && l.CreatedAt.Before(oldest) {
+			continue
+		}
+		pending = append(pending, jobPrefixListingRunResponse(l, job))
 	}
-	return append(pending, runs...)
+	if len(pending) == 0 {
+		return runs, len(runs)
+	}
+	merged = append(pending, runs...)
+	sort.SliceStable(merged, func(a, b int) bool { return jobRunCreatedAt(merged[a]).After(jobRunCreatedAt(merged[b])) })
+	maxPending := limit
+	if len(runs) > 0 {
+		maxPending = max(limit-1, 0)
+	}
+	out := make([]api.JobRunResponse, 0, limit)
+	shown := 0
+	for _, run := range merged {
+		if len(out) == limit {
+			break
+		}
+		if _, isListing := byRun[run.ID]; isListing {
+			if shown == maxPending {
+				continue
+			}
+			shown++
+		} else {
+			kept++
+		}
+		out = append(out, run)
+	}
+	return out, kept
+}
+
+func jobRunCreatedAt(run api.JobRunResponse) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, run.CreatedAt)
+	return t
 }
 
 // cancelJobPrefixListing cancels a prefix run that is still listing.
@@ -264,6 +310,11 @@ func (s *server) cancelJobPrefixListing(w http.ResponseWriter, r *http.Request, 
 	}
 	if l.Status == state.JobPrefixListingListed {
 		return false // the run exists now; the caller cancels it
+	}
+	if _, err := s.store.JobRunGetByID(r.Context(), runID); err == nil {
+		// The lister created the run but had not marked the listing listed:
+		// the listing is cancelled now, and the caller cancels the run.
+		return false
 	}
 	s.audit.Emit(r.Context(), "job.run.cancelled", &acct.ID, map[string]any{"job_id": j.ID, "run_id": runID})
 	writeJSON(w, http.StatusOK, api.JobRunCancelledResponse{Run: jobPrefixListingRunResponse(l, j), CancelledAt: time.Now().UTC().Format(time.RFC3339)})
@@ -369,4 +420,32 @@ func (s *server) jobInputPrefixResponse(ctx context.Context, acct state.Account,
 // jobPrefixSubject is the flag subject of background work for an account.
 func jobPrefixSubject(acct state.Account) platformflags.Subject {
 	return platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}
+}
+
+// jobScheduleBound reports whether the job's schedule is bound to an
+// exclusive operation policy. Such a job's cron runs go through the policy
+// as one-task submissions, which cannot list a prefix, so a bound job
+// cannot store one (and a job with a stored prefix cannot be bound).
+func (s *server) jobScheduleBound(ctx context.Context, accountID, jobID string) bool {
+	bindings, ok := s.store.(state.ExclusiveTriggerBindingStore)
+	if !ok {
+		return false
+	}
+	_, err := bindings.ExclusiveTriggerBinding(ctx, accountID, "job_schedule", jobID)
+	return err == nil
+}
+
+// jobHasStoredPrefix reports whether the job stores an input prefix.
+func (s *server) jobHasStoredPrefix(ctx context.Context, accountID, jobID string) bool {
+	st, ok := s.jobPrefixStore()
+	if !ok {
+		return false
+	}
+	_, err := st.JobInputPrefix(ctx, accountID, jobID)
+	return err == nil
+}
+
+func errJobPrefixExclusive() *api.Problem {
+	return jobPrefixProblem(http.StatusConflict, api.CodeJobPrefixInvalid, "Prefix jobs cannot be exclusive",
+		"a job whose schedule is bound to an exclusive operation policy cannot store an input prefix; remove one of the two")
 }

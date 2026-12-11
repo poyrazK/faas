@@ -83,7 +83,9 @@ const jobInputPrefixUpsert = `-- name: JobInputPrefixUpsert :exec
 INSERT INTO job_input_prefixes (job_id, account_id, spec, incremental)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (job_id) DO UPDATE
-SET spec = EXCLUDED.spec, incremental = EXCLUDED.incremental, updated_at = now()
+SET spec = EXCLUDED.spec, incremental = EXCLUDED.incremental, updated_at = now(),
+    -- A new prefix starts from nothing: an older checkpoint is not its own.
+    checkpoint_reset_at = CASE WHEN job_input_prefixes.spec = EXCLUDED.spec THEN job_input_prefixes.checkpoint_reset_at ELSE now() END
 WHERE job_input_prefixes.account_id = EXCLUDED.account_id
 `
 
@@ -107,15 +109,17 @@ func (q *Queries) JobInputPrefixUpsert(ctx context.Context, db DBTX, arg JobInpu
 
 const jobPrefixCheckpoint = `-- name: JobPrefixCheckpoint :one
 SELECT COALESCE(max(l.listed_at), 'epoch'::timestamptz)::timestamptz AS checkpoint
-FROM job_prefix_listings l
+FROM job_input_prefixes p
+JOIN job_prefix_listings l ON l.job_id = p.job_id AND l.spec = p.spec
 LEFT JOIN job_runs r ON r.id = l.run_id
-WHERE l.job_id = $1
+WHERE p.job_id = $1
   AND (l.status = 'empty' OR (l.status = 'listed' AND r.aggregate_status = 'succeeded'))
-  AND l.listed_at > COALESCE((SELECT p.checkpoint_reset_at FROM job_input_prefixes p WHERE p.job_id = $1), 'epoch'::timestamptz)
+  AND l.listed_at > COALESCE(p.checkpoint_reset_at, 'epoch'::timestamptz)
 `
 
-// The checkpoint of an incremental job: the newest listing that ended with
-// nothing to do, or whose run succeeded, after the last reset.
+// The checkpoint of an incremental job: the newest listing of its stored
+// prefix (the same spec) that ended with nothing to do, or whose run
+// succeeded, after the last reset. Runs over other prefixes do not count.
 func (q *Queries) JobPrefixCheckpoint(ctx context.Context, db DBTX, jobID pgtype.UUID) (pgtype.Timestamptz, error) {
 	row := db.QueryRow(ctx, jobPrefixCheckpoint, jobID)
 	var checkpoint pgtype.Timestamptz
@@ -239,12 +243,13 @@ func (q *Queries) JobPrefixListingFinish(ctx context.Context, db DBTX, arg JobPr
 }
 
 const jobPrefixListingForDispatch = `-- name: JobPrefixListingForDispatch :one
-SELECT l.spec, l.bucket_name, l.endpoint, l.region, l.versioned
+SELECT l.status, l.spec, l.bucket_name, l.endpoint, l.region, l.versioned
 FROM job_prefix_listings l
-WHERE l.run_id = $1 AND l.status = 'listed'
+WHERE l.run_id = $1
 `
 
 type JobPrefixListingForDispatchRow struct {
+	Status     string
 	Spec       []byte
 	BucketName pgtype.Text
 	Endpoint   pgtype.Text
@@ -252,11 +257,13 @@ type JobPrefixListingForDispatchRow struct {
 	Versioned  bool
 }
 
-// What schedd adds to a prefix run's task environment.
+// What schedd adds to a prefix run's task environment, and whether the
+// listing finished: tasks of a run still listing wait.
 func (q *Queries) JobPrefixListingForDispatch(ctx context.Context, db DBTX, runID pgtype.UUID) (JobPrefixListingForDispatchRow, error) {
 	row := db.QueryRow(ctx, jobPrefixListingForDispatch, runID)
 	var i JobPrefixListingForDispatchRow
 	err := row.Scan(
+		&i.Status,
 		&i.Spec,
 		&i.BucketName,
 		&i.Endpoint,
@@ -403,6 +410,26 @@ func (q *Queries) JobPrefixListingRecordResult(ctx context.Context, db DBTX, arg
 	return result.RowsAffected(), nil
 }
 
+const jobPrefixListingRenew = `-- name: JobPrefixListingRenew :one
+UPDATE job_prefix_listings SET lease_expires_at = $1
+WHERE run_id = $2 AND status = 'listing' AND lease_token = $3
+RETURNING true::boolean AS held
+`
+
+type JobPrefixListingRenewParams struct {
+	LeaseExpiresAt pgtype.Timestamptz
+	RunID          pgtype.UUID
+	LeaseToken     pgtype.UUID
+}
+
+// Extends a held lease; no row when the lease moved on or the listing ended.
+func (q *Queries) JobPrefixListingRenew(ctx context.Context, db DBTX, arg JobPrefixListingRenewParams) (bool, error) {
+	row := db.QueryRow(ctx, jobPrefixListingRenew, arg.LeaseExpiresAt, arg.RunID, arg.LeaseToken)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
+
 const jobPrefixListingRetry = `-- name: JobPrefixListingRetry :execrows
 UPDATE job_prefix_listings
 SET lease_token = NULL, lease_expires_at = NULL, next_attempt_at = $1,
@@ -428,23 +455,6 @@ func (q *Queries) JobPrefixListingRetry(ctx context.Context, db DBTX, arg JobPre
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const jobPrefixListingStillListing = `-- name: JobPrefixListingStillListing :one
-SELECT (status = 'listing' AND lease_token = $1)::boolean AS listing
-FROM job_prefix_listings WHERE run_id = $2
-`
-
-type JobPrefixListingStillListingParams struct {
-	LeaseToken pgtype.UUID
-	RunID      pgtype.UUID
-}
-
-func (q *Queries) JobPrefixListingStillListing(ctx context.Context, db DBTX, arg JobPrefixListingStillListingParams) (bool, error) {
-	row := db.QueryRow(ctx, jobPrefixListingStillListing, arg.LeaseToken, arg.RunID)
-	var listing bool
-	err := row.Scan(&listing)
-	return listing, err
 }
 
 const jobPrefixListingsForJob = `-- name: JobPrefixListingsForJob :many
@@ -529,13 +539,31 @@ func (q *Queries) JobPrefixListingsForJob(ctx context.Context, db DBTX, arg JobP
 	return items, nil
 }
 
-const jobRunObjectsDelete = `-- name: JobRunObjectsDelete :exec
-DELETE FROM job_run_objects WHERE run_id = $1
+const jobRunObjectsDelete = `-- name: JobRunObjectsDelete :one
+WITH held AS (
+    SELECT h.run_id FROM job_prefix_listings h
+    WHERE h.run_id = $1 AND h.status = 'listing' AND h.lease_token = $2
+    FOR UPDATE
+), gone AS (
+    DELETE FROM job_run_objects o USING held WHERE o.run_id = held.run_id
+    RETURNING 1
+)
+SELECT EXISTS (SELECT 1 FROM held)::boolean AS held
 `
 
-func (q *Queries) JobRunObjectsDelete(ctx context.Context, db DBTX, runID pgtype.UUID) error {
-	_, err := db.Exec(ctx, jobRunObjectsDelete, runID)
-	return err
+type JobRunObjectsDeleteParams struct {
+	RunID      pgtype.UUID
+	LeaseToken pgtype.UUID
+}
+
+// Clears a listing's objects while lease holds it; held is false (and
+// nothing is deleted) once the lease moved on. The row lock keeps a claim
+// from taking the listing mid-statement.
+func (q *Queries) JobRunObjectsDelete(ctx context.Context, db DBTX, arg JobRunObjectsDeleteParams) (bool, error) {
+	row := db.QueryRow(ctx, jobRunObjectsDelete, arg.RunID, arg.LeaseToken)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
 }
 
 const jobRunObjectsForTask = `-- name: JobRunObjectsForTask :many
@@ -586,26 +614,34 @@ func (q *Queries) JobRunObjectsForTask(ctx context.Context, db DBTX, arg JobRunO
 	return items, nil
 }
 
-const jobRunObjectsInsertBatch = `-- name: JobRunObjectsInsertBatch :execrows
-INSERT INTO job_run_objects (run_id, ordinal, task_index, key, version_id, size, etag, last_modified)
-SELECT $1::uuid, o.ordinal, o.task_index, o.key, NULLIF(o.version_id, ''), o.size, NULLIF(o.etag, ''), o.last_modified
-FROM jsonb_to_recordset($2::jsonb)
-     AS o(ordinal int, task_index int, key text, version_id text, size bigint, etag text, last_modified timestamptz)
+const jobRunObjectsInsertBatch = `-- name: JobRunObjectsInsertBatch :one
+WITH held AS (
+    SELECT h.run_id FROM job_prefix_listings h
+    WHERE h.run_id = $1 AND h.status = 'listing' AND h.lease_token = $2
+    FOR UPDATE
+), added AS (
+    INSERT INTO job_run_objects (run_id, ordinal, task_index, key, version_id, size, etag, last_modified)
+    SELECT held.run_id, o.ordinal, o.task_index, o.key, NULLIF(o.version_id, ''), o.size, NULLIF(o.etag, ''), o.last_modified
+    FROM held, jsonb_to_recordset($3::jsonb)
+         AS o(ordinal int, task_index int, key text, version_id text, size bigint, etag text, last_modified timestamptz)
+    RETURNING 1
+)
+SELECT EXISTS (SELECT 1 FROM held)::boolean AS held
 `
 
 type JobRunObjectsInsertBatchParams struct {
-	RunID   pgtype.UUID
-	Objects []byte
+	RunID      pgtype.UUID
+	LeaseToken pgtype.UUID
+	Objects    []byte
 }
 
-// One page of a run's selection as a JSON array; the lister writes at most
-// 1,000 per call.
-func (q *Queries) JobRunObjectsInsertBatch(ctx context.Context, db DBTX, arg JobRunObjectsInsertBatchParams) (int64, error) {
-	result, err := db.Exec(ctx, jobRunObjectsInsertBatch, arg.RunID, arg.Objects)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// One page of a run's selection as a JSON array, written only while lease
+// holds the listing; the lister writes at most 1,000 per call.
+func (q *Queries) JobRunObjectsInsertBatch(ctx context.Context, db DBTX, arg JobRunObjectsInsertBatchParams) (bool, error) {
+	row := db.QueryRow(ctx, jobRunObjectsInsertBatch, arg.RunID, arg.LeaseToken, arg.Objects)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
 }
 
 const jobTaskRuntimeAuthority = `-- name: JobTaskRuntimeAuthority :one

@@ -498,7 +498,10 @@ func (s *server) listJobRuns(w http.ResponseWriter, r *http.Request, acct state.
 	if len(out) < limit {
 		total = offset + len(out)
 	}
-	merged := s.mergeJobPrefixListings(r.Context(), acct, job, offset, out)
+	merged, kept := s.mergeJobPrefixListings(r.Context(), acct, job, offset, limit, out)
+	if kept < len(out) {
+		nextOffset = offset + kept
+	}
 	total += len(merged) - len(out)
 	out = merged
 	writeJSON(w, http.StatusOK, api.ListJobRunsResponse{
@@ -988,6 +991,15 @@ func (s *server) createJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 		}
 		return
 	}
+	// The prefix is stored before the job is announced: a job whose prefix
+	// could not be stored is deleted again, so a retry can reuse the name.
+	if prob := s.storeJobInputPrefix(r.Context(), acct, created.ID, prefixPatch); prob != nil {
+		if _, _, derr := s.store.JobSoftDelete(context.WithoutCancel(r.Context()), created.ID); derr != nil {
+			s.log.Error("create job: delete job whose prefix was not stored failed", "job", created.ID, "err", derr)
+		}
+		api.WriteProblem(w, prob)
+		return
+	}
 	s.log.Info("job created", "job", created.ID, "name", logsanitize.Field(created.Name), "account", acct.ID)
 	s.audit.Emit(r.Context(), "job.created", &acct.ID, map[string]any{
 		"job_id":  created.ID,
@@ -999,10 +1011,6 @@ func (s *server) createJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 	_ = s.notif.Notify(r.Context(), db.NotifyJobChanged,
 		fmt.Sprintf(`{"kind":"created","job_id":"%s","account_id":"%s"}`, created.ID, acct.ID))
 	resp := jobResponse(created)
-	if prob := s.storeJobInputPrefix(r.Context(), acct, created.ID, prefixPatch); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
 	s.jobInputPrefixResponse(r.Context(), acct, &resp)
 	writeJSON(w, http.StatusCreated, resp)
 }
@@ -1161,6 +1169,10 @@ func (s *server) updateJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 	}
 	prefixPatch, ok := s.prepareJobInputPrefix(w, r, acct, req.InputPrefix, req.ClearInputPrefix, req.ResetCheckpoint)
 	if !ok {
+		return
+	}
+	if prefixPatch.spec != nil && s.jobScheduleBound(r.Context(), acct.ID, j.ID) {
+		api.WriteProblem(w, errJobPrefixExclusive())
 		return
 	}
 	var updated state.Job

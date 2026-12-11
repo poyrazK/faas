@@ -4,7 +4,9 @@
 INSERT INTO job_input_prefixes (job_id, account_id, spec, incremental)
 VALUES (sqlc.arg(job_id), sqlc.arg(account_id), sqlc.arg(spec), sqlc.arg(incremental))
 ON CONFLICT (job_id) DO UPDATE
-SET spec = EXCLUDED.spec, incremental = EXCLUDED.incremental, updated_at = now()
+SET spec = EXCLUDED.spec, incremental = EXCLUDED.incremental, updated_at = now(),
+    -- A new prefix starts from nothing: an older checkpoint is not its own.
+    checkpoint_reset_at = CASE WHEN job_input_prefixes.spec = EXCLUDED.spec THEN job_input_prefixes.checkpoint_reset_at ELSE now() END
 WHERE job_input_prefixes.account_id = EXCLUDED.account_id;
 
 -- name: JobInputPrefixGet :one
@@ -20,14 +22,16 @@ UPDATE job_input_prefixes SET checkpoint_reset_at = now(), updated_at = now()
 WHERE job_id = sqlc.arg(job_id) AND account_id = sqlc.arg(account_id);
 
 -- name: JobPrefixCheckpoint :one
--- The checkpoint of an incremental job: the newest listing that ended with
--- nothing to do, or whose run succeeded, after the last reset.
+-- The checkpoint of an incremental job: the newest listing of its stored
+-- prefix (the same spec) that ended with nothing to do, or whose run
+-- succeeded, after the last reset. Runs over other prefixes do not count.
 SELECT COALESCE(max(l.listed_at), 'epoch'::timestamptz)::timestamptz AS checkpoint
-FROM job_prefix_listings l
+FROM job_input_prefixes p
+JOIN job_prefix_listings l ON l.job_id = p.job_id AND l.spec = p.spec
 LEFT JOIN job_runs r ON r.id = l.run_id
-WHERE l.job_id = sqlc.arg(job_id)
+WHERE p.job_id = sqlc.arg(job_id)
   AND (l.status = 'empty' OR (l.status = 'listed' AND r.aggregate_status = 'succeeded'))
-  AND l.listed_at > COALESCE((SELECT p.checkpoint_reset_at FROM job_input_prefixes p WHERE p.job_id = sqlc.arg(job_id)), 'epoch'::timestamptz);
+  AND l.listed_at > COALESCE(p.checkpoint_reset_at, 'epoch'::timestamptz);
 
 -- name: JobPrefixListingInsert :exec
 INSERT INTO job_prefix_listings (run_id, job_id, account_id, trigger_kind, spec, run_request)
@@ -81,9 +85,11 @@ UPDATE job_prefix_listings
 SET status = 'cancelled', finished_at = now(), lease_token = NULL, lease_expires_at = NULL
 WHERE run_id = sqlc.arg(run_id) AND account_id = sqlc.arg(account_id) AND status = 'listing';
 
--- name: JobPrefixListingStillListing :one
-SELECT (status = 'listing' AND lease_token = sqlc.arg(lease_token))::boolean AS listing
-FROM job_prefix_listings WHERE run_id = sqlc.arg(run_id);
+-- name: JobPrefixListingRenew :one
+-- Extends a held lease; no row when the lease moved on or the listing ended.
+UPDATE job_prefix_listings SET lease_expires_at = sqlc.arg(lease_expires_at)
+WHERE run_id = sqlc.arg(run_id) AND status = 'listing' AND lease_token = sqlc.arg(lease_token)
+RETURNING true::boolean AS held;
 
 -- name: JobPrefixListingGet :one
 SELECT run_id, job_id, account_id, trigger_kind, spec, status, attempts, listed_count, selected_count,
@@ -102,21 +108,41 @@ ORDER BY created_at DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: JobPrefixListingForDispatch :one
--- What schedd adds to a prefix run's task environment.
-SELECT l.spec, l.bucket_name, l.endpoint, l.region, l.versioned
+-- What schedd adds to a prefix run's task environment, and whether the
+-- listing finished: tasks of a run still listing wait.
+SELECT l.status, l.spec, l.bucket_name, l.endpoint, l.region, l.versioned
 FROM job_prefix_listings l
-WHERE l.run_id = sqlc.arg(run_id) AND l.status = 'listed';
+WHERE l.run_id = sqlc.arg(run_id);
 
--- name: JobRunObjectsDelete :exec
-DELETE FROM job_run_objects WHERE run_id = sqlc.arg(run_id);
+-- name: JobRunObjectsDelete :one
+-- Clears a listing's objects while lease holds it; held is false (and
+-- nothing is deleted) once the lease moved on. The row lock keeps a claim
+-- from taking the listing mid-statement.
+WITH held AS (
+    SELECT h.run_id FROM job_prefix_listings h
+    WHERE h.run_id = sqlc.arg(run_id) AND h.status = 'listing' AND h.lease_token = sqlc.arg(lease_token)
+    FOR UPDATE
+), gone AS (
+    DELETE FROM job_run_objects o USING held WHERE o.run_id = held.run_id
+    RETURNING 1
+)
+SELECT EXISTS (SELECT 1 FROM held)::boolean AS held;
 
--- name: JobRunObjectsInsertBatch :execrows
--- One page of a run's selection as a JSON array; the lister writes at most
--- 1,000 per call.
-INSERT INTO job_run_objects (run_id, ordinal, task_index, key, version_id, size, etag, last_modified)
-SELECT sqlc.arg(run_id)::uuid, o.ordinal, o.task_index, o.key, NULLIF(o.version_id, ''), o.size, NULLIF(o.etag, ''), o.last_modified
-FROM jsonb_to_recordset(sqlc.arg(objects)::jsonb)
-     AS o(ordinal int, task_index int, key text, version_id text, size bigint, etag text, last_modified timestamptz);
+-- name: JobRunObjectsInsertBatch :one
+-- One page of a run's selection as a JSON array, written only while lease
+-- holds the listing; the lister writes at most 1,000 per call.
+WITH held AS (
+    SELECT h.run_id FROM job_prefix_listings h
+    WHERE h.run_id = sqlc.arg(run_id) AND h.status = 'listing' AND h.lease_token = sqlc.arg(lease_token)
+    FOR UPDATE
+), added AS (
+    INSERT INTO job_run_objects (run_id, ordinal, task_index, key, version_id, size, etag, last_modified)
+    SELECT held.run_id, o.ordinal, o.task_index, o.key, NULLIF(o.version_id, ''), o.size, NULLIF(o.etag, ''), o.last_modified
+    FROM held, jsonb_to_recordset(sqlc.arg(objects)::jsonb)
+         AS o(ordinal int, task_index int, key text, version_id text, size bigint, etag text, last_modified timestamptz)
+    RETURNING 1
+)
+SELECT EXISTS (SELECT 1 FROM held)::boolean AS held;
 
 -- name: JobRunObjectsForTask :many
 SELECT ordinal, key, version_id, size, etag, last_modified

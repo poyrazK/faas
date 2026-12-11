@@ -55,10 +55,10 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 	}
 
 	run := decodeRun(t, e.Do(t, http.MethodPost, path, request, nil), http.StatusCreated)
-	if run.AggregateStatus != api.JobRunStatusListing || run.InputListing == nil || run.InputListing.Status != "listing" {
+	if run.AggregateStatus != "queued" || run.InputListing == nil || run.InputListing.Status != "listing" {
 		t.Fatalf("accepted prefix run = %+v", run)
 	}
-	if got := decodeRun(t, e.Do(t, http.MethodGet, path+"/"+run.ID, nil, nil), http.StatusOK); got.AggregateStatus != api.JobRunStatusListing {
+	if got := decodeRun(t, e.Do(t, http.MethodGet, path+"/"+run.ID, nil, nil), http.StatusOK); got.AggregateStatus != "queued" || got.InputListing == nil || got.InputListing.Status != "listing" {
 		t.Fatalf("listing run read = %+v", got)
 	}
 	if !(*e.S()).ListOneJobPrefix(ctx) {
@@ -137,6 +137,23 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 	if got := decodeRun(t, e.Do(t, http.MethodGet, path+"/"+cancelled.ID, nil, nil), http.StatusOK); got.AggregateStatus != "cancelled" || got.Tasks != 0 {
 		t.Fatalf("cancelled listing = %+v", got)
 	}
+
+	// Run lists merge listings in by creation time and keep the page size.
+	listRuns := func(query string) api.ListJobRunsResponse {
+		t.Helper()
+		rec := e.Do(t, http.MethodGet, path+query, nil, nil)
+		var page api.ListJobRunsResponse
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &page) != nil {
+			t.Fatalf("list runs %s = %d: %s", query, rec.Code, rec.Body.String())
+		}
+		return page
+	}
+	if page := listRuns("?limit=10"); len(page.Runs) != 2 || page.Runs[0].ID != cancelled.ID || page.Runs[1].ID != run.ID {
+		t.Fatalf("run list = %+v", page.Runs)
+	}
+	if page := listRuns("?limit=1"); len(page.Runs) != 1 || page.Runs[0].ID != run.ID {
+		t.Fatalf("a one-run page = %+v", page.Runs)
+	}
 }
 
 // A job stores its prefix; a run without a task selection lists it, and an
@@ -162,6 +179,12 @@ func TestJobStoredPrefixRunsIncrementally(t *testing.T) {
 	var job api.JobResponse
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &job) != nil || job.InputPrefix == nil || !job.InputPrefix.Incremental || job.InputPrefix.URI != uri {
 		t.Fatalf("store prefix = %d %s", rec.Code, rec.Body.String())
+	}
+	// A job that stores a prefix cannot have its schedule bound to an
+	// exclusive operation policy: the policy submits one-task runs.
+	if rec := e.Do(t, http.MethodPut, "/v1/account/operation-trigger-bindings/job_schedule/"+job.ID,
+		map[string]string{"policy": "exports"}, nil); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), api.CodeJobPrefixInvalid) {
+		t.Fatalf("bind a prefix job = %d: %s", rec.Code, rec.Body.String())
 	}
 	path := "/v1/jobs/" + name + "/runs"
 	listRun := func() api.JobRunResponse {

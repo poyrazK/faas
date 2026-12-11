@@ -31,7 +31,7 @@ export type CreateJobRunRequest = {
    */
   input_manifest_sha256?: string;
   /**
-   * Run over the objects under a bucket prefix (preview job-object-prefix-runs). Excludes tasks, inputs and an input manifest. The run is accepted with aggregate_status listing; tasks exist once the listing finishes. A run without tasks, inputs or manifest uses the job's stored prefix.
+   * Run over the objects under a bucket prefix (preview job-object-prefix-runs). Excludes tasks, inputs and an input manifest. The run is accepted queued, with input_listing.status listing; tasks exist once the listing finishes. A run without tasks, inputs or manifest uses the job's stored prefix.
    */
   input_prefix?: JobPrefixInput;
   execution_class?: 'standard' | 'flexible';

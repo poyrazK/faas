@@ -75,11 +75,14 @@ func jobPrefixRunsSuite(t *testing.T, st jobPrefixTestStore, nodeID string) {
 	if _, ok, err := st.ClaimJobPrefixListing(ctx, time.Minute); err != nil || ok {
 		t.Fatalf("second claim while leased = %v %v", ok, err)
 	}
-	if held, err := st.JobPrefixListingHeld(ctx, listing.RunID, claimed.LeaseToken); err != nil || !held {
+	if held, err := st.HoldJobPrefixListing(ctx, listing.RunID, claimed.LeaseToken, time.Minute); err != nil || !held {
 		t.Fatalf("held = %v %v", held, err)
 	}
-	if held, _ := st.JobPrefixListingHeld(ctx, listing.RunID, uuid.NewString()); held {
+	if held, _ := st.HoldJobPrefixListing(ctx, listing.RunID, uuid.NewString(), time.Minute); held {
 		t.Fatal("a stale lease holds the listing")
+	}
+	if dispatch, err := st.JobPrefixListingForDispatch(ctx, listing.RunID); err != nil || dispatch.Status != state.JobPrefixListingListing {
+		t.Fatalf("dispatch view of a listing still listing = %+v, %v", dispatch, err)
 	}
 
 	// Objects, result and run.
@@ -89,11 +92,21 @@ func jobPrefixRunsSuite(t *testing.T, st jobPrefixTestStore, nodeID string) {
 		{Ordinal: 1, TaskIndex: 0, Key: "in/b.txt", Size: 2, VersionID: "v2"},
 		{Ordinal: 2, TaskIndex: 1, Key: "in/c.txt", Size: 3},
 	}
-	if err := st.ResetJobRunObjects(ctx, listing.RunID); err != nil {
+	stale := uuid.NewString()
+	if err := st.ResetJobRunObjects(ctx, listing.RunID, stale); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("reset under a stale lease = %v", err)
+	}
+	if err := st.InsertJobRunObjects(ctx, listing.RunID, stale, objects); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("insert under a stale lease = %v", err)
+	}
+	if err := st.ResetJobRunObjects(ctx, listing.RunID, claimed.LeaseToken); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.InsertJobRunObjects(ctx, listing.RunID, objects); err != nil {
+	if err := st.InsertJobRunObjects(ctx, listing.RunID, claimed.LeaseToken, objects); err != nil {
 		t.Fatal(err)
+	}
+	if got, _ := st.JobRunObjectsForTask(ctx, listing.RunID, 1); len(got) != 1 {
+		t.Fatalf("a stale lease wrote objects: %+v", got)
 	}
 	first, err := st.JobRunObjectsForTask(ctx, listing.RunID, 0)
 	if err != nil || len(first) != 2 || first[0].Key != "in/a.txt" || first[1].VersionID != "v2" || first[0].LastModified == nil || !first[0].LastModified.Equal(modified) {
@@ -186,12 +199,51 @@ func jobPrefixRunsSuite(t *testing.T, st jobPrefixTestStore, nodeID string) {
 		t.Fatalf("listings for job = %+v, %v", listings, err)
 	}
 
+	// A listing of another prefix does not move the stored prefix's
+	// checkpoint; re-storing the same prefix keeps it, a new prefix resets it.
+	other := spec
+	other.Prefix = "other/"
+	elsewhere := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: b.AccountID, TriggerKind: "manual", Spec: other, RunRequest: []byte(`{}`)}
+	if err := st.CreateJobPrefixListing(ctx, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err = st.ClaimJobPrefixListing(ctx, time.Minute)
+	if err != nil || !ok || claimed.RunID != elsewhere.RunID {
+		t.Fatalf("claim other prefix = %+v %v %v", claimed, ok, err)
+	}
+	if err := st.RecordJobPrefixListingResult(ctx, elsewhere.RunID, claimed.LeaseToken, state.JobPrefixListingResult{Listed: 1, ListedAt: emptyAt.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishJobPrefixListing(ctx, elsewhere.RunID, claimed.LeaseToken, state.JobPrefixListingEmpty); err != nil {
+		t.Fatal(err)
+	}
+	if checkpoint, err := st.JobPrefixCheckpoint(ctx, job.ID); err != nil || !checkpoint.Equal(emptyAt) {
+		t.Fatalf("checkpoint after another prefix's run = %v, %v; want %v", checkpoint, err, emptyAt)
+	}
+	if err := st.UpsertJobInputPrefix(ctx, state.JobInputPrefix{JobID: job.ID, AccountID: b.AccountID, Spec: spec, Incremental: true}); err != nil {
+		t.Fatal(err)
+	}
+	if checkpoint, err := st.JobPrefixCheckpoint(ctx, job.ID); err != nil || !checkpoint.Equal(emptyAt) {
+		t.Fatalf("checkpoint after re-storing the prefix = %v, %v; want %v", checkpoint, err, emptyAt)
+	}
+	third := spec
+	third.Prefix = "third/"
+	if err := st.UpsertJobInputPrefix(ctx, state.JobInputPrefix{JobID: job.ID, AccountID: b.AccountID, Spec: third, Incremental: true}); err != nil {
+		t.Fatal(err)
+	}
+	if checkpoint, err := st.JobPrefixCheckpoint(ctx, job.ID); err != nil || !checkpoint.IsZero() {
+		t.Fatalf("checkpoint after a new prefix = %v, %v; want none", checkpoint, err)
+	}
+
 	cancelled := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: b.AccountID, TriggerKind: "manual", Spec: spec, RunRequest: []byte(`{}`)}
 	if err := st.CreateJobPrefixListing(ctx, cancelled); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := st.CancelJobPrefixListing(ctx, b.AccountID, cancelled.RunID); err != nil || !ok {
 		t.Fatalf("cancel listing = %v %v", ok, err)
+	}
+	if dispatch, err := st.JobPrefixListingForDispatch(ctx, cancelled.RunID); err != nil || dispatch.Status != state.JobPrefixListingCancelled {
+		t.Fatalf("dispatch view of a cancelled listing = %+v, %v", dispatch, err)
 	}
 	if _, ok, err := st.ClaimJobPrefixListing(ctx, time.Minute); err != nil || ok {
 		t.Fatalf("claimed a cancelled listing: %v %v", ok, err)

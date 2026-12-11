@@ -45,7 +45,7 @@ func TestJobRunPrefixSendsResolvedInputPrefix(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/jobs/thumbnails/runs":
 			_ = json.NewDecoder(r.Body).Decode(&runReq)
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(api.JobRunResponse{ID: prefixTestRunID, JobID: "job", AccountID: "acct", AggregateStatus: api.JobRunStatusListing,
+			_ = json.NewEncoder(w).Encode(api.JobRunResponse{ID: prefixTestRunID, JobID: "job", AccountID: "acct", AggregateStatus: "queued",
 				InputListing: &api.JobRunInputListing{URI: "obj://" + prefixTestAppID + "/" + prefixTestBucketID + "/images/", Status: "listing"}})
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/jobs/thumbnails":
 			_ = json.NewDecoder(r.Body).Decode(&updateReq)

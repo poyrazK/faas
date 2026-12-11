@@ -65,14 +65,23 @@ schedd, which has no object storage provider.
 
 Acceptance writes a `job_prefix_listings` row, not a run. The row reserves
 the run's ID and keeps the spec and the run request apid accepted. The
-request returns at once: 201 and the run, with `aggregate_status: listing`
-and `input_listing.status: listing`. Run reads, run lists and cancel
-understand a run that is still only a listing. The `job_runs` table and its
-CHECKs are unchanged: a `listing` status there would break the N-1
-scheduler, and a run with zero tasks breaks `tasks >= 1`.
+request returns at once: 201 and the run, with `aggregate_status: queued`
+and `input_listing.status: listing`. `aggregate_status` keeps the values it
+had: SDKs generated before this change reject a value they do not know, so
+a new `listing` value would break every released client that lists the
+job's runs. Run reads, run lists and cancel understand a run that is still
+only a listing. A run list's first page merges such runs in by creation
+time and stays at its page size; `next_offset` counts job runs only. The
+`job_runs` table and its CHECKs are unchanged: a `listing` status there
+would break the N-1 scheduler, and a run with zero tasks breaks
+`tasks >= 1`.
 
-apid's prefix lister claims due listings under a lease (`FOR UPDATE SKIP
-LOCKED`; a lapsed lease is reclaimed) and then:
+apid's prefix lister claims due listings under a 10-minute lease (`FOR
+UPDATE SKIP LOCKED`; a lapsed lease is reclaimed). It renews the lease for
+every page it lists and every 100,000 objects it writes, and the object
+writes check the lease in the same statement, so a second lister never
+writes a listing the first still holds. A listing claimed more than five
+times fails with `input_listing_failed`. The lister then:
 
 1. Lists the prefix page by page (the provider listing, or the version
    listing on a versioned bucket, §3), applying `include`, the size bounds,
@@ -99,7 +108,11 @@ LOCKED`; a lapsed lease is reclaimed) and then:
    created. This is the common incremental case.
 
 Every step is idempotent and every write is fenced by the lease, so a
-lister that dies mid-way is replaced safely.
+lister that dies mid-way is replaced safely. Between steps 6 and 7 the run
+exists but its listing is not yet `listed`. schedd's dispatch keeps such a
+run's tasks queued until it is, so no task starts without its objects and
+credential. If the listing fails or is cancelled after step 6, the run is
+cancelled with it.
 
 The task count still obeys `JobMaxTasksPerRun`: `per_task` must be large
 enough, otherwise the listing fails with `job_prefix_too_many_tasks`, and
@@ -110,8 +123,11 @@ tasks. Cancelling a run while it lists marks the listing `cancelled`; the
 lister stops at its next page, and if it created the run in the meantime it
 cancels it.
 
-A prefix run cannot be submitted as an exclusive (locked) operation, and a
-prefix run cannot be replayed (`job_prefix_replay_unsupported`): a new run
+A prefix run cannot be submitted as an exclusive (locked) operation. For
+the same reason, a job whose schedule is bound to an exclusive operation
+policy cannot store a prefix, and a job that stores one cannot be bound:
+the policy submits one-task runs that cannot list. A prefix run cannot be
+replayed (`job_prefix_replay_unsupported`): a new run
 over the prefix with `skip_if_exists` does the remaining work.
 
 Listing is not billed. Tasks bill as job tasks do today.
@@ -196,6 +212,12 @@ meters it and refuses it once the attempt ends. It is valid until that
 credential expires (the lease, at most 30 minutes) and never longer than
 `api.JobPrefixPresignMaxTTL` (one hour).
 
+A task attempt holds at most `api.JobPrefixMaxLiveTaskCredentials` (64)
+live credentials for its bucket, more than an app instance's 8: every AWS
+SDK client in a task fetches its own credential, and each presigned object
+list signs with a new one. Over the cap the endpoint answers 429
+`workload_credential_limit`.
+
 The credential is a row in `object_storage_workload_credentials` with
 `job_run_id` and `task_index` set and no `caller_app_id`. A CHECK requires
 exactly one of the two callers (added `NOT VALID`, validated by the next
@@ -209,14 +231,23 @@ job branch described above. A new `write_key_prefix` column carries
 
 A job's stored `input_prefix` may set `incremental: true`. Its runs, cron or
 manual, then select only objects last modified at or after the job's
-checkpoint. The checkpoint is the latest `listed_at` among the job's
-listings that ended `empty`, or `listed` with a run that `succeeded`, after
-the job's last checkpoint reset. It moves only on success,
+checkpoint. The checkpoint is the latest `listed_at` among the listings of
+the job's stored prefix (listings with exactly its spec) that ended
+`empty`, or `listed` with a run that `succeeded`, after the job's last
+checkpoint reset. One-off runs over another prefix do not move it, and
+changing the stored prefix resets it. It moves only on success,
 so a failed run's objects are offered again. Delivery is at least once: an
 object written in the same instant as a listing may be processed twice. A
 job without a checkpoint processes the whole prefix on its first run.
 
 `gregale job update --reset-checkpoint` clears the checkpoint.
+
+Cron occurrences of a prefix job follow the job's schedule policy like any
+scheduled run. A missed start deadline is recorded as `missed_deadline`.
+Under `overlap: skip`, an occurrence is recorded as `skipped_overlap` while
+an earlier scheduled run is still listing, queued or running. Under
+`overlap: replace`, earlier runs are stopped and earlier listings
+cancelled.
 
 ### 7. The key scope gate learns a write prefix
 

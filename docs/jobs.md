@@ -296,7 +296,8 @@ gregale job run thumbnails --prefix my-app/uploads/images/ \
 `--prefix` takes `APP/BUCKET/PREFIX`, where the app and bucket may be
 names or IDs, or an `obj://<app-id>/<bucket-id>/<prefix>` URI. The prefix
 may be empty, which selects the whole bucket. The run is accepted at once
-with status `listing`. Gregale then lists the prefix and creates one task
+as `queued`, with `input_listing.status` `listing`, and has no tasks yet.
+Gregale then lists the prefix and creates one task
 per object. Use `--per-task N` (at most 1,000) to group objects into fewer
 tasks. `gregale job runs` shows what the listing selected.
 
@@ -366,11 +367,18 @@ gregale job update ingest --input-prefix my-app/drops/incoming/ --match '*.csv' 
 ```
 
 With `--incremental`, a run selects only objects modified since the job's
-last successful prefix run. A run that fails or is cancelled doesn't move
-that checkpoint, so its objects are offered again. An object written in the
-same instant as a listing may be processed twice. `--reset-checkpoint`
-makes the next run list the whole prefix, and `--clear-input-prefix`
-removes the stored prefix.
+last successful run over its stored prefix. A run that fails or is
+cancelled doesn't move that checkpoint, so its objects are offered again;
+neither does a one-off `--prefix` run over another prefix. Changing the
+stored prefix starts a new checkpoint. An object written in the same
+instant as a listing may be processed twice. `--reset-checkpoint` makes
+the next run list the whole prefix, and `--clear-input-prefix` removes the
+stored prefix.
+
+Scheduled runs of such a job follow its schedule policy: with
+`overlap: skip`, an occurrence is skipped while an earlier scheduled run
+is still listing or running. A job whose schedule is bound to an exclusive
+operation policy cannot store a prefix.
 
 ## Flexible start windows
 

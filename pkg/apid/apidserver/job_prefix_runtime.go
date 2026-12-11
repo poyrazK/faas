@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -130,7 +131,7 @@ func (s *server) getJobPrefixTaskCredential(w http.ResponseWriter, r *http.Reque
 	c, err := s.issueJobPrefixCredential(r, scope)
 	if err != nil {
 		s.log.Error("issue job task credential failed", "run", scope.runtime.RunID, "task", scope.runtime.TaskIndex, "err", err)
-		object.BucketProblem(w, err)
+		jobPrefixCredentialProblem(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, api.JobPrefixTaskCredentialResponse{AccessKeyID: c.AccessKeyID,
@@ -157,7 +158,7 @@ func (s *server) getJobPrefixTaskObjects(w http.ResponseWriter, r *http.Request)
 	if scope.listing.Spec.Presign && len(objects) > 0 {
 		if cred, err = s.issueJobPrefixCredential(r, scope); err != nil {
 			s.log.Error("issue job task credential failed", "run", scope.runtime.RunID, "task", scope.runtime.TaskIndex, "err", err)
-			object.BucketProblem(w, err)
+			jobPrefixCredentialProblem(w, err)
 			return
 		}
 	}
@@ -176,4 +177,14 @@ func (s *server) getJobPrefixTaskObjects(w http.ResponseWriter, r *http.Request)
 		resp.Objects = append(resp.Objects, item)
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// jobPrefixCredentialProblem writes why a task's credential was not issued.
+func jobPrefixCredentialProblem(w http.ResponseWriter, err error) {
+	if errors.Is(err, object.ErrWorkloadCredentialLimit) {
+		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "workload_credential_limit", "Too many task credentials",
+			fmt.Sprintf("this task attempt already holds %d unexpired credentials for the bucket; reuse one until it nears expiry", api.JobPrefixMaxLiveTaskCredentials)))
+		return
+	}
+	object.BucketProblem(w, err)
 }

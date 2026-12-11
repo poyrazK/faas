@@ -12744,6 +12744,13 @@ var (
 	// filter cannot list forever.
 	JobPrefixMaxScannedPerRun = 1_000_000
 
+	// JobPrefixMaxLiveTaskCredentials caps the live run-scoped credentials
+	// one job task attempt holds for its bucket (each lives at most 30
+	// minutes). It is wider than an app instance's cap because every AWS
+	// SDK client in the task fetches its own credential from the container
+	// endpoint, and each presigned object list signs with a new one.
+	JobPrefixMaxLiveTaskCredentials = 64
+
 	// JobMaxRetries is the maximum retry count per task before
 	// dead-letter. Retries use the capped exponential backoff
 	// (JobBackoffBaseSeconds × 2^(attempt-1), capped at

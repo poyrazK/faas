@@ -58728,7 +58728,7 @@ components:
           description: "SHA-256 of the external manifest's exact bytes; required with input_manifest_uri."
         input_prefix:
           $ref: '#/components/schemas/JobPrefixInput'
-          description: "Run over the objects under a bucket prefix (preview job-object-prefix-runs). Excludes tasks, inputs and an input manifest. The run is accepted with aggregate_status listing; tasks exist once the listing finishes. A run without tasks, inputs or manifest uses the job's stored prefix."
+          description: "Run over the objects under a bucket prefix (preview job-object-prefix-runs). Excludes tasks, inputs and an input manifest. The run is accepted queued, with input_listing.status listing; tasks exist once the listing finishes. A run without tasks, inputs or manifest uses the job's stored prefix."
         execution_class: {type: string, enum: [standard, flexible], default: standard}
         failure_policy: {type: string, enum: [continue, fail_fast], default: continue}
         eligible_at: {type: string, format: date-time, description: "Earliest admission time for flexible tasks; defaults to now."}
@@ -58823,7 +58823,7 @@ components:
           type: object
           additionalProperties: {type: string}
         source_run_id: {type: string, format: uuid}
-        aggregate_status: {type: string, enum: [listing, queued, running, succeeded, failed, cancelled, dead_letter], description: "listing while a prefix run's listing runs; it has no tasks until then."}
+        aggregate_status: {type: string, enum: [queued, running, succeeded, failed, cancelled, dead_letter], description: "A prefix run still listing is queued, with input_listing.status listing; it has no tasks until the listing finishes."}
         input_listing: {$ref: '#/components/schemas/JobRunInputListing'}
         tasks_succeeded: {type: integer}
         tasks_failed: {type: integer}

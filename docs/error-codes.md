@@ -1886,7 +1886,7 @@ See [Jobs](jobs.md).
 
 ### `job_prefix_invalid`
 
-HTTP 400 Bad Request · Invalid input_prefix; No input prefix
+HTTP 400 Bad Request · Invalid input_prefix; No input prefix; Prefix jobs cannot be exclusive
 
 ### `job_prefix_replay_unsupported`
 
@@ -5268,7 +5268,7 @@ HTTP 503 Service Unavailable · Workload caller check unavailable
 
 ### `workload_credential_limit`
 
-HTTP 429 Too Many Requests · Too many workload credentials
+HTTP 429 Too Many Requests · Too many task credentials; Too many workload credentials
 
 ### `workload_not_production`
 

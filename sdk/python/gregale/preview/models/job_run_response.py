@@ -46,7 +46,8 @@ class JobRunResponse:
     execution_class: JobRunResponseExecutionClass
     failure_policy: JobRunResponseFailurePolicy
     aggregate_status: JobRunResponseAggregateStatus
-    """listing while a prefix run's listing runs; it has no tasks until then."""
+    """A prefix run still listing is queued, with input_listing.status listing; it has no tasks until the listing
+    finishes."""
     tasks_succeeded: int
     tasks_failed: int
     tasks_cancelled: int

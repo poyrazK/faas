@@ -58,7 +58,7 @@ func (s *Service) IssueJobTaskCredential(ctx context.Context, req JobTaskCredent
 	if err != nil {
 		return JobTaskCredential{}, objectstorage.ErrUnavailable
 	}
-	if live >= MaxLiveWorkloadCredentials {
+	if live >= api.JobPrefixMaxLiveTaskCredentials {
 		return JobTaskCredential{}, ErrWorkloadCredentialLimit
 	}
 	recipients, kid, err := s.Host.StorageCredentialRecipients()

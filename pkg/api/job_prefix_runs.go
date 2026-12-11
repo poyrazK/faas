@@ -18,10 +18,6 @@ const (
 	CodeJobPrefixRuntimeRefused    = "job_task_runtime_refused"
 )
 
-// JobRunStatusListing is a prefix run's aggregate status until its listing
-// creates its tasks.
-const JobRunStatusListing = "listing"
-
 // JobPrefixPresignMaxTTL bounds a presigned GET URL in a task's object list.
 const JobPrefixPresignMaxTTL = time.Hour
 

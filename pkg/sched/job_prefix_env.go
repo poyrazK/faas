@@ -13,6 +13,26 @@ import (
 // public API to hand it: the task could not fetch its objects or keys.
 var errJobPrefixAPIUnset = errors.New("sched: prefix run task needs GREGALE_API_URL")
 
+// errJobPrefixNotListed refuses a task of a prefix run whose listing has not
+// been marked listed; the dispatch tick normally holds such tasks back.
+var errJobPrefixNotListed = errors.New("sched: prefix run listing has not finished")
+
+// jobPrefixListingPending reports whether runID is a prefix run whose
+// listing has not been marked listed. The lister creates the run just
+// before it marks the listing listed, so a task seen in between waits
+// rather than start without its objects. A failed lookup also waits.
+func (e *Engine) jobPrefixListingPending(ctx context.Context, runID string) bool {
+	st, ok := e.store.(state.JobPrefixRunStore)
+	if !ok {
+		return false
+	}
+	l, err := st.JobPrefixListingForDispatch(ctx, runID)
+	if errors.Is(err, state.ErrNotFound) {
+		return false
+	}
+	return err != nil || l.Status != state.JobPrefixListingListed
+}
+
 // jobPrefixDispatchEnv is the environment of a prefix run's task
 // (ADR-20261211103408 §5): where its objects and its run-scoped
 // credential are, through the AWS container credentials protocol, and the
@@ -28,6 +48,9 @@ func (e *Engine) jobPrefixDispatchEnv(ctx context.Context, runID string, taskInd
 	}
 	if err != nil {
 		return nil, err
+	}
+	if l.Status != state.JobPrefixListingListed {
+		return nil, errJobPrefixNotListed
 	}
 	if e.publicAPIURL == "" {
 		return nil, errJobPrefixAPIUnset

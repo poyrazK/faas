@@ -1244,7 +1244,9 @@ func (s *PgStore) JobRunCreateScheduledOccurrence(ctx context.Context, jobID, sc
 
 	status, reason, blocker := "queued", "", ""
 	if options.Disposition != "" {
-		if options.Disposition != "coalesced" && options.Disposition != "missed_deadline" {
+		// skipped_overlap is decided by the caller for prefix jobs, whose
+		// listings the store's overlap check cannot see (ADR-20261211103408).
+		if options.Disposition != "coalesced" && options.Disposition != "missed_deadline" && options.Disposition != "skipped_overlap" {
 			return JobRun{}, false, ErrInvalidArgument
 		}
 		status, reason = options.Disposition, options.Reason

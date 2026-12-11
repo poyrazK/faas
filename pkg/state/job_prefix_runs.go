@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -145,11 +146,13 @@ type JobPrefixRunStore interface {
 	// ClaimJobPrefixListing leases the oldest due listing; ok is false when
 	// none is due.
 	ClaimJobPrefixListing(ctx context.Context, lease time.Duration) (l JobPrefixListing, ok bool, err error)
-	// JobPrefixListingHeld reports whether lease still holds a listing that
-	// is still listing (a cancel ends it).
-	JobPrefixListingHeld(ctx context.Context, runID, lease string) (bool, error)
-	ResetJobRunObjects(ctx context.Context, runID string) error
-	InsertJobRunObjects(ctx context.Context, runID string, objects []JobRunObject) error
+	// HoldJobPrefixListing extends lease by extend and reports whether it
+	// still holds a listing that is still listing (a cancel ends it).
+	HoldJobPrefixListing(ctx context.Context, runID, lease string, extend time.Duration) (bool, error)
+	// ResetJobRunObjects and InsertJobRunObjects write a listing's objects
+	// only while lease holds it, and return ErrConflict once it does not.
+	ResetJobRunObjects(ctx context.Context, runID, lease string) error
+	InsertJobRunObjects(ctx context.Context, runID, lease string, objects []JobRunObject) error
 	RecordJobPrefixListingResult(ctx context.Context, runID, lease string, r JobPrefixListingResult) error
 	FinishJobPrefixListing(ctx context.Context, runID, lease, status string) error
 	FailJobPrefixListing(ctx context.Context, runID, lease, code, detail string) error
@@ -159,8 +162,9 @@ type JobPrefixRunStore interface {
 	CancelJobPrefixListing(ctx context.Context, accountID, runID string) (bool, error)
 	JobPrefixListing(ctx context.Context, accountID, runID string) (JobPrefixListing, error)
 	JobPrefixListingsForJob(ctx context.Context, accountID, jobID string, limit int) ([]JobPrefixListing, error)
-	// JobPrefixListingForDispatch returns a listed prefix run's bucket and
-	// endpoint, or ErrNotFound for a run that is not a prefix run.
+	// JobPrefixListingForDispatch returns a prefix run's listing in any
+	// status (only a listed one carries its bucket and endpoint), or
+	// ErrNotFound for a run that is not a prefix run.
 	JobPrefixListingForDispatch(ctx context.Context, runID string) (JobPrefixListing, error)
 	JobRunObjectsForTask(ctx context.Context, runID string, taskIndex int) ([]JobRunObject, error)
 	JobTaskRuntime(ctx context.Context, runID string, taskIndex int) (JobTaskRuntime, error)
@@ -276,26 +280,28 @@ func (s *PgStore) ClaimJobPrefixListing(ctx context.Context, lease time.Duration
 	return l, true, nil
 }
 
-func (s *PgStore) JobPrefixListingHeld(ctx context.Context, runID, lease string) (bool, error) {
-	if !validUUID(runID) || !validUUID(lease) {
+func (s *PgStore) HoldJobPrefixListing(ctx context.Context, runID, lease string, extend time.Duration) (bool, error) {
+	if !validUUID(runID) || !validUUID(lease) || extend <= 0 {
 		return false, nil
 	}
-	held, err := sqlc.New().JobPrefixListingStillListing(ctx, s.pool, sqlc.JobPrefixListingStillListingParams{RunID: mustPgUUID(runID), LeaseToken: mustPgUUID(lease)})
+	held, err := sqlc.New().JobPrefixListingRenew(ctx, s.pool, sqlc.JobPrefixListingRenewParams{RunID: mustPgUUID(runID), LeaseToken: mustPgUUID(lease),
+		LeaseExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(extend).UTC(), Valid: true}})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	return held, mapErr(err)
 }
 
-func (s *PgStore) ResetJobRunObjects(ctx context.Context, runID string) error {
-	if !validUUID(runID) {
+func (s *PgStore) ResetJobRunObjects(ctx context.Context, runID, lease string) error {
+	if !validUUID(runID) || !validUUID(lease) {
 		return ErrInvalidArgument
 	}
-	return mapErr(sqlc.New().JobRunObjectsDelete(ctx, s.pool, mustPgUUID(runID)))
+	held, err := sqlc.New().JobRunObjectsDelete(ctx, s.pool, sqlc.JobRunObjectsDeleteParams{RunID: mustPgUUID(runID), LeaseToken: mustPgUUID(lease)})
+	return jobPrefixHeldErr(held, err)
 }
 
-func (s *PgStore) InsertJobRunObjects(ctx context.Context, runID string, objects []JobRunObject) error {
-	if !validUUID(runID) || !validJobRunObjects(objects) {
+func (s *PgStore) InsertJobRunObjects(ctx context.Context, runID, lease string, objects []JobRunObject) error {
+	if !validUUID(runID) || !validUUID(lease) || !validJobRunObjects(objects) {
 		return ErrInvalidArgument
 	}
 	if len(objects) == 0 {
@@ -305,8 +311,21 @@ func (s *PgStore) InsertJobRunObjects(ctx context.Context, runID string, objects
 	if err != nil {
 		return ErrInvalidArgument
 	}
-	_, err = sqlc.New().JobRunObjectsInsertBatch(ctx, s.pool, sqlc.JobRunObjectsInsertBatchParams{RunID: mustPgUUID(runID), Objects: encoded})
-	return mapErr(err)
+	held, err := sqlc.New().JobRunObjectsInsertBatch(ctx, s.pool, sqlc.JobRunObjectsInsertBatchParams{RunID: mustPgUUID(runID),
+		LeaseToken: mustPgUUID(lease), Objects: encoded})
+	return jobPrefixHeldErr(held, err)
+}
+
+// jobPrefixHeldErr maps a lease-checked write: ErrConflict when the lease
+// no longer holds the listing.
+func jobPrefixHeldErr(held bool, err error) error {
+	if err != nil {
+		return mapErr(err)
+	}
+	if !held {
+		return ErrConflict
+	}
+	return nil
 }
 
 func (s *PgStore) RecordJobPrefixListingResult(ctx context.Context, runID, lease string, r JobPrefixListingResult) error {
@@ -396,7 +415,7 @@ func (s *PgStore) JobPrefixListingForDispatch(ctx context.Context, runID string)
 	if err != nil {
 		return JobPrefixListing{}, mapErr(err)
 	}
-	l := JobPrefixListing{RunID: runID, Status: JobPrefixListingListed, BucketName: row.BucketName.String, Endpoint: row.Endpoint.String, Region: row.Region.String, Versioned: row.Versioned}
+	l := JobPrefixListing{RunID: runID, Status: row.Status, BucketName: row.BucketName.String, Endpoint: row.Endpoint.String, Region: row.Region.String, Versioned: row.Versioned}
 	if err := json.Unmarshal(row.Spec, &l.Spec); err != nil {
 		return JobPrefixListing{}, err
 	}
@@ -494,6 +513,10 @@ func (m *MemStore) UpsertJobInputPrefix(_ context.Context, p JobInputPrefix) err
 			return nil
 		}
 		p.CheckpointResetAt = existing.CheckpointResetAt
+		if !reflect.DeepEqual(existing.Spec, p.Spec) {
+			now := time.Now().UTC()
+			p.CheckpointResetAt = &now
+		}
 	}
 	st.prefixes[p.JobID] = p
 	return nil
@@ -537,13 +560,17 @@ func (m *MemStore) JobPrefixCheckpoint(_ context.Context, jobID string) (time.Ti
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.jobPrefixLocked()
+	p, ok := st.prefixes[jobID]
+	if !ok {
+		return time.Time{}, nil
+	}
 	var reset time.Time
-	if p, ok := st.prefixes[jobID]; ok && p.CheckpointResetAt != nil {
+	if p.CheckpointResetAt != nil {
 		reset = *p.CheckpointResetAt
 	}
 	var checkpoint time.Time
 	for _, l := range st.listings {
-		if l.JobID != jobID || l.ListedAt == nil || !l.ListedAt.After(reset) {
+		if l.JobID != jobID || l.ListedAt == nil || !l.ListedAt.After(reset) || !reflect.DeepEqual(l.Spec, p.Spec) {
 			continue
 		}
 		done := l.Status == JobPrefixListingEmpty
@@ -605,29 +632,37 @@ func (m *MemStore) ClaimJobPrefixListing(_ context.Context, lease time.Duration)
 	return l, true, nil
 }
 
-func (m *MemStore) JobPrefixListingHeld(_ context.Context, runID, lease string) (bool, error) {
+func (m *MemStore) HoldJobPrefixListing(_ context.Context, runID, lease string, extend time.Duration) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	l, ok := m.jobPrefixLocked().listings[runID]
-	return ok && l.Status == JobPrefixListingListing && l.LeaseToken == lease && lease != "", nil
+	st := m.jobPrefixLocked()
+	if _, err := st.heldLocked(runID, lease); err != nil || extend <= 0 {
+		return false, nil
+	}
+	st.leases[runID] = time.Now().Add(extend)
+	return true, nil
 }
 
-func (m *MemStore) ResetJobRunObjects(_ context.Context, runID string) error {
+func (m *MemStore) ResetJobRunObjects(_ context.Context, runID, lease string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.jobPrefixLocked().objects, runID)
+	st := m.jobPrefixLocked()
+	if _, err := st.heldLocked(runID, lease); err != nil {
+		return err
+	}
+	delete(st.objects, runID)
 	return nil
 }
 
-func (m *MemStore) InsertJobRunObjects(_ context.Context, runID string, objects []JobRunObject) error {
+func (m *MemStore) InsertJobRunObjects(_ context.Context, runID, lease string, objects []JobRunObject) error {
 	if !validJobRunObjects(objects) {
 		return ErrInvalidArgument
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.jobPrefixLocked()
-	if _, ok := st.listings[runID]; !ok {
-		return ErrNotFound
+	if _, err := st.heldLocked(runID, lease); err != nil {
+		return err
 	}
 	seen := map[int]bool{}
 	for _, o := range st.objects[runID] {
@@ -769,7 +804,7 @@ func (m *MemStore) JobPrefixListingForDispatch(_ context.Context, runID string) 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	l, ok := m.jobPrefixLocked().listings[runID]
-	if !ok || l.Status != JobPrefixListingListed {
+	if !ok {
 		return JobPrefixListing{}, ErrNotFound
 	}
 	l.LeaseToken = ""

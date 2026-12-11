@@ -130,7 +130,7 @@ func putJourneyObject(t *testing.T, client *s3.Client, key, body string) {
 // latestJobRun returns the job's newest run through the API.
 func latestJobRun(t *testing.T, tg *target, key, job string) map[string]any {
 	t.Helper()
-	r := tg.apiCall(http.MethodGet, "/v1/jobs/"+job+"/runs?limit=1", nil, key)
+	r := tg.apiCall(http.MethodGet, "/v1/jobs/"+job+"/runs?limit=20", nil, key)
 	docs, err := decodeObjects(r.body)
 	if r.status != http.StatusOK || err != nil || len(docs) != 1 {
 		t.Fatalf("list runs of %s: HTTP %d %s", job, r.status, apiProblem(r))

@@ -17,8 +17,10 @@ import (
 
 // The prefix lister (ADR-20261211103408 §2) turns a listing row into a job
 // run: it lists the bucket, records the selected objects, then creates the
-// run under the reserved ID. Every step is idempotent, so a listing whose
-// lease lapses mid-way is safely listed again by the next claim.
+// run under the reserved ID. The lister renews its lease for every page and
+// every object write checks it, so only one lister writes a listing; every
+// step is idempotent, so a listing whose lister stopped is listed again by
+// the next claim.
 
 const (
 	jobPrefixListLease    = 10 * time.Minute
@@ -72,6 +74,12 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 	if !ok {
 		return false
 	}
+	if l.Attempts > jobPrefixMaxAttempts {
+		// Each claim after a lapsed lease counts: a listing whose lister
+		// keeps stopping mid-way fails instead of being claimed forever.
+		s.failJobPrefixListing(ctx, st, l, api.CodeJobPrefixListingFailed, "listing the bucket kept stopping before it finished; retry the run")
+		return true
+	}
 	err = s.listJobPrefix(ctx, st, l)
 	var terminal errJobPrefixTerminal
 	switch {
@@ -94,9 +102,18 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 }
 
 func (s *server) failJobPrefixListing(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing, code, detail string) {
-	if err := st.FailJobPrefixListing(ctx, l.RunID, l.LeaseToken, code, detail); err != nil && !errors.Is(err, state.ErrConflict) {
-		s.log.Error("fail prefix listing failed", "run", l.RunID, "err", err)
+	if err := st.FailJobPrefixListing(ctx, l.RunID, l.LeaseToken, code, detail); err != nil {
+		if !errors.Is(err, state.ErrConflict) {
+			s.log.Error("fail prefix listing failed", "run", l.RunID, "err", err)
+		}
 		return
+	}
+	// A run created before the listing could be marked listed never gets
+	// its task context (dispatch holds it back): cancel it with the listing.
+	if _, err := s.store.JobRunGetByID(ctx, l.RunID); err == nil {
+		if _, err := s.store.JobRunCancel(ctx, l.RunID); err != nil {
+			s.log.Error("cancel run of a failed prefix listing failed", "run", l.RunID, "err", err)
+		}
 	}
 	s.audit.Emit(ctx, "job.run.input_listing_failed", &l.AccountID, map[string]any{"job_id": l.JobID, "run_id": l.RunID, "code": code})
 	s.notifyJobRun(ctx, "run_finished", l)
@@ -221,12 +238,15 @@ func jobPrefixSelectError(err error) error {
 }
 
 func (s *server) recordJobPrefixObjects(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing, objects []state.JobRunObject) error {
-	if err := st.ResetJobRunObjects(ctx, l.RunID); err != nil {
+	if err := st.ResetJobRunObjects(ctx, l.RunID, l.LeaseToken); err != nil {
 		return fmt.Errorf("reset run objects: %w", err)
 	}
 	for start := 0; start < len(objects); start += jobPrefixObjectsBatch {
 		end := min(start+jobPrefixObjectsBatch, len(objects))
-		if err := st.InsertJobRunObjects(ctx, l.RunID, objects[start:end]); err != nil {
+		if start > 0 && start%(100*jobPrefixObjectsBatch) == 0 && !jobPrefixListingAlive(ctx, st, l) {
+			return state.ErrConflict
+		}
+		if err := st.InsertJobRunObjects(ctx, l.RunID, l.LeaseToken, objects[start:end]); err != nil {
 			return fmt.Errorf("record run objects: %w", err)
 		}
 	}
@@ -290,8 +310,11 @@ func (s *server) finishJobPrefixRun(ctx context.Context, st state.JobPrefixRunSt
 	return nil
 }
 
+// jobPrefixListingAlive renews the listing's lease and reports whether it
+// still holds it: the lister calls it for every page, so a long listing
+// keeps its lease and another apid never lists it at the same time.
 func jobPrefixListingAlive(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing) bool {
-	held, err := st.JobPrefixListingHeld(ctx, l.RunID, l.LeaseToken)
+	held, err := st.HoldJobPrefixListing(ctx, l.RunID, l.LeaseToken, jobPrefixListLease)
 	return err == nil && held
 }
 

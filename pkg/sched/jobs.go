@@ -1320,6 +1320,14 @@ func (e *Engine) DispatchJobsTick(ctx context.Context) error {
 			// a blind requeue here could erase its live lease.
 			continue
 		}
+		// A prefix run's tasks wait until its listing is marked listed
+		// (ADR-20261211103408): before that they have no object list.
+		if e.jobPrefixListingPending(ctx, t.RunID) {
+			if err := e.store.JobTaskDeferQueued(ctx, t.RunID, t.TaskIndex, t.Attempt, time.Now().Add(2*time.Second)); err != nil && !errors.Is(err, state.ErrNotFound) {
+				return fmt.Errorf("sched: defer job task of an unfinished prefix listing: %w", err)
+			}
+			continue
+		}
 		// Per-account gate (the ledger Admit already covers
 		// per-node RAM; this is the per-account concurrency
 		// ceiling). Plan is read from the account row so Pro/Scale
