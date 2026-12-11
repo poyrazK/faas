@@ -13,8 +13,15 @@ SET LOCAL lock_timeout = '5s';
 ALTER TABLE runtime_snapshots ADD COLUMN IF NOT EXISTS node_id text NOT NULL DEFAULT '';
 COMMENT ON COLUMN runtime_snapshots.node_id IS
     'Compute node whose private native tree holds the template (ADR-171 amendment 2); empty = fleet-wide scope of a single local-backend node.';
-ALTER TABLE runtime_snapshots ADD CONSTRAINT runtime_snapshots_node_id_check
+-- +goose StatementBegin
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                 WHERE conrelid = 'runtime_snapshots'::regclass AND conname = 'runtime_snapshots_node_id_check') THEN
+    ALTER TABLE runtime_snapshots ADD CONSTRAINT runtime_snapshots_node_id_check
     CHECK (node_id ~ '^[A-Za-z0-9._-]{0,64}$' AND node_id NOT IN ('.', '..')) NOT VALID;
+  END IF;
+END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

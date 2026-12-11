@@ -54,7 +54,9 @@ func TestReleasePreviewVirtualizedEvidencePolicy(t *testing.T) {
 		"functional_failure": func(e map[string]any) { e["functional_pass"] = false },
 		"no_kvm":             func(e map[string]any) { e["host"].(map[string]any)["kvm"] = false },
 		"unknown_host":       func(e map[string]any) { e["host"].(map[string]any)["virtualization"] = "" },
-		"foreign_vmmd":       func(e map[string]any) { e["release_artifact_sha256"].(map[string]any)["vmmd"] = strings.Repeat("0", 64) },
+		"foreign_vmmd": func(e map[string]any) {
+			e["release_artifact_sha256"].(map[string]any)["vmmd"] = strings.Repeat("0", 64)
+		},
 		"missing_scenario": func(e map[string]any) {
 			e["checks"].(map[string]any)["template-clones"].(map[string]any)["passed_tests"] = []any{}
 		},

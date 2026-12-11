@@ -22,28 +22,63 @@ ALTER TABLE usage_minutes ADD COLUMN IF NOT EXISTS execution_id uuid;
 COMMENT ON COLUMN usage_minutes.execution_id IS
     'executions.id for meter_kind=execution rows (ADR-171 amendment 1); NULL for app and job rows. The run may be purged after metering.';
 
-ALTER TABLE usage_minutes ADD CONSTRAINT usage_minutes_meter_kind_check_v2
+-- +goose StatementBegin
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                 WHERE conrelid = 'usage_minutes'::regclass AND conname = 'usage_minutes_meter_kind_check_v2') THEN
+    ALTER TABLE usage_minutes ADD CONSTRAINT usage_minutes_meter_kind_check_v2
     CHECK (meter_kind IN ('app', 'job', 'execution')) NOT VALID;
-ALTER TABLE usage_minutes ADD CONSTRAINT usage_minutes_app_or_job_chk_v2
+  END IF;
+END $$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                 WHERE conrelid = 'usage_minutes'::regclass AND conname = 'usage_minutes_app_or_job_chk_v2') THEN
+    ALTER TABLE usage_minutes ADD CONSTRAINT usage_minutes_app_or_job_chk_v2
     CHECK (
-        (meter_kind = 'app' AND app_id IS NOT NULL AND job_id IS NULL AND execution_id IS NULL)
-     OR (meter_kind = 'job' AND app_id IS NULL AND job_id IS NOT NULL AND execution_id IS NULL)
-     OR (meter_kind = 'execution' AND app_id IS NULL AND job_id IS NULL AND execution_id IS NOT NULL)
-    ) NOT VALID;
-ALTER TABLE usage_minutes ADD CONSTRAINT usage_minutes_job_execution_class_check_v2
+            (meter_kind = 'app' AND app_id IS NOT NULL AND job_id IS NULL AND execution_id IS NULL)
+         OR (meter_kind = 'job' AND app_id IS NULL AND job_id IS NOT NULL AND execution_id IS NULL)
+         OR (meter_kind = 'execution' AND app_id IS NULL AND job_id IS NULL AND execution_id IS NOT NULL)
+        ) NOT VALID;
+  END IF;
+END $$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                 WHERE conrelid = 'usage_minutes'::regclass AND conname = 'usage_minutes_job_execution_class_check_v2') THEN
+    ALTER TABLE usage_minutes ADD CONSTRAINT usage_minutes_job_execution_class_check_v2
     CHECK (
-        (meter_kind = 'app' AND job_execution_class IS NULL AND job_run_id IS NULL)
-     OR (meter_kind = 'job' AND job_execution_class IN ('standard', 'flexible'))
-     OR (meter_kind = 'execution' AND job_execution_class IS NULL AND job_run_id IS NULL)
-    ) NOT VALID;
+            (meter_kind = 'app' AND job_execution_class IS NULL AND job_run_id IS NULL)
+         OR (meter_kind = 'job' AND job_execution_class IN ('standard', 'flexible'))
+         OR (meter_kind = 'execution' AND job_execution_class IS NULL AND job_run_id IS NULL)
+        ) NOT VALID;
+  END IF;
+END $$;
+-- +goose StatementEnd
 
-ALTER TABLE usage_daily ADD CONSTRAINT usage_daily_meter_kind_check_v2
+-- +goose StatementBegin
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                 WHERE conrelid = 'usage_daily'::regclass AND conname = 'usage_daily_meter_kind_check_v2') THEN
+    ALTER TABLE usage_daily ADD CONSTRAINT usage_daily_meter_kind_check_v2
     CHECK (meter_kind IN ('app', 'job', 'execution')) NOT VALID;
-ALTER TABLE usage_daily ADD CONSTRAINT usage_daily_job_identity_check_v2
+  END IF;
+END $$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                 WHERE conrelid = 'usage_daily'::regclass AND conname = 'usage_daily_job_identity_check_v2') THEN
+    ALTER TABLE usage_daily ADD CONSTRAINT usage_daily_job_identity_check_v2
     CHECK (
-        (meter_kind IN ('app', 'execution') AND job_id IS NULL)
-     OR (meter_kind = 'job' AND job_id IS NOT NULL)
-    ) NOT VALID;
+            (meter_kind IN ('app', 'execution') AND job_id IS NULL)
+         OR (meter_kind = 'job' AND job_id IS NOT NULL)
+        ) NOT VALID;
+  END IF;
+END $$;
+-- +goose StatementEnd
 
 -- Run minutes have no app or job: their month total is kept under the
 -- account itself, one "code runs" subject per account and month.
