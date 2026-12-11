@@ -48,6 +48,8 @@ func (m *Manager) AdoptionInventory(ctx context.Context) ([]AdoptionInventoryRec
 	c := adoptionClassifier{
 		procRoot: "/proc", cgroupRoot: cgroupRoot, netRoot: "/sys/class/net",
 		bootID: boot, api: firecrackerAPIState, pidfd: adoptionPidfdCheck, vethPeer: vethPeerInProcessNetns,
+
+		adoptSandboxes: m.adoptSandboxSessions,
 	}
 	return c.inventory(ctx, m.resourceJournal)
 }
@@ -88,8 +90,9 @@ func (c adoptionClassifier) inventory(ctx context.Context, j *ResourceJournal) (
 // record a running vmmd reported. chrootRoot is where the candidate's
 // Firecracker keeps an instance's jail (JailerChrootRoot); a changed
 // Firecracker binary name refuses, as at startup. adoptAdmitted is the
-// candidate's adopt_admitted_runtimes.
-func CandidateAdoptionVerdicts(items []AdoptionInventoryRecord, chrootRoot func(string) string, adoptAdmitted bool) []AdoptionVerdict {
+// candidate's adopt_admitted_runtimes, and adoptSandboxes its
+// adopt_sandbox_sessions.
+func CandidateAdoptionVerdicts(items []AdoptionInventoryRecord, chrootRoot func(string) string, adoptAdmitted, adoptSandboxes bool) []AdoptionVerdict {
 	out := make([]AdoptionVerdict, 0, len(items))
 	for _, item := range items {
 		if !item.ProofOK && AdoptionGuestGone(item.ProofReason) {
@@ -106,7 +109,7 @@ func CandidateAdoptionVerdicts(items []AdoptionInventoryRecord, chrootRoot func(
 			continue
 		}
 		id := r.Lease.Instance
-		resolved, refused, ok := classifyRecord(r)
+		resolved, refused, ok := classifyRecord(r, adoptSandboxes)
 		switch {
 		case !ok:
 			out = append(out, refused)
@@ -124,6 +127,7 @@ func CandidateAdoptionVerdicts(items []AdoptionInventoryRecord, chrootRoot func(
 			v := AdoptionVerdict{Instance: id, Adoptable: true, Resolved: resolved}
 			if r.Adoption != nil {
 				v.AppID = r.Adoption.Instance.AppID
+				v.Sandbox = r.Adoption.Kind == adoptionKindSandbox
 			}
 			out = append(out, v)
 		}

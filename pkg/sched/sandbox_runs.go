@@ -129,6 +129,9 @@ type SandboxAdmission struct {
 	// Reattach takes over a persistent session's VM that kept running on
 	// its node when its stream ended (ADR-20261122132055 §7).
 	Reattach *SandboxReattach
+	// ephemeralReattach: RunSandbox admits Reattach for an ephemeral
+	// session because SandboxEphemeralDetach is on.
+	ephemeralReattach bool
 	// Base names the platform drive0 a preset session boots in place of the
 	// agent base (AgentRunConfig.SandboxBases); empty is the agent base.
 	// Booted echoes it (ADR-20261128180407 amendment 2).
@@ -473,6 +476,13 @@ type SandboxSpec struct {
 	Reattach   bool
 }
 
+// detachable reports whether a's VM outlives a lost stream for a reattach:
+// a persistent session's without a task, and with SandboxEphemeralDetach an
+// ephemeral one's without a task.
+func (r *AgentRunner) detachable(a SandboxAdmission) bool {
+	return (a.Persistent || r.cfg.SandboxEphemeralDetach) && a.Task == nil
+}
+
 // SandboxControl is a request agentd sends a live session's VM: a freeze,
 // a close, an answer to a workspace persist (ADR-20261027090013 step 7), or
 // a browser action (ADR-20261117065818 §2).
@@ -711,6 +721,11 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	if r.cfg.SandboxLayerKey == "" {
 		return ErrAgentRunsDisabled
 	}
+	if a.Reattach != nil && !a.Persistent && r.detachable(a) {
+		// An ephemeral session reattaches as a persistent one does; the
+		// admission's checks name persistence for it.
+		a.ephemeralReattach = true
+	}
 	if err := a.validate(); err != nil {
 		return err
 	}
@@ -811,7 +826,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Docker: a.Docker, Persistent: a.Persistent && a.Task == nil}
+		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Docker: a.Docker, Persistent: r.detachable(a)}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -902,7 +917,7 @@ func (a SandboxAdmission) validate() error {
 		a.Volume.GB == 0 && (a.Volume.BackupID != "" || a.Volume.BackupEvery != 0 || a.Volume.SourceSandboxID != "") ||
 		a.Volume.SourceSandboxID != "" && (!a.fork() || a.Volume.BackupID == "") || !a.Persistent && a.Volume.BackupEvery != 0:
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("a %d GB volume is not a persistent session's or a fork's within the %s plan", a.Volume.GB, a.Plan)}
-	case a.Reattach != nil && (!a.Persistent || a.Resume != nil || a.Reattach.NodeID == "" ||
+	case a.Reattach != nil && (!a.Persistent && !a.ephemeralReattach || a.Resume != nil || a.Reattach.NodeID == "" ||
 		a.Reattach.Instance != SandboxInstanceID(a.SandboxID)):
 		return &AgentRunInvalidError{Reason: "only a running persistent session reattaches, to its own instance on its node"}
 	case a.Persistent && api.SandboxPersistentMax[idx] == 0:
