@@ -126,7 +126,7 @@ ORDER BY ordinal;
 
 -- name: JobTaskRuntimeAuthority :one
 -- The live attempt a runtime call presents a capability for.
-SELECT t.status, t.attempt, t.instance_id::text AS instance_id, t.lease_token::text AS lease_token,
+SELECT t.status, t.attempt, COALESCE(t.instance_id::text, '')::text AS instance_id, COALESCE(t.lease_token::text, '')::text AS lease_token,
        t.lease_expires_at, r.account_id, r.job_id, r.aggregate_status
 FROM job_tasks t
 JOIN job_runs r ON r.id = t.run_id
