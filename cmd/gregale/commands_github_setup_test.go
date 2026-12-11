@@ -164,7 +164,7 @@ func TestCmdGithubSetupDryRunGeneratesPreviewVerification(t *testing.T) {
 	if first := receipt.FirstPreview; first == nil || first.CheckName != "Gregale preview verification" ||
 		first.PullRequestsURL != "https://github.com/acme/api/pulls" || first.SourceRoot != "" ||
 		first.ConfigurationScope != api.PreviewEnvScope || first.Protection != "inherit_app_access" ||
-		first.ConfigurationCheck != "gregale env check --app api --scope pr-preview" ||
+		first.ConfigurationCheck != "gregale env check --app api --env pr-preview" ||
 		first.InspectCommand != `gregale preview get "$PR_URL" --app api` {
 		t.Fatalf("first preview handoff = %+v", first)
 	}
