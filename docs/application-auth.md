@@ -20,9 +20,10 @@ shop-auth`. Then it:
 1. Reuses an Auth app of that name if one is running. Otherwise it reuses the
    database `--database` names or `NAME-db`, or creates `NAME-db` (a
    development database that scales to zero). It shows what your plan
-   includes and asks first. Your first Auth app doesn't count against your
-   plan's deployed apps, so it fits beside the one app a Free account
-   deploys. A second Auth app counts like any other app, and init stops
+   includes and asks first. Auth needs a managed PostgreSQL database, so it
+   runs on Hobby and above; the Free plan has none. Your first Auth app
+   doesn't count against your plan's deployed apps. A second Auth app
+   counts like any other app, and init stops
    before creating anything when your plan has no room for it. Pass
    `--yes` in scripts and agents.
 2. Creates and deploys the Auth app as `gregale auth create` does. Sign-ins
@@ -1900,8 +1901,11 @@ How the import maps them:
 
 ## Current limits
 
-- The Auth app counts as an ordinary deployed app for plan quotas and RAM
-  billing.
+- Auth runs on Hobby and above: it needs a managed PostgreSQL database, and
+  the Free plan includes none.
+- Your first Auth app doesn't count against your plan's deployed apps; a
+  second one does. Its running time is billed and counts toward the plan's
+  GB-RAM-hours like any app.
 - Custom domains are not supported for Auth apps. The issuer, OAuth
   callbacks and passkeys are fixed to the app's Gregale address when it is
   made, so a domain added later would serve tokens that name the old

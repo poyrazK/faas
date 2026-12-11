@@ -75,6 +75,9 @@ type mcpConnectSummary struct {
 	KeyID    string             `json:"agent_key_id,omitempty"`
 	Tools    int                `json:"tools,omitempty"`
 	Clients  []mcpConnectResult `json:"clients"`
+	// SandboxHint says how to add the sandbox toolset when a headless
+	// connection leaves it out (the default stays core).
+	SandboxHint string `json:"sandbox_hint,omitempty"`
 }
 
 const mcpConnectUsage = "usage: gregale mcp connect [--client claude-code|codex|cursor|vscode|windsurf|antigravity|claude-desktop]... [--project] [--toolsets LIST] [--headless] [--force] [--dry-run] [--yes] | --check | --ci [--repo OWNER/NAME] [--toolsets LIST] [--scopes LIST] [--approvals LIST] [--force] [--dry-run]"
@@ -115,6 +118,7 @@ func cmdMCPConnect(args []string) int {
 			ciScopes = listed
 		}
 		return runMCPConnectCI(mcpConnectCIOptions{Repo: strings.TrimSpace(*repo), Scopes: ciScopes, Approvals: cats,
+			ScopesFlag: strings.TrimSpace(*scopes), ApprovalsFlag: strings.TrimSpace(*approvals),
 			Toolsets: strings.TrimSpace(*toolsets), Force: *force, DryRun: *dryRun, URL: strings.TrimRight(apiBase(), "/") + "/mcp"})
 	}
 	opts := mcpConnectOptions{URL: strings.TrimRight(apiBase(), "/") + "/mcp", Toolsets: strings.TrimSpace(*toolsets),
@@ -145,6 +149,14 @@ func cmdMCPConnect(args []string) int {
 	}
 	if key != "" {
 		summary.Tools = mcpHeadlessToolCount(opts, key)
+	}
+	if opts.Headless {
+		// The rerun replaces this connection: same clients, --force.
+		rerun := "--client " + strings.Join(selected, ",")
+		if opts.Project {
+			rerun += " --project"
+		}
+		summary.SandboxHint = sandboxToolsetHint(opts.Toolsets, rerun+" --headless --force")
 	}
 	return printMCPConnectSummary(summary, key, opts)
 }
@@ -471,6 +483,20 @@ func mintConnectAgentKey(clients []string, toolsets string) (api.APIKeyResponse,
 	return mintAgentKey(label, scopes, nil)
 }
 
+// sandboxToolsetHint tells a headless or CI connection whose toolsets leave
+// out sandbox how to give its agent one. Sandboxes stay opt-in: they start
+// sessions that count against the agent's budget (ADR-20261208082038
+// amendment 1).
+func sandboxToolsetHint(spec, mode string) string {
+	sets, err := mcpmanagement.ParseToolsets(spec)
+	if err != nil || slices.Contains(sets, mcpmanagement.ToolsetSandbox) || slices.Contains(sets, mcpmanagement.ToolsetAll) {
+		return ""
+	}
+	with := strings.Join(append(slices.Clone(sets), mcpmanagement.ToolsetSandbox), ",")
+	return fmt.Sprintf("This agent has no sandbox tools. To give it a computer to run code in, rerun with %s --toolsets %s; "+
+		"--toolsets sandbox alone mints a key that starts sandboxes but cannot deploy.", mode, with)
+}
+
 // agentKeyScopesForToolsets is what a headless or CI agent key needs for the
 // toolsets its agent lists (ADR-20261208082038 §5): sandboxes:write when the
 // sandbox toolset is the only one, else deploy:write as before.
@@ -518,6 +544,9 @@ func printMCPConnectSummary(s mcpConnectSummary, key string, opts mcpConnectOpti
 		if s.Tools > 0 {
 			_, _ = fmt.Fprintf(osStdout, "The key opened an MCP session with %d tools.\n", s.Tools)
 		}
+	}
+	if s.SandboxHint != "" {
+		_, _ = fmt.Fprintln(osStdout, s.SandboxHint)
 	}
 	if opts.DryRun {
 		_, _ = fmt.Fprintln(osStdout, "Dry run: nothing was written.")

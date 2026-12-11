@@ -58,23 +58,5 @@ evidence, argv or logs. Cleanup follows the Data API canary: bindings are
 retired before apps and the database, only identities acknowledged by this run
 are deleted, and unknown outcomes are left for operator reconciliation.
 
-## Free plan fit
-
-With `"free_plan_fit": true` in the config, the gate runs the Free-plan journey
-of ADR-20261206194000 instead, against an account on the Free plan (the
-account check fails on any other plan). The Auth app is created as the exempt
-Auth app, and a second, ordinary app takes the site URL. After the Auth app
-serves its JWKS, the gate checks that:
-
-- sign-up issues a token signed by a published key;
-- the second app deploys and goes live beside the Auth app, although Free
-  allows one deployed app;
-- the Auth app went live at all: imaged refuses a layer above Free's 256 MB
-  app layer limit. The day's layer bytes are recorded once the storage rollup
-  has run, and must be at most 256 MB.
-
-Gregale Auth stays dark for Free accounts, so add the Free fixture account to
-`FAAS_APPLICATION_AUTH_ACCOUNTS` for the run.
-
 `make auth-staging-check` runs the harness against a simulated control plane
 and edge. Portable results are not native acceptance evidence.
