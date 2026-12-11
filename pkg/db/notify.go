@@ -1135,6 +1135,16 @@ const (
 	NotifySandboxActionCreated = "sandbox_action_created"
 	NotifySandboxActionEnded   = "sandbox_action_ended"
 
+	// NotifySandboxExtractionCreated carries an extract action's id after
+	// agentd hands its page to outboundd, and NotifySandboxExtractionDone a
+	// session id after outboundd writes the answer (ADR-20261210083758 §3).
+	// The first wakes outboundd's extraction worker, the second the agentd
+	// replica holding the session to end the action. Both are nudges over
+	// sandbox_extractions rows: the worker's and agentd's polls stay the
+	// fallback for a lost one.
+	NotifySandboxExtractionCreated = "sandbox_extraction_created"
+	NotifySandboxExtractionDone    = "sandbox_extraction_done"
+
 	// NotifySandboxSessionClaimable is sent, with no payload, by a trigger on
 	// sandbox_sessions when a session becomes queued or a paused one is asked
 	// to resume (ADR-20261124075005 amendment 21). agentd claims at once

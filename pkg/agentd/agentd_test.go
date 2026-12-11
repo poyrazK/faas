@@ -160,7 +160,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261209094558 §2: named volumes.
 		"20261211072955300_sandbox_named_volumes.sql",
 		// ADR-20261210094342: live network revisions.
-		"20261211091145100_sandbox_network_revision.sql", "20261211091145200_sandbox_network_revision_validate.sql"} {
+		"20261211091145100_sandbox_network_revision.sql", "20261211091145200_sandbox_network_revision_validate.sql",
+		// ADR-20261210083758: extract kind (kind CHECK v11) and sandbox_extractions.
+		"20261211163609100_sandbox_browser_extract.sql", "20261211163609200_sandbox_browser_extract_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -168,6 +170,11 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		if err := pgtest.ExecMigration(ctx, t, pool, string(raw), true); err != nil {
 			t.Fatalf("apply %s: %v", name, err)
 		}
+	}
+	// 20261130084554500, not applied here, drops the first kind CHECK; the
+	// later kinds (extract, ADR-20261210083758) pass only the versioned one.
+	if _, err := pool.Exec(ctx, `ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_check`); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id) VALUES ($1)`, account); err != nil {
 		t.Fatal(err)

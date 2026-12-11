@@ -16,7 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxSessionNetworkUsage = "usage: gregale sandbox session network <id> [--allow DOMAIN]... [--deny DOMAIN]... [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--clear-credentials]"
+const sandboxSessionNetworkUsage = "usage: gregale sandbox session network update <id> [--allow DOMAIN]... [--deny DOMAIN]... [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--clear-credentials]"
 
 // sandboxNetworkRequest builds the change the flags ask for; ok is false
 // when they ask for none or contradict each other.

@@ -24185,6 +24185,34 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_extractions",
+    "columns": [
+      "account_id",
+      "action_id",
+      "ai_request_id",
+      "calls",
+      "claimed_at",
+      "created_at",
+      "data",
+      "error_code",
+      "error_detail",
+      "finished_at",
+      "input_tokens",
+      "instruction",
+      "integration_id",
+      "model",
+      "output_tokens",
+      "page_text",
+      "page_title",
+      "page_truncated",
+      "page_url",
+      "schema",
+      "session_id",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_ai_spend",
     "columns": [
       "account_id",
