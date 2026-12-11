@@ -1644,6 +1644,8 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		// already covers; markFailedEx is the typed-code addition.
 		failureCode, failurePkg := out.FailureCode, out.FailurePkg
 		failureMsg := fmt.Sprintf("build exited %d", out.ExitCode)
+		bareFailureMsg := failureMsg
+		detail := readBuildFailure(out.LogTail)
 		if fc == state.FailureUserError && failureCode == "" && platformBaseFetchFailed(out.LogTail, runtimeBaseRef) {
 			// The builder could not fetch Gregale's own runtime base: the
 			// customer's source never ran, so this is not their failure.
@@ -1666,11 +1668,14 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 				failureMsg += ": " + step
 			}
 		}
-		if failureCode != "" {
-			b.markFailedEx(ctx, build, fc, failureCode, failurePkg, failureMsg, buildStart)
-		} else {
-			b.markFailed(ctx, build, fc, failureMsg, buildStart)
+		if fc == state.FailureUserError && failureMsg == bareFailureMsg {
+			// Name the failed step and what it printed: "build exited 1"
+			// alone sent customers to a build log a push deploy never shows.
+			if why := detail.message(); why != "" {
+				failureMsg += ": " + why
+			}
 		}
+		b.markBuildExitFailed(ctx, build, fc, failureCode, failurePkg, failureMsg, detail, buildStart)
 		return BuildResult{}, fmt.Errorf("builderd: vm exit %d", out.ExitCode)
 	}
 
@@ -2070,9 +2075,29 @@ func (b *Builderd) markFailedEx(ctx context.Context, claim state.Build, fc state
 	b.explainBuildFailure(ctx, claim, code, pkg, msg)
 }
 
+// markBuildExitFailed fails a build that ran and exited non-zero. code is
+// empty unless the output or guest-init classified the failure; the
+// deployment row also gets the failed step's output as relevant logs.
+func (b *Builderd) markBuildExitFailed(ctx context.Context, claim state.Build, fc state.FailureClass, code, pkg, msg string, detail buildFailureDetail, buildStart time.Time) {
+	if !b.failBuild(ctx, claim, fc, msg, buildStart) {
+		return
+	}
+	if code == "" {
+		code = buildFailureCode(fc)
+	}
+	b.explainBuildFailureDetail(ctx, claim, code, pkg, msg, detail)
+}
+
 // explainBuildFailure stamps code and its whycopy prose on the failed
 // deployment row.
 func (b *Builderd) explainBuildFailure(ctx context.Context, claim state.Build, code, pkg, msg string) {
+	b.explainBuildFailureDetail(ctx, claim, code, pkg, msg, buildFailureDetail{})
+}
+
+// explainBuildFailureDetail is explainBuildFailure with what the build's
+// output showed: a proven cause replaces the generic build_failed hint and
+// fix, and the failed step's output becomes the relevant logs.
+func (b *Builderd) explainBuildFailureDetail(ctx context.Context, claim state.Build, code, pkg, msg string, detail buildFailureDetail) {
 	depID, buildID := claim.DeploymentID, claim.ID
 	// 2. Lift the customer-facing prose from the whycopy catalog.
 	// Decorate is a no-op when the catalog has no row for the code —
@@ -2088,11 +2113,14 @@ func (b *Builderd) explainBuildFailure(ctx context.Context, claim state.Build, c
 		observed = pkg
 	}
 	_ = whycopy.Decorate(problem, code, observed)
+	if code == api.CodeBuildFailed && detail.Hint != "" {
+		problem.Hint, problem.Fix = detail.Hint, detail.Fix
+	}
 	// 3. Persist the prose on the deployment row. Best-effort: a
 	// failure here is logged but does not block the legacy
 	// markFailed counters / metering / events — the deployment row
 	// will be re-synced on the next build attempt over the same row.
-	if _, err := b.store.SetDeploymentFailedEx(ctx, depID, code, msg, problem.Hint, problem.Why, problem.Fix, nil); err != nil {
+	if _, err := b.store.SetDeploymentFailedEx(ctx, depID, code, msg, problem.Hint, problem.Why, problem.Fix, detail.relevantLogs(time.Now())); err != nil {
 		b.log.Warn("builderd: stamp deployment failed (ex)", "deployment", depID, "build", buildID, "code", code, "err", err)
 	}
 }
