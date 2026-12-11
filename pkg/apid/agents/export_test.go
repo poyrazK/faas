@@ -11,3 +11,10 @@ func DesktopToolSchema(steps, text bool) string {
 	t := desktopTool(desktopToolOptions{Steps: steps, Text: text})
 	return t.Description + fmt.Sprint(t.InputSchema)
 }
+
+// DesktopToolSchemaChooseFile is gregale_desktop's description and input
+// schema with steps on and choose_file on or off, for its test.
+func DesktopToolSchemaChooseFile(chooseFile bool) string {
+	t := desktopTool(desktopToolOptions{Steps: true, ChooseFile: chooseFile})
+	return t.Description + fmt.Sprint(t.InputSchema)
+}

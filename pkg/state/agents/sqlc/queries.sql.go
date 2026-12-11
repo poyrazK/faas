@@ -1403,8 +1403,8 @@ func (q *Queries) EndOpenSandboxActions(ctx context.Context, db DBTX, arg EndOpe
 const endPausedSandboxSessions = `-- name: EndPausedSandboxSessions :many
 WITH ended AS (
   UPDATE sandbox_sessions SET state=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'expired' END,
-    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'retention' END,
-    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN NULL ELSE 'the session stayed paused past its retention' END,
+    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN coalesce(close_reason_code, 'closed') ELSE 'retention' END,
+    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN close_reason_message ELSE 'the session stayed paused past its retention' END,
     closed_at=now(), updated_at=now()
    WHERE state='paused' AND (close_requested_at IS NOT NULL OR expires_at <= now())
   RETURNING id
@@ -7900,7 +7900,8 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>$1::doubl
  WHERE id=$3::text::uuid AND lease_token=$4::text
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
-  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested
+  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
+  coalesce(close_reason_code, '')::text AS close_reason_code, coalesce(close_reason_message, '')::text AS close_reason_message
 `
 
 type RenewSandboxSessionLeaseParams struct {
@@ -7911,11 +7912,13 @@ type RenewSandboxSessionLeaseParams struct {
 }
 
 type RenewSandboxSessionLeaseRow struct {
-	CloseRequested bool
-	IdleTimeoutSec int32
-	ExpiresAt      pgtype.Timestamptz
-	PauseRequested bool
-	ForkRequested  bool
+	CloseRequested     bool
+	IdleTimeoutSec     int32
+	ExpiresAt          pgtype.Timestamptz
+	PauseRequested     bool
+	ForkRequested      bool
+	CloseReasonCode    string
+	CloseReasonMessage string
 }
 
 // Renewing also records the last call agentd has seen, so last_activity_at
@@ -7934,6 +7937,8 @@ func (q *Queries) RenewSandboxSessionLease(ctx context.Context, db DBTX, arg Ren
 		&i.ExpiresAt,
 		&i.PauseRequested,
 		&i.ForkRequested,
+		&i.CloseReasonCode,
+		&i.CloseReasonMessage,
 	)
 	return i, err
 }
@@ -8115,11 +8120,18 @@ func (q *Queries) RequestSandboxSessionResume(ctx context.Context, db DBTX, arg 
 }
 
 const requestSandboxSessionsCloseByKey = `-- name: RequestSandboxSessionsCloseByKey :many
-UPDATE sandbox_sessions SET close_requested_at=now(), updated_at=now()
- WHERE created_by_key_id=$1::text::uuid AND close_requested_at IS NULL
+UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF($1::text, ''),
+  close_reason_message=NULLIF($2::text, ''), updated_at=now()
+ WHERE created_by_key_id=$3::text::uuid AND close_requested_at IS NULL
  AND state IN ('starting','ready','frozen','pausing','paused','resuming')
 RETURNING id::text AS id, account_id::text AS account_id
 `
+
+type RequestSandboxSessionsCloseByKeyParams struct {
+	OutcomeCode    string
+	OutcomeMessage string
+	KeyID          string
+}
 
 type RequestSandboxSessionsCloseByKeyRow struct {
 	ID        string
@@ -8127,9 +8139,10 @@ type RequestSandboxSessionsCloseByKeyRow struct {
 }
 
 // ADR-20261209153953 §2: the key's claimed sessions are agentd's, so apid
-// asks for their close; a session already asked is not returned again.
-func (q *Queries) RequestSandboxSessionsCloseByKey(ctx context.Context, db DBTX, keyID string) ([]RequestSandboxSessionsCloseByKeyRow, error) {
-	rows, err := db.Query(ctx, requestSandboxSessionsCloseByKey, keyID)
+// asks for their close with the reason their end records (amendment 1); a
+// session already asked is not returned again.
+func (q *Queries) RequestSandboxSessionsCloseByKey(ctx context.Context, db DBTX, arg RequestSandboxSessionsCloseByKeyParams) ([]RequestSandboxSessionsCloseByKeyRow, error) {
+	rows, err := db.Query(ctx, requestSandboxSessionsCloseByKey, arg.OutcomeCode, arg.OutcomeMessage, arg.KeyID)
 	if err != nil {
 		return nil, err
 	}

@@ -26,7 +26,10 @@ func TestConnectApprovalIsACodeOnlyScope(t *testing.T) {
 	if !slices.Equal(MCPCodeScopes[:7], MCPGrantableScopes[:7]) {
 		t.Fatalf("MCPCodeScopes[:7] = %v; issued codes use the bits of %v", MCPCodeScopes[:7], MCPGrantableScopes[:7])
 	}
-	if len(MCPCodeScopes) > 8 {
-		t.Fatalf("%d code scopes; the code's scope field holds 8 bits", len(MCPCodeScopes))
+	if got := slices.Index(MCPCodeScopes, ScopeSandboxesWrite); got != 8 {
+		t.Fatalf("%s is bit %d of the code; issued codes name it as bit 8", ScopeSandboxesWrite, got)
+	}
+	if len(MCPCodeScopes) > 12 {
+		t.Fatalf("%d code scopes; the widest code's scope field holds 12 bits", len(MCPCodeScopes))
 	}
 }

@@ -147,6 +147,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261210095318100_sandbox_capture_delta_base.sql",
 		// ADR-20261209153953: creator key, budget charges.
 		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql",
+		// ADR-20261209153953 amendment 1: close reasons.
+		"20261210204129100_sandbox_session_close_reason.sql", "20261210204129200_sandbox_session_close_reason_validate.sql",
 		// ADR-20261210083758: extract kind (kind CHECK v11) and sandbox_extractions.
 		"20261210210002100_sandbox_browser_extract.sql", "20261210210002200_sandbox_browser_extract_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
