@@ -1,12 +1,18 @@
-# Gregale Operations
+# Operations: operator and engineering notes
+
+This page keeps the engineering detail behind Operations: decision records,
+runtime contracts, trust configuration, preview admission and the internal
+business-workflow features. The customer guide is [Operations](../operations.md)
+and its [reference](../operations-reference.md).
+
 
 Operations defines an application contract for customer work: typed input and
 output, verified ownership, progress, result references, and completion delivery.
 This implementation is **internal and not launched**. HTTP execution, private
 result retention, SDK helpers and bounded preview admission are implemented
 locally. Production submission and definition registration remain disabled. See
-[ADR-521](adr/521-customer-operations.md) and the
-[implementation checkpoint](operations-http-preview-implementation.md).
+[ADR-521](../adr/521-customer-operations.md) and the
+[implementation checkpoint](../operations-http-preview-implementation.md).
 
 An operation identifies the customer's logical request. Execution attempts
 retain their own identities and recovery semantics. Business outcome and
@@ -65,8 +71,8 @@ to the resumed attempt without consuming another report or emitting another even
 Current ownership, cancellation, deadline and lease checks fence transfers and
 receipt binding. Generic authorization errors never mean “upload missing.”
 Existing artifact/account quotas, retained downloads and owner-deletion cleanup
-apply. See [ADR-670](adr/670-workflow-operation-direct-artifact-uploads.md).
-The [Customer Workflow Operations native lane](ops/customer-workflow-operations-native.md)
+apply. See [ADR-670](../adr/670-workflow-operation-direct-artifact-uploads.md).
+The [Customer Workflow Operations native lane](customer-workflow-operations-native.md)
 adds real-guest scenarios for these contracts. Its KVM execution and leak receipts
 remain pending; workflow admission stays closed.
 
@@ -78,8 +84,8 @@ operation actions. Its input generic types submissions and its output generic
 types operation results; server-side JSON Schema validation remains authoritative.
 The lower-level `CustomerOperationAuth` adapter remains available for custom
 lifecycle integrations. The HTTP, Job and workflow starters use the controller
-and the same host adapter contract. See [ADR-673](adr/673-shared-customer-operations-auth.md)
-and [ADR-674](adr/674-customer-operation-feature-controller.md).
+and the same host adapter contract. See [ADR-673](../adr/673-shared-customer-operations-auth.md)
+and [ADR-674](../adr/674-customer-operation-feature-controller.md).
 
 Run `gregale operation types --dir . --app <slug> --plan <plan>` to
 generate a source-local TypeScript declaration file from the validated input
@@ -89,13 +95,13 @@ the returned operation result. The generator projects schema shapes; server
 validation remains authoritative. Commit the declaration and run the same
 command with `--check` in CI to fail when it is missing or stale; check mode is
 read-only. The starter `npm run typecheck` command also checks browser feature
-code against the generated declarations and SDK types. See [ADR-675](adr/675-customer-operation-typescript-generation.md).
+code against the generated declarations and SDK types. See [ADR-675](../adr/675-customer-operation-typescript-generation.md).
 
 The existing `prepareArtifact` helper remains available for managed `obj://`
 sources. It requires a stable source key and checks for a verified copy before
 calling the application's writer. An uncertain external write without a verified
 copy still needs provider evidence before a fresh request may write again. See
-[ADR-658](adr/658-workflow-operation-artifacts.md).
+[ADR-658](../adr/658-workflow-operation-artifacts.md).
 Every linear HTTP workflow action can opt into
 `GregaleWorkflowOperations.runCancellableRequest(req.headers, async scope => ...)`.
 The scope reads a current native control proof before entering business code,
@@ -109,15 +115,15 @@ Reads never renew either bound. Cancellation can appear as lost native authority
 because it atomically interrupts the attempt. Expired attempts cannot prepare
 files or commit successful outputs, even with a live lease. Stopping an upload
 does not undo an external write or discard an already verified private copy.
-See [ADR-659](adr/659-workflow-operation-cooperative-control.md).
+See [ADR-659](../adr/659-workflow-operation-cooperative-control.md).
 
 Initialize the complete customer feature with
 `gregale init --template customer-operation-workflow-export --path workflow-export`.
 It includes history, reload recovery, step progress, cancellation, private downloads
 and a receipt-backed operator recovery guide. Install the internal packed SDK as
-described in the [workflow export starter](../examples/customer-operation-workflow-export/README.md).
-See [ADR-672](adr/672-customer-workflow-operation-starter.md) and
-[ADR-676](adr/676-workflow-customer-operations.md). Admission remains closed.
+described in the [workflow export starter](../../examples/customer-operation-workflow-export/README.md).
+See [ADR-672](../adr/672-customer-workflow-operation-starter.md) and
+[ADR-676](../adr/676-workflow-customer-operations.md). Admission remains closed.
 
 ## Waits and approvals
 
@@ -156,7 +162,7 @@ never require reconciliation, and cancelling a waiting operation settles it
 `cancelled`. Generic workflow callback completion is refused for operation runs,
 so only the approval endpoints can resume an approval. Condition checks and
 branches remain unavailable to operations. See
-[ADR-1194](adr/1194-operation-waits-and-approvals.md).
+[ADR-1194](../adr/1194-operation-waits-and-approvals.md).
 
 ### Event waits and signals
 
@@ -196,7 +202,7 @@ with a different event or payload is `409 operation_signal_conflict`.
 - Native workflow event injection is refused for operation runs, so every event
   appears in the operation's history.
 
-See [ADR-1197](adr/1197-operation-event-waits-and-signals.md).
+See [ADR-1197](../adr/1197-operation-event-waits-and-signals.md).
 
 A customer resumes its own operations with its tenant credentials and the
 `platform_tenant:operations:manage` scope, without the account's token:
@@ -213,7 +219,7 @@ route names the definition, which fixes the app, environment and operation, and
 reaches only the customer's own operations; another customer's operation about
 the same subject ID is never signalled. A `signal_id` is per operation whichever
 route delivers it. See
-[ADR-20261017100853](adr/20261017100853-customer-self-service-operation-signals.md).
+[ADR-20261017100853](../adr/20261017100853-customer-self-service-operation-signals.md).
 
 ## Deadlines and budgets
 
@@ -249,7 +255,7 @@ accepted work.
   still allowed.
 
 Workflow definitions accept `deadline_seconds` and `max_execution_seconds`
-([ADR-20261016110803](adr/20261016110803-workflow-operation-execution-budget.md)). The budget sums
+([ADR-20261016110803](../adr/20261016110803-workflow-operation-execution-budget.md)). The budget sums
 the runtime of the HTTP step attempts; timer, approval and event waits do not
 count. Each attempt is cut at the earlier of its step timeout and the budget
 still unspent. A cut step, like any failed workflow step, needs reconciliation,
@@ -259,7 +265,7 @@ never retry automatically, so `max_attempts` is HTTP-only.
 Job definitions accept no limits. Reads return `limits`, `deadline_at` and
 `usage {execution_ms, attempts}`, and `gregale operation get` prints
 the deadline and budget. See
-[ADR-1196](adr/1196-operation-deadlines-and-budgets.md).
+[ADR-1196](../adr/1196-operation-deadlines-and-budgets.md).
 
 ## Contract
 
@@ -290,8 +296,8 @@ is bound to the captured scope, contract and deployment/release, plus exact inpu
 A committed receipt does not certify platform completion or external effects;
 completion delivery still follows the existing independent path. Install and
 retain the receipt schema explicitly. See [transaction adapter usage and
-acceptance](operation-transactions.md#customer-operations-http-adapter) and
-[ADR-661](adr/661-customer-operation-transaction-receipts.md).
+acceptance](../operation-transactions.md#customer-operations-http-adapter) and
+[ADR-661](../adr/661-customer-operation-transaction-receipts.md).
 ## Business references
 
 Declare a public reference to the application entity this work belongs to:
@@ -330,7 +336,7 @@ gregale operation list --app orders --env default \
 
 The dashboard offers reference filters and links to related operations within
 the selected environment and customer. See
-[ADR-714](adr/714-customer-operation-business-references.md).
+[ADR-714](../adr/714-customer-operation-business-references.md).
 
 ## PostgreSQL HTTP handler transactions
 
@@ -345,15 +351,15 @@ Ordinary definitions do not advertise transaction support.
 
 Go handlers can use `NewCustomerOperationRuntime` and
 `CustomerOperationRuntime.Transaction` for the same receipt, milestone, and
-workflow-state transaction path. The [Go SDK guide](../sdk/go/README.md)
+workflow-state transaction path. The [Go SDK guide](../../sdk/go/README.md)
 includes a `net/http` example, replay behavior, and handling for committed
 publication errors.
 
 Python async handlers can use `GregaleOperations.transaction` with an idle
-psycopg `AsyncConnection`. The [Python SDK guide](../sdk/python/README.md)
+psycopg `AsyncConnection`. The [Python SDK guide](../../sdk/python/README.md)
 shows exact raw request capture, business-row locking, and replay handling.
 
-The runnable [order-fulfillment example](../examples/customer-operation-orders/README.md)
+The runnable [order-fulfillment example](../../examples/customer-operation-orders/README.md)
 includes business authorization, explicit database setup, deployment packaging,
 committed progress, and receipt-backed recovery after a lost HTTP response.
 
@@ -411,7 +417,7 @@ Gregale completion remain separate transactions.
 Keep receipts while the original Operation can replay. Installation and cleanup
 are explicit. This result-only protocol uses a separate receipt table and lock
 namespace from managed operations; named effects are outside this slice. See
-[ADR-713](adr/713-customer-operation-http-transactions.md). Production admission
+[ADR-713](../adr/713-customer-operation-http-transactions.md). Production admission
 remains disabled.
 
 ## Limits
@@ -480,7 +486,7 @@ Account operators can list retained work by app and environment, optionally
 filter by tenant, inspect durable events and execution generations, and retry
 only a dead completion delivery. `gregale customer-operations` provides these
 actions plus status watching, verified downloads, cancellation and explicit
-recovery. See the [backend operator CLI guide](ops/customer-operations-cli.md)
+recovery. See the [backend operator CLI guide](customer-operations-cli.md)
 for commands, authority requirements and exit codes. Developers can also inspect
 immutable deployment definitions, validate source manifests and sample input
 offline, and submit as a tenant through `start --self` with a private reusable
@@ -579,7 +585,7 @@ is 8 MiB and the API enforces captured file quotas independently. No bucket writ
 or provider credential is needed. The receipt does not complete HTTP work and
 customers can download the retained copy only after business success. Cancellation
 fences new attachments; a finished/replaced invocation cannot reuse its proof.
-The [HTTP starter](../examples/customer-operation-export/README.md) returns
+The [HTTP starter](../../examples/customer-operation-export/README.md) returns
 `artifact_id` and `rows` and downloads that exact result file. Existing immutable
 output contracts stay pinned; the updated starter deploys a new schema revision.
 Go exposes `UploadOperationArtifact` and `ReuseOperationUpload`; generated
@@ -593,7 +599,7 @@ stable identity. After a lost response, `attach()` replays that report without
 rewriting the source. Verification or storage errors remain visible. Prepared
 files are confined to their original HTTP request and have no durable client
 receipt; they do not authorize recovery or mark business success. The
-[SDK example](../sdk/node/README.md#internal-http-operations-preview) and CLI
+[SDK example](../../sdk/node/README.md#internal-http-operations-preview) and CLI
 managed-source examples show application memory bounds and existing storage bindings.
 
 The browser-safe Node `GregaleOperationClient` accepts a credential callback,
@@ -603,7 +609,7 @@ also verifies length and digest and refuses redirects carrying credentials.
 
 Use `GregaleOperationClient.list({appID, scope})` to rebuild the customer's work
 list after sign-in, then open an ID through the existing read and subscription
-routes. The [export example](../examples/customer-operation-export/README.md)
+routes. The [export example](../../examples/customer-operation-export/README.md)
 connects discovery, progress, cancellation and download without an application
 operation-state table or browser persistence.
 
@@ -620,7 +626,7 @@ retry with its frozen definition/key; unconfirmed retries stop after one day.
 No credentials or raw input are persisted. The export starter enables this store. The dedicated
 `@gregale/sdk-node/operations` entry point is browser-safe;
 `@gregale/sdk-node/operations/runtime` supplies trusted handler reporting.
-See the [starter README](../cmd/gregale/templates/customer-operation-export/README.md)
+See the [starter README](../../cmd/gregale/templates/customer-operation-export/README.md)
 for local SDK packaging and preview deployment prerequisites. Initialization
 does not change admission, licensing or native qualification requirements.
 
@@ -672,7 +678,7 @@ preview to reject changed execution or file-binding evidence before a new decisi
 The revision does not reserve capacity; apply checks current quota and eligibility
 again. An identical accepted recovery request remains replayable with its original
 revision. Completion notification recovery stays independent.
-See [ADR-660](adr/660-operation-recovery-inspection.md).
+See [ADR-660](../adr/660-operation-recovery-inspection.md).
 
 ## Read one operation's history
 
@@ -695,7 +701,7 @@ instance window, not request-exact correlation. Workflow step attempts carry
 timing and outcome only, because the gateway chooses their instance. When event
 history has expired, `events_expired` is set and attempts and deliveries remain.
 Attempt history is kept for at most 30 days. See
-[ADR-1195](adr/1195-unified-operation-timeline.md).
+[ADR-1195](../adr/1195-unified-operation-timeline.md).
 
 ## Bounded preview admission
 
@@ -715,7 +721,7 @@ unique and exact; an empty array or malformed allowlist closes the policy.
 The immutable definition determines its execution type. A source deployment
 with several types requires all of them before registration or build enqueue.
 Update every API and gateway binary before native rollout; older binaries fail
-closed on the new field. See [ADR-666](adr/666-operation-execution-preview-admission.md).
+closed on the new field. See [ADR-666](../adr/666-operation-execution-preview-admission.md).
 
 The policy is capped at 64 KiB, ten cohorts, ten customers per cohort and a
 30-day window (raised from one hour so a pilot can run without hourly file
@@ -737,9 +743,9 @@ closure on every serving node and inspect accepted work separately.
 
 No production cohort is enabled and no replacement PR is open. Native lifecycle
 and fleet rollout qualification remain required before a customer preview. The
-[preview runbook](ops/operations-http-preview.md) describes preparation,
+[preview runbook](operations-http-preview.md) describes preparation,
 admission verification and rollback. The proposed
-[ADR-20261017102231](adr/20261017102231-operations-preview-exit.md) sets the evidence for the first
+[ADR-20261017102231](../adr/20261017102231-operations-preview-exit.md) sets the evidence for the first
 cohort, for each native execution kind and for general admission per kind.
 
 Owning accounts can observe submission prerequisites with
@@ -756,13 +762,13 @@ checks remain unknown.
 Observed eligibility reserves no capacity and grants no admission. Diagnostics
 are bounded to 1,024 checks and a ten-second request context using existing state
 reads; they add no SQL or migration. See the
-[CLI guide](ops/customer-operations-cli.md#diagnose-submission-prerequisites).
+[CLI guide](customer-operations-cli.md#diagnose-submission-prerequisites).
 
 Account operators can inspect completion transport with `customer-operations
 delivery` and `delivery-attempts`, then use receipt-backed `retry-delivery` for a
 specific observed dead notification generation. Exact retry IDs return the
 original decision and never regenerate the business result. See
-[the backend and CLI guide](ops/customer-operations-cli.md) for lost-response
+[the backend and CLI guide](customer-operations-cli.md) for lost-response
 recovery, identity/retention bounds and the compatible legacy API.
 
 ### Durable recovery decision acknowledgements
@@ -773,8 +779,8 @@ an explicit evidenced decision. Resume from the same receipt after a timeout;
 as current business status. Account-only `POST .../{id}/recover-receipt` returns
 `OperationRecoveryDecision`; existing `/recover` remains compatible. Request
 conflicts fail, expired unconfirmed receipts cannot apply, and preview never
-creates receipts. See the [operator examples](ops/customer-operations-cli.md#resume-a-recovery-decision-after-losing-its-response)
-and [ADR-662](adr/662-operation-recovery-decision-receipts.md).
+creates receipts. See the [operator examples](customer-operations-cli.md#resume-a-recovery-decision-after-losing-its-response)
+and [ADR-662](../adr/662-operation-recovery-decision-receipts.md).
 
 ## Webhook-submitted Operations
 
@@ -813,7 +819,7 @@ with `Retry-After`, so the provider keeps the event and retries. Deleting the
 binding with its `expected_version` returns the endpoint to ordinary delivery;
 admitted operations and their receipts are retained. An endpoint has one
 delivery mode: remove a stored workflow or exclusive operation binding first. See
-[ADR-1193](adr/1193-webhook-submitted-customer-operations.md).
+[ADR-1193](../adr/1193-webhook-submitted-customer-operations.md).
 
 ### Resume waiting Operations from a webhook
 
@@ -848,7 +854,7 @@ output, so it must be at most 64 KiB.
 | non-2xx | Any other refusal. The provider retries the event. |
 
 Operations whose pinned workflow does not wait for the event are skipped. See
-[ADR-20261016100929](adr/20261016100929-webhook-delivered-operation-signals.md).
+[ADR-20261016100929](../adr/20261016100929-webhook-delivered-operation-signals.md).
 
 ## Batch Job Operations (closed preview)
 
@@ -858,7 +864,7 @@ typed schemas and manifest, SDK progress/control/private results, and a browser
 session with durable submission receipts and downloads. The Job uploads directly
 using its live task capability; it needs no bucket, app upload broker or storage
 credential. See the
-[starter README](../cmd/gregale/templates/customer-operation-job-export/README.md)
+[starter README](../../cmd/gregale/templates/customer-operation-job-export/README.md)
 for image registration, app setup, immutable definition selection and
 lost-response recovery. Portable packed-SDK checks do not open admission or
 replace native/provider qualification.
@@ -867,7 +873,7 @@ A definition can set `job: export-job` for an active, materialized account-owned
 
 A Node command can use `runJobOperation({ apiURL }, async (input, scope) => result)` from `@gregale/sdk-node`. `scope.progress(...)`, `scope.checkpoint()` and `scope.signal` use the live task capability. Returning the typed result prepares an immutable receipt; successful native exit confirms business success and creates completion delivery independently. No result receipt or an uncertain exit requires reconciliation. Use `scope.uploadArtifact({ report_id, name, data, maxBytes })` to upload bounded text or bytes directly into private result storage. The SDK snapshots data, coalesces matching calls and checks receipts before each interrupted-transfer retry. It never repeats the handler. Reusing a report ID with different content or metadata conflicts. The SDK defaults to an 8 MiB application memory bound, independently of captured server quotas. Existing managed-source `scope.prepareArtifact(...)` and `uploadAndAttach(writer)` remain supported; `attach()` can retain an existing source. Native output-manifest files remain separate Job artifacts.
 
-Account inspection/preview and recovery work across Job generations. An approved `safe_to_retry` decision creates a new run with the original snapshot. Direct Job retry/replay cannot bypass it. Image cleanup protects retained operation snapshots. This preview retains the production admission gate until dedicated native KVM execution and cleanup qualification passes; see [ADR-664](adr/664-job-customer-operations.md).
+Account inspection/preview and recovery work across Job generations. An approved `safe_to_retry` decision creates a new run with the original snapshot. Direct Job retry/replay cannot bypass it. Image cleanup protects retained operation snapshots. This preview retains the production admission gate until dedicated native KVM execution and cleanup qualification passes; see [ADR-664](../adr/664-job-customer-operations.md).
 
 Direct Job uploads declare a stable report ID, name, exact byte count and
 SHA-256. Gregale derives an opaque `operation://.../artifacts/...` reference and
@@ -883,8 +889,8 @@ Uncertain exit keeps the copy private and visible in account recovery inspection
 A succeeded preview lists the files it would publish. `safe_to_retry` starts a
 new Job generation with fresh receipts and file declarations; reconcile any
 uncertain business effect before repeating it. Existing artifact quotas, private
-copy cleanup and result retention apply. See [ADR-665](adr/665-job-operation-artifacts.md)
-and [ADR-668](adr/668-job-operation-direct-artifact-uploads.md).
+copy cleanup and result retention apply. See [ADR-665](../adr/665-job-operation-artifacts.md)
+and [ADR-668](../adr/668-job-operation-direct-artifact-uploads.md).
 ## Durable business milestones (internal HTTP implementation)
 
 Milestones record declared public facts about committed application work. Add schema files to the source manifest:
@@ -919,7 +925,7 @@ gregale operation milestones --app orders --env default --subject-type order --s
 
 Tenant credentials use `--self`; an Operation UUID needs no app argument, while business-reference reads require an app UUID. Feed pages use `--limit` and `--cursor`. The dashboard shows milestones on Operation detail pages and when an exact business reference is selected. Payloads are public fields defined by the application schema. Customer identity comes from credentials, and business-reference selectors never override ownership.
 
-Facts are ordered by first platform publication time, which can be later than their application occurrence time after recovery. They survive execution generations and remain retained for the Operation result lifetime, independently of shorter event history. Limits for all enabled plans are 16 declarations, 16 KiB aggregate schema bytes, 8 KiB per payload, 64 facts per Operation, and 64 KiB per validation batch. Milestones do not establish the final Operation outcome or authorize new executions. See [ADR-715](adr/715-customer-operation-business-milestones.md) and the [order example](../examples/customer-operation-orders/README.md). Production admission remains gated.
+Facts are ordered by first platform publication time, which can be later than their application occurrence time after recovery. They survive execution generations and remain retained for the Operation result lifetime, independently of shorter event history. Limits for all enabled plans are 16 declarations, 16 KiB aggregate schema bytes, 8 KiB per payload, 64 facts per Operation, and 64 KiB per validation batch. Milestones do not establish the final Operation outcome or authorize new executions. See [ADR-715](../adr/715-customer-operation-business-milestones.md) and the [order example](../../examples/customer-operation-orders/README.md). Production admission remains gated.
 
 ### Read-only business workflows
 
@@ -936,9 +942,9 @@ operation_workflows:
       - {name: fulfilled, label: Order fulfilled, operation: fulfill-order, milestone: order-fulfilled, instance_id_from: /workflow_run_id, position: 3}
 ```
 
-Each referenced Operation must declare the named transaction-backed milestone. Deployment resolves these steps into each immutable Operation definition, so an existing fact keeps the labels pinned to the version that reported it. The milestone feeds and Go, Node, and Python SDKs include `workflow_steps`; the dashboard groups those observed facts across Operations by the selected business reference. The view lists steps only when a corresponding fact exists. An absent step is not assigned a status. See [ADR-716](adr/716-customer-operation-business-workflows.md).
+Each referenced Operation must declare the named transaction-backed milestone. Deployment resolves these steps into each immutable Operation definition, so an existing fact keeps the labels pinned to the version that reported it. The milestone feeds and Go, Node, and Python SDKs include `workflow_steps`; the dashboard groups those observed facts across Operations by the selected business reference. The view lists steps only when a corresponding fact exists. An absent step is not assigned a status. See [ADR-716](../adr/716-customer-operation-business-workflows.md).
 
-Each step also selects `instance_id_from`, a JSON Pointer to a stable workflow-run ID in that milestone's payload. The ID must be a nonempty UTF-8 string of at most 256 bytes without control characters. The same run ID must be published by each Operation participating in that run. Gregale validates it before accepting the fact, exposes it as `instance_id`, and groups the dashboard by workflow and instance. This keeps two runs for the same order separate; applications should create and propagate one run ID for each business process attempt. The projection remains observational and does not infer outcomes for missing steps. See [ADR-717](adr/717-operation-workflow-instance-identity.md).
+Each step also selects `instance_id_from`, a JSON Pointer to a stable workflow-run ID in that milestone's payload. The ID must be a nonempty UTF-8 string of at most 256 bytes without control characters. The same run ID must be published by each Operation participating in that run. Gregale validates it before accepting the fact, exposes it as `instance_id`, and groups the dashboard by workflow and instance. This keeps two runs for the same order separate; applications should create and propagate one run ID for each business process attempt. The projection remains observational and does not infer outcomes for missing steps. See [ADR-717](../adr/717-operation-workflow-instance-identity.md).
 
 Read one run through either business-milestone feed by supplying `workflow` and `workflow_instance_id` together, alongside the existing app, environment, and business-reference selectors. The returned page contains only facts for that exact run; its cursor is bound to the complete filter set. For example, the Node customer client accepts:
 
@@ -949,7 +955,7 @@ await client.businessMilestones({
 });
 ```
 
-Go's `OperationMilestoneListOptions` and the generated Python business-milestone API expose the same filters. Results contain observed facts and their pinned step metadata; absent steps remain unknown. See [ADR-718](adr/718-operation-workflow-instance-read.md).
+Go's `OperationMilestoneListOptions` and the generated Python business-milestone API expose the same filters. Results contain observed facts and their pinned step metadata; absent steps remain unknown. See [ADR-718](../adr/718-operation-workflow-instance-read.md).
 
 ### Generate application workflow bindings
 
@@ -994,7 +1000,7 @@ and target plan. The comparison includes a digest of every selected normalized
 Operation contract, including its schemas, so contract drift fails the check.
 `--check` never writes. Regeneration replaces existing generated files atomically
 and rejects unrelated files and symlink outputs. The
-[order example](../examples/customer-operation-orders/README.md) includes this
+[order example](../../examples/customer-operation-orders/README.md) includes this
 module in its deployment bundle and uses its helper inside the business write.
 
 ### Report current workflow state
@@ -1029,13 +1035,13 @@ await runtime.transaction(request, pool, async tx => {
 
 `terminal_states` is an optional subset of `states`. Mark each state that ends the business workflow, such as `completed` or `cancelled`; a terminal state cannot have an outgoing transition. A reported state outside this list is active. When the list is omitted, all reported states are active. Gregale pins this declaration with each workflow step and returns a `terminal` boolean on current workflow states, so the dashboard and CLI can label the application-reported state. This classification does not end an Operation, trigger cleanup, or infer completion from milestones or execution status.
 
-Set `version` when defining a workflow contract. Manifests that omit it resolve to version `1`; raise it when the business meaning or transition requirements change. A transition may target one Operation with `operation` and list `requires_milestones`. Every required milestone must be declared by that Operation and reported with the transition in the same application transaction. The Node SDK attaches that transaction's milestone references to each transition; Gregale validates the references before commit and verifies the retained facts again during publication. Current state and history reads include the pinned contract version and evidence references. See [ADR-517](adr/517-versioned-customer-workflow-contracts.md).
+Set `version` when defining a workflow contract. Manifests that omit it resolve to version `1`; raise it when the business meaning or transition requirements change. A transition may target one Operation with `operation` and list `requires_milestones`. Every required milestone must be declared by that Operation and reported with the transition in the same application transaction. The Node SDK attaches that transaction's milestone references to each transition; Gregale validates the references before commit and verifies the retained facts again during publication. Current state and history reads include the pinned contract version and evidence references. See [ADR-517](../adr/517-versioned-customer-workflow-contracts.md).
 
-`state_stale_after` optionally maps active states to Go duration strings, such as `30m` or `2h`. Each threshold must be between one second and ten years, in whole seconds. Gregale pins the threshold and returns `stale`, `stale_after_seconds`, and the app-reported `occurred_at` with each current state. Age is measured from `occurred_at`, so delayed publication does not extend or shorten the state deadline. Business-reference reads accept `stale_only=true` to return only stale entries in `workflow_states`; milestone facts and state history remain unchanged. The dashboard exposes this filter after a business reference is selected, and the CLI provides `--stale-only`. Gregale marks a run for attention and leaves state changes and recovery to the application. See [ADR-724](adr/724-customer-operation-workflow-stale-state-detection.md).
+`state_stale_after` optionally maps active states to Go duration strings, such as `30m` or `2h`. Each threshold must be between one second and ten years, in whole seconds. Gregale pins the threshold and returns `stale`, `stale_after_seconds`, and the app-reported `occurred_at` with each current state. Age is measured from `occurred_at`, so delayed publication does not extend or shorten the state deadline. Business-reference reads accept `stale_only=true` to return only stale entries in `workflow_states`; milestone facts and state history remain unchanged. The dashboard exposes this filter after a business reference is selected, and the CLI provides `--stale-only`. Gregale marks a run for attention and leaves state changes and recovery to the application. See [ADR-724](../adr/724-customer-operation-workflow-stale-state-detection.md).
 
-The destination state must be declared by the pinned workflow, and `workflowTransition` must use a declared edge. The application checks the source state against its business row while holding the row lock. The Node, Go, and Python SDKs also compare `from_state` with the latest state saved on the per-run counter; a mismatch aborts the business transaction. The counter lock serializes this check across Operations, and the saved state survives cleanup of older outbox rows. Installing the current `customerOperationReceiptSchema` adds this state field and backfills it from retained reports. The first reported transition can establish the report history, so the application still checks its business row as the source of truth. Gregale validates the declared edge before the transaction commits. The SDK saves the report in its durable outbox and publishes it after commit under the current execution fence. Recovery republishes pending reports without rerunning the business callback; publication errors identify a committed transaction. Gregale keeps the newest revision, so a delayed publication cannot replace a newer state. Business-reference reads return the latest explicitly reported state alongside milestone facts, and the dashboard displays it with its update time and revision. No state appears until the application reports one, and Gregale does not derive state from milestones or execution status. See [ADR-719](adr/719-customer-operation-workflow-states.md), [ADR-720](adr/720-customer-operation-workflow-transitions.md), [ADR-722](adr/722-customer-operation-workflow-transition-continuity.md), and [ADR-723](adr/723-customer-operation-workflow-terminal-states.md).
+The destination state must be declared by the pinned workflow, and `workflowTransition` must use a declared edge. The application checks the source state against its business row while holding the row lock. The Node, Go, and Python SDKs also compare `from_state` with the latest state saved on the per-run counter; a mismatch aborts the business transaction. The counter lock serializes this check across Operations, and the saved state survives cleanup of older outbox rows. Installing the current `customerOperationReceiptSchema` adds this state field and backfills it from retained reports. The first reported transition can establish the report history, so the application still checks its business row as the source of truth. Gregale validates the declared edge before the transaction commits. The SDK saves the report in its durable outbox and publishes it after commit under the current execution fence. Recovery republishes pending reports without rerunning the business callback; publication errors identify a committed transaction. Gregale keeps the newest revision, so a delayed publication cannot replace a newer state. Business-reference reads return the latest explicitly reported state alongside milestone facts, and the dashboard displays it with its update time and revision. No state appears until the application reports one, and Gregale does not derive state from milestones or execution status. See [ADR-719](../adr/719-customer-operation-workflow-states.md), [ADR-720](../adr/720-customer-operation-workflow-transitions.md), [ADR-722](../adr/722-customer-operation-workflow-transition-continuity.md), and [ADR-723](../adr/723-customer-operation-workflow-terminal-states.md).
 
-Read the retained changes for one run by adding the same `workflow` and `workflow_instance_id` pair to a business-reference read. The response includes `workflow_state_history`, ordered by the app-assigned revision, with the prior and new state, application occurrence time, platform publication time, and the Operation that published the report. `workflow_state_cursor` paginates this history independently of the milestone `cursor`; both cursors remain bound to the business reference and ownership filters. The Node client accepts `workflowStateCursor`, Go uses `WorkflowStateCursor`, generated Python accepts `workflow_state_cursor`, and the CLI accepts `--workflow-state-cursor`. The response also includes `workflow_instance`, a grouped view with the selected contract's steps in order, `allowed_transitions`, current explicit state, the transition-history page, and two fact summaries per step. Each allowed edge includes its source and destination states, target Operation name, and any `required_milestones` that must be committed with it. The edges come from the selected contract version; the application still checks its locked business row and caller authorization before taking one. `observed`, `milestones_in_page`, and `latest_milestone` cover the current milestone page. `observed_in_retention`, `milestones_in_retention`, and `latest_retained_milestone` cover matching facts for the selected contract version that remain under normal Operation retention, independent of the page cursor. A step with no retained fact may have expired evidence; it does not prove that the step never occurred. `has_more` is true while either cursor has more data; continue with `next_milestone_cursor` and `next_transition_cursor`. See [ADR-721](adr/721-customer-operation-workflow-state-history.md).
+Read the retained changes for one run by adding the same `workflow` and `workflow_instance_id` pair to a business-reference read. The response includes `workflow_state_history`, ordered by the app-assigned revision, with the prior and new state, application occurrence time, platform publication time, and the Operation that published the report. `workflow_state_cursor` paginates this history independently of the milestone `cursor`; both cursors remain bound to the business reference and ownership filters. The Node client accepts `workflowStateCursor`, Go uses `WorkflowStateCursor`, generated Python accepts `workflow_state_cursor`, and the CLI accepts `--workflow-state-cursor`. The response also includes `workflow_instance`, a grouped view with the selected contract's steps in order, `allowed_transitions`, current explicit state, the transition-history page, and two fact summaries per step. Each allowed edge includes its source and destination states, target Operation name, and any `required_milestones` that must be committed with it. The edges come from the selected contract version; the application still checks its locked business row and caller authorization before taking one. `observed`, `milestones_in_page`, and `latest_milestone` cover the current milestone page. `observed_in_retention`, `milestones_in_retention`, and `latest_retained_milestone` cover matching facts for the selected contract version that remain under normal Operation retention, independent of the page cursor. A step with no retained fact may have expired evidence; it does not prove that the step never occurred. `has_more` is true while either cursor has more data; continue with `next_milestone_cursor` and `next_transition_cursor`. See [ADR-721](../adr/721-customer-operation-workflow-state-history.md).
 
 ### Explain the next workflow action
 
@@ -1874,7 +1880,7 @@ reason description, and rule version are nonempty UTF-8 text bounded to
 256/1024/128 bytes without control characters. Rule versions are opaque strings,
 so both semantic versions and policy revision identifiers work.
 
-Copy [the payload schema](schemas/business-decision.json) into your app's schemas
+Copy [the payload schema](../schemas/business-decision.json) into your app's schemas
 and add the milestone to the Operation's immutable declaration:
 
 ```yaml
@@ -1971,7 +1977,7 @@ business row version as a Gregale report revision unless your application has
 explicitly maintained that mapping.
 
 Declare a transaction-backed milestone with
-[the reconciliation payload schema](schemas/workflow-reconciliation.json), and
+[the reconciliation payload schema](../schemas/workflow-reconciliation.json), and
 bind it to a workflow step using `/reconciliation/instance_id`:
 
 ```yaml
@@ -2296,7 +2302,7 @@ explanation, affected Operations, and the locked workflow state. Gregale validat
 reported fields; it does not evaluate business expressions or verify their truth.
 
 Declare a transaction-backed milestone using
-[the invariant payload schema](schemas/business-invariant.json), then bind its
+[the invariant payload schema](../schemas/business-invariant.json), then bind its
 workflow step to `/invariant/instance_id`:
 
 ```yaml
@@ -2436,7 +2442,7 @@ explanation. Statuses are `pending`, `failed`, and `confirmed`. Confirmed effect
 require a nonempty reference; a pending report does not imply success.
 
 Declare a transaction-backed milestone with
-[the effect payload schema](schemas/business-effect.json), bind its workflow step
+[the effect payload schema](../schemas/business-effect.json), bind its workflow step
 to `/effect/instance_id`, and optionally require it for completion:
 
 ```yaml
@@ -2533,7 +2539,7 @@ compensation requires its own nonempty reference, such as a refund or reservatio
 release reference.
 
 Declare a transaction-backed milestone with
-[the compensation schema](schemas/business-compensation.json) and bind its step
+[the compensation schema](../schemas/business-compensation.json) and bind its step
 to `/compensation/instance_id`:
 
 ```yaml
@@ -2615,7 +2621,7 @@ five minutes from the persisted decision; delivery failure does not block cleanu
 The inspector and dead-letter API expose upcoming expiry and cumulative removals.
 Pause/drain do not suspend retention. Replay must commit before cleanup to protect
 the snapshot. Migration/runtime validation is pending; see
-[ADR 1041](adr/1041-realtime-consumer-group-dead-letter-retention.md).
+[ADR 1041](../adr/1041-realtime-consumer-group-dead-letter-retention.md).
 
 Consumer-group retry policies support opt-in exponential backoff with jitter and
 exact permanent failure codes. Configure the admin/MFA `retry-policy` route with
@@ -2625,7 +2631,7 @@ Reported failures without an explicit delay use policy backoff; explicit delays
 immediately. Policies do not change already scheduled retries or lease-expiry
 reclamation. Node helpers use `useGroupRetryPolicy: true` to omit their default
 delay. The inspector shows the earliest delayed ready snapshot. See
-[ADR 1042](adr/1042-realtime-consumer-group-retry-policies.md); migration/runtime
+[ADR 1042](../adr/1042-realtime-consumer-group-retry-policies.md); migration/runtime
 validation remains pending.
 
 Bulk realtime dead-letter recovery provides bounded preview and replay APIs.
@@ -2637,7 +2643,7 @@ later failure. Per-item ordering conflicts allow eligible messages to proceed.
 Missing messages may have expired, but the API does not infer their removal cause.
 Pause/drain, external idempotency and fencing remain relevant after replay. No new
 migration is needed; runtime validation is deferred. See
-[ADR 1043](adr/1043-realtime-consumer-group-bulk-dead-letter-recovery.md).
+[ADR 1043](../adr/1043-realtime-consumer-group-bulk-dead-letter-recovery.md).
 
 Realtime consumer-group delivery deadlines are opt-in at creation through immutable
 `deadline_metadata_key`. Values are RFC3339 timestamps frozen from message metadata;
@@ -2649,7 +2655,7 @@ idempotency/fencing controls. Signed `realtime.consumer_group.delivery_expired`
 events and inspector `expired_deliveries` counters record both expired and invalid
 rejections. There is no background expiry timer; configure compatible dead-letter
 retention to reclaim snapshot capacity. Migration/runtime validation is pending.
-See [ADR 1044](adr/1044-realtime-consumer-group-delivery-deadlines.md).
+See [ADR 1044](../adr/1044-realtime-consumer-group-delivery-deadlines.md).
 
 Consumer-group claim rate limits can protect downstream services during replay or
 backlog recovery. Configure the admin/MFA `claim-rate` route with a rate of 1–1000
@@ -2659,7 +2665,7 @@ continue normally. Batch claims can return admitted work plus a millisecond retr
 hint; single claims use a specific 429 with Retry-After. Node helpers wait for these
 hints. Inspector counters track throttle decisions rather than withheld messages.
 Migration/runtime validation is pending; see
-[ADR 1045](adr/1045-realtime-consumer-group-claim-rate-limits.md).
+[ADR 1045](../adr/1045-realtime-consumer-group-claim-rate-limits.md).
 
 Consumer groups support immutable creation filters over `metadata.event_type` and
 exact metadata values. Event types use OR; metadata predicates and the type condition
@@ -2670,7 +2676,7 @@ indicates committed progress and clients can poll again. Retention gaps still re
 explicit recovery, and raw lag may include nonmatching unscanned events. Existing
 pause/drain, capacity, rate and ordering controls remain in force. Migration/runtime
 validation is pending; see
-[ADR 1046](adr/1046-realtime-consumer-group-message-filters.md).
+[ADR 1046](../adr/1046-realtime-consumer-group-message-filters.md).
 
 Consumer-group worker heartbeats distinguish idle live workers from stale reporters.
 Account POST/GET `heartbeats` routes require ownership and MFA; scoped POST requires
@@ -2683,7 +2689,7 @@ with no ready reporters. Signed worker_lost/worker_recovered events record sampl
 liveness transitions, independently of readiness. Reporting does not renew leases
 or consume claim credit. Tracking is capped at 32 identities; lost history is bounded
 and may be replaced. Migration/runtime validation remains pending; see
-[ADR 1047](adr/1047-realtime-consumer-group-worker-heartbeats.md).
+[ADR 1047](../adr/1047-realtime-consumer-group-worker-heartbeats.md).
 
 Python receive-only realtime can opt into `RealtimeFallbackClient` for HTTPS SSE
 when WebSocket connections fail. Deploy the SSE subscription history bounds
