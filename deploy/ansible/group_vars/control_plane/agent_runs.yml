@@ -1,0 +1,17 @@
+# group_vars/control_plane/agent_runs.yml — production schedd's agent runs and
+# sandbox sessions (control_plane_service, 60-faas-schedd-agents.conf).
+#
+# These are the values of the hand drop-in production has run since the
+# sandbox switch-on (2026-12-04, owner): bhs-2 joined on 2026-12-09 after
+# rc.401 (faas#8592) put agent runs and published VM charges on every
+# compute node. The first converge with this file replaces that drop-in
+# (60-agents.conf) with the same settings.
+faas_schedd_agent_runs: true
+faas_schedd_agent_run_nodes:
+  - bhs-3.faas
+  - bhs-2.faas
+faas_schedd_sandboxes: true
+faas_schedd_sandbox_measured_charge: true
+# Stays off until a release with #8722 is every node's rollback floor
+# (ADR-20261122132055 amendment "adoption across a vmmd restart", turn-on).
+faas_schedd_sandbox_ephemeral_detach: false
