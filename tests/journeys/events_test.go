@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -138,6 +139,15 @@ func TestEventDelivery(t *testing.T) {
 // account, quoting the server's reason.
 func requireCapabilities(t *testing.T, tg *target, keys ...string) {
 	t.Helper()
+	if reason := capabilitiesUnavailable(t, tg, keys...); reason != "" {
+		t.Skip(reason)
+	}
+}
+
+// capabilitiesUnavailable is why one of the capabilities is not enabled for
+// the account, "" when every one is.
+func capabilitiesUnavailable(t *testing.T, tg *target, keys ...string) string {
+	t.Helper()
 	view := object(t, tg.ok(t, time.Minute, "feature", "list").stdout)
 	byKey := map[string]map[string]any{}
 	for _, capability := range items(view, "capabilities") {
@@ -146,17 +156,18 @@ func requireCapabilities(t *testing.T, tg *target, keys ...string) {
 	hidden, _ := field(view, "hidden_capabilities").([]any)
 	for _, key := range keys {
 		if slices.Contains(hidden, any(key)) {
-			t.Skipf("capability %s is not released to this account (`gregale feature list` lists it hidden)", key)
+			return fmt.Sprintf("capability %s is not released to this account (`gregale feature list` lists it hidden)", key)
 		}
 		capability, ok := byKey[key]
 		if !ok {
-			t.Skipf("capability %s is not in this installation's catalog", key)
+			return fmt.Sprintf("capability %s is not in this installation's catalog", key)
 		}
 		if field(capability, "enabled") != true {
-			t.Skipf("capability %s is not enabled for this account (%s): %s", key,
+			return fmt.Sprintf("capability %s is not enabled for this account (%s): %s", key,
 				str(capability, "unavailable_reason"), str(capability, "unavailable_detail"))
 		}
 	}
+	return ""
 }
 
 // eventReceipt reads an event's receipt through `gregale event get`.

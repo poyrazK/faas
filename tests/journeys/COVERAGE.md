@@ -181,6 +181,9 @@ the key lists the sandbox tools and no deploy tools; it writes a file, runs a
 command that reads it and reads the result back. The test also checks that
 the key cannot create an app, that the session records `created_by_key_id`,
 and that revoking the key closes the running session with `key_revoked`.
+Where events and account webhooks are offered, it deploys the
+`sandbox-event-worker` receiver and also waits for that session's
+`sandbox.ended` webhook to carry `outcome_code` `key_revoked`.
 
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`

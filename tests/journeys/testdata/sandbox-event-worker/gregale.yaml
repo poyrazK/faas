@@ -2,7 +2,8 @@ function:
   runtime: node22
   handler: handler.handler
 
-# Subscriber and webhook receiver for TestSandboxEvents (ADR-20261210083328).
+# Subscriber and webhook receiver for TestSandboxEvents and
+# TestHeadlessAgentSandbox (ADR-20261210083328).
 # Fixed for every run, so a deploy is a build-cache hit; the journey matches
 # its own sandbox IDs in the log.
 event_triggers:

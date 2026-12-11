@@ -15,13 +15,19 @@ import (
 // an agent with no person present connects with a sandbox-only agent key. It
 // starts a sandbox and runs code and files in it through Gregale MCP, cannot
 // deploy, its sessions record the key that created them, and revoking the key
-// closes its running session with the key's reason.
+// closes its running session with the key's reason, which the account's
+// webhook for sandbox.ended receives (ADR-20261210083328). The webhook check
+// skips where events or account webhooks are not offered.
 func TestHeadlessAgentSandbox(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
 	j := &headlessAgentJourney{sandboxJourney: sandboxJourney{tg: tg, label: tg.slug("hla"), top: t}}
+	if j.noEvents = capabilitiesUnavailable(t, tg, "events", "event-subscriptions"); j.noEvents == "" {
+		j.receiver = tg.app(t, "hlaevents")
+	}
 	s := newStory(t)
 	s.check("connect_hint_names_the_sandbox_toolset", j.connectHint)
+	s.check("sandbox_ended_webhook", j.eventWebhook)
 	if !s.step("sandbox_only_agent_key", j.mintKey) {
 		return
 	}
@@ -31,7 +37,10 @@ func TestHeadlessAgentSandbox(t *testing.T) {
 	}
 	s.check("key_cannot_deploy", j.cannotDeploy)
 	s.check("session_records_its_creator_key", j.creatorKey)
-	s.check("revoking_the_key_closes_its_session", j.revokeCloses)
+	if !s.step("revoking_the_key_closes_its_session", j.revokeCloses) {
+		return
+	}
+	s.check("webhook_names_the_revoked_key", j.revokedEvent)
 }
 
 type headlessAgentJourney struct {
@@ -39,6 +48,31 @@ type headlessAgentJourney struct {
 	keyID string
 	// observer reads the session after the agent key is revoked.
 	observer string
+	// receiver is the sandbox-event-worker app; noEvents says why there is
+	// none. hooked: its account webhook for sandbox.ended exists.
+	receiver, noEvents string
+	hooked             bool
+}
+
+// eventWebhook deploys the event receiver and points an account webhook for
+// sandbox.ended at it.
+func (j *headlessAgentJourney) eventWebhook(t *testing.T) {
+	if j.receiver == "" {
+		t.Skip(j.noEvents)
+	}
+	j.tg.deployWith(t, j.receiver, false, "--path", fixtureSource(t, "sandbox-event-worker"))
+	sandboxEventWebhook(t, j.top, j.tg, j.receiver, "hla-hooks")
+	j.hooked = true
+}
+
+// revokedEvent: the session's sandbox.ended reaches the account webhook with
+// outcome key_revoked.
+func (j *headlessAgentJourney) revokedEvent(t *testing.T) {
+	if !j.hooked {
+		t.Skip("no account webhook for sandbox.ended (see sandbox_ended_webhook)")
+	}
+	waitSandboxEventLog(t, j.tg, j.receiver, j.id,
+		"e2e-sandbox-event via=webhook type=sandbox.ended sandbox="+j.id+" label="+j.label+" outcome=key_revoked")
 }
 
 // connectHint: a headless connection keeps the core toolset and says how to
