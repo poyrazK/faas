@@ -66,6 +66,37 @@ bounded and substantially smaller than the explicit full catalog.
 Plan inventories now default to 20 receipts, with optional limit and offset,
 so the larger verification metadata does not require returning an entire journal.
 
+## Amendment 2026-12-10: plan-restricted request health
+
+Plans without per-app request telemetry (`PerAppMetricsAllowed: false`, Free
+today) always report app health `unknown`: the request check carries
+`request_plan_restricted` even when every structural check passes. Release and
+restart verification required `healthy`, so on these plans `gregale_verify_plan`
+stayed `pending`/`unknown` with a 2-second poll that could never finish.
+`gregale_watch_rollout` likewise waited out its whole deadline.
+
+When health for exactly the target deployment is fresh, every other check is
+`pass` or `not_applicable`, and the only open check is the plan-restricted
+request check, the observation is now final for passive reads:
+
+- A request release that serves 100% with a complete rollout reports
+  `unknown` with check reason `request_health_plan_restricted`. Restart
+  verification does the same for its health check.
+- `next` names `gregale_verify_application_response` with the exact app and
+  deployment ID and has no `after_seconds`. A connection without writes
+  gets `request_access` instead; for agent keys, writes already require
+  `deploy:write`.
+- `gregale_watch_rollout` sets `request_health_unobservable` and returns
+  instead of waiting. `completed` stays false, and `next_read` stays a
+  read-only tool (`gregale_get_health`).
+
+Verification does not run the active GET itself: it can wake the app, execute
+customer code and incur cost, while `gregale_verify_plan` is defined as passive
+reads. It never reports `verified` from deployment and readiness status alone,
+because request success was not observed. Any other `unknown` request reason
+(stale, incomplete or unavailable evidence) keeps polling, since it can
+resolve. Service and worker modes are unchanged.
+
 ## Validation
 
 Protocol evaluations cover delayed and failed restarts, post-restart health

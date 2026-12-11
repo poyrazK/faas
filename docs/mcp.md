@@ -133,6 +133,34 @@ then print a hint, also returned as `sandbox_hint` in `--json` output, naming
 the rerun that adds them, such as `--headless --toolsets core,sandbox`. That key
 keeps deploy access and can also start sandboxes.
 
+### Keyless CI agents
+
+`gregale mcp connect --ci` sets up an agent in GitHub Actions without a
+stored credential (ADR-20261211105719). It creates an agent connection, an
+agent key that nobody holds, and lets one workflow act as it:
+`.github/workflows/gregale-agent.yml` in that repository, on the repository's
+default branch or the one `--branch` names. Each run asks GitHub for an OIDC
+token with audience `gregale` and trades it for a one-hour token:
+
+```sh
+curl -sS -X POST https://api.gregale.dev/v1/auth/oidc/exchange \
+  -H 'Content-Type: application/json' \
+  -d '{"provider":"github","token":"<GitHub OIDC token>","aud":"gregale","capability":"agent","connection":"<connection id>"}'
+```
+
+The `fp_run_` token it returns acts as the connection: the connection's
+scopes, toolsets, approvals, budget and activity log apply to every run, and
+revoking it with `gregale mcp connection revoke` stops every run at its next
+request. Gregale checks the token's repository and owner IDs, workflow file
+and branch, and refuses pull request runs. A run longer than an hour
+exchanges again. The workflow `connect` writes does all of this; commit it
+to the trusted branch.
+
+`--key` stores an agent key as the repository secret `GREGALE_AGENT_KEY`
+instead. Rerunning `--ci --force` on a repository with that secret switches it
+to keyless: it deletes the secret and revokes the repository's earlier CI
+keys.
+
 The key reaches every app in its account. Agent keys expire after 90 days by
 default; rotate them like any key. Revoking the key ends the agent's access at
 its next request. The hosted journal preserves completed receipts and resumable
@@ -5621,10 +5649,11 @@ and structured output.
 
 Mutation completion and runtime verification are separate. Apply results and
 plan receipts include `verification` with a goal, value-free checks and exact
-resource IDs. When `verification.next` is present, call the indicated
-`gregale_verify_plan` with the original `plan_id`, respecting `after_seconds`.
-The tool performs one bounded set of passive reads; it does not repeat writes,
-wake an app or promote a staged deployment.
+resource IDs. When `verification.next` is present, call the indicated tool
+with its exact arguments, respecting `after_seconds`. Usually that is
+`gregale_verify_plan` with the original `plan_id`. The tool performs one
+bounded set of passive reads; it does not repeat writes, wake an app or promote
+a staged deployment.
 
 | Verification status | Meaning |
 |---|---|
@@ -5635,6 +5664,16 @@ wake an app or promote a staged deployment.
 | `blocked` | A prerequisite such as explicit promotion or an unchanged configuration revision is missing. |
 | `unknown` | The available evidence does not establish the goal. |
 | `not_required` | The stated goal, such as a committed change without a requested restart, needs no additional runtime check. |
+
+Some plans, including Free, have no per-app request telemetry, so app health
+for a fully serving release stays `unknown`. When every structural check
+passes and only the request check is plan-restricted, verification ends with
+`unknown` and the check reason `request_health_plan_restricted` instead of
+polling. Its `next` has no `after_seconds`: it names
+`gregale_verify_application_response` for the exact deployment, an active GET
+that can wake the app and run its code. Verification does not run that GET
+itself and never reports `verified` from deployment status alone. The same
+applies to restart verification.
 
 Restart verification follows the exact `wake_id`, then requires fresh passive
 health evaluated at or after restart processing completed. Configuration must
@@ -11099,6 +11138,11 @@ running generation with no starting, draining or retired resident rows;
 `completion_basis` explicitly limits this to residency, not queue processing,
 delivery acknowledgements or desired replica counts. A queued/running build
 cannot establish completion. Historical releases are not reported completed.
+On plans without per-app request telemetry, such as Free, a fully serving
+request release with otherwise clean health returns at once with
+`request_health_unobservable: true`, blocker `request_health_plan_restricted`
+and `completed: false`: more passive reads cannot observe request success.
+`gregale_verify_application_response` can check the deployment actively.
 
 `basis: sequential_passive_reads` means these independently collected facts are
 not an atomic snapshot. `blockers` contains fixed identifiers and `next_read`

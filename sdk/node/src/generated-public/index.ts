@@ -50,6 +50,8 @@ export type { AgentClientRequest } from './models/AgentClientRequest.js';
 export type { AgentConnectionResponse } from './models/AgentConnectionResponse.js';
 export type { AgentConnectionsResponse } from './models/AgentConnectionsResponse.js';
 export type { AgentConnectionsRevokeAllResponse } from './models/AgentConnectionsRevokeAllResponse.js';
+export type { AgentGitHubActionsTrustRequest } from './models/AgentGitHubActionsTrustRequest.js';
+export type { AgentGitHubActionsTrustResponse } from './models/AgentGitHubActionsTrustResponse.js';
 export type { AgentUndoItem } from './models/AgentUndoItem.js';
 export type { AgentUndoPlan } from './models/AgentUndoPlan.js';
 export type { AgentUndoRequest } from './models/AgentUndoRequest.js';
