@@ -181,8 +181,9 @@ from a command and from the browser.
 (`sandbox.ended`, CloudEvents format) at the same function, opens and closes a
 labelled session, and checks the function's log for `sandbox.ready` and
 `sandbox.ended` from the bus and `sandbox.ended` as a signed webhook, each
-carrying the session's label. It skips where events, account webhooks or
-sessions are not offered.
+carrying the session's label, and that the webhook payload's `event_id`
+equals the bus event's `id` (ADR-20261210083328 amendment 1). It skips where
+events, account webhooks or sessions are not offered.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not
