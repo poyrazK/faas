@@ -55,6 +55,16 @@ func pdfFrame(a agentstore.SandboxAction) []byte {
 	return b
 }
 
+// extractSelector is an extract action's selector for the guest
+// (ADR-20261210083758 §2); its integration, model and schema stay with
+// agentd and outboundd.
+func extractSelector(a agentstore.SandboxAction) string {
+	if a.Args.Extract == nil {
+		return ""
+	}
+	return a.Args.Extract.Selector
+}
+
 // sandboxDialogs is a browser session's dialog policy on its start frame
 // (ADR-20261206152828 §2), "" (auto) for any other session.
 func sandboxDialogs(claim agentstore.SandboxClaim) string {

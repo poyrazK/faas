@@ -716,6 +716,7 @@ touch them. The tables below map each earlier name.
 | `gregale run tasks invoke` | `gregale sandbox task call` |
 | `gregale runs workflow rerun` | `gregale sandbox workflow retry` |
 | `gregale sandbox-browser captcha-channels` | `gregale sandbox browser captcha` |
+| `gregale sandbox-browser extract` | `gregale sandbox browser data extract` |
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
 | `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
 | `gregale sandbox-browser pdf` | `gregale sandbox browser pdf generate` |
@@ -726,7 +727,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-jobs patch` | `gregale sandbox job patch export` |
 | `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
 | `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
-| `gregale sandbox-sessions network` | `gregale sandbox session network set` |
+| `gregale sandbox-sessions network` | `gregale sandbox session network update` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |

@@ -180,7 +180,11 @@ off (`sandbox_unsupported`) or the plan has none (`SandboxCheckpointsMax`,
 and the E2B shim are not driven here yet. `TestSandboxBrowserAccess`
 (ADR-20261202083459, full tier) drives a browser session over Gregale MCP
 (`gregale_create_sandbox`, navigate, snapshot with refs, a JPEG screenshot)
-and skips when browsers are off; with an operator's proxy
+and skips when browsers are off; with extraction switched on
+(ADR-20261210083758) it then has `gregale_sandbox_browser_extract` refuse an
+integration the account lacks and read the page through an AI integration
+whose provider is the shared probe (its stand-in answers the page's title and
+heading from the prompt), and skips that part while extraction is off; with an operator's proxy
 (`GREGALE_E2E_EGRESS_PROXY_URL`, `GREGALE_E2E_EGRESS_PROXY_IP`, optional
 `GREGALE_E2E_IP_ECHO_URL`) it registers it with `gregale sandbox browser
 proxies add`, starts a web session through it and sees the proxy's address

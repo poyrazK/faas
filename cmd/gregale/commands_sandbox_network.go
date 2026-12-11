@@ -1,6 +1,6 @@
 package main
 
-// `gregale sandbox session network set <id>` changes a running session's domain
+// `gregale sandbox session network <id>` changes a running session's domain
 // rules and brokered credentials (ADR-20261210094342): --allow/--deny (or
 // --clear-rules) replace the session's rules whole, --credential and
 // --credential-value (or --clear-credentials) replace its credentials whole;
@@ -16,7 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxSessionNetworkUsage = "usage: gregale sandbox session network set <id> [--allow DOMAIN]... [--deny DOMAIN]... [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--clear-credentials]"
+const sandboxSessionNetworkUsage = "usage: gregale sandbox session network update <id> [--allow DOMAIN]... [--deny DOMAIN]... [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--clear-credentials]"
 
 // sandboxNetworkRequest builds the change the flags ask for; ok is false
 // when they ask for none or contradict each other.
@@ -46,7 +46,7 @@ func sandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.Sa
 
 func cmdSandboxSessionNetwork(args []string) int {
 	flags, positional := splitArgsForFlags(args, "clear-rules", "clear-credentials")
-	fs := newFlagSet("sandbox session network set", flag.ContinueOnError)
+	fs := newFlagSet("sandbox session network", flag.ContinueOnError)
 	var allow, deny, credentialArgs, credentialValueArgs multiFlag
 	fs.Var(&allow, "allow", "allow a domain (repeatable); the rules replace the session's")
 	fs.Var(&deny, "deny", "deny a domain (repeatable); the rules replace the session's")

@@ -221,6 +221,7 @@ func registerSandboxBrowser(s *mcp.Server, m *management) {
 	registerSandboxBrowserDialogs(s, m)
 	registerSandboxBrowserStorageState(s, m)
 	registerSandboxBrowserPDF(s, m)
+	registerSandboxBrowserExtract(s, m)
 }
 
 type browserScreenshotArgs struct {
