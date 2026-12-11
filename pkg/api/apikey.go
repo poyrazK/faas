@@ -23,6 +23,12 @@ const (
 	// but prefix-disjoint so the two validators don't cross-match.
 	// The middleware dispatches on prefix in pkg/auth/middleware.
 	APIKeyOIDCKeyPrefix = "fp_oidc_"
+	// AgentRunTokenPrefix marks a keyless CI run token: an hour's bearer a
+	// GitHub Actions run exchanged its OIDC token for, which acts as one
+	// agent key (ADR-20261211105719). Prefix-disjoint from
+	// APIKeyOIDCKeyPrefix, so an apid that predates run tokens never
+	// mistakes one for a deploy bearer.
+	AgentRunTokenPrefix = "fp_run_"
 	// DeployTokenPrefix marks long-lived credentials scoped to one app.
 	// Keeping a distinct, registered prefix lets secret scanners identify
 	// leaked CI credentials without confusing them with account keys.
@@ -115,6 +121,18 @@ func GenerateOIDCKey() (plaintext string, hash []byte, err error) {
 		return "", nil, fmt.Errorf("api: generate OIDC key: %w", err)
 	}
 	plaintext = APIKeyOIDCKeyPrefix + hex.EncodeToString(buf)
+	sum := sha256.Sum256([]byte(plaintext))
+	return plaintext, sum[:], nil
+}
+
+// GenerateAgentRunToken mints a keyless CI run token (ADR-20261211105719)
+// with GenerateOIDCKey's entropy. The store keeps only its hash.
+func GenerateAgentRunToken() (plaintext string, hash []byte, err error) {
+	buf := make([]byte, apiKeyRandomBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", nil, fmt.Errorf("api: generate agent run token: %w", err)
+	}
+	plaintext = AgentRunTokenPrefix + hex.EncodeToString(buf)
 	sum := sha256.Sum256([]byte(plaintext))
 	return plaintext, sum[:], nil
 }
@@ -249,6 +267,17 @@ func ValidOIDCKeyFormat(s string) bool {
 	}
 	body := strings.TrimPrefix(s, APIKeyOIDCKeyPrefix)
 	if len(body) != apiKeyRandomBytes*2 {
+		return false
+	}
+	_, err := hex.DecodeString(body)
+	return err == nil
+}
+
+// ValidAgentRunTokenFormat reports whether s looks like a keyless CI run
+// token (ADR-20261211105719).
+func ValidAgentRunTokenFormat(s string) bool {
+	body, ok := strings.CutPrefix(s, AgentRunTokenPrefix)
+	if !ok || len(body) != apiKeyRandomBytes*2 {
 		return false
 	}
 	_, err := hex.DecodeString(body)
