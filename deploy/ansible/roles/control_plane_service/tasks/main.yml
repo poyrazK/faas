@@ -320,6 +320,15 @@
     mode: "0644"
   notify: restart faas-apid
 
+- name: control_plane_service — set code runs gate (ADR-171)
+  ansible.builtin.template:
+    src: 99-faas-code-runs.conf.j2
+    dest: /etc/systemd/system/faas-apid.service.d/99-faas-code-runs.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart faas-apid
+
 - name: control_plane_service — stop development relay when disabled
   ansible.builtin.systemd_service:
     name: faas-bridged.service

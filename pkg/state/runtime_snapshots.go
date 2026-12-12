@@ -29,16 +29,19 @@ type RuntimeSnapshotRecord struct {
 	MemoryMB            int
 	EphemeralDiskMB     int
 	FormatVersion       int
-	StorageKey          string
-	SnapshotDigest      string
-	MemBytes            int64
-	VMStateBytes        int64
-	Sanitized           bool
-	PayloadFree         bool
-	State               string
-	CreatedAt           time.Time
-	PublishedAt         time.Time
-	RetiredAt           *time.Time
+	// NodeID scopes a template to the node whose private tree holds it
+	// (ADR-171 amendment 2); empty is the original fleet-wide scope.
+	NodeID         string
+	StorageKey     string
+	SnapshotDigest string
+	MemBytes       int64
+	VMStateBytes   int64
+	Sanitized      bool
+	PayloadFree    bool
+	State          string
+	CreatedAt      time.Time
+	PublishedAt    time.Time
+	RetiredAt      *time.Time
 }
 
 const (
@@ -66,11 +69,29 @@ func (r RuntimeSnapshotRecord) identityKey() string {
 	if r.Profile.Normalized() != api.ExecutionProfileStandard {
 		profilePath = "/profile-" + string(r.Profile)
 	}
+	nodePath := ""
+	if r.NodeID != "" {
+		nodePath = "/node-" + r.NodeID
+	}
 	return fmt.Sprintf(
-		"execution-snapshots/v%d/%s%s/%s%s/memory-%d/disk-%d/kernel-%s/executor-%s/base-%s",
+		"execution-snapshots/v%d/%s%s/%s%s/memory-%d/disk-%d/kernel-%s/executor-%s/base-%s%s",
 		r.FormatVersion, r.Runtime, profilePath, r.Architecture, fcPath, r.MemoryMB, r.EphemeralDiskMB,
-		r.KernelDigest, r.GuestExecutorDigest, r.BaseImageDigest,
+		r.KernelDigest, r.GuestExecutorDigest, r.BaseImageDigest, nodePath,
 	)
+}
+
+// runtimeSnapshotNodeIDValid keeps the node scope one plain key segment; keep
+// in sync with sched.validRuntimeSnapshotNodeID and the node_id CHECK.
+func runtimeSnapshotNodeIDValid(id string) bool {
+	if len(id) > 64 {
+		return false
+	}
+	for _, c := range id {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return id != "." && id != ".."
 }
 
 // Validate is the state-layer backstop for trusted publication. Keep this in
@@ -101,6 +122,9 @@ func (r RuntimeSnapshotRecord) Validate() error {
 	}
 	if r.FormatVersion <= 0 {
 		return fmt.Errorf("%w: format version must be positive", ErrRuntimeSnapshotInvalid)
+	}
+	if !runtimeSnapshotNodeIDValid(r.NodeID) {
+		return fmt.Errorf("%w: node scope is not a plain key segment", ErrRuntimeSnapshotInvalid)
 	}
 	if r.CatalogKey == "" || r.CatalogKey != r.identityKey() {
 		return fmt.Errorf("%w: catalog key does not match identity", ErrRuntimeSnapshotInvalid)
