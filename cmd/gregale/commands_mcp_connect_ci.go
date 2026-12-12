@@ -418,6 +418,9 @@ jobs:
       GREGALE_API: {{API}}
       GREGALE_CONNECTION: {{CONN}}
       GREGALE_MCP_URL: {{URL}}
+      # Comma-separated scopes to narrow this run's token to, such as
+      # sandboxes:write; empty keeps all of the connection's scopes.
+      GREGALE_RUN_SCOPES: ""
     steps:
       - uses: actions/checkout@v4
 
@@ -425,8 +428,9 @@ jobs:
         run: |
           oidc=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=gregale" | jq -r '.value // empty')
-          body=$(jq -n --arg token "$oidc" --arg connection "$GREGALE_CONNECTION" \
-            '{provider: "github", token: $token, aud: "gregale", capability: "agent", connection: $connection}')
+          body=$(jq -n --arg token "$oidc" --arg connection "$GREGALE_CONNECTION" --arg scopes "$GREGALE_RUN_SCOPES" \
+            '{provider: "github", token: $token, aud: "gregale", capability: "agent", connection: $connection}
+             + (if $scopes == "" then {} else {scopes: ($scopes | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")))} end)')
           resp=$(curl -sS -X POST "$GREGALE_API/v1/auth/oidc/exchange" -H 'Content-Type: application/json' -d "$body")
           token=$(jq -r '.bearer // empty' <<<"$resp")
           if [ -z "$token" ]; then

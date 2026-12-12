@@ -12,15 +12,31 @@ import (
 )
 
 const getAgentGitHubActionsTrust = `-- name: GetAgentGitHubActionsTrust :one
-SELECT key_id, account_id, repository, repository_id, repository_owner_id, workflow_path, ref, created_at, updated_at
-FROM agent_github_actions_trusts
-WHERE key_id = $1::uuid
+SELECT t.key_id, t.account_id, t.repository, t.repository_id, t.repository_owner_id, t.workflow_path, t.ref,
+       t.created_at, t.updated_at, k.scopes AS key_scopes
+FROM agent_github_actions_trusts t
+JOIN api_keys k ON k.id = t.key_id
+WHERE t.key_id = $1::uuid
 `
 
-// ADR-20261211105719: the trust the OIDC exchange verifies a run against.
-func (q *Queries) GetAgentGitHubActionsTrust(ctx context.Context, db DBTX, keyID pgtype.UUID) (AgentGithubActionsTrust, error) {
+type GetAgentGitHubActionsTrustRow struct {
+	KeyID             pgtype.UUID
+	AccountID         pgtype.UUID
+	Repository        string
+	RepositoryID      int64
+	RepositoryOwnerID int64
+	WorkflowPath      string
+	Ref               string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	KeyScopes         []string
+}
+
+// ADR-20261211105719: the trust the OIDC exchange verifies a run against, and
+// its key's scopes, which a run may narrow (amendment 1).
+func (q *Queries) GetAgentGitHubActionsTrust(ctx context.Context, db DBTX, keyID pgtype.UUID) (GetAgentGitHubActionsTrustRow, error) {
 	row := db.QueryRow(ctx, getAgentGitHubActionsTrust, keyID)
-	var i AgentGithubActionsTrust
+	var i GetAgentGitHubActionsTrustRow
 	err := row.Scan(
 		&i.KeyID,
 		&i.AccountID,
@@ -31,6 +47,7 @@ func (q *Queries) GetAgentGitHubActionsTrust(ctx context.Context, db DBTX, keyID
 		&i.Ref,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.KeyScopes,
 	)
 	return i, err
 }

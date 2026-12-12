@@ -70,6 +70,13 @@ func TestKeylessCIAgent(t *testing.T) {
 			t.Fatalf("an unsigned token: %s", r)
 		}
 	})
+	s.check("run_scopes_need_agent_capability", func(t *testing.T) {
+		body := map[string]any{"provider": "github", "aud": "gregale", "scopes": []string{"sandboxes:write"},
+			"token": unsignedGitHubToken("repo:gregale-e2e/keyless-ci:ref:refs/heads/main")}
+		if r := tg.apiCall(http.MethodPost, "/v1/auth/oidc/exchange", body, ""); r.status != http.StatusBadRequest {
+			t.Fatalf("scopes on a deploy exchange: %s", r)
+		}
+	})
 	s.check("revoked_connection_takes_no_trust", func(t *testing.T) {
 		tg.ok(t, time.Minute, "key", "delete", agentID)
 		if r := tg.apiCall(http.MethodPut, "/v1/agent-connections/"+agentID+"/github-actions", trust, adminKey); r.status != http.StatusNotFound {

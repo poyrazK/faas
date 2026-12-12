@@ -161290,6 +161290,13 @@ components:
           type: string
           format: uuid
           description: The agent connection (its API key id) the `agent` capability exchanges for. Only with capability `agent`.
+        scopes:
+          type: array
+          maxItems: 64
+          items:
+            type: string
+            maxLength: 64
+          description: Narrows the `agent` run token to these of the connection's scopes. Each must be one the connection has; the token always keeps `agent` and `apps:read`. Omit to keep all of the connection's scopes. Only with capability `agent`.
         browser_check:
           $ref: '#/components/schemas/PreviewBrowserCheckRequest'
         production_smoke:
@@ -161339,7 +161346,7 @@ components:
         scopes:
           type: array
           items: { type: string }
-          description: "The fixed scopes granted to this bearer."
+          description: "The scopes granted to this bearer. For an `agent` run token, the connection's scopes its requests may use."
 
     OAuthTokenExchangeRequest:
       description: |

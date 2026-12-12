@@ -61427,6 +61427,7 @@ CREATE TABLE public.oidc_exchanged_tokens (
     app_id uuid,
     github_push jsonb,
     agent_key_id uuid,
+    agent_scopes text[],
     CONSTRAINT oidc_exchanged_tokens_scopes_v3_check CHECK (((scopes <@ ARRAY['deploy:write'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'previews:read'::text, 'previews:verify'::text]) AND (cardinality(scopes) > 0)))
 );
 
@@ -61436,6 +61437,13 @@ CREATE TABLE public.oidc_exchanged_tokens (
 --
 
 COMMENT ON COLUMN public.oidc_exchanged_tokens.agent_key_id IS 'ADR-20261211105719: the agent key a keyless CI run token acts as; NULL for deploy, preview and log bearers.';
+
+
+--
+-- Name: COLUMN oidc_exchanged_tokens.agent_scopes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.oidc_exchanged_tokens.agent_scopes IS 'ADR-20261211105719 amendment 1: the scopes a keyless CI run token was narrowed to; requests get the agent key''s scopes also listed here. NULL: all of the key''s scopes.';
 
 
 --

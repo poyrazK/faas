@@ -19,7 +19,7 @@ export type OIDCExchangeResponse = {
    */
   token_id: string;
   /**
-   * The fixed scopes granted to this bearer.
+   * The scopes granted to this bearer. For an `agent` run token, the connection's scopes its requests may use.
    */
   scopes?: Array<string>;
 };
