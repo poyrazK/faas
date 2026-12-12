@@ -3497,6 +3497,8 @@ type Querier interface {
 	InsertActivatedManagedPostgresBinding(ctx context.Context, db DBTX, arg InsertActivatedManagedPostgresBindingParams) error
 	InsertActivatedManagedPostgresSecret(ctx context.Context, db DBTX, arg InsertActivatedManagedPostgresSecretParams) error
 	// ADR-20261107220000: one write request of an agent key.
+	// run_token_id names the keyless CI run token the request came through
+	// (ADR-20261211105719 amendment 2).
 	InsertAgentActivity(ctx context.Context, db DBTX, arg InsertAgentActivityParams) error
 	InsertAgentApproval(ctx context.Context, db DBTX, arg InsertAgentApprovalParams) error
 	// The channel must be the account's own.
@@ -4610,8 +4612,10 @@ type Querier interface {
 	// Read only after the node's epoch moves, so a scan of the live set is fine.
 	ListAdoptionReportInstancesOnNode(ctx context.Context, db DBTX, arg ListAdoptionReportInstancesOnNodeParams) ([]ListAdoptionReportInstancesOnNodeRow, error)
 	// A key's rows since the retention cutoff, newest first, strictly before the
-	// (created_at, id) cursor.
-	ListAgentActivity(ctx context.Context, db DBTX, arg ListAgentActivityParams) ([]AgentActivity, error)
+	// (created_at, id) cursor, with the keyless CI run each was made by
+	// (ADR-20261211105719 amendment 2). A run_id other than 0 keeps only that
+	// GitHub Actions run's rows, every attempt and token included.
+	ListAgentActivity(ctx context.Context, db DBTX, arg ListAgentActivityParams) ([]ListAgentActivityRow, error)
 	// One scope's bound channels, by name.
 	ListAgentApprovalChannelBindings(ctx context.Context, db DBTX, arg ListAgentApprovalChannelBindingsParams) ([]NotificationChannel, error)
 	ListAgentApprovalsForKey(ctx context.Context, db DBTX, arg ListAgentApprovalsForKeyParams) ([]AgentApprovalRequest, error)

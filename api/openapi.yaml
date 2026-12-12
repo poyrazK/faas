@@ -70694,6 +70694,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/AgentActivityBefore'
       - $ref: '#/components/parameters/AgentActivityLimit'
+      - $ref: '#/components/parameters/AgentActivityRunFilter'
       responses:
         '200':
           description: One page of the calling agent's write requests, newest first.
@@ -71088,6 +71089,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/AgentActivityBefore'
       - $ref: '#/components/parameters/AgentActivityLimit'
+      - $ref: '#/components/parameters/AgentActivityRunFilter'
       responses:
         '200':
           description: One page of the connected agent's write requests, newest first.
@@ -71322,6 +71324,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/AgentActivityBefore'
       - $ref: '#/components/parameters/AgentActivityLimit'
+      - $ref: '#/components/parameters/AgentActivityRunFilter'
       responses:
         '200':
           description: One page of the organization agent's write requests, newest first.
@@ -92076,6 +92079,12 @@ components:
       required: false
       description: Activity rows per page, 1 to 200. Default 50.
       schema: { type: integer, minimum: 1, maximum: 200 }
+    AgentActivityRunFilter:
+      name: run
+      in: query
+      required: false
+      description: "Only the requests of this keyless CI run: its GitHub Actions run ID, every attempt included."
+      schema: { type: integer, format: int64, minimum: 1 }
     EnvironmentPromotionAttempt:
       name: attempt_id
       in: path
@@ -152701,6 +152710,20 @@ components:
           maxLength: 280
           description: "What the agent said this write was for (its Gregale-Agent-Reason header), if it said. Untrusted agent text."
         created_at: { type: string, format: date-time }
+        run:
+          $ref: '#/components/schemas/AgentActivityRun'
+    AgentActivityRun:
+      type: object
+      description: "The keyless CI run that made the request, from the GitHub Actions OIDC token it exchanged. Absent for requests made with the agent's key itself."
+      required: [repository, workflow_ref, ref, sha, run_id, run_attempt, url]
+      properties:
+        repository: { type: string, description: "The run's repository, owner/name." }
+        workflow_ref: { type: string, description: "The workflow file and ref the run used." }
+        ref: { type: string, description: "The branch the run ran on." }
+        sha: { type: string, description: "The commit the run ran." }
+        run_id: { type: integer, format: int64, description: "The GitHub Actions run ID." }
+        run_attempt: { type: integer, format: int64, description: "The run's attempt, from 1." }
+        url: { type: string, format: uri, description: "The run attempt on GitHub." }
     AgentApprovalResponse:
       description: "One request of an agent connection that needed a person's approval."
       type: object

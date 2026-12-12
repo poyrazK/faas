@@ -107,6 +107,7 @@ from .after_restore_hook_identity import AfterRestoreHookIdentity
 from .agent_activity_entry import AgentActivityEntry
 from .agent_activity_entry_method import AgentActivityEntryMethod
 from .agent_activity_response import AgentActivityResponse
+from .agent_activity_run import AgentActivityRun
 from .agent_approval_channels_request import AgentApprovalChannelsRequest
 from .agent_approval_channels_response import AgentApprovalChannelsResponse
 from .agent_approval_pending_info import AgentApprovalPendingInfo
@@ -1229,6 +1230,7 @@ from .create_edge_rule_request_kind import CreateEdgeRuleRequestKind
 from .create_edge_rule_request_match_headers import CreateEdgeRuleRequestMatchHeaders
 from .create_edge_rule_request_mode import CreateEdgeRuleRequestMode
 from .create_edge_rule_request_validate_mode import CreateEdgeRuleRequestValidateMode
+from .create_email_domain_request import CreateEmailDomainRequest
 from .create_environment_git_source_request import CreateEnvironmentGitSourceRequest
 from .create_environment_git_source_request_approval_policy import CreateEnvironmentGitSourceRequestApprovalPolicy
 from .create_environment_git_source_request_mode import CreateEnvironmentGitSourceRequestMode
@@ -2106,6 +2108,22 @@ from .egress_flow_log_response import EgressFlowLogResponse
 from .egress_overage_request import EgressOverageRequest
 from .egress_overage_response import EgressOverageResponse
 from .egress_overage_response_billing import EgressOverageResponseBilling
+from .email_binding import EmailBinding
+from .email_dns_record import EmailDNSRecord
+from .email_dns_record_type import EmailDNSRecordType
+from .email_domain import EmailDomain
+from .email_domain_status import EmailDomainStatus
+from .email_event import EmailEvent
+from .email_message import EmailMessage
+from .email_recipient import EmailRecipient
+from .email_recipient_status import EmailRecipientStatus
+from .email_standing import EmailStanding
+from .email_standing_state import EmailStandingState
+from .email_suppression import EmailSuppression
+from .email_suppression_reason import EmailSuppressionReason
+from .email_suppression_request import EmailSuppressionRequest
+from .email_suppression_status import EmailSuppressionStatus
+from .email_usage import EmailUsage
 from .email_verification_confirm_request import EmailVerificationConfirmRequest
 from .email_verification_confirm_response import EmailVerificationConfirmResponse
 from .email_verification_confirm_response_status import EmailVerificationConfirmResponseStatus
@@ -3345,6 +3363,12 @@ from .list_durable_entity_registry_response_200 import ListDurableEntityRegistry
 from .list_edge_rule_events_outcome import ListEdgeRuleEventsOutcome
 from .list_edge_rule_lists_response import ListEdgeRuleListsResponse
 from .list_egress_flows_verdict import ListEgressFlowsVerdict
+from .list_email_bindings_response import ListEmailBindingsResponse
+from .list_email_domains_response import ListEmailDomainsResponse
+from .list_email_events_response import ListEmailEventsResponse
+from .list_email_messages_response import ListEmailMessagesResponse
+from .list_email_messages_status import ListEmailMessagesStatus
+from .list_email_suppressions_response import ListEmailSuppressionsResponse
 from .list_env_values import ListEnvValues
 from .list_environment_changes_response import ListEnvironmentChangesResponse
 from .list_environment_git_releases_request import ListEnvironmentGitReleasesRequest
@@ -7958,6 +7982,12 @@ from .send_app_message_request_data_content_type import SendAppMessageRequestDat
 from .send_app_message_request_datacontenttype import SendAppMessageRequestDatacontenttype
 from .send_app_message_response import SendAppMessageResponse
 from .send_app_message_response_status import SendAppMessageResponseStatus
+from .send_email_batch_item import SendEmailBatchItem
+from .send_email_batch_request import SendEmailBatchRequest
+from .send_email_batch_response import SendEmailBatchResponse
+from .send_email_batch_result import SendEmailBatchResult
+from .send_email_request import SendEmailRequest
+from .send_email_request_headers import SendEmailRequestHeaders
 from .send_stripe_invoice_request import SendStripeInvoiceRequest
 from .service_abort_receipt import ServiceAbortReceipt
 from .service_authorization_check import ServiceAuthorizationCheck
@@ -9026,6 +9056,7 @@ __all__ = (
     "AgentActivityEntry",
     "AgentActivityEntryMethod",
     "AgentActivityResponse",
+    "AgentActivityRun",
     "AgentApprovalChannelsRequest",
     "AgentApprovalChannelsResponse",
     "AgentApprovalPendingInfo",
@@ -10131,6 +10162,7 @@ __all__ = (
     "CreateEdgeRuleRequestMatchHeaders",
     "CreateEdgeRuleRequestMode",
     "CreateEdgeRuleRequestValidateMode",
+    "CreateEmailDomainRequest",
     "CreateEnvironmentGitSourceRequest",
     "CreateEnvironmentGitSourceRequestApprovalPolicy",
     "CreateEnvironmentGitSourceRequestMode",
@@ -10979,6 +11011,22 @@ __all__ = (
     "EgressOverageRequest",
     "EgressOverageResponse",
     "EgressOverageResponseBilling",
+    "EmailBinding",
+    "EmailDNSRecord",
+    "EmailDNSRecordType",
+    "EmailDomain",
+    "EmailDomainStatus",
+    "EmailEvent",
+    "EmailMessage",
+    "EmailRecipient",
+    "EmailRecipientStatus",
+    "EmailStanding",
+    "EmailStandingState",
+    "EmailSuppression",
+    "EmailSuppressionReason",
+    "EmailSuppressionRequest",
+    "EmailSuppressionStatus",
+    "EmailUsage",
     "EmailVerificationConfirmRequest",
     "EmailVerificationConfirmResponse",
     "EmailVerificationConfirmResponseStatus",
@@ -12168,6 +12216,12 @@ __all__ = (
     "ListEdgeRuleEventsOutcome",
     "ListEdgeRuleListsResponse",
     "ListEgressFlowsVerdict",
+    "ListEmailBindingsResponse",
+    "ListEmailDomainsResponse",
+    "ListEmailEventsResponse",
+    "ListEmailMessagesResponse",
+    "ListEmailMessagesStatus",
+    "ListEmailSuppressionsResponse",
     "ListEnvironmentChangesResponse",
     "ListEnvironmentGitReleasesRequest",
     "ListEnvironmentGitReleasesResponse",
@@ -16487,6 +16541,12 @@ __all__ = (
     "SendAppMessageRequestDataContentType",
     "SendAppMessageResponse",
     "SendAppMessageResponseStatus",
+    "SendEmailBatchItem",
+    "SendEmailBatchRequest",
+    "SendEmailBatchResponse",
+    "SendEmailBatchResult",
+    "SendEmailRequest",
+    "SendEmailRequestHeaders",
     "SendStripeInvoiceRequest",
     "ServiceAbortReceipt",
     "ServiceAuthorizationCheck",

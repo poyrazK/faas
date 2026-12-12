@@ -288,6 +288,8 @@ type AgentActivity struct {
 	ApprovalID pgtype.UUID
 	CreatedAt  pgtype.Timestamptz
 	Reason     pgtype.Text
+	// ADR-20261211105719 amendment 2: the keyless CI run token (oidc_exchanged_tokens.id) the request came through. NULL for a request made with the key itself.
+	RunTokenID pgtype.UUID
 }
 
 // ADR-20261107140000 notification channels that get agent approval requests; apid is the only writer.
@@ -13368,6 +13370,8 @@ type OidcExchangedToken struct {
 	AgentKeyID pgtype.UUID
 	// ADR-20261211105719 amendment 1: the scopes a keyless CI run token was narrowed to; requests get the agent key's scopes also listed here. NULL: all of the key's scopes.
 	AgentScopes []string
+	// ADR-20261211105719 amendment 2: the GitHub Actions run a keyless CI run token was exchanged for (repository, workflow_ref, ref, sha, run_id, run_attempt). NULL for every other token.
+	AgentRun []byte
 }
 
 type OidcTrustPolicy struct {
