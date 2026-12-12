@@ -21,6 +21,12 @@ type PGStore struct {
 	namespace  string
 	queries    *q.Queries
 	dailyLimit int
+	// maxPending is the namespace's ceiling on undelivered recipients. Zero
+	// means the platform pilot ceiling.
+	maxPending int
+	// testDomain is the tenant's Gregale test domain name, capped at
+	// api.CustomerMailTestDomainDailyRecipients a day; empty without one.
+	testDomain string
 }
 
 func (s *PGStore) Ready(ctx context.Context) error {
@@ -206,7 +212,7 @@ func (s *PGStore) enqueueMessage(ctx context.Context, m Message, recipients []Re
 			return Message{}, false, err
 		}
 	}
-	r, err := s.queries.CreateMessage(ctx, tx, q.CreateMessageParams{ID: pgID(m.ID), Namespace: s.namespace, DomainID: pgID(m.DomainID), IdempotencyKey: m.IdempotencyKey, SealedPayload: m.SealedPayload, PayloadFingerprint: m.PayloadFingerprint, ProducerID: m.ProducerID, SenderAddress: m.SenderAddress, SendAt: sqlTime(m.SendAt), ExpiresAt: sqlTime(m.ExpiresAt)})
+	r, err := s.queries.CreateMessage(ctx, tx, q.CreateMessageParams{ID: pgID(m.ID), Namespace: s.namespace, DomainID: pgID(m.DomainID), IdempotencyKey: m.IdempotencyKey, SealedPayload: m.SealedPayload, PayloadFingerprint: m.PayloadFingerprint, ProducerID: m.ProducerID, SenderAddress: m.SenderAddress, SendAt: sqlTime(m.SendAt), ExpiresAt: sqlTime(m.ExpiresAt), Pool: m.Pool, SenderApp: pgID(m.SenderApp)})
 	if err != nil {
 		return Message{}, false, storeError(err)
 	}
@@ -245,8 +251,35 @@ func (s *PGStore) checkAdmission(ctx context.Context, tx pgx.Tx, m Message, coun
 	if err != nil {
 		return err
 	}
-	if usage.Daily+int64(count) > int64(s.dailyLimit) || usage.Pending+int64(count) > api.InternalMailMaxPending {
+	maxPending := int64(api.InternalMailMaxPending)
+	if s.maxPending > 0 {
+		maxPending = int64(s.maxPending)
+	}
+	if validTenantNamespace(s.namespace) {
+		if err := s.tenantAdmission(ctx, tx, usage.Daily, count); err != nil {
+			return err
+		}
+	}
+	if usage.Daily+int64(count) > int64(s.dailyLimit) || usage.Pending+int64(count) > maxPending {
 		return ErrQuota
+	}
+	if s.testDomain != "" && d.Name == s.testDomain {
+		today, err := s.queries.DomainDayRecipients(ctx, tx, q.DomainDayRecipientsParams{Namespace: s.namespace, DomainID: d.ID})
+		if err != nil {
+			return err
+		}
+		if today+int64(count) > api.CustomerMailTestDomainDailyRecipients {
+			return ErrTestDomainLimit
+		}
+	}
+	if limit := monthlyLimit(ctx); limit > 0 && validTenantNamespace(s.namespace) {
+		month, err := s.queries.TenantMonthRecipients(ctx, tx, s.namespace)
+		if err != nil {
+			return err
+		}
+		if month+int64(count) > limit {
+			return ErrMonthlyLimit
+		}
 	}
 	return nil
 }
@@ -476,7 +509,7 @@ func (s *PGStore) report(ctx context.Context, report Report, protection func() b
 func hardBounce(report Report) bool {
 	// Queue expiry after a temporary destination failure ends this delivery,
 	// but does not prove the mailbox is permanently undeliverable.
-	return report.Kind == "bounced" && !strings.HasPrefix(report.Code, "dsn_4.")
+	return report.Kind == "bounced" && !strings.HasPrefix(strings.TrimPrefix(report.Code, inboundCodePrefix), "dsn_4.")
 }
 
 func validReportTransition(status, kind string) bool {
@@ -525,7 +558,7 @@ func domainRow(r q.InternalMailDomain) Domain {
 	return d
 }
 func messageRow(r q.InternalMailMessage) Message {
-	m := Message{ID: idString(r.ID), DomainID: idString(r.DomainID), ProducerID: r.ProducerID, SenderAddress: r.SenderAddress, IdempotencyKey: r.IdempotencyKey, SealedPayload: r.SealedPayload, PayloadFingerprint: r.PayloadFingerprint, CreatedAt: r.CreatedAt.Time, MessageTiming: MessageTiming{SendAt: timePointer(r.SendAt), ExpiresAt: timePointer(r.ExpiresAt)}}
+	m := Message{ID: idString(r.ID), DomainID: idString(r.DomainID), ProducerID: r.ProducerID, SenderAddress: r.SenderAddress, IdempotencyKey: r.IdempotencyKey, SealedPayload: r.SealedPayload, PayloadFingerprint: r.PayloadFingerprint, CreatedAt: r.CreatedAt.Time, Pool: r.Pool, SenderApp: idString(r.SenderApp), MessageTiming: MessageTiming{SendAt: timePointer(r.SendAt), ExpiresAt: timePointer(r.ExpiresAt)}}
 	if r.PayloadPrunedAt.Valid {
 		at := r.PayloadPrunedAt.Time
 		m.PayloadPrunedAt = &at

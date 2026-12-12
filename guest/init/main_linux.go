@@ -693,6 +693,7 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	env = StampWorkloadIdentityEnv(env)
 	env = StampEventPublishEnv(env)
 	env = StampOutboundRelayEnv(env)
+	env = StampEmailSubmissionEnv(env)
 	env = StampRuntimeConfigEnv(env)
 	if m.EffectivePort() != api.ProfileBridgePort() {
 		// Collectors would poll the app's own port where the bridge belongs.

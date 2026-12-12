@@ -51,6 +51,14 @@ func Handler(s *Service, token string) (http.Handler, error) {
 			return nil, err
 		}
 	}
+	if s.tenantsEnabled() {
+		if err := validateTenantToken(s.TenantToken, token, s.ReportToken, s.OperationsToken, s.FeedbackSources, s.Producers); err != nil {
+			return nil, err
+		}
+		if err := s.TenantDomains.validate(); err != nil {
+			return nil, err
+		}
+	}
 	mux := http.NewServeMux()
 	if s.Metrics != nil {
 		mux.Handle("GET /metrics", s.Metrics)
@@ -72,6 +80,8 @@ func Handler(s *Service, token string) (http.Handler, error) {
 	mux.HandleFunc("GET "+APIPath+"/messages/{id}/events", s.getEvents)
 	mux.HandleFunc("POST "+APIPath+"/reports", s.postReport)
 	mux.HandleFunc("POST "+PostfixReportPath, s.postPostfixReport)
+	mux.HandleFunc("POST "+InboundReportPath, s.postInboundReport)
+	s.registerTenantStanding(mux)
 	s.registerRelayHealth(mux)
 	s.registerReputation(mux)
 	s.registerEventFeed(mux)
@@ -85,6 +95,7 @@ func Handler(s *Service, token string) (http.Handler, error) {
 	mux.HandleFunc("POST "+RetentionPath, s.postRetention)
 	s.registerOperations(mux)
 	s.registerProducers(mux)
+	s.registerTenants(mux)
 	if s.Monitoring != nil {
 		mux.Handle("GET "+MonitoringPath, s.Monitoring)
 	}
@@ -146,6 +157,14 @@ func Handler(s *Service, token string) (http.Handler, error) {
 			return
 		}
 		credential := expected
+		// The tenant token authorizes only tenant routes, and only it does.
+		if tenantRoute(r.URL.Path) {
+			if !s.tenantsEnabled() || !validToken(s.TenantToken) {
+				http.NotFound(w, r)
+				return
+			}
+			credential = sha256.Sum256([]byte("Bearer " + s.TenantToken))
+		}
 		if r.URL.Path == OperationsPath || strings.HasPrefix(r.URL.Path, OperationsPath+"/") {
 			if !s.operationsEnabled() || !validToken(s.OperationsToken) {
 				http.NotFound(w, r)
@@ -153,7 +172,7 @@ func Handler(s *Service, token string) (http.Handler, error) {
 			}
 			credential = sha256.Sum256([]byte("Bearer " + s.OperationsToken))
 		}
-		if r.URL.Path == PostfixReportPath || r.URL.Path == MonitoringPath || r.URL.Path == RelayHealthPath {
+		if r.URL.Path == PostfixReportPath || r.URL.Path == InboundReportPath || r.URL.Path == MonitoringPath || r.URL.Path == RelayHealthPath {
 			if !s.reportsEnabled() || !validToken(s.ReportToken) {
 				http.NotFound(w, r)
 				return
@@ -243,7 +262,7 @@ func (s *Service) postReport(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err, 0)
 		return
 	}
-	err := s.Store.Report(r.Context(), report)
+	err := s.recordReport(r.Context(), report)
 	respond(w, map[string]string{"status": "recorded"}, err, http.StatusOK)
 }
 
@@ -265,7 +284,7 @@ func (s *Service) postPostfixReport(w http.ResponseWriter, r *http.Request) {
 	report, err := ParsePostfixReport(r.Header.Get(ReportRecipientHeader), raw)
 	if err == nil {
 		report.suppressionSource = suppressionSource{kind: "postfix"}
-		err = s.Store.Report(r.Context(), report)
+		err = s.recordReport(r.Context(), report)
 	}
 	respond(w, map[string]string{"status": "recorded"}, err, http.StatusOK)
 }
@@ -391,6 +410,20 @@ func respond(w http.ResponseWriter, value any, err error, status int) {
 		writeProblem(w, http.StatusConflict, "reputation_revision_changed")
 	case errors.Is(err, ErrEventFeedGeneration):
 		writeProblem(w, http.StatusConflict, "event_consumer_generation_changed")
+	case errors.Is(err, ErrKeyPublish):
+		writeProblem(w, http.StatusServiceUnavailable, "dkim_publish_unavailable")
+	case errors.Is(err, ErrTestRecipient):
+		writeProblem(w, http.StatusForbidden, "test_domain_recipient")
+	case errors.Is(err, ErrTestDomainLimit):
+		writeProblem(w, http.StatusTooManyRequests, "test_domain_limit")
+	case errors.Is(err, ErrMonthlyLimit):
+		writeProblem(w, http.StatusTooManyRequests, "monthly_limit")
+	case errors.Is(err, ErrTenantPaused):
+		writeProblem(w, http.StatusForbidden, "tenant_paused")
+	case errors.Is(err, ErrRampLimit):
+		writeProblem(w, http.StatusTooManyRequests, "ramp_limit")
+	case errors.Is(err, ErrStandingRevision):
+		writeProblem(w, http.StatusConflict, "standing_revision_changed")
 	case errors.Is(err, ErrQuota):
 		writeProblem(w, http.StatusTooManyRequests, "internal_safeguard")
 	default:

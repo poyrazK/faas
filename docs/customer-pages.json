@@ -156,6 +156,7 @@
     {"path": "edge-request-validation", "source": "docs/edge-request-validation.md"},
     {"path": "edge-maintenance", "source": "docs/edge-maintenance.md"},
     {"path": "edge-rule-testing", "source": "docs/edge-rule-testing.md"},
+    {"path": "email", "source": "docs/email.md", "unpublished": "preview capability; published when it reaches beta"},
     {"path": "env", "source": "docs/env.md"},
     {"path": "environment-branches", "source": "docs/environment-branches.md", "unpublished": "dark capability; published when environment branches are turned on"},
     {"path": "environment-gitops", "source": "docs/environment-gitops.md", "unpublished": "preview capability; published when it reaches beta"},

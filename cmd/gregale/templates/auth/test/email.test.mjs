@@ -88,15 +88,68 @@ test('sends through Resend and Postmark HTTPS APIs', async () => {
   assert.equal(createMailer(null), null)
 })
 
+test('sends through Gregale email with a workload token and no key', async () => {
+  const m = { to: 'bob@example.test', subject: 'S', text: 'T', html: '<p>T</p>' }
+  const calls = []
+  let tokens = 0
+  const impl = async (url, init = {}) => {
+    calls.push({ url, init })
+    if (url.startsWith('http://127.0.0.1:2773/')) {
+      tokens++
+      return Response.json({ access_token: `jwt-${tokens}`, expires_in: 600 })
+    }
+    return new Response('{}', { status: 202 })
+  }
+  const config = { provider: 'gregale', from: 'Shop <auth@shop.example.com>', url: 'https://api.gregale.test/v1/email', identity: 'http://127.0.0.1:2773/oidc/token' }
+  const mailer = createMailer(config, impl)
+  await mailer.send(m, 'msg_1-0')
+  await mailer.send(m, 'msg_2-0')
+  assert.equal(tokens, 1, 'the token is reused until it nears expiry')
+  assert.equal(new URL(calls[0].url).searchParams.get('audience'), 'gregale:email')
+  const send = calls[1]
+  assert.equal(send.url, 'https://api.gregale.test/v1/email/messages')
+  assert.equal(send.init.headers.Authorization, 'Bearer jwt-1')
+  assert.equal(send.init.headers['Idempotency-Key'], 'msg_1-0')
+  assert.deepEqual(JSON.parse(send.init.body), { from: 'Shop <auth@shop.example.com>', to: ['bob@example.test'], subject: 'S', text: 'T', html: '<p>T</p>' })
+  // No token (the instance is not live, or the endpoint is down) is the
+  // provider being unavailable; a refused send (no binding) is a rejection.
+  const noToken = async url => url.startsWith('http://127.0.0.1') ? new Response('{}', { status: 503 }) : new Response('{}', { status: 202 })
+  await assert.rejects(createMailer(config, noToken).send(m), { code: 'email_provider_unavailable' })
+  const unbound = async url => url.startsWith('http://127.0.0.1') ? Response.json({ access_token: 'jwt' }) : new Response('{"code":"email_binding_missing"}', { status: 403 })
+  await assert.rejects(createMailer(config, unbound).send(m), { code: 'email_provider_rejected' })
+  // A token cached across a snapshot restore names the old instance: apid
+  // refuses it once, and the mailer fetches a fresh one and sends.
+  let restoreTokens = 0
+  const sent = []
+  const restored = async (url, init = {}) => {
+    if (url.startsWith('http://127.0.0.1')) return Response.json({ access_token: `jwt-${++restoreTokens}`, expires_in: 600 })
+    sent.push(init.headers.Authorization)
+    return new Response('{}', { status: init.headers.Authorization === 'Bearer jwt-1' && sent.length > 1 ? 403 : 202 })
+  }
+  const restoredMailer = createMailer(config, restored)
+  await restoredMailer.send(m, 'msg_3-0')
+  await restoredMailer.send(m, 'msg_4-0')
+  assert.deepEqual(sent, ['Bearer jwt-1', 'Bearer jwt-1', 'Bearer jwt-2'])
+})
+
 test('validates the email provider settings', () => {
   assert.equal(emailConfig({}), null)
   assert.deepEqual(emailConfig({ AUTH_EMAIL_PROVIDER: 'resend', AUTH_EMAIL_API_KEY: 're_12345678', AUTH_EMAIL_FROM: 'Shop <auth@shop.example.com>' }), { provider: 'resend', apiKey: 're_12345678', from: 'Shop <auth@shop.example.com>' })
+  // Gregale email: no key; GREGALE_EMAIL_URL from the binding, or the API URL.
+  const identity = 'http://127.0.0.1:2773/oidc/token'
+  assert.deepEqual(emailConfig({ AUTH_EMAIL_PROVIDER: 'gregale', AUTH_EMAIL_FROM: 'a@b.co', GREGALE_API_URL: 'https://api.gregale.test/', FAAS_WORKLOAD_IDENTITY_ENDPOINT: identity }),
+    { provider: 'gregale', from: 'a@b.co', url: 'https://api.gregale.test/v1/email', identity })
+  assert.equal(emailConfig({ AUTH_EMAIL_PROVIDER: 'gregale', AUTH_EMAIL_FROM: 'a@b.co', GREGALE_EMAIL_URL: 'https://mail.gregale.test/v1/email', GREGALE_API_URL: 'https://api.gregale.test', FAAS_WORKLOAD_IDENTITY_ENDPOINT: identity }).url, 'https://mail.gregale.test/v1/email')
   for (const env of [
     { AUTH_EMAIL_PROVIDER: 'smtp', AUTH_EMAIL_API_KEY: 're_12345678', AUTH_EMAIL_FROM: 'a@b.co' },
     { AUTH_EMAIL_PROVIDER: 'resend', AUTH_EMAIL_FROM: 'a@b.co' },
     { AUTH_EMAIL_PROVIDER: 'resend', AUTH_EMAIL_API_KEY: 're_12345678', AUTH_EMAIL_FROM: 'not an address' },
     { AUTH_EMAIL_PROVIDER: 'resend', AUTH_EMAIL_API_KEY: 're_12345678', AUTH_EMAIL_FROM: 'a@b.co\r\nBcc: x@y.z' },
     { AUTH_EMAIL_API_KEY: 're_12345678' },
+    { AUTH_EMAIL_PROVIDER: 'gregale', AUTH_EMAIL_FROM: 'a@b.co', GREGALE_API_URL: 'https://api.gregale.test', FAAS_WORKLOAD_IDENTITY_ENDPOINT: 'http://127.0.0.1:2773/oidc/token', AUTH_EMAIL_API_KEY: 're_12345678' },
+    { AUTH_EMAIL_PROVIDER: 'gregale', AUTH_EMAIL_FROM: 'a@b.co', FAAS_WORKLOAD_IDENTITY_ENDPOINT: 'http://127.0.0.1:2773/oidc/token' },
+    { AUTH_EMAIL_PROVIDER: 'gregale', AUTH_EMAIL_FROM: 'a@b.co', GREGALE_API_URL: 'https://api.gregale.test' },
+    { AUTH_EMAIL_PROVIDER: 'gregale', AUTH_EMAIL_FROM: 'a@b.co', GREGALE_API_URL: 'https://api.gregale.test', FAAS_WORKLOAD_IDENTITY_ENDPOINT: 'https://evil.example/token' },
   ]) {
     assert.throws(() => emailConfig(env), undefined, JSON.stringify(env))
   }

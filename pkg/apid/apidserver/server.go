@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
+	"github.com/onebox-faas/faas/pkg/apid/customeremail"
 	"github.com/onebox-faas/faas/pkg/apid/devloop"
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/imageupload"
@@ -457,9 +458,12 @@ type server struct {
 	// verificationLinkOrigin is FAAS_INTERNAL_MAIL_VERIFICATION_ORIGIN, the
 	// origin the mail outbox builds verification links on; the confirm
 	// route accepts links from its host too.
-	verificationLinkOrigin              string
-	passwordResetMailOutboxRequested    func() bool
-	passwordResetCredentials            *mailoutbox.ResetCredentials
+	verificationLinkOrigin           string
+	passwordResetMailOutboxRequested func() bool
+	passwordResetCredentials         *mailoutbox.ResetCredentials
+	// customerEmailClient calls maild's tenant routes (ADR-20261209094951);
+	// nil unless maild's tenant gate is on.
+	customerEmailClient                 *customeremail.Client
 	magicLinkMailOutboxRequested        func() bool
 	mfaRecoveryAlertOutboxRequested     func() bool
 	mfaDisabledAlertOutboxRequested     func() bool
@@ -2247,6 +2251,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/data/pipelines/{id}/operations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.pipelineOperations))))
 	mux.HandleFunc("POST /v1/data/pipelines/{id}/schema-approval", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.pipelineApproveSchema))))
 	s.registerRedisRoutes(mux)
+	s.registerCustomerEmailRoutes(mux)
 	mux.HandleFunc("GET /v1/postgres/recovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.getManagedPostgresRecoveryReport))))
 	mux.HandleFunc("GET /v1/postgres/databases", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.listManagedPostgresDatabases))))
 	mux.HandleFunc("POST /v1/apps/{slug}/postgres/rehearsals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.startPostgresMigrationRehearsal)))))

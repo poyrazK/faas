@@ -42,7 +42,18 @@ func NewPostfixBridge(socket, token string, enabled func() bool) (*PostfixBridge
 	}}, nil
 }
 
+// Submit hands Postfix's own delivery notification to maild.
 func (b *PostfixBridge) Submit(ctx context.Context, sender, recipient string, input io.Reader) error {
+	return b.submit(ctx, PostfixReportPath, api.InternalMailMaxDSNBytes, sender, recipient, input)
+}
+
+// SubmitInbound hands a bounce received by the relay's inbound MX to maild,
+// which records it or answers that it was discarded.
+func (b *PostfixBridge) SubmitInbound(ctx context.Context, sender, recipient string, input io.Reader) error {
+	return b.submit(ctx, InboundReportPath, api.InternalMailMaxFeedbackBytes, sender, recipient, input)
+}
+
+func (b *PostfixBridge) submit(ctx context.Context, path string, limit int64, sender, recipient string, input io.Reader) error {
 	if !b.enabled() {
 		return ErrDisabled
 	}
@@ -52,14 +63,14 @@ func (b *PostfixBridge) Submit(ctx context.Context, sender, recipient string, in
 	if _, err := bounceRecipientID(recipient); err != nil {
 		return err
 	}
-	raw, err := io.ReadAll(io.LimitReader(input, api.InternalMailMaxDSNBytes+1))
-	if err != nil || len(raw) == 0 || len(raw) > api.InternalMailMaxDSNBytes {
+	raw, err := io.ReadAll(io.LimitReader(input, limit+1))
+	if err != nil || len(raw) == 0 || int64(len(raw)) > limit {
 		return ErrInvalid
 	}
 	if !b.enabled() {
 		return ErrDisabled
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://maild"+PostfixReportPath, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://maild"+path, bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}

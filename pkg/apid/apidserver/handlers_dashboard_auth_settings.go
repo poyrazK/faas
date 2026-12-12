@@ -5,6 +5,7 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -72,7 +73,34 @@ func (s *server) dashboardAuthSettings(w http.ResponseWriter, r *http.Request) {
 	if set["AUTH_SSO"] == "1" && !s.ensureDashboardSAMLKey(w, r, acct, app, set) {
 		return
 	}
+	if set["AUTH_EMAIL_PROVIDER"] == authsettings.EmailProviderGregale {
+		if err := s.bindDashboardAuthEmail(r.Context(), acct, app); err != nil {
+			redirectDashboardAuth(w, r, app.Slug, "", err.Error())
+			return
+		}
+	}
 	s.applyDashboardAuthSecrets(w, r, acct, app, set, unset, "settings")
+}
+
+// bindDashboardAuthEmail binds Gregale email to the Auth app in production,
+// as `gregale auth config --email-provider gregale` does
+// (ADR-20261209094951 §6); the dashboard edits the default scope only.
+func (s *server) bindDashboardAuthEmail(ctx context.Context, acct state.Account, app state.App) error {
+	if api.CustomerEmailMonthlyAllowance(acct.Plan) == 0 || s.customerEmailClient == nil || !s.capabilityEnabledFor("email", acct, app) {
+		return errors.New("this account cannot use Gregale email yet; choose resend or postmark")
+	}
+	store, ok := s.store.(state.CustomerEmailBindingStore)
+	if !ok {
+		return errors.New("could not bind Gregale email; retry shortly")
+	}
+	created, err := store.PutCustomerEmailBinding(ctx, app.ID, "production")
+	if err != nil {
+		return errors.New("could not bind Gregale email; retry shortly")
+	}
+	if created {
+		s.audit.Emit(ctx, "email.binding_created", &acct.ID, map[string]any{"app_id": app.ID, "environment": "production", "via": "auth_settings"})
+	}
+	return nil
 }
 
 // ensureDashboardSAMLKey adds the SAML signing key the first time SSO is

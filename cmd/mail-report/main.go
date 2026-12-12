@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -31,6 +32,7 @@ func run(ctx context.Context, getenv func(string) string, args []string, input i
 	flags.SetOutput(io.Discard)
 	sender := flags.String("sender", "", "Postfix envelope sender")
 	recipient := flags.String("recipient", "", "Postfix bounce envelope recipient")
+	inbound := flags.Bool("inbound", false, "a bounce received by the inbound MX, not Postfix's own notification")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return deferReport(output)
 	}
@@ -42,7 +44,15 @@ func run(ctx context.Context, getenv func(string) string, args []string, input i
 	if err != nil {
 		return deferReport(output)
 	}
-	if err := bridge.Submit(ctx, *sender, *recipient, input); err != nil {
+	submit := bridge.Submit
+	if *inbound {
+		submit = bridge.SubmitInbound
+	}
+	if err := submit(ctx, *sender, *recipient, input); err != nil {
+		if *inbound && errors.Is(err, internalmail.ErrInvalid) {
+			// Not a Gregale bounce: drop it rather than queue junk.
+			return 0
+		}
 		return deferReport(output)
 	}
 	return 0

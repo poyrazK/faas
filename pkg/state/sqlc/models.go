@@ -4298,6 +4298,12 @@ type CustomerAttentionSignal struct {
 	TicketID      pgtype.UUID
 }
 
+type CustomerEmailBinding struct {
+	AppID       pgtype.UUID
+	Environment string
+	CreatedAt   pgtype.Timestamptz
+}
+
 type CustomerOperation struct {
 	ID                  pgtype.UUID
 	AccountID           pgtype.UUID
@@ -8772,6 +8778,8 @@ type InternalMailMessage struct {
 	SenderAddress      string
 	SendAt             pgtype.Timestamptz
 	ExpiresAt          pgtype.Timestamptz
+	Pool               string
+	SenderApp          pgtype.UUID
 }
 
 type InternalMailOperation struct {
@@ -8785,6 +8793,12 @@ type InternalMailOperation struct {
 	RequestHash []byte
 	Result      []byte
 	CreatedAt   pgtype.Timestamptz
+}
+
+type InternalMailPoolDay struct {
+	Pool     string
+	Day      pgtype.Date
+	Reserved int64
 }
 
 type InternalMailProducerAccess struct {
@@ -8946,6 +8960,24 @@ type InternalMailSuppressionState struct {
 	RequestID         pgtype.UUID
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+}
+
+type InternalMailTenantRamp struct {
+	Namespace string
+	Day       pgtype.Date
+	DayCap    int64
+}
+
+type InternalMailTenantStanding struct {
+	Namespace        string
+	State            string
+	Reason           string
+	Samples          int64
+	Bounces          int64
+	Complaints       int64
+	Revision         int64
+	NotifiedRevision int64
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type Invocation struct {

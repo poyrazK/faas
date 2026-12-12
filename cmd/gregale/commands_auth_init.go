@@ -28,7 +28,7 @@ import (
 // flow on the hosted pages and the Auth URL to the project. It never
 // overwrites a file: one that exists is skipped and reported.
 
-const authInitUsage = "usage: gregale auth init [NAME] [--database DATABASE] [--framework next|react|html|node|python] [--dir DIR] [--site-url URL] [--region REGION] [--email-provider resend|postmark --email-from FROM --email-api-key-stdin] [--typescript] [--src] [--next-major N] [--fastapi] [--esm] [--yes] [--dry-run] [--no-write] [--local [--port N]]"
+const authInitUsage = "usage: gregale auth init [NAME] [--database DATABASE] [--framework next|react|html|node|python] [--dir DIR] [--site-url URL] [--region REGION] [--email-provider resend|postmark|gregale --email-from FROM --email-api-key-stdin] [--typescript] [--src] [--next-major N] [--fastapi] [--esm] [--yes] [--dry-run] [--no-write] [--local [--port N]]"
 
 // authProject is what init found in the project directory.
 type authProject struct {
@@ -178,7 +178,7 @@ func parseAuthInitFlags(args []string) (authInitOptions, bool) {
 	esm := fs.Bool("esm", false, "the Node project is an ES module package (default: from package.json)")
 	local := fs.Bool("local", false, "wire the project to gregale auth dev on localhost instead of creating anything")
 	port := fs.Int("port", 0, fmt.Sprintf("with --local: the port gregale auth dev listens on (default %d)", authDevDefaultPort))
-	emailProvider := fs.String("email-provider", "", "HTTPS email provider for a new Auth app: resend or postmark (without one, sign-up confirmations and password resets fail)")
+	emailProvider := fs.String("email-provider", "", "email provider for a new Auth app: resend, postmark, or gregale (no API key) (without one, sign-up confirmations and password resets fail)")
 	emailFrom := fs.String("email-from", "", "with --email-provider: sender address, or a display name with the address in angle brackets")
 	emailKeyStdin := fs.Bool("email-api-key-stdin", false, "with --email-provider: read the provider API key from stdin (prompted on a terminal; pass --yes when piping it)")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() > 1 {

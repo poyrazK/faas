@@ -222,6 +222,8 @@ tags:
       `org_role_forbidden` — never 404, to keep the IDOR-safe wire shape.
   - name: audit
     description: Customer-facing security event timeline. Append-only; read-only.
+  - name: email
+    description: Preview transactional email from the account's verified domains.
   - name: secrets
     description: Per-app sealed secrets, injected into authorized app VMs at wake.
   - name: registry

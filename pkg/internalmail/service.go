@@ -85,6 +85,27 @@ type Service struct {
 	ManagedPostgresPlanExcessOutboxEnabled  func() bool
 	ManagedPostgresAwakeOutboxEnabled       func() bool
 	SecretRotationDueOutboxEnabled          func() bool
+
+	// Customer tenant namespaces (ADR-20261209094951).
+	TenantsEnabled   func() bool
+	TenantToken      string
+	TenantDailyLimit int
+	// TenantDomains says where customer DKIM keys and bounces live; required
+	// with tenants on. tenantDomains is set only on tenant-scoped copies.
+	TenantDomains *TenantDomainPolicy
+	tenantDomains *TenantDomainPolicy
+	// tenantNamespace is set only on tenant-scoped copies.
+	tenantNamespace string
+	// Policy is the live customer_email_policy (pools and warm-up); nil
+	// serves the defaults. PoolTransports sends each pool's mail to its own
+	// relay listener; a pool without one uses Transport.
+	Policy         *PolicyValue
+	PoolTransports map[string]Transport
+	trust          *trustCache
+	// DeliveryWorkers is how many concurrent delivery loops RunWorkers
+	// starts; zero means one.
+	DeliveryWorkers int
+	tenants         *tenantCache
 }
 
 func (s *Service) enabled() bool { return s != nil && s.Enabled != nil && s.Enabled() }
@@ -109,10 +130,15 @@ func (s *Service) RegisterDomain(ctx context.Context, name string) (DomainRespon
 		return DomainResponse{}, ErrDisabled
 	}
 	name = strings.ToLower(strings.TrimSpace(name))
-	if !validDomain(name) {
+	if !validDomain(name) || s.tenantDomains != nil && s.tenantDomains.reserved(name) {
 		return DomainResponse{}, ErrInvalid
 	}
 	if d, err := s.Store.DomainByName(ctx, name); err == nil {
+		if s.tenantDomains != nil {
+			if err := s.publishTenantKey(ctx, d); err != nil {
+				return DomainResponse{}, ErrKeyPublish
+			}
+		}
 		return s.domainResponse(d), nil
 	} else if !errors.Is(err, ErrNotFound) {
 		return DomainResponse{}, err
@@ -127,6 +153,11 @@ func (s *Service) RegisterDomain(ctx context.Context, name string) (DomainRespon
 	d, err = s.Store.CreateDomain(ctx, d)
 	if err != nil {
 		return DomainResponse{}, err
+	}
+	if s.tenantDomains != nil {
+		if err := s.publishTenantKey(ctx, d); err != nil {
+			return DomainResponse{}, ErrKeyPublish
+		}
 	}
 	return s.domainResponse(d), nil
 }
@@ -154,6 +185,9 @@ func (s *Service) newDomain(name string) (Domain, error) {
 }
 
 func (s *Service) domainResponse(d Domain) DomainResponse {
+	if s.tenantDomains != nil {
+		return s.tenantDomainResponse(d)
+	}
 	ipMechanism := "ip4:"
 	if s.SendingIP.Is6() {
 		ipMechanism = "ip6:"
@@ -344,6 +378,17 @@ func (s *Service) submitMessage(ctx context.Context, key string, request SendReq
 	if err != nil {
 		return MessageResponse{}, err
 	}
+	if s.isTestDomain(d) && !testRecipientsAllowed(ctx, request.To) {
+		return MessageResponse{}, ErrTestRecipient
+	}
+	var pool, senderApp string
+	if s.tenantNamespace != "" {
+		senderApp = senderAppFrom(ctx)
+		if pool, err = s.tenantPool(ctx, d); err != nil {
+			return MessageResponse{}, err
+		}
+		ctx = withRamp(ctx, s.Policy.Load().Ramp.FirstDay)
+	}
 	id := uuid.NewString()
 	raw, err := json.Marshal(request)
 	if err != nil {
@@ -364,7 +409,7 @@ func (s *Service) submitMessage(ctx context.Context, key string, request SendReq
 	if !s.enabled() {
 		return MessageResponse{}, ErrDisabled
 	}
-	m, created, err := s.enqueueMail(ctx, Message{ID: id, DomainID: d.ID, ProducerID: producerID, SenderAddress: senderAddress, IdempotencyKey: key, SealedPayload: sealed, PayloadFingerprint: fingerprint, MessageTiming: request.MessageTiming}, recipients)
+	m, created, err := s.enqueueMail(ctx, Message{ID: id, DomainID: d.ID, ProducerID: producerID, SenderAddress: senderAddress, IdempotencyKey: key, SealedPayload: sealed, PayloadFingerprint: fingerprint, Pool: pool, SenderApp: senderApp, MessageTiming: request.MessageTiming}, recipients)
 	if err != nil {
 		return MessageResponse{}, err
 	}
@@ -414,78 +459,88 @@ func validateReport(r Report) error {
 // DeliverOne owns one bounded attempt. A disabled flag means no claim, no
 // message decryption and no SMTP connection. Re-check immediately before DATA.
 func (s *Service) DeliverOne(ctx context.Context) error {
+	_, err := s.deliverNext(ctx)
+	return err
+}
+
+// deliverNext reports whether it claimed and settled a recipient, so a worker
+// with more due mail can go again without waiting.
+func (s *Service) deliverNext(ctx context.Context) (bool, error) {
 	if !s.enabled() {
-		return nil
+		return false, nil
 	}
 	if err := s.checkRecovery(ctx); err != nil {
 		if errors.Is(err, ErrRecoveryHeld) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	if !s.deliveryEnabled() {
 		if s.reputationEnabled() {
 			store, ok := s.Store.(reputationStore)
 			if !ok {
-				return ErrInvalid
+				return false, ErrInvalid
 			}
 			if err := store.refreshReputation(ctx); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if s.backpressureEnabled() {
 			store, ok := s.Store.(backpressureStore)
 			if !ok {
-				return ErrInvalid
+				return false, ErrInvalid
 			}
 			if _, err := store.refreshRelay(ctx); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if s.schedulingEnabled() || s.backpressureEnabled() || s.reputationEnabled() {
 			store, ok := s.Store.(timingStore)
 			if !ok {
-				return ErrInvalid
+				return false, ErrInvalid
 			}
-			return store.expireTimed(ctx)
+			return false, store.expireTimed(ctx)
 		}
-		return nil
+		return false, nil
 	}
 	if s.reputationEnabled() && !s.feedbackEnabled() {
-		return ErrFeedbackUnavailable
+		return false, ErrFeedbackUnavailable
 	}
 	if s.suppressionControlsEnabled() {
 		if _, ok := s.Store.(suppressionSafetyStore); !ok {
-			return ErrInvalid
+			return false, ErrInvalid
 		}
 	}
 	if codec, ok := s.Codec.(*KeyringCodec); ok {
 		store, supported := s.Store.(encryptionStore)
 		if !supported {
-			return ErrInvalid
+			return false, ErrInvalid
 		}
 		if err := store.refreshEncryptionSelection(ctx, codec); err != nil {
-			return err
+			return false, err
 		}
 	}
 	r, err := s.claimMail(ctx)
 	if errors.Is(err, ErrNotFound) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	state, code := s.prepareAndSubmit(ctx, r)
 	next := s.now()
 	if state == "deferred" {
 		next = next.Add(retryDelay(r.Attempts))
 	}
+	if code == poolWarmupCode {
+		next = nextUTCDay(next)
+	}
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return s.settleMail(settleCtx, r, state, code, next)
+	return true, s.settleMail(settleCtx, r, state, code, next)
 }
 
-func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (string, string) {
+func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (state, code string) {
 	if !s.deliveryEnabled() || ctx.Err() != nil {
 		return "queued", "delivery_disabled"
 	}
@@ -638,6 +693,20 @@ func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (string, st
 		}
 		return "deferred", "submission_not_started"
 	}
+	held, release, err := s.poolWarmupHeld(ctx, m.Message)
+	if err != nil {
+		return "deferred", "pool_unavailable"
+	}
+	if held {
+		return "queued", poolWarmupCode
+	}
+	if release != nil {
+		defer func() {
+			if !poolAttemptSubmitted(state) {
+				release()
+			}
+		}()
+	}
 	if err := s.beginMailSubmission(submissionCtx, r, d.Selector); err != nil {
 		if errors.Is(err, errDeploymentFailedObsolete) {
 			return "cancelled", "account_changed"
@@ -722,7 +791,7 @@ func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (string, st
 		submitCtx, expireCancel = context.WithDeadline(submitCtx, *expires)
 		defer expireCancel()
 	}
-	return s.Transport.Submit(submitCtx, Envelope{From: "bounce+" + r.ID + "@" + d.Name, To: r.Address, Data: data, RecipientID: r.ID, ExpiresAt: expires})
+	return s.transportFor(m.Message).Submit(submitCtx, Envelope{From: "bounce+" + r.ID + "@" + s.envelopeDomain(d), To: r.Address, Data: data, RecipientID: r.ID, ExpiresAt: expires})
 }
 
 func retryDelay(attempt int32) time.Duration {
