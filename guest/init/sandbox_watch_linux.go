@@ -2,7 +2,7 @@
 
 package main
 
-// Files watch (ADR-20261129150000): inotify on a workspace directory.
+// Files watch (ADR-20261212122259): inotify on a workspace directory.
 // Every directory is opened through the workspace's os.Root and watched by
 // its /proc/self/fd path, so no symlink can point a watch outside the
 // workspace.

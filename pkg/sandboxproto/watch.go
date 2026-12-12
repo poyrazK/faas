@@ -1,6 +1,6 @@
 package sandboxproto
 
-// Files watch (ADR-20261129150000): file_watch watches a workspace
+// Files watch (ADR-20261212122259): file_watch watches a workspace
 // directory, recursively when asked, and streams what changes in it as
 // event frames until its timeout, until the directory goes away, or until
 // the host closes the operation's connection.

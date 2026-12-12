@@ -2,7 +2,7 @@
 
 package main
 
-// adr: 20261129150000 — file_watch reports a workspace directory's changes
+// adr: 20261212122259 — file_watch reports a workspace directory's changes
 // once it is ready, follows new directories when recursive, ends when the
 // directory goes away, and never watches through a link out of the
 // workspace.

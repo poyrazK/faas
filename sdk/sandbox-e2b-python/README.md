@@ -41,7 +41,7 @@ with Sandbox.create(network="web", ram_mb=1024, browser=True) as sbx:
 - `pty.create(PtySize(rows, cols))` starts a login shell on a terminal as a background command; `send_stdin`, `resize` and `kill` drive it, and its output comes from iterating the handle (the third item) or `handle.wait(on_pty=...)`. Background commands take input with `commands.send_stdin` and `close_stdin`; a foreground command takes none.
 - `pause`/`beta_pause` work on sessions created with `kind="persistent"` (memory and `/workspace` kept; `Sandbox.connect` resumes); `fork(n)` is Gregale-only. In a fork, commands see `GREGALE_FORKED_FROM`, and a background command run with `reseed_on_fork=True` gets `SIGUSR2` to reseed its own random state. An ephemeral session freezes on its own instead.
 - `Desktop.create(resolution=(1280, 800))` (Pro and Scale) is E2B Desktop's sandbox: `screenshot()`, `left_click(x, y)`, `write`, `press(["ctrl", "c"])`, `scroll`, `drag`, `launch("chromium", url)`, windows, and `stream.get_url(view_only=...)` for the noVNC live view behind a private preview token. Every action runs `gregale-desktop` in the session as an argv, never shell text.
-- `files.watch_dir` watches inside /workspace; the handle's `get_new_events()` returns the changes since the last call (ADR-20261129150000).
+- `files.watch_dir` watches inside /workspace; the handle's `get_new_events()` returns the changes since the last call (ADR-20261212122259).
 - Unsupported calls (`pause` on an ephemeral session, MCP) raise `UnsupportedException` naming the call and the alternative.
 
 Gregale options: `network`, `ram_mb`, `lifetime`, `ports`, `port_visibility`, `snapshot_id`, `ready_timeout`, `api_base` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).

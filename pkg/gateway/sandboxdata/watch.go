@@ -1,6 +1,6 @@
 package sandboxdata
 
-// GET /v1/sandboxes/{id}/files:watch (ADR-20261129150000): a workspace
+// GET /v1/sandboxes/{id}/files:watch (ADR-20261212122259): a workspace
 // directory's changes as server-sent events.
 
 import (

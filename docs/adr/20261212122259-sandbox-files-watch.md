@@ -1,7 +1,8 @@
-# ADR-20261129150000 · Sandbox files watch
+# ADR-20261212122259 · Sandbox files watch
 
 - **Status:** accepted
-- **Date:** 2026-11-29
+- **Date:** 2026-11-29 (renumbered 2026-12-12: written as ADR-20261129150000,
+  an ID main gave the Data API MCP tools ADR first)
 - **Amends:** ADR-20261027090013 §4 (sandbox data plane) and §12 (the E2B
   shims refused `files.watchDir`).
 

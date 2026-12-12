@@ -1,6 +1,6 @@
 package sandboxdata_test
 
-// adr: 20261129150000 — files watch streams a directory's changes as
+// adr: 20261212122259 — files watch streams a directory's changes as
 // server-sent events, within the token's command timeout.
 
 import (

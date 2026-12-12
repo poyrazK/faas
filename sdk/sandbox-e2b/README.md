@@ -27,7 +27,7 @@ await sbx.kill();
 - `pty.create` starts a login shell on a terminal as a background command; `sendInput`, `resize` and `kill` drive it, and `onData` receives its output, polled about every 200 ms. Background commands take input with `commands.sendStdin` and `closeStdin`; a foreground command takes none.
 - `pause`/`betaPause` work on sessions created with `kind: 'persistent'` (memory and `/workspace` kept; `Sandbox.connect` resumes); `fork(n)` is Gregale-only. In a fork, commands see `GREGALE_FORKED_FROM`, and a background command run with `reseedOnFork: true` gets `SIGUSR2` to reseed its own random state. An ephemeral session freezes on its own instead.
 - `Desktop.create({ resolution: [1280, 800] })` (Pro and Scale) is E2B Desktop's sandbox: `screenshot()`, `leftClick(x, y)`, `write`, `press(['ctrl', 'c'])`, `scroll`, `drag`, `launch('chromium', url)`, windows, and `stream.getUrl({ viewOnly })` for the noVNC live view behind a private preview token. Every action runs `gregale-desktop` in the session as an argv, never shell text.
-- `files.watchDir` streams changes inside /workspace once the watch is ready (ADR-20261129150000); `timeoutMs` defaults to 60 s, and 0 watches as long as the plan lets one command run.
+- `files.watchDir` streams changes inside /workspace once the watch is ready (ADR-20261212122259); `timeoutMs` defaults to 60 s, and 0 watches as long as the plan lets one command run.
 - Unsupported calls (`pause` on an ephemeral session, MCP) throw `UnsupportedError` naming the call and the alternative.
 
 Gregale options: `network`, `ramMb`, `lifetimeMs`, `ports`, `portVisibility`, `snapshotId`, `readyTimeoutMs`, `apiBase` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).
