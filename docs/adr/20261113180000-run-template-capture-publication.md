@@ -70,7 +70,8 @@ image checks pass. Enable it with the dedicated account UUID and explicit
 `FAAS_EXECUTION_TEMPLATE_SHAPES` JSON; unset it to stop new capture after restart.
 Existing ready rows remain readable and cold boot remains the fallback.
 
-The producer currently supports local storage only. Configure vmmd's
+The producer originally supported local storage only; ADR-171 amendment 2
+scopes rows to the capturing node and lifts that limit for the legacy producer. Configure vmmd's
 `native_runtime_snapshot_root` as its existing root-owned private tree and set
 the same absolute path in `FAAS_NATIVE_RUNTIME_SNAPSHOT_ROOT` for schedd and
 imaged. Schedd reads that tree; imaged retires its objects through vmmd. Do not

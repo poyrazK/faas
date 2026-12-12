@@ -83,3 +83,29 @@ func TestExecutionTemplatePublicationStoresDeltaPairedDriveWhole(t *testing.T) {
 		t.Fatalf("stored drive = %q, %v; want the complete drive", got, err)
 	}
 }
+
+// ADR-171 amendment 2: the legacy producer writes only the private native
+// tree, so a remote shared backend (production S3) no longer refuses it.
+func TestExecutionTemplateLegacyProducerAcceptsRemoteSharedBackend(t *testing.T) {
+	v, canonical, native := nativeSnapshotTreesFixture(t)
+	if v.nativeRecovery != nil {
+		t.Fatal("fixture must exercise the legacy producer")
+	}
+	t.Setenv("FAAS_STORAGE_BACKEND", "s3")
+	key := state.SnapshotCaptureMemKey(uuid.Nil.String(), "", uuid.NewString())
+	backend, err := v.executionTemplateStorage(t.Context(), key)
+	if err != nil {
+		t.Fatalf("remote shared backend refused the node-local template: %v", err)
+	}
+	if err := backend.Put(t.Context(), key, strings.NewReader("pristine")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := canonical.Get(t.Context(), key); !storage.IsNotFound(err) {
+		t.Fatal("template escaped into the shared store")
+	}
+	reader, err := native.Get(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = reader.Close()
+}

@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
 
 // CollectExecutionTemplateOrphans removes only unreferenced, old captures in
-// the platform namespace. Ready and retired catalog rows are both retained.
+// the platform namespace. Ready rows and rows retired within
+// api.ExecutionTemplateRetiredGrace are retained.
 // The ordinary deployment sweep must never classify that namespace as an app.
 func (l *Loop) CollectExecutionTemplateOrphans(ctx context.Context, now time.Time) error {
 	reader, ok := l.store.(state.RuntimeSnapshotRetentionReader)
@@ -25,8 +27,15 @@ func (l *Loop) CollectExecutionTemplateOrphans(ctx context.Context, now time.Tim
 	if err != nil {
 		return err
 	}
+	// Ready rows and recently retired rows keep their objects. A row retired
+	// longer than the grace (a release superseded it, ADR-171 amendment 2)
+	// no longer protects them: no resolver selects it and no run that
+	// resolved it before retirement is still restoring.
 	known := map[string]bool{}
 	for _, row := range rows {
+		if row.State == state.RuntimeSnapshotStateRetired && row.RetiredAt != nil && now.Sub(*row.RetiredAt) > api.ExecutionTemplateRetiredGrace {
+			continue
+		}
 		known[row.StorageKey] = true
 	}
 	if l.storageRoot == "" || l.handler == nil {

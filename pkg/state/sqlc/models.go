@@ -7364,6 +7364,8 @@ type Execution struct {
 	InputFileBytes     pgtype.Int8
 	ExecutionClass     string
 	EnvironmentID      pgtype.UUID
+	// When the retention sweep cleared this finished run's result, stdout, stderr and inline artifacts (ADR-171 amendment 1); NULL while retained.
+	OutputExpiredAt pgtype.Timestamptz
 }
 
 // Atomic source Run request identity, committed with quota, grants, payload and receipt; ADR-20261113010000.
@@ -7556,6 +7558,8 @@ type ExecutionUsageLedger struct {
 	FinishedAt   pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 	RecordedAt   pgtype.Timestamptz
+	// Allocated memory of the run (executions.memory_mb); billing uses (memory_mb + 8) MB per running second. NULL on rows recorded before ADR-171 amendment 1.
+	MemoryMb pgtype.Int4
 }
 
 type ExecutionWorkflowPipeline struct {
@@ -18811,6 +18815,8 @@ type RuntimeSnapshot struct {
 	RetiredAt           pgtype.Timestamptz
 	Profile             string
 	FcVersion           string
+	// Compute node whose private native tree holds the template (ADR-171 amendment 2); empty = fleet-wide scope of a single local-backend node.
+	NodeID string
 }
 
 type RuntimeUpgradeExternalFenceAuthority struct {
@@ -21087,6 +21093,8 @@ type UsageMinute struct {
 	JobRunID          pgtype.UUID
 	JobExecutionClass pgtype.Text
 	PausedMbSeconds   int64
+	// executions.id for meter_kind=execution rows (ADR-171 amendment 1); NULL for app and job rows. The run may be purged after metering.
+	ExecutionID pgtype.UUID
 }
 
 type UsageMonthTotal struct {

@@ -146,6 +146,82 @@
     group: root
     mode: "0644"
 
+# ADR-171 amendment 1: code runs (gregale run --runtime). This node's schedd
+# dispatches them to its own vmmd and resolves each runtime from the base
+# producer catalog; the release kernel digest comes from the node's manifest,
+# the same anchor the firecracker role verifies the kernel against.
+- name: compute_only_service — read the release kernel digest for code runs (ADR-171)
+  ansible.builtin.slurp:
+    src: /etc/faas/manifest.yaml
+  register: faas_code_runs_manifest_blob
+  no_log: true
+  when:
+    - (faas_box_role | default('single-box')) == 'compute-only'
+    - faas_code_runs_enabled | default(false) | bool
+
+- name: compute_only_service — require a real release kernel digest for code runs (ADR-171)
+  ansible.builtin.set_fact:
+    faas_code_runs_kernel_digest: >-
+      {{ ((faas_code_runs_manifest_blob.content | b64decode | from_yaml).release | default({})).kernel_digest | default('') | lower }}
+  when:
+    - (faas_box_role | default('single-box')) == 'compute-only'
+    - faas_code_runs_enabled | default(false) | bool
+
+- name: compute_only_service — assert the code-run kernel digest (ADR-171)
+  ansible.builtin.assert:
+    that:
+      - faas_code_runs_kernel_digest is match('^[0-9a-f]{64}$')
+      - faas_execution_template_account_id | default('') | length == 0 or (faas_execution_template_shapes | default([]) | length > 0)
+    fail_msg: >-
+      faas_code_runs_enabled needs /etc/faas/manifest.yaml to carry a 64-hex
+      release.kernel_digest, and faas_execution_template_account_id needs
+      faas_execution_template_shapes.
+  when:
+    - (faas_box_role | default('single-box')) == 'compute-only'
+    - faas_code_runs_enabled | default(false) | bool
+
+- name: compute_only_service — install schedd's code-run drop-in (ADR-171)
+  notify: restart faas-schedd
+  ansible.builtin.template:
+    src: 99-faas-schedd-code-runs.conf.j2
+    dest: /etc/systemd/system/faas-schedd.service.d/99-faas-schedd-code-runs.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - (faas_box_role | default('single-box')) == 'compute-only'
+    - faas_code_runs_enabled | default(false) | bool
+
+- name: compute_only_service — remove schedd's code-run drop-in while code runs are off (ADR-171)
+  notify: restart faas-schedd
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-schedd.service.d/99-faas-schedd-code-runs.conf
+    state: absent
+  when: (faas_box_role | default('single-box')) != 'compute-only' or not (faas_code_runs_enabled | default(false) | bool)
+
+- name: compute_only_service — create the imaged drop-in directory for code runs (ADR-171)
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-imaged.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - (faas_box_role | default('single-box')) == 'compute-only'
+    - faas_code_runs_enabled | default(false) | bool
+
+- name: compute_only_service — install imaged's code-run marker drop-in (ADR-171)
+  notify: restart faas-imaged
+  ansible.builtin.template:
+    src: 99-faas-imaged-code-runs.conf.j2
+    dest: /etc/systemd/system/faas-imaged.service.d/99-faas-imaged-code-runs.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - (faas_box_role | default('single-box')) == 'compute-only'
+    - faas_code_runs_enabled | default(false) | bool
+
 # Manifest hot_path: these switches were first turned on by hand on
 # production (2026-11-06). The role drop-in now carries them, so the hand-made
 # drop-ins go; left behind they would keep a switch on after the manifest

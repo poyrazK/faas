@@ -1,0 +1,5 @@
+# Managed by Ansible (compute_only_service). Local edits are overwritten.
+# ADR-171 amendment 2: code-run templates publish into vmmd's private native
+# tree on this node; schedd and imaged read the same tree (group faas).
+[Service]
+Environment=FAAS_VMMD_NATIVE_RUNTIME_SNAPSHOT_ROOT=/srv/fc/native-snap

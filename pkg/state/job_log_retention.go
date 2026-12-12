@@ -71,3 +71,47 @@ func (s *PgStore) ClearExpiredJobLogs(ctx context.Context, batch JobLogRetention
 		More: row.Candidates > 0 && (row.Candidates > row.Due || row.Candidates >= int64(batch.MaxRuns)),
 	}, nil
 }
+
+// ExecutionOutputRetentionResult counts what one ClearExpiredExecutionOutput
+// call cleared.
+type ExecutionOutputRetentionResult struct {
+	Runs   int64
+	Events int64
+	// More reports that due runs may remain after this call.
+	More bool
+}
+
+// ExecutionOutputRetentionStore clears the result, stdout, stderr and inline
+// artifacts of finished code runs older than their account plan's log
+// archive window (ADR-171 amendment 1), the window job logs use. The run,
+// its status, failure and usage stay; output_expired_at is set. Optional on
+// Store; the job log retention pass type-asserts it.
+type ExecutionOutputRetentionStore interface {
+	ClearExpiredExecutionOutput(ctx context.Context, batch JobLogRetentionBatch) (ExecutionOutputRetentionResult, error)
+}
+
+var _ ExecutionOutputRetentionStore = (*PgStore)(nil)
+
+// ClearExpiredExecutionOutput runs one batch of the code-run output sweep.
+// batch.MaxRuns bounds it; MaxTasks does not apply.
+func (s *PgStore) ClearExpiredExecutionOutput(ctx context.Context, batch JobLogRetentionBatch) (ExecutionOutputRetentionResult, error) {
+	plans := make([]string, 0, len(batch.Windows))
+	days := make([]int32, 0, len(batch.Windows))
+	for _, w := range batch.Windows {
+		plans = append(plans, string(w.Plan))
+		days = append(days, int32(w.Days))
+	}
+	row, err := sqlc.New().ClearExpiredExecutionOutput(ctx, s.pool, sqlc.ClearExpiredExecutionOutputParams{
+		FloorDays: int32(batch.FloorDays),
+		PlanDays:  days,
+		Plans:     plans,
+		MaxRuns:   int32(batch.MaxRuns),
+	})
+	if err != nil {
+		return ExecutionOutputRetentionResult{}, fmt.Errorf("state: clear expired execution output: %w", err)
+	}
+	return ExecutionOutputRetentionResult{
+		Runs: row.Runs, Events: row.Events,
+		More: row.Runs >= int64(batch.MaxRuns),
+	}, nil
+}

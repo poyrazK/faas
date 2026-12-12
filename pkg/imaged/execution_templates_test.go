@@ -16,8 +16,20 @@ import (
 )
 
 func TestExecutionTemplateGCProtectsCatalogAndReclaimsOnlyOldOrphans(t *testing.T) {
-	for _, retired := range []bool{false, true} {
-		t.Run(map[bool]string{false: "ready", true: "retired"}[retired], func(t *testing.T) {
+	// ADR-171 amendment 2: a row retired longer than the grace (superseded by
+	// a release) no longer protects its objects.
+	for _, tc := range []struct {
+		name          string
+		retired       bool
+		retiredFor    time.Duration
+		wantReclaimed bool
+	}{
+		{name: "ready"},
+		{name: "retired", retired: true},
+		{name: "retired_beyond_grace", retired: true, retiredFor: api.ExecutionTemplateRetiredGrace + time.Minute, wantReclaimed: true},
+	} {
+		retired := tc.retired
+		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			store := state.NewMemStore()
 			now := time.Now().UTC()
@@ -29,7 +41,7 @@ func TestExecutionTemplateGCProtectsCatalogAndReclaimsOnlyOldOrphans(t *testing.
 				t.Fatal(err)
 			}
 			if retired {
-				if err := store.RetireRuntimeSnapshot(t.Context(), record.CatalogKey, now); err != nil {
+				if err := store.RetireRuntimeSnapshot(t.Context(), record.CatalogKey, now.Add(-tc.retiredFor)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -57,10 +69,11 @@ func TestExecutionTemplateGCProtectsCatalogAndReclaimsOnlyOldOrphans(t *testing.
 			// delete the platform directory before its catalog-aware collector.
 			loop := &Loop{store: store, handler: &Handler{}, storageRoot: root, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 			loop.removeLocalSnapshotOrphans(context.Background(), now)
-			for _, mem := range []string{key, fresh} {
-				if _, err := os.Stat(filepath.Join(root, mem)); err != nil {
-					t.Fatal("retained template or recent capture lost", err)
-				}
+			if _, err := os.Stat(filepath.Join(root, fresh)); err != nil {
+				t.Fatal("recent capture lost", err)
+			}
+			if _, err := os.Stat(filepath.Join(root, key)); tc.wantReclaimed != os.IsNotExist(err) {
+				t.Fatalf("catalogued template reclaimed=%v, want %v (%v)", os.IsNotExist(err), tc.wantReclaimed, err)
 			}
 			if _, err := os.Stat(filepath.Join(root, orphan)); !os.IsNotExist(err) {
 				t.Fatalf("old unreferenced capture not removed: %v", err)

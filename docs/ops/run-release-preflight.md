@@ -65,6 +65,44 @@ Generate a draft using the actual release paths and qualified source commit:
   > /var/lib/faas/run-release/plan.json
 ```
 
+**Code-runs preview exception (ADR-171 amendment 1).** Until bare-metal
+qualification exists, the code-runs preview may use a reviewed native-recovery
+summary recorded on a nested-KVM host. Add `--evidence-policy
+preview-virtualized` to `prepare`; the plan records it and the preflight result
+carries a passing `evidence_policy` check marked `PREVIEW EXCEPTION`. Only
+`bare_metal_host`, `p0_3_complete`, `runtime_release_eligibility` and the
+evidence host's `virtualization` are relaxed; the summary must still pass
+functionally on KVM and match the source commit, every release pin, all
+required scenarios, the leak exits and the ledger counts, and the **target**
+node must still be bare metal. Beta or GA requires a plan without the policy.
+
+Build that preview summary with `scripts/ci/run-native-summary.py` from the
+passing `native-recovery` cohort directory and the exact release files the
+plan will pin:
+
+```sh
+python3 scripts/ci/run-native-summary.py "$EVIDENCE" \
+  --artifact vmmd=/opt/faas/candidate/vmmd \
+  --artifact kernel=/srv/fc/base/vmlinux \
+  --artifact base=/srv/fc/base/runner-node24-amd64.ext4 \
+  --artifact guest_executor=/opt/faas/candidate/guest-init \
+  --artifact firecracker=/opt/firecracker/firecracker \
+  --artifact jailer=/opt/firecracker/jailer \
+  --artifact jail_helper=/opt/faas/candidate/vmmd-jail-helper \
+  > /var/lib/faas/run-release/native-summary.json
+```
+
+It counts only what the cohort logged after its assertions passed (one
+settlement witness per fixture, KVM-only wake witnesses, post-crash
+leakchecks), checks that the logs are the bytes the functional verdict hashed,
+and refuses any artifact whose SHA-256 is not in the cohort's
+`artifacts.sha256`. It always writes `bare_metal_host` from the observed host
+and `p0_3_complete`/`runtime_release_eligibility` as false, so the summary
+passes only a preview-virtualized plan. Because the release pins must be the
+tested bytes, run the cohort against the candidate release's binaries, guest
+init and the node's runtime base, not a source build. Review the JSON before
+`prepare`.
+
 `prepare` hashes files and emits JSON. It does not approve artifacts, execute
 the referenced rollback binary or attest qualification. Review the paths,
 source identity, hashes and release signatures independently before using

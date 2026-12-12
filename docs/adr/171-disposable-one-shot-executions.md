@@ -1,6 +1,6 @@
 # ADR-171 · Disposable one-shot executions from sanitized runtime snapshots
 
-- **Status:** proposed
+- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend
 - **Date:** 2026-09-09
 - **Decision:** Add a first-class `execution` resource for authenticated, caller-supplied Node.js or Python source. `POST /v1/executions` admits a closed request envelope (`runtime`, single-file `source`, JSON `input`, resource `limits`, and `network.mode=none`), persists encrypted execution intent, and returns a durable execution id. The caller may wait for a terminal response or poll `GET /v1/executions/{id}`; disconnecting does not extend or cancel the admitted deadline. `DELETE /v1/executions/{id}` requests cancellation. The public routes remain disabled until the restore-execute-destroy path and metal isolation suite land.
 - **Language contract:** `node22` and `node24` source is an ES module whose default export is `async function main(input, context)`. `python312` and `python313` source defines `def main(input, context)` (an `async def` is also accepted). `input` may be any JSON value and the return value must be JSON-serializable. The initial contract has no dependency install, tenant secrets, environment injection, or multi-file bundle. Go and other compiled languages require the existing builder isolation boundary and are deferred.
@@ -14,3 +14,119 @@
 - **Why:** Gregale already has strong Firecracker isolation, snapshot restore, cgroups, jailer, and run-to-completion scheduling, but its snapshots currently include deployed application state and its invoke surface accepts data rather than source. Reusing a warm app VM would permit cross-execution state and would turn tenant code into a snapshot input. A sanitized runtime snapshot plus mandatory teardown closes those gaps while preserving the existing cold-boot correctness invariant.
 - **Consequences:** This is a new workload class rather than an alias for `/invoke` or Jobs. Jobs continue to run stored images and functions continue to serve repeat requests from deployment snapshots. The implementation must add the durable store and sqlc queries, schedd claim/recovery loop, runtime-snapshot catalog, guest executor protocol, vmmd restore/cold-boot adapter, public handlers/client/OpenAPI surface, metrics, leakcheck, and metal tests before the capability can be advertised. Billing and retention values need product-model approval before the ADR can move to accepted.
 - **Rejected alternatives:** Evaluating source inside `apid` or a long-lived worker has no microVM boundary. Reusing a deployed function snapshot captures tenant code and state. Restoring one VM for multiple callers violates disposal and cross-tenant isolation. Encoding source into an existing invocation payload hides a different lifecycle behind `/invoke`. Treating source as a Job image forces callers through a build/publish workflow and cold boot, so it does not satisfy snapshot-restored one-shot execution.
+
+## Amendment 1 (2026-12-10): accepted for preview — billing, retention, templates and launch evidence
+
+The owner decided the open product values and the launch gate on 2026-12-10.
+
+**Billing: like jobs and apps.** A code run bills its allocated memory plus
+the platform's 8 MB per running second, the same rate as app instances and
+job tasks (spec §4.7): `(memory_mb + 8) × ceil(wall_time_ms / 1000)` MB-seconds,
+where `wall_time_ms` runs from the start of restore or cold boot to teardown.
+Queue time is not billed; a run cancelled or expired while `queued` costs
+nothing. Every terminal outcome that reached a VM (succeeded, failed,
+timed_out, out_of_memory, cancelled while running) bills the time it used.
+The usage counts toward the plan's included GB-hours and the $0.05/GB-h
+overage like any other workload; it is not a new price, so the financial model
+is unchanged. Sampled peak RSS stays telemetry. The append-only
+`execution_usage_ledger` is the billing source; it gains the allocated
+`memory_mb` so the bill does not depend on the payload-bearing `executions`
+row. Free stays not entitled (`ExecutionConcurrentPerAccount[Free] = 0`).
+
+**Retention.** Source and input are erased at terminalization (unchanged).
+The terminal result, stdout and stderr are kept for the plan's log archive
+window (`LogArchiveRetentionDaysMax`: Free 1, Hobby 7, Pro 30, Scale 90 days),
+the same window as job logs, then cleared by a sweeper; the execution's
+metadata, status and usage stay. The usage ledger is billing data and follows
+billing retention, not this window.
+
+**Runtime snapshot templates are in v1.** Launch enables schedd's
+pristine template capture (`FAAS_EXECUTION_TEMPLATE_CAPTURE`) for the closed
+`FAAS_EXECUTION_TEMPLATE_SHAPES`, so runs restore from a sanitized template
+instead of cold booting. Cold boot remains the fallback and the correctness
+path (ADR-005): a missing, stale or CPU-incompatible template never blocks a
+run.
+
+**Launch evidence: functional evidence on nested KVM is accepted for the
+preview.** No non-production bare-metal host exists. The run-lifecycle cohorts
+passed on the nested-KVM AWS test host on 2026-12-10 (baseline, native-recovery
+26/27 with the one stale assertion fixed, template-clones 9/9 plus warm/OOM
+7/7 after the delta-drive fix #8697;
+[evidence](../ops/evidence/20261210-run-lifecycle-functional/README.md)).
+For the preview launch only, `vmmd run-release preflight` accepts a reviewed
+native-recovery summary with `bare_metal_host=false` when the reviewed plan
+names that exception (`evidence_policy: "preview-virtualized"`) and the
+capability is `preview`; the check result records the exception. Beta or GA
+requires bare-metal evidence (`bare_metal_host=true`) from a production-class
+host, for example a drained compute node.
+
+What nested KVM does not prove, and is therefore a known preview risk: timing
+and restore latency on production CPUs, CPU-template compatibility across the
+production fleet, userfaultfd and page-fault behaviour of the host kernel
+without a hypervisor underneath, and cgroup/OOM accounting under real
+memory pressure. Production compute nodes are bare metal, run Firecracker
+1.17.0 (the version the evidence used), and keep cold boot as the fallback.
+
+**Release artifacts come from the base catalog.** imaged already stages every
+runner base (`base/runner-<runtime>-<arch>.ext4`, with the release's guest
+init written in) and records its bytes and guest-init digests in
+`base_image_producer_current`. With `FAAS_EXECUTION_KERNEL_DIGEST` set (the
+manifest's `release.kernel_digest`), schedd resolves a standard-profile code
+run from that row: base key and digest, guest-init digest as the executor
+identity, the version kernel key jobs use (execution wake boots the node's own
+kernel) and the marker layer `layers/run-<runtime>.ext4`, which imaged
+publishes once and never replaces (a captured template restores with that exact
+drive attached). A per-runtime `FAAS_EXECUTION_<RUNTIME>_*` pin still wins, and
+non-standard profiles stay pinned. Template specs resolve on every capture tick,
+so a release that restages a base moves templates to the new identity.
+
+**Templates on remote artifact storage:** see amendment 2.
+
+**Rollout.** (1) billing: ledger `memory_mb`, meterd rolls execution usage into
+plan usage; (2) retention sweeper; (3) release plumbing: catalog resolution in
+schedd, marker layers in imaged, Ansible `faas_code_runs_enabled` (compute
+schedd dispatch + kernel digest, imaged marker layers, control-plane apid
+gate) and optional `faas_execution_template_account_id`/`_shapes`; (4) the
+preview evidence policy in `pkg/runrelease`; (5) turn on
+`faas_code_runs_enabled` with a template account and shapes, then
+`TestDisposableCodeRuns` on production replaces its known failure.
+
+## Amendment 2 (2026-12-11): node-local templates on any artifact backend
+
+The owner asked for snapshot templates before launch. Production stores
+artifacts in S3 and runs two compute nodes; schedd and vmmd refused template
+capture on a remote backend, and the catalog row (ADR 20261113180000) named no
+node while its four objects live only in the capturing node's private native
+tree. A second node could neither verify nor restore such a row.
+
+**Decision.** Templates stay node-local and the catalog says so.
+
+1. `runtime_snapshots.node_id` (expand, empty default) scopes a row to the
+   node whose `native_runtime_snapshot_root` holds it, and the catalog key
+   gains a `/node-<id>` segment, so the unique key and insert-only publication
+   are unchanged. Each compute node's schedd captures its own templates; its
+   claim resolver looks up its own node first, then an unscoped row (the
+   original single local-backend node). A row whose objects are elsewhere
+   fails the read-only verifier and cold boots, as before.
+2. The legacy producer (no native process recovery, production today) writes
+   all four objects through the scoped adapter into the private tree and
+   never touches the shared backend, so the remote-backend refusal is lifted
+   for it. The native producer would publish runtime captures to a remote
+   backend, which a node-scoped row cannot describe, so it stays refused there.
+   vmmd gains `FAAS_VMMD_NATIVE_RUNTIME_SNAPSHOT_ROOT` (Ansible sets
+   `/srv/fc/native-snap`, already `root:faas 2750` on every compute node).
+3. Restores read the private tree first (unchanged `snapshotStore`), so a
+   template restore never fetches from S3. Nothing leaves the node.
+4. **Release retention.** Every release that restages a runner base or guest
+   init changes template identities. On each capture tick, once a shape's
+   current identity is ready, schedd retires that node's other ready rows for
+   the shape, and any row whose shape is no longer configured. imaged's
+   catalog-aware collector protects ready rows and rows retired within
+   `api.ExecutionTemplateRetiredGrace` (one hour, longer than any run), and
+   reclaims older retired rows' objects through vmmd's private-object
+   retirement RPC. Rows stay as audit history. This is the release-retention
+   policy ADR 20261113180000 §6 left open.
+
+Disk cost per node is the configured shapes' captures (memory file, vm state,
+frozen drive) for the current release plus at most one superseded set for an
+hour. Cold boot remains the fallback for every miss.

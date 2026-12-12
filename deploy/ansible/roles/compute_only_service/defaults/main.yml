@@ -48,3 +48,18 @@ faas_storage_grants: false
 # address refuses to start until the host firewall is loaded. Off only for a
 # host whose firewall is not this repo's nftables role.
 faas_require_host_firewall: true
+
+# ADR-171 amendment 1: code runs (gregale run --runtime, POST /v1/executions).
+# On, this node's schedd dispatches them (FAAS_EXECUTION_DISPATCH) and imaged
+# publishes the layers/run-<runtime>.ext4 marker layers. Set together with
+# control_plane_service's faas_code_runs_enabled, after the preview launch
+# evidence (docs/ops/run-release-preflight.md).
+faas_code_runs_enabled: false
+# A dedicated active Scale platform account turns on pristine template
+# capture for faas_execution_template_shapes, a list of api.ExecutionSnapshotShape
+# objects, e.g. [{runtime: node24, memory_mb: 512, ephemeral_disk_mb: 512}].
+# Templates are node-local on any artifact backend (ADR-171 amendment 2):
+# vmmd_service points vmmd at /srv/fc/native-snap, and each node captures and
+# restores only its own. Restarts vmmd when first turned on.
+faas_execution_template_account_id: ""
+faas_execution_template_shapes: []

@@ -362,7 +362,9 @@ jobs:
       - name: coding-agent eval harness (parsers, commands, checks; no agents run)
         run: make agent-eval-test
       - name: portable rehearsal fixture and evidence tests
-        run: python3 scripts/ci/rehearsal-native_test.py
+        run: |
+          python3 scripts/ci/rehearsal-native_test.py
+          python3 scripts/ci/run-native-summary_test.py
       - name: Gregale Action scripts (vendored CLI, preflight, PostgreSQL recovery, baseline and migration)
         run: |
           make deploy-action-cli-check

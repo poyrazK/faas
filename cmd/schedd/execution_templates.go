@@ -24,8 +24,11 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 	if os.Getenv("FAAS_EXECUTION_TEMPLATE_CAPTURE") != "1" {
 		return nil
 	}
-	if kind := strings.TrimSpace(os.Getenv("FAAS_STORAGE_BACKEND")); kind != "" && kind != "local" {
-		return errors.New("schedd: execution template capture currently requires the local artifact backend")
+	// Templates are node-local on every artifact backend (ADR-171 amendment
+	// 2): vmmd publishes them into its private native tree and this node's
+	// catalog rows name the node, so a remote shared backend is no obstacle.
+	if strings.TrimSpace(nodeID) == "" {
+		return errors.New("schedd: execution template capture requires this schedd to own a compute node")
 	}
 	accountID := strings.TrimSpace(os.Getenv("FAAS_EXECUTION_TEMPLATE_ACCOUNT_ID"))
 	if uuid.Validate(accountID) != nil {
@@ -38,24 +41,34 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 	if account, err := store.AccountByID(ctx, accountID); err != nil || !account.Active() || account.Plan != api.PlanScale {
 		return errors.New("schedd: execution template account must be an active platform Scale account")
 	}
-	specs := make([]sched.ExecutionTemplateSpec, 0, len(shapes))
-	for _, shape := range shapes {
-		a, err := artifacts.ResolveExecutionArtifacts(ctx, shape.Runtime, shape)
-		if err != nil {
-			return fmt.Errorf("schedd: resolve template release: %w", err)
+	// Specs resolve every tick: a release that republishes a runner base or
+	// guest-init after schedd started must move templates to the new identity
+	// rather than keep capturing the stale one. A runtime whose base is not
+	// staged yet waits for a later tick instead of failing startup.
+	resolveSpecs := func() []sched.ExecutionTemplateSpec {
+		specs := make([]sched.ExecutionTemplateSpec, 0, len(shapes))
+		for _, shape := range shapes {
+			a, err := artifacts.ResolveExecutionArtifacts(ctx, shape.Runtime, shape)
+			if err != nil {
+				log.Warn("schedd: execution template release unresolved", "runtime", shape.Runtime, "err", err)
+				continue
+			}
+			identity := sched.RuntimeSnapshotRequest{FCVersion: a.FCVersion, Shape: shape, Architecture: a.Architecture, KernelDigest: a.KernelDigest, GuestExecutorDigest: a.GuestExecutorDigest, BaseImageDigest: a.BaseImageDigest, FormatVersion: sched.CurrentRuntimeSnapshotFormatVersion, NodeID: nodeID}.Identity()
+			if err := identity.Validate(); err != nil {
+				log.Warn("schedd: execution template identity invalid", "runtime", shape.Runtime, "err", err)
+				continue
+			}
+			specs = append(specs, sched.ExecutionTemplateSpec{AccountID: accountID, NodeID: nodeID, Identity: identity, Artifacts: a})
 		}
-		identity := sched.RuntimeSnapshotRequest{FCVersion: a.FCVersion, Shape: shape, Architecture: a.Architecture, KernelDigest: a.KernelDigest, GuestExecutorDigest: a.GuestExecutorDigest, BaseImageDigest: a.BaseImageDigest, FormatVersion: sched.CurrentRuntimeSnapshotFormatVersion}.Identity()
-		if err := identity.Validate(); err != nil {
-			return err
-		}
-		specs = append(specs, sched.ExecutionTemplateSpec{AccountID: accountID, NodeID: nodeID, Identity: identity, Artifacts: a})
+		return specs
 	}
 	publisher := sched.NewExecutionTemplatePublisher(store, backend, router)
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {
-			for _, spec := range specs {
+			current := map[string]bool{}
+			for _, spec := range resolveSpecs() {
 				if ctx.Err() != nil {
 					return
 				}
@@ -69,7 +82,15 @@ func startExecutionTemplates(ctx context.Context, log *slog.Logger, store *state
 					log.Warn("schedd: execution template publication failed", "runtime", spec.Identity.Runtime, "err", err)
 					continue
 				}
-				log.Info("schedd: execution template ready", "runtime", entry.Identity.Runtime, "snapshot_digest", entry.SnapshotDigest, "storage_key", entry.StorageKey)
+				log.Debug("schedd: execution template ready", "runtime", entry.Identity.Runtime, "snapshot_digest", entry.SnapshotDigest, "storage_key", entry.StorageKey)
+				if key, err := entry.Identity.Key(); err == nil {
+					current[key] = true
+				}
+			}
+			if retired, err := retireSupersededTemplates(ctx, store, nodeID, shapes, current, time.Now().UTC()); err != nil {
+				log.Warn("schedd: retire superseded execution templates", "err", err)
+			} else if len(retired) > 0 {
+				log.Info("schedd: retired superseded execution templates", "catalog_keys", retired)
 			}
 			select {
 			case <-ctx.Done():
@@ -110,4 +131,60 @@ func executionTemplateShapes(raw string) ([]api.ExecutionSnapshotShape, error) {
 		seen[shape] = true
 	}
 	return shapes, nil
+}
+
+type templateCatalog interface {
+	RuntimeSnapshotRecords(context.Context) ([]state.RuntimeSnapshotRecord, error)
+	RetireRuntimeSnapshot(context.Context, string, time.Time) error
+}
+
+// retireSupersededTemplates retires this node's ready templates that the
+// current release no longer selects (ADR-171 amendment 2): a row whose shape
+// is no longer configured, or one whose shape now has a different ready
+// identity (current). A configured shape without a ready current row keeps its
+// old row, which simply never matches a claim. imaged reclaims a retired row's
+// objects once api.ExecutionTemplateRetiredGrace has passed.
+func retireSupersededTemplates(ctx context.Context, store templateCatalog, nodeID string, shapes []api.ExecutionSnapshotShape, current map[string]bool, now time.Time) ([]string, error) {
+	if nodeID == "" {
+		return nil, nil
+	}
+	rows, err := store.RuntimeSnapshotRecords(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type shapeKey struct {
+		profile      api.ExecutionProfile
+		runtime      api.ExecutionRuntime
+		memory, disk int
+	}
+	key := func(p api.ExecutionProfile, r api.ExecutionRuntime, m, d int) shapeKey {
+		return shapeKey{p.Normalized(), r, m, d}
+	}
+	configured := map[shapeKey]bool{}
+	for _, shape := range shapes {
+		configured[key(shape.Profile, shape.Runtime, shape.MemoryMB, shape.EphemeralDiskMB)] = true
+	}
+	replaced := map[shapeKey]bool{}
+	for _, row := range rows {
+		if current[row.CatalogKey] && row.NodeID == nodeID && row.State == state.RuntimeSnapshotStateReady {
+			replaced[key(row.Profile, row.Runtime, row.MemoryMB, row.EphemeralDiskMB)] = true
+		}
+	}
+	var retired []string
+	var errs error
+	for _, row := range rows {
+		if row.NodeID != nodeID || row.State != state.RuntimeSnapshotStateReady || current[row.CatalogKey] {
+			continue
+		}
+		k := key(row.Profile, row.Runtime, row.MemoryMB, row.EphemeralDiskMB)
+		if configured[k] && !replaced[k] {
+			continue
+		}
+		if err := store.RetireRuntimeSnapshot(ctx, row.CatalogKey, now); err != nil {
+			errs = errors.Join(errs, err)
+			continue
+		}
+		retired = append(retired, row.CatalogKey)
+	}
+	return retired, errs
 }

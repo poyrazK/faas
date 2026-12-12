@@ -108,6 +108,13 @@ func Layer(deploymentID string) string {
 	return "layers/" + deploymentID + ".ext4"
 }
 
+// ExecutionMarkerLayer is the platform drive1 of a standard-profile code run
+// (ADR-171): layers/run-<runtime>.ext4, holding only the execution marker
+// that tells guest-init to serve the one-shot executor. imaged publishes it.
+func ExecutionMarkerLayer(runtime string) string {
+	return "layers/run-" + runtime + ".ext4"
+}
+
 // JobLayer is the key of a materialized job image: jobs/<jobID>.ext4.
 func JobLayer(jobID string) string {
 	return "jobs/" + jobID + ".ext4"

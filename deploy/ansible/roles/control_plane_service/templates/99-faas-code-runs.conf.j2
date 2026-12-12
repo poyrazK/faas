@@ -1,0 +1,4 @@
+# Managed by Ansible (control_plane_service). Local edits are overwritten.
+# ADR-171 amendment 1: POST /v1/executions (gregale run --runtime).
+[Service]
+Environment=FAAS_EXECUTION_API_ENABLED={{ (faas_code_runs_enabled | bool) | ternary('1', '0') }}

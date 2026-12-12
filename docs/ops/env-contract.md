@@ -403,6 +403,8 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_EXECUTION_ENVIRONMENTS_ENABLED` | apid, builderd, imaged | `default` |  | 0 | `` | dependency environment preview: new intents, isolated builds and imaging; retained readers and physical GC remain live when disabled |
 | `FAAS_EXECUTION_ENVIRONMENT_` | apid | `default` |  |  | `` | per-runtime digest-pinned installer image refs for new immutable dependency environment recipes |
 | `FAAS_EXECUTION_EXTENDED_ENABLED` | apid | `default` |  | 0 | `` | new five-minute class admissions; requires compatible schema, scheduler, vmmd and protocol v5 guests; disabling preserves replay |
+| `FAAS_EXECUTION_KERNEL_DIGEST` | schedd | `dropin` |  |  | `` | release kernel sha256 (manifest release.kernel_digest); set, standard-profile code runs resolve base, guest-init and marker layer from the base producer catalog (ADR-171 amendment 1); 99-faas-schedd-code-runs.conf from compute_only_service |
+| `FAAS_EXECUTION_MARKER_LAYERS` | imaged, shared | `dropin` |  | 0 | `` | exact opt-in: imaged publishes layers/run-<runtime>.ext4 code-run marker layers once (never replaced); 99-faas-imaged-code-runs.conf from compute_only_service |
 | `FAAS_EXECUTION_PIPELINES_ENABLED` | apid | `default` |  | 0 | `` | new durable Run pipeline admissions; requires the execution API, V2 and task gates; disabling preserves observation, cancellation and cleanup |
 | `FAAS_EXECUTION_PYTHON_DATA_V1_BASE_REF` | imaged, shared | `default` |  |  | `` | optional digest-pinned linux/amd64 OCI manifest for the shared python-data-v1 execution base; unset stages no profile image; enable only after ADR-383 native acceptance |
 | `FAAS_EXECUTION_TASKS_ENABLED` | apid | `default` |  | 0 | `` | new versioned Run task publication and invocation; requires execution API and V2; disabling preserves catalog reads, retirement, replay and durable agent completion delivery |
@@ -1310,6 +1312,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_VMMD_LISTEN_ADDR` | vmmd | `dropin` |  |  | `` |  |
 | `FAAS_VMMD_LOCAL_DATA_SOCKET` | vmmd | `default` |  |  | `` | optional boolean switch (ADR-20261030230157): vmmd also serves /run/faas/vmmd-data.sock to this node's gatewayd-internal, by peer uid and for its forwarding RPCs only; overrides TOML local_data_socket; default off, and off removes the socket |
 | `FAAS_VMMD_LOG_ARCHIVE_SPOOL_ROOT` | vmmd, shared | `default` |  |  | `` | optional compute-side spool override; defaults to /var/log/faas/vmmd-archive so vmmd and apid do not share active files on single-box hosts |
+| `FAAS_VMMD_NATIVE_RUNTIME_SNAPSHOT_ROOT` | vmmd | `dropin` |  |  | `` | ADR-171 amendment 2: overrides vmmd.toml native_runtime_snapshot_root, the private tree node-local code-run templates publish to (/srv/fc/native-snap, root:faas 2750); 99-faas-vmmd-code-run-templates.conf from vmmd_service when template capture is on |
 | `FAAS_VMMD_NODE_KEY_PATH` | vmmd | `default` |  |  | `` |  |
 | `FAAS_VMMD_OUTBOUND_CLIENT_TLS_CA_PATH` | vmmd | `dropin` |  |  | `` | split-box app outbound relay (ADR-989); vmmd_service 99-faas-outbound-relay.conf |
 | `FAAS_VMMD_OUTBOUND_CLIENT_TLS_CERT_PATH` | vmmd | `dropin` |  |  | `` | node-identity vmmd/outboundd-client leaf (ADR-989) |

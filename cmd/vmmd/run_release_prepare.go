@@ -22,6 +22,7 @@ func prepareRunReleasePlan(ctx context.Context, args []string, exe string, stdou
 	cfg := fs.String("config", "", "candidate vmmd configuration")
 	rbCfg := fs.String("rollback-config", "", "writer-disabled rollback configuration")
 	acceptance := fs.String("acceptance", "", "reviewed native Run acceptance summary")
+	evidencePolicy := fs.String("evidence-policy", "", "empty for bare-metal evidence; "+runrelease.EvidencePolicyPreviewVirtualized+" for the code-runs preview exception (ADR-171 amendment 1)")
 	paths := map[string]*string{}
 	for _, name := range []string{"kernel", "base", "guest_executor", "firecracker", "jailer", "jail_helper"} {
 		paths[name] = fs.String("artifact-"+name, "", "release artifact's absolute path")
@@ -29,7 +30,7 @@ func prepareRunReleasePlan(ctx context.Context, args []string, exe string, stdou
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return adoptionExitError
 	}
-	plan := runrelease.Plan{Schema: runrelease.PlanSchema, SourceCommit: *source, Artifacts: map[string]runrelease.File{}}
+	plan := runrelease.Plan{Schema: runrelease.PlanSchema, SourceCommit: *source, Artifacts: map[string]runrelease.File{}, EvidencePolicy: *evidencePolicy}
 	for _, item := range []struct {
 		path string
 		pin  *runrelease.File
@@ -50,7 +51,7 @@ func prepareRunReleasePlan(ctx context.Context, args []string, exe string, stdou
 		plan.Artifacts[name] = runrelease.File{Path: *path, SHA256: digest}
 	}
 	if err := plan.Validate(); err != nil {
-		_, _ = fmt.Fprintln(stderr, "run-release prepare: source and absolute input paths are required")
+		_, _ = fmt.Fprintf(stderr, "run-release prepare: source, absolute input paths and a known evidence policy are required: %v\n", err)
 		return adoptionExitError
 	}
 	encoder := json.NewEncoder(stdout)
