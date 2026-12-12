@@ -47,20 +47,18 @@ gregale init --template customer-operation-workflow-export --path exports   # wo
 gregale init --template customer-operation-job-export --path exports        # Job
 ```
 
-The starters use the Node SDK, `@gregale/sdk-node`. A new starter's
-`package.json` points at a local `packages/gregale-sdk.tgz`; point it at the
-published package before the first deploy, or the build can't install it:
+The starters install the Node SDK, `@gregale/sdk-node`, from npm. Install it
+and run the starter's tests, then commit the generated `package-lock.json` so
+the deployment builds with the SDK version you tested:
 
 ```sh
 cd exports
-npm pkg set 'dependencies.@gregale/sdk-node=^0.1.0'
-npm install
+npm install --ignore-scripts
+npm test
 ```
 
-The Job starter's `Dockerfile.job` copies that tarball too: drop the `COPY
-packages/gregale-sdk.tgz` line when you build its image. Then deploy with
-platform tenants required, and read the immutable definition your deployment
-registered:
+Then deploy with platform tenants required, and read the immutable definition
+your deployment registered:
 
 ```sh
 gregale deploy --name exports --create-only --no-require-authn

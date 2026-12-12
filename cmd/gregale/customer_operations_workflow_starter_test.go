@@ -60,7 +60,7 @@ func TestCustomerOperationWorkflowExportStarter(t *testing.T) {
 			t.Errorf("output %s: valid=%t err=%v", tc.output, tc.valid, err)
 		}
 	}
-	if !strings.Contains(stdout.String(), "packages/gregale-sdk.tgz") || !strings.Contains(stdout.String(), "RECOVERY.md") || !strings.Contains(stdout.String(), "--plan hobby") {
+	if !strings.Contains(stdout.String(), "npm install") || strings.Contains(stdout.String(), "gregale-sdk.tgz") || !strings.Contains(stdout.String(), "RECOVERY.md") || !strings.Contains(stdout.String(), "--plan hobby") {
 		t.Fatalf("missing setup/recovery guidance: %s", stdout.String())
 	}
 }
@@ -151,9 +151,9 @@ func TestCustomerOperationWorkflowExportExampleMatchesEmbeddedStarter(t *testing
 	}
 }
 
-// The starter needs @gregale/sdk-node, which is not on npm yet, so it stays
-// out of the catalog and completions but scaffolds by name (prod hunt r47).
-// When the SDK is published, list it again and restore the catalog check.
+// The starter stays out of the catalog and completions while Operations is in
+// preview, but scaffolds by name. List it again, and restore the catalog check,
+// when Operations reaches beta (ADR-20261017102231, Stage C).
 func TestCustomerOperationWorkflowExportDiscovery(t *testing.T) {
 	var stdout bytes.Buffer
 	if code := runCmdInitList(&stdout); code != 0 || strings.Contains(stdout.String(), customerWorkflowStarter) {

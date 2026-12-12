@@ -28,19 +28,18 @@ func TestCustomerOperationExportPackRetainsSDK(t *testing.T) {
 	if err := json.Unmarshal(body, &pkg); err != nil {
 		t.Fatal(err)
 	}
-	relative := strings.TrimPrefix(pkg.Dependencies["@gregale/sdk-node"], "file:")
-	if relative != "packages/gregale-sdk.tgz" {
-		t.Fatalf("SDK dependency must live in a packed source directory: %q", relative)
+	if dep := pkg.Dependencies["@gregale/sdk-node"]; !strings.HasPrefix(dep, "^") {
+		t.Fatalf("starter must install the published SDK from npm: %q", dep)
 	}
-	writeFile(t, dest, relative, "local SDK archive")
+	writeFile(t, dest, "package-lock.json", "{}")
 	writeFile(t, dest, "node_modules/@gregale/sdk-node/dist/index.js", "installed build output")
 	archive := filepath.Join(t.TempDir(), "source.tar.gz")
 	if _, err := packDirToTarGz(dest, archive, defaultZeroConfigSourceCapMB, nil); err != nil {
 		t.Fatal(err)
 	}
 	entries := tarEntries(t, archive)
-	if !entries["feature/"+relative] {
-		t.Fatal("source packing discarded the SDK needed by the remote builder")
+	if !entries["feature/package-lock.json"] {
+		t.Fatal("source packing discarded the lockfile that pins the SDK for the remote builder")
 	}
 	for entry := range entries {
 		if strings.Contains(entry, "/node_modules/") {
@@ -92,8 +91,8 @@ func TestCustomerOperationExportStarter(t *testing.T) {
 			t.Errorf("starter result %s: valid=%t error=%v", result.body, result.valid, err)
 		}
 	}
-	if !strings.Contains(stdout.String(), "packages/gregale-sdk.tgz") {
-		t.Fatalf("missing SDK setup instructions: %s", stdout.String())
+	if !strings.Contains(stdout.String(), "npm install") || strings.Contains(stdout.String(), "gregale-sdk.tgz") {
+		t.Fatalf("missing or stale SDK setup instructions: %s", stdout.String())
 	}
 	if templates.CategoryFor("customer-operation-export") != "operations" {
 		t.Fatal("Operations starter missing from discovery")
