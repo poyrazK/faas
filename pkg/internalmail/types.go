@@ -10,14 +10,23 @@ import (
 )
 
 var (
-	ErrDisabled   = errors.New("internal mail disabled")
-	ErrInvalid    = errors.New("invalid internal mail request")
-	ErrNotFound   = errors.New("internal mail resource not found")
-	ErrConflict   = errors.New("internal mail idempotency conflict")
-	ErrQuota      = errors.New("internal mail safeguard exceeded")
-	ErrUnverified = errors.New("internal mail sending domain is not verified")
-	ErrLeaseLost  = errors.New("internal mail lease lost")
-	ErrNotAllowed = errors.New("internal mail recipient is outside the pilot allowlist")
+	ErrDisabled = errors.New("internal mail disabled")
+	ErrInvalid  = errors.New("invalid internal mail request")
+	ErrNotFound = errors.New("internal mail resource not found")
+	ErrConflict = errors.New("internal mail idempotency conflict")
+	ErrQuota    = errors.New("internal mail safeguard exceeded")
+	// ErrMonthlyLimit is a tenant admission past its plan's monthly limit.
+	ErrMonthlyLimit = errors.New("internal mail monthly limit reached")
+	// ErrKeyPublish means a tenant domain's DKIM key could not be published.
+	ErrKeyPublish = errors.New("internal mail DKIM key publish failed")
+	// ErrTestRecipient is a test-domain send to anyone but the account's
+	// own verified address.
+	ErrTestRecipient = errors.New("internal mail test domain sends only to the account's own address")
+	// ErrTestDomainLimit is a test-domain send past its daily cap.
+	ErrTestDomainLimit = errors.New("internal mail test domain daily limit reached")
+	ErrUnverified      = errors.New("internal mail sending domain is not verified")
+	ErrLeaseLost       = errors.New("internal mail lease lost")
+	ErrNotAllowed      = errors.New("internal mail recipient is outside the pilot allowlist")
 )
 
 type Domain struct {
@@ -44,11 +53,15 @@ type DNSRecord struct {
 	Name  string `json:"name"`
 	Type  string `json:"type"`
 	Value string `json:"value"`
+	// Optional marks a recommended record verification does not require.
+	Optional bool `json:"optional,omitempty"`
 }
 
 type DomainResponse struct {
 	Domain
 	Records []DNSRecord `json:"records"`
+	// Test marks the tenant's Gregale test domain, which needs no records.
+	Test bool `json:"test,omitempty"`
 }
 
 type SendRequest struct {
@@ -71,6 +84,11 @@ type Message struct {
 	PayloadFingerprint []byte     `json:"-"`
 	PayloadPrunedAt    *time.Time `json:"payload_pruned_at,omitempty"`
 	CreatedAt          time.Time  `json:"created_at"`
+	// Pool is a tenant message's sending pool; empty for platform mail.
+	Pool string `json:"pool,omitempty"`
+	// SenderApp is the app whose workload token sent a tenant message;
+	// empty for API-key sends and platform mail.
+	SenderApp string `json:"sender_app,omitempty"`
 	MessageTiming
 }
 
