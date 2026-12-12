@@ -921,6 +921,11 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	if v := strings.TrimSpace(os.Getenv("FAAS_VMMD_KERNEL_DIGEST")); v != "" {
 		c.KernelDigest = v
 	}
+	// ADR-171 amendment 2: code-run templates need the private native tree;
+	// the compute role sets it per node without editing vmmd.toml.
+	if v := strings.TrimSpace(os.Getenv("FAAS_VMMD_NATIVE_RUNTIME_SNAPSHOT_ROOT")); v != "" {
+		c.NativeRuntimeSnapshotRoot = v
+	}
 	if c.KernelDigest != "" && storagekey.KernelForDigest("v", c.KernelDigest) == "" {
 		return nil, fmt.Errorf("vmmd: kernel_digest must be 64 hexadecimal characters (got %q)", c.KernelDigest)
 	}

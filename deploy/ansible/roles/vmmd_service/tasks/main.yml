@@ -144,6 +144,28 @@
   when: vmmd_cpu_template | default('') | length == 0
   notify: restart faas-vmmd
 
+# ADR-171 amendment 2: code-run template capture publishes into vmmd's
+# private native tree (/srv/fc/native-snap, created by compute_only_service).
+# On with compute_only_service's faas_code_runs_enabled and a template account.
+- name: vmmd_service — set the native snapshot tree for code-run templates (ADR-171)
+  ansible.builtin.template:
+    src: 99-faas-vmmd-code-run-templates.conf.j2
+    dest: /etc/systemd/system/faas-vmmd.service.d/99-faas-vmmd-code-run-templates.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - faas_code_runs_enabled | default(false) | bool
+    - faas_execution_template_account_id | default('') | length > 0
+  notify: restart faas-vmmd
+
+- name: vmmd_service — remove the code-run template drop-in while capture is off (ADR-171)
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-vmmd.service.d/99-faas-vmmd-code-run-templates.conf
+    state: absent
+  when: not (faas_code_runs_enabled | default(false) | bool) or faas_execution_template_account_id | default('') | length == 0
+  notify: restart faas-vmmd
+
 - name: vmmd_service — validate the restart adoption switches
   ansible.builtin.assert:
     that:
