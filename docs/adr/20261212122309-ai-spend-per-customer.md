@@ -1,0 +1,173 @@
+# ADR-20261212122309 · AI spend per customer
+
+- **Status:** proposed (owner decisions 2026-12-12).
+- **Date:** 2026-12-12
+- **Extends:** ADR-988 (AI gateway), ADR-990 (price lists and cost limits),
+  ADR-994 (per-end-user attribution and limits), ADR-1436 (usage tags and tag
+  limits), platform tenants (ADR-238 statements, ADR-975 tenant rate cards),
+  ADR-20261209093623 (Customer 360), ADR-20261207230000 (platform events on
+  the bus).
+
+## Context
+
+An owner who builds an AI product on Gregale serves customers (platform
+tenants) and pays an AI provider through the AI gateway. Today those two never
+meet:
+
+- The AI gateway meters every call in USD millicents per integration, app,
+  model, tag and end user (`X-Gregale-AI-User`), and refuses calls over
+  integration, app, per-end-user and per-tag limits before they reach the
+  provider.
+- Platform tenants carry request usage, rate cards and statements, and the
+  inbound gateway hands each request's verified tenant to the app as
+  `X-Faas-Platform-Tenant-Id`.
+- Customer 360 shows a customer's cost as its share of the app's compute cost.
+  AI spend, often the larger cost of an AI product, is missing, so its margin
+  is wrong.
+
+The end-user header does not fill the gap: it is an opaque, per-integration
+string the app invents, capped at 10,000 distinct users a day, and it has no
+link to a tenant, a rate card or a statement.
+
+## Decision
+
+An AI gateway call can name the customer it serves. The gateway then records
+the call's tokens and cost against that customer, Customer 360 shows them,
+owners can cap each customer's daily AI spend, crossings publish platform
+events, and a tenant rate card can bill the cost on to the customer with a
+markup.
+
+### 1. Attribution (owner decision: automatic plus header)
+
+- A call names its customer in `X-Gregale-AI-Customer`: a platform tenant UUID
+  or `ref:EXTERNAL_REF`. Like the other `X-Gregale-AI-*` headers it never
+  reaches the provider.
+- The Node, Python and Go SDKs fill it automatically. Inside a request whose
+  verified customer is known (`X-Faas-Platform-Tenant-Id`, carried by the SDKs'
+  request context and by durable invocations that keep it), the SDK's AI
+  gateway client and `createGregaleFetch` add the header to AI gateway calls
+  that do not set it. An explicit header wins.
+- The gateway resolves the value within the integration's account. An unknown
+  tenant, a malformed value or a tenant of another account answers `400
+  outbound_ai_customer_unknown` before the provider and is not billed. A
+  suspended or offboarded tenant still resolves: the spend happened, and the
+  owner needs to see it.
+- The header is owner-asserted: the app (or the owner's external caller with
+  an access token) is the owner's code, so a wrong value misattributes only the
+  owner's own spend. It is not a customer-facing trust boundary and is never
+  used for authorization.
+- A call without the header is *unattributed*. It is metered and limited as
+  today.
+
+### 2. Recording
+
+- Settlement adds an attributed call to two new rollups, in the same
+  transaction as the existing usage rows:
+  - `outbound_ai_customer_usage_daily` — integration, UTC day, tenant:
+    requests, error requests, input, output, cached and cache-write tokens,
+    cost. It backs limits and `gregale ai usage --by customer`. Kept
+    `OutboundAICustomerUsageRetentionDays` (90).
+  - `platform_tenant_ai_usage_minutes` — account, tenant, integration, calling
+    app (null for an external caller), UTC minute: the same counters. It backs
+    Customer 360 and statements, and is kept as long as tenant usage minutes.
+- Every tenant of the account gets its own row: tenant counts are already
+  bounded by the plan, so there is no `~other` bucket as for end users.
+- The request log gains `platform_tenant_id`. AI log exports carry it.
+- Cached answers count as requests with zero tokens and cost, as today.
+
+### 3. Seeing it
+
+- `GET /v1/outbound/integrations/{id}/ai/usage?by=customer` and
+  `gregale ai usage <id> --by customer` list customers by cost, with tokens and
+  requests. The AI console gets a customer table beside the end-user one.
+- Customer 360 gets an `ai` part: tokens and cost per app and integration in
+  the period. The cost part adds AI cost to the compute share, and margin
+  becomes revenue minus both. The account ranking sorts by the new margin.
+- `GET /v1/platform-tenant-self/usage` adds the customer's AI tokens (not its
+  cost, which is the owner's), so a downstream portal can show consumption.
+
+### 4. Per-customer limits
+
+- Two integration settings cap each customer per UTC day:
+  `customer_daily_token_limit` and `customer_daily_cost_limit_millicents`,
+  beside the per-end-user ones in `PUT /v1/outbound/integrations/{id}/ai`.
+- `outbound_ai_customer_limits` overrides them for one customer (integration,
+  tenant, token and cost limits), so a paying customer can get more than a
+  trial one: `gregale ai customer-limits <id> --set ref:acme:tokens=2000000`.
+  At most `OutboundAICustomerLimitsPerIntegration` (1,000) overrides.
+- Admission checks the customer's day before the call, with the same lease
+  reservation the end-user limits use. Over a limit answers `429
+  outbound_ai_customer_limit` with the limit, the observed value and a docs
+  URL, before the provider. An unattributed call is not limited per customer.
+
+### 5. Platform events
+
+On a new `gregale.ai` source:
+
+| Type | When | `data` |
+|---|---|---|
+| `ai.customer_limit_threshold` | A customer's daily cost or token use first crosses `OutboundAICustomerThresholdPercent` (80%) of its limit that UTC day | `integration_id`, `tenant_id`, `usage_date`, `limit` (`tokens` or `cost`), `percent` |
+| `ai.customer_limit_reached` | A customer's first refused call of a UTC day | `integration_id`, `tenant_id`, `usage_date`, `limit` |
+
+Each fires at most once per integration, customer, day and limit kind. They
+follow the platform-event rules: IDs and small facts only, kept only when
+received. A stored workflow can email the customer through the Auth app or
+upgrade their plan.
+
+### 6. Billing (owner decision: cost × markup)
+
+- A tenant rate card can set `ai_markup_basis_points` (0 to 100,000; 0 is
+  pass-through). With it set, statements of that customer add one line per
+  integration and calling app: units are tokens, the amount is the AI cost of
+  the line's minutes × (10,000 + markup) / 10,000, rounded half up once per
+  line, in integer millicents.
+- AI cost is in USD. A card that sets `ai_markup_basis_points` must be in USD;
+  another currency answers 422 rather than converting.
+- Without the field, AI usage is not billed and does not block finalization.
+  App-level consumer rate cards do not price AI in v1; only tenant cards do.
+- AI lines follow the statement rules unchanged: immutable revisions, late
+  usage as an additive adjustment, finalize and hand off. A line names its
+  source as `ai_integration_id` (and `app_id`), a fourth source kind beside
+  consumer, surface and JWT rule.
+
+## Slices
+
+1. Attribution header, rollups, request-log column, usage by customer
+   (API, CLI, console data), and the limits in `pkg/api/limits.go`.
+2. SDK forwarding in Node, Python and Go.
+3. Customer 360 `ai` part, cost and margin.
+4. Per-customer limits and overrides.
+5. `gregale.ai` platform events.
+6. Tenant rate card markup and statement lines; self-service usage shows AI
+   tokens.
+
+Each slice ships dark behind the AI gateway's existing release gate and the
+`customer-360` capability where it touches Customer 360.
+
+## Consequences
+
+- An AI product's per-customer margin becomes real, and owners can stop one
+  customer from spending the shared provider budget.
+- Settlement writes up to two more rows per attributed call. Both are upserts
+  on small keys, in the transaction it already runs.
+- The gateway resolves tenants per call; it caches the account's
+  ref-to-tenant map the way it caches price lists, and a new tenant is visible
+  within the cache's refresh.
+- Owners billing customers in another currency cannot bill AI until multi-
+  currency AI pricing exists.
+
+## Rejected alternatives
+
+- **Reuse `X-Gregale-AI-User` with a tenant ID.** End users are per
+  integration, capped at 10,000 a day with an `~other` bucket, and kept 31
+  days; billing needs exact, durable, account-level attribution.
+- **Infer the customer from the inbound request without the app.** The AI
+  call leaves the app on its own connection; matching it to an inbound request
+  by time or trace is guesswork. Forwarding the verified tenant in the SDK is
+  exact.
+- **Price AI per token on the rate card.** Owners already set provider prices
+  in price lists; a markup over metered cost tracks provider price changes
+  without editing every card (owner decision).
+- **Bill AI on app consumer rate cards too.** They price one app's requests;
+  AI integrations serve several apps. Tenant cards are account-level, like AI
+  integrations.
