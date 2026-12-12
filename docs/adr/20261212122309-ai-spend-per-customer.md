@@ -65,7 +65,7 @@ markup.
   transaction as the existing usage rows:
   - `outbound_ai_customer_usage_daily` — integration, UTC day, tenant:
     requests, error requests, input, output, cached and cache-write tokens,
-    cost. It backs limits and `gregale ai usage --by customer`. Kept
+    cost. It backs limits and `gregale ai customers`. Kept
     `OutboundAICustomerUsageRetentionDays` (90).
   - `platform_tenant_ai_usage_minutes` — account, tenant, integration, calling
     app (null for an external caller), UTC minute: the same counters. It backs
@@ -77,9 +77,9 @@ markup.
 
 ### 3. Seeing it
 
-- `GET /v1/outbound/integrations/{id}/ai/usage?by=customer` and
-  `gregale ai usage <id> --by customer` list customers by cost, with tokens and
-  requests. The AI console gets a customer table beside the end-user one.
+- `GET /v1/outbound/integrations/{id}/ai-usage/customers` and
+  `gregale ai customers <id>` list customers by cost, with tokens and
+  requests (beside `ai-usage/users` and `gregale ai users`; amendment 1). The AI console gets a customer table beside the end-user one.
 - Customer 360 gets an `ai` part: tokens and cost per app and integration in
   the period. The cost part adds AI cost to the compute share, and margin
   becomes revenue minus both. The account ranking sorts by the new margin.
@@ -150,9 +150,10 @@ Each slice ships dark behind the AI gateway's existing release gate and the
   customer from spending the shared provider budget.
 - Settlement writes up to two more rows per attributed call. Both are upserts
   on small keys, in the transaction it already runs.
-- The gateway resolves tenants per call; it caches the account's
-  ref-to-tenant map the way it caches price lists, and a new tenant is visible
-  within the cache's refresh.
+- The gateway resolves the header per call. outboundd caches a resolved value
+  for `OutboundAICustomerCacheSeconds` (30) and never caches an unknown one, so
+  a new tenant resolves on its first call and a suspended one stops resolving
+  within 30 seconds.
 - Owners billing customers in another currency cannot bill AI until multi-
   currency AI pricing exists.
 
@@ -171,3 +172,14 @@ Each slice ships dark behind the AI gateway's existing release gate and the
 - **Bill AI on app consumer rate cards too.** They price one app's requests;
   AI integrations serve several apps. Tenant cards are account-level, like AI
   integrations.
+
+## Amendments
+
+1. **2026-12-12, slice 1.** Usage by customer is
+   `GET /v1/outbound/integrations/{id}/ai-usage/customers` and
+   `gregale ai customers`, beside the existing `ai-usage/users` and
+   `ai-usage/tags` reads, instead of a `by` parameter on a route that does not
+   exist. Only customer-owned integrations attribute calls; on a
+   Gregale-managed (operator) integration the header is ignored, because its
+   account is not the caller's. A failed tenant lookup answers `503
+   outbound_ai_customer_unavailable`.

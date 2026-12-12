@@ -1732,6 +1732,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/outbound/integrations/{integration}/ai-tag-limits":                        "GetOutboundAITagLimits",
 	"PUT /v1/outbound/integrations/{integration}/ai-tag-limits":                        "SetOutboundAITagLimits",
 	"GET /v1/outbound/integrations/{integration}/ai-usage/users/export":                "ExportOutboundAIUserUsage",
+	"GET /v1/outbound/integrations/{integration}/ai-usage/customers":                   "GetOutboundAICustomerUsage",
 	"GET /v1/outbound/ai-price-catalog":                                                "GetOutboundAIPriceCatalog",
 
 	"GET /v1/apps/{slug}/route-requirements/gate":                     "GetCanaryRouteGate",

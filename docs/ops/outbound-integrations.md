@@ -999,6 +999,38 @@ Python offers `ai_gateway_url`, `ai_gateway_headers` and `opaque_ai_user_id`
 from `faas_sdk`. `opaqueAIUserId` turns an e-mail address into a stable
 `u_…` ID. Pass a secret so the ID cannot be traced back to the address.
 
+## Per-customer AI usage
+
+Platforms that resell to their own customers (platform tenants) can name the
+customer a call serves with `X-Gregale-AI-Customer` (ADR-20261212122309):
+
+- The value is the tenant's UUID or `ref:EXTERNAL_REF`.
+- It must name an active tenant of the integration's account. An unknown,
+  malformed, repeated, other-account or suspended tenant gets `400
+  outbound_ai_customer_unknown` before the provider, and the call is not
+  billed. If the tenant lookup fails the call gets `503
+  outbound_ai_customer_unavailable`.
+- Only the account's own integrations attribute calls. On a Gregale-managed
+  integration the header is ignored.
+- The gateway never forwards it to the provider.
+- outboundd caches a resolved value for 30 seconds, so a tenant suspended
+  just now can still be attributed for up to 30 seconds.
+
+Each attributed call adds to two rollups in the same transaction as the
+call's other usage:
+
+- the tenant's UTC day per integration, kept 90 days;
+- the tenant's UTC minute per integration and calling app (no app for an
+  access-token caller), kept as long as tenant usage minutes.
+
+With the request log on, the log row and the log export line carry
+`platform_tenant_id`.
+
+`gregale ai customers <id> [--date D] [--customer ref:acme]` (or
+`GET .../ai-usage/customers`) lists a day's customers by cost, with each
+tenant's external ref and name. Calls without the header are unattributed:
+metered and limited as before.
+
 ## AI usage tags
 
 An AI call can name up to five tags with `X-Gregale-AI-Tags:

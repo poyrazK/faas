@@ -249,6 +249,15 @@ millicent of the price list per caller and model.
 Name the end user of a call with the `X-Gregale-AI-User` header (an opaque ID,
 not an e-mail address) to get per-user usage and limits.
 
+If you resell to your own customers, name the customer a call serves with
+`X-Gregale-AI-Customer: ref:<external-ref>` (or the tenant's UUID) and see AI
+spend per customer:
+
+```sh
+gregale ai customers <id>
+gregale ai customers <id> --customer ref:acme --date 2026-12-01
+```
+
 Tag a call with `X-Gregale-AI-Tags: feature=search,tier=free` to see its
 usage by tag, and cap one tag's daily cost:
 
@@ -441,6 +450,8 @@ end user (`X-Gregale-AI-User`) has their own answers;
 | `400 outbound_ai_max_tokens_exceeded` | The request asks for more output tokens than the app's guardrails allow. |
 | `413 outbound_ai_request_too_large` | The body is larger than the gateway can check or sign (4 MiB), for a guarded app or a Bedrock integration. |
 | `400 outbound_ai_user_invalid`, `400 outbound_ai_tags_invalid` | `X-Gregale-AI-User`, `X-Gregale-AI-Session` or `X-Gregale-AI-Tags` is malformed. |
+| `400 outbound_ai_customer_unknown` | `X-Gregale-AI-Customer` does not name one active customer of your account. Use the tenant's UUID or `ref:<external-ref>`. |
+| `503 outbound_ai_customer_unavailable` | The gateway could not look the customer up. Retry. |
 | `422 outbound_ai_response_blocked` | A response guardrail blocked the answer. The problem names the detector, never the content. |
 | `422 outbound_ai_response_flagged` | The response moderation check found a blocked category. |
 | `502 outbound_ai_response_unchecked` | A response guardrail could not check the answer. |
