@@ -256,7 +256,7 @@ functions:
     root: functions/users
     ram_mb: 512                   # within the plan's RAM per app
     request_timeout_s: 120        # within the plan's request ceiling
-    min_instances: 1              # applied after the deploy (Pro and Scale)
+    min_instances: 1              # applied after the deploy (Hobby and above)
     concurrency: 16               # requests one worker serves at once
     env:
       LOG_LEVEL: info

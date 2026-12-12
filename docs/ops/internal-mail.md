@@ -70,6 +70,166 @@ controls, not customer plans. Opt only one chosen Gregale notification caller
 into a private internal transport for the initial pilot. Use the scoped producer
 transport below when enrolling additional notification callers.
 
+## Customer tenant namespaces
+
+Customer email (ADR-20261209094951) runs in this same maild process. Each
+customer's mail lives in its own tenant namespace, `t-` followed by the 32
+hex characters of the account or org UUID. Every per-namespace control
+above and below applies to each tenant unchanged: suppression, budgets,
+pacing, holds, encryption fences, recovery and retention.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `FAAS_INTERNAL_MAIL_TENANTS_ENABLED` | off | Exact `1`, together with the master gate, serves the private tenant routes and delivers tenant mail. |
+| `FAAS_INTERNAL_MAIL_TENANT_TOKEN` | none | Required with tenants on. At least 32 bytes and different from every other maild credential. It authorizes only tenant routes, and the service token never authorizes them. |
+| `FAAS_INTERNAL_MAIL_TENANT_DAILY_LIMIT` | 10000 | maild's own per-tenant daily ceiling (1 to 1,000,000). apid enforces plan allowances and trust limits below it. Each tenant may also hold up to 10,000 undelivered recipients. |
+| `FAAS_INTERNAL_MAIL_DELIVERY_WORKERS` | 1 | Concurrent delivery loops (1 to 64), for the platform and tenant namespaces alike. |
+| `FAAS_INTERNAL_MAIL_TENANT_DKIM_ZONE` | none | Required with tenants on. DNS name under which maild publishes customer DKIM keys as `<selector>.<domain id>.<zone>` TXT records. |
+| `FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_ZONE_ID`, `FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_TOKEN` | none | Required with tenants on. The Cloudflare zone holding the key zone, and a token with Zone > DNS: Edit on that zone only. maild refuses to write names outside the key zone. |
+| `FAAS_INTERNAL_MAIL_TENANT_BOUNCE_MX` | none | Required with tenants on. The host customers point `bounces.<domain>` MX at. |
+| `FAAS_INTERNAL_MAIL_TENANT_SPF_INCLUDE` | none | Required with tenants on. Gregale's SPF record (for example `_spf.mail.gregale.dev`) listing every sending IP; customers include it from `bounces.<domain>`. |
+
+| `FAAS_INTERNAL_MAIL_TENANT_TEST_ZONE` | none | Optional. Gives each tenant a test domain `<namespace hex>.<zone>` (for example under `test.mail.gregale.dev`), created and verified by `POST …/tenants/{namespace}/test-domain`. Must be in the same Cloudflare zone as the key zone and apart from it. Publish `bounces.<zone>` MX and SPF once. |
+
+Tenant domains differ from platform domains. Registration publishes the
+domain's DKIM key in the key zone (an idempotent upsert, repeated on every
+verification so a failed publish heals). The customer publishes a
+verification TXT, a DKIM CNAME to that key, and `bounces.<domain>` MX and
+SPF records; verification checks each one and that the CNAME resolves to
+the current key. Tenant envelope senders use `bounces.<domain>`. If
+Cloudflare refuses a publish, registration answers
+`503 dkim_publish_unavailable` and the customer retries. Give the key zone
+its own Cloudflare zone: a token cannot be scoped below a zone, and the
+production zone also serves the API.
+
+A tenant's test domain needs no customer DNS. maild publishes its DKIM key
+at `<selector>._domainkey.<test domain>` and marks it verified; its
+envelope senders use `bounces.<test zone>`. A test-domain send must carry
+`X-Gregale-Test-Recipient` (apid sets the account's verified address) and
+may go only to that address (`403 test_domain_recipient`), at most
+`api.CustomerMailTestDomainDailyRecipients` (50) a UTC day
+(`429 test_domain_limit`). Customers cannot register names in the key or
+test zones.
+
+The tenant routes are `POST|GET …/tenants/{namespace}/domains[/{id}]`,
+`POST …/domains/{id}/verify|disable`, `POST …/tenants/{namespace}/sends`,
+`GET …/messages/{id}[/events]` and `GET …/tenants/{namespace}/usage` under
+`/internal/v1/mail`. They take the same bodies as the platform routes.
+A tenant send must carry `X-Gregale-Monthly-Limit`, the account's plan
+allowance; maild refuses a send that would pass it (`429 monthly_limit`) in
+the same admission transaction as the daily and pending limits. apid
+(`pkg/apid/customeremail`) is the only caller and serves the customer API at
+`/v1/email`. The platform pilot allowlist does not
+apply to tenants; with tenants on, platform delivery no longer requires it
+(an empty allowlist then means platform mail is never dispatched).
+
+### Sending pools and warm-up
+
+Each tenant message is admitted into the `new` or `established` pool
+(ADR-20261209094951 §4). apid sends the account's creation time with every
+send; an account is established once it is old enough and its sending
+record over the last 30 days (delivered count, bounce and complaint rates)
+is clean. Test-domain mail always uses `new`. The decision is cached per
+tenant for 10 minutes.
+
+`FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS`
+(`new=127.0.0.1:2526|127.0.0.1:2527,established=127.0.0.1:2528|127.0.0.1:2529`)
+lists one loopback Postfix listener per sending IP. maild round-robins over a
+pool's listeners; each listener's `content_filter` names an smtp transport
+whose `smtp_bind_address` is that IP (see
+`deploy/internal-mail/postfix-customer-master.cf.example`). A pool without a
+listener uses `FAAS_INTERNAL_MAIL_SMTP_ADDR`.
+
+The thresholds and the warm-up schedule are the hot runtime setting
+`customer_email_policy` (`gregalectl config set customer_email_policy ...`),
+which maild watches. A pool with `warmup_started_on` submits at most
+`first_day_per_ip` × `ips` recipients on that UTC day, doubling daily up to
+`max_per_ip` × `ips`, counted across all tenants in
+`internal_mail_pool_days`. Recipients past the cap stay `queued` with code
+`pool_warmup` until the next UTC day (no attempt is counted) and expire with
+their message as usual.
+
+Bounces, delay notices and complaints for tenant mail arrive on the same
+private report routes as platform mail (`/reports`, the Postfix DSN pipe and
+provider feedback). Recipient IDs are globally unique, so maild records each
+report in the namespace that holds its recipient: a customer's hard bounces
+and complaints suppress addresses, count toward reputation and appear in
+events for that customer only. With tenants off every report stays in the
+platform namespace.
+
+Each worker pass serves the platform namespace, then every tenant with due
+mail, starting at a different tenant per worker. A worker that delivered
+something goes again at once; an idle one waits one second.
+
+### Inbound bounce MX
+
+Late bounces (sent after Postfix accepted delivery) go to the envelope sender
+`bounce+<recipient UUID>@bounces.<domain>`, whose MX is the relay
+(`FAAS_INTERNAL_MAIL_TENANT_BOUNCE_MX`). Postfix listens on TCP 25 on the
+customer-mail IPs only, accepts only `bounce+<uuid>@bounces.*` recipients
+(`postfix-gregale-bounce-domains.example`,
+`postfix-gregale-inbound-recipients.example`), one recipient and at most
+1 MiB per message, and pipes each message to `faas-mail-report --inbound`,
+which posts it to `/internal/v1/mail/reports/inbound` with the report token.
+This is the one public listener besides `gatewayd-public` on that host.
+
+The route is unauthenticated evidence, so maild records a message only when
+the envelope sender is null, it is a delivery status report, and its returned
+headers carry the Message-ID, `X-Gregale-Mail-Recipient-ID`, To and From of
+the very recipient the envelope names. Suppressions it creates show source
+`provider` / `inbound_mx`. Everything else is answered `discarded` (HTTP 200)
+and Postfix drops it; a re-delivered bounce is recorded once. Open TCP 25
+inbound on the customer-mail IPs only.
+
+### Customer abuse controls
+
+Each tenant has a standing (`internal_mail_tenant_standing`; no row means
+good standing). After every bounce or complaint recorded in a tenant, maild
+judges its hard bounces (`dsn_5.*`) and complaints over its last
+`abuse.window_recipients` sends within `abuse.window_days`, once at least
+`abuse.min_recipients` were sent (`customer_email_policy`, defaults 1,000 /
+7 days / 100):
+
+- past `warn_bounce_bp` (4%) or `warn_complaint_bp` (0.08%) the tenant is
+  `warned`: it still sends, its ramp stops doubling, and apid tells the owner;
+  a later clean evaluation clears the warning;
+- past `pause_bounce_bp` (8%) or `pause_complaint_bp` (0.3%) it is `paused`.
+
+`paused`, `suspended` (operator kill switch) and `held` (apid account abuse
+hold) refuse new sends (`tenant_paused`) and leave queued mail waiting; the
+worker does not visit the tenant. Automatic evaluation never lowers them.
+
+```
+mailctl tenants list
+mailctl tenants standing --namespace t-<hex>
+mailctl tenants suspend  --namespace t-<hex> (audit flags)
+mailctl tenants resume   --namespace t-<hex> --expected-revision N --confirmed-reviewed (audit flags)
+```
+
+Suspend and resume are audited in the platform namespace as
+`producer_suspend` / `producer_resume` on resource `tenant:<namespace>`.
+Resume names the revision from `tenants standing`, so a tenant re-paused
+since the review stays paused. Queued mail past its expiry still expires.
+
+apid holds a tenant (`POST /tenants/{ns}/hold`, state `held`, reason
+`account_abuse`) when a send comes from an account with an abuse strike
+inside the strike window, and refuses the send with `email_held`. A hold
+never replaces an operator suspension. An account under a full abuse hold is
+refused earlier as suspended, so its tenant is not held in maild: its queued
+mail still drains. Suspend such a tenant with `mailctl tenants suspend` if
+its queued mail must stop too.
+
+Every apid replica runs the standing notifier: every 5 minutes it reads
+`GET /tenants/standings` (warned or paused tenants whose `notified_revision`
+is behind), emails the account owner through Gregale's own mail with the
+provider idempotency key `customer_email_standing:<ns>:<state>:<revision>`,
+and marks the revision with `POST /tenants/{ns}/standing/notified`.
+
+New senders ramp: a tenant's first sending day allows `ramp.first_day`
+(100) recipients, and each later sending day doubles the previous day's cap
+up to the tenant daily limit (`internal_mail_tenant_ramp`). While warned the
+cap does not grow. Past the cap a send is refused with `ramp_limit`.
+
 ## Prepare Gregale's SMTP relay
 
 Run a maintained Postfix installation with persistent spool storage. The
