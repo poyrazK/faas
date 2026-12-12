@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import socket
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -257,14 +258,15 @@ class Filesystem:
         user: Optional[str] = None,
         request_timeout: Optional[float] = None,
         recursive: bool = False,
-        timeout: Optional[float] = 0,
+        timeout: Optional[float] = 60,
     ) -> "WatchHandle":
         """Watches a directory inside /workspace.
 
         It returns once the watch is in place, so a change made after it is
         seen; ``get_new_events`` on the handle returns the changes since the
-        last call and ``stop`` ends the watch. ``timeout`` is in seconds; 0
-        (the default) watches as long as the plan lets one command run.
+        last call and ``stop`` ends the watch. ``timeout`` is in seconds and
+        defaults to 60, as in E2B and the TypeScript shim; 0 watches as long
+        as the plan lets one command run.
         """
         _check_user(user, "files.watch_dir")
         rel = self._inside(path, "files.watch_dir")
@@ -349,8 +351,26 @@ class WatchHandle:
         """Ends the watch."""
         with self._lock:
             self._stopped = True
-        self._res.close()
+        # Closing the response from here would wait for the reader thread,
+        # which holds the stream's lock while it blocks for the next line (up
+        # to the 15 s keepalive). Shutting the socket down wakes it at once;
+        # the thread then closes the response.
+        sock = _response_socket(self._res)
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        else:
+            self._res.close()
         self._thread.join(timeout=5)
+
+
+def _response_socket(res: Any) -> Optional[socket.socket]:
+    """The socket under a urllib response, or None for another transport."""
+    raw = getattr(getattr(res, "fp", None), "raw", None)
+    sock = getattr(raw, "_sock", None)
+    return sock if isinstance(sock, socket.socket) else None
 
 
 def _sse_events(res: Any) -> Iterator[Tuple[str, Any]]:

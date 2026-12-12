@@ -210,3 +210,38 @@ func TestSandboxWatchDoesNotFollowLinks(t *testing.T) {
 		}
 	}
 }
+
+// A batch keeps the order of a name's changes: only an event that repeats
+// the name's last one is collapsed, so create, remove, create ends created.
+func TestSandboxWatchQueueKeepsLastState(t *testing.T) {
+	w := &dirWatcher{last: map[string]sandboxproto.WatchEvent{}}
+	for _, typ := range []string{sandboxproto.WatchCreate, sandboxproto.WatchRemove, sandboxproto.WatchCreate, sandboxproto.WatchWrite, sandboxproto.WatchWrite} {
+		w.queue(sandboxproto.WatchEvent{Name: "f", Type: typ})
+	}
+	var got []string
+	for _, ev := range w.pending {
+		got = append(got, ev.Type)
+	}
+	want := []string{sandboxproto.WatchCreate, sandboxproto.WatchRemove, sandboxproto.WatchCreate, sandboxproto.WatchWrite}
+	if !slices.Equal(got, want) {
+		t.Fatalf("pending = %v, want %v", got, want)
+	}
+}
+
+// Entries made in a new directory before its watch is in place are
+// reported as created.
+func TestSandboxWatchReportsWhatANewDirectoryHolds(t *testing.T) {
+	f := newSandboxFixture(t)
+	w := f.startWatch(t, watchReq("", true, 3*time.Second))
+	if err := os.MkdirAll(filepath.Join(f.workspace, "a", "b", "c"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.workspace, "a", "b", "c", "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.waitFor(t, sandboxproto.WatchEvent{Name: "a", Type: sandboxproto.WatchCreate, IsDir: true})
+	w.waitFor(t, sandboxproto.WatchEvent{Name: "a/b", Type: sandboxproto.WatchCreate, IsDir: true})
+	w.waitFor(t, sandboxproto.WatchEvent{Name: "a/b/c", Type: sandboxproto.WatchCreate, IsDir: true})
+	w.waitFor(t, sandboxproto.WatchEvent{Name: "a/b/c/f", Type: sandboxproto.WatchCreate})
+	w.wait(t)
+}

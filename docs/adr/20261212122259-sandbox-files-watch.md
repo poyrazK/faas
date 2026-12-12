@@ -21,8 +21,11 @@ and costs a call per poll.
    inotify, recursively when asked, and streams changes as a new guest frame
    type, `FrameEvent` (12), carrying JSON batches. The first frame says the
    watch is ready, so a change made after it is seen. Changes in one 50 ms
-   window go out together; a repeat of the same change in a window is sent
-   once; more than 1,000 in a window, or a kernel queue overflow, is counted
+   window go out together, in order; a change that repeats the name's last
+   one in the window is sent once (create, remove, create keeps all three).
+   A directory that appears under a recursive watch is reported with what
+   it already holds, since those entries raised no event of their own. More
+   than 1,000 in a window, or a kernel queue overflow, is counted
    as `dropped`. The watch ends on its timeout, when the directory is
    removed or moved away (`removed`), or when the caller hangs up.
 2. **Confinement.** The path goes through the same workspace check as every
@@ -52,8 +55,10 @@ and costs a call per poll.
    onExit, signal})` resolves once the watch is ready and returns a handle
    whose `stop()` ends it. The Python `watch_dir(path, recursive=, timeout=)`
    returns a handle whose `get_new_events()` returns the changes since the
-   last call and whose `stop()` ends it; its `timeout` defaults to 0, since
-   a polled handle is meant to live until stopped.
+   last call and whose `stop()` ends it; its `timeout` defaults to 60 s, as
+   E2B's and the TypeScript shim's do, so a handle never stopped does not
+   keep the session active for the plan's whole command time. `stop()` shuts
+   the socket down to wake the reader at once.
 
 ## Compatibility
 

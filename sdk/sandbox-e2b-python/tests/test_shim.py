@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import socket
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -29,9 +30,11 @@ from gregale_sandbox_e2b import (
     SandboxQuery,
     SandboxState,
     UnsupportedException,
+    WatchHandle,
     WriteEntry,
 )
 from gregale_sandbox_e2b import commands as commands_module
+from gregale_sandbox_e2b import filesystem as filesystem_module
 
 API = "https://api.gregale.test"
 ID = "0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"
@@ -616,6 +619,34 @@ class ShimTest(unittest.TestCase):
             sbx.files.watch_dir("gone")
         with self.assertRaises(UnsupportedException):
             sbx.files.watch_dir("/etc")
+        # Without a timeout the watch ends after 60 s, as in E2B and the TS shim.
+        sbx.files.watch_dir("/workspace/src").stop()
+        self.assertEqual(self.fake.watches[-1]["timeout_ms"], "60000")
+
+    def test_watch_stop_wakes_an_idle_reader(self) -> None:
+        # A urllib response over a socket that never sends: stop must not wait
+        # for the next keepalive.
+        ours, theirs = socket.socketpair()
+        self.addCleanup(theirs.close)
+
+        class Res:
+            def __init__(self) -> None:
+                self.fp = ours.makefile("rb")
+
+            def __iter__(self) -> Any:
+                return iter(self.fp)
+
+            def close(self) -> None:
+                self.fp.close()
+                ours.close()
+
+        res = Res()
+        handle = WatchHandle(res, filesystem_module._sse_events(res))
+        time.sleep(0.05)  # the reader is now blocked on the socket
+        start = time.time()
+        handle.stop()
+        self.assertLess(time.time() - start, 2)
+        self.assertFalse(handle._thread.is_alive())
 
     def test_connect_list_set_timeout_and_kill(self) -> None:
         first = Sandbox.create(**self.opts)

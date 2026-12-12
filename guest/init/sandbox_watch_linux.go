@@ -57,7 +57,7 @@ func (s *sandboxServer) fileWatch(ctx context.Context, req sandboxproto.Request,
 	w := &dirWatcher{root: root, base: rel, recursive: req.Recursive, fd: fd, file: os.NewFile(uintptr(fd), "inotify"),
 		dirs: map[int]string{}}
 	defer func() { _ = w.file.Close() }()
-	if err := w.addTree("."); err != nil {
+	if err := w.addTree(".", false); err != nil {
 		return nil, err
 	}
 	w.rootWD = w.wdOf(".")
@@ -86,7 +86,7 @@ type dirWatcher struct {
 	events, dropped int64
 	batchStart      time.Time
 	pending         []sandboxproto.WatchEvent
-	seen            map[sandboxproto.WatchEvent]bool
+	last            map[string]sandboxproto.WatchEvent // last event queued per name in this batch
 	batchDropped    int
 	unwatched       int
 }
@@ -143,7 +143,7 @@ func (w *dirWatcher) ended() string {
 // run reads events and sends them in batches until the watch ends.
 func (w *dirWatcher) run(call *sandboxproto.Call) (any, error) {
 	buf := make([]byte, 64<<10)
-	w.seen = map[sandboxproto.WatchEvent]bool{}
+	w.last = map[string]sandboxproto.WatchEvent{}
 	for {
 		if reason := w.ended(); reason != "" {
 			if err := w.flush(call); err != nil && reason != sandboxproto.WatchEndClosed {
@@ -191,7 +191,7 @@ func (w *dirWatcher) flush(call *sandboxproto.Call) error {
 	w.events += int64(len(w.pending))
 	w.dropped += int64(w.batchDropped)
 	w.pending, w.batchDropped, w.unwatched = nil, 0, 0
-	clear(w.seen)
+	clear(w.last)
 	return call.Event(f)
 }
 
@@ -241,10 +241,11 @@ func (w *dirWatcher) handle(wd int, mask uint32, name string) {
 	var kind string
 	switch {
 	case mask&unix.IN_CREATE != 0, mask&unix.IN_MOVED_TO != 0:
-		kind = sandboxproto.WatchCreate
+		w.queue(sandboxproto.WatchEvent{Name: rel, Type: sandboxproto.WatchCreate, IsDir: isDir})
 		if isDir && w.recursive {
 			w.follow(rel)
 		}
+		return
 	case mask&unix.IN_MOVED_FROM != 0:
 		kind = sandboxproto.WatchRename
 		if isDir {
@@ -262,24 +263,27 @@ func (w *dirWatcher) handle(wd int, mask uint32, name string) {
 	w.queue(sandboxproto.WatchEvent{Name: rel, Type: kind, IsDir: isDir})
 }
 
-// queue adds an event to the batch; a repeat in the same batch is dropped
-// silently, and events past MaxWatchBatch are counted.
+// queue adds an event to the batch. Only an event that repeats the last one
+// queued for the same name is dropped (a burst of writes): create, remove,
+// create keeps all three, so the batch ends in the name's real state.
+// Events past MaxWatchBatch are counted.
 func (w *dirWatcher) queue(ev sandboxproto.WatchEvent) {
-	if w.seen[ev] {
+	if prev, ok := w.last[ev.Name]; ok && prev == ev {
 		return
 	}
 	if len(w.pending) >= sandboxproto.MaxWatchBatch {
 		w.batchDropped++
 		return
 	}
-	w.seen[ev] = true
+	w.last[ev.Name] = ev
 	w.pending = append(w.pending, ev)
 }
 
 // follow watches a directory created or moved in under a recursive watch,
-// with what is already in it.
+// with what is already in it. Entries made before its watch was in place
+// raised no event of their own, so each is reported as created.
 func (w *dirWatcher) follow(rel string) {
-	if err := w.addTree(rel); err != nil {
+	if err := w.addTree(rel, true); err != nil {
 		var ge *sandboxproto.GuestError
 		if errors.As(err, &ge) && ge.Code == sandboxproto.CodeLimit {
 			w.unwatched++
@@ -298,8 +302,9 @@ func (w *dirWatcher) forget(rel string) {
 }
 
 // addTree watches rel and, for a recursive watch, every directory under
-// it. Symlinks are not followed. More than MaxWatchDirs is CodeLimit.
-func (w *dirWatcher) addTree(rel string) error {
+// it. Symlinks are not followed. More than MaxWatchDirs is CodeLimit. With
+// announce, every entry it lists is queued as created.
+func (w *dirWatcher) addTree(rel string, announce bool) error {
 	queue := []string{rel}
 	for len(queue) > 0 {
 		dir := queue[0]
@@ -318,7 +323,11 @@ func (w *dirWatcher) addTree(rel string) error {
 			return nil
 		}
 		for _, e := range entries {
-			if e.Type()&fs.ModeType == fs.ModeDir {
+			isDir := e.Type()&fs.ModeType == fs.ModeDir
+			if announce {
+				w.queue(sandboxproto.WatchEvent{Name: path.Join(dir, e.Name()), Type: sandboxproto.WatchCreate, IsDir: isDir})
+			}
+			if isDir {
 				queue = append(queue, path.Join(dir, e.Name()))
 			}
 		}
