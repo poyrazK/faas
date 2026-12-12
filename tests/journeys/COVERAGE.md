@@ -150,6 +150,13 @@ records the refused send), and clears the setting. Experiment decisions,
 rollback alerts, the weekly digest's text and retries stay with the
 apidserver and `pkg/flagnotify` tests.
 
+`TestFlagsAnalyticsLoad` (ADR-20261210122852) is opt-in
+(`GREGALE_E2E_FLAGS_LOAD=1`) and is the beta's production load run, approved
+by the owner each time (`docs/ops/flags-analytics-load-runbook.md`): runtime
+reads from many instances across a configuration change, ingest at and above
+the key's rate limit, series and export counts against accepted events, and,
+on a Hobby account, events past the monthly quota dropped and never exported.
+
 Sandbox sessions (ADR-20261027090013) are switched off in production, so they
 are not a GA row either. `TestSandboxes` (full tier) skips when the sandbox
 routes answer 404, `capacity_unavailable` or the plan's zero session limit.

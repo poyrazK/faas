@@ -12,11 +12,17 @@
 //   GET /hooks/analytics     {"deliveries": [...]}: the recorded deliveries,
 //                            raw body and signature headers, newest last
 //
-// /checkout answers the served variant, its reason and the verified customer,
-// and returns the request's flag evidence so the gateway records the exposure.
+// /checkout answers the served variant, its reason, the configuration version,
+// the verified customer and this process's instance ID (the load journey counts
+// instances by it), and returns the request's flag evidence so the gateway
+// records the exposure.
 import http from "node:http";
 import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { GregaleFlags, GREGALE_FLAG_EVIDENCE_HEADER, GREGALE_FLAG_SDK_CAPABILITIES } from "./gregale-flags.mts";
+
+// INSTANCE tells this process apart from the app's other instances.
+const INSTANCE = randomUUID();
 
 const config = JSON.parse(readFileSync(new URL("./config.json", import.meta.url), "utf8"));
 const flags = new GregaleFlags({ apiURL: config.apiURL, refreshMs: 2000, maxStaleMs: 10000 });
@@ -122,6 +128,7 @@ http
             reason: decision.reason,
             rule_id: decision.rule_id || "",
             config_version: decision.config_version,
+            instance: INSTANCE,
             tracked,
             dropped: flags.droppedEvents(),
           },
