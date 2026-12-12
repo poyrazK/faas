@@ -222,6 +222,7 @@
     {"path": "object-storage-upload-routes", "source": "docs/object-storage-upload-routes.md"},
     {"path": "object-storage-upload-triggers", "source": "docs/object-storage-upload-triggers.md"},
     {"path": "operations", "source": "docs/operations.md", "unpublished": "preview capability; published when it reaches beta"},
+    {"path": "operations-reference", "source": "docs/operations-reference.md", "unpublished": "preview capability; published when it reaches beta"},
     {"path": "outbound-integrations", "source": "docs/outbound-integrations.md"},
     {"path": "orgs", "source": "docs/account.md"},
     {"path": "plans", "source": "docs/plans.md"},

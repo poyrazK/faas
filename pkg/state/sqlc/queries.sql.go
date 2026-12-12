@@ -31201,7 +31201,7 @@ select t.id, t.account_id, t.token_hash, t.expires_at, t.issuer_url, t.subject,
        t.audience, coalesce(t.jti, '') as jti, t.scopes, t.created_at,
        coalesce(t.app_id::text, '')::text as app_id, t.github_push,
        coalesce(t.agent_key_id::text, '')::text as agent_key_id,
-       k.key_sha256 as agent_key_hash
+       k.key_sha256 as agent_key_hash, t.agent_scopes
 from oidc_exchanged_tokens t
 left join api_keys k on k.id = t.agent_key_id
 where t.token_hash = $1
@@ -31223,13 +31223,15 @@ type GetOIDCExchangedTokenByHashRow struct {
 	GithubPush   []byte
 	AgentKeyID   string
 	AgentKeyHash []byte
+	AgentScopes  []string
 }
 
 // Bearer hot-path lookup. Filters past-TTL rows out at the SQL
 // layer so the pg contract is "WHERE expires_at > NOW()". The
 // MemStore mirror in pkg/state/memstore.go lazy-deletes instead.
 // A keyless CI run token (ADR-20261211105719) also returns its agent key's
-// stored hash, which the store authenticates the key by.
+// stored hash, which the store authenticates the key by, and the scopes the run
+// narrowed itself to (amendment 1; NULL for all of the key's).
 func (q *Queries) GetOIDCExchangedTokenByHash(ctx context.Context, db DBTX, tokenHash []byte) (GetOIDCExchangedTokenByHashRow, error) {
 	row := db.QueryRow(ctx, getOIDCExchangedTokenByHash, tokenHash)
 	var i GetOIDCExchangedTokenByHashRow
@@ -31248,6 +31250,7 @@ func (q *Queries) GetOIDCExchangedTokenByHash(ctx context.Context, db DBTX, toke
 		&i.GithubPush,
 		&i.AgentKeyID,
 		&i.AgentKeyHash,
+		&i.AgentScopes,
 	)
 	return i, err
 }
@@ -38730,26 +38733,27 @@ func (q *Queries) InsertNotificationChannel(ctx context.Context, db DBTX, arg In
 const insertOIDCExchangedToken = `-- name: InsertOIDCExchangedToken :one
 insert into oidc_exchanged_tokens
     (id, account_id, token_hash, expires_at, issuer_url, subject,
-     audience, jti, scopes, app_id, github_push, agent_key_id)
+     audience, jti, scopes, app_id, github_push, agent_key_id, agent_scopes)
 values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10::jsonb,
-        $11::uuid)
+        $11::uuid, $12::text[])
 returning id, account_id, token_hash, expires_at, issuer_url,
           subject, audience, coalesce(jti, '') as jti, scopes,
           created_at
 `
 
 type InsertOIDCExchangedTokenParams struct {
-	AccountID  pgtype.UUID
-	TokenHash  []byte
-	ExpiresAt  pgtype.Timestamptz
-	IssuerUrl  string
-	Subject    string
-	Audience   []string
-	Jti        pgtype.Text
-	Scopes     []string
-	AppID      pgtype.UUID
-	GithubPush []byte
-	AgentKeyID pgtype.UUID
+	AccountID   pgtype.UUID
+	TokenHash   []byte
+	ExpiresAt   pgtype.Timestamptz
+	IssuerUrl   string
+	Subject     string
+	Audience    []string
+	Jti         pgtype.Text
+	Scopes      []string
+	AppID       pgtype.UUID
+	GithubPush  []byte
+	AgentKeyID  pgtype.UUID
+	AgentScopes []string
 }
 
 type InsertOIDCExchangedTokenRow struct {
@@ -38780,6 +38784,7 @@ func (q *Queries) InsertOIDCExchangedToken(ctx context.Context, db DBTX, arg Ins
 		arg.AppID,
 		arg.GithubPush,
 		arg.AgentKeyID,
+		arg.AgentScopes,
 	)
 	var i InsertOIDCExchangedTokenRow
 	err := row.Scan(
