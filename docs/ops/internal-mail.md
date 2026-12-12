@@ -88,7 +88,6 @@ pacing, holds, encryption fences, recovery and retention.
 | `FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_ZONE_ID`, `FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_TOKEN` | none | Required with tenants on. The Cloudflare zone holding the key zone, and a token with Zone > DNS: Edit on that zone only. maild refuses to write names outside the key zone. |
 | `FAAS_INTERNAL_MAIL_TENANT_BOUNCE_MX` | none | Required with tenants on. The host customers point `bounces.<domain>` MX at. |
 | `FAAS_INTERNAL_MAIL_TENANT_SPF_INCLUDE` | none | Required with tenants on. Gregale's SPF record (for example `_spf.mail.gregale.dev`) listing every sending IP; customers include it from `bounces.<domain>`. |
-
 | `FAAS_INTERNAL_MAIL_TENANT_TEST_ZONE` | none | Optional. Gives each tenant a test domain `<namespace hex>.<zone>` (for example under `test.mail.gregale.dev`), created and verified by `POST …/tenants/{namespace}/test-domain`. Must be in the same Cloudflare zone as the key zone and apart from it. Publish `bounces.<zone>` MX and SPF once. |
 
 Tenant domains differ from platform domains. Registration publishes the
