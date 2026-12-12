@@ -71,11 +71,17 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 	if !ok {
 		return
 	}
-	if p := h.apiActionSessionRefusal(r.Context(), store, acct, sb); p != nil {
+	if p := h.apiActionSessionRefusal(r.Context(), store, acct, sb, body.Kind); p != nil {
 		api.WriteProblem(w, p)
 		return
 	}
-	args, p := apiActionArgs(body, sb.NetworkMode, api.SandboxBrowserActionTimeoutSec[acct.Plan.PlanIndex()])
+	var args agentstore.SandboxActionArgs
+	var p *api.Problem
+	if sb.Browser {
+		args, p = apiActionArgs(body, sb.NetworkMode, api.SandboxBrowserActionTimeoutSec[acct.Plan.PlanIndex()])
+	} else {
+		args, p = desktopAPIActionArgs(body)
+	}
 	if p == nil {
 		p = h.extractRefusal(r.Context(), store, acct.ID, body.Kind, args)
 	}
@@ -102,10 +108,11 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 // apiActionSessionRefusal refuses a session the API does not act on: one
 // that is not a browser session, or one gregale_browser drives for an agent
 // thread.
-func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore, acct state.Account, sb agentstore.Sandbox) *api.Problem {
+func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore, acct state.Account, sb agentstore.Sandbox, kind string) *api.Problem {
 	if !sb.Browser {
-		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotBrowser, "Not a browser session",
-			"browser actions need a session created with browser: true")
+		if p := h.desktopActionRefusal(sb, kind); p != nil {
+			return p
+		}
 	}
 	th, err := store.BrowserSessionThread(ctx, acct.ID, sb.ID)
 	switch {
@@ -121,6 +128,9 @@ func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore
 // apiActionArgs is the action body as the store records it, or why it is
 // refused.
 func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec int) (agentstore.SandboxActionArgs, *api.Problem) {
+	if body.Reason != "" || body.Name != "" {
+		return agentstore.SandboxActionArgs{}, api.ErrValidation("reason and name go with a desktop session's desktop_request_help and desktop_type_secret")
+	}
 	args := agentstore.SandboxActionArgs{URL: body.URL, Ref: body.Ref, Submit: body.Submit, Key: body.Key, Direction: body.Direction,
 		MaxChars: body.MaxChars, Screenshot: body.Screenshot, Values: body.Values, WaitFor: body.WaitFor, WaitMS: body.WaitMS,
 		Paths: body.Paths, Tab: body.Tab, Dialog: body.Dialog, StorageState: body.StorageState, FullPage: body.FullPage, PDF: body.PDF,
@@ -304,4 +314,45 @@ func actionWait(r *http.Request) (time.Duration, *api.Problem) {
 		return 0, api.ErrValidation("wait must be 0-" + strconv.Itoa(api.SandboxActionWaitMaxSec) + " seconds")
 	}
 	return time.Duration(n) * time.Second, nil
+}
+
+// desktopActionRefusal refuses an action on a session that is not a
+// browser session, unless it is a desktop session asking for a person's
+// help or typing a secret, with that switch on (ADR-20261124075005
+// amendment 27). Every other desktop action stays the agent's tool.
+func (h *Handler) desktopActionRefusal(sb agentstore.Sandbox, kind string) *api.Problem {
+	if sb.DesktopResolution == "" || (kind != api.SandboxDesktopActionRequestHelp && kind != api.SandboxDesktopActionTypeSecret) {
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotBrowser, "Not a browser session",
+			"browser actions need a session created with browser: true; a desktop session takes only "+
+				api.SandboxDesktopActionRequestHelp+" and "+api.SandboxDesktopActionTypeSecret)
+	}
+	if kind == api.SandboxDesktopActionRequestHelp && !h.DesktopHelp {
+		return api.ErrSandboxUnsupported(kind, "asking a person for help is not available on this platform yet")
+	}
+	if kind == api.SandboxDesktopActionTypeSecret && !h.TypeSecrets {
+		return api.ErrSandboxUnsupported(kind, "typing a secret is not available on this platform yet")
+	}
+	return nil
+}
+
+// desktopAPIActionArgs is a desktop help or type-secret action's body as
+// the store records it: its reason or its credential's name as the text.
+func desktopAPIActionArgs(body api.SandboxActionRequest) (agentstore.SandboxActionArgs, *api.Problem) {
+	var args agentstore.SandboxActionArgs
+	switch body.Kind {
+	case api.SandboxDesktopActionRequestHelp:
+		if body.Name != "" || body.Text != nil {
+			return args, api.ErrValidation("desktop_request_help takes a reason only")
+		}
+		args.Text = body.Reason
+	default:
+		if body.Reason != "" || body.Text != nil {
+			return args, api.ErrValidation("desktop_type_secret takes the typed credential's name only, never its value")
+		}
+		args.Text = body.Name
+	}
+	if refusal := agentstore.ValidateDesktopAction(body.Kind, args); refusal != "" {
+		return args, api.ErrValidation(refusal)
+	}
+	return args, nil
 }

@@ -1647,7 +1647,13 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if failed != nil {
 		return failed
 	}
-	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)
+	var res fcvm.SandboxTaskResult
+	var err error
+	if a.GetKind() == api.SandboxDesktopActionTypeSecret {
+		res, err = s.runTypeSecret(ctx, runner, wake, a, argv, timeout, maxOutput)
+	} else {
+		res, err = runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)
+	}
 	if err != nil {
 		return actionDone(a.GetActionId(), err.Error())
 	}
