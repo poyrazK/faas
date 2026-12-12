@@ -210,7 +210,10 @@ func (r *Reader) Warm(ctx context.Context, instances []state.Instance) error {
 		// so a slow conntrack call doesn't block other Readers — a single
 		// reader is the only production user, so contention is theoretical.
 		var err error
-		out, err = r.runner.Output(ctx, []string{r.binPath, "-L", "-p", "tcp", "-n"})
+		// No -n: in conntrack(8) -n is --src-nat, a filter that keeps only
+		// SNATed flows (guest → internet). G7 needs the whole table so
+		// inbound and platform-service flows are seen too.
+		out, err = r.runner.Output(ctx, []string{r.binPath, "-L", "-p", "tcp"})
 		if err != nil {
 			r.mu.Lock()
 			r.failed = true
@@ -332,7 +335,7 @@ func buildHostIndex(instances []state.Instance) map[string]string {
 // conntrack -L line is skipped, not failed. The contract is "best-effort
 // count"; an unparseable line is not an error.
 //
-// conntrack -L -p tcp -n emits one line per flow, e.g.:
+// conntrack -L -p tcp emits one line per flow, e.g.:
 //
 //	tcp      6 431999 ESTABLISHED src=10.100.0.5 dst=93.184.216.34 sport=42301 dport=443 [ASSURED] src=93.184.216.34 dst=10.100.0.5 sport=443 dport=42301
 //
@@ -342,16 +345,18 @@ func buildHostIndex(instances []state.Instance) map[string]string {
 // tuple per line — an instance's outgoing flow matches as src in the
 // original tuple and dst in the reply tuple (count +2 per flow).
 //
-// The connection-tracking state (ESTABLISHED, TIME_WAIT, …) is intentionally
-// not filtered — a half-closed WebSocket or a slow-starting TLS handshake is
-// the exact case where we want the instance to stay alive.
+// Fully closed flows (TIME_WAIT, CLOSE) are skipped: conntrack keeps them
+// for up to two minutes after the last byte, and counting them would hold
+// an instance awake that long after every request. Every other state counts
+// — a half-closed WebSocket or a slow-starting TLS handshake is the exact
+// case where we want the instance to stay alive.
 func parseConntrack(data []byte, hostIndex map[string]string) map[string]int64 {
 	counts := make(map[string]int64, len(hostIndex))
 	if len(hostIndex) == 0 || len(data) == 0 {
 		return counts
 	}
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
-		if len(line) == 0 {
+		if len(line) == 0 || flowClosed(line) {
 			continue
 		}
 		for _, addr := range extractAllAddrs(line, "src=") {
@@ -385,7 +390,7 @@ func parseInboundFlows(data []byte, hostIndex map[string]string) map[string]int6
 	}
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
 		flow, ok := parseOriginalTuple(line)
-		if !ok {
+		if !ok || closedState(flow.state) {
 			continue
 		}
 		if id, ok := hostIndex[flow.dst]; ok {
@@ -540,6 +545,20 @@ func parseOriginalTuple(line []byte) (originalTuple, bool) {
 		return originalTuple{}, false
 	}
 	return tuple, true
+}
+
+// closedState reports a conntrack TCP state in which neither side can send
+// any more data. Such flows linger in the table (TIME_WAIT for 120 s by
+// default) but are not open connections.
+func closedState(state string) bool {
+	return state == "TIME_WAIT" || state == "CLOSE"
+}
+
+// flowClosed reads the state column (the fourth field) of a conntrack -L
+// line and reports whether the flow is fully closed.
+func flowClosed(line []byte) bool {
+	fields := bytes.Fields(line)
+	return len(fields) >= 4 && closedState(string(fields[3]))
 }
 
 func parsePort(value string) (uint16, bool) {

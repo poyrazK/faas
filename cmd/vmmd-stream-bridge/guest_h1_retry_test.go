@@ -102,3 +102,12 @@ func TestH1IdleConnTimeoutBelowCommonServerKeepAlive(t *testing.T) {
 		t.Fatalf("h1IdleConnTimeout = %s; the guest would close idle connections first", h1IdleConnTimeout)
 	}
 }
+
+// An idle h2c pool connection is an inbound flow that keeps its instance
+// running (ADR-20261107122928 amendment 11), so it must close well before
+// the shortest idle timeout (functions, 30 s) plus the 10 s flow-reader tick.
+func TestH2CIdleConnTimeoutWellBelowFunctionIdle(t *testing.T) {
+	if h2cIdleConnTimeout > 5*time.Second {
+		t.Fatalf("h2cIdleConnTimeout = %s; an idle bridge pool would hold instances past their idle timeout", h2cIdleConnTimeout)
+	}
+}
