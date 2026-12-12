@@ -16,8 +16,8 @@
     {"query": "verify my domain DNS records", "want": ["domains#verification"]},
     {"query": "run a cron job every hour", "want": ["crons#create-a-cron"]},
     {"query": "declare crons in gregale.yaml", "want": ["crons#declare-crons-in-gregaleyaml"]},
-    {"query": "keep an instance warm to avoid cold starts", "want": ["cold-wake#opting-out-keep-n-instances-warm-pro-scale", "cold-wake#warm-snapshots-opt-in-pro-and-scale", "scaling-policy#scheduled-warm-windows"]},
-    {"query": "when does an idle app park", "want": ["cold-wake#when-an-instance-parks"]},
+    {"query": "keep an instance warm to avoid cold starts", "want": ["cold-wake#opting-out-keep-n-instances-warm-pro-scale", "cold-wake#warm-snapshots-opt-in-pro-and-scale", "scaling-policy#scheduled-warm-windows", "scale-to-zero-keep-warm", "scale-to-zero-faster-wakes"]},
+    {"query": "when does an idle app park", "want": ["cold-wake#when-an-instance-parks", "scale-to-zero-idle-timeout"]},
     {"query": "roll back to the previous deploy", "want": ["deploys#revisions", "cli-inspect#guided-rollback", "releases#rollbacks-that-restore-the-database", "multi-service-apps#roll-back"]},
     {"query": "canary rollout", "want": ["rollouts"]},
     {"query": "how much RAM does each plan get", "want": ["plans#at-a-glance", "plans#what-each-limit-means"]},
@@ -98,6 +98,12 @@
     {"query": "notify me when a cron stops running", "want": ["alerts#missed-cron-runs", "alerts-job-cron-failures#a-cron-that-stops-running"]},
     {"query": "alert me when a job run fails", "want": ["alerts-job-cron-failures", "alerts#boot-job-and-cron-failures"]},
     {"query": "alert on a spike of error log lines", "want": ["alerts#log-alerts"]},
-    {"query": "alert when my app crashes on start", "want": ["alerts-boot-failures", "alerts#boot-job-and-cron-failures"]}
+    {"query": "alert when my app crashes on start", "want": ["alerts-boot-failures", "alerts#boot-job-and-cron-failures"]},
+    {"query": "change how long my app stays up before it scales to zero", "want": ["scale-to-zero-idle-timeout", "cold-wake#when-an-instance-parks"]},
+    {"query": "database connections fail after the app wakes from a snapshot", "want": ["scale-to-zero-reconnect-after-wake", "cold-wake#refresh-application-state-after-restore", "cold-wake#sdk-helpers-for-the-hooks"]},
+    {"query": "run code before gregale takes a snapshot of my app", "want": ["scale-to-zero-before-snapshot", "cold-wake#prepare-application-state-before-a-snapshot"]},
+    {"query": "first request after idle is slow, how do I warm up the app", "want": ["scale-to-zero-faster-wakes", "cold-wake#primed-init-snapshots", "cold-wake#warm-snapshots-opt-in-pro-and-scale"]},
+    {"query": "restart my app so it picks up new environment variables", "want": ["app-restart", "apps#follow-a-restart"]},
+    {"query": "wake the services my app calls while it is still waking", "want": ["service-wake-ahead", "compose-service-calls#streaming-and-wake-ahead"]}
   ]
 }
