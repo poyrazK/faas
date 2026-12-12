@@ -165,6 +165,7 @@ export type { AgentActivityEntry } from './AgentActivityEntry.js';
 export type { AgentActivityLimit } from './AgentActivityLimit.js';
 export type { AgentActivityResponse } from './AgentActivityResponse.js';
 export type { AgentActivityRun } from './AgentActivityRun.js';
+export type { AgentActivityRunFilter } from './AgentActivityRunFilter.js';
 export type { AgentApprovalChannelsRequest } from './AgentApprovalChannelsRequest.js';
 export type { AgentApprovalChannelsResponse } from './AgentApprovalChannelsResponse.js';
 export type { AgentApprovalPendingInfo } from './AgentApprovalPendingInfo.js';

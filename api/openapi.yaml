@@ -70694,7 +70694,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/AgentActivityBefore'
       - $ref: '#/components/parameters/AgentActivityLimit'
-      - $ref: '#/components/parameters/AgentActivityRun'
+      - $ref: '#/components/parameters/AgentActivityRunFilter'
       responses:
         '200':
           description: One page of the calling agent's write requests, newest first.
@@ -71089,7 +71089,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/AgentActivityBefore'
       - $ref: '#/components/parameters/AgentActivityLimit'
-      - $ref: '#/components/parameters/AgentActivityRun'
+      - $ref: '#/components/parameters/AgentActivityRunFilter'
       responses:
         '200':
           description: One page of the connected agent's write requests, newest first.
@@ -71324,7 +71324,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/AgentActivityBefore'
       - $ref: '#/components/parameters/AgentActivityLimit'
-      - $ref: '#/components/parameters/AgentActivityRun'
+      - $ref: '#/components/parameters/AgentActivityRunFilter'
       responses:
         '200':
           description: One page of the organization agent's write requests, newest first.
@@ -92079,7 +92079,7 @@ components:
       required: false
       description: Activity rows per page, 1 to 200. Default 50.
       schema: { type: integer, minimum: 1, maximum: 200 }
-    AgentActivityRun:
+    AgentActivityRunFilter:
       name: run
       in: query
       required: false

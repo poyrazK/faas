@@ -37,7 +37,7 @@ export type { AgentActivityEntry } from './models/AgentActivityEntry.js';
 export type { AgentActivityLimit } from './models/AgentActivityLimit.js';
 export type { AgentActivityResponse } from './models/AgentActivityResponse.js';
 export type { AgentActivityRun } from './models/AgentActivityRun.js';
-export type { AgentActivityRun } from './models/AgentActivityRun.js';
+export type { AgentActivityRunFilter } from './models/AgentActivityRunFilter.js';
 export type { AgentApprovalChannelsRequest } from './models/AgentApprovalChannelsRequest.js';
 export type { AgentApprovalChannelsResponse } from './models/AgentApprovalChannelsResponse.js';
 export type { AgentApprovalPendingInfo } from './models/AgentApprovalPendingInfo.js';
