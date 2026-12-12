@@ -1,21 +1,37 @@
 package api
 
 import (
+	"crypto/hmac"
+	"crypto/sha1" //nolint:gosec // RFC 6238 TOTP is HMAC-SHA-1, what authenticator apps use.
+	"encoding/base32"
+	"encoding/binary"
 	"fmt"
 	"net/netip"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Brokered credentials (ADR-20261208174206): a session's secrets reach the
 // guest only as placeholders, and the agent egress gateway's proxy swaps
 // them for their values on requests to their hosts.
 
-// SandboxCredential is one brokered credential of a create request. The
-// value comes from exactly one of Secret and Value.
+// SandboxCredential is one credential of a create request. The value
+// comes from exactly one of Secret and Value. A brokered credential (Use
+// empty or broker) reaches the guest as a placeholder the egress proxy
+// swaps; a typed one (Use type, ADR-20261124075005 amendment 27 §2) is
+// typed into a desktop's focused field on one of Hosts, never swapped.
 type SandboxCredential struct {
-	// Env is the variable the guest sees, holding the placeholder.
-	Env string `json:"env"`
+	// Use is broker (the default) or type.
+	Use string `json:"use,omitempty"`
+	// Env is the variable the guest sees, holding the placeholder; only a
+	// brokered credential has one.
+	Env string `json:"env,omitempty"`
+	// Name is what an agent asks for to type a typed credential.
+	Name string `json:"name,omitempty"`
+	// TOTP marks a typed credential whose value is a TOTP seed: the current
+	// code is typed instead.
+	TOTP bool `json:"totp,omitempty"`
 	// Hosts are where the value may go: DNS names of at least two labels
 	// that match themselves only, or *.name for every name below name.
 	Hosts []string `json:"hosts"`
@@ -38,11 +54,16 @@ type SandboxCredentialSecret struct {
 // SandboxCredentialView is a session's credential as GET shows it: never
 // the value.
 type SandboxCredentialView struct {
-	Env         string   `json:"env"`
+	// Use, Name and TOTP are a typed credential's (amendment 27 §2); a
+	// brokered one has Env and Placeholder instead.
+	Use         string   `json:"use,omitempty"`
+	Env         string   `json:"env,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	TOTP        bool     `json:"totp,omitempty"`
 	Hosts       []string `json:"hosts"`
 	Headers     []string `json:"headers,omitempty"`
 	Query       []string `json:"query,omitempty"`
-	Placeholder string   `json:"placeholder"`
+	Placeholder string   `json:"placeholder,omitempty"`
 	// Source is group/key for a secret group value, or inline.
 	Source string `json:"source"`
 }
@@ -54,9 +75,24 @@ const SandboxCredentialSourceInline = "inline"
 // session (ADR-20261208174206 §6), bound to
 // SandboxCredentialsNamespace(origin). Only vmmd opens it.
 type SandboxCredentialsSealed struct {
-	CACertPEM   string                    `json:"ca_cert_pem"`
-	CAKeyPEM    string                    `json:"ca_key_pem"`
+	// CACertPEM and CAKeyPEM are the broker CA's, made only when the session
+	// has a brokered credential.
+	CACertPEM   string                    `json:"ca_cert_pem,omitempty"`
+	CAKeyPEM    string                    `json:"ca_key_pem,omitempty"`
 	Credentials []SandboxSealedCredential `json:"credentials"`
+	// Typed are the session's typed credentials (ADR-20261124075005
+	// amendment 27 §2); vmmd opens one when a type_secret action asks.
+	Typed []SandboxTypedCredential `json:"typed,omitempty"`
+}
+
+// SandboxTypedCredential is one typed credential inside the sealed blob.
+// Exactly one of Value and ValueSealed is set, as for a brokered one.
+type SandboxTypedCredential struct {
+	Name        string   `json:"name"`
+	Value       string   `json:"value,omitempty"`
+	ValueSealed []byte   `json:"value_sealed,omitempty"`
+	Hosts       []string `json:"hosts"`
+	TOTP        bool     `json:"totp,omitempty"`
 }
 
 // SandboxSealedCredential is one credential inside the sealed blob.
@@ -77,6 +113,15 @@ type SandboxSealedCredential struct {
 // credential set, a UUID apid draws at admission that a fork keeps.
 func SandboxCredentialsNamespace(set string) string { return "sandbox-credentials/" + set }
 
+// SandboxCredential uses.
+const (
+	SandboxCredentialUseBroker = "broker"
+	SandboxCredentialUseType   = "type"
+)
+
+// Typed reports whether c is a typed credential.
+func (c SandboxCredential) Typed() bool { return c.Use == SandboxCredentialUseType }
+
 // SandboxCredentialPlaceholderPrefix starts every placeholder.
 const SandboxCredentialPlaceholderPrefix = "gregale_ph_"
 
@@ -84,7 +129,56 @@ var (
 	sandboxCredentialEnvPattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 	sandboxCredentialHeaderPattern = regexp.MustCompile(fmt.Sprintf("^[!#$%%&'*+.^_`|~0-9A-Za-z-]{1,%d}$", SandboxCredentialFieldNameMaxBytes))
 	sandboxCredentialPlaceholderRE = regexp.MustCompile(`^gregale_ph_[a-z2-7]{32}$`)
+	sandboxTypedCredentialNameRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 )
+
+// ValidSandboxTypedCredentialName is a typed credential's name form.
+func ValidSandboxTypedCredentialName(s string) bool {
+	return sandboxTypedCredentialNameRE.MatchString(s)
+}
+
+// ValidSandboxTypedCredentialValue is a value a desktop can type: 1 to
+// SandboxTypedCredentialValueMaxBytes of printable ASCII.
+func ValidSandboxTypedCredentialValue(v string) bool {
+	if v == "" || len(v) > SandboxTypedCredentialValueMaxBytes {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x20 || v[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// SandboxTOTPSeed decodes a TOTP seed: base32, either case, spaces and
+// padding ignored, of SandboxTypedCredentialTOTPSeedMinBytes to
+// SandboxTypedCredentialTOTPSeedMaxBytes.
+func SandboxTOTPSeed(seed string) ([]byte, bool) {
+	clean := strings.ToUpper(strings.NewReplacer(" ", "", "=", "", "-", "").Replace(seed))
+	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(clean)
+	if err != nil || len(key) < SandboxTypedCredentialTOTPSeedMinBytes || len(key) > SandboxTypedCredentialTOTPSeedMaxBytes {
+		return nil, false
+	}
+	return key, true
+}
+
+// SandboxTOTPCode is seed's RFC 6238 code at t: HMAC-SHA-1, 30 s steps, six
+// digits, what authenticator apps show.
+func SandboxTOTPCode(seed string, t time.Time) (string, bool) {
+	key, ok := SandboxTOTPSeed(seed)
+	if !ok {
+		return "", false
+	}
+	var counter [8]byte
+	binary.BigEndian.PutUint64(counter[:], uint64(t.Unix()/30)) //nolint:gosec // Unix time is positive.
+	mac := hmac.New(sha1.New, key)
+	_, _ = mac.Write(counter[:])
+	sum := mac.Sum(nil)
+	off := sum[len(sum)-1] & 0x0f
+	code := binary.BigEndian.Uint32(sum[off:off+4]) & 0x7fffffff
+	return fmt.Sprintf("%06d", code%1_000_000), true
+}
 
 // ValidSandboxCredentialPlaceholder is apid's placeholder form.
 func ValidSandboxCredentialPlaceholder(s string) bool {
@@ -148,9 +242,21 @@ func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
 		return ErrValidation(fmt.Sprintf("a session takes at most %d credentials; this request has %d", SandboxCredentialsMax, len(creds))).
 			WithLimit(int64(SandboxCredentialsMax), int64(len(creds))).WithDocs(SandboxCredentialsDocsURL)
 	}
-	seen := map[string]bool{}
+	seen, names := map[string]bool{}, map[string]bool{}
 	for i, c := range creds {
 		at := fmt.Sprintf("credentials[%d]", i)
+		if c.Use != "" && c.Use != SandboxCredentialUseBroker && c.Use != SandboxCredentialUseType {
+			return ErrValidation(at + ".use must be broker or type")
+		}
+		if c.Typed() {
+			if p := validateSandboxTypedCredential(at, c, names); p != nil {
+				return p
+			}
+			continue
+		}
+		if c.Name != "" || c.TOTP {
+			return ErrValidation(at + ": name and totp go with use type")
+		}
 		if !sandboxCredentialEnvPattern.MatchString(c.Env) || sandboxCredentialReservedEnv[strings.ToUpper(c.Env)] ||
 			strings.HasPrefix(strings.ToUpper(c.Env), "GREGALE_") {
 			return ErrValidation(at + ".env must be an environment variable name the platform does not set")
@@ -194,6 +300,49 @@ func ValidateSandboxCredentials(creds []SandboxCredential) *Problem {
 				return ErrValidation(fmt.Sprintf("%s.query: %q is not a query parameter name", at, q))
 			}
 		}
+	}
+	return nil
+}
+
+// validateSandboxTypedCredential checks a typed credential (amendment 27
+// §2): a name, sites, one value source, and no broker fields.
+func validateSandboxTypedCredential(at string, c SandboxCredential, names map[string]bool) *Problem {
+	if !ValidSandboxTypedCredentialName(c.Name) {
+		return ErrValidation(at + ".name must be 1 to 64 lowercase letters, digits, _ or -, starting with a letter or digit")
+	}
+	if names[c.Name] {
+		return ErrValidation(at + ".name repeats another typed credential's")
+	}
+	names[c.Name] = true
+	if c.Env != "" || len(c.Headers) > 0 || len(c.Query) > 0 {
+		return ErrValidation(at + ": a typed credential takes no env, headers or query; it is typed, never swapped")
+	}
+	if len(c.Hosts) == 0 || len(c.Hosts) > SandboxCredentialHostsMax {
+		return ErrValidation(fmt.Sprintf("%s.hosts takes 1 to %d sites; it has %d", at, SandboxCredentialHostsMax, len(c.Hosts))).
+			WithLimit(int64(SandboxCredentialHostsMax), int64(len(c.Hosts))).WithDocs(SandboxCredentialsDocsURL)
+	}
+	for _, h := range c.Hosts {
+		if !ValidSandboxCredentialHost(h) {
+			return ErrValidation(fmt.Sprintf("%s.hosts: %q must be a lowercase DNS name of at least two labels, or *. and one", at, h))
+		}
+	}
+	if (c.Secret == nil) == (c.Value == "") {
+		return ErrValidation(at + " needs exactly one of secret and value")
+	}
+	if c.Secret != nil && (strings.TrimSpace(c.Secret.Group) == "" || strings.TrimSpace(c.Secret.Key) == "") {
+		return ErrValidation(at + ".secret needs a group and a key")
+	}
+	if c.Value == "" {
+		return nil
+	}
+	if !ValidSandboxTypedCredentialValue(c.Value) {
+		return ErrValidation(fmt.Sprintf("%s.value must be 1 to %d bytes of printable ASCII; it is %d bytes", at,
+			SandboxTypedCredentialValueMaxBytes, len(c.Value))).
+			WithLimit(int64(SandboxTypedCredentialValueMaxBytes), int64(len(c.Value))).WithDocs(SandboxCredentialsDocsURL)
+	}
+	if _, ok := SandboxTOTPSeed(c.Value); c.TOTP && !ok {
+		return ErrValidation(fmt.Sprintf("%s.value must be a TOTP seed: base32 of %d to %d bytes", at,
+			SandboxTypedCredentialTOTPSeedMinBytes, SandboxTypedCredentialTOTPSeedMaxBytes))
 	}
 	return nil
 }

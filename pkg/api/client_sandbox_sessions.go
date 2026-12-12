@@ -40,6 +40,13 @@ func (c *Client) ListSandboxPorts(ctx context.Context, id string) (SandboxPortLi
 	return out, c.do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/ports", nil, &out)
 }
 
+// GetSandboxPort reads one exposed port; a private port's answer carries a
+// fresh preview token.
+func (c *Client) GetSandboxPort(ctx context.Context, id string, port int) (SandboxPort, error) {
+	var out SandboxPort
+	return out, c.do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/ports/"+strconv.Itoa(port), nil, &out)
+}
+
 // CloseSandboxPort stops a port's preview URL answering.
 func (c *Client) CloseSandboxPort(ctx context.Context, id string, port int) error {
 	return c.do(ctx, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(id)+"/ports/"+strconv.Itoa(port), nil, nil)
