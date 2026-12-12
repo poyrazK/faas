@@ -2821,6 +2821,10 @@ func (m *MemStore) InsertOIDCExchangedToken(_ context.Context, t *OIDCExchangedT
 		row.Scopes = []string{api.ScopeDeployWrite}
 	}
 	row.AgentScopes = slices.Clone(t.AgentScopes)
+	if t.AgentRun != nil {
+		run := *t.AgentRun
+		row.AgentRun = &run
+	}
 	row.TokenHash = storedCredential(credTagOIDCToken, t.TokenHash)
 	m.oidcExchangedTokens[hex.EncodeToString(row.TokenHash)] = row
 	return t.ID, nil

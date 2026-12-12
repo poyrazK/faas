@@ -10117,6 +10117,9 @@ type OIDCExchangedToken struct {
 	// AgentScopes narrows a run token (ADR-20261211105719 amendment 1): its
 	// requests get the key's scopes also listed here. Nil: all of them.
 	AgentScopes []string
+	// AgentRun is the GitHub Actions run a run token was exchanged for
+	// (amendment 2); the activity log names it. Nil for other tokens.
+	AgentRun *AgentRunIdentity
 }
 
 // ToAPIKey projects the OIDC-bearer row into a synthetic state.APIKey

@@ -37726,10 +37726,18 @@ CREATE TABLE public.agent_activity (
     approval_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     reason text,
+    run_token_id uuid,
     CONSTRAINT agent_activity_method_check CHECK ((method = ANY (ARRAY['POST'::text, 'PUT'::text, 'PATCH'::text, 'DELETE'::text]))),
     CONSTRAINT agent_activity_path_check CHECK (((char_length(path) >= 1) AND (char_length(path) <= 512))),
     CONSTRAINT agent_activity_status_check CHECK (((status >= 100) AND (status <= 599)))
 );
+
+
+--
+-- Name: COLUMN agent_activity.run_token_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_activity.run_token_id IS 'ADR-20261211105719 amendment 2: the keyless CI run token (oidc_exchanged_tokens.id) the request came through. NULL for a request made with the key itself.';
 
 
 --
@@ -61543,6 +61551,8 @@ CREATE TABLE public.oidc_exchanged_tokens (
     github_push jsonb,
     agent_key_id uuid,
     agent_scopes text[],
+    agent_run jsonb,
+    CONSTRAINT oidc_exchanged_tokens_agent_run_check CHECK (((agent_run IS NULL) OR ((jsonb_typeof(agent_run) = 'object'::text) AND (octet_length((agent_run)::text) <= 4096)))),
     CONSTRAINT oidc_exchanged_tokens_scopes_v3_check CHECK (((scopes <@ ARRAY['deploy:write'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'previews:read'::text, 'previews:verify'::text]) AND (cardinality(scopes) > 0)))
 );
 
@@ -61559,6 +61569,13 @@ COMMENT ON COLUMN public.oidc_exchanged_tokens.agent_key_id IS 'ADR-202612111057
 --
 
 COMMENT ON COLUMN public.oidc_exchanged_tokens.agent_scopes IS 'ADR-20261211105719 amendment 1: the scopes a keyless CI run token was narrowed to; requests get the agent key''s scopes also listed here. NULL: all of the key''s scopes.';
+
+
+--
+-- Name: COLUMN oidc_exchanged_tokens.agent_run; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.oidc_exchanged_tokens.agent_run IS 'ADR-20261211105719 amendment 2: the GitHub Actions run a keyless CI run token was exchanged for (repository, workflow_ref, ref, sha, run_id, run_attempt). NULL for every other token.';
 
 
 --

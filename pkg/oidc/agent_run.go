@@ -84,6 +84,7 @@ func (h Handler) serveAgentExchange(w http.ResponseWriter, r *http.Request, req 
 		JTI:         claims.JTI,
 		Scopes:      agentRunTokenRowScopes,
 		AgentScopes: runScopes,
+		AgentRun:    agentRunIdentity(claims),
 	}
 	tokenID, err := deps.Tokens.Insert(r.Context(), row)
 	if err != nil {
@@ -112,6 +113,23 @@ func (h Handler) serveAgentExchange(w http.ResponseWriter, r *http.Request, req 
 		TokenID:   tokenID,
 		Scopes:    api.NarrowAgentRunScopes(trust.KeyScopes, runScopes),
 	})
+}
+
+// agentRunIdentity is the run the activity log names for the token's requests
+// (ADR-20261211105719 amendment 2); nil when the claims carry no run ID.
+func agentRunIdentity(c *Claims) *state.AgentRunIdentity {
+	runID, err := strconv.ParseInt(c.RunID, 10, 64)
+	if err != nil || runID <= 0 {
+		return nil
+	}
+	attempt, err := strconv.ParseInt(c.RunAttempt, 10, 64)
+	if err != nil || attempt <= 0 {
+		attempt = 1
+	}
+	return &state.AgentRunIdentity{
+		Repository: c.Repository, WorkflowRef: c.WorkflowRef, Ref: c.Ref, SHA: c.SHA,
+		RunID: runID, RunAttempt: attempt,
+	}
 }
 
 // verifyAgentRun checks the token is a run of the trust's workflow, on its
