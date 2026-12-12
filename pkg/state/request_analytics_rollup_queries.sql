@@ -26,6 +26,12 @@ FROM (
            unnest(sqlc.arg(latency_max_ms)::int[]) AS latency_max_ms,
            generate_series(1, cardinality(sqlc.arg(app_ids)::uuid[])) AS ord
 ) AS r
+-- A purged app's late flush is skipped: its rows would outlive the purge.
+-- KEY SHARE waits out a purge in progress (it holds the app row FOR UPDATE
+-- before deleting rollups), then drops the gone app, before this flush
+-- locks any of its rollup rows: no orphan rows and no lock cycle.
+JOIN apps a ON a.id = r.app_id
+FOR KEY SHARE OF a
 ON CONFLICT (app_id, bucket_start, dimension_kind, dimension, method, status, deployment_id) DO UPDATE
 SET requests = m.requests + EXCLUDED.requests,
     error_requests = m.error_requests + EXCLUDED.error_requests,
@@ -60,6 +66,12 @@ FROM (
            unnest(sqlc.arg(latency_max_ms)::int[]) AS latency_max_ms,
            generate_series(1, cardinality(sqlc.arg(app_ids)::uuid[])) AS ord
 ) AS r
+-- A purged app's late flush is skipped: its rows would outlive the purge.
+-- KEY SHARE waits out a purge in progress (it holds the app row FOR UPDATE
+-- before deleting rollups), then drops the gone app, before this flush
+-- locks any of its rollup rows: no orphan rows and no lock cycle.
+JOIN apps a ON a.id = r.app_id
+FOR KEY SHARE OF a
 ON CONFLICT (app_id, bucket_start, dimension_kind, dimension, method, status, deployment_id) DO UPDATE
 SET requests = m.requests + EXCLUDED.requests,
     error_requests = m.error_requests + EXCLUDED.error_requests,
@@ -177,6 +189,8 @@ FROM (
     SELECT unnest(sqlc.arg(app_ids)::uuid[]) AS app_id,
            unnest(sqlc.arg(bucket_starts)::timestamptz[]) AS bucket_start
 ) AS g
+JOIN apps a ON a.id = g.app_id
+FOR KEY SHARE OF a
 ON CONFLICT (app_id, bucket_start) DO NOTHING;
 
 -- name: RequestAnalyticsRollupHasGap :one
