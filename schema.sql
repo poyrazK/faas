@@ -62172,6 +62172,33 @@ CREATE TABLE public.outbound_ai_budget_alerts (
 
 
 --
+-- Name: outbound_ai_customer_usage_daily; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_customer_usage_daily (
+    integration_id uuid NOT NULL,
+    usage_date date NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    requests bigint DEFAULT 0 NOT NULL,
+    error_requests bigint DEFAULT 0 NOT NULL,
+    input_tokens bigint DEFAULT 0 NOT NULL,
+    output_tokens bigint DEFAULT 0 NOT NULL,
+    cached_input_tokens bigint DEFAULT 0 NOT NULL,
+    cache_write_tokens bigint DEFAULT 0 NOT NULL,
+    cost_millicents bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT outbound_ai_customer_usage_daily_values_chk CHECK (((requests >= 0) AND ((error_requests >= 0) AND (error_requests <= requests)) AND (input_tokens >= 0) AND (output_tokens >= 0) AND (cached_input_tokens >= 0) AND (cache_write_tokens >= 0) AND (cost_millicents >= 0)))
+);
+
+
+--
+-- Name: TABLE outbound_ai_customer_usage_daily; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.outbound_ai_customer_usage_daily IS 'AI gateway usage per integration, UTC day and platform tenant (ADR-20261212122309); written by outboundd.';
+
+
+--
 -- Name: outbound_ai_deployment_minutes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -62621,6 +62648,7 @@ CREATE TABLE public.outbound_ai_request_log (
     evaluation_score smallint,
     prompt_id uuid,
     prompt_version integer,
+    platform_tenant_id uuid,
     CONSTRAINT outbound_ai_request_log_caller_chk CHECK (((length(caller) >= 1) AND (length(caller) <= 64))),
     CONSTRAINT outbound_ai_request_log_end_user_chk CHECK (((end_user IS NULL) OR (end_user ~ '^[A-Za-z0-9._:@+=/|-]{1,64}$'::text))),
     CONSTRAINT outbound_ai_request_log_model_chk CHECK ((((length(model) >= 1) AND (length(model) <= 128)) AND (model ~ '^[ -~]+$'::text))),
@@ -63462,6 +63490,36 @@ CREATE TABLE public.platform_tenant_access_tokens (
     CONSTRAINT platform_tenant_access_tokens_prefix_check CHECK ((prefix ~ '^fp_tenant_[0-9a-f]{8}$'::text)),
     CONSTRAINT platform_tenant_access_tokens_scopes_check CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text])))
 );
+
+
+--
+-- Name: platform_tenant_ai_usage_minutes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_ai_usage_minutes (
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    app_id uuid,
+    window_start timestamp with time zone NOT NULL,
+    requests bigint DEFAULT 0 NOT NULL,
+    error_requests bigint DEFAULT 0 NOT NULL,
+    input_tokens bigint DEFAULT 0 NOT NULL,
+    output_tokens bigint DEFAULT 0 NOT NULL,
+    cached_input_tokens bigint DEFAULT 0 NOT NULL,
+    cache_write_tokens bigint DEFAULT 0 NOT NULL,
+    cost_millicents bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_tenant_ai_usage_minutes_minute_chk CHECK ((window_start = (date_trunc('minute'::text, (window_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
+    CONSTRAINT platform_tenant_ai_usage_minutes_values_chk CHECK (((requests >= 0) AND ((error_requests >= 0) AND (error_requests <= requests)) AND (input_tokens >= 0) AND (output_tokens >= 0) AND (cached_input_tokens >= 0) AND (cache_write_tokens >= 0) AND (cost_millicents >= 0)))
+);
+
+
+--
+-- Name: TABLE platform_tenant_ai_usage_minutes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.platform_tenant_ai_usage_minutes IS 'AI gateway usage per platform tenant, integration, calling app and UTC minute (ADR-20261212122309); written by outboundd.';
 
 
 --
@@ -87931,6 +87989,14 @@ ALTER TABLE ONLY public.outbound_ai_budget_alerts
 
 
 --
+-- Name: outbound_ai_customer_usage_daily outbound_ai_customer_usage_daily_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_customer_usage_daily
+    ADD CONSTRAINT outbound_ai_customer_usage_daily_pkey PRIMARY KEY (integration_id, usage_date, platform_tenant_id);
+
+
+--
 -- Name: outbound_ai_deployment_minutes outbound_ai_deployment_minutes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -103677,6 +103743,13 @@ CREATE INDEX outbound_ai_budget_alerts_recent_idx ON public.outbound_ai_budget_a
 
 
 --
+-- Name: outbound_ai_customer_usage_daily_prune_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_customer_usage_daily_prune_idx ON public.outbound_ai_customer_usage_daily USING btree (usage_date);
+
+
+--
 -- Name: outbound_ai_deployment_minutes_app; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -104206,6 +104279,13 @@ CREATE INDEX platform_tenant_access_tokens_active_name_idx ON public.platform_te
 --
 
 CREATE INDEX platform_tenant_access_tokens_tenant_idx ON public.platform_tenant_access_tokens USING btree (account_id, platform_tenant_id, created_at DESC, id DESC);
+
+
+--
+-- Name: platform_tenant_ai_usage_minutes_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX platform_tenant_ai_usage_minutes_key ON public.platform_tenant_ai_usage_minutes USING btree (account_id, platform_tenant_id, window_start, integration_id, app_id) NULLS NOT DISTINCT;
 
 
 --
@@ -130544,6 +130624,14 @@ ALTER TABLE ONLY public.outbound_ai_budget_alerts
 
 ALTER TABLE ONLY public.outbound_ai_budget_alerts
     ADD CONSTRAINT outbound_ai_budget_alerts_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_customer_usage_daily outbound_ai_customer_usage_daily_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_customer_usage_daily
+    ADD CONSTRAINT outbound_ai_customer_usage_daily_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
 
 
 --

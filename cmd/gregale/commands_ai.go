@@ -42,6 +42,8 @@ func cmdAI(args []string) int {
 		return cmdAICatalog(args[1:])
 	case "users":
 		return cmdAIUsers(args[1:])
+	case "customers":
+		return cmdAICustomers(args[1:])
 	case "tags":
 		return cmdAITags(args[1:])
 	case "tag-limits":

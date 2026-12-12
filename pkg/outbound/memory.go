@@ -60,8 +60,11 @@ type memoryState struct {
 	aiCostFractions map[memoryAIUsageKey]int64
 	// userUsage is today's per-end-user rollup (ADR-994), and tagUsage the
 	// per-tag one, with the tags the latest admissions limited (ADR-1436).
-	userUsage      map[string]AIUserUsageTotals
-	tagUsage       map[string]AIUserUsageTotals
+	userUsage map[string]AIUserUsageTotals
+	tagUsage  map[string]AIUserUsageTotals
+	// customerUsage is the UTC day per platform tenant
+	// (ADR-20261212122309).
+	customerUsage  map[string]AIUserUsageTotals
 	tagLimits      map[string]int64
 	bindingMinutes map[string]memoryMinute
 	// The limits of the latest admission, used to detect budget alerts at
@@ -132,6 +135,9 @@ type MemoryBackend struct {
 	promptAttempts []AIPromptAttemptRecord
 	// promptPrefixes are shared prompt-prefix sightings (ADR 20261019132139).
 	promptPrefixes map[memoryPromptPrefixKey]time.Time
+	// aiCustomers are the active platform tenants ResolveAICustomer knows
+	// (ADR-20261212122309), set with SetAICustomer.
+	aiCustomers map[aiCustomerKey]string
 }
 
 func NewMemoryBackend() *MemoryBackend {
@@ -591,6 +597,7 @@ func (s *memoryState) rollDay(today string) {
 		s.aiCostFractions = nil
 		s.userUsage = make(map[string]AIUserUsageTotals)
 		s.tagUsage = make(map[string]AIUserUsageTotals)
+		s.customerUsage = nil
 		s.contentCaptures = 0
 		s.settledLeases = nil
 		return
@@ -702,6 +709,9 @@ func (b *MemoryBackend) RecordAIUsageAlerts(ctx context.Context, record AIUsageR
 	var tagDays []aiTagDay
 	for _, tag := range record.Tags {
 		tagDays = append(tagDays, state.recordTagUsage(tag, record))
+	}
+	if record.PlatformTenantID != "" {
+		state.recordCustomerUsage(record)
 	}
 	if record.EndUser != "" {
 		endUser, totals := state.recordUserUsage(record)

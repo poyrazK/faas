@@ -716,6 +716,11 @@ const (
 	OutboundAIUserOverflow = "~other"
 )
 
+// OutboundAICustomerHeader names the platform tenant an AI gateway call
+// serves: a tenant UUID or ref:EXTERNAL_REF (ADR-20261212122309). It never
+// reaches the provider.
+const OutboundAICustomerHeader = "X-Gregale-AI-Customer"
+
 // ValidOutboundAIUserID accepts 1 to 64 letters, digits and . _ : @ + = / |
 // -, enough for opaque IDs, UUIDs, hashes and e-mail-like keys. The same
 // rule bounds the session header.
@@ -764,6 +769,32 @@ type OutboundAIUserUsageResponse struct {
 	UserDailyCostLimitMillicents *int64                    `json:"user_daily_cost_limit_millicents"`
 	TrackedUsers                 int64                     `json:"tracked_users"`
 	Items                        []OutboundAIUserUsageItem `json:"items"`
+}
+
+// OutboundAICustomerUsageItem is one platform tenant's UTC-day AI usage on
+// an integration (ADR-20261212122309). ExternalRef and Name are empty for
+// a tenant deleted since.
+type OutboundAICustomerUsageItem struct {
+	PlatformTenantID  string `json:"platform_tenant_id"`
+	ExternalRef       string `json:"external_ref"`
+	Name              string `json:"name"`
+	Requests          int64  `json:"requests"`
+	ErrorRequests     int64  `json:"error_requests"`
+	InputTokens       int64  `json:"input_tokens"`
+	OutputTokens      int64  `json:"output_tokens"`
+	CachedInputTokens int64  `json:"cached_input_tokens"`
+	CacheWriteTokens  int64  `json:"cache_write_tokens"`
+	Tokens            int64  `json:"tokens"`
+	CostMillicents    int64  `json:"cost_millicents"`
+}
+
+// OutboundAICustomerUsageResponse lists one UTC day's customers by cost,
+// then tokens (ADR-20261212122309). TrackedCustomers counts the day's
+// customers with usage.
+type OutboundAICustomerUsageResponse struct {
+	UsageDate        string                        `json:"usage_date"`
+	TrackedCustomers int64                         `json:"tracked_customers"`
+	Items            []OutboundAICustomerUsageItem `json:"items"`
 }
 
 // OutboundAIUserUsageExportRow is one NDJSON line of a per-end-user usage

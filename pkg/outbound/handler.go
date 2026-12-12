@@ -49,6 +49,9 @@ var hopByHopHeaders = map[string]struct{}{
 type Handler struct {
 	// aiAccountRates bounds each account's AI calls per second.
 	aiAccountRates aiAccountRates
+	// aiCustomers caches resolved X-Gregale-AI-Customer values
+	// (ADR-20261212122309).
+	aiCustomers aiCustomerCache
 	// aiDrain ends billable AI calls still running when the daemon stops,
 	// so they settle (DrainAICalls).
 	aiDrain aiDrain
@@ -401,6 +404,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"X-Gregale-AI-User and X-Gregale-AI-Session must each be one ID of 1 to 64 letters, digits or . _ : @ + = / | -", "")
 		return
 	}
+	// ADR-20261212122309: the platform tenant the call serves.
+	aiCustomer, customerProblem := h.aiCallCustomer(r.Context(), r, integration)
+	if customerProblem != nil {
+		h.Metrics.ObserveRejection(metricIntegrationID, customerProblem.code)
+		writeProblem(w, customerProblem.status, customerProblem.code, customerProblem.title, "")
+		return
+	}
 	aiTags, ok := aiCallTags(r, integration)
 	if !ok {
 		h.Metrics.ObserveRejection(metricIntegrationID, "outbound_ai_tags_invalid")
@@ -723,7 +733,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// renewed (ADR 20261027132936 amendment 1).
 		defer h.renewAILease(integration.ID, decision.LeaseID, requestTimeout)()
 		h.serveRealtime(w, r, &realtimeSession{h: h, integration: integration, appID: appID, instanceID: callerInstance, metricID: metricIntegrationID,
-			metered: realtime == realtimeMetered, spec: spec, endUser: aiEndUser, tags: aiTags, traceID: aiTrace,
+			metered: realtime == realtimeMetered, spec: spec, endUser: aiEndUser, customer: aiCustomer, tags: aiTags, traceID: aiTrace,
 			model: realtimeURLModel(r.URL.Query()), live: livePath(integration.AIProvider, path)}, upstreamReq)
 		return
 	}
@@ -879,7 +889,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	aiSettlementFor := func(status int, check *aiResponseCheck) aiSettlement {
 		settlement := aiSettlement{
 			status: status, attempts: attempts, started: upstreamStarted, routeID: routeIDFromContext(r.Context()),
-			endUser: aiEndUser, tags: aiTags, traceID: aiTrace, leaseID: decision.LeaseID, callID: aiCallID,
+			endUser: aiEndUser, customer: aiCustomer, tags: aiTags, traceID: aiTrace, leaseID: decision.LeaseID, callID: aiCallID,
 			instanceID: callerInstance,
 			route:      routeAttemptFromContext(r.Context()),
 			prompt:     promptCallFromContext(r.Context()),

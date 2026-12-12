@@ -13684,6 +13684,21 @@ type OutboundAiBudgetAlert struct {
 	Tag              pgtype.Text
 }
 
+// AI gateway usage per integration, UTC day and platform tenant (ADR-20261212122309); written by outboundd.
+type OutboundAiCustomerUsageDaily struct {
+	IntegrationID     pgtype.UUID
+	UsageDate         pgtype.Date
+	PlatformTenantID  pgtype.UUID
+	Requests          int64
+	ErrorRequests     int64
+	InputTokens       int64
+	OutputTokens      int64
+	CachedInputTokens int64
+	CacheWriteTokens  int64
+	CostMillicents    int64
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type OutboundAiDeploymentMinute struct {
 	DeploymentID   pgtype.UUID
 	Minute         pgtype.Timestamptz
@@ -13983,6 +13998,7 @@ type OutboundAiRequestLog struct {
 	EvaluationScore     pgtype.Int2
 	PromptID            pgtype.UUID
 	PromptVersion       pgtype.Int4
+	PlatformTenantID    pgtype.UUID
 }
 
 type OutboundAiRoute struct {
@@ -14464,6 +14480,23 @@ type PlatformTenantAccessToken struct {
 	ExpiresAt        pgtype.Timestamptz
 	LastUsedAt       pgtype.Timestamptz
 	RevokedAt        pgtype.Timestamptz
+}
+
+// AI gateway usage per platform tenant, integration, calling app and UTC minute (ADR-20261212122309); written by outboundd.
+type PlatformTenantAiUsageMinute struct {
+	AccountID         pgtype.UUID
+	PlatformTenantID  pgtype.UUID
+	IntegrationID     pgtype.UUID
+	AppID             pgtype.UUID
+	WindowStart       pgtype.Timestamptz
+	Requests          int64
+	ErrorRequests     int64
+	InputTokens       int64
+	OutputTokens      int64
+	CachedInputTokens int64
+	CacheWriteTokens  int64
+	CostMillicents    int64
+	UpdatedAt         pgtype.Timestamptz
 }
 
 // Per-account rule blocking platform tenants whose exported invoice is unpaid that many days after its due date (ADR-1324).

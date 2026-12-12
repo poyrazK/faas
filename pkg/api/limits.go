@@ -4004,6 +4004,15 @@ const (
 	OutboundAITagsPerDay       = 1_000
 	OutboundAITagLimitsMax     = 20
 	OutboundAITagUsagePageMax  = 1_000
+	// AI spend per customer (ADR-20261212122309): how long the per-tenant
+	// UTC-day rollups stay, the page size of their listing, and how long
+	// outboundd trusts a resolved X-Gregale-AI-Customer value (a suspended
+	// tenant stops resolving within this). Each gateway process caches at
+	// most OutboundAICustomerCacheEntries resolutions.
+	OutboundAICustomerUsageRetentionDays = 90
+	OutboundAICustomerUsagePageMax       = 1_000
+	OutboundAICustomerCacheSeconds       = 30
+	OutboundAICustomerCacheEntries       = 10_000
 	// AI traces (ADR 20261020202035): the new traces one integration
 	// records per UTC day (with trace limits set, later new traces are
 	// refused), the distinct models a trace lists, the tool names kept per

@@ -1159,6 +1159,7 @@ var cliCommands = []cliCommand{
 			"gregale ai policy <integration-id> --user-daily-tokens 200000 --user-daily-cost 2",
 			"gregale ai users <integration-id> --limit 20",
 			"gregale ai users export <integration-id> --since 2026-10-01 > ai-users.csv",
+			"gregale ai customers <integration-id> --customer ref:acme",
 			"gregale ai catalog openai --model gpt-4o-mini",
 			"gregale ai routes create --name chat --format openai --target <openai-id> --target <anthropic-id>:claude-sonnet-4",
 			"gregale ai routes canary <route-id> --position 2 --percent 10 --max-latency-increase 50",
@@ -1292,6 +1293,11 @@ var cliCommands = []cliCommand{
 				{Name: "from", Short: "export: first UTC day within the last 31 days (default today)", Value: "YYYY-MM-DD"},
 				{Name: "to", Short: "export: last UTC day (default today)", Value: "YYYY-MM-DD"},
 				{Name: "format", Short: "export format", Value: "csv|ndjson", ClosedSet: []string{"csv", "ndjson"}},
+			}},
+			{Name: "customers", Short: "Show one UTC day of usage by customer (platform tenant)", Notes: []string{"Customers come from the X-Gregale-AI-Customer header, most expensive first."}, Positionals: []string{"<integration-id>"}, Flags: []cliFlag{
+				{Name: "date", Short: "UTC day within the last 90 days", Value: "YYYY-MM-DD"},
+				{Name: "customer", Short: "show only this customer: tenant UUID or ref:EXTERNAL_REF", Value: "CUSTOMER"},
+				{Name: "limit", Short: "customers to show, 1 to 1000", Value: "N"},
 			}},
 			{Name: "routes", Short: "Manage AI routes, run a model canary, or show target stats", Notes: []string{"List, create, update (set) or delete (rm) routes."}, Positionals: []string{"<list|create|set|rm|canary|stats>", "[<route-id>]", "[status|promote|stop]"}, Flags: []cliFlag{
 				{Name: "name", Short: "route name for create", Value: "NAME"},

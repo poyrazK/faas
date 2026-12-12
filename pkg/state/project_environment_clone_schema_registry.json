@@ -16076,6 +16076,7 @@
       "model",
       "outcome",
       "output_tokens",
+      "platform_tenant_id",
       "prompt_id",
       "prompt_version",
       "quality_flags",
@@ -16312,6 +16313,23 @@
       "output_tokens",
       "requests",
       "tag",
+      "updated_at",
+      "usage_date"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_customer_usage_daily",
+    "columns": [
+      "cache_write_tokens",
+      "cached_input_tokens",
+      "cost_millicents",
+      "error_requests",
+      "input_tokens",
+      "integration_id",
+      "output_tokens",
+      "platform_tenant_id",
+      "requests",
       "updated_at",
       "usage_date"
     ],
@@ -17107,6 +17125,25 @@
       "request_count",
       "response_bytes",
       "source_kind",
+      "updated_at",
+      "window_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "platform_tenant_ai_usage_minutes",
+    "columns": [
+      "account_id",
+      "app_id",
+      "cache_write_tokens",
+      "cached_input_tokens",
+      "cost_millicents",
+      "error_requests",
+      "input_tokens",
+      "integration_id",
+      "output_tokens",
+      "platform_tenant_id",
+      "requests",
       "updated_at",
       "window_start"
     ],
