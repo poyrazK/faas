@@ -257,8 +257,15 @@ GET /v1/account/customers/ref:customer-42?month=2026-11
   (the same figure as `GET /v1/account/financial/costs`) is shared by the
   customer's compute time over the app's total request time. Apps with no
   recorded request time are listed in `unshared_apps` and left out.
+  AI gateway calls attributed to the customer add their cost on top
+  (`cost.compute_cost_millicents` and `cost.ai_cost_millicents` split the
+  total; method `app_cost_by_request_time_share_plus_ai_gateway_v2`).
   **Margin** is revenue minus cost, shown only when both are in the same
   currency.
+- **AI:** requests, tokens and USD cost of the customer's AI gateway calls
+  this month, per integration and calling app (see
+  [AI gateway: spend per customer](ai-gateway.md)). The ranking shows
+  `ai_tokens` and `ai_cost_millicents` per customer.
 - **Issues:** issues whose events were verified to this customer this month,
   with this customer's event count, and issues linked to the customer (see
   below) that are open or resolved this month, marked `linked`.

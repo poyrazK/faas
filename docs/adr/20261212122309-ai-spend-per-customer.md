@@ -194,3 +194,12 @@ Each slice ships dark behind the AI gateway's existing release gate and the
    calls under `GREGALE_OUTBOUND_URL` only. A durable or async invocation is
    attributed only when its delivery carries `X-Faas-Platform-Tenant-Id` into
    that context; slice 2 adds no separate path for them.
+3. **2026-12-12, slice 3.** Customer 360's `ai` part sums
+   `platform_tenant_ai_usage_minutes` per integration and calling app for the
+   month; the ranked list reads per-tenant totals. AI cost is in USD
+   (`api.BillingCurrency`) and joins `cost.cost_millicents` (and so margin)
+   only when the app cost is in USD too; otherwise it stays visible in `ai`
+   and `cost.ai_cost_millicents` but out of the total. The cost method
+   becomes `app_cost_by_request_time_share_plus_ai_gateway_v2`. A store
+   without the reads leaves the part empty instead of failing the page.
+   Tenant self-service usage gains AI tokens in slice 6, with the markup.

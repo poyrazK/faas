@@ -262,6 +262,10 @@ gregale ai customers <id>
 gregale ai customers <id> --customer ref:acme --date 2026-12-01
 ```
 
+The customer overview (`gregale api tenant overview`) shows the month's AI
+spend per integration and app, and adds it to the customer's estimated cost
+and margin (see [Platform tenants](platform-tenants.md)).
+
 Tag a call with `X-Gregale-AI-Tags: feature=search,tier=free` to see its
 usage by tag, and cap one tag's daily cost:
 
