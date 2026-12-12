@@ -1,0 +1,235 @@
+// adr: 20261211103408
+package apidserver_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// A run over a bucket prefix lists the bucket after it is accepted, skips
+// objects whose output exists, creates one task per object, and gives each
+// claimed task its objects and a credential that reads the prefix, writes
+// only the output prefix, and dies with the attempt (ADR-20261211103408).
+func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
+	t.Cleanup(apidserver.WithTestRecipient(t))
+	e := apidserver.Setup(t, api.PlanPro)
+	provider := newStorageTestObjectProvider(map[string][]byte{
+		"images/a.jpg": []byte("a"), "images/b.jpg": []byte("bb"), "images/sub/c.jpg": []byte("ccc"),
+		"images/readme.txt": []byte("r"), "thumbs/a.webp": []byte("done"),
+	}, nil)
+	(*e.S()).WithObjectStorage(apidserver.ObjectRegistry(t, provider, newStorageTestObjectProvider(nil, nil), "external"))
+	apidserver.SetS3Flag(t, e, true)
+	store, ctx := *e.Store(), t.Context()
+	bucket := apidserver.ReserveRecoveryBucket(t, e)
+	if _, err := store.ClaimObjectBucket(ctx, bucket.AccountID, bucket.AppID, bucket.ID, "prefix-seed", "provisioning"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishObjectBucket(ctx, bucket.ID, "prefix-seed", "ready"); err != nil {
+		t.Fatal(err)
+	}
+	apidserver.QualifyObjectAccounting(t, e, bucket.ID)
+	name := apidserver.SeedJob(t, e, "thumbnails", "registry.example/worker:v1")
+	path := "/v1/jobs/" + name + "/runs"
+	uri := fmt.Sprintf("obj://%s/%s/images/", bucket.AppID, bucket.ID)
+	request := api.CreateJobRunRequest{InputPrefix: &api.JobPrefixInput{URI: uri, Include: []string{"**/*.jpg"},
+		SkipIfExists: "thumbs/{stem}.webp", OutputPrefix: "thumbs/", Presign: true}}
+
+	for _, bad := range []api.CreateJobRunRequest{
+		{InputPrefix: request.InputPrefix, Tasks: 2},
+		{InputPrefix: &api.JobPrefixInput{URI: uri, SkipIfExists: "thumbs/{nope}"}},
+		{InputPrefix: &api.JobPrefixInput{URI: uri, Incremental: true}},
+	} {
+		if rec := e.Do(t, http.MethodPost, path, bad, nil); rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid prefix run %+v = %d: %s", bad.InputPrefix, rec.Code, rec.Body.String())
+		}
+	}
+
+	run := decodeRun(t, e.Do(t, http.MethodPost, path, request, nil), http.StatusCreated)
+	if run.AggregateStatus != "queued" || run.InputListing == nil || run.InputListing.Status != "listing" {
+		t.Fatalf("accepted prefix run = %+v", run)
+	}
+	if got := decodeRun(t, e.Do(t, http.MethodGet, path+"/"+run.ID, nil, nil), http.StatusOK); got.AggregateStatus != "queued" || got.InputListing == nil || got.InputListing.Status != "listing" {
+		t.Fatalf("listing run read = %+v", got)
+	}
+	if !(*e.S()).ListOneJobPrefix(ctx) {
+		t.Fatal("lister found no due listing")
+	}
+	run = decodeRun(t, e.Do(t, http.MethodGet, path+"/"+run.ID, nil, nil), http.StatusOK)
+	l := run.InputListing
+	if run.Tasks != 2 || l == nil || l.Status != "listed" || l.Selected != 2 || l.SkippedExisting != 1 || l.Tasks != 2 || l.ListedAt == nil {
+		t.Fatalf("listed run = %+v listing %+v", run, l)
+	}
+	rec := e.Do(t, http.MethodGet, path+"/"+run.ID+"/tasks", nil, nil)
+	var tasks api.ListJobTasksResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &tasks) != nil || len(tasks.Tasks) != 2 ||
+		tasks.Tasks[0].InputID != "0" || !strings.HasSuffix(tasks.Tasks[0].InputRef, "/images/b.jpg") ||
+		!strings.HasSuffix(tasks.Tasks[1].InputRef, "/images/sub/c.jpg") {
+		t.Fatalf("task inputs = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.Do(t, http.MethodPost, path+"/"+run.ID+"/replay-failed", nil, nil); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), api.CodeJobPrefixReplayUnsupported) {
+		t.Fatalf("replay of a prefix run = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	instanceID, lease := uuid.NewString(), uuid.NewString()
+	if err := store.JobTaskMarkClaimed(ctx, run.ID, 0, instanceID, lease, time.Now().Add(10*time.Minute), "test-node"); err != nil {
+		t.Fatal(err)
+	}
+	capability := state.JobPrefixTaskCapability(run.ID, 0, instanceID, lease)
+	runtime := fmt.Sprintf("/v1/runtime/job-runs/%s/tasks/0/", run.ID)
+	for _, token := range []string{"", "wrong", state.JobPrefixTaskCapability(run.ID, 1, instanceID, lease)} {
+		if rec := e.Do(t, http.MethodGet, runtime+"objects", nil, map[string]string{"Authorization": token}); rec.Code != http.StatusForbidden {
+			t.Fatalf("objects with token %q = %d: %s", token, rec.Code, rec.Body.String())
+		}
+	}
+	rec = e.Do(t, http.MethodGet, runtime+"objects", nil, map[string]string{"Authorization": capability})
+	var objects api.JobPrefixTaskObjectsResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &objects) != nil || len(objects.Objects) != 1 ||
+		objects.Objects[0].Key != "images/b.jpg" || objects.Objects[0].Size != 2 || objects.OutputPrefix != "thumbs/" ||
+		objects.Bucket != bucket.Name || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("task objects = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = e.Do(t, http.MethodGet, runtime+"object-credentials", nil, map[string]string{"Authorization": "Bearer " + capability})
+	var credential api.JobPrefixTaskCredentialResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &credential) != nil ||
+		!strings.HasPrefix(credential.AccessKeyID, state.ObjectWorkloadCredentialAccessKeyPrefix) || credential.SecretAccessKey == "" ||
+		credential.Token == "" || time.Until(credential.Expiration) > 10*time.Minute {
+		t.Fatalf("task credential = %d %s", rec.Code, rec.Body.String())
+	}
+	// AWS SDKs fetch the credential again on nearly every call: the attempt
+	// gets the same live credential back rather than a new one each time.
+	rec = e.Do(t, http.MethodGet, runtime+"object-credentials", nil, map[string]string{"Authorization": capability})
+	var again api.JobPrefixTaskCredentialResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &again) != nil || again.AccessKeyID != credential.AccessKeyID {
+		t.Fatalf("second credential fetch = %d %s, want %s again", rec.Code, rec.Body.String(), credential.AccessKeyID)
+	}
+	resolved, resolvedBucket, err := store.ResolveObjectS3Credential(ctx, credential.AccessKeyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolvedBucket.ID != bucket.ID || resolved.Permission != state.ObjectBucketPermissionReadWrite || resolved.KeyPrefix != "images/" ||
+		resolved.WriteKeyPrefix != "thumbs/" || resolved.ManagedAppID != bucket.AppID {
+		t.Fatalf("resolved task credential = %+v", resolved)
+	}
+
+	// The attempt ends: its credential and its capability stop working.
+	if err := store.JobTaskCompleteClaimedWithLogs(ctx, run.ID, 0, instanceID, lease, "succeeded", 0, "", "", "", false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.ResolveObjectS3Credential(ctx, credential.AccessKeyID); err == nil {
+		t.Fatal("credential outlived its attempt")
+	}
+	if rec := e.Do(t, http.MethodGet, runtime+"object-credentials", nil, map[string]string{"Authorization": capability}); rec.Code != http.StatusForbidden {
+		t.Fatalf("credential after the attempt = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// A run cancelled while it lists never gets tasks.
+	cancelled := decodeRun(t, e.Do(t, http.MethodPost, path, request, nil), http.StatusCreated)
+	if rec := e.Do(t, http.MethodPost, path+"/"+cancelled.ID+"/cancel", nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("cancel listing = %d: %s", rec.Code, rec.Body.String())
+	}
+	if (*e.S()).ListOneJobPrefix(ctx) {
+		t.Fatal("lister claimed a cancelled listing")
+	}
+	if got := decodeRun(t, e.Do(t, http.MethodGet, path+"/"+cancelled.ID, nil, nil), http.StatusOK); got.AggregateStatus != "cancelled" || got.Tasks != 0 {
+		t.Fatalf("cancelled listing = %+v", got)
+	}
+
+	// Run lists merge listings in by creation time and keep the page size.
+	listRuns := func(query string) api.ListJobRunsResponse {
+		t.Helper()
+		rec := e.Do(t, http.MethodGet, path+query, nil, nil)
+		var page api.ListJobRunsResponse
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &page) != nil {
+			t.Fatalf("list runs %s = %d: %s", query, rec.Code, rec.Body.String())
+		}
+		return page
+	}
+	if page := listRuns("?limit=10"); len(page.Runs) != 2 || page.Runs[0].ID != cancelled.ID || page.Runs[1].ID != run.ID {
+		t.Fatalf("run list = %+v", page.Runs)
+	}
+	if page := listRuns("?limit=1"); len(page.Runs) != 1 || page.Runs[0].ID != run.ID {
+		t.Fatalf("a one-run page = %+v", page.Runs)
+	}
+}
+
+// A job stores its prefix; a run without a task selection lists it, and an
+// incremental job's next run lists only what changed since the last one.
+func TestJobStoredPrefixRunsIncrementally(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	objects := map[string][]byte{"in/one.csv": []byte("1")}
+	provider := newStorageTestObjectProvider(objects, nil)
+	(*e.S()).WithObjectStorage(apidserver.ObjectRegistry(t, provider, newStorageTestObjectProvider(nil, nil), "external"))
+	apidserver.SetS3Flag(t, e, true)
+	store, ctx := *e.Store(), t.Context()
+	bucket := apidserver.ReserveRecoveryBucket(t, e)
+	if _, err := store.ClaimObjectBucket(ctx, bucket.AccountID, bucket.AppID, bucket.ID, "prefix-seed", "provisioning"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishObjectBucket(ctx, bucket.ID, "prefix-seed", "ready"); err != nil {
+		t.Fatal(err)
+	}
+	apidserver.QualifyObjectAccounting(t, e, bucket.ID)
+	name := apidserver.SeedJob(t, e, "ingest-csv", "registry.example/worker:v1")
+	uri := fmt.Sprintf("obj://%s/%s/in/", bucket.AppID, bucket.ID)
+	rec := e.Do(t, http.MethodPatch, "/v1/jobs/"+name, api.UpdateJobRequest{InputPrefix: &api.JobPrefixInput{URI: uri, Incremental: true}}, nil)
+	var job api.JobResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &job) != nil || job.InputPrefix == nil || !job.InputPrefix.Incremental || job.InputPrefix.URI != uri {
+		t.Fatalf("store prefix = %d %s", rec.Code, rec.Body.String())
+	}
+	// A job that stores a prefix cannot have its schedule bound to an
+	// exclusive operation policy: the policy submits one-task runs.
+	if rec := e.Do(t, http.MethodPut, "/v1/account/operation-trigger-bindings/job_schedule/"+job.ID,
+		map[string]string{"policy": "exports"}, nil); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), api.CodeJobPrefixInvalid) {
+		t.Fatalf("bind a prefix job = %d: %s", rec.Code, rec.Body.String())
+	}
+	path := "/v1/jobs/" + name + "/runs"
+	listRun := func() api.JobRunResponse {
+		t.Helper()
+		run := decodeRun(t, e.Do(t, http.MethodPost, path, api.CreateJobRunRequest{}, nil), http.StatusCreated)
+		if !(*e.S()).ListOneJobPrefix(ctx) {
+			t.Fatal("lister found no due listing")
+		}
+		return decodeRun(t, e.Do(t, http.MethodGet, path+"/"+run.ID, nil, nil), http.StatusOK)
+	}
+	first := listRun()
+	if first.Tasks != 1 || first.InputListing == nil || !first.InputListing.Incremental {
+		t.Fatalf("first incremental run = %+v", first)
+	}
+	if _, err := store.JobRunCancel(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	// A run that did not succeed leaves the checkpoint where it was.
+	if again := listRun(); again.Tasks != 1 {
+		t.Fatalf("run after a cancelled run = %+v", again)
+	}
+	if rec := e.Do(t, http.MethodPatch, "/v1/jobs/"+name, api.UpdateJobRequest{ClearInputPrefix: true}, nil); rec.Code != http.StatusOK {
+		t.Fatalf("clear prefix = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.Do(t, http.MethodPost, path, api.CreateJobRunRequest{}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("run without tasks after clearing the prefix = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func decodeRun(t *testing.T, rec interface {
+	Result() *http.Response
+}, want int) api.JobRunResponse {
+	t.Helper()
+	res := rec.Result()
+	defer res.Body.Close()
+	var run api.JobRunResponse
+	if res.StatusCode != want || json.NewDecoder(res.Body).Decode(&run) != nil {
+		t.Fatalf("run response = %d, want %d", res.StatusCode, want)
+	}
+	return run
+}

@@ -22,6 +22,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.failure_rules import FailureRules
+    from ..models.job_run_input_listing import JobRunInputListing
     from ..models.job_run_response_effective_env_snapshot import JobRunResponseEffectiveEnvSnapshot
     from ..models.job_run_response_env_overrides import JobRunResponseEnvOverrides
 
@@ -45,6 +46,8 @@ class JobRunResponse:
     execution_class: JobRunResponseExecutionClass
     failure_policy: JobRunResponseFailurePolicy
     aggregate_status: JobRunResponseAggregateStatus
+    """A prefix run still listing is queued, with input_listing.status listing; it has no tasks until the listing
+    finishes."""
     tasks_succeeded: int
     tasks_failed: int
     tasks_cancelled: int
@@ -78,6 +81,8 @@ class JobRunResponse:
     ram_mb_snapshot: int | Unset = UNSET
     effective_env_snapshot: JobRunResponseEffectiveEnvSnapshot | Unset = UNSET
     source_run_id: UUID | Unset = UNSET
+    input_listing: JobRunInputListing | Unset = UNSET
+    """A prefix run's listing."""
     started_at: datetime.datetime | Unset = UNSET
     finished_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -167,6 +172,10 @@ class JobRunResponse:
         if not isinstance(self.source_run_id, Unset):
             source_run_id = str(self.source_run_id)
 
+        input_listing: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.input_listing, Unset):
+            input_listing = self.input_listing.to_dict()
+
         started_at: str | Unset = UNSET
         if not isinstance(self.started_at, Unset):
             started_at = self.started_at.isoformat()
@@ -232,6 +241,8 @@ class JobRunResponse:
             field_dict["effective_env_snapshot"] = effective_env_snapshot
         if source_run_id is not UNSET:
             field_dict["source_run_id"] = source_run_id
+        if input_listing is not UNSET:
+            field_dict["input_listing"] = input_listing
         if started_at is not UNSET:
             field_dict["started_at"] = started_at
         if finished_at is not UNSET:
@@ -242,6 +253,7 @@ class JobRunResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.failure_rules import FailureRules
+        from ..models.job_run_input_listing import JobRunInputListing
         from ..models.job_run_response_effective_env_snapshot import JobRunResponseEffectiveEnvSnapshot
         from ..models.job_run_response_env_overrides import JobRunResponseEnvOverrides
 
@@ -352,6 +364,13 @@ class JobRunResponse:
         else:
             source_run_id = UUID(_source_run_id)
 
+        _input_listing = d.pop("input_listing", UNSET)
+        input_listing: JobRunInputListing | Unset
+        if isinstance(_input_listing, Unset):
+            input_listing = UNSET
+        else:
+            input_listing = JobRunInputListing.from_dict(_input_listing)
+
         _started_at = d.pop("started_at", UNSET)
         started_at: datetime.datetime | Unset
         if isinstance(_started_at, Unset):
@@ -400,6 +419,7 @@ class JobRunResponse:
             ram_mb_snapshot=ram_mb_snapshot,
             effective_env_snapshot=effective_env_snapshot,
             source_run_id=source_run_id,
+            input_listing=input_listing,
             started_at=started_at,
             finished_at=finished_at,
         )

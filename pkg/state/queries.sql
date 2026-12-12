@@ -33547,13 +33547,15 @@ VALUES (sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(bucket_id), sqlc.arg(caller
 -- owner rule object_storage_credential_live applies to compute keys. A grant
 -- that uses: drops is revoked by deleting the row (ObjectWorkloadCredentialDelete);
 -- one whose access or prefix changed is rescoped (ObjectWorkloadCredentialRegrant).
+-- A job task's credential has no caller app; it resolves while its attempt
+-- holds the lease, and carries a separate write prefix (ADR-20261211103408).
 -- A credential issued from a keyless binding (ADR-20261208152756) resolves
 -- only while that binding is active and keyless, with the binding's current
 -- permission and key prefix, so revoking or narrowing it applies at once.
 SELECT c.id, c.account_id, c.bucket_id, c.caller_app_id, c.access_key_id, c.secret_sealed, c.kid,
        COALESCE(kb.permission, c.permission)::text AS permission,
        COALESCE(CASE WHEN c.binding_id IS NULL THEN c.key_prefix ELSE kb.key_prefix END, '')::text AS key_prefix,
-       c.created_at, c.expires_at, c.binding_id,
+       c.created_at, c.expires_at, c.binding_id, c.job_run_id, COALESCE(c.write_key_prefix, '')::text AS write_key_prefix,
        b.app_id, b.org_id, b.name AS bucket_name, b.scope AS bucket_scope,
        b.region AS bucket_region, b.backend_id, b.backend_fingerprint,
        b.physical_name, b.state AS bucket_state, b.created_at AS bucket_created_at,
@@ -33565,9 +33567,17 @@ LEFT JOIN object_storage_s3_credentials kb ON kb.id = c.binding_id
 WHERE c.access_key_id = $1 AND c.expires_at > now() AND b.state = 'ready' AND NOT o.deleted_pending
   AND (c.binding_id IS NULL OR (kb.status = 'active' AND kb.keyless AND kb.bucket_id = c.bucket_id AND kb.managed_app_id = c.caller_app_id))
   AND b.environment_clone_operation_id IS NULL
-  AND EXISTS (SELECT 1 FROM apps ca WHERE ca.id = c.caller_app_id AND ca.status <> 'deleted')
-  AND EXISTS (SELECT 1 FROM instances i WHERE i.id::text = c.instance_id AND i.app_id = c.caller_app_id
-              AND i.state NOT IN ('parked','stopped','failed','evicting_account_deleting'))
+  AND ((c.caller_app_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM apps ca WHERE ca.id = c.caller_app_id AND ca.status <> 'deleted')
+        AND EXISTS (SELECT 1 FROM instances i WHERE i.id::text = c.instance_id AND i.app_id = c.caller_app_id
+                    AND i.state NOT IN ('parked','stopped','failed','evicting_account_deleting')))
+    -- A job task's credential (ADR-20261211103408) lives only while the
+    -- attempt it was issued to still holds its lease on that instance.
+    OR (c.job_run_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM job_tasks t JOIN job_runs r ON r.id = t.run_id
+                    WHERE t.run_id = c.job_run_id AND t.task_index = c.task_index AND t.status = 'claimed'
+                      AND t.instance_id::text = c.instance_id AND t.lease_expires_at > now()
+                      AND r.account_id = c.account_id AND r.aggregate_status IN ('queued', 'running'))))
   AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.status IN ('active','past_due') AND o.abuse_hold_at IS NULL
        ELSE EXISTS (SELECT 1 FROM accounts a WHERE a.id = b.account_id AND a.status IN ('active','past_due') AND a.abuse_hold_at IS NULL) END);
 

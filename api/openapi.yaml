@@ -25185,6 +25185,44 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 
 
+  /v1/runtime/job-runs/{run}/tasks/{index}/objects:
+    get:
+      tags: [jobs]
+      operationId: getJobPrefixTaskObjects
+      summary: List a prefix run task's objects.
+      description: "The objects assigned to this task, in key order, presigned when the run set presign (preview job-object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler injected; it answers no-store."
+      parameters:
+      - $ref: '#/components/parameters/JobPrefixRunId'
+      - $ref: '#/components/parameters/JobPrefixTaskIndex'
+      security:
+      - jobTaskCapability: []
+      responses:
+        '200':
+          description: The task's objects.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobPrefixTaskObjectsResponse'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/runtime/job-runs/{run}/tasks/{index}/object-credentials:
+    get:
+      tags: [jobs]
+      operationId: getJobPrefixTaskCredential
+      summary: Issue a prefix run task's S3 credential.
+      description: "An AWS container credentials document for a credential that reads the run's prefix and writes only its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store."
+      parameters:
+      - $ref: '#/components/parameters/JobPrefixRunId'
+      - $ref: '#/components/parameters/JobPrefixTaskIndex'
+      security:
+      - jobTaskCapability: []
+      responses:
+        '200':
+          description: The task's run-scoped credential, as an AWS container credentials document.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobPrefixTaskCredentialResponse'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/runtime/job-operations/{id}/control:
     get:
       tags: [operations]
@@ -91348,6 +91386,11 @@ components:
       in: header
       name: X-Gregale-Operation-Job-Capability
       description: Private capability derived from the current host task lease; injected into the single Job task by the scheduler.
+    jobTaskCapability:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: "A prefix run task's capability, bound to the task's current attempt; the scheduler injects it as AWS_CONTAINER_AUTHORIZATION_TOKEN. Sent raw, as AWS SDKs do, or as a Bearer token."
     dataAPIConnectionsWorkloadIdentity:
       type: http
       scheme: bearer
@@ -91438,6 +91481,18 @@ components:
         example: '</v1/uploads>; rel="successor-version", <https://github.com/poyrazK/faas/blob/main/docs/adr/115-local-tarball-deploy-trust-root.md>; rel="deprecation"'
 
   parameters:
+    JobPrefixRunId:
+      name: run
+      in: path
+      required: true
+      description: "The prefix run's ID."
+      schema: { type: string, format: uuid }
+    JobPrefixTaskIndex:
+      name: index
+      in: path
+      required: true
+      description: "The task's zero-based index."
+      schema: { type: integer, minimum: 0 }
     PromotionPostgresWriterEvidence:
       name: postgres_writer_evidence
       in: query
@@ -140487,6 +140542,7 @@ components:
       type: object
       required: [name, image_ref, command]
       properties:
+        input_prefix: { $ref: '#/components/schemas/JobPrefixInput' }
         name: { type: string, minLength: 3, maxLength: 40, pattern: '^[a-z0-9][a-z0-9-]*[a-z0-9]$', example: "nightly-export" }
         kind: { type: string, enum: [batch, recurring], default: batch }
         schedule: { type: string, description: "Optional five-field cron expression. When present, the job becomes recurring and the scheduler creates one single-task run per occurrence.", example: "0 3 * * *" }
@@ -140528,6 +140584,9 @@ components:
         timezone: { type: string, description: "Replace the schedule IANA timezone." }
         schedule_policy: { $ref: '#/components/schemas/SchedulePolicy' }
         failure_rules: { $ref: '#/components/schemas/FailureRules' }
+        input_prefix: { $ref: '#/components/schemas/JobPrefixInput' }
+        clear_input_prefix: { type: boolean, description: "Remove the job's stored input prefix." }
+        reset_checkpoint: { type: boolean, description: "Make an incremental job's next run list the whole prefix." }
 
     CreateJobRunRequest:
       description: |
@@ -140555,6 +140614,9 @@ components:
           type: string
           pattern: '^sha256:[0-9a-f]{64}$'
           description: "SHA-256 of the external manifest's exact bytes; required with input_manifest_uri."
+        input_prefix:
+          $ref: '#/components/schemas/JobPrefixInput'
+          description: "Run over the objects under a bucket prefix (preview job-object-prefix-runs). Excludes tasks, inputs and an input manifest. The run is accepted queued, with input_listing.status listing; tasks exist once the listing finishes. A run without tasks, inputs or manifest uses the job's stored prefix."
         execution_class: { type: string, enum: [standard, flexible], default: standard }
         failure_policy: { type: string, enum: [continue, fail_fast], default: continue }
         eligible_at: { type: string, format: date-time, description: "Earliest admission time for flexible tasks; defaults to now." }
@@ -140674,6 +140736,7 @@ components:
         kind: { type: string, enum: [batch, recurring, image_run] }
         schedule: { type: string, description: "Recurring five-field cron expression, when configured." }
         timezone: { type: string, description: "IANA timezone used to evaluate the recurring schedule." }
+        input_prefix: { $ref: '#/components/schemas/JobPrefixInput' }
         last_scheduled_at: { type: string, format: date-time, description: "Most recent scheduled occurrence that created a run." }
         schedule_policy: { $ref: '#/components/schemas/SchedulePolicy' }
         failure_rules: { $ref: '#/components/schemas/FailureRules' }
@@ -140735,7 +140798,8 @@ components:
           type: object
           additionalProperties: { type: string }
         source_run_id: { type: string, format: uuid }
-        aggregate_status: { type: string, enum: [queued, running, succeeded, failed, cancelled, dead_letter] }
+        aggregate_status: { type: string, enum: [queued, running, succeeded, failed, cancelled, dead_letter], description: "A prefix run still listing is queued, with input_listing.status listing; it has no tasks until the listing finishes." }
+        input_listing: { $ref: '#/components/schemas/JobRunInputListing' }
         tasks_succeeded: { type: integer }
         tasks_failed: { type: integer }
         tasks_cancelled: { type: integer }
@@ -140744,6 +140808,84 @@ components:
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
+
+    JobPrefixInput:
+      description: "A bucket prefix a run, or a job's runs, list."
+      type: object
+      required: [uri]
+      properties:
+        uri: { type: string, description: "obj://<app-id>/<bucket-id>/<prefix>; the prefix may be empty." }
+        include:
+          type: array
+          maxItems: 32
+          description: "Key globs relative to the prefix; * and ? stay within a segment, ** crosses segments. An object is selected when any glob matches."
+          items: { type: string }
+        min_size: { type: integer, format: int64, minimum: 0 }
+        max_size: { type: integer, format: int64, minimum: 0 }
+        modified_after: { type: string, format: date-time }
+        skip_if_exists: { type: string, description: "Output key template ({key} {dir} {name} {stem} {ext}) with a literal prefix; an object whose output exists gets no task." }
+        per_task: { type: integer, minimum: 1, maximum: 1000, default: 1 }
+        output_prefix: { type: string, description: "The only key prefix the run's credential may write. Without it the credential is read-only." }
+        presign: { type: boolean, description: "Add presigned GET URLs to each task's object list." }
+        incremental: { type: boolean, description: "On a job only: runs list objects modified since the job's last successful prefix run." }
+
+    JobRunInputListing:
+      description: "A prefix run's listing."
+      type: object
+      required: [uri, status, listed, selected, skipped_existing, tasks, per_task, versioned]
+      properties:
+        uri: { type: string }
+        status: { type: string, enum: [listing, listed, empty, failed, cancelled] }
+        listed: { type: integer }
+        selected: { type: integer }
+        skipped_existing: { type: integer }
+        tasks: { type: integer }
+        per_task: { type: integer }
+        versioned: { type: boolean, description: "Objects are pinned to the version listed." }
+        incremental: { type: boolean }
+        listed_at: { type: string, format: date-time }
+        error_code: { type: string, enum: [job_prefix_too_large, job_prefix_too_many_tasks, input_listing_failed, job_prefix_unavailable] }
+        error_detail: { type: string }
+
+    JobPrefixTaskObject:
+      description: "One object of a prefix run task, as listed."
+      type: object
+      required: [ordinal, key, size]
+      properties:
+        ordinal: { type: integer }
+        key: { type: string }
+        version_id: { type: string }
+        size: { type: integer, format: int64 }
+        etag: { type: string }
+        last_modified: { type: string, format: date-time }
+        url: { type: string, description: "Presigned GET, when the run set presign." }
+        url_expires_at: { type: string, format: date-time }
+
+    JobPrefixTaskObjectsResponse:
+      description: "A prefix run task's objects, in key order, with where to reach them."
+      type: object
+      required: [run_id, task_index, bucket, prefix, endpoint, region, objects]
+      properties:
+        run_id: { type: string, format: uuid }
+        task_index: { type: integer }
+        bucket: { type: string }
+        prefix: { type: string }
+        output_prefix: { type: string }
+        endpoint: { type: string }
+        region: { type: string }
+        objects:
+          type: array
+          items: { $ref: '#/components/schemas/JobPrefixTaskObject' }
+
+    JobPrefixTaskCredentialResponse:
+      description: "The AWS container credentials document."
+      type: object
+      required: [AccessKeyId, SecretAccessKey, Token, Expiration]
+      properties:
+        AccessKeyId: { type: string }
+        SecretAccessKey: { type: string }
+        Token: { type: string }
+        Expiration: { type: string, format: date-time }
 
     JobTaskResponse:
       description: "Wire projection of state.JobTask. LeaseToken is intentionally omitted (internal dispatch primitive)."
