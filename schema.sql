@@ -27687,7 +27687,7 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
-                            'gregale.domains', 'gregale.sandboxes') $$;
+                            'gregale.domains', 'gregale.sandboxes', 'gregale.email') $$;
 
 
 --
@@ -30059,6 +30059,63 @@ BEGIN
     RETURN NULL;
 END;
 $$;
+
+
+--
+-- Name: publish_customer_email_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_customer_email_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $_$
+DECLARE
+    typ text;
+    recipient_status text;
+    message uuid;
+    domain text;
+    data jsonb;
+BEGIN
+    typ := CASE NEW.kind
+        WHEN 'accepted' THEN 'email.delivered'
+        WHEN 'bounced' THEN 'email.bounced'
+        WHEN 'complained' THEN 'email.complained'
+        WHEN 'deferred' THEN 'email.deferred'
+        WHEN 'expired' THEN 'email.expired'
+        WHEN 'suppressed' THEN 'email.suppressed'
+    END;
+    IF typ IS NULL OR NEW.namespace !~ '^t-[0-9a-f]{32}$' THEN
+        RETURN NULL;
+    END IF;
+    SELECT r.status, r.message_id, d.name INTO recipient_status, message, domain
+      FROM internal_mail_recipients r
+      JOIN internal_mail_messages m ON m.namespace = r.namespace AND m.id = r.message_id
+      JOIN internal_mail_domains d ON d.namespace = m.namespace AND d.id = m.domain_id
+     WHERE r.namespace = NEW.namespace AND r.id = NEW.recipient_id;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    -- A report recorded out of order does not change the recipient: a late
+    -- acceptance after a bounce or complaint, or a bounce after a complaint.
+    -- A repeat report (a second acceptance, or a provider and Postfix both
+    -- reporting) under a new event ID leaves it as it was. The event row is
+    -- inserted before the recipient's status changes, so recipient_status is
+    -- the status before this report.
+    IF (NEW.kind = 'accepted' AND recipient_status IN ('bounced', 'complained'))
+       OR (NEW.kind = 'bounced' AND recipient_status = 'complained')
+       OR (NEW.kind IN ('accepted', 'bounced', 'complained') AND recipient_status = NEW.kind) THEN
+        RETURN NULL;
+    END IF;
+    data := jsonb_build_object('message_id', message::text, 'recipient_id', NEW.recipient_id::text,
+                               'domain', domain);
+    -- Only machine codes (dsn_5.1.1, smtp_450, recipient_suppressed); never
+    -- free diagnostic text from a provider or remote server.
+    IF NEW.code ~ '^[a-z0-9_.]{1,64}$' THEN
+        data := data || jsonb_build_object('code', NEW.code);
+    END IF;
+    PERFORM publish_platform_event(substr(NEW.namespace, 3)::uuid, 'gregale.email', typ, data, NULL, NULL);
+    RETURN NULL;
+END;
+$_$;
 
 
 --
@@ -44992,6 +45049,18 @@ ALTER TABLE public.customer_attention_signals ALTER COLUMN id ADD GENERATED ALWA
 
 
 --
+-- Name: customer_email_bindings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.customer_email_bindings (
+    app_id uuid NOT NULL,
+    environment text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT customer_email_bindings_environment_check CHECK ((environment ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text))
+);
+
+
+--
 -- Name: customer_operation_approval_forms; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -53365,6 +53434,8 @@ CREATE TABLE public.internal_mail_messages (
     sender_address text DEFAULT ''::text NOT NULL,
     send_at timestamp with time zone,
     expires_at timestamp with time zone,
+    pool text DEFAULT ''::text NOT NULL,
+    sender_app uuid,
     CONSTRAINT internal_mail_messages_fingerprint_check CHECK (((payload_fingerprint IS NULL) OR (octet_length(payload_fingerprint) = 32) OR ((octet_length(payload_fingerprint) = 103) AND (SUBSTRING(payload_fingerprint FROM 1 FOR 6) = convert_to('GMFP2:'::text, 'UTF8'::name)) AND (encode(SUBSTRING(payload_fingerprint FROM 7 FOR 64), 'escape'::text) ~ '^[0-9a-f]{64}$'::text) AND (SUBSTRING(payload_fingerprint FROM 71 FOR 1) = convert_to(':'::text, 'UTF8'::name))))),
     CONSTRAINT internal_mail_messages_idempotency_key_check CHECK (((length(idempotency_key) >= 1) AND (length(idempotency_key) <= 128))),
     CONSTRAINT internal_mail_messages_producer_check CHECK ((((producer_id = ''::text) AND (sender_address = ''::text)) OR ((producer_id ~ '^[a-z][a-z0-9_-]{0,31}$'::text) AND ((length(sender_address) >= 3) AND (length(sender_address) <= 254)) AND (POSITION(('@'::text) IN (sender_address)) > 1)))),
@@ -53396,6 +53467,19 @@ CREATE TABLE public.internal_mail_operations (
     CONSTRAINT internal_mail_operations_request_hash_check CHECK ((octet_length(request_hash) = 32)),
     CONSTRAINT internal_mail_operations_resource_check CHECK (((length(resource) >= 1) AND (length(resource) <= 64))),
     CONSTRAINT internal_mail_operations_result_check CHECK ((jsonb_typeof(result) = 'object'::text))
+);
+
+
+--
+-- Name: internal_mail_pool_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.internal_mail_pool_days (
+    pool text NOT NULL,
+    day date NOT NULL,
+    reserved bigint NOT NULL,
+    CONSTRAINT internal_mail_pool_days_pool_check CHECK ((pool = ANY (ARRAY['new'::text, 'established'::text]))),
+    CONSTRAINT internal_mail_pool_days_reserved_check CHECK ((reserved >= 0))
 );
 
 
@@ -53735,6 +53819,44 @@ CREATE TABLE public.internal_mail_suppressions (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT internal_mail_suppressions_address_check CHECK ((address = lower(address))),
     CONSTRAINT internal_mail_suppressions_reason_check CHECK ((reason = ANY (ARRAY['bounced'::text, 'complained'::text, 'manual'::text])))
+);
+
+
+--
+-- Name: internal_mail_tenant_ramp; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.internal_mail_tenant_ramp (
+    namespace text NOT NULL,
+    day date NOT NULL,
+    day_cap bigint NOT NULL,
+    CONSTRAINT internal_mail_tenant_ramp_day_cap_check CHECK ((day_cap >= 1)),
+    CONSTRAINT internal_mail_tenant_ramp_namespace_check CHECK ((namespace ~ '^t-[0-9a-f]{32}$'::text))
+);
+
+
+--
+-- Name: internal_mail_tenant_standing; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.internal_mail_tenant_standing (
+    namespace text NOT NULL,
+    state text NOT NULL,
+    reason text NOT NULL,
+    samples bigint DEFAULT 0 NOT NULL,
+    bounces bigint DEFAULT 0 NOT NULL,
+    complaints bigint DEFAULT 0 NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    notified_revision bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT internal_mail_tenant_standing_bounces_check CHECK ((bounces >= 0)),
+    CONSTRAINT internal_mail_tenant_standing_complaints_check CHECK ((complaints >= 0)),
+    CONSTRAINT internal_mail_tenant_standing_namespace_check CHECK ((namespace ~ '^t-[0-9a-f]{32}$'::text)),
+    CONSTRAINT internal_mail_tenant_standing_notified_revision_check CHECK ((notified_revision >= 0)),
+    CONSTRAINT internal_mail_tenant_standing_reason_check CHECK ((reason = ANY (ARRAY['none'::text, 'bounce_rate'::text, 'complaint_rate'::text, 'operator'::text, 'account_abuse'::text]))),
+    CONSTRAINT internal_mail_tenant_standing_revision_check CHECK ((revision >= 1)),
+    CONSTRAINT internal_mail_tenant_standing_samples_check CHECK ((samples >= 0)),
+    CONSTRAINT internal_mail_tenant_standing_state_check CHECK ((state = ANY (ARRAY['ok'::text, 'warned'::text, 'paused'::text, 'suspended'::text, 'held'::text])))
 );
 
 
@@ -80427,6 +80549,14 @@ ALTER TABLE ONLY public.customer_attention_signals
 
 
 --
+-- Name: customer_email_bindings customer_email_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_email_bindings
+    ADD CONSTRAINT customer_email_bindings_pkey PRIMARY KEY (app_id, environment);
+
+
+--
 -- Name: customer_operation_approval_forms customer_operation_approval_for_app_id_scope_operation_step_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -84203,6 +84333,14 @@ ALTER TABLE ONLY public.internal_mail_messages
 
 
 --
+-- Name: internal_mail_messages internal_mail_messages_pool_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.internal_mail_messages
+    ADD CONSTRAINT internal_mail_messages_pool_check CHECK ((pool = ANY (ARRAY[''::text, 'new'::text, 'established'::text]))) NOT VALID;
+
+
+--
 -- Name: internal_mail_messages internal_mail_messages_producer_idempotency_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -84216,6 +84354,14 @@ ALTER TABLE ONLY public.internal_mail_messages
 
 ALTER TABLE ONLY public.internal_mail_operations
     ADD CONSTRAINT internal_mail_operations_pkey PRIMARY KEY (namespace, id);
+
+
+--
+-- Name: internal_mail_pool_days internal_mail_pool_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.internal_mail_pool_days
+    ADD CONSTRAINT internal_mail_pool_days_pkey PRIMARY KEY (pool, day);
 
 
 --
@@ -84368,6 +84514,22 @@ ALTER TABLE ONLY public.internal_mail_suppression_state
 
 ALTER TABLE ONLY public.internal_mail_suppressions
     ADD CONSTRAINT internal_mail_suppressions_pkey PRIMARY KEY (namespace, address);
+
+
+--
+-- Name: internal_mail_tenant_ramp internal_mail_tenant_ramp_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.internal_mail_tenant_ramp
+    ADD CONSTRAINT internal_mail_tenant_ramp_pkey PRIMARY KEY (namespace);
+
+
+--
+-- Name: internal_mail_tenant_standing internal_mail_tenant_standing_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.internal_mail_tenant_standing
+    ADD CONSTRAINT internal_mail_tenant_standing_pkey PRIMARY KEY (namespace);
 
 
 --
@@ -113554,6 +113716,13 @@ CREATE TRIGGER instances_worker_admission_identity BEFORE UPDATE OF state, mode 
 
 
 --
+-- Name: internal_mail_events internal_mail_events_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER internal_mail_events_platform_events AFTER INSERT ON public.internal_mail_events FOR EACH ROW WHEN ((new.namespace ~~ 't-%'::text)) EXECUTE FUNCTION public.publish_customer_email_platform_events();
+
+
+--
 -- Name: event_subscriptions invalidate_canary_event_loss_matchers; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -122240,6 +122409,14 @@ ALTER TABLE ONLY public.customer_attention_signals
 
 ALTER TABLE ONLY public.customer_attention_signals
     ADD CONSTRAINT customer_attention_signals_dismissed_by_fkey FOREIGN KEY (dismissed_by) REFERENCES public.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: customer_email_bindings customer_email_bindings_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_email_bindings
+    ADD CONSTRAINT customer_email_bindings_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
