@@ -3,6 +3,7 @@ package state_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -50,7 +51,8 @@ func exerciseAgentGitHubActionsTrusts(t *testing.T, store contractTestStore) {
 		t.Fatalf("replacing the trust = %+v, %v", put, err)
 	}
 	got, err := store.AgentGitHubActionsTrust(ctx, key.ID)
-	if err != nil || got.AccountID != acct.ID || got.RepositoryID != 101 || got.RepositoryOwnerID != 202 || got.Ref != "refs/heads/release" {
+	if err != nil || got.AccountID != acct.ID || got.RepositoryID != 101 || got.RepositoryOwnerID != 202 || got.Ref != "refs/heads/release" ||
+		!slices.Equal(got.KeyScopes, []string{api.ScopeAgent, api.ScopeDeployWrite}) {
 		t.Fatalf("AgentGitHubActionsTrust = %+v, %v", got, err)
 	}
 
@@ -65,6 +67,21 @@ func exerciseAgentGitHubActionsTrusts(t *testing.T, store contractTestStore) {
 	if err != nil || gotAcct.ID != acct.ID || principal.ID != key.ID || principal.AgentRunTokenID != tokenID ||
 		len(principal.Scopes) != 2 || principal.Scopes[0] != api.ScopeAgent {
 		t.Fatalf("run token principal = %+v (account %s), %v", principal, gotAcct.ID, err)
+	}
+
+	// Amendment 1: a narrowed run token gets the key's scopes it also lists:
+	// not deploy:write, which it left out, nor sandboxes:write, which the key
+	// lacks.
+	narrowPlain, narrowHash, _ := api.GenerateAgentRunToken()
+	if _, err := store.InsertOIDCExchangedToken(ctx, &state.OIDCExchangedToken{AccountID: acct.ID, AgentKeyID: key.ID, TokenHash: narrowHash,
+		ExpiresAt: time.Now().Add(time.Hour), IssuerURL: "https://token.actions.githubusercontent.com", Subject: "repo:acme/api:ref:refs/heads/release",
+		Audience: []string{"gregale"}, Scopes: []string{api.ScopePreviewsRead},
+		AgentScopes: []string{api.ScopeAgent, api.ScopeSandboxesWrite}}); err != nil {
+		t.Fatalf("InsertOIDCExchangedToken (narrowed): %v", err)
+	}
+	if _, narrowed, err := store.AuthenticateOIDCBearer(ctx, api.HashAPIKey(narrowPlain)); err != nil ||
+		!slices.Equal(narrowed.Scopes, []string{api.ScopeAgent}) {
+		t.Fatalf("narrowed run token principal scopes = %v, %v", narrowed.Scopes, err)
 	}
 
 	if _, err := store.MarkAPIKeyRevoked(ctx, acct.ID, key.ID); err != nil {

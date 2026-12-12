@@ -773,10 +773,11 @@ func TestMCPConnectCIKeyless(t *testing.T) {
 		t.Fatalf("the workflow is not valid YAML: %v\n%s", err, workflow)
 	}
 	job := parsed.Jobs["agent"]
-	if parsed.Permissions["id-token"] != "write" || job.Env["GREGALE_CONNECTION"] != "key-1" || job.Env["GREGALE_API"] != f.api.URL || len(job.Steps) != 4 {
+	if parsed.Permissions["id-token"] != "write" || job.Env["GREGALE_CONNECTION"] != "key-1" || job.Env["GREGALE_API"] != f.api.URL || len(job.Steps) != 4 ||
+		!hasEmptyEnv(job.Env, "GREGALE_RUN_SCOPES") {
 		t.Fatalf("workflow = %+v\n%s", parsed, workflow)
 	}
-	for _, want := range []string{`capability: "agent"`, "$GREGALE_API/v1/auth/oidc/exchange", "audience=gregale", "::add-mask::", f.api.URL + "/mcp"} {
+	for _, want := range []string{`capability: "agent"`, `--arg scopes "$GREGALE_RUN_SCOPES"`, "$GREGALE_API/v1/auth/oidc/exchange", "audience=gregale", "::add-mask::", f.api.URL + "/mcp"} {
 		if !strings.Contains(string(workflow), want) {
 			t.Fatalf("workflow lacks %q:\n%s", want, workflow)
 		}
@@ -939,4 +940,10 @@ func TestMCPConnectSandboxToolsetNarrowsTheKey(t *testing.T) {
 	if code, _, errOut := f.run(t, "--ci", "--toolsets", "bogus", "--force"); code == 0 || !strings.Contains(errOut, "unknown toolset") {
 		t.Fatalf("bogus toolsets: exit %d %s", code, errOut)
 	}
+}
+
+// hasEmptyEnv reports whether env sets name, to nothing.
+func hasEmptyEnv(env map[string]string, name string) bool {
+	v, ok := env[name]
+	return ok && v == ""
 }

@@ -13330,6 +13330,8 @@ type OidcExchangedToken struct {
 	GithubPush []byte
 	// ADR-20261211105719: the agent key a keyless CI run token acts as; NULL for deploy, preview and log bearers.
 	AgentKeyID pgtype.UUID
+	// ADR-20261211105719 amendment 1: the scopes a keyless CI run token was narrowed to; requests get the agent key's scopes also listed here. NULL: all of the key's scopes.
+	AgentScopes []string
 }
 
 type OidcTrustPolicy struct {

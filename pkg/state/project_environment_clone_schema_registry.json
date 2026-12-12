@@ -15337,6 +15337,7 @@
     "columns": [
       "account_id",
       "agent_key_id",
+      "agent_scopes",
       "app_id",
       "audience",
       "created_at",
