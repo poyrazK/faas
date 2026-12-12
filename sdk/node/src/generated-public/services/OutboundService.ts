@@ -478,7 +478,7 @@ export class OutboundService {
      */
     integration: string,
     /**
-     * UTC day as YYYY-MM-DD within the last 90 days; defaults to today.
+     * UTC day of the customer rows as YYYY-MM-DD, at most 90 days ago; defaults to today.
      */
     date?: string,
     /**

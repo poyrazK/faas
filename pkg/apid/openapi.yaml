@@ -7887,7 +7887,7 @@ paths:
         - name: date
           in: query
           required: false
-          description: UTC day as YYYY-MM-DD within the last 90 days; defaults to today.
+          description: UTC day of the customer rows as YYYY-MM-DD, at most 90 days ago; defaults to today.
           schema: { type: string, format: date }
         - name: customer
           in: query
