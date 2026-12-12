@@ -2,40 +2,28 @@
 
 Every deploy to production is a release. This page covers what makes one safe: how Gregale handles changes it cannot undo, releases that change the database, rollbacks that restore it, release gates on your own signals, and the release page.
 
+## Guides
+
+- [Roll back to an earlier revision](rollback-to-revision.md)
+- [Undo a bad migration: roll back the app and its database](rollback-with-database.md)
+- [Fix a failed release command](release-command-failures.md)
+- [See what a release changes](releases-diff.md)
+
 ## Safe changes
 
 Preview a change with `gregale deploy --diff` or `--dry-run`. For a bad live
 release, use `gregale rollback APP`; rollback reuses the previous live
-artifact instead of rebuilding it. Without `--to`, rollback (and automatic
-rollback) returns to the deployment that most recently stopped serving
-traffic, not the most recently created one, so a rollback after an earlier
-rollback or a completed canary restores the release that was just replaced.
-It rolls back production; an app that serves only in one other environment
-rolls back that environment, and a release of any other environment needs
-`--to`. A rollback that fails its readiness or hosting check leaves the current
-release serving. The target returns to `superseded` with the error recorded,
-so it remains available for another rollback. If another release goes live in
-that environment while the target is getting ready, the rollback is not
-applied (`rollback_release_changed`), and a rollback whose receipt already
-reported a failure such as `rollback_timeout` never cuts over later.
-
-`gregale rollback APP` waits until the previous release actually serves
-again and reports how long it took:
-
-```
-✓ Rolled back: 3add53b1-… serves again after 8.3 s
-```
-
-If the rollback cannot restore the previous release, the command exits
-non-zero with the reason. Every rollback, including an automatic 5xx
-rollback, has a receipt you can read later; `--no-wait` returns as soon as
-the rollback is requested and prints its id:
-
-```bash
-gregale rollback status my-api --operation <id> --wait
-```
-
-See [`gregale release list`](cli-reference.md#release-list) for deployment
+artifact instead of rebuilding it, and waits until it serves again. Without
+`--to`, rollback (and automatic rollback) returns to the deployment that most
+recently stopped serving traffic, not the most recently created one. It rolls
+back production; an app that serves only in one other environment rolls back
+that environment, and a release of any other environment needs `--to`. A
+rollback that fails its readiness or hosting check leaves the current release
+serving, and one that finds another release went live first is not applied
+(`rollback_release_changed`). Every rollback has a receipt:
+`gregale rollback status my-api --operation <id> --wait`. See
+[Roll back to an earlier revision](rollback-to-revision.md), and
+[`gregale release list`](cli-reference.md#release-list) for deployment
 history and annotations.
 
 ## Releases that change the database
@@ -47,166 +35,62 @@ rollout, so the old code always runs against the new schema for a while.
 Write migrations that the previous release can live with: add columns and
 tables first, and remove what the old code uses only in a later release.
 
-If the command exits non-zero or times out, the deployment fails with
-`release_command_failed`. If Gregale could not run the command or read its
-result (the task's environment could not be prepared, or its result channel
-broke), it fails with `release_infrastructure_failed`; deploy again. In both
-cases the previous release keeps serving.
-
-Release commands of one app run one at a time per environment, oldest first.
-If you deploy again while a release's command is still waiting to start, the
-newer release replaces it and the older command never runs. A command that
-already started finishes before the next one starts.
-
-A release command can end without an exit code: its worker was lost, it timed
-out, or it was cancelled while running. It may have changed part of the
-database. The next release of that environment then fails with
-`release_outcome_uncertain` before its own command runs. Check the database,
-record what you found, and deploy again:
-
-```bash
-gregale release resolve v41 --app my-api --note "migration 42 applied; schema matches"
-```
-
-A later release command of the environment that succeeds also clears it.
+A command that exits non-zero or times out fails the deployment with
+`release_command_failed`; one Gregale could not run fails with
+`release_infrastructure_failed`. One that ended without an exit code makes the
+next release of that environment fail with `release_outcome_uncertain` until
+you check the database and run `gregale release resolve`. Release commands of
+one app run one at a time per environment, oldest first. In every case the
+previous release keeps serving. See
+[Fix a failed release command](release-command-failures.md).
 
 A rollback restores code, never the database. Rolling back to the release
-that was serving when the migration ran is the usual case and needs nothing
-extra: that code already ran against the migrated schema. Rolling back
-further is different. If a release command ran after the target last served,
-the rollback is refused with `rollback_crosses_release`:
-
-```text
-This rollback crosses release commands that ran after its target last served:
-  v42  succeeded  started 2026-10-15T10:02:13Z
-A rollback does not undo them; the target would run against their changes.
-To undo database changes first, restore each database to a new one and attach it:
-  gregale postgres restore 4b1e… --name orders-before-v42 --point-in-time 2026-10-15T10:02:13Z
-Pass --acknowledge-releases to roll back anyway.
-```
-
-At a terminal, `gregale rollback` then asks you to type the app's slug to go
-ahead. Scripts pass `--acknowledge-releases`, and the API takes
-`"acknowledge_releases": true`. A failed release counts too: it may have
-committed part of its changes. Automatic rollbacks (the first-wake 5xx
-rollback, the post-release watch and alert-rule rollback actions) never
-acknowledge, so they leave the current release serving instead. When the
-post-release watch or the first-wake 5xx guard finds a regression it cannot
-roll back, or its automatic rollback does not restore the previous release
-(`rollback_skipped: "rollback_failed"`), the release's decision records it with `rollback_skipped: "rollback_crosses_release"`, its
-timeline shows `watch_regressed` instead of a passed watch, and you decide:
-roll back with `--acknowledge-releases` or ship a fix.
-
-For a managed PostgreSQL database that the app's release commands can migrate
-(attached with `--access migration`), the refusal names the moment before the
-earliest crossed release. `gregale postgres restore` creates a new database
-from that point without touching the current one; attach it when you have
-checked it. The point must be inside the database's restore window. To
-restore it and move the app to it as part of the rollback, see
-[Rollbacks that restore the database](#rollbacks-that-restore-the-database).
-`gregale release summary <id>` and `GET /v1/deployments/{id}` show a
-deployment's release run as `release`: its status, start and finish times,
-and the databases it can migrate.
+that was serving when the migration ran needs nothing extra. If a release
+command ran after the target last served, the rollback is refused with
+`rollback_crosses_release`, which names the releases it crosses and the
+`gregale postgres restore` point before them. Pass `--acknowledge-releases`
+(at a terminal, type the app's slug; in the API,
+`"acknowledge_releases": true`) to roll back anyway. A failed release counts
+too. Automatic rollbacks never acknowledge: when one cannot roll back, the
+release's decision records `rollback_skipped: "rollback_crosses_release"`
+and its timeline shows `watch_regressed`. `gregale release summary <id>` and
+`GET /v1/deployments/{id}` show a deployment's release run as `release`: its
+status, start and finish times, and the databases it can migrate.
 
 ## Rollbacks that restore the database
 
-`--restore-databases` rolls back the code and the managed PostgreSQL database
-together:
+`gregale rollback my-api --to v41 --restore-databases` rolls back the code and
+the managed PostgreSQL database that its release commands migrate (attached
+with `--access migration`) together. The database is restored as a new one
+named `<name>-before-v<revision>`, to the start of the earliest release the
+rollback undoes, including the release that replaced the target. The app keeps
+serving until the copy's credentials are verified; then it is fenced and
+drained, its bindings move to the copy under the same variable names, the
+target becomes live, and the first request cold-boots it. Until that switch,
+any failure or `gregale release rollback status my-api <id> --cancel` unwinds
+it.
 
-```sh
-gregale rollback my-api --to v41 --restore-databases
-```
-
-```text
-This rollback undoes the release commands that ran since its target's schema:
-  v42  succeeded  started 2026-10-23T12:03:10Z
-orders is restored to 2026-10-23T12:03:10Z as a new database; writes to orders after that moment stay only in orders.
-my-api stops serving while it switches (usually under a minute, then a cold start).
-Type my-api to continue: my-api
-restoring orders to 2026-10-23T12:03:10Z as orders-before-v42
-staging and verifying credentials for orders-before-v42
-fencing my-api; it stops serving until the switch ends
-draining my-api: 3 retired, 1 parked, 0 pending
-switching my-api to v41 and orders-before-v42
-resuming my-api on v41
-✓ Rolled back to v41 on orders-before-v42. orders keeps every write and is no longer bound to my-api; delete it when you no longer need it.
-```
-
-The switch runs in phases, and the app keeps serving its current release
-until the copy is ready and its credentials are verified:
-
-1. **Restore.** The database the release commands migrate is restored, as a
-   new database named `<name>-before-v<revision>`, to the start of the earliest
-   release the rollback undoes. Besides the releases the rollback crosses, it
-   undoes the release command of the release that replaced the target, which
-   ran while the target still served: rolling back to the previous release
-   undoes that release's migration. A database already restored to that point
-   under that name is reused.
-2. **Stage and verify.** Gregale issues credentials on the copy for every
-   binding the app has in the scope, and checks them over SQL.
-3. **Fence and drain.** Nothing new starts for the app, in any scope. Running
-   instances are stopped and their exit confirmed on the host; parked ones
-   have no process and their snapshots are discarded.
-4. **Switch.** The rollback target becomes the live release, and in one
-   transaction the app's bindings move to the copy under the same variable
-   names.
-5. **Resume.** The fence lifts. The first request cold-boots the target with
-   the copy's credentials.
-
-Until the switch reaches step 4, any failure (or `gregale release rollback status
-my-api <id> --cancel`) unwinds it, and the app keeps serving its current
-release on the original database.
+Writes after the restore point stay only in the original database. The app is
+unavailable for usually under a minute plus a cold start. One database per
+switch; the restore point must be inside the restore window; the copy must fit
+the plan's database limit (`managed_postgres_quota_exceeded`, 403); an account
+runs at most three switches at once (`database_switches_active`, 429). After a
+switch, rolling back to a release whose migration it undid is refused with
+`rollback_target_database_restored`.
 
 When the code is fine and the data is not, restore the database to a point
 you pick and switch the app without changing its code:
 `gregale postgres restore orders --name orders-0900 --point-in-time <time> --switch my-api`
-runs the same steps with the current release
-([Restore and switch an app](postgres.md#restore-and-switch-an-app)). The restored copy is kept either way;
-delete it with `gregale postgres delete` if you do not need it.
+([Restore and switch an app](postgres.md#restore-and-switch-an-app)).
 
-What to expect:
-- **Writes after the restore point are not copied.** The original database
-  keeps them, unchanged, so you can compare or copy rows by hand.
-- **The app is unavailable** from the fence until the first request after the
-  switch is served, usually under a minute plus a cold start.
-- **One database per switch.** When the release commands can migrate more
-  than one managed database, restore them with `gregale postgres restore` and
-  roll back with `--acknowledge-releases`.
-- **The switch waits for the app to settle.** Frozen instances, starting
-  instances and running tasks must finish within two minutes of the fence,
-  and the drain must finish within ten; otherwise the switch fails and the app
-  resumes as it was.
-- **The restore point must be inside the database's restore window**,
-  otherwise the request is refused before anything changes.
-- **An account runs at most three switches at once.** A fourth is refused
-  with `database_switches_active` (429) until one finishes or is cancelled.
-- **The restored copy must fit inside the plan's database limit.** It
-  becomes the app's database, so it cannot use the
-  [restore slot](postgres.md#restore-to-a-point-in-time) a plain restore may
-  take. At the limit the rollback is refused with
-  `managed_postgres_quota_exceeded` (403) before anything changes. Delete a
-  database you no longer need or upgrade, then roll back again. If the limit
-  fills after the request, the switch fails with `database_limit` and the app
-  keeps serving.
-
-After a switch, rolling back to a release whose migration it undid is refused
-with `rollback_target_database_restored`, and automated rollbacks cannot go
-there either: deploy that code again so its release command runs. Later
-rollbacks no longer list the undone release commands as crossed.
-
-`gregale rollback switches my-api` lists an app's switches and `gregale
-rollback switch my-api <id> --wait` follows one. The API is
+`gregale rollback switches my-api` lists an app's switches. The API is
 `"restore_databases": true` on `POST /v1/apps/{slug}/rollback` (it needs
 `"acknowledge_releases": true`, the `postgres:manage` scope and a verified
-email, like a database restore), then
-`GET /v1/apps/{slug}/database-switches/{id}` and
-`POST /v1/apps/{slug}/database-switches/{id}/cancel` (also `postgres:manage`).
-
-An enforced binding release policy also applies to a database-restoring
-rollback. The switch checks the currently published bindings before changing
-the serving code and again before restoring the previous code if it aborts.
-The cutover separately verifies the restored database's staged credentials.
-Missing binding evidence blocks the code change; the policy remains enforced.
+email), then `GET /v1/apps/{slug}/database-switches/{id}` and
+`POST /v1/apps/{slug}/database-switches/{id}/cancel`. An enforced binding
+release policy also applies: the switch checks the published bindings before
+changing the serving code. See
+[Undo a bad migration](rollback-with-database.md).
 
 ## Release gates
 
@@ -293,34 +177,18 @@ removed.
 
 ## What changed between releases
 
-`gregale release diff` shows what a release changes compared with the
-release that served before it:
-
-```bash
-gregale release diff v42                 # against the release before it
-gregale release diff v42 --against v38   # against any release of the app
-```
-
-It reports:
-- **Code:** both commits, a GitHub compare link when both releases came
-  from the same repository, and whether the image changed.
-- **Configuration:** env variables and secrets added, removed or changed,
-  by key. Values are never shown.
-- **Packages:** packages added, removed or upgraded, from the two builds'
-  SBOMs (at most 100 per list).
-- **Runtime settings:** handler, runtime base, port, entrypoint, command,
-  probes, minimum instances, sidecars, workflows and env override keys.
-- **Release command:** the step that runs database migrations.
-
-A section shows as unknown when its history is gone: config history keeps
-the last 100 revisions per scope, and image releases have no build SBOM.
-A release whose build made no artifact (failed, cancelled or still running)
-has no runtime base yet: the runtime base is not listed as a changed setting,
-and the summary ends with `runtime base unknown: v2 made no build artifact`.
-The approval page and the "approval needed" message show the same
-comparison. `gregale release summary` remains the quick cockpit view:
-rollout status, rollback target, and release fields against the previous
-deployment.
+`gregale release diff v42` shows what a release changes compared with the
+release that served before it, and `gregale release diff v42 --against v38`
+compares it with any release of the app. It reports code (commits, a GitHub
+compare link, whether the image changed), configuration keys added, removed
+or changed (never values), packages from the two builds' SBOMs, runtime
+settings, and the release command. A section shows
+as unknown when its history is gone: config history keeps the last 100
+revisions per scope, and image releases have no build SBOM. The approval page
+and the "approval needed" message show the same comparison.
+`gregale release summary` remains the quick view: rollout status, rollback
+target, and release fields against the previous deployment. See
+[See what a release changes](releases-diff.md).
 
 ## The release page
 

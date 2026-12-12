@@ -406,7 +406,8 @@ its old instance's requests while the new revision starts. Only an app that
 is already past that, its limit plus the extra instance, parks the old
 instances at once so the new revision can start.
 
-Use a revision anywhere a deployment ID is accepted:
+Use a revision anywhere a deployment ID is accepted (see
+[Roll back to an earlier revision](rollback-to-revision.md)):
 
 ```bash
 gregale rollback my-api --to v41
@@ -466,5 +467,6 @@ so delete one (`gregale release alias delete`) to make room.
 - [Safe releases](releases.md) — Safe changes, database releases and rollbacks, release gates, and the release page.
 - [Release approvals, freezes and schedules](release-controls.md) — Require approvals, freeze deploys, and schedule releases for a chosen time.
 - [Progressive rollouts](rollouts.md) — Dark deployments, canary stages, safe-by-default rollouts and sticky revisions.
+- [Roll back to an earlier revision](rollback-to-revision.md) — Put an earlier revision back on traffic.
 - [Atomic project releases](project-releases.md) — Release every service of a project together, with readiness checks and schema contracts.
 - [Environment promotion](environment-promotion.md) — Promote a tested artifact and its configuration from one environment to the next.
