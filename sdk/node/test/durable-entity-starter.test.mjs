@@ -10,7 +10,8 @@ import {execFileSync} from 'node:child_process';
 
 test('durable entity starter installs, typechecks, prepares its validator and exercises HTTP workflow', t => {
   const temp = mkdtempSync(join(tmpdir(), 'gregale-entity-starter-'));
-  t.after(() => rmSync(temp, {recursive: true, force: true}));
+  // Retries: a starter child can still be writing (npm cache, tsc) when the hook runs.
+  t.after(() => rmSync(temp, {recursive: true, force: true, maxRetries: 5, retryDelay: 200}));
   const sdk = fileURLToPath(new URL('../', import.meta.url));
   const dest = join(temp, 'app');
   cpSync(fileURLToPath(new URL('../../../cmd/gregale/templates/durable-entity-node/', import.meta.url)), dest, {recursive: true});

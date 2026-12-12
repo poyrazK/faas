@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -114,7 +114,7 @@ test('source-map capture keeps raw evidence, drops source content, and retries a
 });
 
 test('source maps resolve the stack from an actual minified module failure', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'gregale-issue-maps-'));
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'gregale-issue-maps-')));
   try {
     const bundle = join(directory, 'chunk-a.mjs');
     await writeFile(bundle, 'export function a(){throw new Error("payment failed")}');

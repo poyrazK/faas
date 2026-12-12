@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { chmod, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -68,7 +68,8 @@ function connection(
 }
 
 async function folder(t: { after: (fn: () => Promise<void>) => void }): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'gregale-task-receipt-test-'));
+  // realpath: receipts record real paths, and macOS tmpdir() sits behind the /var symlink.
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'gregale-task-receipt-test-')));
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }

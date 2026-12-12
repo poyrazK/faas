@@ -12,9 +12,21 @@ test('the default entry leaves preview services and helpers out', () => {
   for (const name of ['AppsService', 'CronsService', 'FaaSClient', 'verifyWebhook', 'ErrNotFound']) {
     assert.ok(pub[name], `${name} must stay in the default entry`);
   }
-  for (const name of ['RealtimeService', 'StorageService', 'QueuesService', 'McpService', 'createRealtimeClient', 'createLiveJob', 'createLiveJobBridge', 'realtimeLiveJobSource', 'defineJobPipeline', 'createJobPipelineClient', 'jobPipelineLiveSnapshot', 'GregaleOperations', 'insertCommitEvent']) {
+  for (const name of ['QueuesService', 'createRealtimeClient', 'createLiveJob', 'createLiveJobBridge', 'realtimeLiveJobSource', 'defineJobPipeline', 'createJobPipelineClient', 'jobPipelineLiveSnapshot', 'GregaleOperations', 'insertCommitEvent']) {
     assert.equal(pub[name], undefined, `${name} is a preview export`);
     assert.ok(preview[name], `${name} must be in the preview entry`);
+  }
+  // The default entry is generated from the beta+GA spec (sdk/openapi.yaml), so a
+  // service with beta operations ships there as that subset; the preview entry
+  // keeps the full service (core realtime is beta, ADR-20261123074615).
+  for (const name of ['RealtimeService', 'StorageService', 'McpService']) {
+    const subset = pub[name] as Record<string, unknown> | undefined;
+    const full = preview[name] as Record<string, unknown> | undefined;
+    assert.ok(subset && full, `${name} must be in both entries`);
+    assert.notEqual(subset, full, `${name} in the default entry must be the beta subset`);
+    const methods = (c: Record<string, unknown>) => Object.getOwnPropertyNames(c).filter((k) => typeof c[k] === 'function');
+    for (const method of methods(subset)) assert.equal(typeof full[method], 'function', `${name}.${method} must be in the preview entry`);
+    assert.ok(methods(full).length > methods(subset).length, `${name} preview operations must stay out of the default entry`);
   }
 });
 
