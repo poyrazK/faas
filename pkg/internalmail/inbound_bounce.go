@@ -26,6 +26,13 @@ const InboundReportPath = APIPath + "/reports/inbound"
 // inboundSourceID is the suppression evidence source of inbound bounces.
 const inboundSourceID = "inbound_mx"
 
+// inboundCodePrefix marks the code of an inbound bounce. Its only proof is
+// the recipient's own copy of the message, so a recipient can forge one: it
+// suppresses that recipient's address, but never counts toward the sender's
+// bounce rate (the tenant abuse window) or domain reputation, which match
+// only codes starting "dsn_5.".
+const inboundCodePrefix = "inbound_"
+
 // parseInboundBounce correlates one inbound message with the recipient its
 // envelope names. ok is false for anything that is not such a bounce.
 func parseInboundBounce(sender, recipient string, raw []byte) (Report, bool) {
@@ -40,6 +47,7 @@ func parseInboundBounce(sender, recipient string, raw []byte) (Report, bool) {
 	// Re-delivery of the same bounce keeps its Message-ID and envelope.
 	digest := sha256.Sum256([]byte(parsed.identity + "\x00" + id))
 	parsed.report.EventID = "inbound-dsn:" + hex.EncodeToString(digest[:])
+	parsed.report.Code = inboundCodePrefix + parsed.report.Code
 	parsed.report.suppressionSource = suppressionSource{kind: "provider", id: inboundSourceID}
 	return parsed.report, true
 }

@@ -258,3 +258,25 @@ func TestEmailAPISubmitterPostsWithWorkloadToken(t *testing.T) {
 		t.Fatalf("identity failure reply = %q, want 451", got)
 	}
 }
+
+func TestEmailSubmissionKeyCoversEnvelope(t *testing.T) {
+	first := emailSubmissionKey("<m1@example.com>", "a@example.com", []string{"x@example.net", "y@example.net"})
+	tests := []struct {
+		name  string
+		key   string
+		equal bool
+	}{
+		{"same envelope in another order", emailSubmissionKey("<m1@example.com>", "A@example.com", []string{"Y@example.net", "x@example.net"}), true},
+		{"second transaction of the same message", emailSubmissionKey("<m1@example.com>", "a@example.com", []string{"z@example.net"}), false},
+		{"another sender", emailSubmissionKey("<m1@example.com>", "b@example.com", []string{"x@example.net", "y@example.net"}), false},
+		{"another message", emailSubmissionKey("<m2@example.com>", "a@example.com", []string{"x@example.net", "y@example.net"}), false},
+	}
+	for _, tt := range tests {
+		if (tt.key == first) != tt.equal {
+			t.Errorf("%s: key %q vs %q, equal want %v", tt.name, tt.key, first, tt.equal)
+		}
+	}
+	if emailSubmissionKey("  ", "a@example.com", nil) != "" {
+		t.Error("a message without Message-ID must have no key")
+	}
+}

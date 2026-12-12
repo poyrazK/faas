@@ -540,7 +540,7 @@ func (s *Service) deliverNext(ctx context.Context) (bool, error) {
 	return true, s.settleMail(settleCtx, r, state, code, next)
 }
 
-func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (string, string) {
+func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (state, code string) {
 	if !s.deliveryEnabled() || ctx.Err() != nil {
 		return "queued", "delivery_disabled"
 	}
@@ -693,10 +693,19 @@ func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (string, st
 		}
 		return "deferred", "submission_not_started"
 	}
-	if held, err := s.poolWarmupHeld(ctx, m.Message); err != nil {
+	held, release, err := s.poolWarmupHeld(ctx, m.Message)
+	if err != nil {
 		return "deferred", "pool_unavailable"
-	} else if held {
+	}
+	if held {
 		return "queued", poolWarmupCode
+	}
+	if release != nil {
+		defer func() {
+			if !poolAttemptSubmitted(state) {
+				release()
+			}
+		}()
 	}
 	if err := s.beginMailSubmission(submissionCtx, r, d.Selector); err != nil {
 		if errors.Is(err, errDeploymentFailedObsolete) {

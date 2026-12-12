@@ -288,6 +288,32 @@ func TestPGTenantStandingOperatorRoutes(t *testing.T) {
 	if _, err := f.send(t, "resumed", "one@example.net"); err != nil {
 		t.Fatal("resumed tenant refused", err)
 	}
+	// A resumed standing keeps its row in state ok, so revisions only rise:
+	// a retried resume of the old revision cannot lift a later suspension,
+	// and the list shows only blocked tenants.
+	code, body = call(operatorToken, http.MethodGet, root+"/standing", nil)
+	var resumed TenantStanding
+	if code != http.StatusOK || json.Unmarshal(body, &resumed) != nil || resumed.State != "ok" || resumed.Revision <= st.Revision || resumed.Reason != "" {
+		t.Fatal("resumed standing", code, string(body))
+	}
+	if code, body := call(operatorToken, http.MethodGet, TenantStandingPath+"?limit=10", nil); code != http.StatusOK || json.Unmarshal(body, &page) != nil || len(page.Items) != 0 {
+		t.Fatal("ok standing listed", code, string(body))
+	}
+	if code, body := call(operatorToken, http.MethodPost, root+"/suspend", auditInput()); code != http.StatusOK {
+		t.Fatal("second suspend", code, string(body))
+	}
+	stale := TenantResumeRequest{OperatorAuditInput: auditInput(), ExpectedRevision: &st.Revision, ConfirmedReviewed: true}
+	if code, _ := call(operatorToken, http.MethodPost, root+"/resume", stale); code == http.StatusOK {
+		t.Fatal("a resume of the old revision lifted a new suspension")
+	}
+	// An account abuse hold never replaces an operator suspension.
+	store := f.service.Store.(*PGStore)
+	if _, err := store.holdStanding(t.Context(), store.pool, f.ns, api.CustomerEmailStandingHeld, "account_abuse"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.standing(t.Context(), store.pool, f.ns); err != nil || got.State != api.CustomerEmailStandingSuspended || got.Revision <= resumed.Revision {
+		t.Fatal("suspension after hold", got, err)
+	}
 }
 
 func TestCustomerEmailAbuseStanding(t *testing.T) {

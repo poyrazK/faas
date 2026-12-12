@@ -138,4 +138,30 @@ func TestPGTenantPoolsAndWarmup(t *testing.T) {
 	if waiting != 1 {
 		t.Fatalf("%d recipients held by warm-up, want 1", waiting)
 	}
+
+	// An attempt that does not reach the relay (deferred, failed, expired)
+	// gives its reservation back, so retries do not use up the day.
+	reserved := func() int64 {
+		var n int64
+		if err := f.pool.QueryRow(t.Context(), "SELECT reserved FROM internal_mail_pool_days WHERE pool='new' AND day=(now() AT TIME ZONE 'UTC')::date").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := f.service.Policy.Apply(json.RawMessage(fmt.Sprintf(`{"warmup":{"first_day_per_ip":3,"max_per_ip":8},"pools":{"new":{"ips":1,"warmup_started_on":%q}}}`, today))); err != nil {
+		t.Fatal(err)
+	}
+	isHeld, release, err := f.service.poolWarmupHeld(t.Context(), Message{Pool: api.CustomerEmailPoolNew})
+	if err != nil || isHeld || release == nil || reserved() != 3 {
+		t.Fatal("reservation under a raised cap", isHeld, err)
+	}
+	release()
+	if reserved() != 2 {
+		t.Fatal("an unused reservation was not given back", reserved())
+	}
+	for state, keeps := range map[string]bool{"submitted": true, "uncertain": true, "deferred": false, "failed": false, "expired": false, "queued": false} {
+		if poolAttemptSubmitted(state) != keeps {
+			t.Errorf("attempt ending %s keeps its reservation = %v, want %v", state, !keeps, keeps)
+		}
+	}
 }

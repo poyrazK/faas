@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -116,27 +117,42 @@ func (s *Service) tenantPool(ctx context.Context, d Domain) (string, error) {
 }
 
 // poolWarmupHeld reserves one submission from m's pool for today and
-// reports whether the pool's warm-up cap holds it back instead.
-func (s *Service) poolWarmupHeld(ctx context.Context, m Message) (bool, error) {
+// reports whether the pool's warm-up cap holds it back instead. release,
+// when not nil, returns the reservation; the caller calls it when the
+// attempt did not reach the relay, so only real submissions count.
+func (s *Service) poolWarmupHeld(ctx context.Context, m Message) (held bool, release func(), err error) {
 	if m.Pool == "" {
-		return false, nil
+		return false, nil, nil
 	}
 	limit, capped := s.Policy.Load().PoolDailyCap(m.Pool, s.now())
 	if !capped {
-		return false, nil
+		return false, nil, nil
 	}
 	store, ok := s.Store.(*PGStore)
 	if !ok {
-		return false, ErrInvalid
+		return false, nil, ErrInvalid
 	}
-	_, err := store.queries.ReservePoolDay(ctx, store.pool, q.ReservePoolDayParams{Pool: m.Pool, Cap: limit})
-	if err == nil {
-		return false, nil
-	}
+	day, err := store.queries.ReservePoolDay(ctx, store.pool, q.ReservePoolDayParams{Pool: m.Pool, Cap: limit})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return true, nil
+		return true, nil, nil
 	}
-	return false, err
+	if err != nil {
+		return false, nil, err
+	}
+	release = func() {
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := store.queries.ReleasePoolDay(releaseCtx, store.pool, q.ReleasePoolDayParams{Pool: m.Pool, Day: day}); err != nil {
+			slog.WarnContext(ctx, "internal mail pool reservation not released", "pool", m.Pool, "err", err)
+		}
+	}
+	return false, release, nil
+}
+
+// poolAttemptSubmitted reports whether an attempt that ended in state may
+// have reached the relay, and so keeps its pool reservation.
+func poolAttemptSubmitted(state string) bool {
+	return state == "submitted" || state == "uncertain"
 }
 
 // transportFor is the transport of m's pool, or the default transport.

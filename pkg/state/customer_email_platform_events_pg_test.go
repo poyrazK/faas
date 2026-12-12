@@ -68,8 +68,14 @@ func TestPg_CustomerEmailPlatformEvents(t *testing.T) {
 		exec(`INSERT INTO pg_temp.internal_mail_events (id, namespace, recipient_id, kind, code) VALUES (gen_random_uuid()::text, $1, $2, $3, $4)`, namespace, r, kind, code)
 	}
 
+	// maild inserts a report's event row before it changes the recipient's
+	// status, so the trigger sees the status before the report; settle moves
+	// the recipient on afterwards.
+	settle := func(r uuid.UUID, status string) {
+		exec(`UPDATE pg_temp.internal_mail_recipients SET status = $2 WHERE id = $1`, r, status)
+	}
 	// Nothing subscribed: an event is not kept.
-	delivered := recipient("accepted")
+	delivered := recipient("submitted")
 	event(ns, delivered, "accepted", "smtp_250")
 	if got := takeEmailEvents(t, s); len(got) != 0 {
 		t.Fatalf("unreceived email events kept: %v", got)
@@ -78,13 +84,19 @@ func TestPg_CustomerEmailPlatformEvents(t *testing.T) {
 	if _, _, err = subs.UpsertEventSubscription(ctx, acct.ID, app.ID, api.EmailEventSource, "email.*", json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
+	delivered = recipient("submitted")
 	event(ns, delivered, "accepted", "smtp_250")
-	bounced := recipient("bounced")
+	settle(delivered, "accepted")
+	event(ns, delivered, "accepted", "smtp_250") // a repeat acceptance under a new event ID
+	bounced := recipient("accepted")
 	event(ns, bounced, "bounced", "dsn_5.1.1")
+	settle(bounced, "bounced")
 	event(ns, bounced, "accepted", "smtp_250") // late acceptance after a bounce
-	complained := recipient("complained")
+	complained := recipient("accepted")
 	event(ns, complained, "complained", "feedback_loop")
-	event(ns, complained, "bounced", "dsn_5.1.1") // late bounce after a complaint
+	settle(complained, "complained")
+	event(ns, complained, "complained", "feedback_loop") // a repeat complaint
+	event(ns, complained, "bounced", "dsn_5.1.1")        // late bounce after a complaint
 	deferred := recipient("deferred")
 	event(ns, deferred, "deferred", "smtp_450")
 	event(ns, deferred, "deferred", "private diagnostic from secret.example.net") // free text is dropped

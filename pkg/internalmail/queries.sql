@@ -204,11 +204,16 @@ UNION ALL
 SELECT 'suppression','all',count(*)::bigint,0::float8,0::float8 FROM internal_mail_suppressions WHERE namespace=$1;
 
 -- name: DueTenantNamespaces :many
-SELECT DISTINCT r.namespace FROM internal_mail_recipients r
+-- Tenants with due mail, the one waiting longest first: a tenant served in
+-- one pass sorts behind the others in the next, so one busy customer cannot
+-- starve the rest past the batch limit.
+SELECT r.namespace FROM internal_mail_recipients r
 WHERE r.namespace LIKE sqlc.arg(prefix)::text
   AND ((r.status IN ('queued','deferred') AND r.next_attempt_at<=clock_timestamp())
     OR (r.status='claimed' AND r.lease_until<clock_timestamp()))
   AND NOT EXISTS (SELECT 1 FROM internal_mail_tenant_standing st WHERE st.namespace=r.namespace AND st.state IN ('paused','suspended','held'))
+GROUP BY r.namespace
+ORDER BY min(CASE WHEN r.status='claimed' THEN r.lease_until ELSE r.next_attempt_at END), r.namespace
 LIMIT sqlc.arg('limit');
 
 -- name: TenantMonthRecipients :one
@@ -235,7 +240,13 @@ WHERE r.namespace=$1 AND m.created_at >= now() - make_interval(days => sqlc.arg(
 INSERT INTO internal_mail_pool_days(pool,day,reserved) VALUES (sqlc.arg(pool)::text, (now() AT TIME ZONE 'UTC')::date, 1)
 ON CONFLICT (pool,day) DO UPDATE SET reserved=internal_mail_pool_days.reserved+1
 WHERE internal_mail_pool_days.reserved < sqlc.arg(cap)::bigint
-RETURNING reserved;
+RETURNING day;
+
+-- name: ReleasePoolDay :exec
+-- Returns a reservation an attempt did not use, so retries and refused
+-- attempts do not use up a warming pool's day.
+UPDATE internal_mail_pool_days SET reserved=reserved-1
+WHERE pool=sqlc.arg(pool)::text AND day=sqlc.arg(day)::date AND reserved>0;
 
 -- name: TenantAbuseWindow :one
 WITH recent AS (
@@ -260,33 +271,41 @@ SELECT * FROM internal_mail_tenant_standing WHERE namespace=$1 FOR UPDATE;
 -- name: EscalateTenantStanding :one
 -- Automatic evaluation only raises a tenant to warned or paused; it never
 -- lowers paused, suspended or held. A repeat warning refreshes the counts.
+-- Every state change raises the revision, so a later escalation is never
+-- mistaken for an earlier one.
 INSERT INTO internal_mail_tenant_standing(namespace,state,reason,samples,bounces,complaints)
 VALUES ($1, sqlc.arg(state)::text, sqlc.arg(reason)::text, sqlc.arg(samples)::bigint, sqlc.arg(bounces)::bigint, sqlc.arg(complaints)::bigint)
 ON CONFLICT (namespace) DO UPDATE SET state=EXCLUDED.state, reason=EXCLUDED.reason, samples=EXCLUDED.samples,
   bounces=EXCLUDED.bounces, complaints=EXCLUDED.complaints,
   revision=internal_mail_tenant_standing.revision + CASE WHEN internal_mail_tenant_standing.state=EXCLUDED.state THEN 0 ELSE 1 END,
   updated_at=now()
-WHERE internal_mail_tenant_standing.state='warned'
+WHERE internal_mail_tenant_standing.state IN ('ok','warned')
 RETURNING *;
 
 -- name: ClearTenantWarning :exec
-DELETE FROM internal_mail_tenant_standing WHERE namespace=$1 AND state='warned';
+UPDATE internal_mail_tenant_standing SET state='ok', reason='none', samples=0, bounces=0, complaints=0,
+  revision=revision+1, updated_at=now()
+WHERE namespace=$1 AND state='warned';
 
 -- name: HoldTenantStanding :one
--- An operator suspension or an account abuse hold replaces any standing.
+-- An operator suspension replaces any standing; an account abuse hold
+-- replaces any but a suspension, which only an operator lifts.
 INSERT INTO internal_mail_tenant_standing(namespace,state,reason)
 VALUES ($1, sqlc.arg(state)::text, sqlc.arg(reason)::text)
 ON CONFLICT (namespace) DO UPDATE SET state=EXCLUDED.state, reason=EXCLUDED.reason,
   revision=internal_mail_tenant_standing.revision+1, updated_at=now()
-WHERE internal_mail_tenant_standing.state IS DISTINCT FROM EXCLUDED.state OR internal_mail_tenant_standing.reason IS DISTINCT FROM EXCLUDED.reason
+WHERE (internal_mail_tenant_standing.state IS DISTINCT FROM EXCLUDED.state OR internal_mail_tenant_standing.reason IS DISTINCT FROM EXCLUDED.reason)
+  AND (EXCLUDED.state='suspended' OR internal_mail_tenant_standing.state<>'suspended')
 RETURNING *;
 
 -- name: ResumeTenantStanding :execrows
-DELETE FROM internal_mail_tenant_standing WHERE namespace=$1 AND revision=sqlc.arg(revision)::bigint;
+UPDATE internal_mail_tenant_standing SET state='ok', reason='none', samples=0, bounces=0, complaints=0,
+  revision=revision+1, updated_at=now()
+WHERE namespace=$1 AND revision=sqlc.arg(revision)::bigint AND state<>'ok';
 
 -- name: TenantStandings :many
 SELECT * FROM internal_mail_tenant_standing
-WHERE namespace > sqlc.arg(after)::text AND state <> 'warned'
+WHERE namespace > sqlc.arg(after)::text AND state NOT IN ('ok','warned')
 ORDER BY namespace LIMIT sqlc.arg('limit');
 
 -- name: TenantRampDay :one

@@ -47,8 +47,13 @@ BEGIN
     END IF;
     -- A report recorded out of order does not change the recipient: a late
     -- acceptance after a bounce or complaint, or a bounce after a complaint.
+    -- A repeat report (a second acceptance, or a provider and Postfix both
+    -- reporting) under a new event ID leaves it as it was. The event row is
+    -- inserted before the recipient's status changes, so recipient_status is
+    -- the status before this report.
     IF (NEW.kind = 'accepted' AND recipient_status IN ('bounced', 'complained'))
-       OR (NEW.kind = 'bounced' AND recipient_status = 'complained') THEN
+       OR (NEW.kind = 'bounced' AND recipient_status = 'complained')
+       OR (NEW.kind IN ('accepted', 'bounced', 'complained') AND recipient_status = NEW.kind) THEN
         RETURN NULL;
     END IF;
     data := jsonb_build_object('message_id', message::text, 'recipient_id', NEW.recipient_id::text,

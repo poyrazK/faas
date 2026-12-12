@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	q "github.com/onebox-faas/faas/pkg/internalmail/sqlc"
 )
 
 // adr: 20261209094951
@@ -118,8 +120,15 @@ func TestPGInboundBounceIsRecordedInTheTenant(t *testing.T) {
 		t.Fatal("inbound bounce not recorded:", code, status)
 	}
 	got, err := a.Store.Message(t.Context(), m.ID)
-	if err != nil || got.Recipients[0].Status != "bounced" {
-		t.Fatal("tenant recipient not bounced", got.Recipients, err)
+	if err != nil || got.Recipients[0].Status != "bounced" || got.Recipients[0].Code != "inbound_dsn_5.1.1" {
+		t.Fatal("tenant recipient not bounced with an inbound code", got.Recipients, err)
+	}
+	// A recipient can forge an inbound bounce from its own copy, so it never
+	// counts toward the sender's bounce rate.
+	window, err := a.Store.(*PGStore).queries.TenantAbuseWindow(t.Context(), a.Store.(*PGStore).pool, q.TenantAbuseWindowParams{
+		Namespace: a.Store.(*PGStore).namespace, WindowDays: 30, WindowRecipients: 1000})
+	if err != nil || window.Bounces != 0 {
+		t.Fatal("inbound bounce counted toward the abuse window", window, err)
 	}
 	if suppressed, err := a.Store.Suppressed(t.Context(), "one@example.net"); err != nil || !suppressed {
 		t.Fatal("inbound hard bounce not suppressed for the tenant", suppressed, err)

@@ -573,14 +573,16 @@ DO $$ BEGIN
 END $$;
 
 -- Customer email abuse controls (ADR-20261209094951 §7). A tenant with no
--- standing row is in good standing. warned is informational; paused
+-- standing row, or one in state ok, is in good standing. A cleared or resumed
+-- standing stays as ok so its revision keeps rising: owner notices and
+-- operator reviews are keyed by revision. warned is informational; paused
 -- (automatic, from bounce or complaint rates), suspended (operator kill
 -- switch) and held (account abuse signal) refuse new sends and hold queued
 -- mail until an operator resumes the tenant.
 CREATE TABLE IF NOT EXISTS internal_mail_tenant_standing (
     namespace text PRIMARY KEY CHECK (namespace ~ '^t-[0-9a-f]{32}$'),
-    state text NOT NULL CHECK (state IN ('warned','paused','suspended','held')),
-    reason text NOT NULL CHECK (reason IN ('bounce_rate','complaint_rate','operator','account_abuse')),
+    state text NOT NULL CHECK (state IN ('ok','warned','paused','suspended','held')),
+    reason text NOT NULL CHECK (reason IN ('none','bounce_rate','complaint_rate','operator','account_abuse')),
     samples bigint NOT NULL DEFAULT 0 CHECK (samples >= 0),
     bounces bigint NOT NULL DEFAULT 0 CHECK (bounces >= 0),
     complaints bigint NOT NULL DEFAULT 0 CHECK (complaints >= 0),

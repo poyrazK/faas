@@ -509,7 +509,7 @@ func (s *PGStore) report(ctx context.Context, report Report, protection func() b
 func hardBounce(report Report) bool {
 	// Queue expiry after a temporary destination failure ends this delivery,
 	// but does not prove the mailbox is permanently undeliverable.
-	return report.Kind == "bounced" && !strings.HasPrefix(report.Code, "dsn_4.")
+	return report.Kind == "bounced" && !strings.HasPrefix(strings.TrimPrefix(report.Code, inboundCodePrefix), "dsn_4.")
 }
 
 func validReportTransition(status, kind string) bool {

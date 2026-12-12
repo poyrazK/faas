@@ -146,7 +146,10 @@ audiences, campaigns or unsubscribe management. Customers add their own
   recipient ID Gregale sent to that same recipient and address, from the
   same customer domain (the provider-feedback correlation). Anything else is
   discarded. A forged bounce therefore needs the recipient's own copy of the
-  message.
+  message, which every recipient has: an inbound bounce's code is prefixed
+  `inbound_` (for example `inbound_dsn_5.1.1`), so it suppresses that
+  address but never counts toward the sender's bounce rate or domain
+  reputation.
 - **Gregale's own platform mail stays on Resend.** maild does not carry
   verification, password reset, billing or security mail for Gregale
   accounts, so customer abuse can never block those. The per-message outbox

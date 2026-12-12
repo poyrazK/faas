@@ -117,6 +117,19 @@ test('sends through Gregale email with a workload token and no key', async () =>
   await assert.rejects(createMailer(config, noToken).send(m), { code: 'email_provider_unavailable' })
   const unbound = async url => url.startsWith('http://127.0.0.1') ? Response.json({ access_token: 'jwt' }) : new Response('{"code":"email_binding_missing"}', { status: 403 })
   await assert.rejects(createMailer(config, unbound).send(m), { code: 'email_provider_rejected' })
+  // A token cached across a snapshot restore names the old instance: apid
+  // refuses it once, and the mailer fetches a fresh one and sends.
+  let restoreTokens = 0
+  const sent = []
+  const restored = async (url, init = {}) => {
+    if (url.startsWith('http://127.0.0.1')) return Response.json({ access_token: `jwt-${++restoreTokens}`, expires_in: 600 })
+    sent.push(init.headers.Authorization)
+    return new Response('{}', { status: init.headers.Authorization === 'Bearer jwt-1' && sent.length > 1 ? 403 : 202 })
+  }
+  const restoredMailer = createMailer(config, restored)
+  await restoredMailer.send(m, 'msg_3-0')
+  await restoredMailer.send(m, 'msg_4-0')
+  assert.deepEqual(sent, ['Bearer jwt-1', 'Bearer jwt-1', 'Bearer jwt-2'])
 })
 
 test('validates the email provider settings', () => {

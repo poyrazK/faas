@@ -30096,8 +30096,13 @@ BEGIN
     END IF;
     -- A report recorded out of order does not change the recipient: a late
     -- acceptance after a bounce or complaint, or a bounce after a complaint.
+    -- A repeat report (a second acceptance, or a provider and Postfix both
+    -- reporting) under a new event ID leaves it as it was. The event row is
+    -- inserted before the recipient's status changes, so recipient_status is
+    -- the status before this report.
     IF (NEW.kind = 'accepted' AND recipient_status IN ('bounced', 'complained'))
-       OR (NEW.kind = 'bounced' AND recipient_status = 'complained') THEN
+       OR (NEW.kind = 'bounced' AND recipient_status = 'complained')
+       OR (NEW.kind IN ('accepted', 'bounced', 'complained') AND recipient_status = NEW.kind) THEN
         RETURN NULL;
     END IF;
     data := jsonb_build_object('message_id', message::text, 'recipient_id', NEW.recipient_id::text,
@@ -53848,10 +53853,10 @@ CREATE TABLE public.internal_mail_tenant_standing (
     CONSTRAINT internal_mail_tenant_standing_complaints_check CHECK ((complaints >= 0)),
     CONSTRAINT internal_mail_tenant_standing_namespace_check CHECK ((namespace ~ '^t-[0-9a-f]{32}$'::text)),
     CONSTRAINT internal_mail_tenant_standing_notified_revision_check CHECK ((notified_revision >= 0)),
-    CONSTRAINT internal_mail_tenant_standing_reason_check CHECK ((reason = ANY (ARRAY['bounce_rate'::text, 'complaint_rate'::text, 'operator'::text, 'account_abuse'::text]))),
+    CONSTRAINT internal_mail_tenant_standing_reason_check CHECK ((reason = ANY (ARRAY['none'::text, 'bounce_rate'::text, 'complaint_rate'::text, 'operator'::text, 'account_abuse'::text]))),
     CONSTRAINT internal_mail_tenant_standing_revision_check CHECK ((revision >= 1)),
     CONSTRAINT internal_mail_tenant_standing_samples_check CHECK ((samples >= 0)),
-    CONSTRAINT internal_mail_tenant_standing_state_check CHECK ((state = ANY (ARRAY['warned'::text, 'paused'::text, 'suspended'::text, 'held'::text])))
+    CONSTRAINT internal_mail_tenant_standing_state_check CHECK ((state = ANY (ARRAY['ok'::text, 'warned'::text, 'paused'::text, 'suspended'::text, 'held'::text])))
 );
 
 

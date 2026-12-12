@@ -186,10 +186,12 @@ const providers = {
 export const emailAudience = 'gregale:email'
 
 // workloadToken caches the identity endpoint's token until a minute before
-// it expires; a fetch failure is the provider being unavailable.
+// it expires; a fetch failure is the provider being unavailable. The cache
+// survives a snapshot restore while the token names the instance that took
+// the snapshot, so a refused token is dropped (drop) and fetched again.
 function workloadToken(config, fetchImpl) {
   let cached = null
-  return async () => {
+  const get = async () => {
     if (cached && cached.until > Date.now()) return cached.token
     let body
     try {
@@ -205,6 +207,8 @@ function workloadToken(config, fetchImpl) {
     cached = { token: body.access_token, until: Date.now() + Math.max(0, seconds - 60) * 1000 }
     return cached.token
   }
+  get.drop = () => { cached = null }
+  return get
 }
 
 // createMailer returns null when no provider is configured.
@@ -215,14 +219,23 @@ export function createMailer(config, fetchImpl = fetch) {
   return {
     async send(m, idempotencyKey) {
       if (typeof m.to !== 'string' || !m.to.includes('@')) throw new EmailError(400, 'missing_recipient')
-      const request = build(config, m, idempotencyKey, await token())
-      let response
-      try {
-        response = await fetchImpl(request.url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...request.headers }, body: JSON.stringify(request.body), signal: AbortSignal.timeout(limits.emailTimeoutMs), redirect: 'error' })
-      } catch {
-        throw new EmailError(503, 'email_provider_unavailable')
+      const post = async () => {
+        const request = build(config, m, idempotencyKey, await token())
+        let response
+        try {
+          response = await fetchImpl(request.url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...request.headers }, body: JSON.stringify(request.body), signal: AbortSignal.timeout(limits.emailTimeoutMs), redirect: 'error' })
+        } catch {
+          throw new EmailError(503, 'email_provider_unavailable')
+        }
+        await response.arrayBuffer().catch(() => {})
+        return response
       }
-      await response.arrayBuffer().catch(() => {})
+      let response = await post()
+      if (token.drop && (response.status === 401 || response.status === 403)) {
+        // A token cached across a snapshot restore names the old instance.
+        token.drop()
+        response = await post()
+      }
       if (response.status === 429 || response.status >= 500) throw new EmailError(503, 'email_provider_unavailable')
       if (!response.ok) throw new EmailError(502, 'email_provider_rejected')
     },

@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/textproto"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -416,7 +417,7 @@ func parseSubmittedEmail(raw []byte, envelopeFrom string, rcpts []string) (api.S
 	if len(req.Text)+len(req.HTML) > api.InternalMailMaxBodyBytes {
 		return req, "", fmt.Errorf("text and HTML together exceed %d bytes", api.InternalMailMaxBodyBytes)
 	}
-	return req, emailSubmissionKey(msg.Header.Get("Message-Id")), nil
+	return req, emailSubmissionKey(msg.Header.Get("Message-Id"), envelopeFrom, rcpts), nil
 }
 
 var errEmailSubmissionParts = errors.New("only text/plain and text/html parts are supported; attachments are not")
@@ -521,14 +522,24 @@ func (b base64LineReader) Read(p []byte) (int, error) {
 	return len(out), err
 }
 
-// emailSubmissionKey derives the Idempotency-Key from Message-ID, so a
-// mailer that retries after a lost reply does not send twice. apid scopes the
-// key to the sending app.
-func emailSubmissionKey(messageID string) string {
+// emailSubmissionKey derives the Idempotency-Key from Message-ID and the
+// envelope, so a mailer that retries after a lost reply does not send twice,
+// while one message split over several transactions (recipient limit, Bcc
+// per transaction) sends each part. apid scopes the key to the sending app.
+func emailSubmissionKey(messageID, envelopeFrom string, rcpts []string) string {
 	messageID = strings.TrimSpace(messageID)
 	if messageID == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(messageID))
-	return "smtp:" + hex.EncodeToString(sum[:16])
+	sorted := make([]string, len(rcpts))
+	for i, r := range rcpts {
+		sorted[i] = strings.ToLower(r)
+	}
+	sort.Strings(sorted)
+	h := sha256.New()
+	for _, part := range append([]string{messageID, strings.ToLower(envelopeFrom)}, sorted...) {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	return "smtp:" + hex.EncodeToString(h.Sum(nil)[:16])
 }

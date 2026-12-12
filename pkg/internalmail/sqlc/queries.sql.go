@@ -196,7 +196,9 @@ func (q *Queries) Claim(ctx context.Context, db DBTX, arg ClaimParams) (Internal
 }
 
 const clearTenantWarning = `-- name: ClearTenantWarning :exec
-DELETE FROM internal_mail_tenant_standing WHERE namespace=$1 AND state='warned'
+UPDATE internal_mail_tenant_standing SET state='ok', reason='none', samples=0, bounces=0, complaints=0,
+  revision=revision+1, updated_at=now()
+WHERE namespace=$1 AND state='warned'
 `
 
 func (q *Queries) ClearTenantWarning(ctx context.Context, db DBTX, namespace string) error {
@@ -424,11 +426,13 @@ func (q *Queries) DomainDayRecipients(ctx context.Context, db DBTX, arg DomainDa
 }
 
 const dueTenantNamespaces = `-- name: DueTenantNamespaces :many
-SELECT DISTINCT r.namespace FROM internal_mail_recipients r
+SELECT r.namespace FROM internal_mail_recipients r
 WHERE r.namespace LIKE $1::text
   AND ((r.status IN ('queued','deferred') AND r.next_attempt_at<=clock_timestamp())
     OR (r.status='claimed' AND r.lease_until<clock_timestamp()))
   AND NOT EXISTS (SELECT 1 FROM internal_mail_tenant_standing st WHERE st.namespace=r.namespace AND st.state IN ('paused','suspended','held'))
+GROUP BY r.namespace
+ORDER BY min(CASE WHEN r.status='claimed' THEN r.lease_until ELSE r.next_attempt_at END), r.namespace
 LIMIT $2
 `
 
@@ -437,6 +441,9 @@ type DueTenantNamespacesParams struct {
 	Limit  int32
 }
 
+// Tenants with due mail, the one waiting longest first: a tenant served in
+// one pass sorts behind the others in the next, so one busy customer cannot
+// starve the rest past the batch limit.
 func (q *Queries) DueTenantNamespaces(ctx context.Context, db DBTX, arg DueTenantNamespacesParams) ([]string, error) {
 	rows, err := db.Query(ctx, dueTenantNamespaces, arg.Prefix, arg.Limit)
 	if err != nil {
@@ -464,7 +471,7 @@ ON CONFLICT (namespace) DO UPDATE SET state=EXCLUDED.state, reason=EXCLUDED.reas
   bounces=EXCLUDED.bounces, complaints=EXCLUDED.complaints,
   revision=internal_mail_tenant_standing.revision + CASE WHEN internal_mail_tenant_standing.state=EXCLUDED.state THEN 0 ELSE 1 END,
   updated_at=now()
-WHERE internal_mail_tenant_standing.state='warned'
+WHERE internal_mail_tenant_standing.state IN ('ok','warned')
 RETURNING namespace, state, reason, samples, bounces, complaints, revision, notified_revision, updated_at
 `
 
@@ -479,6 +486,8 @@ type EscalateTenantStandingParams struct {
 
 // Automatic evaluation only raises a tenant to warned or paused; it never
 // lowers paused, suspended or held. A repeat warning refreshes the counts.
+// Every state change raises the revision, so a later escalation is never
+// mistaken for an earlier one.
 func (q *Queries) EscalateTenantStanding(ctx context.Context, db DBTX, arg EscalateTenantStandingParams) (InternalMailTenantStanding, error) {
 	row := db.QueryRow(ctx, escalateTenantStanding,
 		arg.Namespace,
@@ -610,7 +619,8 @@ INSERT INTO internal_mail_tenant_standing(namespace,state,reason)
 VALUES ($1, $2::text, $3::text)
 ON CONFLICT (namespace) DO UPDATE SET state=EXCLUDED.state, reason=EXCLUDED.reason,
   revision=internal_mail_tenant_standing.revision+1, updated_at=now()
-WHERE internal_mail_tenant_standing.state IS DISTINCT FROM EXCLUDED.state OR internal_mail_tenant_standing.reason IS DISTINCT FROM EXCLUDED.reason
+WHERE (internal_mail_tenant_standing.state IS DISTINCT FROM EXCLUDED.state OR internal_mail_tenant_standing.reason IS DISTINCT FROM EXCLUDED.reason)
+  AND (EXCLUDED.state='suspended' OR internal_mail_tenant_standing.state<>'suspended')
 RETURNING namespace, state, reason, samples, bounces, complaints, revision, notified_revision, updated_at
 `
 
@@ -620,7 +630,8 @@ type HoldTenantStandingParams struct {
 	Reason    string
 }
 
-// An operator suspension or an account abuse hold replaces any standing.
+// An operator suspension replaces any standing; an account abuse hold
+// replaces any but a suspension, which only an operator lifts.
 func (q *Queries) HoldTenantStanding(ctx context.Context, db DBTX, arg HoldTenantStandingParams) (InternalMailTenantStanding, error) {
 	row := db.QueryRow(ctx, holdTenantStanding, arg.Namespace, arg.State, arg.Reason)
 	var i InternalMailTenantStanding
@@ -944,6 +955,23 @@ func (q *Queries) RecoverSubmissions(ctx context.Context, db DBTX, namespace str
 	return err
 }
 
+const releasePoolDay = `-- name: ReleasePoolDay :exec
+UPDATE internal_mail_pool_days SET reserved=reserved-1
+WHERE pool=$1::text AND day=$2::date AND reserved>0
+`
+
+type ReleasePoolDayParams struct {
+	Pool string
+	Day  pgtype.Date
+}
+
+// Returns a reservation an attempt did not use, so retries and refused
+// attempts do not use up a warming pool's day.
+func (q *Queries) ReleasePoolDay(ctx context.Context, db DBTX, arg ReleasePoolDayParams) error {
+	_, err := db.Exec(ctx, releasePoolDay, arg.Pool, arg.Day)
+	return err
+}
+
 const reportMessageDomain = `-- name: ReportMessageDomain :one
 SELECT d.name FROM internal_mail_messages m
 JOIN internal_mail_domains d ON d.id=m.domain_id AND d.namespace=m.namespace
@@ -987,7 +1015,7 @@ const reservePoolDay = `-- name: ReservePoolDay :one
 INSERT INTO internal_mail_pool_days(pool,day,reserved) VALUES ($1::text, (now() AT TIME ZONE 'UTC')::date, 1)
 ON CONFLICT (pool,day) DO UPDATE SET reserved=internal_mail_pool_days.reserved+1
 WHERE internal_mail_pool_days.reserved < $2::bigint
-RETURNING reserved
+RETURNING day
 `
 
 type ReservePoolDayParams struct {
@@ -995,15 +1023,17 @@ type ReservePoolDayParams struct {
 	Cap  int64
 }
 
-func (q *Queries) ReservePoolDay(ctx context.Context, db DBTX, arg ReservePoolDayParams) (int64, error) {
+func (q *Queries) ReservePoolDay(ctx context.Context, db DBTX, arg ReservePoolDayParams) (pgtype.Date, error) {
 	row := db.QueryRow(ctx, reservePoolDay, arg.Pool, arg.Cap)
-	var reserved int64
-	err := row.Scan(&reserved)
-	return reserved, err
+	var day pgtype.Date
+	err := row.Scan(&day)
+	return day, err
 }
 
 const resumeTenantStanding = `-- name: ResumeTenantStanding :execrows
-DELETE FROM internal_mail_tenant_standing WHERE namespace=$1 AND revision=$2::bigint
+UPDATE internal_mail_tenant_standing SET state='ok', reason='none', samples=0, bounces=0, complaints=0,
+  revision=revision+1, updated_at=now()
+WHERE namespace=$1 AND revision=$2::bigint AND state<>'ok'
 `
 
 type ResumeTenantStandingParams struct {
@@ -1344,7 +1374,7 @@ func (q *Queries) TenantStandingForUpdate(ctx context.Context, db DBTX, namespac
 
 const tenantStandings = `-- name: TenantStandings :many
 SELECT namespace, state, reason, samples, bounces, complaints, revision, notified_revision, updated_at FROM internal_mail_tenant_standing
-WHERE namespace > $1::text AND state <> 'warned'
+WHERE namespace > $1::text AND state NOT IN ('ok','warned')
 ORDER BY namespace LIMIT $2
 `
 

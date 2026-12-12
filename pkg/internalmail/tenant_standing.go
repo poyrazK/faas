@@ -69,11 +69,17 @@ func blockingStanding(state string) bool {
 
 func standingRow(r q.InternalMailTenantStanding) TenantStanding {
 	updated := r.UpdatedAt.Time
-	return TenantStanding{Namespace: r.Namespace, State: r.State, Reason: r.Reason, Samples: r.Samples, Bounces: r.Bounces,
+	reason := r.Reason
+	if reason == "none" {
+		reason = ""
+	}
+	return TenantStanding{Namespace: r.Namespace, State: r.State, Reason: reason, Samples: r.Samples, Bounces: r.Bounces,
 		Complaints: r.Complaints, Revision: r.Revision, UpdatedAt: &updated}
 }
 
-// standing reads a tenant's standing; a tenant without a row is "ok".
+// standing reads a tenant's standing; a tenant without a row is "ok". A
+// cleared or resumed standing keeps its row, in state ok, so revisions only
+// rise.
 func (s *PGStore) standing(ctx context.Context, db q.DBTX, namespace string) (TenantStanding, error) {
 	r, err := s.queries.TenantStanding(ctx, db, namespace)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -212,7 +218,7 @@ func (s *Service) ResumeTenant(ctx context.Context, namespace string, input Tena
 		if n != 1 {
 			return nil, ErrStandingRevision
 		}
-		return TenantStanding{Namespace: namespace, State: "ok"}, nil
+		return store.standing(ctx, tx, namespace)
 	})
 }
 
@@ -301,16 +307,12 @@ const TenantStandingsPath = TenantPath + "/standings"
 
 // postTenantHold is apid's account abuse hold: the tenant's queued mail
 // waits and new sends are refused until an operator resumes it. Holding a
-// held tenant is a no-op; an operator suspension stays a suspension.
+// held tenant is a no-op; an operator suspension stays a suspension
+// (HoldTenantStanding refuses to replace one, atomically).
 func (s *Service) postTenantHold(w http.ResponseWriter, r *http.Request) {
 	store, ok := s.Store.(*PGStore)
 	if !ok || s.tenantNamespace == "" {
 		respond(w, nil, ErrInvalid, 0)
-		return
-	}
-	current, err := store.standing(r.Context(), store.pool, store.namespace)
-	if err != nil || current.State == api.CustomerEmailStandingSuspended {
-		respond(w, current, err, http.StatusOK)
 		return
 	}
 	st, err := store.holdStanding(r.Context(), store.pool, store.namespace, api.CustomerEmailStandingHeld, "account_abuse")
