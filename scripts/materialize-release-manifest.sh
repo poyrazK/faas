@@ -13,13 +13,14 @@ TEMPLATE=""
 GIT_SHA=""
 OUTPUT=""
 BUILDER_BASE_DIGEST=""
+AGENT_BASE_DIGEST=""
 RUNTIME_BASES_ENV=""
 KERNEL_DIGEST=""
 FIRECRACKER_DIGEST=""
 
 usage() {
   cat >&2 <<'USAGE'
-usage: materialize-release-manifest.sh --git-sha SHA --output PATH --runtime-bases-env PATH [--template PATH (default: the one deploy/manifest/production/release-template names)] [--builder-base-digest DIGEST] [--kernel-digest DIGEST] [--firecracker-digest DIGEST]
+usage: materialize-release-manifest.sh --git-sha SHA --output PATH --runtime-bases-env PATH [--template PATH (default: the one deploy/manifest/production/release-template names)] [--builder-base-digest DIGEST] [--agent-base-digest DIGEST] [--kernel-digest DIGEST] [--firecracker-digest DIGEST]
 USAGE
 }
 
@@ -43,6 +44,11 @@ while [[ $# -gt 0 ]]; do
     --builder-base-digest)
       [[ $# -ge 2 ]] || { usage; exit 2; }
       BUILDER_BASE_DIGEST=$2
+      shift 2
+      ;;
+    --agent-base-digest)
+      [[ $# -ge 2 ]] || { usage; exit 2; }
+      AGENT_BASE_DIGEST=$2
       shift 2
       ;;
     --runtime-bases-env)
@@ -94,6 +100,14 @@ if [[ -n "$BUILDER_BASE_DIGEST" && ! "$BUILDER_BASE_DIGEST" =~ ^(sha256:)?[0-9a-
   exit 2
 fi
 BUILDER_BASE_DIGEST="${BUILDER_BASE_DIGEST#sha256:}"
+# ADR-20261027090010 §2: the agent base the release was built with. The
+# field is optional in the manifest, so a template without it gains one
+# right after release.git_sha.
+if [[ -n "$AGENT_BASE_DIGEST" && ! "$AGENT_BASE_DIGEST" =~ ^(sha256:)?[0-9a-f]{64}$ ]]; then
+  echo "materialize-release-manifest: --agent-base-digest must be a sha256 digest" >&2
+  exit 2
+fi
+AGENT_BASE_DIGEST="${AGENT_BASE_DIGEST#sha256:}"
 if [[ -n "$KERNEL_DIGEST" && ! "$KERNEL_DIGEST" =~ ^(sha256:)?[0-9a-f]{64}$ ]]; then
   echo "materialize-release-manifest: --kernel-digest must be a sha256 digest" >&2
   exit 2
@@ -136,8 +150,18 @@ tmp=$(mktemp "${OUTPUT}.tmp.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 
 release_id="pre-1.0-${GIT_SHA:0:8}"
+# Whether the template's release section already pins an agent base: the
+# override then replaces that line instead of inserting one.
+template_has_agent_base=$(awk '
+  /^release:[[:space:]]*$/ { in_release = 1; next }
+  in_release && /^[^[:space:]#]/ { in_release = 0 }
+  in_release && /^  agent_base_digest:[[:space:]]/ { n++ }
+  END { print n + 0 }
+' "$TEMPLATE")
 awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
   -v builder_base_digest="$BUILDER_BASE_DIGEST" \
+  -v agent_base_digest="$AGENT_BASE_DIGEST" \
+  -v template_has_agent_base="$template_has_agent_base" \
   -v kernel_digest="$KERNEL_DIGEST" \
   -v firecracker_digest="$FIRECRACKER_DIGEST" \
   -v minimal_ref="$MINIMAL_REF" \
@@ -158,6 +182,7 @@ awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
     release_ids = 0
     release_shas = 0
     builder_base_digests = 0
+    agent_base_digests = 0
     runtime_base_refs = 0
   }
   /^release:[[:space:]]*$/ {
@@ -177,6 +202,15 @@ awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
   in_release && /^  git_sha:[[:space:]]/ {
     print "  git_sha: " release_sha
     release_shas++
+    if (agent_base_digest != "" && !template_has_agent_base) {
+      print "  agent_base_digest: " agent_base_digest
+      agent_base_digests++
+    }
+    next
+  }
+  in_release && agent_base_digest != "" && /^  agent_base_digest:[[:space:]]/ {
+    print "  agent_base_digest: " agent_base_digest
+    agent_base_digests++
     next
   }
   in_release && builder_base_digest != "" && /^  builder_base_digest:[[:space:]]/ {
@@ -244,6 +278,9 @@ awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
     }
     if (builder_base_digest != "" && builder_base_digests != 1) {
       fail("template must contain one indented release.builder_base_digest when an override is supplied")
+    }
+    if (agent_base_digest != "" && agent_base_digests != 1) {
+      fail("template must contain at most one indented release.agent_base_digest")
     }
     if (kernel_digest != "" && kernel_digests != 1) {
       fail("template must contain one indented release.kernel_digest when an override is supplied")

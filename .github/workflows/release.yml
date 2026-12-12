@@ -977,6 +977,113 @@ jobs:
           echo "BUILDER_BASE_DIGEST=$BUILDER_BASE_DIGEST" >> "$GITHUB_ENV"
           echo "resolved builder-base source=$BUILDER_SOURCE_SHA amd64_digest=$BUILDER_BASE_DIGEST"
 
+      # ADR-20261027090010 §2: pin the agent base (sandbox sessions' drive0)
+      # this release was built with. Compute join renders it into imaged's
+      # FAAS_AGENT_BASE_REF; group_vars' imaged_agent_base_ref stays the
+      # fallback for a manifest that carries none. images.yml publishes
+      # agent-base:sha-<commit> with the other bases, so walk first-parent
+      # history to the newest commit that changed the image's own inputs
+      # (every path below is in images.yml's bases filter). Workflow and scan
+      # script edits republish byte-equivalent images and are left out, so
+      # nodes do not refetch the 3.75 GB base for them.
+      - name: Resolve the immutable agent-base child digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_SHA: ${{ github.sha }}
+          IMAGE_NAME: ghcr.io/poyrazk/agent-base
+          IMAGE_WAIT_ATTEMPTS: "60"
+          IMAGE_WAIT_SECONDS: "30"
+          CONFIG_DIR: ${{ runner.temp }}/crane-config
+        run: |
+          set -euo pipefail
+          AGENT_SOURCE_SHA="$(git log --first-parent --format='%H' -n 1 "$GIT_SHA" -- \
+            images/agent-base.Dockerfile \
+            images/agent-base/ \
+            images/install-docker-engine.sh \
+            pkg/agentpresets/presets.json \
+            images/Dockerfile.lock)"
+          [[ "$AGENT_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::could not find an agent-base source commit in release history" >&2
+            exit 1
+          }
+          REF="${IMAGE_NAME}:sha-${AGENT_SOURCE_SHA}"
+
+          # Wait for that commit's images.yml run, but judge only its
+          # agent-base job: it builds, scans, smokes, promotes and attests
+          # agent-base:sha-<commit>. The run's other bases must not hold
+          # every release on an unrelated failed image.
+          JOB_NAME="agent-base (linux/amd64)"
+          IMAGE_JOB_SUCCEEDED=false
+          for attempt in $(seq 1 "$IMAGE_WAIT_ATTEMPTS"); do
+            RUN_JSON="$(gh api --method GET \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/images.yml/runs" \
+              -f branch=main \
+              -f event=push \
+              -f head_sha="$AGENT_SOURCE_SHA" \
+              -f per_page=100 \
+              | jq -c --arg sha "$AGENT_SOURCE_SHA" \
+                '[.workflow_runs[] | select(.head_sha == $sha)] | sort_by(.id) | last // empty | {id, status, url: .html_url}')"
+            if [[ -n "$RUN_JSON" ]]; then
+              RUN_ID="$(jq -r '.id' <<< "$RUN_JSON")"
+              RUN_STATUS="$(jq -r '.status' <<< "$RUN_JSON")"
+              RUN_URL="$(jq -r '.url' <<< "$RUN_JSON")"
+              JOB_JSON="$(gh api --paginate \
+                "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+                | jq -c --arg name "$JOB_NAME" '.jobs[] | select(.name == $name) | {status, conclusion, url: .html_url}' \
+                | tail -n 1)"
+              if [[ -n "$JOB_JSON" && "$(jq -r '.status' <<< "$JOB_JSON")" == completed ]]; then
+                JOB_CONCLUSION="$(jq -r '.conclusion // empty' <<< "$JOB_JSON")"
+                JOB_URL="$(jq -r '.url' <<< "$JOB_JSON")"
+                if [[ "$JOB_CONCLUSION" == success ]]; then
+                  echo "agent-base publisher job succeeded: $JOB_URL"
+                  IMAGE_JOB_SUCCEEDED=true
+                  break
+                fi
+                echo "::error::agent-base publisher job for $AGENT_SOURCE_SHA finished with $JOB_CONCLUSION: $JOB_URL" >&2
+                exit 1
+              fi
+              if [[ -z "$JOB_JSON" && "$RUN_STATUS" == completed ]]; then
+                echo "::error::images.yml run $RUN_URL for $AGENT_SOURCE_SHA has no $JOB_NAME job" >&2
+                exit 1
+              fi
+              echo "waiting for $JOB_NAME in $RUN_URL ($RUN_STATUS)"
+            else
+              echo "waiting for images.yml publisher for agent-base source $AGENT_SOURCE_SHA"
+            fi
+            if [[ "$attempt" -lt "$IMAGE_WAIT_ATTEMPTS" ]]; then
+              sleep "$IMAGE_WAIT_SECONDS"
+            fi
+          done
+          [[ "$IMAGE_JOB_SUCCEEDED" == true ]] || {
+            echo "::error::timed out waiting for images.yml to publish agent-base source $AGENT_SOURCE_SHA" >&2
+            exit 1
+          }
+
+          MANIFEST_JSON=""
+          for attempt in $(seq 1 12); do
+            if MANIFEST_JSON="$(DOCKER_CONFIG="$CONFIG_DIR" crane manifest "$REF" 2>/tmp/crane-agent-manifest-error)"; then
+              break
+            fi
+            if [[ "$attempt" == 12 ]]; then
+              cat /tmp/crane-agent-manifest-error >&2
+              exit 1
+            fi
+            echo "waiting for GHCR manifest $REF (attempt $attempt/12)"
+            sleep 5
+          done
+          AGENT_BASE_DIGEST="$(jq -er \
+            '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest] |
+             if length == 1 then .[0] else error("expected exactly one linux/amd64 agent-base manifest") end' \
+            <<< "$MANIFEST_JSON")"
+          [[ "$AGENT_BASE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            echo "::error::agent-base child digest is invalid for $REF" >&2
+            exit 1
+          }
+          AGENT_BASE_DIGEST="${AGENT_BASE_DIGEST#sha256:}"
+          echo "AGENT_SOURCE_SHA=$AGENT_SOURCE_SHA" >> "$GITHUB_ENV"
+          echo "AGENT_BASE_DIGEST=$AGENT_BASE_DIGEST" >> "$GITHUB_ENV"
+          echo "resolved agent-base source=$AGENT_SOURCE_SHA amd64_digest=$AGENT_BASE_DIGEST"
+
       - name: Resolve the immutable runtime-base contract
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1097,7 +1204,8 @@ jobs:
           OUT_DIR: ${{ runner.temp }}/gregale-release
         run: |
           set -euo pipefail
-          refs=("ghcr.io/poyrazk/builder-base@sha256:${BUILDER_BASE_DIGEST}")
+          refs=("ghcr.io/poyrazk/builder-base@sha256:${BUILDER_BASE_DIGEST}"
+                "ghcr.io/poyrazk/agent-base@sha256:${AGENT_BASE_DIGEST}")
           while IFS='=' read -r _ ref; do
             refs+=("$ref")
           done < "$OUT_DIR/runtime-bases.env"
@@ -1226,6 +1334,7 @@ jobs:
           scripts/materialize-release-manifest.sh \
             --git-sha "$GIT_SHA" \
             --builder-base-digest "$BUILDER_BASE_DIGEST" \
+            --agent-base-digest "$AGENT_BASE_DIGEST" \
             --kernel-digest "$KERNEL_DIGEST" \
             --firecracker-digest "$FIRECRACKER_DIGEST" \
             --runtime-bases-env "$OUT_DIR/runtime-bases.env" \
@@ -1250,7 +1359,8 @@ jobs:
           work="$RUNNER_TEMP/base-provenance"
           mkdir -p "$work"
           tar -xzf "$OUT_DIR/release.tar.gz" -C "$work" imaged sigstore-trusted-root.json
-          args=(--ref "ghcr.io/poyrazk/builder-base@sha256:${BUILDER_BASE_DIGEST}")
+          args=(--ref "ghcr.io/poyrazk/builder-base@sha256:${BUILDER_BASE_DIGEST}"
+                --ref "ghcr.io/poyrazk/agent-base@sha256:${AGENT_BASE_DIGEST}")
           while IFS='=' read -r _ ref; do
             args+=(--ref "$ref")
           done < "$OUT_DIR/runtime-bases.env"
