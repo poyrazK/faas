@@ -156,6 +156,15 @@ and branch, and refuses pull request runs. A run longer than an hour
 exchanges again. The workflow `connect` writes does all of this; commit it
 to the trusted branch.
 
+A run can use fewer of the connection's scopes than it has. Add `scopes` to
+the exchange, or set `GREGALE_RUN_SCOPES` in the workflow, to a list of the
+connection's scopes, such as `sandboxes:write` for a job that only runs
+sandboxes. The token keeps `agent` and `apps:read`, and gets each listed scope
+only while the connection still has it; the response's `scopes` say what it
+got. Asking for a scope the connection lacks is refused, so a run can never
+widen its connection. Work a request starts (a scheduled release, an approved
+request) still runs as the connection.
+
 `--key` stores an agent key as the repository secret `GREGALE_AGENT_KEY`
 instead. Rerunning `--ci --force` on a repository with that secret switches it
 to keyless: it deletes the secret and revokes the repository's earlier CI

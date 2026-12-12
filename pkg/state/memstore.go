@@ -877,6 +877,7 @@ type MemStore struct {
 	jobs                     map[string]Job
 	jobRuns                  map[string]JobRun
 	jobTasks                 map[string]map[int]JobTask // run_id → task_index → task
+	jobPrefix                *memJobPrefixState         // ADR-20261211103408, lazily created
 	jobTaskAttempts          map[string]map[int]map[int]JobTaskAttempt
 	scheduleOccurrences      map[string]ScheduleOccurrence
 	jobMaterializationClaims map[string]jobMaterializationClaim
@@ -2623,6 +2624,7 @@ func (m *MemStore) AuthenticateOIDCBearer(_ context.Context, hash []byte) (Accou
 			return acct, k, err
 		}
 		k.AgentRunTokenID = row.ID
+		k.Scopes = api.NarrowAgentRunScopes(slices.Clone(k.Scopes), row.AgentScopes)
 		return acct, k, nil
 	}
 	return acct, row.ToAPIKey(), nil
@@ -2818,6 +2820,7 @@ func (m *MemStore) InsertOIDCExchangedToken(_ context.Context, t *OIDCExchangedT
 	if len(row.Scopes) == 0 {
 		row.Scopes = []string{api.ScopeDeployWrite}
 	}
+	row.AgentScopes = slices.Clone(t.AgentScopes)
 	row.TokenHash = storedCredential(credTagOIDCToken, t.TokenHash)
 	m.oidcExchangedTokens[hex.EncodeToString(row.TokenHash)] = row
 	return t.ID, nil

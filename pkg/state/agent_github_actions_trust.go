@@ -31,6 +31,9 @@ type AgentGitHubActionsTrust struct {
 	Ref       string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// KeyScopes are the agent key's scopes as AgentGitHubActionsTrust read
+	// them: what a run may narrow itself to (amendment 1). Put leaves it nil.
+	KeyScopes []string
 }
 
 // WorkflowRef is the workflow_ref claim a run of the pinned workflow on the
@@ -108,7 +111,13 @@ func (s *PgStore) AgentGitHubActionsTrust(ctx context.Context, keyID string) (Ag
 	if err != nil {
 		return AgentGitHubActionsTrust{}, mapErr(err)
 	}
-	return agentGitHubActionsTrustFromRow(row), nil
+	t := agentGitHubActionsTrustFromRow(sqlc.AgentGithubActionsTrust{
+		KeyID: row.KeyID, AccountID: row.AccountID, Repository: row.Repository, RepositoryID: row.RepositoryID,
+		RepositoryOwnerID: row.RepositoryOwnerID, WorkflowPath: row.WorkflowPath, Ref: row.Ref,
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	})
+	t.KeyScopes = row.KeyScopes
+	return t, nil
 }
 
 func (m *MemStore) PutAgentGitHubActionsTrust(_ context.Context, t AgentGitHubActionsTrust) (AgentGitHubActionsTrust, error) {
@@ -137,9 +146,11 @@ func (m *MemStore) AgentGitHubActionsTrust(_ context.Context, keyID string) (Age
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, ok := m.agentGitHubActionsTrusts[keyID]
-	if _, keyExists := m.keys[keyID]; !ok || !keyExists {
+	k, keyExists := m.keys[keyID]
+	if !ok || !keyExists {
 		return AgentGitHubActionsTrust{}, ErrNotFound
 	}
+	t.KeyScopes = slices.Clone(k.Scopes)
 	return t, nil
 }
 

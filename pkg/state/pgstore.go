@@ -575,15 +575,16 @@ func (s *PgStore) AuthenticateOIDCBearer(ctx context.Context, hash []byte) (Acco
 	}
 	tok := oidcExchangedTokenFromRow(row)
 	if tok.AgentKeyID != "" {
-		return s.authenticateAgentRunToken(ctx, tok.ID, row.AgentKeyHash)
+		return s.authenticateAgentRunToken(ctx, tok, row.AgentKeyHash)
 	}
 	return acct, tok.ToAPIKey(), nil
 }
 
 // authenticateAgentRunToken authenticates a keyless CI run token as its agent
 // key (ADR-20261211105719): the key's own revocation and expiry apply, and the
-// principal is the key, marked with the token it came through.
-func (s *PgStore) authenticateAgentRunToken(ctx context.Context, tokenID string, keyHash []byte) (Account, APIKey, error) {
+// principal is the key, marked with the token it came through and narrowed to
+// the scopes the run asked for (amendment 1).
+func (s *PgStore) authenticateAgentRunToken(ctx context.Context, tok *OIDCExchangedToken, keyHash []byte) (Account, APIKey, error) {
 	if len(keyHash) == 0 {
 		return Account{}, APIKey{}, ErrNotFound
 	}
@@ -598,7 +599,8 @@ func (s *PgStore) authenticateAgentRunToken(ctx context.Context, tokenID string,
 	if err := s.refuseUnusableKey(ctx, key); err != nil {
 		return Account{}, refusedKey(key.ID, key.AccountID), err
 	}
-	key.AgentRunTokenID = tokenID
+	key.AgentRunTokenID = tok.ID
+	key.Scopes = api.NarrowAgentRunScopes(key.Scopes, tok.AgentScopes)
 	return acct, key, nil
 }
 
@@ -777,17 +779,18 @@ func (s *PgStore) InsertOIDCExchangedToken(ctx context.Context, t *OIDCExchanged
 	}
 	q := sqlc.New()
 	row, err := q.InsertOIDCExchangedToken(ctx, s.pool, sqlc.InsertOIDCExchangedTokenParams{
-		AccountID:  pgtypeFromUUID(accountUUID),
-		TokenHash:  storedCredential(credTagOIDCToken, t.TokenHash),
-		Scopes:     scopes,
-		ExpiresAt:  pgtypeFromTime(t.ExpiresAt),
-		IssuerUrl:  t.IssuerURL,
-		Subject:    t.Subject,
-		Audience:   t.Audience,
-		Jti:        pgtype.Text{String: t.JTI, Valid: t.JTI != ""},
-		GithubPush: githubPush,
-		AppID:      oidcBearerAppID(t.AppID),
-		AgentKeyID: oidcBearerAppID(t.AgentKeyID),
+		AccountID:   pgtypeFromUUID(accountUUID),
+		TokenHash:   storedCredential(credTagOIDCToken, t.TokenHash),
+		Scopes:      scopes,
+		ExpiresAt:   pgtypeFromTime(t.ExpiresAt),
+		IssuerUrl:   t.IssuerURL,
+		Subject:     t.Subject,
+		Audience:    t.Audience,
+		Jti:         pgtype.Text{String: t.JTI, Valid: t.JTI != ""},
+		GithubPush:  githubPush,
+		AppID:       oidcBearerAppID(t.AppID),
+		AgentKeyID:  oidcBearerAppID(t.AgentKeyID),
+		AgentScopes: t.AgentScopes,
 	})
 	if err != nil {
 		return "", err
@@ -32745,19 +32748,20 @@ func oidcExchangedTokenFromRow(row sqlc.GetOIDCExchangedTokenByHashRow) *OIDCExc
 	var githubPush GitHubPushRunIdentity
 	_ = json.Unmarshal(row.GithubPush, &githubPush)
 	return &OIDCExchangedToken{
-		GitHubPush: githubPush,
-		ID:         uuidFromPgtype(row.ID).String(),
-		AccountID:  uuidFromPgtype(row.AccountID).String(),
-		TokenHash:  row.TokenHash,
-		Scopes:     row.Scopes,
-		ExpiresAt:  timeFromPgtype(row.ExpiresAt),
-		IssuerURL:  row.IssuerUrl,
-		Subject:    row.Subject,
-		Audience:   row.Audience,
-		JTI:        row.Jti,
-		CreatedAt:  timeFromPgtype(row.CreatedAt),
-		AppID:      row.AppID,
-		AgentKeyID: row.AgentKeyID,
+		GitHubPush:  githubPush,
+		ID:          uuidFromPgtype(row.ID).String(),
+		AccountID:   uuidFromPgtype(row.AccountID).String(),
+		TokenHash:   row.TokenHash,
+		Scopes:      row.Scopes,
+		ExpiresAt:   timeFromPgtype(row.ExpiresAt),
+		IssuerURL:   row.IssuerUrl,
+		Subject:     row.Subject,
+		Audience:    row.Audience,
+		JTI:         row.Jti,
+		CreatedAt:   timeFromPgtype(row.CreatedAt),
+		AppID:       row.AppID,
+		AgentKeyID:  row.AgentKeyID,
+		AgentScopes: row.AgentScopes,
 	}
 }
 

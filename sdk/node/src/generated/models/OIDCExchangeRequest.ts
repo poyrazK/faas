@@ -35,6 +35,10 @@ export type OIDCExchangeRequest = {
    * The agent connection (its API key id) the `agent` capability exchanges for. Only with capability `agent`.
    */
   connection?: string;
+  /**
+   * Narrows the `agent` run token to these of the connection's scopes. Each must be one the connection has; the token always keeps `agent` and `apps:read`. Omit to keep all of the connection's scopes. Only with capability `agent`.
+   */
+  scopes?: Array<string>;
   browser_check?: PreviewBrowserCheckRequest;
   production_smoke?: GitHubProductionSmokeReport;
   deployment_check?: StagedDeploymentCheckRequest;
