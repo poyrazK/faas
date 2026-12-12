@@ -14,137 +14,59 @@ trade-off is that the **first request to a parked app pays the
 wake cost**. Subsequent requests hit the warm instance at normal
 latency.
 
+## Guides
+
+- [Set how long an app stays up](scale-to-zero-idle-timeout.md)
+- [Keep instances warm](scale-to-zero-keep-warm.md)
+- [Make the first request after a wake faster](scale-to-zero-faster-wakes.md)
+- [Reconnect after a wake](scale-to-zero-reconnect-after-wake.md)
+- [Run code before a snapshot](scale-to-zero-before-snapshot.md)
+- [Wake the services an app calls](service-wake-ahead.md)
+
 ## Refresh application state after restore
 
-If your app needs to reconnect a client or refresh an in-memory resource after
-snapshot restore, configure an `after_restore` hook in `gregale.yaml`:
-
-```yaml
-lifecycle:
-  after_restore:
-    path: /internal/after-restore
-    timeout_ms: 500
-```
-
-Gregale sends one `POST` to that path on the restored app's loopback listener
-after repairing the guest clock and entropy. Return any 2xx status to allow
-readiness. A timeout or other status rejects that restored instance and falls
-back to a fresh cold boot. The hook runs on restore and when a
-[frozen instance](#frozen-instances) resumes, not on cold boot.
-The path must start with `/`; timeout defaults to 500 ms and can be at most
-2 seconds. This feature applies to request and service apps.
-
-Make the handler idempotent and require both a loopback peer address and the
-`X-Faas-After-Restore: 1` request header. Gregale strips inbound `x-faas-*`
-headers at the public proxy, preventing a public caller from supplying that
-marker. The hook's work adds to wake latency, so keep it short. Redeploy after
-changing the lifecycle configuration; existing snapshots retain the manifest
-from their deployment.
-
-A Node or Python function can declare these hooks as methods in its handler
-file instead; the deploy wires them for you
-([snapshot hooks](functions.md#snapshot-hooks)).
+A restored instance starts with the connections and values it held when the
+snapshot was taken. Declare an `after_restore` hook in `gregale.yaml` to
+refresh them: Gregale sends one loopback `POST` with `X-Faas-After-Restore: 1`
+after repairing the guest clock and entropy, and a 2xx lets the instance serve.
+A timeout (default 500 ms, at most 2 seconds) or another status discards the
+instance and falls back to a cold boot. The hook runs on restore and when a
+[frozen instance](#frozen-instances) resumes, not on cold boot, and applies to
+request and service apps. Redeploy after changing it; existing snapshots keep
+the manifest from their deployment. A Node or Python function can declare the
+hooks in its handler file ([snapshot hooks](functions.md#snapshot-hooks)).
+See [Reconnect after a wake](scale-to-zero-reconnect-after-wake.md).
 
 ## Prepare application state before a snapshot
 
-If your app must flush or release in-memory state before Gregale captures a
-new init snapshot, add a `before_checkpoint` hook:
-
-```yaml
-lifecycle:
-  before_checkpoint:
-    path: /internal/before-checkpoint
-    timeout_ms: 500
-  after_restore:
-    path: /internal/after-restore
-    timeout_ms: 500
-```
-
-Gregale sends one loopback `POST` with `X-Faas-Before-Checkpoint: 1` and no
-body before pausing the guest. Return 2xx to allow capture. The timeout
-defaults to 500 ms and can be at most 2 seconds. The path must start with
-`/`. This hook runs only for a new terminal init snapshot, not when Gregale
-reuses an existing snapshot. It applies to request and service apps. Make
-the handler idempotent because a failed capture may be retried, and check
-both the loopback peer address and the header.
-
-If the callback fails during the first capture, the deployment fails with
-`before_checkpoint_failed`. If it fails on a later park, no new snapshot is
-published and the instance stops. `gregale app wake-timeline <slug> <wake-id>`
-shows `wake.park_failed` with that closed reason; `gregale logs <slug>` shows
-the guest's HTTP or timeout cause. Other capture failures appear as
-`snapshot_failed` in the timeline. Enabling `before_checkpoint` disables
-warm-tier snapshot captures because that capture resumes the same guest
-afterward.
-
-If the callback closes connections or clears state, use `after_restore` to
-reopen or rebuild them before the restored instance serves traffic. State
-created during boot, such as cached credentials or IDs, is copied into every
-instance restored from that snapshot. Refresh values that must be unique or
-current after restore. Gregale repairs the guest clock and kernel entropy
-before running `after_restore`, but cannot refresh application-held values.
+A `before_checkpoint` hook lets your app flush or release in-memory state
+before Gregale captures a new init snapshot. Gregale sends one loopback `POST`
+with `X-Faas-Before-Checkpoint: 1`; a 2xx allows the capture. It runs only for
+a new snapshot, not when one is reused, and turns off warm-tier captures. If it
+fails on the first capture the deployment fails with
+`before_checkpoint_failed`; on a later park no snapshot is published and the
+instance stops (`wake.park_failed` in `gregale app wake-timeline`). State
+created during boot is copied into every restored instance, so refresh values
+that must be unique in `after_restore`. See
+[Run code before a snapshot](scale-to-zero-before-snapshot.md).
 
 ### SDK helpers for the hooks
 
-The Go, Node and Python SDKs serve both hooks for you. They answer only
-loopback `POST`s with the marker header, run your callbacks in order within
-1.5 s (under the 2-second limit), and run overlapping deliveries once.
-Each has a helper that closes a pool's idle connections on both hooks. Those
-sockets point at connections the database closed while the instance was
-parked or frozen; closing them is local and fast, and the pool opens fresh
-ones on demand. Gregale itself resets an app's outbound connections before it
-takes a snapshot and again on a restore, so a restored instance's inherited
-sockets fail at once instead of hanging, and the database frees the
-snapshot's sessions immediately. A full reconnect inside `after_restore` can take longer than
-the limit.
-
-```go
-hooks := faas.NewLifecycleHooks()
-hooks.RecycleIdleConnections(db, 10) // *sql.DB and its usual idle size
-http.ListenAndServe(":"+os.Getenv("PORT"), hooks.Middleware(mux))
-```
-
-```js
-import {LifecycleHooks} from '@gregale/sdk-node/lifecycle/runtime';
-const hooks = new LifecycleHooks();
-hooks.onAfterRestore(() => cache.clear());
-app.use(hooks.middleware()); // or: hooks.handle(req, res) in a plain http server
-```
-
-```python
-from gregale.lifecycle_runtime import LifecycleHooks
-hooks = LifecycleHooks()
-hooks.recycle_sqlalchemy(engine)  # or hooks.expire_asyncpg(pool)
-app = hooks.asgi(app)             # hooks.wsgi(app) for Flask or Django
-```
-
-The helpers use `/internal/before-checkpoint` and `/internal/after-restore`;
-pass other paths if your `gregale.yaml` names others. Secret rotation keeps its
-own path through `SecretReloadCoordinator`
-([pool runtime guide](postgres-pool-runtime.md)); do not reload secrets in a hook.
+The Go, Node and Python SDKs serve both hooks, run your callbacks within 1.5 s
+and include helpers that close a pool's idle connections. Gregale resets an
+app's outbound connections before a snapshot and again on restore, so
+inherited sockets fail at once instead of hanging. Secret rotation keeps its
+own path ([pool runtime guide](postgres-pool-runtime.md)); do not reload
+secrets in a hook. Examples for each SDK are in
+[Reconnect after a wake](scale-to-zero-reconnect-after-wake.md#use-the-sdk-helper).
 
 ### Node.js outbound HTTP after a wake
 
-Node 20 and later try every address of a host in turn ("Happy Eyeballs",
-`autoSelectFamily`) and give each attempt only 250 ms. The first outbound
-connection from a freshly woken instance can take longer than that. Node then
-gives up on every address at once, and `fetch` or `https.request` fails in
-about 300 ms with an `AggregateError` whose errors are `ETIMEDOUT` and whose
-message is empty. Instances connect out over IPv4 (they have no global IPv6
-address), so give the connection more time, or skip the IPv6 attempts, once at
-startup:
-
-```js
-import net from "node:net";
-net.setDefaultAutoSelectFamilyAttemptTimeout(2000); // or:
-net.setDefaultAutoSelectFamily(false);
-```
-
-The `NODE_OPTIONS=--network-family-autoselection-attempt-timeout=2000`
-environment variable does the same without a code change. Combine it with the
-pool helpers above, so connections inherited from the snapshot are dropped
-rather than reused.
-
+Node 20 and later give each address 250 ms to connect, which a freshly woken
+instance can exceed, so `fetch` fails with an empty `AggregateError` of
+`ETIMEDOUT` errors. Raise the attempt timeout or turn off family
+autoselection at startup; see
+[the fix](scale-to-zero-reconnect-after-wake.md#nodejs-fetch-fails-with-an-empty-aggregateerror-after-a-wake).
 Inbound keep-alive needs no change: Gregale closes its idle connections to your
 app well before Node's 5-second `keepAliveTimeout` (or gunicorn's 2 seconds).
 
@@ -173,6 +95,8 @@ Set your own value from 10 seconds up to twice the plan default:
 ```bash
 gregale app my-fn --idle 300   # keep this function warm for 5 minutes
 ```
+
+See [Set how long an app stays up](scale-to-zero-idle-timeout.md).
 
 ### Frozen instances
 
@@ -273,7 +197,8 @@ lifecycle:
 The warm-up path is used instead of the health check and applies from the next
 deploy. It must be safe to call repeatedly, and it can be set for gRPC, HTTP/2 and
 raw-TCP apps, which are otherwise not primed. An empty `path`
-clears it.
+clears it. See
+[Make the first request after a wake faster](scale-to-zero-faster-wakes.md#warm-the-code-a-real-request-runs).
 
 A wake can find no usable snapshot on its node, for example after the node
 dropped it from its cache. That wake cold-boots, and when the instance later
@@ -285,29 +210,19 @@ is ready, wakes on that node cold-boot.
 
 ## Warm snapshots (opt-in, Pro and Scale)
 
-Pro and Scale apps can opt in to
-a second, warm snapshot, taken when an instance parks after it has served a few
-requests (5 by default, `--warm-snapshot-min-requests`) and been ready for a
-while (2 s, `--warm-snapshot-min-ms`). Wakes then skip your framework's warm-up
-work (JIT compilation, caches filled on first use).
-
-```sh
-gregale app update shop-api --warm-snapshot
-```
-
-A warm snapshot is taken once and reused by every later wake and every instance
-until the next deploy. It carries whatever those first requests left in
-memory: in-memory sessions, caches, rate-limit counters and per-user data, and
-files under `/tmp`, which lives in memory. Every woken instance starts from
-that same state, and anything written after the capture is lost at each park.
-Opt in only when your app keeps no per-user or per-request state in memory or
-`/tmp`. Apps created before 2026-11-10 on Pro or Scale were opted in by
-default and keep that setting; `--no-warm-snapshot` turns it off.
+Pro and Scale apps can opt in to a second snapshot, taken when an instance
+parks after it has served a few requests (5 by default) and been ready for a
+while (2 s), so wakes skip framework warm-up too
+(`gregale app update shop-api --warm-snapshot`). Every woken instance starts
+from what those requests left in memory and `/tmp`, so opt in only when the
+app keeps no per-user state there. Apps created before 2026-11-10 on Pro or
+Scale were opted in by default; `--no-warm-snapshot` turns it off. See
+[Make the first request after a wake faster](scale-to-zero-faster-wakes.md#snapshot-a-warmed-up-instance-pro-and-scale).
 
 ## Opting out: keep N instances warm (Pro, Scale)
 
-On the Pro and Scale plans you can pin a number of instances
-permanently resident via `gregale app <slug> --min N`:
+On paid plans you can keep a number of instances permanently resident with
+`gregale app <slug> --min N`:
 
 ```bash
 gregale app my-api --min 1   # always keep 1 instance warm
@@ -315,22 +230,20 @@ gregale app my-api --min 0   # back to scale-to-zero (default)
 ```
 
 Each warm instance counts as always-resident for billing — the
-cost is exactly `N × ram_mb × uptime`. The bill is honest about
-this; there is no premium for keeping N warm, you simply pay for
-N resident GB-hours like any other plan minute.
+cost is exactly `N × ram_mb × uptime`. There is no premium for keeping N
+warm; you pay for N resident GB-hours like any other plan minute.
 
-`--min` must be in `[0, plan max_concurrency]`:
+| Plan   | min instances allowed |
+|--------|------------------------|
+| Free   | 0 (scale to zero only) |
+| Hobby  | 0..1                   |
+| Pro    | 0..3                   |
+| Scale  | 0..10                  |
 
-| Plan   | max concurrency | min instances allowed |
-|--------|-----------------|------------------------|
-| Free   | 1               | 0 (scale to zero only) |
-| Hobby  | 2               | 0 (scale to zero only) |
-| Pro    | 5               | 0..5                    |
-| Scale  | 20              | 0..20                   |
-
-Hobby and Free reject `--min > 0` with `403 plan_min_instances_not_allowed`.
-The reaper honors the floor; RAM-pressure eviction does not (the
-ceiling is physics, the floor is budget).
+Free rejects `--min > 0` with `403 plan_min_instances_not_allowed`; a value
+above your plan's cap is rejected with `422 max_min_instances_exceeded`. The
+reaper honors the floor; RAM-pressure eviction does not (the ceiling is
+physics, the floor is budget). See [Keep instances warm](scale-to-zero-keep-warm.md).
 
 ## Why scale to zero matters
 

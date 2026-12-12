@@ -27,8 +27,8 @@ FROM internal_mail_recipients r JOIN internal_mail_messages m ON m.id=r.message_
 WHERE r.namespace=$1;
 
 -- name: CreateMessage :one
-INSERT INTO internal_mail_messages(id,namespace,domain_id,idempotency_key,sealed_payload,payload_fingerprint,producer_id,sender_address,send_at,expires_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *;
+INSERT INTO internal_mail_messages(id,namespace,domain_id,idempotency_key,sealed_payload,payload_fingerprint,producer_id,sender_address,send_at,expires_at,pool,sender_app)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,sqlc.narg(sender_app)::uuid) RETURNING *;
 
 -- name: CreateRecipient :exec
 INSERT INTO internal_mail_recipients(id,namespace,message_id,address,next_attempt_at,recovery_id,suppression_revision)
@@ -161,7 +161,7 @@ WHERE r.namespace=$1 AND r.id=$2 AND r.lease_id=$3 AND r.status='claimed' AND r.
 
 -- name: Settle :execrows
 UPDATE internal_mail_recipients SET status=$4,code=$5,next_attempt_at=$6,lease_id=NULL,lease_until=NULL,updated_at=now()
-    ,attempts=CASE WHEN status='claimed' AND $4='queued' AND $5 IN ('recovery_held','delivery_paused','producer_unavailable','scheduling_disabled','message_not_due','relay_backpressure','reputation_held','producer_throttled','producer_suspended','encryption_key_unavailable') THEN greatest(0,attempts-1) ELSE attempts END
+    ,attempts=CASE WHEN status='claimed' AND $4='queued' AND $5 IN ('recovery_held','delivery_paused','producer_unavailable','scheduling_disabled','message_not_due','relay_backpressure','reputation_held','producer_throttled','producer_suspended','encryption_key_unavailable','pool_warmup') THEN greatest(0,attempts-1) ELSE attempts END
 WHERE namespace=$1 AND id=$2 AND lease_id=$3 AND status IN ('claimed','submitting') AND lease_until>now();
 
 -- name: Suppressed :one
@@ -202,3 +202,145 @@ SELECT 'outcome',status,count(*)::bigint,0::float8,0::float8 FROM internal_mail_
 WHERE namespace=$1 AND updated_at>=now()-interval '24 hours' AND status IN ('accepted','bounced','failed','complained') GROUP BY status
 UNION ALL
 SELECT 'suppression','all',count(*)::bigint,0::float8,0::float8 FROM internal_mail_suppressions WHERE namespace=$1;
+
+-- name: DueTenantNamespaces :many
+-- Tenants with due mail, the one waiting longest first: a tenant served in
+-- one pass sorts behind the others in the next, so one busy customer cannot
+-- starve the rest past the batch limit.
+SELECT r.namespace FROM internal_mail_recipients r
+WHERE r.namespace LIKE sqlc.arg(prefix)::text
+  AND ((r.status IN ('queued','deferred') AND r.next_attempt_at<=clock_timestamp())
+    OR (r.status='claimed' AND r.lease_until<clock_timestamp()))
+  AND NOT EXISTS (SELECT 1 FROM internal_mail_tenant_standing st WHERE st.namespace=r.namespace AND st.state IN ('paused','suspended','held'))
+GROUP BY r.namespace
+ORDER BY min(CASE WHEN r.status='claimed' THEN r.lease_until ELSE r.next_attempt_at END), r.namespace
+LIMIT sqlc.arg('limit');
+
+-- name: TenantMonthRecipients :one
+SELECT count(*)::bigint FROM internal_mail_recipients r
+JOIN internal_mail_messages m ON m.id=r.message_id AND m.namespace=r.namespace
+WHERE r.namespace=$1 AND m.created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+
+-- name: DomainDayRecipients :one
+SELECT count(*)::bigint FROM internal_mail_recipients r
+JOIN internal_mail_messages m ON m.id=r.message_id AND m.namespace=r.namespace
+WHERE r.namespace=$1 AND m.domain_id=$2 AND m.created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+
+-- name: RecipientTenantNamespace :one
+SELECT namespace FROM internal_mail_recipients WHERE id=$1 AND namespace LIKE sqlc.arg(prefix)::text;
+
+-- name: TenantTrustStats :one
+SELECT count(*) FILTER (WHERE r.status IN ('submitted','accepted','bounced','complained'))::bigint AS sent,
+       count(*) FILTER (WHERE r.status='bounced')::bigint AS bounced,
+       count(*) FILTER (WHERE r.status='complained')::bigint AS complained
+FROM internal_mail_recipients r JOIN internal_mail_messages m ON m.id=r.message_id AND m.namespace=r.namespace
+WHERE r.namespace=$1 AND m.created_at >= now() - make_interval(days => sqlc.arg(window_days)::int);
+
+-- name: ReservePoolDay :one
+INSERT INTO internal_mail_pool_days(pool,day,reserved) VALUES (sqlc.arg(pool)::text, (now() AT TIME ZONE 'UTC')::date, 1)
+ON CONFLICT (pool,day) DO UPDATE SET reserved=internal_mail_pool_days.reserved+1
+WHERE internal_mail_pool_days.reserved < sqlc.arg(cap)::bigint
+RETURNING day;
+
+-- name: ReleasePoolDay :exec
+-- Returns a reservation an attempt did not use, so retries and refused
+-- attempts do not use up a warming pool's day.
+UPDATE internal_mail_pool_days SET reserved=reserved-1
+WHERE pool=sqlc.arg(pool)::text AND day=sqlc.arg(day)::date AND reserved>0;
+
+-- name: TenantAbuseWindow :one
+WITH recent AS (
+  SELECT r.status, r.code FROM internal_mail_recipients r
+  JOIN internal_mail_messages m ON m.id=r.message_id AND m.namespace=r.namespace
+  WHERE r.namespace=$1 AND r.status IN ('submitted','accepted','bounced','complained')
+    AND m.created_at >= now() - make_interval(days => sqlc.arg(window_days)::int)
+  ORDER BY m.created_at DESC
+  LIMIT sqlc.arg(window_recipients)::int
+)
+SELECT count(*)::bigint AS samples,
+       count(*) FILTER (WHERE status='bounced' AND code LIKE 'dsn_5.%')::bigint AS bounces,
+       count(*) FILTER (WHERE status='complained')::bigint AS complaints
+FROM recent;
+
+-- name: TenantStanding :one
+SELECT * FROM internal_mail_tenant_standing WHERE namespace=$1;
+
+-- name: TenantStandingForUpdate :one
+SELECT * FROM internal_mail_tenant_standing WHERE namespace=$1 FOR UPDATE;
+
+-- name: EscalateTenantStanding :one
+-- Automatic evaluation only raises a tenant to warned or paused; it never
+-- lowers paused, suspended or held. A repeat warning refreshes the counts.
+-- Every state change raises the revision, so a later escalation is never
+-- mistaken for an earlier one.
+INSERT INTO internal_mail_tenant_standing(namespace,state,reason,samples,bounces,complaints)
+VALUES ($1, sqlc.arg(state)::text, sqlc.arg(reason)::text, sqlc.arg(samples)::bigint, sqlc.arg(bounces)::bigint, sqlc.arg(complaints)::bigint)
+ON CONFLICT (namespace) DO UPDATE SET state=EXCLUDED.state, reason=EXCLUDED.reason, samples=EXCLUDED.samples,
+  bounces=EXCLUDED.bounces, complaints=EXCLUDED.complaints,
+  revision=internal_mail_tenant_standing.revision + CASE WHEN internal_mail_tenant_standing.state=EXCLUDED.state THEN 0 ELSE 1 END,
+  updated_at=now()
+WHERE internal_mail_tenant_standing.state IN ('ok','warned')
+RETURNING *;
+
+-- name: ClearTenantWarning :exec
+UPDATE internal_mail_tenant_standing SET state='ok', reason='none', samples=0, bounces=0, complaints=0,
+  revision=revision+1, updated_at=now()
+WHERE namespace=$1 AND state='warned';
+
+-- name: HoldTenantStanding :one
+-- An operator suspension replaces any standing; an account abuse hold
+-- replaces any but a suspension, which only an operator lifts.
+INSERT INTO internal_mail_tenant_standing(namespace,state,reason)
+VALUES ($1, sqlc.arg(state)::text, sqlc.arg(reason)::text)
+ON CONFLICT (namespace) DO UPDATE SET state=EXCLUDED.state, reason=EXCLUDED.reason,
+  revision=internal_mail_tenant_standing.revision+1, updated_at=now()
+WHERE (internal_mail_tenant_standing.state IS DISTINCT FROM EXCLUDED.state OR internal_mail_tenant_standing.reason IS DISTINCT FROM EXCLUDED.reason)
+  AND (EXCLUDED.state='suspended' OR internal_mail_tenant_standing.state<>'suspended')
+RETURNING *;
+
+-- name: ResumeTenantStanding :execrows
+UPDATE internal_mail_tenant_standing SET state='ok', reason='none', samples=0, bounces=0, complaints=0,
+  revision=revision+1, updated_at=now()
+WHERE namespace=$1 AND revision=sqlc.arg(revision)::bigint AND state<>'ok';
+
+-- name: TenantStandings :many
+SELECT * FROM internal_mail_tenant_standing
+WHERE namespace > sqlc.arg(after)::text AND state NOT IN ('ok','warned')
+ORDER BY namespace LIMIT sqlc.arg('limit');
+
+-- name: TenantRampDay :one
+-- The tenant's cap for today. The first send of a new UTC day doubles the
+-- last sending day's cap (up to max_cap) unless grow is false.
+INSERT INTO internal_mail_tenant_ramp(namespace,day,day_cap)
+VALUES ($1, (now() AT TIME ZONE 'UTC')::date, sqlc.arg(first_day)::bigint)
+ON CONFLICT (namespace) DO UPDATE SET day=EXCLUDED.day,
+  day_cap=CASE WHEN internal_mail_tenant_ramp.day >= EXCLUDED.day OR NOT sqlc.arg(grow)::boolean THEN internal_mail_tenant_ramp.day_cap
+               ELSE least(internal_mail_tenant_ramp.day_cap*2, sqlc.arg(max_cap)::bigint) END
+RETURNING day_cap;
+
+-- name: TenantRamp :one
+SELECT * FROM internal_mail_tenant_ramp WHERE namespace=$1;
+
+-- name: UnnotifiedTenantStandings :many
+SELECT * FROM internal_mail_tenant_standing
+WHERE state IN ('warned','paused') AND notified_revision < revision
+ORDER BY updated_at, namespace LIMIT sqlc.arg('limit');
+
+-- name: MarkTenantStandingNotified :execrows
+UPDATE internal_mail_tenant_standing SET notified_revision=revision
+WHERE namespace=$1 AND revision=sqlc.arg(revision)::bigint;
+
+-- name: TenantMessages :many
+-- A customer's message log, newest first. The cursor is the last row's
+-- (created_at, id).
+SELECT m.id,m.domain_id,m.created_at,m.payload_pruned_at,m.send_at,m.expires_at,m.sender_app FROM internal_mail_messages m
+WHERE m.namespace=sqlc.arg(namespace)
+  AND (NOT sqlc.arg(has_after)::boolean OR (m.created_at,m.id) < (sqlc.arg(after_created)::timestamptz,sqlc.arg(after_id)::uuid))
+  AND (sqlc.arg(status)::text='' OR EXISTS (SELECT 1 FROM internal_mail_recipients r WHERE r.namespace=m.namespace AND r.message_id=m.id AND r.status=sqlc.arg(status)))
+  AND (sqlc.narg(sender_app)::uuid IS NULL OR m.sender_app=sqlc.narg(sender_app)::uuid)
+ORDER BY m.created_at DESC,m.id DESC LIMIT sqlc.arg(page_limit);
+
+-- name: TenantMessageRecipients :many
+SELECT * FROM internal_mail_recipients
+WHERE namespace=sqlc.arg(namespace) AND message_id=ANY(sqlc.arg(message_ids)::uuid[])
+ORDER BY message_id,id;

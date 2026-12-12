@@ -409,6 +409,11 @@ PRIORITY_RULES = [
     (r"^docs-and-trust$", "Docs site and trust pages"),
     # The AI budget alert guide is an alert rule guide, not a billing budget.
     (r"^alerts-ai-budget$", "Alerts, notification channels"),
+    # Scale-to-zero guides: hooks, warm snapshots and the warm floor have their
+    # own inventory rows; the generic words otherwise land on wake timeline.
+    (r"^scale-to-zero-(reconnect-after-wake|before-snapshot)$", "Snapshot lifecycle hooks"),
+    (r"^scale-to-zero-faster-wakes$", "Warm pool and warm snapshots"),
+    (r"^scale-to-zero-keep-warm$", "Autoscaling and min instances"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
     # ADR-20261208115402: managed prompts and access tokens stay preview while
     # the AI gateway is beta, so they have their own inventory row.

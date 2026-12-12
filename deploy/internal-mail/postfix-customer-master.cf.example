@@ -1,0 +1,62 @@
+# Customer email relay additions to master.cf (ADR-20261209094951 §4, slice 3c).
+# Merge with postfix-master.cf.example; keep Postfix's required Unix services.
+#
+# Sending: one loopback listener per sending IP. maild round-robins over a
+# pool's listeners (FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS=
+# new=127.0.0.1:2526|127.0.0.1:2527,established=127.0.0.1:2528|127.0.0.1:2529).
+# Each listener hands everything it accepts to an smtp transport bound to its
+# own IP. The empty next hop after "ip-new-1:" means the recipient's domain.
+# Replace the documentation addresses with the relay's real customer-mail IPs;
+# never the control plane's own address.
+127.0.0.1:2526 inet n - n - - smtpd
+  -o smtpd_sasl_auth_enable=no
+  -o smtpd_relay_restrictions=permit_mynetworks,reject
+  -o smtpd_recipient_restrictions=permit_mynetworks,reject
+  -o content_filter=ip-new-1:
+127.0.0.1:2527 inet n - n - - smtpd
+  -o smtpd_sasl_auth_enable=no
+  -o smtpd_relay_restrictions=permit_mynetworks,reject
+  -o smtpd_recipient_restrictions=permit_mynetworks,reject
+  -o content_filter=ip-new-2:
+127.0.0.1:2528 inet n - n - - smtpd
+  -o smtpd_sasl_auth_enable=no
+  -o smtpd_relay_restrictions=permit_mynetworks,reject
+  -o smtpd_recipient_restrictions=permit_mynetworks,reject
+  -o content_filter=ip-established-1:
+127.0.0.1:2529 inet n - n - - smtpd
+  -o smtpd_sasl_auth_enable=no
+  -o smtpd_relay_restrictions=permit_mynetworks,reject
+  -o smtpd_recipient_restrictions=permit_mynetworks,reject
+  -o content_filter=ip-established-2:
+ip-new-1 unix - - n - - smtp
+  -o smtp_bind_address=198.51.100.11
+  -o smtp_helo_name=out1.mail.example.com
+ip-new-2 unix - - n - - smtp
+  -o smtp_bind_address=198.51.100.12
+  -o smtp_helo_name=out2.mail.example.com
+ip-established-1 unix - - n - - smtp
+  -o smtp_bind_address=198.51.100.13
+  -o smtp_helo_name=out3.mail.example.com
+ip-established-2 unix - - n - - smtp
+  -o smtp_bind_address=198.51.100.14
+  -o smtp_helo_name=out4.mail.example.com
+#
+# Inbound bounce MX: port 25 on the customer-mail IPs only (never the control
+# plane's address, never 0.0.0.0). The only public listener besides
+# gatewayd-public (ADR-20261209094951 amendment). It accepts nothing but
+# bounce+<UUID>@bounces.<domain> recipients, with no relaying and no SASL,
+# and hands every accepted message to the gregale-inbound pipe, so remote
+# bounces never reach the trusted local-DSN pipe (gregale-report).
+198.51.100.11:25 inet n - n - - smtpd
+  -o smtpd_sasl_auth_enable=no
+  -o smtpd_tls_security_level=may
+  -o smtpd_relay_restrictions=reject_unauth_destination
+  -o smtpd_recipient_restrictions=check_recipient_access,regexp:/etc/postfix/gregale-inbound-recipients,reject
+  -o smtpd_recipient_limit=1
+  -o message_size_limit=1048576
+  -o content_filter=gregale-inbound:
+# Repeat the inbound listener for each customer-mail IP that bounces.<domain>
+# MX records (FAAS_INTERNAL_MAIL_TENANT_BOUNCE_MX) resolve to.
+gregale-inbound unix - n n - 4 pipe
+  null_sender=<> user=faas:faas
+  argv=/usr/local/libexec/faas-mail-report --inbound --sender=${sender} --recipient=${recipient}

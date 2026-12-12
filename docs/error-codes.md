@@ -374,7 +374,7 @@ HTTP 422 Unprocessable Entity · Before checkpoint callback failed
 
 Your before_checkpoint callback did not complete successfully
 
-See [How scaling to zero works](cold-wake.md), [Functions and runtimes](functions.md).
+See [How scaling to zero works](cold-wake.md), [Functions and runtimes](functions.md), [Run code before a snapshot of your app](scale-to-zero-before-snapshot.md).
 
 ### `billing_already_cancelled`
 
