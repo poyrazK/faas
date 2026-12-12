@@ -47,11 +47,11 @@ markup.
   request context and by durable invocations that keep it), the SDK's AI
   gateway client and `createGregaleFetch` add the header to AI gateway calls
   that do not set it. An explicit header wins.
-- The gateway resolves the value within the integration's account. An unknown
-  tenant, a malformed value or a tenant of another account answers `400
-  outbound_ai_customer_unknown` before the provider and is not billed. A
-  suspended or offboarded tenant still resolves: the spend happened, and the
-  owner needs to see it.
+- The gateway resolves the value to an active tenant of the integration's
+  account (owner decision). An unknown tenant, a malformed value, a tenant of
+  another account or a suspended (offboarded) tenant answers `400
+  outbound_ai_customer_unknown` before the provider and is not billed, so a
+  suspended customer's work cannot keep spending on AI.
 - The header is owner-asserted: the app (or the owner's external caller with
   an access token) is the owner's code, so a wrong value misattributes only the
   owner's own spend. It is not a customer-facing trust boundary and is never
