@@ -18,3 +18,11 @@ func DesktopToolSchemaChooseFile(chooseFile bool) string {
 	t := desktopTool(desktopToolOptions{Steps: true, ChooseFile: chooseFile})
 	return t.Description + fmt.Sprint(t.InputSchema)
 }
+
+// DesktopToolSchemaHelp is gregale_desktop's description and input schema
+// with request_help and type_secret on or off (ADR-20261124075005
+// amendment 27).
+func DesktopToolSchemaHelp(on bool) string {
+	t := desktopTool(desktopToolOptions{Steps: true, Help: on, TypeSecret: on})
+	return t.Description + fmt.Sprint(t.InputSchema)
+}

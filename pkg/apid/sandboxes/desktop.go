@@ -41,8 +41,8 @@ type DesktopStore interface {
 // sandbox lifetime (ADR-20261201180101 §3),
 // driven by its actions rather than a preview. Its first action, first,
 // screenshots the desktop once it is ready.
-func (h *Handler) AdmitDesktopSession(ctx context.Context, acct state.Account, resolution string, first agentstore.SandboxActionArgs,
-	call agentstore.SandboxTaskCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
+func (h *Handler) AdmitDesktopSession(ctx context.Context, acct state.Account, resolution string, creds []api.SandboxCredential,
+	first agentstore.SandboxActionArgs, call agentstore.SandboxTaskCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
 	store, ok := h.Store.(DesktopStore)
 	if !ok || h.Store == nil {
 		return sb, false, api.ErrCapacity("desktop sessions are unavailable on this control-plane host")
@@ -62,6 +62,11 @@ func (h *Handler) AdmitDesktopSession(ctx context.Context, acct state.Account, r
 		return sb, false, prob
 	}
 	a.Ports = nil
+	// Typed credentials (ADR-20261124075005 amendment 27 §2) a model asked
+	// for: secret group values only, each site under an account allow rule.
+	if prob := h.credentials(ctx, acct, creds, credentialCaller{By: "account:" + acct.ID, ModelChosen: true}, &a); prob != nil {
+		return sb, false, prob
+	}
 	sb, existing, err := store.CreateDesktopSession(ctx, a, first, call)
 	if err != nil {
 		return sb, false, h.problem(acct, "sandbox.desktop.create", err)

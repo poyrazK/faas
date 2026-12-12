@@ -23,12 +23,13 @@ type fakeDesktop struct {
 	resolution string
 	first      agentstore.SandboxActionArgs
 	call       agentstore.SandboxTaskCall
+	creds      []api.SandboxCredential
 }
 
-func (f *fakeDesktop) admit(_ context.Context, _ state.Account, resolution string, first agentstore.SandboxActionArgs,
-	call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem) {
+func (f *fakeDesktop) admit(_ context.Context, _ state.Account, resolution string, creds []api.SandboxCredential,
+	first agentstore.SandboxActionArgs, call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem) {
 	f.calls++
-	f.resolution, f.first, f.call = resolution, first, call
+	f.resolution, f.first, f.call, f.creds = resolution, first, call, creds
 	return agentstore.Sandbox{ID: "sbx-new"}, false, nil
 }
 

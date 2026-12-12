@@ -15,6 +15,7 @@ import json
 import os
 import struct
 import unittest
+import unittest.mock
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1759,3 +1760,102 @@ class ChooseFile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HelpAndSecrets(unittest.TestCase):
+    """request-help, the hold while a person is in the live view, and
+    type-secret's checks (ADR-20261124075005 amendment 27)."""
+
+    def setUp(self):
+        self.dir = __import__("tempfile").mkdtemp()
+        self.marker = os.path.join(self.dir, "help.json")
+
+    def test_help_holds_only_while_a_person_is_connected(self):
+        self.assertFalse(gd.help_held(self.marker, connected=lambda: True))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), unittest.mock.patch.object(gd, "atspi", side_effect=RuntimeError("no bus")):
+            gd.cmd_request_help(None, marker=self.marker, connected=lambda: False, now=lambda: 1000.0)
+        self.assertEqual(json.loads(out.getvalue()), {"asked": True, "origin": "", "controlled": False})
+        self.assertFalse(gd.help_held(self.marker, connected=lambda: False, now=lambda: 1001.0))
+        self.assertTrue(gd.help_held(self.marker, connected=lambda: True, now=lambda: 1001.0))
+        self.assertFalse(gd.help_held(self.marker, connected=lambda: True, now=lambda: 1000.0 + gd.HELP_HOLD_S + 1))
+        self.assertFalse(os.path.exists(self.marker), "a request nobody answered expires")
+
+    def test_held_commands_are_refused_with_exit_75(self):
+        err = io.StringIO()
+        with unittest.mock.patch.object(gd, "help_held", return_value=True), contextlib.redirect_stderr(err):
+            self.assertEqual(gd.main(["click", "10", "20"]), gd.HELD_EXIT)
+            self.assertEqual(gd.main(["type-secret", "--name", "a", "--site", "a.example.com"]), gd.HELD_EXIT)
+        self.assertIn("a person is using this desktop", err.getvalue())
+        self.assertTrue({"screenshot", "windows", "tree", "find-text", "request-help"}.isdisjoint(gd.HELD_COMMANDS))
+        self.assertIn("type-secret", gd.ACT_COMMANDS)
+        self.assertIn("request-help", gd.ACT_COMMANDS)
+
+    def test_handback_ends_the_help_request(self):
+        with open(self.marker, "w", encoding="ascii") as f:
+            f.write('{"since": 1}')
+        states, clock = [True, False], [0.0]
+
+        def now():
+            clock[0] += 2.0
+            return clock[0]
+
+        w = gd.HandbackWatch(connected=lambda: states.pop(0), now=now, marker=os.path.join(self.dir, "handback"),
+                             help_marker=self.marker)
+        w.check()
+        self.assertTrue(os.path.exists(self.marker))
+        w.check()
+        self.assertFalse(os.path.exists(self.marker))
+
+    def test_sites_and_pages(self):
+        sites = ["login.acme.com", "*.auth.acme.com"]
+        self.assertTrue(gd.site_matches("login.acme.com", sites))
+        self.assertTrue(gd.site_matches("eu.auth.acme.com", sites))
+        self.assertFalse(gd.site_matches("auth.acme.com", sites))
+        self.assertFalse(gd.site_matches("login.acme.com.evil.example", sites))
+        self.assertEqual(gd.secret_target_problem(["https://login.acme.com/signin?x=1"], sites), "")
+        cases = {
+            "not https": ["http://login.acme.com/"],
+            "not one of the credential's sites": ["https://evil.example/"],
+            "on no page": [],
+        }
+        for want, urls in cases.items():
+            self.assertIn(want, gd.secret_target_problem(urls, sites))
+        # A login frame inside another site's page: every page must match.
+        self.assertIn("evil.example", gd.secret_target_problem(["https://login.acme.com/", "https://evil.example/"], sites))
+        self.assertEqual(gd.secret_target_problem(["http://login.acme.com/"], sites, allow_http=True), "")
+
+    def test_type_secret_types_only_into_a_field_on_a_site(self):
+        field = unittest.mock.Mock()
+        field.role.return_value = "password text"
+        typed = []
+        args = gd.parse(["type-secret", "--name", "acme", "--site", "login.acme.com"])
+        stdin = io.BytesIO(b"hunter2!")
+        with unittest.mock.patch.object(gd, "chromium_app", return_value=object()), \
+                unittest.mock.patch.object(gd, "walk_focused", return_value=field), \
+                unittest.mock.patch.object(gd, "safe_states", return_value={"editable", "focused"}), \
+                unittest.mock.patch.object(gd, "page_urls", return_value=["https://login.acme.com/"]), \
+                unittest.mock.patch.object(gd, "TYPING_MARKER", os.path.join(self.dir, "typing")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                gd.cmd_type_secret(args, stdin=io.TextIOWrapper(stdin), at=object(), typer=typed.append)
+            self.assertEqual(typed, [b"hunter2!"])
+            self.assertEqual(json.loads(out.getvalue()), {"typed": True, "name": "acme", "site": "login.acme.com", "field": "password"})
+            self.assertNotIn("hunter2", out.getvalue())
+            with unittest.mock.patch.object(gd, "page_urls", return_value=["https://evil.example/"]):
+                with self.assertRaises(RuntimeError) as e:
+                    gd.cmd_type_secret(args, stdin=io.TextIOWrapper(io.BytesIO(b"hunter2!")), at=object(), typer=typed.append)
+            self.assertIn("evil.example", str(e.exception))
+            self.assertNotIn("hunter2", str(e.exception))
+            field.role.return_value = "push button"
+            with self.assertRaises(RuntimeError) as e:
+                gd.cmd_type_secret(args, stdin=io.TextIOWrapper(io.BytesIO(b"hunter2!")), at=object(), typer=typed.append)
+            self.assertIn("not a text or password field", str(e.exception))
+        self.assertEqual(len(typed), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "typing")))
+
+    def test_secret_input_bounds(self):
+        for bad in (b"", b"tab\there", b"x" * (gd.SECRET_MAX_BYTES + 1)):
+            with self.assertRaises(gd.UsageError):
+                gd.read_secret(io.TextIOWrapper(io.BytesIO(bad)))
+        self.assertEqual(gd.read_secret(io.TextIOWrapper(io.BytesIO(b"ok"))), b"ok")
