@@ -12,6 +12,7 @@ import (
 )
 
 type mcpSmokeGate struct {
+	behavior   *mcpDeployBehaviorGate
 	suite      mcphosting.SmokeSuite
 	allowTools bool
 	// replay compares the candidate with the serving deployment before

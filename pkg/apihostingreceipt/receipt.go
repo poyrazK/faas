@@ -71,7 +71,8 @@ type SmokeResult struct {
 	PreviewResponseCheck *PreviewResponseCheck  `json:"preview_response_check,omitempty"`
 	// MCPContract is the tool contract gate's check of a listed MCP
 	// server's candidate (ADR-20261127191645); absent for other apps.
-	MCPContract *MCPContractReport `json:"mcp_contract,omitempty"`
+	MCPDeployBehavior *MCPBehaviorReport `json:"mcp_deploy_behavior,omitempty"`
+	MCPContract       *MCPContractReport `json:"mcp_contract,omitempty"`
 }
 
 // PreviewResponseCheck identifies the chosen GET in the verification report.

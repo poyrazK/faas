@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
+	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 )
 
@@ -29,6 +31,9 @@ func TestMCPCandidatePromotion(t *testing.T) {
 	}{
 		{"smoke fixture passes", true, true, false, false, false, 0, false, "", ""},
 		{"smoke fixture failure", true, true, false, false, false, 1, false, "", ""},
+		{"behavior checks pass", true, true, false, false, false, 0, false, "", ""},
+		{"behavior result mismatch blocks promotion", true, true, false, false, false, 1, false, "", ""},
+		{"behavior write tool is never called", true, true, false, false, false, 1, false, "", ""},
 		{"valid candidate", true, true, false, false, false, 0, false, "", ""},
 		{"platform readiness passes", true, true, false, false, false, 0, false, "", ""},
 		{"platform readiness staging", true, true, false, false, false, 0, false, "", ""},
@@ -131,6 +136,7 @@ func TestMCPCandidatePromotion(t *testing.T) {
 					}
 					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"supportedVersions":["%s"],"capabilities":{"tools":{}}}}`, req.ID, mcphosting.ProtocolVersion)
 				case "tools/list":
+
 					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"add","inputSchema":{"type":"object"}}]}}`, req.ID)
 				default:
 					calls++
@@ -290,7 +296,27 @@ func TestMCPCandidatePromotion(t *testing.T) {
 					if tc.name == "platform readiness staging" {
 						scope = "staging"
 					}
-					_ = json.NewEncoder(w).Encode(api.DeploymentResponse{ID: "candidate", AppID: "app", Status: statusLive, Scope: scope})
+					dep := api.DeploymentResponse{ID: "candidate", AppID: "app", Status: statusLive, Scope: scope}
+					if strings.HasPrefix(tc.name, "behavior ") {
+						row := apihostingreceipt.MCPBehaviorResult{Name: "addition", Kind: "tool", Target: "add", Status: "passed"}
+						smokeStatus, passed, failed := apihostingreceipt.SmokeVerified, 1, 0
+						if tc.want != 0 {
+							smokeStatus, passed, failed = apihostingreceipt.SmokeFailed, 0, 1
+							row.Status, row.Code = "failed", mcphosting.CaseResultMismatch
+							if tc.name == "behavior write tool is never called" {
+								row.Code = mcphosting.CaseToolNotReadOnly
+							}
+						}
+						dep.APIHostingReceipt, _ = apihostingreceipt.Encode(apihostingreceipt.Receipt{
+							SchemaVersion: apihostingreceipt.SchemaVersion, DeploymentID: dep.ID, AppID: dep.AppID,
+							Profile: frameworkprofile.Profile{Version: "1"}, Smoke: apihostingreceipt.SmokeResult{
+								Status: smokeStatus, MCPDeployBehavior: &apihostingreceipt.MCPBehaviorReport{
+									ChecksSHA256: strings.Repeat("a", 64), Passed: passed, Failed: failed, Results: []apihostingreceipt.MCPBehaviorResult{row},
+								},
+							},
+						})
+					}
+					_ = json.NewEncoder(w).Encode(dep)
 				case "/v1/apps/my-mcp/deployments":
 					deps := []api.DeploymentResponse{{ID: "candidate", AppID: "app", Status: statusLive}}
 					if !tc.first {
@@ -356,6 +382,9 @@ func TestMCPCandidatePromotion(t *testing.T) {
 				}
 				smoke = &mcpSmokeGate{allowTools: true, suite: mcphosting.SmokeSuite{Version: 1, Cases: []mcphosting.SmokeCase{{Name: "addition", Kind: "tool", Target: "add", ExpectedResult: expected}}}}
 			}
+			if strings.HasPrefix(tc.name, "behavior ") {
+				smoke = &mcpSmokeGate{behavior: &mcpDeployBehaviorGate{spec: api.MCPDeployBehaviorSpec{SHA256: strings.Repeat("a", 64)}, count: 1}}
+			}
 			if got := finishMCPDeployWithSmoke(context.Background(), NewClient(control.URL, "operator-only"), ".", "my-mcp", "candidate", cfg, token, roles, audit, smoke); got != tc.want {
 				t.Fatalf("exit=%d want=%d output=%s", got, tc.want, output.String())
 			}
@@ -366,8 +395,36 @@ func TestMCPCandidatePromotion(t *testing.T) {
 				t.Fatal("authorization receipt leaked credentials or private body")
 			}
 			expectedCalls := 0
-			if smoke != nil {
+			if strings.HasPrefix(tc.name, "smoke fixture") {
 				expectedCalls = 1
+			}
+			if strings.HasPrefix(tc.name, "behavior ") {
+				var result struct {
+					Promoted bool                     `json:"promoted"`
+					Behavior mcpDeployBehaviorReceipt `json:"behavior_checks"`
+				}
+				if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+					t.Fatalf("receipt parse: %v output: %s", err, output.String())
+				}
+				wantStatus := "passed"
+				wantCode := ""
+				if tc.name == "behavior result mismatch blocks promotion" {
+					wantStatus, wantCode = "failed", "fixture_failed"
+					if len(result.Behavior.Results) != 1 || result.Behavior.Results[0].Code != mcphosting.CaseResultMismatch {
+						t.Fatalf("missing redacted mismatch: %+v", result.Behavior)
+					}
+				} else if tc.name == "behavior write tool is never called" {
+					wantStatus, wantCode = "failed", "fixture_failed"
+					if len(result.Behavior.Results) != 1 || result.Behavior.Results[0].Target != "add" || result.Behavior.Results[0].Code != mcphosting.CaseToolNotReadOnly {
+						t.Fatalf("missing redacted tool rejection: %+v", result.Behavior)
+					}
+				}
+				if result.Behavior.DeploymentID != "candidate" || result.Behavior.Status != wantStatus || result.Behavior.Code != wantCode || result.Promoted != (tc.want == 0) {
+					t.Fatalf("unexpected behavior receipt: %+v", result)
+				}
+				if tc.want == 0 && promotions != 1 {
+					t.Fatalf("passed checks did not promote: %d", promotions)
+				}
 			}
 			if calls != expectedCalls || (tc.want != 0 && promotions != 0) || (!tc.first && updates != 0) {
 				t.Fatalf("calls=%d promotions=%d app mutations=%d", calls, promotions, updates)
