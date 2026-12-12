@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"time"
@@ -199,8 +200,8 @@ func environmentGitOpsJobPrefixReadyTx(ctx context.Context, tx sqlc.DBTX, graph 
 		return false, nil
 	}
 	stored := JobInputPrefix{Incremental: row.Incremental}
-	if json.Unmarshal(row.Spec, &stored.Spec) != nil {
-		return false, nil
+	if err := json.Unmarshal(row.Spec, &stored.Spec); err != nil {
+		return false, fmt.Errorf("decode stored job prefix spec: %w", err)
 	}
 	return environmentJobPrefixSpecMatches(in, environmentGitOpsJobPrefixOwner(graph, member, in), &stored,
 		pgUUIDStringOrEmpty(row.BucketAppID), row.BucketScope.String, row.BucketName.String), nil
