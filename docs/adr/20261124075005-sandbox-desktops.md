@@ -1,6 +1,6 @@
 # ADR-20261124075005 · Sandbox desktops: a computer-use API and a live view
 
-- **Status:** proposed (owner decisions, 2026-11-24: scope "Agent API + live view", desktop "Xfce", stream "noVNC over x11vnc", plans "Pro and Scale"; then RAM minimum 1536 MB, a platform desktop drive shared by every account, and warm desktop snapshots captured prewarmed and stopped; 2026-11-29: the desktop is a shared base like the Ubuntu computer, replacing the image drive, amendment 2; 2026-12-01: warm desktops drop the guest's page cache and turn on, amendment 5; 2026-12-03: desktops record like browser sessions, amendment 7; clipboard sync and file drop in the live view, amendment 8; the accessibility tree with full element actions, amendment 9; desktop profiles keep home between sessions, amendment 10; 2026-12-04: the MCP desktop tools answer with the tree by default, and triple_click, amendment 11; 2026-12-05: desktop actions go out at once and launch waits for its window, amendment 12; the tree on request again after the repeated eval, amendment 13; act settles when the screen is quiet, amendment 14; the MCP act tool in one guest command and no wait for a screenshot alone, amendment 15; 2026-12-06: pointer actions end early, a faster act and scaled MCP screenshots, amendment 16)
+- **Status:** proposed (owner decisions, 2026-12-11: help requests and typed secrets bound to sites, with TOTP, amendment 27; 2026-11-24: scope "Agent API + live view", desktop "Xfce", stream "noVNC over x11vnc", plans "Pro and Scale"; then RAM minimum 1536 MB, a platform desktop drive shared by every account, and warm desktop snapshots captured prewarmed and stopped; 2026-11-29: the desktop is a shared base like the Ubuntu computer, replacing the image drive, amendment 2; 2026-12-01: warm desktops drop the guest's page cache and turn on, amendment 5; 2026-12-03: desktops record like browser sessions, amendment 7; clipboard sync and file drop in the live view, amendment 8; the accessibility tree with full element actions, amendment 9; desktop profiles keep home between sessions, amendment 10; 2026-12-04: the MCP desktop tools answer with the tree by default, and triple_click, amendment 11; 2026-12-05: desktop actions go out at once and launch waits for its window, amendment 12; the tree on request again after the repeated eval, amendment 13; act settles when the screen is quiet, amendment 14; the MCP act tool in one guest command and no wait for a screenshot alone, amendment 15; 2026-12-06: pointer actions end early, a faster act and scaled MCP screenshots, amendment 16)
 - **Date:** 2026-11-24
 - **Amends:** ADR-20261027090013 §1 (a fourth platform preset, `desktop`), §7 (new limits), §12 (an E2B Desktop shim).
 - **Builds on:** ADR-20261027090013 step 14 (preset `code-interpreter` boots a platform image), ADR-20261027090013 templates (start and ready commands), ADR-20261116182615 (browser sessions, private DevTools port), ADR-20261122132055 (persistent sessions, pause, fork), ADR-003 (untrusted code runs only in microVMs).
@@ -585,3 +585,63 @@ The longer eval tasks (`scripts/agent-eval/desktop_tasks_long.json`) all passed,
 6. **Not decided here.** Choosing several files at once, and dialogs the title test misses (a portal dialog, another language); those still work by mouse and keyboard.
 
 **Agent eval (2026-12-10).** `upload-receipt` (an expense form whose receipt sits five folders deep beside look-alike names), `tree` against `no-choose-file`, three runs each on the desktop image with this change: both 3/3; mean 7.7 vs 24.3 turns, $0.33 vs $0.82, 30 vs 106 s. Every `tree` run chose the file with one `choose_file` call on its first try. The first build, which confirmed with Return, made no difference (25 vs 22.5 turns): it reported the dialog closed while Chromium had no file, which is how the confirm steps above were found.
+
+## Amendment 27 (2026-12-11): ask a person for help, and type a secret the model never sees
+
+The eval sets no longer find where agents fail: Haiku 5.5 passes all 25 desktop tasks at about $0.01 each (`scripts/agent-eval/README.md`). Real desktop work stops at what those tasks leave out: a sign-in, a two-factor code, a CAPTCHA, a confirmation a person must give. Browser sessions already send CAPTCHAs to a person (ADR-20261202083459 §3) and keep API keys out of the guest (ADR-20261208174206); desktops had neither. Owner decisions (2026-12-11): typed secrets are bound to the sites they may be typed into; a credential may hold a TOTP seed; a help request notifies like a browser CAPTCHA; and the request returns at once.
+
+### 1. `request_help`
+
+1. **The action.** `gregale_desktop` takes `request_help` with a `reason`: `sign_in`, `verification_code`, `captcha`, `confirmation` or `other`. It is recorded as kind `desktop_request_help`, with the reason in the action's `text`. The reason is one of these words, never the model's own text: the notification goes to a person's email and channels, and a prompt-injected agent must not write into them.
+2. **The guest.** vmmd runs `gregale-desktop act -- request-help`. It writes `/tmp/gregale-desktop/help.json` (`since`), and prints one JSON line: `asked: true`, `origin` (the scheme, host and port of the focused Chromium page, or empty) and `controlled` (whether a person is already connected to the interactive view).
+3. **The notification.** When agentd records the end of a successful `desktop_request_help`, it inserts a row in `sandbox_browser_challenges` with `kind = 'desktop_help'`, the reason and the origin, at most once per session per `SandboxBrowserChallengeNotifyIntervalSec` (900 s), as for a CAPTCHA. meterd's notifier sends it to the account holder's email and to the channels bound for CAPTCHA alerts (`gregale sandbox browser captcha-channels`, which now covers both). The message names the session, the reason, the site and how to open the interactive view: `gregale sandbox session watch <id>` (new: it prints the view's URL with its preview token, `--view-only` for 6081), `desktop.stream.getUrl()` in an SDK, or `GET /v1/sandboxes/<id>/ports/6080`. It never carries a token. Sandbox lifecycle webhooks, when they ship, carry it as `sandbox.desktop.help`.
+4. **The answer.** The tool answers at once: "A person has been asked to help (sign_in) in the desktop's live view. While they are connected, actions that use the mouse or keyboard are refused; take a screenshot later to see whether they are done." The agent gets no live link (ADR-20261128180713 §1).
+5. **A person holds control.** While `help.json` exists and a client is connected to the interactive view's VNC port (5900), `gregale-desktop act` refuses every action that uses the mouse or keyboard (everything but `screenshot`, `windows`, `window`, `cursor`, `size`, `tree`, `find-text` and `request-help`) with exit code 75 and `a person is using this desktop in its live view; take a screenshot after they hand back`. Without a help request nothing changes, so a person who watches on 6080 while an agent works, as today, does not stop it. `start`'s hand-back watch (amendment 10) removes `help.json` when the last client leaves, and so does a request older than `SandboxDesktopHelpHoldSec` (1800 s), so a session is never held by a request nobody answered.
+
+### 2. `type_secret`
+
+1. **The credential.** A session's `credentials` (ADR-20261208174206 §1) take `use: "type"`, beside the default `"broker"`:
+   ```json
+   {"use": "type", "name": "acme", "hosts": ["login.acme.com"], "secret": {"group": "acme", "key": "PASSWORD"}}
+   {"use": "type", "name": "acme-2fa", "hosts": ["login.acme.com"], "totp": true, "secret": {"group": "acme", "key": "TOTP_SEED"}}
+   ```
+   - `name` (`^[a-z0-9][a-z0-9_-]{0,63}$`, unique among the session's typed credentials) is what the agent asks for. It takes no `env`, `headers` or `query`, and no placeholder is drawn: the value is typed, never swapped.
+   - `hosts` are the sites it may be typed into, with the broker's rules (a name matches itself, `*.name` every name below it). They join the session's allow list as a broker credential's hosts do (§7), and an agent's own credentials need explicit account allow rules (§8).
+   - The value comes from a secret group or inline, as for a broker credential, but is 1 to 4,096 bytes of printable ASCII (a password can be shorter than the broker's 8-byte floor; secretd keeps its own floor for group values).
+   - With `totp: true` the value is a TOTP seed: base32 (spaces and `=` ignored, either case) of 10 to 64 bytes. vmmd types the current code instead (RFC 6238: SHA-1, 6 digits, 30 s steps).
+   - Only a `desktop` session takes typed credentials; any other preset is refused.
+2. **Sealing and transport.** Typed credentials ride in the session's existing sealed blob, as `typed` beside `credentials` (`api.SandboxCredentialsSealed`), so no column, claim or frame changes. The broker CA is made only when the session has a broker credential, and vmmd registers a broker and installs egress trust only then. A network update that replaces the credentials of a session with typed credentials is refused for now (it would have to carry them over).
+3. **The action.** `type_secret` with `name`, recorded as kind `desktop_type_secret` with the name in `text`. The value never enters the action row, its result, a log or the guest's argv. vmmd opens the session's sealed blob for the action, finds the credential (or the code for a TOTP seed), and runs `gregale-desktop act -- type-secret --name NAME --site HOST...` with the value on standard input. It is refused inside `steps` (amendment 23) for now.
+4. **The guest's checks.** `type-secret` reads the value from standard input and types it only when:
+   - the focused element is an editable text field or password field of Chromium's active window, read through the accessibility tree (amendment 9). Chromium is one program for all its windows and an inactive window keeps its own focused element, so only the active window is read;
+   - every page from that field's frame up to the tab is `https` and its host matches one of the sites. An `https` login frame inside another site's page is refused unless that site is listed too;
+   - no person holds control (§1.5).
+   Otherwise it fails naming what it found (the page's host, the focused element's role), never the value. It types with `xdotool type --file -`, so the value stays out of argv. While it types it marks `/tmp/gregale-desktop/typing`, and the session recording (amendment 7) skips frames while the mark exists. It prints `typed`, `name`, `site` and `field` (`password` or `text`).
+   - The guest is the customer's own and untrusted. The checks keep a misled agent from typing a credential into the wrong page; they do not hide the value from code running in the session, which could read the screen, the keyboard or Chromium's memory. A page that shows a password field's text (a "show password" toggle) shows it to the next screenshot too. The docs say so.
+5. **Answers.** The tool answers `typed credential acme into the password field on login.acme.com` and the screen. The model sees the names of the session's typed credentials, their sites and whether each is a TOTP seed (`gregale_desktop`'s session view and the actions API), never a value.
+
+### 3. Surfaces
+
+- **`gregale_desktop`:** `open` takes `credentials` (group-sourced typed credentials only, ADR-20261208174206 §8), and the tool takes `request_help` and `type_secret`.
+- **The actions API** (`POST /v1/sandboxes/{id}/actions`) takes `desktop_request_help` (`reason`) and `desktop_type_secret` (`name`) on a desktop session, so SDK and MCP users get both. Other desktop actions stay `gregale-desktop` commands run through exec.
+- **MCP:** `gregale_act_sandbox_desktop` takes `request_help` and `type_secret` through the actions API. `gregale_create_sandbox` passes `use: "type"` credentials, group-sourced only.
+- **CLI:** `gregale sandbox session create --type-credential NAME=GROUP/KEY@SITE[,SITE][:totp]` and `--type-credential-value NAME=ENV@SITE[,SITE][:totp]` (the value from the local environment variable ENV, never argv); `gregale sandbox session watch ID [--view-only]`.
+- **SDKs:** the E2B shims' `Desktop` gains `requestHelp(reason)` and `typeSecret(name)` on the actions API (a later slice).
+
+### 4. Limits (`pkg/api/limits.go`)
+
+| Limit | Value |
+|---|---:|
+| `SandboxDesktopHelpHoldSec` | 1800 |
+| `SandboxTypedCredentialValueMaxBytes` | 4,096 |
+| `SandboxTypedCredentialTOTPSeedMinBytes` / `MaxBytes` | 10 / 64 |
+
+Typed credentials count against `SandboxCredentialsMax` (20 per session).
+
+### 5. Rollout
+
+- Migrations: the action kind CHECK v12 (`desktop_request_help`, `desktop_type_secret`, NOT VALID, then validated), and `sandbox_browser_challenges.kind` and `.reason`, expand-only.
+- apid offers `request_help` with `FAAS_AGENT_DESKTOP_HELP=1`, and typed credentials and `type_secret` with `FAAS_AGENT_DESKTOP_TYPE_SECRET=1` (which needs `FAAS_SANDBOX_CREDENTIALS` too). Both go on once meterd, agentd and vmmd run this release and the new desktop image is staged: an older meterd would send a help request as a CAPTCHA email, an older vmmd refuses the kinds, and an older image has neither command.
+- A metal check before the type switch goes on: a desktop with a typed credential for a local `https` test host types it into a password field, refuses another host's page and a non-field, and the value appears in no action row, log or recording frame.
+
+**Rejected:** a separate credential store for desktops (the broker's credentials, secret groups and sealing already do it); typing through the broker's placeholder swap (the broker never rewrites bodies, ADR-20261208174206 rejected alternatives, and a placeholder cannot be a TOTP code); a free-text help message from the model (it would reach a person's inbox from Gregale's address); holding every action while anyone watches on 6080 (people watch an agent work there today).
