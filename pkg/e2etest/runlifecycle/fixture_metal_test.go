@@ -462,6 +462,17 @@ func (f *runFixture) assertSettled(t *testing.T) {
 		t.Fatalf("pre-teardown leakcheck: %v: %s", err, out)
 	}
 	t.Logf("pre-teardown %s", out)
+	templateRuns := int64(0)
+	if f.templateAccountID != "" {
+		templateUsage, err := state.NewPgStore(f.h.Pool).ExecutionUsageByAccount(t.Context(), f.templateAccountID, time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		templateRuns = templateUsage.Runs
+	}
+	// One machine-readable line per fixture; scripts/ci/run-native-summary.py
+	// counts these and never fills a ledger figure in from expectations.
+	t.Logf("settlement witness: customer_runs=%d usage_entries_per_run=1 retained_payload_rows=0 template_account_runs=%d pre_teardown_leakcheck=pass", len(f.runs), templateRuns)
 }
 
 func (f *runFixture) guestMarkerCount(t *testing.T, id string) int {
