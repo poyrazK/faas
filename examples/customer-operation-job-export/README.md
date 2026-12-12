@@ -15,19 +15,10 @@ Use it with an operator-qualified Job preview after the required evidence passes
 gregale init --template customer-operation-job-export --path customer-operation-job-export
 ```
 
-The Node SDK is not on npm yet. Build it from its public repository,
-[gregale-dev/gregale-js](https://github.com/gregale-dev/gregale-js), then copy
-the package into this source directory:
+The starter installs the published Node SDK, `@gregale/sdk-node`, from npm:
 
 ```sh
-git clone --depth 1 https://github.com/gregale-dev/gregale-js
-cd gregale-js/packages/sdk-node
-npm ci --ignore-scripts
-npm run build
-npm pack --ignore-scripts
-cd <generated-source>/customer-operation-job-export
-mkdir -p packages
-cp /path/to/gregale-js/packages/sdk-node/gregale-sdk-node-*.tgz packages/gregale-sdk.tgz
+cd customer-operation-job-export
 npm install --ignore-scripts
 npm test
 gregale operation validate --dir . --app <slug> --plan pro
@@ -49,10 +40,10 @@ npm run typecheck
 
 The freshness check exits nonzero when the file is missing or stale and never
 rewrites it. `npm run typecheck` checks the browser app and Operation input/result
-types against the generated declarations and packed SDK without emitting files.
+types against the generated declarations and installed SDK without emitting files.
 
-Retain `packages/gregale-sdk.tgz` and the generated `package-lock.json` in both
-the app source and customer-owned image build context. Neither task nor server
+Commit the generated `package-lock.json` in both the app source and the
+customer-owned image build context, so both install the SDK version you tested. Neither task nor server
 imports from the Gregale checkout. Pro supports the 512 MB example Job.
 
 ## Create the Job and prepare the app

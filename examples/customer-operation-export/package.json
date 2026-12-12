@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.types.json"
   },
   "dependencies": {
-    "@gregale/sdk-node": "file:packages/gregale-sdk.tgz"
+    "@gregale/sdk-node": "^0.1.0"
   },
   "devDependencies": {
     "typescript": "5.6.3"
