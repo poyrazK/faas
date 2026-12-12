@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 const (
 	EnableEnv                         = "FAAS_INTERNAL_MAIL_ENABLED"
 	DeliveryEnableEnv                 = "FAAS_INTERNAL_MAIL_DELIVERY_ENABLED"
+	TenantsEnableEnv                  = "FAAS_INTERNAL_MAIL_TENANTS_ENABLED"
 	ReportsEnableEnv                  = "FAAS_INTERNAL_MAIL_REPORTS_ENABLED"
 	FeedbackEnableEnv                 = "FAAS_INTERNAL_MAIL_FEEDBACK_ENABLED"
 	RetentionEnableEnv                = "FAAS_INTERNAL_MAIL_RETENTION_ENABLED"
@@ -168,6 +170,11 @@ func MFARecoveryAlertOutboxEnabled(getenv func(string) string) bool {
 	return getenv(MFARecoveryAlertOutboxEnableEnv) == "1" && ProducerOutboxEnabled(getenv)
 }
 
+// TenantsEnabled gates customer tenant namespaces (ADR-20261209094951).
+func TenantsEnabled(getenv func(string) string) bool {
+	return Enabled(getenv) && getenv(TenantsEnableEnv) == "1"
+}
+
 func RecoveryEnabled(getenv func(string) string) bool {
 	return Enabled(getenv) && getenv(RecoveryEnableEnv) == "1"
 }
@@ -192,8 +199,16 @@ type Config struct {
 	OperationsToken     string
 	AllowedRecipients   map[string]struct{}
 	DailyRecipientLimit int
-	Producers           map[string]Producer
-	PacingPolicy        PacingPolicy
+	Tenants             bool
+	TenantToken         string
+	TenantDailyLimit    int
+	TenantDomains       *TenantDomainPolicy
+	// PoolSMTPAddrs are the loopback relay listeners of customer email
+	// pools, one per sending IP; a pool without any uses SMTPAddr.
+	PoolSMTPAddrs   map[string][]string
+	DeliveryWorkers int
+	Producers       map[string]Producer
+	PacingPolicy    PacingPolicy
 }
 
 // LoadConfig returns before reading credentials or delivery configuration when
@@ -281,7 +296,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if !validToken(c.Token) {
 		return Config{}, errors.New("internal mail: a service token of at least 32 bytes is required")
 	}
-	if !validNamespace(c.Namespace) {
+	if !validNamespace(c.Namespace) || strings.HasPrefix(c.Namespace, tenantNamespacePrefix) {
 		return Config{}, errors.New("internal mail: invalid namespace")
 	}
 	if c.IdentityPath == "" && c.KeyringPath == "" {
@@ -306,7 +321,49 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			return Config{}, errors.New("internal mail: daily recipient limit must be between 1 and the internal maximum")
 		}
 	}
-	if c.Delivery && len(c.AllowedRecipients) == 0 {
+	c.DeliveryWorkers = 1
+	if value := getenv("FAAS_INTERNAL_MAIL_DELIVERY_WORKERS"); value != "" {
+		c.DeliveryWorkers, err = strconv.Atoi(value)
+		if err != nil || c.DeliveryWorkers < 1 || c.DeliveryWorkers > api.InternalMailMaxDeliveryWorkers {
+			return Config{}, errors.New("internal mail: delivery workers must be between 1 and the internal maximum")
+		}
+	}
+	c.Tenants = TenantsEnabled(getenv)
+	if c.Tenants {
+		c.TenantToken = getenv("FAAS_INTERNAL_MAIL_TENANT_TOKEN")
+		if err := validateTenantToken(c.TenantToken, c.Token, c.ReportToken, c.OperationsToken, c.FeedbackSources, c.Producers); err != nil {
+			return Config{}, err
+		}
+		zone := strings.ToLower(getenv("FAAS_INTERNAL_MAIL_TENANT_DKIM_ZONE"))
+		testZone := strings.ToLower(getenv("FAAS_INTERNAL_MAIL_TENANT_TEST_ZONE"))
+		c.TenantDomains = &TenantDomainPolicy{
+			KeyZone:    zone,
+			TestZone:   testZone,
+			BounceMX:   strings.ToLower(getenv("FAAS_INTERNAL_MAIL_TENANT_BOUNCE_MX")),
+			SPFInclude: strings.ToLower(getenv("FAAS_INTERNAL_MAIL_TENANT_SPF_INCLUDE")),
+			Keys: &CloudflareKeys{ZoneID: getenv("FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_ZONE_ID"),
+				Token: getenv("FAAS_INTERNAL_MAIL_DKIM_CLOUDFLARE_TOKEN"), Suffixes: []string{zone, testZone}},
+		}
+		if err := c.TenantDomains.validate(); err != nil {
+			return Config{}, err
+		}
+		if keys := c.TenantDomains.Keys.(*CloudflareKeys); keys.ZoneID == "" || !validToken(keys.Token) {
+			return Config{}, errors.New("internal mail: tenants require a Cloudflare zone ID and DNS token for the DKIM key zone")
+		}
+		if c.PoolSMTPAddrs, err = parsePoolSMTPAddrs(getenv("FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS")); err != nil {
+			return Config{}, err
+		}
+		c.TenantDailyLimit = api.CustomerMailDefaultDailyRecipients
+		if value := getenv("FAAS_INTERNAL_MAIL_TENANT_DAILY_LIMIT"); value != "" {
+			c.TenantDailyLimit, err = strconv.Atoi(value)
+			if err != nil || c.TenantDailyLimit < 1 || c.TenantDailyLimit > api.CustomerMailMaxDailyRecipients {
+				return Config{}, errors.New("internal mail: tenant daily limit must be between 1 and the customer maximum")
+			}
+		}
+	}
+	// The pilot allowlist guards the platform namespace. With tenants on, an
+	// empty allowlist only means platform mail is never dispatched.
+	if c.Delivery && len(c.AllowedRecipients) == 0 && !c.Tenants {
 		return Config{}, errors.New("internal mail: delivery requires an explicit pilot recipient allowlist")
 	}
 	return c, nil
@@ -436,4 +493,31 @@ func DeploymentFailedOutboxEnabled(getenv func(string) string) bool {
 // account's own address (ADR-20261027090010 §8).
 func AgentRunDeliveredOutboxEnabled(getenv func(string) string) bool {
 	return getenv(AgentRunDeliveredOutboxEnableEnv) == "1" && ProducerOutboxEnabled(getenv)
+}
+
+// parsePoolSMTPAddrs reads
+// "new=127.0.0.1:2526|127.0.0.1:2527,established=127.0.0.1:2528": each
+// customer email pool's loopback Postfix listeners, one per sending IP whose
+// transport binds it (ADR-20261209094951 §4).
+func parsePoolSMTPAddrs(value string) (map[string][]string, error) {
+	out := map[string][]string{}
+	if strings.TrimSpace(value) == "" {
+		return out, nil
+	}
+	for _, item := range strings.Split(value, ",") {
+		pool, addrs, ok := strings.Cut(strings.TrimSpace(item), "=")
+		if !ok || pool != api.CustomerEmailPoolNew && pool != api.CustomerEmailPoolEstablished {
+			return nil, errors.New("internal mail: FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS must be new=<host:port>|...,established=<host:port>|... on loopback")
+		}
+		if _, dup := out[pool]; dup {
+			return nil, errors.New("internal mail: FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS names a pool twice")
+		}
+		for _, addr := range strings.Split(addrs, "|") {
+			if !LoopbackSMTP(addr) || slices.Contains(out[pool], addr) || len(out[pool]) >= api.CustomerEmailMaxPoolIPs {
+				return nil, errors.New("internal mail: FAAS_INTERNAL_MAIL_POOL_SMTP_ADDRS needs distinct loopback listeners, at most one per pool IP")
+			}
+			out[pool] = append(out[pool], addr)
+		}
+	}
+	return out, nil
 }

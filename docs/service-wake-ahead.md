@@ -1,4 +1,4 @@
-# Service wake-ahead
+# Service wake-ahead: wake the services an app calls
 
 When a parked app calls another parked app over `<slug>.svc.gregale`, Gregale
 holds the call while the second app restores. The same happens when an app
@@ -10,9 +10,9 @@ Service wake-ahead lets an app start restoring the services it usually calls
 while the app itself is still waking, so the restores overlap:
 
 ```sh
-gregale wake-ahead public-api on
-gregale wake-ahead public-api        # show the setting
-gregale wake-ahead public-api off
+gregale app wake-ahead public-api on
+gregale app wake-ahead public-api        # show the setting
+gregale app wake-ahead public-api off
 ```
 
 The API is `GET` and `PUT /v1/apps/{slug}/service-wake-ahead` with
@@ -20,10 +20,9 @@ The API is `GET` and `PUT /v1/apps/{slug}/service-wake-ahead` with
 
 Wake-ahead is **on by default** for a service in a project under the `project`
 service policy, the default for new project services, because those services
-call their siblings without declaring them
-([ADR-20261025105812](adr/20261025105812-wake-ahead-default-for-project-services.md)).
+call their siblings without declaring them.
 It is off by default for every other app and for PR previews. Your own choice
-always wins: `gregale wake-ahead <app> off` turns the default off for that app.
+always wins: `gregale app wake-ahead <app> off` turns the default off for that app.
 `GET` reports the effective setting; an empty `updated_at` means the app is on
 its default.
 
@@ -51,7 +50,7 @@ each gateway and is kept when the gateway restarts.
 
 ## What was measured
 
-`gregale wake-ahead my-api` (and the `learned` block of `GET`) shows what the
+`gregale app wake-ahead my-api` (and the `learned` block of `GET`) shows what the
 gateways measured for your app, whether wake-ahead is on or off:
 
 - each service your app calls after a cold wake, how often it calls it
@@ -75,4 +74,10 @@ metrics cannot be read, the block says so.
 - Gregale skips wake-ahead while the platform is busy (60% or more of its RAM
   ceiling in use) and never stops another app to make room.
 - Restores started by wake-ahead show the trigger `service.wake_ahead` in
-  `gregale wake-timeline`.
+  `gregale app wake-timeline`.
+
+## Related
+
+- [Make the first request after a wake faster](scale-to-zero-faster-wakes.md)
+- [Internal services](internal-services.md)
+- [How scaling to zero works](cold-wake.md)

@@ -62,6 +62,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"ai", "Configure the AI gateway", "Data"},
 	{"realtime", "Manage realtime endpoints, channels and connections", "Data"},
 	{"cron", "Schedule requests and commands", "Work"},
+	{"email", "Send transactional email from your verified domains", "Work"},
 	{"trigger", "Run apps from message brokers", "Work"},
 	{"job", "Manage jobs that run to completion", "Work"},
 	{"worker", "Inspect and scale background worker pools", "Work"},
@@ -321,6 +322,7 @@ var cliTreeAliases = []cliTreeAlias{
 	// Data.
 	{"postgres", "postgres"},
 	{"redis", "redis"},
+	{"email", "email"},
 	{"bucket multipart get", "bucket uploads status"},
 	{"bucket multipart cancel", "bucket uploads abort"},
 	{"bucket multipart", "bucket uploads"},

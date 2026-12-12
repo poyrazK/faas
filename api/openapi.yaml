@@ -225,6 +225,8 @@ tags:
       `org_role_forbidden` — never 404, to keep the IDOR-safe wire shape.
   - name: audit
     description: Customer-facing security event timeline. Append-only; read-only.
+  - name: email
+    description: Preview transactional email from the account's verified domains.
   - name: secrets
     description: Per-app sealed secrets, injected into authorized app VMs at wake.
   - name: registry
@@ -91273,6 +91275,383 @@ paths:
             schema:
               $ref: '#/components/schemas/DataPipelineIndexRequest'
 
+  /v1/email/domains:
+    get:
+      tags: [email]
+      operationId: listEmailDomains
+      summary: List sending domains.
+      description: The account's email sending domains, oldest first. Preview.
+      parameters:
+        - $ref: '#/components/parameters/EmailPageLimit'
+        - $ref: '#/components/parameters/EmailPageAfter'
+      responses:
+        '200':
+          description: One page of domains.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEmailDomainsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [email]
+      operationId: createEmailDomain
+      summary: Add a sending domain.
+      description: |
+        Adds a domain and returns the DNS records to publish: a verification
+        TXT record, DKIM CNAMEs, the bounce subdomain's MX and SPF records and
+        an optional DMARC record. Requires deploy write scope, MFA and a
+        verified account email.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateEmailDomainRequest' }
+      responses:
+        '201':
+          description: The new domain and its DNS records.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailDomain' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/domains/{id}:
+    parameters:
+      - $ref: '#/components/parameters/EmailDomainID'
+    get:
+      tags: [email]
+      operationId: getEmailDomain
+      summary: Read a sending domain and its DNS records.
+      description: The domain, its verification status and the DNS records it needs.
+      responses:
+        '200':
+          description: The domain.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailDomain' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [email]
+      operationId: deleteEmailDomain
+      summary: Stop sending from a domain.
+      description: Disables the domain; new sends from it are refused.
+      responses:
+        '204': { description: The domain no longer sends. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/domains/{id}/verify:
+    parameters:
+      - $ref: '#/components/parameters/EmailDomainID'
+    post:
+      tags: [email]
+      operationId: verifyEmailDomain
+      summary: Check a domain's DNS records now.
+      description: Looks up the domain's DNS records and marks it verified when they are all published.
+      responses:
+        '200':
+          description: The domain after the check.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailDomain' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/test-domain:
+    post:
+      tags: [email]
+      operationId: createEmailTestDomain
+      summary: Set up the account's Gregale test domain.
+      description: |
+        Returns the account's test domain, creating it on first use. It needs
+        no DNS records and sends only to the account's own verified address,
+        at most 50 emails a day.
+      responses:
+        '200':
+          description: The test domain.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailDomain' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/messages:
+    get:
+      tags: [email]
+      operationId: listEmailMessages
+      summary: List messages newest first.
+      description: The message log, newest first, with each recipient's delivery status.
+      parameters:
+        - $ref: '#/components/parameters/EmailPageLimit'
+        - $ref: '#/components/parameters/EmailPageAfter'
+        - name: status
+          in: query
+          required: false
+          description: Keep messages with a recipient in this status.
+          schema: { type: string, enum: [queued, claimed, submitting, submitted, accepted, bounced, complained, suppressed, failed, uncertain, deferred, cancelled, expired] }
+      responses:
+        '200':
+          description: One page of messages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEmailMessagesResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [email]
+      operationId: sendEmail
+      summary: Send one message.
+      description: |
+        Admits one message to up to 10 recipients from an address on a
+        verified domain. Each recipient is one email against the plan's
+        monthly allowance. Send the same Idempotency-Key when retrying.
+        Refusals: 403 email_paused, email_held or email_test_recipient; 429
+        email_allowance_reached, email_daily_ramp, email_test_limit or
+        email_rate_limited.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendEmailRequest' }
+      responses:
+        '202':
+          description: The admitted message and its recipients.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailMessage' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/batch:
+    post:
+      tags: [email]
+      operationId: sendEmailBatch
+      summary: Send up to 100 messages.
+      description: |
+        Admits each message in order and reports each outcome; a refused
+        message does not stop the rest. Every message carries its own
+        idempotency_key, so retrying the whole batch sends nothing twice. At
+        most 100 messages and 4 MiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendEmailBatchRequest' }
+      responses:
+        '200':
+          description: One result per message, in request order.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SendEmailBatchResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/messages/{id}:
+    parameters:
+      - $ref: '#/components/parameters/EmailMessageID'
+    get:
+      tags: [email]
+      operationId: getEmailMessage
+      summary: Read a message and its recipients.
+      description: The message and each recipient's current delivery status.
+      responses:
+        '200':
+          description: The message.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailMessage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/messages/{id}/events:
+    parameters:
+      - $ref: '#/components/parameters/EmailMessageID'
+    get:
+      tags: [email]
+      operationId: listEmailEvents
+      summary: List a message's delivery events.
+      description: Every delivery event of the message's recipients, oldest first.
+      responses:
+        '200':
+          description: The events.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEmailEventsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/usage:
+    get:
+      tags: [email]
+      operationId: getEmailUsage
+      summary: Read this month's email use and sending standing.
+      description: Emails sent this UTC month against the plan's allowance, today's limit, pending mail and the sending standing.
+      responses:
+        '200':
+          description: The usage.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailUsage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/bindings:
+    get:
+      tags: [email]
+      operationId: listEmailBindings
+      summary: List an app's keyless email bindings.
+      description: The environments whose deployments of the app may send email with a gregale:email workload token.
+      parameters:
+        - { name: app, in: query, required: true, description: Slug of the app whose bindings to list., schema: { type: string } }
+      responses:
+        '200':
+          description: The bindings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEmailBindingsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/bindings/{app}/{environment}:
+    parameters:
+      - { name: app, in: path, required: true, description: Slug of the app that sends., schema: { type: string } }
+      - { name: environment, in: path, required: true, description: "The environment; production and default both name the production lane.", schema: { type: string } }
+    put:
+      tags: [email]
+      operationId: putEmailBinding
+      summary: Bind email to an app in one environment.
+      description: Lets the app's deployments in the environment send email with a gregale:email workload token instead of an API key. Idempotent.
+      responses:
+        '200':
+          description: The binding already existed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailBinding' }
+        '201':
+          description: The binding was added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailBinding' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [email]
+      operationId: deleteEmailBinding
+      summary: Remove an app's email binding in one environment.
+      description: The app's workload tokens from that environment stop sending at once.
+      responses:
+        '204': { description: The binding was removed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/suppressions:
+    get:
+      tags: [email]
+      operationId: listEmailSuppressions
+      summary: List suppressed addresses.
+      description: Addresses email skips, in address order.
+      parameters:
+        - $ref: '#/components/parameters/EmailPageLimit'
+        - $ref: '#/components/parameters/EmailPageAfter'
+      responses:
+        '200':
+          description: One page of suppressions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEmailSuppressionsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [email]
+      operationId: addEmailSuppression
+      summary: Stop sending to an address.
+      description: Suppresses an address (reason manual). The address is in the body so it stays out of URLs and logs.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailSuppressionRequest' }
+      responses:
+        '200':
+          description: The address's suppression.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailSuppressionStatus' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/suppressions/release:
+    post:
+      tags: [email]
+      operationId: releaseEmailSuppression
+      summary: Send to a suppressed address again.
+      description: |
+        Releases a bounce or manual suppression. A spam complaint is never
+        released (409 email_suppression_protected); an address that is not
+        suppressed is 404.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailSuppressionRequest' }
+      responses:
+        '200':
+          description: The address's suppression after the release.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailSuppressionStatus' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
 components:
 
   securitySchemes:
@@ -92204,6 +92583,30 @@ components:
         Concurrent accepted/in-progress attempts may return 409 with
         deployment_attempt_accepted or deployment_attempt_pending; recover
         acceptance using the receipt instead of treating that conflict as rejection.
+    EmailPageLimit:
+      name: limit
+      in: query
+      required: false
+      description: Items per page (default 50).
+      schema: { type: integer, minimum: 1, maximum: 100 }
+    EmailPageAfter:
+      name: after
+      in: query
+      required: false
+      description: The previous page's next cursor.
+      schema: { type: string }
+    EmailDomainID:
+      name: id
+      in: path
+      required: true
+      description: ID of the sending domain.
+      schema: { type: string }
+    EmailMessageID:
+      name: id
+      in: path
+      required: true
+      description: ID of the message.
+      schema: { type: string }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -142942,6 +143345,234 @@ components:
         project_slug: { type: string }
         environment: { type: string }
         secret: { $ref: '#/components/schemas/ProjectEnvironmentSharedSecret' }
+
+    EmailDNSRecord:
+      description: A DNS record to publish for a sending domain.
+      type: object
+      required: [name, type, value]
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [TXT, CNAME, MX] }
+        value: { type: string }
+        optional: { type: boolean, description: "Recommended but not checked by verification." }
+
+    EmailDomain:
+      description: A sending domain. Status is pending until verified, then verified or disabled.
+      type: object
+      required: [id, name, status, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [pending, verified, disabled] }
+        authorization_state: { type: string }
+        created_at: { type: string, format: date-time }
+        last_verified_at: { type: string, format: date-time }
+        records:
+          type: array
+          items: { $ref: '#/components/schemas/EmailDNSRecord' }
+        test: { type: boolean, description: "The account's Gregale test domain; sends only to the account's own verified address." }
+
+    CreateEmailDomainRequest:
+      description: 'Adds a sending domain.'
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, description: "Domain to send from, for example shop.example." }
+
+    ListEmailDomainsResponse:
+      description: 'One page of sending domains.'
+      type: object
+      required: [domains]
+      properties:
+        domains:
+          type: array
+          items: { $ref: '#/components/schemas/EmailDomain' }
+        next: { type: string, description: "Cursor for the next page; pass it as after." }
+
+    SendEmailRequest:
+      description: One message. Text and HTML together are at most 256 KiB.
+      type: object
+      required: [from, to, subject, text]
+      properties:
+        from: { type: string, description: "Sender address on a verified domain; a display name is allowed." }
+        to:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: { type: string }
+        subject: { type: string }
+        text: { type: string }
+        html: { type: string }
+        headers:
+          type: object
+          additionalProperties: { type: string }
+
+    EmailRecipient:
+      description: "One recipient's delivery state."
+      type: object
+      required: [id, address, status, attempts, updated_at]
+      properties:
+        id: { type: string }
+        address: { type: string }
+        status: { type: string, description: "Delivery status.", enum: [queued, claimed, submitting, submitted, accepted, bounced, complained, suppressed, failed, uncertain, deferred, cancelled, expired] }
+        code: { type: string, description: "Machine status code, for example dsn_5.1.1 or smtp_450." }
+        attempts: { type: integer, format: int32 }
+        updated_at: { type: string, format: date-time }
+
+    EmailMessage:
+      description: 'A sent message and its recipients.'
+      type: object
+      required: [id, domain_id, created_at, recipients]
+      properties:
+        id: { type: string }
+        domain_id: { type: string }
+        created_at: { type: string, format: date-time }
+        recipients:
+          type: array
+          items: { $ref: '#/components/schemas/EmailRecipient' }
+
+    ListEmailMessagesResponse:
+      description: 'One page of the message log, newest first.'
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/EmailMessage' }
+        next: { type: string, description: "Cursor for the next page of messages; pass it as after." }
+
+    SendEmailBatchItem:
+      description: 'One message of a batch, with its own idempotency key.'
+      allOf:
+        - $ref: '#/components/schemas/SendEmailRequest'
+        - type: object
+          required: [idempotency_key]
+          properties:
+            idempotency_key: { type: string, maxLength: 255, description: "Unique within the batch; a retry with the same key returns the first message." }
+
+    SendEmailBatchRequest:
+      description: 'Up to 100 messages sent in one request.'
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: '#/components/schemas/SendEmailBatchItem' }
+
+    SendEmailBatchResult:
+      description: One message's outcome; exactly one of message and error is set.
+      type: object
+      properties:
+        message: { $ref: '#/components/schemas/EmailMessage' }
+        error: { $ref: '#/components/schemas/Problem' }
+
+    SendEmailBatchResponse:
+      description: "Each message's outcome in request order."
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/SendEmailBatchResult' }
+
+    EmailEvent:
+      description: "One delivery event of a message's recipient."
+      type: object
+      required: [id, recipient_id, kind, created_at]
+      properties:
+        id: { type: string }
+        recipient_id: { type: string }
+        kind: { type: string }
+        code: { type: string }
+        created_at: { type: string, format: date-time }
+
+    ListEmailEventsResponse:
+      description: "A message's delivery events."
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/EmailEvent' }
+
+    EmailStanding:
+      description: The account's sending standing. Paused, suspended and held accounts cannot send until Gregale reviews them.
+      type: object
+      required: [state]
+      properties:
+        state: { type: string, enum: [ok, warned, paused, suspended, held] }
+        reason: { type: string }
+        samples: { type: integer, format: int64 }
+        bounces: { type: integer, format: int64 }
+        complaints: { type: integer, format: int64 }
+
+    EmailUsage:
+      description: "The account's email use this UTC month against its plan."
+      type: object
+      required: [plan, allowance, month, today, pending, daily_limit, standing]
+      properties:
+        plan: { type: string }
+        allowance: { type: integer, format: int64, description: "Emails the plan includes each UTC month." }
+        month: { type: integer, format: int64 }
+        today: { type: integer, format: int64 }
+        pending: { type: integer, format: int64 }
+        daily_limit: { type: integer, format: int64, description: "Today's send cap: a new sender's ramp, or the account daily limit." }
+        standing: { $ref: '#/components/schemas/EmailStanding' }
+
+    EmailSuppression:
+      description: 'An address email skips: bounced, complained (never released) or manual.'
+      type: object
+      required: [address, reason, created_at]
+      properties:
+        address: { type: string }
+        reason: { type: string, enum: [bounced, complained, manual] }
+        created_at: { type: string, format: date-time }
+
+    ListEmailSuppressionsResponse:
+      description: 'One page of suppressed addresses in address order.'
+      type: object
+      required: [suppressions]
+      properties:
+        suppressions:
+          type: array
+          items: { $ref: '#/components/schemas/EmailSuppression' }
+        next: { type: string, description: "Cursor for the next page of suppressions; pass it as after." }
+
+    EmailSuppressionRequest:
+      description: 'Adds or releases one suppressed address.'
+      type: object
+      required: [address]
+      properties:
+        address: { type: string, format: email }
+
+    EmailBinding:
+      description: An app's keyless email binding in one environment.
+      type: object
+      required: [app, environment, created_at]
+      properties:
+        app: { type: string }
+        environment: { type: string, description: "production for the production lane, else the environment's name." }
+        created_at: { type: string, format: date-time }
+
+    ListEmailBindingsResponse:
+      description: An app's keyless email bindings.
+      type: object
+      required: [bindings]
+      properties:
+        bindings:
+          type: array
+          items: { $ref: '#/components/schemas/EmailBinding' }
+
+    EmailSuppressionStatus:
+      description: "An address's suppression after a change."
+      type: object
+      required: [address, suppressed]
+      properties:
+        address: { type: string }
+        suppressed: { type: boolean }
+        reason: { type: string }
 
     SecretGroup:
       description: A secret group shared across projects and apps. Values are never returned.
