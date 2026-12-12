@@ -11,6 +11,7 @@ import type { CreateOutboundCredentialKeyRequest } from '../models/CreateOutboun
 import type { CreateOutboundIntegrationRequest } from '../models/CreateOutboundIntegrationRequest.js';
 import type { OutboundAIBudgetAlertList } from '../models/OutboundAIBudgetAlertList.js';
 import type { OutboundAIContentPolicy } from '../models/OutboundAIContentPolicy.js';
+import type { OutboundAICustomerUsageResponse } from '../models/OutboundAICustomerUsageResponse.js';
 import type { OutboundAIEvaluation } from '../models/OutboundAIEvaluation.js';
 import type { OutboundAIEvaluationList } from '../models/OutboundAIEvaluationList.js';
 import type { OutboundAIPriceCatalogResponse } from '../models/OutboundAIPriceCatalogResponse.js';
@@ -445,6 +446,59 @@ export class OutboundService {
       query: {
         'date': date,
         'end_user': endUser,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Read one UTC day of AI gateway usage by customer.
+   * Requires MFA and read scope. Customers are the platform tenants apps name with the X-Gregale-AI-Customer header; rows are kept for 90 days and listed by cost, then tokens.
+   * @returns OutboundAICustomerUsageResponse Per-customer AI usage for the selected day.
+   * @throws ApiError
+   */
+  public static getOutboundIntegrationAiCustomerUsage({
+    integration,
+    date,
+    customer,
+    limit,
+  }: {
+    /**
+     * UUID of the integration whose per-customer AI usage is being read.
+     */
+    integration: string,
+    /**
+     * UTC day as YYYY-MM-DD within the last 90 days; defaults to today.
+     */
+    date?: string,
+    /**
+     * Read only this customer, named by platform tenant UUID or ref:EXTERNAL_REF.
+     */
+    customer?: string,
+    /**
+     * Customer rows to return, 1 to 1000; defaults to 1000.
+     */
+    limit?: number,
+  }): CancelablePromise<OutboundAICustomerUsageResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/outbound/integrations/{integration}/ai-usage/customers',
+      path: {
+        'integration': integration,
+      },
+      query: {
+        'date': date,
+        'customer': customer,
         'limit': limit,
       },
       errors: {

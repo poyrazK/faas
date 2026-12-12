@@ -8662,6 +8662,7 @@ gregale ai usage <integration-id> --date 2026-10-11
 gregale ai policy <integration-id> --user-daily-tokens 200000 --user-daily-cost 2
 gregale ai users <integration-id> --limit 20
 gregale ai users export <integration-id> --since 2026-10-01 > ai-users.csv
+gregale ai customers <integration-id> --customer ref:acme
 gregale ai catalog openai --model gpt-4o-mini
 gregale ai routes create --name chat --format openai --target <openai-id> --target <anthropic-id>:claude-sonnet-4
 gregale ai routes canary <route-id> --position 2 --percent 10 --max-latency-increase 50
@@ -9085,6 +9086,20 @@ Show one UTC day of usage by end user, or export a day range
 | `--format <csv|ndjson>` | export format | one of `csv` · `ndjson` |
 
 End users come from the X-Gregale-AI-User header, most expensive first.
+
+### ai customers
+
+Show one UTC day of usage by customer (platform tenant)
+
+`gregale ai customers [--date <YYYY-MM-DD>] [--customer <CUSTOMER>] [--limit <N>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--date <YYYY-MM-DD>` | UTC day within the last 90 days |  |
+| `--customer <CUSTOMER>` | show only this customer: tenant UUID or ref:EXTERNAL_REF |  |
+| `--limit <N>` | customers to show, 1 to 1000 |  |
+
+Customers come from the X-Gregale-AI-Customer header, most expensive first.
 
 ### ai routes
 

@@ -2925,6 +2925,8 @@ export type { OutboundAIBudgetAlertList } from './OutboundAIBudgetAlertList.js';
 export type { OutboundAIBudgetThresholdWebhookPayload } from './OutboundAIBudgetThresholdWebhookPayload.js';
 export type { OutboundAIContentBody } from './OutboundAIContentBody.js';
 export type { OutboundAIContentPolicy } from './OutboundAIContentPolicy.js';
+export type { OutboundAICustomerUsageItem } from './OutboundAICustomerUsageItem.js';
+export type { OutboundAICustomerUsageResponse } from './OutboundAICustomerUsageResponse.js';
 export type { OutboundAIEvaluation } from './OutboundAIEvaluation.js';
 export type { OutboundAIEvaluationItem } from './OutboundAIEvaluationItem.js';
 export type { OutboundAIEvaluationList } from './OutboundAIEvaluationList.js';

@@ -5484,6 +5484,8 @@ from .outbound_ai_content_policy_email import OutboundAIContentPolicyEmail
 from .outbound_ai_content_policy_iban import OutboundAIContentPolicyIban
 from .outbound_ai_content_policy_payment_card import OutboundAIContentPolicyPaymentCard
 from .outbound_ai_content_policy_secret import OutboundAIContentPolicySecret
+from .outbound_ai_customer_usage_item import OutboundAICustomerUsageItem
+from .outbound_ai_customer_usage_response import OutboundAICustomerUsageResponse
 from .outbound_ai_evaluation import OutboundAIEvaluation
 from .outbound_ai_evaluation_item import OutboundAIEvaluationItem
 from .outbound_ai_evaluation_item_verdict import OutboundAIEvaluationItemVerdict
@@ -14135,6 +14137,8 @@ __all__ = (
     "OutboundAIContentPolicyIban",
     "OutboundAIContentPolicyPaymentCard",
     "OutboundAIContentPolicySecret",
+    "OutboundAICustomerUsageItem",
+    "OutboundAICustomerUsageResponse",
     "OutboundAIEvaluation",
     "OutboundAIEvaluationItem",
     "OutboundAIEvaluationItemVerdict",
