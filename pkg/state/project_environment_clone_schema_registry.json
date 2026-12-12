@@ -182,6 +182,7 @@
       "org_id",
       "path",
       "reason",
+      "run_token_id",
       "status"
     ],
     "kind": "operational"
@@ -15386,6 +15387,7 @@
     "columns": [
       "account_id",
       "agent_key_id",
+      "agent_run",
       "agent_scopes",
       "app_id",
       "audience",
