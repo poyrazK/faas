@@ -535,7 +535,7 @@ UPDATE sandbox_browser_challenges c SET lease_until=now() + make_interval(secs =
                  WHERE d.state='pending' AND d.available_at <= now() AND (d.lease_until IS NULL OR d.lease_until < now())
                  ORDER BY d.available_at LIMIT $2::integer FOR UPDATE SKIP LOCKED)
 RETURNING c.id::text AS id, c.account_id::text AS account_id, c.sandbox_id::text AS sandbox_id, c.provider, c.page_origin, c.attempts, c.created_at,
-  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified, c.channels_delivered
+  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified, c.channels_delivered, c.kind, COALESCE(c.reason, '')::text AS reason
 `
 
 type ClaimSandboxBrowserChallengesParams struct {
@@ -553,6 +553,8 @@ type ClaimSandboxBrowserChallengesRow struct {
 	CreatedAt         pgtype.Timestamptz
 	ChannelsNotified  bool
 	ChannelsDelivered bool
+	Kind              string
+	Reason            string
 }
 
 // meterd leases due challenge notifications.
@@ -575,6 +577,8 @@ func (q *Queries) ClaimSandboxBrowserChallenges(ctx context.Context, db DBTX, ar
 			&i.CreatedAt,
 			&i.ChannelsNotified,
 			&i.ChannelsDelivered,
+			&i.Kind,
+			&i.Reason,
 		); err != nil {
 			return nil, err
 		}
@@ -8801,6 +8805,41 @@ func (q *Queries) RecordSandboxCheckpointCapture(ctx context.Context, db DBTX, a
 	var checkpoints int64
 	err := row.Scan(&checkpoints)
 	return checkpoints, err
+}
+
+const recordSandboxDesktopHelp = `-- name: RecordSandboxDesktopHelp :execrows
+INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin, kind, reason)
+SELECT sb.account_id, sb.id, 'desktop', $1::text, 'desktop_help', $2::text
+  FROM sandbox_sessions sb
+ WHERE sb.id=$3::text::uuid AND sb.lease_token=$4::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                    WHERE c.sandbox_id=sb.id AND c.kind='desktop_help'
+                      AND c.created_at > now() - make_interval(secs => $5::integer))
+`
+
+type RecordSandboxDesktopHelpParams struct {
+	PageOrigin  string
+	Reason      string
+	SandboxID   string
+	LeaseToken  string
+	IntervalSec int32
+}
+
+// agentd asks a person to help a desktop session's agent (ADR-20261124075005
+// amendment 27 §1), under the session's lease and at most once per interval
+// per session.
+func (q *Queries) RecordSandboxDesktopHelp(ctx context.Context, db DBTX, arg RecordSandboxDesktopHelpParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxDesktopHelp,
+		arg.PageOrigin,
+		arg.Reason,
+		arg.SandboxID,
+		arg.LeaseToken,
+		arg.IntervalSec,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const recordSandboxNamedVolumeVersion = `-- name: RecordSandboxNamedVolumeVersion :one

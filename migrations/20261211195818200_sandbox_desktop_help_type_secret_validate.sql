@@ -1,9 +1,11 @@
--- filename: 20261211205620200_sandbox_browser_form_actions_validate.sql
+-- filename: 20261211195818200_sandbox_desktop_help_type_secret_validate.sql
 -- migration-compat: expand
--- ADR-20261211201414 §8: validates the kind CHECK added NOT VALID by
--- 20261211205620100, then drops v12, which refuses drag and check. Each step
--- is its own transaction, so the validation scans under a lock that never
--- blocks writes, and only the drop takes a brief exclusive lock.
+-- ADR-20261124075005 amendment 27: validates the kind CHECK added NOT VALID
+-- by 20261211195818100, then drops the previous kind CHECK (v12,
+-- 20261211191342100), which refuses desktop_request_help and
+-- desktop_type_secret. Each step is its own transaction, so the validation
+-- scans under a lock that never blocks writes, and only the drop takes a
+-- brief exclusive lock.
 -- +goose NO TRANSACTION
 
 -- +goose Up
@@ -16,8 +18,8 @@ ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v12_c
 
 -- +goose Down
 SET lock_timeout = '5s';
--- v12 comes back NOT VALID: drag and check rows may exist until
--- 20261211205620100's down deletes them.
+-- v12 comes back NOT VALID: desktop_request_help and desktop_type_secret
+-- rows may exist until 20261211195818100's down deletes them.
 -- +goose StatementBegin
 DO $actions$
 BEGIN

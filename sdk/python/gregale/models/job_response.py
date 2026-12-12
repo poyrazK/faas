@@ -18,6 +18,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.failure_rules import FailureRules
+    from ..models.job_prefix_input import JobPrefixInput
     from ..models.job_response_env_overrides import JobResponseEnvOverrides
     from ..models.schedule_policy import SchedulePolicy
 
@@ -47,6 +48,8 @@ class JobResponse:
     """Recurring five-field cron expression, when configured."""
     timezone: str | Unset = UNSET
     """IANA timezone used to evaluate the recurring schedule."""
+    input_prefix: JobPrefixInput | Unset = UNSET
+    """A bucket prefix a run, or a job's runs, list."""
     last_scheduled_at: datetime.datetime | Unset = UNSET
     """Most recent scheduled occurrence that created a run."""
     schedule_policy: SchedulePolicy | Unset = UNSET
@@ -99,6 +102,10 @@ class JobResponse:
 
         timezone = self.timezone
 
+        input_prefix: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.input_prefix, Unset):
+            input_prefix = self.input_prefix.to_dict()
+
         last_scheduled_at: str | Unset = UNSET
         if not isinstance(self.last_scheduled_at, Unset):
             last_scheduled_at = self.last_scheduled_at.isoformat()
@@ -149,6 +156,8 @@ class JobResponse:
             field_dict["schedule"] = schedule
         if timezone is not UNSET:
             field_dict["timezone"] = timezone
+        if input_prefix is not UNSET:
+            field_dict["input_prefix"] = input_prefix
         if last_scheduled_at is not UNSET:
             field_dict["last_scheduled_at"] = last_scheduled_at
         if schedule_policy is not UNSET:
@@ -171,6 +180,7 @@ class JobResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.failure_rules import FailureRules
+        from ..models.job_prefix_input import JobPrefixInput
         from ..models.job_response_env_overrides import JobResponseEnvOverrides
         from ..models.schedule_policy import SchedulePolicy
 
@@ -208,6 +218,13 @@ class JobResponse:
         schedule = d.pop("schedule", UNSET)
 
         timezone = d.pop("timezone", UNSET)
+
+        _input_prefix = d.pop("input_prefix", UNSET)
+        input_prefix: JobPrefixInput | Unset
+        if isinstance(_input_prefix, Unset):
+            input_prefix = UNSET
+        else:
+            input_prefix = JobPrefixInput.from_dict(_input_prefix)
 
         _last_scheduled_at = d.pop("last_scheduled_at", UNSET)
         last_scheduled_at: datetime.datetime | Unset
@@ -267,6 +284,7 @@ class JobResponse:
             updated_at=updated_at,
             schedule=schedule,
             timezone=timezone,
+            input_prefix=input_prefix,
             last_scheduled_at=last_scheduled_at,
             schedule_policy=schedule_policy,
             failure_rules=failure_rules,

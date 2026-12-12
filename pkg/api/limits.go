@@ -12730,6 +12730,27 @@ var (
 	// Only live task instances count against JobConcurrentPerAccount.
 	JobMaxTasksPerRun = [4]int{0, 100, 1000, 5000}
 
+	// JobPrefixMaxObjectsPerRun caps the objects one prefix run may select
+	// (ADR-20261211103408). A larger selection fails the run with the limit
+	// and the observed count; nothing is truncated.
+	JobPrefixMaxObjectsPerRun = [4]int{0, 1000, 25000, 100000}
+
+	// JobPrefixMaxObjectsPerTask caps a prefix run's per_task batch, on
+	// every plan.
+	JobPrefixMaxObjectsPerTask = 1000
+
+	// JobPrefixMaxScannedPerRun caps how many objects one prefix listing
+	// reads, before filters, on every plan, so a huge prefix with a narrow
+	// filter cannot list forever.
+	JobPrefixMaxScannedPerRun = 1_000_000
+
+	// JobPrefixMaxLiveTaskCredentials caps the live run-scoped credentials
+	// one job task attempt holds for its bucket (each lives at most 30
+	// minutes). It is wider than an app instance's cap because every AWS
+	// SDK client in the task fetches its own credential from the container
+	// endpoint, and each presigned object list signs with a new one.
+	JobPrefixMaxLiveTaskCredentials = 64
+
 	// JobMaxRetries is the maximum retry count per task before
 	// dead-letter. Retries use the capped exponential backoff
 	// (JobBackoffBaseSeconds × 2^(attempt-1), capped at
@@ -13030,6 +13051,19 @@ var (
 	// reaches a CAPTCHA asks a person to solve it at most once per interval
 	// (ADR-20261202083459 §3).
 	SandboxBrowserChallengeNotifyIntervalSec = 900
+	// SandboxDesktopHelpHoldSec: a desktop's help request (ADR-20261124075005
+	// amendment 27 §1) holds the agent's mouse and keyboard actions while a
+	// person is in the interactive view, until they leave or the request is
+	// this old, so a request nobody answered never holds a session.
+	SandboxDesktopHelpHoldSec = 1800
+	// SandboxTypedCredentialValueMaxBytes bounds a typed credential's value
+	// (amendment 27 §2): 1 to this many bytes of printable ASCII, since a
+	// password can be shorter than a brokered value's floor. A TOTP seed
+	// decodes from base32 to SandboxTypedCredentialTOTPSeedMinBytes to
+	// SandboxTypedCredentialTOTPSeedMaxBytes.
+	SandboxTypedCredentialValueMaxBytes    = 4096
+	SandboxTypedCredentialTOTPSeedMinBytes = 10
+	SandboxTypedCredentialTOTPSeedMaxBytes = 64
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).
@@ -23111,6 +23145,10 @@ const (
 	// Postgres prints them (sandbox_actions.args CHECK).
 	SandboxActionArgsMaxBytes = 8192
 )
+
+// AgentRunScopesMax bounds the scopes one keyless CI run may narrow its token
+// to (ADR-20261211105719 amendment 1); the spec's maxItems matches.
+const AgentRunScopesMax = 64
 
 // Customer 360 (ADR-20261209093623) bounds one owner report: the issues it
 // lists, the deployments it puts on the timeline and the timeline itself.

@@ -50,7 +50,7 @@ func (h Handler) serveAgentExchange(w http.ResponseWriter, r *http.Request, req 
 	}
 	if req.Provider != "github" || req.App != "" || req.GitHubCI != nil || req.BrowserCheck != nil ||
 		req.ProductionSmoke != nil || req.DeploymentCheck != nil {
-		api.WriteProblem(w, api.ErrValidation("the agent capability takes a GitHub Actions token, aud and connection only"))
+		api.WriteProblem(w, api.ErrValidation("the agent capability takes a GitHub Actions token, aud, connection and scopes only"))
 		return
 	}
 	if _, err := uuid.Parse(req.Connection); err != nil {
@@ -62,6 +62,11 @@ func (h Handler) serveAgentExchange(w http.ResponseWriter, r *http.Request, req 
 		api.WriteProblem(w, problem)
 		return
 	}
+	runScopes, err := api.NormalizeAgentRunScopes(req.Scopes, trust.KeyScopes)
+	if err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
 	plaintext, hash, err := api.GenerateAgentRunToken()
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not mint run token"))
@@ -69,15 +74,16 @@ func (h Handler) serveAgentExchange(w http.ResponseWriter, r *http.Request, req 
 	}
 	now := h.now()
 	row := &ExchangedToken{
-		AccountID:  trust.AccountID,
-		AgentKeyID: trust.KeyID,
-		TokenHash:  hash,
-		ExpiresAt:  now.Add(AgentRunTokenTTL),
-		IssuerURL:  githubActionsIssuer,
-		Subject:    claims.Subject,
-		Audience:   claims.Aud,
-		JTI:        claims.JTI,
-		Scopes:     agentRunTokenRowScopes,
+		AccountID:   trust.AccountID,
+		AgentKeyID:  trust.KeyID,
+		TokenHash:   hash,
+		ExpiresAt:   now.Add(AgentRunTokenTTL),
+		IssuerURL:   githubActionsIssuer,
+		Subject:     claims.Subject,
+		Audience:    claims.Aud,
+		JTI:         claims.JTI,
+		Scopes:      agentRunTokenRowScopes,
+		AgentScopes: runScopes,
 	}
 	tokenID, err := deps.Tokens.Insert(r.Context(), row)
 	if err != nil {
@@ -97,12 +103,14 @@ func (h Handler) serveAgentExchange(w http.ResponseWriter, r *http.Request, req 
 			"run_attempt":  claims.RunAttempt,
 			"event_name":   claims.EventName,
 			"expires_at":   row.ExpiresAt,
+			"scopes":       api.NarrowAgentRunScopes(trust.KeyScopes, runScopes),
 		})
 	}
 	writeJSON(w, http.StatusOK, ExchangeResponse{
 		Bearer:    plaintext,
 		ExpiresIn: int(math.Ceil(row.ExpiresAt.Sub(now).Seconds())),
 		TokenID:   tokenID,
+		Scopes:    api.NarrowAgentRunScopes(trust.KeyScopes, runScopes),
 	})
 }
 

@@ -238,8 +238,8 @@ func (h Handler) serveLegacy(w http.ResponseWriter, r *http.Request) {
 		h.serveAgentExchange(w, r, req)
 		return
 	}
-	if req.Connection != "" {
-		api.WriteProblem(w, api.ErrValidation("connection is taken only with the agent capability"))
+	if req.Connection != "" || len(req.Scopes) > 0 {
+		api.WriteProblem(w, api.ErrValidation("connection and scopes are taken only with the agent capability"))
 		return
 	}
 	scopes, err := OIDCBearerScopesForCapability(req.Capability)

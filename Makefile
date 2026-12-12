@@ -518,6 +518,7 @@ migrations-land: ## Merge origin/main into a migration-carrying branch: take mai
 agent-eval-test: ## Unit tests of agent-eval and first-hour acceptance; no live runs (ADR-20261026152009)
 	python3 scripts/agent-eval/agent_eval_test.py
 	python3 scripts/agent-eval/desktop_eval_test.py
+	python3 scripts/agent-eval/desktop_login_server_test.py
 	python3 -I scripts/first-hour/baseline_test.py
 	python3 -I scripts/first-hour/qualify_release_test.py
 	python3 -I scripts/first-hour/onboarding_test.py

@@ -62,7 +62,7 @@ gregale dev --local --offline --postgres --bucket uploads
 ```
 
 The CLI detects the development command, falling back to the ordinary start
-command. It runs the app behind `http://localhost:8787`, passes its listening
+command. It runs the app locally behind `http://localhost:8787`, passes its listening
 port as `PORT` and loopback address as `HOST`. Recognised Next.js, Vite,
 SvelteKit, Astro, Nuxt, React Router, and Remix development servers own source
 reload: ordinary edits keep the process and HMR WebSocket connections alive.

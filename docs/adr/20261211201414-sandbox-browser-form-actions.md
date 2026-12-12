@@ -128,7 +128,7 @@ its result, raising on a failed action. The TypeScript SDK's
 
 ### 8. Storage and versions
 
-`drag` and `check` are new `sandbox_actions` kinds (kind CHECK v13,
+`drag` and `check` are new `sandbox_actions` kinds (kind CHECK v14,
 `NOT VALID` then validated). The new fields are in the action's `args`
 JSON and on the schedd and vmmd stream messages as new proto fields;
 `button` reuses the args field desktop clicks already have.

@@ -123,6 +123,17 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		if !text(a.Target, api.SandboxDesktopTargetMaxBytes) || strings.ContainsAny(a.Target, "\r\n") {
 			return "choose_file needs target, one line: the path of the file to choose"
 		}
+	case api.SandboxDesktopActionRequestHelp:
+		// Amendment 27 §1: a reason word, never the model's text.
+		if !slices.Contains(api.SandboxDesktopHelpReasons, a.Text) {
+			return "request_help needs reason, one of " + strings.Join(api.SandboxDesktopHelpReasons, ", ")
+		}
+	case api.SandboxDesktopActionTypeSecret:
+		// Amendment 27 §2: the name of one of the session's typed
+		// credentials; vmmd opens its value.
+		if !api.ValidSandboxTypedCredentialName(a.Text) {
+			return "type_secret needs name, the name of one of the session's typed credentials"
+		}
 	case "desktop_tree":
 		if a.Scope != "" && !slices.Contains(api.SandboxDesktopTreeScopes, a.Scope) {
 			return "scope must be window (the focused window, the default) or all"

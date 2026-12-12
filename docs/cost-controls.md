@@ -63,7 +63,7 @@ always has one, and starts with one more allowance's worth of overage:
 | Scale | 3,000 | $150 | $1,000 |
 
 So on Pro with the default cap, a month costs at most $80 before tax: the
-$30 plan plus $50 of overage. Need a cap above the highest one? Ask support.
+$30 plan plus $50 of overage. Need a spend cap above the highest one? Ask support.
 
 The amount is in cents:
 
@@ -245,7 +245,7 @@ gregale app my-api --min 0                # no warm floor: park when idle
   Gregale starts another, up to this ceiling (and never past your plan's:
   1, 2, 5 or 20). Past it, requests queue instead of starting more instances;
   see [scaling policy](scaling-policy.md).
-- **Minimum instances** (Pro and Scale) keep instances warm, and are billed
+- **Minimum instances** (Hobby and above) keep instances warm, and are billed
   like the instances they keep running. They stop at the spend cap too.
 
 CPU follows RAM (one vCPU per GB, at least one) and is not billed, so

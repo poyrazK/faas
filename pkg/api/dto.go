@@ -13830,6 +13830,9 @@ type CreateJobRequest struct {
 	// dispatch tick increments up to (RetryMax+1).
 	// 0 → handler applies the plan cap.
 	RetryMax int `json:"retry_max,omitempty"`
+	// InputPrefix stores a bucket prefix on the job (ADR-20261211103408):
+	// runs that name no inputs, and every cron run, list it.
+	InputPrefix *JobPrefixInput `json:"input_prefix,omitempty"`
 }
 
 // UpdateJobRequest is the PATCH /v1/jobs/{name} body. nil
@@ -13845,6 +13848,12 @@ type UpdateJobRequest struct {
 	TaskTimeoutSec *int                       `json:"task_timeout_sec,omitempty"`
 	MaxParallelism *int                       `json:"max_parallelism,omitempty"`
 	RetryMax       *int                       `json:"retry_max,omitempty"`
+	// InputPrefix replaces the job's stored prefix; ClearInputPrefix removes
+	// it; ResetCheckpoint makes an incremental job's next run list the whole
+	// prefix again (ADR-20261211103408).
+	InputPrefix      *JobPrefixInput `json:"input_prefix,omitempty"`
+	ClearInputPrefix bool            `json:"clear_input_prefix,omitempty"`
+	ResetCheckpoint  bool            `json:"reset_checkpoint,omitempty"`
 	// Status is the open-set {active, paused}. Setting
 	// status='paused' halts future dispatches without
 	// killing live tasks (the dispatch tick skips paused
@@ -13893,6 +13902,10 @@ type CreateJobRunRequest struct {
 	// JSON array of JobRunInput entries. SHA256 pins the exact object bytes.
 	InputManifestURI    string `json:"input_manifest_uri,omitempty"`
 	InputManifestSHA256 string `json:"input_manifest_sha256,omitempty"`
+	// InputPrefix lists a bucket prefix and runs the job over the objects it
+	// selects (ADR-20261211103408). It excludes tasks, inputs and an input
+	// manifest. The run is listed after it is accepted.
+	InputPrefix *JobPrefixInput `json:"input_prefix,omitempty"`
 	// Flexible runs may start tasks only within this window.
 	ExecutionClass string     `json:"execution_class,omitempty"`
 	FailurePolicy  string     `json:"failure_policy,omitempty"`
@@ -13942,6 +13955,8 @@ type JobResponse struct {
 	// list and read while the resource-labels capability is on for the
 	// caller. Labels are not secret.
 	Labels map[string]string `json:"labels,omitempty"`
+	// InputPrefix is the job's stored bucket prefix, when it has one.
+	InputPrefix *JobPrefixInput `json:"input_prefix,omitempty"`
 }
 
 // JobRunResponse is the wire projection of state.JobRun.
@@ -13986,6 +14001,9 @@ type JobRunResponse struct {
 	StartedAt                   string                   `json:"started_at,omitempty"`
 	FinishedAt                  string                   `json:"finished_at,omitempty"`
 	CreatedAt                   string                   `json:"created_at"`
+	// InputListing reports a prefix run's listing. While it lists, the run
+	// has aggregate_status "listing" and no tasks.
+	InputListing *JobRunInputListing `json:"input_listing,omitempty"`
 }
 
 // JobTaskResponse is the wire projection of state.JobTask.

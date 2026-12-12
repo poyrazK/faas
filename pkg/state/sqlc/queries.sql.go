@@ -31201,7 +31201,7 @@ select t.id, t.account_id, t.token_hash, t.expires_at, t.issuer_url, t.subject,
        t.audience, coalesce(t.jti, '') as jti, t.scopes, t.created_at,
        coalesce(t.app_id::text, '')::text as app_id, t.github_push,
        coalesce(t.agent_key_id::text, '')::text as agent_key_id,
-       k.key_sha256 as agent_key_hash
+       k.key_sha256 as agent_key_hash, t.agent_scopes
 from oidc_exchanged_tokens t
 left join api_keys k on k.id = t.agent_key_id
 where t.token_hash = $1
@@ -31223,13 +31223,15 @@ type GetOIDCExchangedTokenByHashRow struct {
 	GithubPush   []byte
 	AgentKeyID   string
 	AgentKeyHash []byte
+	AgentScopes  []string
 }
 
 // Bearer hot-path lookup. Filters past-TTL rows out at the SQL
 // layer so the pg contract is "WHERE expires_at > NOW()". The
 // MemStore mirror in pkg/state/memstore.go lazy-deletes instead.
 // A keyless CI run token (ADR-20261211105719) also returns its agent key's
-// stored hash, which the store authenticates the key by.
+// stored hash, which the store authenticates the key by, and the scopes the run
+// narrowed itself to (amendment 1; NULL for all of the key's).
 func (q *Queries) GetOIDCExchangedTokenByHash(ctx context.Context, db DBTX, tokenHash []byte) (GetOIDCExchangedTokenByHashRow, error) {
 	row := db.QueryRow(ctx, getOIDCExchangedTokenByHash, tokenHash)
 	var i GetOIDCExchangedTokenByHashRow
@@ -31248,6 +31250,7 @@ func (q *Queries) GetOIDCExchangedTokenByHash(ctx context.Context, db DBTX, toke
 		&i.GithubPush,
 		&i.AgentKeyID,
 		&i.AgentKeyHash,
+		&i.AgentScopes,
 	)
 	return i, err
 }
@@ -38730,26 +38733,27 @@ func (q *Queries) InsertNotificationChannel(ctx context.Context, db DBTX, arg In
 const insertOIDCExchangedToken = `-- name: InsertOIDCExchangedToken :one
 insert into oidc_exchanged_tokens
     (id, account_id, token_hash, expires_at, issuer_url, subject,
-     audience, jti, scopes, app_id, github_push, agent_key_id)
+     audience, jti, scopes, app_id, github_push, agent_key_id, agent_scopes)
 values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10::jsonb,
-        $11::uuid)
+        $11::uuid, $12::text[])
 returning id, account_id, token_hash, expires_at, issuer_url,
           subject, audience, coalesce(jti, '') as jti, scopes,
           created_at
 `
 
 type InsertOIDCExchangedTokenParams struct {
-	AccountID  pgtype.UUID
-	TokenHash  []byte
-	ExpiresAt  pgtype.Timestamptz
-	IssuerUrl  string
-	Subject    string
-	Audience   []string
-	Jti        pgtype.Text
-	Scopes     []string
-	AppID      pgtype.UUID
-	GithubPush []byte
-	AgentKeyID pgtype.UUID
+	AccountID   pgtype.UUID
+	TokenHash   []byte
+	ExpiresAt   pgtype.Timestamptz
+	IssuerUrl   string
+	Subject     string
+	Audience    []string
+	Jti         pgtype.Text
+	Scopes      []string
+	AppID       pgtype.UUID
+	GithubPush  []byte
+	AgentKeyID  pgtype.UUID
+	AgentScopes []string
 }
 
 type InsertOIDCExchangedTokenRow struct {
@@ -38780,6 +38784,7 @@ func (q *Queries) InsertOIDCExchangedToken(ctx context.Context, db DBTX, arg Ins
 		arg.AppID,
 		arg.GithubPush,
 		arg.AgentKeyID,
+		arg.AgentScopes,
 	)
 	var i InsertOIDCExchangedTokenRow
 	err := row.Scan(
@@ -83348,7 +83353,7 @@ const objectWorkloadCredentialResolve = `-- name: ObjectWorkloadCredentialResolv
 SELECT c.id, c.account_id, c.bucket_id, c.caller_app_id, c.access_key_id, c.secret_sealed, c.kid,
        COALESCE(kb.permission, c.permission)::text AS permission,
        COALESCE(CASE WHEN c.binding_id IS NULL THEN c.key_prefix ELSE kb.key_prefix END, '')::text AS key_prefix,
-       c.created_at, c.expires_at, c.binding_id,
+       c.created_at, c.expires_at, c.binding_id, c.job_run_id, COALESCE(c.write_key_prefix, '')::text AS write_key_prefix,
        b.app_id, b.org_id, b.name AS bucket_name, b.scope AS bucket_scope,
        b.region AS bucket_region, b.backend_id, b.backend_fingerprint,
        b.physical_name, b.state AS bucket_state, b.created_at AS bucket_created_at,
@@ -83360,9 +83365,17 @@ LEFT JOIN object_storage_s3_credentials kb ON kb.id = c.binding_id
 WHERE c.access_key_id = $1 AND c.expires_at > now() AND b.state = 'ready' AND NOT o.deleted_pending
   AND (c.binding_id IS NULL OR (kb.status = 'active' AND kb.keyless AND kb.bucket_id = c.bucket_id AND kb.managed_app_id = c.caller_app_id))
   AND b.environment_clone_operation_id IS NULL
-  AND EXISTS (SELECT 1 FROM apps ca WHERE ca.id = c.caller_app_id AND ca.status <> 'deleted')
-  AND EXISTS (SELECT 1 FROM instances i WHERE i.id::text = c.instance_id AND i.app_id = c.caller_app_id
-              AND i.state NOT IN ('parked','stopped','failed','evicting_account_deleting'))
+  AND ((c.caller_app_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM apps ca WHERE ca.id = c.caller_app_id AND ca.status <> 'deleted')
+        AND EXISTS (SELECT 1 FROM instances i WHERE i.id::text = c.instance_id AND i.app_id = c.caller_app_id
+                    AND i.state NOT IN ('parked','stopped','failed','evicting_account_deleting')))
+    -- A job task's credential (ADR-20261211103408) lives only while the
+    -- attempt it was issued to still holds its lease on that instance.
+    OR (c.job_run_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM job_tasks t JOIN job_runs r ON r.id = t.run_id
+                    WHERE t.run_id = c.job_run_id AND t.task_index = c.task_index AND t.status = 'claimed'
+                      AND t.instance_id::text = c.instance_id AND t.lease_expires_at > now()
+                      AND r.account_id = c.account_id AND r.aggregate_status IN ('queued', 'running'))))
   AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.status IN ('active','past_due') AND o.abuse_hold_at IS NULL
        ELSE EXISTS (SELECT 1 FROM accounts a WHERE a.id = b.account_id AND a.status IN ('active','past_due') AND a.abuse_hold_at IS NULL) END)
 `
@@ -83380,6 +83393,8 @@ type ObjectWorkloadCredentialResolveRow struct {
 	CreatedAt          pgtype.Timestamptz
 	ExpiresAt          pgtype.Timestamptz
 	BindingID          pgtype.UUID
+	JobRunID           pgtype.UUID
+	WriteKeyPrefix     string
 	AppID              pgtype.UUID
 	OrgID              pgtype.UUID
 	BucketName         string
@@ -83399,6 +83414,8 @@ type ObjectWorkloadCredentialResolveRow struct {
 // owner rule object_storage_credential_live applies to compute keys. A grant
 // that uses: drops is revoked by deleting the row (ObjectWorkloadCredentialDelete);
 // one whose access or prefix changed is rescoped (ObjectWorkloadCredentialRegrant).
+// A job task's credential has no caller app; it resolves while its attempt
+// holds the lease, and carries a separate write prefix (ADR-20261211103408).
 // A credential issued from a keyless binding (ADR-20261208152756) resolves
 // only while that binding is active and keyless, with the binding's current
 // permission and key prefix, so revoking or narrowing it applies at once.
@@ -83418,6 +83435,8 @@ func (q *Queries) ObjectWorkloadCredentialResolve(ctx context.Context, db DBTX, 
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.BindingID,
+		&i.JobRunID,
+		&i.WriteKeyPrefix,
 		&i.AppID,
 		&i.OrgID,
 		&i.BucketName,

@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.failure_rules import FailureRules
+    from ..models.job_prefix_input import JobPrefixInput
     from ..models.schedule_policy import SchedulePolicy
     from ..models.update_job_request_env_overrides import UpdateJobRequestEnvOverrides
 
@@ -41,6 +42,12 @@ class UpdateJobRequest:
     failure_rules: FailureRules | Unset = UNSET
     """Versioned explicit classification policy for failed Job partitions, command-Cron executions, and HTTP Cron
     outcome codes. HTTP status is not a business outcome matcher."""
+    input_prefix: JobPrefixInput | Unset = UNSET
+    """A bucket prefix a run, or a job's runs, list."""
+    clear_input_prefix: bool | Unset = UNSET
+    """Remove the job's stored input prefix."""
+    reset_checkpoint: bool | Unset = UNSET
+    """Make an incremental job's next run list the whole prefix."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -78,6 +85,14 @@ class UpdateJobRequest:
         if not isinstance(self.failure_rules, Unset):
             failure_rules = self.failure_rules.to_dict()
 
+        input_prefix: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.input_prefix, Unset):
+            input_prefix = self.input_prefix.to_dict()
+
+        clear_input_prefix = self.clear_input_prefix
+
+        reset_checkpoint = self.reset_checkpoint
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -105,12 +120,19 @@ class UpdateJobRequest:
             field_dict["schedule_policy"] = schedule_policy
         if failure_rules is not UNSET:
             field_dict["failure_rules"] = failure_rules
+        if input_prefix is not UNSET:
+            field_dict["input_prefix"] = input_prefix
+        if clear_input_prefix is not UNSET:
+            field_dict["clear_input_prefix"] = clear_input_prefix
+        if reset_checkpoint is not UNSET:
+            field_dict["reset_checkpoint"] = reset_checkpoint
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.failure_rules import FailureRules
+        from ..models.job_prefix_input import JobPrefixInput
         from ..models.schedule_policy import SchedulePolicy
         from ..models.update_job_request_env_overrides import UpdateJobRequestEnvOverrides
 
@@ -159,6 +181,17 @@ class UpdateJobRequest:
         else:
             failure_rules = FailureRules.from_dict(_failure_rules)
 
+        _input_prefix = d.pop("input_prefix", UNSET)
+        input_prefix: JobPrefixInput | Unset
+        if isinstance(_input_prefix, Unset):
+            input_prefix = UNSET
+        else:
+            input_prefix = JobPrefixInput.from_dict(_input_prefix)
+
+        clear_input_prefix = d.pop("clear_input_prefix", UNSET)
+
+        reset_checkpoint = d.pop("reset_checkpoint", UNSET)
+
         update_job_request = cls(
             image_ref=image_ref,
             command=command,
@@ -172,6 +205,9 @@ class UpdateJobRequest:
             timezone=timezone,
             schedule_policy=schedule_policy,
             failure_rules=failure_rules,
+            input_prefix=input_prefix,
+            clear_input_prefix=clear_input_prefix,
+            reset_checkpoint=reset_checkpoint,
         )
 
         update_job_request.additional_properties = d
