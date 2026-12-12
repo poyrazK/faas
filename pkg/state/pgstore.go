@@ -77,6 +77,10 @@ type PgStore struct {
 	// executionAnswerGrace overrides api.ReleaseEventExecutionAnswerGrace
 	// (WithReleaseEventExecutionAnswerGrace); nil uses the limit.
 	executionAnswerGrace *time.Duration
+	// subjectKeys opens, creates and caches account_subject_keys
+	// (SubjectDigest). A pointer, because PgStore values are copied; nil (a
+	// zero PgStore) has no sealer and digests nothing.
+	subjectKeys *subjectKeyring
 }
 
 // NewPgStore wraps a pool. The pool is owned by the caller; PgStore does not
@@ -93,7 +97,7 @@ func NewPgStore(pool *pgxpool.Pool, options ...StoreOption) *PgStore {
 	}
 	return &PgStore{taskToolExecutionSlots: semaphore.NewWeighted(slots), pgCore: core, trafficAppsSuffix: configuredTrafficAppsSuffix(options),
 		trafficScopedBinding: configuredTrafficScopedBinding(options), realtimeEventSchemas: newRealtimeEventSchemaCache(),
-		finalUsage: newFinalUsageBeforeCache()}
+		finalUsage: newFinalUsageBeforeCache(), subjectKeys: &subjectKeyring{}}
 }
 
 // Ping tests database connectivity through the underlying connection pool.
@@ -569,7 +573,33 @@ func (s *PgStore) AuthenticateOIDCBearer(ctx context.Context, hash []byte) (Acco
 		// is racing a delete — treat the bearer as gone.
 		return Account{}, APIKey{}, err
 	}
-	return acct, oidcExchangedTokenFromRow(row).ToAPIKey(), nil
+	tok := oidcExchangedTokenFromRow(row)
+	if tok.AgentKeyID != "" {
+		return s.authenticateAgentRunToken(ctx, tok.ID, row.AgentKeyHash)
+	}
+	return acct, tok.ToAPIKey(), nil
+}
+
+// authenticateAgentRunToken authenticates a keyless CI run token as its agent
+// key (ADR-20261211105719): the key's own revocation and expiry apply, and the
+// principal is the key, marked with the token it came through.
+func (s *PgStore) authenticateAgentRunToken(ctx context.Context, tokenID string, keyHash []byte) (Account, APIKey, error) {
+	if len(keyHash) == 0 {
+		return Account{}, APIKey{}, ErrNotFound
+	}
+	key, err := s.apiKeyByStoredHash(ctx, keyHash)
+	if err != nil {
+		return Account{}, APIKey{}, err
+	}
+	acct, err := s.accountByStoredKeyHash(ctx, key.Hash)
+	if err != nil {
+		return Account{}, APIKey{}, err
+	}
+	if err := s.refuseUnusableKey(ctx, key); err != nil {
+		return Account{}, refusedKey(key.ID, key.AccountID), err
+	}
+	key.AgentRunTokenID = tokenID
+	return acct, key, nil
 }
 
 // AccountByOIDCSubject resolves an OIDC subject to the platform
@@ -757,6 +787,7 @@ func (s *PgStore) InsertOIDCExchangedToken(ctx context.Context, t *OIDCExchanged
 		Jti:        pgtype.Text{String: t.JTI, Valid: t.JTI != ""},
 		GithubPush: githubPush,
 		AppID:      oidcBearerAppID(t.AppID),
+		AgentKeyID: oidcBearerAppID(t.AgentKeyID),
 	})
 	if err != nil {
 		return "", err
@@ -836,8 +867,17 @@ func (s *pgCore) AuthenticateKey(ctx context.Context, hash []byte) (Account, API
 	}
 	// IAM-5 gate. Run before the success return so the
 	// middleware can translate the sentinel to the right 401.
+	if err := s.refuseUnusableKey(ctx, key); err != nil {
+		return Account{}, refusedKey(key.ID, key.AccountID), err
+	}
+	return acct, key, nil
+}
+
+// refuseUnusableKey is AuthenticateKey's IAM-5 gate: ErrAPIKeyRevoked for a
+// revoked key, ErrAPIKeyExpired for an expired one, which it marks revoked.
+func (s *pgCore) refuseUnusableKey(ctx context.Context, key APIKey) error {
 	if key.Status == string(APIKeyStatusRevoked) {
-		return Account{}, refusedKey(key.ID, key.AccountID), ErrAPIKeyRevoked
+		return ErrAPIKeyRevoked
 	}
 	if key.ExpiresAt != nil && !key.ExpiresAt.IsZero() && key.ExpiresAt.Before(time.Now()) {
 		// Lazy expiry: flip to revoked in a single UPDATE
@@ -852,9 +892,9 @@ func (s *pgCore) AuthenticateKey(ctx context.Context, hash []byte) (Account, API
 			    set status = 'revoked',
 			        revoked_at = coalesce(revoked_at, now())
 			  where id = $1 and status <> 'revoked'`, key.ID)
-		return Account{}, refusedKey(key.ID, key.AccountID), ErrAPIKeyExpired
+		return ErrAPIKeyExpired
 	}
-	return acct, key, nil
+	return nil
 }
 
 // scanAPIKey reads the eleven-column api_keys projection (id,
@@ -32717,6 +32757,7 @@ func oidcExchangedTokenFromRow(row sqlc.GetOIDCExchangedTokenByHashRow) *OIDCExc
 		JTI:        row.Jti,
 		CreatedAt:  timeFromPgtype(row.CreatedAt),
 		AppID:      row.AppID,
+		AgentKeyID: row.AgentKeyID,
 	}
 }
 

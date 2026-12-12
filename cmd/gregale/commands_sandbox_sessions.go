@@ -21,7 +21,7 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|doctor|attach|import|export|list|get|pause|resume|fork|network|port-forward|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--no-wait] [--wait-timeout D]"
@@ -71,6 +71,8 @@ func cmdSandboxSessions(args []string) int {
 		return cmdSandboxSessionNetwork(args[1:])
 	case "port-forward":
 		return cmdSandboxSessionPortForward(args[1:])
+	case "watch":
+		return cmdSandboxSessionWatch(args[1:])
 	case subRm:
 		return cmdSandboxSessionRm(args[1:])
 	}
@@ -112,7 +114,9 @@ func cmdSandboxSessionCreate(args []string) int {
 	checkpoint := fs.String("checkpoint", "", "start from this checkpoint's memory and disk; it fixes the session's shape")
 	var volumeArgs multiFlag
 	fs.Var(&volumeArgs, "volume", "attach a named volume NAME:/path[:rw|:ro[@VERSION]] (repeatable)")
-	var labelArgs, credentialArgs, credentialValueArgs multiFlag
+	var labelArgs, credentialArgs, credentialValueArgs, typeCredentialArgs, typeCredentialValueArgs multiFlag
+	fs.Var(&typeCredentialArgs, "type-credential", "a desktop's typed credential from a secret group: NAME=GROUP/KEY@SITE[,SITE][:totp] (repeatable)")
+	fs.Var(&typeCredentialValueArgs, "type-credential-value", "a desktop's typed credential from the local variable ENV: NAME=ENV@SITE[,SITE][:totp] (repeatable)")
 	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
 	fs.Var(&credentialArgs, "credential", "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable)")
 	fs.Var(&credentialValueArgs, "credential-value", "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable)")
@@ -150,7 +154,7 @@ func cmdSandboxSessionCreate(args []string) int {
 			return 1
 		}
 	}
-	creds, err := sandboxCredentialFlags(credentialArgs, credentialValueArgs, lookupEnv)
+	creds, err := sandboxAllCredentialFlags(credentialArgs, credentialValueArgs, typeCredentialArgs, typeCredentialValueArgs, lookupEnv)
 	if err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1

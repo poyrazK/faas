@@ -4,12 +4,13 @@
 // reached with ssh; the agent names it by sandbox_id, and only the one
 // container given with -sandbox answers.
 //
-//	desktop-eval-mcp -sandbox gde-1 [-pixels|-tree-always] [-full-size] [-ssh ubuntu@host -ssh-key key.pem] [-sudo]
+//	desktop-eval-mcp -sandbox gde-1 [-pixels|-tree-always] [-full-size] [-typed-credentials FILE] [-ssh ubuntu@host -ssh-key key.pem] [-sudo]
 package main
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -33,6 +34,7 @@ func main() {
 	oneStep := flag.Bool("one-step", false, "leave out action steps: one action per act call (before amendment 23)")
 	noText := flag.Bool("no-text", false, "leave out find_text and clicks by text (before amendment 25)")
 	noChooseFile := flag.Bool("no-choose-file", false, "leave out choose_file (before amendment 26)")
+	typedFile := flag.String("typed-credentials", "", "a JSON file of the task's fixture typed credentials ([{name, value, sites, totp}]); type_secret types them")
 	flag.StringVar(&d.sandbox, "sandbox", "", "the desktop container's name, the only sandbox_id that answers")
 	flag.StringVar(&d.ssh, "ssh", "", "run docker on this ssh destination instead of locally")
 	flag.StringVar(&d.sshKey, "ssh-key", "", "the ssh identity file")
@@ -44,8 +46,19 @@ func main() {
 		logger.Error("desktop-eval-mcp: -sandbox is required")
 		os.Exit(2)
 	}
+	var typed []mcpmanagement.DesktopEvalTypedCredential
+	if *typedFile != "" {
+		raw, err := os.ReadFile(*typedFile)
+		if err == nil {
+			err = json.Unmarshal(raw, &typed)
+		}
+		if err != nil {
+			logger.Error("desktop-eval-mcp: read -typed-credentials", "err", err)
+			os.Exit(2)
+		}
+	}
 	s, err := mcpmanagement.NewDesktopEvalServer(mcpmanagement.DesktopEvalOptions{Exec: d.exec, PixelsOnly: *pixels, TreeAlways: *treeAlways, FullSize: *fullSize,
-		OneStep: *oneStep, NoText: *noText, NoChooseFile: *noChooseFile, Version: "eval"})
+		OneStep: *oneStep, NoText: *noText, NoChooseFile: *noChooseFile, TypedCredentials: typed, Version: "eval"})
 	if err != nil {
 		logger.Error("desktop-eval-mcp: start", "err", err)
 		os.Exit(1)

@@ -53,6 +53,9 @@ type Metrics struct {
 	// browserChallenges counts CAPTCHAs a person was asked to solve, by
 	// provider (ADR-20261202083459 §3).
 	browserChallenges *prometheus.CounterVec
+	// desktopHelp counts desktop help requests a person was asked about,
+	// by reason (ADR-20261124075005 amendment 27 §1).
+	desktopHelp *prometheus.CounterVec
 	// Checkpoints (ADR-20261209094558).
 	checkpoints *prometheus.CounterVec
 }
@@ -220,6 +223,10 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		Name: "sandbox_browser_challenges_total",
 		Help: "CAPTCHAs sandbox browser sessions reached that a person was asked to solve, by provider (at most one per session per notify interval). ADR-20261202083459.",
 	}, []string{"provider"})
+	m.desktopHelp = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_desktop_help_requests_total",
+		Help: "Help requests sandbox desktop agents made that a person was asked about, by reason (at most one per session per notify interval). ADR-20261124075005 amendment 27.",
+	}, []string{"reason"})
 	for _, b := range []string{"1", "2-4", "5+"} {
 		m.forkSeconds.WithLabelValues(b)
 	}
@@ -242,7 +249,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
 		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
-		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.checkpoints} {
+		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.checkpoints} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}

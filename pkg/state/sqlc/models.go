@@ -229,6 +229,13 @@ type AccountSpendSnapshot struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+// Per-account HMAC key for end-user subject digests, sealed to the account seal domain (ADR-20261209093623).
+type AccountSubjectKey struct {
+	AccountID pgtype.UUID
+	KeySealed []byte
+	CreatedAt pgtype.Timestamptz
+}
+
 type ActiveEnvironmentGitSource struct {
 	ID                     pgtype.UUID
 	AccountID              pgtype.UUID
@@ -413,6 +420,19 @@ type AgentExecutionWorkflow struct {
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
 	FinishedAt      pgtype.Timestamptz
+}
+
+// ADR-20261211105719: the GitHub Actions workflow (repository IDs, workflow file, branch) whose OIDC token may be exchanged for a run token acting as key_id.
+type AgentGithubActionsTrust struct {
+	KeyID             pgtype.UUID
+	AccountID         pgtype.UUID
+	Repository        string
+	RepositoryID      int64
+	RepositoryOwnerID int64
+	WorkflowPath      string
+	Ref               string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
 }
 
 // ADR-20261030125501 gregale_github_subscribe rows written by apid: a thread receives a repository's gregale.github events until expires_at.
@@ -2997,6 +3017,24 @@ type AuditLogAnchor struct {
 	Mac         string
 	KeyID       string
 	CreatedAt   pgtype.Timestamptz
+}
+
+// Gregale Auth apps whose organizations become platform tenants (ADR-20261209093623).
+type AuthCustomerLink struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+// Each linked Auth organization and the platform tenant it became (ADR-20261209093623).
+type AuthCustomerOrg struct {
+	AppID            pgtype.UUID
+	OrgID            pgtype.UUID
+	AccountID        pgtype.UUID
+	PlatformTenantID pgtype.UUID
+	Slug             string
+	Status           string
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type AutomaticRouteCheck struct {
@@ -9240,6 +9278,17 @@ type IssueCompoundAlertReceipt struct {
 	LastAlertAt pgtype.Timestamptz
 }
 
+// Customers (platform tenants) an owner linked to an issue (ADR-20261209093623 slice 4).
+type IssueCustomerLink struct {
+	IssueID           pgtype.UUID
+	PlatformTenantID  pgtype.UUID
+	AccountID         pgtype.UUID
+	AppID             pgtype.UUID
+	Source            string
+	LinkedByAccountID pgtype.UUID
+	CreatedAt         pgtype.Timestamptz
+}
+
 type IssueEvent struct {
 	ID                       pgtype.UUID
 	AppID                    pgtype.UUID
@@ -9258,6 +9307,8 @@ type IssueEvent struct {
 	AttributionVersion       int32
 	OccurrenceWeightKnown    bool
 	HttpTimeBuckets          []byte
+	// End user digest copied from the request audit row that verified the tenant (ADR-20261209093623).
+	VerifiedSubjectDigest []byte
 }
 
 type IssueEventUsage struct {
@@ -13222,6 +13273,8 @@ type OidcExchangedToken struct {
 	Scopes     []string
 	AppID      pgtype.UUID
 	GithubPush []byte
+	// ADR-20261211105719: the agent key a keyless CI run token acts as; NULL for deploy, preview and log bearers.
+	AgentKeyID pgtype.UUID
 }
 
 type OidcTrustPolicy struct {
@@ -14617,6 +14670,18 @@ type PlatformTenantUsageMinute struct {
 	SourceKind       string
 	ComputeMs        int64
 	ResponseBytes    int64
+}
+
+// Requests per platform tenant end user (subject digest) per app per minute (ADR-20261209093623).
+type PlatformTenantUserMinute struct {
+	AccountID        pgtype.UUID
+	PlatformTenantID pgtype.UUID
+	AppID            pgtype.UUID
+	SubjectDigest    []byte
+	WindowStart      pgtype.Timestamptz
+	RequestCount     int64
+	ErrorCount       int64
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type PlatformTenantWorkflowScheduleCursor struct {
@@ -17842,6 +17907,8 @@ type RequestAuditEvent struct {
 	RequestID        string
 	SourceIp         *netip.Addr
 	ReceivedAt       pgtype.Timestamptz
+	// HMAC under account_subject_keys of SHA-256 of the verified JWT sub (ADR-20261209093623).
+	SubjectDigest []byte
 }
 
 type RequestIDJournal struct {
@@ -17899,6 +17966,8 @@ type RequestTelemetry struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	// HMAC under account_subject_keys of SHA-256 of the verified JWT sub, exact rows with a tenant only (ADR-20261209093623).
+	SubjectDigest []byte
 }
 
 type RequestTelemetry202612 struct {
@@ -17946,6 +18015,7 @@ type RequestTelemetry202612 struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 type RequestTelemetry202701 struct {
@@ -17993,6 +18063,7 @@ type RequestTelemetry202701 struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 type RequestTelemetry202702 struct {
@@ -18040,6 +18111,7 @@ type RequestTelemetry202702 struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 type RequestTelemetryAppGap struct {
@@ -18114,6 +18186,7 @@ type RequestTelemetryDefault struct {
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
 	AdmittedMinute              pgtype.Timestamptz
+	SubjectDigest               []byte
 }
 
 type ReservedIpInventory struct {
@@ -19101,6 +19174,8 @@ type SandboxBrowserChallenge struct {
 	CreatedAt          pgtype.Timestamptz
 	ChannelsNotifiedAt pgtype.Timestamptz
 	ChannelsDelivered  bool
+	Kind               string
+	Reason             pgtype.Text
 }
 
 // ADR-20261202083459 notification channels that get sandbox browser CAPTCHA alerts; apid is the only writer.
@@ -19251,6 +19326,31 @@ type SandboxEgressProxy struct {
 	AupAcceptedAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	Country       pgtype.Text
+}
+
+type SandboxExtraction struct {
+	ActionID      pgtype.UUID
+	SessionID     pgtype.UUID
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	Schema        []byte
+	Instruction   string
+	PageUrl       string
+	PageTitle     string
+	PageText      string
+	PageTruncated bool
+	State         string
+	ClaimedAt     pgtype.Timestamptz
+	Data          []byte
+	ErrorCode     pgtype.Text
+	ErrorDetail   pgtype.Text
+	AiRequestID   pgtype.Text
+	InputTokens   int64
+	OutputTokens  int64
+	Calls         int32
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
 }
 
 type SandboxJob struct {

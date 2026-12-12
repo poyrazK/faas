@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { HTTPError } from './authz.mjs'
 import { limits } from './config.mjs'
 import { emailTypes, placeholder, renderEmail, templateFor } from './email.mjs'
@@ -35,7 +35,7 @@ function view(type, stored) {
 // point at the Auth app but hold no working token.
 function sampleValues(type, { api, external, app }, to) {
   const all = {
-    app, email: to, new_email: 'new.address@example.com', org: 'Acme', event: 'Your password was changed', code: '123456', device: 'Firefox on macOS', network: '203.0.113.7', time: '2026-01-02 03:04 UTC',
+    app, email: to, new_email: 'new.address@example.com', org: 'Acme', title: 'Checkout errors are fixed', body: 'Some checkouts failed between 09:10 and 09:40 UTC. They work again; no payment was taken twice.', event: 'Your password was changed', code: '123456', device: 'Firefox on macOS', network: '203.0.113.7', time: '2026-01-02 03:04 UTC',
     link: type === 'organization_invitation' ? `${external}/ui/invitation#token=preview` : type === 'signup_approved' ? `${external}/ui/sign-up` : `${api}/verify?token=preview&type=${type}`,
   }
   return Object.fromEntries(emailTypes[type].placeholders.map(name => [name, all[name]]))
@@ -80,4 +80,50 @@ export async function emailRoute({ pool, mailer, api, external, app }, method, p
     return [200, { subject: message.subject, text: message.text, html: message.html, sent: sendTo !== undefined }]
   }
   throw new HTTPError(404, 'not_found')
+}
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const defaultNotifyRoles = ['owner', 'admin']
+
+// notifyRequest checks POST /admin/v1/orgs/<id>/notify: a title (the
+// subject), a plain-text body, optionally the roles to mail (owners and
+// admins when left out) and a key that makes a retry send nothing twice.
+export function notifyRequest(input) {
+  if (input === null || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['title', 'body', 'roles', 'idempotency_key'].includes(k))) throw new HTTPError(400, 'invalid_notification')
+  const title = typeof input.title === 'string' ? input.title.trim() : ''
+  if (!title || [...title].length > limits.emailSubjectChars || /[\u0000-\u001f\u007f]/.test(title)) throw new HTTPError(400, 'invalid_title')
+  const text = typeof input.body === 'string' ? input.body.replace(/\r\n?/g, '\n').trim() : ''
+  if (!text || Buffer.byteLength(text) > limits.emailBodyBytes || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(text)) throw new HTTPError(400, 'invalid_body')
+  let roles = defaultNotifyRoles
+  if (input.roles !== undefined) {
+    if (!Array.isArray(input.roles) || input.roles.length === 0 || input.roles.length > limits.notifyRoles || input.roles.some(r => typeof r !== 'string' || !r || r.length > limits.roleNameChars)) throw new HTTPError(400, 'invalid_roles')
+    roles = [...new Set(input.roles)]
+  }
+  const key = input.idempotency_key
+  if (key !== undefined && (typeof key !== 'string' || !/^[\x21-\x7e]{1,200}$/.test(key))) throw new HTTPError(400, 'invalid_idempotency_key')
+  return { title, body: text, roles, idempotencyKey: key ?? randomBytes(16).toString('hex') }
+}
+
+// notifyOrg mails a customer update (the customer_update template) to the
+// members of an organization who hold one of the roles, each once, through
+// the owner's email provider. Each send carries a key derived from the
+// request's key and the member, so a retried request (a workflow re-running
+// a step) is not sent twice by providers that honour idempotency keys. It
+// stops at the first provider error and reports it, so the caller retries.
+export async function notifyOrg({ pool, mailer, app }, org, input) {
+  if (!uuidPattern.test(org ?? '')) throw new HTTPError(400, 'invalid_id')
+  const request = notifyRequest(input)
+  if (!mailer) throw new HTTPError(409, 'email_provider_unconfigured')
+  const { rows: [found] } = await pool.query('SELECT id, name FROM gregale_auth.organizations WHERE id = $1', [org])
+  if (!found) throw new HTTPError(404, 'not_found')
+  const { rows: members } = await pool.query(`SELECT DISTINCT ON (lower(u.email)) m.user_id, u.email FROM gregale_auth.memberships m JOIN auth.users u ON u.id = m.user_id
+    WHERE m.org_id = $1 AND m.role = ANY($2::text[]) AND u.email IS NOT NULL AND u.email <> '' AND u.deleted_at IS NULL ORDER BY lower(u.email), m.user_id LIMIT $3`, [org, request.roles, limits.teamMembers])
+  const { rows: stored } = await pool.query("SELECT subject, body FROM gregale_auth.email_templates WHERE type = 'customer_update'")
+  const template = stored[0] ?? emailTypes.customer_update
+  for (const member of members) {
+    const message = renderEmail(member.email, template, { app, email: member.email, org: found.name, title: request.title, body: request.body })
+    const key = createHash('sha256').update(`${request.idempotencyKey}\n${member.user_id}`).digest('hex').slice(0, 48)
+    await mailer.send(message, `notify-${key}`)
+  }
+  return [200, { organization: found.id, roles: request.roles, sent: members.length }]
 }

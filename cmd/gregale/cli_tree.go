@@ -198,6 +198,8 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261122132055: sessions sit under `sandbox session`, since
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session repo import", "sandbox-sessions checkout"},
+	// ADR-20261210094342: a running session's network policy.
+	{"sandbox session network update", "sandbox-sessions network"},
 	{"sandbox session", "sandbox-sessions"},
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},
@@ -213,6 +215,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox browser state export", "sandbox-browser save-state"},
 	{"sandbox browser pdf generate", "sandbox-browser pdf"},
 	{"sandbox browser screenshot capture", "sandbox-browser screenshot"},
+	{"sandbox browser data extract", "sandbox-browser extract"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},
@@ -756,6 +759,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai request-policy get", "ai request-policy"},
 	{"ai request-policy set", "ai request-policy"},
 	{"api tenant activation get", "platform-tenants activation"},
+	{"api tenant ranking list", "platform-tenants ranking"},
 	{"api tenant activation wait", "platform-tenants activation"},
 	{"workflow stored recovery-policy get", "stored-workflows recovery-policy"},
 	{"workflow stored recovery-policy set", "stored-workflows recovery-policy"},

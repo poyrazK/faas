@@ -1354,6 +1354,21 @@ func (r *server) ConfigureDurableEntities(p0 context.Context, p1 func(string) st
 func (r *server) ConfigureOperations(p0 Config, p1 func(string) string) error {
 	return r.configureOperations(p0, p1)
 }
+
+const RuntimeConfigOperationsGeneralAdmission = runtimeConfigOperationsGeneralAdmission
+const RuntimeConfigOperationsGeneralAdmissionKinds = runtimeConfigOperationsGeneralAdmissionKinds
+
+// SetRuntimeValueForTest stores a hot setting's JSON value and applies it, as
+// the runtime-config watcher would.
+func (r *server) SetRuntimeValueForTest(t *testing.T, key string, value json.RawMessage) {
+	t.Helper()
+	if _, err := r.store.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: key, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: value, ApplyMode: state.RuntimeConfigApplyHot, Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.runtimeConfig.reconcile(t.Context(), r.store); err != nil {
+		t.Fatal(err)
+	}
+}
 func (r *server) ConfigureQueueWorkload(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.configureQueueWorkload(p0, p1, p2)
 }
@@ -3041,3 +3056,6 @@ var (
 	WorkloadCallerResult        = workloadCallerResult
 	WorkloadCredentialResultFor = workloadCredentialResultFor
 )
+
+// SubjectKeySealer is apid's customer-user digest key sealer (ADR-20261209093623).
+var SubjectKeySealer state.SubjectKeySealer = subjectKeySealer{}

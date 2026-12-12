@@ -12934,6 +12934,36 @@ var (
 	// SandboxScreenshotFullPageMaxPx device pixels (Chromium's largest
 	// capture; CSS pixels times the device scale); a larger page is clipped.
 	SandboxScreenshotFullPageMaxPx = 16_384
+	// ADR-20261210083758 §1–§5 (browser extract): the schema is at most
+	// SandboxBrowserExtractSchemaMaxBytes, the instruction and selector at
+	// most SandboxBrowserExtractInstructionMaxChars and
+	// SandboxBrowserExtractSelectorMaxChars characters; the page text the
+	// model reads is at most SandboxBrowserExtractPageMaxChars characters and
+	// SandboxBrowserExtractPageMaxBytes bytes; the model answers in at most
+	// SandboxBrowserExtractMaxOutputTokens tokens, and the kept data is at
+	// most SandboxBrowserExtractDataMaxBytes; an extraction not done within
+	// SandboxBrowserExtractTimeoutSec ends the action; a session runs at most
+	// SandboxBrowserExtractsPerSessionMax extracts.
+	SandboxBrowserExtractSchemaMaxBytes      = 16 << 10
+	SandboxBrowserExtractInstructionMaxChars = 2_000
+	SandboxBrowserExtractSelectorMaxChars    = 500
+	SandboxBrowserExtractPageMaxChars        = 100_000
+	SandboxBrowserExtractPageMaxBytes        = 192 << 10
+	SandboxBrowserExtractMaxOutputTokens     = 4_096
+	SandboxBrowserExtractDataMaxBytes        = 64 << 10
+	SandboxBrowserExtractTimeoutSec          = 120
+	SandboxBrowserExtractsPerSessionMax      = 50
+	// The model name is at most SandboxBrowserExtractModelMaxChars and a
+	// schema nests at most SandboxBrowserExtractSchemaMaxDepth deep; a
+	// failure's detail is cut to SandboxBrowserExtractErrorDetailMaxBytes and
+	// quotes at most SandboxBrowserExtractInvalidAnswerMaxBytes of an answer
+	// that did not match; each outboundd runs SandboxExtractWorkersPerNode
+	// extractions at a time, so one slow provider does not hold the queue.
+	SandboxBrowserExtractModelMaxChars         = 200
+	SandboxBrowserExtractSchemaMaxDepth        = 16
+	SandboxBrowserExtractErrorDetailMaxBytes   = 2_000
+	SandboxBrowserExtractInvalidAnswerMaxBytes = 4 << 10
+	SandboxExtractWorkersPerNode               = 8
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.
@@ -12991,6 +13021,19 @@ var (
 	// reaches a CAPTCHA asks a person to solve it at most once per interval
 	// (ADR-20261202083459 §3).
 	SandboxBrowserChallengeNotifyIntervalSec = 900
+	// SandboxDesktopHelpHoldSec: a desktop's help request (ADR-20261124075005
+	// amendment 27 §1) holds the agent's mouse and keyboard actions while a
+	// person is in the interactive view, until they leave or the request is
+	// this old, so a request nobody answered never holds a session.
+	SandboxDesktopHelpHoldSec = 1800
+	// SandboxTypedCredentialValueMaxBytes bounds a typed credential's value
+	// (amendment 27 §2): 1 to this many bytes of printable ASCII, since a
+	// password can be shorter than a brokered value's floor. A TOTP seed
+	// decodes from base32 to SandboxTypedCredentialTOTPSeedMinBytes to
+	// SandboxTypedCredentialTOTPSeedMaxBytes.
+	SandboxTypedCredentialValueMaxBytes    = 4096
+	SandboxTypedCredentialTOTPSeedMinBytes = 10
+	SandboxTypedCredentialTOTPSeedMaxBytes = 64
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).
@@ -19823,6 +19866,10 @@ const (
 	// (gregale_auth.roles), which an imported role is cut to.
 	AuthOrgImportRoleMaxChars = 64
 	AuthRoleNameMaxChars      = 32
+	// AuthNotifyRolesMax bounds the roles one customer update
+	// (POST /admin/v1/orgs/{id}/notify, ADR-20261209093623) mails; it mails at
+	// most ProductControlTeamMaxMembers members.
+	AuthNotifyRolesMax = 10
 	// An imported user's authenticator secret is base32 of
 	// AuthImportTOTPSecretMinChars..MaxChars; a social identity's provider
 	// id is at most AuthImportProviderIDMaxChars.
@@ -21211,6 +21258,16 @@ const (
 	IssueTrackerLinkTitleMaxBytes = 256
 )
 
+// IssueCustomerLinksMax caps the customers (platform tenants) linked to one
+// canonical issue (ADR-20261209093623 slice 4). The issue.resolved event
+// carries every link, so the cap also bounds that payload; `--affected`
+// links the most-hurt customers first and reports the rest as skipped.
+// IssueCustomerLinkBatchMax caps the customers named in one link request.
+const (
+	IssueCustomerLinksMax     = 100
+	IssueCustomerLinkBatchMax = 100
+)
+
 // Provider ticket creation bounds apply before external dispatch.
 const (
 	IssueTrackerTicketBodyMaxBytes    = 16 << 10
@@ -22029,7 +22086,25 @@ const (
 	// DockerfileBuildContextURLMaxBytes caps one HTTPS context URL; a name and
 	// an image reference are capped by DockerfileBuildRefMaxBytes.
 	DockerfileBuildContextURLMaxBytes = 2048
+	// DockerfileBuildServiceImageMaxBytes caps the image archive of one
+	// service:<name> context that builderd stages for a build
+	// (ADR-20261209221722); the builder drive's scratch space holds it.
+	DockerfileBuildServiceImageMaxBytes int64 = 4 << 30
+	// DockerfileBuildServiceImagesMaxBytes caps the service:<name> images one
+	// build stages together: they sit on the builder drive beside the source,
+	// and the guest unpacks each one there.
+	DockerfileBuildServiceImagesMaxBytes int64 = 6 << 30
 )
+
+// BuildOnlyRetireAfter is how long a build-only deployment's kept image and
+// layer outlive the newer deployment that replaced it, once no unfinished
+// build reads them (ADR-20261209221722 amendment 2). It covers an apply that
+// pinned the old image just before the newer one finished.
+const BuildOnlyRetireAfter = time.Hour
+
+// BuildOnlyRetireBatch caps the build-only deployments one imaged GC tick
+// retires.
+const BuildOnlyRetireBatch = 50
 
 // SecretFilesMax caps the Compose secrets one service writes to
 // /run/secrets (ADR-20261023090000). guest-init sizes the tmpfs it mounts
@@ -23049,3 +23124,43 @@ const (
 	// Postgres prints them (sandbox_actions.args CHECK).
 	SandboxActionArgsMaxBytes = 8192
 )
+
+// Customer 360 (ADR-20261209093623) bounds one owner report: the issues it
+// lists, the deployments it puts on the timeline and the timeline itself.
+// Each read covers at most one UTC month.
+const (
+	Customer360MaxIssues      = 50
+	Customer360MaxDeployments = 20
+	Customer360MaxTimeline    = 100
+	// Slice 1c: the customer's platform_tenant.* and product.customer.*
+	// audit records, and the SLO burn episodes of the apps it used.
+	Customer360MaxActivity    = 100
+	Customer360MaxSLOEpisodes = 50
+)
+
+// Customer 360 health and ranking (ADR-20261209093623 slice 1b). A customer
+// is "worse" on an app when both sides have at least
+// Customer360HealthMinRequests requests (route health's per-cohort error
+// minimum) and the customer's error rate is at least Customer360WorseErrorRatio
+// times the app's and at least Customer360WorseMinErrorBasisPoints (1%). The
+// overview reads at most Customer360MaxFlags flag decisions; a ranking reads
+// at most Customer360MaxListed customers and returns at most
+// Customer360ListMax rows (default Customer360ListDefault).
+const (
+	Customer360HealthMinRequests        = 20
+	Customer360WorseErrorRatio          = 2
+	Customer360WorseMinErrorBasisPoints = 100
+	Customer360MaxFlags                 = 200
+	Customer360MaxListed                = 1000
+	Customer360ListDefault              = 50
+	Customer360ListMax                  = 200
+)
+
+// AuthCustomerOrgsListed bounds the organizations GET
+// /v1/apps/{slug}/auth-customers returns; its counts cover every
+// organization (ADR-20261209093623 slice 2).
+const AuthCustomerOrgsListed = 100
+
+// PlatformTenantUserRetention is how long per-user request minutes (subject
+// digests) are kept before meterd deletes them (ADR-20261209093623 slice 3).
+const PlatformTenantUserRetention = 90 * 24 * time.Hour

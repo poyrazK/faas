@@ -391,6 +391,12 @@ type ZeroConfigStubServer = zeroConfigStubServer
 // Package-level consts
 const AuthBanForever = authBanForever
 const AuthEventsKeyName = authEventsKeyName
+
+var (
+	AuthCustomersSummary   = authCustomersSummary
+	ApplyEdgeRuleCustomers = applyEdgeRuleCustomers
+)
+
 const AuthJWTSecretName = authJWTSecretName
 const AuthSignerPrefix = authSignerPrefix
 const AuthSigningKeyPrefix = authSigningKeyPrefix
@@ -3758,6 +3764,12 @@ var ServeCompletedRestart = serveCompletedRestart
 // SandboxCredentialFlags exposes sandboxCredentialFlags (ADR-20261208174206).
 func SandboxCredentialFlags(groups, inline []string, getenv func(string) (string, bool)) ([]api.SandboxCredential, error) {
 	return sandboxCredentialFlags(groups, inline, getenv)
+}
+
+// SandboxAllCredentialFlags exposes sandboxAllCredentialFlags
+// (ADR-20261124075005 amendment 27).
+func SandboxAllCredentialFlags(groups, inline, typed, typedInline []string, getenv func(string) (string, bool)) ([]api.SandboxCredential, error) {
+	return sandboxAllCredentialFlags(groups, inline, typed, typedInline, getenv)
 }
 
 // SandboxNetworkRequest exposes sandboxNetworkRequest (ADR-20261210094342).

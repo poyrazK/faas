@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://docs.gregale.dev/dpa/subprocessors.schema.json",
-  "version": "2.1.0",
-  "effective_date": "2026-11-22",
+  "version": "2.2.0",
+  "effective_date": "2026-12-11",
   "notice_window_days": 30,
   "controller_artifact_path": "docs/compliance/subprocessors.json",
   "rendered_artifact_path": "docs/compliance/subprocessors.md",
@@ -41,7 +41,7 @@
         "database role names and credentials",
         "database connection metadata (client IP address, connection times)"
       ],
-      "data_region": "US (AWS us-east-2, Ohio)",
+      "data_region": "US (AWS us-east-1, N. Virginia, and us-east-2, Ohio)",
       "encryption": "Neon-managed encryption at rest; TLS in transit, certificate-verified from Gregale",
       "retention_days": null,
       "dpa_signed": true,

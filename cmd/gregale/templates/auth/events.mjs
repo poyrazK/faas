@@ -17,11 +17,23 @@ export function lifecycleConfig(env) {
   return config
 }
 
+// orgEventsEnabled reports AUTH_ORG_EVENTS=1: organizations created and
+// deleted are published too, so Gregale keeps one platform tenant per
+// organization (ADR-20261209093623). It needs lifecycle events.
+export function orgEventsEnabled(env) {
+  const flag = env.AUTH_ORG_EVENTS ?? '0'
+  if (flag !== '0' && flag !== '1') throw new Error('Invalid AUTH_ORG_EVENTS')
+  if (flag === '1' && (env.AUTH_LIFECYCLE_EVENTS ?? '0') !== '1') throw new Error('AUTH_ORG_EVENTS requires AUTH_LIFECYCLE_EVENTS=1')
+  return flag === '1'
+}
+
 // setLifecycleEvents switches the triggers on or off at startup. Turning
-// them off drops undelivered events, which then have no consumer.
-export async function setLifecycleEvents(pool, enabled) {
+// them off drops undelivered events, which then have no consumer. Turning
+// organization events on queues every existing organization once.
+export async function setLifecycleEvents(pool, enabled, orgEvents = false) {
   await pool.query('UPDATE gregale_auth.event_settings SET enabled = $1', [enabled])
   if (!enabled) await pool.query('DELETE FROM gregale_auth.event_outbox')
+  await pool.query('SELECT gregale_auth.set_organization_events($1)', [enabled && orgEvents])
 }
 
 // Claiming leases rows, so instances draining at once do not publish the
@@ -38,10 +50,11 @@ export function backoffSeconds(attempts) {
 
 // publishEvent returns 'delivered', 'retry' or 'rejected'. The key is the
 // outbox row's ID, so a retried publish is deduplicated by Gregale.
+// Organization events have no user and carry the organization's ID.
 export async function publishEvent(config, row, fetchImpl = fetch) {
   const body = {
     key: `auth-event.${row.id}`, type: row.type, time: new Date(row.occurred_at).toISOString(),
-    data: { user_id: row.user_id, ...row.data },
+    data: row.user_id ? { user_id: row.user_id, ...row.data } : { ...row.data },
   }
   let response
   try {

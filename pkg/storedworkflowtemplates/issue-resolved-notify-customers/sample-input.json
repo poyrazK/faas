@@ -1,0 +1,23 @@
+{
+  "id": "evt-sample",
+  "source": "gregale.issues",
+  "type": "issue.resolved",
+  "data": {
+    "app_id": "app-42",
+    "issue_id": "issue-42",
+    "environment": "production",
+    "state": "resolved",
+    "linked_customers": [
+      {
+        "id": "tenant-1",
+        "external_ref": "acme",
+        "auth_app_id": "auth-app-7",
+        "auth_org_id": "11111111-2222-4333-8444-555555555555"
+      },
+      {
+        "id": "tenant-2",
+        "external_ref": "globex"
+      }
+    ]
+  }
+}

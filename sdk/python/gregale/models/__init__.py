@@ -79,6 +79,8 @@ from .agent_connection_response_approvals_item import AgentConnectionResponseApp
 from .agent_connection_response_kind import AgentConnectionResponseKind
 from .agent_connections_response import AgentConnectionsResponse
 from .agent_connections_revoke_all_response import AgentConnectionsRevokeAllResponse
+from .agent_git_hub_actions_trust_request import AgentGitHubActionsTrustRequest
+from .agent_git_hub_actions_trust_response import AgentGitHubActionsTrustResponse
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -854,6 +856,7 @@ from .deployment_cron_activation_status_status import DeploymentCronActivationSt
 from .deployment_dependency_gate import DeploymentDependencyGate
 from .deployment_dependency_gate_status import DeploymentDependencyGateStatus
 from .deployment_dependency_pin import DeploymentDependencyPin
+from .deployment_dependency_pin_kind import DeploymentDependencyPinKind
 from .deployment_failed_webhook_payload import DeploymentFailedWebhookPayload
 from .deployment_failed_webhook_payload_status import DeploymentFailedWebhookPayloadStatus
 from .deployment_failure_evidence import DeploymentFailureEvidence
@@ -1006,6 +1009,7 @@ from .edge_rule_hit_stats_response import EdgeRuleHitStatsResponse
 from .edge_rule_ip_action import EdgeRuleIPAction
 from .edge_rule_jwt_action import EdgeRuleJWTAction
 from .edge_rule_jwt_action_algorithms_item import EdgeRuleJWTActionAlgorithmsItem
+from .edge_rule_jwt_action_platform_tenant_unresolved import EdgeRuleJWTActionPlatformTenantUnresolved
 from .edge_rule_jwt_action_required_claims import EdgeRuleJWTActionRequiredClaims
 from .edge_rule_limit_action import EdgeRuleLimitAction
 from .edge_rule_list_response import EdgeRuleListResponse
@@ -4346,6 +4350,8 @@ __all__ = (
     "AgentConnectionResponseKind",
     "AgentConnectionsResponse",
     "AgentConnectionsRevokeAllResponse",
+    "AgentGitHubActionsTrustRequest",
+    "AgentGitHubActionsTrustResponse",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -5106,6 +5112,7 @@ __all__ = (
     "DeploymentDependencyGate",
     "DeploymentDependencyGateStatus",
     "DeploymentDependencyPin",
+    "DeploymentDependencyPinKind",
     "DeploymentFailedWebhookPayload",
     "DeploymentFailedWebhookPayloadStatus",
     "DeploymentFailureEvidence",
@@ -5257,6 +5264,7 @@ __all__ = (
     "EdgeRuleIPAction",
     "EdgeRuleJWTAction",
     "EdgeRuleJWTActionAlgorithmsItem",
+    "EdgeRuleJWTActionPlatformTenantUnresolved",
     "EdgeRuleJWTActionRequiredClaims",
     "EdgeRuleLimitAction",
     "EdgeRuleListResponse",

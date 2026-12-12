@@ -80,6 +80,8 @@ func pgStoreWithPool(t *testing.T) (*state.PgStore, *pgxpool.Pool, context.Conte
 		t.Fatalf("migrate: %v", err)
 	}
 	s := state.NewPgStore(pool)
+	// apid seals customer-user digest keys; the tests seal reversibly.
+	s.SetSubjectKeySealer(testSubjectKeySealer{})
 	// Resolve the default-local compute_node id once at boot so
 	// every CreateInstance test can pass a real FK-valid UUID.
 	// Cached per-store so the next pgStore(t) (different schema)

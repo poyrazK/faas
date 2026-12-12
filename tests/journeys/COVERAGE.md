@@ -19,6 +19,17 @@ expiry, rotation, catalog drift and revocation. See the
 It does not certify external OAuth provider login/refresh or API/bridge restart
 recovery; local preparation checks do not establish deployed acceptance.
 
+Keyless CI agent connections (ADR-20261211105719) have `TestKeylessCIAgent`
+(full tier): `trust_the_workflow` (an admin trusts one repository workflow and
+branch to an agent key connection; skips on an API without the route),
+`only_an_admin_sets_it`, `only_an_agent_key_takes_it`,
+`malformed_branch_refused`, `exchange_mints_nothing_unverified` (an unsigned
+GitHub-issuer token gets a 401 and no `fp_run_` token) and
+`revoked_connection_takes_no_trust`. Not covered: a real run token, which
+needs a GitHub Actions run (pull request refusal, branch pinning and the
+token acting as its key are unit-tested in `pkg/oidc` and
+`pkg/auth/middleware`), and `mcp connect --ci`, which needs `gh`.
+
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
 `preflight` (capability and developer-slot checks; fails when the account has
@@ -28,6 +39,19 @@ scenario tests turned off), `passing_run` (a warm real-VM run of the probe repor
 `sessions_removed` (no developer session left). Not covered: cold and
 restored profiles, services, chaos, managed PostgreSQL and buckets, suites
 and the contained rehearsal features.
+
+Customer 360 (ADR-20261209093623, internal behind `customer-360`) has
+`TestCustomer360` (full tier; skips while `customer-360`, `issues` or
+`issue-ingest` is hidden): `customer_added` (a stable `e2e-customer-360`
+tenant), `status_changes_recorded` (suspend and resume), `issue_reported`,
+`issue_linked` (`debug issue customers link --customer ref:...`; linking
+again adds nothing), `overview_lists_linked_issue` (`api tenant overview
+--external-ref`), `ranking_lists_customer`, `issue_resolved`, `timeline`
+(`platform_tenant.status_changed` and the resolved issue) and
+`issue_unlinked`. Not covered: usage, cost, health and users (they need
+tenant-attributed traffic through a consumer key or JWT rule), Auth
+organization linking, the `issue.resolved` event's `linked_customers` and the
+`issue-resolved-notify-customers` starter.
 
 Gregale Flags (inventory row 154, internal behind `customer_flags`) has
 `TestFeatureFlagsJourney`: a project app evaluating flags with the Node
@@ -169,7 +193,11 @@ off (`sandbox_unsupported`) or the plan has none (`SandboxCheckpointsMax`,
 and the E2B shim are not driven here yet. `TestSandboxBrowserAccess`
 (ADR-20261202083459, full tier) drives a browser session over Gregale MCP
 (`gregale_create_sandbox`, navigate, snapshot with refs, a JPEG screenshot)
-and skips when browsers are off; with an operator's proxy
+and skips when browsers are off; with extraction switched on
+(ADR-20261210083758) it then has `gregale_sandbox_browser_extract` refuse an
+integration the account lacks and read the page through an AI integration
+whose provider is the shared probe (its stand-in answers the page's title and
+heading from the prompt), and skips that part while extraction is off; with an operator's proxy
 (`GREGALE_E2E_EGRESS_PROXY_URL`, `GREGALE_E2E_EGRESS_PROXY_IP`, optional
 `GREGALE_E2E_IP_ECHO_URL`) it registers it with `gregale sandbox browser
 proxies add`, starts a web session through it and sees the proxy's address
@@ -181,8 +209,9 @@ from a command and from the browser.
 (`sandbox.ended`, CloudEvents format) at the same function, opens and closes a
 labelled session, and checks the function's log for `sandbox.ready` and
 `sandbox.ended` from the bus and `sandbox.ended` as a signed webhook, each
-carrying the session's label. It skips where events, account webhooks or
-sessions are not offered.
+carrying the session's label, and that the webhook payload's `event_id`
+equals the bus event's `id` (ADR-20261210083328 amendment 1). It skips where
+events, account webhooks or sessions are not offered.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not
@@ -380,6 +409,7 @@ custom metric history, SLOs and synthetic checks were hidden for it.
 | 99 | Queues: pull leases and queue bindings (preview) | `TestQueuePullLeases`, over the HTTP lease API with an API key: `queues_enabled`, `create_pull_binding` (`queue bindings create --mode pull` on an app made with `deploy --create-only`), `send_messages` (`queue send`, two messages), `lease_messages` (attempt 1), `leased_message_hidden`, `nack_redelivers` (same message, attempt 2: at-least-once delivery), `extend_lease`, `ack_messages`, `superseded_receipt_refused` (`lease_expired`), `queue_drained`, `retire_binding` | push bindings, the Node and Python SDK consumers, workload-identity tokens from inside a worker (and their production-only rule), lease expiry and dead letters, `queue_depth` scaling, organization queues, the SQS-compatible API. Like `TestObjectStorage`, it does not skip while queues are unavailable: `queues_enabled` is a known failure (`known_failures.json`) until the e2e account is released, and the steps after it report blocked |
 | 100 | Worker pools, queues, pull leases, dead letters (preview) | `TestWorkers`, a worker deployed from `gregale.yaml` (`worker:` block, pull `queue_bindings`; the fixture leases with its workload token): `deploy` (binding applied), `idle_pool_scales_to_zero`, `batch_send` (`queues/send-batch`), `pool_drains_the_queue` (metric `worker_drain_seconds`), `failed_message_is_dead_lettered` (nack with one attempt), `dead_letter_replays` (`gregale dlq replay` records `replayed_at` and the queue redelivers), `redeploy_drains` (a redeploy with messages queued loses and dead-letters none), `pool_scales_back_to_zero`. Skips while `worker-pools` is hidden for the account. Fails on production-us until the deployment manifest sets `workload_identity` (the worker's token endpoint answers 503 `identity_unavailable`, 2026-11-09) | push bindings, external broker triggers (`queue_lag`), frozen worker thaw, the SDK consumers (not yet published) |
 | 102 | Durable inbound webhooks: Standard Webhooks, GitHub and Shopify | `TestInboundWebhookProviders` (full tier), a receiver function (`testdata/webhook-receiver`) with one endpoint per provider: `<provider>_endpoint`, `<provider>_bad_signature_refused` (400 `inbound_webhook_bad_signature` naming the provider's signature header), `<provider>_signed_accepted` (202, a new receipt), `<provider>_redelivery_duplicate` (same receipt, `duplicate: true`), `<provider>_reaches_handler_once` (the handler logs the provider and event id once). `TestHarnessWebhookSignersVerify` checks the journey's signers against the platform's verifiers without a target. Skips on a plan without inbound webhooks | Stripe and `generic` endpoints, Svix-prefixed headers, secret rotation, stored workflow bindings, the backlog and rate-limit 429s, a stale Standard Webhooks timestamp |
+| 104 | Operations: typed customer work (preview; beta path ADR-20261017102231 amendments 1–2) | `TestCustomerOperations` (full tier; skips while `operations` is hidden unless `GREGALE_JOURNEY_REQUIRE_OPERATIONS=1`), one subtest per source-deployed kind (`http`: `customer-operation-export`, `workflow`: `customer-operation-workflow-export`, each on the published `@gregale/sdk-node`): `deploy_starter` (`init --template`, `deploy --platform-tenant-required`, `customer-operations definitions get`), `tenant_credential` (`api tenant create` + a tenant access token from the public API), `start_as_tenant` (`POST /v1/platform-tenant-self/customer-operations`; a 503 names the admission switch), `result_succeeds` (typed result within 5 min, metric `operations_<kind>_start_to_success_s`), `owner_sees_success` (`customer-operations get`) | Job kind (the job starter needs a published job image); approval forms, schedules, children, concurrency (stay preview); cancellation, recovery and artifacts (native lanes only) |
 | 108 | Object storage: buckets, signed URLs, S3 gateway, multipart uploads (preview) | `TestObjectStorage`: `object_storage_enabled`, `create_bucket` (`add bucket` on an app made with `deploy --create-only`), `list_bucket`, `retried_create_keeps_one_bucket` (CLI and API), `signed_url_unicode_key`, `signed_url_empty_object`, AWS SDK for Go v2 on `s3.gregale.dev` with an API-minted credential (`s3_put_get`, `s3_multipart_upload` (5.5 MiB in two parts), `s3_copy_object`, `s3_list_objects` (paged), `s3_delete_object`), `other_tenant_credential_denied`, `forged_signature_denied`, `unsigned_request_denied` (list, read, write), `delete_non_empty_bucket_refused` (binding kept), `empty_bucket`, `revoked_credential_denied`, `delete_bucket` | versioning, Object Lock, retention and legal holds, lifecycle rules, change notifications, CORS rules, encryption defaults and keys: all still preview. Also public buckets, upload routes, API-key bucket grants, an app reading its injected `GREGALE_S3_*` settings, `gregale bucket upload/download`, cross-bucket copy, and flexible checksums (the SDK sends them only where required). The suite runs as one account, so a second app's same-named bucket stands in for another account's credential. Unlike the other journeys here, it does not skip while the capability is unavailable: `object_storage_enabled` is a known failure (`known_failures.json`) and the other steps report blocked |
 | 109, 110 | Managed Postgres and the Data API (preview) | `TestDataAPI`: `data_api_enabled`, `create_database` (followed to `ready`), `create_single_app_api` (`data-api create --migrations`: the release task applies an RLS table and a row), `health_reports_ready` (and, from ADR-20261031095954, the current runtime), `anonymous_read_of_public_relation` (`--public-read`), `other_relations_need_a_token` (unlisted relation, write), `exact_numeric_types` (matching ExactNumber types and fingerprint, followed by --check), `app_delete_refused_while_bound` (`app_has_postgres_bindings`), `data_api_delete` (bindings revoked, app deleted); cleanup purges the database | signed-in requests with a real application JWT; server keys, storage, live reads, usage caps and change hooks; point-in-time restore, resize and overage. Until both capabilities are released to the test account, `data_api_enabled` is a known failure and the rest report blocked; `app_delete_refused_while_bound` and `data_api_delete` need a CLI and control plane release carrying this change |
 | 109, 110 | Switching to the Data API (preview; ADR-20261208120000) | `TestDataAPISwitching` (full tier; skips without the PostgreSQL programs, see README): `data_api_enabled`, `old_host_started` (a throwaway PostgreSQL on the runner with a Supabase-style table, an `anon` policy and three rows), `create_database`, `create_single_app_api`, `move_copies_schema_policy_and_rows` (`data-api move postgres`: 3 rows, 1 policy), `verify_matches` (`--verify`), `anonymous_read_with_publishable_key` (`apikey` from `data-api keys`, the `anon` policy decides rows; NULL and empty-string notes survive), `top_up_merges_later_writes` (an insert and an update on the old host make `--verify` fail, `--since` merges both), `verify_matches_after_top_up`, `csv_import` (`data-api import`: 2 rows, `""` stays an empty string and an empty field is NULL), `data_api_delete`; cleanup purges the database | moving from a real Supabase project (`data-api move supabase`, Auth users and `--storage`), supabase-js itself, signed-in requests through `/auth/v1`, imports under RLS with `--as`, `--resume`, JSON and NDJSON files |

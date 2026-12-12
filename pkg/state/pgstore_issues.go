@@ -54,6 +54,7 @@ func issueImpactListRow(r sqlc.IssueListByImpactRow) api.Issue {
 		IgnoredUntil: issueTimePtr(r.IgnoredUntil),
 		Impact24h: &api.IssueImpactSummary{
 			IdentifiedCustomers: r.IdentifiedCustomers,
+			IdentifiedUsers:     r.IdentifiedUsers,
 			ObservedEvents:      r.ObservedEvents,
 			UnattributedEvents:  r.UnattributedEvents,
 			UnknownHTTPBatches:  r.UnknownHttpBatches,
@@ -417,6 +418,10 @@ func (s *PgStore) recordIssueTx(ctx context.Context, tx pgx.Tx, in RecordIssuePa
 	} else if err != nil {
 		return api.IssueEventResponse{}, err
 	}
+	userDigest, err := issueSubjectDigest(ctx, q, tx, in, tenant)
+	if err != nil {
+		return api.IssueEventResponse{}, err
+	}
 	policy, err := q.IssueGetImpactAlertPolicy(ctx, tx, owner.ID)
 	if err != nil {
 		return api.IssueEventResponse{}, err
@@ -447,7 +452,7 @@ func (s *PgStore) recordIssueTx(ctx context.Context, tx pgx.Tx, in RecordIssuePa
 			return api.IssueEventResponse{}, err
 		}
 	}
-	if err = q.IssueInsertEvent(ctx, tx, sqlc.IssueInsertEventParams{AppID: owner.ID, DeploymentID: dep.ID, EventID: issueUUID(in.Event.EventID), IssueID: row.ID, OriginalIssueID: provenanceID, PayloadHash: in.PayloadHash, Payload: raw, OccurredAt: issueTime(in.Event.OccurredAt), ReceivedAt: issueTime(in.Now), ConsumerID: consumer, TenantID: tenant, OccurrenceCount: count, HttpTimeBuckets: bucketJSON}); err != nil {
+	if err = q.IssueInsertEvent(ctx, tx, sqlc.IssueInsertEventParams{AppID: owner.ID, DeploymentID: dep.ID, EventID: issueUUID(in.Event.EventID), IssueID: row.ID, OriginalIssueID: provenanceID, PayloadHash: in.PayloadHash, Payload: raw, OccurredAt: issueTime(in.Event.OccurredAt), ReceivedAt: issueTime(in.Now), ConsumerID: consumer, TenantID: tenant, OccurrenceCount: count, HttpTimeBuckets: bucketJSON, SubjectDigest: userDigest}); err != nil {
 		return api.IssueEventResponse{}, err
 	}
 	newer := group.FixedDeploymentCreatedAt.Valid && dep.CreatedAt.Time.After(group.FixedDeploymentCreatedAt.Time)
@@ -612,6 +617,43 @@ func issueMakeGroupRoom(ctx context.Context, q *sqlc.Queries, tx sqlc.DBTX, app 
 		return &IssueLimitError{Resource: "issues", Limit: int64(limits.IssuesPerApp), Observed: active + 1}
 	}
 	return nil
+}
+
+// issueSubjectDigest is the end user behind the event (ADR-20261209093623
+// slices 3b, 3c): the digest on the request audit row of its request ID, or,
+// only when the request has no audit row, on the telemetry row of its trace
+// ID. Either row must be the only one of its request or trace, name the
+// tenant and, for telemetry, record a single request. An audit row without a
+// digest settles it: the event counts no user rather than borrowing one from
+// the trace.
+func issueSubjectDigest(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, in RecordIssueParams, tenant pgtype.UUID) ([]byte, error) {
+	if !tenant.Valid {
+		return nil, nil
+	}
+	c := in.Credential
+	since, until := issueTime(in.Event.OccurredAt.Add(-api.IssueMaxClockSkew)), issueTime(in.Event.OccurredAt.Add(api.IssueMaxClockSkew))
+	if in.Event.RequestID != "" {
+		rows, err := q.IssueRequestSubjectDigest(ctx, db, sqlc.IssueRequestSubjectDigestParams{AccountID: issueUUID(c.AccountID), AppID: issueUUID(c.AppID),
+			DeploymentID: issueUUID(c.DeploymentID), RequestID: in.Event.RequestID, Since: since, Until: until})
+		if err != nil || len(rows) > 1 {
+			return nil, err
+		}
+		if len(rows) == 1 {
+			if rows[0].PlatformTenantID != tenant {
+				return nil, nil
+			}
+			return rows[0].SubjectDigest, nil
+		}
+	}
+	if in.Event.TraceID == "" {
+		return nil, nil
+	}
+	rows, err := q.IssueTraceSubjectDigest(ctx, db, sqlc.IssueTraceSubjectDigestParams{AccountID: issueUUID(c.AccountID), AppID: issueUUID(c.AppID),
+		DeploymentID: issueUUID(c.DeploymentID), TraceID: pgtype.Text{String: in.Event.TraceID, Valid: true}, Since: since, Until: until})
+	if err != nil || len(rows) != 1 || rows[0].Count != 1 || rows[0].PlatformTenantID != tenant {
+		return nil, err
+	}
+	return rows[0].SubjectDigest, nil
 }
 
 func issueAttribution(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, in RecordIssueParams) (pgtype.UUID, pgtype.UUID, error) {
@@ -931,6 +973,7 @@ func (s *PgStore) ListIssues(ctx context.Context, app string, filter IssueListFi
 	for _, row := range impactRows {
 		impacts[issueID(row.IssueID)] = api.IssueImpactSummary{
 			IdentifiedCustomers: row.IdentifiedCustomers,
+			IdentifiedUsers:     row.IdentifiedUsers,
 			ObservedEvents:      row.ObservedEvents,
 			UnattributedEvents:  row.UnattributedEvents,
 			UnknownHTTPBatches:  row.UnknownHttpBatches,
@@ -1036,7 +1079,7 @@ func (s *PgStore) GetIssueDetail(ctx context.Context, app, id string, since, unt
 	if err != nil {
 		return out, err
 	}
-	out.Impact = api.IssueImpact{WindowStart: since, WindowEnd: until, IdentifiedCustomers: impact.IdentifiedCustomers, ObservedEvents: impact.ObservedEvents, UnattributedEvents: impact.UnattributedEvents, UnknownHTTPBatches: impact.UnknownHttpBatches, Coverage: "observed retained events; uninstrumented or rejected failures are not counted"}
+	out.Impact = api.IssueImpact{WindowStart: since, WindowEnd: until, IdentifiedCustomers: impact.IdentifiedCustomers, IdentifiedUsers: impact.IdentifiedUsers, ObservedEvents: impact.ObservedEvents, UnattributedEvents: impact.UnattributedEvents, UnknownHTTPBatches: impact.UnknownHttpBatches, Coverage: "observed retained events; uninstrumented or rejected failures are not counted"}
 	return out, tx.Commit(ctx)
 }
 
@@ -1393,7 +1436,11 @@ func (s *PgStore) enrichOneIssueAttribution(ctx context.Context, q *sqlc.Queries
 		// and rewriting the row every maintenance pass until retention purges it.
 		checkedAt = pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true}
 	}
-	changed, err := q.IssueEnrichAttribution(ctx, tx, sqlc.IssueEnrichAttributionParams{AppID: row.AppID, DeploymentID: row.DeploymentID, EventID: row.EventID, ConsumerID: consumer, TenantID: tenant, Now: checkedAt, PreviousConsumerID: row.VerifiedConsumerID, PreviousTenantID: row.VerifiedPlatformTenantID, PreviousCheckedAt: row.AttributionCheckedAt})
+	userDigest, err := issueSubjectDigest(ctx, q, tx, in, tenant)
+	if err != nil {
+		return err
+	}
+	changed, err := q.IssueEnrichAttribution(ctx, tx, sqlc.IssueEnrichAttributionParams{AppID: row.AppID, DeploymentID: row.DeploymentID, EventID: row.EventID, ConsumerID: consumer, TenantID: tenant, Now: checkedAt, PreviousConsumerID: row.VerifiedConsumerID, PreviousTenantID: row.VerifiedPlatformTenantID, PreviousCheckedAt: row.AttributionCheckedAt, SubjectDigest: userDigest})
 	if err != nil {
 		return err
 	}

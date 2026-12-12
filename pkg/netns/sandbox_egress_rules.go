@@ -215,6 +215,17 @@ func (c Config) SandboxRulePairsAddCommands(pairs []SandboxRulePair, ttl time.Du
 	return cmds
 }
 
+// SandboxRulePairsFlushCommands empties both families' egress_rule_pairs:
+// an adopted session's pairs from before a vmmd restart have no names
+// (ADR-20261211105334 §3).
+func (c Config) SandboxRulePairsFlushCommands() [][]string {
+	nx := []string{"ip", "netns", "exec", c.Netns, "nft"}
+	return [][]string{
+		append(append([]string{}, nx...), "flush", "set", "ip", "faas", EgressRulePairsSet),
+		append(append([]string{}, nx...), "flush", "set", "ip6", "faas", EgressRulePairsSet),
+	}
+}
+
 // SandboxRulePairsRefreshCommands renews pairs' timeouts atomically.
 func (c Config) SandboxRulePairsRefreshCommands(pairs []SandboxRulePair, ttl time.Duration) [][]string {
 	return refreshTimedElements(c.SandboxRulePairsAddCommands(pairs, ttl))

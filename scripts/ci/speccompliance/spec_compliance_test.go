@@ -407,6 +407,16 @@ var routeExclude = map[string]bool{
 	"POST /v1/product-control/customer/{slug}/payment-method/complete":       true,
 	"GET /v1/product-control/portal-signup.js":                               true,
 	"POST /v1/apps/{slug}/product/billing/documents/{document}/invoice":      true,
+	// ADR-20261209093623: Customer 360 is internal until it joins preview;
+	// absent from the public SDK contract like the ADR-1712 overview.
+	"GET /v1/account/customers":                                     true,
+	"GET /v1/account/customers/{id}":                                true,
+	"GET /v1/apps/{slug}/auth-customers":                            true,
+	"PUT /v1/apps/{slug}/auth-customers":                            true,
+	"DELETE /v1/apps/{slug}/auth-customers":                         true,
+	"GET /v1/apps/{slug}/issues/{issue_id}/customers":               true,
+	"POST /v1/apps/{slug}/issues/{issue_id}/customers":              true,
+	"DELETE /v1/apps/{slug}/issues/{issue_id}/customers/{customer}": true,
 	// ADR-1701: internal Product Control pilot; absent from the public SDK contract.
 	"POST /v1/platform-tenant-self/product/start":                                  true,
 	"GET /v1/apps/{slug}/product":                                                  true,
@@ -2668,6 +2678,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "agent_approvals.go"),        // ADR-20261104140058: approvals for risky agent actions
 		filepath.Join(root, "pkg", "api", "agent_activity.go"),         // ADR-20261107220000: agent activity log
 		filepath.Join(root, "pkg", "api", "agent_budget.go"),           // ADR-20261111114059: agent budgets
+		filepath.Join(root, "pkg", "api", "agent_github_actions.go"),   // ADR-20261211105719: keyless CI agents
 		filepath.Join(root, "pkg", "api", "agent_undo.go"),             // ADR-20261112080601: agent undo
 		filepath.Join(root, "pkg", "api", "account_health.go"),         // ADR-20261112210000: customer account health
 		filepath.Join(root, "pkg", "api", "feature_flag_kill.go"),      // ADR-20261117215858: flag kill switch

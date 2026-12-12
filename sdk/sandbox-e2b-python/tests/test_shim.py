@@ -510,6 +510,23 @@ class ShimTest(unittest.TestCase):
         with self.assertRaisesRegex(SandboxException, "over 1 MiB"):
             sbx.browser_screenshot(full_page=True)
 
+    def test_browser_extract(self) -> None:
+        # adr: 20261210083758 §4
+        sbx = Sandbox.create("base", network="web", browser=True, **self.opts)
+        integration = "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11"
+        self.fake.action_results = {
+            1: {"exit_code": 0, "result": {"data": {"price": 5}, "url": "https://a.test/", "page_truncated": False,
+                                            "integration_id": integration, "model": "gpt-4o-mini", "usage": {"input_tokens": 9, "output_tokens": 2, "calls": 1}}},
+            2: {"exit_code": 1, "output": '{"code":"sandbox_extract_invalid_output","detail":"the answer does not match the schema"}'},
+        }
+        schema = {"type": "object", "properties": {"price": {"type": "number"}}}
+        out = sbx.browser_extract(schema, integration_id=integration, model="gpt-4o-mini", selector="main")
+        self.assertEqual(self.fake.actions[0], {"kind": "extract", "extract": {"integration_id": integration, "model": "gpt-4o-mini",
+                                                                                "schema": schema, "selector": "main"}})
+        self.assertEqual(out["data"], {"price": 5})
+        with self.assertRaisesRegex(SandboxException, r"does not match the schema \(sandbox_extract_invalid_output\)"):
+            sbx.browser_extract(schema, integration_id=integration, model="m")
+
     def test_foreground_commands_answer_stream_and_raise(self) -> None:
         sbx = Sandbox.create(**self.opts)
         res = sbx.commands.run("ls -la", cwd="/workspace/app", user="root", timeout=5, envs={"A": "b"})

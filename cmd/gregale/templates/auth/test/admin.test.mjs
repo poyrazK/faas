@@ -30,7 +30,7 @@ test('admin keys carry scopes and an expiry; bare digests hold every scope', () 
   assert.ok(!JSON.stringify(adminKeySummary(keys)).includes(hash))
   for (const [method, path, scope] of [['GET', 'users', 'users:read'], ['POST', 'users/import', 'users:write'], ['POST', `users/${user}/impersonate`, 'impersonate'],
     ['GET', 'impersonations', 'impersonate'], ['POST', 'sso', 'sso'], ['GET', 'oauth/clients', 'oauth-clients'], ['POST', 'service-accounts', 'service-accounts'],
-    ['PATCH', 'emails/welcome', 'emails'], ['GET', 'activity', 'users:read'], ['PATCH', `orgs/${org}`, 'users:write'], ['GET', 'unknown', 'all']]) {
+    ['PATCH', 'emails/welcome', 'emails'], ['GET', 'activity', 'users:read'], ['PATCH', `orgs/${org}`, 'users:write'], ['POST', `orgs/${org}/notify`, 'members:notify'], ['GET', `orgs/${org}`, 'users:read'], ['GET', 'unknown', 'all']]) {
     assert.equal(requiredScope(method, path.split('/')), scope, `${method} ${path}`)
   }
   const reader = keys[1]
@@ -325,7 +325,7 @@ test('serves email templates behind the admin key', async t => {
   assert.equal((await call('GET', '/admin/v1/emails')).status, 401)
   const listed = await call('GET', '/admin/v1/emails', { key })
   assert.equal(listed.status, 200)
-  assert.equal(listed.body.emails.length, 10)
+  assert.equal(listed.body.emails.length, 11)
   assert.equal((await call('PATCH', '/admin/v1/emails/signup', { key, body: { body: '{{nope}}' } })).body.code, 'unknown_placeholder')
 })
 

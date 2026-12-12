@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -95,6 +96,10 @@ type sandboxNetworkPlan struct {
 	// their address is cut whole.
 	addPairs  map[databaseEgressKey]time.Time
 	dropPairs []netns.SandboxRulePair
+	// flushPairs empties egress_rule_pairs first (an adopted session's
+	// unnamed pairs); keepPairs are then added back.
+	flushPairs bool
+	keepPairs  map[databaseEgressKey]time.Time
 	// addResolved joins egress_resolved: addresses only a port rule held
 	// whose name a web rule now opens.
 	addResolved map[netip.Addr]time.Time
@@ -110,6 +115,7 @@ type sandboxNetworkPlan struct {
 // sets. Caller holds m.mu.
 func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string, ranges []netns.SandboxEgressRuleRange,
 	denied []netip.Prefix, now time.Time) sandboxNetworkPlan {
+	policyChanged := !slices.Equal(inst.webAllow, allow) || !slices.Equal(inst.webDeny, deny)
 	inst.webAllow, inst.webDeny = slices.Clone(allow), slices.Clone(deny)
 	var credRules []string
 	for _, h := range oldHosts {
@@ -189,6 +195,20 @@ func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string, ranges [
 			plan.dropPairs = append(plan.dropPairs, netns.SandboxRulePair{Addr: a, Port: port})
 		}
 	}
+	// An adopted session's grants from before the restart have no names, so
+	// a policy change cannot tell which a refused name holds: revoke them
+	// all, and flush its port pairs, which have none either; the guest's
+	// next lookup grants again what is still allowed.
+	if inst.sandboxGrantNamesUnknown && policyChanged && inst.Net.SandboxWeb {
+		for a := range inst.resolvedEgress {
+			if _, named := inst.sandboxGrantNames[a]; !named {
+				plan.revoke = append(plan.revoke, a)
+				plan.cut = append(plan.cut, a)
+			}
+		}
+		plan.flushPairs = true
+		inst.sandboxGrantNamesUnknown = false
+	}
 	for _, p := range plan.dropPairs {
 		if cutWhole[p.Addr] {
 			continue
@@ -221,6 +241,15 @@ func (p sandboxNetworkPlan) commands(nc netns.Config) [][]string {
 	cmds = append(cmds, nc.ResolvedEgressDeleteCommands(p.revoke)...)
 	for a, until := range p.addResolved {
 		cmds = append(cmds, nc.ResolvedEgressAddCommands([]netip.Addr{a}, time.Until(until))...)
+	}
+	if p.flushPairs {
+		cmds = append(cmds, nc.SandboxRulePairsFlushCommands()...)
+		for k, until := range p.keepPairs {
+			if ttl := time.Until(until); ttl >= time.Second {
+				cmds = append(cmds, nc.SandboxRulePairsAddCommands([]netns.SandboxRulePair{{Addr: k.addr, Port: k.port}}, ttl)...)
+			}
+		}
+		return append(cmds, nc.SandboxRuleSetsReplaceCommands(p.deny, p.ranges)...)
 	}
 	cmds = append(cmds, nc.SandboxRulePairsDeleteCommands(p.dropPairs)...)
 	for k, until := range p.addPairs {
@@ -358,6 +387,17 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 			inst.sandboxNetworkRevision = max(inst.sandboxNetworkRevision, u.Revision)
 		}
 		m.mu.Unlock()
+		// A successor must restore the policy now in force; a broken VM's
+		// record stops saying adoptable, so a restart kills it. A record
+		// left with the older policy fails the update, which ends the
+		// session (sandboxAdoptableLocked refuses a broken VM).
+		if rerr := m.recordSandboxNetworkUpdate(instance, inst); rerr != nil && err == nil {
+			m.mu.Lock()
+			inst.sandboxNetworkBroken = true
+			m.mu.Unlock()
+			_ = m.recordSandboxNetworkUpdate(instance, inst)
+			err = rerr
+		}
 	}()
 	// The gateway takes the new broker before any flow is cut: a guest that
 	// reconnects at once must not reach the old one, which still swaps in
@@ -392,6 +432,9 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 	}
 	for a, until := range plan.addResolved {
 		inst.resolvedEgress[a] = until
+	}
+	if plan.flushPairs {
+		plan.keepPairs = maps.Clone(inst.sandboxRulePairs)
 	}
 	if inst.Net.SandboxWeb {
 		inst.Net.SandboxRuleRanges, inst.Net.SandboxRuleDeny = ranges, denied
